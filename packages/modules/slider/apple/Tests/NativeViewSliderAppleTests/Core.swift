@@ -169,6 +169,59 @@ final class NativeViewSliderAppleTests: XCTestCase {
         let img = try XCTUnwrap(renderer.cgImage)
         XCTAssertGreaterThan(img.width, 0)
         XCTAssertGreaterThan(img.height, 0)
+
+        let fluidRenderer = ImageRenderer(
+            content: NvSliderDisplayView(
+                model: NvSliderModel(
+                    value: 25,
+                    min: -50,
+                    max: 50,
+                    style: .fluid,
+                    neutralValue: 0,
+                    tickCount: 5,
+                    snapToTicks: true
+                ),
+                onStretch: { _ in }
+            ).frame(width: 160, height: 28)
+        )
+        fluidRenderer.scale = 1
+        let fluidImg = try XCTUnwrap(fluidRenderer.cgImage)
+        XCTAssertGreaterThan(fluidImg.width, 0)
+        XCTAssertGreaterThan(fluidImg.height, 0)
     }
     #endif
+
+    func testFluidNeutralTicksAndRubberBandStretchMath() throws {
+        XCTAssertEqual(NvSliderTables.Slider.Event.stretch.rawValue, 2)
+        XCTAssertEqual(NvSliderModel.fluidRestThicknessPx, 7)
+        XCTAssertEqual(NvSliderModel.fluidExpandedThicknessPx, 14)
+        XCTAssertEqual(NvSliderModel.fluidStretchLimitPx, 17)
+        XCTAssertEqual(NvSliderModel.fluidIconNudgePx, 8)
+        XCTAssertEqual(NvSliderModel.tickDiameterPx, 4)
+
+        let ticked = NvSliderModel(value: 38, min: 0, max: 100, step: 1, style: .fluid, neutralValue: 50, tickCount: 5, snapToTicks: true)
+        XCTAssertTrue(ticked.isFluid)
+        XCTAssertEqual(ticked.quantizedValue, 50)
+        XCTAssertEqual(ticked.quantize(12), 0)
+        XCTAssertEqual(ticked.quantize(13), 25)
+        XCTAssertEqual(ticked.quantize(88), 100)
+        XCTAssertEqual(ticked.neutralFraction ?? -1, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(ticked.fillSpan.start, 0.38, accuracy: 1e-5)
+        XCTAssertEqual(ticked.fillSpan.end, 0.5, accuracy: 1e-5)
+
+        let aboveNeutral = NvSliderModel(value: 75, min: 0, max: 100, neutralValue: 50)
+        XCTAssertEqual(aboveNeutral.fillSpan.start, 0.5, accuracy: 1e-5)
+        XCTAssertEqual(aboveNeutral.fillSpan.end, 0.75, accuracy: 1e-5)
+
+        let unsnapped = NvSliderModel(value: 38, min: 0, max: 100, step: 5, tickCount: 5, snapToTicks: false)
+        XCTAssertEqual(unsnapped.quantizedValue, 40)
+
+        XCTAssertEqual(NvSliderModel.rubberBandStretch(overscrollPx: 0), 0)
+        let pos = NvSliderModel.rubberBandStretch(overscrollPx: 20)
+        let neg = NvSliderModel.rubberBandStretch(overscrollPx: -20)
+        XCTAssertGreaterThan(pos, 0)
+        XCTAssertLessThan(pos, Float(NvSliderModel.fluidStretchLimitPx))
+        XCTAssertEqual(neg, -pos, accuracy: 1e-6)
+        XCTAssertLessThan(NvSliderModel.rubberBandStretch(overscrollPx: 10000), Float(NvSliderModel.fluidStretchLimitPx))
+    }
 }

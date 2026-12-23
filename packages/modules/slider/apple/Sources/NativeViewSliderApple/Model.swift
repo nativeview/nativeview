@@ -237,7 +237,7 @@ public struct NvSliderModel: Hashable, Sendable {
         let tint = table.color(row, NvSliderTables.Slider.tint)
         let rawStyle = table.u32(row, NvSliderTables.Slider.style) ?? 0
         let style = NvSliderTables.Values.SliderStyle(rawValue: rawStyle) ?? .default_
-        let neutralValue = table.optF32(row, NvSliderTables.Slider.neutralValue)
+        let neutralValue = table.f32(row, NvSliderTables.Slider.neutralValue)
         let tickCount = UInt16(truncatingIfNeeded: table.u32(row, NvSliderTables.Slider.tickCount) ?? 0)
         let snapToTicks = table.bool(row, NvSliderTables.Slider.snapToTicks) ?? false
         return NvSliderModel(

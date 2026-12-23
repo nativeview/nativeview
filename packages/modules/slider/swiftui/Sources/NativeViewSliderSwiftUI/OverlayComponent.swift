@@ -70,6 +70,7 @@ public struct NvSliderDescriptor: Identifiable, Equatable, Sendable {
 
 internal final class NvSliderInteractionBox: @unchecked Sendable {
     var lastInteractedValue: Float?
+    var lastStretch: Float = 0
 }
 
 internal struct NvSwiftUISliderView: View {
@@ -122,6 +123,27 @@ internal struct NvSwiftUISliderView: View {
     }
 
     @MainActor
+    internal func dispatchStretch(_ stretchPx: Float) {
+        guard !descriptor.isDisabled, descriptor.hasValidSpan else { return }
+        let canonical: Float = (!stretchPx.isFinite || stretchPx == 0) ? 0 : stretchPx
+        if abs(canonical - interaction.lastStretch) <= 1e-4 && !(canonical == 0 && interaction.lastStretch != 0) {
+            return
+        }
+        interaction.lastStretch = canonical
+        controller.dispatchEvent(NvEvent(
+            surfaceId: controller.surfaceId,
+            nodeId: descriptor.id.raw,
+            timestampUs: NvEvent.nowUs(),
+            kind: .tableEvent,
+            payload: .tableWords(
+                table: NvSliderTables.Slider.key,
+                event: NvSliderTables.Slider.Event.stretch.rawValue,
+                p0: canonical.bitPattern
+            )
+        ))
+    }
+
+    @MainActor
     internal func clearStaleInteraction() {
         interaction.lastInteractedValue = nil
     }
@@ -135,13 +157,78 @@ internal struct NvSwiftUISliderView: View {
 
     @ViewBuilder
     private var nativeSlider: some View {
-        #if !os(tvOS)
-        Slider(value: makeValueBinding(), in: descriptor.normalizedRange, onEditingChanged: handleEditingChanged)
-            .labelsHidden()
+        #if os(iOS) || os(visionOS)
+        if descriptor.model.isFluid || descriptor.model.tickCount >= 2 || descriptor.model.neutralValue != nil {
+            NvUiKitSliderRepresentable(
+                model: descriptor.model,
+                disabled: descriptor.isDisabled || !descriptor.hasValidSpan,
+                tint: resolvedTint.map { UIColor($0) },
+                onChange: { q in dispatchSliderEvent(.change, rawValue: q) },
+                onCommit: { q in
+                    interaction.lastInteractedValue = nil
+                    dispatchSliderEvent(.commit, rawValue: q)
+                    interaction.lastInteractedValue = nil
+                    snapRev &+= 1
+                },
+                onStretch: { s in dispatchStretch(s) }
+            )
+        } else {
+            swiftUINativeSlider
+        }
+        #elseif !os(tvOS)
+        swiftUINativeSlider
         #else
         ProgressView(value: Double(descriptor.model.fraction), total: 1.0)
         #endif
     }
+
+    #if !os(tvOS)
+    @ViewBuilder
+    private var swiftUINativeSlider: some View {
+        let model = descriptor.model
+        let range = descriptor.normalizedRange
+        if #available(iOS 26.0, macOS 26.0, watchOS 26.0, visionOS 26.0, *) {
+            let lo = range.lowerBound
+            let hi = range.upperBound
+            let neutral: Double? = model.neutralValue.flatMap { $0.isFinite ? min(max(Double($0), lo), hi) : nil }
+            if model.tickCount >= 2 {
+                let count = Int(model.tickCount)
+                let tickValues = (0..<count).map { idx in lo + (hi - lo) * (Double(idx) / Double(count - 1)) }
+                Slider(
+                    value: makeValueBinding(),
+                    in: range,
+                    neutralValue: neutral,
+                    label: { EmptyView() },
+                    ticks: {
+                        SliderTickContentForEach(tickValues, id: \.self) { v in
+                            SliderTick(v)
+                        }
+                    },
+                    onEditingChanged: handleEditingChanged
+                )
+                .labelsHidden()
+                .sliderThumbVisibility(model.isFluid ? .hidden : .visible)
+            } else if let neutral {
+                Slider(
+                    value: makeValueBinding(),
+                    in: range,
+                    neutralValue: neutral,
+                    label: { EmptyView() },
+                    onEditingChanged: handleEditingChanged
+                )
+                .labelsHidden()
+                .sliderThumbVisibility(model.isFluid ? .hidden : .visible)
+            } else {
+                Slider(value: makeValueBinding(), in: range, onEditingChanged: handleEditingChanged)
+                    .labelsHidden()
+                    .sliderThumbVisibility(model.isFluid ? .hidden : .visible)
+            }
+        } else {
+            Slider(value: makeValueBinding(), in: range, onEditingChanged: handleEditingChanged)
+                .labelsHidden()
+        }
+    }
+    #endif
 
     var body: some View {
         let _ = snapRev
@@ -349,7 +436,11 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             disabled: effectiveDisabled,
             vertical: decoded.vertical,
             label: decoded.label,
-            tint: decoded.tint
+            tint: decoded.tint,
+            style: decoded.style,
+            neutralValue: decoded.neutralValue,
+            tickCount: decoded.tickCount,
+            snapToTicks: decoded.snapToTicks
         )
         let rect = paintContext.rect
         let inner = paintContext.tables.contentRect(paintContext.nodeIndex, borderBox: rect)
@@ -401,7 +492,8 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         return AnyView(NvSwiftUISliderView(descriptor: desc, controller: controller).id(desc.id))
     }
 
-    /// Paints a decoded `NvSliderModel` rail, active fill, and circular thumb using `NvSliderPolicy`.
+    /// Paints a decoded `NvSliderModel` rail, active fill (supporting `neutralValue`, `tickCount`,
+    /// and thumbless `SliderStyle::Fluid`), and optional circular thumb using `NvSliderPolicy`.
     public static func draw(
         _ model: NvSliderModel,
         in rect: CGRect,
@@ -412,12 +504,50 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         let h = rect.height
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }
 
-        let frac = CGFloat(model.fraction)
+        let (spanStart, spanEnd) = model.fillSpan
+        let startF = CGFloat(spanStart)
+        let endF = CGFloat(spanEnd)
         let accent = NvSceneRenderer.color(NvColor(model.effectiveFillColor())) ?? .accentColor
         let track = NvSceneRenderer.color(NvColor(NvSliderModel.defaultTrackColor)) ?? .gray
         let thumbFill = NvSceneRenderer.color(NvColor(NvSliderModel.defaultThumbColor)) ?? .white
         let thumbStroke = NvSceneRenderer.color(NvColor(model.effectiveThumbBorderColor())) ?? .gray
 
+        if model.isFluid {
+            let thick = max(min(CGFloat(NvSliderModel.fluidRestThicknessPx), min(w, h)), 1.0)
+            let radius = thick * 0.5
+            let trackRect = model.vertical
+                ? CGRect(x: rect.midX - radius, y: rect.minY, width: thick, height: h)
+                : CGRect(x: rect.minX, y: rect.midY - radius, width: w, height: thick)
+            let capsule = Path(roundedRect: trackRect, cornerRadius: radius)
+            if !hasExplicitBackground {
+                context.fill(capsule, with: .color(track))
+            }
+            var clipped = context
+            clipped.clip(to: capsule)
+            if endF > startF {
+                let fillRect = model.vertical
+                    ? CGRect(x: trackRect.minX, y: trackRect.maxY - h * endF, width: thick, height: h * (endF - startF))
+                    : CGRect(x: trackRect.minX + w * startF, y: trackRect.minY, width: w * (endF - startF), height: thick)
+                clipped.fill(Path(fillRect), with: .color(accent))
+            }
+            if model.tickCount >= 2 {
+                let dotD = min(CGFloat(NvSliderModel.tickDiameterPx), thick * 0.55)
+                let dotR = dotD * 0.5
+                let inset = min(radius, (model.vertical ? h : w) * 0.25)
+                let usable = max(0, (model.vertical ? h : w) - inset * 2)
+                for i in 0..<Int(model.tickCount) {
+                    let tf = CGFloat(i) / CGFloat(model.tickCount - 1)
+                    let inFill = tf >= startF && tf <= endF && endF > startF
+                    let cx = model.vertical ? trackRect.midX : (trackRect.minX + inset + usable * tf)
+                    let cy = model.vertical ? (trackRect.maxY - inset - usable * tf) : trackRect.midY
+                    let color = inFill ? Color.white.opacity(0.65) : Color.black.opacity(0.35)
+                    clipped.fill(Path(ellipseIn: CGRect(x: cx - dotR, y: cy - dotR, width: dotD, height: dotD)), with: .color(color))
+                }
+            }
+            return
+        }
+
+        let frac = CGFloat(model.fraction)
         let thumbD = min(CGFloat(NvSliderModel.thumbDiameterPx), min(w, h))
         let thumbR = max(thumbD * 0.5, 1.0)
         let railThick = max(min(CGFloat(NvSliderModel.railThicknessPx), thumbD), 1.0)
@@ -429,13 +559,23 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             let railX = cx - railThick * 0.5
             let travel = max(h - thumbD, 0.0)
             let cy = rect.minY + thumbR + travel * (1.0 - frac)
-            let inactiveH = min(max(cy - rect.minY, 0.0), h)
-            if !hasExplicitBackground && inactiveH > 0 {
-                context.fill(Path(roundedRect: CGRect(x: railX, y: rect.minY, width: railThick, height: inactiveH), cornerRadius: railR), with: .color(track))
+            let yTop = endF > startF ? (rect.minY + thumbR + travel * (1.0 - endF)) : cy
+            let yBot = endF > startF ? (rect.minY + thumbR + travel * (1.0 - startF)) : cy
+            if !hasExplicitBackground {
+                let topH = min(max(yTop - rect.minY, 0.0), h)
+                if topH > 0 {
+                    context.fill(Path(roundedRect: CGRect(x: railX, y: rect.minY, width: railThick, height: topH), cornerRadius: railR), with: .color(track))
+                }
+                let botH = min(max(rect.maxY - yBot, 0.0), h)
+                if botH > 0 {
+                    context.fill(Path(roundedRect: CGRect(x: railX, y: yBot, width: railThick, height: botH), cornerRadius: railR), with: .color(track))
+                }
             }
-            let fillH = min(max(rect.maxY - cy, 0.0), h)
-            if fillH > 0 {
-                context.fill(Path(roundedRect: CGRect(x: railX, y: cy, width: railThick, height: fillH), cornerRadius: railR), with: .color(accent))
+            if endF > startF {
+                let fillH = max(0, yBot - yTop)
+                if fillH > 0 {
+                    context.fill(Path(roundedRect: CGRect(x: railX, y: yTop, width: railThick, height: fillH), cornerRadius: railR), with: .color(accent))
+                }
             }
             thumbCenter = CGPoint(x: cx, y: cy)
         } else {
@@ -443,13 +583,23 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             let railY = cy - railThick * 0.5
             let travel = max(w - thumbD, 0.0)
             let cx = rect.minX + thumbR + travel * frac
-            let inactiveW = min(max(rect.maxX - cx, 0.0), w)
-            if !hasExplicitBackground && inactiveW > 0 {
-                context.fill(Path(roundedRect: CGRect(x: cx, y: railY, width: inactiveW, height: railThick), cornerRadius: railR), with: .color(track))
+            let x0 = endF > startF ? (model.neutralValue == nil ? rect.minX : (rect.minX + thumbR + travel * startF)) : cx
+            let x1 = endF > startF ? (rect.minX + thumbR + travel * endF) : cx
+            if !hasExplicitBackground {
+                let leftW = min(max(x0 - rect.minX, 0.0), w)
+                if leftW > 0 {
+                    context.fill(Path(roundedRect: CGRect(x: rect.minX, y: railY, width: leftW, height: railThick), cornerRadius: railR), with: .color(track))
+                }
+                let rightW = min(max(rect.maxX - x1, 0.0), w)
+                if rightW > 0 {
+                    context.fill(Path(roundedRect: CGRect(x: x1, y: railY, width: rightW, height: railThick), cornerRadius: railR), with: .color(track))
+                }
             }
-            let fillW = min(max(cx - rect.minX, 0.0), w)
-            if fillW > 0 {
-                context.fill(Path(roundedRect: CGRect(x: rect.minX, y: railY, width: fillW, height: railThick), cornerRadius: railR), with: .color(accent))
+            if endF > startF {
+                let fillW = max(0, x1 - x0)
+                if fillW > 0 {
+                    context.fill(Path(roundedRect: CGRect(x: x0, y: railY, width: fillW, height: railThick), cornerRadius: railR), with: .color(accent))
+                }
             }
             thumbCenter = CGPoint(x: cx, y: cy)
         }

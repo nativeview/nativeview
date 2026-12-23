@@ -253,4 +253,71 @@ final class NvSliderOverlayComponentTests: XCTestCase {
         XCTAssertLessThan(disFill.3, 180, "disabled slider active rail uses 50% alpha muted disabled color")
         XCTAssertNotEqual(enFill.2, disFill.2)
     }
+
+    @MainActor
+    func testFluidTicksNeutralValueStretchDispatchAndFallbackPaint() throws {
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 200, height: 80))
+        let fluid = d.addNode(parent: root, rect: CGRect(x: 10, y: 10, width: 160, height: 28))
+        let disFluid = d.addNode(parent: root, rect: CGRect(x: 10, y: 44, width: 160, height: 28))
+        d.setChildren(root, [fluid, disFluid])
+
+        d.edit(NvSliderTables.Slider.key, words: NvSliderTables.Slider.words, sparse: true, defaults: NvSliderTables.Slider.defaults, fluid, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.value, Float(75).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.min, Float(0).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.max, Float(100).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.style, NvSliderTables.Values.SliderStyle.fluid.rawValue)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.neutralValue, Float(50).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.tickCount, 5)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.snapToTicks, 1)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.tint, Rgba.pack(30, 200, 90))
+        }
+        d.edit(NvSliderTables.Slider.key, words: NvSliderTables.Slider.words, sparse: true, defaults: NvSliderTables.Slider.defaults, disFluid, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.value, Float(50).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.style, NvSliderTables.Values.SliderStyle.fluid.rawValue)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.disabled, 1)
+        }
+
+        let controller = try d.makeController(surfaceId: 304, components: NvSwiftUIComponentRegistry(overlays: [NvSliderOverlayComponent()]))
+        controller.store.sync()
+
+        let sliders = controller.store.sliders()
+        XCTAssertEqual(sliders.count, 2)
+        XCTAssertTrue(sliders[0].model.isFluid)
+        XCTAssertEqual(sliders[0].model.neutralValue, 50)
+        XCTAssertEqual(sliders[0].model.tickCount, 5)
+        XCTAssertTrue(sliders[0].model.snapToTicks)
+
+        // Tick-snapping dispatch + stretch dispatch + deduplication + zero settle + disabled guard.
+        d.dispatchedBatches.removeAll()
+        let view = NvSwiftUISliderView(descriptor: sliders[0], controller: controller)
+        let disView = NvSwiftUISliderView(descriptor: sliders[1], controller: controller)
+        view.dispatchSliderEvent(.change, rawValue: 64.0)  // snaps to 75 on 5 ticks [0,25,50,75,100]
+        let stretchVal = NvSliderModel.rubberBandStretch(overscrollPx: 24)
+        view.dispatchStretch(stretchVal)
+        view.dispatchStretch(stretchVal)  // deduplicated
+        view.dispatchStretch(0)
+        disView.dispatchStretch(stretchVal)  // blocked by disabled
+
+        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
+        XCTAssertEqual(emitted.count, 3)
+        if emitted.count == 3 {
+            XCTAssertEqual(emitted[0].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.change.rawValue, p0: Float(75).bitPattern))
+            XCTAssertEqual(emitted[1].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: stretchVal.bitPattern))
+            XCTAssertEqual(emitted[2].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: Float(0).bitPattern))
+        }
+
+        // Fallback paint draws bidirectional fill [50%, 75%] (green at x=110, unfilled track at x=30) without thumb.
+        let passive = try XCTUnwrap(nvRenderScene(controller.store, width: 200, height: 80))
+        let leftUnfilled = nvPixelAt(passive, x: 40, y: 24)
+        let midFilled = nvPixelAt(passive, x: 110, y: 24)
+        XCTAssertGreaterThan(midFilled.1, 140, "bidirectional fluid fill between neutral=50 and value=75 must be green")
+        XCTAssertGreaterThan(leftUnfilled.0, 180, "track left of neutral=50 remains unfilled light track color")
+
+        // Render SwiftUI fluid + ticks + neutral view cleanly.
+        let vr = ImageRenderer(content: NvSwiftUISliderView(descriptor: sliders[0], controller: controller))
+        vr.scale = 1
+        let img = try XCTUnwrap(vr.cgImage)
+        XCTAssertGreaterThan(img.width, 0)
+        XCTAssertGreaterThan(img.height, 0)
+    }
 }

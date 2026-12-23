@@ -1,6 +1,9 @@
 #if canImport(SwiftUI)
 import NativeViewHost
 import SwiftUI
+#if canImport(UIKit) && (os(iOS) || os(visionOS))
+import UIKit
+#endif
 
 internal final class NvSliderDisplayInteraction: @unchecked Sendable {
     var lastInteractedValue: Float?
@@ -12,18 +15,21 @@ public struct NvSliderDisplayView: View {
     public nonisolated let tintOverride: Color?
     public nonisolated let onChange: (@Sendable (Float) -> Void)?
     public nonisolated let onCommit: (@Sendable (Float) -> Void)?
+    public nonisolated let onStretch: (@Sendable (Float) -> Void)?
     @State private var interaction = NvSliderDisplayInteraction()
 
     public nonisolated init(
         model: NvSliderModel,
         tintOverride: Color? = nil,
         onChange: (@Sendable (Float) -> Void)? = nil,
-        onCommit: (@Sendable (Float) -> Void)? = nil
+        onCommit: (@Sendable (Float) -> Void)? = nil,
+        onStretch: (@Sendable (Float) -> Void)? = nil
     ) {
         self.model = model
         self.tintOverride = tintOverride
         self.onChange = onChange
         self.onCommit = onCommit
+        self.onStretch = onStretch
     }
 
     @MainActor
@@ -52,6 +58,51 @@ public struct NvSliderDisplayView: View {
         interaction.lastInteractedValue = nil
     }
 
+    @ViewBuilder
+    private func swiftUISlider(range: ClosedRange<Double>, lo: Double, hi: Double) -> some View {
+        #if !os(tvOS)
+        if #available(iOS 26.0, macOS 26.0, watchOS 26.0, visionOS 26.0, *) {
+            let neutral: Double? = model.neutralValue.flatMap { $0.isFinite ? Double(min(max($0, Float(lo)), Float(hi))) : nil }
+            if model.tickCount >= 2 {
+                let count = Int(model.tickCount)
+                let tickValues = (0..<count).map { idx in lo + (hi - lo) * (Double(idx) / Double(count - 1)) }
+                Slider(
+                    value: makeValueBinding(),
+                    in: range,
+                    neutralValue: neutral,
+                    label: { EmptyView() },
+                    ticks: {
+                        SliderTickContentForEach(tickValues, id: \.self) { v in
+                            SliderTick(v)
+                        }
+                    },
+                    onEditingChanged: handleEditingChanged
+                )
+                .labelsHidden()
+                .sliderThumbVisibility(model.isFluid ? .hidden : .visible)
+            } else if let neutral {
+                Slider(
+                    value: makeValueBinding(),
+                    in: range,
+                    neutralValue: neutral,
+                    label: { EmptyView() },
+                    onEditingChanged: handleEditingChanged
+                )
+                .labelsHidden()
+                .sliderThumbVisibility(model.isFluid ? .hidden : .visible)
+            } else {
+                Slider(value: makeValueBinding(), in: range, onEditingChanged: handleEditingChanged)
+                    .labelsHidden()
+                    .sliderThumbVisibility(model.isFluid ? .hidden : .visible)
+            }
+        } else {
+            Slider(value: makeValueBinding(), in: range, onEditingChanged: handleEditingChanged)
+                .labelsHidden()
+        }
+        #else
+        ProgressView(value: Double(model.fraction), total: 1.0)
+        #endif
+    }
 
     public var body: some View {
         let (lo, hi) = model.normalizedBounds
@@ -62,9 +113,40 @@ public struct NvSliderDisplayView: View {
                 ? NvSliderModel.defaultDisabledColor.swiftUIColor
                 : model.tint.map(\.swiftUIColor)
         )
-        #if !os(tvOS)
-        let slider = Slider(value: makeValueBinding(), in: range, onEditingChanged: handleEditingChanged)
-            .labelsHidden()
+        #if os(iOS) || os(visionOS)
+        let usesUiKit = model.isFluid || model.tickCount >= 2 || model.neutralValue != nil
+        let control: AnyView = usesUiKit
+            ? AnyView(
+                NvUiKitSliderRepresentable(
+                    model: model,
+                    disabled: model.disabled || hi <= lo,
+                    tint: tint.map { UIColor($0) },
+                    onChange: { q in
+                        interaction.lastInteractedValue = q
+                        onChange?(q)
+                    },
+                    onCommit: { q in
+                        interaction.lastInteractedValue = nil
+                        onCommit?(q)
+                    },
+                    onStretch: onStretch.map { cb in { @MainActor s in cb(s) } }
+                )
+            )
+            : AnyView(
+                swiftUISlider(range: range, lo: Double(lo), hi: safeHi)
+                    .disabled(model.disabled || hi <= lo)
+                    .tint(tint)
+            )
+        let configured = control.onChange(of: model.quantizedValue) { _ in clearStaleInteraction() }
+        if model.vertical {
+            configured
+                .environment(\.layoutDirection, .leftToRight)
+                .rotationEffect(.degrees(-90))
+        } else {
+            configured
+        }
+        #elseif !os(tvOS)
+        let slider = swiftUISlider(range: range, lo: Double(lo), hi: safeHi)
             .disabled(model.disabled || hi <= lo)
             .tint(tint)
             .onChange(of: model.quantizedValue) { _ in clearStaleInteraction() }

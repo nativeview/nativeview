@@ -7,5 +7,7 @@ nv_define_apple_view_module(
   NAME slider
   SOURCES
     Plugin.mm
+    IosViews.mm
+    MacFluidView.mm
   FRAMEWORKS CoreGraphics QuartzCore
 )
