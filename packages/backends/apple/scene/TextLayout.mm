@@ -17,17 +17,12 @@ typedef NSColor NvLayoutColor;
 #else
 typedef UIColor NvLayoutColor;
 #endif
-
 namespace {
-
 constexpr size_t kMaxCachedLayouts = 4096u;
 constexpr NSUInteger kMaxCachedTextLen = 2048u;
-
-/// The fixed line height of `para` (`minimumLineHeight == maximumLineHeight`), or `0` (auto).
 CGFloat fixed_line_height(NSParagraphStyle *para) {
   return para != nil && para.maximumLineHeight > 0.0 && para.minimumLineHeight == para.maximumLineHeight
-             ? para.maximumLineHeight
-             : 0.0;
+             ? para.maximumLineHeight : 0.0;
 }
 
 /// Only explicit left alignment or natural alignment with explicit LTR writing direction is
@@ -273,11 +268,7 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
   cache.index.clear();
   cache.generation.fetch_add(1u, std::memory_order_acq_rel);
 }
-
-+ (uint64_t)cacheGeneration {
-  return shared_cache().generation.load(std::memory_order_acquire);
-}
-
++ (uint64_t)cacheGeneration { return shared_cache().generation.load(std::memory_order_acquire); }
 + (void)getCacheStatsHits:(uint64_t *)hits misses:(uint64_t *)misses entries:(NSUInteger *)entries {
   SharedLayoutCache &cache = shared_cache();
   std::lock_guard<std::mutex> lock(cache.mu);
@@ -285,18 +276,14 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
   if (misses != nullptr) *misses = cache.misses;
   if (entries != nullptr) *entries = cache.lru.size();
 }
-
 + (void)resetCacheStats {
   SharedLayoutCache &cache = shared_cache();
   std::lock_guard<std::mutex> lock(cache.mu);
   cache.hits = 0u;
   cache.misses = 0u;
 }
-
 - (void)dealloc {
-  for (LaidOutLine &entry : _lines) {
-    if (entry.line != nullptr) CFRelease(entry.line);
-  }
+  for (LaidOutLine &entry : _lines) { if (entry.line != nullptr) CFRelease(entry.line); }
 }
 
 - (instancetype)initWithText:(NSAttributedString *)text width:(CGFloat)width maxLines:(uint32_t)maxLines {
@@ -625,23 +612,34 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
                baselineOffset:(inout CGFloat *)baselineOffset
               inTextContainer:(NSTextContainer *)textContainer
                 forGlyphRange:(NSRange)glyphRange {
-  (void)lineFragmentRect; (void)lineFragmentUsedRect; (void)textContainer;
+  (void)textContainer;
   NSTextStorage *storage = layoutManager.textStorage;
   const NSRange chars = [layoutManager characterRangeForGlyphRange:glyphRange actualGlyphRange:nullptr];
   if (storage == nil || chars.length == 0u || NSMaxRange(chars) > storage.length) return NO;
   const CGFloat height =
       fixed_line_height([storage attribute:NSParagraphStyleAttributeName atIndex:chars.location effectiveRange:nullptr]);
-  if (height <= 0.0) return NO;
-  __block CGFloat baseline = 0.0;
-  [storage enumerateAttribute:NSFontAttributeName
-                       inRange:chars
-                       options:0
-                    usingBlock:^(NvPlatformFont *font, NSRange, BOOL *) {
-                      if (font == nil) return;
-                      baseline = std::max(baseline, (height - (font.ascender - font.descender)) * 0.5 + font.ascender);
-                    }];
-  if (baseline <= 0.0) return NO;
-  *baselineOffset = baseline;
+  __block CGFloat baseline = 0.0, maxAsc = 0.0, maxDesc = 0.0, maxLead = 0.0;
+  [storage enumerateAttribute:NSFontAttributeName inRange:chars options:0
+                   usingBlock:^(NvPlatformFont *font, NSRange, BOOL *) {
+                     if (font == nil) return;
+                     if (height > 0.0) {
+                       baseline = std::max(baseline, (height - (font.ascender - font.descender)) * 0.5 + font.ascender);
+                     } else {
+                       maxAsc = std::max(maxAsc, font.ascender);
+                       maxDesc = std::max(maxDesc, -font.descender);
+                       maxLead = std::max(maxLead, std::max<CGFloat>(0.0, font.leading));
+                     }
+                   }];
+  if (height > 0.0) {
+    if (baseline <= 0.0) return NO;
+    *baselineOffset = baseline;
+    return YES;
+  }
+  if (maxAsc <= 0.0) return NO;
+  const CGFloat lh = std::max<CGFloat>(maxAsc + maxDesc + maxLead, 1.0);
+  lineFragmentRect->size.height = lh;
+  lineFragmentUsedRect->size.height = lh;
+  *baselineOffset = maxAsc;
   return YES;
 }
 

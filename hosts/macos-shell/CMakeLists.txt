@@ -119,6 +119,7 @@ foreach(_entry
   external_drag:input/external_drag
   text_fit:rendering/text_fit
   text_selection:rendering/text_selection
+  text_selection_edge:rendering/text_selection_edge
   shortcuts:input/shortcuts
   press_focus:input/press_focus
   native_popover:input/native_popover
@@ -157,6 +158,7 @@ target_link_libraries(nv_macos_lottie_test PRIVATE nv::lottie_apple)
 target_link_libraries(nv_macos_particles_test PRIVATE nv::particles_apple)
 target_link_libraries(nv_macos_text_fit_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_text_selection_test PRIVATE nv::host_test_support)
+target_link_libraries(nv_macos_text_selection_edge_test PRIVATE nv::host_test_support)
 target_link_libraries(nv_macos_paint_components_test PRIVATE
   nv::gauge_apple nv::date_text_apple nv::charts_apple)
 

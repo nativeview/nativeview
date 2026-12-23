@@ -1,9 +1,8 @@
 #import "HostInternal.h"
 #if TARGET_OS_OSX
+#import <nv/apple/component_view_base.h>
 #import <nv/apple/mac_label_field.h>
 #import <nv/apple/node_press.h>
-#import <objc/runtime.h>
-static char kNvHoverIBeamKey;
 #endif
 #import <nv/apple/top_layer.h>
 
@@ -352,24 +351,6 @@ static char kNvHoverIBeamKey;
        t == NSEventTypeMouseExited);
   if (!isDragOrUp && !NSPointInRect(localPt, localBounds)) return NO;
 
-  if (t == NSEventTypeMouseMoved && inRootWindow && hitRoot.superview != nil) {
-    NSView *hit = [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]];
-    const BOOL wantIBeam = [hit isKindOfClass:[NvAppleStaticTextView class]] &&
-                           ((NvAppleStaticTextView *)hit).nvSelectable &&
-                           !nv::apple::takes_node_presses(hit);
-    const BOOL wasIBeam = objc_getAssociatedObject(self, &kNvHoverIBeamKey) != nil;
-    if (wantIBeam && !wasIBeam) {
-      objc_setAssociatedObject(self, &kNvHoverIBeamKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      [NSCursor.IBeamCursor set];
-    } else if (!wantIBeam && wasIBeam) {
-      objc_setAssociatedObject(self, &kNvHoverIBeamKey, nil, OBJC_ASSOCIATION_ASSIGN);
-      [NSCursor.arrowCursor set];
-    }
-  } else if (t == NSEventTypeMouseExited && objc_getAssociatedObject(self, &kNvHoverIBeamKey) != nil) {
-    objc_setAssociatedObject(self, &kNvHoverIBeamKey, nil, OBJC_ASSOCIATION_ASSIGN);
-    [NSCursor.arrowCursor set];
-  }
-
   // Suppress trigger-click bounce when `NSPopoverBehaviorTransient` just dismissed on this anchor.
   if (inRootWindow && t == NSEventTypeLeftMouseUp && _suppressPopoverClickUp) {
     _suppressPopoverClickUp = NO;
@@ -389,16 +370,30 @@ static char kNvHoverIBeamKey;
     }
   }
 
-  // Let native pointer-owning controls (e.g. sliders, segmented controls, color wells) handle
-  // `LeftMouseDown` directly; run `pressTopLayerAtPoint:hitView:` first if an overlay is open.
+  // Dismiss any active window-shared text selection editor on mouse-down outside it (preserving
+  // `keep_focus_on_press` toolbars and letting focusable views transition responder atomically).
+  if ((t == NSEventTypeLeftMouseDown || t == NSEventTypeRightMouseDown || t == NSEventTypeOtherMouseDown) &&
+      hitRoot.superview != nil && hitRoot.window != nil &&
+      nv_apple_is_selection_editor(hitRoot.window.firstResponder)) {
+    NSView *hit = [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]];
+    const BOOL isSelectableTarget = [hit isKindOfClass:[NvAppleStaticTextView class]] &&
+                                    ((NvAppleStaticTextView *)hit).nvSelectable &&
+                                    ((NvAppleStaticTextView *)hit).stringValue.length > 0u;
+    if (!isSelectableTarget && !nv_apple_is_selection_editor(hit) && ![hit acceptsFirstResponder]) {
+      BOOL keepFocus = NO;
+      for (NSView *v = hit; v != nil; v = v.superview) {
+        if ([v isKindOfClass:[NvAppleContainerView class]] && ((NvAppleContainerView *)v).nvKeepFocusOnPress) {
+          keepFocus = YES;
+          break;
+        }
+      }
+      if (!keepFocus) nv_apple_dismiss_selection_editor(hitRoot.window);
+    }
+  }
+  // Let native pointer-owning controls (e.g. sliders, segmented controls, color wells, selectable text)
+  // handle `LeftMouseDown` directly; run `pressTopLayerAtPoint:hitView:` first if an overlay is open.
   if (t == NSEventTypeLeftMouseDown && hitRoot.superview != nil) {
     NSView *hit = [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]];
-    if (hitRoot.window != nil && ![hit isKindOfClass:[NvAppleStaticTextView class]] &&
-        ![hit isKindOfClass:[NSTextView class]] &&
-        [hitRoot.window.firstResponder isKindOfClass:[NSTextView class]] &&
-        !((NSTextView *)hitRoot.window.firstResponder).isEditable) {
-      [hitRoot.window makeFirstResponder:nil];
-    }
     if (nv::apple::owns_native_pointer(hit)) {
       if (inRootWindow && ![_reconciler topLayer].empty() && [self pressTopLayerAtPoint:p hitView:hit]) return YES;
       return NO;

@@ -105,7 +105,7 @@ void test_at_rest_and_decline() {
   CHECK(!vStatic.acceptsFirstResponder && !vStatic.canBecomeKeyView);
   CHECK(!vEmpty.acceptsFirstResponder && !vEmpty.canBecomeKeyView);
   CHECK([vStatic hitTest:NSMakePoint(20, 20)] == nil);
-  CHECK([vEmpty hitTest:NSMakePoint(20, 60)] == vEmpty);
+  CHECK([vEmpty hitTest:NSMakePoint(20, 60)] == nil);  // empty selectable text does not block clicks beneath it
   CHECK([vStatic nvBeginTextSelection] == nil);
   CHECK([vEmpty nvBeginTextSelection] == nil);
 
