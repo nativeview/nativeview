@@ -33,7 +33,7 @@ function loadRuntime() {
   };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
-  for (const part of ["core", "pointer", "runs", "casts", "text", "heap", "host", "hmap", "linear"]) {
+  for (const part of ["core", "pointer", "runs", "casts", "text", "heap", "host", "hmap", "linear", "linear_views"]) {
     const src = fs.readFileSync(path.join(dir, `${part}.js`), "utf8");
     vm.runInContext(src, ctx, { filename: `${part}.js` });
   }

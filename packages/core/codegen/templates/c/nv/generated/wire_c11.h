@@ -619,13 +619,7 @@ static inline bool nv_c11_writer_write_len_max(NvC11WireWriter* w, size_t n, siz
     w->failed = true;
     return false;
   }
-#if SIZE_MAX > UINT32_MAX
-  if (n > (size_t)UINT32_MAX) {
-    w->failed = true;
-    return false;
-  }
-#endif
-  return nv_c11_writer_write_u32(w, (uint32_t)n);
+  return nv_c11_writer_write_len(w, n);
 }
 
 static inline bool nv_c11_writer_write_bytes(NvC11WireWriter* w, NvC11BytesView bytes) {

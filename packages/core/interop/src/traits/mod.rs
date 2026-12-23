@@ -13,6 +13,7 @@ mod chrome;
 mod display;
 mod environment;
 mod host;
+mod keys;
 mod platform;
 #[cfg(feature = "reactive")]
 pub mod reactive;
