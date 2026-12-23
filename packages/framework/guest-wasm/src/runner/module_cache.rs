@@ -69,17 +69,6 @@ impl<K: Eq + Hash + Clone, V> LockedModuleLru<K, V> {
     /// Returns a cached value for `key`, or invokes `build` outside the lock and inserts the
     /// result using double-checked locking (dropping any racing duplicate or evicted entry outside
     /// the lock).
-    #[cfg_attr(
-        not(any(
-            feature = "engine-wasmi",
-            all(
-                feature = "engine-jsc",
-                target_vendor = "apple",
-                not(target_os = "watchos")
-            )
-        )),
-        allow(dead_code)
-    )]
     pub(crate) fn get_or_try_insert<E>(
         &self,
         key: K,
@@ -107,7 +96,6 @@ impl<K: Eq + Hash + Clone, V> LockedModuleLru<K, V> {
 
     /// Drops all cached entries (releasing values outside the lock).
     #[cfg(test)]
-    #[cfg_attr(not(feature = "engine-wasmtime"), allow(dead_code))]
     pub(crate) fn clear(&self) {
         let mut drained = Vec::new();
         if let Some(mutex) = self.inner.get() {
@@ -115,5 +103,66 @@ impl<K: Eq + Hash + Clone, V> LockedModuleLru<K, V> {
             guard.drain_where(|_, _| false, &mut drained);
         }
         drop(drained);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::LockedModuleLru;
+
+    static CACHE: LockedModuleLru<u32, Probe> = LockedModuleLru::new(2);
+    static DROPS: AtomicU32 = AtomicU32::new(0);
+    static DROPS_UNDER_LOCK: AtomicU32 = AtomicU32::new(0);
+
+    /// Records whether the cache lock is free whenever a value is dropped.
+    #[derive(Clone)]
+    struct Probe(u32);
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            DROPS.fetch_add(1, Ordering::Relaxed);
+            if CACHE.inner.get().is_some_and(|m| m.try_lock().is_err()) {
+                DROPS_UNDER_LOCK.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    #[track_caller]
+    fn drops_outside_lock(expected: u32, f: impl FnOnce()) {
+        let before = DROPS.load(Ordering::Relaxed);
+        f();
+        assert_eq!(DROPS.load(Ordering::Relaxed) - before, expected, "drop count");
+        assert_eq!(DROPS_UNDER_LOCK.load(Ordering::Relaxed), 0, "value dropped under the lock");
+    }
+
+    /// One test, because every case shares the static cache a `Drop` impl can reach.
+    #[test]
+    fn values_drop_outside_the_lock_on_every_path() {
+        let build = |v: u32| move || Ok::<_, ()>(Probe(v));
+        drops_outside_lock(0, || CACHE.insert(1, Probe(10)));
+        drops_outside_lock(1, || CACHE.insert(1, Probe(11))); // replaced
+        CACHE.insert(2, Probe(20));
+        drops_outside_lock(1, || CACHE.insert(3, Probe(30))); // evicts 1
+        assert!(CACHE.get(&1).is_none());
+        drops_outside_lock(1, || CACHE.remove(&2));
+
+        // Fills the free slot, then evicts 3; each call also drops the handle it returned.
+        drops_outside_lock(1, || drop(CACHE.get_or_try_insert(4, build(40))));
+        drops_outside_lock(2, || drop(CACHE.get_or_try_insert(5, build(50))));
+        assert!(CACHE.get(&3).is_none());
+
+        // A racing insert during `build` wins; the duplicate is dropped.
+        drops_outside_lock(3, || {
+            let won = CACHE.get_or_try_insert(6, || {
+                CACHE.insert(6, Probe(60)); // evicts 4
+                Ok::<_, ()>(Probe(61))
+            });
+            assert_eq!(won.unwrap().0, 60);
+        });
+        assert!(CACHE.get_or_try_insert(7, || Err::<Probe, _>("failed")).is_err());
+        assert!(CACHE.get(&7).is_none(), "a failed build is not cached");
+        drops_outside_lock(2, || CACHE.clear());
     }
 }

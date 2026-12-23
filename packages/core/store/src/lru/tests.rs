@@ -134,6 +134,21 @@ fn put_get_pop_lru_iter_lru_drain_where_and_clone() {
 }
 
 #[test]
+fn bounded_zero_keeps_one_entry_and_only_limits_count_as_evictions() {
+    let mut lru: SlabLru<u32, u32> = SlabLru::bounded(0);
+    assert_eq!(lru.max_entries(), 1);
+    assert_eq!(lru.put(1, 10), None);
+    assert_eq!(lru.put(1, 11), Some((1, 10)), "overwrite must not evict itself");
+    assert_eq!(lru.evictions(), 0);
+    assert_eq!(lru.put(2, 20), Some((1, 11)));
+    assert_eq!(lru.evictions(), 1);
+    assert_eq!(lru.pop_lru(), Some((2, 20)));
+    assert_eq!(lru.pop_lru(), None);
+    assert_eq!(lru.evictions(), 1, "an explicit pop is not an eviction");
+    assert_eq!((lru.len(), lru.live_bytes()), (0, 0));
+}
+
+#[test]
 fn max_bytes_usize_max_evicts_without_overflow_and_keeps_exact_byte_sum() {
     let mut lru: SlabLru<u32, u32> = SlabLru::new(usize::MAX, usize::MAX);
     assert_eq!(lru.max_entries(), MAX_VALID_ENTRIES);

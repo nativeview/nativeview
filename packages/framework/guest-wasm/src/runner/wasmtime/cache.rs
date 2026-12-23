@@ -201,14 +201,10 @@ pub(crate) fn compile_or_cached_module(
 
     // 3. Cold miss: serve immediately via Tier-1 (`OptLevel::None`) without blocking on
     //    `OptLevel::Speed` or `.cwasm` disk I/O.
-    let module = if let Some(cached_fast) = FAST_CACHE.get(&key) {
-        cached_fast
-    } else {
-        let compiled = Module::new(fast_cold_engine(), wasm_bytes)
-            .map_err(|e| GuestLoadError::Compile(e.to_string()))?;
-        FAST_CACHE.insert(key, compiled.clone());
-        compiled
-    };
+    let module = FAST_CACHE.get_or_try_insert(key, || {
+        Module::new(fast_cold_engine(), wasm_bytes)
+            .map_err(|e| GuestLoadError::Compile(e.to_string()))
+    })?;
 
     if let Some((path, compat_hex)) = cwasm_target {
         enqueue_background_aot(key, wasm_bytes, path, compat_hex.to_owned());

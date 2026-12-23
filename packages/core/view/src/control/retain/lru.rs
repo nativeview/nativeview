@@ -42,13 +42,15 @@ impl<K: Eq + Hash + Clone, V> LruMap<K, V> {
 
     /// Inserts `value` as the newest entry (replacing and returning any previous value of `key`).
     pub(super) fn insert(&mut self, key: K, value: V, pinned: bool) -> Option<V> {
-        let previous = self.remove(&key);
-        if pinned {
-            self.pinned.put(key, value);
+        // Only the other partition needs a removal: `put` overwrites in place, without re-cloning
+        // the key, and both partitions are unbounded, so it returns nothing but `key`'s old entry.
+        let (target, other) = if pinned {
+            (&mut self.pinned, &mut self.unpinned)
         } else {
-            self.unpinned.put(key, value);
-        }
-        previous
+            (&mut self.unpinned, &mut self.pinned)
+        };
+        let moved = other.remove(&key);
+        moved.or(target.put(key, value).map(|(_, previous)| previous))
     }
 
     #[inline]
@@ -101,6 +103,27 @@ mod tests {
         assert_eq!(m.pop_oldest(), None, "pinned entries never pop");
         assert_eq!(m.len(), 1);
         assert_eq!(m.remove(&9), Some(90));
+        assert_eq!(m.len(), 0);
+    }
+
+    #[test]
+    fn reinserting_moves_a_key_between_partitions() {
+        let mut m = LruMap::new();
+        assert_eq!(m.insert(1u32, 10, false), None);
+        assert_eq!(m.insert(2, 20, true), None);
+        // Unpinned -> pinned: never popped again, and held once.
+        assert_eq!(m.insert(1, 11, true), Some(10));
+        assert_eq!((m.len(), m.unpinned()), (2, 0));
+        assert_eq!(m.pop_oldest(), None);
+        // Pinned -> unpinned, then overwritten in place.
+        assert_eq!(m.insert(2, 21, false), Some(20));
+        assert_eq!(m.insert(2, 22, false), Some(21));
+        assert_eq!((m.len(), m.unpinned()), (2, 1));
+        assert_eq!(m.get(&2), Some(&22));
+        assert_eq!(m.pop_oldest(), Some((2, 22)));
+        // Pinned overwritten in place.
+        assert_eq!(m.insert(1, 12, true), Some(11));
+        assert_eq!(m.remove(&1), Some(12));
         assert_eq!(m.len(), 0);
     }
 

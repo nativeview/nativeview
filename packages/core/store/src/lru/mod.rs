@@ -51,7 +51,8 @@ where
         Self::with_initial_capacity(max_entries, max_bytes, 0)
     }
 
-    /// Creates an empty entry-count-bounded [`SlabLru`] (`max_bytes = usize::MAX`).
+    /// Creates an empty entry-count-bounded [`SlabLru`] (`max_entries` clamped to `>= 1`,
+    /// `max_bytes = usize::MAX`).
     pub fn bounded(max_entries: usize) -> Self {
         Self::bounded_with_hasher(max_entries, RandomState::new())
     }
@@ -72,7 +73,8 @@ where
     K: Eq + Hash + Clone,
     S: BuildHasher,
 {
-    /// Creates an empty entry-count-bounded [`SlabLru`] with an explicit `BuildHasher`.
+    /// Creates an empty entry-count-bounded [`SlabLru`] with an explicit `BuildHasher`
+    /// (`max_entries` clamped to `>= 1`).
     pub fn bounded_with_hasher(max_entries: usize, hash_builder: S) -> Self {
         Self::with_initial_capacity_and_hasher(max_entries, usize::MAX, 0, hash_builder)
     }
@@ -388,9 +390,10 @@ where
     }
 
     /// Removes and returns the least-recently-used `(key, value)` pair in O(1), or `None` if empty.
+    /// Like [`Self::remove`], this does not count as an eviction.
     #[inline]
     pub fn pop_lru(&mut self) -> Option<(K, V)> {
-        self.evict_tail_kv().map(|(_, k, v)| (k, v))
+        self.remove_tail().map(|(_, k, v)| (k, v))
     }
 
     /// Evicts LRU tail entries until `self.live_bytes <= target_bytes`, returning evicted count.
@@ -533,13 +536,18 @@ where
     }
 
     fn evict_tail_kv(&mut self) -> Option<(u32, K, V)> {
-        let tail_idx = self.tail;
-        if tail_idx == NONE {
+        let evicted = self.remove_tail()?;
+        self.evictions = self.evictions.saturating_add(1);
+        Some(evicted)
+    }
+
+    fn remove_tail(&mut self) -> Option<(u32, K, V)> {
+        let idx = self.tail;
+        if idx == NONE {
             return None;
         }
-        let old = self.remove_slot(tail_idx)?;
-        self.evictions = self.evictions.saturating_add(1);
-        Some((tail_idx, old.key, old.value))
+        let old = self.remove_slot(idx)?;
+        Some((idx, old.key, old.value))
     }
 
     #[inline]
