@@ -50,6 +50,7 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
     container.nvFocusHost = ctx.host;
     container.nvContextMenuTarget = target;
     container.wantsLayer = YES;
+    target.anchorView = container;
     return container;
 #elif TARGET_OS_TV
     NvTvContextMenuTarget *target = [[NvTvContextMenuTarget alloc] initWithHost:ctx.host nodeId:ctx.node_id];
@@ -76,6 +77,7 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
     container.tag = static_cast<NSInteger>(ctx.node_id);
     container.userInteractionEnabled = YES;
     UIContextMenuInteraction *interaction = [[UIContextMenuInteraction alloc] initWithDelegate:delegate];
+    delegate.interaction = interaction;
     [container addInteraction:interaction];
     interactions_[ctx.node_id] = interaction;
     return container;
@@ -110,16 +112,21 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
           ctx.resources(def_res, NV_TABLE_CONTEXT_MENU_DEFERRED_RESOLUTION_RESOURCE_KIND), deferred);
     }
 
+    const uint32_t dismiss_rev = row.opt_u32(NV_TABLE_CONTEXT_MENU_DISMISS_REVISION).value_or(0u);
+
 #if TARGET_OS_OSX
     if (const auto it = targets_.find(ctx.node_id); it != targets_.end()) {
       NvMacContextMenuTarget *target = it->second;
       target.host = ctx.host;
+      target.anchorView = view;
       target.nodeId = ctx.node_id;
       target.interactive = interactive ? YES : NO;
       target->spec_ = std::move(spec);
       const bool defChanged = !(target->deferred_ == deferred);
       target->deferred_ = std::move(deferred);
       if (defChanged) [target applyDeferredResolutionsLive];
+      [target syncDismissRevision:dismiss_rev];
+      if (!interactive) [target dismissActiveMenu];
     }
     if ([view isKindOfClass:[NvMacContextMenuContainerView class]]) {
       NvMacContextMenuContainerView *c = (NvMacContextMenuContainerView *)view;
@@ -137,6 +144,7 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
       const bool defChanged = !(target->deferred_ == deferred);
       target->deferred_ = std::move(deferred);
       if (defChanged) [target resolvePendingDeferredElements];
+      [target syncDismissRevision:dismiss_rev];
     }
     if ([view isKindOfClass:[NvAppleContainerView class]]) {
       NvAppleContainerView *c = (NvAppleContainerView *)view;
@@ -155,6 +163,8 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
       const bool defChanged = !(delegate->deferred_ == deferred);
       delegate->deferred_ = std::move(deferred);
       if (defChanged) [delegate resolvePendingDeferredElements];
+      [delegate syncDismissRevision:dismiss_rev];
+      if (!interactive) [delegate dismissActiveMenu];
     }
     if ([view isKindOfClass:[NvAppleContainerView class]]) {
       NvAppleContainerView *c = (NvAppleContainerView *)view;
@@ -168,6 +178,7 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
     (void)interactive;
     (void)spec;
     (void)deferred;
+    (void)dismiss_rev;
 #endif
   }
 
@@ -194,13 +205,13 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
       targets_.erase(it);
     }
 #elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
-    if (const auto iit = interactions_.find(node_id); iit != interactions_.end()) {
-      [view removeInteraction:iit->second];
-      interactions_.erase(iit);
-    }
     if (const auto it = delegates_.find(node_id); it != delegates_.end()) {
       [it->second invalidate];
       delegates_.erase(it);
+    }
+    if (const auto iit = interactions_.find(node_id); iit != interactions_.end()) {
+      [view removeInteraction:iit->second];
+      interactions_.erase(iit);
     }
 #else
     (void)view;
@@ -220,12 +231,12 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
     for (auto &[_, t] : targets_) [t invalidate];
     targets_.clear();
 #elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
+    for (auto &[_, d] : delegates_) [d invalidate];
+    delegates_.clear();
     for (auto &[_, interaction] : interactions_) {
       if (interaction.view != nil) [interaction.view removeInteraction:interaction];
     }
     interactions_.clear();
-    for (auto &[_, d] : delegates_) [d invalidate];
-    delegates_.clear();
 #endif
   }
 

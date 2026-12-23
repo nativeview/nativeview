@@ -10,6 +10,7 @@ nv_define_apple_view_module(
     Plugin.mm
     Mac.mm
     Ios.mm
+    IosOverlay.mm
     Tv.mm
   FRAMEWORKS CoreGraphics QuartzCore
 )

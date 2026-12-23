@@ -298,6 +298,7 @@ public struct NvWatchContextMenuModifier: ViewModifier {
     public let disabled: Bool
     public let title: String
     public let items: [NvContextMenuItem]
+    public let dismissRevision: UInt32
     public let onAction: (@Sendable (UInt32) -> Void)?
     public let onDeferredRequest: (@Sendable (UInt32) -> Void)?
     public let onWillOpen: (@Sendable () -> Void)?
@@ -307,11 +308,13 @@ public struct NvWatchContextMenuModifier: ViewModifier {
 
     @State private var isPresented = false
     @State private var navPath: [NvContextMenuSubmenuRoute] = []
+    @State private var lastDismissRevision: UInt32?
 
     public init(
         disabled: Bool,
         title: String,
         items: [NvContextMenuItem],
+        dismissRevision: UInt32 = 0,
         onAction: (@Sendable (UInt32) -> Void)? = nil,
         onDeferredRequest: (@Sendable (UInt32) -> Void)? = nil,
         onWillOpen: (@Sendable () -> Void)? = nil,
@@ -322,6 +325,7 @@ public struct NvWatchContextMenuModifier: ViewModifier {
         self.disabled = disabled
         self.title = title
         self.items = items
+        self.dismissRevision = dismissRevision
         self.onAction = onAction
         self.onDeferredRequest = onDeferredRequest
         self.onWillOpen = onWillOpen
@@ -389,6 +393,16 @@ public struct NvWatchContextMenuModifier: ViewModifier {
             .task(id: interactive) {
                 if !interactive && isPresented {
                     isPresented = false
+                }
+            }
+            .task(id: dismissRevision) {
+                if let prev = lastDismissRevision {
+                    if dismissRevision > prev && isPresented {
+                        isPresented = false
+                    }
+                    lastDismissRevision = dismissRevision
+                } else {
+                    lastDismissRevision = dismissRevision
                 }
             }
     }

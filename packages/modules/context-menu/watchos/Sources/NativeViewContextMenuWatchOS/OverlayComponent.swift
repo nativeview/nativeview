@@ -18,6 +18,10 @@ public struct NvContextMenuDescriptor: Identifiable, Equatable, Sendable {
     public let accessibilityLabel: String
     public let accessibilityHidden: Bool
 
+    public var dismissRevision: UInt32 { model.dismissRevision }
+    public var accessories: [NvContextMenuAccessory] { model.spec.accessories }
+    public var preview: NvContextMenuPreviewConfig? { model.spec.preview }
+
     public init(
         id: NodeId,
         frame: CGRect,
@@ -58,23 +62,30 @@ struct NvContextMenuEvents {
     }
 }
 
-/// The SwiftUI preview card of a target whose spec asks for one (`ContextMenuSpec::preview`).
+/// SwiftUI preview card rendered when a context menu spec declares a `PreviewConfig`.
 struct NvContextMenuPreviewCard: View {
     let title: String
+    let label: String
     let config: NvContextMenuPreviewConfig
 
     var body: some View {
         let radius = config.borderRadius >= 0
             ? CGFloat(config.borderRadius)
             : CGFloat(NvContextMenuModel.previewDefaultRadiusPx)
+        let width: CGFloat? = config.width > 0 ? CGFloat(config.width) : nil
+        let height: CGFloat? = config.height > 0 ? CGFloat(config.height) : nil
+        let displayTitle = !title.isEmpty ? title : label
         RoundedRectangle(cornerRadius: radius)
             .fill(.regularMaterial)
             .overlay {
-                if !title.isEmpty {
-                    Text(title).font(.headline).padding()
+                if !displayTitle.isEmpty {
+                    Text(displayTitle)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .padding()
                 }
             }
-            .frame(width: CGFloat(config.width), height: CGFloat(config.height))
+            .frame(width: width, height: height)
     }
 }
 
@@ -94,7 +105,10 @@ internal struct NvSwiftUIContextMenuOverlayView: View {
             .modifier(NvContextMenuAttachmentModifier(
                 disabled: descriptor.isDisabled || resolved.isEmpty,
                 title: descriptor.model.spec.title,
+                label: descriptor.accessibilityLabel,
                 items: resolved,
+                preview: descriptor.model.spec.preview,
+                dismissRevision: descriptor.model.dismissRevision,
                 onAction: { id in Task { @MainActor in if enabled { events.send(.action, id) } } },
                 onDeferredRequest: { id in Task { @MainActor in if enabled { events.send(.deferredRequest, id) } } },
                 onLifecycle: { event in Task { @MainActor in events.send(event) } }
@@ -111,11 +125,15 @@ internal struct NvSwiftUIContextMenuOverlayView: View {
     }
 }
 
-/// Pure SwiftUI / watchOS context menu attachment (long-press sheet on watchOS, `.contextMenu` on host tests).
+/// Pure SwiftUI / watchOS context menu attachment (long-press sheet on watchOS with programmatic
+/// `dismissRevision` support; `.contextMenu` with optional preview on host tests).
 private struct NvContextMenuAttachmentModifier: ViewModifier {
     let disabled: Bool
     let title: String
+    let label: String
     let items: [NvContextMenuItem]
+    let preview: NvContextMenuPreviewConfig?
+    let dismissRevision: UInt32
     let onAction: @Sendable (UInt32) -> Void
     let onDeferredRequest: @Sendable (UInt32) -> Void
     let onLifecycle: @Sendable (NvContextMenuTables.ContextMenu.Event) -> Void
@@ -126,6 +144,7 @@ private struct NvContextMenuAttachmentModifier: ViewModifier {
             disabled: disabled,
             title: title,
             items: items,
+            dismissRevision: dismissRevision,
             onAction: onAction,
             onDeferredRequest: onDeferredRequest,
             onWillOpen: { onLifecycle(.willOpen) },
@@ -136,6 +155,12 @@ private struct NvContextMenuAttachmentModifier: ViewModifier {
         #else
         if disabled {
             content
+        } else if let preview {
+            content.contextMenu {
+                NvContextMenuItemsBuilder(items: items, onAction: onAction, onDeferredRequest: onDeferredRequest)
+            } preview: {
+                NvContextMenuPreviewCard(title: title, label: label, config: preview)
+            }
         } else {
             content.contextMenu {
                 NvContextMenuItemsBuilder(items: items, onAction: onAction, onDeferredRequest: onDeferredRequest)

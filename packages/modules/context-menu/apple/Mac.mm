@@ -3,8 +3,114 @@
 #if TARGET_OS_OSX
 
 #include <unordered_set>
+#include <vector>
 
-@implementation NvMacContextMenuTarget
+@interface NvMacContextMenuAccessoryPanel : NSPanel
+@end
+
+@implementation NvMacContextMenuAccessoryPanel
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+@interface NvMacContextMenuAccessoryContentView : NSView
+@end
+
+@implementation NvMacContextMenuAccessoryContentView
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstMouse:(nullable NSEvent *)event {
+  (void)event;
+  return YES;
+}
+@end
+
+namespace {
+
+struct MountedNsViewRecord {
+  uint32_t node_id = 0u;
+  __weak NSView *view = nil;
+  __weak NSView *original_superview = nil;
+  NSUInteger original_index = 0u;
+  NSRect original_frame = NSZeroRect;
+  BOOL original_hidden = NO;
+  CGFloat original_alpha_value = 1.0;
+  float original_layer_opacity = 1.0f;
+  BOOL had_layer = NO;
+  BOOL original_nv_pointer_events_none = NO;
+  BOOL was_nv_container = NO;
+  NSAutoresizingMaskOptions original_autoresizing = NSViewNotSizable;
+  NvMacContextMenuAccessoryPanel *panel = nil;
+};
+
+MountedNsViewRecord capture_ns_view_record(uint32_t node_id, NSView *view) {
+  MountedNsViewRecord rec{};
+  rec.node_id = node_id;
+  rec.view = view;
+  rec.original_superview = view.superview;
+  if (view.superview != nil) {
+    const NSUInteger idx = [view.superview.subviews indexOfObjectIdenticalTo:view];
+    rec.original_index = (idx == NSNotFound) ? view.superview.subviews.count : idx;
+  }
+  rec.original_frame = view.frame;
+  rec.original_hidden = view.hidden;
+  rec.original_alpha_value = view.alphaValue;
+  rec.had_layer = (view.layer != nil);
+  rec.original_layer_opacity = view.layer != nil ? view.layer.opacity : 1.0f;
+  rec.original_autoresizing = view.autoresizingMask;
+  if ([view isKindOfClass:[NvAppleContainerView class]]) {
+    rec.was_nv_container = YES;
+    rec.original_nv_pointer_events_none = ((NvAppleContainerView *)view).nvPointerEventsNone;
+  }
+  return rec;
+}
+
+void restore_ns_view_record(MountedNsViewRecord &rec) {
+  if (rec.panel != nil) {
+    [rec.panel orderOut:nil];
+  }
+  NSView *v = rec.view;
+  if (v != nil) {
+    NSView *origSuper = rec.original_superview;
+    if (v.superview != origSuper) {
+      [v removeFromSuperview];
+      if (origSuper != nil) {
+        NSArray<NSView *> *subs = origSuper.subviews;
+        if (rec.original_index < subs.count) {
+          [origSuper addSubview:v positioned:NSWindowBelow relativeTo:subs[rec.original_index]];
+        } else {
+          [origSuper addSubview:v];
+        }
+      }
+    }
+    v.autoresizingMask = rec.original_autoresizing;
+    v.frame = rec.original_frame;
+    v.hidden = rec.original_hidden;
+    v.alphaValue = rec.original_alpha_value;
+    if (rec.had_layer && v.layer != nil) {
+      v.layer.opacity = rec.original_layer_opacity;
+    }
+    if (rec.was_nv_container && [v isKindOfClass:[NvAppleContainerView class]]) {
+      ((NvAppleContainerView *)v).nvPointerEventsNone = rec.original_nv_pointer_events_none;
+    }
+  }
+  rec.panel = nil;
+}
+
+CGRect appkit_screen_rect_to_top_down(NSRect r, CGFloat screen_max_y) noexcept {
+  return CGRectMake(r.origin.x, screen_max_y - NSMaxY(r), r.size.width, r.size.height);
+}
+
+NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
+  return NSMakeRect(r.origin.x, screen_max_y - (r.origin.y + r.size.height), r.size.width, r.size.height);
+}
+
+}  // namespace
+
+@implementation NvMacContextMenuTarget {
+  std::vector<MountedNsViewRecord> mountedAccessories_;
+  uint32_t lastDismissRevision_;
+  BOOL hasDismissRevision_;
+}
 
 - (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId {
   if ((self = [super init])) {
@@ -12,16 +118,61 @@
     _nodeId = nodeId;
     _interactive = YES;
     _deferredPlaceholders = [NSMutableDictionary dictionary];
+    lastDismissRevision_ = 0u;
+    hasDismissRevision_ = NO;
   }
   return self;
 }
 
+- (void)dealloc {
+  [self _restoreAccessoriesNow];
+}
+
+- (NSUInteger)mountedAccessoryPanelCount {
+  return mountedAccessories_.size();
+}
+
+- (void)_restoreAccessoriesNow {
+  for (auto &rec : mountedAccessories_) {
+    restore_ns_view_record(rec);
+  }
+  mountedAccessories_.clear();
+}
+
+- (void)syncDismissRevision:(uint32_t)revision {
+  if (!hasDismissRevision_) {
+    hasDismissRevision_ = YES;
+    lastDismissRevision_ = revision;
+    return;
+  }
+  if (revision > lastDismissRevision_) {
+    lastDismissRevision_ = revision;
+    [self dismissActiveMenu];
+  } else if (revision < lastDismissRevision_) {
+    lastDismissRevision_ = revision;
+  }
+}
+
+- (void)dismissActiveMenu {
+  [self _restoreAccessoriesNow];
+  NSMenu *menu = self.activeMenu;
+  if (menu != nil) {
+    [menu cancelTracking];
+  }
+}
+
 - (void)invalidate {
   _host = nil;
+  _anchorView = nil;
   _nodeId = 0u;
   _interactive = NO;
-  _activeMenu.delegate = nil;
+  [self _restoreAccessoriesNow];
+  NSMenu *menu = _activeMenu;
   _activeMenu = nil;
+  menu.delegate = nil;
+  if (menu != nil) {
+    [menu cancelTracking];
+  }
   [_deferredPlaceholders removeAllObjects];
   spec_ = {};
   deferred_ = {};
@@ -201,13 +352,125 @@
   }
 }
 
+- (void)_mountAccessoryPanelsForMenu:(NSMenu *)menu {
+  [self _restoreAccessoriesNow];
+  if (spec_.accessories.empty() || self.host == nil) return;
+
+  NSView *anchor = self.anchorView;
+  NSScreen *screen = anchor.window.screen ?: [NSScreen mainScreen] ?: NSScreen.screens.firstObject;
+  const NSRect screenFrame = screen != nil ? screen.frame : NSMakeRect(0.0, 0.0, 1440.0, 900.0);
+  const NSRect visibleFrame = screen != nil ? screen.visibleFrame : screenFrame;
+  const CGFloat screenMaxY = NSMaxY(screenFrame);
+  const CGRect safeBounds = CGRectInset(appkit_screen_rect_to_top_down(visibleFrame, screenMaxY),
+                                        nv::context_menu::apple::kAccessoryMargin,
+                                        nv::context_menu::apple::kAccessoryMargin);
+
+  // Estimate the open NSMenu bounding box in top-down screen coordinates anchored at the click point.
+  const NSSize menuSize = menu.size;
+  const CGFloat estW = menuSize.width > 1.0 ? menuSize.width : static_cast<CGFloat>(NV_CONTEXT_MENU_MIN_WIDTH_PX);
+  const CGFloat estH = menuSize.height > 1.0
+                           ? menuSize.height
+                           : std::clamp(static_cast<CGFloat>(std::max<NSInteger>(menu.numberOfItems, 1)) *
+                                                static_cast<CGFloat>(NV_CONTEXT_MENU_ITEM_HEIGHT_PX) + 12.0,
+                                        44.0, 360.0);
+
+  CGRect targetRectTopDown = CGRectZero;
+  if (anchor != nil && anchor.window != nil) {
+    const NSRect inWin = [anchor convertRect:anchor.bounds toView:nil];
+    const NSRect inScreen = [anchor.window convertRectToScreen:inWin];
+    targetRectTopDown = appkit_screen_rect_to_top_down(inScreen, screenMaxY);
+  }
+
+  CGPoint clickTopDown = CGPointZero;
+  if (self.hasLastClickScreenPoint) {
+    clickTopDown = CGPointMake(self.lastClickScreenPoint.x, screenMaxY - self.lastClickScreenPoint.y);
+  } else if (targetRectTopDown.size.width > 0.0 || targetRectTopDown.size.height > 0.0) {
+    clickTopDown = CGPointMake(CGRectGetMidX(targetRectTopDown) - estW * 0.5, CGRectGetMinY(targetRectTopDown));
+  } else {
+    const NSPoint mouse = [NSEvent mouseLocation];
+    clickTopDown = CGPointMake(mouse.x, screenMaxY - mouse.y);
+  }
+
+  const CGRect menuRectTopDown = nv::context_menu::apple::clamp_rect_to_bounds(
+      CGRectMake(clickTopDown.x, clickTopDown.y, estW, estH), safeBounds);
+  const CGRect previewRectTopDown =
+      (targetRectTopDown.size.width > 0.0 && targetRectTopDown.size.height > 0.0) ? targetRectTopDown : menuRectTopDown;
+  const bool isRtl = (anchor != nil && anchor.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft);
+
+  std::vector<nv::context_menu::MenuAccessory> activeSpecs;
+  std::vector<CGSize> activeSizes;
+  std::vector<NSView *> activeViews;
+  std::unordered_set<uint32_t> seenNodes;
+
+  for (const auto &acc : spec_.accessories) {
+    if (acc.node_id == 0u || !seenNodes.insert(acc.node_id).second) continue;
+    NSView *src = [self.host nativeViewForNodeId:acc.node_id];
+    if (src == nil || src == anchor || (anchor != nil && [anchor isDescendantOf:src])) continue;
+    activeSpecs.push_back(acc);
+    activeSizes.push_back(nv::context_menu::apple::sanitize_accessory_size(src.bounds.size));
+    activeViews.push_back(src);
+  }
+  if (activeSpecs.empty()) return;
+
+  const std::vector<CGRect> framesTopDown = nv::context_menu::apple::compute_accessory_frames(
+      activeSpecs, activeSizes, previewRectTopDown, menuRectTopDown, false, safeBounds, isRtl);
+
+  NSAppearance *appearance = anchor.window.effectiveAppearance ?: anchor.effectiveAppearance;
+  for (size_t i = 0u; i < activeSpecs.size() && i < framesTopDown.size(); ++i) {
+    const auto &acc = activeSpecs[i];
+    NSView *src = activeViews[i];
+    const NSRect panelFrame = top_down_rect_to_appkit_screen(framesTopDown[i], screenMaxY);
+
+    MountedNsViewRecord rec = capture_ns_view_record(acc.node_id, src);
+    NvMacContextMenuAccessoryPanel *panel = [[NvMacContextMenuAccessoryPanel alloc]
+        initWithContentRect:panelFrame
+                  styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                    backing:NSBackingStoreBuffered
+                      defer:NO];
+    panel.level = NSPopUpMenuWindowLevel;
+    panel.backgroundColor = [NSColor clearColor];
+    panel.opaque = NO;
+    panel.hasShadow = YES;
+    panel.hidesOnDeactivate = YES;
+    panel.releasedWhenClosed = NO;
+    panel.ignoresMouseEvents = acc.interactive ? NO : YES;
+    panel.collectionBehavior =
+        NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorMoveToActiveSpace |
+        NSWindowCollectionBehaviorIgnoresCycle;
+    if (appearance != nil) panel.appearance = appearance;
+
+    NvMacContextMenuAccessoryContentView *contentView = [[NvMacContextMenuAccessoryContentView alloc]
+        initWithFrame:NSMakeRect(0.0, 0.0, panelFrame.size.width, panelFrame.size.height)];
+    contentView.wantsLayer = YES;
+    panel.contentView = contentView;
+
+    [src removeFromSuperview];
+    src.wantsLayer = YES;
+    src.frame = contentView.bounds;
+    src.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    src.hidden = NO;
+    src.alphaValue = 1.0;
+    if (src.layer != nil) src.layer.opacity = 1.0f;
+    if ([src isKindOfClass:[NvAppleContainerView class]]) {
+      ((NvAppleContainerView *)src).nvPointerEventsNone = acc.interactive ? NO : YES;
+    }
+    [contentView addSubview:src];
+
+    [panel orderFrontRegardless];
+    rec.panel = panel;
+    mountedAccessories_.push_back(std::move(rec));
+  }
+}
+
 - (void)menuWillOpen:(NSMenu *)menu {
-  (void)menu;
+  [self _mountAccessoryPanelsForMenu:menu];
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_WILL_OPEN word0:0u hasWord:NO];
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_OPEN word0:0u hasWord:NO];
 }
 
 - (void)menuDidClose:(NSMenu *)menu {
+  [self _restoreAccessoriesNow];
+  self.hasLastClickScreenPoint = NO;
   if (menu == self.activeMenu) {
     self.activeMenu = nil;
     [self.deferredPlaceholders removeAllObjects];
@@ -221,8 +484,15 @@
 @implementation NvMacContextMenuContainerView
 
 - (nullable NSMenu *)menuForEvent:(NSEvent *)event {
-  (void)event;
   if (self.nvContextMenuTarget != nil) {
+    self.nvContextMenuTarget.anchorView = self;
+    if (event != nil && self.window != nil) {
+      self.nvContextMenuTarget.lastClickScreenPoint = [self.window convertPointToScreen:event.locationInWindow];
+      self.nvContextMenuTarget.hasLastClickScreenPoint = YES;
+    } else {
+      self.nvContextMenuTarget.lastClickScreenPoint = [NSEvent mouseLocation];
+      self.nvContextMenuTarget.hasLastClickScreenPoint = YES;
+    }
     NSMenu *m = [self.nvContextMenuTarget buildContextMenu];
     if (m != nil) return m;
   }

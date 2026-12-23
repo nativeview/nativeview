@@ -182,6 +182,7 @@ public struct NvContextMenuView<Content: View, Preview: View>: View {
                 disabled: model.disabled || resolved.isEmpty,
                 title: model.spec.title,
                 items: resolved,
+                dismissRevision: model.dismissRevision,
                 onAction: onAction,
                 onDeferredRequest: onDeferredRequest
             ))

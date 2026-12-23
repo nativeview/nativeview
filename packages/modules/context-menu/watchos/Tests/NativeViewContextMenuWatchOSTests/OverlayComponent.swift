@@ -19,8 +19,13 @@ final class ContextMenuSwiftUIOverlayTests: XCTestCase {
                 items: [
                     .action(id: 1, title: "Copy", subtitle: nil, icon: "doc.on.doc", attributes: [], state: .off),
                     .action(id: 2, title: "Delete", subtitle: nil, icon: "trash", attributes: [.destructive], state: .off),
+                ],
+                preview: NvContextMenuPreviewConfig(customNodeId: 9, width: 240, height: 120, borderRadius: 12, commitStyle: .pop),
+                accessories: [
+                    NvContextMenuAccessory(nodeId: 10, location: .preview, edge: .top, alignment: .center, offsetX: 0, offsetY: -12, interactive: true),
                 ]
-            )
+            ),
+            dismissRevision: 3
         )
         let desc = NvContextMenuDescriptor(
             id: NodeId(raw: 5),
@@ -31,5 +36,9 @@ final class ContextMenuSwiftUIOverlayTests: XCTestCase {
         )
         XCTAssertFalse(desc.isDisabled)
         XCTAssertEqual(desc.model.resolvedItems().count, 2)
+        XCTAssertEqual(desc.dismissRevision, 3)
+        XCTAssertEqual(desc.accessories.count, 1)
+        XCTAssertEqual(desc.accessories[0].nodeId, 10)
+        XCTAssertEqual(desc.preview?.customNodeId, 9)
     }
 }
