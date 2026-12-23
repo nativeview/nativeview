@@ -387,3 +387,52 @@ fn hot_app_instance_drives_tick_hooks_and_destroys_before_reload_and_drop() {
         "tick hooks must ALWAYS be destroyed strictly before surface.destroy on reload and drop"
     );
 }
+
+#[test]
+fn c_abi_app_instance_hot_paths_allocate_zero_bytes() {
+    use nativeview_abi::{HostServiceId, InterfaceId, ValidatedEvents};
+    use nativeview_engine::{CAbiAppInstance, NvApp, NvAppModule, TickDemand};
+    use nativeview_test_support::count_allocs;
+
+    struct ZeroAllocCAbiApp;
+    impl NvApp for ZeroAllocCAbiApp {
+        fn create(_: SurfaceId) -> Self {
+            Self
+        }
+        fn render(&mut self, _: FrameId) -> &[u8] {
+            b"ok"
+        }
+        fn dispatch_events(&mut self, _: ValidatedEvents<'_>) -> bool {
+            true
+        }
+    }
+
+    nativeview_engine::export_nv_app!(ZeroAllocCAbiApp, symbol = nv_test_zero_alloc_cabi_iface);
+    unsafe extern "C" {
+        fn nv_test_zero_alloc_cabi_iface(id: InterfaceId) -> *const c_void;
+    }
+
+    let mut inst = CAbiAppInstance::from_module(
+        NvAppModule::from_get_interface(nv_test_zero_alloc_cabi_iface),
+        SurfaceId::ROOT,
+    )
+    .expect("instantiate CAbiAppInstance");
+
+    // Warm up once before counting allocations.
+    assert_eq!(inst.render(FrameId(1)), b"ok");
+    let ((), allocs) = count_allocs(|| {
+        for i in 2..=32 {
+            assert_eq!(inst.render(FrameId(i)), b"ok");
+            assert!(inst.dispatch_events(ValidatedEvents::EMPTY));
+            assert!(!inst.take_close_request());
+            assert_eq!(inst.take_key_outcome(), nativeview_abi::KeyOutcome::Consumed);
+            assert!(!inst.poll_work());
+            assert!(!inst.tick(i));
+            assert_eq!(inst.tick_demand(i), TickDemand::Idle);
+            inst.drain_pointer_capture_requests(&mut |_| {});
+            assert!(!inst.dispatch_direct_completion(i, 0, &[]));
+            assert!(!inst.dispatch_direct_event(HostServiceId(1), 1, 0, &[]));
+        }
+    });
+    assert_eq!(allocs, 0, "CAbiAppInstance steady-state FFI calls must allocate 0 bytes");
+}

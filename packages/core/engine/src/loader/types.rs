@@ -25,6 +25,17 @@ pub enum LoaderError {
     AlreadyLoadedInPlace(PathBuf),
 }
 
+impl From<crate::app::c_abi::CAbiAppError> for LoaderError {
+    fn from(err: crate::app::c_abi::CAbiAppError) -> Self {
+        match err {
+            crate::app::c_abi::CAbiAppError::MissingSurfaceInterface => {
+                Self::MissingSurfaceInterface
+            }
+            crate::app::c_abi::CAbiAppError::NullHandle => Self::NullHandle,
+        }
+    }
+}
+
 impl std::fmt::Display for LoaderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")

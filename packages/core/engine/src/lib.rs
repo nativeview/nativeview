@@ -134,6 +134,7 @@ use nativeview_store::{ChangeSet, NodeStore};
 pub use app::{
     clear_last_ffi_panic, default_measure_constraints, last_ffi_panic, take_last_ffi_panic, NvApp,
 };
+pub use app::c_abi::{CAbiAppError, CAbiAppInstance, CAbiAppTables};
 pub use app::c_abi_hook::{
     read_tick_hook_vtable, tick_hook_priority, CAbiTickHook, SharedTickHooks,
 };
