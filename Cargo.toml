@@ -428,7 +428,6 @@ nativeview-color-picker-skia = { version = "=0.1.0", path = "packages/modules/co
 nativeview-color-picker-tui = { version = "=0.1.0", path = "packages/modules/color-picker/tui" }
 nativeview-color-picker-web = { version = "=0.1.0", path = "packages/modules/color-picker/web" }
 nativeview-context-menu = { version = "=0.1.0", path = "packages/modules/context-menu" }
-nativeview-context-menu-skia = { version = "=0.1.0", path = "packages/modules/context-menu/skia" }
 nativeview-context-menu-web = { version = "=0.1.0", path = "packages/modules/context-menu/web" }
 nativeview-date-picker = { version = "=0.1.0", path = "packages/modules/date-picker" }
 nativeview-date-picker-skia = { version = "=0.1.0", path = "packages/modules/date-picker/skia" }

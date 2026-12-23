@@ -179,7 +179,9 @@ fn mount_hoisted_extras(
             continue;
         };
         let _ = slot_el.set_attribute("class", "nv-cm-accessory-slot");
-        let _ = slot_el.set_attribute("data-nv-cm-popover", "true");
+        if acc.interactive {
+            let _ = slot_el.set_attribute("data-nv-cm-popover", "true");
+        }
         let _ = slot_el.set_attribute("data-nv-cm-accessory", "true");
         let _ = slot_el.set_attribute(
             "data-interactive",

@@ -195,4 +195,120 @@ void main() {
     controller.dispose();
     revNotifier.dispose();
   });
+
+  testWidgets('dismissRevision does not pop an unrelated top route and dispose cleans up open menu',
+      (WidgetTester tester) async {
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 500, 400));
+    final trigger = b.node(const Rect.fromLTWH(120, 140, 160, 60), parent: root);
+    final tree = b.tree();
+    final triggerId = tree.s.nodeId(trigger);
+
+    final dispatched = <RuntimeEvent>[];
+    final controller = NvSceneCanvasController(
+      scene: tree.s,
+      resources: _MapResources(const <int, ({Key64 kind, Uint8List bytes})>{}),
+    )..onEvent = dispatched.add;
+
+    const spec = NvContextMenuSpec(
+      title: 'Message',
+      items: <NvContextMenuItem>[
+        NvContextMenuItem.action(id: 1, title: 'Reply'),
+      ],
+    );
+
+    const overlay = NvContextMenuFlutterOverlay();
+    final revNotifier = ValueNotifier<int>(0);
+    final mountedNotifier = ValueNotifier<bool>(true);
+    final navKey = GlobalKey<NavigatorState>();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navKey,
+        home: Scaffold(
+          body: ValueListenableBuilder<bool>(
+            valueListenable: mountedNotifier,
+            builder: (BuildContext context, bool showTrigger, Widget? _) {
+              if (!showTrigger) return const SizedBox.shrink();
+              return ValueListenableBuilder<int>(
+                valueListenable: revNotifier,
+                builder: (BuildContext context, int rev, Widget? _) => Stack(
+                  children: <Widget>[
+                    Positioned.fromRect(
+                      rect: const Rect.fromLTWH(120, 140, 160, 60),
+                      child: overlay.buildOverlay(
+                        context,
+                        controller,
+                        NvContextMenuOverlaySnapshot(
+                          nodeId: triggerId,
+                          rect: const Rect.fromLTWH(120, 140, 160, 60),
+                          textStyle: const NvTextStyle(),
+                          visible: true,
+                          disabled: false,
+                          zOrder: 1,
+                          spec: spec,
+                          deferred: NvContextMenuDeferred.empty,
+                          label: 'Message menu',
+                          pointerEventsNone: false,
+                          dismissRevision: rev,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    // 1. Open menu, then push an unrelated route on top; dismissRevision must remove ONLY the menu.
+    final g1 = await tester.startGesture(
+      const Offset(180, 170),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await g1.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Reply'), findsOneWidget);
+
+    navKey.currentState!.push<void>(
+      MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('Unrelated Page'))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Unrelated Page'), findsOneWidget);
+
+    revNotifier.value = 1;
+    await tester.pumpAndSettle();
+    expect(find.text('Unrelated Page'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    navKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Reply'), findsNothing);
+
+    // 2. Re-open menu and unmount the trigger while open; menu dismisses cleanly without build error.
+    final g2 = await tester.startGesture(
+      const Offset(180, 170),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await g2.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Reply'), findsOneWidget);
+
+    mountedNotifier.value = false;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Reply'), findsNothing);
+    expect(
+      dispatched.where((e) => e.table == ContextMenuTable.key && e.event == ContextMenuTable.eventDidClose),
+      hasLength(2),
+    );
+
+    controller.dispose();
+    revNotifier.dispose();
+    mountedNotifier.dispose();
+  });
 }

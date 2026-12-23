@@ -69,9 +69,17 @@ pub(crate) struct HoistedSlot {
 
 impl HoistedSlot {
     pub(crate) fn restore(self) {
+        let still_in_slot = self
+            .live_el
+            .parent_node()
+            .is_some_and(|p| p.is_same_node(Some(self.slot_el.as_ref())));
         if let Some(orig_parent) = self.placeholder.parent_node() {
-            let _ = orig_parent.replace_child(&self.live_el, &self.placeholder);
-        } else {
+            if still_in_slot {
+                let _ = orig_parent.replace_child(&self.live_el, &self.placeholder);
+            } else {
+                let _ = orig_parent.remove_child(&self.placeholder);
+            }
+        } else if still_in_slot {
             self.live_el.remove();
         }
         self.slot_el.remove();

@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.context_menu.compose
 
+import android.view.WindowManager
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -307,14 +308,28 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
                             }
                         }
                     }
-                    Popup(
-                        popupPositionProvider = positionProvider,
-                        properties = PopupProperties(
+                    val popupProperties = if (acc.interactive) {
+                        PopupProperties(
                             focusable = false,
                             dismissOnBackPress = false,
                             dismissOnClickOutside = false,
                             clippingEnabled = false,
-                        ),
+                        )
+                    } else {
+                        PopupProperties(
+                            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                            inheritSecurePolicy = true,
+                            dismissOnBackPress = false,
+                            dismissOnClickOutside = false,
+                            excludeFromSystemGesture = true,
+                            usePlatformDefaultWidth = false,
+                        )
+                    }
+                    Popup(
+                        popupPositionProvider = positionProvider,
+                        properties = popupProperties,
                     ) {
                         NvNodeSubtree(
                             controller = controller,

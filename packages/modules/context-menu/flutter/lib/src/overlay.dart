@@ -9,8 +9,11 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:nativeview_context_menu_dart/nativeview_context_menu_dart.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
+
+import 'accessory_surface.dart';
 
 final class _BackSentinel {
   const _BackSentinel();
@@ -175,6 +178,9 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
   final List<OverlayEntry> _accessoryEntries = <OverlayEntry>[];
   final NvScenePainter _accessoryPainter = NvScenePainter();
   NavigatorState? _activeNavigator;
+  Route<dynamic>? _activeMenuRoute;
+  int _menuSession = 0;
+  int? _pendingDismissSession;
   bool _menuOpen = false;
   bool _dismissRequested = false;
 
@@ -188,25 +194,78 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     super.didUpdateWidget(oldWidget);
     if (_menuOpen &&
         (widget.snapshot.dismissRevision != oldWidget.snapshot.dismissRevision || !_enabled)) {
-      _requestProgrammaticDismiss();
+      _scheduleProgrammaticDismiss();
     }
   }
 
   @override
   void dispose() {
-    _removeAccessories();
-    _accessoryPainter.dispose();
+    _pendingDismissSession = null;
+    _menuSession++;
+    _dismissRequested = true;
+    final entries = List<OverlayEntry>.of(_accessoryEntries);
+    _accessoryEntries.clear();
+    final nav = _activeNavigator;
+    final route = _activeMenuRoute;
+    _activeNavigator = null;
+    _activeMenuRoute = null;
+    if (entries.isNotEmpty || (route != null && route.isActive)) {
+      void cleanup() {
+        for (final entry in entries) {
+          if (entry.mounted) entry.remove();
+        }
+        _dismissMenuRoute(nav, route);
+        _accessoryPainter.dispose();
+      }
+      if (WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => cleanup());
+      } else {
+        cleanup();
+      }
+    } else {
+      _accessoryPainter.dispose();
+    }
     super.dispose();
   }
 
-  void _requestProgrammaticDismiss() {
+  void _scheduleProgrammaticDismiss() {
     if (!_menuOpen || _dismissRequested) return;
+    final session = _menuSession;
+    if (_pendingDismissSession == session) return;
+    _pendingDismissSession = session;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingDismissSession != session || _menuSession != session) return;
+      _pendingDismissSession = null;
+      _requestProgrammaticDismiss(session);
+    });
+  }
+
+  void _requestProgrammaticDismiss(int session) {
+    if (!_menuOpen || _dismissRequested || _menuSession != session) return;
     _dismissRequested = true;
     _removeAccessories();
     final nav = _activeNavigator;
+    final route = _activeMenuRoute;
+    _activeMenuRoute = null;
     _activeNavigator = null;
-    if (nav != null && nav.mounted && nav.canPop()) {
+    _dismissMenuRoute(nav, route);
+  }
+
+  static Route<dynamic>? _peekTopRoute(NavigatorState nav) {
+    Route<dynamic>? top;
+    nav.popUntil((Route<dynamic> route) {
+      top = route;
+      return true;
+    });
+    return top;
+  }
+
+  static void _dismissMenuRoute(NavigatorState? nav, Route<dynamic>? route) {
+    if (nav == null || !nav.mounted || route == null || !route.isActive) return;
+    if (route.isCurrent) {
       nav.pop();
+    } else {
+      nav.removeRoute(route);
     }
   }
 
@@ -309,7 +368,7 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
           height: r.height,
           child: IgnorePointer(
             ignoring: !acc.interactive,
-            child: _NvAccessorySurface(
+            child: NvAccessorySurface(
               controller: widget.controller,
               painter: _accessoryPainter,
               accessory: acc,
@@ -334,9 +393,13 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     final destructiveColor = nvColor(nvContextMenuDestructiveRgba(dark: isDark));
     final subtitleColor = nvColor(nvContextMenuSubtitleRgba(dark: isDark));
 
+    _menuSession++;
+    _pendingDismissSession = null;
     _menuOpen = true;
     _dismissRequested = false;
-    _activeNavigator = Navigator.of(context);
+    final navigator = Navigator.of(context);
+    _activeNavigator = navigator;
+    _activeMenuRoute = null;
     _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventWillOpen);
 
     final stack = <({String title, List<NvContextMenuItem> items})>[
@@ -453,9 +516,14 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
           Offset.zero & overlayBox.size,
         );
         if (!mounted) break;
+        final routeBefore = _peekTopRoute(navigator);
         final menuFuture = showMenu<Object>(context: context, position: position, items: entries);
+        final routeAfter = _peekTopRoute(navigator);
+        _activeMenuRoute =
+            (routeAfter != null && !identical(routeAfter, routeBefore)) ? routeAfter : null;
         _mountAccessories(overlayState, overlayBox, curSnap, globalPos);
         final chosen = await menuFuture;
+        _activeMenuRoute = null;
         _removeAccessories();
 
         if (_dismissRequested) break;
@@ -477,11 +545,15 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
       }
     } finally {
       _removeAccessories();
+      _activeMenuRoute = null;
       _activeNavigator = null;
+      _pendingDismissSession = null;
       _menuOpen = false;
       _dismissRequested = false;
-      _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventWillClose);
-      _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventDidClose);
+      if (!controller.isDisposed) {
+        _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventWillClose);
+        _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventDidClose);
+      }
     }
   }
 
@@ -501,121 +573,4 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     }
     return detector;
   }
-}
-
-/// Live painted + interactive surface hosting one [NvContextMenuAccessory] node subtree.
-final class _NvAccessorySurface extends StatelessWidget {
-  const _NvAccessorySurface({
-    required this.controller,
-    required this.painter,
-    required this.accessory,
-  });
-
-  final NvCanvasController controller;
-  final NvScenePainter painter;
-  final NvContextMenuAccessory accessory;
-
-  static int _hitSubtree(NvSceneTree tree, int index, Offset scenePoint, NvTreeWalk walk) {
-    if (!walk.enter(index) || tree.isDisplayNone(index)) return 0;
-    final rect = tree.rectOf(index);
-    final kids = tree.paintOrder(index);
-    final childPoint = scenePoint + tree.scrollShift(index);
-    for (var i = kids.length - 1; i >= 0; i--) {
-      final hit = _hitSubtree(tree, kids[i], childPoint, walk);
-      if (hit != 0) return hit;
-    }
-    if (rect.contains(scenePoint)) {
-      return tree.s.nodeId(index);
-    }
-    return 0;
-  }
-
-  void _handleTap(Offset localPosition) {
-    if (!accessory.interactive || controller.isDisposed) return;
-    final target = controller.withTree((t) {
-      final idx = t.s.indexOf(accessory.nodeId);
-      if (idx <= 0) return 0;
-      final origin = t.rectOf(idx).topLeft;
-      final scenePt = origin + localPosition;
-      final walk = t.walk();
-      final hit = _hitSubtree(t, idx, scenePt, walk);
-      if (hit == 0) return 0;
-      // Walk up from hit to accessory root to find the nearest press-subscribed node.
-      var curIdx = t.s.indexOf(hit);
-      while (curIdx > 0) {
-        final curId = t.s.nodeId(curIdx);
-        final ir = t.s.rowOf(t.interaction, curIdx);
-        if (ir >= 0 && !t.interaction!.boolean(ir, InteractionTable.disabled)) {
-          final events = t.interaction!.eventMask(ir, InteractionTable.eventsWord);
-          if ((events & NvInteractionEventSet.press) != 0) return curId;
-        }
-        if (curIdx == idx) break;
-        curIdx = t.s.indexOf(t.s.parentId(curIdx));
-      }
-      return hit;
-    });
-    if (target != 0) {
-      final ts = DateTime.now().microsecondsSinceEpoch;
-      controller.dispatch(<RuntimeEvent>[
-        RuntimeEvent.press(target, localPosition.dx, localPosition.dy, timestampUs: ts),
-      ]);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
-    final painted = ListenableBuilder(
-      listenable: controller,
-      builder: (BuildContext _, Widget? __) => CustomPaint(
-        painter: _NvAccessorySubtreePainter(
-          controller: controller,
-          painter: painter,
-          nodeId: accessory.nodeId,
-          devicePixelRatio: dpr,
-        ),
-        child: const SizedBox.expand(),
-      ),
-    );
-    if (!accessory.interactive) return painted;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapUp: (TapUpDetails d) => _handleTap(d.localPosition),
-      child: painted,
-    );
-  }
-}
-
-final class _NvAccessorySubtreePainter extends CustomPainter {
-  const _NvAccessorySubtreePainter({
-    required this.controller,
-    required this.painter,
-    required this.nodeId,
-    required this.devicePixelRatio,
-  });
-
-  final NvCanvasController controller;
-  final NvScenePainter painter;
-  final int nodeId;
-  final double devicePixelRatio;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (controller.isDisposed) return;
-    controller.withTree((t) {
-      painter.paintSubtree(
-        canvas,
-        t,
-        nodeId,
-        Offset.zero,
-        resources: controller.resources,
-        defaultFontFamily: controller.defaultFontFamily,
-        devicePixelRatio: devicePixelRatio,
-        forceRootOpaque: true,
-      );
-    });
-  }
-
-  @override
-  bool shouldRepaint(covariant _NvAccessorySubtreePainter oldDelegate) => true;
 }

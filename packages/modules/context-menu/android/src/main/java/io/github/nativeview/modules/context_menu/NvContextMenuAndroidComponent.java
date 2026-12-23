@@ -323,7 +323,13 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
 
             final int wPx = Math.max(1, Math.round(r.width));
             final int hPx = Math.max(1, Math.round(r.height));
-            final PopupWindow pw = new PopupWindow(v, wPx, hPx, false);
+            final FrameLayout slotContainer = new FrameLayout(st.view.getContext());
+            slotContainer.addView(
+                    v,
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+            final PopupWindow pw = new PopupWindow(slotContainer, wPx, hPx, false);
             pw.setTouchable(acc.interactive);
             pw.setOutsideTouchable(false);
             pw.setClippingEnabled(false);
@@ -331,7 +337,16 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             pw.showAtLocation(st.view, Gravity.NO_GRAVITY, Math.round(r.x), Math.round(r.y));
 
             st.activeAccessories.add(new MountedAccessory(
-                    pw, v, origParent, origIndex, origLp, origVisibility, origAlpha, origTx, origTy));
+                    pw,
+                    slotContainer,
+                    v,
+                    origParent,
+                    origIndex,
+                    origLp,
+                    origVisibility,
+                    origAlpha,
+                    origTx,
+                    origTy));
         }
     }
 
@@ -477,8 +492,9 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                 null));
     }
 
-    private static final class MountedAccessory {
+    static final class MountedAccessory {
         final PopupWindow window;
+        final FrameLayout slotContainer;
         final View view;
         final ViewGroup originalParent;
         final int originalIndex;
@@ -490,6 +506,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
 
         MountedAccessory(
                 PopupWindow window,
+                FrameLayout slotContainer,
                 View view,
                 ViewGroup originalParent,
                 int originalIndex,
@@ -499,6 +516,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                 float originalTranslationX,
                 float originalTranslationY) {
             this.window = window;
+            this.slotContainer = slotContainer;
             this.view = view;
             this.originalParent = originalParent;
             this.originalIndex = originalIndex;
@@ -510,10 +528,13 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         }
 
         void restore() {
+            final boolean stillInSlot = view.getParent() == slotContainer;
             window.dismiss();
-            final ViewParent curParent = view.getParent();
-            if (curParent instanceof ViewGroup && curParent != originalParent) {
-                ((ViewGroup) curParent).removeView(view);
+            if (!stillInSlot) {
+                return;
+            }
+            if (view.getParent() == slotContainer) {
+                slotContainer.removeView(view);
             }
             view.setAlpha(originalAlpha);
             view.setVisibility(originalVisibility);

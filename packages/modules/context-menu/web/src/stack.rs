@@ -161,12 +161,11 @@ pub fn build_popover_css() -> String {
          opacity:1 !important;visibility:visible !important;pointer-events:auto !important;}}\
          .nv-cm-accessory-slot{{position:fixed;inset:auto;margin:0;padding:0;}}\
          .nv-cm-accessory-slot[data-interactive='true']{{pointer-events:auto;}}\
-         .nv-cm-accessory-slot[data-interactive='false']{{pointer-events:none;}}\
          .nv-cm-accessory-slot > *{{position:relative !important;left:auto !important;top:auto !important;\
          right:auto !important;bottom:auto !important;inset:auto !important;opacity:1 !important;\
          visibility:visible !important;}}\
          .nv-cm-accessory-slot[data-interactive='true'] > *{{pointer-events:auto !important;}}\
-         .nv-cm-accessory-slot[data-interactive='false'] > *{{pointer-events:none !important;}}\
+         .nv-cm-accessory-slot[data-interactive='false'],.nv-cm-accessory-slot[data-interactive='false'] *{{pointer-events:none !important;}}\
          .nv-cm-title{{padding:4px {pad_x}px 6px;font-size:12px;font-weight:600;color:{sub_l};}}\
          .nv-cm-sec{{padding:4px {pad_x}px 2px;font-size:11px;font-weight:600;text-transform:uppercase;color:{sub_l};}}\
          .nv-cm-sep{{height:1px;margin:4px 0;background:{sep_l};}}\
