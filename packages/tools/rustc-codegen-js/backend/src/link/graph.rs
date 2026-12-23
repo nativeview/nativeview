@@ -37,11 +37,42 @@ pub(super) fn resolve(
             &table,
             &table_keys,
             wbg_sections,
+            &BTreeSet::new(),
             &mut reachable,
             &mut parents,
             &mut wbg_referenced_shims,
         );
     }
+
+    // Link-time write-never static boolean folding (`UsageWitness`) & constant propagation.
+    let folded_fns = if !opts.source_map {
+        const_fold::fold_program(
+            &mut table,
+            types,
+            &mut reachable,
+            &mut parents,
+            |tbl, folded, r, p| {
+                let (mut r2, mut p2) = reach(sess, tbl);
+                wbg_referenced_shims.clear();
+                if !wbg_sections.is_empty() {
+                    expand_wbg(
+                        tbl,
+                        &table_keys,
+                        wbg_sections,
+                        folded,
+                        &mut r2,
+                        &mut p2,
+                        &mut wbg_referenced_shims,
+                    );
+                }
+                *r = r2;
+                *p = p2;
+            },
+        )
+    } else {
+        BTreeSet::new()
+    };
+
     let mut reachable_seeds: Vec<crate::ir::ByteSeed> = Vec::new();
     let mut seed_sources: Vec<(crate::ir::ByteSeed, String)> = Vec::new();
     for name in &reachable {
@@ -56,7 +87,7 @@ pub(super) fn resolve(
     }
     let byte_set = crate::classify::classify_program(types, &reachable_seeds);
     let mut hybrid_lowered: BTreeSet<JsName> = BTreeSet::new();
-    if !byte_set.is_empty() || !reachable_seeds.is_empty() {
+    if !byte_set.is_empty() || !reachable_seeds.is_empty() || !folded_fns.is_empty() {
         let mut linear_unsized: std::collections::HashSet<crate::ir::TypeId> =
             std::collections::HashSet::new();
         for name in &reachable {
@@ -80,19 +111,22 @@ pub(super) fn resolve(
                 if hybrid_lowered.contains(name) {
                     continue;
                 }
-                if let Some(item) = table.get_mut(name)
-                    && (forced_hybrid.contains(name)
+                if let Some(item) = table.get_mut(name) {
+                    let is_hybrid = forced_hybrid.contains(name)
                         || !item.seeds.is_empty()
                         || item.ir.as_ref().is_some_and(|ir| {
                             crate::lower::touches_byte_set(ir, types, &byte_set, &linear_unsized)
-                        }))
-                {
-                    if let Some(ir) = item.ir.as_ref() {
-                        crate::lower::collect_hybrid_callees(ir, &mut new_vtables, &mut new_forced);
+                        });
+                    if is_hybrid || folded_fns.contains(name) {
+                        if is_hybrid
+                            && let Some(ir) = item.ir.as_ref()
+                        {
+                            crate::lower::collect_hybrid_callees(ir, &mut new_vtables, &mut new_forced);
+                        }
+                        crate::lower::lower_item(item, types, &byte_set, &mut lin_statics);
+                        hybrid_lowered.insert(name.clone());
+                        any_lowered = true;
                     }
-                    crate::lower::lower_item(item, types, &byte_set, &mut lin_statics);
-                    hybrid_lowered.insert(name.clone());
-                    any_lowered = true;
                 }
             }
             for ls_item in lin_statics.drain_new() {
@@ -130,6 +164,7 @@ pub(super) fn resolve(
                     &table,
                     &table_keys,
                     wbg_sections,
+                    &BTreeSet::new(),
                     &mut reachable,
                     &mut parents,
                     &mut wbg_referenced_shims,
@@ -138,6 +173,25 @@ pub(super) fn resolve(
             if !added_forced && reachable.len() == prev_len {
                 break;
             }
+        }
+        // After lowering folded items, re-run reachability from true roots so any dead items
+        // dropped by re-lowering (e.g. old Pass-1 hoisted constants) are reclaimed.
+        if !folded_fns.is_empty() {
+            let (mut r2, mut p2) = reach(sess, &table);
+            wbg_referenced_shims.clear();
+            if !wbg_sections.is_empty() {
+                expand_wbg(
+                    &table,
+                    &table_keys,
+                    wbg_sections,
+                    &BTreeSet::new(),
+                    &mut r2,
+                    &mut p2,
+                    &mut wbg_referenced_shims,
+                );
+            }
+            reachable = r2;
+            parents = p2;
         }
     }
     if opts.byteset_report {
@@ -235,6 +289,7 @@ fn expand_wbg(
     table: &BTreeMap<JsName, LinkItem>,
     table_keys: &std::collections::HashSet<String>,
     wbg_sections: &[Vec<u8>],
+    folded_fns: &BTreeSet<JsName>,
     reachable: &mut Vec<JsName>,
     parents: &mut HashMap<JsName, JsName>,
     wbg_referenced_shims: &mut std::collections::HashSet<String>,
@@ -244,7 +299,13 @@ fn expand_wbg(
         let prev_shims = wbg_referenced_shims.len();
         for name in reachable.iter() {
             if let Some(item) = table.get(name) {
-                collect_wbg_rt_calls(&item.js, wbg_referenced_shims);
+                if folded_fns.contains(name)
+                    && let Some(crate::ir::IrItem::Fn(ir_fn)) = &item.ir
+                {
+                    const_fold::collect_ir_wbg_calls(ir_fn, wbg_referenced_shims);
+                } else {
+                    collect_wbg_rt_calls(&item.js, wbg_referenced_shims);
+                }
             }
         }
         let mut extra_wbg_roots: Vec<JsName> = Vec::new();

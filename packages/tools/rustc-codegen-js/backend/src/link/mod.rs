@@ -50,6 +50,7 @@ use crate::jsast;
 use crate::opts::Modules;
 
 mod chunks;
+mod const_fold;
 mod graph;
 mod icf;
 mod inline;
