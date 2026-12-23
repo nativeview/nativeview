@@ -3821,9 +3821,9 @@ dependencies = [
 
 [[package]]
 name = "limn-hl"
-version = "0.7.0"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3ca9a662780eb0a3be69dfd1f02d5c87ab8edaefcdac2b536f1846d12224b86"
+checksum = "8d00fb2e9592112058c2107843cdf3e17efc9920c85a23d0d6a17ed09ed8fae6"
 
 [[package]]
 name = "linebender_resource_handle"
@@ -10125,6 +10125,7 @@ dependencies = [
  "sync_wrapper",
  "target-lexicon",
  "thiserror 2.0.21",
+ "tiny-skia 0.12.0",
  "tiny-skia-path 0.12.0",
  "tinystr",
  "tokio",

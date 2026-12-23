@@ -11,7 +11,7 @@ pub use ambient::{
     provide_mutable_ambient_code_highlighter, try_use_ambient_code_highlighter,
 };
 
-use nativeview_mdx::{CodeBlock, HighlightLine, highlight_code, highlighted_source};
+use nativeview_mdx::{CodeBlock, HighlightedCode, highlight_code, highlighted_source};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::media::MediaQuery;
@@ -48,10 +48,10 @@ pub fn CodeBlockView(
     #[prop(default)]
     slots: CodeBlockSlots,
 ) -> impl View {
-    let lines = if block.code.is_empty()
+    let highlighted = if block.code.is_empty()
         || (is_code_highlighting_deferred() && block.highlighted.is_empty())
     {
-        Vec::new()
+        HighlightedCode::new()
     } else {
         let (winner, matching_ambient) = resolve_active_highlighter();
         let custom = if let Some(ambient) = matching_ambient {
@@ -74,7 +74,7 @@ pub fn CodeBlockView(
         })
     };
 
-    HighlightedCodeView::new(block.code, lines, block_key)
+    HighlightedCodeView::new(block.code, highlighted, block_key)
         .lang(block.lang)
         .title(block.title)
         .show_line_numbers(block.show_line_numbers)
@@ -104,8 +104,8 @@ pub fn HighlightedCodeView(
     /// Optional filename or caption displayed in the header.
     #[prop(default)]
     title: Option<String>,
-    /// Pre-highlighted lines (falls back to raw `code` when empty).
-    lines: Vec<HighlightLine>,
+    /// Pre-highlighted span table referencing `code` (falls back to raw `code` when empty).
+    lines: HighlightedCode,
     /// Whether to display right-aligned line numbers.
     #[prop(default = false)]
     show_line_numbers: bool,
@@ -151,7 +151,7 @@ pub fn HighlightedCodeView(
         .or(lang_badge)
         .unwrap_or_else(|| "Code block".to_string());
 
-    let display_line_numbers = show_line_numbers || lines.iter().any(|l| l.highlighted);
+    let display_line_numbers = show_line_numbers || lines.lines.iter().any(|l| l.highlighted);
 
     let body_view: AnyView = if lines.is_empty() {
         AnyView::new(
@@ -169,6 +169,7 @@ pub fn HighlightedCodeView(
     } else {
         let body = CodeLines {
             gutter_digits: lines
+                .lines
                 .iter()
                 .map(|l| l.line_no)
                 .max()
@@ -209,9 +210,11 @@ pub fn HighlightedCodeView(
                 });
                 let refs = host_for_refs
                     .as_ref()
-                    .map(|h| h.code_references(lang.as_deref(), &highlighted_source(&lines)))
+                    .map(|h| {
+                        h.code_references(lang.as_deref(), &highlighted_source(&lines, &code))
+                    })
                     .unwrap_or_default();
-                body.render(&lines, &refs, &resolved)
+                body.render(&code, &lines, &refs, &resolved)
             },
         ))
     };

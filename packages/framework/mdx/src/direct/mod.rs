@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use nativeview_abi::NvModStatus;
 
-use self::convert::{flatten_frontmatter, to_u32, to_wire_block, to_wire_highlight_line};
+use self::convert::{flatten_frontmatter, to_u32, to_wire_block, to_wire_highlight_lines};
 use crate::ast::TocHeading as NativeTocHeading;
 use crate::spec::{
     CompiledDocument, HighlightLine, KeyValue, MdxHybrid, SearchDocInput, SearchHit,
@@ -102,10 +102,8 @@ impl MdxHybrid for DirectMdxEngine {
         } else {
             Some(language)
         };
-        crate::highlight_code(lang, code, &[])
-            .iter()
-            .map(to_wire_highlight_line)
-            .collect()
+        let highlighted = crate::highlight_code(lang, code, &[]);
+        to_wire_highlight_lines(code, &highlighted)
     }
 
     fn is_safe_url(&mut self, url: &str) -> bool {

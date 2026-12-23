@@ -100,7 +100,7 @@ pub(crate) fn compile_rustdoc_markdown(route: &str, markdown: &str) -> CompiledP
                     live: false,
                     meta: String::new(),
                     code,
-                    highlighted: Vec::new(),
+                    highlighted: nativeview_mdx::HighlightedCode::new(),
                     line: fence_line,
                 }));
                 fence_lang = None;

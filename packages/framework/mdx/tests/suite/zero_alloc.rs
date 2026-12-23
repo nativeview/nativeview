@@ -4,8 +4,8 @@ use std::hint::black_box;
 use std::sync::Mutex;
 
 use nativeview_mdx::{
-    CompileOptions, MdxTokenKind, SearchHitRef, SearchIndex, SearchQueryScratch, SiteSource,
-    compile_site, each_highlight_token, warm_highlighter,
+    CompileOptions, HighlightedCode, MdxTokenKind, SearchHitRef, SearchIndex, SearchQueryScratch,
+    SiteSource, compile_site, each_highlight_token, highlight_code_into, warm_highlighter,
 };
 
 use nativeview_test_support::count_allocs;
@@ -215,7 +215,11 @@ fn each_highlight_token_is_zero_alloc_across_languages() {
         ),
         (
             Some("md"),
-            "# Title 日本語 🚀\n\n```unknown-super-long-language-tag-over-thirty-two-bytes\nhello\n```\n",
+            "# Title 日本語 🚀\n\n```rust\nlet n = 42;\n```\n\n```unknown-tag\nhello\n```\n",
+        ),
+        (
+            Some("html"),
+            "<style>.a { color: red; }</style><script>const x = 1;</script>\n",
         ),
         (
             Some("diff"),
@@ -273,4 +277,35 @@ fn each_highlight_token_is_zero_alloc_across_languages() {
         assert_eq!(token_count, samples.len());
         assert_eq!(semantic_count, 0);
     }
+}
+
+#[test]
+fn highlight_code_into_is_zero_alloc_in_steady_state() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    warm_highlighter();
+
+    let code = r#"#[inline]
+pub fn submit_frame(buf: &[u8], flags: u32) -> Result<usize, &'static str> {
+    if buf.is_empty() {
+        return Err("empty scene buffer");
+    }
+    Ok(buf.len())
+}
+"#;
+    let mut out = HighlightedCode::new();
+    // Warm capacity once.
+    highlight_code_into(Some("rust"), code, &[1, 3], &mut out);
+    assert!(!out.is_empty());
+
+    let ((line_count, span_count), allocs) = count_allocs(|| {
+        highlight_code_into(Some("rust"), black_box(code), black_box(&[1, 3]), &mut out);
+        (out.lines.len(), out.spans.len())
+    });
+
+    assert_eq!(
+        allocs, 0,
+        "warm highlight_code_into must perform strictly 0 heap allocations, did {allocs}"
+    );
+    assert_eq!(line_count, 8);
+    assert!(span_count >= line_count - 1);
 }

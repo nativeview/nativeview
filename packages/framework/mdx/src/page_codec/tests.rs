@@ -6,7 +6,7 @@ use crate::ast::{
     ComponentProp, DirectiveBlock, Frontmatter, Inline, IslandTrigger, ListItem, LiveBlock,
     MdxTableAlign, PropValue, SourcePos, StepItem, TabItem, TocHeading,
 };
-use crate::highlight::{HighlightLine, HighlightSpan, MdxTokenKind};
+use crate::highlight::{HighlightLine, HighlightSpan, HighlightedCode, MdxTokenKind};
 use crate::nav::{NavLink, NavNode, NavTree, PrevNext};
 use crate::search::SearchIndex;
 
@@ -120,28 +120,20 @@ fn sample_full_page() -> CompiledPage {
                 live: true,
                 meta: "live showLineNumbers".into(),
                 code: "let cam = 1;\n".into(),
-                highlighted: vec![HighlightLine {
-                    line_no: 1,
-                    highlighted: true,
-                    tokens: vec![
-                        HighlightSpan {
-                            kind: MdxTokenKind::Keyword,
-                            text: "let".into(),
-                        },
-                        HighlightSpan {
-                            kind: MdxTokenKind::Plain,
-                            text: " cam = ".into(),
-                        },
-                        HighlightSpan {
-                            kind: MdxTokenKind::Number,
-                            text: "1".into(),
-                        },
-                        HighlightSpan {
-                            kind: MdxTokenKind::Punctuation,
-                            text: ";".into(),
-                        },
+                highlighted: HighlightedCode {
+                    lines: vec![HighlightLine {
+                        line_no: 1,
+                        highlighted: true,
+                        span_start: 0,
+                        span_end: 4,
+                    }],
+                    spans: vec![
+                        HighlightSpan { kind: MdxTokenKind::Keyword, start: 0, end: 3 },
+                        HighlightSpan { kind: MdxTokenKind::Plain, start: 3, end: 10 },
+                        HighlightSpan { kind: MdxTokenKind::Number, start: 10, end: 11 },
+                        HighlightSpan { kind: MdxTokenKind::Punctuation, start: 11, end: 12 },
                     ],
-                }],
+                },
                 line: 15,
             }),
             Block::Math {
@@ -317,6 +309,47 @@ fn page_codec_rejects_corruption_truncation_bad_magic_version_and_trailing_bytes
         PageCodec::decode(&trail_payload),
         Err(PageCodecError::TrailingBytes(1))
     );
+}
+
+#[test]
+fn page_codec_rejects_highlight_spans_outside_their_code() {
+    let page_with_spans = |code: &str, spans: &[(u32, u32)]| {
+        let mut page = sample_full_page();
+        page.blocks = vec![Block::CodeBlock(CodeBlock {
+            lang: None,
+            title: None,
+            highlight_lines: Vec::new(),
+            show_line_numbers: false,
+            live: false,
+            meta: String::new(),
+            code: code.into(),
+            highlighted: HighlightedCode {
+                lines: vec![HighlightLine {
+                    line_no: 1,
+                    highlighted: false,
+                    span_start: 0,
+                    span_end: spans.len() as u32,
+                }],
+                spans: spans
+                    .iter()
+                    .map(|&(start, end)| HighlightSpan { kind: MdxTokenKind::Plain, start, end })
+                    .collect(),
+            },
+            line: 1,
+        })];
+        page
+    };
+    // "é" is two bytes: a gap between spans round-trips, a split character does not.
+    let ok = page_with_spans("aé b", &[(0, 3), (4, 5)]);
+    assert_eq!(PageCodec::decode(&PageCodec::encode(&ok).unwrap()), Ok(ok));
+    for spans in [&[(0, 2)][..], &[(0, 6)], &[(5, 5), (5, 9)]] {
+        let bytes = PageCodec::encode(&page_with_spans("aé b", spans)).unwrap();
+        assert_eq!(PageCodec::decode(&bytes), Err(PageCodecError::InvalidSpan), "{spans:?}");
+    }
+    for spans in [&[(3, 1)][..], &[(0, 3), (1, 4)]] {
+        let page = page_with_spans("aé b", spans);
+        assert_eq!(PageCodec::encode(&page), Err(PageCodecError::InvalidSpan), "{spans:?}");
+    }
 }
 
 #[test]

@@ -183,7 +183,7 @@ mod tests {
             live: false,
             meta: meta.to_owned(),
             code: String::new(),
-            highlighted: Vec::new(),
+            highlighted: nativeview_mdx::HighlightedCode::new(),
             line: 1,
         };
         assert_eq!(code_block_language(&block("yaml", "title=\"pubspec.yaml\" sdk=dart")), Some(DocsLanguage::Dart));

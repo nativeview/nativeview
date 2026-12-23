@@ -161,10 +161,10 @@ Inside **paired** tag!
     assert_eq!(rust_cb.highlight_lines, vec![1, 3, 4]);
     assert!(rust_cb.show_line_numbers);
     assert!(!rust_cb.live);
-    assert!(rust_cb.highlighted[0].highlighted);
-    assert!(!rust_cb.highlighted[1].highlighted);
-    assert!(rust_cb.highlighted[2].highlighted);
-    assert!(rust_cb.highlighted[3].highlighted);
+    assert!(rust_cb.highlighted.lines[0].highlighted);
+    assert!(!rust_cb.highlighted.lines[1].highlighted);
+    assert!(rust_cb.highlighted.lines[2].highlighted);
+    assert!(rust_cb.highlighted.lines[3].highlighted);
 
     // Check GFM table alignments & escaped pipe cell.
     let table = page
@@ -592,23 +592,23 @@ fn syntax_highlighter_covers_all_required_languages() {
     let full_cases: &[(&str, &str, MdxTokenKind)] = &[];
 
     for &(lang, code, expected_kind) in core_cases.iter().chain(full_cases.iter()) {
-        let lines = highlight_code(Some(lang), code, &[1]);
-        assert!(!lines.is_empty(), "empty highlight for {lang}");
-        assert!(lines[0].highlighted, "line 1 should be highlighted for {lang}");
+        let highlighted = highlight_code(Some(lang), code, &[1]);
+        assert!(!highlighted.is_empty(), "empty highlight for {lang}");
+        assert!(
+            highlighted.lines[0].highlighted,
+            "line 1 should be highlighted for {lang}"
+        );
         #[cfg(feature = "highlight-core")]
         {
-            let has_kind = lines
-                .iter()
-                .flat_map(|l| l.tokens.iter())
-                .any(|t| t.kind == expected_kind);
+            let has_kind = highlighted.spans.iter().any(|t| t.kind == expected_kind);
             assert!(has_kind, "expected {expected_kind:?} token in {lang} output");
         }
         #[cfg(not(feature = "highlight-core"))]
         let _ = expected_kind;
         // Reconstructed text must match original code verbatim.
-        let rebuilt: String = lines
-            .iter()
-            .map(|l| l.tokens.iter().map(|t| t.text.as_str()).collect::<String>())
+        let rebuilt: String = highlighted
+            .iter_lines()
+            .map(|(_, spans)| spans.iter().map(|t| t.text(code)).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n");
         assert_eq!(rebuilt, code, "lossless highlight text mismatch for {lang}");
@@ -616,27 +616,42 @@ fn syntax_highlighter_covers_all_required_languages() {
 
     // Verify CRLF normalization + multi-byte UTF-8 roundtrip + unknown >32-byte fence tag in md.
     let crlf = "let x = \"日本語 🚀\";\r\nlet y = 2;\r\n";
-    let crlf_lines = highlight_code(Some("rust"), crlf, &[]);
-    assert_eq!(crlf_lines.len(), 3);
+    let crlf_hl = highlight_code(Some("rust"), crlf, &[]);
+    assert_eq!(crlf_hl.len(), 3);
     assert_eq!(
-        crlf_lines[0].tokens.iter().map(|t| t.text.as_str()).collect::<String>(),
+        crlf_hl
+            .line_spans(&crlf_hl.lines[0])
+            .iter()
+            .map(|t| t.text(crlf))
+            .collect::<String>(),
         "let x = \"日本語 🚀\";"
     );
     assert_eq!(
-        crlf_lines[1].tokens.iter().map(|t| t.text.as_str()).collect::<String>(),
+        crlf_hl
+            .line_spans(&crlf_hl.lines[1])
+            .iter()
+            .map(|t| t.text(crlf))
+            .collect::<String>(),
         "let y = 2;"
     );
 
     let md_long_fence = "```unknown-super-long-language-tag-over-thirty-two-bytes\nhello\n```";
-    let md_lines = highlight_code(Some("md"), md_long_fence, &[]);
-    assert_eq!(md_lines.len(), 3);
+    let md_hl = highlight_code(Some("md"), md_long_fence, &[]);
+    assert_eq!(md_hl.len(), 3);
 
     // Also verify DiffDel explicitly when highlight-core is enabled.
     #[cfg(feature = "highlight-core")]
     {
-        let diff_lines = highlight_code(Some("diff"), "-removed\n+added", &[]);
-        assert_eq!(diff_lines[0].tokens[0].kind, MdxTokenKind::DiffDel);
-        assert_eq!(diff_lines[1].tokens[0].kind, MdxTokenKind::DiffAdd);
+        let diff_src = "-removed\n+added";
+        let diff_hl = highlight_code(Some("diff"), diff_src, &[]);
+        assert_eq!(
+            diff_hl.line_spans(&diff_hl.lines[0])[0].kind,
+            MdxTokenKind::DiffDel
+        );
+        assert_eq!(
+            diff_hl.line_spans(&diff_hl.lines[1])[0].kind,
+            MdxTokenKind::DiffAdd
+        );
     }
 }
 

@@ -142,9 +142,10 @@ pub use codegen::{SiteCodegenOptions, generate_rust_module};
 #[cfg(feature = "compile")]
 pub use frontmatter::parse_frontmatter;
 pub use highlight::{
-    CodeHighlighter, HighlightLine, HighlightSpan, HighlightTokenRef, Language, LimnHighlighter,
-    MdxTokenKind, each_highlight_token, highlight_code, highlight_code_with,
-    highlight_lines_from_tokens, warm_highlighter,
+    CodeHighlighter, HighlightLine, HighlightSpan, HighlightTokenRef, HighlightedCode,
+    IncrementalHighlighter, Language, LimnHighlighter, MdxTokenKind, each_highlight_token,
+    highlight_code, highlight_code_into, highlight_code_with, highlight_lines_from_tokens,
+    highlight_lines_from_tokens_into, warm_highlighter,
 };
 #[cfg(feature = "compile")]
 pub use include::{ExpandedIncludes, expand_code_includes};

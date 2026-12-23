@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use nativeview_codec::{ByteReader, ByteWriter};
 
 use crate::ast::{Block, CardItem, CodeBlock, DirectiveBlock, ListItem, StepItem, TabItem};
-use crate::highlight::{HighlightLine, HighlightSpan};
+use crate::highlight::{HighlightLine, HighlightSpan, HighlightedCode};
 
 use super::inlines::{
     decode_callout_kind, decode_island_trigger, decode_table_align, decode_token_kind,
@@ -242,16 +242,7 @@ fn write_code_block(w: &mut ByteWriter, cb: &CodeBlock) -> Result<(), PageCodecE
     w.write_bool(cb.live);
     write_compact_str(w, &cb.meta)?;
     write_compact_str(w, &cb.code)?;
-    write_count(w, cb.highlighted.len())?;
-    for hl in &cb.highlighted {
-        write_usize(w, hl.line_no)?;
-        w.write_bool(hl.highlighted);
-        write_count(w, hl.tokens.len())?;
-        for tok in &hl.tokens {
-            w.write_u8(encode_token_kind(tok.kind));
-            write_compact_str(w, &tok.text)?;
-        }
-    }
+    write_highlighted(w, &cb.highlighted)?;
     write_usize(w, cb.line)?;
     Ok(())
 }
@@ -268,24 +259,7 @@ fn read_code_block(r: &mut ByteReader<'_>) -> Result<CodeBlock, PageCodecError> 
     let live = r.read_bool()?;
     let meta = read_compact_string(r)?;
     let code = read_compact_string(r)?;
-    let line_count = read_count(r, 3)?;
-    let mut highlighted = Vec::with_capacity(line_count);
-    for _ in 0..line_count {
-        let line_no = read_usize(r)?;
-        let is_hl = r.read_bool()?;
-        let tok_count = read_count(r, 2)?;
-        let mut tokens = Vec::with_capacity(tok_count);
-        for _ in 0..tok_count {
-            let kind = decode_token_kind(r.read_u8()?)?;
-            let text = read_compact_string(r)?;
-            tokens.push(HighlightSpan { kind, text });
-        }
-        highlighted.push(HighlightLine {
-            line_no,
-            highlighted: is_hl,
-            tokens,
-        });
-    }
+    let highlighted = read_highlighted(r, &code)?;
     let line = read_usize(r)?;
     Ok(CodeBlock {
         lang,
@@ -298,6 +272,67 @@ fn read_code_block(r: &mut ByteReader<'_>) -> Result<CodeBlock, PageCodecError> 
         highlighted,
         line,
     })
+}
+
+/// Spans index `CodeBlock::code`, so the wire carries each span as `(kind, gap since the previous
+/// span's end, byte length)` and never repeats the token text.
+fn write_highlighted(w: &mut ByteWriter, hl: &HighlightedCode) -> Result<(), PageCodecError> {
+    write_count(w, hl.len())?;
+    let mut cursor = 0u32;
+    for (line, spans) in hl.iter_lines() {
+        w.write_var_u32(line.line_no);
+        w.write_bool(line.highlighted);
+        write_count(w, spans.len())?;
+        for span in spans {
+            let gap = span.start.checked_sub(cursor).ok_or(PageCodecError::InvalidSpan)?;
+            let len = span.end.checked_sub(span.start).ok_or(PageCodecError::InvalidSpan)?;
+            w.write_u8(encode_token_kind(span.kind));
+            write_usize(w, gap as usize)?;
+            write_usize(w, len as usize)?;
+            cursor = span.end;
+        }
+    }
+    Ok(())
+}
+
+/// Rebuilds the flat span table, rejecting spans outside `code` or off a UTF-8 boundary.
+fn read_highlighted(r: &mut ByteReader<'_>, code: &str) -> Result<HighlightedCode, PageCodecError> {
+    let line_count = read_count(r, 3)?;
+    let mut out = HighlightedCode::new();
+    out.lines.reserve_exact(line_count);
+    let mut cursor = 0usize;
+    for _ in 0..line_count {
+        let line_no = r.read_var_u32()?;
+        let highlighted = r.read_bool()?;
+        let span_count = read_count(r, 3)?;
+        out.spans.reserve(span_count);
+        let span_start = span_index(out.spans.len())?;
+        for _ in 0..span_count {
+            let kind = decode_token_kind(r.read_u8()?)?;
+            let start = cursor.checked_add(read_usize(r)?).ok_or(PageCodecError::InvalidSpan)?;
+            let end = start.checked_add(read_usize(r)?).ok_or(PageCodecError::InvalidSpan)?;
+            if code.get(start..end).is_none() {
+                return Err(PageCodecError::InvalidSpan);
+            }
+            out.spans.push(HighlightSpan {
+                kind,
+                start: span_index(start)?,
+                end: span_index(end)?,
+            });
+            cursor = end;
+        }
+        out.lines.push(HighlightLine {
+            line_no,
+            highlighted,
+            span_start,
+            span_end: span_index(out.spans.len())?,
+        });
+    }
+    Ok(out)
+}
+
+fn span_index(value: usize) -> Result<u32, PageCodecError> {
+    u32::try_from(value).map_err(|_| PageCodecError::InvalidSpan)
 }
 
 fn write_directive(w: &mut ByteWriter, dir: &DirectiveBlock) -> Result<(), PageCodecError> {

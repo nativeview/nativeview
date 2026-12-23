@@ -44,13 +44,13 @@ pub(crate) fn ApiSignatureView(
             )
         },
         move |_: &(u64, Option<String>)| {
-            let lines =
+            let highlighted =
                 highlight_with_ambient_highlighter(Some(language.highlight_tag()), &signature, &[]);
             #[cfg(feature = "compile")]
             let line_views: Vec<AnyView> = {
-                let links = resolve_code_links(state, language, &highlighted_source(&lines));
+                let links = resolve_code_links(state, language, &highlighted_source(&highlighted, &signature));
                 let ranges: Vec<_> = links.iter().map(|l| l.range.clone()).collect();
-                overlay_code_refs(&lines, &ranges)
+                overlay_code_refs(&highlighted, &ranges)
                     .into_iter()
                     .map(|runs| {
                         let spans: Vec<AnyView> = runs
@@ -60,7 +60,7 @@ pub(crate) fn ApiSignatureView(
                                 let tokens: Vec<AnyView> = run
                                     .spans
                                     .into_iter()
-                                    .map(|span| token_view(span, compact, muted && !is_linked))
+                                    .map(|span| token_view(&signature, span, compact, muted && !is_linked))
                                     .collect();
                                 let tokens = AnyView::new(tokens);
                                 match run.link {
@@ -81,13 +81,12 @@ pub(crate) fn ApiSignatureView(
             #[cfg(not(feature = "compile"))]
             let line_views: Vec<AnyView> = {
                 let _ = quick_doc;
-                lines
-                    .into_iter()
-                    .map(|line| {
-                        let spans: Vec<AnyView> = line
-                            .tokens
-                            .into_iter()
-                            .map(|span| token_view(span, compact, muted))
+                highlighted
+                    .iter_lines()
+                    .map(|(_, spans)| {
+                        let spans: Vec<AnyView> = spans
+                            .iter()
+                            .map(|&span| token_view(&signature, span, compact, muted))
                             .collect();
                         signature_line_node(compact, spans)
                     })
@@ -150,9 +149,9 @@ fn signature_frame(compact: bool, boxed: bool) -> Node {
         })
 }
 
-fn token_view(span: HighlightSpan, compact: bool, soften: bool) -> AnyView {
+fn token_view(code: &str, span: HighlightSpan, compact: bool, soften: bool) -> AnyView {
     let kind = span.kind;
-    AnyView::new(Text(span.text).style(move || {
+    AnyView::new(Text(span.text(code).to_owned()).style(move || {
         let theme = use_theme();
         let fs = code_font_size(&theme, compact);
         let color = if soften && matches!(kind, MdxTokenKind::Plain | MdxTokenKind::Punctuation) {

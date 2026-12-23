@@ -1,7 +1,10 @@
 //! `limn-hl` grammar resolution and token-kind mapping tables for [`super`].
 
 #[cfg(feature = "highlight-core")]
-use limn::{Grammar, TokenKind as LimnTokenKind};
+use std::sync::OnceLock;
+
+#[cfg(feature = "highlight-core")]
+use limn::{Grammar, Registry, TokenKind as LimnTokenKind};
 
 #[cfg(feature = "highlight-core")]
 use super::MdxTokenKind;
@@ -47,6 +50,7 @@ fn resolve_direct_grammar(norm: &str) -> Option<&'static Grammar> {
         "cpp" | "c++" | "cxx" | "cc" | "hpp" => limn::lang::cpp(),
         "ts" | "typescript" | "mts" | "cts" => limn::lang::ts(),
         "tsx" => limn::lang::tsx(),
+        "js" | "javascript" | "mjs" | "cjs" => limn::lang::js(),
         "sh" | "bash" | "zsh" | "shell" | "console" => limn::lang::bash(),
         "diff" | "patch" => limn::lang::diff(),
         "toml" => limn::lang::toml(),
@@ -58,7 +62,8 @@ fn resolve_direct_grammar(norm: &str) -> Option<&'static Grammar> {
         "html" | "htm" | "xhtml" => limn::lang::html(),
         "xml" | "plist" => limn::lang::xml(),
         "css" => limn::lang::css(),
-        "md" | "markdown" | "mdx" => limn::lang::md(),
+        "md" | "markdown" => limn::lang::md(),
+        "mdx" => limn::lang::mdx(),
         // Extended languages (gated behind `highlight-full` so slim `wasm32` builds LTO-strip them)
         #[cfg(feature = "highlight-full")]
         "objc" | "objective-c" | "obj-c" => limn::lang::objc(),
@@ -109,8 +114,6 @@ fn resolve_direct_grammar(norm: &str) -> Option<&'static Grammar> {
         #[cfg(feature = "highlight-full")]
         "cs" | "csharp" | "c#" => limn::lang::cs(),
         #[cfg(feature = "highlight-full")]
-        "js" | "javascript" | "mjs" | "cjs" => limn::lang::js(),
-        #[cfg(feature = "highlight-full")]
         "jsx" => limn::lang::jsx(),
         #[cfg(feature = "highlight-full")]
         "py" | "python" | "py3" => limn::lang::py(),
@@ -129,8 +132,63 @@ fn resolve_direct_grammar(norm: &str) -> Option<&'static Grammar> {
     Some(g)
 }
 
-/// Eagerly initializes every grammar enabled by the current Cargo feature set without pulling
-/// `limn::lang::all()` into lean `highlight-core` builds.
+/// Scoped embedded sub-language [`Registry`] containing only the grammars enabled by the current
+/// Cargo feature set (so slim `wasm32` `highlight-core` builds never link `limn::lang::all()`).
+#[cfg(all(feature = "highlight-core", not(feature = "highlight-full")))]
+static CORE_EMBEDDED_REGISTRY: OnceLock<Registry> = OnceLock::new();
+
+#[cfg(all(feature = "highlight-core", not(feature = "highlight-full")))]
+fn core_embedded_registry() -> &'static Registry {
+    CORE_EMBEDDED_REGISTRY.get_or_init(|| {
+        Registry::new([
+            limn::lang::rs().clone(),
+            limn::lang::swift().clone(),
+            limn::lang::kt().clone(),
+            limn::lang::dart().clone(),
+            limn::lang::c().clone(),
+            limn::lang::cpp().clone(),
+            limn::lang::ts().clone(),
+            limn::lang::tsx().clone(),
+            limn::lang::js().clone(),
+            limn::lang::bash().clone(),
+            limn::lang::diff().clone(),
+            limn::lang::toml().clone(),
+            limn::lang::json().clone(),
+            limn::lang::yaml().clone(),
+            limn::lang::sql().clone(),
+            limn::lang::html().clone(),
+            limn::lang::xml().clone(),
+            limn::lang::css().clone(),
+            limn::lang::md().clone(),
+            limn::lang::mdx().clone(),
+        ])
+    })
+}
+
+/// Returns the scoped embedded sub-language [`Registry`] only for host grammars that can delegate
+/// to nested languages (e.g. HTML `<script>`/`<style>`, Markdown/MDX fences, SVG).
+#[cfg(feature = "highlight-core")]
+#[inline]
+pub(super) fn embedded_registry(grammar: &Grammar) -> Option<&'static Registry> {
+    let embeds = matches!(
+        grammar.name(),
+        "html" | "xml" | "svg" | "md" | "mdx" | "svelte" | "vue" | "astro" | "php" | "jinja" | "erb"
+    );
+    if !embeds {
+        return None;
+    }
+    #[cfg(feature = "highlight-full")]
+    {
+        Some(limn::lang::all())
+    }
+    #[cfg(not(feature = "highlight-full"))]
+    {
+        Some(core_embedded_registry())
+    }
+}
+
+/// Eagerly initializes every grammar and embedded registry enabled by the current Cargo feature
+/// set without pulling `limn::lang::all()` into lean `highlight-core` builds.
 #[cfg(feature = "highlight-core")]
 pub(super) fn warm_grammars() {
     #[cfg(feature = "highlight-full")]
@@ -139,26 +197,7 @@ pub(super) fn warm_grammars() {
     }
     #[cfg(not(feature = "highlight-full"))]
     {
-        let _ = (
-            limn::lang::rs(),
-            limn::lang::swift(),
-            limn::lang::kt(),
-            limn::lang::dart(),
-            limn::lang::c(),
-            limn::lang::cpp(),
-            limn::lang::ts(),
-            limn::lang::tsx(),
-            limn::lang::bash(),
-            limn::lang::diff(),
-            limn::lang::toml(),
-            limn::lang::json(),
-            limn::lang::yaml(),
-            limn::lang::sql(),
-            limn::lang::html(),
-            limn::lang::xml(),
-            limn::lang::css(),
-            limn::lang::md(),
-        );
+        let _ = core_embedded_registry();
     }
 }
 

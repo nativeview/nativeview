@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::highlight::HighlightLine;
+use crate::highlight::HighlightedCode;
 use crate::nav::{NavTree, PrevNext};
 use crate::search::SearchIndex;
 
@@ -163,8 +163,8 @@ pub struct CodeBlock {
     pub meta: String,
     /// Raw unhighlighted source code.
     pub code: String,
-    /// Pre-tokenized syntax highlighting lines.
-    pub highlighted: Vec<HighlightLine>,
+    /// Pre-tokenized syntax highlighting table referencing byte ranges in [`Self::code`].
+    pub highlighted: HighlightedCode,
     /// 1-based starting line number in the document.
     pub line: usize,
 }

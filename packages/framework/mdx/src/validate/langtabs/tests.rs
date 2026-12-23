@@ -92,7 +92,7 @@ foo = \"0.1\"
             live: false,
             meta: String::new(),
             code: "let _ = 1;".into(),
-            highlighted: Vec::new(),
+            highlighted: crate::HighlightedCode::new(),
             line: 42,
         }),
         Block::CodeBlock(CodeBlock {
@@ -103,7 +103,7 @@ foo = \"0.1\"
             live: false,
             meta: String::new(),
             code: "x = 1".into(),
-            highlighted: Vec::new(),
+            highlighted: crate::HighlightedCode::new(),
             line: 48,
         }),
     ];

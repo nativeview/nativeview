@@ -26,7 +26,7 @@ pub(crate) use self::site_remote::RemotePageSlot;
 /// 16-byte ASCII magic header identifying a binary [`CompiledPage`] (`*.nv-page`) artifact.
 pub const PAGE_MAGIC: &[u8; 16] = b"NV_MDX_PAGE\0\0\0\0\0";
 /// Current binary [`CompiledPage`] wire format version.
-pub const PAGE_VERSION: u16 = 1;
+pub const PAGE_VERSION: u16 = 2;
 
 /// 16-byte ASCII magic header identifying a binary [`NavManifest`] (`pages/manifest.nv-nav`) artifact.
 pub const NAV_MANIFEST_MAGIC: &[u8; 16] = b"NV_MDX_NAVM\0\0\0\0\0";
@@ -72,6 +72,8 @@ pub enum PageCodecError {
     DepthExceeded(usize),
     /// Sequence length exceeded codec bounds.
     LenOverflow,
+    /// A highlight span overlapped its predecessor, left its code block, or split a UTF-8 character.
+    InvalidSpan,
     /// Unexpected bytes remained after the decoded payload.
     TrailingBytes(usize),
 }
@@ -113,6 +115,7 @@ impl fmt::Display for PageCodecError {
             Self::InvalidTag { kind, raw } => write!(f, "invalid {kind} tag: {raw}"),
             Self::DepthExceeded(max) => write!(f, "nested mdx structure exceeded max depth {max}"),
             Self::LenOverflow => f.write_str("mdx binary length overflow"),
+            Self::InvalidSpan => f.write_str("mdx highlight span out of range"),
             Self::TrailingBytes(n) => write!(f, "mdx binary buffer has {n} trailing bytes"),
         }
     }
