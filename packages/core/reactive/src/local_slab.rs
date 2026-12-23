@@ -1,23 +1,27 @@
-//! Opt-out chunked refcounted slab storage for non-flat Rust values (`LocalSignal<T>` and
-//! `StoredValue<T>`), plus first-class rehydration (`Rehydrate` and `use_local_from`).
+//! Unified type-erased chunked refcounted slab storage for non-flat Rust values
+//! (`LocalSignal<T>` and `StoredValue<T>`), plus first-class rehydration (`Rehydrate` and
+//! `use_local_from`).
 //!
-//! Each `Slab<T>` owns `chunks: Vec<Rc<Chunk<T>>>` (`CHUNK = 64` slots per chunk) and one shared
-//! `free_list: Rc<RefCell<Vec<u32>>>` referenced weakly (`Weak`) from every `Chunk<T>`:
-//! - Growing `chunks` never moves existing `Chunk<T>` allocations (stable slot addresses).
-//! - [`ReadGuard<T>`] holds an `Rc<Chunk<T>>`, checks `borrow_count < i32::MAX`, and on `Drop`
-//!   checks `borrow_count == 0 && pending_drop.replace(false)` -> `occupied.set(false)` FIRST ->
-//!   `assume_init_drop()` -> `Weak::upgrade()` free-list push.
-//! - Exclusive `with_mut` uses an internal `WriteBorrowGuard<T>` (`borrow_count = -1`), catching
-//!   `dispose_scope` during `with_mut` (`borrow_count != 0` -> `pending_drop = true`) and running
-//!   the exact same safe deferred drop on exit or unwind!
+//! A single [`LocalArenas`] owns `chunks: Vec<Rc<ErasedChunk>>` (`CHUNK = 64` slots per chunk)
+//! and one shared `free_list: Rc<RefCell<Vec<u32>>>` referenced weakly (`Weak`) from every
+//! [`ErasedChunk`]:
+//! - Values `<= 32` bytes with `align <= 8` (`String`, `Vec`, `Rc`, `Option<String>`, primitives,
+//!   handles) are stored inline inside the chunk slot with **0 per-signal heap allocations**;
+//!   larger or over-aligned values spill to a single `Box` on creation and incur **0 allocations**
+//!   on steady-state reads, writes, and `set()`.
+//! - Growing `chunks` never moves existing `ErasedChunk` allocations (stable slot addresses).
+//! - [`ReadGuard<T>`] wraps a non-generic [`ReadGuardRaw`] holding `Rc<ErasedChunk>`, so
+//!   `ReadGuard<T>::drop`, `WriteGuardRaw::drop`, and `DeferredSlotDrop::run` are 100%
+//!   non-generic (zero per-type slab/chunk monomorphizations or vtables).
+//! - Exclusive `with_mut` uses [`WriteGuardRaw`] (`borrow_count = -1`), catching `dispose_scope`
+//!   during `with_mut` (`borrow_count != 0` -> `pending_drop = true`) and running deferred drop
+//!   on exit or unwind.
 
-use std::any::{Any, TypeId};
+use core::marker::PhantomData;
+use core::mem::{align_of, needs_drop, size_of, ManuallyDrop, MaybeUninit};
+use core::ops::Deref;
 use std::cell::{Cell, RefCell, UnsafeCell};
-use std::mem::MaybeUninit;
-use std::ops::Deref;
 use std::rc::{Rc, Weak};
-
-use rustc_hash::FxHashMap;
 
 use crate::ids::ReactiveError;
 use crate::signal::{LocalSignal, Signal};
@@ -25,6 +29,80 @@ use crate::state_slab::FlatState;
 
 /// Fixed number of slots per refcounted chunk.
 pub const CHUNK: usize = 64;
+
+const INLINE_WORDS: usize = 4;
+const INLINE_BYTES: usize = INLINE_WORDS * size_of::<u64>();
+const INLINE_ALIGN: usize = align_of::<u64>();
+
+unsafe fn drop_inline<T>(ptr: *mut u8) {
+    // SAFETY: `ptr` points to a live, properly aligned `T` stored inline in `ErasedSlot`.
+    unsafe { core::ptr::drop_in_place(ptr.cast::<T>()) };
+}
+
+unsafe fn drop_boxed<T>(ptr: *mut u8) {
+    // SAFETY: `ptr` was allocated via `Box::into_raw(Box::new(value))` for type `T`.
+    drop(unsafe { Box::from_raw(ptr.cast::<T>()) });
+}
+
+/// Panic-safe type-erased initializer transferring a value `T` into [`LocalArenas::insert_raw`].
+///
+/// If dropped before being moved into a slot (e.g. scope-alive assertion panic), `Drop` runs the
+/// matching inline or boxed destructor without leaking.
+#[repr(C, align(8))]
+pub(crate) struct RawSlotInit {
+    storage: [MaybeUninit<u64>; INLINE_WORDS],
+    is_boxed: bool,
+    drop_fn: Option<unsafe fn(*mut u8)>,
+}
+
+impl RawSlotInit {
+    #[inline]
+    pub(crate) fn new<T: 'static>(value: T) -> Self {
+        let mut storage = [MaybeUninit::uninit(); INLINE_WORDS];
+        if size_of::<T>() <= INLINE_BYTES && align_of::<T>() <= INLINE_ALIGN {
+            // SAFETY: `storage` is 8-byte aligned (`>= align_of::<T>()`) and `INLINE_BYTES >= size_of::<T>()`.
+            unsafe {
+                storage.as_mut_ptr().cast::<T>().write(value);
+            }
+            let drop_fn = if needs_drop::<T>() {
+                Some(drop_inline::<T> as unsafe fn(*mut u8))
+            } else {
+                None
+            };
+            Self {
+                storage,
+                is_boxed: false,
+                drop_fn,
+            }
+        } else {
+            let raw = Box::into_raw(Box::new(value)).cast::<u8>();
+            // SAFETY: `storage` holds at least one pointer word and is 8-byte aligned.
+            unsafe {
+                storage.as_mut_ptr().cast::<*mut u8>().write(raw);
+            }
+            Self {
+                storage,
+                is_boxed: true,
+                drop_fn: Some(drop_boxed::<T>),
+            }
+        }
+    }
+}
+
+impl Drop for RawSlotInit {
+    fn drop(&mut self) {
+        if let Some(drop_fn) = self.drop_fn.take() {
+            let ptr = if self.is_boxed {
+                // SAFETY: `is_boxed` means the first word of `storage` holds the `*mut u8` from `Box::into_raw`.
+                unsafe { *self.storage.as_ptr().cast::<*mut u8>() }
+            } else {
+                self.storage.as_mut_ptr().cast::<u8>()
+            };
+            // SAFETY: `ptr` points to the live initialized payload matching `drop_fn`.
+            unsafe { drop_fn(ptr) };
+        }
+    }
+}
 
 /// RAII helper ensuring a vacated slot index is pushed back to `free_list` even if `T::drop` panics.
 struct RecycleOnExit<'a> {
@@ -40,59 +118,78 @@ impl Drop for RecycleOnExit<'_> {
     }
 }
 
-struct ChunkSlot<T> {
+#[repr(C, align(8))]
+struct ErasedSlot {
+    /// Inline payload storage (`<= 32` bytes, align 8) OR a single `*mut u8` pointer to a `Box<T>`.
+    storage: UnsafeCell<[MaybeUninit<u64>; INLINE_WORDS]>,
     /// `0` = unborrowed; `> 0` = active shared read borrows (`<= i32::MAX`); `-1` = exclusive write.
     borrow_count: Cell<i32>,
     occupied: Cell<bool>,
     pending_drop: Cell<bool>,
-    value: UnsafeCell<MaybeUninit<T>>,
+    is_boxed: Cell<bool>,
+    drop_fn: Cell<Option<unsafe fn(*mut u8)>>,
 }
 
-impl<T> ChunkSlot<T> {
+impl ErasedSlot {
     const fn empty() -> Self {
         Self {
+            storage: UnsafeCell::new([MaybeUninit::uninit(); INLINE_WORDS]),
             borrow_count: Cell::new(0),
             occupied: Cell::new(false),
             pending_drop: Cell::new(false),
-            value: UnsafeCell::new(MaybeUninit::uninit()),
+            is_boxed: Cell::new(false),
+            drop_fn: Cell::new(None),
+        }
+    }
+
+    #[inline(always)]
+    fn data_ptr(&self) -> *mut u8 {
+        if self.is_boxed.get() {
+            // SAFETY: When `is_boxed` is true and slot is occupied, the first word holds `*mut u8`.
+            unsafe { *self.storage.get().cast::<*mut u8>() }
+        } else {
+            self.storage.get().cast::<u8>()
         }
     }
 }
 
-/// Refcounted fixed-size chunk of `CHUNK` slots with a `Weak` link back to its slab's free-list.
-pub(crate) struct Chunk<T> {
+/// Non-generic refcounted fixed-size chunk of `CHUNK` type-erased slots.
+pub(crate) struct ErasedChunk {
     base_index: u32,
-    slots: [ChunkSlot<T>; CHUNK],
+    slots: [ErasedSlot; CHUNK],
     free_list: Weak<RefCell<Vec<u32>>>,
 }
 
-impl<T> Chunk<T> {
+impl ErasedChunk {
     fn new(base_index: u32, free_list: Weak<RefCell<Vec<u32>>>) -> Self {
         Self {
             base_index,
-            slots: [const { ChunkSlot::empty() }; CHUNK],
+            slots: [const { ErasedSlot::empty() }; CHUNK],
             free_list,
         }
     }
 
     /// Finalizes a deferred drop once `borrow_count` reaches `0` and `pending_drop` is set.
-    #[inline]
     fn drop_slot_payload(&self, offset: usize) {
         let slot = &self.slots[offset];
-        // CRITICAL: clear `occupied` BEFORE `assume_init_drop` so if `T::drop` panics,
-        // `Chunk::drop` will NEVER double-drop this slot!
+        // CRITICAL: clear `occupied` and take `drop_fn` BEFORE invoking `drop_fn` so if `T::drop`
+        // panics, `ErasedChunk::drop` will NEVER double-drop this slot!
         slot.occupied.set(false);
+        let drop_fn = slot.drop_fn.replace(None);
+        let ptr = slot.data_ptr();
         let _recycle = RecycleOnExit {
             free_list: &self.free_list,
             global_idx: self.base_index + offset as u32,
         };
-        // SAFETY: `occupied` was true, `borrow_count` just hit 0 (zero live references), and
-        // `occupied` has already been cleared so this value is dropped at most once.
-        unsafe { (*slot.value.get()).assume_init_drop() };
+        if let Some(f) = drop_fn {
+            // SAFETY: `occupied` was true, `borrow_count` just hit 0 (zero live references), and
+            // `occupied`/`drop_fn` have already been cleared so this value is dropped at most once.
+            unsafe { f(ptr) };
+        }
     }
 
-    /// Attempts to acquire a shared [`ReadGuard<T>`] for `offset`.
-    pub(crate) fn try_read(self: &Rc<Self>, offset: usize) -> Result<ReadGuard<T>, ReactiveError> {
+    /// Attempts to acquire a shared [`ReadGuardRaw`] for `offset`.
+    pub(crate) fn try_read(self: &Rc<Self>, offset: usize) -> Result<ReadGuardRaw, ReactiveError> {
         let slot = &self.slots[offset];
         if !slot.occupied.get() || slot.pending_drop.get() {
             return Err(ReactiveError::Disposed);
@@ -102,17 +199,14 @@ impl<T> Chunk<T> {
             return Err(ReactiveError::BorrowConflict);
         }
         slot.borrow_count.set(count + 1);
-        Ok(ReadGuard {
+        Ok(ReadGuardRaw {
             chunk: Rc::clone(self),
             offset,
         })
     }
 
-    /// Attempts to acquire an exclusive [`WriteBorrowGuard<T>`] for `offset`.
-    pub(crate) fn try_write(
-        self: &Rc<Self>,
-        offset: usize,
-    ) -> Result<WriteBorrowGuard<T>, ReactiveError> {
+    /// Attempts to acquire an exclusive [`WriteGuardRaw`] for `offset`.
+    pub(crate) fn try_write(self: &Rc<Self>, offset: usize) -> Result<WriteGuardRaw, ReactiveError> {
         let slot = &self.slots[offset];
         if !slot.occupied.get() || slot.pending_drop.get() {
             return Err(ReactiveError::Disposed);
@@ -121,46 +215,41 @@ impl<T> Chunk<T> {
             return Err(ReactiveError::BorrowConflict);
         }
         slot.borrow_count.set(-1);
-        Ok(WriteBorrowGuard {
+        Ok(WriteGuardRaw {
             chunk: Rc::clone(self),
             offset,
         })
     }
 }
 
-impl<T> Drop for Chunk<T> {
+impl Drop for ErasedChunk {
     fn drop(&mut self) {
         for slot in &mut self.slots {
-            if slot.occupied.replace(false) {
-                // SAFETY: `Chunk` is being dropped with unique ownership and `occupied` was true.
-                unsafe { slot.value.get_mut().assume_init_drop() };
+            if slot.occupied.replace(false)
+                && let Some(f) = slot.drop_fn.replace(None)
+            {
+                let ptr = slot.data_ptr();
+                // SAFETY: `ErasedChunk` is being dropped with unique ownership and `occupied` was true.
+                unsafe { f(ptr) };
             }
         }
     }
 }
 
-/// Sound shared borrow guard into a chunked [`LocalSignal<T>`] / [`crate::StoredValue<T>`] slot.
-///
-/// Holds an `Rc<Chunk<T>>` so it remains 100% sound even if the owning scope is disposed or the
-/// entire [`crate::ReactiveRuntime`] is dropped while this guard is still alive.
-pub struct ReadGuard<T> {
-    chunk: Rc<Chunk<T>>,
+/// Non-generic shared borrow guard into an [`ErasedChunk`] slot (0 heap allocations).
+pub(crate) struct ReadGuardRaw {
+    chunk: Rc<ErasedChunk>,
     offset: usize,
 }
 
-impl<T> Deref for ReadGuard<T> {
-    type Target = T;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        let slot = &self.chunk.slots[self.offset];
-        // SAFETY: `ReadGuard` holds `borrow_count > 0` on an occupied slot, preventing mutation
-        // or premature drop until `self` is dropped.
-        unsafe { (*slot.value.get()).assume_init_ref() }
+impl ReadGuardRaw {
+    #[inline(always)]
+    pub(crate) fn data_ptr(&self) -> *const u8 {
+        self.chunk.slots[self.offset].data_ptr().cast_const()
     }
 }
 
-impl<T> Drop for ReadGuard<T> {
+impl Drop for ReadGuardRaw {
     fn drop(&mut self) {
         let slot = &self.chunk.slots[self.offset];
         let next = slot.borrow_count.get() - 1;
@@ -171,22 +260,51 @@ impl<T> Drop for ReadGuard<T> {
     }
 }
 
-/// RAII exclusive borrow guard (`borrow_count == -1`) used internally by `with_mut` and `set`.
-pub(crate) struct WriteBorrowGuard<T> {
-    chunk: Rc<Chunk<T>>,
-    offset: usize,
+/// Sound shared borrow guard into a chunked [`LocalSignal<T>`] / [`crate::StoredValue<T>`] slot.
+///
+/// Holds an `Rc<ErasedChunk>` (via non-generic [`ReadGuardRaw`]) so it remains 100% sound even if
+/// the owning scope is disposed or the entire [`crate::ReactiveRuntime`] is dropped while this
+/// guard is still alive.
+pub struct ReadGuard<T> {
+    raw: ReadGuardRaw,
+    _marker: PhantomData<*const T>,
 }
 
-impl<T> WriteBorrowGuard<T> {
-    #[inline]
-    pub(crate) fn get_mut(&mut self) -> &mut T {
-        let slot = &self.chunk.slots[self.offset];
-        // SAFETY: `WriteBorrowGuard` exclusively owns `borrow_count == -1` on an occupied slot.
-        unsafe { (*slot.value.get()).assume_init_mut() }
+impl<T> ReadGuard<T> {
+    #[inline(always)]
+    pub(crate) const fn from_raw(raw: ReadGuardRaw) -> Self {
+        Self {
+            raw,
+            _marker: PhantomData,
+        }
     }
 }
 
-impl<T> Drop for WriteBorrowGuard<T> {
+impl<T> Deref for ReadGuard<T> {
+    type Target = T;
+
+    #[inline(always)]
+    fn deref(&self) -> &Self::Target {
+        // SAFETY: Caller verified `TypeId::of::<T>()` before constructing `ReadGuard<T>`, and
+        // `ReadGuardRaw` holds `borrow_count > 0` on an occupied slot until dropped.
+        unsafe { &*self.raw.data_ptr().cast::<T>() }
+    }
+}
+
+/// Non-generic RAII exclusive borrow guard (`borrow_count == -1`) used by `with_mut` and `set`.
+pub(crate) struct WriteGuardRaw {
+    chunk: Rc<ErasedChunk>,
+    offset: usize,
+}
+
+impl WriteGuardRaw {
+    #[inline(always)]
+    pub(crate) fn data_ptr_mut(&mut self) -> *mut u8 {
+        self.chunk.slots[self.offset].data_ptr()
+    }
+}
+
+impl Drop for WriteGuardRaw {
     fn drop(&mut self) {
         let slot = &self.chunk.slots[self.offset];
         slot.borrow_count.set(0);
@@ -196,29 +314,17 @@ impl<T> Drop for WriteBorrowGuard<T> {
     }
 }
 
-/// Type-erased chunk handle coercing an already-allocated `Rc<Chunk<T>>` with **0 heap
-/// allocations**, allowing `dispose_scope` Phase 3 to drop `T` strictly outside all runtime
-/// borrows and enabling non-generic erased reads across `LocalSignal`/`StoredValue`/`ReadSignal`/
-/// `CopyProp`.
-pub(crate) trait ErasedChunk {
-    fn finish_drop(&self, offset: usize);
-    fn try_with_erased(
-        &self,
-        offset: usize,
-        f: &mut dyn FnMut(*const ()),
-    ) -> Result<(), ReactiveError>;
-}
-
-/// Stack-local shared borrow guard for [`ErasedChunk::try_with_erased`]; the caller owns an
-/// `Rc<dyn ErasedChunk>` on the stack for the duration of the call, guaranteeing chunk liveness
-/// even across re-entrant scope disposal or runtime drop with 0 extra refcount ops.
-struct StackReadGuard<'a, T> {
-    chunk: &'a Chunk<T>,
+/// Handle representing a slot payload whose `Drop` must execute outside all runtime borrows.
+///
+/// Holds a direct `Rc<ErasedChunk>` (zero trait-object vtable, zero heap allocations).
+pub(crate) struct DeferredSlotDrop {
+    chunk: Rc<ErasedChunk>,
     offset: usize,
 }
 
-impl<T> Drop for StackReadGuard<'_, T> {
-    fn drop(&mut self) {
+impl DeferredSlotDrop {
+    #[inline]
+    pub(crate) fn run(self) {
         let slot = &self.chunk.slots[self.offset];
         let next = slot.borrow_count.get() - 1;
         slot.borrow_count.set(next);
@@ -228,63 +334,16 @@ impl<T> Drop for StackReadGuard<'_, T> {
     }
 }
 
-impl<T: 'static> ErasedChunk for Chunk<T> {
-    fn finish_drop(&self, offset: usize) {
-        let slot = &self.slots[offset];
-        let next = slot.borrow_count.get() - 1;
-        slot.borrow_count.set(next);
-        if next == 0 && slot.pending_drop.replace(false) {
-            self.drop_slot_payload(offset);
-        }
-    }
-
-    fn try_with_erased(
-        &self,
-        offset: usize,
-        f: &mut dyn FnMut(*const ()),
-    ) -> Result<(), ReactiveError> {
-        let slot = &self.slots[offset];
-        if !slot.occupied.get() || slot.pending_drop.get() {
-            return Err(ReactiveError::Disposed);
-        }
-        let count = slot.borrow_count.get();
-        if count < 0 || count == i32::MAX {
-            return Err(ReactiveError::BorrowConflict);
-        }
-        slot.borrow_count.set(count + 1);
-        let _guard = StackReadGuard {
-            chunk: self,
-            offset,
-        };
-        // SAFETY: `StackReadGuard` holds `borrow_count > 0` on an occupied slot until exit.
-        let val_ref = unsafe { (*slot.value.get()).assume_init_ref() };
-        f(core::ptr::from_ref(val_ref).cast::<()>());
-        Ok(())
-    }
-}
-
-/// Handle representing a slot payload whose `Drop` must execute outside all runtime borrows.
-pub(crate) struct DeferredSlotDrop {
-    chunk: Rc<dyn ErasedChunk>,
-    offset: usize,
-}
-
-impl DeferredSlotDrop {
-    #[inline]
-    pub(crate) fn run(self) {
-        self.chunk.finish_drop(self.offset);
-    }
-}
-
-/// Typed chunked slab owning `Vec<Rc<Chunk<T>>>` and one `Rc<RefCell<Vec<u32>>>` free-list.
-pub(crate) struct Slab<T: 'static> {
-    chunks: Vec<Rc<Chunk<T>>>,
+/// Unified non-generic chunked slab arena owned by [`crate::ReactiveRuntime`].
+#[derive(Default)]
+pub(crate) struct LocalArenas {
+    chunks: Vec<Rc<ErasedChunk>>,
     free_list: Rc<RefCell<Vec<u32>>>,
     next_slot: u32,
 }
 
-impl<T: 'static> Slab<T> {
-    fn new() -> Self {
+impl LocalArenas {
+    pub(crate) fn new() -> Self {
         Self {
             chunks: Vec::new(),
             free_list: Rc::new(RefCell::new(Vec::new())),
@@ -292,7 +351,7 @@ impl<T: 'static> Slab<T> {
         }
     }
 
-    pub(crate) fn insert(&mut self, value: T) -> u32 {
+    pub(crate) fn insert_raw(&mut self, init: RawSlotInit) -> u32 {
         let global_idx = if let Some(recycled) = self.free_list.borrow_mut().pop() {
             recycled
         } else {
@@ -302,7 +361,7 @@ impl<T: 'static> Slab<T> {
             if chunk_idx >= self.chunks.len() {
                 let base = u32::try_from(chunk_idx * CHUNK).expect("LocalSlab base overflow");
                 let weak_fl = Rc::downgrade(&self.free_list);
-                self.chunks.push(Rc::new(Chunk::new(base, weak_fl)));
+                self.chunks.push(Rc::new(ErasedChunk::new(base, weak_fl)));
             }
             idx
         };
@@ -312,15 +371,26 @@ impl<T: 'static> Slab<T> {
         let slot = &self.chunks[chunk_idx].slots[offset];
         debug_assert!(!slot.occupied.get());
         debug_assert_eq!(slot.borrow_count.get(), 0);
-        // SAFETY: Slot is freshly allocated or recycled and unoccupied with zero borrows.
-        unsafe { (*slot.value.get()).write(value) };
+
+        let init = ManuallyDrop::new(init);
+        // SAFETY: Slot is unoccupied with zero borrows; bitwise-moving `init.storage` transfers
+        // ownership into `slot.storage` while `ManuallyDrop` suppresses `RawSlotInit::drop`.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                init.storage.as_ptr(),
+                (*slot.storage.get()).as_mut_ptr(),
+                INLINE_WORDS,
+            );
+        }
+        slot.is_boxed.set(init.is_boxed);
+        slot.drop_fn.set(init.drop_fn);
         slot.pending_drop.set(false);
         slot.occupied.set(true);
         global_idx
     }
 
     #[inline]
-    pub(crate) fn get_chunk(&self, global_idx: u32) -> Option<(Rc<Chunk<T>>, usize)> {
+    pub(crate) fn get_chunk(&self, global_idx: u32) -> Option<(Rc<ErasedChunk>, usize)> {
         let chunk_idx = (global_idx as usize) / CHUNK;
         let offset = (global_idx as usize) % CHUNK;
         let chunk = self.chunks.get(chunk_idx)?;
@@ -346,85 +416,10 @@ impl<T: 'static> Slab<T> {
             return None;
         }
         slot.borrow_count.set(1);
-        let cloned: Rc<Chunk<T>> = Rc::clone(chunk);
-        let erased: Rc<dyn ErasedChunk> = cloned;
         Some(DeferredSlotDrop {
-            chunk: erased,
+            chunk: Rc::clone(chunk),
             offset,
         })
-    }
-}
-
-trait AnySlab {
-    fn as_any(&self) -> &dyn Any;
-    fn as_any_mut(&mut self) -> &mut dyn Any;
-    fn get_erased_chunk(&self, global_idx: u32) -> Option<(Rc<dyn ErasedChunk>, usize)>;
-    fn mark_remove_erased(&mut self, global_idx: u32) -> Option<DeferredSlotDrop>;
-}
-
-impl<T: 'static> AnySlab for Slab<T> {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-
-    fn get_erased_chunk(&self, global_idx: u32) -> Option<(Rc<dyn ErasedChunk>, usize)> {
-        let (chunk, off) = self.get_chunk(global_idx)?;
-        Some((chunk as Rc<dyn ErasedChunk>, off))
-    }
-
-    fn mark_remove_erased(&mut self, global_idx: u32) -> Option<DeferredSlotDrop> {
-        self.mark_remove(global_idx)
-    }
-}
-
-/// Collection of per-type chunked [`Slab<T>`]s owned by [`crate::ReactiveRuntime`].
-#[derive(Default)]
-pub(crate) struct LocalArenas {
-    slabs: FxHashMap<TypeId, Box<dyn AnySlab>>,
-}
-
-impl LocalArenas {
-    pub(crate) fn new() -> Self {
-        Self {
-            slabs: FxHashMap::default(),
-        }
-    }
-
-    pub(crate) fn insert<T: 'static>(&mut self, value: T) -> u32 {
-        let tid = TypeId::of::<T>();
-        let slab = self
-            .slabs
-            .entry(tid)
-            .or_insert_with(|| Box::new(Slab::<T>::new()));
-        let typed = slab
-            .as_any_mut()
-            .downcast_mut::<Slab<T>>()
-            .expect("LocalArenas TypeId mismatch");
-        typed.insert(value)
-    }
-
-    #[inline]
-    pub(crate) fn get_any(&self, tid: TypeId) -> Option<&dyn Any> {
-        self.slabs.get(&tid).map(|slab| slab.as_any())
-    }
-
-    #[inline]
-    pub(crate) fn get_erased_chunk(
-        &self,
-        tid: TypeId,
-        global_idx: u32,
-    ) -> Option<(Rc<dyn ErasedChunk>, usize)> {
-        self.slabs.get(&tid)?.get_erased_chunk(global_idx)
-    }
-
-    #[inline]
-    pub(crate) fn mark_remove(&mut self, tid: TypeId, global_idx: u32) -> Option<DeferredSlotDrop> {
-        let slab = self.slabs.get_mut(&tid)?;
-        slab.mark_remove_erased(global_idx)
     }
 }
 

@@ -3,13 +3,11 @@
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
-use core::mem::MaybeUninit;
 use core::panic::Location;
-use std::any::{Any, TypeId};
-use std::rc::Rc;
+use std::any::TypeId;
 
 use crate::ids::{pack_tagged, DepId, InlineSubSet, LocalId, ReactiveError, RuntimeId, ScopeId};
-use crate::local_slab::{Chunk, LocalArenas, ReadGuard, Slab};
+use crate::local_slab::{RawSlotInit, ReadGuard, ReadGuardRaw, WriteGuardRaw};
 use crate::runtime::{
     try_with_owned_runtime, try_with_pinned_owned_runtime, with_pinned_runtime, LocalEntry,
 };
@@ -20,7 +18,7 @@ use super::views::{ReadSignal, WriteSignal, READ_KIND_LOCAL, WRITE_KIND_LOCAL};
 fn register_local_entry(
     scope: ScopeId,
     type_id: TypeId,
-    insert: &mut dyn FnMut(&mut LocalArenas) -> u32,
+    init: RawSlotInit,
 ) -> (LocalId, RuntimeId) {
     with_pinned_runtime(|rt| {
         let mut core = rt.core.borrow_mut();
@@ -28,7 +26,7 @@ fn register_local_entry(
             core.scopes.is_alive(scope),
             "cannot create LocalSignal on disposed scope"
         );
-        let slab_slot = insert(&mut core.local_arenas);
+        let slab_slot = core.local_arenas.insert_raw(init);
         let id = if let Some(idx) = core.free_local.pop_front() {
             let e = &mut core.local_entries[idx as usize];
             let generation = e.generation;
@@ -92,16 +90,15 @@ fn notify_local_signal(runtime_id: RuntimeId, id: LocalId) {
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(crate) fn read_local_erased(
+pub(crate) fn try_read_local_raw(
     runtime_id: RuntimeId,
     index: u32,
     generation: u32,
     expected_type: TypeId,
     track_caller: Option<&'static Location<'static>>,
-    f: &mut dyn FnMut(*const ()),
-) -> Result<(), ReactiveError> {
+) -> Result<ReadGuardRaw, ReactiveError> {
     let (chunk, off) = try_with_owned_runtime(runtime_id, |rt| {
-        let chunk = {
+        let pair = {
             let core = rt.core.borrow();
             let entry = core
                 .local_entries
@@ -112,88 +109,57 @@ pub(crate) fn read_local_erased(
                 return Err(ReactiveError::TypeMismatch);
             }
             core.local_arenas
-                .get_erased_chunk(expected_type, entry.slab_slot)
+                .get_chunk(entry.slab_slot)
                 .ok_or(ReactiveError::Disposed)?
         };
         if let Some(caller) = track_caller {
             rt.maybe_track_read(DepId::Local(LocalId::new(index, generation)), caller);
         }
-        Ok(chunk)
+        Ok(pair)
     })??;
-    chunk.try_with_erased(off, f)
+    chunk.try_read(off)
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn resolve_slab_chunk_raw(
-    is_stored: bool,
+fn try_write_local_raw(
     runtime_id: RuntimeId,
     index: u32,
     generation: u32,
-    type_id: TypeId,
+    expected_type: TypeId,
+) -> Result<WriteGuardRaw, ReactiveError> {
+    let (chunk, off) = try_with_owned_runtime(runtime_id, |rt| {
+        let core = rt.core.borrow();
+        let entry = core
+            .local_entries
+            .get(index as usize)
+            .filter(|e| e.live && e.generation == generation)
+            .ok_or(ReactiveError::Disposed)?;
+        if entry.type_id != expected_type {
+            return Err(ReactiveError::TypeMismatch);
+        }
+        core.local_arenas
+            .get_chunk(entry.slab_slot)
+            .ok_or(ReactiveError::Disposed)
+    })??;
+    chunk.try_write(off)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn read_local_erased(
+    runtime_id: RuntimeId,
+    index: u32,
+    generation: u32,
+    expected_type: TypeId,
     track_caller: Option<&'static Location<'static>>,
-    extract: unsafe fn(&dyn Any, u32, *mut ()) -> bool,
-    out: *mut (),
+    f: &mut dyn FnMut(*const ()),
 ) -> Result<(), ReactiveError> {
-    try_with_owned_runtime(runtime_id, |rt| {
-        let ok = {
-            let core = rt.core.borrow();
-            let (entry_type_id, slab_slot) = if is_stored {
-                let entry = core
-                    .stored_entries
-                    .get(index as usize)
-                    .filter(|e| e.live && e.generation == generation)
-                    .ok_or(ReactiveError::Disposed)?;
-                (entry.type_id, entry.slab_slot)
-            } else {
-                let entry = core
-                    .local_entries
-                    .get(index as usize)
-                    .filter(|e| e.live && e.generation == generation)
-                    .ok_or(ReactiveError::Disposed)?;
-                (entry.type_id, entry.slab_slot)
-            };
-            if entry_type_id != type_id {
-                return Err(ReactiveError::TypeMismatch);
-            }
-            let slab_any = core
-                .local_arenas
-                .get_any(type_id)
-                .ok_or(ReactiveError::Disposed)?;
-            // SAFETY: Caller passes `extract_typed_chunk::<T>` matching `type_id` and `out`.
-            unsafe { extract(slab_any, slab_slot, out) }
-        };
-        if !ok {
-            return Err(ReactiveError::Disposed);
-        }
-        if let Some(caller) = track_caller {
-            rt.maybe_track_read(DepId::Local(LocalId::new(index, generation)), caller);
-        }
-        Ok(())
-    })?
+    let guard = try_read_local_raw(runtime_id, index, generation, expected_type, track_caller)?;
+    f(guard.data_ptr().cast::<()>());
+    Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "LocalArenas is keyed by TypeId::of::<T>() and downcasts back to Slab<T> after matching type_id"
-)]
-pub(crate) unsafe fn extract_typed_chunk<T: 'static>(
-    slab_any: &dyn Any,
-    slab_slot: u32,
-    out: *mut (),
-) -> bool {
-    let Some(slab) = slab_any.downcast_ref::<Slab<T>>() else {
-        return false;
-    };
-    let Some(pair) = slab.get_chunk(slab_slot) else {
-        return false;
-    };
-    // SAFETY: `out` points to an uninitialized `MaybeUninit<(Rc<Chunk<T>>, usize)>`.
-    unsafe { out.cast::<(Rc<Chunk<T>>, usize)>().write(pair) };
-    true
-}
-
-/// Owner-qualified `Copy` reactive signal storing non-flat Rust values in chunked refcounted `Slab<T>`.
+/// Owner-qualified `Copy` reactive signal storing non-flat Rust values in chunked refcounted
+/// [`crate::local_slab`] storage.
 #[repr(C)]
 pub struct LocalSignal<T: 'static> {
     pub(crate) index: u32,
@@ -252,10 +218,8 @@ impl<T: 'static> LocalSignal<T> {
 
     /// Creates a [`LocalSignal`] owned by `scope`.
     pub fn new_in_scope(scope: ScopeId, initial: T) -> Self {
-        let mut initial = Some(initial);
-        let (id, runtime_id) = register_local_entry(scope, TypeId::of::<T>(), &mut |arenas| {
-            arenas.insert(initial.take().expect("insert called once"))
-        });
+        let (id, runtime_id) =
+            register_local_entry(scope, TypeId::of::<T>(), RawSlotInit::new(initial));
         Self {
             index: id.index,
             generation: id.generation,
@@ -270,102 +234,62 @@ impl<T: 'static> LocalSignal<T> {
         local_is_alive(self.runtime_id, self.index, self.generation)
     }
 
-    #[inline(always)]
-    fn resolve_chunk_with_track(
-        self,
-        track_caller: Option<&'static Location<'static>>,
-    ) -> Result<(Rc<Chunk<T>>, usize), ReactiveError> {
-        let mut out = MaybeUninit::<(Rc<Chunk<T>>, usize)>::uninit();
-        resolve_slab_chunk_raw(
-            false,
-            self.runtime_id,
-            self.index,
-            self.generation,
-            TypeId::of::<T>(),
-            track_caller,
-            extract_typed_chunk::<T>,
-            out.as_mut_ptr().cast::<()>(),
-        )?;
-        // SAFETY: `resolve_slab_chunk_raw` returned `Ok(())`, so `extract_typed_chunk::<T>` wrote `out`.
-        Ok(unsafe { out.assume_init() })
-    }
-
     /// Tracks this signal and returns a shared [`ReadGuard<T>`], or `Err` if disposed/borrowed.
     #[track_caller]
     #[inline]
     pub fn try_read(self) -> Result<ReadGuard<T>, ReactiveError> {
-        self.try_read_at(Location::caller())
-    }
-
-    #[inline]
-    fn try_read_at(self, caller: &'static Location<'static>) -> Result<ReadGuard<T>, ReactiveError> {
-        let (chunk, off) = self.resolve_chunk_with_track(Some(caller))?;
-        chunk.try_read(off)
+        let raw = try_read_local_raw(
+            self.runtime_id,
+            self.index,
+            self.generation,
+            TypeId::of::<T>(),
+            Some(Location::caller()),
+        )?;
+        Ok(ReadGuard::from_raw(raw))
     }
 
     /// Tracks this signal and returns a shared [`ReadGuard<T>`], panicking on failure.
     #[track_caller]
     #[inline]
     pub fn read(self) -> ReadGuard<T> {
-        self.try_read_at(Location::caller())
-            .expect("LocalSignal::read failed")
+        self.try_read().expect("LocalSignal::read failed")
     }
 
     /// Tracks this signal and borrows `&T` inside `f`, panicking on failure.
     #[track_caller]
-    #[inline(always)]
+    #[inline]
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
-        self.try_with(f).expect("LocalSignal::with failed")
+        let guard = self.try_read().expect("LocalSignal::with failed");
+        f(&guard)
     }
 
     /// Fallible variant of [`Self::with`].
     #[track_caller]
-    #[inline(always)]
+    #[inline]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
-        let mut f = Some(f);
-        let mut out: Option<R> = None;
-        read_local_erased(
-            self.runtime_id,
-            self.index,
-            self.generation,
-            TypeId::of::<T>(),
-            Some(Location::caller()),
-            &mut |ptr| {
-                if let Some(func) = f.take() {
-                    // SAFETY: `read_local_erased` verified `TypeId::of::<T>()`.
-                    out = Some(func(unsafe { &*ptr.cast::<T>() }));
-                }
-            },
-        )?;
-        out.ok_or(ReactiveError::Disposed)
+        let guard = self.try_read()?;
+        Ok(f(&guard))
     }
 
     /// Borrows `&T` inside `f` without subscribing the active observer, panicking on failure.
-    #[inline(always)]
+    #[inline]
     pub fn with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> R {
         self.try_with_untracked(f)
             .expect("LocalSignal::with_untracked failed")
     }
 
     /// Fallible untracked variant of [`Self::try_with`].
-    #[inline(always)]
+    #[inline]
     pub fn try_with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
-        let mut f = Some(f);
-        let mut out: Option<R> = None;
-        read_local_erased(
+        let raw = try_read_local_raw(
             self.runtime_id,
             self.index,
             self.generation,
             TypeId::of::<T>(),
             None,
-            &mut |ptr| {
-                if let Some(func) = f.take() {
-                    // SAFETY: `read_local_erased` verified `TypeId::of::<T>()`.
-                    out = Some(func(unsafe { &*ptr.cast::<T>() }));
-                }
-            },
         )?;
-        out.ok_or(ReactiveError::Disposed)
+        let guard = ReadGuard::<T>::from_raw(raw);
+        Ok(f(&guard))
     }
 
     /// Tracks this signal and returns a clone of `T`, panicking on failure.
@@ -394,11 +318,17 @@ impl<T: 'static> LocalSignal<T> {
     }
 
     /// Fallibly mutates `&mut T` in place and notifies subscribers.
+    #[inline]
     pub fn try_write<R>(self, f: impl FnOnce(&mut T) -> R) -> Result<R, ReactiveError> {
-        let (chunk, off) = self.resolve_chunk_with_track(None)?;
         let out = {
-            let mut guard = chunk.try_write(off)?;
-            f(guard.get_mut())
+            let mut guard = try_write_local_raw(
+                self.runtime_id,
+                self.index,
+                self.generation,
+                TypeId::of::<T>(),
+            )?;
+            // SAFETY: `try_write_local_raw` verified `TypeId::of::<T>()` and holds exclusive borrow.
+            f(unsafe { &mut *guard.data_ptr_mut().cast::<T>() })
         };
         notify_local_signal(self.runtime_id, self.local_id());
         Ok(out)
@@ -411,11 +341,17 @@ impl<T: 'static> LocalSignal<T> {
     }
 
     /// Fallibly replaces the stored value, drops the old value outside locks, and notifies subscribers.
+    #[inline]
     pub fn try_set(self, next: T) -> Result<(), ReactiveError> {
-        let (chunk, off) = self.resolve_chunk_with_track(None)?;
         let old = {
-            let mut guard = chunk.try_write(off)?;
-            core::mem::replace(guard.get_mut(), next)
+            let mut guard = try_write_local_raw(
+                self.runtime_id,
+                self.index,
+                self.generation,
+                TypeId::of::<T>(),
+            )?;
+            // SAFETY: `try_write_local_raw` verified `TypeId::of::<T>()` and holds exclusive borrow.
+            core::mem::replace(unsafe { &mut *guard.data_ptr_mut().cast::<T>() }, next)
         };
         drop(old);
         notify_local_signal(self.runtime_id, self.local_id());

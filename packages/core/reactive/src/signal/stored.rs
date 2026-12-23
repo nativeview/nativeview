@@ -3,21 +3,17 @@
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
-use core::mem::MaybeUninit;
 use std::any::TypeId;
-use std::rc::Rc;
 
 use crate::ids::{ReactiveError, RuntimeId, ScopeId, StoredId};
-use crate::local_slab::{Chunk, LocalArenas, ReadGuard};
+use crate::local_slab::{RawSlotInit, ReadGuard, ReadGuardRaw, WriteGuardRaw};
 use crate::runtime::{try_with_owned_runtime, with_pinned_runtime, StoredEntry};
-
-use super::local::{extract_typed_chunk, resolve_slab_chunk_raw};
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn register_stored_entry(
     scope: ScopeId,
     type_id: TypeId,
-    insert: &mut dyn FnMut(&mut LocalArenas) -> u32,
+    init: RawSlotInit,
 ) -> (StoredId, RuntimeId) {
     with_pinned_runtime(|rt| {
         let mut core = rt.core.borrow_mut();
@@ -25,7 +21,7 @@ fn register_stored_entry(
             core.scopes.is_alive(scope),
             "cannot create StoredValue on disposed scope"
         );
-        let slab_slot = insert(&mut core.local_arenas);
+        let slab_slot = core.local_arenas.insert_raw(init);
         let id = if let Some(idx) = core.free_stored.pop_front() {
             let e = &mut core.stored_entries[idx as usize];
             let generation = e.generation;
@@ -65,13 +61,12 @@ pub(crate) fn stored_is_alive(runtime_id: RuntimeId, index: u32, generation: u32
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(crate) fn read_stored_erased(
+fn try_read_stored_raw(
     runtime_id: RuntimeId,
     index: u32,
     generation: u32,
     expected_type: TypeId,
-    f: &mut dyn FnMut(*const ()),
-) -> Result<(), ReactiveError> {
+) -> Result<ReadGuardRaw, ReactiveError> {
     let (chunk, off) = try_with_owned_runtime(runtime_id, |rt| {
         let core = rt.core.borrow();
         let entry = core
@@ -83,13 +78,51 @@ pub(crate) fn read_stored_erased(
             return Err(ReactiveError::TypeMismatch);
         }
         core.local_arenas
-            .get_erased_chunk(expected_type, entry.slab_slot)
+            .get_chunk(entry.slab_slot)
             .ok_or(ReactiveError::Disposed)
     })??;
-    chunk.try_with_erased(off, f)
+    chunk.try_read(off)
 }
 
-/// Owner-qualified `Copy` non-reactive cell backed by chunked refcounted `Slab<T>`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn try_write_stored_raw(
+    runtime_id: RuntimeId,
+    index: u32,
+    generation: u32,
+    expected_type: TypeId,
+) -> Result<WriteGuardRaw, ReactiveError> {
+    let (chunk, off) = try_with_owned_runtime(runtime_id, |rt| {
+        let core = rt.core.borrow();
+        let entry = core
+            .stored_entries
+            .get(index as usize)
+            .filter(|e| e.live && e.generation == generation)
+            .ok_or(ReactiveError::Disposed)?;
+        if entry.type_id != expected_type {
+            return Err(ReactiveError::TypeMismatch);
+        }
+        core.local_arenas
+            .get_chunk(entry.slab_slot)
+            .ok_or(ReactiveError::Disposed)
+    })??;
+    chunk.try_write(off)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn read_stored_erased(
+    runtime_id: RuntimeId,
+    index: u32,
+    generation: u32,
+    expected_type: TypeId,
+    f: &mut dyn FnMut(*const ()),
+) -> Result<(), ReactiveError> {
+    let guard = try_read_stored_raw(runtime_id, index, generation, expected_type)?;
+    f(guard.data_ptr().cast::<()>());
+    Ok(())
+}
+
+/// Owner-qualified `Copy` non-reactive cell backed by chunked refcounted [`crate::local_slab`]
+/// storage.
 #[repr(C)]
 pub struct StoredValue<T: 'static> {
     pub(crate) index: u32,
@@ -143,10 +176,8 @@ impl<T: 'static> StoredValue<T> {
 
     /// Stores `initial` in a non-reactive cell owned by `scope`.
     pub fn new_in_scope(scope: ScopeId, initial: T) -> Self {
-        let mut initial = Some(initial);
-        let (id, runtime_id) = register_stored_entry(scope, TypeId::of::<T>(), &mut |arenas| {
-            arenas.insert(initial.take().expect("insert called once"))
-        });
+        let (id, runtime_id) =
+            register_stored_entry(scope, TypeId::of::<T>(), RawSlotInit::new(initial));
         Self {
             index: id.index,
             generation: id.generation,
@@ -161,28 +192,11 @@ impl<T: 'static> StoredValue<T> {
         stored_is_alive(self.runtime_id, self.index, self.generation)
     }
 
-    #[inline(always)]
-    fn resolve_chunk(self) -> Result<(Rc<Chunk<T>>, usize), ReactiveError> {
-        let mut out = MaybeUninit::<(Rc<Chunk<T>>, usize)>::uninit();
-        resolve_slab_chunk_raw(
-            true,
-            self.runtime_id,
-            self.index,
-            self.generation,
-            TypeId::of::<T>(),
-            None,
-            extract_typed_chunk::<T>,
-            out.as_mut_ptr().cast::<()>(),
-        )?;
-        // SAFETY: `resolve_slab_chunk_raw` returned `Ok(())`, so `extract_typed_chunk::<T>` wrote `out`.
-        Ok(unsafe { out.assume_init() })
-    }
-
     /// Returns a shared [`ReadGuard<T>`] without dependency tracking, or `Err` if disposed/borrowed.
     #[inline]
     pub fn try_read(self) -> Result<ReadGuard<T>, ReactiveError> {
-        let (chunk, off) = self.resolve_chunk()?;
-        chunk.try_read(off)
+        let raw = try_read_stored_raw(self.runtime_id, self.index, self.generation, TypeId::of::<T>())?;
+        Ok(ReadGuard::from_raw(raw))
     }
 
     /// Returns a shared [`ReadGuard<T>`], panicking on failure.
@@ -192,29 +206,17 @@ impl<T: 'static> StoredValue<T> {
     }
 
     /// Borrows `&T` inside `f`, panicking on failure.
-    #[inline(always)]
+    #[inline]
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
-        self.try_with(f).expect("StoredValue::with failed")
+        let guard = self.try_read().expect("StoredValue::with failed");
+        f(&guard)
     }
 
     /// Fallible variant of [`Self::with`].
-    #[inline(always)]
+    #[inline]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
-        let mut f = Some(f);
-        let mut out: Option<R> = None;
-        read_stored_erased(
-            self.runtime_id,
-            self.index,
-            self.generation,
-            TypeId::of::<T>(),
-            &mut |ptr| {
-                if let Some(func) = f.take() {
-                    // SAFETY: `read_stored_erased` verified `TypeId::of::<T>()`.
-                    out = Some(func(unsafe { &*ptr.cast::<T>() }));
-                }
-            },
-        )?;
-        out.ok_or(ReactiveError::Disposed)
+        let guard = self.try_read()?;
+        Ok(f(&guard))
     }
 
     /// Returns a clone of `T`, panicking on failure.
@@ -235,9 +237,10 @@ impl<T: 'static> StoredValue<T> {
     /// Fallible variant of [`Self::with_mut`].
     #[inline]
     pub fn try_write<R>(self, f: impl FnOnce(&mut T) -> R) -> Result<R, ReactiveError> {
-        let (chunk, off) = self.resolve_chunk()?;
-        let mut g = chunk.try_write(off)?;
-        Ok(f(g.get_mut()))
+        let mut guard =
+            try_write_stored_raw(self.runtime_id, self.index, self.generation, TypeId::of::<T>())?;
+        // SAFETY: `try_write_stored_raw` verified `TypeId::of::<T>()` and holds exclusive borrow.
+        Ok(f(unsafe { &mut *guard.data_ptr_mut().cast::<T>() }))
     }
 
     /// Replaces the stored value (no-op if disposed).
@@ -249,10 +252,15 @@ impl<T: 'static> StoredValue<T> {
     /// Fallibly replaces the stored value, dropping the previous value outside slab locks.
     #[inline]
     pub fn try_set(self, next: T) -> Result<(), ReactiveError> {
-        let (chunk, off) = self.resolve_chunk()?;
         let old = {
-            let mut g = chunk.try_write(off)?;
-            core::mem::replace(g.get_mut(), next)
+            let mut guard = try_write_stored_raw(
+                self.runtime_id,
+                self.index,
+                self.generation,
+                TypeId::of::<T>(),
+            )?;
+            // SAFETY: `try_write_stored_raw` verified `TypeId::of::<T>()` and holds exclusive borrow.
+            core::mem::replace(unsafe { &mut *guard.data_ptr_mut().cast::<T>() }, next)
         };
         drop(old);
         Ok(())

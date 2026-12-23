@@ -514,10 +514,9 @@ impl RuntimeCore {
         entry.live = false;
         entry.generation = next_gen(entry.generation);
         entry.subs.clear();
-        let tid = entry.type_id;
         let slab_slot = entry.slab_slot;
         self.free_local.push_back(id.index);
-        self.local_arenas.mark_remove(tid, slab_slot)
+        self.local_arenas.mark_remove(slab_slot)
     }
 
     pub(crate) fn dispose_stored_entry(&mut self, id: StoredId) -> Option<DeferredSlotDrop> {
@@ -527,10 +526,9 @@ impl RuntimeCore {
         }
         entry.live = false;
         entry.generation = next_gen(entry.generation);
-        let tid = entry.type_id;
         let slab_slot = entry.slab_slot;
         self.free_stored.push_back(id.index);
-        self.local_arenas.mark_remove(tid, slab_slot)
+        self.local_arenas.mark_remove(slab_slot)
     }
 
     pub(crate) fn dispose_trigger_slot(&mut self, id: TriggerId) {
