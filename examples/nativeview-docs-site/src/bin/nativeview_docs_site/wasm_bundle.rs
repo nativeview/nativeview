@@ -49,6 +49,18 @@ impl DocsWebEngine {
 /// (`<stem>.js`, `<stem>_bg.wasm`).
 pub(crate) const BUNDLE_STEM: &str = "nativeview_docs_site";
 
+/// Comma-separated Cargo feature list for the browser `wasm32` / `rustc-codegen-js` hydration
+/// bundle, matching the host SSR binary's `devtools` feature so `/examples/` and
+/// `/docs/guides/devtools/` always hydrate with identical tab counts and playground registrations.
+/// (`DevToolsSandboxDemo` itself lives in the lazy `pg_devtools` split chunk.)
+pub(crate) const fn docs_wasm_features_csv() -> &'static str {
+    if cfg!(feature = "devtools") {
+        "web,devtools"
+    } else {
+        "web"
+    }
+}
+
 static STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 struct TempDirGuard(PathBuf);
@@ -99,7 +111,7 @@ pub(crate) fn build_wasm_hydration_bundle(
             "cdylib",
             "--no-default-features",
             "--features",
-            "web",
+            docs_wasm_features_csv(),
             "--target",
             "wasm32-unknown-unknown",
             "--profile",
@@ -185,7 +197,10 @@ fn build_docs_js_fallback(
         locked: true,
         lib_stem: BUNDLE_STEM.to_owned(),
         profile: "wasm-release".to_owned(),
-        features: vec!["web".to_owned()],
+        features: docs_wasm_features_csv()
+            .split(',')
+            .map(str::to_owned)
+            .collect(),
         no_default_features: true,
         extra_cargo_args: Vec::new(),
         target_dir: target_dir.to_path_buf(),
@@ -555,5 +570,16 @@ export default async function init(p) {{
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn docs_wasm_features_mirror_host_ssr_devtools_feature() {
+        let features: Vec<&str> = docs_wasm_features_csv().split(',').collect();
+        assert!(features.contains(&"web"), "browser bundle must enable web: {features:?}");
+        assert_eq!(
+            features.contains(&"devtools"),
+            cfg!(feature = "devtools"),
+            "browser bundle devtools feature must match host SSR binary to prevent hydration mismatches"
+        );
     }
 }

@@ -1,7 +1,7 @@
 //! Registry of interactive `nativeview-view` playgrounds embedded in `docs/content/`,
 //! partitioned into lazy code-split chunks (`pg_theme_studio`, `pg_camera_stage`,
-//! `pg_motion_stage`, `pg_visuals`, `pg_controls`, `pg_systems`, `pg_bento`) with per-chunk
-//! lazy `*-web` system registration inside `setup: |cx|`.
+//! `pg_motion_stage`, `pg_visuals`, `pg_controls`, `pg_systems`, `pg_devtools`, `pg_bento`) with
+//! per-chunk lazy `*-web` system registration inside `setup: |cx|`.
 
 pub mod box_shapes;
 pub mod camera_stage;
@@ -60,9 +60,12 @@ pub(crate) const PG_SYS_CRDT: u8 = 3;
 pub(crate) const PG_SYS_BOX_SHAPES: u8 = 4;
 pub(crate) const PG_SYS_HEADLESS_FORMS: u8 = 5;
 pub(crate) const PG_SYS_MODULE_AI: u8 = 6;
+pub(crate) const PG_SYS_DOCKED_SHEET: u8 = 7;
+
 #[cfg(feature = "devtools")]
-pub(crate) const PG_SYS_DEVTOOLS: u8 = 7;
-pub(crate) const PG_SYS_DOCKED_SHEET: u8 = 8;
+define_split_view!(pg_devtools_split, "pg_devtools", || {
+    DevToolsSandboxDemo::new()
+});
 
 define_split_view!(
     pub(crate) pg_systems_split,
@@ -75,8 +78,6 @@ define_split_view!(
         PG_SYS_BOX_SHAPES => AnyView::new(BoxShapesDemo::new()),
         PG_SYS_HEADLESS_FORMS => AnyView::new(HeadlessFormsDemo::new()),
         PG_SYS_MODULE_AI => AnyView::new(modules::ai::ModuleAiDemo::new()),
-        #[cfg(feature = "devtools")]
-        PG_SYS_DEVTOOLS => AnyView::new(DevToolsSandboxDemo::new()),
         PG_SYS_DOCKED_SHEET => AnyView::new(DockedSheetDemo::new()),
         _ => AnyView::new(()),
     },
@@ -199,7 +200,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
             "Inspect a live app, edit styles, review accessibility audits, and test runtime plugins.",
         )
         .with_default_height(600),
-        || pg_systems_split(PG_SYS_DEVTOOLS),
+        pg_devtools_split,
     );
 
     reg.register_split(

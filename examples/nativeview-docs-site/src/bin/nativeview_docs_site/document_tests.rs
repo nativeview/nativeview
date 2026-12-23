@@ -32,6 +32,10 @@ fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
         !empty.contains(API_MANIFEST_FILE_NAME),
         "custom route bootstrap must not fetch api-manifest.nv-api: {empty}"
     );
+    assert!(empty.contains("nvHost.loadChunk(id)"), "bootstrap must await pending initial split chunks before hydrate: {empty}");
+    let load_pos = empty.find("nvHost.loadChunk(id)").expect("loadChunk guard");
+    let hydrate_pos = empty.find("hydrate_docs_app(").expect("hydrate_docs_app call");
+    assert!(load_pos < hydrate_pos, "initial split chunks must be awaited before hydrate_docs_app");
     assert!(empty.contains(
         "hydrate_docs_app(\"app\", \"\", \"\", \"\", undefined, undefined, undefined, undefined, undefined, undefined)"
     ));
@@ -166,6 +170,7 @@ fn hydration_bootstrap_script_supports_dual_and_js_only_engines() {
         "{dual_script}"
     );
     assert!(dual_script.contains("const mod = await init();"), "{dual_script}");
+    assert!(dual_script.contains("nvHost.loadChunk(id)"), "dual bootstrap must await pending initial split chunks: {dual_script}");
     assert!(dual_script.contains("mod.hydrate_docs_app("), "{dual_script}");
     assert!(dual_script.contains("globalThis.__nvWebEngine || \"wasm\""), "{dual_script}");
     assert!(!dual_script.contains("loadScript"), "{dual_script}");
@@ -316,6 +321,14 @@ fn island_head_preloads_and_body_scripts_exclude_docs_site_wasm() {
     assert!(body.contains("data-nv-island-boot"), "{body}");
     assert!(body.contains("location.assign(\"/nv/docs/?search=1\")"), "{body}");
     assert!(body.contains("portal-suspend-btn"), "{body}");
+    assert!(
+        body.contains("\"Suspend example\""),
+        "WCAG 2.5.3: visible 'Suspend' button must carry 'Suspend example' aria-label: {body}"
+    );
+    assert!(
+        !body.contains("\"Pause example\""),
+        "WCAG 2.5.3: stale 'Pause example' aria-label must not appear: {body}"
+    );
     assert!(body.contains("portal-reset-btn"), "{body}");
     assert!(body.contains("docs-theme-toggle"), "{body}");
     assert!(body.contains("docs-theme-mode-"), "{body}");

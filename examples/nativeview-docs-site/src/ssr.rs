@@ -368,4 +368,68 @@ mod tests {
             "appearance override CSS must be byte-identical"
         );
     }
+
+    #[test]
+    fn split_routes_discover_expected_initial_chunks_and_hydrate_cleanly() {
+        let site = embedded_compiled_site();
+        let viewport = DocsViewport::desktop_default();
+        let backend = new_docs_web_backend(None);
+
+        let expected: &[(&str, &[&str])] = &[
+            ("/", &["docs_landing"]),
+            ("/examples", &["docs_examples", "pg_systems"]),
+            ("/download", &["docs_download"]),
+            ("/progress", &["docs_progress"]),
+            ("/benchmarks", &["docs_benchmarks"]),
+            #[cfg(feature = "devtools")]
+            ("/docs/guides/devtools", &["pg_devtools"]),
+        ];
+
+        for &(route, required_chunks) in expected {
+            let (ssr_out, _head, chunks) =
+                render_docs_ssr_with_chunks(&backend, &site, None, route, "", viewport)
+                    .unwrap_or_else(|e| panic!("SSR failed for {route}: {e}"));
+            for &chunk in required_chunks {
+                assert!(
+                    chunks.contains(&chunk),
+                    "route {route} must record initial split chunk '{chunk}' for pre-hydration preloading; got {chunks:?}"
+                );
+            }
+            #[cfg(feature = "devtools")]
+            if route == "/examples" {
+                assert!(
+                    !chunks.contains(&"pg_devtools"),
+                    "/examples Frame 0 mounts ui-components and must not eagerly pull pg_devtools: {chunks:?}"
+                );
+            }
+
+            let mut hydrated = WebBackend::hydrate_from_ssr(&ssr_out);
+            crate::register_web_systems(hydrated.table_registry_mut());
+            let mut surface =
+                os_host(BASE, None).mount_eager(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
+            {
+                let _enter = surface.runtime().enter();
+                provide_root_host_traits(PlatformOs::Web, &hydrated.host_environment_batch());
+            }
+            surface
+                .commit_to(FrameId(1), &mut hydrated)
+                .unwrap_or_else(|e| panic!("hydrate commit_to failed for {route}: {e}"));
+
+            let report = hydrated.hydration_report();
+            assert!(
+                report.adopted_nodes > 50,
+                "route {route}: expected adopted_nodes > 50, got {}",
+                report.adopted_nodes
+            );
+            assert!(
+                report.is_clean(),
+                "route {route}: expected 0 hydration mismatches, got {:?}",
+                report.mismatches
+            );
+            assert_eq!(
+                report.replaced_nodes, 0,
+                "route {route}: expected 0 replaced nodes"
+            );
+        }
+    }
 }

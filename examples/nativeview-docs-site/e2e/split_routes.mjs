@@ -11,10 +11,12 @@ import {
 } from "./suites/harness.mjs";
 
 const routes = new Map([
-  ["/download/", "docs_download"],
-  ["/examples/", "docs_examples"],
-  ["/benchmarks/", "docs_benchmarks"],
-  ["/progress/", "docs_progress"],
+  ["/", ["docs_landing"]],
+  ["/download/", ["docs_download"]],
+  ["/examples/", ["docs_examples", "pg_systems"]],
+  ["/benchmarks/", ["docs_benchmarks"]],
+  ["/progress/", ["docs_progress"]],
+  ["/docs/guides/devtools/", ["pg_devtools"]],
 ]);
 
 async function verifySplitRoutes(distDir) {
@@ -23,30 +25,94 @@ async function verifySplitRoutes(distDir) {
   try {
     const { server, port } = await startStaticServer(distDir, "");
     try {
-      for (const [route, chunk] of routes) {
-        const asset = manifest.wasm_chunks?.[chunk]?.path;
-        assert(asset, `Missing packed chunk for ${route} (${chunk})`);
+      for (const [route, chunks] of routes) {
+        const missingChunks = chunks.filter((chunk) => !manifest.wasm_chunks?.[chunk]?.path);
+        if (route === "/docs/guides/devtools/" && missingChunks.includes("pg_devtools")) {
+          // Optional only when the docs binary was explicitly compiled with `--no-default-features --features web`.
+          continue;
+        }
+        assert(
+          missingChunks.length === 0,
+          `Missing packed chunk(s) for ${route}: ${missingChunks.join(", ")}`,
+        );
         const { cdp } = await createPageCdp(chrome.debugPort);
         try {
           const origin = `http://127.0.0.1:${port}`;
-          const assetUrl = JSON.stringify(new URL(asset, origin).href);
+          const assetUrls = chunks.map((chunk) => new URL(manifest.wasm_chunks[chunk].path, origin).href);
+          await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+            source: `
+              window.__SSR_ROOT__ = null;
+              window.__SSR_H1__ = null;
+              window.__BLANK_FRAME_SEEN__ = false;
+              document.addEventListener("DOMContentLoaded", () => {
+                window.__SSR_ROOT__ = document.querySelector('#app [data-nv-id="1"]');
+                window.__SSR_H1__ = document.querySelector('#app h1');
+                const app = document.getElementById("app");
+                if (app) {
+                  new MutationObserver(() => {
+                    if ((app.textContent || "").trim().length === 0) {
+                      window.__BLANK_FRAME_SEEN__ = true;
+                    }
+                  }).observe(app, { childList: true, subtree: true });
+                }
+              });
+            `,
+          });
           await cdp.navigate(origin + route);
+          const perfExpr = assetUrls
+            .map((u) => `performance.getEntriesByName(${JSON.stringify(u)}).length > 0`)
+            .join(" && ");
           try {
             await cdp.waitFor(
-              `window.__NV_DOCS_ERROR__ || (window.__NV_DOCS__ && performance.getEntriesByName(${assetUrl}).length > 0)`,
+              `window.__NV_DOCS_ERROR__ || (window.__NV_DOCS__ && ${perfExpr})`,
               15000,
-              `hydration and WASM chunk fetch for ${route} (${chunk})`,
+              `hydration and WASM chunk fetch for ${route} (${chunks.join(", ")})`,
             );
           } catch (error) {
             const errors = [...cdp.pageErrors, ...cdp.consoleErrors];
             throw new Error(`${error.message}. Browser errors: ${errors.join(" | ") || "none"}`, { cause: error });
           }
-          // Wait for the continuation that mounts the view after the fetch.
+          // Wait two frames to catch any delayed fallback/remount flicker.
           await cdp.eval("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-          assert(!(await cdp.eval("window.__NV_DOCS_ERROR__")), `${route} hydration failed`);
+          const report = await cdp.eval(`(() => ({
+            error: window.__NV_DOCS_ERROR__ || null,
+            hydrated: window.__NV_DOCS__?.hydrated ?? false,
+            adopted: window.__NV_DOCS__?.adopted_nodes ?? 0,
+            mismatches: window.__NV_DOCS__?.mismatches ?? -1,
+            replaced: window.__NV_DOCS__?.replaced_nodes ?? -1,
+            rootSame: window.__SSR_ROOT__ !== null && window.__SSR_ROOT__ === document.querySelector('#app [data-nv-id="1"]'),
+            h1Same: window.__SSR_H1__ !== null && window.__SSR_H1__ === document.querySelector('#app h1'),
+            blankFrameSeen: window.__BLANK_FRAME_SEEN__,
+            chunksLoaded: ${JSON.stringify(chunks)}.every((id) => Boolean(document.__nvHost?.isChunkLoaded?.(id))),
+          }))()`);
+          assert(!report.error, `${route} hydration failed: ${report.error}`);
+          assert(report.hydrated, `${route} expected hydrated=true`);
+          assert(report.adopted > 50, `${route} expected adopted_nodes > 50, got ${report.adopted}`);
+          assert(report.mismatches === 0, `${route} expected 0 hydration mismatches, got ${report.mismatches}`);
+          assert(report.replaced === 0, `${route} expected 0 replaced_nodes, got ${report.replaced}`);
+          assert(report.rootSame, `${route} SSR root DOM identity was NOT preserved across hydration`);
+          assert(report.h1Same, `${route} SSR <h1> DOM identity was NOT preserved across hydration`);
+          assert(!report.blankFrameSeen, `${route} flashed blank during split-chunk hydration`);
+          assert(report.chunksLoaded, `${route} initial chunks were not marked loaded before hydration`);
+
+          if (route === "/examples/" && manifest.wasm_chunks?.pg_devtools?.path) {
+            const hasDevtoolsTab = await cdp.eval(
+              `!!document.querySelector('[data-testid="examples-pg-tab-devtools-sandbox"]')`,
+            );
+            assert(hasDevtoolsTab, `/examples/ missing DevTools playground tab after hydration`);
+            await cdp.eval(`document.querySelector('[data-testid="examples-pg-tab-devtools-sandbox"]').click()`);
+            await cdp.waitFor(
+              `!!document.querySelector('[data-testid="pg-devtools-root"]')`,
+              10000,
+              `/examples/ lazy pg_devtools tab activation`,
+            );
+          }
+
           const errors = [...cdp.pageErrors, ...cdp.consoleErrors];
           assert(errors.length === 0, `${route} browser errors: ${errors.join(" | ")}`);
-          console.log(`Verified ${route} with ${chunk}`);
+          console.log(
+            `Verified ${route} (${chunks.join(", ")}): adopted=${report.adopted}, mismatches=0, replaced=0, blankFrames=0`,
+          );
         } finally {
           cdp.close();
         }
