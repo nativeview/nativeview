@@ -169,6 +169,52 @@ A dialog blocks the screen until the user answers. Focus moves into the dialog, 
 
 Use a `Sheet` instead when the user should still see the screen behind it, for example an inspector or a filter panel. See the [sheet reference](/api/nativeview-ui/struct.Sheet) for edges, sizes and drag behavior.
 
+### Dock a sheet into a bottom bar
+
+Pair `Sheet` with `use_sheet_dock` and `SheetDock` for Mail-style compose or draft flows that minimize into a bottom-anchored bar and expand back from it while keeping state intact:
+
+```rust
+let open = LocalSignal::new(false);
+let has_draft = LocalSignal::new(false);
+let compose_dock = use_sheet_dock("mail-compose-draft");
+
+view! {
+    if has_draft.get() {
+        SheetDock(
+            dock: compose_dock,
+            floating: true,
+            corner_radius: 24.0,
+            on_press: move |()| open.set(true),
+        ) {
+            Text("Draft")
+        }
+    }
+
+    Sheet(
+        open: open,
+        edge: SheetEdge::Bottom,
+        dock: compose_dock,
+        title: "New Message",
+        on_open_change: move |next| open.set(next),
+        on_dock: move |()| {
+            has_draft.set(true);
+            open.set(false);
+        },
+        on_close: move |()| {
+            compose_dock.set_docked(false);
+            open.set(false);
+            has_draft.set(false);
+        },
+    ) {
+        Button(on_press: move |()| compose_dock.minimize()) {
+            Text("Dock")
+        }
+    }
+}
+```
+
+Dragging down or calling `compose_dock.minimize()` morphs the sheet into `SheetDock` using iOS's native `_UISheetAnimationController` where available and a cross-platform spring morph everywhere else. Pass `dock_preview` to cross-fade custom bar content during flight, or `transition_mode: HeroTransitionMode::Custom` to force the cross-platform spring morph.
+
 ## Confirm an action with a toast
 
 A toast reports the result of an action without interrupting the user. Add a `ToastProvider` once near the root, then call `use_toast()` wherever you need it.
@@ -190,7 +236,7 @@ Screen readers announce toasts automatically.
 | Actions | [Button](/api/nativeview-ui/struct.Button), [IconButton](/api/nativeview-ui/struct.IconButton), [Badge](/api/nativeview-ui/struct.Badge), [Progress](/api/nativeview-ui/struct.Progress) |
 | Forms | [Input](/api/nativeview-ui/struct.Input), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
 | Navigation | [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
-| Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [Sheet](/api/nativeview-ui/struct.Sheet), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
+| Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [Sheet](/api/nativeview-ui/struct.Sheet), [SheetDock](/api/nativeview-ui/struct.SheetDock), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
 | Data | [Table](/api/nativeview-ui/struct.Table), [DataGrid](/api/nativeview-ui/struct.DataGrid), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList) |
 
 Each name links to its API reference with the full list of props.
