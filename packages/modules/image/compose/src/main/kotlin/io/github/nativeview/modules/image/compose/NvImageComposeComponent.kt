@@ -89,27 +89,30 @@ class NvImageComposeComponent(
     ): NvComponentSnapshot {
         val row = scene.rowOf(table, nodeIndex)
         if (row < 0) return NvImageSnapshot(source = null, resourceId = 0)
-        val resId = table.u32(row, NvImageTables.Image.SRC)
+        val decoded = NvImageTables.Image.Row.decode(table, row)
+        val resId = decoded.src
         val prevImage = prev as? NvImageSnapshot
         val source = if (prevImage != null && prevImage.resourceId == resId && reusable(resId)) {
             prevImage.source
         } else {
             decodeSource(resources.resource(resId))
         }
-        val framing = ImageFraming.read(table, row)
-        val sampling = table.u32(row, NvImageTables.Image.SAMPLING)
-        val alt = scene.text(table, row, NvImageTables.Image.ALT)
-        val tint = if (table.isPresent(row, NvImageTables.Image.TINT)) {
-            table.color(row, NvImageTables.Image.TINT)
-        } else {
-            null
-        }
+        val framing = MediaFitPlacement.Framing(
+            decoded.fit,
+            decoded.positionX,
+            decoded.positionY,
+            decoded.viewX,
+            decoded.viewY,
+            decoded.viewW,
+            decoded.viewH,
+        )
+        val alt = if (decoded.altLen > 0) scene.text(table, row, NvImageTables.Image.ALT) else ""
         return NvImageSnapshot(
             source = source,
             framing = framing,
-            sampling = sampling,
+            sampling = decoded.sampling,
             alt = alt,
-            tint = tint,
+            tint = decoded.tint,
             resourceId = resId,
         )
     }

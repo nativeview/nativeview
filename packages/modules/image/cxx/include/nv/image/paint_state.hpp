@@ -46,14 +46,17 @@ constexpr ChangeFlags& operator|=(ChangeFlags& a, ChangeFlags b) noexcept {
   return (flags & mask) != ChangeFlags::None;
 }
 
+/// Converts a generated `NvImageRow` into `nv::media_fit::Framing`.
+[[nodiscard]] inline media_fit::Framing read_framing(const NvImageRow& row) noexcept {
+  return media_fit::Framing{
+      row.fit,
+      media_fit::ObjectPosition{row.position_x, row.position_y},
+      media_fit::ViewBox{row.view_x, row.view_y, row.view_w, row.view_h}};
+}
+
 /// The `nv.image` row's framing (`fit`, `position_*`, `view_*`).
 [[nodiscard]] inline media_fit::Framing read_framing(const host::TableReader& table, uint32_t row) noexcept {
-  const auto f = [&](host::FieldSpec spec, float fallback) { return table.f32(row, spec).value_or(fallback); };
-  return media_fit::Framing{
-      table.bits(row, NV_TABLE_IMAGE_FIT).value_or(NV_IMAGE_FIT_COVER),
-      media_fit::ObjectPosition{f(NV_TABLE_IMAGE_POSITION_X, 0.5f), f(NV_TABLE_IMAGE_POSITION_Y, 0.5f)},
-      media_fit::ViewBox{f(NV_TABLE_IMAGE_VIEW_X, 0.0f), f(NV_TABLE_IMAGE_VIEW_Y, 0.0f),
-                         f(NV_TABLE_IMAGE_VIEW_W, 1.0f), f(NV_TABLE_IMAGE_VIEW_H, 1.0f)}};
+  return read_framing(nv_decode_image_row(table, row));
 }
 
 class ImagePaintState {
@@ -120,16 +123,15 @@ class ImagePaintState {
         drop_owner(nid);
         return;
       }
-      const uint32_t src_id = table.resource(*row, NV_TABLE_IMAGE_SRC).value_or(0u);
-      const media_fit::Framing framing = read_framing(table, *row);
-      const uint8_t sampling =
-          static_cast<uint8_t>(table.bits(*row, NV_TABLE_IMAGE_SAMPLING).value_or(0u));
-      const auto raw_tint = table.color(*row, NV_TABLE_IMAGE_TINT);
+      const NvImageRow decoded_row = nv_decode_image_row(table, *row);
+      const uint32_t src_id = decoded_row.src;
+      const media_fit::Framing framing = read_framing(decoded_row);
+      const uint8_t sampling = static_cast<uint8_t>(decoded_row.sampling);
       const std::optional<uint32_t> tint =
-          raw_tint ? std::optional<uint32_t>(raw_tint->packed) : std::nullopt;
+          decoded_row.has_tint ? std::optional<uint32_t>(decoded_row.tint) : std::nullopt;
       std::string_view alt;
-      if (const auto span = table.str(*row, NV_TABLE_IMAGE_ALT)) {
-        if (const auto txt = scene.text(span->offset, span->len)) alt = *txt;
+      if (decoded_row.alt_len > 0u) {
+        if (const auto txt = scene.text(decoded_row.alt_offset, decoded_row.alt_len)) alt = *txt;
       }
 
       binder.set_one(nid, src_id);

@@ -10,10 +10,6 @@ order: 0
 
 Use `nativeview-image` when your app displays raster images from bundled assets (`asset://`), local files (`file://`), inline `data:` URIs, raw encoded bytes (`ImageSrc::EncodedBytes`), or remote `http(s)://` URLs. For bundled asset path policies see `nativeview-assets`; for shared resource chains and memory-pressure coordination see `nativeview-resources`; for low-level object-fit and sampling math without caching see `nativeview-media-fit`.
 
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-image` is a UI component crate: foreign-language apps render `nv.image` by embedding a NativeView surface (with the standard host pack or `image` host leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. Unlike callable service SDKs (`<Name>Client`, such as `MediaFitClient` for placement math or `AssetsClient` for bundle loading) or Rust-only engine crates, `nativeview-image` ships no standalone RPC client. See [Getting Started](/modules/image/getting-started#using-from-other-languages) for per-language wiring.
-</Callout>
-
 ## Quickstart
 
 <LangOnly lang="rust">
@@ -24,7 +20,7 @@ Encode a PNG, cache and decode it with `ImageCache`, and store an `Image` node i
 
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
-Mount a NativeView surface with the standard host pack or image host leaf to decode and render `nv.image` nodes natively:
+Mount `NvImage` directly as a standalone UI component with zero `NvSurfaceController` required, or register the thin scene adapter on a NativeView host surface:
 
 </LangOnly>
 
@@ -77,54 +73,92 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewImageSwiftUI and call registry.register(NvImagePaintComponent()).
+```swift title="SwiftUI (standalone NvImage)"
+import NativeViewImageWatchOS
+import NativeViewMediaFit
+import SwiftUI
 
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
+struct HeroBanner: View {
+    var body: some View {
+        NvImage(
+            url: "asset://images/hero.png",
+            alt: "Hero banner",
+            fit: .contain,
+            cornerRadius: 12
+        )
+        .frame(width: 320, height: 180)
+    }
+}
+// Scene adapter: register NvImagePaintComponent() from NativeViewImageWatchOS.
 ```
 
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-image-compose / nativeview-image-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.image.compose.NvImageComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.image.NvImageAndroidComponent())
+```kotlin title="Kotlin (Jetpack Compose & Android Views)"
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.nativeview.mediafit.generated.NvMediaFitValues
+import io.github.nativeview.modules.image.compose.NvImage
 
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+@Composable
+fun HeroBanner() {
+    NvImage(
+        url = "asset://images/hero.png",
+        alt = "Hero banner",
+        fit = NvMediaFitValues.ImageFit.CONTAIN,
+        modifier = Modifier.size(320.dp, 180.dp),
+    )
+}
+// Android Views: instantiate NvImageView(context) directly.
+// Scene adapters: NvImageComposeComponent() / NvImageAndroidComponent().
 ```
 
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_image_flutter/nativeview_image_flutter.dart
-// provides NvImageTablePainter(imageCache) and NvSceneImageCache (paint-only).
+```dart title="Dart / Flutter (standalone NvImage)"
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_image_flutter/nativeview_image_flutter.dart';
 
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
+Widget buildHeroBanner() => const SizedBox(
+  width: 320,
+  height: 180,
+  child: NvImage.url(
+    'asset://images/hero.png',
+    alt: 'Hero banner',
+    fit: NvImageFit.contain,
+    borderRadius: 12,
+  ),
 );
+// Scene adapter: NvImageTablePainter(imageCache).
 ```
 
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/image/gtk/component.hpp>             // nv::image_gtk::make_image_component()
-// #include <nv/image/qt/paint_component.hpp>     // nv::image_qt::make_image_paint_component()
-// #include <nv/image/windows/paint_component.hpp> // nv::image_windows::make_image_paint_component()
+```cpp title="C++20 (standalone ImageWidget / painter)"
+#include <nv/image/gtk/widget.hpp>
+// Qt 6:    #include <nv/image/qt/widget.hpp>          (nv::image_qt::ImageWidget)
+// Windows: #include <nv/image/windows/paint_component.hpp> (D2DImageCache)
 
-void register_image(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::image_gtk::make_image_component());
+nv::image_gtk::ImageWidget make_hero_banner() {
+  nv::image_gtk::ImageWidget widget;
+  widget.set_url("asset://images/hero.png");
+  widget.set_alt("Hero banner");
+  widget.set_framing(nv::media_fit::Framing{NV_IMAGE_FIT_CONTAIN});
+  return widget;
 }
 ```
 
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-image` has no standalone TS wrapper package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
-// Web renders `<img>` via `nativeview-image-web`. For standalone placement math, use `MediaFitClient`.
-export {};
+```typescript title="TypeScript (Web Custom Element & React)"
+import '@nativeview/image/web';
+import * as React from 'react';
+import { createNvImage } from '@nativeview/image/react';
+
+export const NvImage = createNvImage(React);
+
+// Light-DOM HTML:
+// <nv-image src="asset://images/hero.png" alt="Hero banner" fit="contain"></nv-image>
+export function HeroBanner() {
+  return React.createElement(NvImage, {
+    src: 'asset://images/hero.png',
+    alt: 'Hero banner',
+    fit: 'contain',
+  });
+}
 ```
 
 </LangTabs>
@@ -142,7 +176,7 @@ export {};
 
 | Platform / Target | Host / OS APIs | Supported URI Schemes & Sources | Notes & Host Boundaries |
 | :--- | :--- | :--- | :--- |
-| **Web** (`nativeview-image-web`) | Void `<img>`, CSS `object-fit`, `image-rendering: pixelated` | Safe `http(s)://`, `data:`, `asset://` (mapped to `assets/<rel>`) | Browser handles decoding and caching. `ImageSrc::EncodedBytes` is not emitted as an `<img>` `src` (use `data:` URIs). `disk_cache` and `http_source` are excluded on `wasm32`. |
+| **Web / TypeScript** (`@nativeview/image`, `nativeview-image-web`) | Standalone Light-DOM `<nv-image>` + React `NvImage`; Rust WASM void `<img>`, CSS `object-fit`, `image-rendering: pixelated` | Safe `http(s)://`, `data:`, `asset://` (mapped to `assets/<rel>`), inline `Uint8Array` bytes (in `@nativeview/image` via managed Blob URLs) | Browser handles decoding and caching. `disk_cache` and `http_source` are excluded on `wasm32`. |
 | **Skia Desktop** (`nativeview-image-skia`) | Pure-Rust PNG + `skia_safe::Codec` (JPEG, WebP, GIF, BMP, ICO, PNG, ISO-BMFF), `SlabLru` `SkImage` cache | `data:`, `file://`, `asset://`, `nv-mem://`, inline bytes; `http(s)://` with `HttpImageAssetSource` | Native IDCT downscaling via Skia codec; GPU textures drop before the device. |
 | **macOS & iOS** (`nv::image_apple`) | ImageIO `CGImageSource` thumbnail downscaling, CoreGraphics (`NSImage` / `UIImage`), `NSURLSession` + `NSURLCache` | `data:` (including `image/rgba`), `file://`, `asset://` (`NSBundle`), `http(s)://`, inline bytes | `NSURLCache` defaults to 8 MiB memory / 128 MiB disk. |
 | **SwiftUI** (`NativeViewImageSwiftUI`) | `NativeViewAppleImageCore` (ImageIO), `NvImageCache.shared`, `Image(decorative:scale:)` | Same as macOS & iOS | Async `DispatchQueue` decode with failed-decode backoff and template tinting. |

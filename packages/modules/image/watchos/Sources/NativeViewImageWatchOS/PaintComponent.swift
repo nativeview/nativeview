@@ -109,25 +109,25 @@ public final class NvImagePaintComponent: NvSwiftUIPaintComponent, Sendable {
         tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int
     ) -> (role: NvAccessibilityRole, label: String)? {
         _ = nodeIndex
-        let alt = table.str(rowIndex, NvImageTables.Image.alt).flatMap { tables.scene.text($0) } ?? ""
+        let decoded = NvImageTables.Image.Row.decode(table: table, row: rowIndex)
+        let alt = decoded.alt.len > 0 ? (tables.scene.text(decoded.alt) ?? "") : ""
         return (.image, alt)
     }
 
     public func paint(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {
         let table = paintContext.table
         let row = paintContext.rowIndex
-        guard let srcId = table.resource(row, NvImageTables.Image.src), srcId != 0,
+        let decodedRow = NvImageTables.Image.Row.decode(table: table, row: row)
+        guard decodedRow.src != 0,
               let cached = sourceCache.resolve(
-                  resourceId: srcId, store: paintContext.store, scene: paintContext.tables.scene
+                  resourceId: decodedRow.src, store: paintContext.store, scene: paintContext.tables.scene
               )
         else { return }
 
-        let framing = Self.framing(table, row)
+        let framing = Self.framing(from: decodedRow)
         let fit = framing.fit
-        let sampling = NativeViewMediaFit.NvImageSampling(
-            rawValue: table.enumValue(row, NvImageTables.Image.sampling) ?? 0
-        ) ?? .auto
-        let tint = NvColor(table.color(row, NvImageTables.Image.tint))
+        let sampling = NativeViewMediaFit.NvImageSampling(rawValue: decodedRow.sampling) ?? .auto
+        let tintColor = NvSceneRenderer.color(NvColor(decodedRow.tint))
 
         let rect = paintContext.rect
         let scale = paintContext.displayScale
@@ -151,10 +151,36 @@ public final class NvImagePaintComponent: NvSwiftUIPaintComponent, Sendable {
             )
         }
 
-        guard let decoded,
+        guard let decoded else { return }
+        Self.drawDecoded(
+            decoded,
+            in: rect,
+            displayScale: scale,
+            framing: framing,
+            sampling: sampling,
+            tint: tintColor,
+            cornerRadius: paintContext.cornerRadius,
+            into: &context
+        )
+    }
+
+    /// Paints a decoded `NvDecodedImage` into `rect` using shared media-fit placement, sampling,
+    /// clipping, and optional template tinting. Shared by both `NvImage` and `NvImagePaintComponent`.
+    public static func drawDecoded(
+        _ decoded: NvDecodedImage,
+        in rect: CGRect,
+        displayScale: CGFloat,
+        framing: NativeViewMediaFit.NvFraming,
+        sampling: NativeViewMediaFit.NvImageSampling = .auto,
+        tint: Color? = nil,
+        cornerRadius: CGFloat = 0,
+        into context: inout GraphicsContext
+    ) {
+        guard rect.width.isFinite, rect.height.isFinite, rect.width > 0, rect.height > 0,
               let placed = NvImageDrawRect.compute(destination: rect, imageSize: decoded.naturalSize, framing: framing)
         else { return }
 
+        let scale = (displayScale.isFinite && displayScale > 0) ? displayScale : 1.0
         let drawRect = placed.drawRect
         let physW = drawRect.width * scale
         let physH = drawRect.height * scale
@@ -171,34 +197,32 @@ public final class NvImagePaintComponent: NvSwiftUIPaintComponent, Sendable {
         case .cubic: .high
         }
 
-        let radius = paintContext.cornerRadius
-        let clipShape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
+        let clipShape = cornerRadius > 0 ? Path(roundedRect: rect, cornerRadius: cornerRadius) : Path(rect)
         var imageCtx = context
         imageCtx.clip(to: clipShape)
         imageCtx.clip(to: Path(placed.destRect))
         var swiftImage = Image(decorative: decoded.image, scale: 1).interpolation(interpolation)
-        if let tintColor = NvSceneRenderer.color(tint) {
+        if let tint {
             swiftImage = swiftImage.renderingMode(.template)
             var resolved = imageCtx.resolve(swiftImage)
-            resolved.shading = .color(tintColor)
+            resolved.shading = .color(tint)
             imageCtx.draw(resolved, in: drawRect)
         } else {
             imageCtx.draw(swiftImage, in: drawRect)
         }
     }
 
+    /// Converts a generated `NvImageTables.Image.Row` into `NativeViewMediaFit.NvFraming`.
+    public static func framing(from row: NvImageTables.Image.Row) -> NativeViewMediaFit.NvFraming {
+        NativeViewMediaFit.NvFraming(
+            fit: NativeViewMediaFit.NvImageFit(rawValue: row.fit) ?? .cover,
+            position: NativeViewMediaFit.NvObjectPosition(x: row.positionX, y: row.positionY),
+            viewBox: NativeViewMediaFit.NvViewBox(x: row.viewX, y: row.viewY, w: row.viewW, h: row.viewH)
+        )
+    }
+
     /// The row's framing (`fit`, `position_*`, `view_*`).
     static func framing(_ table: TableReader, _ row: Int) -> NativeViewMediaFit.NvFraming {
-        let f = { (spec: FieldSpec, fallback: Float) in table.f32(row, spec) ?? fallback }
-        return NativeViewMediaFit.NvFraming(
-            fit: NativeViewMediaFit.NvImageFit(rawValue: table.enumValue(row, NvImageTables.Image.fit) ?? 0) ?? .cover,
-            position: NativeViewMediaFit.NvObjectPosition(
-                x: f(NvImageTables.Image.positionX, 0.5), y: f(NvImageTables.Image.positionY, 0.5)
-            ),
-            viewBox: NativeViewMediaFit.NvViewBox(
-                x: f(NvImageTables.Image.viewX, 0), y: f(NvImageTables.Image.viewY, 0),
-                w: f(NvImageTables.Image.viewW, 1), h: f(NvImageTables.Image.viewH, 1)
-            )
-        )
+        framing(from: NvImageTables.Image.Row.decode(table: table, row: row))
     }
 }

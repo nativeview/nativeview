@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_image_dart/nativeview_image_dart.dart';
 
+import 'canvas_painter.dart';
 import 'scene_image_cache.dart';
 
 /// Paints `nv.image` nodes onto Flutter's [Canvas], firing [repaint] whenever an async `dart:ui`
@@ -24,7 +25,7 @@ final class NvImageTablePainter extends NvTablePainter {
   final NvSceneImageCache imageCache;
   final bool _ownsCache;
   final NvRepaintNotifier _repaint = NvRepaintNotifier();
-  final Paint _paint = Paint()..isAntiAlias = true;
+  final ImageCanvasPainter _canvasPainter = ImageCanvasPainter();
   final Expando<ResourceVersions> _versionsByResources = Expando<ResourceVersions>('NvImageTablePainter.versions');
   bool _disposed = false;
 
@@ -73,16 +74,8 @@ final class NvImageTablePainter extends NvTablePainter {
     required double srcH,
     required double dstW,
     required double dstH,
-  }) {
-    final isExact = (srcW - dstW).abs() < 0.5 && (srcH - dstH).abs() < 0.5;
-    final isMinifying = dstW < srcW || dstH < srcH;
-    return switch (resolveSamplingMode(sampling, isExact: isExact, isMinifying: isMinifying)) {
-      NvResolvedSampling.nearest => FilterQuality.none,
-      NvResolvedSampling.linear => FilterQuality.low,
-      NvResolvedSampling.trilinear => FilterQuality.medium,
-      NvResolvedSampling.cubic => FilterQuality.high,
-    };
-  }
+  }) =>
+      resolveImageFilterQuality(sampling, srcW: srcW, srcH: srcH, dstW: dstW, dstH: dstH);
 
   @override
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
@@ -98,7 +91,8 @@ final class NvImageTablePainter extends NvTablePainter {
       s.dirtyResources,
       onRetired: (v) => imageCache.evict(_inlineKey(v)),
     );
-    final id = table.resource(row, ImageTable.src);
+    final decoded = ImageRow.decode(table, row);
+    final id = decoded.src;
     final payload = resources.payload(id, expectedKind: ImageTable.srcResourceKind);
     final img = switch (payload == null ? null : decodeImageSource(payload)) {
       NvImageUrl(:final uri) => imageCache.resolveOrRequest(uri, onDecoded: _notifyDecoded),
@@ -113,49 +107,21 @@ final class NvImageTablePainter extends NvTablePainter {
     if (img == null) {
       return;
     }
-    final w = img.width.toDouble();
-    final h = img.height.toDouble();
-    final placement = NvImagePlacement.compute(
-      NvMediaRect.fromLTWH(rect.left, rect.top, rect.width, rect.height),
-      w,
-      h,
-      readImageFraming(table, row),
+    final framing = NvFraming(
+      decoded.fit,
+      position: NvObjectPosition(decoded.positionX, decoded.positionY),
+      viewBox: NvViewBox(decoded.viewX, decoded.viewY, decoded.viewW, decoded.viewH),
     );
-    if (placement == null) {
-      return;
-    }
-    final srcRect = Rect.fromLTWH(
-      placement.srcRect.left,
-      placement.srcRect.top,
-      placement.srcRect.width,
-      placement.srcRect.height,
+    final tint = decoded.tint != null ? nvColor(decoded.tint!.packed) : null;
+    _canvasPainter.paint(
+      canvas: ctx.canvas,
+      rect: rect,
+      image: img,
+      framing: framing,
+      sampling: decoded.sampling,
+      tint: tint,
+      borderRadius: radius,
     );
-    final dstRect = Rect.fromLTWH(
-      placement.dstRect.left,
-      placement.dstRect.top,
-      placement.dstRect.width,
-      placement.dstRect.height,
-    );
-    _paint
-      ..filterQuality = resolveFilterQuality(
-        table.enumValue(row, ImageTable.sampling),
-        srcW: srcRect.width,
-        srcH: srcRect.height,
-        dstW: dstRect.width,
-        dstH: dstRect.height,
-      )
-      ..colorFilter = switch (table.optColor(row, ImageTable.tint)) {
-        final tint? => ColorFilter.mode(nvColor(tint.packed), BlendMode.srcIn),
-        null => null,
-      };
-    ctx.canvas.save();
-    if (radius > 0.0) {
-      ctx.canvas.clipRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
-    } else {
-      ctx.canvas.clipRect(rect);
-    }
-    ctx.canvas.drawImageRect(img, srcRect, dstRect, _paint);
-    ctx.canvas.restore();
   }
 
   @override
