@@ -75,6 +75,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 </LangTabs>
 
+## Standalone UI Component
+
+Each native host UI leaf exports a standalone `NvWebView` component (and `<nv-webview>` / `createNvWebViewComponent` on Web) that mounts directly with a session handle from `WebViewClient`—no `NvSurfaceController` or `NvSceneView` required:
+
+- **SwiftUI (`NativeViewWebViewApple`)**: `NvWebView(sessionId: sid, scrollable: true, cornerRadius: 8)`
+- **Android (`io.github.nativeview.webview`)**: `NvWebView(context, host).apply { present(sessionId = sid, scrollable = true) }`
+- **Flutter (`nativeview_webview_flutter`)**: `NvWebView(host: host, sessionId: sid, scrollable: true)`
+- **Web / TypeScript (`@nativeview/webview`)**: `<nv-webview session-id="1" scrollable="true"></nv-webview>` or `const NvWebView = createNvWebViewComponent(React.createElement)`
+- **C++ (GTK4 / Qt 6 / Windows)**: `nv::webview_gtk::NvWebView`, `nv::webview_qt::NvWebView`, `nv::webview_windows::NvWebView`
+
+When rendering inside a Native View scene, `NvWebViewAndroidComponent` (Android), `NvWebViewTableOverlay` (Flutter), and `make_webview_component` (C++) act as thin scene adapters delegating to the same standalone views.
+
 ## Capabilities
 
 - **Presentation in `view!`**: Attach any active `session_id` to a layout node via the `WebView` table, with `scrollable` control and SSR-only `initial_url` bootstrap.

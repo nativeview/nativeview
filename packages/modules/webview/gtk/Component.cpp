@@ -43,6 +43,40 @@ struct WebViewTraits : nv::gtk::GtkSessionViewContainer {
 
 }  // namespace
 
+NvWebView::NvWebView(std::shared_ptr<GtkWebViewRegistry> registry)
+    : registry_(registry ? std::move(registry) : shared_registry()) {
+  container_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  if (container_) {
+    g_object_ref_sink(container_);
+    gtk_widget_set_overflow(container_, GTK_OVERFLOW_HIDDEN);
+  }
+}
+
+NvWebView::~NvWebView() {
+  detach();
+  if (container_) {
+    g_object_unref(container_);
+    container_ = nullptr;
+  }
+}
+
+bool NvWebView::attach(uint32_t session_id, bool scrollable) noexcept {
+  if (session_id != session_id_) detach();
+  if (session_id == 0 || !container_) return false;
+  if (attach_session_widget(registry_, session_id, container_, scrollable)) {
+    session_id_ = session_id;
+    return true;
+  }
+  return false;
+}
+
+void NvWebView::detach() noexcept {
+  if (session_id_ != 0 && container_) {
+    detach_session_widget(registry_, session_id_, container_);
+  }
+  session_id_ = 0;
+}
+
 std::unique_ptr<nv::gtk::GtkNativeViewComponent> make_webview_component(
     std::shared_ptr<GtkWebViewRegistry> registry) {
   return std::make_unique<nv::gtk::GtkSessionViewComponent<WebViewTraits>>(std::move(registry));
