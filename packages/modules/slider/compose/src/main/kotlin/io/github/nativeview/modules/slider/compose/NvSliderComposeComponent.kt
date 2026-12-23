@@ -66,9 +66,16 @@ data class NvSliderSnapshot(
     val label: String = "",
     val hasTint: Boolean = false,
     val tintRgba: Int = 0,
+    val style: Int = NvSliderTables.Values.SliderStyle.DEFAULT,
+    val hasNeutralValue: Boolean = false,
+    val neutralValue: Float = 0f,
+    val tickCount: Int = 0,
+    val snapToTicks: Boolean = false,
     val hasExplicitOpacity: Boolean = false,
     val hasVisualChildren: Boolean = false,
-) : NvComponentSnapshot
+) : NvComponentSnapshot {
+    val isFluid: Boolean get() = style == NvSliderTables.Values.SliderStyle.FLUID
+}
 
 private class SliderDragState(var lastEmitted: Float) {
     var hasPendingDrag: Boolean = false
@@ -77,7 +84,16 @@ private class SliderDragState(var lastEmitted: Float) {
 /** Most stop ticks a track still shows; more steps keep snapping without the dots. */
 private const val MAX_VISIBLE_TICKS = 10
 
-private fun computeComposeSteps(lo: Float, hi: Float, step: Float): Int {
+private fun computeComposeSteps(
+    lo: Float,
+    hi: Float,
+    step: Float,
+    tickCount: Int,
+    snapToTicks: Boolean,
+): Int {
+    if (snapToTicks && tickCount >= 2) {
+        return (tickCount - 2).coerceAtLeast(0)
+    }
     if (!step.isFinite() || step <= 0f || hi <= lo) return 0
     val span = hi.toDouble() - lo.toDouble()
     val rawDivs = span / step.toDouble()
@@ -137,6 +153,11 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
             label = model.label(),
             hasTint = model.hasTint(),
             tintRgba = model.tintRgba(),
+            style = model.style(),
+            hasNeutralValue = model.hasNeutralValue(),
+            neutralValue = model.neutralValue(),
+            tickCount = model.tickCount(),
+            snapToTicks = model.snapToTicks(),
             hasExplicitOpacity = hasExplicitOpacity,
             hasVisualChildren = hasVisual,
         )
@@ -159,8 +180,16 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
         val hi = SliderModel.normalizeMax(snap.min, snap.max)
         val hasRange = hi > lo
         val range = if (hasRange) lo..hi else 0f..1f
-        val quantized = if (hasRange) SliderModel.quantize(snap.value, lo, hi, snap.step) else 0f
-        val steps = if (hasRange) computeComposeSteps(lo, hi, snap.step) else 0
+        val quantized = if (hasRange) {
+            SliderModel.quantizeTicks(snap.value, lo, hi, snap.step, snap.tickCount, snap.snapToTicks)
+        } else {
+            0f
+        }
+        val steps = if (hasRange) {
+            computeComposeSteps(lo, hi, snap.step, snap.tickCount, snap.snapToTicks)
+        } else {
+            0
+        }
         val tickColor = if (steps in 1..MAX_VISIBLE_TICKS) Color.Unspecified else Color.Transparent
         val alphaMod = if (!snap.hasExplicitOpacity && effectiveDisabled) {
             modifier.alpha(SliderModel.DISABLED_OPACITY)
@@ -205,7 +234,14 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
                 }
                 if (interactive && hasRange) {
                     setProgress { target ->
-                        val q = SliderModel.quantize(target, lo, hi, snap.step)
+                        val q = SliderModel.quantizeTicks(
+                            target,
+                            lo,
+                            hi,
+                            snap.step,
+                            snap.tickCount,
+                            snap.snapToTicks,
+                        )
                         dragState.lastEmitted = q
                         dragState.hasPendingDrag = false
                         controller.sendTableEvent(
@@ -224,6 +260,26 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
                     }
                 }
             }
+
+        val isRtl = node.layoutDirection == NvRuntimeAbi.LAYOUT_DIR_RTL
+
+        if (snap.isFluid) {
+            FluidSliderContent(
+                nodeId = node.id,
+                snap = snap,
+                lo = lo,
+                hi = hi,
+                hasRange = hasRange,
+                quantized = quantized,
+                interactive = interactive,
+                isRtl = isRtl,
+                activeColor = activeColor,
+                inactiveColor = inactiveColor,
+                containerMod = containerMod,
+                controller = controller,
+            )
+            return
+        }
 
         // For vertical sliders, place `.layout` BEFORE `.graphicsLayer` and chain `.fillMaxWidth()`
         // after `.graphicsLayer` so the graphicsLayer coordinator owns landscape (height × width)
@@ -255,7 +311,6 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
         }
         sliderMod = sliderMod.clearAndSetSemantics {}
 
-        val isRtl = node.layoutDirection == NvRuntimeAbi.LAYOUT_DIR_RTL
         val effectiveDir = if (snap.vertical) {
             LayoutDirection.Ltr
         } else if (isRtl) {
@@ -270,7 +325,14 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
                     value = quantized,
                     onValueChange = { raw ->
                         if (interactive && hasRange) {
-                            val q = SliderModel.quantize(raw, lo, hi, snap.step)
+                            val q = SliderModel.quantizeTicks(
+                                raw,
+                                lo,
+                                hi,
+                                snap.step,
+                                snap.tickCount,
+                                snap.snapToTicks,
+                            )
                             dragState.lastEmitted = q
                             dragState.hasPendingDrag = true
                             controller.sendTableEvent(

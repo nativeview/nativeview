@@ -8,9 +8,13 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 import android.widget.SeekBar;
 import io.github.nativeview.android.NvAndroidComponentRegistry;
@@ -412,5 +416,220 @@ public final class NvSliderAndroidComponentTest {
         s2.primary(2, 0);
         r.apply(s2.reader(), host);
         assertTrue(r.viewOf(s2.id(2)) instanceof FrameLayout);
+    }
+
+    @Test
+    public void fluidMathHelpersMatchRustSemantics() {
+        assertEquals(0f, SliderModel.rubberBandStretch(0f, 17f), 1e-6f);
+        assertEquals(0f, SliderModel.rubberBandStretch(Float.NaN, 17f), 1e-6f);
+        assertEquals(0f, SliderModel.rubberBandStretch(10f, 0f), 1e-6f);
+        final float pos = SliderModel.rubberBandStretch(20f, 17f);
+        final float neg = SliderModel.rubberBandStretch(-20f, 17f);
+        assertTrue("positive stretch in (0, 17)", pos > 0f && pos < 17f);
+        assertEquals("symmetric stretch", 0f, pos + neg, 1e-5f);
+        assertTrue("asymptotic bound", SliderModel.rubberBandStretch(10_000f, 17f) < 17f);
+
+        assertEquals(7f, SliderModel.fluidTrackThickness(7f, 14f, 0f, 0f), 1e-5f);
+        assertEquals(14f, SliderModel.fluidTrackThickness(7f, 14f, 1f, 0f), 1e-5f);
+        assertTrue(
+                "stretch thins cross-axis thickness",
+                SliderModel.fluidTrackThickness(7f, 14f, 1f, 1f) < 14f);
+
+        assertNull(SliderModel.neutralFraction(false, 0f, -1f, 1f));
+        assertEquals(0.5f, SliderModel.neutralFraction(true, 0f, -1f, 1f), 1e-5f);
+        final float[] spanBelow = SliderModel.fillSpan(0.25f, 0.5f);
+        assertEquals(0.25f, spanBelow[0], 1e-5f);
+        assertEquals(0.5f, spanBelow[1], 1e-5f);
+        final float[] spanAbove = SliderModel.fillSpan(0.75f, 0.5f);
+        assertEquals(0.5f, spanAbove[0], 1e-5f);
+        assertEquals(0.75f, spanAbove[1], 1e-5f);
+        final float[] spanNoNeutral = SliderModel.fillSpan(0.75f, null);
+        assertEquals(0f, spanNoNeutral[0], 1e-5f);
+        assertEquals(0.75f, spanNoNeutral[1], 1e-5f);
+
+        assertEquals(0f, SliderModel.tickFraction(0, 5), 1e-6f);
+        assertEquals(0.5f, SliderModel.tickFraction(2, 5), 1e-6f);
+        assertEquals(1f, SliderModel.tickFraction(4, 5), 1e-6f);
+        assertEquals(25f, SliderModel.quantizeTicks(37f, 0f, 100f, 1f, 5, true), 1e-5f);
+        assertEquals(50f, SliderModel.quantizeTicks(38f, 0f, 100f, 1f, 5, true), 1e-5f);
+        assertEquals(35f, SliderModel.quantizeTicks(37f, 0f, 100f, 5f, 5, false), 1e-5f);
+    }
+
+    @Test
+    public void fluidSliderDispatchesStretchTicksNeutralDrawAndTalkBackSemantics() {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final RecordingHost host = new RecordingHost();
+        final NvSceneRenderer r = renderer(ctx);
+
+        final TestScene s = new TestScene(12, 1L, 1)
+                .node(2, 1, 0f, 0f, 160f, 28f)
+                .node(3, 1, 0f, 40f, 28f, 160f)
+                .node(4, 1, 0f, 210f, 160f, 28f)
+                .layoutDirection(4, NvRuntimeAbi.LAYOUT_DIR_RTL);
+        final PackedTable tbl = s.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS, false);
+        tbl.set(2, NvSliderTables.Slider.VALUE, 50f)
+                .set(2, NvSliderTables.Slider.MIN, 0f)
+                .set(2, NvSliderTables.Slider.MAX, 100f)
+                .set(2, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID)
+                .set(2, NvSliderTables.Slider.NEUTRAL_VALUE, 50f)
+                .set(2, NvSliderTables.Slider.TICK_COUNT, 5)
+                .set(2, NvSliderTables.Slider.SNAP_TO_TICKS, true)
+                .set(2, NvSliderTables.Slider.LABEL, "Balance");
+        tbl.set(3, NvSliderTables.Slider.VALUE, 25f)
+                .set(3, NvSliderTables.Slider.MIN, 0f)
+                .set(3, NvSliderTables.Slider.MAX, 100f)
+                .set(3, NvSliderTables.Slider.VERTICAL, true)
+                .set(3, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID);
+        tbl.set(4, NvSliderTables.Slider.VALUE, 20f)
+                .set(4, NvSliderTables.Slider.MIN, 0f)
+                .set(4, NvSliderTables.Slider.MAX, 100f)
+                .set(4, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID);
+        s.primary(2, 0).primary(3, 0).primary(4, 0);
+
+        r.apply(s.reader(), host);
+
+        final FluidSliderView horiz = (FluidSliderView) r.viewOf(s.id(2));
+        final FluidSliderView vert = (FluidSliderView) r.viewOf(s.id(3));
+        final FluidSliderView rtl = (FluidSliderView) r.viewOf(s.id(4));
+        assertEquals("Balance", horiz.getContentDescription());
+        assertEquals(5, horiz.tickCount());
+        assertTrue(horiz.hasNeutralValue());
+        assertEquals(50f, horiz.neutralValue(), 1e-5f);
+        assertTrue(vert.isVertical());
+        assertTrue(rtl.isRtl());
+
+        horiz.measure(
+                View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(28, View.MeasureSpec.EXACTLY));
+        horiz.layout(0, 0, 160, 28);
+        vert.measure(
+                View.MeasureSpec.makeMeasureSpec(28, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY));
+        vert.layout(0, 0, 28, 160);
+        rtl.measure(
+                View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(28, View.MeasureSpec.EXACTLY));
+        rtl.layout(0, 0, 160, 28);
+
+        // Drag past max edge (+30px overscroll) -> snapped value 100 + positive STRETCH, release -> STRETCH(0f) + COMMIT.
+        final long t0 = SystemClock.uptimeMillis();
+        final MotionEvent down = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, 60f, 14f, 0);
+        final MotionEvent moveOver = MotionEvent.obtain(t0, t0 + 10, MotionEvent.ACTION_MOVE, 190f, 14f, 0);
+        final MotionEvent up = MotionEvent.obtain(t0, t0 + 20, MotionEvent.ACTION_UP, 190f, 14f, 0);
+        horiz.onTouchEvent(down);
+        // 60/160 = 37.5 -> snaps to tick 50 or 25 (37.5% * 4 = 1.5 -> 2 -> 50f).
+        assertEquals(50f, horiz.displayValue(), 1e-4f);
+        horiz.onTouchEvent(moveOver);
+        assertTrue("overscroll past max sets positive stretch", horiz.stretchDp() > 0f);
+        // Exercise draw while stretched + ticks + neutral fill.
+        final Bitmap bmp = Bitmap.createBitmap(160, 28, Bitmap.Config.ARGB_8888);
+        horiz.draw(new Canvas(bmp));
+        horiz.onTouchEvent(up);
+        assertEquals(0f, horiz.stretchDp(), 1e-5f);
+        down.recycle();
+        moveOver.recycle();
+        up.recycle();
+
+        final List<SliderEv> stretchEvents = new ArrayList<>();
+        for (SliderEv ev : host.events) {
+            if (ev.nodeId == s.id(2) && ev.eventId == NvSliderTables.Slider.Event.STRETCH) {
+                stretchEvents.add(ev);
+            }
+        }
+        assertTrue("expected >= 2 STRETCH events (overscroll + settle)", stretchEvents.size() >= 2);
+        assertTrue("overscroll STRETCH > 0", stretchEvents.get(0).value > 0f);
+        assertEquals("release STRETCH == 0", 0f, stretchEvents.get(stretchEvents.size() - 1).value, 1e-5f);
+
+        // Drag past min edge and cancel -> negative STRETCH then 0f on ACTION_CANCEL, no COMMIT.
+        host.events.clear();
+        final long t1 = t0 + 100;
+        final MotionEvent down2 = MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, 20f, 14f, 0);
+        final MotionEvent moveUnder = MotionEvent.obtain(t1, t1 + 10, MotionEvent.ACTION_MOVE, -30f, 14f, 0);
+        final MotionEvent cancel = MotionEvent.obtain(t1, t1 + 20, MotionEvent.ACTION_CANCEL, -30f, 14f, 0);
+        horiz.onTouchEvent(down2);
+        horiz.onTouchEvent(moveUnder);
+        assertTrue("overscroll past min sets negative stretch", horiz.stretchDp() < 0f);
+        horiz.onTouchEvent(cancel);
+        assertEquals(0f, horiz.stretchDp(), 1e-5f);
+        down2.recycle();
+        moveUnder.recycle();
+        cancel.recycle();
+
+        assertTrue(
+                "negative STRETCH dispatched",
+                host.events.stream().anyMatch(e -> e.eventId == NvSliderTables.Slider.Event.STRETCH && e.value < 0f));
+        assertEquals(
+                "last STRETCH on cancel is 0f",
+                0f,
+                host.events.stream()
+                        .filter(e -> e.eventId == NvSliderTables.Slider.Event.STRETCH)
+                        .reduce((a, b) -> b)
+                        .get()
+                        .value,
+                1e-5f);
+        assertFalse(
+                "ACTION_CANCEL emits no COMMIT",
+                host.events.stream().anyMatch(e -> e.eventId == NvSliderTables.Slider.Event.COMMIT));
+
+        // Vertical overscroll past top (y = -25 -> positive stretch) & draw.
+        host.events.clear();
+        final MotionEvent vDown = MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, 14f, 80f, 0);
+        final MotionEvent vMove = MotionEvent.obtain(t1, t1 + 10, MotionEvent.ACTION_MOVE, 14f, -25f, 0);
+        final MotionEvent vUp = MotionEvent.obtain(t1, t1 + 20, MotionEvent.ACTION_UP, 14f, -25f, 0);
+        vert.onTouchEvent(vDown);
+        vert.onTouchEvent(vMove);
+        vert.draw(new Canvas(Bitmap.createBitmap(28, 160, Bitmap.Config.ARGB_8888)));
+        vert.onTouchEvent(vUp);
+        vDown.recycle();
+        vMove.recycle();
+        vUp.recycle();
+        assertTrue(
+                "vertical top overscroll emits positive STRETCH",
+                host.events.stream()
+                        .anyMatch(e -> e.nodeId == s.id(3)
+                                && e.eventId == NvSliderTables.Slider.Event.STRETCH
+                                && e.value > 0f));
+
+        // RTL overscroll past left edge (x = -25 -> positive stretch toward max) & draw.
+        host.events.clear();
+        final MotionEvent rDown = MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, 80f, 14f, 0);
+        final MotionEvent rMove = MotionEvent.obtain(t1, t1 + 10, MotionEvent.ACTION_MOVE, -25f, 14f, 0);
+        final MotionEvent rUp = MotionEvent.obtain(t1, t1 + 20, MotionEvent.ACTION_UP, -25f, 14f, 0);
+        rtl.onTouchEvent(rDown);
+        rtl.onTouchEvent(rMove);
+        rtl.draw(new Canvas(Bitmap.createBitmap(160, 28, Bitmap.Config.ARGB_8888)));
+        rtl.onTouchEvent(rUp);
+        rDown.recycle();
+        rMove.recycle();
+        rUp.recycle();
+        assertTrue(
+                "RTL left overscroll emits positive STRETCH",
+                host.events.stream()
+                        .anyMatch(e -> e.nodeId == s.id(4)
+                                && e.eventId == NvSliderTables.Slider.Event.STRETCH
+                                && e.value > 0f));
+
+        // TalkBack RangeInfo + ACTION_SCROLL_FORWARD + ACTION_SET_PROGRESS.
+        final AccessibilityNodeInfo info = new AccessibilityNodeInfo();
+        horiz.onInitializeAccessibilityNodeInfo(info);
+        assertNotNull(info.getRangeInfo());
+        assertEquals(0f, info.getRangeInfo().getMin(), 1e-4f);
+        assertEquals(100f, info.getRangeInfo().getMax(), 1e-4f);
+        assertEquals(50f, info.getRangeInfo().getCurrent(), 1e-4f);
+
+        host.events.clear();
+        assertTrue(horiz.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null));
+        assertTrue(
+                "scroll forward snaps to next tick 75",
+                host.events.stream().anyMatch(e -> e.eventId == NvSliderTables.Slider.Event.COMMIT && e.value == 75f));
+
+        host.events.clear();
+        final Bundle args = new Bundle();
+        args.putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 12f);
+        assertTrue(horiz.performAccessibilityAction(
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId(), args));
+        assertTrue(
+                "setProgress snaps 12 -> tick 0",
+                host.events.stream().anyMatch(e -> e.eventId == NvSliderTables.Slider.Event.COMMIT && e.value == 0f));
     }
 }

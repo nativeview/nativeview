@@ -399,4 +399,130 @@ class NvSliderComposeComponentTest {
         NvSceneCapture.capture(s2.reader(), { null }, state, reg)
         assertTrue((state[s2.id(2)]?.component as NvSliderSnapshot).hasVisualChildren)
     }
+
+    @Test
+    fun fluidSliderDispatchesStretchTicksNeutralVerticalRtlAndSemantics() {
+        val scene = TestScene(capacity = 16, frameId = 1L)
+            .node(2, 1, 0f, 0f, 180f, 40f)
+            .node(3, 1, 0f, 48f, 40f, 140f)
+            .node(4, 1, 60f, 48f, 160f, 40f)
+            .node(5, 1, 60f, 96f, 160f, 40f)
+            .layoutDirection(4, NvRuntimeAbi.LAYOUT_DIR_RTL)
+
+        val tbl = scene.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS)
+        tbl.set(2, NvSliderTables.Slider.VALUE, 50f)
+            .set(2, NvSliderTables.Slider.MIN, 0f)
+            .set(2, NvSliderTables.Slider.MAX, 100f)
+            .set(2, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID)
+            .set(2, NvSliderTables.Slider.NEUTRAL_VALUE, 50f)
+            .set(2, NvSliderTables.Slider.TICK_COUNT, 5)
+            .set(2, NvSliderTables.Slider.SNAP_TO_TICKS, true)
+            .set(2, NvSliderTables.Slider.LABEL, "Fluid Balance")
+        tbl.set(3, NvSliderTables.Slider.VALUE, 25f)
+            .set(3, NvSliderTables.Slider.MIN, 0f)
+            .set(3, NvSliderTables.Slider.MAX, 100f)
+            .set(3, NvSliderTables.Slider.VERTICAL, true)
+            .set(3, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID)
+        tbl.set(4, NvSliderTables.Slider.VALUE, 20f)
+            .set(4, NvSliderTables.Slider.MIN, 0f)
+            .set(4, NvSliderTables.Slider.MAX, 100f)
+            .set(4, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID)
+        tbl.set(5, NvSliderTables.Slider.VALUE, 50f)
+            .set(5, NvSliderTables.Slider.MIN, 0f)
+            .set(5, NvSliderTables.Slider.MAX, 100f)
+            .set(5, NvSliderTables.Slider.TICK_COUNT, 5)
+            .set(5, NvSliderTables.Slider.SNAP_TO_TICKS, true)
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "fl-horiz")
+            .set(3, NvTables.DebugId.TEST_ID, "fl-vert")
+            .set(4, NvTables.DebugId.TEST_ID, "fl-rtl")
+            .set(5, NvTables.DebugId.TEST_ID, "def-ticks")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        compose.setContent {
+            NvSurface(controller, Modifier.size(240.dp, 220.dp))
+        }
+        compose.waitForIdle()
+
+        // Semantics RangeInfo honors tickCount steps (5 ticks => 3 intermediate stops).
+        compose.onNodeWithTag("fl-horiz")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertRangeInfoEquals(ProgressBarRangeInfo(50f, 0f..100f, 3))
+        compose.onNodeWithTag("def-ticks")
+            .assertIsDisplayed()
+            .assertRangeInfoEquals(ProgressBarRangeInfo(50f, 0f..100f, 3))
+        compose.onNodeWithContentDescription("Fluid Balance").assertIsDisplayed()
+
+        // Drag past right edge -> positive STRETCH then 0f on release + tick-snapped COMMIT 100f.
+        compose.onNodeWithTag("fl-horiz").performTouchInput {
+            down(Offset(width * 0.5f, height * 0.5f))
+            moveTo(Offset(width + 40f, height * 0.5f))
+            up()
+        }
+        compose.waitForIdle()
+
+        val stretchEvs = host.sliderEvents.filter {
+            it.nodeId == scene.id(2) && it.eventId == NvSliderTables.Slider.Event.STRETCH
+        }
+        assertTrue("expected >= 2 STRETCH events", stretchEvs.size >= 2)
+        assertTrue("overscroll STRETCH > 0", stretchEvs.first().value > 0f)
+        assertEquals("release STRETCH == 0", 0f, stretchEvs.last().value, 1e-4f)
+        val commitEv = host.sliderEvents.last {
+            it.nodeId == scene.id(2) && it.eventId == NvSliderTables.Slider.Event.COMMIT
+        }
+        assertEquals(100f, commitEv.value, 1e-4f)
+
+        // Vertical fluid slider dragged past top -> positive STRETCH.
+        host.sliderEvents.clear()
+        compose.onNodeWithTag("fl-vert").performTouchInput {
+            down(Offset(width * 0.5f, height * 0.5f))
+            moveTo(Offset(width * 0.5f, -35f))
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(
+            "vertical fluid top overscroll emits positive STRETCH",
+            host.sliderEvents.any {
+                it.nodeId == scene.id(3) && it.eventId == NvSliderTables.Slider.Event.STRETCH && it.value > 0f
+            },
+        )
+        assertEquals(
+            "vertical fluid release resets STRETCH to 0",
+            0f,
+            host.sliderEvents.last {
+                it.nodeId == scene.id(3) && it.eventId == NvSliderTables.Slider.Event.STRETCH
+            }.value,
+            1e-4f,
+        )
+
+        // RTL fluid slider dragged past left -> positive STRETCH toward max.
+        host.sliderEvents.clear()
+        compose.onNodeWithTag("fl-rtl").performTouchInput {
+            down(Offset(width * 0.5f, height * 0.5f))
+            moveTo(Offset(-35f, height * 0.5f))
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(
+            "RTL fluid left overscroll emits positive STRETCH",
+            host.sliderEvents.any {
+                it.nodeId == scene.id(4) && it.eventId == NvSliderTables.Slider.Event.STRETCH && it.value > 0f
+            },
+        )
+
+        // Semantics SetProgress snaps to ticks (37 -> 25).
+        host.sliderEvents.clear()
+        compose.onNodeWithTag("fl-horiz").performSemanticsAction(SemanticsActions.SetProgress) { it(37f) }
+        compose.waitForIdle()
+        assertTrue(
+            "SetProgress snaps 37 -> tick 25",
+            host.sliderEvents.any {
+                it.nodeId == scene.id(2) && it.eventId == NvSliderTables.Slider.Event.COMMIT && it.value == 25f
+            },
+        )
+    }
 }
