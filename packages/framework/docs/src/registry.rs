@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use nativeview_mdx::{ComponentRegistry, ComponentSchema, MdxPropType, PropSchema, normalize_route};
+use nativeview_mdx::normalize_route;
+#[cfg(feature = "compile")]
+use nativeview_mdx::{ComponentRegistry, ComponentSchema, MdxPropType, PropSchema};
 use nativeview_view::{AnyView, View};
 
 /// Metadata describing an interactive live playground embedded inside docs pages.
@@ -135,6 +137,20 @@ impl PlaygroundRegistry {
         self.register(PlaygroundMeta::new(id, title, source_code), render)
     }
 
+    /// Register a lazily code-split playground view (e.g. a function defined via
+    /// `nativeview_view::define_split_view!`) under `meta.id`.
+    ///
+    /// Keeps the split chunk entrypoint outside the Primary bundle's eager call graph while
+    /// preserving full metadata (`title`, `source_code`, `default_height`) for SSR, Markdown
+    /// twins, and the `Code` tab.
+    pub fn register_split<V, F>(&mut self, meta: PlaygroundMeta, chunk_fn: F) -> &mut Self
+    where
+        V: View + 'static,
+        F: Fn() -> V + Send + Sync + 'static,
+    {
+        self.register(meta, chunk_fn)
+    }
+
     /// Look up a registered playground by `demo_id`.
     pub fn get(&self, id: &str) -> Option<&PlaygroundEntry> {
         self.entries.get(id)
@@ -230,6 +246,7 @@ impl CustomPageRegistry {
 /// Registered components:
 /// `Callout`, `Tabs`, `Tab`, `Steps`, `Step`, `Cards`, `Card`, `LiveDemo` (plus `Demo` alias),
 /// `Badge`, `Kbd`, `ApiTable`, `CodeGroup`, `ModuleBento`, `LangTabs`, and `LangOnly`.
+#[cfg(feature = "compile")]
 pub fn default_component_registry() -> ComponentRegistry {
     let mut reg = ComponentRegistry::new();
 

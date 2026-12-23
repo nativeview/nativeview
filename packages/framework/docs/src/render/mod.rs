@@ -15,8 +15,11 @@ pub use nativeview_markdown::{
 pub mod markdown {
     pub use nativeview_markdown::view::{
         try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
-        MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
-        StreamingMarkdownHandle, StreamingMarkdownView,
+        MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
+    };
+    #[cfg(feature = "compile")]
+    pub use nativeview_markdown::view::{
+        MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView,
     };
 }
 
@@ -24,9 +27,10 @@ pub use host::{DocsMarkdownHost, DocsMarkdownHostProvider};
 pub use live_demo::{LiveDemoView, ModuleBentoView, MODULE_BENTO_REGISTRY_PREFIX};
 pub use markdown::{
     try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
-    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
-    StreamingMarkdownHandle, StreamingMarkdownView,
+    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
 };
+#[cfg(feature = "compile")]
+pub use markdown::{MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView};
 pub use nativeview_markdown::html::focusable_mod;
 pub(crate) use nativeview_markdown::html::{
     html_data_attrs_reactive, html_data_attrs_static, html_data_attrs_with, html_hard_nav_mod,

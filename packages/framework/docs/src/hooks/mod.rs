@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use nativeview_interop::traits::reactive::use_trait_store;
 use nativeview_interop::traits::{ReducedMotion, TextScale};
-use nativeview_mdx::{ApiIndex, CompiledPage, PrevNext, SearchHit};
+use nativeview_mdx::{ApiIndex, CompiledPage, PageCodecError, PrevNext, SearchHit};
 use nativeview_reactive::{
     batch, current_scope_id, untrack, use_shared_signal, FlatStr, LocalSignal, SharedSignal,
     SharedSignalHandle, StoredValue,
@@ -77,6 +77,7 @@ impl DocsState {
             sidebar_rev: initial.sidebar.rev(),
             search_index_rev: 0,
             api_index_rev: 0,
+            page_rev: initial.page_rev,
             viewport_rev: 0,
             history_entry_id: initial.history_entry(),
             appearance: initial.appearance,
@@ -181,6 +182,10 @@ impl DocsState {
             let viewport_rev = self.with_untracked(|s| s.viewport_rev);
             if sigs.viewport_rev().peek() != viewport_rev {
                 sigs.set_viewport_rev(viewport_rev);
+            }
+            let page_rev = self.with_untracked(|s| s.page_rev);
+            if sigs.page_rev().peek() != page_rev {
+                sigs.set_page_rev(page_rev);
             }
             let history_entry_id = self.with_untracked(|s| s.history_entry());
             if sigs.history_entry_id().peek() != history_entry_id {
@@ -402,10 +407,28 @@ impl DocsState {
         self.with_untracked(|s| s.search_hits(limit))
     }
 
-    /// Reactive current compiled page (tracks `route`).
+    /// Reactive current compiled page (tracks `route` and `page_rev`).
     pub fn current_page(&self) -> Option<CompiledPage> {
         let _ = self.signals.route_signal().with_view(str::len);
+        let _ = self.signals.page_rev().get();
         self.with_untracked(|s| s.current_page().cloned())
+    }
+
+    /// Reactive readiness check for whether the active route's remote `*.nv-page` is loaded.
+    pub fn is_current_page_loaded(&self) -> bool {
+        let _ = self.signals.route_signal().with_view(str::len);
+        let _ = self.signals.page_rev().get();
+        self.with_untracked(DocsAppState::is_current_page_loaded)
+    }
+
+    /// Installs a decoded remote [`CompiledPage`] and notifies reactive readers when newly loaded.
+    pub fn install_remote_page(&self, page: CompiledPage) -> bool {
+        self.update(|s| s.install_remote_page(page))
+    }
+
+    /// Decodes a checksummed `*.nv-page` buffer and installs it into the mounted site.
+    pub fn install_remote_page_bytes(&self, bytes: &[u8]) -> Result<bool, PageCodecError> {
+        self.update(|s| s.install_remote_page_bytes(bytes))
     }
 
     /// Reactive custom page renderer for the active route (tracks `route`).

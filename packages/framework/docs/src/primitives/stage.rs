@@ -49,6 +49,7 @@ pub const STAGE_GAP: f32 = 36.0;
 #[must_use]
 pub fn active_stage_slot(state: DocsState) -> Option<StageSlot> {
     let _ = state.active_route();
+    let _ = state.signals.page_rev().get();
     state.with_untracked(stage_slot_for_state)
 }
 

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiIndex, ApiItem, ApiLanguage, ApiMember, ApiMemberKind, compile_document};
+use nativeview_mdx::{ApiIndex, ApiItem, ApiLanguage, ApiMember, ApiMemberKind};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::{Link as UiLink, link_href_modifier, use_theme, with_subtle_nav_states};
@@ -14,7 +14,9 @@ use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 use crate::api_view::code_links::repo_url;
 use crate::api_view::internals::{host_internals_disclosure, is_host_internal_method};
 use crate::api_view::unavailable::ApiLanguagePill;
-use crate::api_view::{ApiKindBadge, ApiSignatureView, normalize_rustdoc_markdown};
+use crate::api_view::{
+    ApiKindBadge, ApiSignatureView, compile_rustdoc_markdown, normalize_rustdoc_markdown,
+};
 use crate::render::{BlocksView, focusable_mod, html_data_attrs_with};
 use crate::shell::Breadcrumbs;
 use crate::state::{DocsLanguage, navigate_to_target, use_docs_state};
@@ -105,7 +107,7 @@ pub fn ApiItemView(
 
     let item_docs = (!item.docs.trim().is_empty()).then(|| {
         let normalized = normalize_rustdoc_markdown(&item.docs);
-        let compiled = compile_document(&item.route(&krate.name), "", &normalized);
+        let compiled = compile_rustdoc_markdown(&item.route(&krate.name), &normalized);
         BlocksView::new(compiled.blocks, format!("api-item-{}", item.name))
     });
 
@@ -322,7 +324,7 @@ fn ApiMemberRow(
 
     let docs = (!member.docs.trim().is_empty()).then(|| {
         let normalized = normalize_rustdoc_markdown(&member.docs);
-        let compiled = compile_document(&item_route, "", &normalized);
+        let compiled = compile_rustdoc_markdown(&item_route, &normalized);
         Node::new()
             .test_id("docs-api-member-docs")
             .style(

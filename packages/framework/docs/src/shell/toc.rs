@@ -206,8 +206,15 @@ fn TocList(mobile: bool, close: Option<Signal<bool>>) -> impl View {
     let state = use_docs_state();
     LayoutGroup::provide(if mobile { "docs-toc-mobile" } else { "docs-toc" });
     Match::new(
-        move || (state.active_route(), state.signals.api_index_rev().get(), state.language()),
-        move |_: &(DocsRoute, u64, DocsLanguage)| {
+        move || {
+            (
+                state.active_route(),
+                state.signals.api_index_rev().get(),
+                state.signals.page_rev().get(),
+                state.language(),
+            )
+        },
+        move |_: &(DocsRoute, u64, u64, DocsLanguage)| {
             let prefix = if mobile { "docs-toc-mobile-" } else { "docs-toc-" };
             let items: Vec<AnyView> = page_toc_headings(state)
                 .into_iter()
@@ -228,6 +235,7 @@ pub fn DocsToc() -> impl View {
         let _ = (
             state.active_route(),
             state.signals.api_index_rev().get(),
+            state.signals.page_rev().get(),
             state.language(),
         );
         !page_toc_headings(state).is_empty()
@@ -297,8 +305,15 @@ pub fn DocsTocMobile() -> impl View {
     let expanded = Signal::new(false);
 
     Match::new(
-        move || (state.active_route(), state.signals.api_index_rev().get(), state.language()),
-        move |_: &(DocsRoute, u64, DocsLanguage)| {
+        move || {
+            (
+                state.active_route(),
+                state.signals.api_index_rev().get(),
+                state.signals.page_rev().get(),
+                state.language(),
+            )
+        },
+        move |_: &(DocsRoute, u64, u64, DocsLanguage)| {
             let headings = page_toc_headings(state);
             if headings.is_empty() {
                 return AnyView::empty();

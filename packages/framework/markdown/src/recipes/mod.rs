@@ -177,6 +177,7 @@ recipe! {
     }
 }
 
+#[cfg(feature = "compile")]
 recipe! {
     /// Multi-part slot recipe for [`crate::MarkdownInput`].
     pub struct MarkdownInputRecipe {
@@ -228,6 +229,7 @@ pub type CodeBlockSlots = CodeBlockRecipeSlots;
 /// Concise alias for [`CalloutRecipeSlots`] used on `CalloutView` `slots:`.
 pub type CalloutSlots = CalloutRecipeSlots;
 /// Concise alias for [`MarkdownInputRecipeSlots`] used on `MarkdownInput` `slots:`.
+#[cfg(feature = "compile")]
 pub type MarkdownInputSlots = MarkdownInputRecipeSlots;
 
 /// Shared resolver function type for one Markdown component's multi-part slot recipe.
@@ -279,6 +281,7 @@ pub struct MarkdownRecipeTheme {
     /// Resolver for [`CalloutRecipe`] slots.
     pub callout: MarkdownRecipeResolver<CalloutRecipeProps, CalloutRecipeSlots>,
     /// Resolver for [`MarkdownInputRecipe`] slots.
+    #[cfg(feature = "compile")]
     pub input: MarkdownRecipeResolver<MarkdownInputRecipeProps, MarkdownInputRecipeSlots>,
 }
 
@@ -293,6 +296,7 @@ static DEFAULT_MARKDOWN_RECIPE_THEME: LazyLock<MarkdownRecipeTheme> =
         prose: Arc::new(|props| MarkdownProseRecipe.resolve_slots(props)),
         code_block: Arc::new(|props| CodeBlockRecipe.resolve_slots(props)),
         callout: Arc::new(|props| CalloutRecipe.resolve_slots(props)),
+        #[cfg(feature = "compile")]
         input: Arc::new(|props| MarkdownInputRecipe.resolve_slots(props)),
     });
 
@@ -316,6 +320,10 @@ impl_markdown_recipe_theme_builders! {
     prose => (with_prose_recipe, extend_prose, MarkdownProseRecipeProps, MarkdownProseRecipeSlots, "prose"),
     code_block => (with_code_block_recipe, extend_code_block, CodeBlockRecipeProps, CodeBlockRecipeSlots, "code block"),
     callout => (with_callout_recipe, extend_callout, CalloutRecipeProps, CalloutRecipeSlots, "callout"),
+}
+
+#[cfg(feature = "compile")]
+impl_markdown_recipe_theme_builders! {
     input => (with_input_recipe, extend_input, MarkdownInputRecipeProps, MarkdownInputRecipeSlots, "MarkdownInput"),
 }
 

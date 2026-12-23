@@ -5,7 +5,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_mdx::{Block, CodeHighlighter, is_safe_url};
-use nativeview_reactive::{CopyProp, LocalSignal, provide_context, try_use_context};
+#[cfg(feature = "compile")]
+use nativeview_reactive::provide_context;
+use nativeview_reactive::{CopyProp, LocalSignal, try_use_context};
 use nativeview_tables::tables::UserSelect;
 use nativeview_view::AnyView;
 
@@ -196,6 +198,7 @@ struct AmbientSelectable(CopyProp<bool>);
 
 /// Provides the `selectable` flag of an enclosing [`super::MarkdownView`] /
 /// [`super::StreamingMarkdownView`] to descendant prose and code renderers.
+#[cfg(feature = "compile")]
 pub(crate) fn provide_markdown_selectable(selectable: CopyProp<bool>) {
     provide_context(AmbientSelectable(selectable));
 }

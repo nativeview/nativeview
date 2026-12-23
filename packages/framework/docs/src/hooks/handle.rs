@@ -4,7 +4,9 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nativeview_mdx::{ApiIndex, ApiIndexError, SearchIndex, SearchIndexError};
+use nativeview_mdx::{
+    ApiIndex, ApiIndexError, CompiledPage, PageCodecError, SearchIndex, SearchIndexError,
+};
 use nativeview_reactive::SharedSignal;
 
 use crate::route::DocsRoute;
@@ -97,6 +99,23 @@ impl DocsStateHandle {
     /// Replaces the mounted docs surface's API reference index, returning `true` if bound.
     pub fn replace_api_index(&self, index: Arc<ApiIndex>) -> bool {
         self.write_with(|s| s.replace_api_index(index)).is_some()
+    }
+
+    /// Installs a pre-compiled remote [`CompiledPage`] into the mounted docs site.
+    pub fn install_remote_page(&self, page: CompiledPage) -> bool {
+        self.write_with(|s| s.install_remote_page(page))
+            .unwrap_or(false)
+    }
+
+    /// Decodes a fetched binary `*.nv-page` buffer and installs it into the mounted docs site.
+    pub fn install_remote_page_bytes(&self, bytes: &[u8]) -> Option<Result<bool, PageCodecError>> {
+        self.write_with(|s| s.install_remote_page_bytes(bytes))
+    }
+
+    /// Returns the static asset path (`pages/<slug>.<h>.nv-page`) for `route`, if remote-backed.
+    pub fn remote_page_asset_path(&self, route: &str) -> Option<String> {
+        self.read_with(|s| s.remote_page_asset_path(route).map(str::to_owned))
+            .flatten()
     }
 
     /// Updates the scroll-spy active ToC heading anchor, returning `true` if it changed.

@@ -15,7 +15,11 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["highlight-core", "web-dom"]
+default = ["compile", "highlight-core", "web-dom"]
+# Runtime Markdown parsing (`MarkdownView`, `StreamingMarkdownView`, and `editor`).
+# Disable (`default-features = false, features = ["web-dom"]`) for SSG-native browser builds that
+# render pre-compiled `BlocksView` / `CodeBlockView` ASTs without a runtime parser.
+compile = ["nativeview-mdx/compile"]
 highlight-core = ["nativeview-mdx/highlight-core"]
 highlight-full = ["nativeview-mdx/highlight-full"]
 math = ["dep:nativeview-math"]

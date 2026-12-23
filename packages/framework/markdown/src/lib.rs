@@ -18,6 +18,7 @@ pub mod cards;
 pub mod code_block;
 pub mod components;
 pub mod directives;
+#[cfg(feature = "compile")]
 pub mod editor;
 pub mod host;
 pub mod html;
@@ -40,6 +41,7 @@ pub use code_block::{
 pub use components::{ComponentBlockView, InlineComponentView};
 pub use cards::CardsGridView;
 pub use directives::{CalloutView, DirectiveBlockView, StepsView, TabsDirectiveView};
+#[cfg(feature = "compile")]
 pub use editor::{
     active_markdown_formats, active_mention_query, apply_indent, apply_markdown_format,
     apply_mention_completion, apply_smart_enter, highlight_markdown_spans, locate_insertion,
@@ -60,15 +62,20 @@ pub use math::{InlineMathView, MathBlockView};
 pub use recipes::{
     try_use_markdown_recipe_theme, use_markdown_recipe_theme, CalloutRecipe, CalloutRecipeProps,
     CalloutRecipeResolved, CalloutRecipeSlots, CalloutSlots, CodeBlockRecipe, CodeBlockRecipeProps,
-    CodeBlockRecipeResolved, CodeBlockRecipeSlots, CodeBlockSlots, MarkdownInputRecipe,
-    MarkdownInputRecipeProps, MarkdownInputRecipeResolved, MarkdownInputRecipeSlots,
-    MarkdownInputSlots, MarkdownProseRecipe, MarkdownProseRecipeProps, MarkdownProseRecipeResolved,
-    MarkdownProseRecipeSlots, MarkdownProseSlots, MarkdownRecipeResolver, MarkdownRecipeTheme,
-    MarkdownThemeProvider,
+    CodeBlockRecipeResolved, CodeBlockRecipeSlots, CodeBlockSlots, MarkdownProseRecipe,
+    MarkdownProseRecipeProps, MarkdownProseRecipeResolved, MarkdownProseRecipeSlots,
+    MarkdownProseSlots, MarkdownRecipeResolver, MarkdownRecipeTheme, MarkdownThemeProvider,
+};
+#[cfg(feature = "compile")]
+pub use recipes::{
+    MarkdownInputRecipe, MarkdownInputRecipeProps, MarkdownInputRecipeResolved,
+    MarkdownInputRecipeSlots, MarkdownInputSlots,
 };
 pub use theme::{callout_tone, syntax_color, CalloutTone};
 pub use view::{
     try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
     MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
-    MarkdownToggleTaskCallback, MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView,
+    MarkdownToggleTaskCallback,
 };
+#[cfg(feature = "compile")]
+pub use view::{MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView};

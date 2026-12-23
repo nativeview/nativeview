@@ -70,36 +70,53 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[cfg(feature = "compile")]
 use std::fmt;
+#[cfg(feature = "compile")]
 use std::sync::Arc;
 
+#[cfg(feature = "compile")]
 #[macro_use]
 pub mod spec;
 
 pub mod api;
 pub mod ast;
+#[cfg(feature = "compile")]
 pub mod codegen;
+#[cfg(feature = "compile")]
 pub mod direct;
+#[cfg(feature = "compile")]
 mod directive;
+#[cfg(feature = "compile")]
 pub mod frontmatter;
 pub mod highlight;
+#[cfg(feature = "compile")]
 pub mod include;
 pub mod inline;
+#[cfg(feature = "compile")]
 mod tag;
+#[cfg(feature = "compile")]
 mod meta_toml;
 pub mod nav;
+pub mod page_codec;
+#[cfg(feature = "compile")]
 pub mod parser;
+#[cfg(feature = "compile")]
 pub mod relative_links;
+#[cfg(feature = "compile")]
 pub mod runtime_service;
 pub mod search;
+#[cfg(feature = "compile")]
 pub mod stream;
 pub mod to_markdown;
 pub mod validate;
 
-#[cfg(all(feature = "cdylib", nv_runtime_module))]
+#[cfg(all(feature = "cdylib", feature = "compile", nv_runtime_module))]
 mod cdylib_exports;
 
+#[cfg(feature = "compile")]
 pub use direct::DirectMdxEngine;
+#[cfg(feature = "compile")]
 pub use runtime_service::{
     MdxRuntimeServiceHandle, MdxRuntimeServiceOps, mdx_runtime_service,
     register_mdx_direct_service, unregister_mdx_direct_service, wire_to_direct_mdx_service,
@@ -115,42 +132,60 @@ pub use api::{
 pub use ast::{
     Block, CalloutKind, CardItem, CodeBlock, CompiledPage, CompiledSite, ComponentNode,
     ComponentProp, DirectiveBlock, Frontmatter, Inline, IslandTrigger, ListItem, LiveBlock,
-    PropValue, SlugGenerator, SourcePos, StepItem, TabItem, MdxTableAlign, TocHeading,
+    MdxTableAlign, PropValue, SlugGenerator, SourcePos, StepItem, TabItem, TocHeading,
     normalize_route, slugify,
 };
+#[cfg(feature = "compile")]
 pub use codegen::{SiteCodegenOptions, generate_rust_module};
+#[cfg(feature = "compile")]
 pub use frontmatter::parse_frontmatter;
 pub use highlight::{
     CodeHighlighter, HighlightLine, HighlightSpan, HighlightTokenRef, Language, LimnHighlighter,
     MdxTokenKind, each_highlight_token, highlight_code, highlight_code_with,
     highlight_lines_from_tokens, warm_highlighter,
 };
+#[cfg(feature = "compile")]
 pub use include::{ExpandedIncludes, expand_code_includes};
-pub use inline::{inline_plain_text, is_safe_url, parse_inlines};
+pub use inline::{inline_plain_text, is_safe_url};
+#[cfg(feature = "compile")]
+pub use inline::parse_inlines;
 pub use nav::{
-    COLOCATED_DOCS_ROOTS, ColocatedCrate, MetaEntry, NavLink, NavNode, NavTree, PrevNext,
-    SiteSource, build_navigation, colocated_crates, parse_meta_toml, route_from_source_path,
+    COLOCATED_DOCS_ROOTS, ColocatedCrate, NavLink, NavNode, NavTree, PrevNext, SiteSource,
+    colocated_crates, route_from_source_path,
 };
+#[cfg(feature = "compile")]
+pub use nav::{MetaEntry, build_navigation, parse_meta_toml};
+pub use page_codec::{
+    NAV_MANIFEST_FILE_NAME, NAV_MANIFEST_MAGIC, NAV_MANIFEST_VERSION, NavManifest,
+    NavManifestCodec, NavPageMeta, PAGE_MAGIC, PAGE_VERSION, PageCodec, PageCodecError,
+    page_asset_slug,
+};
+#[cfg(feature = "compile")]
 pub use parser::{ParsedBody, parse_markdown_body, parse_markdown_body_with_highlighter};
 pub use search::{
     Posting, SEARCH_INDEX_FILE_NAME, SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION, SearchDoc,
     SearchHit, SearchHitRef, SearchIndex, SearchIndexError, SearchQueryScratch,
 };
+#[cfg(feature = "compile")]
 pub use stream::{StreamDelta, StreamOptions, StreamingMarkdownParser};
 pub use validate::{
+    LANG_ONLY_COMPONENT, LANG_TABS_COMPONENT, code_block_sdk_language, is_allowed_badge,
+    parse_lang_only_languages,
+};
+#[cfg(feature = "compile")]
+pub use validate::{
     ChildPropRef, ComponentRegistry, ComponentSchema, DOCS_CONTENT_DIR, Diagnostic, DiagnosticKind,
-    DiagnosticSeverity, DocsDiagnostic, IncompleteLangTabs, LANG_ONLY_COMPONENT,
-    LANG_TABS_COMPONENT, LANGTABS_ALLOWLIST_PATH, LangPageIssue, LangTabsCompleteness,
-    LangTabsCoverage, MdxPropType, PropSchema, UnwrappedRustCodeBlock, VALID_PAGE_TYPES,
-    check_blocks_langtabs_complete, code_block_sdk_language, content_page_allows_partial_langtabs,
+    DiagnosticSeverity, DocsDiagnostic, IncompleteLangTabs, LANGTABS_ALLOWLIST_PATH, LangPageIssue,
+    LangTabsCompleteness, LangTabsCoverage, MdxPropType, PropSchema, UnwrappedRustCodeBlock,
+    VALID_PAGE_TYPES, check_blocks_langtabs_complete, content_page_allows_partial_langtabs,
     find_incomplete_langtabs, find_unwrapped_rust_code_blocks, frontmatter_is_rust_only,
-    is_allowed_badge, is_doc_page_path, parse_lang_only_languages, parse_langtabs_allowlist,
-    validate_langtabs_allowlist_format, validate_meta_manifests, validate_page_guidelines,
-    validate_page_lang_blocks, validate_page_lang_blocks_with_coverage, validate_site,
-    validate_site_guidelines,
+    is_doc_page_path, parse_langtabs_allowlist, validate_langtabs_allowlist_format,
+    validate_meta_manifests, validate_page_guidelines, validate_page_lang_blocks,
+    validate_page_lang_blocks_with_coverage, validate_site, validate_site_guidelines,
 };
 
 /// Compilation options for [`compile_document_with_options`] and [`compile_site`].
+#[cfg(feature = "compile")]
 #[derive(Clone, Default)]
 pub struct CompileOptions {
     /// Whether pages with `draft: true` in frontmatter are included in the compiled site.
@@ -160,6 +195,7 @@ pub struct CompileOptions {
     pub code_highlighter: Option<Arc<dyn CodeHighlighter>>,
 }
 
+#[cfg(feature = "compile")]
 impl fmt::Debug for CompileOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CompileOptions")
@@ -172,6 +208,7 @@ impl fmt::Debug for CompileOptions {
     }
 }
 
+#[cfg(feature = "compile")]
 impl CompileOptions {
     /// Sets whether draft pages are included in the compiled site.
     #[must_use]
@@ -206,11 +243,13 @@ impl CompileOptions {
 /// assert_eq!(page.route, "/guide");
 /// assert_eq!(page.title, "Guide");
 /// ```
+#[cfg(feature = "compile")]
 pub fn compile_document(route: &str, source_path: &str, source: &str) -> CompiledPage {
     compile_document_with_options(route, source_path, source, &CompileOptions::default())
 }
 
 /// Compile a single `.md` or `.mdx` document into a [`CompiledPage`] using explicit [`CompileOptions`].
+#[cfg(feature = "compile")]
 pub fn compile_document_with_options(
     route: &str,
     source_path: &str,
@@ -274,6 +313,7 @@ pub fn compile_document_with_options(
 
 /// Compile an entire [`SiteSource`] into a [`CompiledSite`] (pages, navigation, pagination, and
 /// binary [`SearchIndex`]).
+#[cfg(feature = "compile")]
 pub fn compile_site(source: &SiteSource, options: &CompileOptions) -> CompiledSite {
     let mut pages = Vec::new();
     for (rel_path, content) in source.doc_files() {
@@ -291,12 +331,14 @@ pub fn compile_site(source: &SiteSource, options: &CompileOptions) -> CompiledSi
     CompiledSite::new(pages, nav, prev_next, search_index)
 }
 
+#[cfg(feature = "compile")]
 #[derive(Clone)]
 enum LazyPageSource {
     Owned(String),
     Loader(std::sync::Arc<dyn Fn(&str) -> String + Send + Sync>),
 }
 
+#[cfg(feature = "compile")]
 impl std::fmt::Debug for LazyPageSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -306,6 +348,7 @@ impl std::fmt::Debug for LazyPageSource {
     }
 }
 
+#[cfg(feature = "compile")]
 #[derive(Debug, Clone)]
 pub(crate) struct LazyCompiledPage {
     source_path: String,
@@ -313,6 +356,7 @@ pub(crate) struct LazyCompiledPage {
     compiled: std::sync::Arc<std::sync::OnceLock<CompiledPage>>,
 }
 
+#[cfg(feature = "compile")]
 impl LazyCompiledPage {
     pub(crate) fn get_or_compile(&self, route: &str) -> &CompiledPage {
         self.compiled.get_or_init(|| match &self.source {
@@ -325,8 +369,11 @@ impl LazyCompiledPage {
     }
 }
 
+pub(crate) use page_codec::RemotePageSlot;
+
 /// Parses only frontmatter plus fallback title/description for a document without parsing its
 /// Markdown AST or running syntax highlighting.
+#[cfg(feature = "compile")]
 #[must_use]
 pub fn compile_document_metadata(route: &str, source_path: &str, source: &str) -> CompiledPage {
     let (frontmatter, body, _body_start_line) = parse_frontmatter(source);
@@ -387,7 +434,9 @@ impl CompiledSite {
             nav,
             prev_next,
             search_index,
+            #[cfg(feature = "compile")]
             lazy_pages: std::collections::BTreeMap::new(),
+            remote_pages: std::collections::BTreeMap::new(),
         }
     }
 
@@ -395,13 +444,26 @@ impl CompiledSite {
     #[must_use]
     pub fn has_page(&self, route: &str) -> bool {
         let norm = normalize_route(route);
-        self.lazy_pages.contains_key(&norm) || self.pages.iter().any(|p| p.route == norm)
+        if self.remote_pages.contains_key(&norm) {
+            return true;
+        }
+        #[cfg(feature = "compile")]
+        if self.lazy_pages.contains_key(&norm) {
+            return true;
+        }
+        self.pages.iter().any(|p| p.route == norm)
     }
 
     /// Look up a compiled page by normalized route (e.g. `"/guides/routing"`), compiling and
-    /// caching its body on first access when created via [`Self::compile_lazy`].
+    /// caching its body on first access when created via `Self::compile_lazy`.
     pub fn page(&self, route: &str) -> Option<&CompiledPage> {
         let norm = normalize_route(route);
+        if let Some(slot) = self.remote_pages.get(&norm)
+            && let Some(loaded) = slot.loaded.get()
+        {
+            return Some(loaded);
+        }
+        #[cfg(feature = "compile")]
         if let Some(lazy) = self.lazy_pages.get(&norm) {
             return Some(lazy.get_or_compile(&norm));
         }
@@ -415,6 +477,7 @@ impl CompiledSite {
 
     /// Builds navigation and route metadata eagerly while deferring full Markdown parsing and
     /// syntax highlighting of each page until [`Self::page`] is requested for that route.
+    #[cfg(feature = "compile")]
     #[must_use]
     pub fn compile_lazy(source: &SiteSource, search_index: SearchIndex) -> Self {
         let mut pages = Vec::new();
@@ -442,12 +505,14 @@ impl CompiledSite {
             prev_next,
             search_index,
             lazy_pages,
+            remote_pages: std::collections::BTreeMap::new(),
         }
     }
 
     /// Builds navigation and route metadata from lightweight `meta_source` (e.g. `_meta.toml` +
     /// frontmatter headers) while loading each full document on demand via `loader` when
     /// [`Self::page`] is first requested for that route.
+    #[cfg(feature = "compile")]
     #[must_use]
     pub fn compile_lazy_with_loader(
         meta_source: &SiteSource,
@@ -481,11 +546,13 @@ impl CompiledSite {
             prev_next,
             search_index,
             lazy_pages,
+            remote_pages: std::collections::BTreeMap::new(),
         }
     }
 }
 
 /// Compile a site and immediately run compile-time schema & cross-link validation.
+#[cfg(feature = "compile")]
 pub fn compile_site_with_validation(
     source: &SiteSource,
     options: &CompileOptions,
@@ -496,7 +563,7 @@ pub fn compile_site_with_validation(
     (site, diagnostics)
 }
 
-#[cfg(doctest)]
+#[cfg(all(doctest, feature = "compile"))]
 #[allow(rustdoc::invalid_codeblock_attributes)]
 mod mdx_doctests {
     #[doc = include_str!("../docs/getting-started.mdx")]

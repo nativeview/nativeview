@@ -6,6 +6,7 @@ pub mod crate_page;
 pub(crate) mod internals;
 pub mod item;
 pub(crate) mod popover;
+mod rustdoc_md;
 pub mod sidebar;
 pub mod signature;
 pub(crate) mod unavailable;
@@ -28,6 +29,7 @@ use crate::tokens::control_radius;
 pub use crate_page::ApiCrateView;
 pub use item::ApiItemView;
 pub(crate) use code_links::{repo_file_link, repo_file_url};
+pub(crate) use rustdoc_md::{compile_rustdoc_markdown, normalize_rustdoc_markdown};
 pub use sidebar::ApiSidebarView;
 pub(crate) use signature::ApiSignatureView;
 
@@ -98,54 +100,6 @@ pub(crate) fn ApiKindBadge(
                 .font_family(theme.typography.code.family.css())
                 .color(fg)
         }))
-}
-
-/// Convert rustdoc shortcut intra-doc links (``[`Item::method`]``) into plain inline code spans
-/// (`` `Item::method` ``) so `nativeview-mdx` renders them without literal `[` / `]` brackets and
-/// our inline auto-linker links them directly to embedded `/docs/api/...` pages.
-pub(crate) fn normalize_rustdoc_markdown(docs: &str) -> String {
-    let mut out = String::with_capacity(docs.len());
-    let mut in_fence = false;
-    for (idx, line) in docs.lines().enumerate() {
-        if idx > 0 {
-            out.push('\n');
-        }
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            out.push_str(line);
-            continue;
-        }
-        if in_fence {
-            out.push_str(line);
-            continue;
-        }
-        let bytes = line.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'['
-                && i + 1 < bytes.len()
-                && bytes[i + 1] == b'`'
-                && let Some(close_rel) = line[i + 2..].find("`]")
-            {
-                let after = i + 2 + close_rel + 2;
-                let followed_by_target =
-                    after < bytes.len() && (bytes[after] == b'(' || bytes[after] == b'[');
-                if !followed_by_target {
-                    let inner = &line[i + 2..i + 2 + close_rel];
-                    out.push('`');
-                    out.push_str(inner);
-                    out.push('`');
-                    i = after;
-                    continue;
-                }
-            }
-            let ch = line[i..].chars().next().unwrap_or(' ');
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    out
 }
 
 /// Top-level API reference route renderer dispatched by `DocsShellRoot` on `/api` and `/api/*`.

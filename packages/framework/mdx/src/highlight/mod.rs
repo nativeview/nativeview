@@ -8,6 +8,7 @@
 //! - `highlight-full`: full `limn::lang::all()` grammar registry including mobile/JVM/Dart (`lang-app`), JS/TS/JSX/TSX (`lang-js`), and scripting (`lang-scripting`).
 //! - `--no-default-features`: falls back to zero-alloc plain text spans with zero grammar tables.
 
+#[cfg(feature = "highlight-core")]
 mod grammar;
 
 /// Common syntax highlighting languages recognized by [`Language::from_tag`].

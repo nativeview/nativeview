@@ -132,38 +132,7 @@ pub fn validate_page_guidelines(page: &CompiledPage, raw_source: Option<&str>) -
     out
 }
 
-/// Returns `true` when `badge` is `beta` (case-insensitive) or a version number (`v0.1`, `0.2.0`).
-#[must_use]
-pub fn is_allowed_badge(badge: &str) -> bool {
-    let b = badge.trim();
-    if b.eq_ignore_ascii_case("beta") {
-        return true;
-    }
-    let rest = b.strip_prefix('v').or_else(|| b.strip_prefix('V')).unwrap_or(b);
-    let mut parts = rest.split('.');
-    let Some(major) = parts.next() else {
-        return false;
-    };
-    let Some(minor) = parts.next() else {
-        return false;
-    };
-    if major.is_empty() || !major.bytes().all(|c| c.is_ascii_digit()) {
-        return false;
-    }
-    // Allow optional prerelease suffix on the last segment (e.g. `0.1.0-alpha.1`).
-    let rest_parts: Vec<&str> = std::iter::once(minor).chain(parts).collect();
-    for (idx, part) in rest_parts.iter().enumerate() {
-        let numeric = if idx + 1 == rest_parts.len() {
-            part.split_once('-').map_or(*part, |(n, _)| n)
-        } else {
-            *part
-        };
-        if numeric.is_empty() || !numeric.bytes().all(|c| c.is_ascii_digit()) {
-            return false;
-        }
-    }
-    true
-}
+pub use super::runtime::is_allowed_badge;
 
 pub(super) fn push(
     out: &mut Vec<Diagnostic>,

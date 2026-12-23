@@ -6,11 +6,9 @@ use std::collections::BTreeSet;
 use crate::api::ApiLanguage;
 use crate::ast::{Block, CodeBlock, ComponentNode, DirectiveBlock, Frontmatter, PropValue};
 
-/// MDX tag name of `<LangTabs>`.
-pub const LANG_TABS_COMPONENT: &str = "LangTabs";
-
-/// MDX tag name of `<LangOnly>`.
-pub const LANG_ONLY_COMPONENT: &str = "LangOnly";
+pub use super::runtime::{
+    LANG_ONLY_COMPONENT, LANG_TABS_COMPONENT, code_block_sdk_language, parse_lang_only_languages,
+};
 
 /// Repository-relative path of the shrinking `[INV:langtabs-complete]` allowlist.
 pub const LANGTABS_ALLOWLIST_PATH: &str = "docs/langtabs-allowlist.txt";
@@ -52,34 +50,6 @@ pub fn content_page_allows_partial_langtabs(path: &str) -> bool {
         .strip_prefix("docs/content/")
         .unwrap_or(normalized);
     rel.starts_with("hosts/")
-}
-
-/// Parses the comma-separated `lang` attribute of `<LangOnly lang="rust,cpp">`.
-///
-/// Returns deduplicated [`ApiLanguage`] values in source order, or an actionable error message
-/// when the attribute is empty or names an unknown SDK language token.
-pub fn parse_lang_only_languages(raw: &str) -> Result<Vec<ApiLanguage>, String> {
-    let mut out = Vec::new();
-    for part in raw.split(',') {
-        let token = part.trim();
-        if token.is_empty() {
-            continue;
-        }
-        let Some(lang) = ApiLanguage::parse(token) else {
-            return Err(format!(
-                "unknown SDK language `{token}` in <{LANG_ONLY_COMPONENT} lang=...> (expected rust, swift, kotlin, dart, cpp, or typescript)"
-            ));
-        };
-        if !out.contains(&lang) {
-            out.push(lang);
-        }
-    }
-    if out.is_empty() {
-        return Err(format!(
-            "<{LANG_ONLY_COMPONENT}> requires a non-empty `lang` attribute"
-        ));
-    }
-    Ok(out)
 }
 
 /// One page-level `<LangTabs>` / `<LangOnly>` / unwrapped-Rust validation issue produced by
@@ -226,21 +196,6 @@ pub enum LangTabsCompleteness {
     MissingLanguages(Vec<ApiLanguage>),
     /// The document contains no `<LangTabs>` component at all.
     NoLangTabs,
-}
-
-/// Resolves the SDK language of a fenced [`CodeBlock`]: its `sdk=<language>` meta token when
-/// present (an unrecognized `sdk=` value returns `None` so typos surface in checks), else its
-/// fence tag.
-#[must_use]
-pub fn code_block_sdk_language(block: &CodeBlock) -> Option<ApiLanguage> {
-    match block
-        .meta
-        .split_whitespace()
-        .find_map(|token| token.strip_prefix("sdk="))
-    {
-        Some(value) => ApiLanguage::parse(value.trim_matches(['"', '\''])),
-        None => block.lang.as_deref().and_then(ApiLanguage::parse),
-    }
 }
 
 /// Parses a newline-delimited allowlist file (`docs/langtabs-allowlist.txt`), ignoring blank lines

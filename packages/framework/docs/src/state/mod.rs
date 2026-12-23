@@ -4,6 +4,7 @@ mod api_helpers;
 mod disclosure;
 mod language;
 mod nav_helpers;
+mod remote_pages;
 mod search;
 mod stage;
 mod viewport;
@@ -82,6 +83,8 @@ pub struct DocsAppState {
     pub viewport: DocsViewport,
     /// Monotonic revision bumped whenever `viewport` dimensions change.
     pub viewport_rev: u64,
+    /// Monotonic revision bumped whenever a remote `*.nv-page` finishes loading.
+    pub page_rev: u64,
     /// Whether the mobile slide-over sidebar drawer is currently open.
     pub mobile_drawer_open: bool,
     /// Whether the desktop left sidebar is collapsed (`⌘\` or navbar toggle).
@@ -190,6 +193,7 @@ impl DocsAppState {
             inspector_open: false,
             viewport,
             viewport_rev: 0,
+            page_rev: 0,
             mobile_drawer_open: false,
             sidebar_collapsed,
             sidebar_user_pinned: None,

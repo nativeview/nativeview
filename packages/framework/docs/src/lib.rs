@@ -104,9 +104,11 @@ use nativeview_view::{component, ReactiveSurface, View};
 
 pub use config::{normalize_base_path, DocsNavSection, DocsSiteConfig};
 pub use hooks::{try_use_docs_state, DocsUiSignals, DocsUiSignalsStore};
+#[cfg(feature = "compile")]
+pub use registry::default_component_registry;
 pub use registry::{
-    default_component_registry, CustomPageRegistry, CustomPageRenderer, PlaygroundEntry,
-    PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
+    CustomPageRegistry, CustomPageRenderer, PlaygroundEntry, PlaygroundMeta, PlaygroundRegistry,
+    PlaygroundRenderer,
 };
 pub use primitives::{
     demo_action, demo_choice, demo_toggle, module_zoom_key, page_module, parse_lang_only_list,
@@ -121,9 +123,10 @@ pub use render::{
     DirectiveBlockView, DocsMarkdownHost, DocsMarkdownHostProvider, HighlightedCodeView,
     InlineComponentView, InlineMathView, InlinesView, LiveDemoView, MarkdownCallbacks,
     MarkdownCopyCallback, MarkdownCustomBlockFn, MarkdownLinkCallback, MarkdownLinkContext,
-    MarkdownLinkContextCallback, MarkdownView, MathBlockView, ModuleBentoView,
-    StreamingMarkdownHandle, StreamingMarkdownView, MODULE_BENTO_REGISTRY_PREFIX,
+    MarkdownLinkContextCallback, MathBlockView, ModuleBentoView, MODULE_BENTO_REGISTRY_PREFIX,
 };
+#[cfg(feature = "compile")]
+pub use render::{MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView};
 pub use route::DocsRoute;
 pub use scroll_spy::{
     use_copy_reset_timer, DocsScrollSpyState, PageScroll, DEFAULT_COPY_RESET_MS, SCROLL_JUMP_TOP_PADDING_PT,

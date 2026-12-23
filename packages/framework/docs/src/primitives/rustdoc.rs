@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use nativeview_mdx::{
     ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiScope, CompiledPage,
-    compile_document,
 };
 
 use crate::state::DocsState;
@@ -71,9 +70,8 @@ pub(crate) fn compiled_crate_docs(krate: &ApiCrate) -> Option<Rc<CompiledPage>> 
         {
             return Some(Rc::clone(page));
         }
-        let page = Rc::new(compile_document(
+        let page = Rc::new(crate::api_view::compile_rustdoc_markdown(
             &route,
-            "",
             &crate::api_view::normalize_rustdoc_markdown(&krate.docs),
         ));
         *cell.borrow_mut() = Some((route, krate.docs.clone(), Rc::clone(&page)));

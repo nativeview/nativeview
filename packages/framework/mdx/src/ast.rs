@@ -573,7 +573,9 @@ pub struct CompiledSite {
     pub prev_next: BTreeMap<String, PrevNext>,
     /// Built full-text search index.
     pub search_index: SearchIndex,
+    #[cfg(feature = "compile")]
     pub(crate) lazy_pages: BTreeMap<String, crate::LazyCompiledPage>,
+    pub(crate) remote_pages: BTreeMap<String, crate::RemotePageSlot>,
 }
 
 /// GitHub-style deterministic heading slugifier.

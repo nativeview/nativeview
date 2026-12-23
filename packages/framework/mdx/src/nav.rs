@@ -1,10 +1,15 @@
 //! `SiteSource`, deterministic `NavTree`, and flattened `PrevNext` pagination builder.
 
+#[cfg(feature = "compile")]
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(not(feature = "compile"))]
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
+#[cfg(feature = "compile")]
 use crate::ast::CompiledPage;
+#[cfg(feature = "compile")]
 pub use crate::meta_toml::{MetaEntry, parse_meta_toml};
 
 /// Repository-relative roots whose `<root>/<slug>/docs/` folders are mounted as the docs-site
@@ -246,6 +251,7 @@ pub struct PrevNext {
 }
 
 /// Build a deterministic [`NavTree`] and flattened [`PrevNext`] pagination map.
+#[cfg(feature = "compile")]
 pub fn build_navigation(
     source: &SiteSource,
     pages: &[CompiledPage],
@@ -271,6 +277,7 @@ pub fn build_navigation(
     (nav, prev_next)
 }
 
+#[cfg(feature = "compile")]
 fn build_dir_nodes(
     dir: &str,
     source: &SiteSource,
@@ -402,6 +409,7 @@ fn build_dir_nodes(
     nodes
 }
 
+#[cfg(feature = "compile")]
 fn find_dir_index<'a>(
     dir: &str,
     page_by_path: &HashMap<&str, &'a CompiledPage>,
@@ -414,6 +422,7 @@ fn find_dir_index<'a>(
         .copied()
 }
 
+#[cfg(feature = "compile")]
 fn build_folder_node(
     slug: &str,
     sub_dir: &str,
@@ -468,6 +477,7 @@ fn build_folder_node(
     }
 }
 
+#[cfg(feature = "compile")]
 fn flatten_nav_links(nodes: &[NavNode], out: &mut Vec<NavLink>) {
     for node in nodes {
         match node {
@@ -500,6 +510,7 @@ fn flatten_nav_links(nodes: &[NavNode], out: &mut Vec<NavLink>) {
     }
 }
 
+#[cfg(feature = "compile")]
 fn titleize_slug(slug: &str) -> String {
     slug.split(['-', '_'])
         .filter(|s| !s.is_empty())
@@ -514,7 +525,7 @@ fn titleize_slug(slug: &str) -> String {
         .join(" ")
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "compile"))]
 mod tests {
     use super::*;
     use crate::compile_document;

@@ -15,15 +15,21 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-# Lean default highlighting subset (13 common languages via direct lazy grammar refs; zero `limn::lang::all()`).
-default = ["highlight-core"]
+# Default: Markdown/MDX compiler + lean highlighting subset (`highlight-core`).
+# Disable default features (`default-features = false`) for slim SSG-native browser builds that
+# decode pre-compiled `*.nv-page` and `pages/manifest.nv-nav` artifacts with zero runtime parser
+# or `limn-hl` grammars.
+default = ["compile", "highlight-core"]
+# Markdown/MDX parser, frontmatter, streaming parser, validator, codegen, and FFI service.
+compile = ["dep:nativeview-hybrid-macros"]
 # Loadable per-module cdylib/WASM exports (`cargo xtask module build mdx`).
-cdylib = []
+cdylib = ["compile"]
 # Core highlighting languages: Rust, Swift, Kotlin, Dart, C/C++, TypeScript, Bash, Diff, TOML,
 # JSON, YAML, SQL, HTML, XML, CSS, Markdown.
 # `limn-hl` gates grammars by pack; only the referenced grammar functions are linked so LTO drops
 # the rest.
 highlight-core = [
+    "dep:limn-hl",
     "limn-hl/lang-systems",
     "limn-hl/lang-app",
     "limn-hl/lang-js",
@@ -42,11 +48,11 @@ highlight-full = [
 ]
 
 [dependencies]
-limn-hl = { workspace = true }
+limn-hl = { workspace = true, optional = true }
 nativeview-abi = { version = "=0.1.0", path = "../../core/abi", default-features = false }
 nativeview-codec = { workspace = true }
 nativeview-hash = { workspace = true }
-nativeview-hybrid-macros = { workspace = true }
+nativeview-hybrid-macros = { workspace = true, optional = true }
 nativeview-island = { workspace = true }
 
 [build-dependencies]
