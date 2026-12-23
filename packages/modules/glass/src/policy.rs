@@ -27,6 +27,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Dart,
             path: "packages/modules/glass/dart/lib/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::TypeScript,
+            path: "packages/modules/glass/js/",
+        },
     ];
     /// Flag bit enabling interactive optical shimmer and press response.
     pub const GLASS_FLAG_INTERACTIVE: u32 = 1 << 0;
@@ -53,6 +57,10 @@ nativeview_abi::nv_policy! {
         PolicyConsumer {
             lang: PolicyLang::Dart,
             path: "packages/modules/glass/dart/lib/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::TypeScript,
+            path: "packages/modules/glass/js/",
         },
     ];
     /// Maximum lens UV displacement at `refraction = 1.0` in logical pixels (`24 px`).

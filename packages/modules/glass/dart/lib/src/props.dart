@@ -43,15 +43,42 @@ final class GlassOptics {
 /// Decoded `nv.glass` row paired with resolved optics.
 final class GlassProps {
   const GlassProps({
-    required this.variant,
-    required this.flags,
-    required this.tint,
-    required this.refraction,
-    required this.specular,
-    required this.cornerRadiusOverride,
-    required this.mergeGroup,
-    required this.mergeSpacing,
+    this.variant = NvGlassVariant.regular,
+    this.flags = 0,
+    this.tint,
+    this.refraction = -1.0,
+    this.specular = -1.0,
+    this.cornerRadiusOverride = -1.0,
+    this.mergeGroup = 0,
+    this.mergeSpacing = 24.0,
   });
+
+  /// Constructs [GlassProps] from ergonomic typed options without a [TableReader].
+  factory GlassProps.fromOptions({
+    int variant = NvGlassVariant.regular,
+    Rgba? tint,
+    double cornerRadius = -1.0,
+    bool continuousCorners = true,
+    double refraction = -1.0,
+    double specular = -1.0,
+    bool interactive = false,
+    int mergeGroup = 0,
+    double mergeSpacing = -1.0,
+  }) {
+    var flags = 0;
+    if (interactive) flags |= NvGlassPolicy.glassFlagInteractive;
+    if (continuousCorners) flags |= NvGlassPolicy.glassFlagContinuousCorners;
+    return GlassProps(
+      variant: sanitizeGlassVariant(variant),
+      flags: flags,
+      tint: tint,
+      refraction: refraction,
+      specular: specular,
+      cornerRadiusOverride: cornerRadius,
+      mergeGroup: mergeGroup,
+      mergeSpacing: sanitizeGlassSpacing(mergeSpacing),
+    );
+  }
 
   final int variant;
   final int flags;
@@ -106,6 +133,31 @@ final class GlassProps {
       mergeSpacing: mergeSpacing,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GlassProps &&
+          variant == other.variant &&
+          flags == other.flags &&
+          tint == other.tint &&
+          refraction == other.refraction &&
+          specular == other.specular &&
+          cornerRadiusOverride == other.cornerRadiusOverride &&
+          mergeGroup == other.mergeGroup &&
+          mergeSpacing == other.mergeSpacing;
+
+  @override
+  int get hashCode => Object.hash(
+        variant,
+        flags,
+        tint,
+        refraction,
+        specular,
+        cornerRadiusOverride,
+        mergeGroup,
+        mergeSpacing,
+      );
 }
 
 int sanitizeGlassVariant(int raw) {

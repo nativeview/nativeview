@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "NativeViewGlassAppleCore", targets: ["NativeViewGlassAppleCore"]),
         .library(name: "NativeViewGlassApple", targets: ["NativeViewGlassApple"]),
+        .library(name: "NativeViewGlassSwiftUI", targets: ["NativeViewGlassSwiftUI"]),
         .library(name: "NativeViewGlassWatchOS", targets: ["NativeViewGlassWatchOS"]),
     ],
     dependencies: [
@@ -37,10 +38,20 @@ let package = Package(
             path: "apple/Sources/NativeViewGlassApple"
         ),
         .target(
+            name: "NativeViewGlassSwiftUI",
+            dependencies: [
+                "NativeViewGlassApple",
+                "NativeViewGlassAppleCore",
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "swiftui/Sources/NativeViewGlassSwiftUI"
+        ),
+        .target(
             name: "NativeViewGlassWatchOS",
             dependencies: [
                 "NativeViewGlassApple",
                 "NativeViewGlassAppleCore",
+                "NativeViewGlassSwiftUI",
                 .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
@@ -55,6 +66,16 @@ let package = Package(
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "apple/Tests/NativeViewGlassAppleTests"
+        ),
+        .testTarget(
+            name: "NativeViewGlassSwiftUITests",
+            dependencies: [
+                "NativeViewGlassSwiftUI",
+                "NativeViewGlassApple",
+                "NativeViewGlassAppleCore",
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "swiftui/Tests/NativeViewGlassSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

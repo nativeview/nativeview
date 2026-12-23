@@ -253,6 +253,42 @@ struct GlassSurfaceState {
   }
 };
 
+/// Ergonomic standalone Liquid Glass parameters for C++20 widgets and renderers
+/// (zero `SceneReader` / `TableReader` dependency).
+struct GlassProps {
+  GlassVariant variant = GlassVariant::Regular;
+  std::optional<host::Rgba> tint;
+  float corner_radius = 16.0f;
+  bool continuous_corners = true;
+  float refraction = -1.0f;
+  float specular = -1.0f;
+  bool interactive = false;
+  uint32_t merge_group = 0u;
+  float merge_spacing = static_cast<float>(NV_GLASS_DEFAULT_MERGE_SPACING_PX);
+  float opacity = 1.0f;
+  bool visible = true;
+
+  [[nodiscard]] GlassSurfaceState to_surface_state() const noexcept {
+    GlassSurfaceState out{};
+    out.row.variant = variant;
+    uint8_t flags = 0u;
+    if (interactive) flags |= static_cast<uint8_t>(NV_GLASS_FLAG_INTERACTIVE);
+    if (continuous_corners) flags |= static_cast<uint8_t>(NV_GLASS_FLAG_CONTINUOUS_CORNERS);
+    out.row.glass_flags = flags;
+    out.row.tint = tint;
+    out.row.refraction = refraction;
+    out.row.specular = specular;
+    out.row.corner_radius = corner_radius;
+    out.row.merge_group = merge_group;
+    out.row.merge_spacing = sanitize_merge_spacing(merge_spacing);
+    out.visual_radius = (std::isfinite(corner_radius) && corner_radius > 0.0f) ? corner_radius : 0.0f;
+    out.corner_curve = continuous_corners ? NV_CORNER_CURVE_CONTINUOUS : NV_CORNER_CURVE_CIRCULAR;
+    out.opacity = std::isfinite(opacity) ? std::clamp(opacity, 0.0f, 1.0f) : 1.0f;
+    out.visible = visible;
+    return out;
+  }
+};
+
 class GlassPaintState {
  public:
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,

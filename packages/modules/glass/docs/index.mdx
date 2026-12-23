@@ -3,23 +3,19 @@ title: Liquid Glass
 description: Add Liquid Glass material surfaces, shape-merging containers, and glass UI chrome across platforms.
 ---
 
-`nativeview-glass` provides a declarative Liquid Glass material primitive (`GlassSpec` and `NodeGlassExt`) plus a grouping container (`GlassEffectContainer`) that merges nearby glass elements smoothly.
-
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-glass` is a UI material crate (`nv.glass`), not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering glass nodes with the standard host packs (or individual `glass` host leaves), or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
-</Callout>
+`nativeview-glass` provides a declarative Liquid Glass material primitive (`GlassSpec` and `NodeGlassExt`), a grouping container (`GlassEffectContainer`) that merges nearby glass elements, and standalone native `NvGlass` components across SwiftUI, Jetpack Compose, Android Views, Flutter, C++20 (GTK4, Qt 6, Windows Direct2D), and Web / React (`@nativeview/glass`).
 
 ## Quickstart
 
 <LangOnly lang="rust">
 
-Call `.glass(...)` on a `Node` (or attach `glass_modifier(...)` via `.with(...)`) with a static or reactive `Option<GlassSpec>`. Returning `None` detaches the glass surface cleanly:
+Call `.glass(...)` on a `Node` (or attach `glass_modifier(...)` via `.with(...)`) with a static or reactive `Option<GlassSpec>`. Returning `None` detaches the glass surface:
 
 </LangOnly>
 
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
-Mount a NativeView surface with the standard host pack or glass host leaf to render `nv.glass` material layers natively:
+Use the standalone `NvGlass` component directly in your app without mounting an `NvSurfaceController` or Rust scene host, or register the thin Scene Adapter (`NvGlassOverlayComponent`, `NvGlassComposeComponent`, `NvGlassAndroidComponent`, `NvGlassTableLayerPainter`, `make_glass_component`) when embedding a Rust surface:
 
 </LangOnly>
 
@@ -53,56 +49,106 @@ fn glass_cards() -> impl View {
 }
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewGlassSwiftUI and call registry.register(NvGlassOverlayComponent()).
-// NativeViewGlassApple also exposes NvGlassProps for AppKit/UIKit surfaces.
+```swift title="SwiftUI (standalone NvGlass or .nvGlass modifier)"
+import NativeViewGlassApple
+import NativeViewGlassSwiftUI
+import NativeViewHost
+import SwiftUI
 
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-glass-compose / nativeview-glass-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.glass.compose.NvGlassComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.glass.NvGlassAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (layer painter via standard pack or leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_glass_flutter/nativeview_glass_flutter.dart
-// exports NvGlassTableLayerPainter(), wired via `layerPainters:` on NvCanvasView.
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-  layerPainters: standardFlutterLayerPainters(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/glass/gtk/component.hpp>             // nv::glass_gtk::make_glass_component()
-// #include <nv/glass/qt/component.hpp>           // nv::glass_qt::make_glass_component()
-// #include <nv/glass/windows/paint_component.hpp> // nv::glass_windows::make_glass_paint_component()
-
-void register_glass(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::glass_gtk::make_glass_component());
+struct GlassCard: View {
+    var body: some View {
+        NvGlass(
+            variant: .tinted,
+            tint: Rgba(packed: 0x54F8BD38),
+            cornerRadius: 20,
+            continuousCorners: true,
+            interactive: true
+        ) {
+            Text("Tinted Glass").padding(16)
+        }
+    }
 }
 ```
 
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-glass` has no standalone TS wrapper package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
-// Web renders glass layers through `nativeview-glass-web`.
-export {};
+```kotlin title="Kotlin (Jetpack Compose NvGlass or Android NvGlassSurfaceView)"
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import io.github.nativeview.modules.glass.compose.NvGlass
+import io.github.nativeview.modules.glass.generated.NvGlassTables
+
+@Composable
+fun GlassCard() {
+    NvGlass(
+        variant = NvGlassTables.Values.GlassVariant.TINTED,
+        tint = Color(0x5438BDF8),
+        cornerRadiusDp = 20f,
+        continuousCorners = true,
+        interactive = true,
+        modifier = Modifier.padding(16.dp),
+    ) {
+        Text("Tinted Glass")
+    }
+}
+```
+
+```dart title="Dart / Flutter (standalone NvGlass widget)"
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_glass_flutter/nativeview_glass_flutter.dart';
+
+Widget buildGlassCard() => const NvGlass(
+  variant: NvGlassVariant.tinted,
+  tint: Color(0x5438BDF8),
+  cornerRadius: 20,
+  continuousCorners: true,
+  interactive: true,
+  child: Padding(
+    padding: EdgeInsets.all(16),
+    child: Text('Tinted Glass'),
+  ),
+);
+```
+
+```cpp title="C++20 (standalone GTK4 / Qt 6 GlassWidget or Windows GlassRenderer)"
+#include <nv/glass/qt/glass_widget.hpp>
+// GTK4:    #include <nv/glass/gtk/glass_widget.hpp>      (nv::glass_gtk::GlassWidget)
+// Windows: #include <nv/glass/windows/glass_renderer.hpp> (nv::glass_windows::GlassRenderer)
+
+nv::glass_qt::GlassWidget* make_glass_card(QWidget* parent) {
+  auto* card = new nv::glass_qt::GlassWidget(parent);
+  nv::glass_cxx::GlassProps props{};
+  props.variant = nv::glass_cxx::GlassVariant::Tinted;
+  props.tint = nv::host::Rgba{0x54F8BD38u};
+  props.corner_radius = 20.0f;
+  props.interactive = true;
+  card->set_props(props);
+  return card;
+}
+```
+
+```typescript title="TypeScript / Web (@nativeview/glass <nv-glass> & React NvGlass)"
+import * as React from 'react';
+import { createNvGlass } from '@nativeview/glass/react';
+// Or plain HTML/DOM: import '@nativeview/glass/web'; and use <nv-glass variant="tinted" corner-radius="20">
+
+const NvGlass = createNvGlass(React);
+
+export function GlassCard() {
+  return React.createElement(
+    NvGlass,
+    {
+      variant: 'tinted',
+      tint: 'rgba(56, 189, 248, 0.33)',
+      cornerRadius: 20,
+      interactive: true,
+      style: { padding: '16px' },
+    },
+    'Tinted Glass',
+  );
+}
 ```
 
 </LangTabs>

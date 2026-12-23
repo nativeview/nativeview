@@ -154,6 +154,76 @@ public final class GlassProps {
         return visible && opacity > 0.001f && !isContainer();
     }
 
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    public static GlassProps regular() {
+        return new Builder().variant(NvGlassTables.Values.GlassVariant.REGULAR).build();
+    }
+
+    public static GlassProps clear() {
+        return new Builder().variant(NvGlassTables.Values.GlassVariant.CLEAR).build();
+    }
+
+    public static GlassProps tinted(int tintRgba) {
+        return new Builder()
+                .variant(NvGlassTables.Values.GlassVariant.TINTED)
+                .tintRgba(tintRgba)
+                .build();
+    }
+
+    public static GlassProps container(float mergeSpacingDp) {
+        return new Builder()
+                .variant(NvGlassTables.Values.GlassVariant.CONTAINER)
+                .mergeSpacingDp(mergeSpacingDp)
+                .build();
+    }
+
+    public static final class Builder {
+        private int variant = NvGlassTables.Values.GlassVariant.REGULAR;
+        private int flags = 0;
+        private boolean hasTint = false;
+        private int tintRgba = 0;
+        private float refraction = -1f;
+        private float specular = -1f;
+        private float cornerRadiusDp = 16f;
+        private int mergeGroup = 0;
+        private float mergeSpacingDp = NvGlassPolicy.GLASS_DEFAULT_MERGE_SPACING_PX;
+        private boolean continuousCorners = true;
+        private float opacity = 1f;
+        private boolean visible = true;
+
+        public Builder variant(int variant) { this.variant = variant; return this; }
+        public Builder flags(int flags) { this.flags = flags; return this; }
+        public Builder interactive(boolean enabled) {
+            if (enabled) this.flags |= NvGlassPolicy.GLASS_FLAG_INTERACTIVE;
+            else this.flags &= ~NvGlassPolicy.GLASS_FLAG_INTERACTIVE;
+            return this;
+        }
+        public Builder continuousCorners(boolean enabled) {
+            this.continuousCorners = enabled;
+            if (enabled) this.flags |= NvGlassPolicy.GLASS_FLAG_CONTINUOUS_CORNERS;
+            else this.flags &= ~NvGlassPolicy.GLASS_FLAG_CONTINUOUS_CORNERS;
+            return this;
+        }
+        public Builder tintRgba(int rgba) { this.hasTint = true; this.tintRgba = rgba; return this; }
+        public Builder clearTint() { this.hasTint = false; this.tintRgba = 0; return this; }
+        public Builder refraction(float refraction) { this.refraction = refraction; return this; }
+        public Builder specular(float specular) { this.specular = specular; return this; }
+        public Builder cornerRadiusDp(float dp) { this.cornerRadiusDp = dp; return this; }
+        public Builder mergeGroup(int group) { this.mergeGroup = group; return this; }
+        public Builder mergeSpacingDp(float dp) { this.mergeSpacingDp = dp; return this; }
+        public Builder opacity(float opacity) { this.opacity = opacity; return this; }
+        public Builder visible(boolean visible) { this.visible = visible; return this; }
+
+        public GlassProps build() {
+            return new GlassProps(
+                    variant, flags, hasTint, tintRgba, refraction, specular,
+                    cornerRadiusDp, mergeGroup, mergeSpacingDp, continuousCorners, opacity, visible);
+        }
+    }
+
     public static GlassProps decode(TableReader glassTable, int glassRow, TableReader visualTable, int visualRow) {
         final int variant = glassTable.u32(glassRow, NvGlassTables.Glass.VARIANT);
         final int flags = glassTable.u32(glassRow, NvGlassTables.Glass.GLASS_FLAGS);

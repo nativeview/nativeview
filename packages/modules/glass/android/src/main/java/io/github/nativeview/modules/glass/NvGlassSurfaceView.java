@@ -175,6 +175,13 @@ public final class NvGlassSurfaceView extends FrameLayout {
     public GlassProps currentProps() { return props; }
     public boolean isAgslActive() { return agslActive; }
 
+    public void applyProps(GlassProps next) {
+        final float d = getResources() != null && getResources().getDisplayMetrics() != null
+                ? getResources().getDisplayMetrics().density
+                : 1f;
+        applyProps(next, d);
+    }
+
     public void applyProps(GlassProps next, float nextDensity) {
         final float d = Float.isFinite(nextDensity) && nextDensity > 0f ? nextDensity : 1f;
         if (props != null && props.equals(next) && Float.floatToRawIntBits(density) == Float.floatToRawIntBits(d)) {

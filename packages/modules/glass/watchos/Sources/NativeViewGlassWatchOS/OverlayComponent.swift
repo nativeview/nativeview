@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import NativeViewGlassApple
+import NativeViewGlassSwiftUI
 import NativeViewHost
 import NativeViewWatchOS
 import SwiftUI
@@ -37,46 +38,9 @@ public struct NvGlassSurfaceDescriptor: Identifiable, Equatable, Sendable {
     }
 }
 
-#if !os(visionOS)
-@available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, *)
-private struct NvNativeSwiftUIGlassView: View {
-    let descriptor: NvGlassSurfaceDescriptor
-
-    private var resolvedGlass: SwiftUI.Glass {
-        var g: SwiftUI.Glass = (descriptor.props.variant == .clear) ? .clear : .regular
-        if let tint = descriptor.props.tint, let c = NvColor(tint), c.alpha > 0 {
-            g = g.tint(Color(.sRGB, red: c.red, green: c.green, blue: c.blue, opacity: c.alpha))
-        } else if descriptor.props.variant == .tinted {
-            g = g.tint(Color(.sRGB, red: 0.945, green: 0.961, blue: 0.976, opacity: 0.25))
-        }
-        if descriptor.props.isInteractive {
-            g = g.interactive()
-        }
-        return g
-    }
-
-    var body: some View {
-        let style: RoundedCornerStyle = descriptor.continuousCorners ? .continuous : .circular
-        if descriptor.props.variant == .container {
-            GlassEffectContainer(spacing: descriptor.props.mergeSpacing) {
-                Color.clear
-            }
-            .opacity(descriptor.baseOpacity)
-        } else {
-            Color.clear
-                .glassEffect(
-                    resolvedGlass,
-                    in: RoundedRectangle(cornerRadius: descriptor.cornerRadius, style: style)
-                )
-                .opacity(descriptor.baseOpacity)
-        }
-    }
-}
-#endif
-
-/// Opt-in watchOS `NvSwiftUIOverlayComponent` realizing `nv.glass` (`NvGlassTables.Glass.key`):
-/// uses native SwiftUI `.glassEffect(...)` and `GlassEffectContainer` on watchOS 26+, falling back
-/// to translucent frosted glass + dual-angle specular rim stroke on Canvas.
+/// Thin watchOS `NvSwiftUIOverlayComponent` Scene Adapter realizing `nv.glass`
+/// (`NvGlassTables.Glass.key`) by decoding `NvGlassProps` from runtime tables and delegating
+/// rendering directly to standalone `NvGlass`.
 public final class NvGlassOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
     public init() {}
 
@@ -181,15 +145,14 @@ public final class NvGlassOverlayComponent: NvSwiftUIOverlayComponent, Sendable 
                 allowsHitTesting: false,
                 cornerStyle: desc.continuousCorners ? .continuous : .circular
             ) {
-                #if !os(visionOS)
-                if #available(macOS 26.0, iOS 26.0, tvOS 26.0, watchOS 26.0, *) {
-                    NvNativeSwiftUIGlassView(descriptor: desc)
-                } else {
-                    EmptyView()
+                NvGlass(
+                    props: desc.props,
+                    cornerRadius: desc.cornerRadius,
+                    continuousCorners: desc.continuousCorners,
+                    baseOpacity: desc.baseOpacity
+                ) {
+                    Color.clear
                 }
-                #else
-                EmptyView()
-                #endif
             }
         )
     }
