@@ -386,7 +386,8 @@ fn web_accessory_placement_viewport_clamping_and_rtl_mirroring() {
     assert!(trailing_rtl.right() <= rtl.menu.x + 8.1);
 
     let css = build_popover_css();
-    assert!(css.contains(".nv-cm-preview-slot"));
+    assert!(css.contains(".nv-cm-preview-slot{position:fixed;inset:auto;margin:0;padding:0;display:flex;flex-direction:column;"));
+    assert!(css.contains("flex:1 1 auto !important;width:100% !important;box-sizing:border-box !important;border-radius:inherit !important;"));
     assert!(css.contains(".nv-cm-accessory-slot[data-interactive='false']{pointer-events:none;}"));
     assert!(css.contains(".nv-cm-accessory-slot[data-interactive='true']{pointer-events:auto;}"));
 }

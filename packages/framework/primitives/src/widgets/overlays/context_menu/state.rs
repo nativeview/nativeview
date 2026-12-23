@@ -15,7 +15,8 @@ use nativeview_interop::traits::{try_use_trait, ContainerSize};
 use nativeview_reactive::{
     try_use_context, untrack, Callback, CopyProp, LocalSignal, ReadSignal,
 };
-use nativeview_view::{ControlledSignal, NodeRef};
+use nativeview_style::{StyleSpec, TypedStyle};
+use nativeview_view::{ChildrenFn, ControlledSignal, NodeRef};
 
 use crate::focus::{current_focused_id, notify_focus_scope, use_focus_scope, FocusScope};
 use crate::overlay::CloseLatch;
@@ -42,6 +43,13 @@ pub enum DeferredState {
 }
 
 #[derive(Clone)]
+pub(super) struct RegisteredPreview {
+    pub class: CopyProp<StyleSpec>,
+    pub nv_style: CopyProp<Option<TypedStyle>>,
+    pub children: ChildrenFn,
+}
+
+#[derive(Clone)]
 pub(super) struct RegisteredAccessory {
     pub key: usize,
     pub node_ref: NodeRef,
@@ -52,6 +60,9 @@ pub(super) struct RegisteredAccessory {
     pub offset_x: CopyProp<f32>,
     pub offset_y: CopyProp<f32>,
     pub interactive: CopyProp<bool>,
+    pub class: CopyProp<StyleSpec>,
+    pub nv_style: CopyProp<Option<TypedStyle>>,
+    pub children: ChildrenFn,
 }
 
 #[derive(Clone)]
@@ -71,6 +82,7 @@ pub(super) struct ContextMenuContext {
     pub preview_node: NodeRef,
     pub preview_rect: ReadSignal<Option<LayoutRect>>,
     pub preview_count: LocalSignal<usize>,
+    pub preview_slot: LocalSignal<Option<RegisteredPreview>>,
     pub content_ref: NodeRef,
     pub content_rect: ReadSignal<Option<LayoutRect>>,
     pub content_overlay_size: LocalSignal<Option<(f32, f32)>>,
@@ -111,12 +123,23 @@ impl ContextMenuContext {
         }
     }
 
-    pub fn register_preview(&self) {
+    pub fn register_preview(&self, entry: RegisteredPreview) {
         let _ = self.preview_count.try_write(|c| *c = c.saturating_add(1));
+        let _ = self.preview_slot.try_set(Some(entry));
     }
 
     pub fn unregister_preview(&self) {
-        let _ = self.preview_count.try_write(|c| *c = c.saturating_sub(1));
+        let _ = self.preview_count.try_write(|c| {
+            *c = c.saturating_sub(1);
+            if *c == 0 {
+                let _ = self.preview_slot.try_set(None);
+            }
+        });
+    }
+
+    #[inline]
+    pub fn has_custom_extras(&self) -> bool {
+        self.preview_count.get() > 0 || !self.accessories.with(Vec::is_empty)
     }
 
     pub fn register_accessory(&self, entry: RegisteredAccessory) {

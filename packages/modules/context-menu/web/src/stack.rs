@@ -153,11 +153,12 @@ pub fn build_popover_css() -> String {
          min-width:{min_w}px;max-width:{max_w}px;border-radius:{radius}px;border:1px solid {border_l};\
          background:{bg_l};color:{text_l};box-shadow:0 12px 32px rgba(15,23,42,.18);\
          font-family:system-ui,-apple-system,sans-serif;font-size:14px;pointer-events:auto;z-index:2147483647;}}\
-         .nv-cm-preview-slot{{position:fixed;inset:auto;margin:0;padding:0;overflow:hidden;cursor:pointer;\
-         pointer-events:auto;box-shadow:0 12px 32px rgba(15,23,42,.22);}}\
+         .nv-cm-preview-slot{{position:fixed;inset:auto;margin:0;padding:0;display:flex;flex-direction:column;\
+         overflow:hidden;cursor:pointer;pointer-events:auto;box-shadow:0 12px 32px rgba(15,23,42,.22);}}\
          .nv-cm-preview-slot > *{{position:relative !important;left:auto !important;top:auto !important;\
-         right:auto !important;bottom:auto !important;inset:auto !important;opacity:1 !important;\
-         visibility:visible !important;pointer-events:auto !important;}}\
+         right:auto !important;bottom:auto !important;inset:auto !important;flex:1 1 auto !important;\
+         width:100% !important;box-sizing:border-box !important;border-radius:inherit !important;\
+         opacity:1 !important;visibility:visible !important;pointer-events:auto !important;}}\
          .nv-cm-accessory-slot{{position:fixed;inset:auto;margin:0;padding:0;}}\
          .nv-cm-accessory-slot[data-interactive='true']{{pointer-events:auto;}}\
          .nv-cm-accessory-slot[data-interactive='false']{{pointer-events:none;}}\

@@ -5,9 +5,9 @@
 
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_ui::primitives::context_menu::{
-    self, AccessoryAlignment, AccessoryEdge, AccessoryLocation, ContextMenuItem, ContextMenuSpec,
-    DeferredState, MenuAction, MenuActionAttributes, MenuItemState, MenuSubmenu,
-    PreviewCommitStyle, PreviewConfig,
+    self, AccessoryAlignment, AccessoryEdge, AccessoryLocation, ContextMenuDeferred,
+    ContextMenuItem, ContextMenuSpec, DeferredResolution, DeferredState, MenuAction,
+    MenuActionAttributes, MenuItemState, MenuSubmenu, PreviewCommitStyle, PreviewConfig,
 };
 use nativeview_ui::{
     use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, PresentationMode,
@@ -124,6 +124,7 @@ pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
     let compact_state = LocalSignal::new(MenuItemState::Mixed);
     let deferred_state = LocalSignal::new(DeferredState::Idle);
     let deferred_items = LocalSignal::new(Option::<Vec<ContextMenuItem>>::None);
+    let deferred_rev = LocalSignal::new(0u32);
     let last_event = LocalSignal::new(
         "Right-click the card (or open Custom menu) to test nv.context_menu.".to_owned(),
     );
@@ -211,6 +212,7 @@ pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
                         on_press: move |()| {
                             deferred_state.set(DeferredState::Idle);
                             deferred_items.set(None);
+                            deferred_rev.set(deferred_rev.peek().wrapping_add(1).max(1));
                             last_event.set("Deferred items reset to Idle.".to_owned());
                         },
                     ) {
@@ -224,6 +226,12 @@ pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
                 open: cm_open,
                 presentation: move || Some(policy_choice.get().policy()),
                 spec: move || Some(build_context_menu_spec(pinned.get(), compact_state.get())),
+                deferred: move || {
+                    let rev = deferred_rev.get();
+                    deferred_items.get().map(|items| {
+                        ContextMenuDeferred::new(rev.max(1), vec![DeferredResolution::new(1, items)])
+                    })
+                },
                 preview: Some(
                     PreviewConfig::default()
                         .size(280.0, 116.0)
@@ -248,6 +256,7 @@ pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
                 on_deferred_request: Callback::new(move |_deferred_id: u32| {
                     deferred_state.set(DeferredState::Ready);
                     deferred_items.set(Some(sample_deferred_items()));
+                    deferred_rev.set(deferred_rev.peek().wrapping_add(1).max(1));
                     last_event.set("Resolved Deferred async menu items.".to_owned());
                 }),
                 on_preview_press: Callback::new(move |()| {

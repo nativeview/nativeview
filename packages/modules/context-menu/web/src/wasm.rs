@@ -455,10 +455,6 @@ pub(crate) fn open_popover_for_node(
     focus_active_item(&el);
 
     let pending = spec.pending_deferred_ids.clone();
-    for &deferred_id in &pending {
-        sinks.emit(|q, sid, ts| q.push_context_menu_deferred_request(sid, node_id, ts, deferred_id));
-    }
-    sinks.emit(|q, sid, ts| q.push_context_menu_did_open(sid, node_id, ts));
 
     let specs_click = Arc::clone(specs);
     let sinks_click = sinks.clone();
@@ -615,7 +611,7 @@ pub(crate) fn open_popover_for_node(
             preview_click_cb,
             cascade: CascadeDom::default(),
             sinks: sinks.clone(),
-            requested_deferred: pending,
+            requested_deferred: pending.clone(),
             previous_focus,
             click_cb,
             move_cb,
@@ -624,4 +620,11 @@ pub(crate) fn open_popover_for_node(
             doc_pointerdown: Some((doc, doc_cb)),
         });
     });
+
+    // Emit after `ACTIVE_POPOVER` is registered so synchronous deferred resolutions or spec
+    // updates flushed inside `sinks.emit` immediately refresh the open popover in place.
+    for &deferred_id in &pending {
+        sinks.emit(|q, sid, ts| q.push_context_menu_deferred_request(sid, node_id, ts, deferred_id));
+    }
+    sinks.emit(|q, sid, ts| q.push_context_menu_did_open(sid, node_id, ts));
 }

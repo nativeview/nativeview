@@ -202,7 +202,7 @@ mod tests {
         };
         use nativeview_interop::traits::{RealizedTables, TraitOverrides};
         use nativeview_store::NvTable;
-        use nativeview_tables::tables::{Layout, Position};
+        use nativeview_tables::tables::{DebugId, Layout, Overlay, OverlayFlags, OverlayLayer, Position};
         use nativeview_tables::TestIdExt;
         use nativeview_view::{AnyView, ChildrenFn, ReactiveSurface, Text, TraitScope};
 
@@ -287,6 +287,26 @@ mod tests {
         assert_eq!(content_lay.position(), Position::Fixed);
         assert!(content_lay.inset_left().value() > 0.0);
         assert!(content_lay.inset_top().value() > 0.0);
+
+        // Preview, Accessory, and Content must share one unified `context-menu-stack` Overlay
+        // root so clicking interactive accessories stays inside the overlay and never light-dismisses.
+        let find_slot = |slot: &str| {
+            custom_surface.store().live_nodes().find(|&n| {
+                custom_surface
+                    .store()
+                    .try_row::<DebugId>(n)
+                    .is_some_and(|d| d.slot() == slot)
+            })
+        };
+        let stack = find_slot("context-menu-stack").expect("unified stack root");
+        let pv = find_slot("context-menu-preview").expect("custom preview");
+        let acc = find_slot("context-menu-accessory").expect("custom accessory");
+        let stack_ov = custom_surface.store().try_row::<Overlay>(stack).expect("stack overlay");
+        assert_eq!(stack_ov.layer(), OverlayLayer::Menu);
+        assert!(stack_ov.options().contains(OverlayFlags::LIGHT_DISMISS | OverlayFlags::CLOSE_ON_ESCAPE));
+        assert_eq!(custom_surface.store().parent(content), Some(stack));
+        assert_eq!(custom_surface.store().parent(pv), Some(stack));
+        assert_eq!(custom_surface.store().parent(acc), Some(stack));
 
         custom_surface.run_in_runtime(|| {
             custom_dismiss.borrow().unwrap().call(());
