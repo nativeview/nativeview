@@ -1,68 +1,27 @@
 //! Pure geometry solver for Custom-mode `context_menu` overlay stacks (`Preview`, `Content`,
-//! and one or more [`MenuAccessory`] overlays).
-//!
-//! Guarantees:
-//! - Programmatic opens (`anchor_point == None`) never collapse to `(0, 0)`: they anchor to the
-//!   trigger's laid-out rect, else viewport center, else a non-zero inset.
-//! - When `Preview` is present, `Preview` is positioned strictly above `Content` with a clean gap
-//!   (expanded automatically when `(Preview, Bottom)` or `(Menu, Top)` accessories sit between them).
-//! - Each `Accessory` is placed relative to its `location` (`Preview` or `Menu`), `edge`,
-//!   `alignment`, and `(offset_x, offset_y)` without overlapping `Preview`, `Content`, or sibling
-//!   accessories sharing the same `(location, edge)`.
-//! - The entire stack bounding box is rigidly clamped inside the viewport (or non-negative margin
-//!   when no viewport is known).
+//! and one or more [`MenuAccessory`] overlays), delegating to the shared
+//! [`nativeview_context_menu::compute_menu_stack`] solver.
 
-use nativeview_context_menu::{AccessoryAlignment, AccessoryEdge, AccessoryLocation};
+use nativeview_context_menu::{
+    compute_menu_stack, AccessoryPlacementInput, MenuStackInput, MenuStackLayout, StackRect,
+    DEFAULT_ACCESSORY_STACK_GAP, DEFAULT_STACK_GAP,
+};
+pub(super) use nativeview_context_menu::{
+    DEFAULT_ACCESSORY_SIZE, DEFAULT_MENU_SIZE, DEFAULT_PREVIEW_SIZE,
+};
 use nativeview_engine::LayoutRect;
 
 /// Default logical gap between `Preview` and `Content` in Custom mode.
-pub(super) const STACK_GAP: f32 = 10.0;
+pub(super) const STACK_GAP: f32 = DEFAULT_STACK_GAP;
 /// Default gap separating multiple accessories stacked on the same `(location, edge)`.
-pub(super) const ACCESSORY_STACK_GAP: f32 = 8.0;
+pub(super) const ACCESSORY_STACK_GAP: f32 = DEFAULT_ACCESSORY_STACK_GAP;
 /// Minimum distance from viewport edges when clamping the custom stack.
 pub(super) const VIEWPORT_MARGIN: f32 = 12.0;
-/// Fallback menu size before `LayoutEvent::Layout` reports measured dimensions.
-pub(super) const DEFAULT_MENU_SIZE: (f32, f32) = (220.0, 200.0);
-/// Fallback preview size before `LayoutEvent::Layout` reports measured dimensions.
-pub(super) const DEFAULT_PREVIEW_SIZE: (f32, f32) = (280.0, 116.0);
-/// Fallback accessory size before `LayoutEvent::Layout` reports measured dimensions.
-pub(super) const DEFAULT_ACCESSORY_SIZE: (f32, f32) = (120.0, 36.0);
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct BoxRect {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-impl BoxRect {
-    #[inline]
-    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
-        Self { x, y, w, h }
-    }
-
-    #[inline]
-    pub const fn right(self) -> f32 {
-        self.x + self.w
-    }
-
-    #[inline]
-    pub const fn bottom(self) -> f32 {
-        self.y + self.h
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) struct AccessoryLayoutInput {
-    pub key: usize,
-    pub location: AccessoryLocation,
-    pub edge: AccessoryEdge,
-    pub alignment: AccessoryAlignment,
-    pub offset_x: f32,
-    pub offset_y: f32,
-    pub size: (f32, f32),
-}
+#[cfg(test)]
+pub(super) type BoxRect = StackRect;
+pub(super) type AccessoryLayoutInput = AccessoryPlacementInput;
+pub(super) type CustomStackLayout = MenuStackLayout;
 
 #[derive(Debug, Clone)]
 pub(super) struct CustomStackInput<'a> {
@@ -74,261 +33,27 @@ pub(super) struct CustomStackInput<'a> {
     pub accessories: &'a [AccessoryLayoutInput],
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct CustomStackLayout {
-    pub menu: BoxRect,
-    pub preview: Option<BoxRect>,
-    pub accessories: Vec<(usize, BoxRect)>,
-}
-
-#[inline]
-fn valid_size(sz: (f32, f32), fallback: (f32, f32)) -> (f32, f32) {
-    let w = if sz.0.is_finite() && sz.0 > 0.0 {
-        sz.0
-    } else {
-        fallback.0
-    };
-    let h = if sz.1.is_finite() && sz.1 > 0.0 {
-        sz.1
-    } else {
-        fallback.1
-    };
-    (w, h)
-}
-
-#[inline]
-fn finite_or_zero(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
-
-#[inline]
-fn align_axis(target_start: f32, target_len: f32, item_len: f32, align: AccessoryAlignment) -> f32 {
-    match align {
-        AccessoryAlignment::Start => target_start,
-        AccessoryAlignment::Center => target_start + (target_len - item_len) * 0.5,
-        AccessoryAlignment::End => target_start + target_len - item_len,
-    }
-}
-
-#[inline]
-fn slot_index(loc: AccessoryLocation, edge: AccessoryEdge) -> usize {
-    let l = match loc {
-        AccessoryLocation::Preview => 0,
-        AccessoryLocation::Menu => 1,
-    };
-    let e = match edge {
-        AccessoryEdge::Top => 0,
-        AccessoryEdge::Bottom => 1,
-        AccessoryEdge::Leading => 2,
-        AccessoryEdge::Trailing => 3,
-    };
-    l * 4 + e
-}
-
 pub(super) fn compute_custom_stack(input: &CustomStackInput<'_>) -> CustomStackLayout {
-    let (menu_w, menu_h) = valid_size(input.menu_size, DEFAULT_MENU_SIZE);
-    let preview_sz = input
-        .preview_size
-        .map(|s| valid_size(s, DEFAULT_PREVIEW_SIZE));
-    let has_preview = preview_sz.is_some();
-
-    let viewport = input.viewport.and_then(|(vw, vh)| {
-        (vw.is_finite() && vh.is_finite() && vw > 0.0 && vh > 0.0).then_some((vw, vh))
-    });
-    let trigger = input.trigger_rect.filter(|r| {
-        r.x.is_finite()
-            && r.y.is_finite()
-            && r.width.is_finite()
-            && r.height.is_finite()
-            && (r.width > 0.0 || r.height > 0.0)
-    });
-
-    // Reserve extra gap between Preview and Menu when accessories attach between them so they
-    // never collide with either surface.
-    let mut between_gap = STACK_GAP;
-    if has_preview {
-        let mut preview_bottom_span = 0.0f32;
-        let mut menu_top_span = 0.0f32;
-        for acc in input.accessories {
-            let (_, ah) = valid_size(acc.size, DEFAULT_ACCESSORY_SIZE);
-            let oy = finite_or_zero(acc.offset_y);
-            match (acc.location, acc.edge) {
-                (AccessoryLocation::Preview, AccessoryEdge::Bottom) => {
-                    let extra = if preview_bottom_span > 0.0 {
-                        ACCESSORY_STACK_GAP
-                    } else {
-                        oy.max(0.0)
-                    };
-                    preview_bottom_span += extra + ah;
-                }
-                (AccessoryLocation::Menu, AccessoryEdge::Top) => {
-                    let extra = if menu_top_span > 0.0 {
-                        ACCESSORY_STACK_GAP
-                    } else {
-                        (-oy).max(0.0)
-                    };
-                    menu_top_span += extra + ah;
-                }
-                _ => {}
-            }
-        }
-        if preview_bottom_span > 0.0 {
-            between_gap += preview_bottom_span + STACK_GAP;
-        }
-        if menu_top_span > 0.0 {
-            between_gap += menu_top_span + STACK_GAP;
-        }
-    }
-
-    // 1. Place Menu and optional Preview relative to the anchor / trigger / viewport.
-    let (mut menu, mut preview) = if let Some((ax, ay)) = input
-        .anchor_point
-        .filter(|(x, y)| x.is_finite() && y.is_finite())
-    {
-        if let Some((pw, ph)) = preview_sz {
-            let menu_r = BoxRect::new(ax, ay, menu_w, menu_h);
-            let pv_r = BoxRect::new(ax, ay - ph - between_gap, pw, ph);
-            (menu_r, Some(pv_r))
-        } else {
-            (BoxRect::new(ax, ay, menu_w, menu_h), None)
-        }
-    } else if let Some(tr) = trigger {
-        if let Some((pw, ph)) = preview_sz {
-            let x = tr.x + (tr.width - pw) * 0.5;
-            let pv_r = BoxRect::new(x, tr.y, pw, ph);
-            let menu_r = BoxRect::new(x, pv_r.bottom() + between_gap, menu_w, menu_h);
-            (menu_r, Some(pv_r))
-        } else {
-            let x = tr.x + (tr.width - menu_w) * 0.5;
-            let menu_r = BoxRect::new(x, tr.y + tr.height + 6.0, menu_w, menu_h);
-            (menu_r, None)
-        }
-    } else if let Some((vw, vh)) = viewport {
-        if let Some((pw, ph)) = preview_sz {
-            let x = (vw - pw.max(menu_w)) * 0.5;
-            let total_h = ph + between_gap + menu_h;
-            let pv_y = (vh - total_h) * 0.5;
-            let pv_r = BoxRect::new(x, pv_y, pw, ph);
-            let menu_r = BoxRect::new(x, pv_r.bottom() + between_gap, menu_w, menu_h);
-            (menu_r, Some(pv_r))
-        } else {
-            let menu_r = BoxRect::new((vw - menu_w) * 0.5, (vh - menu_h) * 0.5, menu_w, menu_h);
-            (menu_r, None)
-        }
-    } else if let Some((pw, ph)) = preview_sz {
-        let pv_r = BoxRect::new(48.0, 64.0, pw, ph);
-        let menu_r = BoxRect::new(48.0, pv_r.bottom() + between_gap, menu_w, menu_h);
-        (menu_r, Some(pv_r))
-    } else {
-        (BoxRect::new(48.0, 48.0, menu_w, menu_h), None)
-    };
-
-    // 2. Place each Accessory relative to its anchor surface, stacking siblings on the same edge.
-    let mut edge_stacks = [0.0f32; 8];
-    let mut accessories = Vec::with_capacity(input.accessories.len());
-    for acc in input.accessories {
-        let (aw, ah) = valid_size(acc.size, DEFAULT_ACCESSORY_SIZE);
-        let ox = finite_or_zero(acc.offset_x);
-        let oy = finite_or_zero(acc.offset_y);
-        let (eff_loc, target) = match (acc.location, preview) {
-            (AccessoryLocation::Preview, Some(pv)) => (AccessoryLocation::Preview, pv),
-            _ => (AccessoryLocation::Menu, menu),
-        };
-        let slot = slot_index(eff_loc, acc.edge);
-        let stack_off = edge_stacks[slot];
-        let rect = match acc.edge {
-            AccessoryEdge::Top => {
-                let x = align_axis(target.x, target.w, aw, acc.alignment) + ox;
-                let y = target.y - ah + oy - stack_off;
-                edge_stacks[slot] += ah + ACCESSORY_STACK_GAP;
-                BoxRect::new(x, y, aw, ah)
-            }
-            AccessoryEdge::Bottom => {
-                let x = align_axis(target.x, target.w, aw, acc.alignment) + ox;
-                let y = target.bottom() + oy + stack_off;
-                edge_stacks[slot] += ah + ACCESSORY_STACK_GAP;
-                BoxRect::new(x, y, aw, ah)
-            }
-            AccessoryEdge::Leading => {
-                let x = target.x - aw + ox - stack_off;
-                let y = align_axis(target.y, target.h, ah, acc.alignment) + oy;
-                edge_stacks[slot] += aw + ACCESSORY_STACK_GAP;
-                BoxRect::new(x, y, aw, ah)
-            }
-            AccessoryEdge::Trailing => {
-                let x = target.right() + ox + stack_off;
-                let y = align_axis(target.y, target.h, ah, acc.alignment) + oy;
-                edge_stacks[slot] += aw + ACCESSORY_STACK_GAP;
-                BoxRect::new(x, y, aw, ah)
-            }
-        };
-        accessories.push((acc.key, rect));
-    }
-
-    // 3. Clamp the entire stack bounding box rigidly inside the viewport (or >= VIEWPORT_MARGIN).
-    let mut min_x = menu.x;
-    let mut min_y = menu.y;
-    let mut max_x = menu.right();
-    let mut max_y = menu.bottom();
-    if let Some(pv) = preview {
-        min_x = min_x.min(pv.x);
-        min_y = min_y.min(pv.y);
-        max_x = max_x.max(pv.right());
-        max_y = max_y.max(pv.bottom());
-    }
-    for (_, r) in &accessories {
-        min_x = min_x.min(r.x);
-        min_y = min_y.min(r.y);
-        max_x = max_x.max(r.right());
-        max_y = max_y.max(r.bottom());
-    }
-
-    let mut dx = 0.0f32;
-    let mut dy = 0.0f32;
-    if let Some((vw, vh)) = viewport {
-        if max_x > vw - VIEWPORT_MARGIN {
-            dx -= max_x - (vw - VIEWPORT_MARGIN);
-        }
-        if min_x + dx < VIEWPORT_MARGIN {
-            dx = VIEWPORT_MARGIN - min_x;
-        }
-        if max_y > vh - VIEWPORT_MARGIN {
-            dy -= max_y - (vh - VIEWPORT_MARGIN);
-        }
-        if min_y + dy < VIEWPORT_MARGIN {
-            dy = VIEWPORT_MARGIN - min_y;
-        }
-    } else {
-        if min_x < VIEWPORT_MARGIN {
-            dx = VIEWPORT_MARGIN - min_x;
-        }
-        if min_y < VIEWPORT_MARGIN {
-            dy = VIEWPORT_MARGIN - min_y;
-        }
-    }
-
-    if dx != 0.0 || dy != 0.0 {
-        menu.x += dx;
-        menu.y += dy;
-        if let Some(pv) = preview.as_mut() {
-            pv.x += dx;
-            pv.y += dy;
-        }
-        for (_, r) in &mut accessories {
-            r.x += dx;
-            r.y += dy;
-        }
-    }
-
-    CustomStackLayout {
-        menu,
-        preview,
-        accessories,
-    }
+    compute_menu_stack(&MenuStackInput {
+        anchor_point: input.anchor_point,
+        trigger_rect: input
+            .trigger_rect
+            .map(|r| StackRect::new(r.x, r.y, r.width, r.height)),
+        viewport: input.viewport,
+        viewport_margin: VIEWPORT_MARGIN,
+        stack_gap: STACK_GAP,
+        accessory_stack_gap: ACCESSORY_STACK_GAP,
+        menu_size: input.menu_size,
+        preview_size: input.preview_size,
+        accessories: input.accessories,
+        is_rtl: false,
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use nativeview_context_menu::{AccessoryAlignment, AccessoryEdge, AccessoryLocation};
+
     use super::*;
 
     fn rects_overlap(a: BoxRect, b: BoxRect) -> bool {

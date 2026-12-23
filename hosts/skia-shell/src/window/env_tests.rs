@@ -50,6 +50,8 @@ fn skia_shell_reports_its_registered_tables_and_native_gets_only_those_leaves() 
     assert_eq!(traits.peek::<RealizedTables>(), registered, "the report is the registry, nothing more or less");
     let select_key = <nativeview_select::Select as NvTable>::DESC.key.0;
     assert_eq!(registered.realizes(select_key), Some(true), "the shell registers the Skia select leaf");
+    let cm_key = <nativeview_context_menu::ContextMenu as NvTable>::DESC.key.0;
+    assert_eq!(registered.realizes(cm_key), Some(true), "the shell registers the Skia context-menu leaf");
 
     host.session_mut().render_and_rasterize().expect("render");
     let store = host.session().app().app().surface().store();

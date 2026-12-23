@@ -4,22 +4,28 @@
 use nativeview_backend_web::html::{push_text_escaped, write_attr};
 use nativeview_context_menu::policy::clamp_menu_origin;
 use nativeview_context_menu::{
-    ContextMenuDeferredView, ContextMenuSpecView, MenuActionAttributes, MenuItemState, MenuNode,
-    MenuSubmenuOptions, active_level, build_menu_nodes,
+    ContextMenuDeferredView, ContextMenuSpecView, MenuAccessory, MenuActionAttributes,
+    MenuItemState, MenuNode, MenuSubmenuOptions, PreviewConfig, active_level, build_menu_nodes,
 };
 
 /// Owned resolved menu snapshot for one node (merging `ContextMenuSpec` with any
-/// `ContextMenuDeferred` resolutions).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// `ContextMenuDeferred` resolutions, preview, accessories, and dismiss revision).
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CachedMenuSpec {
     /// Optional menu header title.
     pub title: String,
     /// Top-level items (with resolved deferred items spliced in).
     pub items: Vec<MenuNode>,
+    /// Optional lifted preview configuration decoded from `ContextMenuSpec`.
+    pub preview: Option<PreviewConfig>,
+    /// Companion [`MenuAccessory`] overlays decoded from `ContextMenuSpec`.
+    pub accessories: Vec<MenuAccessory>,
     /// Unresolved deferred IDs still waiting for Rust resolution.
     pub pending_deferred_ids: Vec<u32>,
     /// Last deferred revision observed.
     pub deferred_revision: u32,
+    /// Last programmatic `dismiss_revision` observed on the `ContextMenu` row.
+    pub dismiss_revision: u32,
 }
 
 impl CachedMenuSpec {
@@ -33,9 +39,20 @@ impl CachedMenuSpec {
         Self {
             title: spec.title().to_owned(),
             items,
+            preview: spec.preview(),
+            accessories: spec.accessories().iter().map(|a| a.to_owned()).collect(),
             pending_deferred_ids: pending,
             deferred_revision: deferred.map_or(0, |d| d.revision()),
+            dismiss_revision: 0,
         }
+    }
+
+    /// Attaches the observed row `dismiss_revision` to this snapshot.
+    #[inline]
+    #[must_use]
+    pub const fn with_dismiss_revision(mut self, revision: u32) -> Self {
+        self.dismiss_revision = revision;
+        self
     }
 }
 

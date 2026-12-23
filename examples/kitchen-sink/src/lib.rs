@@ -35,6 +35,7 @@ pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegis
     nativeview_slider_web::register(registry);
     nativeview_progress_web::register(registry);
     nativeview_select_web::register(registry);
+    nativeview_context_menu_web::register(registry);
     nativeview_date_picker_web::register(registry);
     nativeview_time_picker_web::register(registry);
     nativeview_stepper_web::register(registry);

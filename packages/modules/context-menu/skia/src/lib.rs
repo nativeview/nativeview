@@ -10,6 +10,7 @@
 
 pub mod cascade;
 mod layout;
+mod paint_extras;
 pub mod state;
 
 use std::sync::{Arc, Mutex};
@@ -28,7 +29,10 @@ use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use skia_safe::{Paint, PaintStyle, RRect, Rect};
 
 pub use cascade::CascadePanel;
-pub use state::{ContextMenuPopupState, SkiaMenuRow};
+pub use state::{
+    ContextMenuHit, ContextMenuPopupState, PlacedAccessory, PlacedChildHit, PlacedPreview,
+    SkiaMenuRow,
+};
 
 /// [`SkiaTableSystem`] plugin managing and painting interactive [`ContextMenu`] popups on Skia.
 #[derive(Debug, Default, Clone)]
@@ -81,6 +85,17 @@ impl ContextMenuSkiaSystem {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Hit-tests `(x, y)` against the active popup overlay stack (cascade, menu, interactive
+    /// accessories, and preview).
+    #[inline]
+    pub fn hit_test_stack(&self, x: f32, y: f32) -> Option<ContextMenuHit> {
+        self.active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|popup| popup.hit_test_stack(x, y))
     }
 
     /// Routes pointer hover to the active popup.
@@ -142,9 +157,24 @@ impl ContextMenuSkiaSystem {
         sync_active_popup(&self.active, store, surface, timestamp, events);
     }
 
-    /// Paints `popup` (and any open cascading submenu panel) onto `target` matching
-    /// [`ContextMenuPopupState::hit_test`].
+    /// Paints `popup` (including optional preview, accessories, and cascading submenu panel) onto
+    /// `target` matching [`ContextMenuPopupState::hit_test_stack`].
     pub fn paint_popup(popup: &ContextMenuPopupState, target: &PluginCanvas<'_>) {
+        Self::paint_popup_in_store(None, popup, target);
+    }
+
+    /// Paints `popup` alongside its live `store` preview and accessory subtrees onto `target`.
+    pub fn paint_popup_in_store(
+        store: Option<&NodeStore>,
+        popup: &ContextMenuPopupState,
+        target: &PluginCanvas<'_>,
+    ) {
+        if let Some(pv) = popup.preview.as_ref() {
+            paint_extras::paint_preview(store, pv, target);
+        }
+        for acc in &popup.accessories {
+            paint_extras::paint_accessory(store, acc, target);
+        }
         Self::paint_panel(
             popup.origin_x,
             popup.origin_y,
@@ -381,7 +411,7 @@ impl SkiaTableSystem for ContextMenuSkiaSystem {
         *self.active.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    fn paint(&self, _store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
+    fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         let popup = {
             let guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
             match guard.as_ref() {
@@ -389,7 +419,7 @@ impl SkiaTableSystem for ContextMenuSkiaSystem {
                 _ => return false,
             }
         };
-        Self::paint_popup(&popup, target);
+        Self::paint_popup_in_store(Some(store), &popup, target);
         true
     }
 }

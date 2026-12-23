@@ -101,6 +101,7 @@ dev = [
     "dep:nativeview-canvas-web",
     "dep:nativeview-checkbox-web",
     "dep:nativeview-color-picker-web",
+    "dep:nativeview-context-menu-web",
     "dep:nativeview-date-picker-web",
     "dep:nativeview-date-text-web",
     "dep:nativeview-devtools",
@@ -138,6 +139,7 @@ nativeview-canvas = { workspace = true, optional = true }
 nativeview-canvas-web = { workspace = true, optional = true }
 nativeview-checkbox-web = { workspace = true, optional = true }
 nativeview-color-picker-web = { workspace = true, optional = true }
+nativeview-context-menu-web = { workspace = true, optional = true }
 nativeview-date-picker-web = { workspace = true, optional = true }
 nativeview-date-text-web = { workspace = true, optional = true }
 nativeview-devtools = { workspace = true, optional = true }
@@ -201,6 +203,7 @@ nativeview-example-issues-client = { workspace = true, optional = true }
 nativeview-image = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-context-menu = { workspace = true }
 nativeview-gestures = { workspace = true }
 nativeview-shortcuts = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }

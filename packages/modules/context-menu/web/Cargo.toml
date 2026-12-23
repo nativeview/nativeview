@@ -26,6 +26,7 @@ nativeview-tables = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
+    "Comment",
     "CssStyleDeclaration",
     "Document",
     "DomRect",
@@ -36,6 +37,7 @@ web-sys = { workspace = true, features = [
     "KeyboardEvent",
     "MouseEvent",
     "Node",
+    "NodeList",
     "PointerEvent",
     "Touch",
     "TouchEvent",

@@ -261,7 +261,172 @@ fn panel_hits_name_every_rendered_child_in_order() {
     assert_eq!(top_level_children(&html), hits.len());
     let cascade = nav.panel_hits(&cached, false);
     assert_eq!(cascade, [PanelHit::Action { id: 11, keep_open: false }]);
-    html.clear();
+    let mut html = String::new();
     render_cascade_panel_html(&cached, &nav, &mut html);
     assert_eq!(top_level_children(&html), cascade.len());
+}
+
+#[test]
+fn web_accessory_placement_viewport_clamping_and_rtl_mirroring() {
+    use nativeview_context_menu::policy::menu_viewport_margin;
+    use nativeview_context_menu::{
+        AccessoryAlignment, AccessoryEdge, AccessoryLocation, MenuAccessory, PreviewConfig,
+        StackRect,
+    };
+
+    use crate::{WebStackSizes, build_popover_css, layout_web_stack, preview_border_radius};
+
+    fn overlaps(a: StackRect, b: StackRect) -> bool {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    }
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let trigger = tx.create();
+    let pv_node = tx.create();
+    let acc_top = tx.create();
+    let acc_between = tx.create();
+    let acc_menu_trailing = tx.create();
+    let acc_menu_bottom = tx.create();
+    tx.set_children(
+        NodeId::ROOT,
+        &[trigger, pv_node, acc_top, acc_between, acc_menu_trailing, acc_menu_bottom],
+    );
+
+    let spec = ContextMenuSpec::new(vec![
+        MenuAction::new(1, "Pin").into(),
+        MenuAction::new(2, "Delete").destructive().into(),
+    ])
+    .preview(PreviewConfig::custom(pv_node).size(260.0, 110.0).border_radius(16.0))
+    .accessories(vec![
+        MenuAccessory::new(acc_top)
+            .location(AccessoryLocation::Preview)
+            .edge(AccessoryEdge::Top)
+            .alignment(AccessoryAlignment::Center)
+            .offset(0.0, -10.0)
+            .interactive(true),
+        MenuAccessory::new(acc_between)
+            .location(AccessoryLocation::Preview)
+            .edge(AccessoryEdge::Bottom)
+            .alignment(AccessoryAlignment::Start)
+            .offset(0.0, 6.0)
+            .interactive(false),
+        MenuAccessory::new(acc_menu_trailing)
+            .location(AccessoryLocation::Menu)
+            .edge(AccessoryEdge::Trailing)
+            .alignment(AccessoryAlignment::Center)
+            .offset(8.0, 0.0)
+            .interactive(true),
+        MenuAccessory::new(acc_menu_bottom)
+            .location(AccessoryLocation::Menu)
+            .edge(AccessoryEdge::Bottom)
+            .alignment(AccessoryAlignment::End)
+            .offset(0.0, 8.0)
+            .interactive(true),
+    ]);
+    ContextMenuValue {
+        spec: Some(spec),
+        deferred_resolution: None,
+        disabled: false,
+        label: String::new(),
+        dismiss_revision: 0,
+    }
+    .write(&mut tx, trigger);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<ContextMenu>(trigger).expect("row");
+    let cached = CachedMenuSpec::from_views(
+        read_context_menu_spec(&store, row.spec()).expect("spec"),
+        None,
+    );
+    assert_eq!(cached.preview.and_then(|p| p.custom_node_id), Some(pv_node));
+    assert_eq!(cached.accessories.len(), 4);
+    assert_eq!(preview_border_radius(&cached.preview.unwrap()), 16.0);
+    assert_eq!(preview_border_radius(&PreviewConfig::default()), 14.0);
+
+    let sizes = WebStackSizes {
+        menu: (220.0, 180.0),
+        preview: Some((200.0, 90.0)),
+        accessories: vec![
+            (0, (140.0, 36.0)),
+            (1, (150.0, 28.0)),
+            (2, (72.0, 44.0)),
+            (3, (120.0, 32.0)),
+        ],
+    };
+
+    // Open at extreme bottom-right corner -> rigid clamping keeps entire stack in viewport.
+    let layout = layout_web_stack(&cached, 1270.0, 790.0, (1280.0, 800.0), &sizes, false);
+    let pv = layout.preview.expect("preview rect");
+    assert_eq!((pv.w, pv.h), (260.0, 110.0), "explicit PreviewConfig size overrides measured");
+    let margin = menu_viewport_margin();
+    let mut rects = vec![layout.menu, pv];
+    for (_, r) in &layout.accessories {
+        rects.push(*r);
+    }
+    for (i, a) in rects.iter().enumerate() {
+        assert!(
+            a.x >= margin - 0.01 && a.right() <= 1280.0 - margin + 0.01,
+            "rect X out of viewport: {a:?}"
+        );
+        assert!(
+            a.y >= margin - 0.01 && a.bottom() <= 800.0 - margin + 0.01,
+            "rect Y out of viewport: {a:?}"
+        );
+        for b in &rects[i + 1..] {
+            assert!(!overlaps(*a, *b), "stack rects must never overlap: {a:?} vs {b:?}");
+        }
+    }
+    // Trailing accessory sits to the right of menu in LTR, left of menu in RTL.
+    let trailing_ltr = layout.accessories[2].1;
+    assert!(trailing_ltr.x >= layout.menu.right() + 7.9);
+
+    let rtl = layout_web_stack(&cached, 500.0, 400.0, (1280.0, 800.0), &sizes, true);
+    let trailing_rtl = rtl.accessories[2].1;
+    assert!(trailing_rtl.right() <= rtl.menu.x + 8.1);
+
+    let css = build_popover_css();
+    assert!(css.contains(".nv-cm-preview-slot"));
+    assert!(css.contains(".nv-cm-accessory-slot[data-interactive='false']{pointer-events:none;}"));
+    assert!(css.contains(".nv-cm-accessory-slot[data-interactive='true']{pointer-events:auto;}"));
+}
+
+#[test]
+fn web_dismiss_revision_tracks_updates_across_commits() {
+    use crate::dismiss_revision_changed;
+
+    assert!(!dismiss_revision_changed(None, 0));
+    assert!(!dismiss_revision_changed(Some(0), 0));
+    assert!(dismiss_revision_changed(Some(0), 1));
+    assert!(dismiss_revision_changed(Some(1), 2));
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let card = tx.create();
+    tx.set_children(NodeId::ROOT, &[card]);
+    ContextMenuValue {
+        spec: Some(ContextMenuSpec::new(vec![MenuAction::new(1, "Pin").into()])),
+        deferred_resolution: None,
+        disabled: false,
+        label: String::new(),
+        dismiss_revision: 0,
+    }
+    .write(&mut tx, card);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let sys = ContextMenuWebSystem::new();
+    let mut backend = WebBackend::new();
+    backend.register_table_system(sys.clone());
+    backend.commit(&store, &changes).expect("initial commit");
+    assert_eq!(sys.dismiss_revision(card), Some(0));
+
+    // Bump only `dismiss_revision` without changing `spec`.
+    let mut tx2 = store.tx();
+    tx2.edit::<ContextMenu>(card).dismiss_revision(1);
+    let mut changes2 = ChangeSet::default();
+    tx2.commit_into(&mut changes2);
+    backend.commit(&store, &changes2).expect("dismiss commit");
+    assert_eq!(sys.dismiss_revision(card), Some(1));
+    assert_eq!(sys.cached_spec(card).expect("cached").dismiss_revision, 1);
 }

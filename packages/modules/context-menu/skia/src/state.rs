@@ -3,23 +3,31 @@
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_context_menu::policy::{
-    clamp_menu_origin, menu_item_height, menu_max_width, menu_min_width, menu_padding_x,
-    menu_padding_y,
+    CONTEXT_MENU_PREVIEW_DEFAULT_RADIUS_PX, clamp_menu_origin, menu_item_height, menu_max_width,
+    menu_min_width, menu_padding_x, menu_padding_y, menu_viewport_margin,
 };
 use nativeview_context_menu::{
-    ContextMenuEventBufExt, MenuPopup, MenuRowKind, MenuSession, active_level,
+    AccessoryPlacementInput, ContextMenuEventBufExt, DEFAULT_ACCESSORY_SIZE,
+    DEFAULT_ACCESSORY_STACK_GAP, DEFAULT_PREVIEW_SIZE, DEFAULT_STACK_GAP, MenuPopup, MenuRowKind,
+    MenuSession, MenuStackInput, active_level, compute_menu_stack,
 };
 use nativeview_layout::overlay::Point;
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::is_node_rtl;
 
 use crate::cascade::CascadePanel;
-pub use crate::layout::SkiaMenuRow;
-use crate::layout::{hit_row, layout_rows};
+pub use crate::layout::{
+    ContextMenuHit, PlacedAccessory, PlacedChildHit, PlacedPreview, SkiaMenuRow,
+};
+use crate::layout::{
+    compute_accessory_child_hits, estimate_node_size, hit_row, layout_rows,
+};
 
 /// Live interactive popup state managed by [`crate::ContextMenuSkiaSystem`].
 #[derive(Debug, Clone)]
 pub struct ContextMenuPopupState {
-    /// The open menu's tree, navigation path, and deferred bookkeeping.
+    /// The open menu's tree, navigation path, preview, accessories, dismiss revision, and deferred
+    /// bookkeeping.
     pub session: MenuSession,
     /// Laid-out rows of the currently visible panel.
     pub rows: Vec<SkiaMenuRow>,
@@ -37,8 +45,18 @@ pub struct ContextMenuPopupState {
     pub view_w: f32,
     /// Viewport height used for clamping on submenu transitions.
     pub view_h: f32,
+    /// Viewport-clamped lifted preview surface, when `spec.preview` has a `custom_node_id`.
+    pub preview: Option<PlacedPreview>,
+    /// Viewport-clamped companion [`nativeview_context_menu::MenuAccessory`] overlays.
+    pub accessories: Vec<PlacedAccessory>,
     /// Side-by-side desktop cascading submenu panel opened on pointer hover.
     pub cascade: Option<CascadePanel>,
+    /// Original open anchor X preserved across submenu/deferred relayouts.
+    anchor_x: f32,
+    /// Original open anchor Y preserved across submenu/deferred relayouts.
+    anchor_y: f32,
+    /// Resolved RTL layout direction for `Leading`/`Trailing` accessory placement.
+    is_rtl: bool,
     /// Last pointer position on the parent panel for safe-polygon hover corridor checks.
     last_pointer: Option<Point>,
 }
@@ -58,6 +76,7 @@ impl ContextMenuPopupState {
         events: &mut EventBatchBuf,
     ) -> Option<Self> {
         let session = MenuSession::open(store, node, surface, timestamp, events)?;
+        let is_rtl = is_node_rtl(store, node);
         let mut st = Self {
             session,
             rows: Vec::new(),
@@ -68,10 +87,15 @@ impl ContextMenuPopupState {
             height: 0.0,
             view_w,
             view_h,
+            preview: None,
+            accessories: Vec::new(),
             cascade: None,
+            anchor_x: x,
+            anchor_y: y,
+            is_rtl,
             last_pointer: None,
         };
-        st.rebuild_layout();
+        st.rebuild_layout_with_store(Some(store));
         st.active_row = st.rows.iter().position(|r| r.kind.is_interactive());
         Some(st)
     }
@@ -82,10 +106,40 @@ impl ContextMenuPopupState {
         self.session.node
     }
 
-
     /// Hit-tests `(x, y)` in surface logical px against the popup bounds and returns the row index.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<usize> {
         hit_row(&self.rows, (self.origin_x, self.origin_y, self.width, self.height), x, y)
+    }
+
+    /// Hit-tests `(x, y)` against the entire open context menu overlay stack: cascade panel,
+    /// primary menu panel, interactive [`PlacedAccessory`] overlays (skipping non-interactive
+    /// ones), and lifted [`PlacedPreview`].
+    pub fn hit_test_stack(&self, x: f32, y: f32) -> Option<ContextMenuHit> {
+        if let Some(cas) = self.cascade.as_ref()
+            && let Some(row_index) = cas.hit_test(x, y)
+        {
+            return Some(ContextMenuHit::CascadeRow {
+                submenu_id: cas.submenu_id,
+                row_index,
+            });
+        }
+        if let Some(idx) = self.hit_test(x, y) {
+            return Some(ContextMenuHit::MenuRow(idx));
+        }
+        for acc in self.accessories.iter().rev() {
+            if let Some(target_node) = acc.hit_target(x, y) {
+                return Some(ContextMenuHit::Accessory {
+                    accessory_node: acc.node_id,
+                    target_node,
+                });
+            }
+        }
+        if let Some(pv) = self.preview
+            && pv.contains(x, y)
+        {
+            return Some(ContextMenuHit::Preview(pv.node_id));
+        }
+        None
     }
 
     /// Updates hovered row from pointer coordinates with safe-polygon corridor protection for
@@ -153,6 +207,13 @@ impl ContextMenuPopupState {
     }
 
     /// Handles a pointer click at `(x, y)`. Returns `false` when the menu should close.
+    ///
+    /// - Hits inside an interactive [`PlacedAccessory`] dispatch `InteractionEvent::Press` to the
+    ///   accessory's target `NodeId` and keep the menu open (until `dismiss_revision` bumps or
+    ///   the user dismisses).
+    /// - Hits inside [`PlacedPreview`] emit `ContextMenuEvent::PreviewCommit`, `WillClose`, and
+    ///   `DidClose`, then close.
+    /// - Hits outside the interactive stack (including non-interactive accessories) light-dismiss.
     pub fn handle_pointer_down(
         &mut self,
         x: f32,
@@ -161,25 +222,48 @@ impl ContextMenuPopupState {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) -> bool {
-        if let Some((cas_sub_id, row)) = self.cascade.as_ref().and_then(|cas| {
-            let cidx = cas.hit_test(x, y)?;
-            Some((cas.submenu_id, cas.rows.get(cidx)?.clone()))
-        }) {
-            self.cascade = None;
-            self.last_pointer = None;
-            if matches!(row.kind, MenuRowKind::Submenu { .. }) {
-                self.session.submenu_path.push(cas_sub_id);
+        match self.hit_test_stack(x, y) {
+            Some(ContextMenuHit::CascadeRow {
+                submenu_id: cas_sub_id,
+                row_index: cidx,
+            }) => {
+                let Some(row) = self.cascade.as_ref().and_then(|c| c.rows.get(cidx).cloned()) else {
+                    return true;
+                };
+                self.cascade = None;
+                self.last_pointer = None;
+                if matches!(row.kind, MenuRowKind::Submenu { .. }) {
+                    self.session.submenu_path.push(cas_sub_id);
+                }
+                self.activate_row_kind(row.kind, surface, timestamp, events)
             }
-            return self.activate_row_kind(row.kind, surface, timestamp, events);
+            Some(ContextMenuHit::MenuRow(idx)) => {
+                self.cascade = None;
+                self.last_pointer = None;
+                self.activate_row(idx, surface, timestamp, events)
+            }
+            Some(ContextMenuHit::Accessory { target_node, .. }) => {
+                self.cascade = None;
+                self.last_pointer = None;
+                events.push_press(surface, target_node, timestamp, x, y);
+                true
+            }
+            Some(ContextMenuHit::Preview(_)) => {
+                self.cascade = None;
+                self.last_pointer = None;
+                events.push_context_menu_preview_commit(surface, self.session.node, timestamp);
+                events.push_context_menu_will_close(surface, self.session.node, timestamp);
+                events.push_context_menu_did_close(surface, self.session.node, timestamp);
+                false
+            }
+            None => {
+                self.cascade = None;
+                self.last_pointer = None;
+                events.push_context_menu_will_close(surface, self.session.node, timestamp);
+                events.push_context_menu_did_close(surface, self.session.node, timestamp);
+                false
+            }
         }
-        self.cascade = None;
-        self.last_pointer = None;
-        let Some(idx) = self.hit_test(x, y) else {
-            events.push_context_menu_will_close(surface, self.session.node, timestamp);
-            events.push_context_menu_did_close(surface, self.session.node, timestamp);
-            return false;
-        };
-        self.activate_row(idx, surface, timestamp, events)
     }
 
     /// Handles a W3C key name. Returns `false` when the menu should close.
@@ -332,12 +416,16 @@ impl ContextMenuPopupState {
 
     /// Closes the cascade panel and lays the visible level out again.
     fn relayout(&mut self) {
-        self.cascade = None;
-        self.last_pointer = None;
-        self.rebuild_layout();
+        self.relayout_with_store(None);
     }
 
-    fn rebuild_layout(&mut self) {
+    fn relayout_with_store(&mut self, store: Option<&NodeStore>) {
+        self.cascade = None;
+        self.last_pointer = None;
+        self.rebuild_layout_with_store(store);
+    }
+
+    fn rebuild_layout_with_store(&mut self, store: Option<&NodeStore>) {
         let mut kinds = Vec::new();
         self.session.level_rows(&mut kinds);
         let titled = self.session.submenu_path.is_empty() && !self.session.title.is_empty();
@@ -347,16 +435,136 @@ impl ContextMenuPopupState {
         let est_w = (laid.max_chars as f32) * 8.2 + menu_padding_x() * 2.0 + 36.0;
         self.width = est_w.clamp(menu_min_width(), menu_max_width());
         self.height = (laid.bottom + menu_padding_y()).max(item_h);
-        let (cx, cy) = clamp_menu_origin(
-            self.origin_x,
-            self.origin_y,
-            self.width,
-            self.height,
-            self.view_w,
-            self.view_h,
-        );
-        self.origin_x = cx;
-        self.origin_y = cy;
+
+        let custom_preview = self
+            .session
+            .preview
+            .and_then(|pv| pv.custom_node_id.map(|nid| (nid, pv)));
+        if custom_preview.is_none() && self.session.accessories.is_empty() {
+            let (cx, cy) = clamp_menu_origin(
+                self.anchor_x,
+                self.anchor_y,
+                self.width,
+                self.height,
+                self.view_w,
+                self.view_h,
+            );
+            self.origin_x = cx;
+            self.origin_y = cy;
+            self.preview = None;
+            self.accessories.clear();
+            return;
+        }
+
+        let preview_size = custom_preview.map(|(pv_nid, pv)| {
+            let fallback = self
+                .preview
+                .filter(|prev| prev.node_id == pv_nid)
+                .map_or(DEFAULT_PREVIEW_SIZE, |prev| (prev.width, prev.height));
+            let est = store.map_or(fallback, |s| estimate_node_size(s, pv_nid, DEFAULT_PREVIEW_SIZE));
+            let w = if pv.width.is_finite() && pv.width > 0.0 { pv.width } else { est.0 };
+            let h = if pv.height.is_finite() && pv.height > 0.0 { pv.height } else { est.1 };
+            (w, h)
+        });
+
+        let acc_inputs: Vec<AccessoryPlacementInput> = self
+            .session
+            .accessories
+            .iter()
+            .enumerate()
+            .map(|(idx, acc)| {
+                let prev_sz = self
+                    .accessories
+                    .iter()
+                    .find(|p| p.node_id == acc.node_id)
+                    .map_or(DEFAULT_ACCESSORY_SIZE, |p| (p.width, p.height));
+                let size = store
+                    .map_or(prev_sz, |s| estimate_node_size(s, acc.node_id, DEFAULT_ACCESSORY_SIZE));
+                AccessoryPlacementInput {
+                    key: idx,
+                    location: acc.location,
+                    edge: acc.edge,
+                    alignment: acc.alignment,
+                    offset_x: acc.offset_x,
+                    offset_y: acc.offset_y,
+                    size,
+                }
+            })
+            .collect();
+
+        let stack = compute_menu_stack(&MenuStackInput {
+            anchor_point: Some((self.anchor_x, self.anchor_y)),
+            trigger_rect: None,
+            viewport: Some((self.view_w, self.view_h)),
+            viewport_margin: menu_viewport_margin(),
+            stack_gap: DEFAULT_STACK_GAP,
+            accessory_stack_gap: DEFAULT_ACCESSORY_STACK_GAP,
+            menu_size: (self.width, self.height),
+            preview_size,
+            accessories: &acc_inputs,
+            is_rtl: self.is_rtl,
+        });
+
+        self.origin_x = stack.menu.x;
+        self.origin_y = stack.menu.y;
+        self.preview = match (custom_preview, stack.preview) {
+            (Some((pv_nid, pv)), Some(r)) => {
+                let border_radius = if pv.border_radius.is_finite() && pv.border_radius >= 0.0 {
+                    pv.border_radius
+                } else {
+                    f32::from(CONTEXT_MENU_PREVIEW_DEFAULT_RADIUS_PX)
+                };
+                Some(PlacedPreview {
+                    node_id: pv_nid,
+                    x: r.x,
+                    y: r.y,
+                    width: r.w,
+                    height: r.h,
+                    border_radius,
+                })
+            }
+            _ => None,
+        };
+
+        let prev_accs = std::mem::take(&mut self.accessories);
+        self.accessories = self
+            .session
+            .accessories
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, acc)| {
+                let (_, r) = stack.accessories.iter().find(|(k, _)| *k == idx)?;
+                let child_hits = if !acc.interactive {
+                    Vec::new()
+                } else if let Some(s) = store {
+                    compute_accessory_child_hits(s, acc.node_id, *r)
+                } else if let Some(old) = prev_accs.iter().find(|p| p.node_id == acc.node_id) {
+                    let dx = r.x - old.x;
+                    let dy = r.y - old.y;
+                    old.child_hits
+                        .iter()
+                        .map(|c| PlacedChildHit {
+                            node_id: c.node_id,
+                            x: c.x + dx,
+                            y: c.y + dy,
+                            width: c.width,
+                            height: c.height,
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                Some(PlacedAccessory {
+                    node_id: acc.node_id,
+                    x: r.x,
+                    y: r.y,
+                    width: r.w,
+                    height: r.h,
+                    interactive: acc.interactive,
+                    child_hits,
+                })
+            })
+            .collect();
     }
 }
 
@@ -366,13 +574,14 @@ impl MenuPopup for ContextMenuPopupState {
         &mut self.session
     }
 
-    /// Re-reads `ContextMenuSpec` + `ContextMenuDeferred` from `store` so live deferred items
-    /// replace placeholders immediately while the menu stays open.
+    /// Re-reads `ContextMenuSpec`, `ContextMenuDeferred`, and `dismiss_revision` from `store` so
+    /// live deferred items replace placeholders and programmatic dismissal closes the popup.
     fn sync_from_store(&mut self, store: &NodeStore) -> bool {
         if !self.session.sync_from_store(store) {
             return false;
         }
-        self.relayout();
+        self.is_rtl = is_node_rtl(store, self.session.node);
+        self.relayout_with_store(Some(store));
         if self
             .active_row
             .is_none_or(|i| i >= self.rows.len() || !self.rows[i].kind.is_interactive())

@@ -83,6 +83,7 @@ mod codec;
 pub mod policy;
 mod preview;
 mod session;
+pub mod stack;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -94,6 +95,11 @@ use nativeview_abi::{
 use nativeview_store::{NodeStore, NvTable, Res, ResourceId, Str};
 
 pub use session::{MenuPopup, MenuSession, sync_active_popup};
+pub use stack::{
+    AccessoryPlacementInput, DEFAULT_ACCESSORY_SIZE, DEFAULT_ACCESSORY_STACK_GAP,
+    DEFAULT_MENU_SIZE, DEFAULT_PREVIEW_SIZE, DEFAULT_STACK_GAP, MenuStackInput, MenuStackLayout,
+    StackRect, compute_menu_stack,
+};
 pub use tree::{
     MenuNode, MenuRowKind, active_level, build_menu_nodes, find_submenu_children, flatten_menu_level,
 };
