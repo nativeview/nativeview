@@ -142,7 +142,6 @@ mod tests {
             "nv.gauge",
             "nv.progress",
             "nv.date_text",
-            "nv.blur_surface",
             "nv.video_player",
             "nv.web_view",
             "nv.camera.preview",
@@ -182,7 +181,7 @@ mod tests {
             ),
             (
                 "packages/backends/flutter/lib/src/painter.dart",
-                "const key = 'nv.blur_surface';",
+                "const key = 'nv.video_player';",
             ),
             (
                 "packages/backends/gtk/src/NvGtk.cpp",

@@ -104,6 +104,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Docked Sheet on iOS: Balanced Touches, One Grabber & a Page That Stays Put
+
+- **Every touch down ends (`packages/backends/apple/component/Host+Pointer.mm`)**:
+  - UIKit fails a `Possible` recognizer straight into `-reset`, without `touchesEnded` / `touchesCancelled`, when a scroll view pan or a sheet drag wins. The recognizer now sends `PointerCancel` for each contact it still holds. Before, core kept the lost contact as its primary pointer and dropped later taps on capturing controls such as `SheetDock`.
+  - Contact ids are unique across recognizers (the root and a presented sheet both started at 1), and a cancel that arrives during a reconcile is delivered right after it instead of being dropped.
+  - Closing a sheet, popover or zoom destination under a resting finger cancels that contact too: UIKit does not reset a `Possible` recognizer it detaches.
+  - Covered by `NativeViewAppleCoreTests/TouchContacts.swift` (iOS Simulator) and `raw_pointer.mm` (a cancel during a reconcile, real host).
+- **Focus never scrolls the page behind a modal (`packages/core/layout/src/scene/scroll/into_view.rs`)**: scroll-into-view stops at an open top-layer root, as wheel scroll chaining already did.
+- **One grabber through the transition (`packages/framework/ui/src/components/overlays/sheet/`, `recipes/overlays.rs`, `scene/DockedSheet.mm`)**: the native sheet draws the same pill as `SheetDock` at the same position and UIKit's own is off; `SheetDock` keeps its grabber at the top edge instead of centering it with the content.
+- **Sheet gestures**: a drag that starts on the grab handle is never handled as a body drag, and a vetoed native close no longer makes the next programmatic close skip its animation.
+- **Kitchen Sink**: the compose title has the same size and center docked and open, and the topbar filter fits its row.
+
+---
+
 ## One Motion State Machine, One Private-API Gate, `placeholder_color` & Flat Code Highlighting
 
 - **One motion state machine (`packages/modules/motion/`)**:
