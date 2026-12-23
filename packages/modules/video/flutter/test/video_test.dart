@@ -1,14 +1,15 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_video_flutter/nativeview_video_flutter.dart';
 
 void main() {
   testWidgets('standalone NvVideo mounts, updates fit/session, notifies size, and cleans up', (tester) async {
-    final host = NvVideoHost();
+    final host = NvVideoHost(backend: InMemoryVideoBackend());
     addTearDown(host.dispose);
 
     final sid1 = host.createSession(
-      1,
+      nvSurfaceToken(),
       const VideoPlayerConfig(
         sourceUri: 'https://cdn.example.com/a.mp4',
         autoplay: false,
@@ -21,7 +22,7 @@ void main() {
       ),
     );
     final sid2 = host.createSession(
-      1,
+      nvSurfaceToken(),
       const VideoPlayerConfig(
         sourceUri: 'https://cdn.example.com/b.mp4',
         autoplay: false,
@@ -77,7 +78,7 @@ void main() {
   });
 
   testWidgets('standalone NvVideo bootstraps and disposes unmanaged initialSrc session', (tester) async {
-    final host = NvVideoHost();
+    final host = NvVideoHost(backend: InMemoryVideoBackend());
     addTearDown(host.dispose);
 
     NvVideoPlatformViewSpec? lastSpec;

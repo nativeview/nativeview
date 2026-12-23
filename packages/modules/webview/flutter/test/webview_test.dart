@@ -1,14 +1,15 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_webview_flutter/nativeview_webview_flutter.dart';
 
 void main() {
   testWidgets('standalone NvWebView mounts, rebinds session, updates scrollable, and detaches cleanly', (tester) async {
-    final host = NvWebViewHost();
+    final host = NvWebViewHost(backend: InMemoryWebViewBackend());
     addTearDown(host.dispose);
 
     final sid1 = host.createSession(
-      1,
+      nvSurfaceToken(),
       const WebViewConfig(
         initialUrl: 'https://example.com',
         allowsBackForward: true,
@@ -19,7 +20,7 @@ void main() {
       ),
     );
     final sid2 = host.createSession(
-      1,
+      nvSurfaceToken(),
       const WebViewConfig(
         initialUrl: 'https://example.org',
         allowsBackForward: true,
@@ -66,7 +67,7 @@ void main() {
   });
 
   testWidgets('standalone NvWebView bootstraps and cleans up unmanaged initialUrl session', (tester) async {
-    final host = NvWebViewHost();
+    final host = NvWebViewHost(backend: InMemoryWebViewBackend());
     addTearDown(host.dispose);
 
     NvWebViewPlatformViewSpec? lastSpec;

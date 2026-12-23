@@ -99,10 +99,13 @@ export class NvGpuCanvasElement extends BaseHTMLElement {
     if (canvas.height !== height) canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return false;
+    const byteLen = width * height * 4;
+    const pixels = new Uint8ClampedArray(byteLen);
+    pixels.set(rgba.subarray(0, byteLen));
     const img =
       typeof ImageData !== 'undefined'
-        ? new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, width * height * 4), width, height)
-        : ({ data: rgba, width, height } as unknown as ImageData);
+        ? new ImageData(pixels, width, height)
+        : ({ data: pixels, width, height } as unknown as ImageData);
     ctx.putImageData(img, 0, 0);
     this._frameRev += 1;
     canvas.setAttribute(GPU_FRAME_REV_ATTR, String(this._frameRev));

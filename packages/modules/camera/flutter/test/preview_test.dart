@@ -27,9 +27,9 @@ void main() {
     expect(find.text('Waiting for camera'), findsOneWidget);
     expect(find.byType(Texture), findsNothing);
 
-    registry.registerTexture(
-      7,
+    registry.register(
       const CameraTextureEntry(
+        sessionId: 7,
         textureId: 42,
         width: 1920,
         height: 1080,
@@ -43,7 +43,7 @@ void main() {
     final texture = tester.widget<Texture>(find.byType(Texture));
     expect(texture.textureId, 42);
 
-    registry.unregisterTexture(7);
+    registry.unregister(7);
     await tester.pump();
     expect(find.text('Waiting for camera'), findsOneWidget);
   });
