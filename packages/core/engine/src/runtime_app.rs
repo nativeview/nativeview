@@ -30,6 +30,18 @@ pub enum AppFrame<'a> {
     Wire(&'a [u8]),
 }
 
+impl<'a> AppFrame<'a> {
+    /// A rendered `NV02` slice, where empty output means nothing changed.
+    #[inline]
+    pub fn from_wire(bytes: &'a [u8]) -> Self {
+        if bytes.is_empty() {
+            Self::Clean
+        } else {
+            Self::Wire(bytes)
+        }
+    }
+}
+
 /// The attached app does not implement an optional [`RuntimeApp`] capability (embedded props,
 /// outbound events, state snapshots, or hot patching).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -58,12 +58,7 @@ impl<A: NvApp> NvAppAdapter<A> {
 
 impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
     fn render_frame(&mut self, frame_id: FrameId) -> AppFrame<'_> {
-        let bytes = self.app.render(frame_id);
-        if bytes.is_empty() {
-            AppFrame::Clean
-        } else {
-            AppFrame::Wire(bytes)
-        }
+        AppFrame::from_wire(self.app.render(frame_id))
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
@@ -237,12 +232,7 @@ impl CAbiAppAdapter {
 
 impl RuntimeApp for CAbiAppAdapter {
     fn render_frame(&mut self, frame_id: FrameId) -> AppFrame<'_> {
-        let bytes = self.app.render(frame_id);
-        if bytes.is_empty() {
-            AppFrame::Clean
-        } else {
-            AppFrame::Wire(bytes)
-        }
+        AppFrame::from_wire(self.app.render(frame_id))
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {

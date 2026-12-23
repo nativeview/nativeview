@@ -81,7 +81,7 @@ pub struct AppTickHooksCompositorHook {
     #[cfg(not(target_arch = "wasm32"))]
     origin: std::time::Instant,
     #[cfg(target_arch = "wasm32")]
-    clock_ms: u64,
+    elapsed: std::time::Duration,
 }
 
 impl AppTickHooksCompositorHook {
@@ -104,20 +104,17 @@ impl AppTickHooksCompositorHook {
             #[cfg(not(target_arch = "wasm32"))]
             origin: std::time::Instant::now(),
             #[cfg(target_arch = "wasm32")]
-            clock_ms: 0,
+            elapsed: std::time::Duration::ZERO,
         }
     }
 
     #[inline]
     fn now_ms(&self) -> u64 {
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.origin.elapsed().as_millis() as u64
-        }
+        let elapsed = self.origin.elapsed();
         #[cfg(target_arch = "wasm32")]
-        {
-            self.clock_ms
-        }
+        let elapsed = self.elapsed;
+        elapsed.as_millis() as u64
     }
 
     fn update_cached_flags(&mut self) {
@@ -310,9 +307,8 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            self.clock_ms = self
-                .clock_ms
-                .saturating_add((dt_s.max(0.0) * 1000.0).round() as u64);
+            let step = std::time::Duration::try_from_secs_f32(dt_s.max(0.0)).unwrap_or_default();
+            self.elapsed = self.elapsed.saturating_add(step);
         }
         let now_ms = self.now_ms();
         let mut tx = self.dummy_store.tx();
