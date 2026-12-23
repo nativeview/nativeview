@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Escape Interrupts an Opening Sheet
+
+- **`Sheet` (`packages/framework/ui/src/components/overlays/sheet/`)**: `Escape` closes a sheet that is still sliding in. It used to do nothing until the opening animation had finished. A press on the backdrop still counts only once the sheet has opened, because the release that ends an opening drag also lands there.
+
+---
+
 ## `FilesystemSpec` v2 Browser Leaf (`nativeview-filesystem-web`)
 
 - **Browser host crate (`packages/modules/filesystem/web/`, `packages/modules/filesystem/js/`)**:
