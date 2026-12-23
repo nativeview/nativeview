@@ -1,5 +1,6 @@
 plugins {
     id("com.android.library")
+    id("org.jetbrains.kotlin.android")
 }
 
 group = "io.github.nativeview"
@@ -14,8 +15,12 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
     }
 
     buildFeatures {
@@ -44,6 +49,7 @@ tasks.withType<JavaCompile>().configureEach {
 dependencies {
     api("io.github.nativeview:nativeview-host-java")
     api("io.github.nativeview:nativeview-backend-android")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
 
     testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
     testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))

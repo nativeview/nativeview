@@ -6,6 +6,7 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.provider.Settings;
+import android.util.AttributeSet;
 import android.view.Choreographer;
 import android.view.View;
 
@@ -15,8 +16,12 @@ import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.modules.lottie.generated.NvLottieTables;
 
 /**
- * Android View rendering {@code nv.lottie} directly onto {@link Canvas} with on-demand
+ * Standalone Android View rendering {@code nv.lottie} directly onto {@link Canvas} with on-demand
  * {@link Choreographer} ticks (0 Hz at rest when paused, scrubbed, finished, or reduced motion).
+ *
+ * <p>Can be used standalone via {@link #setAsset(byte[])}, {@link #setProps(LottieProps)}, and
+ * {@link #setOnCompleteListener(Runnable)}, or mounted inside a NativeView scene via
+ * {@link #applyProps(int, FrameHost, LottieProps, ByteBuffer, boolean)}.
  */
 public final class NvLottieView extends View {
     private final LottiePlayback playback = new LottiePlayback();
@@ -30,10 +35,11 @@ public final class NvLottieView extends View {
 
     private int nodeId = 0;
     private FrameHost host;
+    private Runnable onCompleteListener;
     private int[] words;
     private boolean hasAsset = false;
     private int lastResId = 0;
-    private LottieProps props;
+    private LottieProps props = LottieProps.DEFAULTS;
     private boolean choreographerScheduled = false;
     private long lastFrameNanos = 0L;
 
@@ -41,35 +47,26 @@ public final class NvLottieView extends View {
         @Override
         public void doFrame(long frameTimeNanos) {
             choreographerScheduled = false;
-            if (!hasAsset || props == null) return;
-            final float dtSec = lastFrameNanos == 0L
-                    ? (1f / 60f)
-                    : Math.max(0f, (frameTimeNanos - lastFrameNanos) * 1e-9f);
-            lastFrameNanos = frameTimeNanos;
-            playback.step(props, header, dtSec, isSystemReducedMotion());
-            evaluator.evaluateFrame(words, header, playback.frame);
-            if (playback.justCompleted && host != null && nodeId != 0) {
-                final FrameHost h = host;
-                final int id = nodeId;
-                final long nowUs = System.nanoTime() / 1000L;
-                h.send(r -> r.tableEvent(
-                        NvLottieTables.Lottie.KEY,
-                        NvLottieTables.Lottie.Event.COMPLETE,
-                        id,
-                        nowUs,
-                        0, 0, 0, 0, 0, 0, 0, null));
-            }
-            invalidate();
-            if (playback.active && isAttachedToWindow()) {
-                scheduleNextFrame();
-            } else {
-                lastFrameNanos = 0L;
-            }
+            stepFrame(frameTimeNanos);
         }
     };
 
     public NvLottieView(Context context) {
         super(context);
+        init();
+    }
+
+    public NvLottieView(Context context, AttributeSet attrs) {
+        super(context, attrs);
+        init();
+    }
+
+    public NvLottieView(Context context, AttributeSet attrs, int defStyleAttr) {
+        super(context, attrs, defStyleAttr);
+        init();
+    }
+
+    private void init() {
         setWillNotDraw(false);
         setClickable(false);
         setFocusable(false);
@@ -87,36 +84,109 @@ public final class NvLottieView extends View {
         }
     }
 
+    /**
+     * Sets compiled canonical {@code nv.res.lottie} asset bytes for standalone playback.
+     * Pass {@code null} to clear the current animation.
+     */
+    public void setAsset(byte[] assetBytes) {
+        setAsset(assetBytes != null ? ByteBuffer.wrap(assetBytes) : null);
+    }
+
+    /**
+     * Sets compiled canonical {@code nv.res.lottie} asset bytes from a {@link ByteBuffer}.
+     * Pass {@code null} to clear the current animation.
+     */
+    public void setAsset(ByteBuffer assetBytes) {
+        lastResId = 0;
+        if (assetBytes == null) {
+            clearAsset();
+            return;
+        }
+        decodeAssetBuffer(assetBytes);
+        syncPlaybackAndInvalidate();
+    }
+
+    /**
+     * Updates playback, fit, loop, segment, and reduced-motion properties for standalone usage.
+     * Pass {@code null} to reset to {@link LottieProps#DEFAULTS}.
+     */
+    public void setProps(LottieProps props) {
+        this.props = props != null ? props : LottieProps.DEFAULTS;
+        syncPlaybackAndInvalidate();
+    }
+
+    /**
+     * Registers a standalone completion callback fired when a {@code ONCE} animation finishes.
+     * Works without a {@link FrameHost} or scene node.
+     */
+    public void setOnCompleteListener(Runnable listener) {
+        this.onCompleteListener = listener;
+    }
+
+    /** Returns {@code true} when a valid {@code nv.res.lottie} asset is loaded. */
+    public boolean hasAsset() {
+        return hasAsset;
+    }
+
+    /** Returns the current evaluated composition frame. */
+    public float getCurrentFrame() {
+        return playback.frame;
+    }
+
+    /** Returns {@code true} when playback is actively advancing frames. */
+    public boolean isPlaying() {
+        return playback.active;
+    }
+
+    /** Thin NativeView scene adapter entry point. */
     public void applyProps(int nodeId, FrameHost host, LottieProps next, ByteBuffer assetBytes, boolean forceResource) {
         this.nodeId = nodeId;
         this.host = host;
-        this.props = next;
-        if (next.assetId == 0) {
-            words = null;
-            hasAsset = false;
-            lastResId = 0;
-            stopChoreographer();
-            invalidate();
+        this.props = next != null ? next : LottieProps.DEFAULTS;
+        if (this.props.assetId == 0) {
+            clearAsset();
             return;
         }
-        if (forceResource || lastResId != next.assetId || !hasAsset) {
-            lastResId = next.assetId;
-            final int[] decoded = LottiePlayback.decodeWords(assetBytes);
-            if (decoded != null && LottiePlayback.parseHeader(decoded, header)) {
-                words = decoded;
-                hasAsset = true;
-            } else {
-                words = null;
-                hasAsset = false;
-            }
+        if (forceResource || lastResId != this.props.assetId || !hasAsset) {
+            lastResId = this.props.assetId;
+            decodeAssetBuffer(assetBytes);
         }
-        if (!hasAsset) {
+        syncPlaybackAndInvalidate();
+    }
+
+    public void detach() {
+        stopChoreographer();
+        host = null;
+        nodeId = 0;
+    }
+
+    private void clearAsset() {
+        words = null;
+        hasAsset = false;
+        lastResId = 0;
+        stopChoreographer();
+        invalidate();
+    }
+
+    private void decodeAssetBuffer(ByteBuffer assetBytes) {
+        final int[] decoded = LottiePlayback.decodeWords(assetBytes);
+        if (decoded != null && LottiePlayback.parseHeader(decoded, header)) {
+            words = decoded;
+            hasAsset = true;
+        } else {
+            words = null;
+            hasAsset = false;
+        }
+    }
+
+    private void syncPlaybackAndInvalidate() {
+        if (!hasAsset || props == null) {
             stopChoreographer();
             invalidate();
             return;
         }
         final boolean rm = isSystemReducedMotion();
-        playback.step(next, header, 0f, rm);
+        playback.step(props, header, 0f, rm);
         evaluator.evaluateFrame(words, header, playback.frame);
         invalidate();
         if (playback.active && isAttachedToWindow()) {
@@ -126,8 +196,41 @@ public final class NvLottieView extends View {
         }
     }
 
-    public void detach() {
-        stopChoreographer();
+    void stepFrame(long frameTimeNanos) {
+        if (!hasAsset || props == null) return;
+        final float dtSec = lastFrameNanos == 0L
+                ? (1f / 60f)
+                : Math.max(0f, (frameTimeNanos - lastFrameNanos) * 1e-9f);
+        lastFrameNanos = frameTimeNanos;
+        playback.step(props, header, dtSec, isSystemReducedMotion());
+        evaluator.evaluateFrame(words, header, playback.frame);
+        if (playback.justCompleted) {
+            dispatchComplete();
+        }
+        invalidate();
+        if (hasAsset && playback.active && isAttachedToWindow()) {
+            scheduleNextFrame();
+        } else {
+            lastFrameNanos = 0L;
+        }
+    }
+
+    private void dispatchComplete() {
+        final Runnable listener = onCompleteListener;
+        if (listener != null) {
+            listener.run();
+        }
+        final FrameHost h = host;
+        final int id = nodeId;
+        if (h != null && id != 0) {
+            final long nowUs = System.nanoTime() / 1000L;
+            h.send(r -> r.tableEvent(
+                    NvLottieTables.Lottie.KEY,
+                    NvLottieTables.Lottie.Event.COMPLETE,
+                    id,
+                    nowUs,
+                    0, 0, 0, 0, 0, 0, 0, null));
+        }
     }
 
     private void scheduleNextFrame() {

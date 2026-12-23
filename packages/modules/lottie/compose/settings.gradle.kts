@@ -1,4 +1,9 @@
 pluginManagement {
+    plugins {
+        id("com.android.library") version "8.8.2"
+        id("org.jetbrains.kotlin.android") version "2.1.10"
+        id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
+    }
     repositories {
         google()
         mavenCentral()
@@ -13,7 +18,9 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "nativeview-lottie-compose"
-includeBuild("../../../core/host-java")
-includeBuild("../../../backends/android")
-includeBuild("../../../backends/compose")
-includeBuild("../android")
+if (gradle.parent == null) {
+    includeBuild("../../../core/host-java")
+    includeBuild("../../../backends/android")
+    includeBuild("../../../backends/compose")
+    includeBuild("../android") { name = "nativeview-lottie-android" }
+}
