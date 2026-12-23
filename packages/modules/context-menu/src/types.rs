@@ -4,9 +4,12 @@
 use core::ops::{BitOr, BitOrAssign};
 
 use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
-use nativeview_abi::{EventEnum, NodeId, NvAbi, ReprEnum};
+use nativeview_abi::{EventEnum, NvAbi, ReprEnum};
 
-pub use crate::preview::{PreviewCommitStyle, PreviewConfig};
+pub use crate::preview::{
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, MenuAccessory, PreviewCommitStyle,
+    PreviewConfig,
+};
 
 nativeview_abi::nv_policy! {
     /// Flat-word wire layout of `nv.res.context_menu_spec` / `nv.res.context_menu_deferred`: the
@@ -31,7 +34,7 @@ nativeview_abi::nv_policy! {
         },
     ];
     /// Wire format version for [`ContextMenuSpec`] and [`ContextMenuDeferred`].
-    pub const CONTEXT_MENU_WIRE_VERSION: u32 = 1;
+    pub const CONTEXT_MENU_WIRE_VERSION: u32 = 2;
     /// Maximum total elements (actions, submenus, separators, deferred placeholders) in one resource.
     pub const CONTEXT_MENU_MAX_ITEMS: usize = 512;
     /// Maximum submenu nesting depth permitted in a context menu tree.
@@ -40,12 +43,16 @@ nativeview_abi::nv_policy! {
     pub const CONTEXT_MENU_MAX_STR_BYTES: usize = 1024;
     /// Maximum deferred resolution entries in one [`ContextMenuDeferred`] resource.
     pub const CONTEXT_MENU_MAX_DEFERRED_ENTRIES: usize = 64;
-    /// Number of fixed header `u32` words preceding the title string in [`ContextMenuSpec`].
+    /// Maximum [`MenuAccessory`] entries attached to one [`ContextMenuSpec`].
+    pub const CONTEXT_MENU_MAX_ACCESSORIES: usize = 4;
+    /// Number of fixed `u32` words per encoded [`MenuAccessory`] record.
+    pub const CONTEXT_MENU_ACCESSORY_WORDS: usize = 4;
+    /// Number of fixed header `u32` words preceding the accessory table and title in [`ContextMenuSpec`].
     pub const CONTEXT_MENU_SPEC_HEADER_WORDS: usize = 8;
     /// Spec header flag bit 0: [`PreviewConfig`] is present.
     pub const CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW: u32 = 1 << 0;
-    /// Spec header flag bit 1: `auxiliary_preview_node_id` is set.
-    pub const CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW: u32 = 1 << 1;
+    /// Spec header flag bit 1: one or more [`MenuAccessory`] records follow the header.
+    pub const CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES: u32 = 1 << 1;
     /// Encoded element kind discriminant: leaf action.
     pub const CONTEXT_MENU_ELEMENT_ACTION: u32 = 0;
     /// Encoded element kind discriminant: nested submenu.
@@ -60,16 +67,44 @@ nativeview_abi::nv_policy! {
     pub const CONTEXT_MENU_ITEM_STATE_ON: u32 = 1;
     /// Encoded action state word: [`MenuItemState::Mixed`] (the largest valid state).
     pub const CONTEXT_MENU_ITEM_STATE_MIXED: u32 = 2;
+    /// Encoded [`AccessoryLocation::Preview`] discriminant.
+    pub const CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW: u32 = 0;
+    /// Encoded [`AccessoryLocation::Menu`] discriminant.
+    pub const CONTEXT_MENU_ACCESSORY_LOCATION_MENU: u32 = 1;
+    /// Encoded [`AccessoryEdge::Top`] discriminant.
+    pub const CONTEXT_MENU_ACCESSORY_EDGE_TOP: u32 = 0;
+    /// Encoded [`AccessoryEdge::Bottom`] discriminant.
+    pub const CONTEXT_MENU_ACCESSORY_EDGE_BOTTOM: u32 = 1;
+    /// Encoded [`AccessoryEdge::Leading`] discriminant.
+    pub const CONTEXT_MENU_ACCESSORY_EDGE_LEADING: u32 = 2;
+    /// Encoded [`AccessoryEdge::Trailing`] discriminant.
+    pub const CONTEXT_MENU_ACCESSORY_EDGE_TRAILING: u32 = 3;
+    /// Encoded [`AccessoryAlignment::Start`] discriminant.
+    pub const CONTEXT_MENU_ACCESSORY_ALIGNMENT_START: u32 = 0;
+    /// Encoded [`AccessoryAlignment::Center`] discriminant.
+    pub const CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER: u32 = 1;
+    /// Encoded [`AccessoryAlignment::End`] discriminant.
+    pub const CONTEXT_MENU_ACCESSORY_ALIGNMENT_END: u32 = 2;
 }
 
 const _: () = {
     assert!(CONTEXT_MENU_ITEM_STATE_OFF == MenuItemState::Off as u32);
     assert!(CONTEXT_MENU_ITEM_STATE_ON == MenuItemState::On as u32);
     assert!(CONTEXT_MENU_ITEM_STATE_MIXED == MenuItemState::Mixed as u32);
+    assert!(CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW == AccessoryLocation::Preview as u32);
+    assert!(CONTEXT_MENU_ACCESSORY_LOCATION_MENU == AccessoryLocation::Menu as u32);
+    assert!(CONTEXT_MENU_ACCESSORY_EDGE_TOP == AccessoryEdge::Top as u32);
+    assert!(CONTEXT_MENU_ACCESSORY_EDGE_BOTTOM == AccessoryEdge::Bottom as u32);
+    assert!(CONTEXT_MENU_ACCESSORY_EDGE_LEADING == AccessoryEdge::Leading as u32);
+    assert!(CONTEXT_MENU_ACCESSORY_EDGE_TRAILING == AccessoryEdge::Trailing as u32);
+    assert!(CONTEXT_MENU_ACCESSORY_ALIGNMENT_START == AccessoryAlignment::Start as u32);
+    assert!(CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER == AccessoryAlignment::Center as u32);
+    assert!(CONTEXT_MENU_ACCESSORY_ALIGNMENT_END == AccessoryAlignment::End as u32);
 };
 
 /// Mask of all valid spec header flag bits.
-pub(crate) const SPEC_FLAGS_ALL: u32 = CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW | CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW;
+pub(crate) const SPEC_FLAGS_ALL: u32 =
+    CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW | CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES;
 
 /// Events emitted by the [`crate::ContextMenu`] table (`nv.context_menu`).
 ///
@@ -507,7 +542,7 @@ impl From<MenuSubmenu> for ContextMenuItem {
 }
 
 /// Flat-word resource holding the full declarative context menu tree, optional preview
-/// configuration, and optional auxiliary preview node (`nv.res.context_menu_spec`).
+/// configuration, and optional [`MenuAccessory`] views (`nv.res.context_menu_spec`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ContextMenuSpec {
     /// Optional top-level menu header title (empty = untitled).
@@ -516,12 +551,12 @@ pub struct ContextMenuSpec {
     pub items: Vec<ContextMenuItem>,
     /// Optional custom preview configuration (`UIContextMenuInteraction` / SwiftUI preview).
     pub preview: Option<PreviewConfig>,
-    /// Optional auxiliary preview node ID rendered alongside the lifted preview (e.g. reaction bar).
-    pub auxiliary_preview_node_id: Option<NodeId>,
+    /// Optional companion [`MenuAccessory`] views anchored to the preview or menu surface.
+    pub accessories: Vec<MenuAccessory>,
 }
 
 impl ContextMenuSpec {
-    /// Creates a new [`ContextMenuSpec`] with `items` and no title or custom preview.
+    /// Creates a new [`ContextMenuSpec`] with `items` and no title, preview, or accessories.
     #[inline]
     #[must_use]
     pub fn new(items: Vec<ContextMenuItem>) -> Self {
@@ -529,7 +564,7 @@ impl ContextMenuSpec {
             title: String::new(),
             items,
             preview: None,
-            auxiliary_preview_node_id: None,
+            accessories: Vec::new(),
         }
     }
 
@@ -549,11 +584,19 @@ impl ContextMenuSpec {
         self
     }
 
-    /// Attaches an auxiliary preview scene node ID.
+    /// Appends a [`MenuAccessory`] view.
     #[inline]
     #[must_use]
-    pub const fn auxiliary_preview(mut self, node_id: NodeId) -> Self {
-        self.auxiliary_preview_node_id = Some(node_id);
+    pub fn accessory(mut self, accessory: MenuAccessory) -> Self {
+        self.accessories.push(accessory);
+        self
+    }
+
+    /// Sets the list of [`MenuAccessory`] views.
+    #[inline]
+    #[must_use]
+    pub fn accessories(mut self, accessories: Vec<MenuAccessory>) -> Self {
+        self.accessories = accessories;
         self
     }
 }

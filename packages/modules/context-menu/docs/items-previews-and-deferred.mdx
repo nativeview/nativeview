@@ -1,6 +1,6 @@
 ---
 title: "Items, Previews & Deferred Loading"
-description: "Configure MenuActionAttributes, tri-state MenuItemState, nested MenuSubmenu options, custom PreviewConfig, auxiliary previews, and async ContextMenuDeferred resolution."
+description: "Configure MenuActionAttributes, tri-state MenuItemState, nested MenuSubmenu options, custom PreviewConfig, interactive MenuAccessory overlays, dismiss_revision, and async ContextMenuDeferred resolution."
 order: 2
 ---
 
@@ -34,15 +34,16 @@ Group related actions with `MenuSubmenu` and `MenuSubmenuOptions`:
 
 Trees support up to `CONTEXT_MENU_MAX_ITEMS` (512) total items and `CONTEXT_MENU_MAX_DEPTH` (8) nesting levels.
 
-## 3. Lifted Previews & Auxiliary Preview Nodes
+## 3. Lifted Previews, Interactive Accessories & Programmatic Dismissal
 
-On iOS, iPadOS, visionOS (`UIContextMenuInteraction`), and SwiftUI on iOS / visionOS, attach a `PreviewConfig` to `ContextMenuSpec` to customize the lifted preview shown alongside the menu:
+On iOS, iPadOS, visionOS (`UIContextMenuInteraction`), SwiftUI, and Custom overlays, attach a `PreviewConfig` and up to `CONTEXT_MENU_MAX_ACCESSORIES` (4) `MenuAccessory` views to `ContextMenuSpec`:
 
 - **`PreviewConfig::custom(node_id)`**: Renders a separate scene node as the lifted preview (`custom_node_id: None` snapshots the target view).
 - **`.size(width, height)`**: Preferred preview dimensions in logical px (`<= 0.0` uses intrinsic/platform defaults).
 - **`.border_radius(radius)`**: Corner radius in logical px (`< 0.0` uses `CONTEXT_MENU_PREVIEW_DEFAULT_RADIUS_PX` = `14`).
 - **`.commit_style(PreviewCommitStyle)`**: Controls tap-to-commit animation (`PreviewCommitStyle::Dismiss` or `PreviewCommitStyle::Pop`) and triggers `ContextMenuEvent::PreviewCommit`.
-- **`ContextMenuSpec::auxiliary_preview(node_id)`**: Attaches an auxiliary preview scene node rendered alongside the lifted preview (for example, a quick-reaction bar).
+- **`ContextMenuSpec::accessory(MenuAccessory)` / `.accessories(Vec<MenuAccessory>)`**: Attaches companion scene nodes anchored to `AccessoryLocation::Preview` or `AccessoryLocation::Menu` along `AccessoryEdge` (`Top`, `Bottom`, `Leading`, `Trailing`) with `AccessoryAlignment` (`Start`, `Center`, `End`), logical `(offset_x, offset_y)`, and `interactive: bool` (for example a quick-reaction pill bar).
+- **`ContextMenu::dismiss_revision`**: Increment this monotonic counter on `nv.context_menu` (or call `context_menu::use_context_menu_dismiss()` in `view!`) to programmatically dismiss an active native or custom context menu after an accessory interaction.
 
 ## 4. Async Deferred Menu Resolution
 
@@ -54,9 +55,10 @@ When your application resolves the items, commit a `ContextMenuDeferred` resourc
 
 ```rust
 use nativeview_context_menu::{
-    ContextMenu, ContextMenuDeferred, ContextMenuItem, ContextMenuSpec, ContextMenuValue,
-    DeferredResolution, MenuAction, MenuActionAttributes, MenuItemState, MenuSubmenu,
-    PreviewCommitStyle, PreviewConfig, read_context_menu_deferred, read_context_menu_spec,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, ContextMenu, ContextMenuDeferred,
+    ContextMenuItem, ContextMenuSpec, ContextMenuValue, DeferredResolution, MenuAccessory,
+    MenuAction, MenuActionAttributes, MenuItemState, MenuSubmenu, PreviewCommitStyle,
+    PreviewConfig, read_context_menu_deferred, read_context_menu_spec,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
@@ -95,7 +97,14 @@ fn main() {
             .border_radius(16.0)
             .commit_style(PreviewCommitStyle::Pop),
     )
-    .auxiliary_preview(reaction_bar);
+    .accessory(
+        MenuAccessory::new(reaction_bar)
+            .location(AccessoryLocation::Preview)
+            .edge(AccessoryEdge::Top)
+            .alignment(AccessoryAlignment::Center)
+            .offset(0.0, -12.0)
+            .interactive(true),
+    );
 
     let deferred = ContextMenuDeferred::new(
         1,
@@ -113,6 +122,7 @@ fn main() {
         deferred_resolution: Some(deferred),
         disabled: false,
         label: "Message actions".to_owned(),
+        dismiss_revision: 0,
     }
     .write(&mut tx, target);
     tx.commit_into(&mut ChangeSet::default());
@@ -122,7 +132,9 @@ fn main() {
     let pv = spec_view.preview().unwrap();
     assert_eq!(pv.custom_node_id, Some(preview_node));
     assert_eq!(pv.commit_style, PreviewCommitStyle::Pop);
-    assert_eq!(spec_view.auxiliary_preview_node_id(), Some(reaction_bar));
+    let accessories = spec_view.accessories();
+    assert_eq!(accessories.len(), 1);
+    assert_eq!(accessories.get(0).unwrap().node_id, reaction_bar);
 
     let def_view = read_context_menu_deferred(&store, row.deferred_resolution()).unwrap();
     assert_eq!(def_view.revision(), 1);

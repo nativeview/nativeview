@@ -9,7 +9,10 @@ int main() {
   MenuSpec spec{};
   spec.title = "Message";
   spec.preview = PreviewConfig{42u, 260.0f, 180.0f, 14.0f, PreviewCommitStyle::Pop};
-  spec.auxiliary_preview_node_id = 99u;
+  spec.accessories.push_back(MenuAccessory{
+      99u, AccessoryLocation::Preview, AccessoryEdge::Top, AccessoryAlignment::Center, 0.0f, -12.0f, true});
+  spec.accessories.push_back(MenuAccessory{
+      100u, AccessoryLocation::Menu, AccessoryEdge::Bottom, AccessoryAlignment::End, -4.0f, 8.0f, false});
 
   MenuItem act{};
   act.kind = kElementAction;
@@ -50,11 +53,21 @@ int main() {
   assert(decode_spec(bytes, decoded));
   assert(decoded == spec);
 
-  // Corrupt version rejected.
+  // Corrupt version (including wire v1) rejected.
   auto bad = bytes;
-  bad[0] = 2u;
+  bad[0] = 1u;
   MenuSpec rejected{};
   assert(!decode_spec(bad, rejected));
+
+  // Flag/count mismatch rejected.
+  auto bad_acc_count = bytes;
+  bad_acc_count[8] = 0u;
+  assert(!decode_spec(bad_acc_count, rejected));
+
+  // Reserved upper bit in packed accessory meta rejected.
+  auto bad_acc_bits = bytes;
+  bad_acc_bits[(kSpecHeaderWords + 1u) * 4u + 3u] |= 0x02u;
+  assert(!decode_spec(bad_acc_bits, rejected));
 
   // Truncated rejected.
   assert(!decode_spec(std::span<const uint8_t>(bytes.data(), bytes.size() - 4u), rejected));

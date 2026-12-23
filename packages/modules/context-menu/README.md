@@ -18,7 +18,7 @@ Declarative native context menu schema (`nv.context_menu`), flat [`ContextMenuSp
 dependencies. Attach [`ContextMenu`](https://docs.rs/nativeview-context-menu/latest/nativeview_context_menu/?search=ContextMenu) to any live host view node to bind platform-native
 context menus:
 - iOS / iPadOS / visionOS: `UIContextMenuInteraction` + `UIContextMenuInteractionDelegate`
-  (`UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, auxiliary preview)
+  (`UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, interactive [`MenuAccessory`](https://docs.rs/nativeview-context-menu/latest/nativeview_context_menu/?search=MenuAccessory) views)
 - macOS: AppKit `NSMenu` / `NSMenuItem` with submenus, subtitles, tri-state checkmarks, and right-click popup
 - SwiftUI: `.contextMenu` modifier with nested `Menu` and preview support
 - Web: `contextmenu` + touch long-press with top-layer `popover="manual"` `role="menu"` and roving focus
@@ -66,6 +66,7 @@ ContextMenuValue {
     deferred_resolution: None,
     disabled: false,
     label: "Card context menu".to_owned(),
+    dismiss_revision: 0,
 }
 .write(&mut tx, card);
 tx.edit::<ContextMenu>(card).listen(ContextMenuEvent::Action);

@@ -10,9 +10,10 @@ use nativeview_abi::{
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_context_menu::{
-    read_context_menu_deferred, read_context_menu_spec, ContextMenu as ContextMenuTable,
-    ContextMenuDeferred, ContextMenuEventBufExt, ContextMenuItem, ContextMenuSpec, MenuAction,
-    MenuActionAttributes, MenuItemState, PreviewCommitStyle, PreviewConfig,
+    read_context_menu_deferred, read_context_menu_spec, AccessoryAlignment, AccessoryEdge,
+    AccessoryLocation, ContextMenu as ContextMenuTable, ContextMenuDeferred,
+    ContextMenuEventBufExt, ContextMenuItem, ContextMenuSpec, MenuAction, MenuActionAttributes,
+    MenuItemState, PreviewCommitStyle, PreviewConfig,
 };
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::tables::{
@@ -108,6 +109,10 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
         let def_cb = Rc::clone(&def_cb);
         let open_cb = Rc::clone(&open_cb);
 
+        let dismiss_cb_cell: Rc<RefCell<Option<nativeview_reactive::Callback<()>>>> =
+            Rc::new(RefCell::new(None));
+        let dismiss_cb_inner = Rc::clone(&dismiss_cb_cell);
+
         let menu = Root::builder()
             .presentation(PresentationPolicy::NATIVE)
             .spec(spec)
@@ -129,8 +134,23 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
                 Preview::builder()
                     .children(ChildrenFn::new(|| AnyView::new(Text("Custom Preview"))))
                     .build(),
-                AuxiliaryPreview::builder()
-                    .children(ChildrenFn::new(|| AnyView::new(Text("Reactions"))))
+                Accessory::builder()
+                    .location(AccessoryLocation::Preview)
+                    .edge(AccessoryEdge::Top)
+                    .alignment(AccessoryAlignment::Center)
+                    .offset_y(-12.0)
+                    .children(ChildrenFn::new(move || {
+                        *dismiss_cb_inner.borrow_mut() = Some(use_context_menu_dismiss());
+                        AnyView::new(Text("Reactions"))
+                    }))
+                    .build(),
+                Accessory::builder()
+                    .location(AccessoryLocation::Menu)
+                    .edge(AccessoryEdge::Bottom)
+                    .alignment(AccessoryAlignment::End)
+                    .offset_y(8.0)
+                    .interactive(false)
+                    .children(ChildrenFn::new(|| AnyView::new(Text("Hint"))))
                     .build(),
                 Deferred::builder()
                     .deferred_id(77)
@@ -150,6 +170,7 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
             )))
             .build();
         // The host declares its `nv.context_menu` presenter (AppKit/UIKit, Compose, ...).
+        let _ = dismiss_cb_cell;
         TraitScope::new(TraitOverrides::new().with::<RealizedTables>(host_menu_presenter()), menu)
     });
 
@@ -162,15 +183,29 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
         .try_row::<ContextMenuTable>(trigger)
         .expect("nv.context_menu row attached");
     assert_eq!(row.label(), "File actions");
+    assert_eq!(row.dismiss_revision(), 0);
     let spec_view = read_context_menu_spec(surface.store(), row.spec()).unwrap();
     assert_eq!(spec_view.title(), "File");
     assert_eq!(spec_view.items().len(), 3);
 
-    // P0 #3: Preview & AuxiliaryPreview stay laid out off-screen (NOT Display::None) so native
-    // snapshot APIs see non-zero bounds, invisible opacity, and pointer_events: None.
+    // P0 #3: Preview & Accessories stay laid out off-screen (NOT Display::None) so native
+    // snapshot/hosting APIs see non-zero bounds, invisible opacity, and pointer_events: None.
     let pv_node = spec_view.preview().and_then(|p| p.custom_node_id).unwrap();
-    let aux_node = spec_view.auxiliary_preview_node_id().unwrap();
-    for (name, nid) in [("preview", pv_node), ("aux", aux_node)] {
+    let accessories = spec_view.accessories();
+    assert_eq!(accessories.len(), 2);
+    let acc0 = accessories.get(0).unwrap();
+    assert_eq!(acc0.location, AccessoryLocation::Preview);
+    assert_eq!(acc0.edge, AccessoryEdge::Top);
+    assert_eq!(acc0.alignment, AccessoryAlignment::Center);
+    assert_eq!(acc0.offset_y, -12.0);
+    assert!(acc0.interactive);
+    let acc1 = accessories.get(1).unwrap();
+    assert_eq!(acc1.location, AccessoryLocation::Menu);
+    assert_eq!(acc1.edge, AccessoryEdge::Bottom);
+    assert_eq!(acc1.alignment, AccessoryAlignment::End);
+    assert_eq!(acc1.offset_y, 8.0);
+    assert!(!acc1.interactive);
+    for (name, nid) in [("preview", pv_node), ("acc0", acc0.node_id), ("acc1", acc1.node_id)] {
         let lay = surface.store().try_row::<Layout>(nid).expect(name);
         assert_eq!(lay.position(), Position::Absolute, "{name} must be absolute");
         assert!(lay.inset_left().value() <= -9_999.0, "{name} must be off-screen");

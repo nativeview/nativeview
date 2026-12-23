@@ -38,17 +38,42 @@ final class ContextMenuAppleCoreTests: XCTestCase {
                 borderRadius: 16,
                 commitStyle: .pop
             ),
-            auxiliaryPreviewNodeId: 8
+            accessories: [
+                NvContextMenuAccessory(
+                    nodeId: 8,
+                    location: .preview,
+                    edge: .top,
+                    alignment: .center,
+                    offsetX: 0,
+                    offsetY: -12,
+                    interactive: true
+                ),
+                NvContextMenuAccessory(
+                    nodeId: 9,
+                    location: .menu,
+                    edge: .bottom,
+                    alignment: .end,
+                    offsetX: -4,
+                    offsetY: 8,
+                    interactive: false
+                ),
+            ]
         )
 
         let bytes = try XCTUnwrap(NvContextMenuCodec.encodeSpec(spec))
         let decoded = try XCTUnwrap(NvContextMenuCodec.decodeSpec(bytes: bytes))
         XCTAssertEqual(decoded, spec)
 
-        // Reject corrupt version and truncated payloads.
+        // Reject corrupt version (including wire v1), flag/count mismatch, reserved bits, and truncated payloads.
         var bad = bytes
-        bad[0] = 99
+        bad[0] = 1
         XCTAssertNil(NvContextMenuCodec.decodeSpec(bytes: bad))
+        var badAccCount = bytes
+        badAccCount[8] = 0
+        XCTAssertNil(NvContextMenuCodec.decodeSpec(bytes: badAccCount))
+        var badAccBits = bytes
+        badAccBits[(NvContextMenuCodec.specHeaderWords + 1) * 4 + 3] |= 0x02
+        XCTAssertNil(NvContextMenuCodec.decodeSpec(bytes: badAccBits))
         XCTAssertNil(NvContextMenuCodec.decodeSpec(bytes: Array(bytes.dropLast(4))))
 
         // Deferred resolution splicing.
@@ -69,12 +94,13 @@ final class ContextMenuAppleCoreTests: XCTestCase {
         func le32(_ v: UInt32) -> [UInt8] {
             [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)]
         }
-        let cyclicBytes = [1, 1, 1, 42, 1, 3, 42].flatMap { le32(UInt32($0)) }
+        let ver = Int(NvContextMenuCodec.wireVersion)
+        let cyclicBytes = [ver, 1, 1, 42, 1, 3, 42].flatMap { le32(UInt32($0)) }
         XCTAssertNil(NvContextMenuCodec.decodeDeferred(bytes: cyclicBytes))
 
         // Duplicate deferred_id keeps first entry (matching Rust & C++).
         let dupBytes = [
-            1, 1, 2, // version, revision, 2 entries
+            ver, 1, 2, // version, revision, 2 entries
             42, 1, 2, // first: deferred_id=42, 1 separator
             42, 0,    // second: deferred_id=42, 0 items (must not overwrite first)
         ].flatMap { le32(UInt32($0)) }

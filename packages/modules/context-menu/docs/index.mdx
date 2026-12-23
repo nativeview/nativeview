@@ -67,6 +67,7 @@ fn main() {
         deferred_resolution: None,
         disabled: false,
         label: "Card context menu".to_owned(),
+        dismiss_revision: 0,
     }
     .write(&mut tx, card);
     tx.edit::<ContextMenu>(card).listen(ContextMenuEvent::Action);
@@ -151,7 +152,7 @@ export {};
 - **Declarative menu trees (`ContextMenuSpec`)**: Encode up to `CONTEXT_MENU_MAX_ITEMS` (512) elements nested up to `CONTEXT_MENU_MAX_DEPTH` (8) levels deep, with titles, subtitles, and icon names up to `CONTEXT_MENU_MAX_STR_BYTES` (1,024 UTF-8 bytes) each, read with zero heap allocations via `ContextMenuSpecView`.
 - **Rich action semantics (`MenuAction`, `MenuActionAttributes`, `MenuItemState`)**: Configure `DESTRUCTIVE`, `DISABLED`, `HIDDEN`, and `KEEPS_MENU_PRESENTED` bitflags alongside tri-state checkmarks (`MenuItemState::Off`, `On`, `Mixed`).
 - **Submenus & inline sections (`MenuSubmenu`, `MenuSubmenuOptions`)**: Nest pull-out submenus or inline sections (`DISPLAY_INLINE`), single-selection radio groups (`SINGLE_SELECTION`), and destructive submenu triggers (`DESTRUCTIVE`).
-- **Previews & auxiliary overlays (`PreviewConfig`, `PreviewCommitStyle`)**: Configure custom preview scene nodes (`custom_node_id`), preferred dimensions, corner radius, commit animation (`Dismiss` or `Pop`), and an optional `auxiliary_preview_node_id` (such as a reaction bar).
+- **Previews & interactive accessories (`PreviewConfig`, `PreviewCommitStyle`, `MenuAccessory`)**: Configure custom preview scene nodes (`custom_node_id`), preferred dimensions, corner radius, commit animation (`Dismiss` or `Pop`), up to `CONTEXT_MENU_MAX_ACCESSORIES` (4) companion [`MenuAccessory`] views anchored to the preview or menu surface, and programmatic dismissal via `ContextMenu::dismiss_revision`.
 - **Async deferred items (`ContextMenuItem::Deferred`, `ContextMenuDeferred`)**: Emit `ContextMenuEvent::DeferredRequest { deferred_id }` when the menu opens and splice resolved items back without closing the menu.
 - **Full lifecycle ABI (`ContextMenuEvent`)**: Receive `Action`, `WillOpen`, `DidOpen`, `WillClose`, `DidClose`, `DeferredRequest`, and `PreviewCommit` events through `decode_context_menu_event`.
 - **Single-source visual policy (`CONTEXT_MENU_POLICY`)**: Shared geometry, touch long-press timing (`500 ms`), viewport clamp margins, and light/dark RGBA palettes generated for Rust, C, Swift, Java, and Dart.
@@ -160,7 +161,7 @@ export {};
 
 | Platform / Host | Underlying API | Trigger | Notes |
 | :--- | :--- | :--- | :--- |
-| **iOS / iPadOS / visionOS** (`apple/Ios.mm`) | `UIContextMenuInteraction` + `UIContextMenuInteractionDelegate` | Long-press / secondary click | `UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, auxiliary preview, `PreviewCommitStyle` (`Dismiss`/`Pop`) |
+| **iOS / iPadOS / visionOS** (`apple/Ios.mm`) | `UIContextMenuInteraction` + `UIContextMenuInteractionDelegate` | Long-press / secondary click | `UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, `MenuAccessory` views, `PreviewCommitStyle` (`Dismiss`/`Pop`) |
 | **macOS** (`apple/Mac.mm`) | AppKit `NSMenu` / `NSMenuItem` | Secondary click | Nested submenus, subtitles, tri-state checkmarks, destructive styling, live deferred item updates |
 | **tvOS** (`apple/Tv.mm`, `swiftui/`) | `UIAlertController(.actionSheet)` / SwiftUI `.contextMenu` | Select hold / Menu button | Drill-down submenu sheets in UIKit (`Tv.mm`); SwiftUI `.contextMenu` with `Menu` on tvOS 17+ |
 | **watchOS** (`apple/WatchSheet.swift`) | SwiftUI `.sheet` + `NavigationStack` / `List` | Long-press | Hierarchical submenu drill-down, section grouping on separators, lifecycle events |

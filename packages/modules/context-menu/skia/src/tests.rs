@@ -35,6 +35,7 @@ fn skia_popup_keyboard_pointer_submenu_and_deferred_resolution() {
         deferred_resolution: None,
         disabled: false,
         label: "Menu".to_owned(),
+        dismiss_revision: 0,
     }
     .write(&mut tx, node);
     tx.commit_into(&mut ChangeSet::default());
@@ -142,6 +143,7 @@ fn skia_cascading_submenu_hover_corridor_holds_diagonal_flips_and_clicks() {
         deferred_resolution: None,
         disabled: false,
         label: "File".to_owned(),
+        dismiss_revision: 0,
     }
     .write(&mut tx, node);
     tx.commit_into(&mut ChangeSet::default());

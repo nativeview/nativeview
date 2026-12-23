@@ -2,7 +2,7 @@
 //! `nv.context_menu` + `PresentationPolicy`.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
@@ -17,9 +17,9 @@ use nativeview_reactive::{
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, Interaction, Overlay, OverlayLayer};
 use nativeview_view::{
-    component, table_effect, table_fn, use_controlled_signal, use_node_ref, AnyModifier, AnyView,
-    AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show,
-    TypedEventModifier, View, WhenModifier, WhenTableModifier,
+    component, table_effect, table_fn, use_controlled_signal, use_node_rect, use_node_ref,
+    AnyModifier, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
+    Show, TypedEventModifier, View, WhenModifier, WhenTableModifier,
 };
 
 use crate::focus::notify_focus_scope;
@@ -127,6 +127,13 @@ pub fn Root(
         presentation_sig.set_if_changed(next);
     });
 
+    let trigger_ref = use_node_ref();
+    let trigger_rect = use_node_rect(trigger_ref);
+    let preview_node = use_node_ref();
+    let preview_rect = use_node_rect(preview_node);
+    let content_ref = use_node_ref();
+    let content_rect = use_node_rect(content_ref);
+
     provide_context(ContextMenuContext {
         open: open_sig,
         latch,
@@ -138,8 +145,18 @@ pub fn Root(
         deferred_entries: LocalSignal::new((0, Vec::new())),
         deferred_handlers: Rc::new(RefCell::new(Vec::new())),
         preview_config: preview.into_copy(),
-        preview_node: use_node_ref(),
-        aux_preview_node: use_node_ref(),
+        trigger_ref,
+        trigger_rect,
+        preview_node,
+        preview_rect,
+        preview_count: LocalSignal::new(0),
+        content_ref,
+        content_rect,
+        content_overlay_size: LocalSignal::new(None),
+        content_viewport: LocalSignal::new(None),
+        next_accessory_key: Rc::new(Cell::new(0)),
+        accessories: LocalSignal::new(Vec::new()),
+        dismiss_revision: LocalSignal::new(0),
         content_id: format!("{base}-content"),
         trigger_id: LocalSignal::new(format!("{base}-trigger")),
         return_focus_id: LocalSignal::new(None),
@@ -181,6 +198,7 @@ pub fn Trigger(
     }
 
     let mut mods = ModifierList::new();
+    let trigger_ref = ctx.as_ref().map(|c| c.trigger_ref);
     if let Some(c) = ctx {
         let is_native = Prop::Derived(Box::new({
             let c = c.clone();
@@ -202,6 +220,7 @@ pub fn Trigger(
                     deferred_resolution: c_row.build_effective_deferred(),
                     disabled: dis_copy.get() || c_row.disabled.get(),
                     label: c_row.label.get().map(Cow::into_owned).unwrap_or_default(),
+                    dismiss_revision: c_row.dismiss_revision.get(),
                 }));
                 native_mods.push(table_effect(row_prop, |tx, node, val: &ContextMenuValue| {
                     val.write(tx, node);
@@ -271,13 +290,16 @@ pub fn Trigger(
         .data_slot("context-menu-trigger")
         .class(class)
         .with(mods);
+    if let Some(tref) = trigger_ref {
+        node = node.node_ref(tref);
+    }
     if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
         node = node.style(move || nv_copy.get().unwrap_or_default());
     }
     node.child(children)
 }
 
-type ComputePosFn = Rc<dyn Fn(f32, f32) -> (f32, f32, Option<f32>, Option<f32>)>;
+type ComputePosFn = Rc<dyn Fn(&ContextMenuContext) -> (f32, f32, Option<f32>, Option<f32>)>;
 
 #[allow(clippy::too_many_arguments)]
 fn build_content(
@@ -364,15 +386,11 @@ fn build_content(
             let c_anchor = c.clone();
             let pos_data = Rc::clone(&compute_pos);
             mods.extend_list(data_attrs_modifier(move || {
-                if let Some((x, y)) = c_anchor.anchor_point.get() {
-                    let (px, py, _, _) = pos_data(x, y);
-                    vec![
-                        ("x".to_owned(), format!("{px:.2}")),
-                        ("y".to_owned(), format!("{py:.2}")),
-                    ]
-                } else {
-                    Vec::new()
-                }
+                let (px, py, _, _) = pos_data(&c_anchor);
+                vec![
+                    ("x".to_owned(), format!("{px:.2}")),
+                    ("y".to_owned(), format!("{py:.2}")),
+                ]
             }));
 
             let resolved_cid = untrack(|| id_copy.get())
@@ -411,10 +429,8 @@ fn build_content(
         let pos_style = Rc::clone(&compute_pos);
         let style_fn = move || {
             let mut st = nv_copy.get().unwrap_or_default();
-            if let Some(c) = ctx_style.as_ref()
-                && let Some((x, y)) = c.anchor_point.get()
-            {
-                let (px, py, max_w, max_h) = pos_style(x, y);
+            if let Some(c) = ctx_style.as_ref() {
+                let (px, py, max_w, max_h) = pos_style(c);
                 st = st.position_fixed().inset_left_px(px).inset_top_px(py);
                 if let Some(mw) = max_w {
                     st = st.max_width_px(mw);
@@ -433,6 +449,9 @@ fn build_content(
             .class(move || class_copy.get())
             .style(style_fn)
             .with(mods);
+        if let Some(c) = ctx.as_ref() {
+            node = node.node_ref(c.content_ref);
+        }
         if let Some(id) = cid {
             node = node.debug_id(id);
         }
@@ -477,17 +496,30 @@ pub fn Content(
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
     let position_options = position_options.into_copy();
-    let compute_pos: ComputePosFn = Rc::new(move |x, y| {
-        if let Some(vp) = viewport.get() {
+    if let Some(c) = try_use_context::<ContextMenuContext>() {
+        let c_sync = c.clone();
+        create_effect(move || {
+            let sz = overlay_size.get().map(|s| (s.width, s.height));
+            let vp = viewport.get().map(|v| (v.width, v.height));
+            let _ = c_sync.content_overlay_size.try_set(sz);
+            let _ = c_sync.content_viewport.try_set(vp);
+        });
+    }
+    let compute_pos: ComputePosFn = Rc::new(move |c: &ContextMenuContext| {
+        let has_extras = c.preview_count.get() > 0 || !c.accessories.with(Vec::is_empty);
+        if !has_extras
+            && let Some((x, y)) = c.anchor_point.get()
+            && let Some(vp) = viewport.get()
+        {
             let opts = position_options.get().unwrap_or_else(|| {
                 PositionOptions::new(Placement::BottomStart).with_offset(0.0)
             });
             let sz = overlay_size.get().unwrap_or_else(|| Size::new(200.0, 160.0));
             let pos = compute_overlay_position(Rect::new(x, y, 0.0, 0.0), sz, vp, &opts);
-            (pos.x, pos.y, pos.max_width, pos.max_height)
-        } else {
-            (x, y, None, None)
+            return (pos.x, pos.y, pos.max_width, pos.max_height);
         }
+        let layout = c.compute_custom_layout();
+        (layout.menu.x, layout.menu.y, None, None)
     });
     build_content(id, test_id, compute_pos, class, nv_style, with, children)
 }
@@ -506,6 +538,9 @@ pub fn Content(
     #[prop(default)] with: ModifierList,
     children: ChildrenFn,
 ) -> impl View {
-    let compute_pos: ComputePosFn = Rc::new(|x, y| (x, y, None, None));
+    let compute_pos: ComputePosFn = Rc::new(|c: &ContextMenuContext| {
+        let layout = c.compute_custom_layout();
+        (layout.menu.x, layout.menu.y, None, None)
+    });
     build_content(id, test_id, compute_pos, class, nv_style, with, children)
 }

@@ -48,6 +48,7 @@ fn main() {
             deferred_resolution: None,
             disabled: false,
             label: "File menu".to_owned(),
+            dismiss_revision: 0,
         }
         .write(&mut tx, n);
         tx.edit::<ContextMenu>(n)
@@ -95,7 +96,7 @@ fn main() {
 `packages/modules/context-menu/tests/zero_alloc.rs` guards steady-state reads with `CountingAlloc`:
 
 - Reading `store.try_row::<ContextMenu>(node)`
-- Decoding `read_context_menu_spec(&store, row.spec())`, inspecting `preview()`, `auxiliary_preview_node_id()`, and iterating `items()`
+- Decoding `read_context_menu_spec(&store, row.spec())`, inspecting `preview()`, `accessories()`, and iterating `items()`
 - Reading `read_context_menu_deferred(&store, row.deferred_resolution())` and looking up `find(deferred_id)`
 - Decoding `ContextMenuEvent` records via `decode_context_menu_event`
 
@@ -111,7 +112,7 @@ cargo test --doc -p nativeview-context-menu
 <Tabs default="Apple">
   <Tab label="Apple">
 
-- **iOS / iPadOS / visionOS (`apple/Ios.mm`)**: Attaches `UIContextMenuInteraction` directly to the host view. Translates `ContextMenuItem` into `UIAction`, nested `UIMenu`, and `UIDeferredMenuElement`. Custom `PreviewConfig` mounts `NvIOSContextMenuPreviewController` with preferred size, corner radius, and `UIContextMenuInteractionCommitStyle` (`Dismiss` or `Pop`), plus optional auxiliary preview views.
+- **iOS / iPadOS / visionOS (`apple/Ios.mm`)**: Attaches `UIContextMenuInteraction` directly to the host view. Translates `ContextMenuItem` into `UIAction`, nested `UIMenu`, and `UIDeferredMenuElement`. Custom `PreviewConfig` mounts `NvIOSContextMenuPreviewController` with preferred size, corner radius, and `UIContextMenuInteractionCommitStyle` (`Dismiss` or `Pop`), plus optional `MenuAccessory` views.
 - **macOS (`apple/Mac.mm`)**: Presents AppKit `NSMenu` / `NSMenuItem` on right-click with nested submenus, subtitles, tri-state `NSControlStateValue`, destructive styling, and deferred placeholder resolution while open.
 - **tvOS (`apple/Tv.mm`)**: Presents a `UIAlertController(.actionSheet)` with submenu drill-down hops in UIKit; SwiftUI hosts use `.contextMenu` (with nested `Menu` on tvOS 17+).
 - **watchOS (`apple/WatchSheet.swift`)**: Presents a SwiftUI `.sheet` containing a `NavigationStack` and grouped `List` (splitting on `ContextMenuItem::Separator`) with live submenu routing and lifecycle events (`WillOpen`/`DidOpen`/`WillClose`/`DidClose`).

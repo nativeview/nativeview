@@ -1,12 +1,13 @@
 //! Interactive `nv.context_menu` showcase (`nativeview_ui::primitives::context_menu`) for Kitchen
 //! Sink (`OverlaysSection`): exercises submenus, `CheckboxItem`, `MenuActionAttributes::DESTRUCTIVE`,
-//! `Deferred` async items, `Preview` + `AuxiliaryPreview`, and live `PresentationPolicy` switching
-//! (`Adaptive` / `Native` / `Custom`).
+//! `Deferred` async items, `Preview` + interactive `Accessory` (with `use_context_menu_dismiss()`),
+//! and live `PresentationPolicy` switching (`Adaptive` / `Native` / `Custom`).
 
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_ui::primitives::context_menu::{
-    self, ContextMenuItem, ContextMenuSpec, DeferredState, MenuAction, MenuActionAttributes,
-    MenuItemState, MenuSubmenu, PreviewCommitStyle, PreviewConfig,
+    self, AccessoryAlignment, AccessoryEdge, AccessoryLocation, ContextMenuItem, ContextMenuSpec,
+    DeferredState, MenuAction, MenuActionAttributes, MenuItemState, MenuSubmenu,
+    PreviewCommitStyle, PreviewConfig,
 };
 use nativeview_ui::{
     use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, PresentationMode,
@@ -110,7 +111,7 @@ const fn tri_state_glyph(state: MenuItemState) -> &'static str {
 }
 
 /// Interactive `nv.context_menu` showcase exercising submenus, `CheckboxItem`,
-/// `MenuActionAttributes::DESTRUCTIVE`, `Deferred` async items, `Preview` + `AuxiliaryPreview`,
+/// `MenuActionAttributes::DESTRUCTIVE`, `Deferred` async items, `Preview` + `Accessory`,
 /// and live `PresentationPolicy` switching (`Adaptive` / `Native` / `Custom`).
 #[component]
 pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
@@ -165,7 +166,7 @@ pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
             test_id: "ks-context-menu-card",
             title: move || Some(copy("Context Menu (nv.context_menu)", pseudo())),
             description: move || Some(copy(
-                "Adaptive native/custom ContextMenu with submenus, CheckboxItem, MenuActionAttributes::DESTRUCTIVE, Deferred async items, Preview + AuxiliaryPreview, and PresentationPolicy switcher.",
+                "Adaptive native/custom ContextMenu with submenus, CheckboxItem, MenuActionAttributes::DESTRUCTIVE, Deferred async items, Preview + interactive Accessory, and PresentationPolicy switcher.",
                 pseudo(),
             )),
         ) {
@@ -295,18 +296,25 @@ pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
                     }),
                 )
 
-                context_menu::AuxiliaryPreview(
+                context_menu::Accessory(
+                    location: AccessoryLocation::Preview,
+                    edge: AccessoryEdge::Top,
+                    alignment: AccessoryAlignment::Center,
+                    offset_x: 0.0,
+                    offset_y: -12.0,
+                    interactive: true,
                     class: "px-2 py-1 rounded-full bg-background border border-border shadow-md flex-row items-center gap-1.5",
                     children: ChildrenFn::new(move || {
+                        let dismiss = context_menu::use_context_menu_dismiss();
                         AnyView::new(view! {
-                            Node(test_id: "ks-cm-aux-preview", class: "flex-row items-center gap-1.5") {
+                            Node(test_id: "ks-cm-accessory", class: "flex-row items-center gap-1.5") {
                                 Button(
                                     test_id: "ks-cm-react-like",
                                     variant: ButtonVariant::Ghost,
                                     size: ButtonSize::Sm,
                                     on_press: move |()| {
                                         reaction_count.set(reaction_count.peek() + 1);
-                                        last_event.set("Reaction added via AuxiliaryPreview.".to_owned());
+                                        last_event.set("Reaction added via Accessory.".to_owned());
                                     },
                                 ) {
                                     Text("👍")
@@ -317,7 +325,8 @@ pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
                                     size: ButtonSize::Sm,
                                     on_press: move |()| {
                                         reaction_count.set(reaction_count.peek() + 1);
-                                        last_event.set("Heart reaction added via AuxiliaryPreview.".to_owned());
+                                        last_event.set("Heart reaction added & menu dismissed via Accessory.".to_owned());
+                                        dismiss.call(());
                                     },
                                 ) {
                                     Text("❤️")

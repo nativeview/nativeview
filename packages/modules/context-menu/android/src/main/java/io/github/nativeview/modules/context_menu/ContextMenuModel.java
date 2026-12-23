@@ -28,10 +28,22 @@ public final class ContextMenuModel {
     public static final int MAX_DEPTH = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_DEPTH;
     public static final int MAX_STR_BYTES = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_STR_BYTES;
     public static final int MAX_DEFERRED_ENTRIES = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_DEFERRED_ENTRIES;
+    public static final int MAX_ACCESSORIES = NvContextMenuWirePolicy.CONTEXT_MENU_MAX_ACCESSORIES;
+    public static final int ACCESSORY_WORDS = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_WORDS;
     public static final int SPEC_HEADER_WORDS = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_HEADER_WORDS;
 
     public static final int SPEC_FLAG_HAS_PREVIEW = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW;
-    public static final int SPEC_FLAG_HAS_AUX_PREVIEW = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW;
+    public static final int SPEC_FLAG_HAS_ACCESSORIES = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES;
+
+    public static final int ACCESSORY_LOCATION_PREVIEW = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW;
+    public static final int ACCESSORY_LOCATION_MENU = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_LOCATION_MENU;
+    public static final int ACCESSORY_EDGE_TOP = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_EDGE_TOP;
+    public static final int ACCESSORY_EDGE_BOTTOM = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_EDGE_BOTTOM;
+    public static final int ACCESSORY_EDGE_LEADING = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_EDGE_LEADING;
+    public static final int ACCESSORY_EDGE_TRAILING = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_EDGE_TRAILING;
+    public static final int ACCESSORY_ALIGNMENT_START = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_START;
+    public static final int ACCESSORY_ALIGNMENT_CENTER = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER;
+    public static final int ACCESSORY_ALIGNMENT_END = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_END;
 
     public static final int KIND_ACTION = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_ACTION;
     public static final int KIND_SUBMENU = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SUBMENU;
@@ -105,16 +117,43 @@ public final class ContextMenuModel {
         }
     }
 
+    public static final class MenuAccessory {
+        public final int nodeId;
+        public final int location;
+        public final int edge;
+        public final int alignment;
+        public final float offsetX;
+        public final float offsetY;
+        public final boolean interactive;
+
+        public MenuAccessory(
+                int nodeId,
+                int location,
+                int edge,
+                int alignment,
+                float offsetX,
+                float offsetY,
+                boolean interactive) {
+            this.nodeId = nodeId;
+            this.location = location;
+            this.edge = edge;
+            this.alignment = alignment;
+            this.offsetX = offsetX;
+            this.offsetY = offsetY;
+            this.interactive = interactive;
+        }
+    }
+
     public static final class Spec {
-        public static final Spec EMPTY = new Spec("", Collections.emptyList(), 0);
+        public static final Spec EMPTY = new Spec("", Collections.emptyList(), Collections.emptyList());
         public final String title;
         public final List<MenuItem> items;
-        public final int auxiliaryPreviewNodeId;
+        public final List<MenuAccessory> accessories;
 
-        public Spec(String title, List<MenuItem> items, int auxiliaryPreviewNodeId) {
+        public Spec(String title, List<MenuItem> items, List<MenuAccessory> accessories) {
             this.title = title;
             this.items = items;
-            this.auxiliaryPreviewNodeId = auxiliaryPreviewNodeId;
+            this.accessories = accessories;
         }
     }
 
@@ -133,12 +172,19 @@ public final class ContextMenuModel {
     private final int deferredResourceId;
     private final boolean disabled;
     private final String label;
+    private final int dismissRevision;
 
-    private ContextMenuModel(int specResourceId, int deferredResourceId, boolean disabled, String label) {
+    private ContextMenuModel(
+            int specResourceId,
+            int deferredResourceId,
+            boolean disabled,
+            String label,
+            int dismissRevision) {
         this.specResourceId = specResourceId;
         this.deferredResourceId = deferredResourceId;
         this.disabled = disabled;
         this.label = label;
+        this.dismissRevision = dismissRevision;
     }
 
     public int specResourceId() {
@@ -157,6 +203,10 @@ public final class ContextMenuModel {
         return label;
     }
 
+    public int dismissRevision() {
+        return dismissRevision;
+    }
+
     public static int destructiveRgba(boolean dark) {
         return (int) (dark
                 ? NvContextMenuPolicy.CONTEXT_MENU_DARK_DESTRUCTIVE_RGBA
@@ -170,7 +220,8 @@ public final class ContextMenuModel {
         final int defRes = table.u32(row, NvContextMenuTables.ContextMenu.DEFERRED_RESOLUTION);
         final boolean disabled = table.bool(row, NvContextMenuTables.ContextMenu.DISABLED);
         final String label = scene.text(table, row, NvContextMenuTables.ContextMenu.LABEL);
-        return new ContextMenuModel(specRes, defRes, disabled, label != null ? label : "");
+        final int dismissRev = table.u32(row, NvContextMenuTables.ContextMenu.DISMISS_REVISION);
+        return new ContextMenuModel(specRes, defRes, disabled, label != null ? label : "", dismissRev);
     }
 
     public static Spec decodeSpec(ByteBuffer raw) {
@@ -181,9 +232,12 @@ public final class ContextMenuModel {
         final int totalWords = buf.remaining() / 4;
         if (buf.getInt(0) != WIRE_VERSION) return null;
         final int flags = buf.getInt(4);
-        if ((flags & ~(SPEC_FLAG_HAS_PREVIEW | SPEC_FLAG_HAS_AUX_PREVIEW)) != 0) return null;
-        final int auxId = buf.getInt(8);
-        if ((flags & SPEC_FLAG_HAS_AUX_PREVIEW) == 0 && auxId != 0) return null;
+        if ((flags & ~(SPEC_FLAG_HAS_PREVIEW | SPEC_FLAG_HAS_ACCESSORIES)) != 0) return null;
+        final int accCount = buf.getInt(8);
+        final boolean hasAcc = (flags & SPEC_FLAG_HAS_ACCESSORIES) != 0;
+        if (accCount < 0 || accCount > MAX_ACCESSORIES || (!hasAcc && accCount != 0) || (hasAcc && accCount == 0)) {
+            return null;
+        }
         final float pvW = Float.intBitsToFloat(buf.getInt(16));
         final float pvH = Float.intBitsToFloat(buf.getInt(20));
         final float pvR = Float.intBitsToFloat(buf.getInt(24));
@@ -193,6 +247,30 @@ public final class ContextMenuModel {
             return null;
         }
         final int[] pos = new int[] {SPEC_HEADER_WORDS};
+        final int accWords = accCount * ACCESSORY_WORDS;
+        if (pos[0] + accWords + 2 > totalWords) return null;
+        final List<MenuAccessory> accessories = new ArrayList<>(accCount);
+        for (int i = 0; i < accCount; i++) {
+            final int nodeId = buf.getInt(pos[0] * 4);
+            final int packed = buf.getInt((pos[0] + 1) * 4);
+            final float ox = Float.intBitsToFloat(buf.getInt((pos[0] + 2) * 4));
+            final float oy = Float.intBitsToFloat(buf.getInt((pos[0] + 3) * 4));
+            pos[0] += ACCESSORY_WORDS;
+            final int loc = packed & 0xFF;
+            final int edge = (packed >>> 8) & 0xFF;
+            final int align = (packed >>> 16) & 0xFF;
+            final int interactive = (packed >>> 24) & 0xFF;
+            if (nodeId == 0
+                    || loc > ACCESSORY_LOCATION_MENU
+                    || edge > ACCESSORY_EDGE_TRAILING
+                    || align > ACCESSORY_ALIGNMENT_END
+                    || interactive > 1
+                    || !Float.isFinite(ox)
+                    || !Float.isFinite(oy)) {
+                return null;
+            }
+            accessories.add(new MenuAccessory(nodeId, loc, edge, align, ox, oy, interactive != 0));
+        }
         final String title = readStr(buf, totalWords, pos);
         if (title == null || pos[0] >= totalWords) return null;
         final int count = buf.getInt(pos[0] * 4);
@@ -200,7 +278,10 @@ public final class ContextMenuModel {
         final int[] total = new int[] {0};
         final List<MenuItem> items = decodeItems(buf, totalWords, pos, count, 0, total, true);
         if (items == null || pos[0] != totalWords) return null;
-        return new Spec(title, Collections.unmodifiableList(items), auxId);
+        return new Spec(
+                title,
+                Collections.unmodifiableList(items),
+                Collections.unmodifiableList(accessories));
     }
 
     public static Deferred decodeDeferred(ByteBuffer raw) {

@@ -1,43 +1,31 @@
-//! Preview, auxiliary preview, and deferred async menu components for [`super`] (`context_menu`).
+//! Preview, interactive accessory, and deferred async menu components for [`super`] (`context_menu`).
 
-use nativeview_context_menu::ContextMenuItem;
+use nativeview_context_menu::{
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, ContextMenuItem,
+};
 use nativeview_reactive::{create_effect, on_cleanup, try_use_context, CopyProp};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{Overlay, OverlayLayer};
 use nativeview_view::{
-    component, ChildrenFn, ModifierList, Node, OptProp, Prop, Show, View, WhenTableModifier,
+    component, use_node_rect, use_node_ref, ChildrenFn, ModifierList, Node, OptProp, Prop, Show,
+    View, WhenTableModifier,
 };
 
 use crate::overlay::overlay_modifiers;
 
-use super::state::{ContextMenuContext, DeferredState};
+use super::state::{ContextMenuContext, DeferredState, RegisteredAccessory};
 
-fn preview_overlay_style(
-    ctx: Option<&ContextMenuContext>,
-    base: TypedStyle,
-    offset_y: f32,
-) -> TypedStyle {
-    let Some(c) = ctx else {
-        return base;
-    };
-    if c.is_native() {
-        // Keep laid out off-screen with non-zero bounds so UIKit/AppKit snapshot APIs work
-        // (`Display::None` would collapse layout to 0x0 and hide the native view).
-        base.position_absolute()
-            .inset_left_px(-10_000.0)
-            .opacity(0.0)
-            .pointer_events_none()
-    } else if let Some((x, y)) = c.anchor_point.get() {
-        base.position_fixed()
-            .inset_left_px(x)
-            .inset_top_px((y + offset_y).max(0.0))
-    } else {
-        base.position_fixed()
-    }
+fn offscreen_native_style(base: TypedStyle) -> TypedStyle {
+    // Keep laid out off-screen with non-zero bounds so native snapshot/hosting APIs see valid
+    // geometry (`Display::None` would collapse layout to 0x0).
+    base.position_absolute()
+        .inset_left_px(-10_000.0)
+        .opacity(0.0)
+        .pointer_events_none()
 }
 
-/// Custom lifted preview slot rendered as a floating overlay while open (custom mode) or laid out
-/// off-screen and bound into [`nativeview_context_menu::ContextMenuSpec::preview`]
+/// Custom lifted preview slot rendered above [`super::Content`] while open (custom mode) or laid
+/// out off-screen and bound into [`nativeview_context_menu::ContextMenuSpec::preview`]
 /// (`custom_node_id`) in native mode.
 #[component]
 pub fn Preview(
@@ -46,6 +34,12 @@ pub fn Preview(
     children: ChildrenFn,
 ) -> impl View {
     let ctx = try_use_context::<ContextMenuContext>();
+    if let Some(c) = ctx.as_ref() {
+        c.register_preview();
+        let c_clean = c.clone();
+        on_cleanup(move || c_clean.unregister_preview());
+    }
+
     let class_copy = class.into_copy();
     let nv_copy = nv_style.into_copy();
     let should_mount = Prop::Derived(Box::new({
@@ -88,24 +82,73 @@ pub fn Preview(
             node = node.node_ref(c.preview_node);
         }
         node = node.style(move || {
-            preview_overlay_style(ctx_style.as_ref(), nv_copy.get().unwrap_or_default(), 0.0)
+            let base = nv_copy.get().unwrap_or_default();
+            let Some(c) = ctx_style.as_ref() else {
+                return base;
+            };
+            if c.is_native() {
+                offscreen_native_style(base)
+            } else if let Some(pv) = c.compute_custom_layout().preview {
+                base.position_fixed()
+                    .inset_left_px(pv.x)
+                    .inset_top_px(pv.y)
+            } else {
+                base.position_fixed()
+            }
         });
         node.child(children.call())
     })
 }
 
-/// Companion reaction bar / quick-action slot rendered as a floating overlay alongside [`Preview`]
-/// while open (custom mode) or laid out off-screen and bound into
-/// [`nativeview_context_menu::ContextMenuSpec::auxiliary_preview_node_id`] in native mode.
+/// Interactive companion overlay slot (such as a reaction pill bar, quick-action strip, or badge)
+/// anchored to [`Preview`] or [`super::Content`] in custom mode, or laid out off-screen and bound
+/// into [`nativeview_context_menu::ContextMenuSpec::accessories`] in native mode.
+///
+/// Multiple `Accessory` children may be mounted inside one [`super::Root`] (up to
+/// `CONTEXT_MENU_MAX_ACCESSORIES`).
 #[component]
-pub fn AuxiliaryPreview(
+#[allow(clippy::too_many_arguments)]
+pub fn Accessory(
+    #[prop(default = AccessoryLocation::Preview)] location: Prop<AccessoryLocation>,
+    #[prop(default = AccessoryEdge::Top)] edge: Prop<AccessoryEdge>,
+    #[prop(default = AccessoryAlignment::Center)] alignment: Prop<AccessoryAlignment>,
+    #[prop(default = 0.0)] offset_x: Prop<f32>,
+    #[prop(default = -12.0)] offset_y: Prop<f32>,
+    #[prop(default = true)] interactive: Prop<bool>,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     children: ChildrenFn,
 ) -> impl View {
     let ctx = try_use_context::<ContextMenuContext>();
+    let acc_node = use_node_ref();
+    let acc_rect = use_node_rect(acc_node);
+    let location_copy = location.into_copy();
+    let edge_copy = edge.into_copy();
+    let alignment_copy = alignment.into_copy();
+    let offset_x_copy = offset_x.into_copy();
+    let offset_y_copy = offset_y.into_copy();
+    let interactive_copy = interactive.into_copy();
     let class_copy = class.into_copy();
     let nv_copy = nv_style.into_copy();
+
+    let key = ctx.as_ref().map(|c| {
+        let key = c.alloc_accessory_key();
+        c.register_accessory(RegisteredAccessory {
+            key,
+            node_ref: acc_node,
+            rect: acc_rect,
+            location: location_copy,
+            edge: edge_copy,
+            alignment: alignment_copy,
+            offset_x: offset_x_copy,
+            offset_y: offset_y_copy,
+            interactive: interactive_copy,
+        });
+        let c_clean = c.clone();
+        on_cleanup(move || c_clean.unregister_accessory(key));
+        key
+    });
+
     let should_mount = Prop::Derived(Box::new({
         let ctx = ctx.clone();
         move || ctx.as_ref().is_some_and(|c| c.is_native() || c.open.get())
@@ -132,14 +175,30 @@ pub fn AuxiliaryPreview(
             }));
         }
         let mut node = Node::new()
-            .data_slot("context-menu-auxiliary-preview")
+            .data_slot("context-menu-accessory")
+            .node_ref(acc_node)
             .class(move || class_copy.get())
             .with(mods);
-        if let Some(c) = ctx.as_ref() {
-            node = node.node_ref(c.aux_preview_node);
-        }
         node = node.style(move || {
-            preview_overlay_style(ctx_style.as_ref(), nv_copy.get().unwrap_or_default(), -48.0)
+            let base = nv_copy.get().unwrap_or_default();
+            let Some(c) = ctx_style.as_ref() else {
+                return base;
+            };
+            if c.is_native() {
+                offscreen_native_style(base)
+            } else {
+                let layout = c.compute_custom_layout();
+                let mut st = base.position_fixed();
+                if let Some(k) = key
+                    && let Some((_, rect)) = layout.accessories.iter().find(|(ak, _)| *ak == k)
+                {
+                    st = st.inset_left_px(rect.x).inset_top_px(rect.y);
+                }
+                if !interactive_copy.get() {
+                    st = st.pointer_events_none();
+                }
+                st
+            }
         });
         node.child(children.call())
     })

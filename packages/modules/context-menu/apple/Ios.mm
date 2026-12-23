@@ -297,8 +297,9 @@
     [self.mountedAuxiliaryOverlay removeFromSuperview];
     self.mountedAuxiliaryOverlay = nil;
   }
-  if (spec_.auxiliary_preview_node_id != 0u && self.host != nil && interaction.view.window != nil) {
-    UIView *auxSrc = [self.host nativeViewForNodeId:spec_.auxiliary_preview_node_id];
+  if (!spec_.accessories.empty() && self.host != nil && interaction.view.window != nil) {
+    const uint32_t accNodeId = spec_.accessories.front().node_id;
+    UIView *auxSrc = [self.host nativeViewForNodeId:accNodeId];
     UIView *auxSnap = auxSrc != nil ? [auxSrc snapshotViewAfterScreenUpdates:YES] : nil;
     if (auxSnap != nil) {
       UIWindow *win = interaction.view.window;

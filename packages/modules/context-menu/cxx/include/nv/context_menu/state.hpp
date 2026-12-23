@@ -39,11 +39,13 @@ inline constexpr size_t kMaxItems = NV_CONTEXT_MENU_MAX_ITEMS;
 inline constexpr size_t kMaxDepth = NV_CONTEXT_MENU_MAX_DEPTH;
 inline constexpr size_t kMaxStrBytes = NV_CONTEXT_MENU_MAX_STR_BYTES;
 inline constexpr size_t kMaxDeferredEntries = NV_CONTEXT_MENU_MAX_DEFERRED_ENTRIES;
+inline constexpr size_t kMaxAccessories = NV_CONTEXT_MENU_MAX_ACCESSORIES;
+inline constexpr size_t kAccessoryWords = NV_CONTEXT_MENU_ACCESSORY_WORDS;
 inline constexpr size_t kSpecHeaderWords = NV_CONTEXT_MENU_SPEC_HEADER_WORDS;
 
 inline constexpr uint32_t kSpecFlagHasPreview = NV_CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW;
-inline constexpr uint32_t kSpecFlagHasAuxPreview = NV_CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW;
-inline constexpr uint32_t kSpecFlagsAll = kSpecFlagHasPreview | kSpecFlagHasAuxPreview;
+inline constexpr uint32_t kSpecFlagHasAccessories = NV_CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES;
+inline constexpr uint32_t kSpecFlagsAll = kSpecFlagHasPreview | kSpecFlagHasAccessories;
 
 inline constexpr uint32_t kElementAction = NV_CONTEXT_MENU_ELEMENT_ACTION;
 inline constexpr uint32_t kElementSubmenu = NV_CONTEXT_MENU_ELEMENT_SUBMENU;
@@ -69,6 +71,36 @@ enum class MenuItemState : uint8_t {
   Mixed = NV_CONTEXT_MENU_ITEM_STATE_MIXED,
 };
 enum class PreviewCommitStyle : uint8_t { Dismiss = 0, Pop = 1 };
+
+enum class AccessoryLocation : uint8_t {
+  Preview = NV_CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW,
+  Menu = NV_CONTEXT_MENU_ACCESSORY_LOCATION_MENU,
+};
+
+enum class AccessoryEdge : uint8_t {
+  Top = NV_CONTEXT_MENU_ACCESSORY_EDGE_TOP,
+  Bottom = NV_CONTEXT_MENU_ACCESSORY_EDGE_BOTTOM,
+  Leading = NV_CONTEXT_MENU_ACCESSORY_EDGE_LEADING,
+  Trailing = NV_CONTEXT_MENU_ACCESSORY_EDGE_TRAILING,
+};
+
+enum class AccessoryAlignment : uint8_t {
+  Start = NV_CONTEXT_MENU_ACCESSORY_ALIGNMENT_START,
+  Center = NV_CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER,
+  End = NV_CONTEXT_MENU_ACCESSORY_ALIGNMENT_END,
+};
+
+struct MenuAccessory {
+  uint32_t node_id = 0u;
+  AccessoryLocation location = AccessoryLocation::Preview;
+  AccessoryEdge edge = AccessoryEdge::Top;
+  AccessoryAlignment alignment = AccessoryAlignment::Center;
+  float offset_x = 0.0f;
+  float offset_y = 0.0f;
+  bool interactive = true;
+
+  friend bool operator==(const MenuAccessory&, const MenuAccessory&) = default;
+};
 
 struct PreviewConfig {
   uint32_t custom_node_id = 0u;
@@ -117,7 +149,7 @@ struct MenuSpec {
   std::string title;
   std::vector<MenuItem> items;
   std::optional<PreviewConfig> preview;
-  uint32_t auxiliary_preview_node_id = 0u;
+  std::vector<MenuAccessory> accessories;
 
   friend bool operator==(const MenuSpec&, const MenuSpec&) = default;
 };
@@ -260,8 +292,11 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
   if (nv_load_u32_le(bytes.data()) != kWireVersion) return false;
   const uint32_t flags = nv_load_u32_le(bytes.data() + 4u);
   if ((flags & ~kSpecFlagsAll) != 0u) return false;
-  const uint32_t aux_id = nv_load_u32_le(bytes.data() + 8u);
-  if ((flags & kSpecFlagHasAuxPreview) == 0u && aux_id != 0u) return false;
+  const uint32_t acc_count = nv_load_u32_le(bytes.data() + 8u);
+  const bool has_acc = (flags & kSpecFlagHasAccessories) != 0u;
+  if (acc_count > kMaxAccessories || (!has_acc && acc_count != 0u) || (has_acc && acc_count == 0u)) {
+    return false;
+  }
 
   const uint32_t pv_node = nv_load_u32_le(bytes.data() + 12u);
   const float pv_w = detail::bits_to_f32(nv_load_u32_le(bytes.data() + 16u));
@@ -273,15 +308,43 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
     return false;
   }
 
+  size_t pos = kSpecHeaderWords;
+  const size_t acc_words = static_cast<size_t>(acc_count) * kAccessoryWords;
+  if (pos + acc_words + 2u > total_words) return false;
+
   MenuSpec parsed{};
   if ((flags & kSpecFlagHasPreview) != 0u) {
     parsed.preview = PreviewConfig{pv_node, pv_w, pv_h, pv_r, static_cast<PreviewCommitStyle>(commit)};
   }
-  if ((flags & kSpecFlagHasAuxPreview) != 0u) {
-    parsed.auxiliary_preview_node_id = aux_id;
+  parsed.accessories.reserve(acc_count);
+  for (uint32_t i = 0u; i < acc_count; ++i) {
+    const uint32_t node_id = nv_load_u32_le(bytes.data() + pos * 4u);
+    const uint32_t packed = nv_load_u32_le(bytes.data() + (pos + 1u) * 4u);
+    const float ox = detail::bits_to_f32(nv_load_u32_le(bytes.data() + (pos + 2u) * 4u));
+    const float oy = detail::bits_to_f32(nv_load_u32_le(bytes.data() + (pos + 3u) * 4u));
+    pos += kAccessoryWords;
+
+    const uint32_t loc = packed & 0xFFu;
+    const uint32_t edge = (packed >> 8u) & 0xFFu;
+    const uint32_t align = (packed >> 16u) & 0xFFu;
+    const uint32_t interactive = (packed >> 24u) & 0xFFu;
+    if (node_id == 0u || loc > NV_CONTEXT_MENU_ACCESSORY_LOCATION_MENU ||
+        edge > NV_CONTEXT_MENU_ACCESSORY_EDGE_TRAILING ||
+        align > NV_CONTEXT_MENU_ACCESSORY_ALIGNMENT_END || interactive > 1u ||
+        !std::isfinite(ox) || !std::isfinite(oy)) {
+      return false;
+    }
+    parsed.accessories.push_back(MenuAccessory{
+        node_id,
+        static_cast<AccessoryLocation>(loc),
+        static_cast<AccessoryEdge>(edge),
+        static_cast<AccessoryAlignment>(align),
+        ox,
+        oy,
+        interactive != 0u,
+    });
   }
 
-  size_t pos = kSpecHeaderWords;
   if (!detail::read_str(bytes, pos, total_words, parsed.title) || pos >= total_words) return false;
   const uint32_t count = nv_load_u32_le(bytes.data() + pos * 4u);
   ++pos;
@@ -333,7 +396,11 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
     }
     flags |= kSpecFlagHasPreview;
   }
-  if (spec.auxiliary_preview_node_id != 0u) flags |= kSpecFlagHasAuxPreview;
+  if (spec.accessories.size() > kMaxAccessories) return {};
+  for (const auto& acc : spec.accessories) {
+    if (acc.node_id == 0u || !std::isfinite(acc.offset_x) || !std::isfinite(acc.offset_y)) return {};
+  }
+  if (!spec.accessories.empty()) flags |= kSpecFlagHasAccessories;
   uint32_t w_bits = 0u, h_bits = 0u, r_bits = 0u;
   std::memcpy(&w_bits, &pv.width, sizeof(w_bits));
   std::memcpy(&h_bits, &pv.height, sizeof(h_bits));
@@ -341,12 +408,25 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
 
   host::words::append(out, kWireVersion);
   host::words::append(out, flags);
-  host::words::append(out, spec.auxiliary_preview_node_id);
+  host::words::append(out, static_cast<uint32_t>(spec.accessories.size()));
   host::words::append(out, pv.custom_node_id);
   host::words::append(out, w_bits);
   host::words::append(out, h_bits);
   host::words::append(out, r_bits);
   host::words::append(out, static_cast<uint32_t>(pv.commit_style));
+  for (const auto& acc : spec.accessories) {
+    const uint32_t packed = static_cast<uint32_t>(acc.location) |
+                            (static_cast<uint32_t>(acc.edge) << 8u) |
+                            (static_cast<uint32_t>(acc.alignment) << 16u) |
+                            ((acc.interactive ? 1u : 0u) << 24u);
+    uint32_t ox_bits = 0u, oy_bits = 0u;
+    std::memcpy(&ox_bits, &acc.offset_x, sizeof(ox_bits));
+    std::memcpy(&oy_bits, &acc.offset_y, sizeof(oy_bits));
+    host::words::append(out, acc.node_id);
+    host::words::append(out, packed);
+    host::words::append(out, ox_bits);
+    host::words::append(out, oy_bits);
+  }
   if (!detail::push_str(out, spec.title)) return {};
   host::words::append(out, static_cast<uint32_t>(spec.items.size()));
   size_t total = 0u;
@@ -362,6 +442,7 @@ struct ContextMenuResolvedState {
   bool core_disabled = false;
   bool rtl = false;
   std::string label;
+  uint32_t dismiss_revision = 0u;
 
   [[nodiscard]] constexpr bool effective_disabled() const noexcept { return disabled || core_disabled; }
   friend bool operator==(const ContextMenuResolvedState&, const ContextMenuResolvedState&) = default;
@@ -449,6 +530,7 @@ class ContextMenuCache {
   }
   out.disabled = r.boolean(NV_TABLE_CONTEXT_MENU_DISABLED);
   out.label.assign(r.str(NV_TABLE_CONTEXT_MENU_LABEL, scene));
+  out.dismiss_revision = r.opt_u32(NV_TABLE_CONTEXT_MENU_DISMISS_REVISION).value_or(0u);
   out.rtl = scene.is_rtl(node_index);
   out.core_disabled = host::is_subtree_disabled(scene, tables.interaction, node_index);
   return true;

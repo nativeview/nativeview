@@ -106,18 +106,18 @@ public struct NvContextMenuSpec: Hashable, Sendable {
     public let title: String
     public let items: [NvContextMenuItem]
     public let preview: NvContextMenuPreviewConfig?
-    public let auxiliaryPreviewNodeId: UInt32?
+    public let accessories: [NvContextMenuAccessory]
 
     public init(
         title: String = "",
         items: [NvContextMenuItem] = [],
         preview: NvContextMenuPreviewConfig? = nil,
-        auxiliaryPreviewNodeId: UInt32? = nil
+        accessories: [NvContextMenuAccessory] = []
     ) {
         self.title = title
         self.items = items
         self.preview = preview
-        self.auxiliaryPreviewNodeId = auxiliaryPreviewNodeId
+        self.accessories = accessories
     }
 }
 
@@ -142,9 +142,11 @@ public enum NvContextMenuCodec {
     public static let maxDepth = NvContextMenuWirePolicy.contextMenuMaxDepth
     public static let maxStrBytes = NvContextMenuWirePolicy.contextMenuMaxStrBytes
     public static let maxDeferredEntries = NvContextMenuWirePolicy.contextMenuMaxDeferredEntries
+    public static let maxAccessories = NvContextMenuWirePolicy.contextMenuMaxAccessories
+    public static let accessoryWords = NvContextMenuWirePolicy.contextMenuAccessoryWords
     public static let specHeaderWords = NvContextMenuWirePolicy.contextMenuSpecHeaderWords
     public static let specFlagHasPreview = UInt32(NvContextMenuWirePolicy.contextMenuSpecFlagHasPreview)
-    public static let specFlagHasAuxPreview = UInt32(NvContextMenuWirePolicy.contextMenuSpecFlagHasAuxPreview)
+    public static let specFlagHasAccessories = UInt32(NvContextMenuWirePolicy.contextMenuSpecFlagHasAccessories)
     static let elementAction = UInt32(NvContextMenuWirePolicy.contextMenuElementAction)
     static let elementSubmenu = UInt32(NvContextMenuWirePolicy.contextMenuElementSubmenu)
     static let elementSeparator = UInt32(NvContextMenuWirePolicy.contextMenuElementSeparator)
@@ -155,9 +157,12 @@ public enum NvContextMenuCodec {
         let wc = bytes.count / 4
         guard readU32(bytes, 0) == wireVersion else { return nil }
         let flags = readU32(bytes, 1)
-        guard (flags & ~(specFlagHasPreview | specFlagHasAuxPreview)) == 0 else { return nil }
-        let auxRaw = readU32(bytes, 2)
-        if (flags & specFlagHasAuxPreview) == 0 && auxRaw != 0 { return nil }
+        guard (flags & ~(specFlagHasPreview | specFlagHasAccessories)) == 0 else { return nil }
+        let accCount = Int(readU32(bytes, 2))
+        let hasAcc = (flags & specFlagHasAccessories) != 0
+        guard accCount <= maxAccessories,
+              (!hasAcc && accCount == 0) || (hasAcc && accCount > 0)
+        else { return nil }
 
         let pvNode = readU32(bytes, 3)
         let pvW = Float(bitPattern: readU32(bytes, 4))
@@ -172,9 +177,40 @@ public enum NvContextMenuCodec {
         let preview: NvContextMenuPreviewConfig? = (flags & specFlagHasPreview) != 0
             ? NvContextMenuPreviewConfig(customNodeId: pvNode, width: pvW, height: pvH, borderRadius: pvR, commitStyle: commit)
             : nil
-        let auxId: UInt32? = ((flags & specFlagHasAuxPreview) != 0 && auxRaw != 0) ? auxRaw : nil
 
         var pos = specHeaderWords
+        let accWords = accCount * accessoryWords
+        guard pos + accWords + 2 <= wc else { return nil }
+        var accessories: [NvContextMenuAccessory] = []
+        accessories.reserveCapacity(accCount)
+        for _ in 0..<accCount {
+            let nodeId = readU32(bytes, pos)
+            let packed = readU32(bytes, pos + 1)
+            let ox = Float(bitPattern: readU32(bytes, pos + 2))
+            let oy = Float(bitPattern: readU32(bytes, pos + 3))
+            pos += accessoryWords
+            let locRaw = packed & 0xFF
+            let edgeRaw = (packed >> 8) & 0xFF
+            let alignRaw = (packed >> 16) & 0xFF
+            let interactiveRaw = (packed >> 24) & 0xFF
+            guard nodeId != 0,
+                  interactiveRaw <= 1,
+                  ox.isFinite, oy.isFinite,
+                  let loc = NvContextMenuAccessoryLocation(wire: locRaw),
+                  let edge = NvContextMenuAccessoryEdge(wire: edgeRaw),
+                  let align = NvContextMenuAccessoryAlignment(wire: alignRaw)
+            else { return nil }
+            accessories.append(NvContextMenuAccessory(
+                nodeId: nodeId,
+                location: loc,
+                edge: edge,
+                alignment: align,
+                offsetX: ox,
+                offsetY: oy,
+                interactive: interactiveRaw != 0
+            ))
+        }
+
         guard let title = readStr(bytes, wc, &pos), pos < wc else { return nil }
         let count = Int(readU32(bytes, pos))
         pos += 1
@@ -182,7 +218,7 @@ public enum NvContextMenuCodec {
         guard let items = decodeItems(bytes, wc, &pos, count: count, depth: 0, total: &total, allowDeferred: true), pos == wc else {
             return nil
         }
-        return NvContextMenuSpec(title: title, items: items, preview: preview, auxiliaryPreviewNodeId: auxId)
+        return NvContextMenuSpec(title: title, items: items, preview: preview, accessories: accessories)
     }
 
     public static func decodeDeferred(bytes: [UInt8]) -> NvContextMenuDeferred? {
@@ -221,17 +257,30 @@ public enum NvContextMenuCodec {
             }
             flags |= specFlagHasPreview
         }
-        let auxRaw = spec.auxiliaryPreviewNodeId ?? 0
-        if auxRaw != 0 { flags |= specFlagHasAuxPreview }
+        guard spec.accessories.count <= maxAccessories else { return nil }
+        for acc in spec.accessories {
+            guard acc.nodeId != 0, acc.offsetX.isFinite, acc.offsetY.isFinite else { return nil }
+        }
+        if !spec.accessories.isEmpty { flags |= specFlagHasAccessories }
 
         pushU32(&out, wireVersion)
         pushU32(&out, flags)
-        pushU32(&out, auxRaw)
+        pushU32(&out, UInt32(spec.accessories.count))
         pushU32(&out, pv.customNodeId)
         pushU32(&out, pv.width.bitPattern)
         pushU32(&out, pv.height.bitPattern)
         pushU32(&out, pv.borderRadius.bitPattern)
         pushU32(&out, UInt32(pv.commitStyle.rawValue))
+        for acc in spec.accessories {
+            let packed = acc.location.wire
+                | (acc.edge.wire << 8)
+                | (acc.alignment.wire << 16)
+                | ((acc.interactive ? UInt32(1) : UInt32(0)) << 24)
+            pushU32(&out, acc.nodeId)
+            pushU32(&out, packed)
+            pushU32(&out, acc.offsetX.bitPattern)
+            pushU32(&out, acc.offsetY.bitPattern)
+        }
         guard pushStr(&out, spec.title) else { return nil }
         pushU32(&out, UInt32(spec.items.count))
         var total = 0
@@ -397,17 +446,20 @@ public struct NvContextMenuModel: Hashable, Sendable {
     public let deferred: NvContextMenuDeferred
     public let disabled: Bool
     public let label: String
+    public let dismissRevision: UInt32
 
     public init(
         spec: NvContextMenuSpec = NvContextMenuSpec(),
         deferred: NvContextMenuDeferred = NvContextMenuDeferred(),
         disabled: Bool = false,
-        label: String = ""
+        label: String = "",
+        dismissRevision: UInt32 = 0
     ) {
         self.spec = spec
         self.deferred = deferred
         self.disabled = disabled
         self.label = label
+        self.dismissRevision = dismissRevision
     }
 
     /// Single-source `CONTEXT_MENU_POLICY` constants.
@@ -484,6 +536,13 @@ public struct NvContextMenuModel: Hashable, Sendable {
             deferred = NvContextMenuDeferred()
         }
         let label = table.str(row, NvContextMenuTables.ContextMenu.label).flatMap(resolveText) ?? ""
-        return Self(spec: spec, deferred: deferred, disabled: disabled, label: label)
+        let dismissRevision = table.u32(row, NvContextMenuTables.ContextMenu.dismissRevision) ?? 0
+        return Self(
+            spec: spec,
+            deferred: deferred,
+            disabled: disabled,
+            label: label,
+            dismissRevision: dismissRevision
+        )
     }
 }

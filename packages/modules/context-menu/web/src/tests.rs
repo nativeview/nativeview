@@ -23,6 +23,7 @@ fn ssr_attributes_preserve_node_tag_and_children() {
         deferred_resolution: None,
         disabled: false,
         label: "Card actions".to_owned(),
+        dismiss_revision: 0,
     }
     .write(&mut tx, card);
     let mut changes = ChangeSet::default();
@@ -75,6 +76,7 @@ fn roving_focus_submenus_deferred_splicing_and_html_rendering() {
         )),
         disabled: false,
         label: String::new(),
+        dismiss_revision: 0,
     }
     .write(&mut tx, n);
     tx.commit_into(&mut ChangeSet::default());
@@ -220,6 +222,7 @@ fn panel_hits_name_every_rendered_child_in_order() {
         deferred_resolution: None,
         disabled: false,
         label: String::new(),
+        dismiss_revision: 0,
     }
     .write(&mut tx, n);
     tx.commit_into(&mut ChangeSet::default());

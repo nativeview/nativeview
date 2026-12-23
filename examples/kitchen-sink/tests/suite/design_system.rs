@@ -2,7 +2,7 @@
 //! - Unified `UiProvider` subtree in `StylingShowcaseCard`
 //! - Interactive `ThemeStudio` + live `nv1:...` `ThemePresetCode` readout & export tabs
 //! - Interactive `nv.context_menu` (`PresentationPolicy` switcher, submenus, `CheckboxItem`,
-//!   `MenuActionAttributes::DESTRUCTIVE`, `Deferred`, `Preview`, `AuxiliaryPreview`)
+//!   `MenuActionAttributes::DESTRUCTIVE`, `Deferred`, `Preview`, `Accessory` + dismiss)
 //! - Headless form primitives (`Field`, `NumberField` + `ScrubArea`, `PinInput`, `TagInput`,
 //!   `Combobox`, `Dropzone`)
 //! - Cross-paragraph `SelectionArea` + `SelectionController`
@@ -13,6 +13,8 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
 use nativeview_example_kitchen_sink_app::create_surface;
+use nativeview_interop::traits::RealizedTables;
+use nativeview_store::NvTable;
 use nativeview_tables::tables::DragDrop;
 use nativeview_tables::TestIdExt;
 use nativeview_ui::primitives::context_menu::{read_context_menu_spec, ContextMenuTable};
@@ -77,6 +79,9 @@ fn theme_studio_card_updates_nv1_preset_code_and_exports_cleanly() {
 #[test]
 fn context_menu_showcase_exercises_policies_submenus_checkboxes_deferred_preview_and_destructive() {
     let mut app = create_surface(SurfaceId::ROOT);
+    // Declare a host that realizes `nv.context_menu` so Native mode resolves natively.
+    app.traits()
+        .set::<RealizedTables>(RealizedTables::from_keys([ContextMenuTable::DESC.key.0]));
     let mut headless = HeadlessBackend::new();
     let mut web = WebBackend::new();
     register_all_web_systems(&mut web);
@@ -105,13 +110,14 @@ fn context_menu_showcase_exercises_policies_submenus_checkboxes_deferred_preview
         .expect("ContextMenuSpec resource must decode cleanly");
     assert_eq!(spec_view.title(), "Design Asset Actions");
     assert!(spec_view.items().len() >= 5);
+    assert_eq!(spec_view.accessories().len(), 1);
 
-    // Open Custom mode menu -> exercises CheckboxItem, Submenu, Deferred, Preview, AuxiliaryPreview, Destructive.
+    // Open Custom mode menu -> exercises CheckboxItem, Submenu, Deferred, Preview, Accessory, Destructive.
     press_test_id(&mut app, &mut headless, "ks-cm-open-custom", 4);
     assert!(text_of(&app, "ks-cm-resolved-mode").contains("Custom"));
     assert!(app.surface().store().get_by_test_id("ks-cm-content").is_ok());
     assert!(app.surface().store().get_by_test_id("ks-cm-preview").is_ok());
-    assert!(app.surface().store().get_by_test_id("ks-cm-aux-preview").is_ok());
+    assert!(app.surface().store().get_by_test_id("ks-cm-accessory").is_ok());
     // Deferred auto-resolved on Custom menu open.
     assert!(text_of(&app, "ks-cm-deferred-badge").contains("Ready"));
     assert!(app.surface().store().get_by_test_id("ks-cm-deferred-tokens").is_ok());
@@ -122,7 +128,7 @@ fn context_menu_showcase_exercises_policies_submenus_checkboxes_deferred_preview
     press_test_id(&mut app, &mut headless, "ks-cm-item-compact", 6);
     assert!(text_of(&app, "ks-cm-compact-badge").contains("On"));
 
-    // AuxiliaryPreview reaction button updates reaction count.
+    // Accessory reaction button updates reaction count (like keeps menu open).
     press_test_id(&mut app, &mut headless, "ks-cm-react-like", 7);
     assert!(text_of(&app, "ks-cm-reactions-badge").contains("Reactions: 1"));
 
@@ -132,9 +138,16 @@ fn context_menu_showcase_exercises_policies_submenus_checkboxes_deferred_preview
     press_test_id(&mut app, &mut headless, "ks-cm-item-copy-link", 9);
     assert!(text_of(&app, "ks-cm-feedback").contains("Copy Link"));
 
-    // Reopen and click Destructive item.
+    // Reopen and click heart reaction in Accessory -> increments reaction count & dismisses menu.
     press_test_id(&mut app, &mut headless, "ks-cm-open-custom", 10);
-    press_test_id(&mut app, &mut headless, "ks-cm-item-delete", 11);
+    assert!(app.surface().store().get_by_test_id("ks-cm-accessory").is_ok());
+    press_test_id(&mut app, &mut headless, "ks-cm-react-heart", 11);
+    assert!(text_of(&app, "ks-cm-reactions-badge").contains("Reactions: 2"));
+    assert!(app.surface().store().get_by_test_id("ks-cm-content").is_err());
+
+    // Reopen and click Destructive item.
+    press_test_id(&mut app, &mut headless, "ks-cm-open-custom", 12);
+    press_test_id(&mut app, &mut headless, "ks-cm-item-delete", 13);
     assert!(text_of(&app, "ks-cm-feedback").contains("Destructive action"));
 
     // Render Overlays cleanly into Web HTML.

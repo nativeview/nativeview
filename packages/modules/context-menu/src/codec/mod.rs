@@ -2,6 +2,7 @@
 //! [`ContextMenuSpec`] (`nv.res.context_menu_spec`) and [`ContextMenuDeferred`]
 //! (`nv.res.context_menu_deferred`).
 
+mod accessories;
 mod deferred;
 
 use nativeview_abi::{Key64, NodeId};
@@ -11,13 +12,18 @@ use nativeview_store::{
 };
 
 use crate::types::{
-    CONTEXT_MENU_WIRE_VERSION, ContextMenuItem, ContextMenuSpec, CONTEXT_MENU_ELEMENT_ACTION,
-    CONTEXT_MENU_ELEMENT_DEFERRED, CONTEXT_MENU_ELEMENT_SEPARATOR, CONTEXT_MENU_ELEMENT_SUBMENU, CONTEXT_MENU_MAX_DEPTH,
-    CONTEXT_MENU_MAX_ITEMS, CONTEXT_MENU_MAX_STR_BYTES, MenuActionAttributes, MenuItemState,
-    MenuSubmenuOptions, PreviewCommitStyle, PreviewConfig, CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW,
-    CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW, SPEC_FLAGS_ALL, CONTEXT_MENU_SPEC_HEADER_WORDS,
+    CONTEXT_MENU_ACCESSORY_WORDS, CONTEXT_MENU_ELEMENT_ACTION, CONTEXT_MENU_ELEMENT_DEFERRED,
+    CONTEXT_MENU_ELEMENT_SEPARATOR, CONTEXT_MENU_ELEMENT_SUBMENU, CONTEXT_MENU_MAX_ACCESSORIES,
+    CONTEXT_MENU_MAX_DEPTH, CONTEXT_MENU_MAX_ITEMS, CONTEXT_MENU_MAX_STR_BYTES,
+    CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES, CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW,
+    CONTEXT_MENU_SPEC_HEADER_WORDS, CONTEXT_MENU_WIRE_VERSION, ContextMenuItem, ContextMenuSpec,
+    MenuActionAttributes, MenuItemState, MenuSubmenuOptions, PreviewCommitStyle, PreviewConfig,
+    SPEC_FLAGS_ALL,
 };
 
+pub use accessories::{
+    ContextMenuAccessoriesIter, ContextMenuAccessoriesView, ContextMenuAccessoryRef,
+};
 pub use deferred::ContextMenuDeferredView;
 
 /// Zero-copy borrowed reference to one encoded menu element inside [`ContextMenuSpecView`] or
@@ -252,10 +258,16 @@ impl<'a> ContextMenuSpecView<'a> {
         self.words
     }
 
+    #[inline]
+    fn accessory_word_end(&self) -> usize {
+        let count = self.words.get(2).copied().unwrap_or(0) as usize;
+        CONTEXT_MENU_SPEC_HEADER_WORDS + count * CONTEXT_MENU_ACCESSORY_WORDS
+    }
+
     /// Top-level menu header title (empty when untitled).
     #[inline]
     pub fn title(&self) -> &'a str {
-        let mut pos = CONTEXT_MENU_SPEC_HEADER_WORDS;
+        let mut pos = self.accessory_word_end();
         // SAFETY: `ContextMenuSpecView` is constructed exclusively from `ValidatedWords`.
         unsafe { read_str_words_unchecked(self.words, &mut pos) }.unwrap_or("")
     }
@@ -281,20 +293,24 @@ impl<'a> ContextMenuSpecView<'a> {
         })
     }
 
-    /// Optional auxiliary preview node ID encoded in the spec header.
+    /// Zero-copy, O(1) slice-backed view over attached [`crate::MenuAccessory`] records.
     #[inline]
-    pub fn auxiliary_preview_node_id(&self) -> Option<NodeId> {
-        let flags = *self.words.get(1)?;
-        if (flags & CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW) == 0 {
-            return None;
+    pub fn accessories(&self) -> ContextMenuAccessoriesView<'a> {
+        let flags = self.words.get(1).copied().unwrap_or(0);
+        if (flags & CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES) == 0 {
+            return ContextMenuAccessoriesView::EMPTY;
         }
-        NodeId::from_raw(*self.words.get(2)?)
+        let end = self.accessory_word_end();
+        match self.words.get(CONTEXT_MENU_SPEC_HEADER_WORDS..end) {
+            Some(words) => ContextMenuAccessoriesView { words },
+            None => ContextMenuAccessoriesView::EMPTY,
+        }
     }
 
     /// Zero-copy view over top-level menu items.
     #[inline]
     pub fn items(&self) -> ContextMenuItemsView<'a> {
-        let mut pos = CONTEXT_MENU_SPEC_HEADER_WORDS;
+        let mut pos = self.accessory_word_end();
         if skip_str_words(self.words, &mut pos).is_none() {
             return ContextMenuItemsView {
                 words: self.words,
@@ -486,22 +502,25 @@ impl FlatResource for ContextMenuSpec {
             }
             None => PreviewConfig::default(),
         };
-        let aux_raw = match self.auxiliary_preview_node_id {
-            Some(id) => {
-                flags |= CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW;
-                id.raw()
-            }
-            None => 0,
-        };
+        if self.accessories.len() > CONTEXT_MENU_MAX_ACCESSORIES {
+            return false;
+        }
+        if !self.accessories.is_empty() {
+            flags |= CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES;
+        }
         out.push(CONTEXT_MENU_WIRE_VERSION);
         out.push(flags);
-        out.push(aux_raw);
+        out.push(self.accessories.len() as u32);
         out.push(preview.custom_node_id.map_or(0, NodeId::raw));
         out.push(preview.width.to_bits());
         out.push(preview.height.to_bits());
         out.push(preview.border_radius.to_bits());
         out.push(preview.commit_style as u32);
 
+        if !accessories::write_accessories(&self.accessories, out) {
+            out.truncate(start);
+            return false;
+        }
         if !write_str_words(out, &self.title, CONTEXT_MENU_MAX_STR_BYTES) {
             out.truncate(start);
             return false;
@@ -523,7 +542,12 @@ impl FlatResource for ContextMenuSpec {
         if (flags & !SPEC_FLAGS_ALL) != 0 {
             return false;
         }
-        if (flags & CONTEXT_MENU_SPEC_FLAG_HAS_AUX_PREVIEW) == 0 && words[2] != 0 {
+        let acc_count = words[2] as usize;
+        let has_acc = (flags & CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES) != 0;
+        if acc_count > CONTEXT_MENU_MAX_ACCESSORIES
+            || (!has_acc && acc_count != 0)
+            || (has_acc && acc_count == 0)
+        {
             return false;
         }
         let width = f32::from_bits(words[4]);
@@ -539,6 +563,10 @@ impl FlatResource for ContextMenuSpec {
             return false;
         }
         let mut pos = CONTEXT_MENU_SPEC_HEADER_WORDS;
+        if !accessories::validate_accessories(words, pos, acc_count) {
+            return false;
+        }
+        pos += acc_count * CONTEXT_MENU_ACCESSORY_WORDS;
         if !validate_str_words(words, &mut pos, CONTEXT_MENU_MAX_STR_BYTES) {
             return false;
         }

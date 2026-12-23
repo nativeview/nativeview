@@ -12,7 +12,26 @@ void main() {
         borderRadius: 12,
         commitStyle: NvPreviewCommitStyle.pop,
       ),
-      auxiliaryPreviewNodeId: 13,
+      accessories: <NvContextMenuAccessory>[
+        NvContextMenuAccessory(
+          nodeId: 13,
+          location: NvAccessoryLocation.preview,
+          edge: NvAccessoryEdge.top,
+          alignment: NvAccessoryAlignment.center,
+          offsetX: 0,
+          offsetY: -12,
+          interactive: true,
+        ),
+        NvContextMenuAccessory(
+          nodeId: 14,
+          location: NvAccessoryLocation.menu,
+          edge: NvAccessoryEdge.bottom,
+          alignment: NvAccessoryAlignment.end,
+          offsetX: -4,
+          offsetY: 8,
+          interactive: false,
+        ),
+      ],
       items: <NvContextMenuItem>[
         NvContextMenuItem.action(
           id: 1,
@@ -44,15 +63,28 @@ void main() {
     expect(bytes, isNotNull);
     final decoded = NvContextMenuCodec.decodeSpec(bytes!);
     expect(decoded, isNotNull);
+    expect(decoded, spec);
     expect(decoded!.title, 'Card');
-    expect(decoded.auxiliaryPreviewNodeId, 13);
+    expect(decoded.accessories.length, 2);
+    expect(decoded.accessories[0].nodeId, 13);
+    expect(decoded.accessories[0].offsetY, -12.0);
+    expect(decoded.accessories[1].nodeId, 14);
+    expect(decoded.accessories[1].interactive, isFalse);
     expect(decoded.preview?.commitStyle, NvPreviewCommitStyle.pop);
     expect(decoded.items.length, 5);
     expect(decoded.items[0].keepsMenuPresented, isTrue);
     expect(decoded.items[4].isDestructive, isTrue);
 
-    final bad = bytes.sublist(0);
-    bad[0] = 99;
-    expect(NvContextMenuCodec.decodeSpec(bad), isNull);
+    final badVer = bytes.sublist(0);
+    badVer[0] = 1;
+    expect(NvContextMenuCodec.decodeSpec(badVer), isNull);
+
+    final badCount = bytes.sublist(0);
+    badCount[8] = 0;
+    expect(NvContextMenuCodec.decodeSpec(badCount), isNull);
+
+    final badBits = bytes.sublist(0);
+    badBits[(nvContextMenuSpecHeaderWords + 1) * 4 + 3] |= 0x02;
+    expect(NvContextMenuCodec.decodeSpec(badBits), isNull);
   });
 }

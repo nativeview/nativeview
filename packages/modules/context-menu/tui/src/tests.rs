@@ -29,6 +29,7 @@ fn tui_context_menu_keyboard_navigation_submenus_and_deferred_sync() {
         deferred_resolution: None,
         disabled: false,
         label: "Actions".to_owned(),
+        dismiss_revision: 0,
     }
     .write(&mut tx, node);
     tx.commit_into(&mut ChangeSet::default());

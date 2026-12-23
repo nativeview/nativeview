@@ -2,31 +2,30 @@
 //! dispatch for [`super`] (`context_menu`).
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_context_menu::{
-    ContextMenuDeferred, ContextMenuItem, ContextMenuSpec, DeferredResolution, PreviewConfig,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, ContextMenuDeferred, ContextMenuItem,
+    ContextMenuSpec, DeferredResolution, MenuAccessory, PreviewConfig,
+    CONTEXT_MENU_MAX_ACCESSORIES,
 };
-#[cfg(feature = "overlays")]
 use nativeview_engine::LayoutRect;
-#[cfg(feature = "overlays")]
-use nativeview_reactive::ReadSignal;
-use nativeview_reactive::{try_use_context, untrack, Callback, CopyProp, LocalSignal};
-use nativeview_store::ValidatedEvent;
-use nativeview_view::{ControlledSignal, EventCx, NodeRef};
-
-use crate::focus::{
-    current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusableEntry,
-    Orientation, RovingFocus,
+use nativeview_interop::traits::{try_use_trait, ContainerSize};
+use nativeview_reactive::{
+    try_use_context, untrack, Callback, CopyProp, LocalSignal, ReadSignal,
 };
-#[cfg(feature = "overlays")]
-use crate::hover_corridor::{CorridorConfig, HoverCorridorController};
+use nativeview_view::{ControlledSignal, NodeRef};
+
+use crate::focus::{current_focused_id, notify_focus_scope, use_focus_scope, FocusScope};
 use crate::overlay::CloseLatch;
 use crate::presentation::PresentationMode;
 
-#[cfg(feature = "overlays")]
-use super::corridor::PendingHover;
+use super::layout::{
+    compute_custom_stack, AccessoryLayoutInput, CustomStackInput, CustomStackLayout,
+    DEFAULT_ACCESSORY_SIZE, DEFAULT_MENU_SIZE, DEFAULT_PREVIEW_SIZE,
+};
+pub(super) use super::level::{handle_menu_keydown, MenuEntry, MenuLevelContext, SubmenuContext};
 
 /// Lifecycle state for a [`super::Deferred`] async menu element (`UIDeferredMenuElement`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -43,205 +42,16 @@ pub enum DeferredState {
 }
 
 #[derive(Clone)]
-pub(super) struct MenuEntry {
-    pub id: String,
-    pub disabled: bool,
-    pub hidden: bool,
-    pub on_activate: Callback<()>,
-    pub submenu_id: Option<String>,
-    pub open_submenu: Option<Callback<()>>,
-}
-
-#[derive(Clone)]
-pub(super) struct MenuLevelContext {
-    pub roving: LocalSignal<RovingFocus>,
-    pub items: Rc<RefCell<Vec<MenuEntry>>>,
-    pub open_sub: LocalSignal<Option<String>>,
-    pub parent_close_sub: Option<Callback<()>>,
-    #[cfg(feature = "overlays")]
-    pub corridor: HoverCorridorController,
-    #[cfg(feature = "overlays")]
-    pub pending_hover: Rc<RefCell<Option<PendingHover>>>,
-    #[cfg(feature = "overlays")]
-    pub commit_pending: Callback<()>,
-    #[cfg(feature = "overlays")]
-    pub active_sub_trigger_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
-    #[cfg(feature = "overlays")]
-    pub active_sub_content_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
-    #[cfg(feature = "overlays")]
-    pub active_sub_level: Rc<RefCell<Option<MenuLevelContext>>>,
-}
-
-impl MenuLevelContext {
-    pub fn new(parent_close_sub: Option<Callback<()>>) -> Self {
-        let roving = LocalSignal::new(RovingFocus::new(Orientation::Vertical));
-        let open_sub = LocalSignal::new(None);
-        #[cfg(feature = "overlays")]
-        let pending_hover: Rc<RefCell<Option<PendingHover>>> = Rc::new(RefCell::new(None));
-        #[cfg(feature = "overlays")]
-        let commit_pending = {
-            let pending_cb = Rc::clone(&pending_hover);
-            Callback::new(move |()| {
-                let pending = pending_cb.borrow_mut().take();
-                if let Some(h) = pending {
-                    let _ = roving.try_write(|r| {
-                        let _ = r.set_active_id(&h.item_id);
-                    });
-                    if let Some(open_cb) = h.open_sub_on_hover {
-                        let key = h.submenu_id.unwrap_or(h.item_id);
-                        let _ = open_sub.try_set(Some(key));
-                        let _ = open_cb.try_call(());
-                    } else if untrack(|| open_sub.get()).is_some() {
-                        let _ = open_sub.try_set(None);
-                    }
-                }
-            })
-        };
-        Self {
-            roving,
-            items: Rc::new(RefCell::new(Vec::new())),
-            open_sub,
-            parent_close_sub,
-            #[cfg(feature = "overlays")]
-            corridor: HoverCorridorController::new(CorridorConfig::default()),
-            #[cfg(feature = "overlays")]
-            pending_hover,
-            #[cfg(feature = "overlays")]
-            commit_pending,
-            #[cfg(feature = "overlays")]
-            active_sub_trigger_rect: Rc::new(RefCell::new(None)),
-            #[cfg(feature = "overlays")]
-            active_sub_content_rect: Rc::new(RefCell::new(None)),
-            #[cfg(feature = "overlays")]
-            active_sub_level: Rc::new(RefCell::new(None)),
-        }
-    }
-
-    pub fn sync_roving(&self) {
-        let entries: Vec<FocusableEntry> = self
-            .items
-            .borrow()
-            .iter()
-            .filter(|e| !e.hidden)
-            .map(|e| FocusableEntry::disabled(e.id.clone(), e.disabled))
-            .collect();
-        let _ = self.roving.try_write(|r| {
-            let prev_id = r.active_id().map(str::to_owned);
-            r.set_items(entries);
-            if let Some(id) = prev_id {
-                if r.set_active_id(&id).is_none()
-                    && let Some(first) = r.first_enabled()
-                {
-                    let _ = r.set_active_index(first);
-                }
-            } else if let Some(first) = r.first_enabled() {
-                let _ = r.set_active_index(first);
-            }
-        });
-    }
-
-    pub fn register_item(&self, entry: MenuEntry) {
-        {
-            let mut list = self.items.borrow_mut();
-            if let Some(existing) = list.iter_mut().find(|e| e.id == entry.id) {
-                *existing = entry;
-            } else {
-                list.push(entry);
-            }
-        }
-        self.sync_roving();
-    }
-
-    /// Updates `disabled` and `hidden` flags in-place without reordering `self.items`.
-    pub fn update_item_flags(&self, id: &str, disabled: bool, hidden: bool) {
-        let changed = {
-            let mut list = self.items.borrow_mut();
-            if let Some(existing) = list.iter_mut().find(|e| e.id == id) {
-                if existing.disabled != disabled || existing.hidden != hidden {
-                    existing.disabled = disabled;
-                    existing.hidden = hidden;
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        };
-        if changed {
-            self.sync_roving();
-        }
-    }
-
-    pub fn unregister_item(&self, id: &str) {
-        {
-            let mut list = self.items.borrow_mut();
-            list.retain(|e| e.id != id);
-        }
-        self.sync_roving();
-    }
-
-    pub fn set_active(&self, id: &str) {
-        let _ = self.roving.try_write(|r| {
-            let _ = r.set_active_id(id);
-        });
-    }
-
-    pub fn focus_first(&self) {
-        let _ = self.roving.try_write(|r| {
-            if let Some(idx) = r.first_enabled() {
-                let _ = r.set_active_index(idx);
-            }
-        });
-    }
-
-    pub fn activate_id(&self, id: &str) -> bool {
-        let cb = {
-            let list = self.items.borrow();
-            list.iter()
-                .find(|e| e.id == id && !e.disabled && !e.hidden)
-                .map(|e| e.on_activate)
-        };
-        if let Some(cb) = cb {
-            let _ = cb.try_call(());
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn open_submenu_for(&self, id: &str) -> bool {
-        let target = {
-            let list = self.items.borrow();
-            list.iter()
-                .find(|e| e.id == id && !e.disabled && !e.hidden)
-                .and_then(|e| e.open_submenu.map(|cb| (e.submenu_id.clone(), cb)))
-        };
-        if let Some((sub_id, cb)) = target {
-            let _ = self.open_sub.try_set(sub_id.or_else(|| Some(id.to_owned())));
-            let _ = cb.try_call(());
-            true
-        } else {
-            false
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(super) struct SubmenuContext {
-    pub id: String,
-    pub open: LocalSignal<bool>,
-    pub level: MenuLevelContext,
-    #[cfg(feature = "overlays")]
-    pub parent_level: Option<MenuLevelContext>,
-    #[cfg(feature = "overlays")]
-    pub trigger_ref: NodeRef,
-    #[cfg(feature = "overlays")]
-    pub trigger_rect: ReadSignal<Option<LayoutRect>>,
-    #[cfg(feature = "overlays")]
-    pub content_ref: NodeRef,
-    #[cfg(feature = "overlays")]
-    pub content_rect: ReadSignal<Option<LayoutRect>>,
+pub(super) struct RegisteredAccessory {
+    pub key: usize,
+    pub node_ref: NodeRef,
+    pub rect: ReadSignal<Option<LayoutRect>>,
+    pub location: CopyProp<AccessoryLocation>,
+    pub edge: CopyProp<AccessoryEdge>,
+    pub alignment: CopyProp<AccessoryAlignment>,
+    pub offset_x: CopyProp<f32>,
+    pub offset_y: CopyProp<f32>,
+    pub interactive: CopyProp<bool>,
 }
 
 #[derive(Clone)]
@@ -256,8 +66,18 @@ pub(super) struct ContextMenuContext {
     pub deferred_entries: LocalSignal<(u32, Vec<DeferredResolution>)>,
     pub deferred_handlers: Rc<RefCell<Vec<(u32, Callback<()>)>>>,
     pub preview_config: CopyProp<Option<PreviewConfig>>,
+    pub trigger_ref: NodeRef,
+    pub trigger_rect: ReadSignal<Option<LayoutRect>>,
     pub preview_node: NodeRef,
-    pub aux_preview_node: NodeRef,
+    pub preview_rect: ReadSignal<Option<LayoutRect>>,
+    pub preview_count: LocalSignal<usize>,
+    pub content_ref: NodeRef,
+    pub content_rect: ReadSignal<Option<LayoutRect>>,
+    pub content_overlay_size: LocalSignal<Option<(f32, f32)>>,
+    pub content_viewport: LocalSignal<Option<(f32, f32)>>,
+    pub next_accessory_key: Rc<Cell<usize>>,
+    pub accessories: LocalSignal<Vec<RegisteredAccessory>>,
+    pub dismiss_revision: LocalSignal<u32>,
     pub content_id: String,
     pub trigger_id: LocalSignal<String>,
     pub return_focus_id: LocalSignal<Option<String>>,
@@ -279,6 +99,110 @@ impl ContextMenuContext {
             self.presentation.get(),
             PresentationMode::Native | PresentationMode::NativePopup
         )
+    }
+
+    pub fn dismiss(&self) {
+        if untrack(|| self.is_native()) {
+            let _ = self.dismiss_revision.try_write(|rev| {
+                *rev = rev.wrapping_add(1).max(1);
+            });
+        } else {
+            self.set_open(false);
+        }
+    }
+
+    pub fn register_preview(&self) {
+        let _ = self.preview_count.try_write(|c| *c = c.saturating_add(1));
+    }
+
+    pub fn unregister_preview(&self) {
+        let _ = self.preview_count.try_write(|c| *c = c.saturating_sub(1));
+    }
+
+    pub fn register_accessory(&self, entry: RegisteredAccessory) {
+        let _ = self.accessories.try_write(|list| {
+            if let Some(existing) = list.iter_mut().find(|a| a.key == entry.key) {
+                *existing = entry;
+            } else {
+                list.push(entry);
+            }
+        });
+    }
+
+    pub fn unregister_accessory(&self, key: usize) {
+        let _ = self.accessories.try_write(|list| {
+            list.retain(|a| a.key != key);
+        });
+    }
+
+    pub fn alloc_accessory_key(&self) -> usize {
+        let next = self.next_accessory_key.get().wrapping_add(1);
+        self.next_accessory_key.set(next);
+        next
+    }
+
+    pub fn compute_custom_layout(&self) -> CustomStackLayout {
+        let menu_size = self
+            .content_rect
+            .get()
+            .filter(|r| r.width > 0.0 && r.height > 0.0)
+            .map(|r| (r.width, r.height))
+            .or_else(|| self.content_overlay_size.get())
+            .unwrap_or(DEFAULT_MENU_SIZE);
+
+        let has_preview = self.preview_count.get() > 0;
+        let preview_size = if has_preview {
+            let measured = self
+                .preview_rect
+                .get()
+                .filter(|r| r.width > 0.0 && r.height > 0.0)
+                .map(|r| (r.width, r.height));
+            let configured = self
+                .preview_config
+                .get()
+                .or_else(|| self.spec.get().and_then(|s| s.preview))
+                .and_then(|p| (p.width > 0.0 && p.height > 0.0).then_some((p.width, p.height)));
+            Some(measured.or(configured).unwrap_or(DEFAULT_PREVIEW_SIZE))
+        } else {
+            None
+        };
+
+        let viewport = self.content_viewport.get().or_else(|| {
+            try_use_trait::<ContainerSize>()
+                .filter(|cs| cs.width > 0.0 && cs.height > 0.0)
+                .map(|cs| (cs.width, cs.height))
+        });
+
+        let registered = self.accessories.get();
+        let acc_inputs: Vec<AccessoryLayoutInput> = registered
+            .iter()
+            .map(|a| {
+                let sz = a
+                    .rect
+                    .get()
+                    .filter(|r| r.width > 0.0 && r.height > 0.0)
+                    .map(|r| (r.width, r.height))
+                    .unwrap_or(DEFAULT_ACCESSORY_SIZE);
+                AccessoryLayoutInput {
+                    key: a.key,
+                    location: a.location.get(),
+                    edge: a.edge.get(),
+                    alignment: a.alignment.get(),
+                    offset_x: a.offset_x.get(),
+                    offset_y: a.offset_y.get(),
+                    size: sz,
+                }
+            })
+            .collect();
+
+        compute_custom_stack(&CustomStackInput {
+            anchor_point: self.anchor_point.get(),
+            trigger_rect: self.trigger_rect.get(),
+            viewport,
+            menu_size,
+            preview_size,
+            accessories: &acc_inputs,
+        })
     }
 
     pub fn restore_focus(&self) {
@@ -461,8 +385,22 @@ impl ContextMenuContext {
         } else if let Some(nid) = preview_node_id {
             spec.preview = Some(PreviewConfig::custom(nid));
         }
-        if spec.auxiliary_preview_node_id.is_none() {
-            spec.auxiliary_preview_node_id = self.aux_preview_node.get();
+        for acc in self.accessories.get() {
+            if spec.accessories.len() >= CONTEXT_MENU_MAX_ACCESSORIES {
+                break;
+            }
+            if let Some(nid) = acc.node_ref.get()
+                && !spec.accessories.iter().any(|existing| existing.node_id == nid)
+            {
+                spec.accessories.push(
+                    MenuAccessory::new(nid)
+                        .location(acc.location.get())
+                        .edge(acc.edge.get())
+                        .alignment(acc.alignment.get())
+                        .offset(acc.offset_x.get(), acc.offset_y.get())
+                        .interactive(acc.interactive.get()),
+                );
+            }
         }
         spec
     }
@@ -503,60 +441,6 @@ pub(super) fn capture_focus_scope() -> Option<LocalSignal<FocusScope>> {
     use_focus_scope()
 }
 
-/// Shared keyboard dispatcher for root [`super::Content`] and nested [`super::SubContent`].
-///
-/// `Escape` is intentionally NOT intercepted here so it flows through the single close-request
-/// path (`[INV:close-request-single-path]`: `OverlayFlags::CLOSE_ON_ESCAPE` + `with_overlay_close`
-/// / `LaidOutScene::close_request_target()` / browser CloseWatcher).
-pub(super) fn handle_menu_keydown(
-    cx: &mut EventCx<'_, ValidatedEvent<'_>>,
-    level: &MenuLevelContext,
-    explicit_item_id: Option<&str>,
-) {
-    let ev = cx.event();
-    if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
-        return;
-    }
-    match ev.key() {
-        key @ ("ArrowUp" | "ArrowDown" | "Home" | "End") => {
-            let key = key.to_owned();
-            cx.stop_propagation();
-            let _ = level.roving.try_write(|r| {
-                let _ = r.handle_key(&key);
-            });
-        }
-        "ArrowRight" => {
-            let target = explicit_item_id
-                .map(str::to_owned)
-                .or_else(|| level.roving.with_untracked(|r| r.active_id().map(str::to_owned)));
-            if let Some(id) = target
-                && level.open_submenu_for(&id)
-            {
-                cx.stop_propagation();
-            }
-        }
-        "ArrowLeft" => {
-            if let Some(close_sub) = level.parent_close_sub {
-                cx.stop_propagation();
-                let _ = close_sub.try_call(());
-            }
-        }
-        k @ ("Enter" | " " | "Space") if !ev.repeat() && (k == "Enter" || !ev.shift()) => {
-            let target = explicit_item_id
-                .map(str::to_owned)
-                .or_else(|| level.roving.with_untracked(|r| r.active_id().map(str::to_owned)));
-            if let Some(id) = target {
-                cx.stop_propagation();
-                if explicit_item_id.is_some() {
-                    level.set_active(&id);
-                }
-                let _ = level.activate_id(&id);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Returns the resolved [`PresentationMode`] for the enclosing [`super::Root`] context menu.
 #[inline]
 pub fn use_context_menu_presentation() -> PresentationMode {
@@ -593,4 +477,18 @@ pub fn resolve_context_menu_deferred(deferred_id: u32, items: Vec<ContextMenuIte
     if let Some(ctx) = try_use_context::<ContextMenuContext>() {
         ctx.resolve_deferred(deferred_id, items);
     }
+}
+
+/// Returns a [`Callback<()>`] that programmatically dismisses the enclosing [`super::Root`]
+/// context menu (bumping `dismiss_revision` in native mode or closing `open` in custom mode).
+///
+/// Intended for interactive [`super::Accessory`] children such as quick-reaction bars.
+#[inline]
+pub fn use_context_menu_dismiss() -> Callback<()> {
+    let ctx = try_use_context::<ContextMenuContext>();
+    Callback::new(move |()| {
+        if let Some(c) = ctx.as_ref() {
+            c.dismiss();
+        }
+    })
 }

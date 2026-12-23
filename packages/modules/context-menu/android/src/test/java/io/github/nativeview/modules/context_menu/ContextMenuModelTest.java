@@ -23,16 +23,36 @@ final class ContextMenuModelTest {
     }
 
     @Test
-    void decodesSpecWithActionSubmenuSeparatorAndDeferred() {
+    void decodesSpecWithAccessoriesActionSubmenuSeparatorAndDeferred() {
         final ByteBuffer buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(ContextMenuModel.WIRE_VERSION);
-        buf.putInt(0); // flags
-        buf.putInt(0); // aux
+        buf.putInt(ContextMenuModel.SPEC_FLAG_HAS_ACCESSORIES); // flags
+        buf.putInt(2); // accessory count
         buf.putInt(0); // pv node
         buf.putFloat(0f);
         buf.putFloat(0f);
         buf.putFloat(-1f);
         buf.putInt(0); // dismiss
+
+        // Accessory 0: preview top center (0, -12), interactive=true
+        buf.putInt(77);
+        buf.putInt(
+                ContextMenuModel.ACCESSORY_LOCATION_PREVIEW
+                        | (ContextMenuModel.ACCESSORY_EDGE_TOP << 8)
+                        | (ContextMenuModel.ACCESSORY_ALIGNMENT_CENTER << 16)
+                        | (1 << 24));
+        buf.putFloat(0f);
+        buf.putFloat(-12f);
+
+        // Accessory 1: menu bottom end (-4, 8), interactive=false
+        buf.putInt(78);
+        buf.putInt(
+                ContextMenuModel.ACCESSORY_LOCATION_MENU
+                        | (ContextMenuModel.ACCESSORY_EDGE_BOTTOM << 8)
+                        | (ContextMenuModel.ACCESSORY_ALIGNMENT_END << 16));
+        buf.putFloat(-4f);
+        buf.putFloat(8f);
+
         putStr(buf, "Actions");
         buf.putInt(3); // 3 top items
 
@@ -56,6 +76,14 @@ final class ContextMenuModelTest {
         final ContextMenuModel.Spec spec = ContextMenuModel.decodeSpec(buf);
         assertNotNull(spec);
         assertEquals("Actions", spec.title);
+        assertEquals(2, spec.accessories.size());
+        assertEquals(77, spec.accessories.get(0).nodeId);
+        assertEquals(ContextMenuModel.ACCESSORY_LOCATION_PREVIEW, spec.accessories.get(0).location);
+        assertEquals(-12f, spec.accessories.get(0).offsetY);
+        assertTrue(spec.accessories.get(0).interactive);
+        assertEquals(78, spec.accessories.get(1).nodeId);
+        assertEquals(ContextMenuModel.ACCESSORY_LOCATION_MENU, spec.accessories.get(1).location);
+        assertEquals(ContextMenuModel.ACCESSORY_ALIGNMENT_END, spec.accessories.get(1).alignment);
         assertEquals(3, spec.items.size());
         assertEquals(42, spec.items.get(0).id);
         assertTrue(spec.items.get(0).isDestructive());
@@ -64,8 +92,15 @@ final class ContextMenuModelTest {
         assertEquals(ContextMenuModel.KIND_DEFERRED, spec.items.get(2).kind);
         assertEquals(7, spec.items.get(2).id);
 
-        // Corrupt version rejected.
-        buf.putInt(0, 99);
+        // Reserved upper bit in packed accessory meta rejected.
+        final int packedOffset = (ContextMenuModel.SPEC_HEADER_WORDS + 1) * 4;
+        final int savedPacked = buf.getInt(packedOffset);
+        buf.putInt(packedOffset, savedPacked | (1 << 25));
+        assertNull(ContextMenuModel.decodeSpec(buf));
+        buf.putInt(packedOffset, savedPacked);
+
+        // Corrupt version rejected (including wire v1).
+        buf.putInt(0, 1);
         assertNull(ContextMenuModel.decodeSpec(buf));
     }
 

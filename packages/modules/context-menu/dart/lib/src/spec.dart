@@ -7,18 +7,23 @@ import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart' show Key64;
 
+import 'accessory.dart';
 import 'nv_context_menu_tables.generated.dart';
 import 'nv_context_menu_wire_policy.generated.dart';
+
+export 'accessory.dart';
 
 const int nvContextMenuWireVersion = NvContextMenuWirePolicy.contextMenuWireVersion;
 const int nvContextMenuMaxItems = NvContextMenuWirePolicy.contextMenuMaxItems;
 const int nvContextMenuMaxDepth = NvContextMenuWirePolicy.contextMenuMaxDepth;
 const int nvContextMenuMaxStrBytes = NvContextMenuWirePolicy.contextMenuMaxStrBytes;
 const int nvContextMenuMaxDeferredEntries = NvContextMenuWirePolicy.contextMenuMaxDeferredEntries;
+const int nvContextMenuMaxAccessories = NvContextMenuWirePolicy.contextMenuMaxAccessories;
+const int nvContextMenuAccessoryWords = NvContextMenuWirePolicy.contextMenuAccessoryWords;
 const int nvContextMenuSpecHeaderWords = NvContextMenuWirePolicy.contextMenuSpecHeaderWords;
 
 const int nvSpecFlagHasPreview = NvContextMenuWirePolicy.contextMenuSpecFlagHasPreview;
-const int nvSpecFlagHasAuxPreview = NvContextMenuWirePolicy.contextMenuSpecFlagHasAuxPreview;
+const int nvSpecFlagHasAccessories = NvContextMenuWirePolicy.contextMenuSpecFlagHasAccessories;
 
 const int nvMenuElementAction = NvContextMenuWirePolicy.contextMenuElementAction;
 const int nvMenuElementSubmenu = NvContextMenuWirePolicy.contextMenuElementSubmenu;
@@ -186,7 +191,7 @@ final class NvContextMenuSpec {
     this.title = '',
     this.items = const <NvContextMenuItem>[],
     this.preview,
-    this.auxiliaryPreviewNodeId,
+    this.accessories = const <NvContextMenuAccessory>[],
   });
 
   static const NvContextMenuSpec empty = NvContextMenuSpec();
@@ -194,18 +199,19 @@ final class NvContextMenuSpec {
   final String title;
   final List<NvContextMenuItem> items;
   final NvContextMenuPreviewConfig? preview;
-  final int? auxiliaryPreviewNodeId;
+  final List<NvContextMenuAccessory> accessories;
 
   @override
   bool operator ==(Object other) =>
       other is NvContextMenuSpec &&
       other.title == title &&
       other.preview == preview &&
-      other.auxiliaryPreviewNodeId == auxiliaryPreviewNodeId &&
+      _listEquals(other.accessories, accessories) &&
       _listEquals(other.items, items);
 
   @override
-  int get hashCode => Object.hash(title, Object.hashAll(items), preview, auxiliaryPreviewNodeId);
+  int get hashCode =>
+      Object.hash(title, Object.hashAll(items), preview, Object.hashAll(accessories));
 }
 
 final class NvContextMenuDeferred {
@@ -266,9 +272,14 @@ abstract final class NvContextMenuCodec {
     final totalWords = bytes.length ~/ 4;
     if (bd.getUint32(0, Endian.little) != nvContextMenuWireVersion) return null;
     final flags = bd.getUint32(4, Endian.little);
-    if ((flags & ~(nvSpecFlagHasPreview | nvSpecFlagHasAuxPreview)) != 0) return null;
-    final auxId = bd.getUint32(8, Endian.little);
-    if ((flags & nvSpecFlagHasAuxPreview) == 0 && auxId != 0) return null;
+    if ((flags & ~(nvSpecFlagHasPreview | nvSpecFlagHasAccessories)) != 0) return null;
+    final accCount = bd.getUint32(8, Endian.little);
+    final hasAcc = (flags & nvSpecFlagHasAccessories) != 0;
+    if (accCount > nvContextMenuMaxAccessories ||
+        (!hasAcc && accCount != 0) ||
+        (hasAcc && accCount == 0)) {
+      return null;
+    }
 
     final pvNode = bd.getUint32(12, Endian.little);
     final pvW = bd.getFloat32(16, Endian.little);
@@ -290,6 +301,39 @@ abstract final class NvContextMenuCodec {
         : null;
 
     final pos = <int>[nvContextMenuSpecHeaderWords];
+    final accWords = accCount * nvContextMenuAccessoryWords;
+    if (pos[0] + accWords + 2 > totalWords) return null;
+    final accessories = <NvContextMenuAccessory>[];
+    for (var i = 0; i < accCount; i++) {
+      final nodeId = bd.getUint32(pos[0] * 4, Endian.little);
+      final packed = bd.getUint32((pos[0] + 1) * 4, Endian.little);
+      final ox = bd.getFloat32((pos[0] + 2) * 4, Endian.little);
+      final oy = bd.getFloat32((pos[0] + 3) * 4, Endian.little);
+      pos[0] += nvContextMenuAccessoryWords;
+      final loc = NvAccessoryLocation.fromWire(packed & 0xFF);
+      final edge = NvAccessoryEdge.fromWire((packed >> 8) & 0xFF);
+      final align = NvAccessoryAlignment.fromWire((packed >> 16) & 0xFF);
+      final interactiveRaw = (packed >> 24) & 0xFF;
+      if (nodeId == 0 ||
+          loc == null ||
+          edge == null ||
+          align == null ||
+          interactiveRaw > 1 ||
+          !ox.isFinite ||
+          !oy.isFinite) {
+        return null;
+      }
+      accessories.add(NvContextMenuAccessory(
+        nodeId: nodeId,
+        location: loc,
+        edge: edge,
+        alignment: align,
+        offsetX: ox,
+        offsetY: oy,
+        interactive: interactiveRaw != 0,
+      ));
+    }
+
     final title = _readStr(bytes, bd, totalWords, pos);
     if (title == null || pos[0] >= totalWords) return null;
     final count = bd.getUint32(pos[0] * 4, Endian.little);
@@ -302,7 +346,7 @@ abstract final class NvContextMenuCodec {
       title: title,
       items: List<NvContextMenuItem>.unmodifiable(items),
       preview: pv,
-      auxiliaryPreviewNodeId: ((flags & nvSpecFlagHasAuxPreview) != 0 && auxId != 0) ? auxId : null,
+      accessories: List<NvContextMenuAccessory>.unmodifiable(accessories),
     );
   }
 
@@ -395,17 +439,30 @@ abstract final class NvContextMenuCodec {
       }
       flags |= nvSpecFlagHasPreview;
     }
-    final aux = spec.auxiliaryPreviewNodeId ?? 0;
-    if (aux != 0) flags |= nvSpecFlagHasAuxPreview;
+    if (spec.accessories.length > nvContextMenuMaxAccessories) return null;
+    for (final acc in spec.accessories) {
+      if (acc.nodeId == 0 || !acc.offsetX.isFinite || !acc.offsetY.isFinite) return null;
+    }
+    if (spec.accessories.isNotEmpty) flags |= nvSpecFlagHasAccessories;
 
     pushU32(nvContextMenuWireVersion);
     pushU32(flags);
-    pushU32(aux);
+    pushU32(spec.accessories.length);
     pushU32(pv.customNodeId);
     pushF32(pv.width);
     pushF32(pv.height);
     pushF32(pv.borderRadius);
     pushU32(pv.commitStyle.index);
+    for (final acc in spec.accessories) {
+      final packed = acc.location.wire |
+          (acc.edge.wire << 8) |
+          (acc.alignment.wire << 16) |
+          ((acc.interactive ? 1 : 0) << 24);
+      pushU32(acc.nodeId);
+      pushU32(packed);
+      pushF32(acc.offsetX);
+      pushF32(acc.offsetY);
+    }
     if (!pushStr(spec.title)) return null;
     pushU32(spec.items.length);
     final total = <int>[0];
