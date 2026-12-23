@@ -4,7 +4,9 @@
 use nativeview_abi::{EventEnum, NvAbi};
 use nativeview_store::WordEnum;
 
-use crate::policy::{SLIDER_FLUID_RUBBER_BAND_COEFF_MILLE, slider_fluid_stretch_limit};
+use crate::policy::{
+    SLIDER_FLUID_RUBBER_BAND_COEFF_MILLE, SLIDER_FLUID_THINNING_MILLE, slider_fluid_stretch_limit,
+};
 
 /// Visual and interaction style of a [`crate::Slider`] node (`nv.slider`).
 ///
@@ -162,7 +164,8 @@ pub fn fluid_track_thickness(
     let t = if active_t.is_finite() { active_t.clamp(0.0, 1.0) } else { 0.0 };
     let sr = if stretch_ratio.is_finite() { stretch_ratio.abs().clamp(0.0, 1.0) } else { 0.0 };
     let base = resting_px + (expanded_px - resting_px) * t;
-    let thickness = (base * (1.0 - 0.14 * sr)).max(1.0);
+    let thinning = SLIDER_FLUID_THINNING_MILLE as f32 / 1000.0;
+    let thickness = (base * (1.0 - thinning * sr)).max(1.0);
     if thickness == 0.0 { 0.0 } else { thickness }
 }
 

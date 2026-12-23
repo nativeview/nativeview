@@ -511,4 +511,43 @@ fn slider_web_fluid_pointer_rubber_band_rtl_vertical_and_apg_keyboard() {
     assert_eq!(fluid_step_for_key(base, "End"), Some(100.0));
     let dis = FluidSliderState { disabled: true, ..base };
     assert_eq!(fluid_step_for_key(dis, "ArrowRight"), None);
+
+    // Fluid CSS drives track transform via `--nv-sf-transform` and centers RTL ticks/neutral marker.
+    assert!(
+        SLIDER_FLUID_PARTS_CSS.contains("transform:var(--nv-sf-transform,none)"),
+        "{SLIDER_FLUID_PARTS_CSS}"
+    );
+    assert!(
+        SLIDER_FLUID_PARTS_CSS.contains(".nv-slider-fluid:dir(rtl) .nv-slf-tick{transform:translate(50%,-50%);}"),
+        "{SLIDER_FLUID_PARTS_CSS}"
+    );
+    assert!(
+        SLIDER_FLUID_PARTS_CSS.contains(".nv-slider-fluid:dir(rtl) .nv-slf-neutral{transform:translateX(50%);}"),
+        "{SLIDER_FLUID_PARTS_CSS}"
+    );
+
+    // Tick rendering is capped to `slider_max_rendered_ticks()` (128).
+    let mut many_html = String::new();
+    write_fluid_inner_html(FluidSliderState { tick_count: 500, ..base }, &mut many_html);
+    assert_eq!(
+        many_html.matches("class=\"nv-slf-tick\"").count(),
+        usize::from(nativeview_slider::policy::slider_max_rendered_ticks())
+    );
+
+    // Non-dividing `snap_to_ticks` step (0..100 with 4 ticks -> 33.3333…) falls back to `step="any"`.
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let non_div_ticks = tx.create();
+    tx.edit::<Slider>(non_div_ticks)
+        .value(0.0)
+        .min(0.0)
+        .max(100.0)
+        .tick_count(4)
+        .snap_to_ticks(true);
+    tx.set_children(NodeId::ROOT, &[non_div_ticks]);
+    tx.commit_into(&mut ChangeSet::default());
+    let mut web = WebBackend::new();
+    register(web.table_registry_mut());
+    let ssr = web.render_ssr(&store);
+    assert!(ssr.html.contains("step=\"any\""), "non-dividing tick step must emit step=any: {}", ssr.html);
 }

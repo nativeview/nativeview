@@ -45,8 +45,12 @@ nativeview_abi::nv_policy! {
     pub const SLIDER_FLUID_RUBBER_BAND_COEFF_MILLE: u16 = 550;
     /// Default maximum nudge displacement in logical px for flanking icons at full edge stretch.
     pub const SLIDER_FLUID_ICON_NUDGE_PX: u16 = 8;
+    /// Default volume-conserving cross-axis thinning ratio in thousandths (`0.14` = 14%) at full edge stretch.
+    pub const SLIDER_FLUID_THINNING_MILLE: u16 = 140;
     /// Default circular tick mark diameter in logical px when `tick_count >= 2`.
     pub const SLIDER_TICK_DIAMETER_PX: u16 = 4;
+    /// Maximum number of individual tick marks rendered per slider track across all platform leaves.
+    pub const SLIDER_MAX_RENDERED_TICKS: u16 = 128;
     /// Default active fill RGBA word (`#2563EB`).
     pub const SLIDER_FILL_RGBA: u64 = 0xFFEB_6325;
     /// Default inactive track rail RGBA word (`#E2E8F0`).
@@ -115,10 +119,22 @@ pub const fn slider_fluid_icon_nudge() -> f32 {
     SLIDER_FLUID_ICON_NUDGE_PX as f32
 }
 
+/// Default volume-conserving fluid cross-axis thinning ratio at full edge stretch (`0.14`).
+#[inline]
+pub const fn slider_fluid_thinning() -> f32 {
+    SLIDER_FLUID_THINNING_MILLE as f32 / 1000.0
+}
+
 /// Default circular tick mark diameter in logical px (`4px`).
 #[inline]
 pub const fn slider_tick_diameter() -> f32 {
     SLIDER_TICK_DIAMETER_PX as f32
+}
+
+/// Maximum number of tick marks rendered per slider track (`128`).
+#[inline]
+pub const fn slider_max_rendered_ticks() -> u16 {
+    SLIDER_MAX_RENDERED_TICKS
 }
 
 /// Default active fill color.

@@ -28,8 +28,8 @@
 use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use nativeview_slider::policy::{
     slider_fill_color, slider_fluid_expanded_thickness, slider_fluid_rest_thickness,
-    slider_rail_thickness, slider_thumb_border_color, slider_thumb_color, slider_thumb_diameter,
-    slider_tick_diameter, slider_track_color,
+    slider_max_rendered_ticks, slider_rail_thickness, slider_thumb_border_color,
+    slider_thumb_color, slider_thumb_diameter, slider_tick_diameter, slider_track_color,
 };
 use nativeview_slider::{
     Slider, SliderStyle, slider_fill_span, slider_fraction, slider_neutral_fraction,
@@ -153,8 +153,9 @@ fn paint_fluid(canvas: &Canvas, paint: &mut Paint, c: &SliderPaintContext) {
         if tick_r > 0.0 {
             let (inactive_col, active_col) = c.tick_colors();
             paint.set_style(PaintStyle::Fill);
-            for i in 0..c.tick_count {
-                let tf = slider_tick_fraction(i, c.tick_count);
+            let count = c.tick_count.min(slider_max_rendered_ticks());
+            for i in 0..count {
+                let tf = slider_tick_fraction(i, count);
                 let on_active =
                     c.fill_end > c.fill_start && tf >= c.fill_start - 1e-4 && tf <= c.fill_end + 1e-4;
                 paint.set_color(if on_active { active_col } else { inactive_col });
@@ -293,8 +294,9 @@ fn paint_default(canvas: &Canvas, paint: &mut Paint, c: &SliderPaintContext) {
             let tick_r = (slider_tick_diameter() * 0.5).min(rail_r.max(1.5));
             let (inactive_col, active_col) = c.tick_colors();
             paint.set_style(PaintStyle::Fill);
-            for i in 0..c.tick_count {
-                let tf = slider_tick_fraction(i, c.tick_count);
+            let count = c.tick_count.min(slider_max_rendered_ticks());
+            for i in 0..count {
+                let tf = slider_tick_fraction(i, count);
                 let on_active =
                     c.fill_end > c.fill_start && tf >= c.fill_start - 1e-4 && tf <= c.fill_end + 1e-4;
                 paint.set_color(if on_active { active_col } else { inactive_col });
@@ -411,8 +413,9 @@ fn paint_default(canvas: &Canvas, paint: &mut Paint, c: &SliderPaintContext) {
             let tick_r = (slider_tick_diameter() * 0.5).min(rail_r.max(1.5));
             let (inactive_col, active_col) = c.tick_colors();
             paint.set_style(PaintStyle::Fill);
-            for i in 0..c.tick_count {
-                let tf = slider_tick_fraction(i, c.tick_count);
+            let count = c.tick_count.min(slider_max_rendered_ticks());
+            for i in 0..count {
+                let tf = slider_tick_fraction(i, count);
                 let on_active =
                     c.fill_end > c.fill_start && tf >= c.fill_start - 1e-4 && tf <= c.fill_end + 1e-4;
                 paint.set_color(if on_active { active_col } else { inactive_col });

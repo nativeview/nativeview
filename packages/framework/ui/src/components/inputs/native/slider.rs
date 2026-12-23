@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use nativeview_abi::num::saturating_f32;
 use nativeview_abi::{ColorRgba, InteractionEvent};
-use nativeview_reactive::{Callback, CopyProp, StoredValue, untrack};
+use nativeview_reactive::{Callback, CopyProp, StoredValue, create_effect, untrack};
 pub use nativeview_slider::{Slider as SliderTable, SliderEvent, SliderStyle, SliderValue};
 use nativeview_slider::policy::{slider_default_length, slider_fluid_stretch_limit};
 use nativeview_slider::{decode_slider_value, quantize_slider_ticks, rubber_band_stretch};
@@ -24,6 +24,7 @@ use nativeview_view::{
 
 use crate::components::control_chrome::use_is_rtl;
 use crate::components::inputs::form_view::use_form_value;
+use crate::components::inputs::slider_fluid::step_by_ticks;
 use crate::components::interactive::{InteractionProps, custom_event_f64};
 use crate::components::pan::{PanPhase, pan_modifier};
 use crate::components::slider_state::{SliderKeyStep, SliderRange, parse_slider_key};
@@ -97,12 +98,12 @@ pub fn NativeSlider(
     let range = CopyProp::from_derived(move || {
         SliderRange::new(min_copy.get(), max_copy.get(), step_copy.get())
     });
-    let current = CopyProp::from_derived(move || {
+    let quantize_input = move |raw: f64| -> f64 {
         let r = range.get();
         let tc = tick_count_copy.get();
         if snap_to_ticks_copy.get() && tc >= 2 {
             f64::from(quantize_slider_ticks(
-                saturating_f32(value_copy.get()),
+                saturating_f32(raw),
                 saturating_f32(r.min()),
                 saturating_f32(r.max()),
                 saturating_f32(r.step().unwrap_or(0.0)),
@@ -110,9 +111,10 @@ pub fn NativeSlider(
                 true,
             ))
         } else {
-            r.quantize(value_copy.get())
+            r.quantize(raw)
         }
-    });
+    };
+    let current = CopyProp::from_derived(move || quantize_input(value_copy.get()));
 
     let mut mods = ModifierList::new();
     let slider_row = Prop::Derived(Box::new(move || {
@@ -144,7 +146,7 @@ pub fn NativeSlider(
         }));
         use_form_value(Some(field_name.clone()), submitted, false, move |draft| {
             if let Ok(v) = draft.trim().parse::<f64>() {
-                let q = untrack(|| range.get().quantize(v));
+                let q = untrack(|| quantize_input(v));
                 if let Some(cb) = on_change {
                     let _ = cb.try_call(q);
                 }
@@ -182,22 +184,6 @@ pub fn NativeSlider(
     let emit_stretch = move |stretch_px: f64| {
         if let Some(cb) = on_stretch {
             let _ = cb.try_call(stretch_px);
-        }
-    };
-    let quantize_input = move |raw: f64| -> f64 {
-        let r = range.get();
-        let tc = tick_count_copy.get();
-        if snap_to_ticks_copy.get() && tc >= 2 {
-            f64::from(quantize_slider_ticks(
-                saturating_f32(raw),
-                saturating_f32(r.min()),
-                saturating_f32(r.max()),
-                saturating_f32(r.step().unwrap_or(0.0)),
-                tc,
-                true,
-            ))
-        } else {
-            r.quantize(raw)
         }
     };
 
@@ -282,6 +268,29 @@ pub fn NativeSlider(
     }
 
     if has_value_handler {
+        let last_stretch = StoredValue::new(0.0f64);
+        if on_stretch.is_some() {
+            create_effect(move || {
+                let is_dis = disabled_copy.get();
+                let is_fluid = style_copy.get() == SliderStyle::Fluid;
+                if (is_dis || !is_fluid) && last_stretch.get().abs() > 1e-4 {
+                    last_stretch.set(0.0);
+                    emit_stretch(0.0);
+                }
+            });
+            node = node.with(TypedEventModifier::<SliderTable> {
+                event: SliderEvent::Stretch,
+                listener: Rc::new(move |cx| {
+                    if let Some(raw) = decode_slider_value(cx.event().payload()[0]) {
+                        let v = f64::from(raw);
+                        if !untrack(|| disabled_copy.get()) || v == 0.0 {
+                            last_stretch.set(v);
+                            emit_stretch(v);
+                        }
+                    }
+                }),
+            });
+        }
         let active = Prop::Derived(Box::new(move || !disabled_copy.get()));
         node = node.when(active, move || {
             let change_mod = TypedEventModifier::<SliderTable> {
@@ -309,24 +318,13 @@ pub fn NativeSlider(
                     }
                 }),
             };
-            let stretch_mod = TypedEventModifier::<SliderTable> {
-                event: SliderEvent::Stretch,
-                listener: Rc::new(move |cx| {
-                    if untrack(|| disabled_copy.get()) {
-                        return;
-                    }
-                    if let Some(raw) = decode_slider_value(cx.event().payload()[0]) {
-                        emit_stretch(f64::from(raw));
-                    }
-                }),
-            };
             let a11y_mod = CustomEventModifier {
                 name: Cow::Borrowed("setnumericvalue"),
                 listener: Rc::new(move |cx| {
                     if !untrack(|| disabled_copy.get())
                         && let Some(v) = custom_event_f64(cx.event())
                     {
-                        let q = untrack(|| range.get().quantize(v));
+                        let q = untrack(|| quantize_input(v));
                         emit_change(q);
                         emit_commit(q);
                     }
@@ -353,8 +351,15 @@ pub fn NativeSlider(
                         let next = untrack(|| {
                             let r = range.get();
                             let cur = current.get();
+                            let tc = tick_count_copy.get();
                             match action {
-                                SliderKeyStep::Steps(d) => r.step_by(cur, d),
+                                SliderKeyStep::Steps(d) => {
+                                    if snap_to_ticks_copy.get() && tc >= 2 {
+                                        step_by_ticks(cur, r.min(), r.max(), tc, d)
+                                    } else {
+                                        r.step_by(cur, d)
+                                    }
+                                }
                                 SliderKeyStep::ToMin => r.min(),
                                 SliderKeyStep::ToMax => r.max(),
                             }
@@ -368,12 +373,10 @@ pub fn NativeSlider(
             let mut list = ModifierList::new();
             list.push(change_mod);
             list.push(commit_mod);
-            list.push(stretch_mod);
             list.push(a11y_mod);
             list.push(key_mod);
             if !is_web {
                 let last_drag = StoredValue::new(None::<f64>);
-                let last_stretch = StoredValue::new(0.0f64);
                 let value_and_stretch_from_pan =
                     move |norm_x: Option<f32>, norm_y: Option<f32>| -> Option<(f64, f64)> {
                         let is_vertical = untrack(|| orientation_copy.get()) == Orientation::Vertical;
@@ -404,6 +407,11 @@ pub fn NativeSlider(
                     };
                 list.push(pan_modifier(move |pan| {
                     if untrack(|| disabled_copy.get()) {
+                        last_drag.set(None);
+                        if last_stretch.get().abs() > 1e-4 {
+                            last_stretch.set(0.0);
+                            emit_stretch(0.0);
+                        }
                         return;
                     }
                     match pan.phase {

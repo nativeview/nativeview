@@ -573,13 +573,19 @@ impl WebTableSystem for SliderWebSystem {
         }
 
         #[cfg(target_arch = "wasm32")]
-        if is_input
-            && (sync_all
-                || watched_only
-                || (dirty_words & (SLIDER_RANGE_MASK | SLIDER_DISABLED_MASK)) != 0)
-            && let Some(el) = ctx.live_element
-        {
-            nativeview_backend_web::sync_dom_control(el, val_str, effective_disabled);
+        if let Some(el) = ctx.live_element {
+            if is_input
+                && (sync_all
+                    || watched_only
+                    || (dirty_words & (SLIDER_RANGE_MASK | SLIDER_DISABLED_MASK)) != 0)
+            {
+                nativeview_backend_web::sync_dom_control(el, val_str, effective_disabled);
+            } else if is_fluid_standalone
+                && effective_disabled
+                && (sync_all || watched_only || (dirty_words & SLIDER_DISABLED_MASK) != 0)
+            {
+                wasm::clear_fluid_live_style(el);
+            }
         }
     }
 

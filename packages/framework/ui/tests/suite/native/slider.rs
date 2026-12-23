@@ -475,3 +475,118 @@ fn fluid_slider_roundtrips_style_ticks_neutral_stretch_and_flanking_nudge() {
     let _lead = h.find("lead-icon");
     let _trail = h.find("trail-icon");
 }
+
+#[test]
+fn slider_snap_to_ticks_keyboard_stepping_and_disabled_stretch_settle() {
+    let stretch_log: Rc<RefCell<Vec<f64>>> = Rc::new(RefCell::new(Vec::new()));
+    let st_in = Rc::clone(&stretch_log);
+
+    let mut h = UiHarness::new(move || {
+        let native_val = LocalSignal::new(50.0f64);
+        let drawn_val = LocalSignal::new(50.0f64);
+        let disabled = LocalSignal::new(false);
+        let pres = LocalSignal::new(nativeview_ui::PresentationPolicy::native());
+        let st = Rc::clone(&st_in);
+
+        let native_sl = NativeSlider::builder()
+            .test_id("tick-native")
+            .value(native_val)
+            .min(0.0)
+            .max(100.0)
+            .step(1.0)
+            .tick_count(5)
+            .snap_to_ticks(true)
+            .style(SliderStyle::Fluid)
+            .disabled(disabled)
+            .on_change(move |v: f64| native_val.set(v))
+            .on_stretch(move |s: f64| st.borrow_mut().push(s))
+            .build();
+
+        let drawn_sl = Slider::builder()
+            .test_id("tick-drawn")
+            .value(drawn_val)
+            .min(0.0)
+            .max(100.0)
+            .step(1.0)
+            .tick_count(5)
+            .snap_to_ticks(true)
+            .style(SliderStyle::Fluid)
+            .presentation(pres)
+            .leading(AnyView::new(nativeview_view::Text("L").test_id("flank-lead")))
+            .trailing(AnyView::new(nativeview_view::Text("R").test_id("flank-trail")))
+            .on_change(move |v: f64| drawn_val.set(v))
+            .build();
+
+        let toggle_dis = nativeview_view::Node::new()
+            .test_id("toggle-tick-dis")
+            .on_press(move |_| disabled.set(!disabled.peek()));
+        let toggle_pres = nativeview_view::Node::new()
+            .test_id("toggle-pres")
+            .on_press(move |_| {
+                pres.set(if pres.peek() == nativeview_ui::PresentationPolicy::native() {
+                    nativeview_ui::PresentationPolicy::custom()
+                } else {
+                    nativeview_ui::PresentationPolicy::native()
+                });
+            });
+
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new((native_sl, drawn_sl, toggle_dis, toggle_pres)))
+            .build()
+    });
+
+    // 1. Keyboard arrows advance by discrete tick indices (0, 25, 50, 75, 100) even when step=1.
+    let native_id = h.find("tick-native");
+    h.keydown("tick-native", "ArrowRight", false);
+    assert_eq!(h.surface.store().try_row::<SliderTable>(native_id).unwrap().value(), 75.0);
+    h.keydown("tick-native", "ArrowLeft", false);
+    assert_eq!(h.surface.store().try_row::<SliderTable>(native_id).unwrap().value(), 50.0);
+    h.keydown("tick-native", "ArrowLeft", false);
+    assert_eq!(h.surface.store().try_row::<SliderTable>(native_id).unwrap().value(), 25.0);
+
+    // AccessKit `setnumericvalue` also snaps to ticks.
+    let mut a11y_ev = EventBatchBuf::new();
+    a11y_ev.push_custom(
+        SurfaceId::ROOT,
+        native_id,
+        TimestampUs(10),
+        "setnumericvalue",
+        &72.0_f64.to_le_bytes(),
+    );
+    let _ = h.dispatch_events(a11y_ev.as_validated());
+    h.render();
+    assert_eq!(h.surface.store().try_row::<SliderTable>(native_id).unwrap().value(), 75.0);
+
+    // 2. Stretch(0.0) settle is emitted when disabled flips true AND when Stretch(0.0) arrives while disabled.
+    let mut st_batch = EventBatchBuf::new();
+    st_batch.push_slider_stretch(SurfaceId::ROOT, native_id, TimestampUs(20), 9.5);
+    let _ = h.dispatch_events(st_batch.as_validated());
+    h.render();
+    assert_eq!(*stretch_log.borrow(), vec![9.5]);
+
+    // Disabling while stretched automatically settles stretch to 0.0.
+    h.press("toggle-tick-dis");
+    assert_eq!(*stretch_log.borrow(), vec![9.5, 0.0]);
+
+    // While disabled, non-zero Stretch is ignored, but Stretch(0.0) settle is still delivered.
+    let mut dis_batch = EventBatchBuf::new();
+    dis_batch.push_slider_stretch(SurfaceId::ROOT, native_id, TimestampUs(30), -8.0);
+    dis_batch.push_slider_stretch(SurfaceId::ROOT, native_id, TimestampUs(40), 0.0);
+    let _ = h.dispatch_events(dis_batch.as_validated());
+    h.render();
+    assert_eq!(*stretch_log.borrow(), vec![9.5, 0.0, 0.0]);
+
+    // 3. Switching presentation from Native -> Drawn preserves flanking slots and drawn tick stepping.
+    let _ = h.find("flank-lead");
+    let _ = h.find("flank-trail");
+    h.press("toggle-pres");
+    let _ = h.find("flank-lead");
+    let _ = h.find("flank-trail");
+    h.keydown("tick-drawn-track", "ArrowRight", false);
+    let track_id = h.find("tick-drawn-track");
+    assert_eq!(
+        h.surface.store().try_row::<Accessibility>(track_id).unwrap().value_now(),
+        Some(75.0)
+    );
+}

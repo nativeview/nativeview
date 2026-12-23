@@ -1,13 +1,11 @@
 //! Fluid capsule slider (`SliderStyle::Fluid`) CSS, SSR/DOM inner HTML, pointer rubber-band
 //! physics, and APG keyboard stepping for `nativeview-slider-web`.
 
-use std::fmt::Write as _;
-
-use nativeview_abi::num::format_f64;
+use nativeview_abi::num::{format_f64, format_f64_fixed};
 use nativeview_slider::policy::{
     SLIDER_DEFAULT_LENGTH_PX, SLIDER_FLUID_EXPANDED_THICKNESS_PX, SLIDER_FLUID_REST_THICKNESS_PX,
     SLIDER_THICKNESS_PX, SLIDER_TICK_DIAMETER_PX, slider_fluid_expanded_thickness,
-    slider_fluid_rest_thickness, slider_fluid_stretch_limit,
+    slider_fluid_rest_thickness, slider_fluid_stretch_limit, slider_max_rendered_ticks,
 };
 use nativeview_slider::{
     SliderRef, fluid_track_thickness, normalize_slider_bounds, quantize_slider_ticks,
@@ -43,7 +41,7 @@ pub const SLIDER_FLUID_PARTS_RULE_KEY: &str = "nv-slider-fluid-parts";
 /// `@layer nv-base` CSS rules styling the fluid capsule track, active fill, tick dots, neutral
 /// marker, press-expansion spring transition, and focus ring (strictly below `@layer nv-s`).
 pub const SLIDER_FLUID_PARTS_CSS: &str = "@layer nv-base{\
-.nv-slider-fluid>.nv-slf-track{position:relative;overflow:hidden;border-radius:9999px;background:color-mix(in srgb,CanvasText 14%,transparent);pointer-events:none;transform:var(--nv-sf-tf,none);transition:height 220ms cubic-bezier(0.22,1.2,0.36,1),width 220ms cubic-bezier(0.22,1.2,0.36,1),transform 220ms cubic-bezier(0.22,1.2,0.36,1);will-change:transform;}\
+.nv-slider-fluid>.nv-slf-track{position:relative;overflow:hidden;border-radius:9999px;background:color-mix(in srgb,CanvasText 14%,transparent);pointer-events:none;transform:var(--nv-sf-transform,none);transition:height 220ms cubic-bezier(0.22,1.2,0.36,1),width 220ms cubic-bezier(0.22,1.2,0.36,1),transform 220ms cubic-bezier(0.22,1.2,0.36,1);will-change:transform;}\
 .nv-slider-fluid-h>.nv-slf-track{width:100%;height:var(--nv-sf-thick,7px);}\
 .nv-slider-fluid-h[data-nv-slider-active=\"true\"]>.nv-slf-track,.nv-slider-fluid-h:active:not([data-nv-slider-disabled=\"true\"])>.nv-slf-track{height:var(--nv-sf-thick,14px);}\
 .nv-slider-fluid-v>.nv-slf-track{height:100%;width:var(--nv-sf-thick,7px);}\
@@ -53,13 +51,13 @@ pub const SLIDER_FLUID_PARTS_CSS: &str = "@layer nv-base{\
 .nv-slider-fluid .nv-slf-fill{position:absolute;inset-block:0;background:var(--nv-slider-tint,#2563eb);pointer-events:none;}\
 .nv-slider-fluid-v .nv-slf-fill{inset-inline:0;inset-block:auto;}\
 .nv-slider-fluid .nv-slf-tick{position:absolute;width:4px;height:4px;border-radius:9999px;top:50%;transform:translate(-50%,-50%);background:color-mix(in srgb,CanvasText 38%,transparent);pointer-events:none;}\
+.nv-slider-fluid:dir(rtl) .nv-slf-tick{transform:translate(50%,-50%);}\
 .nv-slider-fluid-v .nv-slf-tick{left:50%;top:auto;transform:translate(-50%,50%);}\
 .nv-slider-fluid .nv-slf-tick[data-active=\"true\"]{background:rgba(255,255,255,0.82);}\
 .nv-slider-fluid .nv-slf-neutral{position:absolute;top:0;bottom:0;width:2px;transform:translateX(-50%);background:color-mix(in srgb,CanvasText 45%,transparent);pointer-events:none;}\
+.nv-slider-fluid:dir(rtl) .nv-slf-neutral{transform:translateX(50%);}\
 .nv-slider-fluid-v .nv-slf-neutral{left:0;right:0;top:auto;bottom:auto;height:2px;width:auto;transform:translateY(50%);}\
 }";
-
-const MAX_RENDERED_TICKS: u16 = 128;
 
 /// Tracked Rust-committed state for a standalone fluid slider node (`SliderStyle::Fluid`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -111,7 +109,7 @@ pub fn write_fluid_inner_html(state: FluidSliderState, out: &mut String) {
     out.push_str("\"></div>");
 
     if state.tick_count >= 2 {
-        let count = state.tick_count.min(MAX_RENDERED_TICKS);
+        let count = state.tick_count.min(slider_max_rendered_ticks());
         for i in 0..count {
             let tf = slider_tick_fraction(i, count);
             let on_active = span > 0.0 && tf >= fill_start - 1e-4 && tf <= fill_end + 1e-4;
@@ -192,21 +190,46 @@ pub fn fluid_pointer_sample(
     (value, stretch, thick)
 }
 
-/// Computes the CSS `transform` value for a rubber-banding fluid capsule track (empty when settled).
-pub fn fluid_track_transform_css(state: FluidSliderState, stretch_px: f32, track_len_px: f32) -> String {
+/// Formats the CSS `transform` value for a rubber-banding fluid capsule track into a caller-owned
+/// stack buffer with zero heap allocation (empty slice when settled).
+pub(crate) fn format_fluid_track_transform_css<'a>(
+    buf: &'a mut [u8; 64],
+    state: FluidSliderState,
+    stretch_px: f32,
+    track_len_px: f32,
+) -> &'a str {
     if !stretch_px.is_finite() || stretch_px.abs() <= 1e-3 {
-        return String::new();
+        return "";
     }
     let len = track_len_px.max(1.0);
     let scale = 1.0 + stretch_px.abs() / len;
-    let mut out = String::with_capacity(48);
-    if state.vertical {
-        let _ = write!(out, "translateY({:.2}px) scaleY({:.4})", -stretch_px * 0.5, scale);
+    let mut n1 = [0u8; 24];
+    let mut n2 = [0u8; 24];
+    let (prefix, mid, delta) = if state.vertical {
+        (&b"translateY("[..], &b"px) scaleY("[..], -stretch_px * 0.5)
     } else {
         let dx = if state.is_rtl { -stretch_px } else { stretch_px } * 0.5;
-        let _ = write!(out, "translateX({dx:.2}px) scaleX({scale:.4})");
+        (&b"translateX("[..], &b"px) scaleX("[..], dx)
+    };
+    let d_str = format_f64_fixed(&mut n1, f64::from(delta), 2);
+    let s_str = format_f64_fixed(&mut n2, f64::from(scale), 4);
+    let mut pos = 0usize;
+    for chunk in [prefix, d_str.as_bytes(), mid, s_str.as_bytes(), b")"] {
+        let end = pos + chunk.len();
+        if end > buf.len() {
+            return "";
+        }
+        buf[pos..end].copy_from_slice(chunk);
+        pos = end;
     }
-    out
+    // SAFETY: all written chunks are pure ASCII.
+    unsafe { core::str::from_utf8_unchecked(&buf[..pos]) }
+}
+
+/// Computes the CSS `transform` value for a rubber-banding fluid capsule track (empty when settled).
+pub fn fluid_track_transform_css(state: FluidSliderState, stretch_px: f32, track_len_px: f32) -> String {
+    let mut buf = [0u8; 64];
+    format_fluid_track_transform_css(&mut buf, state, stretch_px, track_len_px).to_owned()
 }
 
 /// Computes the next quantized value for an APG slider keyboard navigation key on a fluid slider.
@@ -261,20 +284,31 @@ pub(crate) fn resolve_range(row: &SliderRef<'_>) -> (f32, f32, Option<f32>, f32)
     } else {
         lo
     };
-    let step = if row.snap_to_ticks() && row.tick_count() >= 2 && hi > lo {
-        let ts = ((f64::from(hi) - f64::from(lo)) / f64::from(row.tick_count() - 1)) as f32;
-        (ts.is_finite() && ts > 0.0).then_some(ts)
+    let span = f64::from(hi) - f64::from(lo);
+    let raw_step = if row.snap_to_ticks() && row.tick_count() >= 2 && hi > lo {
+        let intervals = f64::from(row.tick_count() - 1);
+        let ts = (span / intervals) as f32;
+        if ts.is_finite() && ts > 0.0 {
+            let rounded = (f64::from(ts) * 10_000.0).round() / 10_000.0;
+            if (rounded * intervals - span).abs() <= 1e-7 * span.abs().max(1.0) {
+                ts
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        }
     } else {
-        let raw_step = row.step();
-        // Emit `step="any"` when continuous OR when `step` does not evenly divide `hi - lo` so
-        // `max` remains reachable on HTML `<input type="range">` (matching `quantize_slider_value`).
-        (raw_step.is_finite() && raw_step > 0.0 && hi > lo)
-            .then_some(raw_step)
-            .filter(|&s| {
-                let count = (f64::from(hi) - f64::from(lo)) / f64::from(s);
-                count.is_finite() && (count - count.round()).abs() <= 1e-4 * count.abs().max(1.0)
-            })
+        row.step()
     };
+    // Emit `step="any"` when continuous OR when `step` does not evenly divide `hi - lo` so
+    // `max` remains reachable on HTML `<input type="range">` (matching `quantize_slider_value`).
+    let step = (raw_step.is_finite() && raw_step > 0.0 && hi > lo)
+        .then_some(raw_step)
+        .filter(|&s| {
+            let count = span / f64::from(s);
+            count.is_finite() && (count - count.round()).abs() <= 1e-4 * count.abs().max(1.0)
+        });
     (lo, hi, step, val)
 }
 

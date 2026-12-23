@@ -481,4 +481,37 @@ fn slider_skia_bidirectional_neutral_fill_and_ticks_zero_alloc() {
         tick_dot.0 < plain_track.0 - 20,
         "tick dot at 75% darker than inactive track: dot={tick_dot:?} track={plain_track:?}"
     );
+
+    // Huge tick_count is capped to `slider_max_rendered_ticks()` (128) and stays 0-alloc.
+    let mut tx2 = store.tx();
+    let many_ticks_fluid = tx2.create();
+    let many_ticks_default = tx2.create();
+    tx2.edit::<Slider>(many_ticks_fluid)
+        .value(50.0)
+        .tick_count(u16::MAX)
+        .style(SliderStyle::Fluid);
+    tx2.edit::<Slider>(many_ticks_default)
+        .value(50.0)
+        .tick_count(u16::MAX);
+    tx2.set_children(
+        NodeId::ROOT,
+        &[fluid_neutral, default_neutral, fluid_ticks, many_ticks_fluid, many_ticks_default],
+    );
+    tx2.commit_into(&mut ChangeSet::default());
+
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    let (drew_mf, allocs_mf) = nativeview_test_support::count_allocs(|| {
+        SliderSkiaSystem.paint(&store, many_ticks_fluid, &target)
+    });
+    assert!(drew_mf);
+    assert_eq!(allocs_mf, 0);
+
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    let (drew_md, allocs_md) = nativeview_test_support::count_allocs(|| {
+        SliderSkiaSystem.paint(&store, many_ticks_default, &target)
+    });
+    assert!(drew_md);
+    assert_eq!(allocs_md, 0);
 }
