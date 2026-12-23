@@ -3,12 +3,29 @@
 # seeds this worktree's own cargo target dir so its first build is mostly "Fresh", regenerates the
 # gitignored ABI files (the workspace does not build without them) and gives the unchanged ones the
 # seed's mtime. `scripts/worktree-setup.sh save` stores the current worktree's finished, clean debug
-# build as the seed (docs/iteration-speed.md). The seed tool (`nv-repo seed`) builds into a target
-# dir of its own: building it into this worktree's target before the restore would defeat the seed.
+# build as the seed; `scripts/worktree-setup.sh refresh` does that for the current `origin/main` in a
+# checkout of its own, for a nightly job (docs/iteration-speed.md). The seed tool (`nv-repo seed`)
+# builds into a target dir of its own: building it into this worktree's target before the restore
+# would defeat the seed.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=scripts/lib/cargo.sh
 source "scripts/lib/cargo.sh"
+if [ "${1:-}" = refresh ]; then
+  # A dedicated checkout, so no agent's edits reach the seed and its own target stays warm.
+  checkout="${NV_SEED_WORKTREE:-$HOME/.cache/native-view-engine/seed-worktree}"
+  git fetch --quiet origin main
+  [ -e "$checkout/.git" ] || git worktree add --quiet --detach "$checkout" origin/main
+  git -C "$checkout" checkout --quiet --detach origin/main
+  cd "$checkout"
+  nv_cargo run --locked -p nativeview-xtask -- codegen abi
+  nv_cargo run --locked -p nativeview-xtask -- codegen specs
+  # One crate that does not compile on main must not cost every worktree its seed: cargo records no
+  # fingerprint for a failed unit, so the rest is still exact.
+  nv_cargo test --locked --workspace --no-run --no-fail-fast ||
+    echo "worktree-seed: main does not build completely; saving what does" >&2
+  exec scripts/worktree-setup.sh save
+fi
 tool_target="${NV_REPO_TOOL_TARGET:-$HOME/.cache/native-view-engine/repo-tool-target}"
 CARGO_TARGET_DIR="$tool_target" nv_cargo build --locked --quiet -p nativeview-repo-tools
 seed() { "$tool_target/debug/nv-repo" seed "$@"; }

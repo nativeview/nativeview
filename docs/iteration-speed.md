@@ -62,9 +62,10 @@ A new worktree starts with an empty `target/`, and the first `cargo test --works
 ```bash
 scripts/worktree-setup.sh          # new worktree: restore seed, `codegen abi`, sync generated-file mtimes
 scripts/worktree-setup.sh save     # after a finished build of a CLEAN worktree: store it as the seed
+scripts/worktree-setup.sh refresh  # build origin/main in a checkout of its own and store that (nightly job)
 ```
 
-The seed lives in `~/.cache/native-view-engine/target-seed` (override: `NV_TARGET_SEED_DIR`) and holds `debug/{.fingerprint,build,deps}` plus the uplifted top-level files, never `incremental/`. Restore uses APFS clones (`cp -c -R -p`, 25 GB in ~45-65 s, no extra disk until written) into the worktree's *own* target dir, so the "never share a target dir" rule still holds.
+The seed lives in `~/.cache/native-view-engine/target-seed` (override: `NV_TARGET_SEED_DIR`) and holds `debug/build` (every unit with its fingerprint) plus the uplifted top-level files, never `incremental/`. Restore uses APFS clones (`cp -c -R -p`, 25 GB in ~45-65 s, no extra disk until written) into the worktree's *own* target dir, so the "never share a target dir" rule still holds.
 
 Why it is exact (`cargo repo seed`, [seed.rs](../packages/tools/repo-tools/src/dev/seed.rs)):
 
