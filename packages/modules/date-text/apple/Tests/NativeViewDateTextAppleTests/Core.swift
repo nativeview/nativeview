@@ -289,12 +289,24 @@ final class NativeViewDateTextAppleTests: XCTestCase {
             NvDateTextModel(startEpochS: .min, targetEpochS: .max, mode: .boundedCountdown, fallback: "OOB"),
         ]
         for model in models {
-            let renderer = ImageRenderer(content: NvDateTextView(model: model))
+            let renderer = ImageRenderer(content: NvDateText(model: model))
             renderer.scale = 1
             let image = try XCTUnwrap(renderer.cgImage, "failed to render DateText mode \(model.mode)")
             XCTAssertGreaterThan(image.width, 0)
             XCTAssertGreaterThan(image.height, 0)
         }
+
+        // Standalone NvDateText direct initializers (epoch s, epoch ms, generated Row).
+        let direct = NvDateText(targetEpochMs: 1_095_000, startEpochMs: 1_000_000, mode: .boundedCountdown, fallback: "0:00")
+        XCTAssertEqual(direct.model.startEpochS, 1_000)
+        XCTAssertEqual(direct.model.targetEpochS, 1_095)
+        XCTAssertTrue(direct.model.isTimeVarying)
+        XCTAssertEqual(direct.model.formattedText(at: 1_030), "1:05")
+
+        let row = NvDateTextTables.DateText.Row(startEpochS: 0, targetEpochS: 1_709_215_509, mode: NvDateTextTables.Values.DateTextMode.date.rawValue)
+        let fromRow = NvDateText(row: row)
+        XCTAssertFalse(fromRow.model.isTimeVarying)
+        XCTAssertEqual(fromRow.model.formattedText(at: 0), "2024-02-29")
     }
     #endif
 }

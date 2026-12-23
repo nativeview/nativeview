@@ -279,6 +279,31 @@ struct DateTextEntry {
     return time_varying(start_epoch_s, target_epoch_s, mode, fallback);
   }
 
+  /// Formats this entry at `now_epoch_s` into an owned `std::string`.
+  [[nodiscard]] std::string format_at(int64_t now_epoch_s) const {
+    char buf[64]{};
+    const std::string_view sv =
+        resolve_view(start_epoch_s, target_epoch_s, mode, fallback, now_epoch_s, buf);
+    return std::string(sv);
+  }
+
+  /// Constructs a standalone `DateTextEntry` from Unix epoch milliseconds (floor-divided to seconds).
+  [[nodiscard]] static DateTextEntry from_epoch_ms(int64_t start_epoch_ms, int64_t target_epoch_ms,
+                                                   DateTextMode mode = DateTextMode::Timer,
+                                                   std::string fallback = {}) {
+    const auto floor_div_1000 = [](int64_t ms) noexcept -> int64_t {
+      const int64_t q = ms / 1000;
+      const int64_t r = ms % 1000;
+      return r < 0 ? (q - 1) : q;
+    };
+    DateTextEntry e{};
+    e.start_epoch_s = floor_div_1000(start_epoch_ms);
+    e.target_epoch_s = floor_div_1000(target_epoch_ms);
+    e.mode = mode;
+    e.fallback = std::move(fallback);
+    return e;
+  }
+
   [[nodiscard]] bool operator==(const DateTextEntry& o) const noexcept {
     return start_epoch_s == o.start_epoch_s && target_epoch_s == o.target_epoch_s && mode == o.mode &&
            fallback == o.fallback && std::bit_cast<uint32_t>(font_size) == std::bit_cast<uint32_t>(o.font_size) &&
@@ -314,13 +339,15 @@ class DateTextPaintState {
         drop_owner(nid);
         continue;
       }
+      const NvDateTextRow decoded = nv_decode_date_text_row(table, *row);
       DateTextEntry next{};
-      next.start_epoch_s = table.i64(*row, NV_TABLE_DATE_TEXT_START_EPOCH_S).value_or(0);
-      next.target_epoch_s = table.i64(*row, NV_TABLE_DATE_TEXT_TARGET_EPOCH_S).value_or(0);
-      const uint32_t raw_mode = table.enum_value(*row, NV_TABLE_DATE_TEXT_MODE).value_or(0u);
-      next.mode = raw_mode <= NV_DATE_TEXT_MODE_OFFSET ? static_cast<DateTextMode>(raw_mode) : DateTextMode::Timer;
-      if (const auto span = table.str(*row, NV_TABLE_DATE_TEXT_FALLBACK); span && span->len > 0u) {
-        if (const auto sv = scene.text(span->offset, span->len)) next.fallback.assign(sv->begin(), sv->end());
+      next.start_epoch_s = decoded.start_epoch_s;
+      next.target_epoch_s = decoded.target_epoch_s;
+      next.mode = decoded.mode <= NV_DATE_TEXT_MODE_OFFSET ? static_cast<DateTextMode>(decoded.mode) : DateTextMode::Timer;
+      if (decoded.fallback_len > 0u) {
+        if (const auto sv = scene.text(decoded.fallback_offset, decoded.fallback_len)) {
+          next.fallback.assign(sv->begin(), sv->end());
+        }
       }
       const host::TextStyle ts = host::resolve_inherited_text_style(scene, tables.typography, idx);
       next.font_size = ts.font_size;

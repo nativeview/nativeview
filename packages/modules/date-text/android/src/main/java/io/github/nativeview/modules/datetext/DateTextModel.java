@@ -130,6 +130,21 @@ public final class DateTextModel {
         this.fallback = fallback == null ? "" : fallback;
     }
 
+    /** Creates a model from Unix epoch milliseconds (floor-divided to whole seconds). */
+    public static DateTextModel fromEpochMs(long startEpochMs, long targetEpochMs, Mode mode, String fallback) {
+        return new DateTextModel(
+                Math.floorDiv(startEpochMs, 1000L),
+                Math.floorDiv(targetEpochMs, 1000L),
+                mode,
+                fallback);
+    }
+
+    /** Creates a model from a generated {@link NvDateTextTables.DateText.Row} and resolved fallback text. */
+    public static DateTextModel fromRow(NvDateTextTables.DateText.Row row, String fallback) {
+        Objects.requireNonNull(row, "row");
+        return new DateTextModel(row.startEpochS, row.targetEpochS, Mode.fromWire(row.mode), fallback);
+    }
+
     public long startEpochS() {
         return startEpochS;
     }
@@ -350,11 +365,11 @@ public final class DateTextModel {
         }
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
-        final long startS = table.i64(row, NvDateTextTables.DateText.START_EPOCH_S);
-        final long targetS = table.i64(row, NvDateTextTables.DateText.TARGET_EPOCH_S);
-        final Mode mode = Mode.fromWire(table.u32(row, NvDateTextTables.DateText.MODE));
-        final String fallback = reader.text(table, row, NvDateTextTables.DateText.FALLBACK);
-        return new DateTextModel(startS, targetS, mode, fallback);
+        final NvDateTextTables.DateText.Row decoded = NvDateTextTables.DateText.Row.decode(table, row);
+        final String fallback = decoded.fallbackLen > 0
+                ? reader.text(table, row, NvDateTextTables.DateText.FALLBACK)
+                : "";
+        return fromRow(decoded, fallback);
     }
 
     private Presentation chronometerOrStatic(

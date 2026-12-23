@@ -1,12 +1,48 @@
 #if canImport(SwiftUI)
 import SwiftUI
 
-/// Concrete SwiftUI OS-live ticking text renderer for a decoded `NvDateTextModel` (zero `AnyView`).
-public struct NvDateTextView: View {
+/// Standalone SwiftUI OS-live ticking date/countdown/timer component (zero `NvSurfaceController` or `AnyView` required).
+public struct NvDateText: View {
     public nonisolated let model: NvDateTextModel
 
+    /// Creates a standalone `NvDateText` directly from Unix epoch seconds.
+    public nonisolated init(
+        targetEpochS: Int64 = 0,
+        startEpochS: Int64 = 0,
+        mode: NvDateTextTables.Values.DateTextMode = .timer,
+        fallback: String = ""
+    ) {
+        self.model = NvDateTextModel(
+            startEpochS: startEpochS,
+            targetEpochS: targetEpochS,
+            mode: mode,
+            fallback: fallback
+        )
+    }
+
+    /// Creates a standalone `NvDateText` directly from Unix epoch milliseconds.
+    public nonisolated init(
+        targetEpochMs: Int64,
+        startEpochMs: Int64 = 0,
+        mode: NvDateTextTables.Values.DateTextMode = .timer,
+        fallback: String = ""
+    ) {
+        self.model = NvDateTextModel(
+            startEpochMs: startEpochMs,
+            targetEpochMs: targetEpochMs,
+            mode: mode,
+            fallback: fallback
+        )
+    }
+
+    /// Creates an `NvDateText` from a decoded `NvDateTextModel`.
     public nonisolated init(model: NvDateTextModel) {
         self.model = model
+    }
+
+    /// Creates an `NvDateText` from a generated `NvDateTextTables.DateText.Row`.
+    public nonisolated init(row: NvDateTextTables.DateText.Row, fallback: String = "") {
+        self.model = NvDateTextModel(row: row, fallback: fallback)
     }
 
     public var body: some View {
@@ -37,4 +73,7 @@ public struct NvDateTextView: View {
         }
     }
 }
+
+/// Alias for `NvDateText` retained for WidgetKit / showcase call sites.
+public typealias NvDateTextView = NvDateText
 #endif

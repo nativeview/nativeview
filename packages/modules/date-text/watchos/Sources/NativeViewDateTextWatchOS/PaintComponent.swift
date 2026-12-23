@@ -23,14 +23,7 @@ public final class NvDateTextPaintComponent: NvSwiftUIPaintComponent, Sendable {
                   table: table, row: rowIndex, resolveText: { tables.scene.text($0) }
               )
         else { return false }
-        switch model.mode {
-        case .timer, .boundedCountdown:
-            return model.targetEpochS != 0 || model.startEpochS != 0
-        case .relative, .offset:
-            return model.targetEpochS != 0 || model.fallback.isEmpty
-        case .time, .date:
-            return false
-        }
+        return model.isTimeVarying
     }
 
     public func paint(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {
