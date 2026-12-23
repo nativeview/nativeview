@@ -14,6 +14,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Swift,
             path: "packages/modules/http/apple/Sources/NativeViewHttpDirect/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::Kotlin,
+            path: "packages/modules/http/android/src/main/kotlin/io/github/nativeview/http/",
+        },
     ];
     /// Maximum HTTP 3xx redirect hops followed per request (`5`).
     pub const MAX_REDIRECTS: u32 = 5;

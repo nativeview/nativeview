@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nativeview-http` v2 Phase 3: Android `PlatformEngine`
+
+- **OkHttp engine (`packages/modules/http/android/`)**: `HttpClient(PlatformEngine.get(context))` runs every `HttpSpec` method on OkHttp with HTTP/2, isolated sessions (TLS versions, SPKI pins, extra CAs, `AndroidKeyStore` / PKCS#12 / PEM identities, proxies, cache policies, cookies including the `WebView` store, W3C trace headers), credit-gated streams, FIFO pushed uploads, 401/407 challenges (Basic and Digest), and per-request metrics. Settings it cannot enforce fail `create_session` with `Unsupported`.
+- **Transfers**: downloads write a partial file and move it into place atomically, check SHA-256 while streaming, and resume with `Range` / `If-Range` only when a strong validator proves the bytes still match.
+- **Background transfers**: a `CoroutineWorker` with network, charging, and start-time constraints and an optional progress notification. A journal in app-private storage lets a transfer finish in a new process and stay visible in `list_transfers` until it is acknowledged.
+
+---
+
 ## Anti-Slop Mechanical Guards (`packages/tools/arch-invariants`)
 
 - **`[INV:module-foreign-leaf-thin]`**: every directory of a module is a leaf capped at 250 production non-Rust LOC (`gtk/`, `qt/`, `compose/`, `js/`, `watchos/`, shader files and directories added later included); an unclassified file extension fails.

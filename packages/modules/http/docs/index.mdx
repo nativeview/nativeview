@@ -86,6 +86,7 @@ With `https` enabled, Android uses the installed system CA files. On iOS, Securi
 | Platform / Host | Crate or Leaf | Notes |
 | :--- | :--- | :--- |
 | **macOS, iOS, Windows, Linux, Android** | `nativeview-http` (`HttpClient`, `DirectHttpEngine`) | Shared Rust HTTP/1.1 + optional `rustls` client with off-UI worker pool and generated Direct-FFI bindings. |
+| **Android (`PlatformEngine`)** | `nativeview-http-android` (`packages/modules/http/android`) | OkHttp engine with HTTP/2, streaming, resumable transfers, and background transfers through `WorkManager`. |
 | **Web (WASM / Browser)** | `nativeview-http-browser` (`packages/modules/http/web`) | Browser `fetch()` executor with `AbortController` timeouts, cancellation, and streaming `ReadableStream` byte caps. |
 
 ## Testing

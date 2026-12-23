@@ -119,6 +119,41 @@ Every outbound request enforces the same safety limits across native and Web hos
 | **Streaming size cap** | Enforces `max_response_bytes` (hard cap `16 MiB`; `0` selects the default cap) on raw wire bytes and while streaming `br`, `gzip`, and `deflate` decompression. |
 | **Timeouts & cancellation** | Setting `timeout_ms` to `0` applies the default request timeout; cancelling an in-flight call aborts the active socket or browser `AbortController`. |
 
+<LangOnly lang="kotlin">
+
+## The Android Platform Engine
+
+`HttpClient()` uses the built-in Rust client. To send requests through OkHttp instead, pass `PlatformEngine` to the client. It uses Android's trust store, network security configuration, and system proxy, and supports HTTP/2:
+
+```kotlin file=../android/src/test/kotlin/io/github/nativeview/http/GuideExampleTest.kt region=platform-engine
+```
+
+`PlatformEngine` does not filter target addresses. `createSession` fails with `Unsupported` when a session asks for an SSRF policy or for any other setting the engine cannot enforce.
+
+### Transfers That Outlive the App
+
+A download with `HttpTransferMode.Background` runs through `WorkManager`. It waits until the network and charging requirements are met, continues after the app is closed, and resumes a partial file when the server supports it:
+
+```kotlin file=../android/src/test/kotlin/io/github/nativeview/http/GuideExampleTest.kt region=background-download
+```
+
+- With a `notificationTitle`, the transfer runs as a foreground service with a progress notification. Android 13 and later show it only after the user has granted `POST_NOTIFICATIONS`.
+- URLs, headers, and session settings are stored in app-private storage that is excluded from backups, because the transfer may continue in a new process.
+- Client identities for background transfers have to come from `AndroidKeyStore`.
+- A `POST` upload that loses its connection after the whole body was sent fails instead of being sent twice.
+
+### Limits on Android
+
+| Feature | Behavior |
+| :--- | :--- |
+| HTTP/3 | Not available. |
+| TLS 1.3 as the minimum version | Needs Android 10. |
+| SOCKS proxies | Supported without credentials. |
+| Shared `WebView` cookies | Names and values only, because Android does not expose the other attributes. |
+| Uploads | Can be cancelled but not paused. |
+
+</LangOnly>
+
 ## Error Codes
 
 HTTP requests report failures using a shared status code across platforms:
