@@ -18,6 +18,9 @@ use super::{OptTextProp, TextProp};
 /// Converts strings, `Option<String>` (the **sole** `Option<_>` impl so bare `None` infers
 /// cleanly), reactive string handles, or closures into [`OptTextProp`].
 pub trait IntoOptTextProp<M> {
+    /// Compile-time staticity witness (`true` only for static string values and `Option<String>`).
+    const IS_STATIC: bool = false;
+
     /// Converts `self` into an optional [`OptTextProp`].
     fn into_opt_text_prop(self) -> OptTextProp;
 
@@ -59,6 +62,8 @@ impl IntoOptTextProp<TextPropToOptMarker> for TextProp {
 
 /// Sole `Option<_>` impl for [`IntoOptTextProp`] so bare `None` infers without annotations.
 impl IntoOptTextProp<OptStaticMarker> for Option<String> {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
         OptTextProp::Static(self.map(Cow::Owned))
@@ -71,6 +76,8 @@ impl IntoOptTextProp<OptStaticMarker> for Option<String> {
 }
 
 impl IntoOptTextProp<StaticStrMarker> for &'static str {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
         OptTextProp::Static(Some(Cow::Borrowed(self)))
@@ -83,6 +90,8 @@ impl IntoOptTextProp<StaticStrMarker> for &'static str {
 }
 
 impl IntoOptTextProp<OwnedStringMarker> for String {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
         OptTextProp::Static(Some(Cow::Owned(self)))
@@ -95,6 +104,8 @@ impl IntoOptTextProp<OwnedStringMarker> for String {
 }
 
 impl IntoOptTextProp<CowStrMarker> for Cow<'static, str> {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
         OptTextProp::Static(Some(self))

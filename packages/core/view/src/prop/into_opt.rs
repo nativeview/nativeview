@@ -19,6 +19,9 @@ use super::{IntoProp, OptProp};
 ///
 /// `Option<T>` is the **sole** `Option<_>` impl so bare `None` infers cleanly.
 pub trait IntoOptProp<T: 'static, M> {
+    /// Compile-time staticity witness (`true` only for bare `T` and `Option<T>` values).
+    const IS_STATIC: bool = false;
+
     /// Converts `self` into an optional [`OptProp<T>`].
     fn into_opt_prop(self) -> OptProp<T>;
 
@@ -53,6 +56,8 @@ impl<T: 'static> IntoOptProp<T, IdentityMarker> for OptProp<T> {
 }
 
 impl<T: 'static> IntoOptProp<T, OptStaticMarker> for Option<T> {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn into_opt_prop(self) -> OptProp<T> {
         OptProp::Static(self)
@@ -73,6 +78,8 @@ impl<T: 'static> IntoOptProp<T, OptStaticMarker> for Option<T> {
 }
 
 impl<T: 'static> IntoOptProp<T, StaticMarker> for T {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn into_opt_prop(self) -> OptProp<T> {
         OptProp::Static(Some(self))

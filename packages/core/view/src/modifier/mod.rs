@@ -23,6 +23,10 @@ pub use drag_scroll::{DragProps, ScrollProps};
 /// Attaches word tables, reactive bindings, listeners, or side-table metadata onto a mounted
 /// [`NodeId`].
 pub trait Modifier: Sized {
+    /// Compile-time staticity witness (`true` only when this modifier attaches purely static
+    /// table data with zero event listeners, refs, or reactive effects).
+    const IS_STATIC: bool = false;
+
     /// Applies this modifier to `node` inside `cx`.
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId);
 }
@@ -164,11 +168,15 @@ impl Modifier for &ModifierFn {
 }
 
 impl Modifier for () {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn apply(self, _cx: &mut MountCx<'_>, _node: NodeId) {}
 }
 
 impl<M: Modifier> Modifier for Option<M> {
+    const IS_STATIC: bool = M::IS_STATIC;
+
     #[inline]
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
         if let Some(m) = self {
@@ -180,6 +188,8 @@ impl<M: Modifier> Modifier for Option<M> {
 macro_rules! impl_modifier_tuple {
     ($(($idx:tt, $T:ident)),+ $(,)?) => {
         impl<$($T: Modifier),+> Modifier for ($($T,)+) {
+            const IS_STATIC: bool = $($T::IS_STATIC)&&+;
+
             #[inline]
             fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
                 $(

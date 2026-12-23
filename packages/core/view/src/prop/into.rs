@@ -137,6 +137,10 @@ use markers::*;
 /// Converts a static value, any `nativeview-reactive` handle, or a `Fn() -> T` closure into
 /// [`Prop<T>`].
 pub trait IntoProp<T: 'static, M> {
+    /// Compile-time staticity witness (`true` only for bare static values, `false` for signals,
+    /// memos, closures, and type-erased `Prop<T>`).
+    const IS_STATIC: bool = false;
+
     /// Converts `self` into a required [`Prop<T>`].
     fn into_prop(self) -> Prop<T>;
 
@@ -170,6 +174,8 @@ impl<T: 'static> IntoProp<T, IdentityMarker> for Prop<T> {
 }
 
 impl<T: 'static> IntoProp<T, StaticMarker> for T {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn into_prop(self) -> Prop<T> {
         Prop::Static(self)

@@ -61,6 +61,7 @@ pub(crate) fn lower_block(
     }
     let view = &flat.view_root;
     let count = block.children.len();
+    let has_child_attrs = block.children.iter().any(|c| !c.attrs().is_empty());
     let mut pushes = Vec::with_capacity(count);
     for child in &block.children {
         let attrs = flat.attr_tokens(child.attrs());
@@ -70,18 +71,40 @@ pub(crate) fn lower_block(
             None
         };
         let expr = lower_node(child, flat, child_hoist)?;
-        pushes.push(quote! {
-            #(#attrs)*
-            __nv_children.push(#view::AnyView::new(#expr));
-        });
-    }
-    Ok(quote! {
-        {
-            let mut __nv_children = ::std::vec::Vec::with_capacity(#count);
-            #(#pushes)*
-            #view::AnyView::from_vec(__nv_children)
+        if has_child_attrs {
+            pushes.push(quote! {
+                #(#attrs)*
+                __nv_children.push(#view::AnyView::new(#expr));
+            });
+        } else {
+            pushes.push(quote! {
+                let __nv_child = #expr;
+                let __nv_w = #view::__macro_support::and_witness(
+                    __nv_w,
+                    #view::__macro_support::view_witness(&__nv_child),
+                );
+                __nv_children.push(#view::AnyView::new(__nv_child));
+            });
         }
-    })
+    }
+    if has_child_attrs {
+        Ok(quote! {
+            {
+                let mut __nv_children = ::std::vec::Vec::with_capacity(#count);
+                #(#pushes)*
+                #view::AnyView::from_vec(__nv_children)
+            }
+        })
+    } else {
+        Ok(quote! {
+            {
+                let mut __nv_children = ::std::vec::Vec::with_capacity(#count);
+                let __nv_w = #view::__macro_support::StaticTrue;
+                #(#pushes)*
+                #view::__macro_support::tag_static(#view::AnyView::from_vec(__nv_children), __nv_w)
+            }
+        })
+    }
 }
 
 pub(crate) fn lower_node(
@@ -136,8 +159,18 @@ fn lower_text_lit(
 ) -> syn::Result<TokenStream> {
     let view = &flat.view_root;
     let span = flat.first_span(lit.span);
+    let is_static = matches!(lit.analysis, nativeview_view_syntax::StringAnalysis::Static(_));
     let prop_expr = interp::lower_string_analysis(&lit.analysis, span, hoist, view)?;
-    Ok(quote! { #view::Text(#prop_expr) })
+    if is_static {
+        Ok(quote! {
+            #view::__macro_support::tag_static(
+                #view::Text(#prop_expr),
+                #view::__macro_support::StaticTrue,
+            )
+        })
+    } else {
+        Ok(quote! { #view::Text(#prop_expr) })
+    }
 }
 
 fn lower_element(
@@ -318,6 +351,29 @@ fn lower_text_element(
     }
 
     let view = &flat.view_root;
+    let all_named_static = named_args.iter().all(is_static_named_arg);
+    let can_witness = all_named_static
+        && lowered_pos.len() <= 1
+        && lowered_pos.iter().all(|(a, _)| a.is_empty());
+
+    if can_witness {
+        if lowered_pos.is_empty() {
+            let applied = apply_named_args(quote! { #view::Text("") }, named_args)?;
+            return Ok(quote! {
+                #view::__macro_support::tag_static(#applied, #view::__macro_support::StaticTrue)
+            });
+        }
+        let (_, val) = lowered_pos.into_iter().next().unwrap();
+        let applied = apply_named_args(quote! { __nv_el }, named_args)?;
+        return Ok(quote! {
+            {
+                let (__nv_el, __nv_tw) = #view::__macro_support::text_with_witness(#val);
+                let __nv_el = #applied;
+                #view::__macro_support::tag_static(__nv_el, __nv_tw)
+            }
+        });
+    }
+
     let init_expr = if lowered_pos.is_empty() {
         quote! { #view::Text("") }
     } else {
@@ -340,12 +396,20 @@ fn lower_leaf_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenS
     }
     let view = &flat.view_root;
     let (pos_args, named_args) = split_args(el.args.as_deref(), flat)?;
+    let is_static = pos_args.is_empty() && named_args.iter().all(is_static_named_arg);
     let init_expr = if pos_args.is_empty() {
         quote! { #view::LeafNode::new() }
     } else {
         quote! { #view::LeafNode::new(#(#pos_args),*) }
     };
-    apply_named_args(init_expr, named_args)
+    let applied = apply_named_args(init_expr, named_args)?;
+    if is_static {
+        Ok(quote! {
+            #view::__macro_support::tag_static(#applied, #view::__macro_support::StaticTrue)
+        })
+    } else {
+        Ok(applied)
+    }
 }
 
 fn lower_node_element(
@@ -397,6 +461,45 @@ fn lower_node_element(
                 __nv_el
             }
         })
+    } else if pos_args.is_empty() && named_args.iter().all(is_static_named_arg) {
+        let prop_chain = named_args.into_iter().map(|a| {
+            let m = a.method;
+            let v = a.value;
+            quote! { .#m(#v) }
+        });
+        if children.is_empty() {
+            Ok(quote! {
+                #view::__macro_support::tag_static(
+                    #init_expr #(#prop_chain)*,
+                    #view::__macro_support::StaticTrue,
+                )
+            })
+        } else {
+            let mut child_stmts = Vec::with_capacity(children.len());
+            let mut child_calls = Vec::with_capacity(children.len());
+            for (idx, child) in children.iter().enumerate() {
+                let child_expr = lower_node(child, flat, hoist.as_deref_mut())?;
+                let child_ident = quote::format_ident!("__nv_c{}", idx);
+                child_stmts.push(quote! {
+                    let #child_ident = #child_expr;
+                    let __nv_w = #view::__macro_support::and_witness(
+                        __nv_w,
+                        #view::__macro_support::view_witness(&#child_ident),
+                    );
+                });
+                child_calls.push(quote! { .child(#child_ident) });
+            }
+            Ok(quote! {
+                {
+                    let __nv_w = #view::__macro_support::StaticTrue;
+                    #(#child_stmts)*
+                    #view::__macro_support::tag_static(
+                        #init_expr #(#prop_chain)* #(#child_calls)*,
+                        __nv_w,
+                    )
+                }
+            })
+        }
     } else {
         let prop_chain = named_args.into_iter().map(|a| {
             let m = a.method;
@@ -416,6 +519,71 @@ struct LoweredNamedArg {
     attrs: Vec<TokenStream>,
     method: Ident,
     value: TokenStream,
+}
+
+/// Returns `true` iff `arg` is a statically pure property setter on `Node` / `LeafNode` / `Text`
+/// (never an event listener `on_*`, ref, conditional modifier, or reactive expression).
+fn is_static_named_arg(arg: &LoweredNamedArg) -> bool {
+    if !arg.attrs.is_empty() {
+        return false;
+    }
+    let name = arg.method.to_string();
+    if name.starts_with("on_")
+        || matches!(
+            name.as_str(),
+            "with"
+                | "with_fn"
+                | "when"
+                | "when_table"
+                | "node_ref"
+                | "ref_"
+                | "global_key_target"
+                | "scroll_props"
+                | "drag_props"
+                | "style_opt"
+                | "class_opt"
+        )
+    {
+        return false;
+    }
+    syn::parse2::<syn::Expr>(arg.value.clone())
+        .map(|expr| is_static_value_expr(&expr))
+        .unwrap_or(false)
+}
+
+fn is_static_value_expr(expr: &syn::Expr) -> bool {
+    match expr {
+        syn::Expr::Lit(_) => true,
+        syn::Expr::Paren(p) => is_static_value_expr(&p.expr),
+        syn::Expr::Group(g) => is_static_value_expr(&g.expr),
+        syn::Expr::Unary(u) => {
+            matches!(u.op, syn::UnOp::Neg(_) | syn::UnOp::Not(_)) && is_static_value_expr(&u.expr)
+        }
+        syn::Expr::Macro(m) => m
+            .mac
+            .path
+            .segments
+            .last()
+            .is_some_and(|seg| seg.ident == "tw"),
+        syn::Expr::Path(p) => p.qself.is_none() && p.path.segments.len() >= 2,
+        syn::Expr::Tuple(t) => t.elems.iter().all(is_static_value_expr),
+        syn::Expr::Call(c) => {
+            let callee_ok = match &*c.func {
+                syn::Expr::Path(p) => p.qself.is_none() && p.path.segments.len() >= 2,
+                _ => false,
+            };
+            callee_ok && c.args.iter().all(is_static_value_expr)
+        }
+        syn::Expr::MethodCall(mc) => {
+            let m = mc.method.to_string();
+            !matches!(
+                m.as_str(),
+                "get" | "try_get" | "read" | "try_read" | "with" | "with_view" | "borrow"
+            ) && is_static_value_expr(&mc.receiver)
+                && mc.args.iter().all(is_static_value_expr)
+        }
+        _ => false,
+    }
 }
 
 fn split_args(
