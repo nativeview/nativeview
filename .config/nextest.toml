@@ -46,23 +46,23 @@ filter = """
 test-group = "heavy-runner"
 
 [[profile.default.overrides]]
-# Compile whole crates inside the test (cold: the `wasm-bindgen` proc-macro stack, a trybuild
-# project, or a `wasm32` guest), waiting for the cargo locks of other builds.
+# Compile whole crates inside the test (cold: the `wasm-bindgen` proc-macro stack or a `wasm32`
+# guest), waiting for the cargo locks of other builds.
 filter = """
   package(nativeview-web-pack) & test(bindgen_web_glue_packs_and_runs_from_a_bare_init)
-  | package(nativeview-guest-wasm) & binary(e2e)
+  | package(nativeview-guest-wasm) & (binary(e2e) | binary(e2e_security))
   | package(nativeview-codegen) & test(direct_services_rust_is_wire_free_and_hygienic)
-  | test(compile_fail_ui)
 """
 test-group = "heavy-runner"
 slow-timeout = { period = "120s", terminate-after = 5 }
 
 [[profile.default.overrides]]
-# Build a whole app inside the test: the Kitchen Sink and docs-site guests optimized, as they ship,
-# and the Kitchen Sink `cdylib` that `nv pair` serves.
+# Build a whole dependency tree inside the test: the Kitchen Sink and docs-site guests optimized, as
+# they ship, the Kitchen Sink `cdylib` that `nv pair` serves, and the trybuild projects.
 filter = """
   package(nativeview-guest-wasm) & binary(milestone1_e2e)
   | package(nativeview-cli) & (binary(pair_live_ws) | binary(pair_close_request))
+  | test(compile_fail_ui)
 """
 test-group = "heavy-runner"
 slow-timeout = { period = "300s", terminate-after = 6 }
