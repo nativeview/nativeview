@@ -1,0 +1,211 @@
+//! Formatting: overlapping marks of open-ended kinds, the later one of a kind wins.
+//!
+//! The model is Peritext (Litt, Lim, Kleppmann, van Hardenberg, *Peritext: A CRDT for
+//! Collaborative Rich Text Editing*, 2022): a mark is a range between two anchors, never a property
+//! of characters, so text typed into it by someone else at the same time is formatted as well.
+//! Whether a mark grows when text is typed at its edge is decided once, by its author, through the
+//! edge the anchor sticks to; replicas need no table of kinds to agree.
+
+use core::ops::Range;
+use std::collections::{BTreeMap, BinaryHeap};
+
+use super::{IdSpan, TextAnchor, TextSeq, id_add};
+use crate::hlc::{HlcTimestamp, OpId};
+use crate::records::CrdtValue;
+
+/// Which edges of a mark take in text typed exactly there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MarkExpand {
+    /// Neither edge: links, comments.
+    #[default]
+    None,
+    /// The end: bold, italic, colors.
+    After,
+    /// The start.
+    Before,
+    /// Both edges.
+    Both,
+}
+
+impl MarkExpand {
+    #[inline]
+    pub(super) const fn before(self) -> bool {
+        matches!(self, Self::Before | Self::Both)
+    }
+
+    #[inline]
+    pub(super) const fn after(self) -> bool {
+        matches!(self, Self::After | Self::Both)
+    }
+}
+
+/// Application-defined formatting kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MarkKind {
+    /// Identifier on the wire.
+    pub id: u16,
+    /// Growth rule for marks this replica creates.
+    pub expand: MarkExpand,
+}
+
+impl MarkKind {
+    /// Creates a kind.
+    #[inline]
+    pub const fn new(id: u16, expand: MarkExpand) -> Self {
+        Self { id, expand }
+    }
+}
+
+/// One stored mark operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextMark {
+    /// Operation id. Its peer is the author.
+    pub op: OpId,
+    /// Orders marks of the same kind.
+    pub timestamp: HlcTimestamp,
+    /// Kind identifier.
+    pub kind: u16,
+    /// Value, or `None` when this mark clears the kind.
+    pub value: Option<CrdtValue>,
+    /// Start of the range.
+    pub start: TextAnchor,
+    /// End of the range.
+    pub end: TextAnchor,
+}
+
+impl TextMark {
+    /// Position in the total order of marks; the greatest covering one wins.
+    #[inline]
+    pub(super) fn priority(&self) -> (HlcTimestamp, OpId) {
+        (self.timestamp, self.op)
+    }
+}
+
+/// Effective formatting of a byte range. Spans of one kind never overlap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextMarkSpan {
+    /// Start byte offset.
+    pub start: usize,
+    /// End byte offset.
+    pub end: usize,
+    /// Kind identifier.
+    pub kind: u16,
+    /// Value.
+    pub value: CrdtValue,
+}
+
+impl TextSeq {
+    /// All stored mark operations, by author and sequence number.
+    pub fn marks(&self) -> impl Iterator<Item = &TextMark> {
+        self.marks.values()
+    }
+
+    /// Effective formatting, ordered by start and kind. Adjacent spans with equal values are
+    /// joined.
+    pub fn mark_spans(&self) -> Vec<TextMarkSpan> {
+        let mut kinds: BTreeMap<u16, Vec<&TextMark>> = BTreeMap::new();
+        for mark in self.marks.values() {
+            kinds.entry(mark.kind).or_default().push(mark);
+        }
+        let mut out: Vec<TextMarkSpan> = Vec::new();
+        for (kind, marks) in kinds {
+            let first = out.len();
+            for (range, mark) in self.winners(0..self.len(), marks.into_iter()) {
+                let Some(value) = &mark.value else {
+                    continue;
+                };
+                match out[first..].last_mut() {
+                    Some(last) if last.end == range.start && last.value == *value => {
+                        last.end = range.end;
+                    }
+                    _ => out.push(TextMarkSpan {
+                        start: range.start,
+                        end: range.end,
+                        kind,
+                        value: value.clone(),
+                    }),
+                }
+            }
+        }
+        out.sort_by_key(|span| (span.start, span.kind));
+        out
+    }
+
+    /// Splits `range` into maximal pieces with one winning mark. Pieces without a mark are left
+    /// out. All `marks` must be of one kind.
+    pub(super) fn winners<'a>(
+        &self,
+        range: Range<usize>,
+        marks: impl Iterator<Item = &'a TextMark>,
+    ) -> Placed<'a> {
+        sweep(
+            marks
+                .filter_map(|mark| {
+                    let r = self.resolve_range(&mark.start, &mark.end)?;
+                    Some((r.start.max(range.start)..r.end.min(range.end), mark))
+                })
+                .collect(),
+        )
+    }
+
+    /// Characters of `span`, which may be tombstones, that lie inside `mark`.
+    ///
+    /// Ids of one span ascend in document order, so the part is contiguous even when other text
+    /// lies in between.
+    pub(super) fn covered(&self, span: IdSpan, mark: &TextMark) -> Option<Range<usize>> {
+        let (start, end) = (self.anchor_rank(&mark.start)?, self.anchor_rank(&mark.end)?);
+        let first = |inside: &dyn Fn(OpId) -> Option<bool>| {
+            let (mut lo, mut hi) = (0u32, span.len);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if inside(id_add(span.id, mid))? {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            Some(lo as usize)
+        };
+        let from = first(&|id| Some(start <= self.anchor_rank(&TextAnchor::before(id))?))?;
+        let to = first(&|id| Some(end < self.anchor_rank(&TextAnchor::after(id))?))?;
+        (from < to).then_some(from..to)
+    }
+}
+
+/// Marks of one kind with the ranges they cover.
+pub(super) type Placed<'a> = Vec<(Range<usize>, &'a TextMark)>;
+
+/// Resolves overlapping marks of one kind: maximal pieces with the mark that wins there.
+pub(super) fn sweep(mut placed: Placed<'_>) -> Placed<'_> {
+    placed.retain(|(range, _)| range.start < range.end);
+    placed.sort_unstable_by_key(|(range, _)| range.start);
+    let mut cuts: Vec<usize> = placed.iter().flat_map(|(r, _)| [r.start, r.end]).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+
+    let mut out: Placed<'_> = Vec::new();
+    let mut open: BinaryHeap<((HlcTimestamp, OpId), usize)> = BinaryHeap::new();
+    let mut next = 0usize;
+    for cut in cuts.windows(2) {
+        while let Some((range, mark)) = placed.get(next)
+            && range.start <= cut[0]
+        {
+            open.push((mark.priority(), next));
+            next += 1;
+        }
+        while let Some(&(_, ix)) = open.peek()
+            && placed[ix].0.end <= cut[0]
+        {
+            open.pop();
+        }
+        let Some(&(_, ix)) = open.peek() else {
+            continue;
+        };
+        let mark = placed[ix].1;
+        match out.last_mut() {
+            Some((r, last)) if r.end == cut[0] && last.op == mark.op => r.end = cut[1],
+            _ => out.push((cut[0]..cut[1], mark)),
+        }
+    }
+    out
+}

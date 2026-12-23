@@ -5,6 +5,7 @@ use std::fmt;
 use nativeview_codec::CodecError;
 
 use super::hlc::{HlcTimestamp, OpId, PeerId};
+use super::text::TextOp;
 
 /// Typed decoding/encoding errors for `NvCrdtDelta` binary frames.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +125,18 @@ pub enum CrdtValue {
     Bytes(Vec<u8>),
 }
 
+impl CrdtValue {
+    /// Heap bytes held by this value.
+    #[inline]
+    pub fn heap_bytes(&self) -> usize {
+        match self {
+            Self::Utf8(s) => s.len(),
+            Self::Bytes(b) => b.len(),
+            Self::Unit | Self::Bool(_) | Self::U32(_) | Self::U64(_) | Self::I64(_) => 0,
+        }
+    }
+}
+
 /// Tagged CRDT delta operation record inside an [`super::wire::NvCrdtDelta`] packet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CrdtRecord {
@@ -220,5 +233,14 @@ pub enum CrdtRecord {
         key: String,
         /// Unique add-tag operation ID.
         op_id: OpId,
+    },
+    /// Inserts, deletes, or formats characters of a [`crate::TextSeq`].
+    Text {
+        /// Logical namespace ID.
+        namespace: u16,
+        /// Text entity identifier.
+        text_id: u64,
+        /// The operation.
+        op: TextOp,
     },
 }

@@ -197,6 +197,7 @@ pub(crate) fn apply_record_to_slot_inner(
             }
             Ok(changed)
         }
+        CrdtRecord::Text { .. } => Err(SyncError::InvalidValue("documents have no text slots")),
     }
 }
 

@@ -105,6 +105,19 @@ pub(crate) fn record_slot_spec(rec: &CrdtRecord) -> (StateKey, SyncSlotKind, u16
             0,
             *remove_op,
         ),
+        // Refused by `apply_record_to_slot_inner` until documents have text slots.
+        CrdtRecord::Text {
+            namespace,
+            text_id,
+            op,
+        } => (
+            StateKey::scoped(*namespace, *text_id, 0),
+            SyncSlotKind::Lww,
+            *namespace,
+            *text_id,
+            0,
+            op.op_ids().id,
+        ),
     }
 }
 
@@ -519,6 +532,7 @@ fn is_authored_by(rec: &CrdtRecord, author: PeerId) -> bool {
             remove_op.peer == author
         }
         CrdtRecord::RgaInsert { id, .. } => id.peer == author,
+        CrdtRecord::Text { op, .. } => op.op_ids().id.peer == author,
     }
 }
 

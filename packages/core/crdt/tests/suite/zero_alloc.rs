@@ -84,3 +84,54 @@ fn crdt_delta_encode_into_warm_scratch_zero_alloc() {
         "warm NvCrdtDelta::encode_into must perform 0 heap allocations (saw {allocs})"
     );
 }
+
+#[test]
+fn typing_at_the_caret_zero_alloc() {
+    let peer = PeerId(1);
+    let mut text = nativeview_crdt::TextSeq::new();
+    text.insert(0, "start end", OpId::new(PeerId(2), 1)).unwrap();
+    text.mark(
+        0..5,
+        nativeview_crdt::text::MarkKind::new(1, nativeview_crdt::text::MarkExpand::None),
+        Some(CrdtValue::Bool(true)),
+        OpId::new(PeerId(2), 10),
+        nativeview_crdt::HlcTimestamp::ZERO,
+    )
+    .unwrap();
+    text.delete(4..6, OpId::new(PeerId(2), 11)).unwrap();
+    text.reserve(4_096);
+    // The first character opens the run; every further one extends it.
+    let mut at = 4;
+    text.insert(at, "a", OpId::new(peer, 1)).unwrap();
+    at += 1;
+    let (_, allocs) = count_allocs(|| {
+        for i in 0..500u64 {
+            let piece = if i % 2 == 0 { "ß" } else { "x" };
+            let insert = text.insert(at, piece, OpId::new(peer, 2 + i)).unwrap();
+            black_box(insert);
+            at += piece.len();
+        }
+        black_box(text.as_str().len())
+    });
+    assert_eq!(allocs, 0, "typing must not allocate (saw {allocs})");
+    // Receiving the same keystrokes from someone else.
+    let ops: Vec<_> = (0..500u64)
+        .map(|i| {
+            nativeview_crdt::text::TextInsert {
+                span: nativeview_crdt::text::IdSpan::new(OpId::new(peer, 502 + i), 1),
+                parent: Some(OpId::new(peer, 501 + i)),
+                side: nativeview_crdt::text::TextSide::Right,
+            }
+            .into_op("y")
+        })
+        .collect();
+    let mut changes = Vec::with_capacity(4);
+    let (_, allocs) = count_allocs(|| {
+        for op in &ops {
+            changes.clear();
+            text.apply(op, &mut changes).unwrap();
+            black_box(changes.len());
+        }
+    });
+    assert_eq!(allocs, 0, "receiving keystrokes must not allocate (saw {allocs})");
+}

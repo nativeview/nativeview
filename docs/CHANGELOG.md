@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Collaborative text
+
+- **`TextSeq` (`packages/core/crdt/src/text/`)**: text that several people edit at once. Concurrent typing merges by character without mixing words, in both typing directions (Fugue order). Formatting marks overlap and grow at their edges by kind, anchors keep their place through edits, and undo reverts only one's own edits.
+  - Consecutive characters share one run: typing and receiving keystrokes allocate nothing, and a late joiner receives a typed paragraph as one operation.
+  - `apply` reports ranges instead of the whole text; `changed_since` tells whether a range changed since a version vector.
+  - `CrdtRecord::Text` carries the operations in `NvCrdtDelta`. Decoding untrusted frames is bounded and fuzzed.
+  - `packages/core/crdt/oracle` compares random histories with `loro` in a workspace of its own.
+
+---
+
 ## `nativeview-http` Android: Review Fixes
 
 - **Transfers (`packages/modules/http/android/`)**: a process that dies while a finished download is moved completes it on restart, for `FailIfExists` as well as `Overwrite`. A stop before the move keeps the partial file, and a complete partial file is not requested again. Credentials leave the journal when a transfer ends or pauses.

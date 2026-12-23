@@ -65,6 +65,8 @@
 //! - [`orset`] — add-wins [`OrSet`] and [`OrSetDelta`] supporting concurrent add and remove.
 //! - [`rga`] — causal ordered sequence [`RgaList`] with O(1) warm visible-ID slice reads,
 //!   [`RgaDelta`], and [`RgaBatch`].
+//! - [`text`] — [`TextSeq`], text that merges by character, with formatting marks, stable
+//!   anchors, and undo of one's own edits.
 //! - [`records`] & [`wire`] — bounded, `XXH64`-verified binary [`NvCrdtDelta`] frames carrying
 //!   typed [`CrdtRecord`] and [`CrdtValue`] payloads.
 
@@ -76,8 +78,10 @@
 pub mod hlc;
 pub mod lww;
 pub mod orset;
+pub mod ranges;
 pub mod records;
 pub mod rga;
+pub mod text;
 pub mod wire;
 
 pub use hlc::{
@@ -85,7 +89,9 @@ pub use hlc::{
 };
 pub use lww::{GCounter, LwwRegister, PnCounter};
 pub use orset::{OrSet, OrSetDelta};
+pub use ranges::SeqRanges;
 pub use rga::{RgaBatch, RgaDelta, RgaList, RgaNode};
+pub use text::{TextOp, TextSeq};
 pub use wire::{
     CrdtRecord, CrdtValue, CrdtWireError, MAX_FIELD_BYTES, MAX_RECORDS, MAX_VV_ENTRIES,
     MAX_WIRE_BYTES, NV_CRDT_DELTA_MAGIC, NV_CRDT_DELTA_MIN_LEN, NV_CRDT_DELTA_VERSION,

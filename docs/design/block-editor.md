@@ -1,6 +1,6 @@
 # Block Editor & Shared Rich Text
 
-> **Status:** Proposed
+> **Status:** Slice 1 built, the rest proposed
 > **Scope:** `packages/core/crdt` (text sequence), `packages/framework/sync*` (rooms), new `packages/framework/editor`, `packages/modules/text-input` (peer carets), `packages/framework/markdown` (shared editing state)
 > **Backlog:** WYSIWYG / Block Rich-Text Editor
 
@@ -47,7 +47,7 @@ One input per block wins on every host except for cross-block selection, which ย
 - **Two systems.** It brings its own version vector, wire format, snapshot format, and peer model. `RoomPolicy::validate_record` authorizes every record today; opaque `loro` updates would bypass it.
 - **Need.** With one text per block, sequences are short. The hard part of a general text CRDT, very long texts with long histories, does not arise.
 
-`loro` stays a **dev-dependency oracle**: randomized concurrent edits must converge in our type, and no inserted character may be lost or duplicated where `loro` keeps it once. Interleaving order may differ.
+`loro` is the **oracle of a separate test crate** (`packages/core/crdt/oracle`, a workspace of its own, so its 130 packages stay out of the main lock file and build). Randomized concurrent edits run in both: every character that survives in one survives exactly once in the other. Interleaving order may differ.
 
 ### 2.3 Typing merges, rewriting does not
 
@@ -68,12 +68,21 @@ The result converges, and nobody wrote it. In a contract that is worse than a co
 
 ### 3.1 `nativeview_crdt::TextSeq`
 
-- Run-length encoded sequence: consecutive characters typed by one peer share one node and one id range. No per-character heap allocation.
-- Deleted runs keep ids, not text.
-- `mark(range, kind, value)` anchors both ends to character ids with an `expand` rule per kind: bold grows when typing at its end, a link or comment does not.
-- `anchor(offset, bias) -> TextAnchor` and `resolve(TextAnchor) -> Option<offset>`: stable positions for comments, peer carets, and external references. An anchor whose text is gone reports that and yields the nearest position.
+Built in `packages/core/crdt/src/text/`.
+
+- **Order: Fugue** (Weidner and Kleppmann 2023, arXiv:2305.00583) in its tree form: a character hangs left or right below another one, siblings are ordered by id. `RgaList` only knows "insert after X" and mixes two runs typed backwards at one place. The tree form needs one parent per insert instead of two origins, and the order is a pure function of the set of inserts, so replicas agree whatever the delivery order.
+- **Runs.** Consecutive characters of one peer share one run and one id range (`(peer, seq)`, one number per `char`). The visible text is one `String`; typing extends a run in place and allocates nothing.
+- **Deleted runs keep ids, not text.** A log of delete operations, run-length encoded for key repeat, records who deleted what.
+- `mark(range, kind, value)` anchors both ends to characters (Peritext). The author's `MarkExpand` rule decides which edge of a character an end sticks to, so replicas need no table of kinds: bold grows when typing at its end, a link or comment does not. The later mark of a kind wins; `None` clears.
+- `anchor(offset, bias)` and `resolve(anchor)`: stable positions. An anchor whose character was deleted says so (`gone`) and yields the place where it was.
 - Offsets are UTF-8 bytes on character boundaries, as in `TextSelection`. Grapheme rules belong to the editor.
-- `CrdtRecord` gains text insert, delete, and mark records, so rooms, deltas, digests, and `validate_record` work unchanged.
+- **Any order, any number of times.** An operation whose parent or anchor has not arrived waits, within fixed limits.
+- **Changes are ranges.** `apply` reports splices and formatting ranges, never the whole text.
+- **Undo is an inverse operation** (`revert`, `TextHistory`). It touches only what the edit did. Restored text gets new ids, returns between its own tombstones, and carries the formatting it had; older undo entries follow it to the new ids. `TextHistory<K>` spans any number of texts, so one undo can cover several blocks.
+- **Refused operations are retracted, not undone** (`retract`): exact, without a copy of the text up front.
+- `CrdtRecord::Text` carries insert, delete, and mark operations in the existing `NvCrdtDelta`.
+
+**Base version of a range** (for ยง 2.3): two anchors and a clone of the document's `VersionVector`, one entry per peer. `changed_since(start, end, base)` answers whether an operation outside that version touched text or formatting between them. Edits directly outside the anchors, text typed and deleted again, and a second delete of hidden text do not count.
 
 ### 3.2 `nativeview-editor`
 
@@ -118,7 +127,7 @@ Each lands on its own with tests, docs, and a live check.
 
 | # | Slice | Done when |
 | --: | :-- | :-- |
-| 1 | `TextSeq`, anchors, marks, records, wire | random concurrent histories converge under reordering and duplication; `loro` oracle agrees on surviving text; warm insert allocates nothing; benchmark against `RgaList<char>` |
+| 1 (built) | `TextSeq`, anchors, marks, undo, records, wire | random concurrent histories converge under reordering and duplication; `loro` oracle agrees on surviving text; warm insert allocates nothing; benchmark against `RgaList<char>` |
 | 2 | Text slots in `SyncDoc`, rooms, `use_synced_text` | two clients over `MemorySyncHub` with loss and delay; a rejected record rolls back locally |
 | 3 | Shared editing state moved out of `markdown` | `MarkdownInput` behaves as before on top of it; no second copy |
 | 4 | `nativeview-editor` model: blocks, commands, undo, suggestions, rewrite rule | headless tests for every command at block edges, with emoji, combining marks, RTL |

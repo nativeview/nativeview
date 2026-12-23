@@ -505,7 +505,8 @@ impl<P: RoomPolicy> Room<P> {
             CrdtRecord::GCounterSet { .. }
             | CrdtRecord::PnCounterSet { .. }
             | CrdtRecord::OrSetRemove { .. }
-            | CrdtRecord::RgaDelete { .. } => None,
+            | CrdtRecord::RgaDelete { .. }
+            | CrdtRecord::Text { .. } => None,
         }
     }
 

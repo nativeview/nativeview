@@ -105,5 +105,9 @@ pub(crate) fn validate_record_security(
             }
             Ok(())
         }
+        CrdtRecord::Text { .. } => Err((
+            SyncRejectReason::InvalidSchema,
+            SyncError::InvalidValue("documents have no text slots"),
+        )),
     }
 }
