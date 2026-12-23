@@ -162,7 +162,7 @@ class LottieEvaluator {
     if (cnt_pk == 0u || first_pk + cnt_pk > h.path_kf_count) return;
     auto read_v = [&](size_t fo, uint32_t i, float v[6]) {
       const size_t base = h.off_floats + fo + static_cast<size_t>(i) * 6u;
-      for (int c = 0; c < 6; ++c) v[c] = bits_to_f32(words[base + c]);
+      for (size_t c = 0; c < 6; ++c) v[c] = bits_to_f32(words[base + c]);
     };
     auto emit_single = [&](uint32_t pk_idx) {
       const size_t pb = h.off_path_kfs + static_cast<size_t>(pk_idx) * NV_LOTTIE_PATH_KF_WORDS;
