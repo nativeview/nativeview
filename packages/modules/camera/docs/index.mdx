@@ -77,6 +77,15 @@ The Rust example above uses `MemoryCameraBackend` for local runs without hardwar
 
 </LangOnly>
 
+## Standalone UI Component
+
+Each native host UI leaf exports a standalone `NvCameraPreview` component (and `<nv-camera-preview>` / `createNvCameraPreviewComponent` on Web) that mounts directly with a session handle from `CameraClient`—no `NvSurfaceController` or `NvSceneView` required:
+
+- **SwiftUI (`NativeViewCameraApple`)**: `NvCameraPreview(host: host, sessionId: sid, fit: .cover, mirror: .auto)`
+- **Jetpack Compose (`io.github.nativeview.camera`)**: `NvCameraPreview(host = host, sessionId = sid, fit = CameraResizeMode.COVER)`
+- **Flutter (`nativeview_camera_flutter`)**: `NvCameraPreview(registry: registry, sessionId: sid, fit: NvCameraResizeMode.cover)`
+- **Web / TypeScript (`@nativeview/camera`)**: `<nv-camera-preview session-id="1" fit="cover" mirror="auto"></nv-camera-preview>` or `const NvCameraPreview = createNvCameraPreviewComponent(React.createElement)`
+
 ## What You Can Build
 
 - **Live camera preview** inside any `view!` layout with aspect fit (`Cover`, `Contain`, `Fill`), mirroring, orientation lock, and view/sensor coordinate transforms.
