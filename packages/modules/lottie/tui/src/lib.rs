@@ -4,6 +4,7 @@
 //! terminal cells with color fidelity, displays a compact frame progress indicator when room
 //! allows, and idles at 0 Hz when paused, scrubbed, finished, or under reduced motion.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::collections::HashMap;

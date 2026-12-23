@@ -18,6 +18,9 @@ let package = Package(
             name: "NativeViewGlassAppleCore",
             path: "apple/Sources/NativeViewGlassAppleCore",
             publicHeadersPath: "include",
+            cSettings: [
+                .headerSearchPath("../../../cxx/include"),
+            ],
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("QuartzCore", .when(platforms: [.macOS, .iOS, .tvOS, .visionOS])),

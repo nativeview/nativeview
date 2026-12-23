@@ -243,7 +243,8 @@ public final class LottieEvaluator {
                 evalTrack(w, h, w[sb + 1], frame, 0f, 0f, 0f);
                 final float px = tmpTrack[0], py = tmpTrack[1];
                 evalTrack(w, h, w[sb + 2], frame, 0f, 0f, 0f);
-                LottieGeometry.emitEllipse(px, py, tmpTrack[0], tmpTrack[1], w[sb + 10] == 3, xf, geoCmds);
+                final boolean ccw = w[sb + 10] == 3;
+                LottieGeometry.emitEllipse(px, py, tmpTrack[0], tmpTrack[1], ccw, xf, geoCmds);
             } else if (kind == NvLottiePolicy.LOTTIE_SHAPE_POLYSTAR) {
                 evalTrack(w, h, w[sb + 1], frame, 0f, 0f, 0f);
                 final float px = tmpTrack[0], py = tmpTrack[1];

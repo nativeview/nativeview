@@ -5,6 +5,7 @@
 //! completed, or under `prefers-reduced-motion`), and dispatches [`LottieEvent::Complete`] back
 //! into the Web runtime's event queue.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 #[cfg(target_arch = "wasm32")]

@@ -1,5 +1,6 @@
 //! Standalone interactive `nativeview-share` showcase crate (Skia desktop, iOS, and Web/WASM).
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 pub mod actions;
 pub mod app;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

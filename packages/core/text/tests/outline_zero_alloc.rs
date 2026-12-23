@@ -4,11 +4,10 @@
 use std::hint::black_box;
 
 use nativeview_abi::NvFontSetting;
-use nativeview_test_support::{count_allocs, CountingAlloc};
+use nativeview_test_support::count_allocs;
 use nativeview_text::{glyph_outline_key, CosmicTextEngine, OutlineCommand, ShapedRuns, TextAlign};
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn glyph_outline_cache_hit_allocates_zero_bytes() {

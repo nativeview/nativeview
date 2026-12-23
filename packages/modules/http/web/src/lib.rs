@@ -1,6 +1,7 @@
 //! Browser `wasm32` leaf for `nativeview-http` implementing [`nativeview_http::HttpAsyncBackend`]
 //! over `globalThis.fetch` via a zero-`web-sys` `wasm_bindgen(inline_js)` bridge.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 pub mod driver;
 #[cfg(target_arch = "wasm32")]
 mod js;

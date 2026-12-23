@@ -1,6 +1,7 @@
 //! Standalone Cove-inspired `nativeview-splash` + `nativeview-motion` showcase crate
 //! (Skia desktop, iOS, Android, macOS, and Web/WASM).
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 pub mod app;
 pub mod cards;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

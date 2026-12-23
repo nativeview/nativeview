@@ -240,7 +240,8 @@ final class LottieEvaluator {
         _evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         final px = _tmpTrack[0], py = _tmpTrack[1];
         _evalTrack(w, h, w[sb + 2], frame, 0.0, 0.0, 0.0);
-        lottieEmitEllipse(px, py, _tmpTrack[0], _tmpTrack[1], w[sb + 10] == 3, xf, _geoCmds);
+        final ccw = w[sb + 10] == 3;
+        lottieEmitEllipse(px, py, _tmpTrack[0], _tmpTrack[1], ccw, xf, _geoCmds);
       } else if (kind == NvLottiePolicy.lottieShapePolystar) {
         _evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         final px = _tmpTrack[0], py = _tmpTrack[1];

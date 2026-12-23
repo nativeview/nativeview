@@ -7103,6 +7103,7 @@ dependencies = [
 name = "nativeview-lottie-skia"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-engine",
@@ -7120,6 +7121,7 @@ dependencies = [
 name = "nativeview-lottie-tui"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-backend-tui",
  "nativeview-compositor",
@@ -7135,6 +7137,7 @@ dependencies = [
 name = "nativeview-lottie-web"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "js-sys",
  "nativeview-backend-web",
  "nativeview-lottie",
@@ -7469,6 +7472,7 @@ dependencies = [
 name = "nativeview-particles-skia"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-engine",
@@ -7486,6 +7490,7 @@ dependencies = [
 name = "nativeview-particles-tui"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-backend-tui",
  "nativeview-compositor",
@@ -7501,6 +7506,7 @@ dependencies = [
 name = "nativeview-particles-web"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "js-sys",
  "nativeview-backend-web",
  "nativeview-particles",

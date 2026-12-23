@@ -5,6 +5,7 @@
 //! onto `skia_safe::Canvas`, and idles at **0 Hz** when paused, scrubbed, finished, or under
 //! reduced motion.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::collections::HashMap;

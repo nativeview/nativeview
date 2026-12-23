@@ -16,11 +16,10 @@ use nativeview_host_services::{
     CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry, ResponseBuf,
     ServiceError,
 };
-use nativeview_test_support::{count_allocs, CountingAlloc};
+use nativeview_test_support::count_allocs;
 use nv_runtime::RuntimeBuilder;
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 const SVC_BENCH: u32 = nativeview_abi::Key64::of("nv.bench.host_invoke.echo").lo();
 

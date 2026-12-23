@@ -5,6 +5,7 @@
 //! **only** while particles are active or streaming (**0 Hz at rest**), supporting DPR scaling,
 //! 3D confetti tumble, stars/sparkles/circles/rings, and `prefers-reduced-motion`.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 #[cfg(target_arch = "wasm32")]

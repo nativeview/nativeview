@@ -10,5 +10,6 @@ nv_define_apple_view_module(
     SurfaceView.mm
   PUBLIC_INCLUDES
     Sources/NativeViewGlassAppleCore/include
+    ../cxx/include
   FRAMEWORKS QuartzCore
 )

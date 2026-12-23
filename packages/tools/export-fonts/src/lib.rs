@@ -6,6 +6,7 @@
 //! shape with Inter and `monospace` / `ui-monospace` always shape with JetBrains Mono with full
 //! weight fidelity (100–900) on macOS, Linux CI, and Windows.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::sync::Arc;

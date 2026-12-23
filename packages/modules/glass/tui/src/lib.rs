@@ -4,6 +4,7 @@
 //! backgrounds, applying a zero-allocation separable blur + luminous glass wash + optional tint +
 //! subtle top-left specular rim brightening so terminal UIs preserve crisp glass card contrast.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::sync::{Arc, Mutex};

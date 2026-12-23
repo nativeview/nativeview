@@ -6,6 +6,7 @@
 //! stdout-backpressure frame dropping via `stable_key`, and playback-gated
 //! [`TuiTableSystem::is_time_varying`] ticks.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]

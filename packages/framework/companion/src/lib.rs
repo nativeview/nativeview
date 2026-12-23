@@ -9,6 +9,7 @@
 //! [Language SDKs](https://nativeview.org/docs/sdks) and
 //! [Live Pairing](https://nativeview.org/docs/guides/live-pairing).
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 /// Panic-contained `nv_companion_*` C ABI for native OS Companion shells.

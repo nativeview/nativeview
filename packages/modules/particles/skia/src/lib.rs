@@ -5,6 +5,7 @@
 //! [`SkiaPaintPhase::Foreground`], and returns to **0 Hz at rest** (`is_time_varying == false`
 //! and no further wakes once all active particles expire and streaming is off).
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::collections::HashMap;

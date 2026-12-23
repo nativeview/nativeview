@@ -9,6 +9,7 @@
 //!   brightness(...)` + `-webkit-backdrop-filter` + translucent tint + dual specular rim
 //!   highlights without `url(#...)` so non-Chromium engines never drop backdrop blur.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use core::fmt::Write as _;
