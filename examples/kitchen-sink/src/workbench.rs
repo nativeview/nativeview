@@ -3,6 +3,7 @@
 //! Dynamic Type scale, Locale & RTL direction, Reduced Motion, and Layout Inspector.
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_interop::traits::{use_trait, ContainerSize};
 use nativeview_reactive::{LocalSignal, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_svg::SvgPicture;
@@ -13,7 +14,9 @@ use nativeview_tables::tables::{
 };
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{themed_icon, use_theme, Layer, PlatformLook, Theme, ThemeMode};
-use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
+use nativeview_view::{
+    component, use_window_safe_area_insets, AnyView, AriaProps, Node, Show, Text, View,
+};
 
 use crate::i18n_copy::copy;
 use crate::icons;
@@ -600,11 +603,18 @@ pub(crate) fn KitchenSinkWorkbench(handle: AppHandle, pseudo_memo: Memo<bool>) -
                         .anchor_shift(true)
                         .style(move || {
                             let theme = use_theme();
+                            let safe = use_window_safe_area_insets();
+                            let vp_h = use_trait::<ContainerSize>().height;
+                            let max_h = if vp_h > 0.0 {
+                                (vp_h - safe.top - safe.bottom - 72.0).clamp(180.0, 640.0)
+                            } else {
+                                640.0
+                            };
                             let w = (336.0 * theme.text_scale.clamp(1.0, 1.35)).min(420.0);
                             let st = TypedStyle::new()
                                 .position_fixed()
                                 .width_px(w)
-                                .max_height_px(640.0)
+                                .max_height_px(max_h)
                                 .overflow_y(Overflow::Auto)
                                 .flex_col()
                                 .padding(14.0)

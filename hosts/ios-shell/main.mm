@@ -114,6 +114,7 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 @property (nonatomic, copy, nullable) NSString *pairToken;
 @property (nonatomic, copy, nullable) NSString *pairTransport;
 @property (nonatomic, assign) CGSize initialViewportSize;
+@property (nonatomic, assign) UIEdgeInsets initialSafeAreaInsets;
 @property (nonatomic, assign) CGFloat initialDisplayScale;
 @property (nonatomic, assign) BOOL initialDarkMode;
 @property (nonatomic, copy, nullable) NSString *initialContentSizeCategory;
@@ -186,6 +187,7 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   if (!NvIsE2EProbeEnabled() && CGRectGetWidth(initialFrame) > 0.0 && CGRectGetHeight(initialFrame) > 0.0) {
     const CGFloat scale = self.initialDisplayScale > 0.0 ? self.initialDisplayScale
                                                          : [componentView nvCurrentDisplayScale];
+    [componentView seedInitialSafeAreaInsets:self.initialSafeAreaInsets];
     [componentView.nvHost updateSurfaceWidth:static_cast<float>(CGRectGetWidth(initialFrame))
                                       height:static_cast<float>(CGRectGetHeight(initialFrame))
                                  scaleFactor:static_cast<float>(scale)];
@@ -401,9 +403,7 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 @implementation NvIosSceneDelegate
 
 - (void)_handleIncomingURL:(nullable NSURL *)url rootVC:(nullable NvIosRootViewController *)rootVC {
-  if (url == nil) {
-    return;
-  }
+  if (url == nil) return;
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
   const bool preAttach = (rootVC == nil || !rootVC.didAttemptLoad) && NvShouldUseCompanionForLaunch();
   if (nv_companion_apple_route_url(url.absoluteString, preAttach)) return;
@@ -422,9 +422,7 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 
 - (void)_handleUserActivity:(nullable NSUserActivity *)activity
                      rootVC:(nullable NvIosRootViewController *)rootVC {
-  if (activity == nil || ![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb]) {
-    return;
-  }
+  if (activity == nil || ![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb]) return;
   [self _handleIncomingURL:activity.webpageURL rootVC:rootVC];
 }
 
@@ -438,9 +436,7 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 - (void)scene:(UIScene *)scene
     willConnectToSession:(UISceneSession *)session
                  options:(UISceneConnectionOptions *)connectionOptions {
-  if (![scene isKindOfClass:[UIWindowScene class]]) {
-    return;
-  }
+  if (![scene isKindOfClass:[UIWindowScene class]]) return;
 
   id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
   if ([appDelegate isKindOfClass:[NvIosAppDelegate class]]) {
@@ -454,6 +450,7 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   window.backgroundColor = UIColor.systemBackgroundColor;
   NvIosRootViewController *rootVC = [[NvIosRootViewController alloc] initWithSurfaceId:_surfaceId];
   rootVC.initialViewportSize = windowScene.coordinateSpace.bounds.size;
+  rootVC.initialSafeAreaInsets = window.safeAreaInsets;
   rootVC.initialDisplayScale = windowScene.screen.scale > 0.0 ? windowScene.screen.scale : 2.0;
   rootVC.initialDarkMode = windowScene.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
   rootVC.initialContentSizeCategory = windowScene.traitCollection.preferredContentSizeCategory;

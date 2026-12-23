@@ -8,14 +8,17 @@
 
 use std::collections::HashMap;
 
-use nativeview_abi::{FrameId, NvMapEntry, NvPropsRef, NvValue, SurfaceId};
+use nativeview_abi::{
+    FrameId, NvHostEventBatchBuilder, NvMapEntry, NvPropsRef, NvValue, SurfaceId,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS, SERVICE_WINDOW,
+};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
 use nativeview_example_kitchen_sink_app::{
     create_surface, AccentPreset, ChromeMode, DemoStage, GallerySection, KitchenSinkModule,
     KitchenSinkState, LocalePreset, SectionHeader, ThemeMode,
 };
-use nativeview_tables::tables::{Direction, Layout};
+use nativeview_tables::tables::{Direction, Layout, Overflow, Scroll, Visual};
 use nativeview_tables::{LayoutDirection, TestIdExt};
 use nativeview_ui::{PlatformLook, Theme, ThemeProvider};
 use nativeview_view::{view, ReactiveSurface};
@@ -271,4 +274,160 @@ fn style_v2_showcase_renders_all_five_pillars_and_handles_interactions() {
 
     press_test_id(&mut app, &mut headless, "ks-style-v2-divide-toggle", 9);
     assert!(headless.render_ascii_tree(app.surface().store()).contains("Show 1st Item"));
+}
+
+fn push_safe_area(module: &mut KitchenSinkModule, top: f32, right: f32, bottom: f32, left: f32) {
+    let mut payload = [0u8; 16];
+    payload[0..4].copy_from_slice(&top.to_le_bytes());
+    payload[4..8].copy_from_slice(&right.to_le_bytes());
+    payload[8..12].copy_from_slice(&bottom.to_le_bytes());
+    payload[12..16].copy_from_slice(&left.to_le_bytes());
+    let mut batch = NvHostEventBatchBuilder::new();
+    batch
+        .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &payload)
+        .expect("push safe area");
+    assert!(module.dispatch_host_events(batch.as_bytes()));
+}
+
+#[test]
+fn ios_safe_area_pins_chrome_and_avoids_cutouts_across_orientations_and_desktop() {
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+
+    // 1. iPhone 18 Pro Portrait (402x874, safe=(62, 0, 34, 0)):
+    //    Top bar clears Dynamic Island/status bar; root never scrolls; ks-main-scroll pins below nav.
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 402.0,
+            height: 874.0,
+            scale_factor: 3.0,
+        },
+    );
+    module.commit_to(FrameId(1), &mut headless).unwrap();
+    push_safe_area(&mut module, 62.0, 0.0, 34.0, 0.0);
+    module.commit_to(FrameId(2), &mut headless).unwrap();
+
+    let store = module.surface().store();
+    let root_id = store.get_by_test_id("kitchen-sink-root").unwrap();
+    let bar_id = store.get_by_test_id("ks-toolbar").unwrap();
+    let title_id = store.get_by_test_id("ks-brand-title").unwrap();
+    let nav_id = store.get_by_test_id("ks-mobile-nav").unwrap();
+    let scroll_id = store.get_by_test_id("ks-main-scroll").unwrap();
+
+    assert!(
+        store.try_row::<Scroll>(root_id).is_none(),
+        "kitchen-sink-root must not be a Scroll container so topbar never scrolls into status bar"
+    );
+    assert_eq!(store.row::<Visual>(root_id).overflow_y(), Overflow::Hidden);
+    assert_eq!(store.row::<Visual>(scroll_id).overflow_y(), Overflow::Auto);
+
+    let bar_r = headless.layout_of(bar_id).unwrap();
+    let title_r = headless.layout_of(title_id).unwrap();
+    let nav_r = headless.layout_of(nav_id).unwrap();
+    let scroll_r = headless.layout_of(scroll_id).unwrap();
+    assert!((bar_r.y - 0.0).abs() <= 0.5, "toolbar paints edge-to-edge from y=0, got {bar_r:?}");
+    assert!(
+        bar_r.height >= 106.0 - 0.5,
+        "toolbar height must include 44pt + 62pt top safe area, got {bar_r:?}"
+    );
+    assert!(
+        title_r.y >= 62.0,
+        "brand title must sit strictly below 62pt top safe area, got {title_r:?}"
+    );
+    assert!(
+        nav_r.y >= bar_r.y + bar_r.height - 0.5,
+        "mobile nav must sit below toolbar (bar={bar_r:?}, nav={nav_r:?})"
+    );
+    assert!(
+        scroll_r.y >= nav_r.y + nav_r.height - 0.5,
+        "main scroll must start below pinned mobile nav (nav={nav_r:?}, scroll={scroll_r:?})"
+    );
+    assert!(
+        (scroll_r.y + scroll_r.height - 874.0).abs() <= 1.5,
+        "main scroll must extend edge-to-edge to bottom of viewport (scroll={scroll_r:?})"
+    );
+
+    // 2. iPhone 18 Pro Landscape (874x402, safe=(0, 62, 21, 62)):
+    //    Toolbar collapses back to 44pt height; mobile nav tabs clear the 62pt horizontal cutout.
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 874.0,
+            height: 402.0,
+            scale_factor: 3.0,
+        },
+    );
+    push_safe_area(&mut module, 0.0, 62.0, 21.0, 62.0);
+    module.commit_to(FrameId(3), &mut headless).unwrap();
+
+    let store = module.surface().store();
+    let bar_r = headless.layout_of(bar_id).unwrap();
+    let menu_btn_r = headless
+        .layout_of(store.get_by_test_id("ks-mobile-menu-toggle").unwrap())
+        .unwrap();
+    let overview_tab_r = headless
+        .layout_of(store.get_by_test_id("ks-mobile-tab-overview").unwrap())
+        .unwrap();
+    assert!(
+        (bar_r.height - 44.0).abs() <= 2.0,
+        "landscape toolbar must have zero wasted top gap, got {bar_r:?}"
+    );
+    assert!(
+        menu_btn_r.x >= 62.0,
+        "landscape toolbar leading button must clear 62pt left cutout, got {menu_btn_r:?}"
+    );
+    assert!(
+        overview_tab_r.x >= 62.0,
+        "landscape mobile nav Overview tab must clear 62pt left cutout, got {overview_tab_r:?}"
+    );
+
+    // 3. Minimal chrome in portrait protects the top 62pt safe area above the scroll container.
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 402.0,
+            height: 874.0,
+            scale_factor: 3.0,
+        },
+    );
+    push_safe_area(&mut module, 62.0, 0.0, 34.0, 0.0);
+    let min_props = [NvMapEntry::new("chrome", NvValue::from_str("minimal"))];
+    // SAFETY: `min_props` stays alive for the synchronous `set_props` call.
+    assert!(module.set_props(unsafe { NvPropsRef::from_slice(&min_props) }));
+    module.commit_to(FrameId(4), &mut headless).unwrap();
+    let min_scroll_r = headless.layout_of(scroll_id).unwrap();
+    assert!(
+        min_scroll_r.y >= 62.0 - 0.5,
+        "minimal chrome scroll area must start below 62pt top safe area, got {min_scroll_r:?}"
+    );
+
+    // 4. Desktop / Web (1280x840, safe=ZERO): zero extra top gap, 44pt toolbar, 248pt sidebar.
+    let full_props = [NvMapEntry::new("chrome", NvValue::from_str("full"))];
+    // SAFETY: `full_props` stays alive for the synchronous `set_props` call.
+    assert!(module.set_props(unsafe { NvPropsRef::from_slice(&full_props) }));
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 1280.0,
+            height: 840.0,
+            scale_factor: 1.0,
+        },
+    );
+    push_safe_area(&mut module, 0.0, 0.0, 0.0, 0.0);
+    module.commit_to(FrameId(5), &mut headless).unwrap();
+
+    let store = module.surface().store();
+    let bar_id = store.get_by_test_id("ks-toolbar").unwrap();
+    let sidebar_id = store.get_by_test_id("ks-desktop-sidebar").unwrap();
+    let bar_r = headless.layout_of(bar_id).unwrap();
+    let sidebar_r = headless.layout_of(sidebar_id).unwrap();
+    assert!(
+        (bar_r.height - 44.0).abs() <= 2.0,
+        "desktop toolbar must stay 44px with zero extra top gap, got {bar_r:?}"
+    );
+    assert!(
+        (sidebar_r.width - 248.0).abs() <= 2.0,
+        "desktop sidebar must stay 248px with zero safe-area insets, got {sidebar_r:?}"
+    );
 }

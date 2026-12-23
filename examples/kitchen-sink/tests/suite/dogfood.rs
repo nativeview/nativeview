@@ -2,9 +2,9 @@
 //! 1. Honest `FormState` lifecycle (initial invalid without premature errors, typing without
 //!    premature touch, `on_blur` touch + Enter `on_submit` error reporting with `AriaRole::Status`,
 //!    `Fill Sample` + submit success, `Reset` back to clean).
-//! 2. Controlled `ks-main-scroll` and `kitchen-sink-root` scroll reset (`requested_scroll_seq` +
-//!    `requested_scroll_y == Some(0.0)`) on section switch, active-section re-click, search clear,
-//!    mobile (`390x844`), and `200%` Dynamic Type.
+//! 2. Controlled `ks-main-scroll` scroll reset (`requested_scroll_seq` +
+//!    `requested_scroll_y == Some(0.0)`) with non-scrolling `kitchen-sink-root` so pinned topbar
+//!    and mobile section nav never scroll into the iOS status bar / Dynamic Island.
 //! 3. Distinct rendered Skia CPU frames across Dark/Light/HighContrast polarity switches,
 //!    section changes, and Dynamic Type 200% `ScaledRow` reflow.
 //! 4. Accessibility roles & labels (`Navigation` landmark + `Button`/`AriaCurrent::Page` items,
@@ -46,7 +46,8 @@ fn forms_validation_lifecycle_and_scroll_reset_on_section_switch() {
 
     app.commit_to(FrameId(1), &mut headless).unwrap();
 
-    // Baseline scroll seq is 0 before any section switch on both root and main scroll.
+    // `kitchen-sink-root` stays strictly non-scrolling so topbar & mobile nav stay pinned clear
+    // of OS safe areas; `ks-main-scroll` is the single canonical vertical scroller.
     let root_id = app
         .surface()
         .store()
@@ -57,12 +58,9 @@ fn forms_validation_lifecycle_and_scroll_reset_on_section_switch() {
         .store()
         .get_by_test_id("ks-main-scroll")
         .expect("ks-main-scroll mounted");
-    assert_eq!(
-        app.surface()
-            .store()
-            .try_row::<Scroll>(root_id)
-            .map_or(0, |s| s.requested_scroll_seq()),
-        0
+    assert!(
+        app.surface().store().try_row::<Scroll>(root_id).is_none(),
+        "kitchen-sink-root must not be a Scroll container"
     );
     assert_eq!(
         app.surface()
@@ -72,23 +70,16 @@ fn forms_validation_lifecycle_and_scroll_reset_on_section_switch() {
         0
     );
 
-    // Navigate to Forms -> must advance requested_scroll_seq and request y=0.0 on both scrollers.
+    // Navigate to Forms -> must advance requested_scroll_seq and request y=0.0 on ks-main-scroll.
     press_test_id(&mut app, &mut headless, "ks-nav-forms", 2);
     let sc_after_forms = app
         .surface()
         .store()
         .try_row::<Scroll>(sc_id)
         .expect("Scroll row on ks-main-scroll");
-    let root_after_forms = app
-        .surface()
-        .store()
-        .try_row::<Scroll>(root_id)
-        .expect("Scroll row on kitchen-sink-root");
     let seq1 = sc_after_forms.requested_scroll_seq();
     assert!(seq1 >= 1, "section switch must advance requested_scroll_seq");
     assert_eq!(sc_after_forms.requested_scroll_y(), Some(0.0));
-    assert_eq!(root_after_forms.requested_scroll_seq(), seq1);
-    assert_eq!(root_after_forms.requested_scroll_y(), Some(0.0));
 
     // Initial FormState must honestly show Clean + Needs Fix with zero premature visible errors.
     let initial_tree = headless.render_ascii_tree(app.surface().store());
@@ -198,17 +189,13 @@ fn forms_validation_lifecycle_and_scroll_reset_on_section_switch() {
     assert!(app.surface().store().get_by_test_id("ks-form-status").is_err());
 
     // Navigating to Layout, re-clicking Layout, filtering search, and clicking Clear Filter all
-    // advance scroll_reset_seq on both `ks-main-scroll` and `kitchen-sink-root`.
+    // advance scroll_reset_seq on `ks-main-scroll`.
     press_test_id(&mut app, &mut headless, "ks-nav-layout", 10);
     let seq2 = app.surface().store().try_row::<Scroll>(sc_id).map_or(0, |s| s.requested_scroll_seq());
     assert!(seq2 > seq1, "subsequent section switch must increment scroll seq ({seq1} -> {seq2})");
-    assert_eq!(
-        app.surface().store().try_row::<Scroll>(root_id).map_or(0, |s| s.requested_scroll_seq()),
-        seq2
-    );
 
     press_test_id(&mut app, &mut headless, "ks-nav-layout", 11);
-    let seq3 = app.surface().store().try_row::<Scroll>(root_id).map_or(0, |s| s.requested_scroll_seq());
+    let seq3 = app.surface().store().try_row::<Scroll>(sc_id).map_or(0, |s| s.requested_scroll_seq());
     assert!(seq3 > seq2, "re-clicking active section must increment scroll seq ({seq2} -> {seq3})");
 
     let search_id = app.surface().store().get_by_test_id("ks-search-input").expect("ks-search-input");
@@ -218,11 +205,11 @@ fn forms_validation_lifecycle_and_scroll_reset_on_section_switch() {
         assert!(app.dispatch_events(batch.as_validated()));
         app.commit_to(FrameId(12), &mut headless).unwrap();
     }
-    let seq4 = app.surface().store().try_row::<Scroll>(root_id).map_or(0, |s| s.requested_scroll_seq());
+    let seq4 = app.surface().store().try_row::<Scroll>(sc_id).map_or(0, |s| s.requested_scroll_seq());
     assert!(seq4 > seq3, "activating search filter must increment scroll seq ({seq3} -> {seq4})");
 
     press_test_id(&mut app, &mut headless, "ks-search-clear", 13);
-    let seq5 = app.surface().store().try_row::<Scroll>(root_id).map_or(0, |s| s.requested_scroll_seq());
+    let seq5 = app.surface().store().try_row::<Scroll>(sc_id).map_or(0, |s| s.requested_scroll_seq());
     assert!(seq5 > seq4, "clicking Clear Filter must increment scroll seq ({seq4} -> {seq5})");
 }
 

@@ -73,10 +73,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)init NS_UNAVAILABLE;
 
 /// Pushes updated safe-area insets (deduped against the last sent 16-byte payload).
-- (void)pushSafeAreaInsets:(UIEdgeInsets)insets;
+/// Returns `YES` when a new payload was delivered to the host.
+- (BOOL)pushSafeAreaInsets:(UIEdgeInsets)insets;
 
 /// Pushes updated hardware display cutout geometry for `view` (deduped against last sent payload).
-- (void)pushDisplayCutoutForView:(UIView *)view;
+/// Returns `YES` when a new payload was delivered to the host.
+- (BOOL)pushDisplayCutoutForView:(UIView *)view;
 
 /// Syncs interactive drag-to-dismiss height from `view.keyboardLayoutGuide.layoutFrame` (iOS 15+).
 - (void)syncInteractiveKeyboardLayoutGuide;

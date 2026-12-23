@@ -159,6 +159,7 @@ using nv::apple::NodeView;
 
 @implementation NvUiKitSurfaceView {
   BOOL _updatingScrollFrame;
+  BOOL _hasSeededInitialSafeArea;
   NvAppleKeyboardObserver *_windowInsetsObserver;
 }
 
@@ -175,24 +176,52 @@ using nv::apple::NodeView;
   [_windowInsetsObserver invalidate];
 }
 
+- (BOOL)_pushWindowInsets:(UIEdgeInsets)insets {
+  const BOOL saChanged = [_windowInsetsObserver pushSafeAreaInsets:insets];
+  const BOOL cutoutChanged = [_windowInsetsObserver pushDisplayCutoutForView:self];
+  return saChanged || cutoutChanged;
+}
+
+- (void)seedInitialSafeAreaInsets:(UIEdgeInsets)insets {
+  if (insets.top > 0.0 || insets.right > 0.0 || insets.bottom > 0.0 || insets.left > 0.0) {
+    if ([_windowInsetsObserver pushSafeAreaInsets:insets]) {
+      _hasSeededInitialSafeArea = YES;
+    }
+  }
+}
+
 - (void)didMoveToWindow {
   [super didMoveToWindow];
   if (self.window != nil) {
-    [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
-    [_windowInsetsObserver pushDisplayCutoutForView:self];
+    const UIEdgeInsets sa = self.safeAreaInsets;
+    const BOOL saNonZero = sa.top > 0.0 || sa.right > 0.0 || sa.bottom > 0.0 || sa.left > 0.0;
+    if (_hasSeededInitialSafeArea && !saNonZero) return;
+    _hasSeededInitialSafeArea = NO;
+    if ([self _pushWindowInsets:sa] &&
+        self.nvHost.isAppAttached && !self.nvHost.isReconciling) {
+      [self.nvHost renderFrame];
+    }
   }
 }
 
 - (void)safeAreaInsetsDidChange {
   [super safeAreaInsetsDidChange];
-  [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
-  [_windowInsetsObserver pushDisplayCutoutForView:self];
+  _hasSeededInitialSafeArea = NO;
+  if ([self _pushWindowInsets:self.safeAreaInsets] &&
+      self.nvHost.isAppAttached && !self.nvHost.isReconciling) {
+    [self.nvHost renderFrame];
+  }
 }
 
 - (void)layoutSubviews {
+  // Push safe-area and display cutout BEFORE `[super layoutSubviews]` (`propagateBoundsToNvHost`)
+  // so viewport resizes / rotations render one atomic frame with the updated insets.
+  _hasSeededInitialSafeArea = NO;
+  const BOOL insetsChanged = [self _pushWindowInsets:self.safeAreaInsets];
   [super layoutSubviews];
-  [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
-  [_windowInsetsObserver pushDisplayCutoutForView:self];
+  if (insetsChanged && self.nvHost.isAppAttached && !self.nvHost.isReconciling) {
+    [self.nvHost renderFrame];
+  }
   [_windowInsetsObserver syncInteractiveKeyboardLayoutGuide];
 }
 

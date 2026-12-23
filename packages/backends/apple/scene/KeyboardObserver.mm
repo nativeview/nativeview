@@ -308,10 +308,12 @@ size_t encode_macos_notch_cutout_le(
       (buf[4] == 0 && buf[5] == 0 && std::memcmp(_lastKb, buf, 4) == 0 && std::memcmp(_lastKb + 6, buf + 6, 2) == 0))) {
     return;
   }
+  if (![host pushHostEvent:NV_EVENT_WINDOW_KEYBOARD_INSETS serviceId:NV_SERVICE_WINDOW bytes:buf length:sizeof(buf)]) {
+    return;
+  }
   std::memcpy(_lastKb, buf, sizeof(buf));
   _lastKeyboardHeight = res.height;
   _hasLastKb = true;
-  (void)[host pushHostEvent:NV_EVENT_WINDOW_KEYBOARD_INSETS serviceId:NV_SERVICE_WINDOW bytes:buf length:sizeof(buf)];
 }
 
 - (void)_handleKeyboardNotification:(NSNotification *)note { [self _processNotification:note isHide:false]; }
@@ -414,32 +416,38 @@ size_t encode_macos_notch_cutout_le(
 #endif
 }
 
-- (void)pushSafeAreaInsets:(UIEdgeInsets)insets {
+- (BOOL)pushSafeAreaInsets:(UIEdgeInsets)insets {
   NvAppleComponentHost *host = _host;
-  if (host == nil) return;
+  if (host == nil) return NO;
   uint8_t buf[NV_WINDOW_SAFE_AREA_INSETS_BYTES];
   nv::apple::encode_safe_area_insets_le(static_cast<float>(insets.top), static_cast<float>(insets.right),
                                         static_cast<float>(insets.bottom), static_cast<float>(insets.left), buf);
-  if (_hasLastSafeArea && std::memcmp(_lastSafeArea, buf, sizeof(buf)) == 0) return;
+  if (_hasLastSafeArea && std::memcmp(_lastSafeArea, buf, sizeof(buf)) == 0) return NO;
+  if (![host pushHostEvent:NV_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NV_SERVICE_WINDOW bytes:buf length:sizeof(buf)]) {
+    return NO;
+  }
   std::memcpy(_lastSafeArea, buf, sizeof(buf));
   _hasLastSafeArea = true;
-  (void)[host pushHostEvent:NV_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NV_SERVICE_WINDOW bytes:buf length:sizeof(buf)];
+  return YES;
 }
 
-- (void)pushDisplayCutoutForView:(UIView *)view {
+- (BOOL)pushDisplayCutoutForView:(UIView *)view {
   NvAppleComponentHost *host = _host;
-  if (host == nil || view == nil) return;
+  if (host == nil || view == nil) return NO;
   const UIEdgeInsets sa = view.safeAreaInsets;
   const bool isPhone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
   uint8_t buf[NV_DISPLAY_CUTOUT_MAX_BYTES];
   const size_t len = nv::apple::encode_ios_display_cutout_le(
       view.bounds.size, static_cast<float>(sa.top), static_cast<float>(sa.right),
       static_cast<float>(sa.bottom), static_cast<float>(sa.left), isPhone, buf);
-  if (_hasLastCutout && _lastCutoutLen == len && std::memcmp(_lastCutout, buf, len) == 0) return;
+  if (_hasLastCutout && _lastCutoutLen == len && std::memcmp(_lastCutout, buf, len) == 0) return NO;
+  if (![host pushHostEvent:NV_EVENT_WINDOW_DISPLAY_CUTOUT serviceId:NV_SERVICE_WINDOW bytes:buf length:len]) {
+    return NO;
+  }
   std::memcpy(_lastCutout, buf, len);
   _lastCutoutLen = len;
   _hasLastCutout = true;
-  (void)[host pushHostEvent:NV_EVENT_WINDOW_DISPLAY_CUTOUT serviceId:NV_SERVICE_WINDOW bytes:buf length:len];
+  return YES;
 }
 
 @end

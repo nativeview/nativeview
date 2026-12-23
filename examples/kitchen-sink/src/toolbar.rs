@@ -3,13 +3,12 @@
 //! a single quiet Workbench popover trigger.
 
 use nativeview_abi::{EdgeInsets, FlexAlign, FlexJustify};
-use nativeview_interop::traits::{use_trait, SafeAreaInsets};
 use nativeview_reactive::{LocalSignal, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{themed_icon, use_theme, Input, Layer};
-use nativeview_view::{component, view, AriaProps, View};
+use nativeview_view::{component, use_window_safe_area_insets, view, AriaProps, View};
 
 use crate::i18n_copy::copy;
 use crate::icons;
@@ -59,7 +58,7 @@ pub(crate) fn KitchenSinkToolbar(
             with: sections::tv_focus_group("ks-toolbar"),
             style: move || {
                 let theme = use_theme();
-                let safe = use_trait::<SafeAreaInsets>();
+                let safe = use_window_safe_area_insets();
                 let pad = EdgeInsets {
                     top: 4.0 + safe.top,
                     right: 14.0 + safe.right,
