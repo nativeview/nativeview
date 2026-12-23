@@ -150,6 +150,7 @@ nativeview-backend-web = { version = "=0.1.0", path = "../../packages/backends/w
 nativeview-canvas-skia = { workspace = true }
 nativeview-canvas-svg = { workspace = true }
 nativeview-cargo = { workspace = true }
+nativeview-docs = { version = "=0.1.0", path = "../../packages/framework/docs", default-features = false, features = ["compile"] }
 nativeview-export-fonts = { workspace = true }
 nativeview-example-kitchen-sink-app = { workspace = true, features = ["web"], optional = true }
 nativeview-golden = { workspace = true }
