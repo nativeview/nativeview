@@ -4,6 +4,23 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## One Motion State Machine, One Private-API Gate, `placeholder_color` & Flat Code Highlighting
+
+- **One motion state machine (`packages/modules/motion/`)**:
+  - The compositor driver (Skia, TUI) and the declarative driver (`SurfaceRuntime`, native hosts) now run the same code, so presence exits, layout glides, keyframes and scroll-driven values behave the same on both.
+- **One private-API gate (`packages/core/host-cxx/include/nv/host/private_api.h`)**:
+  - `NV_ALLOW_PRIVATE_APIS` (build flag and environment variable) controls every private Apple API: filters, docked sheet, fast launch, camera effects, text placeholders and widget interception. It replaces the separate flag of each module, including `NV_APPLE_PUBLIC_API_ONLY`.
+- **`placeholder_color` on text inputs (`packages/modules/text-input/`, `packages/framework/ui/`)**:
+  - Every platform leaf, watchOS included, draws the placeholder in this colour, and `NativeTextInput` takes it as a prop. Multiline inputs on GTK4 and Windows now show their placeholder.
+- **Code highlighting (`packages/framework/{mdx,markdown,docs}/`)**:
+  - `limn-hl` 0.10.2. A highlighted block is two flat buffers instead of a string per token, streamed code is scanned from the last checkpoint, and scripts, styles and fences inside HTML and Markdown are highlighted. Page codec version 2 stores the spans compactly and rejects invalid ones.
+- **Guest runtimes and LRU caches (`packages/framework/guest-wasm/`, `packages/core/store/src/lru/`)**:
+  - wasmi and wasmtime share one store backend, and five hand-written LRU caches are now `SlabLru`.
+- **Tests (`packages/tools/test-support/`)**:
+  - Test dylibs share one C ABI definition checked at compile time, and are built in a private directory, so parallel runs no longer delete each other's objects.
+
+---
+
 ## Hot-reloaded apps drive motion values & macOS text selection fixes
 
 - **`MotionValue`s of a hot-reloaded `cdylib` animate on Skia desktop and in the terminal (`packages/core/{engine,runtime,compositor}/`, `packages/backends/skia-desktop/`, `hosts/tui-shell/`)**:
@@ -12,6 +29,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Selectable text on macOS (`packages/backends/apple/`)**:
   - Selecting text no longer moves it, drops its decorations, presses the card around it, or takes app shortcuts such as `Cmd+Z`. VoiceOver reads exact line and word positions before a selection starts, and `Tab` leaves the selection.
   - Overlined labels are drawn once, at the font's ascent. Solid underline, overline and strikethrough rules snap to device pixels.
+
+---
+
 ## `nativeview-http` v2 Core Hardening
 
 - **One HTTP/1.1 wire layer (`packages/modules/http/src/framing/{wire,decode}.rs`)**: buffered and streaming responses share the body framing, content decoding, and cancellation code. Output is pulled in caller-sized steps, so compressed payloads cannot expand past their limit, and a connection returns to the pool only after its body was read completely.
