@@ -51,8 +51,10 @@ pub struct JsBundleOptions {
     /// Optional `.wasm` filename -> hashed URL rewrite inside the bundled JS.
     pub wasm_rewrite: Option<WasmUrlRewrite>,
     /// Optional lazy WASM split chunk map (`chunk_id` -> sibling hashed `.wasm` filename).
-    /// When non-empty, injects `document.__nvHost.loadWasmChunk(chunkId)` into the entry bundle.
+    /// When non-empty, injects `document.__nvHost.loadChunk(chunkId)` into the entry bundle.
     pub wasm_split_chunks: BTreeMap<String, String>,
+    /// Optional Subresource Integrity map (`chunk_id` -> `sha384-...`) for split chunks.
+    pub wasm_split_chunk_sri: BTreeMap<String, String>,
 }
 
 impl Default for JsBundleOptions {
@@ -61,6 +63,7 @@ impl Default for JsBundleOptions {
             minify: true,
             wasm_rewrite: None,
             wasm_split_chunks: BTreeMap::new(),
+            wasm_split_chunk_sri: BTreeMap::new(),
         }
     }
 }
@@ -106,8 +109,9 @@ pub fn bundle_esm_entry(entry_path: &Path, opts: &JsBundleOptions) -> Result<Bun
 
     let mut combined = String::new();
     if !opts.wasm_split_chunks.is_empty() {
-        combined.push_str(&crate::wasm_split::render_chunk_loader_js(
+        combined.push_str(&crate::wasm_split::render_chunk_loader_js_with_sri(
             &opts.wasm_split_chunks,
+            &opts.wasm_split_chunk_sri,
         ));
     }
     for flat in &flattened {

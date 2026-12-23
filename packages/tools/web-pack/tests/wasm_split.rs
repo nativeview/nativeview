@@ -8,7 +8,7 @@
 //!   globals, trampolines, and lazy chunk instantiation.
 //! - Full `pack_web_bundle` integration: `AssetManifest.wasm_chunks`, `.br`/`.gz`/SRI, non-preload
 //!   guarantee in `WebBootPlan::head_link_entries()`, and live Node.js execution of the emitted
-//!   `__nvHost.loadWasmChunk` helper with in-flight promise deduplication.
+//!   `__nvHost.loadChunk` helper with in-flight promise deduplication, `prefetchChunk`, and SRI.
 #![cfg(test)]
 
 use std::borrow::Cow;
@@ -571,7 +571,7 @@ export { __wbg_init as default };
     );
 
     // 3. Live Node.js execution of the emitted JS bundle + automatic `__nvHost` capture via
-    //    `await init()` + `__nvHost.loadWasmChunk` deduplication!
+    //    `await init()` + `__nvHost.loadChunk` / `prefetchChunk` deduplication & SRI!
     let entry_out = out_dir.join(&res.manifest.entry.path);
     let entry_url = format!("file://{}", entry_out.display());
 
@@ -580,11 +580,13 @@ export { __wbg_init as default };
 import fs from "node:fs";
 import {{ fileURLToPath }} from "node:url";
 
-// Polyfill fetch for file:// URLs and count calls per URL to verify deduplication.
+// Polyfill fetch for file:// URLs and count calls + capture SRI options per URL.
 const fetchCounts = {{}};
-globalThis.fetch = async (url) => {{
+const fetchSri = {{}};
+globalThis.fetch = async (url, init) => {{
   const p = fileURLToPath(url);
   fetchCounts[p] = (fetchCounts[p] || 0) + 1;
+  if (init && init.integrity) fetchSri[p] = init.integrity;
   const buf = fs.readFileSync(p);
   return {{
     ok: true,
@@ -602,12 +604,17 @@ const host = globalThis.__nvHost;
 const primaryExports = await mod.default();
 
 const mainRes = primaryExports.main(10);
-// Concurrent loadWasmChunk("alpha") must deduplicate into a single fetch.
-await Promise.all([host.loadWasmChunk("alpha"), host.loadWasmChunk("alpha")]);
+// Prefetching beta twice must deduplicate into a single fetch reused by loadChunk("beta").
+host.prefetchChunk("beta");
+host.prefetchChunk("beta");
+// Concurrent loadChunk("alpha") must deduplicate into a single fetch.
+await Promise.all([host.loadChunk("alpha"), host.loadChunk("alpha")]);
+const alphaLoaded = host.isChunkLoaded("alpha");
 const alphaRes = primaryExports.__nv_split_alpha(10);
 // Second load after completion is cached (0 additional fetches).
-await host.loadWasmChunk("alpha");
-await host.loadWasmChunk("beta");
+await host.loadChunk("alpha");
+await host.loadChunk("beta");
+const betaLoaded = host.isChunkLoaded("beta");
 const betaRes = primaryExports.__nv_split_beta(3);
 
 console.log(JSON.stringify({{
@@ -615,7 +622,10 @@ console.log(JSON.stringify({{
   mainRes,
   alphaRes,
   betaRes,
+  alphaLoaded,
+  betaLoaded,
   totalFetches: Object.values(fetchCounts).reduce((a, b) => a + b, 0),
+  sriCount: Object.keys(fetchSri).length,
 }}));
 "#,
         entry_url = entry_url,
@@ -625,7 +635,10 @@ console.log(JSON.stringify({{
     assert_eq!(val["mainRes"], 1037);
     assert_eq!(val["alphaRes"], 1218);
     assert_eq!(val["betaRes"], 2434);
-    assert_eq!(val["totalFetches"], 3); // 1 primary + 1 alpha (deduped + cached) + 1 beta
+    assert_eq!(val["alphaLoaded"], true);
+    assert_eq!(val["betaLoaded"], true);
+    assert_eq!(val["totalFetches"], 3); // 1 primary + 1 alpha (deduped + cached) + 1 beta (prefetched + reused)
+    assert_eq!(val["sriCount"], 2); // alpha + beta both passed SRI integrity to fetch()
 }
 
 fn push_uleb(buf: &mut Vec<u8>, mut val: u64) {
@@ -1000,4 +1013,214 @@ console.log(JSON.stringify({{
         assert_eq!(val["slot4AfterBeta"], true);
         assert_eq!(val["betaRes"], 336);
     }
+}
+
+#[test]
+fn data_section_partitioning_moves_chunk_exclusive_rodata_out_of_primary_and_intact_after_load() {
+    // Active memory-0 data segment at addr 64 containing 3 disjoint SYMTAB_DATA objects:
+    //   [64..96)  primary_rodata ("PRIMARY_BANNER_0123456789ABCDEF!") — referenced by main
+    //   [96..160) alpha_rodata   ("ALPHA_EXCLUSIVE_RODATA_PAYLOAD_0123456789_UNIQUE_MARKER_BYTES!!!") — ONLY __nv_split_alpha
+    //   [160..192) shared_rodata ("SHARED_RODATA_USED_BY_BOTH_CHUNK") — referenced by alpha AND beta
+    let primary_bytes = b"PRIMARY_BANNER_0123456789ABCDEF!";
+    let alpha_bytes = b"ALPHA_EXCLUSIVE_RODATA_PAYLOAD_0123456789_UNIQUE_MARKER_BYTES!!!";
+    let shared_bytes = b"SHARED_RODATA_USED_BY_BOTH_CHUNK";
+    assert_eq!(primary_bytes.len(), 32);
+    assert_eq!(alpha_bytes.len(), 64);
+    assert_eq!(shared_bytes.len(), 32);
+
+    let mut seg_bytes = Vec::new();
+    seg_bytes.extend_from_slice(primary_bytes);
+    seg_bytes.extend_from_slice(alpha_bytes);
+    seg_bytes.extend_from_slice(shared_bytes);
+
+    let mut m = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([], [ValType::I32]);
+    m.section(&types);
+
+    let mut funcs = FunctionSection::new();
+    for _ in 0..3 {
+        funcs.function(0);
+    }
+    m.section(&funcs);
+
+    let mut mems = MemorySection::new();
+    mems.memory(MemoryType {
+        minimum: 1,
+        maximum: Some(2),
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    m.section(&mems);
+
+    let mut exports = ExportSection::new();
+    exports.export("main", ExportKind::Func, 0);
+    exports.export("__nv_split_alpha", ExportKind::Func, 1);
+    exports.export("__nv_split_beta", ExportKind::Func, 2);
+    m.section(&exports);
+
+    let byte_memarg = || wasm_encoder::MemArg {
+        offset: 0,
+        align: 0,
+        memory_index: 0,
+    };
+
+    let mut code = CodeSection::new();
+    // 0: main() -> loads byte from primary_rodata[0] (addr 64)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::I32Const(64));
+        f.instruction(&Instruction::I32Load8U(byte_memarg()));
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 1: __nv_split_alpha() -> loads byte from alpha_rodata[0] (addr 96) + shared_rodata[0] (addr 160)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::I32Const(96));
+        f.instruction(&Instruction::I32Load8U(byte_memarg()));
+        f.instruction(&Instruction::I32Const(160));
+        f.instruction(&Instruction::I32Load8U(byte_memarg()));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 2: __nv_split_beta() -> loads byte from shared_rodata[0] (addr 160)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::I32Const(160));
+        f.instruction(&Instruction::I32Load8U(byte_memarg()));
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    m.section(&code);
+
+    let mut datas = DataSection::new();
+    datas.active(0, &ConstExpr::i32_const(64), seg_bytes.iter().copied());
+    m.section(&datas);
+
+    // `linking` v2 custom section with 3 SYMTAB_DATA symbols.
+    let mut symtab = Vec::new();
+    push_uleb(&mut symtab, 3);
+    for (name, off, sz) in [
+        (b"primary_rodata".as_slice(), 0u64, 32u64),
+        (b"alpha_rodata".as_slice(), 32u64, 64u64),
+        (b"shared_rodata".as_slice(), 96u64, 32u64),
+    ] {
+        symtab.push(1); // SYMTAB_DATA
+        push_uleb(&mut symtab, 0);
+        push_uleb(&mut symtab, name.len() as u64);
+        symtab.extend_from_slice(name);
+        push_uleb(&mut symtab, 0); // seg_idx = 0
+        push_uleb(&mut symtab, off);
+        push_uleb(&mut symtab, sz);
+    }
+    let mut linking = Vec::new();
+    push_uleb(&mut linking, 2);
+    linking.push(8); // WASM_SYMBOL_TABLE
+    push_uleb(&mut linking, symtab.len() as u64);
+    linking.extend_from_slice(&symtab);
+    m.section(&CustomSection {
+        name: Cow::Borrowed("linking"),
+        data: Cow::Borrowed(&linking),
+    });
+
+    // Empty `reloc.DATA` custom section (standard wasm-ld output with `--emit-relocs` when
+    // `.rodata` contains plain bytes with no interior pointer relocations).
+    let mut reloc_data = Vec::new();
+    push_uleb(&mut reloc_data, 11);
+    push_uleb(&mut reloc_data, 0);
+    m.section(&CustomSection {
+        name: Cow::Borrowed("reloc.DATA"),
+        data: Cow::Borrowed(&reloc_data),
+    });
+
+    let input = m.finish();
+    Validator::new_with_features(WasmFeatures::default())
+        .validate_all(&input)
+        .expect("input rodata wasm validates");
+
+    let SplitResult::Split(out) = split_wasm_module(&input).expect("split rodata wasm") else {
+        panic!("expected Split");
+    };
+
+    // 1. Chunk-exclusive `.rodata` MUST be absent from Primary's binary and present in chunk_alpha!
+    assert!(
+        !out.primary
+            .windows(alpha_bytes.len())
+            .any(|w| w == alpha_bytes),
+        "alpha_exclusive .rodata must be stripped out of Primary binary"
+    );
+    assert!(
+        out.primary
+            .windows(primary_bytes.len())
+            .any(|w| w == primary_bytes),
+        "primary .rodata must remain in Primary binary"
+    );
+    assert!(
+        out.primary
+            .windows(shared_bytes.len())
+            .any(|w| w == shared_bytes),
+        "shared .rodata must remain in Primary binary"
+    );
+    assert_eq!(out.chunks["alpha"].exclusive_data_bytes, alpha_bytes.len());
+    assert_eq!(out.chunks["beta"].exclusive_data_bytes, 0);
+    assert!(
+        out.chunks["alpha"]
+            .wasm
+            .windows(alpha_bytes.len())
+            .any(|w| w == alpha_bytes),
+        "alpha_exclusive .rodata must be present in chunk_alpha binary"
+    );
+
+    // 2. Verify live in Node.js: before loading chunk_alpha, memory[96..160) is zero;
+    //    after instantiating chunk_alpha, memory[96..160) matches alpha_bytes verbatim and
+    //    `__nv_split_alpha()` reads the exact expected bytes!
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let p_path = tmp.path().join("primary.wasm");
+    let a_path = tmp.path().join("chunk_alpha.wasm");
+    let b_path = tmp.path().join("chunk_beta.wasm");
+    fs::write(&p_path, &out.primary).expect("write primary");
+    fs::write(&a_path, &out.chunks["alpha"].wasm).expect("write alpha");
+    fs::write(&b_path, &out.chunks["beta"].wasm).expect("write beta");
+
+    let script = format!(
+        r#"
+import fs from "node:fs";
+const {{ instance: p }} = await WebAssembly.instantiate(fs.readFileSync({p:?}), {{}});
+const mem = new Uint8Array(p.exports.memory.buffer);
+const td = new TextDecoder();
+const primaryBefore = td.decode(mem.slice(64, 96));
+const alphaZeroBefore = mem.slice(96, 160).every((b) => b === 0);
+const sharedBefore = td.decode(mem.slice(160, 192));
+const mainRes = p.exports.main();
+
+await WebAssembly.instantiate(fs.readFileSync({a:?}), {{ __nv_split_env: p.exports }});
+const alphaAfter = td.decode(mem.slice(96, 160));
+const alphaRes = p.exports.__nv_split_alpha();
+
+await WebAssembly.instantiate(fs.readFileSync({b:?}), {{ __nv_split_env: p.exports }});
+const betaRes = p.exports.__nv_split_beta();
+
+console.log(JSON.stringify({{
+  primaryBefore, alphaZeroBefore, sharedBefore, alphaAfter, mainRes, alphaRes, betaRes
+}}));
+"#,
+        p = p_path.to_string_lossy(),
+        a = a_path.to_string_lossy(),
+        b = b_path.to_string_lossy(),
+    );
+
+    let val = run_node_json(&script);
+    assert_eq!(val["primaryBefore"], "PRIMARY_BANNER_0123456789ABCDEF!");
+    assert_eq!(val["alphaZeroBefore"], true);
+    assert_eq!(val["sharedBefore"], "SHARED_RODATA_USED_BY_BOTH_CHUNK");
+    assert_eq!(
+        val["alphaAfter"],
+        "ALPHA_EXCLUSIVE_RODATA_PAYLOAD_0123456789_UNIQUE_MARKER_BYTES!!!"
+    );
+    assert_eq!(val["mainRes"], i64::from(b'P'));
+    assert_eq!(val["alphaRes"], i64::from(b'A') + i64::from(b'S'));
+    assert_eq!(val["betaRes"], i64::from(b'S'));
 }

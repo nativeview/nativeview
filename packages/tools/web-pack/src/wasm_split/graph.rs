@@ -62,6 +62,8 @@ pub(crate) struct ChunkPlan {
     pub exclusive_orig_funcs: Vec<u32>,
     /// Chunk-exclusive `elem[0]` table slots `(slot_idx, orig_func_idx)` sorted by `slot_idx`.
     pub exclusive_table_slots: Vec<(u32, u32)>,
+    /// Chunk-exclusive linear memory 0 data intervals `[start, end)` sorted & merged.
+    pub exclusive_data_ranges: Vec<(u32, u32)>,
     /// Sorted unique original global function indices of Primary functions referenced by this chunk.
     pub imported_primary_funcs: Vec<u32>,
     /// Sorted unique original global indices referenced by this chunk.
@@ -85,6 +87,9 @@ pub(crate) struct SplitPlan {
     pub partitioned_table_slots: HashSet<u32>,
     /// Indices into `ParsedModule::elements` that are partitioned by `partitioned_table_slots`.
     pub partitioned_elem_indices: HashSet<usize>,
+    /// Sorted, non-overlapping linear memory 0 `[start, end)` intervals moved out of Primary's
+    /// `DataSection` into secondary chunks.
+    pub partitioned_data_ranges: Vec<(u32, u32)>,
     /// Per-chunk plans in deterministic `chunk_id` order.
     pub chunks: Vec<ChunkPlan>,
     /// New Primary global function indices that must be exported as `__nv_sp_fn_<idx>`.
@@ -113,13 +118,11 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
         .map(|r| r.orig_func_idx)
         .collect();
 
-    // 1b. Analyze indirect-table (`elem[0]`) slot reachability when relocation metadata is present.
-    let slot_analysis = match indirect_table {
-        IndirectTablePlan::GrowExisting { .. } => {
-            table_slots::analyze_table_slots(module, dispatch_table_idx)?
-        }
-        IndirectTablePlan::CreateNew { .. } => None,
-    };
+    // 1b. Analyze indirect-table (`elem[0]`) slot and static `DataObject` reachability when
+    //     relocation metadata is present.
+    let allow_slot_partitioning = matches!(indirect_table, IndirectTablePlan::GrowExisting { .. });
+    let slot_analysis =
+        table_slots::analyze_table_slots(module, dispatch_table_idx, allow_slot_partitioning)?;
 
     // 2. Collect Primary roots (everything reachable without invoking a split root's real body).
     let mut primary_roots: Vec<u32> = Vec::new();
@@ -273,6 +276,33 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
         }
     }
 
+    // 4c. Partition chunk-exclusive `DataObject` intervals out of Primary's `DataSection` into
+    //     secondary chunks when full `linking` `SYMTAB_DATA` extents are available and no passive
+    //     segments or bulk-memory `memory.init`/`data.drop` instructions exist.
+    let mut chunk_exclusive_data: Vec<Vec<(u32, u32)>> = vec![Vec::new(); module.split_roots.len()];
+    let mut partitioned_data_ranges: Vec<(u32, u32)> = Vec::new();
+    let any_data_segment_ops = summaries.iter().any(|s| s.uses_data_segment_ops);
+    if let Some(ref analysis) = slot_analysis
+        && analysis.can_partition_data
+        && !any_data_segment_ops
+    {
+        for (obj_id, obj) in analysis.data_objects.iter().enumerate() {
+            if primary_state.objs.contains(&obj_id)
+                || analysis.pinned_primary_data_objs.contains(&obj_id)
+            {
+                continue;
+            }
+            if let Some(owner) = unique_owner_in(&chunk_states, |s| s.objs.contains(&obj_id)) {
+                chunk_exclusive_data[owner].push((obj.start, obj.end));
+                partitioned_data_ranges.push((obj.start, obj.end));
+            }
+        }
+        for ranges in &mut chunk_exclusive_data {
+            merge_sorted_ranges(ranges);
+        }
+        merge_sorted_ranges(&mut partitioned_data_ranges);
+    }
+
     // 5. Partition defined functions: a non-root function belongs exclusively to chunk `i` iff it
     //    is NOT in `primary_state.funcs` and is in `chunk_states[i].funcs` for EXACTLY ONE `i`.
     let mut exclusive_owner: Vec<Option<usize>> = vec![None; num_def_funcs];
@@ -348,6 +378,11 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
             }
         }
 
+        let exclusive_data_ranges = std::mem::take(&mut chunk_exclusive_data[chunk_idx]);
+        if !exclusive_data_ranges.is_empty() {
+            uses_memory = true;
+        }
+
         if uses_memory && module.memory0_type().is_none() {
             return Err(SplitError::Parse(format!(
                 "chunk '{}' uses linear memory but module defines no memory 0",
@@ -361,6 +396,7 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
             table_slot,
             exclusive_orig_funcs,
             exclusive_table_slots: std::mem::take(&mut chunk_exclusive_slots[chunk_idx]),
+            exclusive_data_ranges,
             imported_primary_funcs: imported_fn_set.into_iter().collect(),
             imported_primary_globals: imported_global_set.into_iter().collect(),
             uses_memory,
@@ -374,6 +410,7 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
         split_root_slots,
         partitioned_table_slots,
         partitioned_elem_indices,
+        partitioned_data_ranges,
         chunks,
         primary_extra_fn_exports,
         primary_extra_global_exports,
@@ -561,6 +598,24 @@ fn collect_element_funcs(
         }
     }
     Ok(())
+}
+
+fn merge_sorted_ranges(ranges: &mut Vec<(u32, u32)>) {
+    if ranges.len() <= 1 {
+        return;
+    }
+    ranges.sort_unstable();
+    let mut write = 0usize;
+    for read in 1..ranges.len() {
+        let (start, end) = ranges[read];
+        if start <= ranges[write].1 {
+            ranges[write].1 = ranges[write].1.max(end);
+        } else {
+            write += 1;
+            ranges[write] = (start, end);
+        }
+    }
+    ranges.truncate(write + 1);
 }
 
 fn collect_const_expr_funcs(

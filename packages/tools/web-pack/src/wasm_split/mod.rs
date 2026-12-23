@@ -12,10 +12,12 @@
 //!   the real split root into its table slot on instantiation.
 //! - Validates Primary and every Secondary chunk with `wasmparser::Validator`.
 
+mod data_emit;
 mod emit;
 mod graph;
 mod ops;
 mod parse;
+mod reloc_parse;
 mod table_slots;
 pub mod runtime_js;
 
@@ -24,7 +26,7 @@ use std::fmt;
 
 use wasmparser::{Validator, WasmFeatures};
 
-pub use self::runtime_js::render_chunk_loader_js;
+pub use self::runtime_js::{render_chunk_loader_js, render_chunk_loader_js_with_sri};
 
 /// Canonical WASM export prefix for split view root functions (matches `nativeview-view`).
 pub const SPLIT_SYMBOL_PREFIX: &str = "__nv_split_";
@@ -95,6 +97,8 @@ pub struct SplitChunkOutput {
     pub wasm: Vec<u8>,
     /// Number of defined functions placed exclusively in this chunk (including the split root).
     pub exclusive_funcs: usize,
+    /// Total active linear-memory bytes partitioned out of Primary into this chunk's `DataSection`.
+    pub exclusive_data_bytes: usize,
     /// Number of Primary functions imported by this chunk from `"__nv_split_env"`.
     pub imported_primary_funcs: usize,
     /// Number of Primary globals imported by this chunk from `"__nv_split_env"`.

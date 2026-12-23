@@ -114,6 +114,7 @@ fn fetched_by_bare_init(minify: bool, split: bool) -> Option<String> {
                 to_url: "app.1234567890ab.wasm".into(),
             }),
             wasm_split_chunks,
+            wasm_split_chunk_sri: BTreeMap::new(),
         },
     )
     .expect("bundle");

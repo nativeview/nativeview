@@ -25,6 +25,8 @@ static LINK_REL_ATTR_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 });
 static FONT_STYLE_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<style\b[^>]*\bdata-nv-fonts\b").ok());
+static INITIAL_CHUNKS_SCRIPT_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*\bdata-nv-chunks\b").ok());
 static EARLY_START_SCRIPT_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*\bdata-nv-early\b").ok());
 static SPECULATION_SCRIPT_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -184,6 +186,15 @@ pub fn rewrite_standalone_html_with_plan(
         && let Some(style_tag) = manifest.font_style_tag(&plan.base_path, None)
     {
         missing_tags.push(style_tag);
+    }
+
+    if let Some(chunks_tag) = plan.initial_chunks_script_tag() {
+        let has_chunks = INITIAL_CHUNKS_SCRIPT_RE
+            .as_ref()
+            .is_some_and(|re| re.is_match(&rewritten));
+        if !has_chunks {
+            missing_tags.push(chunks_tag);
+        }
     }
 
     if let Some(early_tag) = plan.early_start_script_tag() {

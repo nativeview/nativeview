@@ -226,7 +226,7 @@ impl PackResult {
 ///    each lazy `chunk_<chunk_id>.<12hex>.wasm`, and writes hashed files (+ optional `.br`/`.gz`).
 /// 2. Flattens and optionally minifies every JS entry and chunk via `oxc`, rewriting
 ///    `new URL('<orig>.wasm', import.meta.url)` to the independent hashed `.wasm` filename and
-///    injecting `document.__nvHost.loadWasmChunk` when split chunks exist.
+///    injecting `document.__nvHost.loadChunk` when split chunks exist.
 /// 3. Hashes and writes any extra static assets and web fonts.
 /// 4. Writes `assets.manifest.json` and checks the optional brotli budget.
 pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackResult, PackError> {
@@ -255,6 +255,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
     let mut wasm_record = None;
     let mut wasm_chunks = BTreeMap::new();
     let mut wasm_split_js_map = BTreeMap::new();
+    let mut wasm_split_sri_map = BTreeMap::new();
     let mut dictionaries = Vec::new();
 
     if let Some(ref wasm_src) = input.wasm {
@@ -272,6 +273,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_record = Some(packed.record);
         wasm_chunks = packed.wasm_chunks;
         wasm_split_js_map = packed.wasm_split_js_map;
+        wasm_split_sri_map = packed.wasm_split_sri_map;
         dictionaries = packed.dictionaries;
     }
 
@@ -281,6 +283,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         minify: opts.minify_js,
         wasm_rewrite: wasm_rewrite.clone(),
         wasm_split_chunks: wasm_split_js_map,
+        wasm_split_chunk_sri: wasm_split_sri_map,
     };
     let mut inlined_snippets = 0usize;
     let (entry_record, primary_inlined) = emit_js_asset(
@@ -300,6 +303,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         minify: opts.minify_js,
         wasm_rewrite,
         wasm_split_chunks: BTreeMap::new(),
+        wasm_split_chunk_sri: BTreeMap::new(),
     };
     let mut chunk_records = Vec::new();
     for extra_js in input.entries.iter().skip(1).chain(input.chunks.iter()) {

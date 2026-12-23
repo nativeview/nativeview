@@ -31,6 +31,7 @@ pub(crate) struct PackedWasmOutput {
     pub record: AssetRecord,
     pub wasm_chunks: BTreeMap<String, AssetRecord>,
     pub wasm_split_js_map: BTreeMap<String, String>,
+    pub wasm_split_sri_map: BTreeMap<String, String>,
     pub dictionaries: Vec<DictionaryRecord>,
     pub warnings: Vec<String>,
 }
@@ -132,6 +133,7 @@ pub(crate) fn pack_wasm_asset(
 
     let mut wasm_chunks = BTreeMap::new();
     let mut wasm_split_js_map = BTreeMap::new();
+    let mut wasm_split_sri_map = BTreeMap::new();
     for (chunk_id, chunk_out) in split_chunks {
         let chunk_stem = format!("{SPLIT_CHUNK_FILE_PREFIX}{chunk_id}");
         let (chunk_bytes, chunk_report) = optimize_wasm_bytes_cached(
@@ -159,6 +161,9 @@ pub(crate) fn pack_wasm_asset(
             PackError::Message(format!("failed to write {}: {e}", chunk_out_path.display()))
         })?;
         let chunk_integrity = opts.emit_sri.then(|| sri_sha384(&chunk_bytes));
+        if let Some(ref sri) = chunk_integrity {
+            wasm_split_sri_map.insert(chunk_id.clone(), sri.clone());
+        }
 
         wasm_split_js_map.insert(chunk_id.clone(), chunk_hashed_name);
         wasm_chunks.insert(
@@ -180,6 +185,7 @@ pub(crate) fn pack_wasm_asset(
         record,
         wasm_chunks,
         wasm_split_js_map,
+        wasm_split_sri_map,
         dictionaries,
         warnings,
     })
