@@ -255,6 +255,9 @@ impl DeclarativeMotionTickHook {
         if let Some(pos) = self.tracked_slots.iter().position(|&s| s == idx) {
             self.tracked_slots.swap_remove(pos);
         }
+        if let Some(kind) = self.cached_box_kinds.get_mut(idx) {
+            *kind = nativeview_abi::NV_BOX_KIND_NONE;
+        }
     }
 
     pub(crate) fn retain_live<S: MotionSource>(&mut self, src: &S) {
@@ -351,7 +354,7 @@ impl DeclarativeMotionTickHook {
         let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else { return };
         let id = state.id;
         state.target = src.read_targets(id);
-        let settled = state.channels.active_mask().groups();
+        let mut settled = state.channels.active_mask().groups();
         state.channels = crate::engine::NodeChannels::default();
         let rect_settled = state.rect.is_active();
         if rect_settled {
@@ -360,6 +363,7 @@ impl DeclarativeMotionTickHook {
         if !state.has_active() {
             self.clear_active_slot(idx);
         }
+        self.finish_snapped_presence_exit(idx, &mut settled);
         if settled.visual || settled.text || settled.transform || rect_settled {
             self.emit_settled(id, settled, rect_settled);
         }

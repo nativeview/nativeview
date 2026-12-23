@@ -90,7 +90,7 @@ impl CompositorFrameHook for MotionValueHook {
         }
         let _ = self
             .inner
-            .advance_with(dt_s, |_| {}, |a| a.drain_dirty_tiers(composite, paint));
+            .tick_and_run_completions(dt_s, |_| {}, |a| a.drain_dirty_tiers(composite, paint));
         composite.len() + paint.len() > before
     }
 

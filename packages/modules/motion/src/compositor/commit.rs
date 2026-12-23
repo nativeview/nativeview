@@ -92,8 +92,10 @@ impl MotionDriver {
                         let cleared = self.inner.untrack_direct(id);
                         self.record_scroll_cleared(id, cleared);
                         self.rect_descendants.clear_glider(id);
-                    } else if let Some(idx) = self.inner.slot_index_of(id) {
-                        self.inner.sync_anchor_metadata(&src, idx);
+                    } else if let Some(idx) = self.inner.slot_index_of(id)
+                        && self.inner.sync_anchor_metadata(&src, idx)
+                    {
+                        self.rect_descendants.clear_glider(id);
                     }
                 }
             }
@@ -103,30 +105,6 @@ impl MotionDriver {
         self.inner.projection_mut().on_commit(store, &changes.created, &changes.touched, &changes.removed, motion_det);
         self.drain_projection(None, None, true);
 
-        for &id in &changes.created {
-            if let Some(idx) = self.inner.ensure_tracked(&src, id) {
-                self.inner.start_mount_entry(&src, idx);
-                self.inner.sync_presence(&src, idx);
-            }
-        }
-        for &id in &changes.touched {
-            if node_tracks_motion(store, id) {
-                if let Some(idx) = self.inner.slot_index_of(id) {
-                    self.inner.sync_anchor_metadata(&src, idx);
-                    let cleared = self.inner.sync_scroll_metadata(&src, idx);
-                    self.record_scroll_cleared(id, cleared);
-                    let _ = self.inner.sync_keyframes(&src, idx);
-                    self.inner.sync_presence(&src, idx);
-                } else if let Some(idx) = self.inner.ensure_tracked(&src, id) {
-                    self.inner.sync_presence(&src, idx);
-                }
-            } else if self.inner.slot_index_of(id).is_some() {
-                let cleared = self.inner.untrack_direct(id);
-                self.record_scroll_cleared(id, cleared);
-                self.rect_descendants.clear_glider(id);
-            }
-        }
-
         let total_res_changed = changes.resources_defined.len() + changes.resources_released.len();
         if total_res_changed > 0 {
             if self.inner.has_scroll_anims() {
@@ -135,6 +113,38 @@ impl MotionDriver {
             if self.inner.has_keyframes() {
                 let pending = &mut self.pending_kf_dirty;
                 self.inner.refresh_all_keyframes_with(&src, |id, mask| pending.push((id, mask)));
+            }
+        }
+
+        for &id in &changes.created {
+            if let Some(idx) = self.inner.ensure_tracked(&src, id) {
+                self.inner.sync_scroll_origin_direct(store, idx);
+                self.inner.start_mount_entry(&src, idx);
+                self.inner.sync_presence(&src, idx);
+            }
+        }
+        for &id in &changes.touched {
+            if node_tracks_motion(store, id) {
+                if let Some(idx) = self.inner.slot_index_of(id) {
+                    if self.inner.sync_anchor_metadata(&src, idx) {
+                        self.rect_descendants.clear_glider(id);
+                    }
+                    let cleared = self.inner.sync_scroll_metadata(&src, idx);
+                    self.record_scroll_cleared(id, cleared);
+                    self.inner.sync_scroll_origin_direct(store, idx);
+                    let kf_dirty = self.inner.sync_keyframes(&src, idx);
+                    if total_res_changed > 0 && !kf_dirty.is_empty() {
+                        self.pending_kf_dirty.push((id, kf_dirty));
+                    }
+                    self.inner.sync_presence(&src, idx);
+                } else if let Some(idx) = self.inner.ensure_tracked(&src, id) {
+                    self.inner.sync_scroll_origin_direct(store, idx);
+                    self.inner.sync_presence(&src, idx);
+                }
+            } else if self.inner.slot_index_of(id).is_some() {
+                let cleared = self.inner.untrack_direct(id);
+                self.record_scroll_cleared(id, cleared);
+                self.rect_descendants.clear_glider(id);
             }
         }
 
@@ -151,10 +161,14 @@ impl MotionDriver {
             }
         }
 
+        let detached_visual = [Transform::slot(), Typography::slot()]
+            .into_iter()
+            .any(|s| changes.table(s).is_some_and(|tc| !tc.detached.is_empty()));
         let global_refresh = changes.tokens_changed || changes.suppress_transitions;
         if !self.inner.has_tracked()
             || (!global_refresh
                 && !responsive_changed
+                && !detached_visual
                 && changes.created.is_empty()
                 && changes.touched.is_empty()
                 && total_res_changed == 0)
@@ -202,12 +216,22 @@ impl MotionDriver {
             }
         });
 
+        let res_or_responsive = total_res_changed > 0 || responsive_changed;
         for &id in &ids {
             if let Some(idx) = self.inner.slot_index_of(id) {
                 self.inner.sync_or_snap_node(&src, idx, changes.suppress_transitions);
-                let _ = self.inner.sync_keyframes(&src, idx);
-                let cleared = self.inner.sync_scroll_metadata(&src, idx);
-                self.record_scroll_cleared(id, cleared);
+                if res_or_responsive {
+                    if self.inner.sync_anchor_metadata(&src, idx) {
+                        self.rect_descendants.clear_glider(id);
+                    }
+                    let kf_dirty = self.inner.sync_keyframes(&src, idx);
+                    if !kf_dirty.is_empty() {
+                        self.pending_kf_dirty.push((id, kf_dirty));
+                    }
+                }
+                if detached_visual {
+                    self.inner.sync_scroll_origin_direct(store, idx);
+                }
             }
         }
         self.scratch = ids;
@@ -226,6 +250,9 @@ impl MotionDriver {
         for &id in dirty {
             if store.is_live(id) && let Some(idx) = self.inner.slot_index_of(id) {
                 self.inner.sync_or_snap_node(&src, idx, false);
+                if self.inner.sync_anchor_metadata(&src, idx) {
+                    self.rect_descendants.clear_glider(id);
+                }
                 let _ = self.inner.sync_keyframes(&src, idx);
                 synced = true;
             }

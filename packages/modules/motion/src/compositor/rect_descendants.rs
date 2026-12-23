@@ -30,6 +30,8 @@ pub(super) struct RectDescendants {
     dfs_stack: Vec<(NodeId, bool)>,
     active_set: HashSet<NodeId>,
     stale_scratch: Vec<NodeId>,
+    settled_scratch: Vec<NodeId>,
+    descs_scratch: Vec<(NodeId, LayoutRect)>,
 }
 
 impl RectDescendants {
@@ -125,10 +127,13 @@ impl RectDescendants {
             active_gliders.push(id);
         });
 
-        let settled: Vec<NodeId> = self.gliders.keys().copied().filter(|id| !self.active_set.contains(id)).collect();
-        for id in settled {
+        let mut settled = core::mem::take(&mut self.settled_scratch);
+        settled.clear();
+        settled.extend(self.gliders.keys().copied().filter(|id| !self.active_set.contains(id)));
+        for id in settled.drain(..) {
             self.clear_glider(id);
         }
+        self.settled_scratch = settled;
         if active_gliders.is_empty() {
             self.stale_scratch = active_gliders;
             return;
@@ -136,8 +141,8 @@ impl RectDescendants {
 
         let mut dfs = core::mem::take(&mut self.dfs_stack);
         for &id in &active_gliders {
-            let old_descs = self.gliders.remove(&id).unwrap_or_default();
-            let mut new_descs = Vec::with_capacity(old_descs.len());
+            let mut old_descs = self.gliders.remove(&id).unwrap_or_default();
+            let mut new_descs = core::mem::take(&mut self.descs_scratch);
             Self::collect_descendants(&mut dfs, store, id, layout_of, &self.active_set, &mut new_descs);
             for &(old_d, _) in &old_descs {
                 if !new_descs.iter().any(|&(d, _)| d == old_d) && self.overrides.remove(&old_d).is_some() {
@@ -148,6 +153,8 @@ impl RectDescendants {
                 self.write_shifted(id, delta, &new_descs);
             }
             self.gliders.insert(id, new_descs);
+            old_descs.clear();
+            self.descs_scratch = old_descs;
         }
         self.dfs_stack = dfs;
         self.stale_scratch = active_gliders;

@@ -291,13 +291,14 @@ impl CompositorFrameHook for MotionDriver {
         }
 
         if !scroll_only {
+            let (sc0, sp0) = (composite_dirty.len(), paint_dirty.len());
             for id in self.pending_scroll_comp.drain(..) {
-                if store.is_live(id) && !composite_dirty.contains(&id) {
+                if store.is_live(id) && !composite_dirty[..sc0].contains(&id) {
                     composite_dirty.push(id);
                 }
             }
             for id in self.pending_scroll_paint.drain(..) {
-                if store.is_live(id) && !paint_dirty.contains(&id) {
+                if store.is_live(id) && !paint_dirty[..sp0].contains(&id) {
                     paint_dirty.push(id);
                 }
             }
@@ -487,5 +488,76 @@ mod projection_override_tests {
             "has_any_overrides must include non-promoted projection poses"
         );
         assert!(driver.overrides_epoch().unwrap() > ep_before);
+    }
+
+    #[test]
+    fn transform_only_commit_refreshes_scroll_driven_origin_without_relayout() {
+        use nativeview_abi::{FlexDirection, SurfaceId};
+        use nativeview_backend_skia::SkiaBackend;
+        use nativeview_engine::{StoreBackend, Viewport};
+        use nativeview_store::Length;
+        use nativeview_tables::tables::{Layout, Scroll, ScrollAxes, Transform};
+
+        use crate::{
+            write_scroll_animations, ScrollAnimationSpec, ScrollDrivenProperty,
+            ScrollTimelineSource,
+        };
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (scroller, hero) = {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT).width(Length::points(200.0)).height(Length::points(100.0));
+            let sc = tx.create();
+            tx.edit::<Layout>(sc)
+                .width(Length::points(200.0))
+                .height(Length::points(100.0))
+                .flex_direction(FlexDirection::Column);
+            tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+            let hero = tx.create();
+            tx.edit::<Layout>(hero).width(Length::points(200.0)).height(Length::points(100.0)).flex_shrink(0.0);
+            tx.edit::<Transform>(hero).origin_x(0.1).origin_y(0.2);
+            write_scroll_animations(
+                &mut tx,
+                hero,
+                &[ScrollAnimationSpec::from_to(
+                    ScrollDrivenProperty::RotateDeg,
+                    ScrollTimelineSource::nearest_scroll(false),
+                    0.0,
+                    90.0,
+                )],
+            );
+            let tail = tx.create();
+            tx.edit::<Layout>(tail).width(Length::points(200.0)).height(Length::points(200.0)).flex_shrink(0.0);
+            tx.set_children(sc, &[hero, tail]);
+            tx.set_children(NodeId::ROOT, &[sc]);
+            tx.commit_into(&mut changes);
+            (sc, hero)
+        };
+
+        let mut skia = SkiaBackend::new();
+        skia.register_frame_hook(MotionDriver::new());
+        skia.set_viewport(SurfaceId::ROOT, Viewport { width: 200.0, height: 100.0, scale_factor: 1.0 });
+        skia.commit(&store, &changes).expect("initial commit");
+        skia.set_scroll_offset(&store, scroller, 0.0, 100.0);
+        let tf0 = skia.animated_transform(&store, hero).expect("scroll transform");
+        assert!((tf0.rotate_deg - 45.0).abs() < 1e-2);
+        assert!((tf0.origin_x - 0.1).abs() < 1e-4 && (tf0.origin_y - 0.2).abs() < 1e-4);
+
+        // Transform-only commit (no layout pass): origin_x/origin_y must refresh immediately!
+        let layout_syncs_before = skia.scene().stats().layout_tree_syncs;
+        {
+            let mut tx = store.tx();
+            tx.edit::<Transform>(hero).origin_x(0.8).origin_y(0.9);
+            tx.commit_into(&mut changes);
+        }
+        skia.commit(&store, &changes).expect("transform-only commit");
+        assert_eq!(skia.scene().stats().layout_tree_syncs, layout_syncs_before, "no relayout");
+        let tf1 = skia.animated_transform(&store, hero).expect("updated scroll transform");
+        assert!((tf1.rotate_deg - 45.0).abs() < 1e-2);
+        assert!(
+            (tf1.origin_x - 0.8).abs() < 1e-4 && (tf1.origin_y - 0.9).abs() < 1e-4,
+            "Transform-only commit must refresh scroll_origin without relayout: {tf1:?}"
+        );
     }
 }

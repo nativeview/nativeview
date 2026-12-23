@@ -429,6 +429,19 @@ impl DeclarativeMotionTickHook {
         self.eval_cached_scroll_slots(MotionPreference::from_reduced_motion(reduced), |_, _| true, on_change)
     }
 
+    /// Refreshes a scroll-driven slot's cached `Transform` origin from `store` on commit (so
+    /// `Transform`-only edits without a layout pass update `scroll_origin` immediately).
+    #[cfg(feature = "compositor")]
+    pub(crate) fn sync_scroll_origin_direct(&mut self, store: &nativeview_store::NodeStore, idx: usize) {
+        if let Some(slot) = self.slots.get_mut(idx).and_then(Option::as_mut)
+            && slot.has_scroll_anim
+        {
+            slot.scroll_origin = store
+                .try_row::<nativeview_tables::tables::Transform>(slot.id)
+                .map_or((0.5, 0.5), |t| (t.origin_x(), t.origin_y()));
+        }
+    }
+
     /// Refreshes subject rects, nearest cascaded scrollers, live scroll offsets, and scroll-driven
     /// poses after layout for direct compositor hosts, pushing changed nodes into `composite_dirty`
     /// and `paint_dirty`.
@@ -478,9 +491,10 @@ impl DeclarativeMotionTickHook {
             }
         }
         let pref = self.shared.preference();
+        let (c0, p0) = (composite_dirty.len(), paint_dirty.len());
         self.eval_cached_scroll_slots(pref, |_, _| true, |id, comp, paint| {
-            if comp && !composite_dirty.contains(&id) { composite_dirty.push(id); }
-            if paint && !paint_dirty.contains(&id) { paint_dirty.push(id); }
+            if comp && !composite_dirty[..c0].contains(&id) { composite_dirty.push(id); }
+            if paint && !paint_dirty[..p0].contains(&id) { paint_dirty.push(id); }
         });
     }
 
@@ -511,12 +525,13 @@ impl DeclarativeMotionTickHook {
         o.x = scroll_x;
         o.y = scroll_y;
         let pref = self.shared.preference();
+        let (c0, p0) = (composite_dirty.len(), paint_dirty.len());
         self.eval_cached_scroll_slots(
             pref,
             |v, h| v == Some(scroll_id) || h == Some(scroll_id),
             |id, comp, paint| {
-                if comp && !composite_dirty.contains(&id) { composite_dirty.push(id); }
-                if paint && !paint_dirty.contains(&id) { paint_dirty.push(id); }
+                if comp && !composite_dirty[..c0].contains(&id) { composite_dirty.push(id); }
+                if paint && !paint_dirty[..p0].contains(&id) { paint_dirty.push(id); }
             },
         );
     }

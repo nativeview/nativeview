@@ -269,11 +269,13 @@ impl DeclarativeMotionTickHook {
         mut composite_dirty: Option<&mut Vec<NodeId>>,
         mut paint_dirty: Option<&mut Vec<NodeId>>,
     ) -> bool {
+        let c0 = composite_dirty.as_deref().map_or(0, Vec::len);
+        let p0 = paint_dirty.as_deref().map_or(0, Vec::len);
         let mut changed = self.sync_scroll_reduced_motion_with(pref.is_reduced(), |id, comp, paint| {
-            if comp && let Some(out) = composite_dirty.as_deref_mut() && !out.contains(&id) {
+            if comp && let Some(out) = composite_dirty.as_deref_mut() && !out[..c0].contains(&id) {
                 out.push(id);
             }
-            if paint && let Some(out) = paint_dirty.as_deref_mut() && !out.contains(&id) {
+            if paint && let Some(out) = paint_dirty.as_deref_mut() && !out[..p0].contains(&id) {
                 out.push(id);
             }
         });

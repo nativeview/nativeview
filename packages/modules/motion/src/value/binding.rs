@@ -353,6 +353,23 @@ impl MotionValueTickHook {
     }
 
     /// Advances the arena by `dt_s`, running `before_tick` / `after_tick` under the arena lock and
+    /// invoking finished completion callbacks outside the lock. Returns `(needs_frame_before_cb,
+    /// ran_completions)` without re-locking when the caller does not need a post-callback demand.
+    pub(crate) fn tick_and_run_completions(
+        &mut self,
+        dt_s: f32,
+        before_tick: impl FnMut(&mut MotionValueArena),
+        after_tick: impl FnMut(&mut MotionValueArena),
+    ) -> (bool, bool) {
+        let needs = self.values.tick_collecting(dt_s, &mut self.completions, before_tick, after_tick);
+        if self.completions.is_empty() {
+            return (needs, false);
+        }
+        MotionValues::run_completions(&mut self.completions);
+        (needs, true)
+    }
+
+    /// Advances the arena by `dt_s`, running `before_tick` / `after_tick` under the arena lock and
     /// invoking finished completion callbacks outside the lock. Returns the demand for the next
     /// frame.
     pub(crate) fn advance_with(
@@ -361,11 +378,10 @@ impl MotionValueTickHook {
         before_tick: impl FnMut(&mut MotionValueArena),
         after_tick: impl FnMut(&mut MotionValueArena),
     ) -> TickDemand {
-        let needs = self.values.tick_collecting(dt_s, &mut self.completions, before_tick, after_tick);
-        if self.completions.is_empty() {
+        let (needs, ran_cb) = self.tick_and_run_completions(dt_s, before_tick, after_tick);
+        if !ran_cb {
             return demand_of(needs);
         }
-        MotionValues::run_completions(&mut self.completions);
         // Callbacks may have started new animations (their bindings publish with this frame).
         demand_of(self.values.with_arena_ref(MotionValueArena::needs_frame))
     }

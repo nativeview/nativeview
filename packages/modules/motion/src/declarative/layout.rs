@@ -47,15 +47,16 @@ impl DeclarativeMotionTickHook {
     }
 
     /// Synchronizes cached anchor eligibility and `[Inset, Width, Height]` transition specs for
-    /// tracked slot `idx` during `on_commit` (0 allocs once warm).
-    pub(crate) fn sync_anchor_metadata<S: MotionSource>(&mut self, src: &S, idx: usize) {
+    /// tracked slot `idx` during `on_commit` (0 allocs once warm). Returns `true` when an active
+    /// rect glide on this slot was cancelled.
+    pub(crate) fn sync_anchor_metadata<S: MotionSource>(&mut self, src: &S, idx: usize) -> bool {
         let Some((id, was_anchored, had_rect_anim)) = self
             .slots
             .get(idx)
             .and_then(Option::as_ref)
             .map(|s| (s.id, s.is_anchored, s.rect.is_active()))
         else {
-            return;
+            return false;
         };
         let is_anchored = src.is_anchored(id);
         let specs = if is_anchored {
@@ -89,6 +90,7 @@ impl DeclarativeMotionTickHook {
                 self.clear_active_slot(idx);
             }
         }
+        rect_cancelled
     }
 
     /// Observes fresh post-layout `rects`, effective laid-out `box_kinds`, and `flags`

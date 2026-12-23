@@ -254,3 +254,69 @@ fn keyframe_exit_ended_by_clearing_its_animations_reports_at_once() {
     driver.after_commit(&store, &changes, &targets(&store));
     assert!(done.load(Ordering::SeqCst), "reported in the commit that cleared the keyframes");
 }
+
+#[test]
+fn suppress_transitions_mid_exit_holds_pose_and_reports_token_on_both_drivers() {
+    use nativeview_engine::{FrameTickHook, ScenePublishOverrides, OVERRIDE_OPACITY};
+
+    // 1. Compositor `MotionDriver`: mid-exit `suppress_transitions()` snaps exit, holds pose, and fires settle_exit.
+    let (mut store, node, mut driver) = setup(FadeOut::new().duration_ms(200));
+    let token_driver = ExitToken::next();
+    let done_driver = listen(token_driver);
+    set_exiting(&mut store, &mut driver, node, Some(token_driver));
+    assert!(driver.advance(DT));
+    assert!(!done_driver.load(Ordering::SeqCst));
+    assert!(opacity(&driver, &store, node) > 0.1);
+
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.suppress_transitions();
+        tx.commit_into(&mut changes);
+    }
+    driver.after_commit(&store, &changes, &targets(&store));
+    assert!(done_driver.load(Ordering::SeqCst), "suppress_transitions must report settled exit token");
+    assert!(!driver.needs_next_frame(), "snapped exit stops ticking");
+    assert_eq!(opacity(&driver, &store, node), 0.0, "snapped exit must keep holding its exit pose");
+
+    // 2. Native `DeclarativeMotionTickHook`: identical behavior on `suppress_transitions()` mid-exit.
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let exit = EnterExitPreset::from(FadeOut::new().duration_ms(200));
+    let (pose, spec) = (exit.as_pose().expect("pose"), exit.spec);
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Visual>(n).opacity(1.0);
+        update_presence_motion(&mut tx, n, |p| p.exit = Some((pose, spec)));
+        tx.commit_into(&mut changes);
+        n
+    };
+    let mut hook = crate::DeclarativeMotionTickHook::new();
+    hook.on_commit(&store, &changes);
+    let token_hook = ExitToken::next();
+    let done_hook = listen(token_hook);
+    {
+        let mut tx = store.tx();
+        update_presence_motion(&mut tx, node, |p| p.exiting = Some(token_hook));
+        tx.commit_into(&mut changes);
+    }
+    hook.on_commit(&store, &changes);
+    assert!(hook.active_node_count() == 1 && !done_hook.load(Ordering::SeqCst));
+
+    {
+        let mut tx = store.tx();
+        tx.suppress_transitions();
+        tx.commit_into(&mut changes);
+    }
+    hook.on_commit(&store, &changes);
+    assert!(done_hook.load(Ordering::SeqCst), "DeclarativeMotionTickHook must settle exit on suppress_transitions");
+    assert_eq!(hook.active_node_count(), 0);
+    let mut out = ScenePublishOverrides::default();
+    hook.collect_publish_overrides(&mut out);
+    let ov = out.entries.iter().find(|e| e.node == node).expect("exit hold override published");
+    assert_ne!(ov.mask & OVERRIDE_OPACITY, 0);
+    assert_eq!(ov.opacity, 0.0, "exit pose remains held in ScenePublishOverrides");
+    assert!(!out.settled_visual.contains(&node), "held visual group must not be marked settled");
+}
