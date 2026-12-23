@@ -241,12 +241,17 @@ NSString* nv_fs_sanitize_ios_filename(NSString* raw_name) {
 }
 @end
 
+@implementation NvFsAppleScopedGrant
+@end
+
 @implementation NvFsAppleHostImpl
 - (instancetype)init {
   if ((self = [super init])) {
     pthread_mutex_init(&_mu, NULL);
     _pending = [NSMutableDictionary dictionary];
-    _trackedGrants = [NSMutableSet set];
+    _scopedByPath = [NSMutableDictionary dictionary];
+    _activeGrants = [NSMutableDictionary dictionary];
+    _cancelledIo = [NSMutableSet set];
     _destroyed = NO;
   }
   return self;
@@ -274,6 +279,104 @@ NSString* nv_fs_sanitize_ios_filename(NSString* raw_name) {
   }
   pthread_mutex_unlock(&_mu);
   return cur;
+}
+
+- (void)retainPickedURLs:(NSArray<NSURL*>*)urls {
+  if (urls.count == 0u) return;
+  pthread_mutex_lock(&_mu);
+  if (!_destroyed) {
+    for (NSURL* u in urls) {
+      if (!u.isFileURL) continue;
+      NSString* stdPath = u.standardizedURL.path;
+      if (stdPath.length > 0u) _scopedByPath[stdPath] = u;
+      NSString* resPath = u.URLByResolvingSymlinksInPath.path;
+      if (resPath.length > 0u) _scopedByPath[resPath] = u;
+    }
+  }
+  pthread_mutex_unlock(&_mu);
+}
+
+- (NSURL*)retainedURLForPath:(NSString*)path {
+  if (path.length == 0u) return nil;
+  NSString* stdPath = path.stringByStandardizingPath;
+  NSString* resPath = [NSURL fileURLWithPath:path].URLByResolvingSymlinksInPath.path;
+  pthread_mutex_lock(&_mu);
+  NSURL* found = _scopedByPath[path];
+  if (found == nil && stdPath.length > 0u) found = _scopedByPath[stdPath];
+  if (found == nil && resPath.length > 0u) found = _scopedByPath[resPath];
+  pthread_mutex_unlock(&_mu);
+  return found;
+}
+
+- (void)trackGrantURL:(NSURL*)url forToken:(NSString*)token startedAccess:(BOOL)started {
+  if (url == nil || token.length == 0u) {
+    if (started) [url stopAccessingSecurityScopedResource];
+    return;
+  }
+  NSString* stdPath = url.standardizedURL.path;
+  NSString* resPath = url.URLByResolvingSymlinksInPath.path;
+  NvFsAppleScopedGrant* grant = [[NvFsAppleScopedGrant alloc] init];
+  grant.url = url;
+  grant.canonicalPath = stdPath;
+  grant.resolvedPath = resPath;
+  grant.startedAccess = started;
+
+  NvFsAppleScopedGrant* displaced = nil;
+  BOOL destroyed = NO;
+  pthread_mutex_lock(&_mu);
+  if (_destroyed) {
+    destroyed = YES;
+  } else {
+    displaced = _activeGrants[token];
+    _activeGrants[token] = grant;
+    if (stdPath.length > 0u) _scopedByPath[stdPath] = url;
+    if (resPath.length > 0u) _scopedByPath[resPath] = url;
+  }
+  pthread_mutex_unlock(&_mu);
+
+  if (destroyed) {
+    if (started) [url stopAccessingSecurityScopedResource];
+    return;
+  }
+  if (displaced != nil && displaced.startedAccess) {
+    [displaced.url stopAccessingSecurityScopedResource];
+  }
+}
+
+- (BOOL)releaseGrantForToken:(NSString*)token {
+  if (token.length == 0u) return NO;
+  NvFsAppleScopedGrant* removed = nil;
+  pthread_mutex_lock(&_mu);
+  removed = _activeGrants[token];
+  if (removed != nil) {
+    [_activeGrants removeObjectForKey:token];
+    BOOL stdStillUsed = NO;
+    BOOL resStillUsed = NO;
+    for (NvFsAppleScopedGrant* other in _activeGrants.allValues) {
+      if (removed.canonicalPath.length > 0u &&
+          ([other.canonicalPath isEqualToString:removed.canonicalPath] ||
+           [other.resolvedPath isEqualToString:removed.canonicalPath])) {
+        stdStillUsed = YES;
+      }
+      if (removed.resolvedPath.length > 0u &&
+          ([other.canonicalPath isEqualToString:removed.resolvedPath] ||
+           [other.resolvedPath isEqualToString:removed.resolvedPath])) {
+        resStillUsed = YES;
+      }
+    }
+    if (!stdStillUsed && removed.canonicalPath.length > 0u) {
+      [_scopedByPath removeObjectForKey:removed.canonicalPath];
+    }
+    if (!resStillUsed && removed.resolvedPath.length > 0u) {
+      [_scopedByPath removeObjectForKey:removed.resolvedPath];
+    }
+  }
+  pthread_mutex_unlock(&_mu);
+
+  if (removed != nil && removed.startedAccess) {
+    [removed.url stopAccessingSecurityScopedResource];
+  }
+  return removed != nil;
 }
 @end
 
@@ -376,13 +479,20 @@ void nv_fs_apple_host_destroy(NvFsAppleHost* host) {
   @autoreleasepool {
     NvFsAppleHostImpl* impl = (NvFsAppleHostImpl*)CFBridgingRelease(host);
     NSArray<NvFsApplePendingOp*>* ops = nil;
+    NSArray<NvFsAppleScopedGrant*>* grants = nil;
     pthread_mutex_lock(&impl->_mu);
     impl->_destroyed = YES;
     ops = impl->_pending.allValues;
+    grants = impl->_activeGrants.allValues;
     [impl->_pending removeAllObjects];
-    [impl->_trackedGrants removeAllObjects];
+    [impl->_activeGrants removeAllObjects];
+    [impl->_scopedByPath removeAllObjects];
+    [impl->_cancelledIo removeAllObjects];
     pthread_mutex_unlock(&impl->_mu);
 
+    for (NvFsAppleScopedGrant* g in grants) {
+      if (g.startedAccess) [g.url stopAccessingSecurityScopedResource];
+    }
     for (NvFsApplePendingOp* op in ops) {
       [op invokeCancelled];
     }

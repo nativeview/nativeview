@@ -173,11 +173,19 @@ internal func withPackedFilters<R>(
     return body(UnsafePointer(cFilters), filters.count)
 }
 
+private func withUtf8CBytes<R>(_ s: String, _ body: (UnsafePointer<CChar>?, Int) -> R) -> R {
+    var copy = s
+    return copy.withUTF8 { buf in
+        guard let base = buf.baseAddress else { return body(nil, 0) }
+        return base.withMemoryRebound(to: CChar.self, capacity: buf.count) { ptr in
+            body(ptr, buf.count)
+        }
+    }
+}
+
 private func withOptUtf8<R>(_ s: String?, _ body: (UnsafePointer<CChar>?, Int) -> R) -> R {
     guard let s, !s.isEmpty else { return body(nil, 0) }
-    return s.withCString { cstr in
-        body(cstr, s.utf8.count)
-    }
+    return withUtf8CBytes(s, body)
 }
 
 /// Apple (macOS `NSFileManager`/`NSOpenPanel`/`NSSavePanel` & iOS `NSFileManager`/
@@ -294,6 +302,8 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         }
     }
 
+    private static let ioQueue = DispatchQueue.global(qos: .userInitiated)
+
     public func readFile(
         surface: NvSurfaceToken,
         requestId: UInt64,
@@ -301,24 +311,26 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<[UInt8], DirectError>) -> Void
     ) {
         _ = surface
-        _ = requestId
-        let collector = BytesCollector()
-        let rc = uri.utf8.withContiguousStorageIfAvailable { buf -> Int32 in
-            buf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: buf.count) { ptr in
-                nv_fs_apple_read_file(ptr, buf.count, collectBytesTrampoline, Unmanaged.passUnretained(collector).toOpaque())
-            } ?? NV_FS_APPLE_INVALID_ARG
-        } ?? {
-            let bytes = Array(uri.utf8)
-            return bytes.withUnsafeBufferPointer { buf in
-                buf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: buf.count) { ptr in
-                    nv_fs_apple_read_file(ptr, buf.count, collectBytesTrampoline, Unmanaged.passUnretained(collector).toOpaque())
-                } ?? NV_FS_APPLE_INVALID_ARG
+        Self.ioQueue.async {
+            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
+                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
+                return
             }
-        }()
-        if rc == NV_FS_APPLE_OK {
-            completion(.success(collector.value))
-        } else {
-            completion(.failure(.status(rc)))
+            let collector = BytesCollector()
+            let rc = withUtf8CBytes(uri) { ptr, len in
+                nv_fs_apple_read_file(
+                    self.core,
+                    ptr,
+                    len,
+                    collectBytesTrampoline,
+                    Unmanaged.passUnretained(collector).toOpaque()
+                )
+            }
+            if rc == NV_FS_APPLE_OK {
+                completion(.success(collector.value))
+            } else {
+                completion(.failure(.status(rc)))
+            }
         }
     }
 
@@ -330,18 +342,21 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
     ) {
         _ = surface
-        _ = requestId
-        let uriBytes = Array(uri.utf8)
-        let rc = uriBytes.withUnsafeBufferPointer { uBuf in
-            data.withUnsafeBufferPointer { dBuf in
-                let uPtr = uBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uBuf.count) { $0 }
-                return nv_fs_apple_write_file(uPtr, uBuf.count, dBuf.baseAddress, dBuf.count)
+        Self.ioQueue.async {
+            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
+                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
+                return
             }
-        }
-        if rc == NV_FS_APPLE_OK {
-            completion(.success(()))
-        } else {
-            completion(.failure(.status(rc)))
+            let rc = withUtf8CBytes(uri) { uPtr, uLen in
+                data.withUnsafeBufferPointer { dBuf in
+                    nv_fs_apple_write_file(self.core, uPtr, uLen, dBuf.baseAddress, dBuf.count)
+                }
+            }
+            if rc == NV_FS_APPLE_OK {
+                completion(.success(()))
+            } else {
+                completion(.failure(.status(rc)))
+            }
         }
     }
 
@@ -352,16 +367,19 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
     ) {
         _ = surface
-        _ = requestId
-        let uriBytes = Array(uri.utf8)
-        let rc = uriBytes.withUnsafeBufferPointer { uBuf in
-            let uPtr = uBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uBuf.count) { $0 }
-            return nv_fs_apple_delete_file(uPtr, uBuf.count)
-        }
-        if rc == NV_FS_APPLE_OK {
-            completion(.success(()))
-        } else {
-            completion(.failure(.status(rc)))
+        Self.ioQueue.async {
+            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
+                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
+                return
+            }
+            let rc = withUtf8CBytes(uri) { uPtr, uLen in
+                nv_fs_apple_delete_file(self.core, uPtr, uLen)
+            }
+            if rc == NV_FS_APPLE_OK {
+                completion(.success(()))
+            } else {
+                completion(.failure(.status(rc)))
+            }
         }
     }
 
@@ -373,24 +391,27 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<String, DirectError>) -> Void
     ) {
         _ = surface
-        _ = requestId
-        let collector = StringCollector()
-        let uriBytes = Array(uri.utf8)
-        let rc = uriBytes.withUnsafeBufferPointer { uBuf in
-            let uPtr = uBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uBuf.count) { $0 }
-            return nv_fs_apple_persist_grant(
-                core,
-                uPtr,
-                uBuf.count,
-                mode.rawValue,
-                collectPathTrampoline,
-                Unmanaged.passUnretained(collector).toOpaque()
-            )
-        }
-        if rc == NV_FS_APPLE_OK && !collector.value.isEmpty {
-            completion(.success(collector.value))
-        } else {
-            completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.ioError.rawValue)))
+        Self.ioQueue.async {
+            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
+                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
+                return
+            }
+            let collector = StringCollector()
+            let rc = withUtf8CBytes(uri) { uPtr, uLen in
+                nv_fs_apple_persist_grant(
+                    self.core,
+                    uPtr,
+                    uLen,
+                    mode.rawValue,
+                    collectPathTrampoline,
+                    Unmanaged.passUnretained(collector).toOpaque()
+                )
+            }
+            if rc == NV_FS_APPLE_OK && !collector.value.isEmpty {
+                completion(.success(collector.value))
+            } else {
+                completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.ioError.rawValue)))
+            }
         }
     }
 
@@ -401,23 +422,26 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<String, DirectError>) -> Void
     ) {
         _ = surface
-        _ = requestId
-        let collector = StringCollector()
-        let tokBytes = Array(token.utf8)
-        let rc = tokBytes.withUnsafeBufferPointer { tBuf in
-            let tPtr = tBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: tBuf.count) { $0 }
-            return nv_fs_apple_resolve_grant(
-                core,
-                tPtr,
-                tBuf.count,
-                collectPathTrampoline,
-                Unmanaged.passUnretained(collector).toOpaque()
-            )
-        }
-        if rc == NV_FS_APPLE_OK && !collector.value.isEmpty {
-            completion(.success(collector.value))
-        } else {
-            completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.ioError.rawValue)))
+        Self.ioQueue.async {
+            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
+                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
+                return
+            }
+            let collector = StringCollector()
+            let rc = withUtf8CBytes(token) { tPtr, tLen in
+                nv_fs_apple_resolve_grant(
+                    self.core,
+                    tPtr,
+                    tLen,
+                    collectPathTrampoline,
+                    Unmanaged.passUnretained(collector).toOpaque()
+                )
+            }
+            if rc == NV_FS_APPLE_OK && !collector.value.isEmpty {
+                completion(.success(collector.value))
+            } else {
+                completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.ioError.rawValue)))
+            }
         }
     }
 
@@ -429,18 +453,21 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void
     ) {
         _ = surface
-        _ = requestId
-        var stateRaw: UInt8 = 0
-        let uriBytes = Array(uri.utf8)
-        let rc = uriBytes.withUnsafeBufferPointer { uBuf in
-            let uPtr = uBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uBuf.count) { $0 }
-            return nv_fs_apple_check_grant(uPtr, uBuf.count, mode.rawValue, &stateRaw)
+        Self.ioQueue.async {
+            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
+                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
+                return
+            }
+            var stateRaw: UInt8 = 0
+            let rc = withUtf8CBytes(uri) { uPtr, uLen in
+                nv_fs_apple_check_grant(self.core, uPtr, uLen, mode.rawValue, &stateRaw)
+            }
+            guard rc == NV_FS_APPLE_OK, let state = GrantState(rawValue: stateRaw) else {
+                completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.internalError.rawValue)))
+                return
+            }
+            completion(.success(state))
         }
-        guard rc == NV_FS_APPLE_OK, let state = GrantState(rawValue: stateRaw) else {
-            completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.internalError.rawValue)))
-            return
-        }
-        completion(.success(state))
     }
 
     public func requestGrant(
@@ -451,18 +478,21 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void
     ) {
         _ = surface
-        _ = requestId
-        var stateRaw: UInt8 = 0
-        let uriBytes = Array(uri.utf8)
-        let rc = uriBytes.withUnsafeBufferPointer { uBuf in
-            let uPtr = uBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uBuf.count) { $0 }
-            return nv_fs_apple_request_grant(uPtr, uBuf.count, mode.rawValue, &stateRaw)
+        Self.ioQueue.async {
+            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
+                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
+                return
+            }
+            var stateRaw: UInt8 = 0
+            let rc = withUtf8CBytes(uri) { uPtr, uLen in
+                nv_fs_apple_request_grant(self.core, uPtr, uLen, mode.rawValue, &stateRaw)
+            }
+            guard rc == NV_FS_APPLE_OK, let state = GrantState(rawValue: stateRaw) else {
+                completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.internalError.rawValue)))
+                return
+            }
+            completion(.success(state))
         }
-        guard rc == NV_FS_APPLE_OK, let state = GrantState(rawValue: stateRaw) else {
-            completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.internalError.rawValue)))
-            return
-        }
-        completion(.success(state))
     }
 
     public func releaseGrant(
@@ -472,16 +502,19 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
     ) {
         _ = surface
-        _ = requestId
-        let tokBytes = Array(token.utf8)
-        let rc = tokBytes.withUnsafeBufferPointer { tBuf in
-            let tPtr = tBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: tBuf.count) { $0 }
-            return nv_fs_apple_release_grant(core, tPtr, tBuf.count)
-        }
-        if rc == NV_FS_APPLE_OK {
-            completion(.success(()))
-        } else {
-            completion(.failure(.status(rc)))
+        Self.ioQueue.async {
+            if nv_fs_apple_io_consume_cancelled(self.core, requestId) != 0 {
+                completion(.failure(.status(NV_FS_APPLE_CANCELLED)))
+                return
+            }
+            let rc = withUtf8CBytes(token) { tPtr, tLen in
+                nv_fs_apple_release_grant(self.core, tPtr, tLen)
+            }
+            if rc == NV_FS_APPLE_OK {
+                completion(.success(()))
+            } else {
+                completion(.failure(.status(rc)))
+            }
         }
     }
 

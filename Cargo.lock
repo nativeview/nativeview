@@ -6151,6 +6151,7 @@ name = "nativeview-filesystem"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "libc",
  "nativeview-abi",
  "nativeview-codegen",
  "nativeview-engine",

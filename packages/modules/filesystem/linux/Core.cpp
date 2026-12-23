@@ -30,7 +30,12 @@ LinuxFilesystemHost::LinuxFilesystemHost() : state_(std::make_shared<State>()) {
 LinuxFilesystemHost::~LinuxFilesystemHost() { state_->pool->shutdown(); }
 
 nv::hybrid::FilesystemCapabilities LinuxFilesystemHost::capabilities(NvSurfaceToken /*surface*/) {
-  return nv::filesystem_cxx::make_desktop_capabilities();
+#ifdef NV_FILESYSTEM_LINUX_HAS_GIO
+  constexpr bool kHasPortal = true;
+#else
+  constexpr bool kHasPortal = false;
+#endif
+  return nv::filesystem_cxx::make_desktop_capabilities(kHasPortal, kHasPortal, kHasPortal);
 }
 
 std::string LinuxFilesystemHost::standardPath(

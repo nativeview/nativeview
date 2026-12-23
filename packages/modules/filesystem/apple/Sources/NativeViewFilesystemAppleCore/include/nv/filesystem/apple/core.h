@@ -52,6 +52,7 @@ extern "C" {
 #define nv_fs_apple_check_grant nv_fs_apple_rs_check_grant
 #define nv_fs_apple_request_grant nv_fs_apple_rs_request_grant
 #define nv_fs_apple_release_grant nv_fs_apple_rs_release_grant
+#define nv_fs_apple_io_consume_cancelled nv_fs_apple_rs_io_consume_cancelled
 #endif
 
 typedef struct NvFsAppleCapabilities {
@@ -136,18 +137,23 @@ int32_t nv_fs_apple_standard_path(uint8_t kind, nv_fs_apple_str_cb on_path, void
 
 /* Security-scoped file I/O (always balances `startAccessingSecurityScopedResource` / `stop`). */
 int32_t nv_fs_apple_read_file(
+    NvFsAppleHost* host,
     const char* uri,
     size_t uri_len,
     nv_fs_apple_str_cb on_bytes,
     void* ctx);
 
 int32_t nv_fs_apple_write_file(
+    NvFsAppleHost* host,
     const char* uri,
     size_t uri_len,
     const uint8_t* data,
     size_t data_len);
 
-int32_t nv_fs_apple_delete_file(const char* uri, size_t uri_len);
+int32_t nv_fs_apple_delete_file(
+    NvFsAppleHost* host,
+    const char* uri,
+    size_t uri_len);
 
 /* Security-scoped bookmark persistence, resolution, access checking, and release. */
 int32_t nv_fs_apple_persist_grant(
@@ -166,12 +172,14 @@ int32_t nv_fs_apple_resolve_grant(
     void* ctx);
 
 int32_t nv_fs_apple_check_grant(
+    NvFsAppleHost* host,
     const char* uri,
     size_t uri_len,
     uint8_t mode,
     uint8_t* out_state);
 
 int32_t nv_fs_apple_request_grant(
+    NvFsAppleHost* host,
     const char* uri,
     size_t uri_len,
     uint8_t mode,
@@ -181,6 +189,9 @@ int32_t nv_fs_apple_release_grant(
     NvFsAppleHost* host,
     const char* token,
     size_t token_len);
+
+/* Returns 1 (consuming the tombstone) if `request_id` was cancelled via `nv_fs_apple_cancel`. */
+uint8_t nv_fs_apple_io_consume_cancelled(NvFsAppleHost* host, uint64_t request_id);
 
 /* Creates / destroys an async Apple filesystem host managing pending dialogs & cancellation. */
 NvFsAppleHost* nv_fs_apple_host_create(void);

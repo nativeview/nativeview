@@ -64,8 +64,8 @@ impl FilesystemAsyncBackend for NativeFilesystem {
         uri: &str,
         on_done: Box<dyn FnOnce(Result<Vec<u8>, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(crate::io::read_file(uri));
-        None
+        let uri = uri.to_owned();
+        crate::io::spawn_io(move || crate::io::read_file(&uri), on_done)
     }
 
     fn write_file(
@@ -74,8 +74,9 @@ impl FilesystemAsyncBackend for NativeFilesystem {
         data: &[u8],
         on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(crate::io::write_file(uri, data));
-        None
+        let uri = uri.to_owned();
+        let data = data.to_vec();
+        crate::io::spawn_io(move || crate::io::write_file(&uri, &data), on_done)
     }
 
     fn delete_file(
@@ -83,8 +84,8 @@ impl FilesystemAsyncBackend for NativeFilesystem {
         uri: &str,
         on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(crate::io::delete_file(uri));
-        None
+        let uri = uri.to_owned();
+        crate::io::spawn_io(move || crate::io::delete_file(&uri), on_done)
     }
 
     fn persist_grant(
@@ -93,8 +94,8 @@ impl FilesystemAsyncBackend for NativeFilesystem {
         mode: AccessMode,
         on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(crate::io::persist_grant(uri, mode));
-        None
+        let uri = uri.to_owned();
+        crate::io::spawn_io(move || crate::io::persist_grant(&uri, mode), on_done)
     }
 
     fn resolve_grant(
@@ -102,8 +103,8 @@ impl FilesystemAsyncBackend for NativeFilesystem {
         token: &str,
         on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(crate::io::resolve_grant(token));
-        None
+        let token = token.to_owned();
+        crate::io::spawn_io(move || crate::io::resolve_grant(&token), on_done)
     }
 
     fn check_grant(
@@ -112,8 +113,8 @@ impl FilesystemAsyncBackend for NativeFilesystem {
         mode: AccessMode,
         on_done: Box<dyn FnOnce(Result<GrantState, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(crate::io::check_grant(uri, mode));
-        None
+        let uri = uri.to_owned();
+        crate::io::spawn_io(move || crate::io::check_grant(&uri, mode), on_done)
     }
 
     fn request_grant(
@@ -122,8 +123,8 @@ impl FilesystemAsyncBackend for NativeFilesystem {
         mode: AccessMode,
         on_done: Box<dyn FnOnce(Result<GrantState, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(crate::io::request_grant(uri, mode));
-        None
+        let uri = uri.to_owned();
+        crate::io::spawn_io(move || crate::io::request_grant(&uri, mode), on_done)
     }
 
     fn release_grant(
@@ -131,8 +132,12 @@ impl FilesystemAsyncBackend for NativeFilesystem {
         token: &str,
         on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(crate::io::release_grant(token));
-        None
+        let token = token.to_owned();
+        crate::io::spawn_io(move || crate::io::release_grant(&token), on_done)
+    }
+
+    fn cancel(&self, request_id: u64) {
+        crate::io::cancel_io(request_id);
     }
 }
 

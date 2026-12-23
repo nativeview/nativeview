@@ -224,8 +224,15 @@ final class InMemoryFilesystemLocalProvider implements FilesystemLocalProvider {
     return completer.future;
   }
 
+  static void _checkNotCancelled(NvCancelToken? cancelToken) {
+    if (cancelToken?.isCancelled ?? false) {
+      throw DirectException(ModStatus.cancelled.code, 'cancelled');
+    }
+  }
+
   @override
   Future<Uint8List> readFile(String uri, {NvCancelToken? cancelToken}) async {
+    _checkNotCancelled(cancelToken);
     _requireNonEmpty(uri);
     final bytes = _files[uri];
     if (bytes == null) {
@@ -236,12 +243,14 @@ final class InMemoryFilesystemLocalProvider implements FilesystemLocalProvider {
 
   @override
   Future<void> writeFile(String uri, Uint8List data, {NvCancelToken? cancelToken}) async {
+    _checkNotCancelled(cancelToken);
     _requireNonEmpty(uri);
     _files[uri] = Uint8List.fromList(data);
   }
 
   @override
   Future<void> deleteFile(String uri, {NvCancelToken? cancelToken}) async {
+    _checkNotCancelled(cancelToken);
     _requireNonEmpty(uri);
     if (_files.remove(uri) == null) {
       throw DirectException(ModStatus.notFound.code, 'file not found: $uri');
@@ -250,6 +259,7 @@ final class InMemoryFilesystemLocalProvider implements FilesystemLocalProvider {
 
   @override
   Future<String> persistGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) async {
+    _checkNotCancelled(cancelToken);
     _requireNonEmpty(uri);
     final token = 'mem-grant-${_nextGrantId++}';
     _grants[token] = (uri, mode, GrantState.granted);
@@ -258,6 +268,7 @@ final class InMemoryFilesystemLocalProvider implements FilesystemLocalProvider {
 
   @override
   Future<String> resolveGrant(String token, {NvCancelToken? cancelToken}) async {
+    _checkNotCancelled(cancelToken);
     _requireNonEmpty(token);
     final entry = _grants[token];
     if (entry == null) {
@@ -268,6 +279,7 @@ final class InMemoryFilesystemLocalProvider implements FilesystemLocalProvider {
 
   @override
   Future<GrantState> checkGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) async {
+    _checkNotCancelled(cancelToken);
     _requireNonEmpty(uri);
     GrantState? fallback;
     for (final entry in _grants.values) {
@@ -281,8 +293,9 @@ final class InMemoryFilesystemLocalProvider implements FilesystemLocalProvider {
 
   @override
   Future<GrantState> requestGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) async {
+    _checkNotCancelled(cancelToken);
     _requireNonEmpty(uri);
-    final current = await checkGrant(uri, mode);
+    final current = await checkGrant(uri, mode, cancelToken: cancelToken);
     if (current != GrantState.prompt) return current;
     _grants['mem-req-${_nextGrantId++}'] = (uri, mode, GrantState.granted);
     return GrantState.granted;
@@ -290,6 +303,7 @@ final class InMemoryFilesystemLocalProvider implements FilesystemLocalProvider {
 
   @override
   Future<void> releaseGrant(String token, {NvCancelToken? cancelToken}) async {
+    _checkNotCancelled(cancelToken);
     _requireNonEmpty(token);
     if (_grants.remove(token) == null) {
       throw DirectException(ModStatus.notFound.code, 'grant token not found: $token');

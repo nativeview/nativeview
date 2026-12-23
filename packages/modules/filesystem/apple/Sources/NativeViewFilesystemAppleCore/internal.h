@@ -28,6 +28,7 @@
  * both a Rust cdylib (compiled via build.rs) and native Apple host targets in one process. */
 #define NvFsAppleDocPickerDelegate NvFsAppleRustDocPickerDelegate
 #define NvFsApplePendingOp NvFsAppleRustPendingOp
+#define NvFsAppleScopedGrant NvFsAppleRustScopedGrant
 #define NvFsAppleHostImpl NvFsAppleRustHostImpl
 #define nv_fs_nsstring_utf8 nv_fs_rs_nsstring_utf8
 #define nv_fs_emit_nsstring_path nv_fs_rs_emit_nsstring_path
@@ -66,15 +67,28 @@ NSString* nv_fs_sanitize_ios_filename(NSString* raw_name);
 - (void)dismissOnMainAnimated:(BOOL)animated;
 @end
 
+@interface NvFsAppleScopedGrant : NSObject
+@property(nonatomic, strong) NSURL* url;
+@property(nonatomic, copy) NSString* canonicalPath;
+@property(nonatomic, copy) NSString* resolvedPath;
+@property(nonatomic, assign) BOOL startedAccess;
+@end
+
 @interface NvFsAppleHostImpl : NSObject {
  @public
   pthread_mutex_t _mu;
   NSMutableDictionary<NSNumber*, NvFsApplePendingOp*>* _pending;
-  NSMutableSet<NSString*>* _trackedGrants;
+  NSMutableDictionary<NSString*, NSURL*>* _scopedByPath;
+  NSMutableDictionary<NSString*, NvFsAppleScopedGrant*>* _activeGrants;
+  NSMutableSet<NSNumber*>* _cancelledIo;
   BOOL _destroyed;
 }
 - (BOOL)isPendingOp:(NvFsApplePendingOp*)op forRequestId:(uint64_t)request_id;
 - (NvFsApplePendingOp*)takePendingOp:(NvFsApplePendingOp*)expected forRequestId:(uint64_t)request_id;
+- (void)retainPickedURLs:(NSArray<NSURL*>*)urls;
+- (NSURL*)retainedURLForPath:(NSString*)path;
+- (void)trackGrantURL:(NSURL*)url forToken:(NSString*)token startedAccess:(BOOL)started;
+- (BOOL)releaseGrantForToken:(NSString*)token;
 @end
 
 NSString* nv_fs_nsstring_utf8(const char* ptr, size_t len);
