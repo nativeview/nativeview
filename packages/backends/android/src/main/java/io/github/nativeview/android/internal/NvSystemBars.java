@@ -8,7 +8,6 @@ import android.os.Build;
 import android.view.DisplayCutout;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
@@ -18,42 +17,37 @@ import io.github.nativeview.host.generated.NvRuntimeAbi;
 /**
  * Styles the window's status and navigation bar icons from the runtime's {@code color_scheme}
  * scene fact and provides a safe-area host container that pins content inside system bars and
- * display cutouts while keeping the gutter painted in the app's root surface background color.
+ * display cutouts while keeping the gutter painted in the app's opaque root background color.
  */
 public final class NvSystemBars {
     private static final int UNSET = -1;
-    private static final int DEFAULT_DARK_BG = Color.rgb(17, 17, 19);
-    private static final int DEFAULT_LIGHT_BG = Color.WHITE;
 
-    /** Marker container pinned around the root surface so scrolled content clears system bars. */
+    /** Container pinned around the root surface so scrolled content clears system bars without double-dispatch. */
     static final class SafeAreaHostLayout extends FrameLayout {
         SafeAreaHostLayout(Context context) { super(context); }
+
+        @Override
+        public WindowInsets dispatchApplyWindowInsets(WindowInsets insets) {
+            final WindowInsets childInsets = applySafePadding(this, insets);
+            for (int i = 0, n = getChildCount(); i < n; i++) getChildAt(i).dispatchApplyWindowInsets(childInsets);
+            return Build.VERSION.SDK_INT >= 30 ? WindowInsets.CONSUMED : childInsets;
+        }
     }
 
     private int applied = UNSET;
-    private int appliedBg = 0;
+    private int appliedBg = Color.TRANSPARENT;
 
     /**
      * Wraps {@code content} in a safe-area container padded by system bars and display cutouts so
      * scrolled app content never collides with the status bar or navigation bar, while forwarding
      * window-bottom IME insets untouched to {@code content}.
      */
-    @SuppressWarnings("deprecation")
     public static FrameLayout wrapWithSystemBarInsets(Context context, View content) {
         final SafeAreaHostLayout host = new SafeAreaHostLayout(context);
-        final boolean dark = (context.getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        host.setBackgroundColor(dark ? DEFAULT_DARK_BG : DEFAULT_LIGHT_BG);
-        host.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        content.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        final int match = ViewGroup.LayoutParams.MATCH_PARENT;
+        host.setLayoutParams(new ViewGroup.LayoutParams(match, match));
+        content.setLayoutParams(new FrameLayout.LayoutParams(match, match));
         host.addView(content);
-        host.setOnApplyWindowInsetsListener((v, insets) -> {
-            final WindowInsets childInsets = applySafePadding(v, insets);
-            content.dispatchApplyWindowInsets(childInsets);
-            return Build.VERSION.SDK_INT >= 30 ? WindowInsets.CONSUMED : childInsets;
-        });
         return host;
     }
 
@@ -63,18 +57,14 @@ public final class NvSystemBars {
             final int mask = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
             final Insets safe = insets.getInsets(mask);
             host.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-            return new WindowInsets.Builder(insets).setInsets(mask, Insets.NONE).build();
+            return new WindowInsets.Builder(insets).setInsets(mask, Insets.NONE).setDisplayCutout(null).build();
         }
         int l = insets.getSystemWindowInsetLeft(), t = insets.getSystemWindowInsetTop();
         int r = insets.getSystemWindowInsetRight(), b = insets.getSystemWindowInsetBottom();
-        if (Build.VERSION.SDK_INT >= 28) {
+        if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
             final DisplayCutout c = insets.getDisplayCutout();
-            if (c != null) {
-                l = Math.max(l, c.getSafeInsetLeft());
-                t = Math.max(t, c.getSafeInsetTop());
-                r = Math.max(r, c.getSafeInsetRight());
-                b = Math.max(b, c.getSafeInsetBottom());
-            }
+            l = Math.max(l, c.getSafeInsetLeft()); t = Math.max(t, c.getSafeInsetTop());
+            r = Math.max(r, c.getSafeInsetRight()); b = Math.max(b, c.getSafeInsetBottom());
         }
         host.setPadding(l, t, r, b);
         final WindowInsets cleared = insets.replaceSystemWindowInsets(0, 0, 0, 0);
@@ -82,22 +72,17 @@ public final class NvSystemBars {
     }
 
     /** Applies {@code colorScheme} to {@code view}'s window when it changed since last apply. */
-    public void update(View view, int colorScheme) {
-        update(view, colorScheme, 0);
-    }
+    public void update(View view, int colorScheme) { update(view, colorScheme, Color.TRANSPARENT); }
 
     /** Applies {@code colorScheme} icon polarity and syncs the safe-area gutter background color. */
     public void update(View view, int colorScheme, int rootBgArgb) {
         final boolean dark = lightIcons(view, colorScheme);
         final int lightIcons = dark ? 1 : 0;
         if (lightIcons != applied && apply(view, dark)) applied = lightIcons;
-        final int gutterBg = (rootBgArgb >>> 24) == 0xFF ? rootBgArgb : (dark ? DEFAULT_DARK_BG : DEFAULT_LIGHT_BG);
-        if (gutterBg != appliedBg) {
-            final ViewParent p = view.getParent();
-            if (p instanceof SafeAreaHostLayout) {
-                ((SafeAreaHostLayout) p).setBackgroundColor(gutterBg);
-                appliedBg = gutterBg;
-            }
+        final int gutterBg = (rootBgArgb >>> 24) == 0xFF ? rootBgArgb : Color.TRANSPARENT;
+        if (gutterBg != appliedBg && view.getParent() instanceof SafeAreaHostLayout) {
+            ((SafeAreaHostLayout) view.getParent()).setBackgroundColor(gutterBg);
+            appliedBg = gutterBg;
         }
     }
 
@@ -105,8 +90,7 @@ public final class NvSystemBars {
     public static boolean lightIcons(View view, int colorScheme) {
         if (colorScheme == NvRuntimeAbi.COLOR_SCHEME_DARK) return true;
         if (colorScheme == NvRuntimeAbi.COLOR_SCHEME_LIGHT) return false;
-        final Configuration config = view.getResources().getConfiguration();
-        return (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        return (view.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
     /** Writes the icon appearance to {@code view}'s window; {@code false} when it has none yet. */
@@ -115,8 +99,7 @@ public final class NvSystemBars {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             final WindowInsetsController controller = view.getWindowInsetsController();
             if (controller == null) return false;
-            final int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            final int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             controller.setSystemBarsAppearance(lightIcons ? 0 : mask, mask);
             return true;
         }

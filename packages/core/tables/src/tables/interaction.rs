@@ -186,22 +186,30 @@ impl HitOutset {
     /// The same outset on every side. Negative and non-finite values clamp to `0`, values above
     /// `255` to `255` (`u8` px per side).
     #[inline]
-    pub fn all(px: f32) -> Self {
+    pub const fn all(px: f32) -> Self {
         let v = Self::clamp_px(px);
         Self { top: v, right: v, bottom: v, left: v }
     }
 
     /// Horizontal (`left`/`right`) and vertical (`top`/`bottom`) outsets, clamped like [`Self::all`].
     #[inline]
-    pub fn xy(x: f32, y: f32) -> Self {
+    pub const fn xy(x: f32, y: f32) -> Self {
         let (x, y) = (Self::clamp_px(x), Self::clamp_px(y));
         Self { top: y, right: x, bottom: y, left: x }
     }
 
-    /// Clamps logical px into the stored `0..=255` range (`NaN` and negatives become `0`).
+    /// Clamps logical px into the stored `0..=255` range (`NaN`, infinities, and negatives become
+    /// `0`; fractional values round half-up).
     #[inline]
-    pub fn clamp_px(px: f32) -> u8 {
-        if px.is_nan() || px <= 0.0 { 0 } else { px.min(255.0).round() as u8 }
+    pub const fn clamp_px(px: f32) -> u8 {
+        if !px.is_finite() || px <= 0.0 {
+            0
+        } else if px >= 255.0 {
+            255
+        } else {
+            let fl = px as u8;
+            if px - (fl as f32) >= 0.5 { fl + 1 } else { fl }
+        }
     }
 
     /// Whether every side is `0`.
@@ -325,5 +333,17 @@ mod tests {
         assert!(resolve_focus_visible(FocusModality::Programmatic, FocusModality::Keyboard, false));
         assert!(!resolve_focus_visible(FocusModality::Programmatic, FocusModality::Pointer, false));
         assert!(!resolve_focus_visible(FocusModality::Programmatic, FocusModality::Programmatic, false));
+    }
+
+    #[test]
+    fn hit_outset_clamp_px_handles_non_finite_half_up_and_bounds() {
+        assert_eq!(HitOutset::clamp_px(f32::NAN), 0);
+        assert_eq!(HitOutset::clamp_px(f32::NEG_INFINITY), 0);
+        assert_eq!(HitOutset::clamp_px(f32::INFINITY), 0);
+        assert_eq!(HitOutset::clamp_px(-4.0), 0);
+        assert_eq!(HitOutset::clamp_px(0.5_f32.next_down()), 0);
+        assert_eq!(HitOutset::clamp_px(0.5), 1);
+        assert_eq!(HitOutset::clamp_px(254.5), 255);
+        assert_eq!(HitOutset::clamp_px(300.0), 255);
     }
 }

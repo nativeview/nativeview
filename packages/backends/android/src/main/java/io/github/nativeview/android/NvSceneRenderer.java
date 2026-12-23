@@ -12,6 +12,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import io.github.nativeview.android.internal.*;
+import io.github.nativeview.host.BackgroundFill;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
@@ -581,17 +582,24 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (nested) markEnclosingScrollLayoutDirty(s, parentIndex);
     }
 
+    private int resolveNodeOpaqueBgArgb(SceneReader s, int idx) {
+        final NvViewNode node = nodes.get(s.nodeId(idx));
+        final BackgroundFill fill = node != null ? node.style.bgFill : null;
+        if (fill != null && (fill.tag == BackgroundFill.TAG_SOLID || fill.tag == BackgroundFill.TAG_WIDE_SOLID)) {
+            final int argb = fill.toSrgbArgb();
+            if ((argb >>> 24) == 0xFF) return argb;
+        }
+        final int r = s.rowOf(tables.visual, idx);
+        final int bg = r >= 0 ? tables.visual.color(r, NvTables.Visual.BACKGROUND) : 0;
+        return (bg >>> 24) == 0xFF ? Rgba.toArgb(bg) : 0;
+    }
+
     private int resolveRootBackgroundArgb(SceneReader s) {
         if (tables.visual == null || s.nodeCapacity() <= 1 || !s.isLive(1)) return 0;
-        int bg = 0;
-        final int r1 = s.rowOf(tables.visual, 1);
-        if (r1 >= 0) bg = tables.visual.color(r1, NvTables.Visual.BACKGROUND);
-        if ((bg >>> 24) != 0xFF && s.childCount(1) > 0) {
-            final int ci = s.resolve(s.childId(1, 0));
-            final int rc = ci > 0 ? s.rowOf(tables.visual, ci) : -1;
-            if (rc >= 0) bg = tables.visual.color(rc, NvTables.Visual.BACKGROUND);
-        }
-        return (bg >>> 24) == 0xFF ? Rgba.toArgb(bg) : 0;
+        final int rootBg = resolveNodeOpaqueBgArgb(s, 1);
+        if (rootBg != 0 || s.childCount(1) == 0) return rootBg;
+        final int ci = s.resolve(s.childId(1, 0));
+        return ci > 0 ? resolveNodeOpaqueBgArgb(s, ci) : 0;
     }
 
     static long now() { return System.nanoTime() / 1000L; }

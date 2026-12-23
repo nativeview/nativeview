@@ -4,7 +4,7 @@ use nativeview_store::{Length, Rgba, SemanticColorSlot};
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{
     BackfaceVisibility, BorderStyle, ColorSchemeHint, CornerCurve, CornerShapeKind, FontStyle,
-    Interaction, Isolation, ListStylePosition, ListStyleType, Overflow, OverflowWrap,
+    HitOutset, Interaction, Isolation, ListStylePosition, ListStyleType, Overflow, OverflowWrap,
     PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TextDecorationStyle,
     TextOverflow, TextTransform, TouchAction, Transform, TransformStyle, Typography, UserSelect,
     VerticalAlign, Visibility, Visual, WhiteSpace,
@@ -366,31 +366,19 @@ impl ConstStyleBuilder {
         self
     }
 
-    /// Clamps logical px into the `u8` `0..=255` range matching `HitOutset::clamp_px`.
-    #[inline]
-    const fn clamp_hit_outset_u32(px: f32) -> u32 {
-        if !px.is_finite() || px <= 0.0 {
-            0
-        } else if px >= 255.0 {
-            255
-        } else {
-            (px + 0.5) as u8 as u32
-        }
-    }
-
     /// Sets all four `Interaction::HIT_OUTSET_*` sides.
     pub const fn hit_outset(mut self, top: f32, right: f32, bottom: f32, left: f32) -> Self {
-        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_TOP, Self::clamp_hit_outset_u32(top));
-        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_RIGHT, Self::clamp_hit_outset_u32(right));
-        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_BOTTOM, Self::clamp_hit_outset_u32(bottom));
-        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_LEFT, Self::clamp_hit_outset_u32(left));
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_TOP, HitOutset::clamp_px(top) as u32);
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_RIGHT, HitOutset::clamp_px(right) as u32);
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_BOTTOM, HitOutset::clamp_px(bottom) as u32);
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_LEFT, HitOutset::clamp_px(left) as u32);
         self.extra_mask |= OVERRIDE_HIT_OUTSET;
         self
     }
 
     /// Sets horizontal `Interaction::HIT_OUTSET_{LEFT,RIGHT}` sides (`hit-outset-x-*`).
     pub const fn hit_outset_x(mut self, px: f32) -> Self {
-        let bits = Self::clamp_hit_outset_u32(px);
+        let bits = HitOutset::clamp_px(px) as u32;
         self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_LEFT, bits);
         self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_RIGHT, bits);
         self.extra_mask |= OVERRIDE_HIT_OUTSET;
@@ -399,7 +387,7 @@ impl ConstStyleBuilder {
 
     /// Sets vertical `Interaction::HIT_OUTSET_{TOP,BOTTOM}` sides (`hit-outset-y-*`).
     pub const fn hit_outset_y(mut self, px: f32) -> Self {
-        let bits = Self::clamp_hit_outset_u32(px);
+        let bits = HitOutset::clamp_px(px) as u32;
         self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_TOP, bits);
         self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_BOTTOM, bits);
         self.extra_mask |= OVERRIDE_HIT_OUTSET;
@@ -527,5 +515,39 @@ impl ConstStyleBuilder {
         self.buf = set_prop(self.buf, Transform::BACKFACE_VISIBILITY, v as u32);
         self.extra_mask |= OVERRIDE_TRANSFORM;
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_store::{FlatResource, RowPatch, ValidatedWords};
+    use nativeview_tables::tables::HitOutset;
+
+    use crate::payload::decode::decode_patch_to_typed_style;
+    use crate::ConstStyleBuilder;
+
+    #[test]
+    fn const_style_builder_hit_outset_matches_hit_outset_clamp_px() {
+        const B1: ConstStyleBuilder = ConstStyleBuilder::new().hit_outset(
+            f32::NAN,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            0.5_f32.next_down(),
+        );
+        const W1: [u32; B1.word_len()] = B1.write_into();
+        let v1 = RowPatch::view(ValidatedWords::<RowPatch>::try_new(&W1).expect("valid patch 1"));
+        assert_eq!(
+            decode_patch_to_typed_style(v1, None).hit_outset_value(),
+            Some(HitOutset { top: 0, right: 0, bottom: 0, left: 0 })
+        );
+
+        const B2: ConstStyleBuilder =
+            ConstStyleBuilder::new().hit_outset(0.5, 300.0, 254.5, -12.0);
+        const W2: [u32; B2.word_len()] = B2.write_into();
+        let v2 = RowPatch::view(ValidatedWords::<RowPatch>::try_new(&W2).expect("valid patch 2"));
+        assert_eq!(
+            decode_patch_to_typed_style(v2, None).hit_outset_value(),
+            Some(HitOutset { top: 1, right: 255, bottom: 255, left: 0 })
+        );
     }
 }
