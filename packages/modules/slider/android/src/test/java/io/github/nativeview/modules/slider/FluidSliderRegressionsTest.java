@@ -208,4 +208,53 @@ public final class FluidSliderRegressionsTest {
                 .orElseThrow();
         assertEquals("onDetachedFromWindow settles STRETCH to 0f", 0f, lastDetachStretch.value, 1e-5f);
     }
+
+    @Test
+    public void fluidSliderUsesDarkTrackInDarkColorSchemeUnlessExplicitBackgroundSet() {
+        final RecordingHost host = new RecordingHost();
+        final NvAndroidReconciler r = reconciler();
+
+        final TestScene s = new TestScene(8, 1L, 1)
+                .node(2, 1, 0f, 0f, 160f, 28f)
+                .node(3, 1, 0f, 32f, 160f, 28f)
+                .node(4, 1, 0f, 64f, 160f, 28f);
+        s.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS, false)
+                .set(2, NvSliderTables.Slider.VALUE, 50f)
+                .set(2, NvSliderTables.Slider.MIN, 0f)
+                .set(2, NvSliderTables.Slider.MAX, 100f)
+                .set(2, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID)
+                .set(3, NvSliderTables.Slider.VALUE, 50f)
+                .set(3, NvSliderTables.Slider.MIN, 0f)
+                .set(3, NvSliderTables.Slider.MAX, 100f)
+                .set(3, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID)
+                .set(4, NvSliderTables.Slider.VALUE, 50f)
+                .set(4, NvSliderTables.Slider.MIN, 0f)
+                .set(4, NvSliderTables.Slider.MAX, 100f)
+                .set(4, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID);
+        s.table(io.github.nativeview.host.generated.NvTables.Visual.KEY,
+                        io.github.nativeview.host.generated.NvTables.Visual.WORDS, false)
+                .set(2, io.github.nativeview.host.generated.NvTables.Visual.COLOR_SCHEME,
+                        io.github.nativeview.host.generated.NvTables.Values.ColorSchemeHint.DARK)
+                .set(3, io.github.nativeview.host.generated.NvTables.Visual.COLOR_SCHEME,
+                        io.github.nativeview.host.generated.NvTables.Values.ColorSchemeHint.LIGHT)
+                .set(4, io.github.nativeview.host.generated.NvTables.Visual.COLOR_SCHEME,
+                        io.github.nativeview.host.generated.NvTables.Values.ColorSchemeHint.DARK)
+                .setColor(4, io.github.nativeview.host.generated.NvTables.Visual.BACKGROUND,
+                        io.github.nativeview.host.Rgba.rgba(0x11, 0x22, 0x33, 0xFF));
+        s.primary(2, 0);
+        s.primary(3, 0);
+        s.primary(4, 0);
+        r.apply(s.reader(), host);
+
+        final FluidSliderView darkView = (FluidSliderView) r.viewOf(s.id(2));
+        final FluidSliderView lightView = (FluidSliderView) r.viewOf(s.id(3));
+        final FluidSliderView explicitBgView = (FluidSliderView) r.viewOf(s.id(4));
+
+        assertEquals(android.graphics.Color.argb(0x38, 0xFF, 0xFF, 0xFF), darkView.trackArgb());
+        assertEquals(
+                io.github.nativeview.host.Rgba.toArgb(
+                        (int) io.github.nativeview.modules.slider.generated.NvSliderPolicy.SLIDER_TRACK_RGBA),
+                lightView.trackArgb());
+        assertEquals(android.graphics.Color.argb(0xFF, 0x11, 0x22, 0x33), explicitBgView.trackArgb());
+    }
 }

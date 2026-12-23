@@ -2,6 +2,7 @@ package io.github.nativeview.modules.slider.compose
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +74,7 @@ data class NvSliderSnapshot(
     val snapToTicks: Boolean = false,
     val hasExplicitOpacity: Boolean = false,
     val hasVisualChildren: Boolean = false,
+    val colorScheme: Int = NvTables.Values.ColorSchemeHint.AUTO,
 ) : NvComponentSnapshot {
     val isFluid: Boolean get() = style == NvSliderTables.Values.SliderStyle.FLUID
 }
@@ -135,8 +137,11 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
             nodeIndex,
             scene.findTable(NvTables.Layout.KEY),
         )
+        val tables = SceneSemantics.Tables()
+        tables.bind(scene)
+        val colorScheme = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex)
         var hasExplicitOpacity = false
-        val visual = scene.findTable(NvTables.Visual.KEY)
+        val visual = tables.visual
         if (visual != null) {
             val vr = scene.rowOf(visual, nodeIndex)
             if (vr >= 0) {
@@ -161,6 +166,7 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
             snapToTicks = model.snapToTicks(),
             hasExplicitOpacity = hasExplicitOpacity,
             hasVisualChildren = hasVisual,
+            colorScheme = colorScheme,
         )
     }
 
@@ -217,9 +223,16 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
             dragState.lastEmitted = quantized
         }
 
+        val isDark = when (snap.colorScheme) {
+            NvTables.Values.ColorSchemeHint.DARK -> true
+            NvTables.Values.ColorSchemeHint.LIGHT -> false
+            else -> isSystemInDarkTheme()
+        }
         val activeColor = Color(Rgba.toArgb(SliderModel.activeFillRgba(snap.hasTint, snap.tintRgba)))
         val inactiveColor = if ((node.box.background ushr 24) != 0) {
             Color(Rgba.toArgb(node.box.background))
+        } else if (snap.isFluid && isDark) {
+            Color(0x38FFFFFF)
         } else {
             Color(Rgba.toArgb(NvSliderPolicy.SLIDER_TRACK_RGBA.toInt()))
         }
@@ -275,6 +288,7 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
                 isRtl = isRtl,
                 activeColor = activeColor,
                 inactiveColor = inactiveColor,
+                isDark = isDark,
                 containerMod = containerMod,
                 controller = controller,
             )

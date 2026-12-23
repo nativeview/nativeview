@@ -64,6 +64,7 @@ final class FluidSliderView extends View {
 
     private int fillArgb;
     private int trackArgb;
+    private boolean dark;
 
     private boolean trackingTouch;
     private float activeT;
@@ -102,7 +103,8 @@ final class FluidSliderView extends View {
             boolean interactive,
             boolean degenerateRange,
             int fillArgb,
-            int trackArgb) {
+            int trackArgb,
+            boolean dark) {
         this.density = density > 0f && Float.isFinite(density) ? density : 1f;
         this.min = min;
         this.max = max;
@@ -118,6 +120,7 @@ final class FluidSliderView extends View {
         this.degenerateRange = degenerateRange;
         this.fillArgb = fillArgb;
         this.trackArgb = trackArgb;
+        this.dark = dark;
         this.value = value;
         if ((wasInteractive && !interactive) || (!interactive && (trackingTouch || stretchDp != 0f || activeT != 0f))) {
             cancelExpandAnimator();
@@ -415,7 +418,10 @@ final class FluidSliderView extends View {
                 if (tickR >= 0.5f) {
                     final float inset = Math.max(radius, tickR + density);
                     final int onFillColor = Color.argb(180, 255, 255, 255);
-                    final int onTrackColor = Color.argb(120, 71, 85, 105);
+                    final boolean useLightTrackTicks = useLightTicksForTrack(trackArgb, dark);
+                    final int onTrackColor = useLightTrackTicks
+                            ? Color.argb(140, 255, 255, 255)
+                            : Color.argb(120, 71, 85, 105);
                     if (vertical) {
                         final float cx = trackRect.centerX();
                         final float usable = Math.max(0f, trackRect.height() - inset * 2f);
@@ -518,6 +524,19 @@ final class FluidSliderView extends View {
         }
         return AccessibilityNodeInfo.RangeInfo.obtain(
                 AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, min, max, current);
+    }
+
+    private static boolean useLightTicksForTrack(int argb, boolean dark) {
+        final int alpha = Color.alpha(argb);
+        if (alpha < 128) {
+            return dark;
+        }
+        final float luma = 0.299f * Color.red(argb) + 0.587f * Color.green(argb) + 0.114f * Color.blue(argb);
+        return luma < 140f;
+    }
+
+    int trackArgb() {
+        return trackArgb;
     }
 
     @Override

@@ -42,6 +42,7 @@ internal fun FluidSliderContent(
     isRtl: Boolean,
     activeColor: Color,
     inactiveColor: Color,
+    isDark: Boolean,
     containerMod: Modifier,
     controller: NvSurfaceController,
 ) {
@@ -241,7 +242,12 @@ internal fun FluidSliderContent(
                     if (tickR >= 0.5f) {
                         val inset = maxOf(radius, tickR + density)
                         val onFill = Color(0xB4FFFFFF)
-                        val onTrack = Color(0x78475569)
+                        val useLightTrackTicks = if (inactiveColor.alpha < 0.5f) {
+                            isDark
+                        } else {
+                            (0.299f * inactiveColor.red + 0.587f * inactiveColor.green + 0.114f * inactiveColor.blue) < 0.55f
+                        }
+                        val onTrack = if (useLightTrackTicks) Color(0x8CFFFFFF) else Color(0x78475569)
                         if (snap.vertical) {
                             val cx = trackRect.center.x
                             val usable = (trackRect.height - inset * 2f).coerceAtLeast(0f)

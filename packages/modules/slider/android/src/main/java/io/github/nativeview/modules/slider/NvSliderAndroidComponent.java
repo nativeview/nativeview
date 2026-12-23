@@ -39,6 +39,7 @@ public final class NvSliderAndroidComponent extends NvStatefulViewComponent<NvSl
     static final int SUBTAG_CONTAINER = 1;
     static final int SUBTAG_SEEKBAR_VERTICAL = 2;
     static final int SUBTAG_FLUID = 3;
+    private static final int DARK_FLUID_TRACK_ARGB = Color.argb(0x38, 0xFF, 0xFF, 0xFF);
 
     @Override
     public Key64 tableKey() {
@@ -415,9 +416,12 @@ public final class NvSliderAndroidComponent extends NvStatefulViewComponent<NvSl
 
         final float quantized = SliderModel.quantizeTicks(value, min, max, step, tickCount, snapToTicks);
         final int fillArgb = Rgba.toArgb(SliderModel.activeFillRgba(hasTint, tintRgba));
+        final boolean dark = NvControlViews.isDark(scene, tables, nodeIndex, view.getContext());
         final int trackArgb = Rgba.a(visBg) > 0
                 ? Rgba.toArgb(visBg)
-                : Rgba.toArgb((int) NvSliderPolicy.SLIDER_TRACK_RGBA);
+                : (st.fluidView != null && dark
+                        ? DARK_FLUID_TRACK_ARGB
+                        : Rgba.toArgb((int) NvSliderPolicy.SLIDER_TRACK_RGBA));
 
         if (st.fluidView != null) {
             st.lastUserValue = quantized;
@@ -437,7 +441,8 @@ public final class NvSliderAndroidComponent extends NvStatefulViewComponent<NvSl
                     interactive,
                     degenerateRange,
                     fillArgb,
-                    trackArgb);
+                    trackArgb,
+                    dark);
         } else {
             final SeekBar sb = st.seekBar;
             if (sb.isEnabled() != interactive) sb.setEnabled(interactive);
