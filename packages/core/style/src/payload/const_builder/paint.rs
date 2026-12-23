@@ -366,19 +366,31 @@ impl ConstStyleBuilder {
         self
     }
 
+    /// Clamps logical px into the `u8` `0..=255` range matching `HitOutset::clamp_px`.
+    #[inline]
+    const fn clamp_hit_outset_u32(px: f32) -> u32 {
+        if !px.is_finite() || px <= 0.0 {
+            0
+        } else if px >= 255.0 {
+            255
+        } else {
+            (px + 0.5) as u8 as u32
+        }
+    }
+
     /// Sets all four `Interaction::HIT_OUTSET_*` sides.
     pub const fn hit_outset(mut self, top: f32, right: f32, bottom: f32, left: f32) -> Self {
-        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_TOP, sanitize_non_neg(top).to_bits());
-        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_RIGHT, sanitize_non_neg(right).to_bits());
-        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_BOTTOM, sanitize_non_neg(bottom).to_bits());
-        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_LEFT, sanitize_non_neg(left).to_bits());
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_TOP, Self::clamp_hit_outset_u32(top));
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_RIGHT, Self::clamp_hit_outset_u32(right));
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_BOTTOM, Self::clamp_hit_outset_u32(bottom));
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_LEFT, Self::clamp_hit_outset_u32(left));
         self.extra_mask |= OVERRIDE_HIT_OUTSET;
         self
     }
 
     /// Sets horizontal `Interaction::HIT_OUTSET_{LEFT,RIGHT}` sides (`hit-outset-x-*`).
     pub const fn hit_outset_x(mut self, px: f32) -> Self {
-        let bits = sanitize_non_neg(px).to_bits();
+        let bits = Self::clamp_hit_outset_u32(px);
         self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_LEFT, bits);
         self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_RIGHT, bits);
         self.extra_mask |= OVERRIDE_HIT_OUTSET;
@@ -387,7 +399,7 @@ impl ConstStyleBuilder {
 
     /// Sets vertical `Interaction::HIT_OUTSET_{TOP,BOTTOM}` sides (`hit-outset-y-*`).
     pub const fn hit_outset_y(mut self, px: f32) -> Self {
-        let bits = sanitize_non_neg(px).to_bits();
+        let bits = Self::clamp_hit_outset_u32(px);
         self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_TOP, bits);
         self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_BOTTOM, bits);
         self.extra_mask |= OVERRIDE_HIT_OUTSET;

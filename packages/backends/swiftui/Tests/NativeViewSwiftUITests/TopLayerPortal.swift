@@ -205,8 +205,10 @@ final class NvTopLayerPortalTests: XCTestCase {
     @MainActor
     func testOsPopoverPresentsOnceItsAnchorJoinsAVisibleWindowAndReportsAnOsDismissOnce() throws {
         let (controller, panel, _) = try makeNativePopoverScene()
+        _ = NSApplication.shared
         let item = try XCTUnwrap(controller.store.layeredSceneOverlays().nativePopovers.first)
         let portal = NvNativePopoverPortal(controller: controller, id: panel)
+        portal.popover.animates = false
         portal.update(item)
         XCTAssertFalse(portal.isPresented, "no window yet")
         XCTAssertTrue(portal.isPending)

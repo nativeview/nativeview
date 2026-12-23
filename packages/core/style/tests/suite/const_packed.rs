@@ -488,3 +488,52 @@ fn const_packed_physical_padding_and_margin_clear_logical_flags_and_respect_over
     );
     assert_eq!(store.row::<Layout>(n2).margin_left(), Length::points(17.0));
 }
+
+#[test]
+fn const_packed_hit_outset_packs_u8_px_matching_typed_style() {
+    use nativeview_tables::tables::{HitOutset, Interaction};
+
+    register_core_tables();
+    const ALL_BUF: ConstStyleBuilder = ConstStyleBuilder::new().hit_outset(12.0, 12.0, 12.0, 12.0);
+    const ALL_LEN: usize = ALL_BUF.word_len();
+    const ALL_WORDS: [u32; ALL_LEN] = ALL_BUF.write_into::<ALL_LEN>();
+    const ALL_STYLE: ConstPackedStyle = ConstPackedStyle::from_validated(
+        &ALL_WORDS,
+        ALL_BUF.layout_mask(),
+        ALL_BUF.style_mask(),
+        ALL_BUF.layout_ext_mask(),
+        ALL_BUF.extra_mask(),
+    );
+
+    const XY_BUF: ConstStyleBuilder = ConstStyleBuilder::new()
+        .hit_outset_x(16.0)
+        .hit_outset_y(8.4);
+    const XY_LEN: usize = XY_BUF.word_len();
+    const XY_WORDS: [u32; XY_LEN] = XY_BUF.write_into::<XY_LEN>();
+    const XY_STYLE: ConstPackedStyle = ConstPackedStyle::from_validated(
+        &XY_WORDS,
+        XY_BUF.layout_mask(),
+        XY_BUF.style_mask(),
+        XY_BUF.layout_ext_mask(),
+        XY_BUF.extra_mask(),
+    );
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (n1, n2) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        ALL_STYLE.apply_to_tx(&mut tx, a);
+        XY_STYLE.apply_to_tx(&mut tx, b);
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+
+    assert_eq!(HitOutset::read(&store, n1), HitOutset::all(12.0));
+    assert_eq!(HitOutset::read(&store, n2), HitOutset::xy(16.0, 8.4));
+    assert_eq!(store.row::<Interaction>(n1).hit_outset_left(), 12);
+    assert_eq!(store.row::<Interaction>(n2).hit_outset_left(), 16);
+    assert_eq!(store.row::<Interaction>(n2).hit_outset_top(), 8);
+}

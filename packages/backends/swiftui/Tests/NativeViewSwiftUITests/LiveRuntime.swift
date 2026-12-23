@@ -161,22 +161,6 @@ final class NvLiveRuntimeTests: XCTestCase {
         controller.resize(CGSize(width: 1280, height: 1200), scale: 1)
         XCTAssertTrue(controller.setProps(["section": "motion"]))
 
-        func info(testId: String) throws -> (id: NodeId, rect: CGRect)? {
-            try controller.session.withScene { scene -> (id: NodeId, rect: CGRect)? in
-                guard let dbg = scene.table(key: NvTables.DebugId.key) else { return nil }
-                for i in 1 ..< scene.nodeCapacity where scene.isLive(i) {
-                    guard let r = scene.tableRow(dbg, forNode: i),
-                          let span = dbg.str(r, NvTables.DebugId.testId),
-                          scene.text(span) == testId,
-                          let id = scene.nodeId(at: i),
-                          let box = scene.rect(i)
-                    else { continue }
-                    return (id, CGRect(x: CGFloat(box.x), y: CGFloat(box.y), width: CGFloat(box.width), height: CGFloat(box.height)))
-                }
-                return nil
-            }
-        }
-
         func textOf(testId: String) throws -> String {
             try controller.session.withScene { scene in
                 guard let dbg = scene.table(key: NvTables.DebugId.key),
@@ -202,12 +186,68 @@ final class NvLiveRuntimeTests: XCTestCase {
             }
         }
 
+        func scrollIntoView(testId: String) throws -> CGRect {
+            // Find the node and its enclosing scroll container, scroll it into the 1200px viewport
+            // (LottieCard / ParticlesCard sit above AngularDragCard in MotionSection), and return
+            // its viewport-relative rect.
+            let found: (scrollId: NodeId?, deltaY: CGFloat)? = try controller.session.withScene { scene in
+                guard let dbg = scene.table(key: NvTables.DebugId.key) else { return nil }
+                let scrollTable = scene.table(key: NvTables.Scroll.key)
+                for i in 1 ..< scene.nodeCapacity where scene.isLive(i) {
+                    guard let r = scene.tableRow(dbg, forNode: i),
+                          let span = dbg.str(r, NvTables.DebugId.testId),
+                          scene.text(span) == testId,
+                          let box = scene.rect(i)
+                    else { continue }
+                    var cur = scene.row(i)?.parentId
+                    var scrollId: NodeId? = nil
+                    var curScrollY: CGFloat = 0
+                    while let pid = cur, !pid.isNull, let pIdx = scene.index(of: pid) {
+                        if let st = scrollTable, scene.tableRow(st, forNode: pIdx) != nil {
+                            scrollId = pid
+                            curScrollY += CGFloat(scene.scrollOffset(for: pid).y)
+                            break
+                        }
+                        cur = scene.row(pIdx)?.parentId
+                    }
+                    let visualY = CGFloat(box.y) - curScrollY
+                    let targetY: CGFloat = 200
+                    let dy = (visualY < 40 || visualY + CGFloat(box.height) > 1160) ? (visualY - targetY) : 0
+                    return (scrollId, dy)
+                }
+                return nil
+            }
+            if let f = found, let sid = f.scrollId, f.deltaY != 0 {
+                _ = try controller.session.scroll(sid, by: CGVector(dx: 0, dy: f.deltaY))
+                controller.pump()
+            }
+            return try XCTUnwrap(controller.session.withScene { scene -> CGRect? in
+                guard let dbg = scene.table(key: NvTables.DebugId.key) else { return nil }
+                for i in 1 ..< scene.nodeCapacity where scene.isLive(i) {
+                    guard let r = scene.tableRow(dbg, forNode: i),
+                          let span = dbg.str(r, NvTables.DebugId.testId),
+                          scene.text(span) == testId,
+                          let box = scene.rect(i)
+                    else { continue }
+                    var sx: CGFloat = 0, sy: CGFloat = 0
+                    var cur = scene.row(i)?.parentId
+                    while let pid = cur, !pid.isNull, let pIdx = scene.index(of: pid) {
+                        let off = scene.scrollOffset(for: pid)
+                        sx += CGFloat(off.x); sy += CGFloat(off.y)
+                        cur = scene.row(pIdx)?.parentId
+                    }
+                    return CGRect(x: CGFloat(box.x) - sx, y: CGFloat(box.y) - sy, width: CGFloat(box.width), height: CGFloat(box.height))
+                }
+                return nil
+            })
+        }
+
         var nowMs: UInt64 = NvEvent.nowUs() / 1000 + 1000
         try stepFrames(4, startMs: &nowMs)
         XCTAssertEqual(try textOf(testId: "ks-angular-bounded-value"), "£35")
 
         // 1. Bounded savings dial: drag across ±180° into rubber-band overscroll, verify CLAIMED outcome and spring rebound.
-        let bounded = try XCTUnwrap(info(testId: "ks-angular-bounded-dial")).rect
+        let bounded = try scrollIntoView(testId: "ks-angular-bounded-dial")
         let r = min(bounded.width, bounded.height) * 0.38
         func pt(_ rect: CGRect, _ deg: CGFloat) -> CGPoint {
             let rad = deg * .pi / 180.0
@@ -243,7 +283,7 @@ final class NvLiveRuntimeTests: XCTestCase {
         XCTAssertFalse(settledReadout.contains("Overscroll:"), "expected rebound settled: \(settledReadout)")
 
         // 2. Unbounded inertial spinner: fast flick across ±180° coasts after release.
-        let spinner = try XCTUnwrap(info(testId: "ks-angular-spinner-dial")).rect
+        let spinner = try scrollIntoView(testId: "ks-angular-spinner-dial")
         var sp = pt(spinner, 140)
         _ = controller.dispatchPointerRaw(
             .pointerDown, x: Float(sp.x), y: Float(sp.y), pointerId: 2, button: 0, buttons: 1,
