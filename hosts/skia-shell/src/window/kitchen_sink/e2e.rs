@@ -27,50 +27,88 @@ fn visual_rect(session: &KitchenSinkSession, tid: &str) -> (NodeId, LayoutRect) 
     (id, visual_rect_of_id(session, id))
 }
 
-/// Visible clip band of `id`: the intersection of the viewport with every `Scroll` ancestor's
-/// visual rect, stopping at the first open top-layer overlay (hoisted overlays escape in-flow
-/// clips). Returns `(top, bottom, innermost scroll ancestor)`.
-fn visible_band(session: &KitchenSinkSession, id: NodeId) -> (f32, f32, Option<NodeId>) {
+/// One axis of the area in which a node is visible.
+#[derive(Clone, Copy, Debug)]
+struct VisibleSpan {
+    start: f32,
+    end: f32,
+    /// Innermost ancestor that scrolls along this axis.
+    scroll: Option<NodeId>,
+}
+
+impl VisibleSpan {
+    fn new(end: f32) -> Self { Self { start: 0.0, end, scroll: None } }
+
+    fn clip(&mut self, scroll: NodeId, start: f32, len: f32) {
+        self.start = self.start.max(start);
+        self.end = self.end.min(start + len);
+        self.scroll.get_or_insert(scroll);
+    }
+
+    /// The scroll ancestor and the wheel delta that bring a node at `start..start + len` closer to
+    /// the middle of the span, or `None` when its center is already comfortably inside.
+    fn scroll_step(&self, start: f32, len: f32) -> Option<(NodeId, f32)> {
+        let (center, size) = (start + len * 0.5, self.end - self.start);
+        let margin = (len * 0.5 + 8.0).min(size * 0.25);
+        if center >= self.start + margin && center <= self.end - margin {
+            return None;
+        }
+        let max_step = (size * 0.8).max(1.0);
+        Some((self.scroll?, (center - self.middle()).clamp(-max_step, max_step)))
+    }
+
+    fn middle(&self) -> f32 { (self.start + self.end) * 0.5 }
+}
+
+/// Visible `(horizontal, vertical)` area of `id`: the viewport cut by every `Scroll` ancestor along
+/// the axes it scrolls, stopping at the first open top-layer overlay (hoisted overlays escape
+/// in-flow clips).
+fn visible_area(session: &KitchenSinkSession, id: NodeId) -> (VisibleSpan, VisibleSpan) {
     let (store, scene) = (session.store(), session.backend().layout_tree().scene());
-    let (mut top, mut bottom, mut inner_scroll) = (0.0f32, session.viewport().height, None);
+    let viewport = session.viewport();
+    let (mut h, mut v) = (VisibleSpan::new(viewport.width), VisibleSpan::new(viewport.height));
     let mut cur = id;
     while scene.resolved_overlay(cur).is_none()
         && let Some(p) = store.parent(cur).filter(|&p| p != cur)
     {
-        if let Some(scroll_row) = store.try_row::<Scroll>(p)
-            && matches!(scroll_row.axes(), ScrollAxes::Vertical | ScrollAxes::Both)
+        if let Some(scroll) = store.try_row::<Scroll>(p)
             && let Some(r) = scene.visual_rect_of(store, p)
         {
-            top = top.max(r.y);
-            bottom = bottom.min(r.y + r.height);
-            inner_scroll.get_or_insert(p);
+            if matches!(scroll.axes(), ScrollAxes::Horizontal | ScrollAxes::Both) {
+                h.clip(p, r.x, r.width);
+            }
+            if matches!(scroll.axes(), ScrollAxes::Vertical | ScrollAxes::Both) {
+                v.clip(p, r.y, r.height);
+            }
         }
         cur = p;
     }
-    (top, bottom, inner_scroll)
+    (h, v)
 }
 
-/// Wheel-scrolls `tid`'s innermost scroll ancestor until `tid`'s center lies inside its visible
-/// clip band (not merely the window), so clicks never land on chrome occluding a clipped node.
+/// Wheel-scrolls `tid`'s innermost scroll ancestor of each axis until `tid`'s center lies inside
+/// its visible area (not merely the window), so clicks never land on chrome occluding a clipped
+/// node. A node at the end of its scroll range stops moving and is returned where it is.
 pub(in crate::window) fn ensure_visible_in_viewport(session: &mut KitchenSinkSession, tid: &str) -> (NodeId, LayoutRect) {
     for _ in 0..12 {
         let (id, r) = visual_rect(session, tid);
-        let (top, bottom, scroll) = visible_band(session, id);
-        let cy = r.y + r.height * 0.5;
-        let margin = (r.height * 0.5 + 8.0).min((bottom - top) * 0.25);
-        if cy >= top + margin && cy <= bottom - margin {
+        let (h, v) = visible_area(session, id);
+        let (dx, dy) = (h.scroll_step(r.x, r.width), v.scroll_step(r.y, r.height));
+        if dx.is_none() && dy.is_none() {
             return (id, r);
         }
-        let Some(scroll) = scroll else {
-            return (id, r);
-        };
-        let sr = visual_rect_of_id(session, scroll);
-        let mid = (top + bottom) * 0.5;
-        let max_step = ((bottom - top) * 0.8).max(1.0);
-        let delta = (cy - mid).clamp(-max_step, max_step);
-        let _ = session
-            .handle_scroll_logical(sr.x + sr.width * 0.5, mid, 0.0, delta)
-            .expect("scroll viewport");
+        if let Some((scroll, delta)) = dx {
+            let sr = visual_rect_of_id(session, scroll);
+            let _ = session
+                .handle_scroll_logical(h.middle(), sr.y + sr.height * 0.5, delta, 0.0)
+                .expect("scroll horizontally");
+        }
+        if let Some((scroll, delta)) = dy {
+            let sr = visual_rect_of_id(session, scroll);
+            let _ = session
+                .handle_scroll_logical(sr.x + sr.width * 0.5, v.middle(), 0.0, delta)
+                .expect("scroll vertically");
+        }
     }
     visual_rect(session, tid)
 }
@@ -100,8 +138,8 @@ pub(in crate::window) fn click_test_id(session: &mut KitchenSinkSession, tid: &s
         .any(|n| n == id);
     assert!(
         hits_target,
-        "click at ({cx}, {cy}) on '{tid}' {r:?} must hit it, got {hit:?} (band={:?})",
-        visible_band(session, id)
+        "click at ({cx}, {cy}) on '{tid}' {r:?} must hit it, got {hit:?} (visible={:?})",
+        visible_area(session, id)
     );
     session
         .handle_click_logical(cx, cy)
