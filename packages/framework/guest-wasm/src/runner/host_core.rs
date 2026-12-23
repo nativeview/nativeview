@@ -1,7 +1,10 @@
 //! Engine-agnostic guest host state ([`GuestHostCore`]), linear memory abstraction
 //! ([`GuestMemoryAccess`]), and the 5 strictly non-re-entrant `nv_host` import handlers.
 
-#![cfg_attr(not(feature = "engine-wasmi"), allow(dead_code))]
+#![cfg_attr(
+    not(any(feature = "engine-wasmi", feature = "engine-wasmtime")),
+    allow(dead_code)
+)]
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};

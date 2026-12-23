@@ -2,131 +2,19 @@
 //! strict `max_entries` + `max_bytes` caps, pluggable `BuildHasher` (`IdentityU64BuildHasher` /
 //! `FastBuildHasher`), and zero heap allocations on hit.
 
+mod hasher;
+
+pub use hasher::{FastBuildHasher, FastKeyHasher, IdentityU64BuildHasher, IdentityU64Hasher};
+
 use std::borrow::Borrow;
 use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
-use std::hash::{BuildHasher, Hash, Hasher};
-
-use nativeview_abi::Xxh64Hasher;
+use std::hash::{BuildHasher, Hash};
 
 const NONE: u32 = u32::MAX;
 const MAX_VALID_ENTRIES: usize = (NONE - 1) as usize;
 
-/// Zero-overhead identity hasher for keys that are already uniformly distributed `u64` digests
-/// (such as pre-computed `xxh64` hashes).
-///
-/// Must receive **at most one** `write_u64` / `write_u32` call per hashed key; debug builds
-/// assert against accidental multi-field overwrites (use [`FastBuildHasher`] for composite keys).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct IdentityU64Hasher {
-    hash: u64,
-    #[cfg(debug_assertions)]
-    written: bool,
-}
-
-impl Hasher for IdentityU64Hasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.hash
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        self.hash = nativeview_abi::xxh64(bytes, self.hash);
-        #[cfg(debug_assertions)]
-        {
-            self.written = true;
-        }
-    }
-
-    #[inline]
-    fn write_u64(&mut self, i: u64) {
-        #[cfg(debug_assertions)]
-        {
-            debug_assert!(
-                !self.written,
-                "IdentityU64Hasher accepts only one pre-hashed u64 write; use FastBuildHasher for multi-field keys"
-            );
-            self.written = true;
-        }
-        self.hash = i;
-    }
-
-    #[inline]
-    fn write_u32(&mut self, i: u32) {
-        #[cfg(debug_assertions)]
-        {
-            debug_assert!(
-                !self.written,
-                "IdentityU64Hasher accepts only one pre-hashed u32 write; use FastBuildHasher for multi-field keys"
-            );
-            self.written = true;
-        }
-        self.hash = u64::from(i);
-    }
-}
-
-/// [`BuildHasher`] producing [`IdentityU64Hasher`] (zero SipHash overhead on pre-hashed keys).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct IdentityU64BuildHasher;
-
-impl BuildHasher for IdentityU64BuildHasher {
-    type Hasher = IdentityU64Hasher;
-
-    #[inline]
-    fn build_hasher(&self) -> Self::Hasher {
-        IdentityU64Hasher::default()
-    }
-}
-
-/// Fast non-cryptographic `Hasher` backed by `nativeview_abi::Xxh64Hasher` (zero SipHash/FNV overhead
-/// for small struct cache keys).
 #[derive(Debug, Clone)]
-pub struct FastKeyHasher(Xxh64Hasher);
-
-impl Default for FastKeyHasher {
-    #[inline]
-    fn default() -> Self {
-        Self(Xxh64Hasher::new(0))
-    }
-}
-
-impl Hasher for FastKeyHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0.digest()
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        self.0.update(bytes);
-    }
-
-    #[inline]
-    fn write_u32(&mut self, i: u32) {
-        self.0.update_u32(i);
-    }
-
-    #[inline]
-    fn write_u64(&mut self, i: u64) {
-        self.0.update_u64(i);
-    }
-}
-
-/// [`BuildHasher`] producing [`FastKeyHasher`] (`XXH64`).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct FastBuildHasher;
-
-impl BuildHasher for FastBuildHasher {
-    type Hasher = FastKeyHasher;
-
-    #[inline]
-    fn build_hasher(&self) -> Self::Hasher {
-        FastKeyHasher::default()
-    }
-}
-
-#[derive(Debug)]
 struct OccupiedSlot<K, V> {
     key: K,
     value: V,
@@ -137,9 +25,10 @@ struct OccupiedSlot<K, V> {
 
 /// Bounded `O(1)` intrusive doubly-linked LRU cache backed by a dense slot slab.
 ///
-/// Lookup (`get_mut` / `peek`) updates recency purely via `u32` slot indices with zero heap
-/// allocations. Used across text shaping caches, decoded image LRU, and Skia GPU resource caches.
-#[derive(Debug)]
+/// Lookup (`get` / `get_mut` / `peek`) updates recency purely via `u32` slot indices with zero
+/// heap allocations. Used across text shaping caches, decoded image LRU, Skia GPU resource caches,
+/// retained view sets, dropped-file registries, and compiled WASM module caches.
+#[derive(Debug, Clone)]
 pub struct SlabLru<K, V, S = RandomState> {
     slots: Vec<Option<OccupiedSlot<K, V>>>,
     free: Vec<u32>,
@@ -162,6 +51,11 @@ where
         Self::with_initial_capacity(max_entries, max_bytes, 0)
     }
 
+    /// Creates an empty entry-count-bounded [`SlabLru`] (`max_bytes = usize::MAX`).
+    pub fn bounded(max_entries: usize) -> Self {
+        Self::bounded_with_hasher(max_entries, RandomState::new())
+    }
+
     /// Creates an empty [`SlabLru`] with pre-allocated slot and index storage.
     pub fn with_initial_capacity(max_entries: usize, max_bytes: usize, initial_cap: usize) -> Self {
         Self::with_initial_capacity_and_hasher(
@@ -178,6 +72,11 @@ where
     K: Eq + Hash + Clone,
     S: BuildHasher,
 {
+    /// Creates an empty entry-count-bounded [`SlabLru`] with an explicit `BuildHasher`.
+    pub fn bounded_with_hasher(max_entries: usize, hash_builder: S) -> Self {
+        Self::with_initial_capacity_and_hasher(max_entries, usize::MAX, 0, hash_builder)
+    }
+
     /// Creates an empty [`SlabLru`] with pre-allocated storage and an explicit `BuildHasher`.
     pub fn with_initial_capacity_and_hasher(
         max_entries: usize,
@@ -244,10 +143,45 @@ where
         self.slots.len()
     }
 
+    /// Returns `true` if `key` is present without modifying recency order.
+    #[inline]
+    pub fn contains_key<Q>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.index.contains_key(key)
+    }
+
     /// Iterates over all live values in slot order without mutating recency.
     #[inline]
     pub fn values(&self) -> impl Iterator<Item = &V> {
         self.slots.iter().filter_map(|s| s.as_ref().map(|o| &o.value))
+    }
+
+    /// Iterates over all live `(key, value)` pairs from least-recently-used to most-recently-used
+    /// without mutating recency.
+    #[inline]
+    pub fn iter_lru(&self) -> impl Iterator<Item = (&K, &V)> {
+        let mut cursor = self.tail;
+        core::iter::from_fn(move || {
+            if cursor == NONE {
+                return None;
+            }
+            let slot = self.slots[cursor as usize].as_ref()?;
+            cursor = slot.prev;
+            Some((&slot.key, &slot.value))
+        })
+    }
+
+    /// Looks up `key`, promoting it to MRU head in O(1) with zero heap allocations.
+    #[inline]
+    pub fn get<Q>(&mut self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.get_mut(key).map(|v| &*v)
     }
 
     /// Looks up `key`, promoting it to MRU head in O(1) with zero heap allocations.
@@ -294,6 +228,44 @@ where
     {
         let idx = *self.index.get(key)?;
         self.slots[idx as usize].as_ref().map(|s| (idx, &s.value))
+    }
+
+    /// Inserts `(key, value)` as MRU with zero byte weight under `max_entries`.
+    ///
+    /// Returns the displaced `(old_key, old_value)` if `key` was already present, or the evicted
+    /// LRU tail `(key, value)` if the cache was at `max_entries`, so callers holding a lock can
+    /// drop displaced values outside the critical section.
+    pub fn put(&mut self, key: K, value: V) -> Option<(K, V)> {
+        if let Some(&idx) = self.index.get(&key) {
+            self.move_to_front(idx);
+            let slot = self.slots[idx as usize]
+                .as_mut()
+                .expect("indexed slot occupied");
+            self.live_bytes = self.live_bytes.saturating_sub(slot.bytes);
+            slot.bytes = 0;
+            let old_key = core::mem::replace(&mut slot.key, key);
+            let old_val = core::mem::replace(&mut slot.value, value);
+            return Some((old_key, old_val));
+        }
+
+        let evicted = if self.len >= self.max_entries {
+            self.evict_tail_kv().map(|(_, k, v)| (k, v))
+        } else {
+            None
+        };
+
+        let idx = self.alloc_slot();
+        self.slots[idx as usize] = Some(OccupiedSlot {
+            key: key.clone(),
+            value,
+            bytes: 0,
+            prev: NONE,
+            next: NONE,
+        });
+        self.index.insert(key, idx);
+        self.push_front(idx);
+        self.len += 1;
+        evicted
     }
 
     /// Inserts `(key, value)` accounting for `bytes` under both `max_entries` and `max_bytes`.
@@ -399,15 +371,7 @@ where
             evicted += 1;
         }
 
-        let idx = if let Some(existing) = reuse_idx {
-            existing
-        } else if let Some(free_idx) = self.free.pop() {
-            free_idx
-        } else {
-            let next_idx = self.slots.len() as u32;
-            self.slots.push(None);
-            next_idx
-        };
+        let idx = reuse_idx.unwrap_or_else(|| self.alloc_slot());
 
         self.slots[idx as usize] = Some(OccupiedSlot {
             key: key.clone(),
@@ -421,6 +385,12 @@ where
         self.len += 1;
         self.live_bytes += bytes;
         (Some(idx), evicted)
+    }
+
+    /// Removes and returns the least-recently-used `(key, value)` pair in O(1), or `None` if empty.
+    #[inline]
+    pub fn pop_lru(&mut self) -> Option<(K, V)> {
+        self.evict_tail_kv().map(|(_, k, v)| (k, v))
     }
 
     /// Evicts LRU tail entries until `self.live_bytes <= target_bytes`, returning evicted count.
@@ -460,17 +430,10 @@ where
                 Some(slot) => (slot.prev, should_evict(&slot.key, &slot.value)),
                 None => break,
             };
-            if matched {
-                self.unlink(cursor);
-                if let Some(old) = self.slots[cursor as usize].take() {
-                    self.index.remove(&old.key);
-                    self.live_bytes = self.live_bytes.saturating_sub(old.bytes);
-                    self.len = self.len.saturating_sub(1);
-                    self.free.push(cursor);
-                    self.evictions = self.evictions.saturating_add(1);
-                    on_evict(cursor, old.key, old.value);
-                    evicted += 1;
-                }
+            if matched && let Some(old) = self.remove_slot(cursor) {
+                self.evictions = self.evictions.saturating_add(1);
+                on_evict(cursor, old.key, old.value);
+                evicted += 1;
             }
             cursor = prev;
         }
@@ -494,27 +457,36 @@ where
 
     /// Drops every entry for which `keep(k, v)` returns `false`, updating `live_bytes` and
     /// `evictions` in place without allocating. Returns the number of dropped entries.
-    pub fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool) -> usize {
+    pub fn retain(&mut self, keep: impl FnMut(&K, &V) -> bool) -> usize {
+        let dropped = self.prune_where(keep, |_, _| {});
+        self.evictions = self.evictions.saturating_add(dropped as u64);
+        dropped
+    }
+
+    /// Removes every entry for which `keep(k, v)` returns `false` and appends it to `out` in
+    /// oldest-first order without allocating a temporary key buffer.
+    pub fn drain_where(&mut self, keep: impl FnMut(&K, &V) -> bool, out: &mut Vec<(K, V)>) {
+        self.prune_where(keep, |k, v| out.push((k, v)));
+    }
+
+    fn prune_where(
+        &mut self,
+        mut keep: impl FnMut(&K, &V) -> bool,
+        mut on_removed: impl FnMut(K, V),
+    ) -> usize {
         let mut dropped = 0usize;
-        let mut cursor = self.head;
+        let mut cursor = self.tail;
         while cursor != NONE {
-            let (next, should_keep) = match self.slots[cursor as usize].as_ref() {
-                Some(slot) => (slot.next, keep(&slot.key, &slot.value)),
+            let (prev, should_keep) = match self.slots[cursor as usize].as_ref() {
+                Some(slot) => (slot.prev, keep(&slot.key, &slot.value)),
                 None => break,
             };
-            if !should_keep {
-                self.unlink(cursor);
-                if let Some(old) = self.slots[cursor as usize].take() {
-                    self.index.remove(&old.key);
-                    self.live_bytes = self.live_bytes.saturating_sub(old.bytes);
-                    self.len = self.len.saturating_sub(1);
-                    self.free.push(cursor);
-                    dropped += 1;
-                }
+            if !should_keep && let Some(old) = self.remove_slot(cursor) {
+                on_removed(old.key, old.value);
+                dropped += 1;
             }
-            cursor = next;
+            cursor = prev;
         }
-        self.evictions = self.evictions.saturating_add(dropped as u64);
         dropped
     }
 
@@ -538,22 +510,36 @@ where
         prev_len
     }
 
+    #[inline]
+    fn alloc_slot(&mut self) -> u32 {
+        if let Some(free_idx) = self.free.pop() {
+            free_idx
+        } else {
+            let next_idx = self.slots.len() as u32;
+            self.slots.push(None);
+            next_idx
+        }
+    }
+
+    #[inline]
+    fn remove_slot(&mut self, idx: u32) -> Option<OccupiedSlot<K, V>> {
+        self.unlink(idx);
+        let old = self.slots[idx as usize].take()?;
+        self.index.remove(&old.key);
+        self.live_bytes = self.live_bytes.saturating_sub(old.bytes);
+        self.len = self.len.saturating_sub(1);
+        self.free.push(idx);
+        Some(old)
+    }
+
     fn evict_tail_kv(&mut self) -> Option<(u32, K, V)> {
         let tail_idx = self.tail;
         if tail_idx == NONE {
             return None;
         }
-        self.unlink(tail_idx);
-        if let Some(old) = self.slots[tail_idx as usize].take() {
-            self.index.remove(&old.key);
-            self.live_bytes = self.live_bytes.saturating_sub(old.bytes);
-            self.len = self.len.saturating_sub(1);
-            self.free.push(tail_idx);
-            self.evictions = self.evictions.saturating_add(1);
-            Some((tail_idx, old.key, old.value))
-        } else {
-            None
-        }
+        let old = self.remove_slot(tail_idx)?;
+        self.evictions = self.evictions.saturating_add(1);
+        Some((tail_idx, old.key, old.value))
     }
 
     #[inline]
@@ -612,5 +598,4 @@ where
 }
 
 #[cfg(test)]
-#[path = "lru_tests.rs"]
 mod tests;

@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::hash::Hasher;
 
 use super::*;
 
@@ -86,6 +87,50 @@ fn remove_and_retain_head_tail_preserve_links_and_slot_reuse() {
         lru.insert(i, i, 50);
         assert!(lru.slot_len() <= 4, "slots leaked past max_entries: {}", lru.slot_len());
     }
+}
+
+#[test]
+fn put_get_pop_lru_iter_lru_drain_where_and_clone() {
+    let mut lru: SlabLru<u32, u32, FastBuildHasher> =
+        SlabLru::bounded_with_hasher(3, FastBuildHasher);
+    assert!(lru.put(1, 10).is_none());
+    assert!(lru.put(2, 20).is_none());
+    assert!(lru.put(3, 30).is_none());
+    assert!(lru.contains_key(&2));
+    assert!(!lru.contains_key(&99));
+
+    // Oldest-first order before any get.
+    let oldest_first: Vec<(u32, u32)> = lru.iter_lru().map(|(&k, &v)| (k, v)).collect();
+    assert_eq!(oldest_first, vec![(1, 10), (2, 20), (3, 30)]);
+
+    // `get` promotes 1 to MRU, so 2 becomes oldest and is evicted by `put(4, 40)`.
+    assert_eq!(lru.get(&1), Some(&10));
+    assert_eq!(lru.put(4, 40), Some((2, 20)));
+    assert_eq!(
+        lru.iter_lru().map(|(&k, &v)| (k, v)).collect::<Vec<_>>(),
+        vec![(3, 30), (1, 10), (4, 40)]
+    );
+
+    // Replacing an existing key promotes it and returns its previous (key, value).
+    assert_eq!(lru.put(3, 300), Some((3, 30)));
+    assert_eq!(
+        lru.iter_lru().map(|(&k, &v)| (k, v)).collect::<Vec<_>>(),
+        vec![(1, 10), (4, 40), (3, 300)]
+    );
+
+    // Clone preserves independent LRU order and entries.
+    let mut cloned = lru.clone();
+    assert_eq!(cloned.pop_lru(), Some((1, 10)));
+    assert_eq!(cloned.len(), 2);
+    assert_eq!(lru.len(), 3);
+
+    // `drain_where` removes matching items in oldest-first order without disturbing survivors.
+    let mut drained = Vec::new();
+    lru.drain_where(|&k, _| k % 2 == 0, &mut drained);
+    assert_eq!(drained, vec![(1, 10), (3, 300)]);
+    assert_eq!(lru.pop_lru(), Some((4, 40)));
+    assert_eq!(lru.pop_lru(), None);
+    assert!(lru.slot_len() <= 3);
 }
 
 #[test]

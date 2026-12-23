@@ -8,32 +8,6 @@ use crate::error::{GuestLoadError, GuestTrapKind};
 use super::host_core::GuestHostCore;
 use super::WasmGuestLimits;
 
-/// [`GuestBackend::read_linear_mem`] over a linear-memory slice: `len` bytes at `ptr`, rejecting a null
-/// `ptr`, reads over `MAX_HOST_RPC_PAYLOAD_BYTES`, and out-of-bounds ranges.
-#[inline]
-pub(crate) fn read_guest_mem(mem: &[u8], ptr: u32, len: u32) -> Option<&[u8]> {
-    if len == 0 {
-        return Some(&[]);
-    }
-    if ptr == 0 || (len as usize) > nativeview_abi::MAX_HOST_RPC_PAYLOAD_BYTES {
-        return None;
-    }
-    mem.get(super::host_core::guest_range(ptr, len as usize).ok()?)
-}
-
-/// [`GuestBackend::write_linear_mem`] over a linear-memory slice (`false` when out of bounds).
-#[inline]
-pub(crate) fn write_guest_mem(mem: &mut [u8], ptr: u32, bytes: &[u8]) -> bool {
-    if bytes.is_empty() {
-        return true;
-    }
-    let Some(dst) = super::host_core::guest_range(ptr, bytes.len()).ok().and_then(|r| mem.get_mut(r)) else {
-        return false;
-    };
-    dst.copy_from_slice(bytes);
-    true
-}
-
 /// WebAssembly execution engine selected for a [`super::WasmGuestApp`] instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GuestEngineKind {

@@ -10,8 +10,20 @@ mod hooks;
 mod host_core;
 mod inline;
 mod loader;
+#[cfg(any(
+    feature = "engine-wasmi",
+    feature = "engine-wasmtime",
+    all(
+        feature = "engine-jsc",
+        target_vendor = "apple",
+        not(target_os = "watchos")
+    )
+))]
+mod module_cache;
 mod queues;
 mod sandbox;
+#[cfg(any(feature = "engine-wasmi", feature = "engine-wasmtime"))]
+mod store_backend;
 mod telemetry;
 mod worker;
 #[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
