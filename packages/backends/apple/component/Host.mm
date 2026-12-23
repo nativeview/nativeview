@@ -394,8 +394,8 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
 
 #pragma mark - Layout
 
-- (void)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor {
-  if (!(width > 0.0f) || !(height > 0.0f) || !std::isfinite(width) || !std::isfinite(height)) return;
+- (BOOL)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor {
+  if (!(width > 0.0f) || !(height > 0.0f) || !std::isfinite(width) || !std::isfinite(height)) return NO;
   const float cleanScale = (scaleFactor > 0.0f && std::isfinite(scaleFactor)) ? scaleFactor : 1.0f;
   const uint64_t gen = ++_viewportGen;
   const BOOL unchanged = _hasViewport &&
@@ -406,18 +406,20 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
   if (_reconciling) {
     [self _deferToNextTurn:^(NvAppleComponentHost *host) {
       if (host->_viewportGen != gen) return;
-      [host updateSurfaceWidth:width height:height scaleFactor:cleanScale];
+      (void)[host updateSurfaceWidth:width height:height scaleFactor:cleanScale];
     }];
-    return;
+    return NO;
   }
-  if (unchanged) return;
+  if (unchanged) return NO;
   if (_session.set_viewport(width, height, cleanScale) == NV_RUNTIME_OK) {
     _hasViewport = YES;
     _lastViewportWidth = width;
     _lastViewportHeight = height;
     _lastViewportScale = cleanScale;
     [self renderFrame];
+    return YES;
   }
+  return NO;
 }
 
 - (BOOL)getRootLayoutSize:(CGSize *)outSize {

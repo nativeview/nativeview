@@ -218,12 +218,12 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
 #endif
 }
 
-- (void)propagateBoundsToNvHost {
+- (BOOL)propagateBoundsToNvHost {
   CGSize size = self.bounds.size;
   if (size.width <= 0.0 || size.height <= 0.0) size = [self nvDefaultSurfaceSize];
-  [_nvHost updateSurfaceWidth:static_cast<float>(size.width)
-                        height:static_cast<float>(size.height)
-                   scaleFactor:static_cast<float>([self nvCurrentDisplayScale])];
+  return [_nvHost updateSurfaceWidth:static_cast<float>(size.width)
+                              height:static_cast<float>(size.height)
+                         scaleFactor:static_cast<float>([self nvCurrentDisplayScale])];
 }
 
 #if TARGET_OS_OSX

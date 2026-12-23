@@ -165,7 +165,7 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 - (uint32_t)nvInitialSurfaceId;
 - (CGSize)nvDefaultSurfaceSize;
 - (CGFloat)nvCurrentDisplayScale;
-- (void)propagateBoundsToNvHost;
+- (BOOL)propagateBoundsToNvHost;
 /// Codegen-generated subclasses return their statically linked `nv_get_interface` (or `NULL`).
 - (nullable NvGetInterfaceFn)defaultNvGetInterface;
 /// Codegen-generated subclasses forward events into typed Fabric emitters; default: `onNvEvent`.

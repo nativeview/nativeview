@@ -431,10 +431,9 @@ size_t encode_macos_notch_cutout_le(
   return YES;
 }
 
-- (BOOL)pushDisplayCutoutForView:(UIView *)view {
+- (BOOL)pushDisplayCutoutForView:(UIView *)view safeAreaInsets:(UIEdgeInsets)sa {
   NvAppleComponentHost *host = _host;
   if (host == nil || view == nil) return NO;
-  const UIEdgeInsets sa = view.safeAreaInsets;
   const bool isPhone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
   uint8_t buf[NV_DISPLAY_CUTOUT_MAX_BYTES];
   const size_t len = nv::apple::encode_ios_display_cutout_le(
@@ -448,6 +447,11 @@ size_t encode_macos_notch_cutout_le(
   _lastCutoutLen = len;
   _hasLastCutout = true;
   return YES;
+}
+
+- (BOOL)pushDisplayCutoutForView:(UIView *)view {
+  if (view == nil) return NO;
+  return [self pushDisplayCutoutForView:view safeAreaInsets:view.safeAreaInsets];
 }
 
 @end

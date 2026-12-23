@@ -71,7 +71,8 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 - (void)renderFrame;
 - (void)drainEmittedEvents;
 
-- (void)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor;
+/// Updates surface viewport & scale; returns `YES` when a synchronous `renderFrame` ran.
+- (BOOL)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor;
 /// Intrinsic size: the laid-out root.
 - (BOOL)getRootLayoutSize:(CGSize *)outSize;
 

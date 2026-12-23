@@ -33,6 +33,7 @@ struct MacDropTargetInfo {
   BOOL _hasLastCutout;
   size_t _lastCutoutLen;
   uint8_t _lastCutout[NV_DISPLAY_CUTOUT_MAX_BYTES];
+  BOOL _viewportRenderedInPass;
 }
 @end
 

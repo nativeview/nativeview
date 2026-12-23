@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 
 use nativeview_abi::{
-    FrameId, NvHostEventBatchBuilder, NvMapEntry, NvPropsRef, NvValue, SurfaceId,
-    NV_EVENT_WINDOW_SAFE_AREA_INSETS, SERVICE_WINDOW,
+    EventBatchBuf, FrameId, NvHostEventBatchBuilder, NvMapEntry, NvPropsRef, NvValue, SurfaceId,
+    TimestampUs, NV_EVENT_WINDOW_SAFE_AREA_INSETS, SERVICE_WINDOW,
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
@@ -276,7 +276,19 @@ fn style_v2_showcase_renders_all_five_pillars_and_handles_interactions() {
     assert!(headless.render_ascii_tree(app.surface().store()).contains("Show 1st Item"));
 }
 
-fn push_safe_area(module: &mut KitchenSinkModule, top: f32, right: f32, bottom: f32, left: f32) {
+fn set_viewport_and_safe_area(
+    module: &mut KitchenSinkModule,
+    headless: &mut HeadlessBackend,
+    width: f32,
+    height: f32,
+    scale_factor: f32,
+    safe: (f32, f32, f32, f32),
+) {
+    headless.set_viewport(SurfaceId::ROOT, Viewport { width, height, scale_factor });
+    let mut vp_batch = EventBatchBuf::new();
+    vp_batch.push_viewport(SurfaceId::ROOT, TimestampUs(0), width, height);
+    let _ = module.dispatch_events(vp_batch.as_validated());
+    let (top, right, bottom, left) = safe;
     let mut payload = [0u8; 16];
     payload[0..4].copy_from_slice(&top.to_le_bytes());
     payload[4..8].copy_from_slice(&right.to_le_bytes());
@@ -296,17 +308,8 @@ fn ios_safe_area_pins_chrome_and_avoids_cutouts_across_orientations_and_desktop(
 
     // 1. iPhone 18 Pro Portrait (402x874, safe=(62, 0, 34, 0)):
     //    Top bar clears Dynamic Island/status bar; root never scrolls; ks-main-scroll pins below nav.
-    headless.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 402.0,
-            height: 874.0,
-            scale_factor: 3.0,
-        },
-    );
+    set_viewport_and_safe_area(&mut module, &mut headless, 402.0, 874.0, 3.0, (62.0, 0.0, 34.0, 0.0));
     module.commit_to(FrameId(1), &mut headless).unwrap();
-    push_safe_area(&mut module, 62.0, 0.0, 34.0, 0.0);
-    module.commit_to(FrameId(2), &mut headless).unwrap();
 
     let store = module.surface().store();
     let root_id = store.get_by_test_id("kitchen-sink-root").unwrap();
@@ -327,107 +330,160 @@ fn ios_safe_area_pins_chrome_and_avoids_cutouts_across_orientations_and_desktop(
     let nav_r = headless.layout_of(nav_id).unwrap();
     let scroll_r = headless.layout_of(scroll_id).unwrap();
     assert!((bar_r.y - 0.0).abs() <= 0.5, "toolbar paints edge-to-edge from y=0, got {bar_r:?}");
-    assert!(
-        bar_r.height >= 106.0 - 0.5,
-        "toolbar height must include 44pt + 62pt top safe area, got {bar_r:?}"
-    );
-    assert!(
-        title_r.y >= 62.0,
-        "brand title must sit strictly below 62pt top safe area, got {title_r:?}"
-    );
-    assert!(
-        nav_r.y >= bar_r.y + bar_r.height - 0.5,
-        "mobile nav must sit below toolbar (bar={bar_r:?}, nav={nav_r:?})"
-    );
-    assert!(
-        scroll_r.y >= nav_r.y + nav_r.height - 0.5,
-        "main scroll must start below pinned mobile nav (nav={nav_r:?}, scroll={scroll_r:?})"
-    );
-    assert!(
-        (scroll_r.y + scroll_r.height - 874.0).abs() <= 1.5,
-        "main scroll must extend edge-to-edge to bottom of viewport (scroll={scroll_r:?})"
-    );
+    assert!(bar_r.height >= 106.0 - 0.5, "toolbar height must include 44pt + 62pt top safe area, got {bar_r:?}");
+    assert!(title_r.y >= 62.0, "brand title must sit strictly below 62pt top safe area, got {title_r:?}");
+    assert!(nav_r.y >= bar_r.y + bar_r.height - 0.5, "mobile nav must sit below toolbar (bar={bar_r:?}, nav={nav_r:?})");
+    assert!(scroll_r.y >= nav_r.y + nav_r.height - 0.5, "main scroll must start below pinned mobile nav (nav={nav_r:?}, scroll={scroll_r:?})");
+    assert!((scroll_r.y + scroll_r.height - 874.0).abs() <= 1.5, "main scroll must extend edge-to-edge to bottom of viewport (scroll={scroll_r:?})");
 
     // 2. iPhone 18 Pro Landscape (874x402, safe=(0, 62, 21, 62)):
-    //    Toolbar collapses back to 44pt height; mobile nav tabs clear the 62pt horizontal cutout.
-    headless.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 874.0,
-            height: 402.0,
-            scale_factor: 3.0,
-        },
-    );
-    push_safe_area(&mut module, 0.0, 62.0, 21.0, 62.0);
-    module.commit_to(FrameId(3), &mut headless).unwrap();
+    //    Toolbar collapses back to 44pt height; mobile nav stays single-row; leading & trailing clear 62pt.
+    set_viewport_and_safe_area(&mut module, &mut headless, 874.0, 402.0, 3.0, (0.0, 62.0, 21.0, 62.0));
+    module.commit_to(FrameId(2), &mut headless).unwrap();
 
     let store = module.surface().store();
     let bar_r = headless.layout_of(bar_id).unwrap();
-    let menu_btn_r = headless
-        .layout_of(store.get_by_test_id("ks-mobile-menu-toggle").unwrap())
-        .unwrap();
-    let overview_tab_r = headless
-        .layout_of(store.get_by_test_id("ks-mobile-tab-overview").unwrap())
-        .unwrap();
-    assert!(
-        (bar_r.height - 44.0).abs() <= 2.0,
-        "landscape toolbar must have zero wasted top gap, got {bar_r:?}"
-    );
-    assert!(
-        menu_btn_r.x >= 62.0,
-        "landscape toolbar leading button must clear 62pt left cutout, got {menu_btn_r:?}"
-    );
-    assert!(
-        overview_tab_r.x >= 62.0,
-        "landscape mobile nav Overview tab must clear 62pt left cutout, got {overview_tab_r:?}"
-    );
+    let menu_btn_r = headless.layout_of(store.get_by_test_id("ks-mobile-menu-toggle").unwrap()).unwrap();
+    let wb_btn_r = headless.layout_of(store.get_by_test_id("ks-workbench-toggle").unwrap()).unwrap();
+    let nav_r = headless.layout_of(nav_id).unwrap();
+    let overview_tab_r = headless.layout_of(store.get_by_test_id("ks-mobile-tab-overview").unwrap()).unwrap();
+    assert!((bar_r.height - 44.0).abs() <= 2.0, "landscape toolbar must have zero wasted top gap, got {bar_r:?}");
+    assert!(menu_btn_r.x >= 62.0, "landscape toolbar leading button must clear 62pt left cutout, got {menu_btn_r:?}");
+    assert!(wb_btn_r.x + wb_btn_r.width <= 874.0 - 62.0 + 0.5, "landscape toolbar trailing Workbench trigger must clear 62pt right cutout, got {wb_btn_r:?}");
+    assert!(overview_tab_r.x >= 62.0, "landscape mobile nav Overview tab must clear 62pt left cutout, got {overview_tab_r:?}");
+    assert!(nav_r.height <= 44.0, "landscape mobile nav must stay a single compact horizontal row, got {nav_r:?}");
+    assert!(store.try_row::<Scroll>(nav_id).is_some(), "ks-mobile-nav must be a horizontal Scroll container");
 
     // 3. Minimal chrome in portrait protects the top 62pt safe area above the scroll container.
-    headless.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 402.0,
-            height: 874.0,
-            scale_factor: 3.0,
-        },
-    );
-    push_safe_area(&mut module, 62.0, 0.0, 34.0, 0.0);
+    set_viewport_and_safe_area(&mut module, &mut headless, 402.0, 874.0, 3.0, (62.0, 0.0, 34.0, 0.0));
     let min_props = [NvMapEntry::new("chrome", NvValue::from_str("minimal"))];
     // SAFETY: `min_props` stays alive for the synchronous `set_props` call.
     assert!(module.set_props(unsafe { NvPropsRef::from_slice(&min_props) }));
-    module.commit_to(FrameId(4), &mut headless).unwrap();
+    module.commit_to(FrameId(3), &mut headless).unwrap();
     let min_scroll_r = headless.layout_of(scroll_id).unwrap();
-    assert!(
-        min_scroll_r.y >= 62.0 - 0.5,
-        "minimal chrome scroll area must start below 62pt top safe area, got {min_scroll_r:?}"
-    );
+    assert!(min_scroll_r.y >= 62.0 - 0.5, "minimal chrome scroll area must start below 62pt top safe area, got {min_scroll_r:?}");
 
     // 4. Desktop / Web (1280x840, safe=ZERO): zero extra top gap, 44pt toolbar, 248pt sidebar.
     let full_props = [NvMapEntry::new("chrome", NvValue::from_str("full"))];
     // SAFETY: `full_props` stays alive for the synchronous `set_props` call.
     assert!(module.set_props(unsafe { NvPropsRef::from_slice(&full_props) }));
-    headless.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 1280.0,
-            height: 840.0,
-            scale_factor: 1.0,
-        },
+    set_viewport_and_safe_area(&mut module, &mut headless, 1280.0, 840.0, 1.0, (0.0, 0.0, 0.0, 0.0));
+    module.commit_to(FrameId(4), &mut headless).unwrap();
+
+    let store = module.surface().store();
+    let bar_r = headless.layout_of(store.get_by_test_id("ks-toolbar").unwrap()).unwrap();
+    let sidebar_r = headless.layout_of(store.get_by_test_id("ks-desktop-sidebar").unwrap()).unwrap();
+    assert!((bar_r.height - 44.0).abs() <= 2.0, "desktop toolbar must stay 44px with zero extra top gap, got {bar_r:?}");
+    assert!((sidebar_r.width - 248.0).abs() <= 2.0, "desktop sidebar must stay 248px with zero safe-area insets, got {sidebar_r:?}");
+}
+
+fn press_module_test_id(
+    module: &mut KitchenSinkModule,
+    backend: &mut HeadlessBackend,
+    test_id: &str,
+    frame_id: u64,
+) {
+    let id = module
+        .surface()
+        .store()
+        .get_by_test_id(test_id)
+        .unwrap_or_else(|e| panic!("missing test_id '{test_id}': {e:?}"));
+    let rect = backend.layout_of(id).unwrap_or_default();
+    let mut batch = EventBatchBuf::new();
+    batch.push_press(SurfaceId::ROOT, id, TimestampUs(frame_id * 16_000), rect.x + 2.0, rect.y + 2.0);
+    assert!(module.dispatch_events(batch.as_validated()), "expected press on '{test_id}' to be handled");
+    module.commit_to(FrameId(frame_id), backend).expect("commit module press frame");
+}
+
+#[test]
+fn ios_pro_max_landscape_desktop_sidebar_and_main_safe_area_ltr_and_rtl() {
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+    set_viewport_and_safe_area(&mut module, &mut headless, 956.0, 440.0, 3.0, (0.0, 62.0, 21.0, 62.0));
+    module.commit_to(FrameId(1), &mut headless).unwrap();
+
+    // LTR: sidebar on leading (left) side clears left 62pt cutout; toolbar & main clear right 62pt.
+    let store = module.surface().store();
+    let sidebar_r = headless.layout_of(store.get_by_test_id("ks-desktop-sidebar").unwrap()).unwrap();
+    let nav_overview_r = headless.layout_of(store.get_by_test_id("ks-nav-overview").unwrap()).unwrap();
+    let wb_btn_r = headless.layout_of(store.get_by_test_id("ks-workbench-toggle").unwrap()).unwrap();
+    let sec_r = headless.layout_of(store.get_by_test_id("section-overview").unwrap()).unwrap();
+    assert!(sidebar_r.x <= 0.5 && sidebar_r.width >= 248.0 + 62.0 - 1.0, "LTR Pro Max sidebar: {sidebar_r:?}");
+    assert!(nav_overview_r.x >= 62.0, "LTR Pro Max sidebar nav must clear left 62pt: {nav_overview_r:?}");
+    assert!(wb_btn_r.x + wb_btn_r.width <= 956.0 - 62.0 + 0.5, "LTR Pro Max toolbar trailing: {wb_btn_r:?}");
+    assert!(sec_r.x + sec_r.width <= 956.0 - 62.0 + 1.0, "LTR Pro Max gallery content trailing: {sec_r:?}");
+
+    // Switch to RTL (ar-EG): sidebar flips to right edge and clears right 62pt; content clears left 62pt.
+    press_module_test_id(&mut module, &mut headless, "ks-workbench-toggle", 2);
+    press_module_test_id(&mut module, &mut headless, "ks-locale-ar-EG", 3);
+    press_module_test_id(&mut module, &mut headless, "ks-workbench-dismiss", 4);
+
+    let store = module.surface().store();
+    let root_id = store.get_by_test_id("kitchen-sink-root").unwrap();
+    assert_eq!(store.row::<Layout>(root_id).direction(), Direction::Rtl);
+    let sidebar_r = headless.layout_of(store.get_by_test_id("ks-desktop-sidebar").unwrap()).unwrap();
+    let nav_overview_r = headless.layout_of(store.get_by_test_id("ks-nav-overview").unwrap()).unwrap();
+    let sec_r = headless.layout_of(store.get_by_test_id("section-overview").unwrap()).unwrap();
+    assert!(sidebar_r.x + sidebar_r.width >= 956.0 - 1.0 && sidebar_r.width >= 248.0 + 62.0 - 1.0, "RTL Pro Max sidebar: {sidebar_r:?}");
+    assert!(nav_overview_r.x + nav_overview_r.width <= 956.0 - 62.0 + 1.0, "RTL Pro Max sidebar nav trailing: {nav_overview_r:?}");
+    assert!(sec_r.x >= 62.0 - 0.5, "RTL Pro Max gallery content leading: {sec_r:?}");
+}
+
+#[test]
+fn ios_dynamic_type_200_and_workbench_panel_clear_safe_areas_in_portrait_and_landscape() {
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+
+    // Start in iPhone 18 Pro Landscape (874x402, safe=(0, 62, 21, 62)) at 1.0x.
+    set_viewport_and_safe_area(&mut module, &mut headless, 874.0, 402.0, 3.0, (0.0, 62.0, 21.0, 62.0));
+    module.commit_to(FrameId(1), &mut headless).unwrap();
+
+    // Open Workbench at 1.0x: verify bottom & horizontal safe-area clearance.
+    press_module_test_id(&mut module, &mut headless, "ks-workbench-toggle", 2);
+    let panel_1x = headless
+        .layout_of(module.surface().store().get_by_test_id("ks-workbench-panel").unwrap())
+        .unwrap();
+    assert!(
+        panel_1x.x >= 62.0 - 0.5 && panel_1x.x + panel_1x.width <= 874.0 - 62.0 + 0.5,
+        "landscape 1.0x workbench panel must stay within horizontal safe area, got {panel_1x:?}"
     );
-    push_safe_area(&mut module, 0.0, 0.0, 0.0, 0.0);
+    assert!(
+        panel_1x.y + panel_1x.height <= 402.0 - 21.0 + 1.0,
+        "landscape 1.0x workbench panel must clear 21pt home indicator, got {panel_1x:?}"
+    );
+
+    // Switch to 200% Dynamic Type while Workbench is open: panel still clears cutouts & home indicator.
+    press_module_test_id(&mut module, &mut headless, "ks-text-scale-200", 3);
+    let panel_2x = headless
+        .layout_of(module.surface().store().get_by_test_id("ks-workbench-panel").unwrap())
+        .unwrap();
+    assert!(
+        panel_2x.x >= 62.0 - 0.5 && panel_2x.x + panel_2x.width <= 874.0 - 62.0 + 0.5,
+        "landscape 2.0x workbench panel must stay within horizontal safe area, got {panel_2x:?}"
+    );
+    assert!(
+        panel_2x.y + panel_2x.height <= 402.0 - 21.0 + 1.0,
+        "landscape 2.0x workbench panel must clear 21pt home indicator, got {panel_2x:?}"
+    );
+
+    // Dismiss Workbench and verify 200% Dynamic Type in landscape keeps ks-mobile-nav single-row
+    // and leaves generous vertical height for ks-main-scroll.
+    press_module_test_id(&mut module, &mut headless, "ks-workbench-dismiss", 4);
+    let store = module.surface().store();
+    let nav_land_2x = headless.layout_of(store.get_by_test_id("ks-mobile-nav").unwrap()).unwrap();
+    let scroll_land_2x = headless.layout_of(store.get_by_test_id("ks-main-scroll").unwrap()).unwrap();
+    assert!(nav_land_2x.height <= 64.0, "landscape 200% mobile nav must stay single-row, got {nav_land_2x:?}");
+    assert!(scroll_land_2x.height >= 240.0, "landscape 200% ks-main-scroll must not be starved, got {scroll_land_2x:?}");
+
+    // Rotate to Portrait (402x874, safe=(62, 0, 34, 0)) at 200% Dynamic Type.
+    set_viewport_and_safe_area(&mut module, &mut headless, 402.0, 874.0, 3.0, (62.0, 0.0, 34.0, 0.0));
     module.commit_to(FrameId(5), &mut headless).unwrap();
 
     let store = module.surface().store();
-    let bar_id = store.get_by_test_id("ks-toolbar").unwrap();
-    let sidebar_id = store.get_by_test_id("ks-desktop-sidebar").unwrap();
-    let bar_r = headless.layout_of(bar_id).unwrap();
-    let sidebar_r = headless.layout_of(sidebar_id).unwrap();
-    assert!(
-        (bar_r.height - 44.0).abs() <= 2.0,
-        "desktop toolbar must stay 44px with zero extra top gap, got {bar_r:?}"
-    );
-    assert!(
-        (sidebar_r.width - 248.0).abs() <= 2.0,
-        "desktop sidebar must stay 248px with zero safe-area insets, got {sidebar_r:?}"
-    );
+    let title_port_2x = headless.layout_of(store.get_by_test_id("ks-brand-title").unwrap()).unwrap();
+    let nav_port_2x = headless.layout_of(store.get_by_test_id("ks-mobile-nav").unwrap()).unwrap();
+    let scroll_port_2x = headless.layout_of(store.get_by_test_id("ks-main-scroll").unwrap()).unwrap();
+    assert!(title_port_2x.y >= 62.0, "portrait 200% brand title must clear 62pt top safe area, got {title_port_2x:?}");
+    assert!(nav_port_2x.height <= 64.0, "portrait 200% mobile nav must stay single-row, got {nav_port_2x:?}");
+    assert!(scroll_port_2x.height >= 640.0, "portrait 200% ks-main-scroll must retain ample height, got {scroll_port_2x:?}");
 }

@@ -373,6 +373,22 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
     .expect("encode safe-area batch");
     assert!(inst.dispatch_host_events(sa_wire));
 
+    // Safe-area push alone (without keyboard): shell already consumed SafeAreaEdges::ALL around
+    // gallery content, so `KeyboardAvoidingView` must NOT double-pad `safe.bottom` (`0.0`).
+    rep2.submit_nv02_frame(inst.render(FrameId(6))).unwrap();
+    let kav_safe_only = rep2
+        .store()
+        .get_by_test_id("ks-keyboard-avoiding")
+        .expect("exactly one node with this test_id");
+    assert_eq!(
+        rep2.store()
+            .row::<Layout>(kav_safe_only)
+            .padding_bottom()
+            .value(),
+        0.0,
+        "KeyboardAvoidingView must not double-pad shell-consumed safe-area bottom"
+    );
+
     let mut kb_payload = [0u8; 8];
     kb_payload[0..4].copy_from_slice(&300.0f32.to_le_bytes());
     kb_payload[4..6].copy_from_slice(&250u16.to_le_bytes());
@@ -391,7 +407,7 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
         "identical keyboard inset push must deduplicate"
     );
 
-    rep2.submit_nv02_frame(inst.render(FrameId(6))).unwrap();
+    rep2.submit_nv02_frame(inst.render(FrameId(7))).unwrap();
     let kav_after = rep2
         .store()
         .get_by_test_id("ks-keyboard-avoiding")
@@ -405,11 +421,11 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
         "KeyboardAvoidingView padding_bottom must track live C ABI KeyboardInsets"
     );
     let tree_after = rep2.backend().render_ascii_tree(rep2.store());
-    // `KeyboardAvoidingView` consumes `SafeAreaEdges::BOTTOM` for its children (`B=0`) while
-    // `T=48` and `KB: 300dp` flow straight through from the live `SERVICE_WINDOW` inset pushes.
+    // Diagnostics readout reports raw window `SafeArea` (`use_window_safe_area_insets()`) while
+    // `KeyboardAvoidingView` tracks live `KB: 300dp` without double-padding shell-consumed edges.
     assert!(
         tree_after.contains("KB: 300dp")
-            && tree_after.contains("SafeArea: T=48 R=0 B=0 L=0")
+            && tree_after.contains("SafeArea: T=48 R=0 B=34 L=0")
             && tree_after.contains("Effective bottom: 300dp"),
         "expected live C ABI inset readout in tree:\n{tree_after}"
     );

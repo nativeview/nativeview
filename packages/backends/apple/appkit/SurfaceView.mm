@@ -205,30 +205,52 @@ using nv::apple::NodeView;
   return [super intrinsicContentSize];
 }
 
+- (BOOL)propagateBoundsToNvHost {
+  const BOOL rendered = [super propagateBoundsToNvHost];
+  if (rendered) _viewportRenderedInPass = YES;
+  return rendered;
+}
+
 - (void)viewDidMoveToWindow {
-  [super viewDidMoveToWindow];
   NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
   [nc removeObserver:self name:NSWindowDidChangeScreenNotification object:nil];
   [nc removeObserver:self name:NSWindowDidResizeNotification object:nil];
   [nc removeObserver:self name:NSWindowDidMoveNotification object:nil];
+  _viewportRenderedInPass = NO;
+  const BOOL cutoutChanged = self.window != nil ? [self _pushMacDisplayCutout] : NO;
+  [super viewDidMoveToWindow];
   if (self.window != nil) {
     for (NSNotificationName name in @[NSWindowDidChangeScreenNotification, NSWindowDidResizeNotification, NSWindowDidMoveNotification]) {
       [nc addObserver:self selector:@selector(_syncMacDisplayCutout) name:name object:self.window];
     }
-    [self _syncMacDisplayCutout];
+    if (cutoutChanged && !_viewportRenderedInPass &&
+        (self.nvHost.isAppAttached || self.nvHost.isPaired) && !self.nvHost.isReconciling) {
+      [self.nvHost renderFrame];
+    }
   }
 }
 
 - (void)layout {
   [super layout];
-  [self propagateBoundsToNvHost];
-  [self _syncMacDisplayCutout];
+  const BOOL cutoutChanged = [self _pushMacDisplayCutout];
+  const BOOL viewportRendered = [self propagateBoundsToNvHost];
+  if (cutoutChanged && !viewportRendered &&
+      (self.nvHost.isAppAttached || self.nvHost.isPaired) && !self.nvHost.isReconciling) {
+    [self.nvHost renderFrame];
+  }
 }
 
 - (void)_syncMacDisplayCutout {
+  if ([self _pushMacDisplayCutout] &&
+      (self.nvHost.isAppAttached || self.nvHost.isPaired) && !self.nvHost.isReconciling) {
+    [self.nvHost renderFrame];
+  }
+}
+
+- (BOOL)_pushMacDisplayCutout {
   NvAppleComponentHost *host = self.nvHost;
   NSWindow *win = self.window;
-  if (host == nil || win == nil) return;
+  if (host == nil || win == nil) return NO;
   NSScreen *screen = win.screen;
   CGRect auxLeft = CGRectZero, auxRight = CGRectZero;
   CGFloat safeTop = 0.0;
@@ -244,11 +266,14 @@ using nv::apple::NodeView;
   uint8_t buf[NV_DISPLAY_CUTOUT_MAX_BYTES];
   const size_t len = nv::apple::encode_macos_notch_cutout_le(
       screen != nil ? screen.frame : CGRectZero, auxLeft, auxRight, safeTop, inScreen, buf);
-  if (_hasLastCutout && _lastCutoutLen == len && std::memcmp(_lastCutout, buf, len) == 0) return;
+  if (_hasLastCutout && _lastCutoutLen == len && std::memcmp(_lastCutout, buf, len) == 0) return NO;
+  if (![host pushHostEvent:NV_EVENT_WINDOW_DISPLAY_CUTOUT serviceId:NV_SERVICE_WINDOW bytes:buf length:len]) {
+    return NO;
+  }
   std::memcpy(_lastCutout, buf, len);
   _lastCutoutLen = len;
   _hasLastCutout = YES;
-  (void)[host pushHostEvent:NV_EVENT_WINDOW_DISPLAY_CUTOUT serviceId:NV_SERVICE_WINDOW bytes:buf length:len];
+  return YES;
 }
 
 #pragma mark - NvAppleComponentViewAdapter (AppKit)

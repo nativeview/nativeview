@@ -35,6 +35,7 @@ set(NV_IOS_SHELL_SOURCES
   main.mm
   OsModules.mm
   RCTNvComponentView.mm
+  SceneDelegate.mm
 )
 if(NV_ENABLE_E2E_PROBE)
   list(APPEND NV_IOS_SHELL_SOURCES e2e/probe.mm e2e/probe_native_component.mm)

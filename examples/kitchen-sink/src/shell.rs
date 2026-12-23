@@ -11,7 +11,9 @@ use nativeview_reactive::{
     StoredValue,
 };
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow, Scroll};
+use nativeview_tables::tables::{
+    AriaRole, CursorKind, FlexWrap, Overflow, Scroll, ScrollAxes, Scrollbars, WhiteSpace,
+};
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{
     use_is_apple_platform, use_shortcut, use_theme, Button, ButtonSize, ButtonVariant,
@@ -20,8 +22,8 @@ use nativeview_ui::{
     ShortcutSpec, ThemeProvider, ToastProvider,
 };
 use nativeview_view::{
-    component, table_effect, use_window_safe_area_insets, view, AriaProps, ScrollProps, Show,
-    TraitScope, View,
+    component, table_effect, use_safe_area_insets, view, AriaProps, SafeAreaEdges, SafeAreaInsets,
+    ScrollProps, Show, TraitScope, TraitValueScope, View,
 };
 
 use crate::i18n_copy::copy;
@@ -242,7 +244,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
 
     let main_pad_style = move || {
         let minimal = !full_chrome.get();
-        let safe = use_window_safe_area_insets();
+        let safe = use_safe_area_insets();
         let sidebar_shown_wide = !minimal && !handle.sidebar_collapsed.get();
         let is_rtl = handle.with_state(|st| st.locale.is_rtl());
         let wide_left = if sidebar_shown_wide && !is_rtl { 0.0 } else { safe.left };
@@ -309,17 +311,21 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
 
                     Separator(margin: 0.0)
 
-                    // Mobile compact section pill strip (< 900px), pinned below topbar with horizontal safe areas
+                    // Mobile compact section pill strip (< 900px): single-row horizontal scroller
+                    // pinned below topbar so Dynamic Type / landscape never starve `ks-main-scroll`.
                     Node(
                         test_id: "ks-mobile-nav",
                         show_on: MediaQuery::max_width(899),
+                        with: ScrollProps::new()
+                            .axes(ScrollAxes::Horizontal)
+                            .scrollbars(Scrollbars::Never),
                         style: move || {
                             let theme = use_theme();
-                            let safe = use_window_safe_area_insets();
+                            let safe = use_safe_area_insets();
                             TypedStyle::new()
                                 .width_pct(100.0)
                                 .flex_row()
-                                .flex_wrap(FlexWrap::Wrap)
+                                .flex_wrap(FlexWrap::NoWrap)
                                 .align_items(FlexAlign::Center)
                                 .gap(4.0)
                                 .padding_insets(EdgeInsets {
@@ -329,6 +335,8 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                     left: 10.0 + safe.left,
                                 })
                                 .bg(theme.surface.subtle)
+                                .overflow_x(Overflow::Auto)
+                                .overflow_y(Overflow::Hidden)
                                 .flex_shrink(0.0)
                         },
                     ) {
@@ -344,6 +352,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                     let on = empty_q && active_section.get() == sec;
                                     let hover = theme.state.hover;
                                     TypedStyle::new()
+                                        .flex_shrink(0.0)
                                         .padding_xy(9.0, 4.0)
                                         .radius(theme.radius.sm)
                                         .bg(if on {
@@ -365,6 +374,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                         TypedStyle::new()
                                             .font_size(theme.typography.label.size)
                                             .font_weight(if on { 600 } else { 400 })
+                                            .white_space(WhiteSpace::NoWrap)
                                             .color(if on {
                                                 theme.text.primary
                                             } else {
@@ -433,7 +443,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
             // Responsive Body: Collapsible Desktop Sidebar + Clean Flat Gallery Canvas
             Node(
                 style: move || {
-                    let safe = use_window_safe_area_insets();
+                    let safe = use_safe_area_insets();
                     let top = if full_chrome.get() { 0.0 } else { safe.top };
                     TypedStyle::new()
                         .flex_row()
@@ -456,7 +466,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                             show_on: MediaQuery::min_width(900),
                             style: move || {
                                 let theme = use_theme();
-                                let safe = use_window_safe_area_insets();
+                                let safe = use_safe_area_insets();
                                 let is_rtl = handle.with_state(|st| st.locale.is_rtl());
                                 let lead_safe = if is_rtl { safe.right } else { safe.left };
                                 TypedStyle::new()
@@ -529,85 +539,90 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                         .overflow_y(Overflow::Auto),
                 ) {
                     Node(style: main_pad_style) {
-                        if !search_query.with(|q| q.trim().is_empty()) {
-                            Node(
-                                test_id: "ks-search-banner",
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .flex_row()
-                                        .flex_wrap(FlexWrap::Wrap)
-                                        .align_items(FlexAlign::Center)
-                                        .justify_content(FlexJustify::SpaceBetween)
-                                        .gap(8.0)
-                                        .padding_xy(12.0, 8.0)
-                                        .radius(theme.radius.md)
-                                        .bg(theme.surface.subtle)
-                                        .border(1.0, theme.border.subtle)
-                                },
-                            ) {
-                                Text(
-                                    move || {
-                                        let q = search_query.get();
-                                        let len = matching_sections.with(Vec::len);
-                                        format!("Filter: \"{q}\" ({len} matching section(s))")
-                                    },
-                                    class: "text-sm font-medium text-foreground",
-                                )
-                                Button(
-                                    test_id: "ks-search-clear",
-                                    variant: ButtonVariant::Ghost,
-                                    size: ButtonSize::Sm,
-                                    on_press: move |()| search_query.set(String::new()),
-                                ) {
-                                    Text(move || copy("Clear Filter", pseudo_memo.get()))
-                                }
-                            }
-                        }
-
-                        if matching_sections.with(Vec::is_empty) {
-                            Node(
-                                test_id: "ks-search-empty",
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .flex_col()
-                                        .align_items(FlexAlign::Center)
-                                        .gap(6.0)
-                                        .padding(28.0)
-                                        .radius(theme.radius.lg)
-                                        .bg(theme.surface.subtle)
-                                        .border(1.0, theme.border.subtle)
-                                },
-                            ) {
-                                Text(
-                                    move || copy("No matching components", pseudo_memo.get()),
-                                    class: "text-base font-semibold text-foreground",
-                                )
-                                Text(
-                                    move || {
-                                        copy(
-                                            "Try searching for button, combobox, datepicker, dialog, virtuallist, canvas, or errorboundary.",
-                                            pseudo_memo.get(),
+                        {TraitValueScope::<SafeAreaInsets, _>::new(
+                            || use_safe_area_insets().consuming(SafeAreaEdges::ALL),
+                            view! {
+                                if !search_query.with(|q| q.trim().is_empty()) {
+                                    Node(
+                                        test_id: "ks-search-banner",
+                                        style: move || {
+                                            let theme = use_theme();
+                                            TypedStyle::new()
+                                                .width_pct(100.0)
+                                                .flex_row()
+                                                .flex_wrap(FlexWrap::Wrap)
+                                                .align_items(FlexAlign::Center)
+                                                .justify_content(FlexJustify::SpaceBetween)
+                                                .gap(8.0)
+                                                .padding_xy(12.0, 8.0)
+                                                .radius(theme.radius.md)
+                                                .bg(theme.surface.subtle)
+                                                .border(1.0, theme.border.subtle)
+                                        },
+                                    ) {
+                                        Text(
+                                            move || {
+                                                let q = search_query.get();
+                                                let len = matching_sections.with(Vec::len);
+                                                format!("Filter: \"{q}\" ({len} matching section(s))")
+                                            },
+                                            class: "text-sm font-medium text-foreground",
                                         )
-                                    },
-                                    class: "text-sm text-muted-foreground",
-                                )
-                            }
-                        }
+                                        Button(
+                                            test_id: "ks-search-clear",
+                                            variant: ButtonVariant::Ghost,
+                                            size: ButtonSize::Sm,
+                                            on_press: move |()| search_query.set(String::new()),
+                                        ) {
+                                            Text(move || copy("Clear Filter", pseudo_memo.get()))
+                                        }
+                                    }
+                                }
 
-                        for sec_sig in matching_sections key |sec: &GallerySection| *sec as u8 {
-                            match sec_sig.get() {
-                                GallerySection::Overview => {
-                                    sections::overview::OverviewSection(handle: handle)
+                                if matching_sections.with(Vec::is_empty) {
+                                    Node(
+                                        test_id: "ks-search-empty",
+                                        style: move || {
+                                            let theme = use_theme();
+                                            TypedStyle::new()
+                                                .width_pct(100.0)
+                                                .flex_col()
+                                                .align_items(FlexAlign::Center)
+                                                .gap(6.0)
+                                                .padding(28.0)
+                                                .radius(theme.radius.lg)
+                                                .bg(theme.surface.subtle)
+                                                .border(1.0, theme.border.subtle)
+                                        },
+                                    ) {
+                                        Text(
+                                            move || copy("No matching components", pseudo_memo.get()),
+                                            class: "text-base font-semibold text-foreground",
+                                        )
+                                        Text(
+                                            move || {
+                                                copy(
+                                                    "Try searching for button, combobox, datepicker, dialog, virtuallist, canvas, or errorboundary.",
+                                                    pseudo_memo.get(),
+                                                )
+                                            },
+                                            class: "text-sm text-muted-foreground",
+                                        )
+                                    }
                                 }
-                                sec => {
-                                    {crate::split_sections::lazy_section(sec, handle)}
+
+                                for sec_sig in matching_sections key |sec: &GallerySection| *sec as u8 {
+                                    match sec_sig.get() {
+                                        GallerySection::Overview => {
+                                            sections::overview::OverviewSection(handle: handle)
+                                        }
+                                        sec => {
+                                            {crate::split_sections::lazy_section(sec, handle)}
+                                        }
+                                    }
                                 }
-                            }
-                        }
+                            },
+                        )}
                     }
                 }
             }

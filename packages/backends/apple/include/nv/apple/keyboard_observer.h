@@ -79,6 +79,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Pushes updated hardware display cutout geometry for `view` (deduped against last sent payload).
 /// Returns `YES` when a new payload was delivered to the host.
 - (BOOL)pushDisplayCutoutForView:(UIView *)view;
+/// Variant using explicit `safeAreaInsets` (e.g. seeding `UIWindow.safeAreaInsets` pre-attach).
+- (BOOL)pushDisplayCutoutForView:(UIView *)view safeAreaInsets:(UIEdgeInsets)insets;
 
 /// Syncs interactive drag-to-dismiss height from `view.keyboardLayoutGuide.layoutFrame` (iOS 15+).
 - (void)syncInteractiveKeyboardLayoutGuide;

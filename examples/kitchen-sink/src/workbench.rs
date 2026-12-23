@@ -9,13 +9,13 @@ use nativeview_style::TypedStyle;
 use nativeview_svg::SvgPicture;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
-    AnchorPlacement, AriaRole, AriaTriState, CursorKind, FlexWrap, Overflow,
+    AnchorPlacement, AriaRole, AriaTriState, CursorKind, FlexWrap, Overflow, ScrollAxes,
     TextTransform,
 };
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{themed_icon, use_theme, Layer, PlatformLook, Theme, ThemeMode};
 use nativeview_view::{
-    component, use_window_safe_area_insets, AnyView, AriaProps, Node, Show, Text, View,
+    component, use_safe_area_insets, AnyView, AriaProps, Node, ScrollProps, Show, Text, View,
 };
 
 use crate::i18n_copy::copy;
@@ -596,6 +596,7 @@ pub(crate) fn KitchenSinkWorkbench(handle: AppHandle, pseudo_memo: Memo<bool>) -
                     Node::new()
                         .test_id("ks-workbench-panel")
                         .aria(AriaProps::new().role(AriaRole::Dialog).label("Workbench"))
+                        .with(ScrollProps::new().axes(ScrollAxes::Vertical))
                         .anchor_target("ks-workbench-anchor")
                         .anchor_placement(AnchorPlacement::BottomEnd)
                         .anchor_offset(8.0)
@@ -603,14 +604,21 @@ pub(crate) fn KitchenSinkWorkbench(handle: AppHandle, pseudo_memo: Memo<bool>) -
                         .anchor_shift(true)
                         .style(move || {
                             let theme = use_theme();
-                            let safe = use_window_safe_area_insets();
-                            let vp_h = use_trait::<ContainerSize>().height;
-                            let max_h = if vp_h > 0.0 {
-                                (vp_h - safe.top - safe.bottom - 72.0).clamp(180.0, 640.0)
+                            let safe = use_safe_area_insets();
+                            let cs = use_trait::<ContainerSize>();
+                            let topbar_h = theme.scaled_control_px(crate::toolbar::TOPBAR_HEIGHT_PX);
+                            let max_h = if cs.height > 0.0 {
+                                (cs.height - safe.top - safe.bottom - topbar_h - 28.0)
+                                    .clamp(180.0, 640.0)
                             } else {
                                 640.0
                             };
-                            let w = (336.0 * theme.text_scale.clamp(1.0, 1.35)).min(420.0);
+                            let base_w = (336.0 * theme.text_scale.clamp(1.0, 1.35)).min(420.0);
+                            let w = if cs.width > 0.0 {
+                                base_w.min((cs.width - safe.left - safe.right - 24.0).max(240.0))
+                            } else {
+                                base_w
+                            };
                             let st = TypedStyle::new()
                                 .position_fixed()
                                 .width_px(w)
@@ -622,7 +630,7 @@ pub(crate) fn KitchenSinkWorkbench(handle: AppHandle, pseudo_memo: Memo<bool>) -
                                 .bg(theme.surface.overlay)
                                 .border(1.0, theme.border.default)
                                 .z_index(Layer::Popover.z())
-                                .at(MediaQuery::max_width(420), RowPatch::new().width_px(304.0));
+                                .at(MediaQuery::max_width(420), RowPatch::new().width_px(w.min(304.0)));
                             match theme.elevation.overlay {
                                 Some(shadow) => st.box_shadows([shadow]),
                                 None => st,
