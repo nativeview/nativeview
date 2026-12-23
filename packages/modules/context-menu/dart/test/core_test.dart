@@ -87,4 +87,120 @@ void main() {
     badBits[(nvContextMenuSpecHeaderWords + 1) * 4 + 3] |= 0x02;
     expect(NvContextMenuCodec.decodeSpec(badBits), isNull);
   });
+
+  test('nvComputeAccessoryRects anchors, aligns, mirrors RTL, stacks siblings, and clamps to viewport', () {
+    const preview = NvAccessoryRect(100, 120, 200, 100);
+    const menu = NvAccessoryRect(100, 240, 220, 180);
+    const viewport = NvAccessoryRect(0, 0, 400, 500);
+
+    // Preview top-center + stacked sibling on same edge + menu bottom-end + leading/trailing.
+    const accessories = <NvContextMenuAccessory>[
+      NvContextMenuAccessory(
+        nodeId: 1,
+        location: NvAccessoryLocation.preview,
+        edge: NvAccessoryEdge.top,
+        alignment: NvAccessoryAlignment.center,
+        offsetX: 0,
+        offsetY: -12,
+      ),
+      NvContextMenuAccessory(
+        nodeId: 2,
+        location: NvAccessoryLocation.preview,
+        edge: NvAccessoryEdge.top,
+        alignment: NvAccessoryAlignment.start,
+        offsetX: 0,
+        offsetY: -12,
+      ),
+      NvContextMenuAccessory(
+        nodeId: 3,
+        location: NvAccessoryLocation.menu,
+        edge: NvAccessoryEdge.bottom,
+        alignment: NvAccessoryAlignment.end,
+        offsetX: -4,
+        offsetY: 8,
+      ),
+      NvContextMenuAccessory(
+        nodeId: 4,
+        location: NvAccessoryLocation.preview,
+        edge: NvAccessoryEdge.trailing,
+        alignment: NvAccessoryAlignment.center,
+        offsetX: 10,
+        offsetY: 0,
+      ),
+    ];
+    final sizes = <({double width, double height})>[
+      (width: 120, height: 36),
+      (width: 80, height: 30),
+      (width: 100, height: 32),
+      (width: 90, height: 40),
+    ];
+
+    final ltr = nvComputeAccessoryRects(
+      accessories,
+      sizes,
+      previewRect: preview,
+      menuRect: menu,
+      viewport: viewport,
+      viewportMargin: 8,
+    );
+    expect(ltr, hasLength(4));
+    // 0: centered on preview x=100+(200-120)/2=140, y=120-36-12=72
+    expect(ltr[0], const NvAccessoryRect(140, 72, 120, 36));
+    // 1: start-aligned on preview x=100, stacked above 0: y=120-30-12-(36+8)=34
+    expect(ltr[1], const NvAccessoryRect(100, 34, 80, 30));
+    // 2: end-aligned on menu x=100+220-100-4=216, y=420+8=428
+    expect(ltr[2], const NvAccessoryRect(216, 428, 100, 32));
+    // 3: trailing preview x=300+10=310 -> clamped to 400-8-90=302, y=120+(100-40)/2=150
+    expect(ltr[3], const NvAccessoryRect(302, 150, 90, 40));
+
+    // RTL flips leading/trailing and start/end on horizontal edges.
+    final rtl = nvComputeAccessoryRects(
+      <NvContextMenuAccessory>[
+        const NvContextMenuAccessory(
+          nodeId: 10,
+          location: NvAccessoryLocation.preview,
+          edge: NvAccessoryEdge.top,
+          alignment: NvAccessoryAlignment.start,
+        ),
+        const NvContextMenuAccessory(
+          nodeId: 11,
+          location: NvAccessoryLocation.preview,
+          edge: NvAccessoryEdge.leading,
+          alignment: NvAccessoryAlignment.end,
+        ),
+      ],
+      <({double width, double height})>[
+        (width: 60, height: 24),
+        (width: 50, height: 30),
+      ],
+      previewRect: preview,
+      menuRect: menu,
+      viewport: viewport,
+      viewportMargin: 8,
+      isRtl: true,
+    );
+    // Start in RTL aligns to right edge of preview: 100 + 200 - 60 = 240.
+    expect(rtl[0], const NvAccessoryRect(240, 96, 60, 24));
+    // Leading in RTL places on right side of preview: x = 300, end vertically: y = 120 + 100 - 30 = 190.
+    expect(rtl[1], const NvAccessoryRect(300, 190, 50, 30));
+
+    // Preview fallback to menu when previewRect is absent; viewport clamping at top-left.
+    final fallback = nvComputeAccessoryRects(
+      <NvContextMenuAccessory>[
+        const NvContextMenuAccessory(
+          nodeId: 12,
+          location: NvAccessoryLocation.preview,
+          edge: NvAccessoryEdge.top,
+          alignment: NvAccessoryAlignment.start,
+          offsetX: -500,
+          offsetY: -500,
+        ),
+      ],
+      const <({double width, double height})>[],
+      menuRect: menu,
+      viewport: viewport,
+      viewportMargin: 12,
+    );
+    expect(fallback.single, const NvAccessoryRect(12, 12, 120, 36));
+  });
 }

@@ -1,4 +1,5 @@
-// Win32 `TrackPopupMenuEx` popup menu realization for `nv.context_menu`.
+// Win32 `TrackPopupMenuEx` popup menu realization, `MenuAccessory` layered/child popups, and
+// programmatic `EndMenu()` dismissal for `nv.context_menu`.
 #include "Internal.hpp"
 
 #if defined(_WIN32)
@@ -8,6 +9,7 @@
 #endif
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <unordered_map>
@@ -77,6 +79,135 @@ void build_win32_menu(HMENU menu, const std::vector<nv::context_menu::MenuItem>&
 
 }  // namespace
 
+void WinContextMenuComponent::dismiss_accessories() noexcept {
+  for (auto rit = active_accessories_.rbegin(); rit != active_accessories_.rend(); ++rit) {
+    MountedAccessory& m = *rit;
+    HWND child = static_cast<HWND>(m.child_hwnd);
+    HWND orig_parent = static_cast<HWND>(m.orig_parent_hwnd);
+    HWND popup = static_cast<HWND>(m.popup_hwnd);
+    if (child != nullptr && ::IsWindow(child)) {
+      if (orig_parent != nullptr && ::IsWindow(orig_parent)) {
+        ::SetParent(child, orig_parent);
+        ::SetWindowPos(child, nullptr, m.orig_x, m.orig_y, m.orig_w, m.orig_h, SWP_NOZORDER | SWP_NOACTIVATE);
+      }
+      ::ShowWindow(child, m.orig_visible ? SW_SHOWNA : SW_HIDE);
+    }
+    if (popup != nullptr && ::IsWindow(popup)) {
+      ::DestroyWindow(popup);
+    }
+  }
+  active_accessories_.clear();
+}
+
+void WinContextMenuComponent::dismiss_active_menu() noexcept {
+  dismiss_accessories();
+  if (active_menu_node_id_ != 0u) {
+    active_menu_node_id_ = 0u;
+    (void)::EndMenu();
+  }
+}
+
+void WinContextMenuComponent::present_accessories(nv::win::WinNativeSyncContext& ctx, uint32_t node_id, int screen_x,
+                                                  int screen_y) {
+  dismiss_accessories();
+  const auto it = entries_.find(node_id);
+  if (it == entries_.end() || it->second.state.spec.accessories.empty() || tree_ == nullptr) return;
+  HWND parent = static_cast<HWND>(ctx.parent_hwnd);
+  if (parent == nullptr || !::IsWindow(parent)) return;
+
+  const float scale = (ctx.scale > 0.0f) ? ctx.scale : 1.0f;
+  const Entry& e = it->second;
+
+  std::vector<nv::context_menu::MenuAccessory> valid;
+  std::vector<HWND> children;
+  std::vector<nv::context_menu::AccessorySize> sizes;
+  std::unordered_set<HWND> seen;
+
+  for (const auto& acc : e.state.spec.accessories) {
+    const auto* acc_node = tree_->find(acc.node_id);
+    if (acc_node == nullptr) continue;
+    HWND child = static_cast<HWND>(acc_node->native_view.hwnd);
+    if (child == nullptr || !::IsWindow(child) || child == parent || ::IsChild(child, parent) ||
+        !seen.insert(child).second) {
+      continue;
+    }
+    float w = acc_node->local.width * scale;
+    float h = acc_node->local.height * scale;
+    if (!(w > 0.0f && h > 0.0f)) {
+      RECT cr{};
+      if (::GetWindowRect(child, &cr)) {
+        w = static_cast<float>(cr.right - cr.left);
+        h = static_cast<float>(cr.bottom - cr.top);
+      }
+    }
+    valid.push_back(acc);
+    children.push_back(child);
+    sizes.push_back(nv::context_menu::AccessorySize{w, h});
+  }
+  if (valid.empty()) return;
+
+  POINT anchor_tl{static_cast<LONG>(std::lround(e.x * scale)), static_cast<LONG>(std::lround(e.y * scale))};
+  ::ClientToScreen(parent, &anchor_tl);
+  const nv::context_menu::AccessoryRect preview_rect{
+      static_cast<float>(anchor_tl.x), static_cast<float>(anchor_tl.y),
+      std::max(1.0f, e.w * scale), std::max(1.0f, e.h * scale)};
+  const float menu_w = nv::context_menu::policy_min_width_px() * scale;
+  const float menu_h = nv::context_menu::estimate_menu_height_px(e.state.spec.items, e.state.spec.title) * scale;
+  const nv::context_menu::AccessoryRect menu_rect{
+      static_cast<float>(screen_x), static_cast<float>(screen_y), menu_w, menu_h};
+
+  nv::context_menu::AccessoryRect viewport{};
+  HMONITOR mon = ::MonitorFromPoint(POINT{screen_x, screen_y}, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(mi);
+  if (mon != nullptr && ::GetMonitorInfoW(mon, &mi)) {
+    viewport = nv::context_menu::AccessoryRect{
+        static_cast<float>(mi.rcWork.left), static_cast<float>(mi.rcWork.top),
+        static_cast<float>(mi.rcWork.right - mi.rcWork.left), static_cast<float>(mi.rcWork.bottom - mi.rcWork.top)};
+  }
+
+  const auto rects = nv::context_menu::compute_accessory_rects(
+      valid, sizes, preview_rect, menu_rect, viewport, nv::context_menu::policy_viewport_margin_px(), e.state.rtl,
+      scale);
+
+  for (size_t i = 0u; i < valid.size(); ++i) {
+    const auto& acc = valid[i];
+    HWND child = children[i];
+    const auto& r = rects[i];
+
+    MountedAccessory m{};
+    m.child_hwnd = child;
+    HWND orig_parent = ::GetParent(child);
+    m.orig_parent_hwnd = orig_parent;
+    m.orig_visible = ::IsWindowVisible(child) != FALSE;
+    RECT orig_rc{};
+    if (::GetWindowRect(child, &orig_rc)) {
+      if (orig_parent != nullptr) ::MapWindowPoints(nullptr, orig_parent, reinterpret_cast<LPPOINT>(&orig_rc), 2);
+      m.orig_x = orig_rc.left;
+      m.orig_y = orig_rc.top;
+      m.orig_w = orig_rc.right - orig_rc.left;
+      m.orig_h = orig_rc.bottom - orig_rc.top;
+    }
+
+    DWORD ex_style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    if (!acc.interactive) ex_style |= WS_EX_TRANSPARENT;
+    const int px = static_cast<int>(std::lround(r.x));
+    const int py = static_cast<int>(std::lround(r.y));
+    const int pw = std::max(1, static_cast<int>(std::lround(r.width)));
+    const int ph = std::max(1, static_cast<int>(std::lround(r.height)));
+
+    HWND popup = ::CreateWindowExW(ex_style, L"STATIC", L"", WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, px, py, pw,
+                                   ph, parent, nullptr, nullptr, nullptr);
+    if (popup == nullptr) continue;
+    ::SetParent(child, popup);
+    ::SetWindowPos(child, nullptr, 0, 0, pw, ph, SWP_NOZORDER | SWP_NOACTIVATE);
+    ::ShowWindow(child, SW_SHOWNA);
+    ::ShowWindow(popup, SW_SHOWNOACTIVATE);
+    m.popup_hwnd = popup;
+    active_accessories_.push_back(m);
+  }
+}
+
 void WinContextMenuComponent::present_popup_logical(nv::win::WinNativeSyncContext& ctx, uint32_t node_id,
                                                     float logical_x, float logical_y) {
   HWND parent = static_cast<HWND>(ctx.parent_hwnd);
@@ -128,11 +259,16 @@ void WinContextMenuComponent::present_popup(nv::win::WinNativeSyncContext& ctx, 
     return;
   }
 
+  active_menu_node_id_ = node_id;
+  present_accessories(ctx, node_id, screen_x, screen_y);
+
   ::SetForegroundWindow(parent);
   const BOOL chosen = ::TrackPopupMenuEx(
       menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON, screen_x, screen_y, parent, nullptr);
   ::DestroyMenu(menu);
   if (!alive->load(std::memory_order_acquire)) return;
+  dismiss_accessories();
+  if (active_menu_node_id_ == node_id) active_menu_node_id_ = 0u;
 
   if (chosen != 0) {
     if (const auto cit = cmd_to_item.find(static_cast<UINT>(chosen)); cit != cmd_to_item.end()) {

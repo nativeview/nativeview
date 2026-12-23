@@ -96,6 +96,7 @@ final class NvScenePainter {
   NvBoxShapeResolver? _boxShapes;
   String? _defaultFontFamily;
   Set<int>? _suppressedNodes, _chromeOwnedNodes;
+  int _forceOpaqueNodeIndex = -1;
   TableReader? _typo, _textTable, _transform;
   late NvSlotDispatch<NvTablePainter> _painterDispatch;
   late NvSlotDispatch<NvTableLayerPainter> _layerDispatch;
@@ -219,7 +220,7 @@ final class NvScenePainter {
             NvVisibility.hidden => true,
             _ => parentHidden,
           };
-    final opacity = vr < 0 ? 1.0 : v!.f32(vr, VisualTable.opacity).clamp(0.0, 1.0);
+    final opacity = (vr < 0 || index == _forceOpaqueNodeIndex) ? 1.0 : v!.f32(vr, VisualTable.opacity).clamp(0.0, 1.0);
     if (opacity <= 0.001) return;
     final rect = t.rectOf(index).shift(_origin - shift);
     final tr = s.rowOf(_transform, index);

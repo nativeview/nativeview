@@ -10,6 +10,9 @@ import org.junit.jupiter.api.Test;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 final class ContextMenuModelTest {
     private static void putStr(ByteBuffer buf, String s) {
@@ -151,5 +154,109 @@ final class ContextMenuModelTest {
         badUtf8.putInt(0); // itemCount = 0
         badUtf8.flip();
         assertNull(ContextMenuModel.decodeSpec(badUtf8));
+    }
+
+    @Test
+    void accessoryPlacementAnchorsAlignsMirrorsRtlStacksAndClamps() {
+        final AccessoryPlacement.Rect preview = new AccessoryPlacement.Rect(100f, 120f, 200f, 100f);
+        final AccessoryPlacement.Rect menu = new AccessoryPlacement.Rect(100f, 240f, 220f, 180f);
+        final AccessoryPlacement.Rect viewport = new AccessoryPlacement.Rect(0f, 0f, 400f, 500f);
+
+        final List<ContextMenuModel.MenuAccessory> accs = Arrays.asList(
+                new ContextMenuModel.MenuAccessory(
+                        1,
+                        ContextMenuModel.ACCESSORY_LOCATION_PREVIEW,
+                        ContextMenuModel.ACCESSORY_EDGE_TOP,
+                        ContextMenuModel.ACCESSORY_ALIGNMENT_CENTER,
+                        0f,
+                        -12f,
+                        true),
+                new ContextMenuModel.MenuAccessory(
+                        2,
+                        ContextMenuModel.ACCESSORY_LOCATION_PREVIEW,
+                        ContextMenuModel.ACCESSORY_EDGE_TOP,
+                        ContextMenuModel.ACCESSORY_ALIGNMENT_START,
+                        0f,
+                        -12f,
+                        true),
+                new ContextMenuModel.MenuAccessory(
+                        3,
+                        ContextMenuModel.ACCESSORY_LOCATION_MENU,
+                        ContextMenuModel.ACCESSORY_EDGE_BOTTOM,
+                        ContextMenuModel.ACCESSORY_ALIGNMENT_END,
+                        -4f,
+                        8f,
+                        false),
+                new ContextMenuModel.MenuAccessory(
+                        4,
+                        ContextMenuModel.ACCESSORY_LOCATION_PREVIEW,
+                        ContextMenuModel.ACCESSORY_EDGE_TRAILING,
+                        ContextMenuModel.ACCESSORY_ALIGNMENT_CENTER,
+                        10f,
+                        0f,
+                        true));
+        final List<AccessoryPlacement.Size> sizes = Arrays.asList(
+                new AccessoryPlacement.Size(120f, 36f),
+                new AccessoryPlacement.Size(80f, 30f),
+                new AccessoryPlacement.Size(100f, 32f),
+                new AccessoryPlacement.Size(90f, 40f));
+
+        final List<AccessoryPlacement.Rect> ltr =
+                AccessoryPlacement.place(accs, sizes, preview, menu, viewport, 8f, false, 1f);
+        assertEquals(4, ltr.size());
+        assertEquals(new AccessoryPlacement.Rect(140f, 72f, 120f, 36f), ltr.get(0));
+        assertEquals(new AccessoryPlacement.Rect(100f, 34f, 80f, 30f), ltr.get(1));
+        assertEquals(new AccessoryPlacement.Rect(216f, 428f, 100f, 32f), ltr.get(2));
+        assertEquals(new AccessoryPlacement.Rect(302f, 150f, 90f, 40f), ltr.get(3));
+
+        // RTL mirrors start/end on horizontal edges and leading/trailing edges.
+        final List<AccessoryPlacement.Rect> rtl = AccessoryPlacement.place(
+                Arrays.asList(
+                        new ContextMenuModel.MenuAccessory(
+                                10,
+                                ContextMenuModel.ACCESSORY_LOCATION_PREVIEW,
+                                ContextMenuModel.ACCESSORY_EDGE_TOP,
+                                ContextMenuModel.ACCESSORY_ALIGNMENT_START,
+                                0f,
+                                0f,
+                                true),
+                        new ContextMenuModel.MenuAccessory(
+                                11,
+                                ContextMenuModel.ACCESSORY_LOCATION_PREVIEW,
+                                ContextMenuModel.ACCESSORY_EDGE_LEADING,
+                                ContextMenuModel.ACCESSORY_ALIGNMENT_END,
+                                0f,
+                                0f,
+                                true)),
+                Arrays.asList(
+                        new AccessoryPlacement.Size(60f, 24f),
+                        new AccessoryPlacement.Size(50f, 30f)),
+                preview,
+                menu,
+                viewport,
+                8f,
+                true,
+                1f);
+        assertEquals(new AccessoryPlacement.Rect(240f, 96f, 60f, 24f), rtl.get(0));
+        assertEquals(new AccessoryPlacement.Rect(300f, 190f, 50f, 30f), rtl.get(1));
+
+        // Preview falls back to menu when preview is null; scale=2 doubles dp offsets & margin.
+        final List<AccessoryPlacement.Rect> scaled = AccessoryPlacement.place(
+                Collections.singletonList(new ContextMenuModel.MenuAccessory(
+                        12,
+                        ContextMenuModel.ACCESSORY_LOCATION_PREVIEW,
+                        ContextMenuModel.ACCESSORY_EDGE_TOP,
+                        ContextMenuModel.ACCESSORY_ALIGNMENT_START,
+                        -500f,
+                        -500f,
+                        true)),
+                Collections.emptyList(),
+                null,
+                new AccessoryPlacement.Rect(200f, 240f, 400f, 300f),
+                new AccessoryPlacement.Rect(0f, 0f, 800f, 1000f),
+                12f,
+                false,
+                2f);
+        assertEquals(new AccessoryPlacement.Rect(24f, 24f, 240f, 72f), scaled.get(0));
     }
 }

@@ -380,10 +380,19 @@ internal fun NvNodeContent(
     overlayBounds: NvOverlay? = null,
     parentDisabled: Boolean = false,
     parentA11yHidden: Boolean = false,
+    forceRootOpaque: Boolean = false,
 ) {
     val slot = scene.slot(id) ?: return
     key(scene.sceneEpoch, id) {
-        val node = slot.value
+        val rawNode = slot.value
+        val node = if (forceRootOpaque) {
+            rawNode.copy(
+                box = rawNode.box.copy(opacity = 1f),
+                pointerEventsNone = parentDisabled,
+            )
+        } else {
+            rawNode
+        }
         LocalNodeCompositions.current?.invoke(id)
         val density = LocalDensity.current
         // `visibility: hidden` (here or on any ancestor) keeps the box but takes no input: no

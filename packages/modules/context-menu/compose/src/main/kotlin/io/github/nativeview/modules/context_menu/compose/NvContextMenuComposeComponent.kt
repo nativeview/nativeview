@@ -15,6 +15,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,24 +26,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
+import io.github.nativeview.compose.NvNodeSubtree
 import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.TableReader
+import io.github.nativeview.modules.context_menu.AccessoryPlacement
 import io.github.nativeview.modules.context_menu.ContextMenuModel
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
 
 /** Compose-immutable snapshot of an `nv.context_menu` node captured during `NvSceneCapture`. */
 @Immutable
@@ -52,6 +65,7 @@ data class NvContextMenuSnapshot(
     val deferredResourceId: Int,
     val disabled: Boolean,
     val label: String,
+    val dismissRevision: Int = 0,
 ) : NvComponentSnapshot
 
 /**
@@ -93,6 +107,7 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
             deferredResourceId = defRes,
             disabled = model.disabled(),
             label = model.label(),
+            dismissRevision = model.dismissRevision(),
         )
     }
 
@@ -110,8 +125,10 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
         val canOpen = enabled && snap.spec.items.isNotEmpty()
         var expanded by remember(node.id) { mutableStateOf(false) }
         val submenuPath = remember(node.id) { mutableStateListOf<Int>() }
+        var lastDismissRevision by remember(node.id) { mutableIntStateOf(snap.dismissRevision) }
         val latestSnap by rememberUpdatedState(snap)
         val latestController by rememberUpdatedState(controller)
+        val densityPx = LocalDensity.current.density
 
         LaunchedEffect(canOpen) {
             if (!canOpen && expanded) {
@@ -119,6 +136,18 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
                 submenuPath.clear()
                 dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
                 dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
+            }
+        }
+
+        LaunchedEffect(snap.dismissRevision) {
+            if (snap.dismissRevision != lastDismissRevision) {
+                lastDismissRevision = snap.dismissRevision
+                if (expanded) {
+                    expanded = false
+                    submenuPath.clear()
+                    dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
+                    dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
+                }
             }
         }
 
@@ -216,6 +245,87 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
                     },
                     onEnterSubmenu = { subId -> submenuPath.add(subId) },
                 )
+            }
+
+            if (expanded && snap.spec.accessories.isNotEmpty()) {
+                val accessories = snap.spec.accessories
+                val accessorySizesPx = accessories.map { acc ->
+                    val accNode = controller.scene[acc.nodeId]
+                    val w = if (accNode != null && accNode.width > 0f) accNode.width * densityPx else 0f
+                    val h = if (accNode != null && accNode.height > 0f) accNode.height * densityPx else 0f
+                    AccessoryPlacement.Size(w, h)
+                }
+                val estMenuW = ContextMenuModel.minWidthDp() * densityPx
+                val estMenuH = AccessoryPlacement.estimateMenuHeightDp(snap.spec.items, snap.spec.title) * densityPx
+                accessories.forEachIndexed { index, acc ->
+                    key(acc.nodeId) {
+                    val positionProvider = remember(accessories, accessorySizesPx, index, densityPx, estMenuW, estMenuH) {
+                        object : PopupPositionProvider {
+                            override fun calculatePosition(
+                                anchorBounds: IntRect,
+                                windowSize: IntSize,
+                                layoutDirection: LayoutDirection,
+                                popupContentSize: IntSize,
+                            ): IntOffset {
+                                val resolvedSizes = accessorySizesPx.toMutableList()
+                                if (popupContentSize.width > 0 && popupContentSize.height > 0) {
+                                    resolvedSizes[index] = AccessoryPlacement.Size(
+                                        popupContentSize.width.toFloat(),
+                                        popupContentSize.height.toFloat(),
+                                    )
+                                }
+                                val previewRect = AccessoryPlacement.Rect(
+                                    anchorBounds.left.toFloat(),
+                                    anchorBounds.top.toFloat(),
+                                    anchorBounds.width.toFloat(),
+                                    anchorBounds.height.toFloat(),
+                                )
+                                val menuRect = AccessoryPlacement.Rect(
+                                    anchorBounds.left.toFloat(),
+                                    anchorBounds.bottom.toFloat(),
+                                    estMenuW,
+                                    estMenuH,
+                                )
+                                val viewport = AccessoryPlacement.Rect(
+                                    0f,
+                                    0f,
+                                    windowSize.width.toFloat(),
+                                    windowSize.height.toFloat(),
+                                )
+                                val placed = AccessoryPlacement.place(
+                                    accessories,
+                                    resolvedSizes,
+                                    previewRect,
+                                    menuRect,
+                                    viewport,
+                                    ContextMenuModel.viewportMarginDp(),
+                                    layoutDirection == LayoutDirection.Rtl,
+                                    densityPx,
+                                )
+                                val r = placed[index]
+                                return IntOffset(r.x.roundToInt(), r.y.roundToInt())
+                            }
+                        }
+                    }
+                    Popup(
+                        popupPositionProvider = positionProvider,
+                        properties = PopupProperties(
+                            focusable = false,
+                            dismissOnBackPress = false,
+                            dismissOnClickOutside = false,
+                            clippingEnabled = false,
+                        ),
+                    ) {
+                        NvNodeSubtree(
+                            controller = controller,
+                            nodeId = acc.nodeId,
+                            parentVisible = true,
+                            parentDisabled = !acc.interactive,
+                            forceRootOpaque = true,
+                        )
+                    }
+                    }
+                }
             }
         }
     }

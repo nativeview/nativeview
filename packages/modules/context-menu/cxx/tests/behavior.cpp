@@ -1,3 +1,4 @@
+#include <nv/context_menu/accessory_layout.hpp>
 #include <nv/context_menu/state.hpp>
 
 #include <cassert>
@@ -77,6 +78,61 @@ int main() {
   DeferredPayload cyclic_out{};
   assert(!decode_deferred(
       std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(cyclic_words), sizeof(cyclic_words)), cyclic_out));
+
+  // Accessory geometry solver: anchoring, alignment, RTL mirroring, sibling stacking, viewport clamping.
+  {
+    const AccessoryRect preview{100.0f, 120.0f, 200.0f, 100.0f};
+    const AccessoryRect menu{100.0f, 240.0f, 220.0f, 180.0f};
+    const AccessoryRect viewport{0.0f, 0.0f, 400.0f, 500.0f};
+
+    const std::vector<MenuAccessory> accs = {
+        MenuAccessory{1u, AccessoryLocation::Preview, AccessoryEdge::Top, AccessoryAlignment::Center, 0.0f, -12.0f, true},
+        MenuAccessory{2u, AccessoryLocation::Preview, AccessoryEdge::Top, AccessoryAlignment::Start, 0.0f, -12.0f, true},
+        MenuAccessory{3u, AccessoryLocation::Menu, AccessoryEdge::Bottom, AccessoryAlignment::End, -4.0f, 8.0f, false},
+        MenuAccessory{4u, AccessoryLocation::Preview, AccessoryEdge::Trailing, AccessoryAlignment::Center, 10.0f, 0.0f, true},
+    };
+    const std::vector<AccessorySize> sizes = {
+        {120.0f, 36.0f},
+        {80.0f, 30.0f},
+        {100.0f, 32.0f},
+        {90.0f, 40.0f},
+    };
+    const auto ltr = compute_accessory_rects(accs, sizes, preview, menu, viewport, 8.0f, false, 1.0f);
+    assert(ltr.size() == 4u);
+    assert((ltr[0] == AccessoryRect{140.0f, 72.0f, 120.0f, 36.0f}));
+    assert((ltr[1] == AccessoryRect{100.0f, 34.0f, 80.0f, 30.0f}));
+    assert((ltr[2] == AccessoryRect{216.0f, 428.0f, 100.0f, 32.0f}));
+    assert((ltr[3] == AccessoryRect{302.0f, 150.0f, 90.0f, 40.0f}));
+
+    const std::vector<MenuAccessory> rtl_accs = {
+        MenuAccessory{10u, AccessoryLocation::Preview, AccessoryEdge::Top, AccessoryAlignment::Start, 0.0f, 0.0f, true},
+        MenuAccessory{11u, AccessoryLocation::Preview, AccessoryEdge::Leading, AccessoryAlignment::End, 0.0f, 0.0f, true},
+    };
+    const std::vector<AccessorySize> rtl_sizes = {{60.0f, 24.0f}, {50.0f, 30.0f}};
+    const auto rtl = compute_accessory_rects(rtl_accs, rtl_sizes, preview, menu, viewport, 8.0f, true, 1.0f);
+    assert(rtl.size() == 2u);
+    assert((rtl[0] == AccessoryRect{240.0f, 96.0f, 60.0f, 24.0f}));
+    assert((rtl[1] == AccessoryRect{300.0f, 190.0f, 50.0f, 30.0f}));
+
+    // Preview fallback to menu + scale=2 clamping.
+    const std::vector<MenuAccessory> fb_accs = {
+        MenuAccessory{12u, AccessoryLocation::Preview, AccessoryEdge::Top, AccessoryAlignment::Start, -500.0f, -500.0f, true},
+    };
+    const auto scaled = compute_accessory_rects(
+        fb_accs, {}, AccessoryRect{}, AccessoryRect{200.0f, 240.0f, 400.0f, 300.0f},
+        AccessoryRect{0.0f, 0.0f, 800.0f, 1000.0f}, 12.0f, false, 2.0f);
+    assert(scaled.size() == 1u);
+    assert((scaled[0] == AccessoryRect{24.0f, 24.0f, 240.0f, 72.0f}));
+  }
+
+  // ContextMenuResolvedState dismiss_revision equality sensitivity.
+  {
+    ContextMenuResolvedState a{};
+    ContextMenuResolvedState b{};
+    assert(a == b);
+    b.dismiss_revision = 1u;
+    assert(!(a == b));
+  }
 
   std::cout << "nv_context_menu_cxx_test: ok\n";
   return 0;

@@ -47,3 +47,82 @@ abstract interface class NvTableLayerPainter implements NvTableLeaf {
   Listenable? get repaint;
   void paintLayer(PaintingContext context, NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
 }
+
+/// Subtree painting extension on [NvScenePainter] used by overlay hosts (such as context-menu
+/// accessories) that float a live scene subtree inside a separate Flutter [OverlayEntry].
+extension NvScenePainterSubtree on NvScenePainter {
+  /// Paints the live subtree rooted at [nodeId] shifted so its own top-left sits at [origin].
+  /// When [forceRootOpaque] is `true`, the root node paints at full opacity even if styled with
+  /// `opacity: 0` off-screen.
+  void paintSubtree(
+    Canvas canvas,
+    NvSceneTree tree,
+    int nodeId,
+    Offset origin, {
+    NvSceneResources? resources,
+    NvBoxShapeResolver? boxShapes,
+    String? defaultFontFamily,
+    double devicePixelRatio = 1.0,
+    bool forceRootOpaque = false,
+  }) {
+    if (_painting || nodeId == 0) return;
+    final s = tree.s;
+    final idx = s.indexOf(nodeId);
+    if (idx <= 0) return;
+    final saveCount = canvas.getSaveCount();
+    _painting = true;
+    _forceOpaqueNodeIndex = forceRootOpaque ? idx : -1;
+    try {
+      _rawCanvas = canvas;
+      _paintingContext = null;
+      _tree = tree;
+      _origin = origin;
+      _resources = resources;
+      _boxShapes = boxShapes ?? tree.boxShapes;
+      _defaultFontFamily = defaultFontFamily;
+      _suppressedNodes = null;
+      _chromeOwnedNodes = null;
+      _ctx = NvPaintContext._(
+        canvas,
+        tree,
+        resources,
+        defaultFontFamily: defaultFontFamily,
+        devicePixelRatio: devicePixelRatio,
+      );
+      tree.walk(_walk);
+      _ensureSlots(s);
+      _typo = _typoSlot >= 0 ? s.tableAtSlot(_typoSlot) : null;
+      _textTable = _textSlot >= 0 ? s.tableAtSlot(_textSlot) : null;
+      _transform = _transformSlot >= 0 ? s.tableAtSlot(_transformSlot) : null;
+      _painterDispatch.bindFrame(s);
+      resources?.versions.observeScene(s);
+      for (final p in _tablePainters) {
+        p.onFrame(tree, resources);
+      }
+      _usedText.clear();
+      _usedParagraphs.clear();
+      final ancestors = <int>[];
+      for (var cur = s.indexOf(s.parentId(idx)); cur > 0; cur = s.indexOf(s.parentId(cur))) {
+        ancestors.add(cur);
+        if (ancestors.length >= 64) break;
+      }
+      var inherited = NvTextStyle(fontFamily: defaultFontFamily);
+      for (var i = ancestors.length - 1; i >= 0; i--) {
+        inherited = inherited.resolve(s, _typo, ancestors[i], resources: _resources);
+      }
+      final shift = tree.rectOf(idx).topLeft;
+      _node(idx, shift, false, inherited);
+    } finally {
+      canvas.restoreToCount(saveCount);
+      _forceOpaqueNodeIndex = -1;
+      _painterDispatch.clearFrame();
+      _rawCanvas = _paintingContext = null;
+      _typo = _textTable = _transform = null;
+      _resources = null;
+      _boxShapes = null;
+      _defaultFontFamily = null;
+      _suppressedNodes = _chromeOwnedNodes = null;
+      _painting = false;
+    }
+  }
+}
