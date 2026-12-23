@@ -44,6 +44,20 @@ extension NvSceneRenderer {
         }
     }
 
+    private static func resolveRunFont(
+        _ run: NvTextRun, style: NvTextStyle, scene: NvScene, store: NvSceneStore
+    ) -> (size: CGFloat, italic: Bool, family: String, variations: [NvOpenTypeSetting], features: [NvOpenTypeSetting]) {
+        let fs = CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(style.fontSize))
+        let rf = resolveTextRes(run.font_family, scene: scene, store: store)
+        return (
+            fs,
+            UInt32(run.font_style) != NV_FONT_STYLE_NORMAL,
+            rf.isEmpty ? style.fontFamily : rf,
+            resolveFontSettings(run.font_variations, features: false, scene: scene, store: store),
+            resolveFontSettings(run.font_features, features: true, scene: scene, store: store)
+        )
+    }
+
     static func drawParagraph(
         _ scene: NvScene, span: NvParagraphSpan, style: NvTextStyle,
         settings: (variations: [NvOpenTypeSetting], features: [NvOpenTypeSetting]),
@@ -60,37 +74,26 @@ extension NvSceneRenderer {
            (UInt32(runs[0].run_flags) & NV_TEXT_RUN_FLAG_HIDDEN) == 0,
            (runs[0].background >> 24) == 0
         {
-            // Render single-run compiled paragraphs directly from the run + span so inline-child,
-            // `:hover`, decoration, letter-spacing, font-family, and RTL `base_direction` match
-            // CoreText measurement 1-to-1 instead of dropping back to the root `style`.
             let run = runs[0]
             guard let nvColor = NvColor(Rgba(packed: run.color)) else { return }
-            let runFamily = resolveTextRes(run.font_family, scene: scene, store: store)
-            let runVariations = resolveFontSettings(run.font_variations, features: false, scene: scene, store: store)
-            let runFeatures = resolveFontSettings(run.font_features, features: true, scene: scene, store: store)
+            let rf = resolveRunFont(run, style: style, scene: scene, store: store)
             let lhUnit: LengthValue.Unit = switch UInt32(run.line_height_unit) {
             case NV_LINE_HEIGHT_POINTS: .points
             case NV_LINE_HEIGHT_PERCENT: .percent
             default: .auto
             }
             let runSpec = NvTypographySpec(
-                fontFamily: runFamily.isEmpty ? style.fontFamily : runFamily,
-                fontSize: CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(style.fontSize)),
-                fontWeight: run.font_weight,
-                italic: UInt32(run.font_style) != NV_FONT_STYLE_NORMAL,
+                fontFamily: rf.family, fontSize: rf.size, fontWeight: run.font_weight, italic: rf.italic,
                 letterSpacing: run.letter_spacing.isFinite ? CGFloat(run.letter_spacing) : 0,
-                lineHeightUnit: lhUnit,
-                lineHeight: run.line_height.isFinite ? run.line_height : 0,
+                lineHeightUnit: lhUnit, lineHeight: run.line_height.isFinite ? run.line_height : 0,
                 maxLines: span.max_lines > 0 ? Int(span.max_lines) : style.maxLines,
                 align: NvTextAlign(rawValue: UInt32(span.text_align)) ?? style.align,
-                baseDirection: span.base_direction,
-                decoration: UInt32(run.text_decoration),
+                baseDirection: span.base_direction, decoration: UInt32(run.text_decoration),
                 decorationStyle: NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? style.decorationStyle,
                 whiteSpace: NvWhiteSpace(rawValue: UInt32(span.white_space)) ?? style.whiteSpace,
                 wordBreak: NvWordBreak(rawValue: UInt32(span.word_break)) ?? style.wordBreak,
                 overflowWrap: NvOverflowWrap(rawValue: UInt32(span.overflow_wrap)) ?? style.overflowWrap,
-                fontVariations: runVariations,
-                fontFeatures: runFeatures,
+                fontVariations: rf.variations, fontFeatures: rf.features,
                 baselineShift: run.baseline_shift.isFinite ? CGFloat(run.baseline_shift) : 0
             )
             ctx.withCGContext { cg in
@@ -114,16 +117,11 @@ extension NvSceneRenderer {
             }
             for run in runs {
                 guard let piece = scene.runTextString(for: run, in: span), !piece.isEmpty else { continue }
-                let fs = CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(style.fontSize))
-                let italic = UInt32(run.font_style) != NV_FONT_STYLE_NORMAL
-                let runFamily = resolveTextRes(run.font_family, scene: scene, store: store)
-                let effectiveFamily = runFamily.isEmpty ? style.fontFamily : runFamily
-                let runVariations = resolveFontSettings(run.font_variations, features: false, scene: scene, store: store)
-                let runFeatures = resolveFontSettings(run.font_features, features: true, scene: scene, store: store)
+                let rf = resolveRunFont(run, style: style, scene: scene, store: store)
                 let font = NvTypographyEngine.shared.font(
-                    size: fs, weight: run.font_weight, italic: italic, family: effectiveFamily,
-                    variations: runVariations, features: runFeatures
-                ) ?? CTFontCreateUIFontForLanguage(.system, fs, nil)!
+                    size: rf.size, weight: run.font_weight, italic: rf.italic, family: rf.family,
+                    variations: rf.variations, features: rf.features
+                ) ?? CTFontCreateUIFontForLanguage(.system, rf.size, nil)!
                 let hidden = (UInt32(run.run_flags) & NV_TEXT_RUN_FLAG_HIDDEN) != 0
                 let fg = hidden ? CGColor(red: 0, green: 0, blue: 0, alpha: 0) : cgCol(NvColor(Rgba(packed: run.color)))
                 let bgNv = NvColor(Rgba(packed: run.background))
@@ -149,22 +147,17 @@ extension NvSceneRenderer {
         for run in runs {
             guard let piece = scene.runTextString(for: run, in: span), !piece.isEmpty else { continue }
             var seg = AttributedString(piece)
-            let fs = CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(style.fontSize))
-            let italic = UInt32(run.font_style) != NV_FONT_STYLE_NORMAL
-            let runFamily = resolveTextRes(run.font_family, scene: scene, store: store)
-            let effectiveFamily = runFamily.isEmpty ? style.fontFamily : runFamily
-            let runVariations = resolveFontSettings(run.font_variations, features: false, scene: scene, store: store)
-            let runFeatures = resolveFontSettings(run.font_features, features: true, scene: scene, store: store)
-            if (!effectiveFamily.isEmpty || !runVariations.isEmpty || !runFeatures.isEmpty),
+            let rf = resolveRunFont(run, style: style, scene: scene, store: store)
+            if (!rf.family.isEmpty || !rf.variations.isEmpty || !rf.features.isEmpty),
                let ct = NvTypographyEngine.shared.font(
-                   size: fs, weight: run.font_weight, italic: italic, family: effectiveFamily,
-                   variations: runVariations, features: runFeatures
+                   size: rf.size, weight: run.font_weight, italic: rf.italic, family: rf.family,
+                   variations: rf.variations, features: rf.features
                )
             {
                 seg.font = Font(ct)
             } else {
-                var font = Font.system(size: fs, weight: swiftUIWeight(run.font_weight))
-                if italic { font = font.italic() }
+                var font = Font.system(size: rf.size, weight: swiftUIWeight(run.font_weight))
+                if rf.italic { font = font.italic() }
                 seg.font = font
             }
             let hidden = (UInt32(run.run_flags) & NV_TEXT_RUN_FLAG_HIDDEN) != 0

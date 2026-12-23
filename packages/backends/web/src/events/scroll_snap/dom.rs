@@ -151,6 +151,32 @@ impl Drop for ScrollSnapListenerGuard {
     }
 }
 
+fn emit_scroll_event(
+    sinks: &EventSinks,
+    id: NodeId,
+    t: &web_sys::Element,
+    lx: f64,
+    ly: f64,
+    snap: Option<Option<&web_sys::Event>>,
+) {
+    let (x, y, w, h) = (lx as f32, ly as f32, t.scroll_width() as f32, t.scroll_height() as f32);
+    let item_idx = snap.map(|ev| resolve_dom_snap_index(t, ev));
+    sinks.emit(|q, sid, ts| {
+        let input = nativeview_abi::ScrollEventInput {
+            surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h,
+        };
+        if let Some(idx) = item_idx { q.push_scroll_snap_at(input, idx) } else { q.push_scroll(input) }
+    });
+}
+
+fn emit_scroll_prepare(sinks: &EventSinks, id: NodeId, (x, y, width, height): (f32, f32, f32, f32)) {
+    sinks.emit(|q, sid, ts| {
+        q.push_scroll_prepare(nativeview_abi::ScrollPrepareEventInput {
+            surface: sid, node: id, timestamp: ts, x, y, width, height,
+        });
+    });
+}
+
 /// Capture-phase `scroll` listener (non-bubbling in the DOM): attributes ONLY to
 /// `chain.first()` via [`resolve_scroll_dispatch`] and suppresses programmatic `scrollTo`
 /// echoes.
@@ -174,28 +200,10 @@ pub(crate) fn attach_scroll_listener(
         };
         let t = &chain[0].1;
         let (lx, ly) = read_scroll_xy_f64(t);
-        if let Ok(mut guard) = prog_scroll.try_borrow_mut()
-            && guard.consume_if_matches(id, lx, ly)
-        {
+        if prog_scroll.try_borrow_mut().is_ok_and(|mut g| g.consume_if_matches(id, lx, ly)) {
             return;
         }
-        let (x, y, w, h) = (
-            lx as f32,
-            ly as f32,
-            t.scroll_width() as f32,
-            t.scroll_height() as f32,
-        );
-        sinks.emit(|q, sid, ts| {
-            q.push_scroll(nativeview_abi::ScrollEventInput {
-                surface: sid,
-                node: id,
-                timestamp: ts,
-                x,
-                y,
-                content_width: w,
-                content_height: h,
-            })
-        });
+        emit_scroll_event(&sinks, id, t, lx, ly, None);
     });
     DomListenerGuard::attach(root.clone().into(), "scroll", true, cb)
 }
@@ -209,121 +217,54 @@ pub(crate) fn attach_scroll_snap_listener(
     sinks: &EventSinks,
     prog_snap: &Rc<RefCell<ProgrammaticScrollGuard>>,
 ) -> ScrollSnapListenerGuard {
-    let timers: Rc<RefCell<HashMap<NodeId, PendingDebounce>>> =
-        Rc::new(RefCell::new(HashMap::default()));
+    let timers: Rc<RefCell<HashMap<NodeId, PendingDebounce>>> = Rc::default();
     if crate::web_caps().has(crate::WebCap::ScrollSnapEvents) {
-        let r = root.clone();
-        let sinks = sinks.clone();
-        let prog_snap = Rc::clone(prog_snap);
+        let (r, sinks, prog_snap) = (root.clone(), sinks.clone(), Rc::clone(prog_snap));
         let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
             let Some(el) = target_to_element(ev.target()) else { return };
             let chain = collect_ancestors(&el, &r);
-            let Some(id) = resolve_scroll_snap_dispatch(
-                &sinks.state.borrow(),
-                chain.iter().map(|&(cid, _)| cid),
-            ) else {
-                return;
-            };
+            let Some(id) = resolve_scroll_snap_dispatch(&sinks.state.borrow(), chain.iter().map(|&(c, _)| c)) else { return };
             let t = &chain[0].1;
             let (lx, ly) = read_scroll_xy_f64(t);
-            if let Ok(mut guard) = prog_snap.try_borrow_mut()
-                && guard.consume_if_matches(id, lx, ly)
-            {
-                return;
-            }
-            let (x, y, w, h) = (
-                lx as f32,
-                ly as f32,
-                t.scroll_width() as f32,
-                t.scroll_height() as f32,
-            );
-            let item_idx = resolve_dom_snap_index(t, Some(&ev));
-            sinks.emit(|q, sid, ts| {
-                q.push_scroll_snap_at(
-                    nativeview_abi::ScrollEventInput {
-                        surface: sid,
-                        node: id,
-                        timestamp: ts,
-                        x,
-                        y,
-                        content_width: w,
-                        content_height: h,
-                    },
-                    item_idx,
-                )
-            });
+            if prog_snap.try_borrow_mut().is_ok_and(|mut g| g.consume_if_matches(id, lx, ly)) { return; }
+            emit_scroll_event(&sinks, id, t, lx, ly, Some(Some(&ev)));
         });
-        let listener = DomListenerGuard::attach(root.clone().into(), "scrollsnapchange", true, cb);
-        return ScrollSnapListenerGuard { _listener: listener, timers };
+        return ScrollSnapListenerGuard {
+            _listener: DomListenerGuard::attach(root.clone().into(), "scrollsnapchange", true, cb),
+            timers,
+        };
     }
 
     let fallback = Rc::new(RefCell::new(ScrollSnapFallbackTracker::default()));
     if crate::web_caps().has(crate::WebCap::ScrollEnd) {
-        let r = root.clone();
-        let sinks = sinks.clone();
-        let prog_snap = Rc::clone(prog_snap);
-        let fallback = Rc::clone(&fallback);
+        let (r, sinks, prog_snap, fallback) = (root.clone(), sinks.clone(), Rc::clone(prog_snap), Rc::clone(&fallback));
         let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
             let Some(el) = target_to_element(ev.target()) else { return };
             let chain = collect_ancestors(&el, &r);
-            let Some(id) = resolve_scroll_snap_dispatch(
-                &sinks.state.borrow(),
-                chain.iter().map(|&(cid, _)| cid),
-            ) else {
-                return;
-            };
+            let Some(id) = resolve_scroll_snap_dispatch(&sinks.state.borrow(), chain.iter().map(|&(c, _)| c)) else { return };
             let t = &chain[0].1;
             let (lx, ly) = read_scroll_xy_f64(t);
-            if let Ok(mut guard) = prog_snap.try_borrow_mut()
-                && guard.consume_if_matches(id, lx, ly)
-            {
+            if prog_snap.try_borrow_mut().is_ok_and(|mut g| g.consume_if_matches(id, lx, ly)) {
                 fallback.borrow_mut().sync_programmatic(id, lx, ly);
                 return;
             }
-            if !fallback.borrow_mut().commit_settle(id, lx, ly) {
-                return;
+            if fallback.borrow_mut().commit_settle(id, lx, ly) {
+                emit_scroll_event(&sinks, id, t, lx, ly, Some(Some(&ev)));
             }
-            let (x, y, w, h) = (
-                lx as f32,
-                ly as f32,
-                t.scroll_width() as f32,
-                t.scroll_height() as f32,
-            );
-            let item_idx = resolve_dom_snap_index(t, Some(&ev));
-            sinks.emit(|q, sid, ts| {
-                q.push_scroll_snap_at(
-                    nativeview_abi::ScrollEventInput {
-                        surface: sid,
-                        node: id,
-                        timestamp: ts,
-                        x,
-                        y,
-                        content_width: w,
-                        content_height: h,
-                    },
-                    item_idx,
-                )
-            });
         });
-        let listener = DomListenerGuard::attach(root.clone().into(), "scrollend", true, cb);
-        return ScrollSnapListenerGuard { _listener: listener, timers };
+        return ScrollSnapListenerGuard {
+            _listener: DomListenerGuard::attach(root.clone().into(), "scrollend", true, cb),
+            timers,
+        };
     }
 
     // Fallback when neither `onscrollsnapchange` nor `onscrollend` exists (older Safari):
     // debounce `scroll` per snap-listening container and emit once position settles.
-    let r = root.clone();
-    let sinks = sinks.clone();
-    let prog_snap = Rc::clone(prog_snap);
-    let timers_for_cb = Rc::clone(&timers);
+    let (r, sinks, prog_snap, timers_for_cb) = (root.clone(), sinks.clone(), Rc::clone(prog_snap), Rc::clone(&timers));
     let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
         let Some(el) = target_to_element(ev.target()) else { return };
         let chain = collect_ancestors(&el, &r);
-        let Some(id) = resolve_scroll_snap_dispatch(
-            &sinks.state.borrow(),
-            chain.iter().map(|&(cid, _)| cid),
-        ) else {
-            return;
-        };
+        let Some(id) = resolve_scroll_snap_dispatch(&sinks.state.borrow(), chain.iter().map(|&(c, _)| c)) else { return };
         let t = chain[0].1.clone();
         let (lx, ly) = read_scroll_xy_f64(&t);
         if let Some(win) = web_sys::window()
@@ -331,67 +272,36 @@ pub(crate) fn attach_scroll_snap_listener(
         {
             win.clear_timeout_with_handle(prev.handle);
         }
-        if let Ok(mut guard) = prog_snap.try_borrow_mut()
-            && guard.consume_if_matches(id, lx, ly)
-        {
+        if prog_snap.try_borrow_mut().is_ok_and(|mut g| g.consume_if_matches(id, lx, ly)) {
             fallback.borrow_mut().sync_programmatic(id, lx, ly);
             return;
         }
         let Some(win) = web_sys::window() else { return };
-        let sinks_t = sinks.clone();
-        let prog_t = Rc::clone(&prog_snap);
-        let fallback_t = Rc::clone(&fallback);
-        let timers_t = Rc::clone(&timers_for_cb);
+        let (sinks_t, prog_t, fallback_t, timers_t) =
+            (sinks.clone(), Rc::clone(&prog_snap), Rc::clone(&fallback), Rc::clone(&timers_for_cb));
         let timer_cb = Closure::<dyn FnMut()>::new(move || {
             let _ = timers_t.borrow_mut().remove(&id);
-            if !t.is_connected() || !sinks_t.state.borrow().listens::<Scroll>(id, ScrollEvent::Snap)
-            {
-                return;
-            }
+            if !t.is_connected() || !sinks_t.state.borrow().listens::<Scroll>(id, ScrollEvent::Snap) { return; }
             let (sx, sy) = read_scroll_xy_f64(&t);
-            if let Ok(mut guard) = prog_t.try_borrow_mut()
-                && guard.consume_if_matches(id, sx, sy)
-            {
+            if prog_t.try_borrow_mut().is_ok_and(|mut g| g.consume_if_matches(id, sx, sy)) {
                 fallback_t.borrow_mut().sync_programmatic(id, sx, sy);
                 return;
             }
-            if !fallback_t.borrow_mut().commit_settle(id, sx, sy) {
-                return;
+            if fallback_t.borrow_mut().commit_settle(id, sx, sy) {
+                emit_scroll_event(&sinks_t, id, &t, sx, sy, Some(None));
             }
-            let (x, y, w, h) = (
-                sx as f32,
-                sy as f32,
-                t.scroll_width() as f32,
-                t.scroll_height() as f32,
-            );
-            let item_idx = resolve_dom_snap_index(&t, None);
-            sinks_t.emit(|q, sid, ts| {
-                q.push_scroll_snap_at(
-                    nativeview_abi::ScrollEventInput {
-                        surface: sid,
-                        node: id,
-                        timestamp: ts,
-                        x,
-                        y,
-                        content_width: w,
-                        content_height: h,
-                    },
-                    item_idx,
-                )
-            });
         });
         if let Ok(handle) = win.set_timeout_with_callback_and_timeout_and_arguments_0(
             timer_cb.as_ref().unchecked_ref(),
             SCROLL_SNAP_DEBOUNCE_MS,
         ) {
-            timers_for_cb.borrow_mut().insert(
-                id,
-                PendingDebounce { handle, _cb: timer_cb },
-            );
+            timers_for_cb.borrow_mut().insert(id, PendingDebounce { handle, _cb: timer_cb });
         }
     });
-    let listener = DomListenerGuard::attach(root.clone().into(), "scroll", true, cb);
-    ScrollSnapListenerGuard { _listener: listener, timers }
+    ScrollSnapListenerGuard {
+        _listener: DomListenerGuard::attach(root.clone().into(), "scroll", true, cb),
+        timers,
+    }
 }
 
 /// Passive `wheel` + capture-phase passive `scroll` lookahead listeners for
@@ -438,18 +348,8 @@ pub(crate) fn attach_scroll_prepare_listener(
             }
             found
         };
-        if let Some((id, (x, y, width, height))) = hit {
-            sinks_wheel.emit(|q, sid, ts| {
-                q.push_scroll_prepare(nativeview_abi::ScrollPrepareEventInput {
-                    surface: sid,
-                    node: id,
-                    timestamp: ts,
-                    x,
-                    y,
-                    width,
-                    height,
-                });
-            });
+        if let Some((id, rect)) = hit {
+            emit_scroll_prepare(&sinks_wheel, id, rect);
         }
     });
     let wheel_guard =
@@ -475,18 +375,8 @@ pub(crate) fn attach_scroll_prepare_listener(
             let prev = map.insert(id, (ox, oy)).unwrap_or((0.0, 0.0));
             (ox - prev.0, oy - prev.1)
         };
-        if let Some((x, y, width, height)) = compute_scroll_prepare_rect(metrics, delta) {
-            sinks_scroll.emit(|q, sid, ts| {
-                q.push_scroll_prepare(nativeview_abi::ScrollPrepareEventInput {
-                    surface: sid,
-                    node: id,
-                    timestamp: ts,
-                    x,
-                    y,
-                    width,
-                    height,
-                });
-            });
+        if let Some(rect) = compute_scroll_prepare_rect(metrics, delta) {
+            emit_scroll_prepare(&sinks_scroll, id, rect);
         }
     });
     let scroll_guard =

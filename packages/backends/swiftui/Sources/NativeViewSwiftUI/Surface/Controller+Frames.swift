@@ -1,6 +1,7 @@
 import CNvAbi
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import QuartzCore
 import SwiftUI
 #if os(macOS)
@@ -9,9 +10,19 @@ import AppKit
 import UIKit
 #endif
 
-// MARK: - Model A Layout Measurement, Viewport Sizing & Frame Pacing
+// MARK: - Model A Layout Measurement, Viewport Sizing, Frame Pacing & Host-Written Scenes
 
 extension NvSurfaceController {
+    /// A surface showing `scene`, a scene the host writes itself, served in process by
+    /// `SceneRuntime` instead of `libnv_runtime` (no app attached), under `surfaceId`.
+    public convenience init(
+        scene: SceneSurface,
+        surfaceId: UInt32? = nil,
+        components: NvSwiftUIComponentRegistry = NvSwiftUIComponentRegistry()
+    ) throws {
+        let id = SceneRuntime.shared.register(scene, surfaceId: surfaceId)
+        try self.init(surfaceId: id, getInterface: nvNoAppInterface, runtimeApi: SceneRuntime.api, components: components)
+    }
     /// Queries ABI v6 `measure_surface(constraints, NV_MEASURE_FLAG_DRY_RUN | (unspecified ? NV_MEASURE_FLAG_IDEAL : 0))`
     /// and converts finite `first_baseline` / `last_baseline` (`NaN` -> `nil`).
     public func measureSurface(proposal: ProposedViewSize) -> NvSurfaceMeasurement {

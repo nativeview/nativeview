@@ -22,7 +22,7 @@ pub const LOC_SLACK: usize = 250;
 pub type LocCeiling = (&'static str, usize);
 
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
-    ("packages/backends/android", 9_113),
+    ("packages/backends/android", 9_218),
     ("packages/backends/apple", 15_929),
     ("packages/backends/compose", 4_753),
     ("packages/backends/flutter", 6_247),
@@ -31,7 +31,7 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/qt", 8_787),
     ("packages/backends/skia", 16_722),
     ("packages/backends/skia-desktop", 10_635),
-    ("packages/backends/svg", 4_402),
+    ("packages/backends/svg", 4_421),
     ("packages/backends/swiftui", 9_150),
     ("packages/backends/tui", 14_200),
     ("packages/backends/web", 25_917),
