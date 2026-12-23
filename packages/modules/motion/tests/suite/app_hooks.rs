@@ -510,13 +510,12 @@ fn semantic_colors_rect_glide_and_c_abi_commit_flags_snap_on_suppress() {
     assert_eq!(FrameTickHook::on_commit(&mut hook, &store, &changes), TickDemand::NextFrame);
     let mut suppress_ch = ChangeSet::default();
     suppress_ch.suppress_transitions = true;
-    // SAFETY: Unarmed `CAbiTickHook` borrows `hook` for this synchronous call and skips `destroy`.
-    let mut c_abi = unsafe {
-        CAbiTickHook::new(
-            tick_hook_vtable::<DeclarativeMotionTickHook>(),
-            (&raw mut hook).cast(),
-        )
+    let vtable = nativeview_abi::NvTickHookVtable {
+        destroy: None,
+        ..tick_hook_vtable::<DeclarativeMotionTickHook>()
     };
+    // SAFETY: Unarmed `CAbiTickHook` with `destroy: None` borrows `hook` for this synchronous call.
+    let mut c_abi = unsafe { CAbiTickHook::new(vtable, (&raw mut hook).cast()) };
     assert_eq!(FrameTickHook::on_commit(&mut c_abi, &store, &suppress_ch), TickDemand::Idle);
     drop(c_abi);
     assert_eq!(hook.active_node_count(), 0, "C-ABI suppress flag must snap active transitions");

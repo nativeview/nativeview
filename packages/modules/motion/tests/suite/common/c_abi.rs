@@ -17,7 +17,7 @@ use nativeview_tables::filter::{FilterList, FilterListRes};
 use nativeview_tables::shape::{BoxShape, BoxShapeRes};
 
 /// Returns an [`NvTickHookVtable`] with `struct_size` initialized and all callbacks set to `None`.
-pub fn empty_tick_hook_vtable(priority: i32) -> NvTickHookVtable {
+pub const fn empty_tick_hook_vtable(priority: i32) -> NvTickHookVtable {
     NvTickHookVtable {
         struct_size: core::mem::size_of::<NvTickHookVtable>() as u32,
         priority,
@@ -78,7 +78,11 @@ impl CAbiRuntime {
         let ctx = Box::into_raw(Box::new(hook)).cast();
         // SAFETY: `vtable` matches `ctx`; the runtime owns `ctx` on success.
         let (rc, hook_id) = unsafe { self.add_raw_tick_hook(&raw const vtable, ctx) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "add_tick_hook failed: {rc}");
+        if rc != NvRuntimeStatus::Ok.as_i32() {
+            // SAFETY: Rejected registration leaves `ctx` owned by the caller.
+            drop(unsafe { Box::from_raw(ctx.cast::<H>()) });
+            panic!("add_tick_hook failed: {rc}");
+        }
         assert_ne!(hook_id, 0);
         hook_id
     }
@@ -166,7 +170,7 @@ impl CAbiRuntime {
             return None;
         }
         // SAFETY: the runtime keeps the payload readable until `scene_release`.
-        let bytes = unsafe { core::slice::from_raw_parts(payload.ptr, payload.len) };
+        let bytes = unsafe { payload.try_as_slice()? };
         f(bytes)
     }
 

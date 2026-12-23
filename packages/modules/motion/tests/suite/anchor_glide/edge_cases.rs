@@ -529,7 +529,7 @@ fn c_abi_rejects_short_vtable_and_non_finite_rect_override() {
         collect_publish_overrides: Some(emit_nan),
         ..empty_tick_hook_vtable(10)
     };
-    // SAFETY: `vtable` and `boxed_node` outlive `rt` (declared above).
+    // SAFETY: `vtable` is copied by value during `add_raw_tick_hook`; `boxed_node` (declared before `rt`) outlives `rt`.
     let (rc_ok, _) = unsafe { rt.add_raw_tick_hook(&raw const vtable, (&raw mut *boxed_node).cast()) };
     assert_eq!(rc_ok, NvRuntimeStatus::Ok.as_i32());
     rt.submit_delta(&src, &changes, &mut enc, &mut buf);
