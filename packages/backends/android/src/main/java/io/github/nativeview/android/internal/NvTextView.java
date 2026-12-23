@@ -87,7 +87,7 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         setIncludeFontPadding(false);
         setPadding(0, 0, 0, 0);
         setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
-        setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+        setHyphenationFrequency(NvViewText.HYPHENATION_FREQUENCY);
         if (Build.VERSION.SDK_INT >= 35) setUseBoundsForWidth(false);
     }
 
@@ -622,8 +622,8 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         for (int i = 0; i <= len; i++) {
             if (i == len || Character.isWhitespace(sb.charAt(i))) {
                 if (i > start) {
-                    final StaticLayout l = StaticLayout.Builder.obtain(sb, start, i, paint, maxWrapPx)
-                            .setIncludePad(false).build();
+                    final StaticLayout l = NvViewText.configureLayoutBuilder(
+                            StaticLayout.Builder.obtain(sb, start, i, paint, maxWrapPx)).build();
                     if (l.getLineCount() > 0) longest = Math.max(longest, l.getLineWidth(0));
                 }
                 start = i + 1;

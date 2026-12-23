@@ -2,6 +2,8 @@ package io.github.nativeview.android.internal;
 
 import android.content.Context;
 import android.os.Build;
+import android.text.Layout;
+import android.text.StaticLayout;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -25,7 +27,24 @@ import io.github.nativeview.host.generated.NvTables;
  * layout, selection, measurement handoff, and repaints when a font settings resource republishes.
  */
 public final class NvViewText {
+    /**
+     * Enables explicit-hyphen (`'-'`) breaks in AOSP Minikin without dictionary hyphenating prose
+     * (`BREAK_STRATEGY_SIMPLE` wraps at spaces first and only invokes `Hyphenator` when a single
+     * token exceeds the line width; `Hyphenator` skips patterns on tokens containing `'-'`).
+     */
+    static final int HYPHENATION_FREQUENCY = Build.VERSION.SDK_INT >= 33
+            ? Layout.HYPHENATION_FREQUENCY_NORMAL_FAST : Layout.HYPHENATION_FREQUENCY_NORMAL;
+
     private NvViewText() {}
+
+    /** Applies identical break strategy, hyphenation, and API 35 bounds flags to measurement layouts. */
+    static StaticLayout.Builder configureLayoutBuilder(StaticLayout.Builder b) {
+        b.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                .setHyphenationFrequency(HYPHENATION_FREQUENCY)
+                .setIncludePad(false);
+        if (Build.VERSION.SDK_INT >= 35) b.setUseBoundsForWidth(false);
+        return b;
+    }
 
     public static TextView createTextView(Context context) {
         return new NvTextView(context);
