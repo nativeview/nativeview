@@ -145,18 +145,24 @@ pub(crate) fn db_has_family(db: &fontdb::Database, family: &str) -> bool {
         .any(|face| face.families.iter().any(|(name, _)| name.eq_ignore_ascii_case(family)))
 }
 
-/// Returns `true` when `db`'s configured default family for `generic` is non-empty and installed
-/// in `db`.
+/// Converts a `cosmic_text::Family` into the matching `fontdb::Family`.
 #[inline]
-pub(crate) fn db_has_generic_default(db: &fontdb::Database, generic: GenericFamily) -> bool {
-    let db_fam = match generic.to_cosmic_family() {
+pub(crate) fn cosmic_to_db_family(family: Family<'_>) -> fontdb::Family<'_> {
+    match family {
         Family::Serif => fontdb::Family::Serif,
         Family::SansSerif => fontdb::Family::SansSerif,
         Family::Cursive => fontdb::Family::Cursive,
         Family::Fantasy => fontdb::Family::Fantasy,
         Family::Monospace => fontdb::Family::Monospace,
         Family::Name(n) => fontdb::Family::Name(n),
-    };
+    }
+}
+
+/// Returns `true` when `db`'s configured default family for `generic` is non-empty and installed
+/// in `db`.
+#[inline]
+pub(crate) fn db_has_generic_default(db: &fontdb::Database, generic: GenericFamily) -> bool {
+    let db_fam = cosmic_to_db_family(generic.to_cosmic_family());
     let default_name = db.family_name(&db_fam);
     !default_name.is_empty() && db_has_family(db, default_name)
 }

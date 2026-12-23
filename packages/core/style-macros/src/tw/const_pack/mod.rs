@@ -19,7 +19,6 @@ use quote::quote;
 
 use super::analyze::ClassifiedVariants;
 use super::borders_lower::is_divide_utility;
-use crate::color_math::color_expr_is_dynamic;
 
 use lower::lower_const_utility;
 
@@ -227,15 +226,7 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
 }
 
 fn color_is_const_or_semantic(spec: &ColorSpec) -> bool {
-    match &spec.color {
-        ColorValue::Transparent
-        | ColorValue::White
-        | ColorValue::Black
-        | ColorValue::Palette { .. }
-        | ColorValue::Semantic(_) => true,
-        ColorValue::Arbitrary(expr) => !color_expr_is_dynamic(expr),
-        ColorValue::Current | ColorValue::Inherit | ColorValue::CustomVar(_) => false,
-    }
+    matches!(spec.color, ColorValue::Semantic(_)) || super::static_check::color_is_static(spec)
 }
 
 fn spacing_is_const(v: &SpacingValue) -> bool {
@@ -285,15 +276,8 @@ fn stroke_is_const(w: StrokeWidth) -> bool {
 
 fn radius_is_const(r: RadiusValue) -> bool {
     match r {
-        RadiusValue::None | RadiusValue::Full => true,
         RadiusValue::Length(len) => css_length_is_const_px(len),
-        RadiusValue::Xs
-        | RadiusValue::Sm
-        | RadiusValue::Md
-        | RadiusValue::Lg
-        | RadiusValue::Xl
-        | RadiusValue::TwoXl
-        | RadiusValue::ThreeXl => false,
+        other => super::static_check::radius_is_static(&other),
     }
 }
 

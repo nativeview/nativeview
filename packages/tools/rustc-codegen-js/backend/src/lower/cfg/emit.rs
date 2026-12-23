@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use nativeview_structurizer::{Flow, Label, Scrut, Test, TmpId};
+use nativeview_structurizer::{Label, Scrut, Test, TmpId};
 
-use crate::body::emit::tmp_name;
+use crate::body::emit::{emit_flow_region, tmp_name, FlowEmitOps};
 use crate::ir::types::ScalarKind;
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
@@ -35,53 +35,65 @@ struct IrEmitter<'a, 'b> {
     tmps: BTreeMap<u32, Option<Option<ScalarKind>>>,
 }
 
+impl FlowEmitOps<IrScrutinee> for IrEmitter<'_, '_> {
+    fn emit_seq(&mut self, regions: Vec<IrFlow>) -> Vec<Stmt> {
+        let mut out = Vec::new();
+        for r in regions {
+            let emitted = self.region(r);
+            if out.last().is_some_and(|s| matches!(s, Stmt::Throw(_)))
+                && emitted.iter().all(|s| matches!(s, Stmt::Throw(_)))
+            {
+                continue;
+            }
+            out.extend(emitted);
+        }
+        out
+    }
+    fn emit_loop(&mut self, label: Option<Label>, body: IrFlow) -> Stmt {
+        self.loop_(label, body)
+    }
+    fn emit_let_tmp(&mut self, tmp: TmpId, value: IrScrutinee) -> Vec<Stmt> {
+        self.tmps.insert(tmp.0, Some(value.scalar));
+        vec![jsast::assign_stmt(jsast::id(tmp_name(tmp)), value.value)]
+    }
+    fn emit_if(
+        &mut self,
+        scrut: Scrut<IrScrutinee>,
+        test: Test,
+        then_: IrFlow,
+        else_: IrFlow,
+    ) -> Vec<Stmt> {
+        self.if_(scrut, test, then_, else_)
+    }
+    fn emit_switch(
+        &mut self,
+        scrut: Scrut<IrScrutinee>,
+        arms: Vec<(Vec<u128>, IrFlow)>,
+        default: IrFlow,
+        label: Option<Label>,
+    ) -> Vec<Stmt> {
+        self.switch(scrut, arms, default, label)
+    }
+    fn emit_dispatch(
+        &mut self,
+        sel: TmpId,
+        label: Option<Label>,
+        cases: Vec<(u32, IrFlow)>,
+        trailing_break: bool,
+    ) -> Stmt {
+        self.dispatch(sel, label, cases, trailing_break)
+    }
+    fn record_sel_tmp(&mut self, tmp: TmpId) {
+        self.tmps.entry(tmp.0).or_insert(None);
+    }
+    fn emit_return(&mut self) -> Vec<Stmt> {
+        IrEmitter::emit_return(self)
+    }
+}
+
 impl IrEmitter<'_, '_> {
     fn region(&mut self, region: IrFlow) -> Vec<Stmt> {
-        match region {
-            Flow::Seq(regions) => {
-                let mut out = Vec::new();
-                for r in regions {
-                    let emitted = self.region(r);
-                    if out.last().is_some_and(|s| matches!(s, Stmt::Throw(_)))
-                        && emitted.iter().all(|s| matches!(s, Stmt::Throw(_)))
-                    {
-                        continue;
-                    }
-                    out.extend(emitted);
-                }
-                out
-            }
-            Flow::Block(stmts) => stmts,
-            Flow::Labeled { label, body } => {
-                let body = self.region(*body);
-                vec![jsast::labeled(label_name(label), Stmt::Block(body))]
-            }
-            Flow::Loop { label, body } => vec![self.loop_(label, *body)],
-            Flow::LetTmp { tmp, value } => {
-                self.tmps.insert(tmp.0, Some(value.scalar));
-                vec![jsast::assign_stmt(jsast::id(tmp_name(tmp)), value.value)]
-            }
-            Flow::If { scrut, test, then_, else_ } => self.if_(scrut, test, *then_, *else_),
-            Flow::Switch { scrut, arms, default, label } => {
-                self.switch(scrut, arms, *default, label)
-            }
-            Flow::Dispatch { sel, label, cases, trailing_break } => {
-                vec![self.dispatch(sel, label, cases, trailing_break)]
-            }
-            Flow::SetSel(tmp, value) => {
-                self.tmps.entry(tmp.0).or_insert(None);
-                vec![jsast::assign_stmt(jsast::id(tmp_name(tmp)), jsast::num(value))]
-            }
-            Flow::Break(label) => vec![Stmt::Break(label.map(label_name))],
-            Flow::Continue(label) => vec![Stmt::Continue(label.map(label_name))],
-            Flow::Return => self.emit_return(),
-            Flow::Unreachable => {
-                vec![jsast::throw_error("rustc_codegen_js: entered unreachable code")]
-            }
-            Flow::Throw => {
-                vec![jsast::throw_error("rustc_codegen_js: unwinding is not supported")]
-            }
-        }
+        emit_flow_region(self, region)
     }
 
     fn emit_return(&self) -> Vec<Stmt> {

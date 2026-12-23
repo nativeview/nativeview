@@ -168,16 +168,7 @@ pub(super) fn lower_const_utility(
                     SizeProperty::Height | SizeProperty::MinHeight | SizeProperty::MaxHeight
                 );
                 let len = const_size_length(value, is_vert, false);
-                match property {
-                    SizeProperty::Width => quote! { #target.width(#len) },
-                    SizeProperty::Height => quote! { #target.height(#len) },
-                    SizeProperty::Size => quote! { #target.width(#len).height(#len) },
-                    SizeProperty::MinWidth => quote! { #target.min_width(#len) },
-                    SizeProperty::MaxWidth => quote! { #target.max_width(#len) },
-                    SizeProperty::MinHeight => quote! { #target.min_height(#len) },
-                    SizeProperty::MaxHeight => quote! { #target.max_height(#len) },
-                    SizeProperty::FlexBasis => quote! { #target.flex_basis(#len) },
-                }
+                super::super::size_lower::apply_size_property(target, *property, len, false)
             }
         }
         UtilityDecl::AspectRatio(ar) => match ar {
@@ -194,17 +185,7 @@ pub(super) fn lower_const_utility(
         },
         UtilityDecl::Padding { edge, value } => {
             let px = const_spacing_px(value);
-            match edge {
-                SpacingEdge::All => quote! { #target.padding(#px) },
-                SpacingEdge::X => quote! { #target.padding_left(#px).padding_right(#px) },
-                SpacingEdge::Y => quote! { #target.padding_top(#px).padding_bottom(#px) },
-                SpacingEdge::Top => quote! { #target.padding_top(#px) },
-                SpacingEdge::Right => quote! { #target.padding_right(#px) },
-                SpacingEdge::Bottom => quote! { #target.padding_bottom(#px) },
-                SpacingEdge::Left => quote! { #target.padding_left(#px) },
-                SpacingEdge::Start => quote! { #target.padding_inline_start(#px) },
-                SpacingEdge::End => quote! { #target.padding_inline_end(#px) },
-            }
+            super::super::spacing_lower::apply_padding_edge(target, *edge, quote! { #px }, true)
         }
         UtilityDecl::Margin { edge, value } => {
             let px = const_spacing_px(value);

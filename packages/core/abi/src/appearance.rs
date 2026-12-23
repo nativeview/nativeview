@@ -280,38 +280,33 @@ pub enum CssPropertySyntax {
 }
 
 impl CssPropertySyntax {
+    /// Single-source mapping between [`CssPropertySyntax`] variants (indexed by discriminant)
+    /// and their canonical CSS `@property` syntax strings.
+    const TABLE: [(Self, &'static str); 10] = [
+        (Self::Universal, "*"),
+        (Self::Color, "<color>"),
+        (Self::Length, "<length>"),
+        (Self::Number, "<number>"),
+        (Self::Integer, "<integer>"),
+        (Self::Percentage, "<percentage>"),
+        (Self::LengthPercentage, "<length-percentage>"),
+        (Self::Angle, "<angle>"),
+        (Self::Time, "<time>"),
+        (Self::CustomIdent, "<custom-ident>"),
+    ];
+
     /// Parses a CSS `@property` `syntax` string literal content (without surrounding quotes).
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim() {
-            "*" => Some(Self::Universal),
-            "<color>" => Some(Self::Color),
-            "<length>" => Some(Self::Length),
-            "<number>" => Some(Self::Number),
-            "<integer>" => Some(Self::Integer),
-            "<percentage>" => Some(Self::Percentage),
-            "<length-percentage>" => Some(Self::LengthPercentage),
-            "<angle>" => Some(Self::Angle),
-            "<time>" => Some(Self::Time),
-            "<custom-ident>" => Some(Self::CustomIdent),
-            _ => None,
-        }
+        let trimmed = raw.trim();
+        Self::TABLE
+            .iter()
+            .find_map(|&(variant, syntax)| (syntax == trimmed).then_some(variant))
     }
 
     /// Canonical CSS syntax string (for example `"<color>"` or `"*"`).
     #[inline]
     pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Universal => "*",
-            Self::Color => "<color>",
-            Self::Length => "<length>",
-            Self::Number => "<number>",
-            Self::Integer => "<integer>",
-            Self::Percentage => "<percentage>",
-            Self::LengthPercentage => "<length-percentage>",
-            Self::Angle => "<angle>",
-            Self::Time => "<time>",
-            Self::CustomIdent => "<custom-ident>",
-        }
+        Self::TABLE[self as usize].1
     }
 }
 

@@ -218,10 +218,5 @@ pub(super) fn const_line_height_length(lh: LineHeightValue) -> TokenStream {
 }
 
 pub(super) fn const_css_length_px(len: CssLength) -> f32 {
-    match len.unit {
-        LengthUnit::Px | LengthUnit::Unitless => len.value,
-        LengthUnit::Rem | LengthUnit::Em => len.value * 16.0,
-        LengthUnit::Ch => len.value * 8.0,
-        _ => len.value,
-    }
+    nativeview_style_syntax::eval::css_length_to_px(len)
 }

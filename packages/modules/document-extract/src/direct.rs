@@ -12,29 +12,14 @@ use crate::spec::{
 
 #[inline]
 const fn from_wire_kind(kind: WireDocumentKind) -> crate::DocumentKind {
-    match kind {
-        WireDocumentKind::PlainText => crate::DocumentKind::PlainText,
-        WireDocumentKind::Markdown => crate::DocumentKind::Markdown,
-        WireDocumentKind::Html => crate::DocumentKind::Html,
-        WireDocumentKind::Rtf => crate::DocumentKind::Rtf,
-        WireDocumentKind::Pdf => crate::DocumentKind::Pdf,
-        WireDocumentKind::Docx => crate::DocumentKind::Docx,
-        WireDocumentKind::Image => crate::DocumentKind::Image,
-        WireDocumentKind::Unknown => crate::DocumentKind::Unknown,
-    }
+    crate::DocumentKind::from_u8(kind as u8)
 }
 
 #[inline]
 const fn to_wire_kind(kind: crate::DocumentKind) -> WireDocumentKind {
-    match kind {
-        crate::DocumentKind::PlainText => WireDocumentKind::PlainText,
-        crate::DocumentKind::Markdown => WireDocumentKind::Markdown,
-        crate::DocumentKind::Html => WireDocumentKind::Html,
-        crate::DocumentKind::Rtf => WireDocumentKind::Rtf,
-        crate::DocumentKind::Pdf => WireDocumentKind::Pdf,
-        crate::DocumentKind::Docx => WireDocumentKind::Docx,
-        crate::DocumentKind::Image => WireDocumentKind::Image,
-        crate::DocumentKind::Unknown => WireDocumentKind::Unknown,
+    match WireDocumentKind::try_from_u32(kind.as_u8() as u32) {
+        Some(v) => v,
+        None => WireDocumentKind::Unknown,
     }
 }
 

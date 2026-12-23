@@ -399,6 +399,21 @@ impl RuntimeHostRouter {
             .complete_owned(request_id.raw(), status, payload)
     }
 
+    /// Applies a coalescing-latch intercept result, waking the runtime on updates.
+    /// Returns `true` when the event was fully consumed by the latch.
+    #[inline]
+    fn handle_latch_intercept(&self, intercepted: LatchIntercept) -> bool {
+        match intercepted {
+            LatchIntercept::Updated => {
+                self.shared.has_queued.store(true, Ordering::SeqCst);
+                self.shared.wake.trigger();
+                true
+            }
+            LatchIntercept::Unchanged | LatchIntercept::IgnoredInvalid => true,
+            LatchIntercept::PassThrough => false,
+        }
+    }
+
     /// Enqueues an unsolicited host push event backed by [`nativeview_abi::NvSharedBytes`],
     /// transferring ownership to the host observer with zero copies and zero extra allocations.
     pub fn push_event_shared(
@@ -416,14 +431,8 @@ impl RuntimeHostRouter {
         self.shared
             .event_observer
             .emit_owned(service_id, event_id, 0, payload.to_owned_buf());
-        match intercepted {
-            LatchIntercept::Updated => {
-                self.shared.has_queued.store(true, Ordering::SeqCst);
-                self.shared.wake.trigger();
-                return;
-            }
-            LatchIntercept::Unchanged | LatchIntercept::IgnoredInvalid => return,
-            LatchIntercept::PassThrough => {}
+        if self.handle_latch_intercept(intercepted) {
+            return;
         }
         self.shared
             .sink
@@ -439,18 +448,12 @@ impl RuntimeHostRouter {
         self.shared
             .event_observer
             .emit(service_id, event_id, 0, payload);
-        match self
+        let intercepted = self
             .shared
             .window_state
-            .try_intercept(service_id.raw(), event_id, payload)
-        {
-            LatchIntercept::Updated => {
-                self.shared.has_queued.store(true, Ordering::SeqCst);
-                self.shared.wake.trigger();
-                return;
-            }
-            LatchIntercept::Unchanged | LatchIntercept::IgnoredInvalid => return,
-            LatchIntercept::PassThrough => {}
+            .try_intercept(service_id.raw(), event_id, payload);
+        if self.handle_latch_intercept(intercepted) {
+            return;
         }
         self.shared
             .sink

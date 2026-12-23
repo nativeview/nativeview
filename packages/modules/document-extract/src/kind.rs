@@ -3,24 +3,26 @@
 use std::path::Path;
 
 /// Detected logical document format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_codec::ReprEnum)]
+#[repr_enum(fallback = Unknown)]
 pub enum DocumentKind {
-    /// Portable Document Format (`.pdf`).
-    Pdf,
-    /// Office Open XML Word document (`.docx`).
-    Docx,
     /// Plain text, CSV, TSV, JSON, EML, or other unformatted text files.
-    PlainText,
+    PlainText = 0,
     /// Markdown document (`.md`, `.markdown`).
-    Markdown,
+    Markdown = 1,
     /// HTML document (`.html`, `.htm`, `.xhtml`).
-    Html,
+    Html = 2,
     /// Rich Text Format (`.rtf`).
-    Rtf,
+    Rtf = 3,
+    /// Portable Document Format (`.pdf`).
+    Pdf = 4,
+    /// Office Open XML Word document (`.docx`).
+    Docx = 5,
     /// Raster image suitable for OCR (PNG, JPEG, TIFF, HEIC, BMP, WebP, GIF).
-    Image,
+    Image = 6,
     /// Unrecognized binary or unknown format.
-    Unknown,
+    Unknown = 7,
 }
 
 impl DocumentKind {

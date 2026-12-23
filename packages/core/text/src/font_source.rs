@@ -58,14 +58,7 @@ impl FontSource for CosmicFontSource {
             self.engine.sync_loaded_font_count(&fs);
         }
         let resolved = fs.resolve_css_family(family);
-        let db_family = match resolved {
-            cosmic_text::Family::Name(n) => DbFamily::Name(n),
-            cosmic_text::Family::Serif => DbFamily::Serif,
-            cosmic_text::Family::SansSerif => DbFamily::SansSerif,
-            cosmic_text::Family::Cursive => DbFamily::Cursive,
-            cosmic_text::Family::Fantasy => DbFamily::Fantasy,
-            cosmic_text::Family::Monospace => DbFamily::Monospace,
-        };
+        let db_family = crate::family::cosmic_to_db_family(resolved);
         let db = fs.db();
         let id = db.query(&DbQuery {
             families: &[db_family],

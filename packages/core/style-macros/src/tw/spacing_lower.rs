@@ -103,10 +103,31 @@ pub(super) fn lower_padding(
     }
 
     let px = lower_spacing_px(value, themed);
+    apply_padding_edge(target, edge, px, false)
+}
+
+pub(super) fn apply_padding_edge(
+    target: TokenStream,
+    edge: SpacingEdge,
+    px: TokenStream,
+    expand_xy: bool,
+) -> TokenStream {
     match edge {
         SpacingEdge::All => quote! { #target.padding(#px) },
-        SpacingEdge::X => quote! { #target.padding_x(#px) },
-        SpacingEdge::Y => quote! { #target.padding_y(#px) },
+        SpacingEdge::X => {
+            if expand_xy {
+                quote! { #target.padding_left(#px).padding_right(#px) }
+            } else {
+                quote! { #target.padding_x(#px) }
+            }
+        }
+        SpacingEdge::Y => {
+            if expand_xy {
+                quote! { #target.padding_top(#px).padding_bottom(#px) }
+            } else {
+                quote! { #target.padding_y(#px) }
+            }
+        }
         SpacingEdge::Top => quote! { #target.padding_top(#px) },
         SpacingEdge::Right => quote! { #target.padding_right(#px) },
         SpacingEdge::Bottom => quote! { #target.padding_bottom(#px) },

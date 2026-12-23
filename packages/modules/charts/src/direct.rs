@@ -73,41 +73,14 @@ const fn to_weighting(w: SpecWeighting) -> crate::TreemapWeighting {
 
 #[inline]
 const fn to_color_slot(c: SpecColorSlot) -> crate::ChartColorSlot {
-    match c {
-        SpecColorSlot::Series0 => crate::ChartColorSlot::Series0,
-        SpecColorSlot::Series1 => crate::ChartColorSlot::Series1,
-        SpecColorSlot::Series2 => crate::ChartColorSlot::Series2,
-        SpecColorSlot::Series3 => crate::ChartColorSlot::Series3,
-        SpecColorSlot::Series4 => crate::ChartColorSlot::Series4,
-        SpecColorSlot::Series5 => crate::ChartColorSlot::Series5,
-        SpecColorSlot::Bg => crate::ChartColorSlot::Bg,
-        SpecColorSlot::Surface => crate::ChartColorSlot::Surface,
-        SpecColorSlot::Grid => crate::ChartColorSlot::Grid,
-        SpecColorSlot::Axis => crate::ChartColorSlot::Axis,
-        SpecColorSlot::Text => crate::ChartColorSlot::Text,
-        SpecColorSlot::TextMuted => crate::ChartColorSlot::TextMuted,
-        SpecColorSlot::Focus => crate::ChartColorSlot::Focus,
-        SpecColorSlot::Threshold => crate::ChartColorSlot::Threshold,
-    }
+    crate::ChartColorSlot::from_u8(c as u8)
 }
 
 #[inline]
 const fn from_color_slot(c: crate::ChartColorSlot) -> SpecColorSlot {
-    match c {
-        crate::ChartColorSlot::Series0 => SpecColorSlot::Series0,
-        crate::ChartColorSlot::Series1 => SpecColorSlot::Series1,
-        crate::ChartColorSlot::Series2 => SpecColorSlot::Series2,
-        crate::ChartColorSlot::Series3 => SpecColorSlot::Series3,
-        crate::ChartColorSlot::Series4 => SpecColorSlot::Series4,
-        crate::ChartColorSlot::Series5 => SpecColorSlot::Series5,
-        crate::ChartColorSlot::Bg => SpecColorSlot::Bg,
-        crate::ChartColorSlot::Surface => SpecColorSlot::Surface,
-        crate::ChartColorSlot::Grid => SpecColorSlot::Grid,
-        crate::ChartColorSlot::Axis => SpecColorSlot::Axis,
-        crate::ChartColorSlot::Text => SpecColorSlot::Text,
-        crate::ChartColorSlot::TextMuted => SpecColorSlot::TextMuted,
-        crate::ChartColorSlot::Focus => SpecColorSlot::Focus,
-        crate::ChartColorSlot::Threshold => SpecColorSlot::Threshold,
+    match SpecColorSlot::try_from_u32(c.as_u8() as u32) {
+        Some(v) => v,
+        None => SpecColorSlot::Series0,
     }
 }
 

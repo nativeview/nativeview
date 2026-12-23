@@ -170,7 +170,7 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
     }
 }
 
-fn color_is_static(spec: &ColorSpec) -> bool {
+pub(super) fn color_is_static(spec: &ColorSpec) -> bool {
     match &spec.color {
         ColorValue::Transparent
         | ColorValue::White
@@ -226,7 +226,7 @@ fn stroke_is_static(w: &StrokeWidth) -> bool {
     }
 }
 
-fn radius_is_static(r: &RadiusValue) -> bool {
+pub(super) fn radius_is_static(r: &RadiusValue) -> bool {
     match r {
         RadiusValue::None | RadiusValue::Full => true,
         RadiusValue::Length(len) => css_length_is_static(len),

@@ -58,49 +58,130 @@ pub(crate) fn tmp_name(tmp: TmpId) -> String {
     format!("$s{}", tmp.0)
 }
 
+/// Hooks for emitting a structured [`Flow<Vec<Stmt>, C>`] tree into JavaScript statements.
+pub(crate) trait FlowEmitOps<C> {
+    fn emit_seq(&mut self, regions: Vec<Flow<Vec<Stmt>, C>>) -> Vec<Stmt>;
+    fn emit_loop(&mut self, label: Option<Label>, body: Flow<Vec<Stmt>, C>) -> Stmt;
+    fn emit_let_tmp(&mut self, tmp: TmpId, value: C) -> Vec<Stmt>;
+    fn emit_if(
+        &mut self,
+        scrut: Scrut<C>,
+        test: Test,
+        then_: Flow<Vec<Stmt>, C>,
+        else_: Flow<Vec<Stmt>, C>,
+    ) -> Vec<Stmt>;
+    fn emit_switch(
+        &mut self,
+        scrut: Scrut<C>,
+        arms: Vec<(Vec<u128>, Flow<Vec<Stmt>, C>)>,
+        default: Flow<Vec<Stmt>, C>,
+        label: Option<Label>,
+    ) -> Vec<Stmt>;
+    fn emit_dispatch(
+        &mut self,
+        sel: TmpId,
+        label: Option<Label>,
+        cases: Vec<(u32, Flow<Vec<Stmt>, C>)>,
+        trailing_break: bool,
+    ) -> Stmt;
+    fn record_sel_tmp(&mut self, tmp: TmpId);
+    fn emit_return(&mut self) -> Vec<Stmt>;
+}
+
+/// Shared structured [`Flow`] region lowering used by both MIR (`body::emit`) and IR (`lower::cfg::emit`).
+pub(crate) fn emit_flow_region<C, O: FlowEmitOps<C>>(
+    ops: &mut O,
+    region: Flow<Vec<Stmt>, C>,
+) -> Vec<Stmt> {
+    match region {
+        Flow::Seq(regions) => ops.emit_seq(regions),
+        Flow::Block(stmts) => stmts,
+        Flow::Labeled { label, body } => {
+            let body = emit_flow_region(ops, *body);
+            vec![jsast::labeled(label_name(label), Stmt::Block(body))]
+        }
+        Flow::Loop { label, body } => vec![ops.emit_loop(label, *body)],
+        Flow::LetTmp { tmp, value } => ops.emit_let_tmp(tmp, value),
+        Flow::If { scrut, test, then_, else_ } => ops.emit_if(scrut, test, *then_, *else_),
+        Flow::Switch { scrut, arms, default, label } => {
+            ops.emit_switch(scrut, arms, *default, label)
+        }
+        Flow::Dispatch { sel, label, cases, trailing_break } => {
+            vec![ops.emit_dispatch(sel, label, cases, trailing_break)]
+        }
+        Flow::SetSel(tmp, value) => {
+            ops.record_sel_tmp(tmp);
+            vec![jsast::assign_stmt(jsast::id(tmp_name(tmp)), jsast::num(value))]
+        }
+        Flow::Break(label) => vec![Stmt::Break(label.map(label_name))],
+        Flow::Continue(label) => vec![Stmt::Continue(label.map(label_name))],
+        Flow::Return => ops.emit_return(),
+        Flow::Unreachable => {
+            vec![jsast::throw_error("rustc_codegen_js: entered unreachable code")]
+        }
+        Flow::Throw => {
+            vec![jsast::throw_error("rustc_codegen_js: unwinding is not supported")]
+        }
+    }
+}
+
 struct Emitter<'a, 'b, 'tcx> {
     fx: &'a FnCx<'b, 'tcx>,
     /// Every temporary the tree names, with the scrutinee type of the ones a test reads back.
     tmps: BTreeMap<u32, Option<ScrutTy<'tcx>>>,
 }
 
+impl<'tcx> FlowEmitOps<Scrutinee<'tcx>> for Emitter<'_, '_, 'tcx> {
+    fn emit_seq(&mut self, regions: Vec<JsFlow<'tcx>>) -> Vec<Stmt> {
+        regions.into_iter().flat_map(|r| self.region(r)).collect()
+    }
+    fn emit_loop(&mut self, label: Option<Label>, body: JsFlow<'tcx>) -> Stmt {
+        self.loop_(label, body)
+    }
+    fn emit_let_tmp(&mut self, tmp: TmpId, value: Scrutinee<'tcx>) -> Vec<Stmt> {
+        self.tmps.insert(tmp.0, Some(value.ty));
+        vec![jsast::assign_stmt(jsast::id(tmp_name(tmp)), value.value)]
+    }
+    fn emit_if(
+        &mut self,
+        scrut: Scrut<Scrutinee<'tcx>>,
+        test: Test,
+        then_: JsFlow<'tcx>,
+        else_: JsFlow<'tcx>,
+    ) -> Vec<Stmt> {
+        self.if_(scrut, test, then_, else_)
+    }
+    fn emit_switch(
+        &mut self,
+        scrut: Scrut<Scrutinee<'tcx>>,
+        arms: Vec<(Vec<u128>, JsFlow<'tcx>)>,
+        default: JsFlow<'tcx>,
+        label: Option<Label>,
+    ) -> Vec<Stmt> {
+        self.switch(scrut, arms, default, label)
+    }
+    fn emit_dispatch(
+        &mut self,
+        sel: TmpId,
+        label: Option<Label>,
+        cases: Vec<(u32, JsFlow<'tcx>)>,
+        trailing_break: bool,
+    ) -> Stmt {
+        self.dispatch(sel, label, cases, trailing_break)
+    }
+    fn record_sel_tmp(&mut self, tmp: TmpId) {
+        self.tmps.entry(tmp.0).or_insert(None);
+    }
+    fn emit_return(&mut self) -> Vec<Stmt> {
+        // `local_expr`, not the bare name: the return place can be boxed like any other
+        // local, in which case what it holds is `_0[0]`.
+        vec![jsast::ret(self.fx.local_expr(RETURN_PLACE))]
+    }
+}
+
 impl<'tcx> Emitter<'_, '_, 'tcx> {
     fn region(&mut self, region: JsFlow<'tcx>) -> Vec<Stmt> {
-        match region {
-            Flow::Seq(regions) => regions.into_iter().flat_map(|r| self.region(r)).collect(),
-            Flow::Block(stmts) => stmts,
-            Flow::Labeled { label, body } => {
-                let body = self.region(*body);
-                vec![jsast::labeled(label_name(label), Stmt::Block(body))]
-            }
-            Flow::Loop { label, body } => vec![self.loop_(label, *body)],
-            Flow::LetTmp { tmp, value } => {
-                self.tmps.insert(tmp.0, Some(value.ty));
-                vec![jsast::assign_stmt(jsast::id(tmp_name(tmp)), value.value)]
-            }
-            Flow::If { scrut, test, then_, else_ } => self.if_(scrut, test, *then_, *else_),
-            Flow::Switch { scrut, arms, default, label } => {
-                self.switch(scrut, arms, *default, label)
-            }
-            Flow::Dispatch { sel, label, cases, trailing_break } => {
-                vec![self.dispatch(sel, label, cases, trailing_break)]
-            }
-            Flow::SetSel(tmp, value) => {
-                self.tmps.entry(tmp.0).or_insert(None);
-                vec![jsast::assign_stmt(jsast::id(tmp_name(tmp)), jsast::num(value))]
-            }
-            Flow::Break(label) => vec![Stmt::Break(label.map(label_name))],
-            Flow::Continue(label) => vec![Stmt::Continue(label.map(label_name))],
-            // `local_expr`, not the bare name: the return place can be boxed like any other
-            // local, in which case what it holds is `_0[0]`.
-            Flow::Return => vec![jsast::ret(self.fx.local_expr(RETURN_PLACE))],
-            Flow::Unreachable => {
-                vec![jsast::throw_error("rustc_codegen_js: entered unreachable code")]
-            }
-            Flow::Throw => {
-                vec![jsast::throw_error("rustc_codegen_js: unwinding is not supported")]
-            }
-        }
+        emit_flow_region(self, region)
     }
 
     fn loop_(&mut self, label: Option<Label>, body: JsFlow<'tcx>) -> Stmt {

@@ -77,17 +77,21 @@ pub enum CornerShapeKind {
 }
 
 impl CornerShapeKind {
+    /// Single-source mapping from packed [`CornerShapeKind`] discriminant to [`CornerKind`].
+    const KINDS: [(Self, CornerKind); 6] = [
+        (Self::Round, CornerKind::Round),
+        (Self::Squircle, CornerKind::Squircle),
+        (Self::Bevel, CornerKind::Bevel),
+        (Self::Scoop, CornerKind::Scoop),
+        (Self::Notch, CornerKind::Notch),
+        (Self::Square, CornerKind::Round),
+    ];
+
     /// Maps this packed enum to the corresponding [`CornerKind`] (for `Square`, returns
     /// `CornerKind::Round` because square corners zero out the radius).
     #[inline(always)]
     pub const fn to_corner_kind(self) -> CornerKind {
-        match self {
-            Self::Round | Self::Square => CornerKind::Round,
-            Self::Squircle => CornerKind::Squircle,
-            Self::Bevel => CornerKind::Bevel,
-            Self::Scoop => CornerKind::Scoop,
-            Self::Notch => CornerKind::Notch,
-        }
+        Self::KINDS[self as usize].1
     }
 
     /// Converts a keyword [`CornerKind`] into a packed [`CornerShapeKind`], returning `None`

@@ -132,15 +132,30 @@ pub(super) fn lower_size(
         SizeProperty::Height | SizeProperty::MinHeight | SizeProperty::MaxHeight
     );
     let dim = lower_size_dim(value, is_vert, false, themed);
+    apply_size_property(target, property, dim, true)
+}
+
+pub(super) fn apply_size_property(
+    target: TokenStream,
+    property: SizeProperty,
+    dim: TokenStream,
+    bind_size_tmp: bool,
+) -> TokenStream {
     match property {
         SizeProperty::Width => quote! { #target.width(#dim) },
         SizeProperty::Height => quote! { #target.height(#dim) },
-        SizeProperty::Size => quote! {
-            {
-                let __nv_dim = #dim;
-                #target.width(__nv_dim).height(__nv_dim)
+        SizeProperty::Size => {
+            if bind_size_tmp {
+                quote! {
+                    {
+                        let __nv_dim = #dim;
+                        #target.width(__nv_dim).height(__nv_dim)
+                    }
+                }
+            } else {
+                quote! { #target.width(#dim).height(#dim) }
             }
-        },
+        }
         SizeProperty::MinWidth => quote! { #target.min_width(#dim) },
         SizeProperty::MaxWidth => quote! { #target.max_width(#dim) },
         SizeProperty::MinHeight => quote! { #target.min_height(#dim) },
