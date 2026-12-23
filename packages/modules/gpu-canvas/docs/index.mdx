@@ -72,6 +72,16 @@ fn main() -> Result<(), String> {
 
 </LangTabs>
 
+## Standalone UI Component
+
+Native host UI leaves export a standalone `NvGpuCanvas` component (and `<nv-gpu-canvas>` / `createNvGpuCanvasComponent` on Web) that mounts directly with a `surfaceId`—no `NvSurfaceController` or `NvSceneView` required:
+
+- **SwiftUI (`NativeViewGpuCanvasApple`)**: `NvGpuCanvas(surfaceId: sid, frameRev: rev, image: cgImage, cornerRadius: 8)`
+- **Jetpack Compose (`io.github.nativeview.modules.gpu_canvas.compose`)**: `NvGpuCanvas(surfaceId = sid, store = GpuSurfaceFrameStore.shared())`
+- **Web / TypeScript (`@nativeview/gpu-canvas`)**: `<nv-gpu-canvas surface-id="1" width="640" height="480"></nv-gpu-canvas>` or `const NvGpuCanvas = createNvGpuCanvasComponent(React.createElement)`
+
+When rendering inside a Native View scene, `NvGpuSurfaceComposeComponent` delegates to `NvGpuCanvas` as a thin scene adapter.
+
 ## Capabilities
 
 - **Retained 64-byte GPU instances**: `CircleInstance`, `RoundedRectInstance`, and `EdgeInstance` (straight segments and quadratic Bézier curves) kept sorted by `z_order` for painter-order rendering and picking.
