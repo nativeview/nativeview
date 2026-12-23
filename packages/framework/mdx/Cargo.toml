@@ -20,8 +20,18 @@ rustdoc-args = ["--cfg", "docsrs"]
 # decode pre-compiled `*.nv-page` and `pages/manifest.nv-nav` artifacts with zero runtime parser
 # or `limn-hl` grammars.
 default = ["compile", "highlight-core"]
-# Markdown/MDX parser, frontmatter, streaming parser, validator, codegen, and FFI service.
-compile = ["dep:nativeview-hybrid-macros"]
+# Markdown/MDX parser, frontmatter, streaming parser, validator, codegen, Tree-sitter code-ref
+# analysis, and FFI service (disabled on slim SSG-native wasm32 builds).
+compile = [
+    "dep:nativeview-hybrid-macros",
+    "dep:tree-sitter",
+    "dep:tree-sitter-rust",
+    "dep:tree-sitter-swift",
+    "dep:tree-sitter-kotlin-ng",
+    "dep:tree-sitter-dart",
+    "dep:tree-sitter-cpp",
+    "dep:tree-sitter-typescript",
+]
 # Loadable per-module cdylib/WASM exports (`cargo xtask module build mdx`).
 cdylib = ["compile"]
 # Core highlighting languages: Rust, Swift, Kotlin, Dart, C/C++, TypeScript, Bash, Diff, TOML,
@@ -58,6 +68,15 @@ nativeview-island = { workspace = true }
 [build-dependencies]
 nativeview-codegen = { workspace = true }
 nativeview-module-build = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tree-sitter = { workspace = true, optional = true }
+tree-sitter-rust = { workspace = true, optional = true }
+tree-sitter-swift = { workspace = true, optional = true }
+tree-sitter-kotlin-ng = { workspace = true, optional = true }
+tree-sitter-dart = { workspace = true, optional = true }
+tree-sitter-cpp = { workspace = true, optional = true }
+tree-sitter-typescript = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

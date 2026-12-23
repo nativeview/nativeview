@@ -1,7 +1,7 @@
-//! Editor-style code intelligence for docs: Rust identifiers in code blocks and signatures
-//! resolved against the API index (`ApiIndex::resolve_code_refs`) with the page's [`ApiScope`],
-//! rendered as links with quick-doc cards ([`api_symbol_link`]), standard-library links, and
-//! crate links.
+//! Editor-style code intelligence for docs: identifiers in code blocks and signatures across
+//! all SDK languages (`Rust`, `Swift`, `Kotlin`, `Dart`, `C++`, `TypeScript`) resolved against
+//! the API index (`ApiIndex::resolve_code_refs`) with the page's [`ApiScope`], rendered as links
+//! with quick-doc cards ([`api_symbol_link`]), official standard-library links, and crate links.
 
 use std::cell::RefCell;
 #[cfg(feature = "compile")]
@@ -11,7 +11,7 @@ use std::sync::{Arc, Weak};
 
 #[cfg(feature = "compile")]
 use nativeview_mdx::CodeRefTarget;
-use nativeview_mdx::{ApiIndex, ApiScope, CompiledSite};
+use nativeview_mdx::{ApiIndex, ApiLanguage, ApiScope, CompiledSite};
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{link_href_modifier, use_theme};
 use nativeview_view::{AnyView, AriaProps, Node};
@@ -51,25 +51,28 @@ pub(crate) struct CodeLink {
     pub target: CodeLinkTarget,
 }
 
-/// The last page's scope: `(content route, site, API index, scope)`.
-type PageScope = (String, Weak<CompiledSite>, Weak<ApiIndex>, Rc<ApiScope>);
+/// The last page's scope: `(content route, language, site, API index, scope)`.
+type PageScope = (String, ApiLanguage, Weak<CompiledSite>, Weak<ApiIndex>, Rc<ApiScope>);
 
 thread_local! {
-    /// Scope of the last page asked for: `(content route, site, API index, scope)`. Weak handles
-    /// keep both allocations alive so a later site or index can never reuse their addresses.
+    /// Scope of the last page asked for: `(content route, language, site, API index, scope)`.
+    /// Weak handles keep both allocations alive so a later site or index can never reuse their
+    /// addresses.
     static PAGE_SCOPE: RefCell<Option<PageScope>> = const { RefCell::new(None) };
 }
 
-/// Scope of the active page: its crate plus the API types it references (cached per page, site,
-/// and index), so unqualified members resolve to the types the page works with.
-pub(crate) fn page_scope(s: &DocsAppState) -> Rc<ApiScope> {
+/// Scope of the active page in `language`: its crate plus the API types it references (cached per
+/// page, language, site, and index), so unqualified members resolve to the types the page works
+/// with.
+pub(crate) fn page_scope(s: &DocsAppState, language: ApiLanguage) -> Rc<ApiScope> {
     let route = s
         .config
         .content_route_for(s.active_route.as_str())
         .unwrap_or_default();
     PAGE_SCOPE.with(|cell| {
-        if let Some((r, site, index, scope)) = cell.borrow().as_ref()
+        if let Some((r, lang, site, index, scope)) = cell.borrow().as_ref()
             && *r == route
+            && *lang == language
             && std::ptr::eq(site.as_ptr(), Arc::as_ptr(&s.site))
             && std::ptr::eq(index.as_ptr(), Arc::as_ptr(&s.api_index))
         {
@@ -77,12 +80,13 @@ pub(crate) fn page_scope(s: &DocsAppState) -> Rc<ApiScope> {
         }
         let scope = Rc::new(match s.current_page() {
             Some(page) if !is_api_content_route(&route) => {
-                s.api_index.scope_for_page(&route, &page.blocks)
+                s.api_index.scope_for_page_in(&route, &page.blocks, language)
             }
-            _ => s.api_index.scope_for_route(&route),
+            _ => s.api_index.scope_for_route_in(&route, language),
         });
         *cell.borrow_mut() = Some((
             route,
+            language,
             Arc::downgrade(&s.site),
             Arc::downgrade(&s.api_index),
             Rc::clone(&scope),
@@ -91,12 +95,16 @@ pub(crate) fn page_scope(s: &DocsAppState) -> Rc<ApiScope> {
     })
 }
 
-/// Resolves the Rust `source` against the API index in the active page's scope. References to
-/// the page itself (no member anchor) stay plain.
+/// Resolves `source` (in `language`) against the API index in the active page's scope. References
+/// to the page itself (no member anchor) stay plain.
 #[cfg(feature = "compile")]
-pub(crate) fn resolve_code_links(state: DocsState, source: &str) -> Vec<CodeLink> {
+pub(crate) fn resolve_code_links(
+    state: DocsState,
+    language: ApiLanguage,
+    source: &str,
+) -> Vec<CodeLink> {
     state.with_untracked(|s| {
-        let scope = page_scope(s);
+        let scope = page_scope(s, language);
         let active = s.config.content_route_for(s.active_route.as_str());
         s.api_index
             .resolve_code_refs(source, &scope)
@@ -120,10 +128,18 @@ pub(crate) fn resolve_code_links(state: DocsState, source: &str) -> Vec<CodeLink
                             label: format!("{} — crate", krate.lib_name),
                         }
                     }
-                    CodeRefTarget::Std(url) => CodeLinkTarget::External {
-                        url: url.to_owned(),
-                        label: format!("std::{} — Rust standard library", &source[r.range.clone()]),
-                    },
+                    CodeRefTarget::Std(url) => {
+                        let ident = &source[r.range.clone()];
+                        let label = if language == ApiLanguage::Rust {
+                            format!("std::{ident} — Rust standard library")
+                        } else {
+                            format!("{ident} — {} standard library", language.label())
+                        };
+                        CodeLinkTarget::External {
+                            url: url.to_owned(),
+                            label,
+                        }
+                    }
                 };
                 Some(CodeLink {
                     range: r.range,

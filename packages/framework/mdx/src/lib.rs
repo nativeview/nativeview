@@ -130,7 +130,7 @@ pub use api::{
     first_doc_summary, highlighted_source, is_valid_api_route, overlay_code_refs,
 };
 #[cfg(feature = "compile")]
-pub use api::{CodeRef, CodeRefTarget, rust_std_doc_url};
+pub use api::{CodeRef, CodeRefTarget, rust_std_doc_url, std_doc_url};
 pub use ast::{
     Block, CalloutKind, CardItem, CodeBlock, CompiledPage, CompiledSite, ComponentNode,
     ComponentProp, DirectiveBlock, Frontmatter, Inline, IslandTrigger, ListItem, LiveBlock,

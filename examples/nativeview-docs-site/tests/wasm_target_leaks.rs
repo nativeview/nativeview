@@ -49,7 +49,7 @@ fn wasm32_bundle_has_zero_build_only_crates_or_compile_features() {
     let tree = cargo_tree_wasm32(&[]);
 
     // Build-only crates must never appear in normal wasm32 dependencies.
-    for forbidden_crate in ["limn-hl v", "serde_json v"] {
+    for forbidden_crate in ["limn-hl v", "serde_json v", "tree-sitter v"] {
         assert!(
             !tree.contains(forbidden_crate),
             "build-only crate `{forbidden_crate}` leaked into wasm32 normal dependencies of nativeview-docs-site!\n\
@@ -106,7 +106,7 @@ fn mdx_compile_only_modules_and_code_refs_resolver_stay_gated() {
     let code_refs = fs::read_to_string(root.join("packages/framework/mdx/src/api/code_refs/mod.rs"))
         .expect("read packages/framework/mdx/src/api/code_refs/mod.rs");
     assert!(
-        code_refs.contains("#[cfg(feature = \"compile\")]\nstruct Resolver<'a, 's>"),
-        "expected `Resolver` in packages/framework/mdx/src/api/code_refs/mod.rs to be gated behind `#[cfg(feature = \"compile\")]`"
+        code_refs.contains("#[cfg(all(feature = \"compile\", not(target_arch = \"wasm32\")))]\nmod ts_engine;"),
+        "expected `ts_engine` in packages/framework/mdx/src/api/code_refs/mod.rs to be gated behind `compile` + non-wasm32"
     );
 }

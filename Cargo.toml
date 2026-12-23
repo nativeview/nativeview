@@ -591,6 +591,14 @@ syn = { version = "2.0.119", features = ["full", "extra-traits", "visit", "visit
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "display", "serde"] }
 rustc-hash = "2.1.1"
 limn-hl = { version = "0.7", default-features = false }
+# Multi-language CST parsing for docs code-reference analysis (compile-time/SSG only; never in wasm32).
+tree-sitter = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-swift = "0.7"
+tree-sitter-kotlin-ng = "1.1"
+tree-sitter-dart = "0.3"
+tree-sitter-cpp = "0.23"
+tree-sitter-typescript = "0.23"
 roxmltree = "0.20"
 # QR Code matrices for the docs `DeviceHandoffQr` primitive (Nayuki's reference encoder, no deps).
 qrcodegen = "1.8"

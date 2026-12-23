@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::api::resolve::is_test_double;
-use crate::api::{ApiIndex, ApiItemKind};
+use crate::api::{ApiIndex, ApiItemKind, ApiLanguage};
 use crate::ast::{Block, ComponentNode, DirectiveBlock, Inline};
 
 /// Resolution context for API references on one page.
@@ -12,42 +12,82 @@ use crate::ast::{Block, ComponentNode, DirectiveBlock, Inline};
 pub struct ApiScope {
     /// Cargo package name resolved first for unqualified names (e.g. `"nativeview-camera"`).
     pub preferred_crate: Option<String>,
-    /// Indices into [`ApiIndex::items`] of the types (structs, enums, traits) in scope, most
-    /// referenced first: the owners searched for unqualified members.
+    /// SDK language to resolve API items, syntax, and stdlib links in.
+    pub language: ApiLanguage,
+    /// Indices into [`ApiIndex::items`] of the types (structs, classes, enums, traits, interfaces)
+    /// in scope, most referenced first: the owners searched for unqualified members.
     pub types: Vec<usize>,
 }
 
 impl ApiScope {
-    /// Scope preferring `crate_name` with no types in scope.
+    /// Scope preferring `crate_name` in Rust with no types in scope.
     #[must_use]
     pub fn for_crate(crate_name: Option<&str>) -> Self {
+        Self::for_crate_in(crate_name, ApiLanguage::Rust)
+    }
+
+    /// Scope preferring `crate_name` in `language` with no types in scope.
+    #[must_use]
+    pub fn for_crate_in(crate_name: Option<&str>, language: ApiLanguage) -> Self {
         Self {
             preferred_crate: crate_name.map(str::to_owned),
+            language,
             types: Vec::new(),
         }
+    }
+
+    /// Returns a copy of this scope targeting `language`.
+    #[must_use]
+    pub fn with_language(mut self, language: ApiLanguage) -> Self {
+        self.language = language;
+        self
     }
 }
 
 impl ApiIndex {
-    /// Scope of the page at `content_route`: its crate only (see [`Self::preferred_crate_for_route`]).
+    /// Scope of the page at `content_route` in Rust: its crate only (see
+    /// [`Self::preferred_crate_for_route`]).
     #[must_use]
     pub fn scope_for_route(&self, content_route: &str) -> ApiScope {
-        ApiScope::for_crate(self.preferred_crate_for_route(content_route))
+        self.scope_for_route_in(content_route, ApiLanguage::Rust)
     }
 
-    /// Scope of a page: its crate plus every struct, enum, and trait its inline code and Rust code
-    /// blocks reference, ordered by reference count (ties by first reference), test doubles
+    /// Scope of the page at `content_route` in `language`: its crate only.
+    #[must_use]
+    pub fn scope_for_route_in(&self, content_route: &str, language: ApiLanguage) -> ApiScope {
+        ApiScope::for_crate_in(self.preferred_crate_for_route(content_route), language)
+    }
+
+    /// Scope of a page in Rust: its crate plus every type its inline code and Rust code blocks
+    /// reference, ordered by reference count (ties by first reference), test doubles
     /// (`MemoryCameraBackend`, `Mock*`) after production types.
     #[must_use]
     pub fn scope_for_page(&self, content_route: &str, blocks: &[Block]) -> ApiScope {
-        let mut scope = self.scope_for_route(content_route);
+        self.scope_for_page_in(content_route, blocks, ApiLanguage::Rust)
+    }
+
+    /// Scope of a page in `language`: its crate plus every struct, class, enum, trait, and
+    /// interface its inline code and `language` code blocks reference, ordered by reference count
+    /// (ties by first reference), test doubles after production types.
+    #[must_use]
+    pub fn scope_for_page_in(
+        &self,
+        content_route: &str,
+        blocks: &[Block],
+        language: ApiLanguage,
+    ) -> ApiScope {
+        let mut scope = self.scope_for_route_in(content_route, language);
         scope.types = self
             .referenced_items(blocks, &scope)
             .into_iter()
             .filter(|&idx| {
                 matches!(
                     self.items[idx].kind,
-                    ApiItemKind::Struct | ApiItemKind::Enum | ApiItemKind::Trait
+                    ApiItemKind::Struct
+                        | ApiItemKind::Class
+                        | ApiItemKind::Enum
+                        | ApiItemKind::Trait
+                        | ApiItemKind::Interface
                 )
             })
             .collect();
@@ -58,7 +98,8 @@ impl ApiIndex {
     }
 
     /// Indices into [`Self::items`] of every item (or member owner) that the inline code and
-    /// Rust code blocks of `blocks` reference, most referenced first (ties by first reference).
+    /// `scope.language` code blocks of `blocks` reference, most referenced first (ties by first
+    /// reference).
     #[must_use]
     pub fn referenced_items(&self, blocks: &[Block], scope: &ApiScope) -> Vec<usize> {
         if self.is_empty() {
@@ -70,7 +111,7 @@ impl ApiIndex {
             counts.entry(idx).or_insert((0, order)).0 += 1;
             order += 1;
         };
-        for_each_code(blocks, &mut |code, is_block| {
+        for_each_code(blocks, scope.language, &mut |code, is_block| {
             if is_block {
                 #[cfg(feature = "compile")]
                 for r in self.resolve_code_refs(code, scope) {
@@ -88,55 +129,63 @@ impl ApiIndex {
     }
 }
 
-/// Calls `f(code, is_rust_block)` for every inline code span and Rust code block in `blocks`.
-fn for_each_code(blocks: &[Block], f: &mut dyn FnMut(&str, bool)) {
+/// Calls `f(code, is_code_block)` for every inline code span and `language` code block in `blocks`.
+pub(crate) fn for_each_code(
+    blocks: &[Block],
+    language: ApiLanguage,
+    f: &mut dyn FnMut(&str, bool),
+) {
     for block in blocks {
         match block {
             Block::Heading { content, .. } | Block::Paragraph { content, .. } => {
-                inlines(content, f)
+                inlines(content, language, f)
             }
-            Block::List { items, .. } => items.iter().for_each(|i| for_each_code(&i.blocks, f)),
+            Block::List { items, .. } => items
+                .iter()
+                .for_each(|i| for_each_code(&i.blocks, language, f)),
             Block::Table { headers, rows, .. } => headers
                 .iter()
                 .chain(rows.iter().flatten())
-                .for_each(|cell| inlines(cell, f)),
-            Block::Blockquote { blocks, .. } => for_each_code(blocks, f),
+                .for_each(|cell| inlines(cell, language, f)),
+            Block::Blockquote { blocks, .. } => for_each_code(blocks, language, f),
             Block::CodeBlock(code) => {
-                if matches!(code.lang.as_deref(), Some("rust" | "rs")) {
+                if code.lang.as_deref().and_then(ApiLanguage::parse) == Some(language) {
                     f(&code.code, true);
                 }
             }
             Block::Directive(dir) => match dir {
                 DirectiveBlock::Callout { blocks, .. }
                 | DirectiveBlock::Demo { blocks, .. }
-                | DirectiveBlock::Custom { blocks, .. } => for_each_code(blocks, f),
-                DirectiveBlock::Tabs { items, .. } => {
-                    items.iter().for_each(|i| for_each_code(&i.blocks, f))
-                }
-                DirectiveBlock::Steps { items, .. } => {
-                    items.iter().for_each(|i| for_each_code(&i.blocks, f))
-                }
-                DirectiveBlock::Cards { items, .. } => {
-                    items.iter().for_each(|i| for_each_code(&i.blocks, f))
-                }
+                | DirectiveBlock::Custom { blocks, .. } => for_each_code(blocks, language, f),
+                DirectiveBlock::Tabs { items, .. } => items
+                    .iter()
+                    .for_each(|i| for_each_code(&i.blocks, language, f)),
+                DirectiveBlock::Steps { items, .. } => items
+                    .iter()
+                    .for_each(|i| for_each_code(&i.blocks, language, f)),
+                DirectiveBlock::Cards { items, .. } => items
+                    .iter()
+                    .for_each(|i| for_each_code(&i.blocks, language, f)),
             },
-            Block::Component(comp) => component(comp, f),
+            Block::Component(comp) => component(comp, language, f),
             Block::Math { .. } | Block::ThematicBreak { .. } => {}
         }
     }
 }
 
-fn component(comp: &ComponentNode, f: &mut dyn FnMut(&str, bool)) {
-    for_each_code(&comp.children, f);
+fn component(comp: &ComponentNode, language: ApiLanguage, f: &mut dyn FnMut(&str, bool)) {
+    for_each_code(&comp.children, language, f);
 }
 
-fn inlines(content: &[Inline], f: &mut dyn FnMut(&str, bool)) {
+fn inlines(content: &[Inline], language: ApiLanguage, f: &mut dyn FnMut(&str, bool)) {
     for inline in content {
         match inline {
             Inline::Code(code) => f(code, false),
-            Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => inlines(c, f),
-            Inline::Link { text, .. } => inlines(text, f),
-            Inline::InlineComponent(comp) => component(comp, f),
+            Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
+                inlines(c, language, f)
+            }
+            Inline::Link { text, .. } => inlines(text, language, f),
+            Inline::InlineComponent(comp) => component(comp, language, f),
             Inline::Text(_)
             | Inline::Math(_)
             | Inline::Image { .. }

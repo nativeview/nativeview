@@ -50,8 +50,10 @@ impl Want {
             Self::Type => matches!(
                 item.kind,
                 ApiItemKind::Struct
+                    | ApiItemKind::Class
                     | ApiItemKind::Enum
                     | ApiItemKind::Trait
+                    | ApiItemKind::Interface
                     | ApiItemKind::TypeAlias
                     | ApiItemKind::Constant
             ),
@@ -72,7 +74,7 @@ const CANONICAL_CRATE_PRIORITY: &[&str] = &[
     "nativeview",
 ];
 
-/// Generic Rust keywords, stdlib types, and common words that must never be auto-linked.
+/// Generic keywords, stdlib types, and common words that must never be auto-linked as API items.
 pub(crate) const IGNORED_IDENTIFIERS: &[&str] = &[
     "true", "false", "self", "Self", "crate", "super", "pub", "fn", "let", "mut", "ref", "impl",
     "trait", "struct", "enum", "mod", "use", "type", "const", "static", "async", "await", "move",
@@ -83,6 +85,24 @@ pub(crate) const IGNORED_IDENTIFIERS: &[&str] = &[
     "default", "main", "lib", "docs", "test", "tests", "build", "check", "dev", "index", "src",
     "out", "id", "name", "fit", "width", "height", "new", "clone", "from", "into", "get", "set",
 ];
+
+/// Additional non-Rust keywords, primitives, and common namespaces never auto-linked as API items.
+const EXTRA_IGNORED_IDENTIFIERS: &[&str] = &[
+    "var", "val", "fun", "func", "function", "class", "interface", "protocol", "final", "override",
+    "public", "private", "protected", "internal", "open", "abstract", "sealed", "data", "object",
+    "companion", "suspend", "inline", "lateinit", "import", "export", "package", "namespace",
+    "using", "typedef", "typename", "template", "virtual", "explicit", "constexpr", "noexcept",
+    "nullptr", "null", "nil", "undefined", "void", "this", "auto", "try", "catch", "finally",
+    "throw", "throws", "rethrows", "guard", "switch", "case", "when", "do", "yield", "extends",
+    "implements", "with", "mixin", "extension", "actor", "typealias", "readonly", "keyof",
+    "typeof", "instanceof", "delete", "int", "double", "float", "long", "short", "byte", "boolean",
+    "number", "string", "any", "unknown", "never", "dynamic", "num", "it", "std", "nv", "hybrid",
+];
+
+pub(crate) fn is_ignored_identifier(lang: ApiLanguage, ident: &str) -> bool {
+    IGNORED_IDENTIFIERS.contains(&ident)
+        || (lang != ApiLanguage::Rust && EXTRA_IGNORED_IDENTIFIERS.contains(&ident))
+}
 
 impl ApiIndex {
     /// Resolve an inline code span (such as `"view!"`, `"use_direct_host()"`,
@@ -105,7 +125,7 @@ impl ApiIndex {
         if trimmed.is_empty() || trimmed.len() > 120 {
             return None;
         }
-        if let Some(path) = parse_simple_path(trimmed) {
+        if let Some(path) = parse_simple_path(trimmed, scope.language) {
             if let Some(link) = self.resolve_simple_path(&path, scope) {
                 return Some(link);
             }
@@ -152,7 +172,9 @@ impl ApiIndex {
         };
         match path.segments.as_slice() {
             [ident] => {
-                if IGNORED_IDENTIFIERS.contains(ident) || (want == Want::Any && ident.len() < 3) {
+                if is_ignored_identifier(scope.language, ident)
+                    || (want == Want::Any && ident.len() < 3)
+                {
                     return None;
                 }
                 let prose_want = if want == Want::Function {
@@ -169,7 +191,7 @@ impl ApiIndex {
             }
             [first, second] => {
                 if let Some((cidx, _)) = self.crate_by_name(first) {
-                    return self.resolve_in_crate(cidx, second, want, None);
+                    return self.resolve_in_crate(cidx, second, want, None, scope.language);
                 }
                 if let Some(owner) = self.resolve_item(first, Want::Type, scope, false) {
                     return self.resolve_member(
@@ -180,23 +202,52 @@ impl ApiIndex {
                 }
                 // `module::item` inside the scope's crate.
                 let (cidx, _) = self.crate_by_name(scope.preferred_crate.as_deref()?)?;
-                self.resolve_in_crate(cidx, second, want, Some(first))
+                self.resolve_in_crate(cidx, second, want, Some(first), scope.language)
             }
             [first, second, third] => {
-                let (cidx, _) = self.crate_by_name(first)?;
-                if let Some(owner) = self.resolve_in_crate(cidx, second, Want::Type, None)
-                    && let Some(link) = self.resolve_member(owner.item_idx, third, None)
-                {
-                    return Some(link);
+                if let Some((cidx, _)) = self.crate_by_name(first) {
+                    if let Some(owner) =
+                        self.resolve_in_crate(cidx, second, Want::Type, None, scope.language)
+                        && let Some(link) = self.resolve_member(owner.item_idx, third, None)
+                    {
+                        return Some(link);
+                    }
+                    return self.resolve_in_crate(cidx, third, want, Some(second), scope.language);
                 }
-                self.resolve_in_crate(cidx, third, want, Some(second))
+                self.resolve_namespaced_path(&path.segments, want, path.is_call, scope)
+            }
+            segs if segs.len() > 3 => self.resolve_namespaced_path(segs, want, path.is_call, scope),
+            _ => None,
+        }
+    }
+
+    /// Resolves a qualified multi-segment path with leading namespace/package prefixes
+    /// (e.g. `nv::hybrid::ClipboardClient`, `nv::hybrid::ClipboardFormat::Html`,
+    /// `io.github.nativeview.hybrid.ClipboardClient`).
+    fn resolve_namespaced_path(
+        &self,
+        segs: &[&str],
+        want: Want,
+        is_call: bool,
+        scope: &ApiScope,
+    ) -> Option<ResolvedApiLink<'_>> {
+        let k = segs
+            .iter()
+            .position(|s| s.as_bytes()[0].is_ascii_uppercase())?;
+        let item_name = segs[k];
+        match &segs[k + 1..] {
+            [] => self.resolve_item(item_name, want, scope, is_call),
+            [member] => {
+                let owner = self.resolve_item(item_name, Want::Type, scope, false)?;
+                self.resolve_member(owner.item_idx, member, is_call.then_some(true))
             }
             _ => None,
         }
     }
 
-    /// Resolve an unqualified type or trait name inside a rendered signature (`Struct`, `Enum`,
-    /// `Trait`, `TypeAlias`, `ALL_CAPS` constants), scoped to the scope's crate first.
+    /// Resolve an unqualified type or trait name inside a rendered signature (`Struct`, `Class`,
+    /// `Enum`, `Trait`, `Interface`, `TypeAlias`, `ALL_CAPS` constants), scoped to the scope's
+    /// crate and language first.
     #[must_use]
     pub fn resolve_type_reference(
         &self,
@@ -206,7 +257,7 @@ impl ApiIndex {
         if ident.len() < 2
             || !ident.as_bytes()[0].is_ascii_uppercase()
             || !is_rust_ident(ident)
-            || IGNORED_IDENTIFIERS.contains(&ident)
+            || is_ignored_identifier(scope.language, ident)
         {
             return None;
         }
@@ -235,15 +286,16 @@ impl ApiIndex {
         None
     }
 
-    /// Resolve `name` among the items of crate `crate_idx` (optionally inside `module`).
+    /// Resolve `name` among the items of crate `crate_idx` in `lang` (optionally inside `module`).
     pub(crate) fn resolve_in_crate(
         &self,
         crate_idx: usize,
         name: &str,
         want: Want,
         module: Option<&str>,
+        lang: ApiLanguage,
     ) -> Option<ResolvedApiLink<'_>> {
-        self.best_in_crate(crate_idx, name, want, module, want == Want::Function)
+        self.best_in_crate(crate_idx, name, want, module, want == Want::Function, lang)
             .map(|idx| self.build_link(idx, None))
     }
 
@@ -258,7 +310,7 @@ impl ApiIndex {
     ) -> Option<ResolvedApiLink<'_>> {
         if let Some(pref) = scope.preferred_crate.as_deref()
             && let Some(cidx) = self.crate_idx(pref)
-            && let Some(idx) = self.best_in_crate(cidx, name, want, None, prefer_fn)
+            && let Some(idx) = self.best_in_crate(cidx, name, want, None, prefer_fn, scope.language)
         {
             return Some(self.build_link(idx, None));
         }
@@ -267,7 +319,7 @@ impl ApiIndex {
             .items_named(name)
             .iter()
             .map(|&idx| (idx, &self.items[idx]))
-            .filter(|(_, it)| it.language == ApiLanguage::Rust && want.accepts(it))
+            .filter(|(_, it)| it.language == scope.language && want.accepts(it))
             .collect();
         matches.sort_by_key(|(_, it)| {
             let cname = self.crates[usize::from(it.crate_idx)].name.as_str();
@@ -285,8 +337,8 @@ impl ApiIndex {
         .then(|| self.build_link(top_idx, None))
     }
 
-    /// Best-ranked item `name` of crate `crate_idx` (optionally inside `module`) accepted by
-    /// `want`.
+    /// Best-ranked item `name` of crate `crate_idx` in `lang` (optionally inside `module`)
+    /// accepted by `want`.
     fn best_in_crate(
         &self,
         crate_idx: usize,
@@ -294,6 +346,7 @@ impl ApiIndex {
         want: Want,
         module: Option<&str>,
         prefer_fn: bool,
+        lang: ApiLanguage,
     ) -> Option<usize> {
         self.items_named(name)
             .iter()
@@ -301,7 +354,7 @@ impl ApiIndex {
             .filter(|&idx| {
                 let it = &self.items[idx];
                 usize::from(it.crate_idx) == crate_idx
-                    && it.language == ApiLanguage::Rust
+                    && it.language == lang
                     && want.accepts(it)
                     && module.is_none_or(|m| it.module_path == m)
             })
@@ -350,7 +403,7 @@ impl ApiIndex {
             .iter()
             .map(|&idx| (idx, &self.items[idx]))
             .filter(|(_, it)| {
-                it.language == ApiLanguage::Rust
+                it.language == scope.language
                     && crate_idx.is_none_or(|c| usize::from(it.crate_idx) == c)
                     && (!method_only
                         || it
@@ -407,7 +460,12 @@ impl ApiIndex {
                 } else {
                     &m.summary
                 },
-                display_path: format!("{}::{}", item.display_path(&krate.lib_name), m.name),
+                display_path: format!(
+                    "{}{}{}",
+                    item.display_path(&krate.lib_name),
+                    item.language.path_sep(),
+                    m.name
+                ),
             },
             None => ResolvedApiLink {
                 krate,
@@ -433,10 +491,10 @@ struct SimplePath<'s> {
     has_args: bool,
 }
 
-fn parse_simple_path(code: &str) -> Option<SimplePath<'_>> {
-    let (rest, is_macro) = match code.strip_suffix('!') {
-        Some(s) => (s, true),
-        None => (code, false),
+fn parse_simple_path(code: &str, lang: ApiLanguage) -> Option<SimplePath<'_>> {
+    let (rest, is_macro) = match (lang, code.strip_suffix('!')) {
+        (ApiLanguage::Rust, Some(s)) => (s, true),
+        _ => (code, false),
     };
     let (rest, is_call, has_args) = if !is_macro && rest.ends_with(')') {
         match strip_balanced_call_args(rest) {
@@ -446,7 +504,7 @@ fn parse_simple_path(code: &str) -> Option<SimplePath<'_>> {
     } else {
         (rest, false, false)
     };
-    let segments: Vec<&str> = rest.split("::").collect();
+    let segments: Vec<&str> = rest.split(lang.path_sep()).collect();
     segments
         .iter()
         .all(|s| is_rust_ident(s))
@@ -489,8 +547,8 @@ fn strip_balanced_call_args(s: &str) -> Option<(&str, bool)> {
 /// concrete types before traits before the rest.
 fn owner_rank(item: &ApiItem) -> (bool, u8) {
     let tier = match item.kind {
-        ApiItemKind::Struct | ApiItemKind::Enum => 0,
-        ApiItemKind::Trait => 1,
+        ApiItemKind::Struct | ApiItemKind::Class | ApiItemKind::Enum => 0,
+        ApiItemKind::Trait | ApiItemKind::Interface => 1,
         _ => 2,
     };
     (is_test_double(&item.name), tier)
@@ -520,7 +578,11 @@ fn item_rank(item: &ApiItem, prefer_fn: bool) -> (u8, u8, usize) {
         }
     } else {
         match item.kind {
-            ApiItemKind::Struct | ApiItemKind::Enum | ApiItemKind::Trait => 0,
+            ApiItemKind::Struct
+            | ApiItemKind::Class
+            | ApiItemKind::Enum
+            | ApiItemKind::Trait
+            | ApiItemKind::Interface => 0,
             ApiItemKind::Function | ApiItemKind::Macro => 1,
             _ => 2,
         }

@@ -1,5 +1,5 @@
-//! Syntax-highlighted declaration signature across SDK languages, with Rust API/std type links
-//! and quick-doc hover cards through the shared code-link layer.
+//! Syntax-highlighted declaration signature across SDK languages, with per-language API/std type
+//! links and quick-doc hover cards through the shared code-link layer.
 
 use nativeview_mdx::{ApiLanguage, HighlightSpan, MdxTokenKind};
 #[cfg(feature = "compile")]
@@ -48,11 +48,7 @@ pub(crate) fn ApiSignatureView(
                 highlight_with_ambient_highlighter(Some(language.highlight_tag()), &signature, &[]);
             #[cfg(feature = "compile")]
             let line_views: Vec<AnyView> = {
-                let links = if language == ApiLanguage::Rust {
-                    resolve_code_links(state, &highlighted_source(&lines))
-                } else {
-                    Vec::new()
-                };
+                let links = resolve_code_links(state, language, &highlighted_source(&lines));
                 let ranges: Vec<_> = links.iter().map(|l| l.range.clone()).collect();
                 overlay_code_refs(&lines, &ranges)
                     .into_iter()

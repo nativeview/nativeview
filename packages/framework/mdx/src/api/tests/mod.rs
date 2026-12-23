@@ -5,6 +5,7 @@ use crate::api::{
 use crate::highlight::{HighlightLine, HighlightSpan, MdxTokenKind};
 
 mod inference;
+mod multilang;
 
 fn krate(name: &str) -> ApiCrate {
     ApiCrate {

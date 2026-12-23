@@ -11,6 +11,8 @@ use nativeview_markdown::{
     CodeReference, MarkdownHost, MarkdownHostContext, ResolvedMarkdownImage, ResolvedMarkdownLink,
     provide_markdown_host_context,
 };
+#[cfg(feature = "compile")]
+use nativeview_mdx::ApiLanguage;
 use nativeview_mdx::{Block, CodeHighlighter, ComponentNode, PropValue};
 use nativeview_view::{AnyView, Prop, View, component};
 
@@ -119,13 +121,15 @@ impl MarkdownHost for DocsMarkdownHost {
     }
 
     fn inline_code_revision(&self) -> u64 {
-        self.state.signals.api_index_rev().get()
+        let rev = self.state.signals.api_index_rev().get();
+        let lang = u64::from(self.state.language().to_api() as u8);
+        rev.wrapping_shl(3) | lang
     }
 
     /// Links inline code that names a repository file (to the repository host) or resolves to an
     /// API item in the page's scope (with a quick-doc card); any other code stays a plain run
-    /// inside the paragraph text. Paragraphs re-render on `api_index_rev`, so code upgrades to a
-    /// link once the API index loads.
+    /// inside the paragraph text. Paragraphs re-render on `api_index_rev` and `language`, so code
+    /// upgrades to a link once the API index loads or the reader switches SDK language.
     fn render_inline_code(&self, code: &str, font_size: Prop<u32>) -> Option<AnyView> {
         let state = self.state;
         if let Some(url) =
@@ -135,7 +139,7 @@ impl MarkdownHost for DocsMarkdownHost {
         }
         let symbol = state.with_untracked(|s| {
             let content_route = s.config.content_route_for(s.active_route.as_str());
-            let scope = page_scope(s);
+            let scope = page_scope(s, s.language().to_api());
             s.api_index
                 .resolve_inline_code(code, &scope)
                 .filter(|link| {
@@ -152,15 +156,16 @@ impl MarkdownHost for DocsMarkdownHost {
         ))
     }
 
-    /// Links Rust identifiers of code blocks to their API pages, crates, and `std` docs.
+    /// Links identifiers of code blocks across all supported SDK languages to their API pages,
+    /// crates, and official standard-library docs.
     fn code_references(&self, lang: Option<&str>, code: &str) -> Vec<CodeReference> {
         #[cfg(feature = "compile")]
         {
-            if !matches!(lang, Some("rust" | "rs")) {
+            let Some(api_lang) = lang.and_then(ApiLanguage::parse) else {
                 return Vec::new();
-            }
+            };
             let state = self.state;
-            resolve_code_links(state, code)
+            resolve_code_links(state, api_lang, code)
                 .into_iter()
                 .map(|link| {
                     let target = link.target;
