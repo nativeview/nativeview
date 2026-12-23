@@ -14,8 +14,9 @@ public final class NvCanvasPaintComponent: NvSwiftUIPaintComponent, Sendable {
     public init() {}
 
     public func paint(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {
-        guard let res = paintContext.table.resource(paintContext.rowIndex, NvCanvasTables.Canvas.drawList),
-              res != 0,
+        let decoded = NvCanvasTables.Canvas.Row.decode(table: paintContext.table, row: paintContext.rowIndex)
+        let res = decoded.drawList
+        guard res != 0,
               let bytes = paintContext.store.flatResource(res, kind: NvDrawList.kind, in: paintContext.tables.scene),
               !bytes.isEmpty
         else { return }

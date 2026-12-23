@@ -12,6 +12,10 @@
   },
   "include": [
     "index.ts",
+    "web.ts",
+    "painter.ts",
+    "element.ts",
+    "react.ts",
     "../ts/nv_canvas_tables.generated.ts",
     "../ts/nv_draw_list.generated.ts"
   ]

@@ -28,6 +28,7 @@ let package = Package(
         .target(
             name: "NativeViewCanvasApple",
             dependencies: [
+                "NativeViewCanvasAppleCore",
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "apple/Sources/NativeViewCanvasApple"

@@ -60,6 +60,22 @@ class NvDrawListPainter : DrawList.Sink {
         }
     }
 
+    /** Zero-copy validates and paints [list] (from its current position to limit) onto [scope]. */
+    fun draw(scope: DrawScope, list: ByteBuffer, scale: Float = scope.density): DrawList.Error? {
+        val pos = list.position()
+        val len = list.remaining()
+        val error = DrawList.validate(list, pos, len)
+        if (error != null) return error
+        this.scope = scope
+        this.scale = if (scale.isFinite() && scale > 0f) scale else 1f
+        try {
+            DrawList.streamValidated(list, pos, this)
+            return null
+        } finally {
+            this.scope = null
+        }
+    }
+
     private val s get() = scope!!
 
     private fun strokeOf(width: Float): Stroke {

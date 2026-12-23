@@ -1,7 +1,7 @@
 {
   "name": "@nativeview/canvas",
   "version": "0.1.0",
-  "description": "NativeView Canvas TypeScript bindings: the generated `nv.canvas` table mirror and `nv.res.draw_list` flat-op validator / decoder, backed by @nativeview/host.",
+  "description": "NativeView Canvas TypeScript bindings: generated nv.canvas table mirror, nv.res.draw_list validator/decoder, Canvas2D painter, Light-DOM <nv-canvas> custom element, and zero-dep typed React NvCanvas wrapper.",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
@@ -14,10 +14,27 @@
   "type": "module",
   "main": "./dist/js/index.js",
   "types": "./dist/js/index.d.ts",
+  "sideEffects": ["./dist/js/web.js"],
   "exports": {
     ".": {
       "types": "./dist/js/index.d.ts",
       "import": "./dist/js/index.js"
+    },
+    "./web": {
+      "types": "./dist/js/web.d.ts",
+      "import": "./dist/js/web.js"
+    },
+    "./painter": {
+      "types": "./dist/js/painter.d.ts",
+      "import": "./dist/js/painter.js"
+    },
+    "./element": {
+      "types": "./dist/js/element.d.ts",
+      "import": "./dist/js/element.js"
+    },
+    "./react": {
+      "types": "./dist/js/react.d.ts",
+      "import": "./dist/js/react.js"
     }
   },
   "files": [

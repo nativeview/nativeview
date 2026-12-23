@@ -11,10 +11,6 @@ stage: module-canvas
 
 Use `nativeview-canvas` when you need procedural 2D shapes, data visualizations, or frame-driven vector graphics. For standard layout, text, borders, and interactive controls, use `view!` and `TypedStyle`.
 
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-canvas` is a UI component crate: foreign-language apps consume it by embedding a NativeView surface (with the standard host pack or `canvas` paint leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. Unlike callable service SDKs (`<Name>Client`) or Rust-only engine crates, it ships no standalone RPC client. See [Getting Started](/modules/canvas/getting-started#using-from-other-languages) for per-language wiring.
-</Callout>
-
 ## Quickstart
 
 <LangOnly lang="rust">
@@ -25,7 +21,7 @@ Record a vector scene with `DrawListRecorder`, attach it to a `Canvas` node in `
 
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
-Mount a NativeView surface with the standard host pack or canvas paint leaf to render `nv.canvas` vector scenes natively:
+Render flat `nv.res.draw_list` bytes directly in your app using the standalone `NvCanvas` component without mounting a NativeView surface, or register the thin scene adapter when embedding a Rust `view!` tree:
 
 </LangOnly>
 
@@ -64,57 +60,81 @@ fn main() {
 }
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewCanvasSwiftUI and call registry.register(NvCanvasPaintComponent()).
+```swift title="Swift (SwiftUI standalone NvCanvas)"
+import Foundation
+import NativeViewCanvasApple
+import SwiftUI
 
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
+struct SparklineView: View {
+    let drawListBytes: Data
 
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-canvas-compose / nativeview-canvas-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.canvas.compose.NvCanvasComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.canvas.NvCanvasAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart
-// provides NvCanvasTablePainter() and NvDrawListPainter (paint-only, no overlay required).
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/canvas/gtk/paint_component.hpp>      // nv::canvas_gtk::make_canvas_paint_component()
-// #include <nv/canvas/qt/paint_component.hpp>    // nv::canvas_qt::make_canvas_paint_component()
-// #include <nv/canvas/windows/paint_component.hpp> // nv::canvas_windows::make_canvas_paint_component()
-
-void register_canvas(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::canvas_gtk::make_canvas_paint_component());
+    var body: some View {
+        NvCanvas(drawList: drawListBytes, cornerRadius: 8)
+            .frame(width: 160, height: 80)
+    }
 }
 ```
 
-```typescript title="TypeScript (Web/RN surface + @nativeview/canvas codecs)"
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or `cargo nv codegen export --target web,rn`.
-// Custom TS hosts decoding `nv.canvas` / `nv.res.draw_list` directly can import the
-// generated table and DrawList codecs from `@nativeview/canvas` (`packages/modules/canvas/js`).
-export * from '@nativeview/canvas';
+```kotlin title="Kotlin (Jetpack Compose NvCanvas / Android NvCanvasView)"
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.nativeview.modules.canvas.compose.NvCanvas
+
+@Composable
+fun SparklineCard(drawListBytes: ByteArray) {
+    NvCanvas(
+        drawList = drawListBytes,
+        modifier = Modifier.size(width = 160.dp, height = 80.dp),
+    )
+}
+```
+
+```dart title="Dart / Flutter (standalone NvCanvas widget)"
+import 'dart:typed_data';
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart';
+
+Widget buildSparkline(Uint8List drawListBytes) => SizedBox(
+  width: 160,
+  height: 80,
+  child: NvCanvas(drawList: drawListBytes, borderRadius: 8),
+);
+```
+
+```cpp title="C++20 (GTK4 / Qt 6 standalone CanvasWidget)"
+#include <nv/canvas/gtk/widget.hpp>
+// Qt 6: #include <nv/canvas/qt/widget.hpp> (nv::canvas_qt::CanvasWidget)
+// Windows Direct2D: #include <nv/canvas/windows/paint_component.hpp> (render_draw_list_to_d2d)
+
+void set_scene(nv::canvas_gtk::CanvasWidget& widget, std::span<const uint8_t> draw_list_bytes) {
+  (void)widget.set_draw_list(draw_list_bytes);
+}
+```
+
+```typescript title="TypeScript (@nativeview/canvas custom element & React)"
+import '@nativeview/canvas/web';
+import * as React from 'react';
+import { createNvCanvas } from '@nativeview/canvas/react';
+
+export const NvCanvas = createNvCanvas(React);
+
+// Or paint directly onto any CanvasRenderingContext2D:
+// import { paintDrawList2D } from '@nativeview/canvas';
 ```
 
 </LangTabs>
+
+## Standalone Views vs. Scene Adapters
+
+Every platform leaf splits rendering into a standalone view taking flat `nv.res.draw_list` bytes directly (zero `NvSurfaceController` or `NodeStore` required) and a thin scene adapter that resolves the `Canvas` table resource (`CanvasRow.drawList`) and delegates to the same renderer:
+
+- **Apple / SwiftUI**: `NvCanvas` (`NativeViewCanvasApple`) standalone SwiftUI `View`; `NvCanvasPaintComponent` (`NativeViewCanvasWatchOS`) scene adapter.
+- **Android / Compose**: `NvCanvasView` (`android.view.View`) and `@Composable fun NvCanvas(...)` standalone views; `NvCanvasAndroidComponent` and `NvCanvasComposeComponent` scene adapters.
+- **Flutter / Dart**: `NvCanvas` widget and `NvDrawListPainter` (`nativeview_canvas_flutter`); `NvCanvasTablePainter` scene adapter.
+- **C++20 (GTK4 / Qt 6 / Windows)**: `nv::canvas_gtk::CanvasWidget`, `nv::canvas_qt::CanvasWidget`, and `render_draw_list_to_cairo` / `paint_draw_list` / `render_draw_list_to_d2d` helpers; `make_canvas_paint_component()` scene adapters.
+- **TypeScript / Web**: `@nativeview/canvas` Light-DOM `<nv-canvas>` custom element, `paintDrawList2D`, and zero-dep `createNvCanvas(React)` / `NvCanvas` React wrapper; `nativeview-canvas-web` (`CanvasWebSystem`) scene adapter.
 
 ## Capabilities
 

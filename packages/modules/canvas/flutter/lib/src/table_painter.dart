@@ -23,7 +23,8 @@ final class NvCanvasTablePainter extends NvTablePainter {
 
   @override
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
-    final bytes = ctx.resources?.payload(table.resource(row, CanvasTable.drawList), expectedKind: CanvasTable.drawListResourceKind);
+    final decoded = CanvasRow.decode(table, row);
+    final bytes = ctx.resources?.payload(decoded.drawList, expectedKind: CanvasTable.drawListResourceKind);
     if (bytes != null && bytes.isNotEmpty) {
       _painter.paint(ctx.canvas, rect, bytes, borderRadius: radius);
     }
