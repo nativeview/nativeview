@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+pub use crate::api::is_valid_api_route;
+use crate::api::ApiIndex;
 use crate::ast::{
     Block, CompiledPage, CompiledSite, ComponentNode, DirectiveBlock, Inline, PropValue, SourcePos,
     normalize_route,
@@ -12,9 +14,24 @@ use super::{Diagnostic, DiagnosticKind, DiagnosticSeverity};
 
 /// Validate a full [`CompiledSite`] against `registry` and cross-page links/anchors.
 pub fn validate_site(site: &CompiledSite, registry: &ComponentRegistry) -> Vec<Diagnostic> {
+    validate_site_with_api(site, registry, None)
+}
+
+/// Validate a full [`CompiledSite`] against `registry`, cross-page links/anchors, and an optional
+/// [`ApiIndex`].
+///
+/// When `api_index` is `Some` and non-empty, every `/api/...` link is verified against the real
+/// indexed crates, items, and member anchors. Otherwise `/api/...` links are checked syntactically
+/// via [`is_valid_api_route`].
+pub fn validate_site_with_api(
+    site: &CompiledSite,
+    registry: &ComponentRegistry,
+    api_index: Option<&ApiIndex>,
+) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let mut routes: HashMap<String, HashSet<String>> = HashMap::new();
     let mut route_owner: HashMap<String, String> = HashMap::new();
+    let active_api = api_index.filter(|idx| !idx.is_empty());
 
     for page in &site.pages {
         if let Some(first_file) = route_owner.get(&page.route) {
@@ -52,7 +69,14 @@ pub fn validate_site(site: &CompiledSite, registry: &ComponentRegistry) -> Vec<D
     }
 
     for page in &site.pages {
-        validate_blocks(&page.blocks, page, &routes, registry, &mut diagnostics);
+        validate_blocks(
+            &page.blocks,
+            page,
+            &routes,
+            active_api,
+            registry,
+            &mut diagnostics,
+        );
     }
 
     diagnostics.sort_by(|a, b| {
@@ -68,59 +92,67 @@ fn validate_blocks(
     blocks: &[Block],
     page: &CompiledPage,
     routes: &HashMap<String, HashSet<String>>,
+    api_index: Option<&ApiIndex>,
     registry: &ComponentRegistry,
     out: &mut Vec<Diagnostic>,
 ) {
     for block in blocks {
         match block {
             Block::Heading { content, .. } | Block::Paragraph { content, .. } => {
-                validate_inlines(content, page, routes, registry, out);
+                validate_inlines(content, page, routes, api_index, registry, out);
             }
             Block::List { items, .. } => {
                 for item in items {
-                    validate_blocks(&item.blocks, page, routes, registry, out);
+                    validate_blocks(&item.blocks, page, routes, api_index, registry, out);
                 }
             }
             Block::Table { headers, rows, .. } => {
                 for h in headers {
-                    validate_inlines(h, page, routes, registry, out);
+                    validate_inlines(h, page, routes, api_index, registry, out);
                 }
                 for row in rows {
                     for cell in row {
-                        validate_inlines(cell, page, routes, registry, out);
+                        validate_inlines(cell, page, routes, api_index, registry, out);
                     }
                 }
             }
             Block::Blockquote { blocks, .. } => {
-                validate_blocks(blocks, page, routes, registry, out);
+                validate_blocks(blocks, page, routes, api_index, registry, out);
             }
             Block::Directive(dir) => match dir {
                 DirectiveBlock::Callout { blocks, .. }
                 | DirectiveBlock::Demo { blocks, .. }
                 | DirectiveBlock::Custom { blocks, .. } => {
-                    validate_blocks(blocks, page, routes, registry, out);
+                    validate_blocks(blocks, page, routes, api_index, registry, out);
                 }
                 DirectiveBlock::Tabs { items, .. } => {
                     for item in items {
-                        validate_blocks(&item.blocks, page, routes, registry, out);
+                        validate_blocks(&item.blocks, page, routes, api_index, registry, out);
                     }
                 }
                 DirectiveBlock::Steps { items, .. } => {
                     for item in items {
-                        validate_blocks(&item.blocks, page, routes, registry, out);
+                        validate_blocks(&item.blocks, page, routes, api_index, registry, out);
                     }
                 }
                 DirectiveBlock::Cards { items, .. } => {
                     for item in items {
                         if let Some(href) = &item.href {
-                            validate_link(href, SourcePos::new(item.line, 1), page, routes, out);
+                            validate_link(
+                                href,
+                                SourcePos::new(item.line, 1),
+                                page,
+                                routes,
+                                api_index,
+                                out,
+                            );
                         }
-                        validate_blocks(&item.blocks, page, routes, registry, out);
+                        validate_blocks(&item.blocks, page, routes, api_index, registry, out);
                     }
                 }
             },
             Block::Component(comp) => {
-                validate_component(comp, page, routes, registry, out);
+                validate_component(comp, page, routes, api_index, registry, out);
             }
             Block::CodeBlock(_) | Block::Math { .. } | Block::ThematicBreak { .. } => {}
         }
@@ -131,20 +163,21 @@ fn validate_inlines(
     inlines: &[Inline],
     page: &CompiledPage,
     routes: &HashMap<String, HashSet<String>>,
+    api_index: Option<&ApiIndex>,
     registry: &ComponentRegistry,
     out: &mut Vec<Diagnostic>,
 ) {
     for inline in inlines {
         match inline {
             Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
-                validate_inlines(c, page, routes, registry, out);
+                validate_inlines(c, page, routes, api_index, registry, out);
             }
             Inline::Link { text, url, pos, .. } => {
-                validate_link(url, *pos, page, routes, out);
-                validate_inlines(text, page, routes, registry, out);
+                validate_link(url, *pos, page, routes, api_index, out);
+                validate_inlines(text, page, routes, api_index, registry, out);
             }
             Inline::InlineComponent(comp) => {
-                validate_component(comp, page, routes, registry, out);
+                validate_component(comp, page, routes, api_index, registry, out);
             }
             Inline::Image { url, pos, .. } | Inline::Autolink { url, pos } => {
                 if !crate::inline::is_safe_url(url) {
@@ -160,6 +193,7 @@ fn validate_component(
     comp: &ComponentNode,
     page: &CompiledPage,
     routes: &HashMap<String, HashSet<String>>,
+    api_index: Option<&ApiIndex>,
     registry: &ComponentRegistry,
     out: &mut Vec<Diagnostic>,
 ) {
@@ -175,7 +209,7 @@ fn validate_component(
                 comp.name
             ),
         });
-        validate_blocks(&comp.children, page, routes, registry, out);
+        validate_blocks(&comp.children, page, routes, api_index, registry, out);
         return;
     };
 
@@ -232,7 +266,7 @@ fn validate_component(
             if prop.name == "href"
                 && let PropValue::String(href) = &prop.value
             {
-                validate_link(href, prop.pos, page, routes, out);
+                validate_link(href, prop.pos, page, routes, api_index, out);
             }
         } else if !schema.allow_unknown_props {
             out.push(Diagnostic {
@@ -284,7 +318,7 @@ fn validate_component(
         }
     }
 
-    validate_blocks(&comp.children, page, routes, registry, out);
+    validate_blocks(&comp.children, page, routes, api_index, registry, out);
 }
 
 fn validate_link(
@@ -292,6 +326,7 @@ fn validate_link(
     pos: SourcePos,
     page: &CompiledPage,
     routes: &HashMap<String, HashSet<String>>,
+    api_index: Option<&ApiIndex>,
     out: &mut Vec<Diagnostic>,
 ) {
     let trimmed = url.trim();
@@ -332,7 +367,46 @@ fn validate_link(
             None => (trimmed, None),
         };
         let target_route = normalize_route(path_part);
-        if target_route == "/api" || is_valid_api_route(&target_route) {
+        if target_route == "/api" || target_route.starts_with("/api/") {
+            if let Some(idx) = api_index {
+                if !idx.has_route(&target_route) {
+                    out.push(Diagnostic {
+                        severity: DiagnosticSeverity::Error,
+                        kind: DiagnosticKind::BrokenInternalLink,
+                        file: page.source_path.clone(),
+                        line: pos.line,
+                        column: pos.column,
+                        message: format!(
+                            "Broken API link `{trimmed}` (route `{target_route}` not found in API index)"
+                        ),
+                    });
+                } else if let Some(anchor) = anchor_part
+                    && !anchor.is_empty()
+                    && !idx.has_route_anchor(&target_route, anchor)
+                {
+                    out.push(Diagnostic {
+                        severity: DiagnosticSeverity::Error,
+                        kind: DiagnosticKind::BrokenAnchor,
+                        file: page.source_path.clone(),
+                        line: pos.line,
+                        column: pos.column,
+                        message: format!(
+                            "Broken API anchor `#{anchor}` on route `{target_route}`"
+                        ),
+                    });
+                }
+            } else if target_route != "/api" && !is_valid_api_route(&target_route) {
+                out.push(Diagnostic {
+                    severity: DiagnosticSeverity::Error,
+                    kind: DiagnosticKind::BrokenInternalLink,
+                    file: page.source_path.clone(),
+                    line: pos.line,
+                    column: pos.column,
+                    message: format!(
+                        "Malformed API link `{trimmed}` (expected `/api`, `/api/<crate>`, or `/api/<crate>/<kind>.<Item>`)"
+                    ),
+                });
+            }
             return;
         }
         let Some(target_anchors) = routes.get(&target_route) else {
@@ -364,54 +438,6 @@ fn validate_link(
             });
         }
     }
-}
-
-/// Returns `true` when `route` matches the API reference grammar:
-/// `/api/<crate>` or `/api/<crate>[/<mod>...]/<kind>.<Item>`, with `<kind>` in [`crate::api::ApiItemKind`].
-pub fn is_valid_api_route(route: &str) -> bool {
-    let trimmed = route.trim_end_matches('/');
-    let Some(rest) = trimmed.strip_prefix("/api/") else {
-        return false;
-    };
-    if rest.is_empty() {
-        return false;
-    }
-    let mut segs = rest.split('/');
-    let Some(crate_seg) = segs.next() else {
-        return false;
-    };
-    if !is_valid_crate_or_mod_segment(crate_seg) {
-        return false;
-    }
-    let tail: Vec<&str> = segs.collect();
-    if tail.is_empty() {
-        return true;
-    }
-    let (&leaf, mods) = tail.split_last().expect("non-empty tail");
-    if !mods.iter().all(|seg| is_valid_crate_or_mod_segment(seg)) {
-        return false;
-    }
-    let Some((kind_slug, item_name)) = leaf.split_once('.') else {
-        return false;
-    };
-    crate::api::ApiItemKind::from_slug(kind_slug).is_some()
-        && is_valid_api_item_name(item_name)
-}
-
-fn is_valid_crate_or_mod_segment(seg: &str) -> bool {
-    let bytes = seg.as_bytes();
-    matches!(bytes.first(), Some(b) if b.is_ascii_alphabetic() || *b == b'_')
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-}
-
-fn is_valid_api_item_name(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    matches!(bytes.first(), Some(b) if b.is_ascii_alphabetic() || *b == b'_')
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
 fn unsafe_url_diag(url: &str, pos: SourcePos, page: &CompiledPage) -> Diagnostic {

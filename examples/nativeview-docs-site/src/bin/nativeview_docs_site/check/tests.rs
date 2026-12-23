@@ -322,3 +322,61 @@ fn validate_content_dir_guards_docs_content_pages_and_exempts_manifest_and_hosts
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn validate_content_dir_with_api_validates_api_links_and_rejects_broken_items() {
+    use nativeview_mdx::{ApiCrate, ApiItem, ApiItemKind, ApiLanguage};
+
+    let tmp = std::env::temp_dir().join(format!("nv-docs-check-api-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let content = tmp.join("docs/content");
+    std::fs::create_dir_all(&content).unwrap();
+    std::fs::write(
+        content.join("index.mdx"),
+        "---\ntitle: Home\n---\n\n\
+         [Sheet](/api/nativeview-ui/struct.Sheet)\n\
+         [WrongKind](/api/nativeview-ui/fn.Sheet)\n\
+         [Missing](/api/nativeview-ui/struct.MissingWidget)\n\
+         [Malformed](/api/nativeview-ui/bogus.Sheet)\n",
+    )
+    .unwrap();
+
+    // Without an ApiIndex, only syntactically malformed API links fail.
+    let no_api = validate_content_dir_with_api(&content, None).expect("validate without api");
+    assert_eq!(no_api.api_verified, None);
+    assert_eq!(no_api.diagnostics.len(), 1, "diagnostics: {:?}", no_api.diagnostics);
+    assert!(no_api.diagnostics[0].message.contains("bogus.Sheet"));
+
+    // With an ApiIndex, wrong item kind and missing items fail alongside malformed routes.
+    let api = ApiIndex::new(
+        vec![ApiCrate {
+            name: "nativeview-ui".to_owned(),
+            lib_name: "nativeview_ui".to_owned(),
+            version: "0.1.0".to_owned(),
+            summary: String::new(),
+            docs: String::new(),
+            published: true,
+        }],
+        vec![ApiItem {
+            crate_idx: 0,
+            language: ApiLanguage::Rust,
+            kind: ApiItemKind::Struct,
+            name: "Sheet".to_owned(),
+            module_path: String::new(),
+            signature: "pub struct Sheet".to_owned(),
+            summary: String::new(),
+            docs: String::new(),
+            source_file: String::new(),
+            source_line: 0,
+            members: Vec::new(),
+        }],
+    );
+    let with_api = validate_content_dir_with_api(&content, Some(&api)).expect("validate with api");
+    assert_eq!(with_api.api_verified, Some((1, 1)));
+    assert_eq!(with_api.diagnostics.len(), 3, "diagnostics: {:?}", with_api.diagnostics);
+    assert!(with_api.diagnostics.iter().any(|d| d.message.contains("fn.Sheet")));
+    assert!(with_api.diagnostics.iter().any(|d| d.message.contains("MissingWidget")));
+    assert!(with_api.diagnostics.iter().any(|d| d.message.contains("bogus.Sheet")));
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

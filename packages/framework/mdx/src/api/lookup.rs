@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::OnceLock;
 
-use crate::api::ApiIndex;
+use crate::api::{ApiIndex, ApiItemKind, ApiLanguage, ApiRouteMatch};
 
 /// Lookup tables derived from [`ApiIndex::crates`] and [`ApiIndex::items`] on first use. Not
 /// part of the index's value: ignored by equality and the codec, reset by `clone`.
@@ -98,4 +98,107 @@ impl ApiIndex {
             .get(name)
             .map_or(&[], Vec::as_slice)
     }
+
+    /// Returns `true` when `content_route` resolves to `/api`, an indexed crate (`/api/<crate>`),
+    /// or an indexed item (`/api/<crate>/[mod/]<kind>.<Item>`) in any supported SDK language.
+    #[must_use]
+    pub fn has_route(&self, content_route: &str) -> bool {
+        if self.lookup_route(content_route).is_some() {
+            return true;
+        }
+        self.unavailable_route_context(content_route)
+            .is_some_and(|(_, _, langs)| !langs.is_empty())
+    }
+
+    /// Returns `true` when `anchor` (without leading `#`) is a valid heading anchor on the API
+    /// route `content_route` (crate card on `/api`, section on `/api/<crate>`, or member/section
+    /// on an item page).
+    #[must_use]
+    pub fn has_route_anchor(&self, content_route: &str, anchor: &str) -> bool {
+        if anchor.is_empty() {
+            return true;
+        }
+        for lang in ApiLanguage::ALL {
+            match self.lookup_route_in(content_route, lang) {
+                Some(ApiRouteMatch::Index) => {
+                    return anchor
+                        .strip_prefix("crate-")
+                        .is_some_and(|c| self.crate_by_name(c).is_some());
+                }
+                Some(ApiRouteMatch::Crate { .. }) => {
+                    return anchor == "section-start"
+                        || anchor
+                            .strip_prefix("section-")
+                            .and_then(ApiItemKind::from_slug)
+                            .is_some();
+                }
+                Some(ApiRouteMatch::Item { item, .. }) => {
+                    let valid = matches!(
+                        anchor,
+                        "section-field"
+                            | "section-variant"
+                            | "section-method"
+                            | "section-associatedtype"
+                            | "section-associatedconstant"
+                    ) || item.members.iter().any(|m| m.anchor_id() == anchor);
+                    if valid {
+                        return true;
+                    }
+                }
+                None => {}
+            }
+        }
+        false
+    }
+}
+
+fn is_api_crate_or_mod_segment(seg: &str) -> bool {
+    let bytes = seg.as_bytes();
+    matches!(bytes.first(), Some(b) if b.is_ascii_alphabetic() || *b == b'_')
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn is_api_item_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    matches!(bytes.first(), Some(b) if b.is_ascii_alphabetic() || *b == b'_')
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
+/// Returns `true` when `route` matches the API reference sub-route grammar:
+/// `/api/<crate>` or `/api/<crate>/[<mod>/...]<kind>.<Item>`, where `<kind>` is a known
+/// [`ApiItemKind`] URL slug (such as `struct`, `enum`, `trait`, `fn`, `macro`, `type`, `const`).
+#[must_use]
+pub fn is_valid_api_route(route: &str) -> bool {
+    let trimmed = route.trim().trim_end_matches('/');
+    let Some(rest) = trimmed.strip_prefix("/api/") else {
+        return false;
+    };
+    let (crate_seg, tail) = match rest.split_once('/') {
+        Some((c, t)) => (c, Some(t)),
+        None => (rest, None),
+    };
+    if !is_api_crate_or_mod_segment(crate_seg) {
+        return false;
+    }
+    let Some(tail) = tail else {
+        return true;
+    };
+    if tail.starts_with('/') {
+        return false;
+    }
+    let (mod_slug, leaf) = match tail.rsplit_once('/') {
+        Some((m, l)) => (m, l),
+        None => ("", tail),
+    };
+    if !mod_slug.is_empty() && !mod_slug.split('/').all(is_api_crate_or_mod_segment) {
+        return false;
+    }
+    let Some((kind_slug, item_name)) = leaf.split_once('.') else {
+        return false;
+    };
+    ApiItemKind::from_slug(kind_slug).is_some() && is_api_item_name(item_name)
 }

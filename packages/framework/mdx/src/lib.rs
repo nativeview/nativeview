@@ -127,7 +127,7 @@ pub use api::{
     API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, API_MANIFEST_FILE_NAME, ApiCrate,
     ApiIndex, ApiIndexError, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
     ApiRouteMatch, ApiScope, ApiSearchHit, LinkedRun, ResolvedApiLink, api_crate_shard_path,
-    first_doc_summary, highlighted_source, overlay_code_refs,
+    first_doc_summary, highlighted_source, is_valid_api_route, overlay_code_refs,
 };
 #[cfg(feature = "compile")]
 pub use api::{CodeRef, CodeRefTarget, rust_std_doc_url};
@@ -183,7 +183,8 @@ pub use validate::{
     find_incomplete_langtabs, find_unwrapped_rust_code_blocks, frontmatter_is_rust_only,
     is_doc_page_path, parse_langtabs_allowlist, validate_langtabs_allowlist_format,
     validate_meta_manifests, validate_page_guidelines, validate_page_lang_blocks,
-    validate_page_lang_blocks_with_coverage, is_valid_api_route, validate_site, validate_site_guidelines,
+    validate_page_lang_blocks_with_coverage, validate_site, validate_site_guidelines,
+    validate_site_with_api,
 };
 
 /// Compilation options for [`compile_document_with_options`] and [`compile_site`].

@@ -8,9 +8,10 @@ use nativeview_docs::{
     MODULE_BENTO_REGISTRY_PREFIX, PlaygroundRegistry, default_component_registry,
 };
 use nativeview_mdx::{
-    Block, CompileOptions, CompiledPage, CompiledSite, DiagnosticSeverity, DirectiveBlock,
-    DocsDiagnostic, Inline, PropValue, SiteSource, colocated_crates, compile_site_with_validation,
+    ApiIndex, Block, CompileOptions, CompiledPage, CompiledSite, DiagnosticSeverity,
+    DirectiveBlock, DocsDiagnostic, Inline, PropValue, SiteSource, colocated_crates, compile_site,
     expand_code_includes, is_doc_page_path, validate_meta_manifests, validate_site_guidelines,
+    validate_site_with_api,
 };
 
 mod langtabs;
@@ -24,10 +25,35 @@ pub(crate) struct CheckResult {
     pub meta_count: usize,
     pub demo_count: usize,
     pub search_bytes: usize,
+    /// `(crates, items)` when a cached `api.nv-api` index was loaded and used to verify `/api/...` links.
+    pub api_verified: Option<(usize, usize)>,
 }
 
-/// Load, compile, and strictly validate a documentation content directory.
+/// Load, compile, and strictly validate a documentation content directory, automatically verifying
+/// `/api/...` links against `<target-dir>/nv-docs-api/api.nv-api` when cached in the workspace.
 pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, String> {
+    let resolved_content = content_dir
+        .canonicalize()
+        .unwrap_or_else(|_| content_dir.to_path_buf());
+    let api_index = if let Some(repo_root) = resolved_content
+        .parent()
+        .and_then(Path::parent)
+        .filter(|p| p.join("Cargo.toml").is_file())
+    {
+        let target_dir = crate::ssg_assets::resolve_target_dir(repo_root, None);
+        crate::api_pages::load_optional_api_index(&target_dir, None)?.map(|(idx, _)| idx)
+    } else {
+        None
+    };
+    validate_content_dir_with_api(content_dir, api_index.as_deref())
+}
+
+/// Load, compile, and strictly validate a documentation content directory against an optional
+/// [`ApiIndex`].
+pub(crate) fn validate_content_dir_with_api(
+    content_dir: &Path,
+    api_index: Option<&ApiIndex>,
+) -> Result<CheckResult, String> {
     if !content_dir.is_dir() {
         return Err(format!(
             "content directory does not exist: {}",
@@ -71,8 +97,8 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
         .count();
 
     let registry = default_component_registry();
-    let (site, mdx_diags) =
-        compile_site_with_validation(&source, &CompileOptions::default(), &registry);
+    let site = compile_site(&source, &CompileOptions::default());
+    let mdx_diags = validate_site_with_api(&site, &registry, api_index);
 
     let mut diagnostics: Vec<DocsDiagnostic> = mdx_diags
         .into_iter()
@@ -118,6 +144,10 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
         .map_err(|e| format!("failed to encode {}: {e}", nativeview_mdx::SEARCH_INDEX_FILE_NAME))?
         .len();
 
+    let api_verified = api_index
+        .filter(|idx| !idx.is_empty())
+        .map(|idx| (idx.crates.len(), idx.items.len()));
+
     Ok(CheckResult {
         site,
         diagnostics,
@@ -126,6 +156,7 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
         meta_count,
         demo_count: demo_ids_seen.len(),
         search_bytes,
+        api_verified,
     })
 }
 
@@ -159,8 +190,12 @@ pub(crate) fn run_check(content_dir: &Path) -> Result<(), String> {
         ));
     }
 
+    let api_note = match report.api_verified {
+        Some((crates, items)) => format!(", api.nv-api verified ({crates} crates, {items} items)"),
+        None => String::new(),
+    };
     println!(
-        "✓ docs check passed: {} pages, {} _meta.toml manifests, {} live demos, {} guideline warnings, {} ({:.1} KiB)",
+        "✓ docs check passed: {} pages, {} _meta.toml manifests, {} live demos, {} guideline warnings, {} ({:.1} KiB){api_note}",
         report.page_count,
         report.meta_count,
         report.demo_count,

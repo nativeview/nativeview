@@ -127,6 +127,8 @@ fn attach_dual_boot_rewrites_index_and_excludes_fallback_from_preloads() {
             br_bytes: Some(45000),
             integrity: Some("sha384-app".to_owned()),
         },
+        shared: None,
+        chunks: std::collections::BTreeMap::new(),
     };
 
     let dual = fallback::attach_dual_boot_to_release_manifest(

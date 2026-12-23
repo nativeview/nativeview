@@ -400,6 +400,80 @@ fn validator_catches_component_schema_and_link_errors_with_exact_lines() {
 }
 
 #[test]
+fn validator_checks_api_links_syntactically_and_against_api_index() {
+    use nativeview_mdx::{
+        ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
+        is_valid_api_route, validate_site, validate_site_with_api,
+    };
+
+    assert!(!is_valid_api_route("/api"));
+    assert!(is_valid_api_route("/api/nativeview-ui"));
+    assert!(is_valid_api_route("/api/nativeview-ui/struct.Sheet"));
+    assert!(is_valid_api_route("/api/nativeview-ui/theme/struct.Theme"));
+    assert!(!is_valid_api_route("/api/nativeview-ui/bogus.Sheet"));
+    assert!(!is_valid_api_route("/api/nativeview-ui/Sheet"));
+    assert!(!is_valid_api_route("/api/nativeview-ui/struct."));
+    assert!(!is_valid_api_route("/api/nativeview-ui//struct.Sheet"));
+
+    let mut src = SiteSource::new();
+    src.insert(
+        "guide.mdx",
+        "---\ntitle: UI\n---\n# UI\n\n\
+         [Ok](/api/nativeview-ui/struct.Sheet)\n\
+         [OkMember](/api/nativeview-ui/struct.Sheet#method.new)\n\
+         [BadKind](/api/nativeview-ui/fn.Sheet)\n\
+         [Missing](/api/nativeview-ui/struct.NoSuchWidget)\n\
+         [BadAnchor](/api/nativeview-ui/struct.Sheet#method.missing)\n\
+         [Malformed](/api/nativeview-ui/bogus.Sheet)\n",
+    );
+    let site = compile_site(&src, &CompileOptions::default());
+    let registry = ComponentRegistry::new();
+
+    // Without an ApiIndex, malformed kind slugs fail while syntactically valid API links pass.
+    let syntax_diags = validate_site(&site, &registry);
+    assert_eq!(syntax_diags.len(), 1, "syntax_diags={syntax_diags:#?}");
+    assert_eq!(syntax_diags[0].kind, DiagnosticKind::BrokenInternalLink);
+    assert!(syntax_diags[0].message.contains("bogus.Sheet"));
+
+    // With an ApiIndex, wrong item kind, missing item, and broken member anchor all fail.
+    let api = ApiIndex::new(
+        vec![ApiCrate {
+            name: "nativeview-ui".to_owned(),
+            lib_name: "nativeview_ui".to_owned(),
+            version: "0.1.0".to_owned(),
+            summary: String::new(),
+            docs: String::new(),
+            published: true,
+        }],
+        vec![ApiItem {
+            crate_idx: 0,
+            language: ApiLanguage::Rust,
+            kind: ApiItemKind::Struct,
+            name: "Sheet".to_owned(),
+            module_path: String::new(),
+            signature: "pub struct Sheet".to_owned(),
+            summary: String::new(),
+            docs: String::new(),
+            source_file: String::new(),
+            source_line: 0,
+            members: vec![ApiMember {
+                kind: ApiMemberKind::Method,
+                name: "new".to_owned(),
+                signature: "pub fn new() -> Self".to_owned(),
+                summary: String::new(),
+                docs: String::new(),
+            }],
+        }],
+    );
+    let api_diags = validate_site_with_api(&site, &registry, Some(&api));
+    assert_eq!(api_diags.len(), 4, "api_diags={api_diags:#?}");
+    assert!(api_diags.iter().any(|d| d.kind == DiagnosticKind::BrokenInternalLink && d.message.contains("fn.Sheet")));
+    assert!(api_diags.iter().any(|d| d.kind == DiagnosticKind::BrokenInternalLink && d.message.contains("NoSuchWidget")));
+    assert!(api_diags.iter().any(|d| d.kind == DiagnosticKind::BrokenAnchor && d.message.contains("method.missing")));
+    assert!(api_diags.iter().any(|d| d.kind == DiagnosticKind::BrokenInternalLink && d.message.contains("bogus.Sheet")));
+}
+
+#[test]
 fn validator_requires_child_refs_to_name_a_direct_child() {
     let mut registry = ComponentRegistry::new();
     registry.register(

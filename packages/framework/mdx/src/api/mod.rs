@@ -23,6 +23,7 @@ pub use codec::{
     ApiIndexError, api_crate_shard_path,
 };
 pub use language::ApiLanguage;
+pub use lookup::is_valid_api_route;
 pub use resolve::ResolvedApiLink;
 pub use search::ApiSearchHit;
 pub use scope::ApiScope;
