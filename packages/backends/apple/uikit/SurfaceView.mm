@@ -1,3 +1,5 @@
+#import <TargetConditionals.h>
+#if !TARGET_OS_OSX && !TARGET_OS_WATCH
 #import <nv/apple/uikit_surface_view.h>
 #import "../component/HostInternal.h"
 #import <nv/apple/component_host.h>
@@ -540,3 +542,4 @@ using nv::apple::NodeView;
 }
 
 @end
+#endif
