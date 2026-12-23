@@ -276,6 +276,7 @@ impl WebBackend {
                 rule_hashes,
                 html,
                 root_hash,
+                discovered_islands: Vec::new(),
             },
             style_tracker,
             pending_slots: state.pending_slots,

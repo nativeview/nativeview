@@ -39,6 +39,7 @@ pub fn render_chunk_loader_js_with_sri(
   const __nvPrefetched = new Map();
   __nvHost._wasmChunks = Object.assign(__nvHost._wasmChunks || {{}}, __nvChunks);
   __nvHost._wasmChunkSri = Object.assign(__nvHost._wasmChunkSri || {{}}, __nvSri);
+  __nvHost._jsChunks = __nvHost._jsChunks || {{}};
   __nvHost.isChunkLoaded = (chunkId) => __nvLoaded.has(chunkId);
   __nvHost.setPrimaryExports = (exports) => {{
     __nvHost._primaryExports = exports;
@@ -68,6 +69,11 @@ pub fn render_chunk_loader_js_with_sri(
     __nvPrefetched.set(chunkId, p);
   }};
   __nvHost.loadChunk = (chunkId) => {{
+    if (typeof WebAssembly !== "object") {{
+      const jsRel = __nvHost._jsChunks[chunkId];
+      if (!jsRel) return Promise.reject(new Error(`unknown JS split chunk: ${{chunkId}}`));
+      return import(new URL(jsRel, import.meta.url));
+    }}
     if (__nvLoaded.has(chunkId)) return Promise.resolve();
     const pending = __nvInFlight.get(chunkId);
     if (pending) return pending;

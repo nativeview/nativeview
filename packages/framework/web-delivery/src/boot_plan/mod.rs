@@ -9,6 +9,7 @@
 mod adaptive;
 mod early_start;
 mod island;
+mod island_loader;
 mod policy;
 mod url;
 
@@ -24,6 +25,7 @@ pub use self::early_start::{
     EarlyCacheMode, EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec,
 };
 pub use self::island::{IslandAssetSpec, WebHydrationMode};
+pub use self::island_loader::{IslandBootstrapOptions, render_island_bootstrap_script};
 pub use self::policy::{PreconnectOrigin, SpeculationPolicy};
 pub(crate) use self::url::normalize_origin_url;
 

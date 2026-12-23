@@ -3,7 +3,7 @@
 use core::time::Duration;
 
 use http::StatusCode;
-use nativeview_backend_web::WebBackend;
+use nativeview_backend_web::{SsrIslandMode, WebBackend};
 use nativeview_web_delivery::client_hints::ClientHintsSnapshot;
 use nativeview_web_delivery::boot_plan::{
     AdaptiveBootPolicy, DeviceTier, EarlyFetchSpec, EarlySyncSpec, PreconnectOrigin,
@@ -195,6 +195,10 @@ pub struct SsrPageOptions {
     /// [`WebHydrationMode::IslandsOnly`] or [`WebHydrationMode::Static`] skips parent app preloads
     /// and disables parent `#app` event replay automatically.
     pub hydration_mode: WebHydrationMode,
+    /// Automatic island partitioning mode for SSR HTML emission (defaults to [`SsrIslandMode::Full`]).
+    /// Setting [`SsrIslandMode::Auto`] strips hydration markers from static outer subtrees and
+    /// marks only minimal interactive island roots; [`SsrIslandMode::Static`] emits pure static HTML.
+    pub island_mode: SsrIslandMode,
     /// Optional server-side [`DeviceTier`] from HTTP Client Hints.
     pub device_tier: Option<DeviceTier>,
     /// Optional caller-configured [`AdaptiveBootPolicy`] preserved across `boot_plan` updates.
@@ -236,6 +240,7 @@ impl SsrPageOptions {
             async_boot_src: None,
             enable_event_replay: false,
             hydration_mode: WebHydrationMode::Full,
+            island_mode: SsrIslandMode::Full,
             device_tier: None,
             adaptive_boot: None,
             status: StatusCode::OK,
@@ -288,6 +293,16 @@ impl SsrPageOptions {
         }
         self.sync_manifest_preloads();
         self.refresh_early_hints_link();
+        self
+    }
+
+    /// Configures automatic island boundary discovery and static-stripped SSR HTML emission.
+    /// Selecting [`SsrIslandMode::Static`] also sets `hydration_mode` to [`WebHydrationMode::Static`].
+    pub fn with_island_mode(mut self, mode: SsrIslandMode) -> Self {
+        self.island_mode = mode;
+        if mode == SsrIslandMode::Static {
+            return self.with_hydration_mode(WebHydrationMode::Static);
+        }
         self
     }
 
