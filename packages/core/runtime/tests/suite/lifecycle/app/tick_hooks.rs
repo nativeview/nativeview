@@ -239,41 +239,6 @@ extern "C" fn record(generation: u32, event: u32) {
 /// A `cdylib` app exporting `NV_IFACE_SURFACE` plus `NV_IFACE_TICK_HOOKS`, whose hook always asks
 /// for the next frame. `RECORD` is this test binary's [`record`] (same process).
 const CDYLIB_BODY: &str = r#"
-const NV_IFACE_TICK_HOOKS: u32 = 10;
-type Slot = Option<unsafe extern "C" fn()>;
-
-#[repr(C)]
-struct NvTickHookVtable {
-    struct_size: u32,
-    priority: i32,
-    demand: Option<unsafe extern "C" fn(*mut c_void, *mut u32) -> u32>,
-    on_commit: Slot,
-    tick: Option<unsafe extern "C" fn(*mut c_void, f32, u64, *mut u32) -> u32>,
-    set_reduced_motion: Slot,
-    has_publish_overrides: Slot,
-    take_publish_dirty: Slot,
-    collect_publish_overrides: Slot,
-    on_scene_reset: Slot,
-    destroy: Option<unsafe extern "C" fn(*mut c_void)>,
-    on_layout: Slot,
-    on_scroll: Slot,
-    bind_waker: Option<unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void), *mut c_void)>,
-    set_compositor_anim_caps: Slot,
-    collect_compositor_animations: Slot,
-    on_clock: Slot,
-}
-
-#[repr(C)]
-struct NvTickHookRegistrar {
-    ctx: *mut c_void,
-    add: unsafe extern "C" fn(*mut c_void, *const NvTickHookVtable, *mut c_void) -> i32,
-}
-
-#[repr(C)]
-struct NvTickHooksApi {
-    install: unsafe extern "C" fn(*mut c_void, *const NvTickHookRegistrar),
-}
-
 fn log(event: u32) {
     let f: extern "C" fn(u32, u32) = unsafe { std::mem::transmute::<usize, extern "C" fn(u32, u32)>(RECORD) };
     f(GEN, event);
@@ -281,40 +246,28 @@ fn log(event: u32) {
 
 struct Hook(Box<u64>);
 
-unsafe extern "C" fn h_demand(_: *mut c_void, out: *mut u32) -> u32 { unsafe { *out = 0 }; 1 }
+unsafe extern "C" fn h_demand(_: *mut c_void, out: *mut u32) -> u32 { unsafe { *out = 0 }; NV_TICK_DEMAND_NEXT_FRAME }
 unsafe extern "C" fn h_tick(ctx: *mut c_void, _: f32, _: u64, out: *mut u32) -> u32 {
     let hook = unsafe { &mut *ctx.cast::<Hook>() };
     *hook.0 += 1;
     log(2);
     unsafe { *out = 0 };
-    1
+    NV_TICK_DEMAND_NEXT_FRAME
 }
 unsafe extern "C" fn h_destroy(ctx: *mut c_void) {
     drop(unsafe { Box::from_raw(ctx.cast::<Hook>()) });
     log(3);
 }
-unsafe extern "C" fn h_bind_waker(_: *mut c_void, _: unsafe extern "C" fn(*mut c_void), _: *mut c_void) { log(5); }
+unsafe extern "C" fn h_bind_waker(_: *mut c_void, _: NvTickHookWakeFn, _: *mut c_void) { log(5); }
 
 unsafe extern "C" fn install(_: *mut c_void, registrar: *const NvTickHookRegistrar) {
     let r = unsafe { &*registrar };
     let vtable = NvTickHookVtable {
-        struct_size: std::mem::size_of::<NvTickHookVtable>() as u32,
-        priority: 0,
         demand: Some(h_demand),
-        on_commit: None,
         tick: Some(h_tick),
-        set_reduced_motion: None,
-        has_publish_overrides: None,
-        take_publish_dirty: None,
-        collect_publish_overrides: None,
-        on_scene_reset: None,
         destroy: Some(h_destroy),
-        on_layout: None,
-        on_scroll: None,
         bind_waker: Some(h_bind_waker),
-        set_compositor_anim_caps: None,
-        collect_compositor_animations: None,
-        on_clock: None,
+        ..NvTickHookVtable::EMPTY
     };
     let ctx = Box::into_raw(Box::new(Hook(Box::new(0)))).cast();
     log(1);
@@ -326,7 +279,7 @@ unsafe extern "C" fn install(_: *mut c_void, registrar: *const NvTickHookRegistr
 struct App;
 unsafe extern "C" fn create(_: u32) -> *mut c_void { Box::into_raw(Box::new(App)).cast() }
 unsafe extern "C" fn destroy(h: *mut c_void) { drop(unsafe { Box::from_raw(h.cast::<App>()) }); log(4); }
-unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice { NvBufferSlice { ptr: std::ptr::null(), len: 0 } }
+unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice { NvBufferSlice::EMPTY }
 unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NvEventBatch) -> u32 { 0 }
 
 static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None };

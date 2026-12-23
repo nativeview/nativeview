@@ -15,6 +15,9 @@ nativeview-tables = { workspace = true, optional = true }
 # The `NodeStore` text reader (`text::{subtree_text, test_id_text, live_texts, TextScope}`, …).
 text = ["dep:nativeview-store", "dep:nativeview-tables"]
 
+[dev-dependencies]
+nativeview-abi = { workspace = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }
 

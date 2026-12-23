@@ -9,7 +9,7 @@ use nativeview_engine::Viewport;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{register_core_tables, Layout, Visual};
-use nativeview_test_support::loader_common::{compile_test_cdylib, TempDirGuard};
+use nativeview_test_support::loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
 
 fn encode_root_frame() -> Vec<u8> {
     register_core_tables();
@@ -37,7 +37,7 @@ fn desktop_session_hot_dylib_drives_nv_iface_tick_hooks_across_frame0_tick_and_r
 
     let src = format!(
         r#"
-        use std::ffi::c_void;
+        {SHARED_ABI_DEFS}
         use std::io::Write;
         const LOG: &str = r"{log}";
         fn log(line: &str) {{
@@ -45,53 +45,6 @@ fn desktop_session_hot_dylib_drives_nv_iface_tick_hooks_across_frame0_tick_and_r
                 let _ = writeln!(f, "{{line}}");
             }}
         }}
-        #[repr(C)] #[derive(Clone, Copy)] struct NvBufferSlice {{ ptr: *const u8, len: usize }}
-        #[repr(C)] #[derive(Clone, Copy)] struct NvEventBatch {{ events: *const c_void, count: u32, payload: *const u8, payload_len: usize }}
-        #[repr(C)] struct NvSurfaceApi {{
-            create: unsafe extern "C" fn(u32) -> *mut c_void,
-            destroy: unsafe extern "C" fn(*mut c_void),
-            render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
-            dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
-            poll_work: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
-            set_wake_callback: Option<unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void)>,
-        }}
-        #[repr(C)] struct NvPublishOverride {{
-            node_id: u32, mask: u32, background: u32, border_color: u32, border_radius: f32,
-            opacity: f32, text_color: u32, translate_x: f32, translate_y: f32, scale_x: f32,
-            scale_y: f32, rotate_deg: f32, origin_x: f32, origin_y: f32, rect_x: f32, rect_y: f32,
-            rect_width: f32, rect_height: f32, clip_x: f32, clip_y: f32, clip_width: f32,
-            clip_height: f32, clip_radius: f32, rotate_x: f32, rotate_y: f32, translate_z: f32,
-            perspective: f32, perspective_origin_x: f32, perspective_origin_y: f32,
-            transform_flags: u32, skew_x: f32, skew_y: f32,
-        }}
-        #[repr(C)] struct NvTickHookVtable {{
-            struct_size: u32,
-            priority: i32,
-            demand: Option<unsafe extern "C" fn(*mut c_void, *mut u32) -> u32>,
-            on_commit: Option<unsafe extern "C" fn(*mut c_void, *const c_void, *mut u32) -> u32>,
-            tick: Option<unsafe extern "C" fn(*mut c_void, f32, u64, *mut u32) -> u32>,
-            set_reduced_motion: Option<unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> u32>,
-            has_publish_overrides: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
-            take_publish_dirty: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
-            collect_publish_overrides: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, unsafe extern "C" fn(*mut c_void, *const NvPublishOverride), *const c_void, *const c_void)>,
-            on_scene_reset: Option<unsafe extern "C" fn(*mut c_void)>,
-            destroy: Option<unsafe extern "C" fn(*mut c_void)>,
-            on_layout: *const c_void,
-            on_scroll: *const c_void,
-            bind_waker: Option<unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void), *mut c_void)>,
-            set_compositor_anim_caps: *const c_void,
-            collect_compositor_animations: *const c_void,
-            on_clock: *const c_void,
-        }}
-        #[repr(C)] struct NvTickHookRegistrar {{
-            ctx: *mut c_void,
-            add: unsafe extern "C" fn(*mut c_void, *const NvTickHookVtable, *mut c_void) -> i32,
-        }}
-        #[repr(C)] struct NvTickHooksApi {{
-            install: unsafe extern "C" fn(*mut c_void, *const NvTickHookRegistrar),
-        }}
-        unsafe impl Sync for NvSurfaceApi {{}}
-        unsafe impl Sync for NvTickHooksApi {{}}
 
         struct AppState {{
             frame1: Vec<u8>,
@@ -118,20 +71,16 @@ fn desktop_session_hot_dylib_drives_nv_iface_tick_hooks_across_frame0_tick_and_r
         unsafe extern "C" fn hook_collect(
             ctx: *mut c_void,
             sink: *mut c_void,
-            emit: unsafe extern "C" fn(*mut c_void, *const NvPublishOverride),
-            _: *const c_void,
-            _: *const c_void,
+            emit: NvEmitPublishOverrideFn,
+            _: NvEmitResourceOverrideFn,
+            _: NvEmitSettledOverrideFn,
         ) {{
             let h = unsafe {{ &*ctx.cast::<HookCtx>() }};
             let ov = NvPublishOverride {{
-                node_id: {root_raw}u32, mask: 1 << 7, background: 0, border_color: 0,
-                border_radius: 0.0, opacity: 1.0, text_color: 0, translate_x: h.tx,
-                translate_y: 0.0, scale_x: 1.0, scale_y: 1.0, rotate_deg: 0.0, origin_x: 0.5,
-                origin_y: 0.5, rect_x: 0.0, rect_y: 0.0, rect_width: 0.0, rect_height: 0.0,
-                clip_x: 0.0, clip_y: 0.0, clip_width: 0.0, clip_height: 0.0, clip_radius: 0.0,
-                rotate_x: 0.0, rotate_y: 0.0, translate_z: 0.0, perspective: 0.0,
-                perspective_origin_x: 0.5, perspective_origin_y: 0.5, transform_flags: 0,
-                skew_x: 0.0, skew_y: 0.0,
+                node_id: {root_raw}u32,
+                mask: NV_OVERRIDE_TRANSLATE_X,
+                translate_x: h.tx,
+                ..NvPublishOverride::EMPTY
             }};
             unsafe {{ emit(sink, &raw const ov) }};
         }}
@@ -141,23 +90,13 @@ fn desktop_session_hot_dylib_drives_nv_iface_tick_hooks_across_frame0_tick_and_r
         }}
         unsafe extern "C" fn install(_: *mut c_void, reg: *const NvTickHookRegistrar) {{
             let vt = NvTickHookVtable {{
-                struct_size: std::mem::size_of::<NvTickHookVtable>() as u32,
                 priority: -90,
                 demand: Some(hook_demand),
-                on_commit: None,
                 tick: Some(hook_tick),
-                set_reduced_motion: None,
                 has_publish_overrides: Some(hook_has_ov),
-                take_publish_dirty: None,
                 collect_publish_overrides: Some(hook_collect),
-                on_scene_reset: None,
                 destroy: Some(hook_destroy),
-                on_layout: std::ptr::null(),
-                on_scroll: std::ptr::null(),
-                bind_waker: None,
-                set_compositor_anim_caps: std::ptr::null(),
-                collect_compositor_animations: std::ptr::null(),
-                on_clock: std::ptr::null(),
+                ..NvTickHookVtable::EMPTY
             }};
             let ctx = Box::into_raw(Box::new(HookCtx {{ tx: -56.0, active: true }})).cast();
             let r = unsafe {{ &*reg }};
@@ -176,7 +115,7 @@ fn desktop_session_hot_dylib_drives_nv_iface_tick_hooks_across_frame0_tick_and_r
             if st.renders == 1 {{
                 NvBufferSlice {{ ptr: st.frame1.as_ptr(), len: st.frame1.len() }}
             }} else {{
-                NvBufferSlice {{ ptr: std::ptr::null(), len: 0 }}
+                NvBufferSlice::EMPTY
             }}
         }}
         unsafe extern "C" fn dispatch(_: *mut c_void, _: NvEventBatch) -> u32 {{ 0 }}
@@ -186,8 +125,8 @@ fn desktop_session_hot_dylib_drives_nv_iface_tick_hooks_across_frame0_tick_and_r
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
             match id {{
-                8 => (&raw const SURFACE).cast(),
-                10 => (&raw const TICK_HOOKS).cast(),
+                NV_IFACE_SURFACE => (&raw const SURFACE).cast(),
+                NV_IFACE_TICK_HOOKS => (&raw const TICK_HOOKS).cast(),
                 _ => std::ptr::null(),
             }}
         }}

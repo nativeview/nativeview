@@ -29,52 +29,6 @@ fn log(line: &str) {{
     }}
 }}
 
-#[repr(C)]
-pub struct NvSurfaceToken {{ pub surface_id: u32, pub reload_gen: u32 }}
-
-#[repr(C)]
-pub struct NvDirectHostEnv {{
-    pub abi_version: u32,
-    pub struct_size: u32,
-    pub surface: NvSurfaceToken,
-    pub env_ctx: *mut c_void,
-    pub get_host_ops: *const c_void,
-    pub alloc_async_slot: *const c_void,
-    pub cancel_async_slot: *const c_void,
-    pub async_done: *const c_void,
-    pub wake: Option<unsafe extern "C" fn(*mut c_void)>,
-}}
-
-#[repr(C)]
-pub struct NvDirectHostApi {{
-    pub bind_direct_host: unsafe extern "C" fn(*mut c_void, *const NvDirectHostEnv),
-    pub dispatch_direct_completion: unsafe extern "C" fn(*mut c_void, u64, i32, *const u8, usize) -> u32,
-    pub dispatch_direct_event: unsafe extern "C" fn(*mut c_void, u32, u32, u32, *const u8, usize) -> u32,
-}}
-
-#[repr(C)]
-struct NvTickHookVtable {{
-    struct_size: u32, priority: i32,
-    demand: *const c_void, on_commit: *const c_void,
-    tick: Option<unsafe extern "C" fn(*mut c_void, f32, u64, *mut u32) -> u32>,
-    set_reduced_motion: *const c_void, has_publish_overrides: *const c_void,
-    take_publish_dirty: *const c_void, collect_publish_overrides: *const c_void,
-    on_scene_reset: *const c_void, destroy: Option<unsafe extern "C" fn(*mut c_void)>,
-    on_layout: *const c_void, on_scroll: *const c_void, bind_waker: *const c_void,
-    set_compositor_anim_caps: *const c_void, collect_compositor_animations: *const c_void,
-    on_clock: *const c_void,
-}}
-#[repr(C)]
-struct NvTickHookRegistrar {{
-    ctx: *mut c_void,
-    add: unsafe extern "C" fn(*mut c_void, *const NvTickHookVtable, *mut c_void) -> i32,
-}}
-#[repr(C)]
-struct NvTickHooksApi {{
-    install: unsafe extern "C" fn(*mut c_void, *const NvTickHookRegistrar),
-}}
-unsafe impl Sync for NvTickHooksApi {{}}
-
 struct State {{
     saved: Vec<u8>,
 }}
@@ -160,14 +114,10 @@ unsafe extern "C" fn th_destroy(ctx: *mut c_void) {{
 unsafe extern "C" fn th_install(_: *mut c_void, reg: *const NvTickHookRegistrar) {{
     log("tick_hook_install");
     let vt = NvTickHookVtable {{
-        struct_size: std::mem::size_of::<NvTickHookVtable>() as u32, priority: -90,
-        demand: std::ptr::null(), on_commit: std::ptr::null(), tick: Some(th_tick),
-        set_reduced_motion: std::ptr::null(), has_publish_overrides: std::ptr::null(),
-        take_publish_dirty: std::ptr::null(), collect_publish_overrides: std::ptr::null(),
-        on_scene_reset: std::ptr::null(), destroy: Some(th_destroy),
-        on_layout: std::ptr::null(), on_scroll: std::ptr::null(), bind_waker: std::ptr::null(),
-        set_compositor_anim_caps: std::ptr::null(), collect_compositor_animations: std::ptr::null(),
-        on_clock: std::ptr::null(),
+        priority: -90,
+        tick: Some(th_tick),
+        destroy: Some(th_destroy),
+        ..NvTickHookVtable::EMPTY
     }};
     let r = unsafe {{ &*reg }};
     let ctx = Box::into_raw(Box::new(1u8)).cast();
@@ -195,7 +145,7 @@ pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
         NV_IFACE_DEV => (&raw const DEV).cast(),
         NV_IFACE_HOST => (&raw const HOST).cast(),
         NV_IFACE_DIRECT_HOST => (&raw const DIRECT).cast(),
-        10 => (&raw const TICK_HOOKS).cast(),
+        NV_IFACE_TICK_HOOKS => (&raw const TICK_HOOKS).cast(),
         _ => std::ptr::null(),
     }}
 }}
