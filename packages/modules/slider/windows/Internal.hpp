@@ -25,10 +25,15 @@ class WinSliderComponent final : public nv::win::WinNativeViewComponent, public 
     uint32_t bg_brush_rgba = 0u;
     bool vertical_sent = false;
     bool rtl_sent = false;
+    bool fluid_sent = false;
     bool enabled_sent = true;
     int pos_sent = -1;
     bool dirty_since_commit = false;
     float last_emitted = 0.0f;
+    bool fluid_dragging = false;
+    float fluid_active_t = 0.0f;
+    float fluid_stretch_px = 0.0f;
+    float scale_sent = 1.0f;
     bool props_synced = false;
     nv::win_child::PlacementState placement;
 #endif
@@ -84,10 +89,15 @@ class WinSliderComponent final : public nv::win::WinNativeViewComponent, public 
   void erase_entry(uint32_t id);
 
 #if defined(_WIN32)
-  void create_hwnd(uint32_t node_id, Entry& e, bool vertical, bool rtl);
+  void create_hwnd(uint32_t node_id, Entry& e, bool vertical, bool rtl, bool fluid);
   void update_hwnd(Entry& e, const nv::win::PaintFrame& frame, float scale);
   void reconcile_pos(Entry& e, bool force = false) noexcept;
   bool on_scroll(WPARAM wparam, LPARAM lparam);
+  void paint_fluid_hwnd(HWND hwnd, const Entry& e) const noexcept;
+  void handle_fluid_pointer(HWND hwnd, uint32_t node_id, int px, int py);
+  void finish_fluid_drag(HWND hwnd, uint32_t node_id);
+  void step_fluid_key(HWND hwnd, uint32_t node_id, WPARAM vk);
+  static LRESULT CALLBACK fluid_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
   static LRESULT CALLBACK control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,
                                        DWORD_PTR self_ptr);
 

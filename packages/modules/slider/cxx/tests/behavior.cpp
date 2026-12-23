@@ -34,7 +34,13 @@ void test_policy_codec_and_range_math() {
   assert(policy_thumb_color().packed == static_cast<uint32_t>(NV_SLIDER_THUMB_RGBA));
   assert(policy_thumb_border_color().packed == static_cast<uint32_t>(NV_SLIDER_THUMB_BORDER_RGBA));
   assert(policy_disabled_color().packed == static_cast<uint32_t>(NV_SLIDER_DISABLED_RGBA));
-  assert(NV_SLIDER_EVENT_CHANGE == 0 && NV_SLIDER_EVENT_COMMIT == 1);
+  assert(NV_SLIDER_EVENT_CHANGE == 0 && NV_SLIDER_EVENT_COMMIT == 1 && NV_SLIDER_EVENT_STRETCH == 2);
+  assert(NV_SLIDER_STYLE_DEFAULT == 0 && NV_SLIDER_STYLE_FLUID == 1);
+  assert(policy_fluid_rest_thickness_px() == static_cast<float>(NV_SLIDER_FLUID_REST_THICKNESS_PX));
+  assert(policy_fluid_expanded_thickness_px() == static_cast<float>(NV_SLIDER_FLUID_EXPANDED_THICKNESS_PX));
+  assert(policy_fluid_stretch_limit_px() == static_cast<float>(NV_SLIDER_FLUID_STRETCH_LIMIT_PX));
+  assert(policy_fluid_icon_nudge_px() == static_cast<float>(NV_SLIDER_FLUID_ICON_NUDGE_PX));
+  assert(policy_tick_diameter_px() == static_cast<float>(NV_SLIDER_TICK_DIAMETER_PX));
 
   // IEEE-754 f32 payload codec.
   const auto dec = decode_f32_bits(encode_f32_bits(37.25f));
@@ -275,11 +281,98 @@ void test_geometry_and_scene_resolution() {
   assert(paint_state.find(6u) != nullptr && std::fabs(paint_state.find(6u)->value - 25.0f) < 1e-4f);
 }
 
+void test_fluid_geometry_stretch_neutral_and_ticks() {
+  // Rubber-band stretch: bounded in (-limit, limit), odd symmetry, 0 on NaN/0.
+  const float lim = policy_fluid_stretch_limit_px();
+  assert(rubber_band_stretch(0.0f, lim) == 0.0f);
+  assert(rubber_band_stretch(std::numeric_limits<float>::quiet_NaN(), lim) == 0.0f);
+  const float pos = rubber_band_stretch(24.0f, lim);
+  const float neg = rubber_band_stretch(-24.0f, lim);
+  assert(pos > 0.0f && pos < lim);
+  assert(std::fabs(pos + neg) < 1e-5f);
+  assert(rubber_band_stretch(100000.0f, lim) < lim);
+
+  // Tick snapping & neutral fill span.
+  assert(slider_neutral_fraction(std::nullopt, -10.0f, 10.0f) == std::nullopt);
+  const auto nf = slider_neutral_fraction(0.0f, -10.0f, 10.0f);
+  assert(nf.has_value() && std::fabs(*nf - 0.5f) < 1e-6f);
+  const auto [s_lo, s_hi] = slider_fill_span(0.25f, nf);
+  assert(std::fabs(s_lo - 0.25f) < 1e-6f && std::fabs(s_hi - 0.5f) < 1e-6f);
+  const auto [s2_lo, s2_hi] = slider_fill_span(0.75f, nf);
+  assert(std::fabs(s2_lo - 0.5f) < 1e-6f && std::fabs(s2_hi - 0.75f) < 1e-6f);
+  assert(std::fabs(slider_tick_fraction(0u, 5u) - 0.0f) < 1e-6f);
+  assert(std::fabs(slider_tick_fraction(2u, 5u) - 0.5f) < 1e-6f);
+  assert(std::fabs(slider_tick_fraction(4u, 5u) - 1.0f) < 1e-6f);
+  assert(quantize_slider_ticks(37.0f, 0.0f, 100.0f, 1.0f, 5u, true) == 25.0f);
+  assert(quantize_slider_ticks(38.0f, 0.0f, 100.0f, 1.0f, 5u, true) == 50.0f);
+  assert(quantize_slider_ticks(37.0f, 0.0f, 100.0f, 5.0f, 5u, false) == 35.0f);
+
+  // Fluid horizontal geometry: thumbless, resting vs expanded thickness, bidirectional neutral fill.
+  SliderEntry fe{};
+  fe.slider_style = NV_SLIDER_STYLE_FLUID;
+  fe.min = -50.0f;
+  fe.max = 50.0f;
+  fe.value = -25.0f;  // frac = 0.25
+  fe.neutral_value = 0.0f;  // neutral_frac = 0.5
+  fe.tick_count = 5u;
+
+  const auto g_rest = compute_slider_geometry(fe, 200.0f, 28.0f, 0.0f, 0.0f);
+  assert(g_rest.has_value() && !g_rest->draw_thumb && !g_rest->draw_thumb_border);
+  assert(g_rest->draw_inactive && g_rest->draw_fill);
+  assert(std::fabs(g_rest->inactive_h - policy_fluid_rest_thickness_px()) < 1e-4f);
+  assert(std::fabs(g_rest->inactive_x - 0.0f) < 1e-4f && std::fabs(g_rest->inactive_w - 200.0f) < 1e-4f);
+  // Fill spans [0.25, 0.5] of 200 -> [50, 100].
+  assert(std::fabs(g_rest->fill_x - 50.0f) < 1e-4f && std::fabs(g_rest->fill_w - 50.0f) < 1e-4f);
+
+  // Active press expands thickness; stretch elongates track and slightly thins cross-axis.
+  const auto g_active = compute_slider_geometry(fe, 200.0f, 28.0f, 1.0f, 0.0f);
+  assert(g_active.has_value());
+  assert(std::fabs(g_active->inactive_h - policy_fluid_expanded_thickness_px()) < 1e-4f);
+
+  const auto g_stretch_pos = compute_slider_geometry(fe, 200.0f, 28.0f, 1.0f, 8.0f);
+  assert(g_stretch_pos.has_value());
+  assert(std::fabs(g_stretch_pos->inactive_x - 0.0f) < 1e-4f);
+  assert(std::fabs(g_stretch_pos->inactive_w - 208.0f) < 1e-4f);
+  assert(g_stretch_pos->inactive_h < g_active->inactive_h);
+
+  const auto g_stretch_neg = compute_slider_geometry(fe, 200.0f, 28.0f, 1.0f, -8.0f);
+  assert(g_stretch_neg.has_value());
+  assert(std::fabs(g_stretch_neg->inactive_x - (-8.0f)) < 1e-4f);
+  assert(std::fabs(g_stretch_neg->inactive_w - 208.0f) < 1e-4f);
+
+  // Tick center stays inside capsule ends.
+  const auto [t0x, t0y] = slider_tick_center(fe, *g_rest, 0u);
+  const auto [t4x, t4y] = slider_tick_center(fe, *g_rest, 4u);
+  assert(t0x > 0.0f && t4x < 200.0f && std::fabs(t0y - 14.0f) < 1e-4f && std::fabs(t4y - 14.0f) < 1e-4f);
+
+  // Fluid vertical geometry with positive stretch (past top=max).
+  SliderEntry fv = fe;
+  fv.vertical = true;
+  const auto gv = compute_slider_geometry(fv, 28.0f, 200.0f, 1.0f, 6.0f);
+  assert(gv.has_value() && !gv->draw_thumb && gv->draw_inactive && gv->draw_fill);
+  assert(std::fabs(gv->inactive_y - (-6.0f)) < 1e-4f && std::fabs(gv->inactive_h - 206.0f) < 1e-4f);
+
+  // Fluid pointer sampling: interior value, tick snap, and edge overscroll stretch.
+  SliderResolvedState st{};
+  st.slider_style = NV_SLIDER_STYLE_FLUID;
+  st.min = 0.0f;
+  st.max = 100.0f;
+  st.tick_count = 5u;
+  st.snap_to_ticks = true;
+  const auto mid = sample_fluid_pointer(st, 74.0f, 14.0f, 200.0f, 28.0f);  // 37% -> snaps to 25
+  assert(mid.value == 25.0f && mid.stretch_px == 0.0f);
+  const auto over_lo = sample_fluid_pointer(st, -30.0f, 14.0f, 200.0f, 28.0f);
+  assert(over_lo.value == 0.0f && over_lo.stretch_px < 0.0f && over_lo.stretch_px > -lim);
+  const auto over_hi = sample_fluid_pointer(st, 230.0f, 14.0f, 200.0f, 28.0f);
+  assert(over_hi.value == 100.0f && over_hi.stretch_px > 0.0f && over_hi.stretch_px < lim);
+}
+
 }  // namespace
 
 int main() {
   test_policy_codec_and_range_math();
   test_geometry_and_scene_resolution();
+  test_fluid_geometry_stretch_neutral_and_ticks();
   std::puts("nv_slider_cxx_test: ok");
   return 0;
 }

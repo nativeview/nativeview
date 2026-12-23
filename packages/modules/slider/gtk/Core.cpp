@@ -1,4 +1,5 @@
-// `nv.slider` GTK4 `NativeViewComponent` plugin (`GtkScale` + `GtkFixed` child-deferral container).
+// `nv.slider` GTK4 `NativeViewComponent` plugin (`GtkScale` + fluid `GtkDrawingArea` + `GtkFixed` child-deferral).
+#include "Fluid.hpp"
 #include <nv/slider/gtk/component.hpp>
 
 #include <nv/gtk_component_helpers.hpp>
@@ -82,6 +83,8 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
     gulong click_released_handler = 0u;
     guint deferred_commit_idle_id = 0u;
     bool has_visual_children = false;
+    bool is_fluid = false;
+    FluidState fluid;
     bool syncing = false;
     bool in_value_changed = false;
     bool restart_pending = false;
@@ -112,7 +115,7 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
     return nv::slider::measure_slider_leaf(input, out_w, out_h);
   }
   [[nodiscard]] bool owns_press(GtkWidget* const& widget) const noexcept override {
-    return widget != nullptr && GTK_IS_SCALE(widget);
+    return widget != nullptr && (GTK_IS_SCALE(widget) || GTK_IS_DRAWING_AREA(widget));
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, GtkWidget* const&) const noexcept override {
     const Entry* e = entries_.pointer_owner(node_id);
@@ -139,9 +142,11 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
     css_.ensure_provider();
     for (auto& it : items) {
       const bool visual_kids = (host::tag_subtag(it.tag) & 1u) != 0u;
+      const bool is_fluid = !visual_kids && ((host::tag_subtag(it.tag) & 2u) != 0u);
       const auto role = static_cast<GtkAccessibleRole>((host::tag_subtag(it.tag) >> 8u) & 0xFFu);
       GtkWidget* widget =
           visual_kids ? GTK_WIDGET(g_object_new(GTK_TYPE_FIXED, "accessible-role", role, nullptr))
+          : is_fluid  ? GTK_WIDGET(g_object_new(GTK_TYPE_DRAWING_AREA, "accessible-role", role, nullptr))
                       : GTK_WIDGET(g_object_new(GTK_TYPE_SCALE, "accessible-role", role, nullptr));
 
       auto entry = std::make_unique<Entry>();
@@ -151,11 +156,26 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
       entry->id = it.id;
       entry->widget = widget;
       entry->has_visual_children = visual_kids;
+      entry->is_fluid = is_fluid;
       entry->css_class = "nv-sl-" + std::to_string(instance_id_) + "-node-" + std::to_string(it.id);
       gtk_widget_add_css_class(widget, entry->css_class.c_str());
 
       g_object_add_weak_pointer(G_OBJECT(widget), reinterpret_cast<gpointer*>(&entry->widget));
-      if (!visual_kids) {
+      if (is_fluid) {
+        FluidCallbacks cb{};
+        cb.emit_change = &on_fluid_change;
+        cb.emit_commit = &on_fluid_commit;
+        cb.emit_stretch = &on_fluid_stretch;
+        cb.get_state = [](const void* p) noexcept { return &static_cast<const Entry*>(p)->state; };
+        cb.get_widget = [](const void* p) noexcept { return static_cast<const Entry*>(p)->widget; };
+        attach_fluid_drawing_area(widget, entry->fluid, entry.get(), cb);
+
+        GtkEventController* foc = gtk_event_controller_focus_new();
+        entry->focus_ctrl = foc;
+        entry->focus_leave_handler =
+            g_signal_connect(foc, "leave", host::to_gcallback(&on_focus_leave), entry.get());
+        gtk_widget_add_controller(widget, foc);
+      } else if (!visual_kids) {
         gtk_scale_set_draw_value(GTK_SCALE(widget), FALSE);
         entry->value_changed_handler =
             g_signal_connect(widget, "value-changed", host::to_gcallback(&on_value_changed), entry.get());
@@ -258,7 +278,12 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
 
  private:
   static void reconcile_slider_state(Entry& e) noexcept {
-    if (e.has_visual_children || e.widget == nullptr || !GTK_IS_SCALE(e.widget)) return;
+    if (e.has_visual_children || e.widget == nullptr) return;
+    if (e.is_fluid) {
+      sync_fluid_a11y_and_redraw(e.widget, e.state);
+      return;
+    }
+    if (!GTK_IS_SCALE(e.widget)) return;
     GtkRange* range = GTK_RANGE(e.widget);
     const GtkOrientation want_orient = e.state.vertical ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL;
     // Vertical sliders are bottom=min, top=max regardless of RTL; horizontal sliders follow widget text direction.
@@ -285,8 +310,9 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
       gtk_range_set_range(range, eff_lo, eff_hi);
     }
     const double span = eff_hi - eff_lo;
-    const double step_inc = (std::isfinite(e.state.step) && e.state.step > 0.0f) ? static_cast<double>(e.state.step)
-                                                                                 : std::max(span * 0.01, 1e-4);
+    const float eff_step = e.state.effective_step();
+    const double step_inc = (std::isfinite(eff_step) && eff_step > 0.0f) ? static_cast<double>(eff_step)
+                                                                         : std::max(span * 0.01, 1e-4);
     const double page_inc = std::max(step_inc * 10.0, span * 0.1);
     gtk_range_set_increments(range, step_inc, page_inc);
     if (static_cast<float>(gtk_range_get_value(range)) != want_val_f) {
@@ -311,6 +337,7 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
     e.owner = nullptr;
     cancel_deferred_commit(e);
     if (e.widget != nullptr) {
+      if (e.is_fluid) detach_fluid_drawing_area(e.widget, e.fluid);
       if (e.value_changed_handler != 0u) {
         g_signal_handler_disconnect(e.widget, e.value_changed_handler);
         e.value_changed_handler = 0u;
@@ -413,9 +440,8 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
       finish();
       return;
     }
-    const auto [lo, hi] = e->state.normalized_bounds();
     const float raw = static_cast<float>(gtk_range_get_value(range));
-    const float qv = nv::slider::quantize_slider_value(raw, lo, hi, e->state.step);
+    const float qv = e->state.quantize(raw);
     const bool immediate_commit = e->pending_immediate_commit;
     e->pending_immediate_commit = false;
     e->last_emitted = qv;
@@ -462,6 +488,25 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
       commit_if_dirty(e);
     }
     return FALSE;
+  }
+
+  static void on_fluid_change(void* data, float qv) {
+    auto* e = static_cast<Entry*>(data);
+    if (e == nullptr || e->syncing || e->host == nullptr) return;
+    if (e->state.effective_disabled() || e->state.has_degenerate_range()) return;
+    e->last_emitted = qv;
+    e->dirty_since_commit = true;
+    const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
+    (void)e->host->dispatch_table_event(NV_TABLE_SLIDER_KEY, e->id, NV_SLIDER_EVENT_CHANGE, words);
+  }
+
+  static void on_fluid_commit(void* data) { commit_if_dirty(static_cast<Entry*>(data)); }
+
+  static void on_fluid_stretch(void* data, float stretch_px) {
+    auto* e = static_cast<Entry*>(data);
+    if (e == nullptr || e->host == nullptr) return;
+    const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(stretch_px), 0u, 0u, 0u, 0u, 0u};
+    (void)e->host->dispatch_table_event(NV_TABLE_SLIDER_KEY, e->id, NV_SLIDER_EVENT_STRETCH, words);
   }
 
   static void on_focus_leave(GtkEventControllerFocus*, gpointer data) { commit_if_dirty(static_cast<Entry*>(data)); }
