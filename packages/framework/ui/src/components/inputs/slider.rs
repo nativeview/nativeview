@@ -536,7 +536,11 @@ pub fn Slider(
         .child(slider_header(
             &field,
             show_value_copy,
-            move || value_text_copy.get().unwrap_or_else(|| Cow::Owned(range.get().format(current.get()))),
+            move || {
+                value_text_copy
+                    .get()
+                    .unwrap_or_else(|| Cow::Owned(range.get().format_display(current.get())))
+            },
             value_tid,
             move || resolve_slider().label.merge(label.clone()),
             move || resolve_slider().value.merge(value.clone()),
