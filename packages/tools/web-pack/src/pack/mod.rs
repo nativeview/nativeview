@@ -2,7 +2,7 @@
 
 mod wasm;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -256,6 +256,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
     let mut wasm_chunks = BTreeMap::new();
     let mut wasm_split_js_map = BTreeMap::new();
     let mut wasm_split_sri_map = BTreeMap::new();
+    let mut wasm_split_shared_deps = BTreeSet::new();
     let mut dictionaries = Vec::new();
 
     if let Some(ref wasm_src) = input.wasm {
@@ -274,6 +275,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_chunks = packed.wasm_chunks;
         wasm_split_js_map = packed.wasm_split_js_map;
         wasm_split_sri_map = packed.wasm_split_sri_map;
+        wasm_split_shared_deps = packed.wasm_split_shared_deps;
         dictionaries = packed.dictionaries;
     }
 
@@ -284,6 +286,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_rewrite: wasm_rewrite.clone(),
         wasm_split_chunks: wasm_split_js_map,
         wasm_split_chunk_sri: wasm_split_sri_map,
+        wasm_split_shared_deps,
     };
     let mut inlined_snippets = 0usize;
     let (entry_record, primary_inlined) = emit_js_asset(
@@ -304,6 +307,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_rewrite,
         wasm_split_chunks: BTreeMap::new(),
         wasm_split_chunk_sri: BTreeMap::new(),
+        wasm_split_shared_deps: BTreeSet::new(),
     };
     let mut chunk_records = Vec::new();
     for extra_js in input.entries.iter().skip(1).chain(input.chunks.iter()) {

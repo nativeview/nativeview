@@ -261,11 +261,22 @@ fn data_section_partitioning_handles_lsr_out_of_object_addend_after_code_offset_
         panic!("expected Split");
     };
 
-    // `cyan` MUST stay in Primary (shared between alpha via table_obj and beta directly)!
+    // `cyan` MUST move into `shared.wasm` (shared between alpha via table_obj and beta directly,
+    // unreachable from Primary), NOT into Primary or exclusively into beta!
+    let shared = out
+        .shared
+        .as_ref()
+        .expect("shared 'cyan' referenced via LSR out-of-object addend must move to shared.wasm");
     assert!(
-        out.primary.windows(4).any(|w| w == b"cyan"),
-        "shared 'cyan' referenced via LSR out-of-object addend must stay in Primary"
+        !out.primary.windows(4).any(|w| w == b"cyan"),
+        "shared 'cyan' must be stripped from Primary into shared.wasm"
     );
+    assert!(
+        shared.wasm.windows(4).any(|w| w == b"cyan"),
+        "shared 'cyan' must be present in shared.wasm"
+    );
+    assert!(out.chunks["alpha"].depends_on_shared);
+    assert!(out.chunks["beta"].depends_on_shared);
     // `table_obj` is exclusive to alpha; `beta_only` is exclusive to beta!
     assert_eq!(out.chunks["beta"].exclusive_data_bytes, 16);
     assert!(
@@ -275,13 +286,15 @@ fn data_section_partitioning_handles_lsr_out_of_object_addend_after_code_offset_
         "beta-exclusive rodata must be carved out of Primary"
     );
 
-    // Live Node.js check: loading ONLY `chunk_alpha` (BEFORE `chunk_beta` loads!) must read
-    // exact `"cyan"` bytes (`0x6e617963`) with zero null bytes!
+    // Live Node.js check: loading `shared.wasm` + `chunk_alpha` (BEFORE `chunk_beta` loads!) must
+    // read exact `"cyan"` bytes (`0x6e617963`) with zero null bytes!
     let tmp = tempfile::tempdir().expect("tempdir");
     let p_path = tmp.path().join("primary.wasm");
+    let s_path = tmp.path().join("shared.wasm");
     let a_path = tmp.path().join("chunk_alpha.wasm");
     let b_path = tmp.path().join("chunk_beta.wasm");
     fs::write(&p_path, &out.primary).expect("write primary");
+    fs::write(&s_path, &shared.wasm).expect("write shared");
     fs::write(&a_path, &out.chunks["alpha"].wasm).expect("write alpha");
     fs::write(&b_path, &out.chunks["beta"].wasm).expect("write beta");
 
@@ -289,13 +302,15 @@ fn data_section_partitioning_handles_lsr_out_of_object_addend_after_code_offset_
         r#"
 import fs from "node:fs";
 const {{ instance: p }} = await WebAssembly.instantiate(fs.readFileSync({p:?}), {{}});
-await WebAssembly.instantiate(fs.readFileSync({a:?}), {{ __nv_split_env: p.exports }});
+const {{ instance: s }} = await WebAssembly.instantiate(fs.readFileSync({s:?}), {{ __nv_split_env: p.exports }});
+await WebAssembly.instantiate(fs.readFileSync({a:?}), {{ __nv_split_env: p.exports, __nv_split_shared: s.exports }});
 const alphaCyan = p.exports.__nv_split_alpha() >>> 0;
-await WebAssembly.instantiate(fs.readFileSync({b:?}), {{ __nv_split_env: p.exports }});
+await WebAssembly.instantiate(fs.readFileSync({b:?}), {{ __nv_split_env: p.exports, __nv_split_shared: s.exports }});
 const betaRes = p.exports.__nv_split_beta() >>> 0;
 console.log(JSON.stringify({{ alphaCyan, betaRes }}));
 "#,
         p = p_path.to_string_lossy(),
+        s = s_path.to_string_lossy(),
         a = a_path.to_string_lossy(),
         b = b_path.to_string_lossy(),
     );

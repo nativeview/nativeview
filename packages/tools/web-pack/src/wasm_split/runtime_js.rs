@@ -1,39 +1,57 @@
 //! Emits the `document.__nvHost.{loadChunk,prefetchChunk,isChunkLoaded}` JS runtime helper
 //! injected into bundled entry modules when WASM split chunks are present.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::SPLIT_ENV_MODULE;
+use super::{SPLIT_ENV_MODULE, SPLIT_SHARED_CHUNK_ID, SPLIT_SHARED_MODULE};
 
 /// Renders the self-contained ES module snippet that installs `document.__nvHost.loadChunk`,
 /// `prefetchChunk`, and `isChunkLoaded` (with `globalThis.__nvHost` fallback for non-DOM
 /// environments such as Node.js/Workers), with no Subresource Integrity map.
 #[must_use]
 pub fn render_chunk_loader_js(chunk_filenames: &BTreeMap<String, String>) -> String {
-    render_chunk_loader_js_with_sri(chunk_filenames, &BTreeMap::new())
+    render_chunk_loader_js_full(chunk_filenames, &BTreeMap::new(), &BTreeSet::new())
 }
 
 /// Renders the self-contained ES module snippet that installs `document.__nvHost.loadChunk`,
 /// `prefetchChunk`, and `isChunkLoaded`, applying optional `sha384-` SRI digests from `chunk_sri`
 /// on every chunk `fetch()` and automatically instantiating any SSR-declared
 /// `document.__nvHost._initialChunks` before `init()` resolves.
-///
-/// `chunk_filenames` maps `chunk_id` -> sibling filename (e.g. `"chunk_alpha.a1b2c3d4e5f6.wasm"`)
-/// resolved relative to `import.meta.url`.
 #[must_use]
 pub fn render_chunk_loader_js_with_sri(
     chunk_filenames: &BTreeMap<String, String>,
     chunk_sri: &BTreeMap<String, String>,
 ) -> String {
+    render_chunk_loader_js_full(chunk_filenames, chunk_sri, &BTreeSet::new())
+}
+
+/// Renders the chunk loader JS with SRI digests and automatic lazy `shared.wasm` dependency
+/// resolution for every `chunk_id` listed in `shared_deps`.
+///
+/// - Primary routes that never touch lazy chunks never fetch `shared.wasm` (0 bytes).
+/// - Loading any chunk in `shared_deps` automatically fetches & instantiates `shared.wasm` once
+///   (with SRI and in-flight deduplication) and passes `{ __nv_split_env, __nv_split_shared }`.
+/// - Prefetching any chunk in `shared_deps` also prefetches `shared.wasm` in parallel.
+#[must_use]
+pub fn render_chunk_loader_js_full(
+    chunk_filenames: &BTreeMap<String, String>,
+    chunk_sri: &BTreeMap<String, String>,
+    shared_deps: &BTreeSet<String>,
+) -> String {
     let chunks_json =
         serde_json::to_string(chunk_filenames).unwrap_or_else(|_| "{}".to_owned());
     let sri_json = serde_json::to_string(chunk_sri).unwrap_or_else(|_| "{}".to_owned());
+    let shared_deps_vec: Vec<&String> = shared_deps.iter().collect();
+    let shared_deps_json =
+        serde_json::to_string(&shared_deps_vec).unwrap_or_else(|_| "[]".to_owned());
     format!(
         r#"const __nv_wrap_split_init = (() => {{
   const __nvSplitRoot = typeof document !== "undefined" ? document : globalThis;
   const __nvHost = (__nvSplitRoot.__nvHost = __nvSplitRoot.__nvHost || {{}});
   const __nvChunks = {chunks_json};
   const __nvSri = {sri_json};
+  const __nvSharedId = "{SPLIT_SHARED_CHUNK_ID}";
+  const __nvSharedDeps = new Set({shared_deps_json});
   const __nvLoaded = (__nvHost._loadedChunks = __nvHost._loadedChunks instanceof Set ? __nvHost._loadedChunks : new Set());
   const __nvInFlight = new Map();
   const __nvPrefetched = new Map();
@@ -52,7 +70,7 @@ pub fn render_chunk_loader_js_with_sri(
     const integrity = __nvHost._wasmChunkSri?.[chunkId];
     return integrity ? fetch(url, {{ integrity, credentials: "same-origin" }}) : fetch(url);
   }};
-  __nvHost.prefetchChunk = (chunkId) => {{
+  const __nvPrefetchOne = (chunkId) => {{
     if (__nvLoaded.has(chunkId) || __nvInFlight.has(chunkId) || __nvPrefetched.has(chunkId)) return;
     const req = __nvFetchChunk(chunkId);
     if (!req) return;
@@ -67,6 +85,12 @@ pub fn render_chunk_loader_js_with_sri(
       return null;
     }});
     __nvPrefetched.set(chunkId, p);
+  }};
+  __nvHost.prefetchChunk = (chunkId) => {{
+    if (__nvSharedDeps.has(chunkId) && __nvHost._wasmChunks[__nvSharedId]) {{
+      __nvPrefetchOne(__nvSharedId);
+    }}
+    __nvPrefetchOne(chunkId);
   }};
   __nvHost.loadChunk = (chunkId) => {{
     if (typeof WebAssembly !== "object") {{
@@ -85,8 +109,9 @@ pub fn render_chunk_loader_js_with_sri(
     if (!primary) {{
       return Promise.reject(new Error(`primary WASM module is not instantiated before loading chunk: ${{chunkId}}`));
     }}
-    const imports = {{ {SPLIT_ENV_MODULE}: primary }};
+    const needsShared = chunkId !== __nvSharedId && __nvSharedDeps.has(chunkId) && !!__nvHost._wasmChunks[__nvSharedId];
     const task = (async () => {{
+      const sharedTask = needsShared ? __nvHost.loadChunk(__nvSharedId) : null;
       let res = null;
       const prefetched = __nvPrefetched.get(chunkId);
       if (prefetched) {{
@@ -99,12 +124,22 @@ pub fn render_chunk_loader_js_with_sri(
       if (!res || !res.ok) {{
         throw new Error(`failed to fetch WASM chunk ${{chunkId}}: HTTP ${{res ? res.status : "network"}}`);
       }}
+      if (sharedTask) {{
+        await sharedTask;
+      }}
+      const imports = needsShared
+        ? {{ {SPLIT_ENV_MODULE}: primary, {SPLIT_SHARED_MODULE}: __nvHost._sharedExports }}
+        : {{ {SPLIT_ENV_MODULE}: primary }};
       const ct = res.headers?.get?.("content-type") || "";
+      let inst;
       if (typeof WebAssembly.instantiateStreaming === "function" && ct.includes("application/wasm")) {{
-        await WebAssembly.instantiateStreaming(res, imports);
+        ({{ instance: inst }} = await WebAssembly.instantiateStreaming(res, imports));
       }} else {{
         const bytes = await res.arrayBuffer();
-        await WebAssembly.instantiate(bytes, imports);
+        ({{ instance: inst }} = await WebAssembly.instantiate(bytes, imports));
+      }}
+      if (chunkId === __nvSharedId) {{
+        __nvHost._sharedExports = inst.exports;
       }}
       __nvLoaded.add(chunkId);
     }})().finally(() => {{
