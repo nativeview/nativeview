@@ -14,6 +14,7 @@ import 'package:nativeview_context_menu_dart/nativeview_context_menu_dart.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'accessory_surface.dart';
+import 'menu_items.dart';
 
 final class _BackSentinel {
   const _BackSentinel();
@@ -360,6 +361,10 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     for (var i = 0; i < accessories.length; i++) {
       final acc = accessories[i];
       final r = rects[i];
+      final target = (acc.location == NvAccessoryLocation.preview && !previewRect.isEmpty)
+          ? previewRect
+          : menuRect;
+      final resolvedEdge = nvResolveAccessoryEdge(acc.edge, target, viewport);
       final entry = OverlayEntry(
         builder: (BuildContext ctx) => Positioned(
           left: r.x,
@@ -372,6 +377,8 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
               controller: widget.controller,
               painter: _accessoryPainter,
               accessory: acc,
+              resolvedEdge: resolvedEdge,
+              isRtl: snapshot.isRtl,
             ),
           ),
         ),
@@ -402,8 +409,12 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     _activeMenuRoute = null;
     _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventWillOpen);
 
-    final stack = <({String title, List<NvContextMenuItem> items})>[
-      (title: snapshot.spec.title, items: snapshot.spec.items),
+    final stack = <({String title, List<NvContextMenuItem> items, NvMenuElementSize preferredElementSize})>[
+      (
+        title: snapshot.spec.title,
+        items: snapshot.spec.items,
+        preferredElementSize: snapshot.spec.preferredElementSize,
+      ),
     ];
     final requestedDeferred = <int>{};
     var didEmitOpen = false;
@@ -427,85 +438,21 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
           ));
         }
 
-        void appendItems(List<NvContextMenuItem> src, int depth, Set<int> visited) {
-          if (depth > nvContextMenuMaxDepth) return;
-          for (final it in src) {
-            if (it.kind == nvMenuElementSeparator) {
-              entries.add(PopupMenuDivider(height: nvContextMenuSeparatorHeight));
-            } else if (it.kind == nvMenuElementDeferred) {
-              if (visited.contains(it.id)) continue;
-              final resolved = curSnap.deferred.entries[it.id];
-              if (resolved != null) {
-                visited.add(it.id);
-                appendItems(resolved, depth + 1, visited);
-                visited.remove(it.id);
-              } else {
-                entries.add(PopupMenuItem<Object>(
-                  enabled: false,
-                  child: Text('Loading\u2026', style: TextStyle(color: subtitleColor)),
-                ));
-                if (requestedDeferred.add(it.id)) {
-                  _dispatch(controller, curSnap.nodeId, ContextMenuTable.eventDeferredRequest, it.id);
-                }
-              }
-            } else if (it.kind == nvMenuElementAction) {
-              if (it.isHidden) continue;
-              final fg = it.isDestructive ? destructiveColor : null;
-              final marker = switch (it.state) {
-                NvMenuItemState.on => '\u2713',
-                NvMenuItemState.mixed => '\u2212',
-                NvMenuItemState.off => '',
-              };
-              entries.add(PopupMenuItem<Object>(
-                value: it,
-                enabled: !it.isDisabled,
-                child: Row(
-                  children: <Widget>[
-                    SizedBox(width: 18, child: Text(marker, style: TextStyle(color: fg))),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(it.title, style: TextStyle(color: fg)),
-                          if (it.subtitle.isNotEmpty)
-                            Text(it.subtitle, style: TextStyle(fontSize: 12, color: subtitleColor)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ));
-            } else if (it.kind == nvMenuElementSubmenu) {
-              if (it.isDisplayInline) {
-                entries.add(PopupMenuDivider(height: nvContextMenuSeparatorHeight));
-                if (it.title.isNotEmpty) {
-                  entries.add(PopupMenuItem<Object>(
-                    enabled: false,
-                    height: 24,
-                    child: Text(it.title, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: subtitleColor)),
-                  ));
-                }
-                appendItems(it.children, depth + 1, visited);
-                entries.add(PopupMenuDivider(height: nvContextMenuSeparatorHeight));
-              } else {
-                final fg = it.isDestructive ? destructiveColor : null;
-                entries.add(PopupMenuItem<Object>(
-                  value: it,
-                  child: Row(
-                    children: <Widget>[
-                      const SizedBox(width: 18),
-                      Expanded(child: Text(it.title, style: TextStyle(color: fg))),
-                      Text('\u25B8', style: TextStyle(color: fg)),
-                    ],
-                  ),
-                ));
-              }
+        nvBuildPopupMenuEntries(
+          entries: entries,
+          src: level.items,
+          deferred: curSnap.deferred,
+          destructiveColor: destructiveColor,
+          subtitleColor: subtitleColor,
+          preferredElementSize: level.preferredElementSize,
+          depth: 0,
+          visited: <int>{},
+          onRequestDeferred: (int defId) {
+            if (requestedDeferred.add(defId)) {
+              _dispatch(controller, curSnap.nodeId, ContextMenuTable.eventDeferredRequest, defId);
             }
-          }
-        }
-
-        appendItems(level.items, 0, <int>{});
+          },
+        );
         if (!didEmitOpen) {
           didEmitOpen = true;
           _dispatch(controller, curSnap.nodeId, ContextMenuTable.eventDidOpen);
@@ -533,7 +480,10 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
         }
         if (chosen is NvContextMenuItem) {
           if (chosen.kind == nvMenuElementSubmenu) {
-            stack.add((title: chosen.title, items: chosen.children));
+            final nextSize = chosen.preferredElementSize != NvMenuElementSize.defaultSize
+                ? chosen.preferredElementSize
+                : level.preferredElementSize;
+            stack.add((title: chosen.title, items: chosen.children, preferredElementSize: nextSize));
             continue;
           }
           if (chosen.kind == nvMenuElementAction) {

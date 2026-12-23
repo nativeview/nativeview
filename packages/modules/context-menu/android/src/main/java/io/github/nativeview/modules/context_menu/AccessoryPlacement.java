@@ -89,6 +89,13 @@ public final class AccessoryPlacement {
         return ContextMenuModel.ACCESSORY_EDGE_TOP;
     }
 
+    /** Resolves {@code ACCESSORY_EDGE_AUTO} into {@code TOP} or {@code BOTTOM} using viewport space. */
+    public static int resolveEdge(int edge, Rect target, Rect viewport, float viewportMarginDp, float scale) {
+        final float s = (Float.isFinite(scale) && scale > 0f) ? scale : 1f;
+        final float margin = Math.max(0f, Float.isFinite(viewportMarginDp) ? viewportMarginDp : 0f) * s;
+        return resolveAutoEdge(edge, target != null ? target : new Rect(0f, 0f, 0f, 0f), viewport, margin);
+    }
+
     private static float[] alignCrossAxis(
             float targetStart,
             float targetLen,

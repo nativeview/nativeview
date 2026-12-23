@@ -224,6 +224,18 @@ NvAccessoryEdge _resolveAutoEdge(
   return NvAccessoryEdge.top;
 }
 
+/// Resolves [NvAccessoryEdge.auto] into [NvAccessoryEdge.top] or [NvAccessoryEdge.bottom].
+NvAccessoryEdge nvResolveAccessoryEdge(
+  NvAccessoryEdge edge,
+  NvAccessoryRect target,
+  NvAccessoryRect? viewport, {
+  double? viewportMargin,
+}) {
+  final margin = (viewportMargin ?? NvContextMenuPolicy.contextMenuViewportMarginPx.toDouble())
+      .clamp(0.0, double.infinity);
+  return _resolveAutoEdge(edge, target, viewport, margin);
+}
+
 (double, double) _alignCrossAxis(
   double targetStart,
   double targetLen,

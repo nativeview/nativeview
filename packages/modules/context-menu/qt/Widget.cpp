@@ -7,6 +7,7 @@
 #include <nv/context_menu/state.hpp>
 
 #include "Events.hpp"
+#include "Helpers.hpp"
 #include <nv/qt/widget.hpp>
 #include <nv/qt_component_helpers.hpp>
 
@@ -160,8 +161,12 @@ void present_widget_accessories(ContextMenuEntry& e, QWidget* anchor, QMenu* men
     w->setGeometry(0, 0, pw, ph);
     w->show();
 
-    popup->setGeometry(static_cast<int>(std::lround(r.x)), static_cast<int>(std::lround(r.y)), pw, ph);
-    popup->show();
+    const AccessoryRect& target_rect =
+        (acc.location == nv::context_menu::AccessoryLocation::Preview && !preview_rect.empty()) ? preview_rect
+                                                                                                : menu_rect;
+    const auto resolved_edge = nv::context_menu::resolve_accessory_edge(
+        acc.edge, target_rect, viewport, nv::context_menu::policy_viewport_margin_px());
+    show_accessory_popup_animated(popup, acc, r, resolved_edge, e.state.rtl);
     m.popup = popup;
     e.active_accessories.push_back(std::move(m));
   }
@@ -211,7 +216,7 @@ void populate_qmenu(const std::shared_ptr<ContextMenuEntry>& entry, QMenu* menu,
       }
       if (!it.subtitle.empty()) act->setToolTip(nv::qt::scene_string(it.subtitle));
       if (!it.icon.empty()) {
-        const QIcon ic = QIcon::fromTheme(nv::qt::scene_string(it.icon));
+        const QIcon ic = resolve_tinted_menu_icon(it.icon, it.icon_color, it.is_destructive());
         if (!ic.isNull()) act->setIcon(ic);
       }
       if (it.is_destructive()) act->setProperty("nvDestructive", true);
@@ -232,7 +237,7 @@ void populate_qmenu(const std::shared_ptr<ContextMenuEntry>& entry, QMenu* menu,
       } else {
         QMenu* sub = menu->addMenu(nv::qt::scene_string(it.title));
         if (!it.icon.empty()) {
-          const QIcon ic = QIcon::fromTheme(nv::qt::scene_string(it.icon));
+          const QIcon ic = resolve_tinted_menu_icon(it.icon, it.icon_color, it.is_destructive());
           if (!ic.isNull()) sub->setIcon(ic);
         }
         populate_qmenu(entry, sub, it.children, emit_deferred, depth + 1u, visited);

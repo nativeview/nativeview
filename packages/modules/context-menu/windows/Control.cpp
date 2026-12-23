@@ -22,6 +22,19 @@ namespace nv::context_menu_windows {
 namespace {
 
 constexpr wchar_t kAccessoryPopupClass[] = L"NvContextMenuAccessoryPopup";
+constexpr UINT_PTR kAccessoryAnimTimerId = 1u;
+
+struct AccessoryPopupData {
+  HWND host_hwnd = nullptr;
+  nv::context_menu::AccessoryTransition transition = nv::context_menu::AccessoryTransition::None;
+  ULONGLONG start_tick_ms = 0u;
+  DWORD duration_ms = 180u;
+  int start_x = 0;
+  int start_y = 0;
+  int target_x = 0;
+  int target_y = 0;
+  bool animated = false;
+};
 
 LRESULT CALLBACK accessory_popup_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
   if (msg == WM_NCCREATE) {
@@ -31,11 +44,40 @@ LRESULT CALLBACK accessory_popup_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
     return ::DefWindowProcW(hwnd, msg, wparam, lparam);
   }
+  auto* data = reinterpret_cast<AccessoryPopupData*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (msg == WM_NCDESTROY) {
+    ::KillTimer(hwnd, kAccessoryAnimTimerId);
+    delete data;
+    ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    return ::DefWindowProcW(hwnd, msg, wparam, lparam);
+  }
+  if (msg == WM_TIMER && wparam == kAccessoryAnimTimerId && data != nullptr && data->animated) {
+    const ULONGLONG now = ::GetTickCount64();
+    if (now < data->start_tick_ms) {
+      ::SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+      return 0;
+    }
+    const double elapsed = static_cast<double>(now - data->start_tick_ms);
+    const double t = std::clamp(elapsed / static_cast<double>(std::max<DWORD>(1u, data->duration_ms)), 0.0, 1.0);
+    const double inv = 1.0 - t;
+    const double eased = 1.0 - inv * inv * inv;
+    const BYTE alpha = static_cast<BYTE>(std::clamp<int>(static_cast<int>(std::lround(eased * 255.0)), 0, 255));
+    ::SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+    if (data->start_x != data->target_x || data->start_y != data->target_y) {
+      const int cx = data->start_x + static_cast<int>(std::lround((data->target_x - data->start_x) * eased));
+      const int cy = data->start_y + static_cast<int>(std::lround((data->target_y - data->start_y) * eased));
+      ::SetWindowPos(hwnd, nullptr, cx, cy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (t >= 1.0) {
+      ::KillTimer(hwnd, kAccessoryAnimTimerId);
+    }
+    return 0;
+  }
   if (msg == WM_MOUSEACTIVATE) {
     return MA_NOACTIVATE;
   }
   if (msg == WM_COMMAND || msg == WM_NOTIFY) {
-    HWND host_hwnd = reinterpret_cast<HWND>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    HWND host_hwnd = (data != nullptr) ? data->host_hwnd : nullptr;
     if (host_hwnd == nullptr || !::IsWindow(host_hwnd)) {
       host_hwnd = ::GetWindow(hwnd, GW_OWNER);
     }
@@ -96,6 +138,7 @@ void build_win32_menu(HMENU menu, const std::vector<nv::context_menu::MenuItem>&
       if (it.state == nv::context_menu::MenuItemState::On) flags |= MF_CHECKED;
       std::string label = it.title;
       if (it.state == nv::context_menu::MenuItemState::Mixed) label = "\u2212 " + label;
+      // Standard Win32 HMENU has no per-item icon tinting without MFT_OWNERDRAW; clean text fallback.
       const UINT cmd = next_cmd++;
       cmd_to_item[cmd] = it.id;
       const std::wstring wide = utf8_to_wide(label);
@@ -236,19 +279,75 @@ void WinContextMenuComponent::present_accessories(nv::win::WinNativeSyncContext&
 
     DWORD ex_style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
     if (!acc.interactive) ex_style |= WS_EX_TRANSPARENT;
+    const bool animated = acc.transition != nv::context_menu::AccessoryTransition::None;
+    if (animated) ex_style |= WS_EX_LAYERED;
     const int px = static_cast<int>(std::lround(r.x));
     const int py = static_cast<int>(std::lround(r.y));
     const int pw = std::max(1, static_cast<int>(std::lround(r.width)));
     const int ph = std::max(1, static_cast<int>(std::lround(r.height)));
 
+    int start_x = px;
+    int start_y = py;
+    if (animated) {
+      const nv::context_menu::AccessoryRect& target_rect =
+          (acc.location == nv::context_menu::AccessoryLocation::Preview && !preview_rect.empty()) ? preview_rect
+                                                                                                  : menu_rect;
+      const auto edge = nv::context_menu::resolve_accessory_edge(
+          acc.edge, target_rect, viewport, nv::context_menu::policy_viewport_margin_px(), scale);
+      const int slide_px = std::max(1, static_cast<int>(std::lround(10.0f * scale)));
+      if (acc.transition == nv::context_menu::AccessoryTransition::Slide) {
+        switch (edge) {
+          case nv::context_menu::AccessoryEdge::Bottom:
+            start_y -= slide_px;
+            break;
+          case nv::context_menu::AccessoryEdge::Leading:
+            start_x += e.state.rtl ? -slide_px : slide_px;
+            break;
+          case nv::context_menu::AccessoryEdge::Trailing:
+            start_x += e.state.rtl ? slide_px : -slide_px;
+            break;
+          case nv::context_menu::AccessoryEdge::Top:
+          case nv::context_menu::AccessoryEdge::Auto:
+          default:
+            start_y += slide_px;
+            break;
+        }
+      } else if (acc.transition == nv::context_menu::AccessoryTransition::FadeScale) {
+        start_y += std::max(1, static_cast<int>(std::lround(4.0f * scale)));
+      }
+    }
+
+    const uint32_t delay_ms =
+        std::min<uint32_t>(acc.transition_delay_ms, nv::context_menu::kMaxTransitionDelayMs);
+    auto* popup_data = new AccessoryPopupData{
+        parent,
+        acc.transition,
+        ::GetTickCount64() + static_cast<ULONGLONG>(delay_ms),
+        (acc.transition == nv::context_menu::AccessoryTransition::Fade) ? 180u : 200u,
+        start_x,
+        start_y,
+        px,
+        py,
+        animated,
+    };
+
     HWND popup = ::CreateWindowExW(ex_style, kAccessoryPopupClass, L"",
-                                   WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, px, py, pw, ph, parent, nullptr,
-                                   hinst, parent);
-    if (popup == nullptr) continue;
+                                   WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, start_x, start_y, pw, ph, parent,
+                                   nullptr, hinst, popup_data);
+    if (popup == nullptr) {
+      delete popup_data;
+      continue;
+    }
     ::SetParent(child, popup);
     ::SetWindowPos(child, nullptr, 0, 0, pw, ph, SWP_NOZORDER | SWP_NOACTIVATE);
     ::ShowWindow(child, SW_SHOWNA);
-    ::ShowWindow(popup, SW_SHOWNOACTIVATE);
+    if (animated) {
+      ::SetLayeredWindowAttributes(popup, 0, 0, LWA_ALPHA);
+      ::ShowWindow(popup, SW_SHOWNOACTIVATE);
+      ::SetTimer(popup, kAccessoryAnimTimerId, 16u, nullptr);
+    } else {
+      ::ShowWindow(popup, SW_SHOWNOACTIVATE);
+    }
     m.popup_hwnd = popup;
     active_accessories_.push_back(m);
   }

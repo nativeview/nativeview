@@ -7,6 +7,7 @@
 #include <nv/context_menu/state.hpp>
 
 #include "Events.hpp"
+#include "Helpers.hpp"
 #include <nv/qt/quick_item.hpp>
 
 #include <QContextMenuEvent>
@@ -145,10 +146,12 @@ void present_quick_accessories(const std::shared_ptr<QuickContextMenuEntry>& e, 
     const auto& r = rects[i];
     const QString text = nv_quick != nullptr ? nv_quick->nodeText(acc.node_id) : QString();
     auto* popup = new QuickAccessoryPopup(e, acc.node_id, acc.interactive, text);
-    popup->setGeometry(static_cast<int>(std::lround(r.x)), static_cast<int>(std::lround(r.y)),
-                       std::max(1, static_cast<int>(std::lround(r.width))),
-                       std::max(1, static_cast<int>(std::lround(r.height))));
-    popup->show();
+    const AccessoryRect& target_rect =
+        (acc.location == nv::context_menu::AccessoryLocation::Preview && !preview_rect.empty()) ? preview_rect
+                                                                                                : menu_rect;
+    const auto resolved_edge = nv::context_menu::resolve_accessory_edge(
+        acc.edge, target_rect, viewport, nv::context_menu::policy_viewport_margin_px());
+    show_accessory_popup_animated(popup, acc, r, resolved_edge, e->state.rtl);
     e->active_accessories.emplace_back(popup);
   }
 }
@@ -194,6 +197,12 @@ void fill_quick_qmenu(const std::shared_ptr<QuickContextMenuEntry>& entry, QMenu
         act->setCheckable(true);
         act->setChecked(true);
       }
+      if (!it.subtitle.empty()) act->setToolTip(nv::qt::scene_string(it.subtitle));
+      if (!it.icon.empty()) {
+        const QIcon ic = resolve_tinted_menu_icon(it.icon, it.icon_color, it.is_destructive());
+        if (!ic.isNull()) act->setIcon(ic);
+      }
+      if (it.is_destructive()) act->setProperty("nvDestructive", true);
       const uint32_t item_id = it.id;
       QObject::connect(act, &QAction::triggered, menu, [weak, item_id]() {
         if (const auto locked = weak.lock()) {
@@ -208,6 +217,10 @@ void fill_quick_qmenu(const std::shared_ptr<QuickContextMenuEntry>& entry, QMenu
         fill_quick_qmenu(entry, menu, it.children, emit_deferred, depth + 1u, visited);
       } else {
         QMenu* sub = menu->addMenu(nv::qt::scene_string(it.title));
+        if (!it.icon.empty()) {
+          const QIcon ic = resolve_tinted_menu_icon(it.icon, it.icon_color, it.is_destructive());
+          if (!ic.isNull()) sub->setIcon(ic);
+        }
         fill_quick_qmenu(entry, sub, it.children, emit_deferred, depth + 1u, visited);
       }
     }

@@ -326,15 +326,24 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             final FrameLayout slotContainer = new FrameLayout(st.view.getContext());
             slotContainer.addView(
                     v,
-                    new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT));
+                    new FrameLayout.LayoutParams(wPx, hPx));
             final PopupWindow pw = new PopupWindow(slotContainer, wPx, hPx, false);
+            pw.setWidth(wPx);
+            pw.setHeight(hPx);
+            pw.setAnimationStyle(0);
             pw.setTouchable(acc.interactive);
             pw.setOutsideTouchable(false);
             pw.setClippingEnabled(false);
             pw.setElevation(8f * d);
             pw.showAtLocation(st.view, Gravity.NO_GRAVITY, Math.round(r.x), Math.round(r.y));
+
+            final AccessoryPlacement.Rect targetRect =
+                    (acc.location == ContextMenuModel.ACCESSORY_LOCATION_PREVIEW && !previewRect.isEmpty())
+                            ? previewRect
+                            : menuRect;
+            final int resolvedEdge = AccessoryPlacement.resolveEdge(
+                    acc.edge, targetRect, viewport, ContextMenuModel.viewportMarginDp(), d);
+            MenuCustomizationHelper.startAccessoryTransition(slotContainer, acc, resolvedEdge, rtl, d);
 
             st.activeAccessories.add(new MountedAccessory(
                     pw,
@@ -370,6 +379,9 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             dismissActivePopup(st, false);
         }
         final PopupMenu popup = new PopupMenu(st.view.getContext(), st.view);
+        if (Build.VERSION.SDK_INT >= 29 && MenuCustomizationHelper.hasAnyIcon(st.spec.items, 0)) {
+            popup.setForceShowIcon(true);
+        }
         st.activePopup = popup;
         st.cmdToItem.clear();
         dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.WILL_OPEN, 0);
@@ -454,6 +466,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                     mi.setCheckable(true);
                     mi.setChecked(true);
                 }
+                MenuCustomizationHelper.applyMenuItemIcon(st.view.getContext(), mi, it, destructiveArgb);
             } else if (it.kind == ContextMenuModel.KIND_SUBMENU) {
                 if (it.isDisplayInline()) {
                     groupId[0]++;
@@ -461,6 +474,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                     groupId[0]++;
                 } else {
                     final SubMenu sub = menu.addSubMenu(groupId[0], Menu.NONE, Menu.NONE, it.title);
+                    MenuCustomizationHelper.applyMenuItemIcon(st.view.getContext(), sub.getItem(), it, destructiveArgb);
                     populateMenu(st, sub, it.children, destructiveArgb, nextCmd, groupId, emitDeferred, depth + 1, visited);
                 }
             }
@@ -528,6 +542,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         }
 
         void restore() {
+            slotContainer.animate().cancel();
             final boolean stillInSlot = view.getParent() == slotContainer;
             window.dismiss();
             if (!stillInSlot) {

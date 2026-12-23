@@ -1,22 +1,97 @@
-/// Live painted + interactive surface hosting one [NvContextMenuAccessory] node subtree.
+/// Live painted + interactive surface hosting one [NvContextMenuAccessory] node subtree,
+/// with entrance transitions (`none`, `fade`, `fadeScale`, `slide`) and `transitionDelayMs`.
 library;
+
+import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_context_menu_dart/nativeview_context_menu_dart.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 /// Live painted + interactive surface hosting one [NvContextMenuAccessory] node subtree.
-final class NvAccessorySurface extends StatelessWidget {
+final class NvAccessorySurface extends StatefulWidget {
   const NvAccessorySurface({
     super.key,
     required this.controller,
     required this.painter,
     required this.accessory,
+    this.resolvedEdge,
+    this.isRtl = false,
   });
 
   final NvCanvasController controller;
   final NvScenePainter painter;
   final NvContextMenuAccessory accessory;
+  final NvAccessoryEdge? resolvedEdge;
+  final bool isRtl;
+
+  @override
+  State<NvAccessorySurface> createState() => _NvAccessorySurfaceState();
+}
+
+final class _NvAccessorySurfaceState extends State<NvAccessorySurface> with SingleTickerProviderStateMixin {
+  static const Duration _fadeDuration = Duration(milliseconds: 180);
+  static const Duration _motionDuration = Duration(milliseconds: 200);
+
+  late final AnimationController _animController;
+  late final Animation<double> _curved;
+  late final Animation<double> _scaleAnim;
+  late Animation<Offset> _slideAnim;
+  Timer? _delayTimer;
+
+  Offset _slideBegin() {
+    final edge = widget.resolvedEdge ?? widget.accessory.edge;
+    return switch (edge) {
+      NvAccessoryEdge.bottom => const Offset(0.0, -0.25),
+      NvAccessoryEdge.leading => Offset(widget.isRtl ? -0.25 : 0.25, 0.0),
+      NvAccessoryEdge.trailing => Offset(widget.isRtl ? 0.25 : -0.25, 0.0),
+      NvAccessoryEdge.top || NvAccessoryEdge.auto => const Offset(0.0, 0.25),
+    };
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final tr = widget.accessory.transition;
+    _animController = AnimationController(
+      vsync: this,
+      duration: tr == NvAccessoryTransition.fade ? _fadeDuration : _motionDuration,
+    );
+    _curved = CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic);
+    _scaleAnim = Tween<double>(begin: 0.88, end: 1.0).animate(_curved);
+    _slideAnim = Tween<Offset>(begin: _slideBegin(), end: Offset.zero).animate(_curved);
+
+    if (tr == NvAccessoryTransition.none) {
+      _animController.value = 1.0;
+    } else {
+      final delayMs = widget.accessory.transitionDelayMs.clamp(0, nvContextMenuMaxTransitionDelayMs);
+      if (delayMs > 0) {
+        _delayTimer = Timer(Duration(milliseconds: delayMs), () {
+          if (mounted) _animController.forward();
+        });
+      } else {
+        _animController.forward();
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant NvAccessorySurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.resolvedEdge != widget.resolvedEdge ||
+        oldWidget.isRtl != widget.isRtl ||
+        oldWidget.accessory.edge != widget.accessory.edge) {
+      _slideAnim = Tween<Offset>(begin: _slideBegin(), end: Offset.zero).animate(_curved);
+    }
+  }
+
+  @override
+  void dispose() {
+    _delayTimer?.cancel();
+    _delayTimer = null;
+    _animController.dispose();
+    super.dispose();
+  }
 
   static int _hitSubtree(NvSceneTree tree, int index, Offset scenePoint, NvTreeWalk walk) {
     if (!walk.enter(index) || tree.isDisplayNone(index)) return 0;
@@ -34,9 +109,9 @@ final class NvAccessorySurface extends StatelessWidget {
   }
 
   void _handleTap(Offset localPosition) {
-    if (!accessory.interactive || controller.isDisposed) return;
-    final target = controller.withTree((t) {
-      final idx = t.s.indexOf(accessory.nodeId);
+    if (!widget.accessory.interactive || widget.controller.isDisposed) return;
+    final target = widget.controller.withTree((t) {
+      final idx = t.s.indexOf(widget.accessory.nodeId);
       if (idx <= 0) return 0;
       final origin = t.rectOf(idx).topLeft;
       final scenePt = origin + localPosition;
@@ -59,7 +134,7 @@ final class NvAccessorySurface extends StatelessWidget {
     });
     if (target != 0) {
       final ts = DateTime.now().microsecondsSinceEpoch;
-      controller.dispatch(<RuntimeEvent>[
+      widget.controller.dispatch(<RuntimeEvent>[
         RuntimeEvent.press(target, localPosition.dx, localPosition.dy, timestampUs: ts),
       ]);
     }
@@ -69,23 +144,37 @@ final class NvAccessorySurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
     final painted = ListenableBuilder(
-      listenable: controller,
+      listenable: widget.controller,
       builder: (BuildContext _, Widget? __) => CustomPaint(
         painter: _NvAccessorySubtreePainter(
-          controller: controller,
-          painter: painter,
-          nodeId: accessory.nodeId,
+          controller: widget.controller,
+          painter: widget.painter,
+          nodeId: widget.accessory.nodeId,
           devicePixelRatio: dpr,
         ),
         child: const SizedBox.expand(),
       ),
     );
-    if (!accessory.interactive) return painted;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapUp: (TapUpDetails d) => _handleTap(d.localPosition),
-      child: painted,
-    );
+    final interactiveChild = widget.accessory.interactive
+        ? GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (TapUpDetails d) => _handleTap(d.localPosition),
+            child: painted,
+          )
+        : painted;
+
+    return switch (widget.accessory.transition) {
+      NvAccessoryTransition.none => interactiveChild,
+      NvAccessoryTransition.fade => FadeTransition(opacity: _curved, child: interactiveChild),
+      NvAccessoryTransition.fadeScale => FadeTransition(
+          opacity: _curved,
+          child: ScaleTransition(scale: _scaleAnim, child: interactiveChild),
+        ),
+      NvAccessoryTransition.slide => FadeTransition(
+          opacity: _curved,
+          child: SlideTransition(position: _slideAnim, child: interactiveChild),
+        ),
+    };
   }
 }
 

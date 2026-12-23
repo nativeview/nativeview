@@ -84,6 +84,15 @@ namespace detail {
 
 }  // namespace detail
 
+/// Resolves `AccessoryEdge::Auto` into `Top` or `Bottom` based on available viewport space.
+[[nodiscard]] inline AccessoryEdge resolve_accessory_edge(
+    AccessoryEdge edge, const AccessoryRect& target, const AccessoryRect& viewport,
+    float viewport_margin_px = policy_viewport_margin_px(), float scale = 1.0f) noexcept {
+  const float s = (std::isfinite(scale) && scale > 0.0f) ? scale : 1.0f;
+  const float margin = std::max(0.0f, std::isfinite(viewport_margin_px) ? viewport_margin_px : 0.0f) * s;
+  return detail::resolve_auto_edge(edge, target, viewport, margin);
+}
+
 /// Estimates logical menu height in px from `items` and optional `title` using single-source policy.
 [[nodiscard]] inline float estimate_menu_height_px(std::span<const MenuItem> items,
                                                    std::string_view title = {}) noexcept {

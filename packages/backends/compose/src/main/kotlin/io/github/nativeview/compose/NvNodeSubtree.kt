@@ -14,6 +14,8 @@ fun NvNodeSubtree(
     parentVisible: Boolean = true,
     parentDisabled: Boolean = false,
     forceRootOpaque: Boolean = false,
+    widthOverrideDp: Float? = null,
+    heightOverrideDp: Float? = null,
 ) {
     val node = controller.scene[nodeId] ?: return
     NvNodeContent(
@@ -25,8 +27,8 @@ fun NvNodeSubtree(
             id = nodeId,
             x = 0f,
             y = 0f,
-            width = node.width,
-            height = node.height,
+            width = widthOverrideDp ?: node.width,
+            height = heightOverrideDp ?: node.height,
             flags = 0,
             layer = 0,
             backdropColor = 0,
