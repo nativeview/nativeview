@@ -407,6 +407,8 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
             web_engine == WebEngine::Wasm,
         )?;
         if web_engine == WebEngine::Dual {
+            let split_prefix = (!packed_manifest.wasm_chunks.is_empty())
+                .then_some(nativeview_web_pack::wasm_split::SPLIT_SYMBOL_PREFIX);
             let fb = fallback::build_js_fallback_for_app(
                 app,
                 pwa_guard.path(),
@@ -414,6 +416,7 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
                 extra_features,
                 true,
                 true,
+                split_prefix,
                 Some(&state_root),
                 log_sink,
             )?;

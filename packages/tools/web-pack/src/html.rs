@@ -27,6 +27,8 @@ static FONT_STYLE_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<style\b[^>]*\bdata-nv-fonts\b").ok());
 static INITIAL_CHUNKS_SCRIPT_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*\bdata-nv-chunks\b").ok());
+static DUAL_WASM_PRELOAD_SCRIPT_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*\bdata-nv-wasm-preload\b").ok());
 static EARLY_START_SCRIPT_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*\bdata-nv-early\b").ok());
 static SPECULATION_SCRIPT_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -66,10 +68,7 @@ pub fn render_js_fallback_boot_module(
         }
         let loader = crate::js_codegen::render_js_chunk_loader_js(&chunk_files, &chunk_sri);
         let mut preloads = String::new();
-        for rec in [Some(&fallback.shim), Some(&fallback.app), fallback.shared.as_ref()]
-            .into_iter()
-            .flatten()
-        {
+        for rec in [&fallback.shim, &fallback.app] {
             if let Some(ref sri) = rec.integrity
                 && !sri.is_empty()
             {
@@ -78,28 +77,39 @@ pub fn render_js_fallback_boot_module(
                 preloads.push_str(&format!("p(\"{u}\",\"{i}\");"));
             }
         }
+        let shared_preload = fallback
+            .shared
+            .as_ref()
+            .and_then(|rec| {
+                let sri = rec.integrity.as_deref().filter(|s| !s.is_empty())?;
+                let u = escape_js_str(&format!("./{}", asset_filename(&rec.path)));
+                let i = escape_js_str(sri);
+                Some(format!("p(\"{u}\",\"{i}\");"))
+            })
+            .unwrap_or_default();
         let app_url = escape_js_str(&format!("./{app_file}"));
-        let preload_helper = if preloads.is_empty() {
+        let preload_helper = if preloads.is_empty() && shared_preload.is_empty() {
             ""
         } else {
             "const p=(u,i)=>{if(typeof document===\"undefined\")return;const k=document.createElement(\"link\");k.rel=\"modulepreload\";k.href=new URL(u,import.meta.url).href;k.integrity=i;k.crossOrigin=\"anonymous\";document.head.appendChild(k);};"
         };
         let boot_body = format!(
-            "if(globalThis.__wbg_exports)return globalThis.__wbg_exports;\
+            "globalThis.__nvWebEngine=\"js\";\
+             if(globalThis.__wbg_exports)return globalThis.__wbg_exports;\
              const h=__nvInstallJsChunks();{preloads}\
              await import(\"{app_url}\");\
              const exp=globalThis.__rt.initWbg();\
              const initIds=h._initialChunks;\
              if(Array.isArray(initIds)&&initIds.length){{\
              const todo=initIds.filter((id)=>h._jsChunks[id]&&!h.isChunkLoaded(id));\
-             if(todo.length)await Promise.all(todo.map((id)=>h.loadChunk(id)));\
+             if(todo.length){{{shared_preload}await Promise.all(todo.map((id)=>h.loadChunk(id)));}}\
              }}return exp;"
         );
         return match wasm_entry_specifier {
             Some(wasm_spec) => {
                 let escaped_wasm = escape_js_str(wasm_spec);
                 format!(
-                    "{loader}{preload_helper}export default async function init(a){{if(typeof WebAssembly===\"object\")return(await import(\"{escaped_wasm}\")).default(a);{boot_body}}}\n"
+                    "{loader}{preload_helper}export default async function init(a){{if(typeof WebAssembly===\"object\"){{globalThis.__nvWebEngine=\"wasm\";const m=await import(\"{escaped_wasm}\");await m.default(a);return m;}}{boot_body}}}\n"
                 )
             }
             None => format!(
@@ -115,11 +125,11 @@ pub fn render_js_fallback_boot_module(
         Some(wasm_spec) => {
             let escaped_wasm = escape_js_str(wasm_spec);
             format!(
-                "{loader}export default async function init(a){{if(typeof WebAssembly===\"object\")return(await import(\"{escaped_wasm}\")).default(a);if(globalThis.__wbg_exports)return globalThis.__wbg_exports;await {shim_call};await {app_call};return globalThis.__rt.initWbg();}}\n"
+                "{loader}export default async function init(a){{if(typeof WebAssembly===\"object\"){{globalThis.__nvWebEngine=\"wasm\";const m=await import(\"{escaped_wasm}\");await m.default(a);return m;}}globalThis.__nvWebEngine=\"js\";if(globalThis.__wbg_exports)return globalThis.__wbg_exports;await {shim_call};await {app_call};return globalThis.__rt.initWbg();}}\n"
             )
         }
         None => format!(
-            "{loader}export default async function init(){{if(globalThis.__wbg_exports)return globalThis.__wbg_exports;await {shim_call};await {app_call};return globalThis.__rt.initWbg();}}\n"
+            "{loader}export default async function init(){{globalThis.__nvWebEngine=\"js\";if(globalThis.__wbg_exports)return globalThis.__wbg_exports;await {shim_call};await {app_call};return globalThis.__rt.initWbg();}}\n"
         ),
     }
 }
@@ -240,6 +250,15 @@ pub fn rewrite_standalone_html_with_plan(
         && let Some(style_tag) = manifest.font_style_tag(&plan.base_path, None)
     {
         missing_tags.push(style_tag);
+    }
+
+    if let Some(wasm_preload_tag) = plan.dual_wasm_preload_script_tag() {
+        let has_wasm_preload = DUAL_WASM_PRELOAD_SCRIPT_RE
+            .as_ref()
+            .is_some_and(|re| re.is_match(&rewritten));
+        if !has_wasm_preload {
+            missing_tags.push(wasm_preload_tag);
+        }
     }
 
     if let Some(chunks_tag) = plan.initial_chunks_script_tag() {

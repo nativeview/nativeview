@@ -90,6 +90,11 @@ pub struct JsCodegenBuildSpec {
     pub emit_sri: bool,
     /// Optional step-level `xxh64` build cache directory.
     pub cache_dir: Option<PathBuf>,
+    /// Optional dynamic ESM split symbol prefix (e.g. `Some("__nv_split_")`). When `Some`,
+    /// passes `-Cllvm-args=js-modules=esm -Cllvm-args=js-split-prefix=<prefix>` to
+    /// `rustc-codegen-js` and packs the primary module, ESM shim, optional shared chunk, and
+    /// lazy `chunk_<id>.js` modules.
+    pub split_prefix: Option<String>,
 }
 
 /// Compiles a `wasm32-unknown-unknown` `cdylib` with `rustc-codegen-js`, assembles (and in release
@@ -104,7 +109,13 @@ pub fn pack_js_fallback(spec: &JsCodegenBuildSpec) -> Result<JsFallbackAssets, P
     let paths = resolve_toolchain_paths(search_from)?;
     let dylib = ensure_backend_dylib(&paths)?;
     let sysroot = ensure_cached_sysroot(&paths, &dylib, &spec.target_dir, spec.release)?;
-    let compiled_path = compile_cdylib_to_js(spec, &paths, &dylib, &sysroot)?;
+    let compiled_path = compile_cdylib_to_js_with_split(
+        spec,
+        &paths,
+        &dylib,
+        &sysroot,
+        spec.split_prefix.as_deref(),
+    )?;
     pack_js_fallback_from_split_dir(
         &compiled_path,
         &paths.runtime_dir,

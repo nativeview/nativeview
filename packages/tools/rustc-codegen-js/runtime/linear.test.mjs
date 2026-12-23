@@ -794,3 +794,27 @@ test("chunk_slice Object-model chunk views support aliasing, overwrite, copy iso
   const recoveredBox = rt.unscale(erased, 80, null);
   assert.equal(recoveredBox, boxSlot);
 });
+
+test("_put rebinds real array elements without mutating shared &T objects in place", () => {
+  const rt = loadRuntime();
+  const a = { id: "a", val: 10 };
+  const b = { id: "b", val: 20 };
+  // Real buffer (e.g. Vec<&Entry> / sort scratch): shifting b over a must rebind the slot,
+  // leaving the saved reference to `a` untouched.
+  const buf = [b, a];
+  const saved = [buf[1]];
+  rt.copy_nonoverlapping({ buf, off: 1 }, { buf, off: 0 }, 1);
+  assert.equal(buf[1], b);
+  assert.equal(saved[0], a);
+  assert.equal(a.val, 10);
+  rt.copy_nonoverlapping({ buf, off: 0 }, { buf: saved, off: 0 }, 1);
+  assert.equal(buf[0], a);
+  assert.equal(buf[1], b);
+
+  // Boxed local (`__rt.box`): overwriting through the box still updates the local object in place.
+  const local = { id: "old", val: 1 };
+  const boxed = rt.box(local);
+  rt.copy_nonoverlapping(boxed, { buf: [{ id: "new", val: 2 }], off: 0 }, 1);
+  assert.equal(local.id, "new");
+  assert.equal(local.val, 2);
+});

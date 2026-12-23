@@ -96,6 +96,41 @@ fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
 #[test]
 fn hydration_bootstrap_script_supports_dual_and_js_only_engines() {
     let mut dual = sample_manifest();
+    let wasm_entry = std::mem::replace(
+        &mut dual.entry,
+        AssetRecord {
+            path: "assets/nativeview_docs_site.boot.cccccccccccc.js".into(),
+            hash: "cccccccccccc".into(),
+            raw_bytes: 900,
+            gz_bytes: Some(450),
+            br_bytes: Some(380),
+            integrity: Some("sha384-bootHash".into()),
+        },
+    );
+    dual.chunks.push(wasm_entry);
+    dual.wasm_chunks.insert(
+        "docs_landing".into(),
+        AssetRecord {
+            path: "assets/chunk_docs_landing.dddddddddddd.wasm".into(),
+            hash: "dddddddddddd".into(),
+            raw_bytes: 50000,
+            gz_bytes: Some(20000),
+            br_bytes: Some(15000),
+            integrity: Some("sha384-landingWasm".into()),
+        },
+    );
+    let mut js_chunks = std::collections::BTreeMap::new();
+    js_chunks.insert(
+        "docs_landing".into(),
+        AssetRecord {
+            path: "assets/chunk_docs_landing.eeeeeeeeeeee.js".into(),
+            hash: "eeeeeeeeeeee".into(),
+            raw_bytes: 60000,
+            gz_bytes: Some(18000),
+            br_bytes: Some(14000),
+            integrity: Some("sha384-landingJs".into()),
+        },
+    );
     dual.js_fallback = Some(JsFallbackAssets {
         shim: AssetRecord {
             path: "assets/shim.aaaaaaaaaaaa.js".into(),
@@ -113,36 +148,79 @@ fn hydration_bootstrap_script_supports_dual_and_js_only_engines() {
             br_bytes: Some(45000),
             integrity: Some("sha384-appHash".into()),
         },
-        shared: None,
-        chunks: std::collections::BTreeMap::new(),
+        shared: Some(AssetRecord {
+            path: "assets/shared.ffffffffffff.js".into(),
+            hash: "ffffffffffff".into(),
+            raw_bytes: 30000,
+            gz_bytes: Some(10000),
+            br_bytes: Some(8000),
+            integrity: Some("sha384-sharedHash".into()),
+        }),
+        chunks: js_chunks,
     });
 
     let dual_script =
         hydration_bootstrap_script("/nv", &dual, "", "", &RoutePreloads::default());
-    assert!(dual_script.contains("typeof WebAssembly === \"object\""), "{dual_script}");
-    assert!(dual_script.contains("await import(\"/nv/assets/nativeview_docs_site.a1b2c3d4e5f6.js\")"), "{dual_script}");
-    assert!(dual_script.contains("loadScript(\"/nv/assets/shim.aaaaaaaaaaaa.js\", \"sha384-shimHash\")"), "{dual_script}");
-    assert!(dual_script.contains("loadScript(\"/nv/assets/nativeview_docs_site.fallback.bbbbbbbbbbbb.js\", \"sha384-appHash\")"), "{dual_script}");
-    assert!(dual_script.contains("globalThis.__rt.initWbg().hydrate_docs_app"), "{dual_script}");
-    assert!(dual_script.contains("engine = \"wasm\"") && dual_script.contains("engine = \"js\""), "{dual_script}");
+    assert!(
+        dual_script.contains("import init from \"/nv/assets/nativeview_docs_site.boot.cccccccccccc.js\""),
+        "{dual_script}"
+    );
+    assert!(dual_script.contains("const mod = await init();"), "{dual_script}");
+    assert!(dual_script.contains("mod.hydrate_docs_app("), "{dual_script}");
+    assert!(dual_script.contains("globalThis.__nvWebEngine || \"wasm\""), "{dual_script}");
+    assert!(!dual_script.contains("loadScript"), "{dual_script}");
     assert_eq!(dual_script.matches("</script>").count(), 1);
 
-    // Preloads for dual mode never include shim or fallback JS.
-    let dual_preloads = docs_head_preloads("/nv", &dual, &RoutePreloads::default());
+    // Dual-mode `<head>`: static `<link>` preloads ONLY boot.js (so `--jitless` fetches 0 bytes
+    // of `.wasm`), while `<script data-nv-wasm-preload>` gates WASM + route wasm_chunks behind
+    // `typeof WebAssembly === "object"`, and `<script data-nv-chunks>` exposes initial_chunks.
+    let dual_preloads = docs_head_preloads(
+        "/nv",
+        &dual,
+        &RoutePreloads {
+            initial_chunks: &["docs_landing"],
+            ..Default::default()
+        },
+    );
+    assert!(dual_preloads.contains("rel=\"modulepreload\" href=\"/nv/assets/nativeview_docs_site.boot.cccccccccccc.js\""));
+    assert!(!dual_preloads.contains("rel=\"preload\" href=\"/nv/assets/nativeview_docs_site.112233445566.wasm\""));
+    assert!(dual_preloads.contains("<script data-nv-wasm-preload>if(typeof WebAssembly===\"object\")"));
     assert!(dual_preloads.contains("nativeview_docs_site.a1b2c3d4e5f6.js"));
     assert!(dual_preloads.contains("nativeview_docs_site.112233445566.wasm"));
+    assert!(dual_preloads.contains("chunk_docs_landing.dddddddddddd.wasm"));
+    assert!(dual_preloads.contains("<script data-nv-chunks>(document.__nvHost??={})._initialChunks=[\"docs_landing\"];</script>"));
     assert!(!dual_preloads.contains("shim.aaaaaaaaaaaa.js"));
     assert!(!dual_preloads.contains("fallback.bbbbbbbbbbbb.js"));
 
-    // JS-only mode omits WASM branch and modulepreload.
+    // JS-only mode omits WASM and preloads boot + shim + app (+ shared + route chunk when initial_chunks set).
     let mut js_only = dual;
     js_only.wasm = None;
+    js_only.chunks.clear();
+    js_only.wasm_chunks.clear();
     let js_script =
         hydration_bootstrap_script("/nv", &js_only, "", "", &RoutePreloads::default());
-    assert!(!js_script.contains("typeof WebAssembly"), "{js_script}");
-    assert!(js_script.contains("const engine = \"js\""), "{js_script}");
-    let js_preloads = docs_head_preloads("/nv", &js_only, &RoutePreloads::default());
-    assert!(!js_preloads.contains("modulepreload"), "{js_preloads}");
+    assert!(
+        js_script.contains("import init from \"/nv/assets/nativeview_docs_site.boot.cccccccccccc.js\""),
+        "{js_script}"
+    );
+    let js_preloads_no_chunks = docs_head_preloads("/nv", &js_only, &RoutePreloads::default());
+    assert!(js_preloads_no_chunks.contains("shim.aaaaaaaaaaaa.js"));
+    assert!(js_preloads_no_chunks.contains("fallback.bbbbbbbbbbbb.js"));
+    assert!(!js_preloads_no_chunks.contains("shared.ffffffffffff.js"));
+    assert!(!js_preloads_no_chunks.contains("chunk_docs_landing"));
+    assert!(!js_preloads_no_chunks.contains("data-nv-wasm-preload"));
+
+    let js_preloads_with_chunk = docs_head_preloads(
+        "/nv",
+        &js_only,
+        &RoutePreloads {
+            initial_chunks: &["docs_landing"],
+            ..Default::default()
+        },
+    );
+    assert!(js_preloads_with_chunk.contains("shared.ffffffffffff.js"));
+    assert!(js_preloads_with_chunk.contains("chunk_docs_landing.eeeeeeeeeeee.js"));
+    assert!(js_preloads_with_chunk.contains("<script data-nv-chunks>(document.__nvHost??={})._initialChunks=[\"docs_landing\"];</script>"));
 }
 
 #[test]

@@ -14,6 +14,7 @@ use nativeview_web_pack::html::{
 };
 use nativeview_web_pack::js_codegen::{JsCodegenBuildSpec, pack_js_fallback};
 use nativeview_web_pack::manifest_json::encode_asset_manifest;
+use nativeview_web_pack::wasm_split::SPLIT_SYMBOL_PREFIX;
 
 use crate::cargo_env::{AppContext, BuildProfile, LogLineSink};
 
@@ -28,6 +29,7 @@ pub(super) fn build_js_fallback_for_app(
     extra_features: &[String],
     precompress: bool,
     emit_sri: bool,
+    split_prefix: Option<&str>,
     state_root: Option<&Path>,
     log_sink: Option<&LogLineSink>,
 ) -> Result<JsFallbackAssets, String> {
@@ -64,6 +66,7 @@ pub(super) fn build_js_fallback_for_app(
         precompress,
         emit_sri,
         cache_dir: state_root.map(|r| r.join("nv-web-cache")),
+        split_prefix: split_prefix.map(str::to_owned),
     };
     pack_js_fallback(&spec).map_err(|e| format!("js-codegen fallback failed: {e}"))
 }
@@ -125,6 +128,7 @@ pub(super) fn pack_js_only_web_pwa(
         extra_features,
         is_release,
         is_release,
+        is_release.then_some(SPLIT_SYMBOL_PREFIX),
         state_root,
         log_sink,
     )?;
@@ -167,6 +171,7 @@ pub(super) fn attach_dev_dual_boot(
         extra_features,
         false,
         false,
+        None,
         None,
         log_sink,
     )?;

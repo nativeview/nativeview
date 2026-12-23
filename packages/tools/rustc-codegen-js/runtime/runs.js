@@ -139,7 +139,10 @@ globalThis.__rt.copy = (dst, src, count, clone, stride) => {
 // and is nobody's alias.
 globalThis.__rt._put = (buf, off, value) => {
   const old = buf[off];
-  if (old !== null && typeof old === "object" && value !== null && typeof value === "object") {
+  if (
+    globalThis.__rt._boxed.has(buf) &&
+    old !== null && typeof old === "object" && value !== null && typeof value === "object"
+  ) {
     globalThis.__rt.overwrite(old, value);
     return;
   }

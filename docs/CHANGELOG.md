@@ -4,6 +4,25 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Dual-Engine Dynamic ESM JS Splitting in `docs-site` & `nv build -t web` (Track 3B Integration)
+
+- **Dual-engine boot wrapper & route-scoped preloads (`packages/framework/web-delivery/src/{manifest,manifest_url,boot_plan/mod}.rs`, `packages/tools/web-pack/src/{js_codegen,html,hosting}/`, `packages/tools/cli/src/build/web_bundle/`, `examples/nativeview-docs-site/src/bin/nativeview_docs_site/{wasm_bundle,document}.rs`)**:
+  - Added `JsCodegenBuildSpec::split_prefix`, wired `SPLIT_SYMBOL_PREFIX` (`"__nv_split_"`) into `docs-site` (`--web-engine dual|js`) and `nv build -t web --web-engine dual|js`, and extended `find_split_manifest` to resolve both classic `deps/` and Cargo/flint `build/<pkg>/<hash>/out/` layouts.
+  - Unified `docs-site` Dual/JS-only boot onto `emit_js_fallback_boot_module` (`assets/<lib>.boot.<hash>.js`, `4.6 KiB` raw / `2.0 KiB` brotli with all 13 lazy chunk URLs + SHA-384 SRIs), setting `globalThis.__nvWebEngine` (`"wasm"` / `"js"`), returning the JS-wrapped module in both branches, and preloading `shared.js` only when a route mounts lazy chunks.
+  - Updated `WebBootPlan` so Dual mode gates `.wasm` / `wasm_chunks` preloads behind `<script data-nv-wasm-preload>` (`typeof WebAssembly === "object"`) — ensuring **0 bytes of `.wasm`** are fetched in Lockdown Mode (`--jitless`) and **0 bytes of JS fallback** in normal browsers — while `initial_chunks_script_tag` checks both `wasm_chunks` and `js_fallback.chunks`.
+  - Updated `clean_stale_docs_wasm_assets`, `wasm_manifest_stamp`, and `hosting::manifest_hashed_asset_paths` to cover `JsFallbackAssets::all_records()` (`shim`, `app`, `shared`, `chunks`).
+- **Compiler & runtime fixes exposed by live `--jitless` verification**:
+  - `packages/backends/web-runtime/src/host/direct.rs`: stored `Arc<Box<dyn DirectOpsEntry>>` (`Arc::new`) instead of unsized `Arc::from(Box<dyn DirectOpsEntry>)`.
+  - `packages/tools/rustc-codegen-js/backend/src/link/const_fold/interproc.rs`: guarded `zero_arg_const` `IrConst::Bool` folding on `TypeKind::Scalar(ScalarKind::Bool)` so 0-arg constructors returning 1-field `bool` structs are not folded to raw booleans.
+  - `packages/tools/rustc-codegen-js/runtime/runs.js`: guarded `__rt._put`'s in-place `overwrite` with `globalThis.__rt._boxed.has(buf)` so `copy_nonoverlapping` on real arrays (`Vec<&T>::sort_by`) rebinds slots without mutating shared `&T` objects in place.
+- **Final measured `nativeview-docs-site build --web-engine dual` sizes & live Chrome verification**:
+  - **WASM**: Primary `.wasm` `5.94 MiB` (`6,229,724 B`) raw / `2.19 MiB` (`2,300,953 B`) gz / `1.56 MiB` (`1,634,067 B`) br + WASM JS glue `142.0 KiB` raw / `34.0 KiB` br + 13 lazy `.wasm` chunks (`1.2 KiB`–`145.1 KiB` raw, `545 B`–`41.9 KiB` br).
+  - **Zero-WASM JS ESM split** (vs `17.45 MiB` raw / `4.12 MiB` gz / `3.15 MiB` br baseline): Primary JS **`9.58 MiB` (`10,047,301 B`, `-45.1%`) raw / `1.93 MiB` (`2,021,160 B`, `-53.2%`) gz / `1.35 MiB` (`1,413,306 B`, `-57.2%`) br** + ESM `shim.js` (`70.5 KiB` raw / `16.7 KiB` br) + `shared.js` (`1.29 MiB` raw / `219.4 KiB` br, fetched only when a lazy chunk loads) + 13 lazy JS ESM chunks (`40.2 KiB`–`1.34 MiB` raw, `9.9 KiB`–`190.7 KiB` br).
+  - **Normal Chrome** (`WebAssembly` enabled): `/`, `/docs/getting-started/quickstart/`, `/progress/`, `/benchmarks/` — `window.__nvWebEngine === "wasm"`, `0` bytes of JS fallback fetched, `0` hydration mismatches, `0` errors (`267–440 ms`).
+  - **Lockdown Mode Chrome (`--js-flags=--jitless`, `WebAssembly` undefined)**: `0` bytes of `.wasm` fetched; `/` (`2.54 s`, `302` adopted, `docs_landing` loaded), `/docs/getting-started/quickstart/` (`3.67 s`, `1,042` adopted, `0` lazy chunks + `0` `shared.js` fetched), `/progress/` (`11.56 s`, `2,993` adopted), `/benchmarks/` (`9.60 s`, `2,445` adopted), SPA nav across `/docs/getting-started/quickstart/` -> `/` -> `/progress/` -> `/benchmarks/` -> `/examples/` + clicking `examples-pg-tab-theme-studio` + `theme-studio-accent-cyan` (`chunk_pg_theme_studio` lazy-loaded via `document.__nvHost.loadChunk`, `aria-pressed="true"`), all with `0` mismatches and `0` errors; screenshots visually inspected.
+
+---
+
 ## Track 3A: NVE Module Splitting, `wasm-split` DataSection Partitioning & SSG-Native `docs-site`
 
 - **Unified Core Split & Lazy-Extension Contract (`packages/core/{engine,view,app}/`, `packages/framework/router/`, `packages/backends/{web,web-runtime}/`)**:

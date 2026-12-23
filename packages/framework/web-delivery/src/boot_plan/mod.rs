@@ -16,7 +16,7 @@ use nativeview_codec::json::push_string;
 
 use crate::manifest::{
     AssetManifest, contains_header_control_chars, escape_attr, format_link_target_uri,
-    format_wasm_preload_tag, resolve_asset_url,
+    format_modulepreload_tag, format_wasm_preload_tag, resolve_asset_url,
 };
 
 pub use self::adaptive::{AdaptiveBootPolicy, DeviceTier};
@@ -310,11 +310,20 @@ impl WebBootPlan {
                 if !manifest_links.is_empty() {
                     entries.push(manifest_links);
                 }
-                for chunk_id in &self.initial_chunks {
-                    if let Some(rec) = manifest.wasm_chunks.get(chunk_id)
-                        && let Some(uri) = format_link_target_uri(&self.base_path, &rec.path)
-                    {
-                        entries.push(format!("<{uri}>; rel=preload; as=fetch; crossorigin"));
+                if !manifest.is_dual_engine() {
+                    for chunk_id in &self.initial_chunks {
+                        if let Some(rec) = manifest.wasm_chunks.get(chunk_id)
+                            && let Some(uri) = format_link_target_uri(&self.base_path, &rec.path)
+                        {
+                            entries.push(format!("<{uri}>; rel=preload; as=fetch; crossorigin"));
+                        } else if manifest.wasm.is_none()
+                            && let Some(fb) = &manifest.js_fallback
+                            && fb.is_esm_split()
+                            && let Some(rec) = fb.chunks.get(chunk_id)
+                            && let Some(uri) = format_link_target_uri(&self.base_path, &rec.path)
+                        {
+                            entries.push(format!("<{uri}>; rel=modulepreload; crossorigin"));
+                        }
                     }
                 }
             } else if !self.is_constrained() {
@@ -394,15 +403,59 @@ impl WebBootPlan {
         if let Some(ref manifest) = self.manifest {
             if self.hydration_mode == WebHydrationMode::Full {
                 entries.extend(manifest.head_preload_entries(&self.base_path, !self.is_constrained()));
-                for chunk_id in &self.initial_chunks {
-                    if let Some(rec) = manifest.wasm_chunks.get(chunk_id) {
-                        let entry = format_wasm_preload_tag(
-                            &self.base_path,
-                            &rec.path,
-                            rec.integrity.as_deref(),
-                        );
-                        if !entries.iter().any(|(href, _, _)| href == &entry.0) {
-                            entries.push(entry);
+                if !manifest.is_dual_engine() {
+                    for chunk_id in &self.initial_chunks {
+                        if let Some(rec) = manifest.wasm_chunks.get(chunk_id) {
+                            let entry = format_wasm_preload_tag(
+                                &self.base_path,
+                                &rec.path,
+                                rec.integrity.as_deref(),
+                            );
+                            if !entries.iter().any(|(href, _, _)| href == &entry.0) {
+                                entries.push(entry);
+                            }
+                        } else if manifest.wasm.is_none()
+                            && let Some(fb) = &manifest.js_fallback
+                            && fb.is_esm_split()
+                            && let Some(rec) = fb.chunks.get(chunk_id)
+                        {
+                            let entry = format_modulepreload_tag(
+                                &self.base_path,
+                                &rec.path,
+                                rec.integrity.as_deref(),
+                            );
+                            if !entries.iter().any(|(href, _, _)| href == &entry.0) {
+                                entries.push(entry);
+                            }
+                        }
+                    }
+                    if manifest.wasm.is_none()
+                        && let Some(fb) = &manifest.js_fallback
+                        && fb.is_esm_split()
+                    {
+                        for rec in [&fb.shim, &fb.app] {
+                            let entry = format_modulepreload_tag(
+                                &self.base_path,
+                                &rec.path,
+                                rec.integrity.as_deref(),
+                            );
+                            if !entries.iter().any(|(href, _, _)| href == &entry.0) {
+                                entries.push(entry);
+                            }
+                        }
+                        let has_initial_js_chunk = self
+                            .initial_chunks
+                            .iter()
+                            .any(|id| fb.chunks.contains_key(id.as_str()));
+                        if has_initial_js_chunk && let Some(shared) = &fb.shared {
+                            let entry = format_modulepreload_tag(
+                                &self.base_path,
+                                &shared.path,
+                                shared.integrity.as_deref(),
+                            );
+                            if !entries.iter().any(|(href, _, _)| href == &entry.0) {
+                                entries.push(entry);
+                            }
                         }
                     }
                 }
@@ -441,7 +494,13 @@ impl WebBootPlan {
             Some(manifest) => self
                 .initial_chunks
                 .iter()
-                .filter(|id| manifest.wasm_chunks.contains_key(id.as_str()))
+                .filter(|id| {
+                    manifest.wasm_chunks.contains_key(id.as_str())
+                        || manifest
+                            .js_fallback
+                            .as_ref()
+                            .is_some_and(|fb| fb.chunks.contains_key(id.as_str()))
+                })
                 .map(String::as_str)
                 .collect(),
             None => self.initial_chunks.iter().map(String::as_str).collect(),
@@ -479,6 +538,62 @@ impl WebBootPlan {
         self.speculation.script_tag()
     }
 
+    /// Renders `<script data-nv-wasm-preload>` for dual-engine bundles (`wasm` + `js_fallback`),
+    /// injecting `modulepreload` / `.wasm` `preload` `<link>` tags at runtime ONLY when
+    /// `typeof WebAssembly === "object"` so Lockdown Mode (`--jitless`) browsers fetch 0 bytes
+    /// of `.wasm` while normal browsers still preload WASM in parallel before `<body>` parses.
+    #[must_use]
+    pub fn dual_wasm_preload_script_tag(&self) -> Option<String> {
+        if self.hydration_mode != WebHydrationMode::Full {
+            return None;
+        }
+        let manifest = self.manifest.as_ref()?;
+        if !manifest.is_dual_engine() {
+            return None;
+        }
+        let mut items = String::from("[");
+        let mut count = 0usize;
+        let mut push_item = |rel: &str, path: &str, integrity: Option<&str>| {
+            let href = resolve_asset_url(&self.base_path, path);
+            if count > 0 {
+                items.push(',');
+            }
+            items.push('[');
+            push_string(&mut items, rel);
+            items.push(',');
+            push_string(&mut items, &href);
+            if let Some(sri) = integrity
+                && !sri.is_empty()
+            {
+                items.push(',');
+                push_string(&mut items, sri);
+            }
+            items.push(']');
+            count += 1;
+        };
+        if !self.is_constrained() {
+            for chunk in &manifest.chunks {
+                push_item("modulepreload", &chunk.path, chunk.integrity.as_deref());
+            }
+        }
+        if let Some(wasm) = &manifest.wasm {
+            push_item("preload", &wasm.path, wasm.integrity.as_deref());
+        }
+        for chunk_id in &self.initial_chunks {
+            if let Some(rec) = manifest.wasm_chunks.get(chunk_id) {
+                push_item("preload", &rec.path, rec.integrity.as_deref());
+            }
+        }
+        items.push(']');
+        if count == 0 {
+            return None;
+        }
+        let safe = escape_script_json(&items);
+        Some(format!(
+            "<script data-nv-wasm-preload>if(typeof WebAssembly===\"object\")for(const [r,h,i] of {safe}){{const k=document.createElement(\"link\");k.rel=r;k.href=h;if(r===\"preload\")k.as=\"fetch\";if(i)k.integrity=i;k.crossOrigin=\"anonymous\";document.head.appendChild(k);}}</script>"
+        ))
+    }
+
     /// Renders all `<head>` boot tags (`preconnect`, `modulepreload`, `.wasm` `preload`,
     /// `<script data-nv-early>`, and `<script type="speculationrules">`) separated by newlines.
     #[must_use]
@@ -488,6 +603,9 @@ impl WebBootPlan {
             .into_iter()
             .map(|(_, _, tag)| tag)
             .collect();
+        if let Some(wasm_preload) = self.dual_wasm_preload_script_tag() {
+            lines.push(wasm_preload);
+        }
         if let Some(chunks) = self.initial_chunks_script_tag() {
             lines.push(chunks);
         }

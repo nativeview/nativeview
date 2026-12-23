@@ -35,8 +35,8 @@ pub struct JsSplitManifest {
 }
 
 /// Locates `<stem>.split-manifest.json` beside `compiled_primary_path`, falling back to Cargo's
-/// `deps/<stem>-*.split-manifest.json` directory (since Cargo hardlinks only the primary `.wasm`
-/// artifact out of `deps/`).
+/// `deps/<stem>-*.split-manifest.json` and `build/<pkg>/<hash>/out/<stem>.split-manifest.json`
+/// layouts (since Cargo hardlinks only the primary `.wasm` artifact out of its build subdir).
 pub fn find_split_manifest(compiled_primary_path: &Path) -> Option<(PathBuf, JsSplitManifest)> {
     let stem = compiled_primary_path.file_stem()?.to_str()?;
     let direct = compiled_primary_path.with_file_name(format!("{stem}.split-manifest.json"));
@@ -47,33 +47,59 @@ pub fn find_split_manifest(compiled_primary_path: &Path) -> Option<(PathBuf, JsS
     }
 
     let parent = compiled_primary_path.parent()?;
-    let deps_dir = parent.join("deps");
-    if !deps_dir.is_dir() {
-        return None;
-    }
     let primary_len = fs::metadata(compiled_primary_path).ok()?.len();
-    let prefix = format!("{stem}-");
     let mut best: Option<(std::time::SystemTime, PathBuf, JsSplitManifest)> = None;
-    for entry in fs::read_dir(&deps_dir).ok()?.flatten() {
-        let path = entry.path();
-        let Some(fname) = path.file_name().and_then(|n| n.to_str()) else { continue };
-        let Some(stem_with_hash) = fname.strip_suffix(".split-manifest.json") else { continue };
-        if !stem_with_hash.starts_with(&prefix) {
-            continue;
-        }
-        let companion_wasm = deps_dir.join(format!("{stem_with_hash}.wasm"));
+    let mut consider = |manifest_path: PathBuf, companion_wasm: PathBuf| {
         if fs::metadata(&companion_wasm).ok().map(|m| m.len()) != Some(primary_len) {
-            continue;
+            return;
         }
-        let Ok(raw) = fs::read_to_string(&path) else { continue };
-        let Ok(manifest) = serde_json::from_str::<JsSplitManifest>(&raw) else { continue };
-        let mtime = fs::metadata(&path)
+        let Ok(raw) = fs::read_to_string(&manifest_path) else { return };
+        let Ok(manifest) = serde_json::from_str::<JsSplitManifest>(&raw) else { return };
+        let mtime = fs::metadata(&manifest_path)
             .and_then(|m| m.modified())
             .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
         if best.as_ref().is_none_or(|(prev, _, _)| mtime >= *prev) {
-            best = Some((mtime, path, manifest));
+            best = Some((mtime, manifest_path, manifest));
+        }
+    };
+
+    let deps_dir = parent.join("deps");
+    if deps_dir.is_dir() {
+        let prefix = format!("{stem}-");
+        if let Ok(entries) = fs::read_dir(&deps_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(fname) = path.file_name().and_then(|n| n.to_str()) else { continue };
+                let Some(stem_with_hash) = fname.strip_suffix(".split-manifest.json") else {
+                    continue;
+                };
+                if !stem_with_hash.starts_with(&prefix) {
+                    continue;
+                }
+                let companion_wasm = deps_dir.join(format!("{stem_with_hash}.wasm"));
+                consider(path, companion_wasm);
+            }
         }
     }
+
+    let build_dir = parent.join("build");
+    if build_dir.is_dir() {
+        let manifest_name = format!("{stem}.split-manifest.json");
+        let wasm_name = format!("{stem}.wasm");
+        if let Ok(pkgs) = fs::read_dir(&build_dir) {
+            for pkg_entry in pkgs.flatten() {
+                let Ok(hashes) = fs::read_dir(pkg_entry.path()) else { continue };
+                for hash_entry in hashes.flatten() {
+                    let out_dir = hash_entry.path().join("out");
+                    let manifest_path = out_dir.join(&manifest_name);
+                    if manifest_path.is_file() {
+                        consider(manifest_path, out_dir.join(&wasm_name));
+                    }
+                }
+            }
+        }
+    }
+
     best.map(|(_, path, manifest)| (path, manifest))
 }
 

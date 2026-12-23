@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ir::body::*;
+use crate::ir::types::{ScalarKind, TypeKind};
 use crate::ir::TypeTable;
 use crate::item::{ItemKind, JsName, LinkItem};
 
@@ -481,7 +482,12 @@ fn eval_pure_const_return(ir_fn: &IrFn, types: &TypeTable) -> Option<ConstReturn
             IrTerm::Goto(next) => bb = *next as usize,
             IrTerm::Return => {
                 let val = env.get(&0)?.clone();
-                let zero_arg_const = if ir_fn.arg_count == 0 {
+                let is_scalar_bool = ir_fn
+                    .locals
+                    .first()
+                    .and_then(|l| types.get(l.ty))
+                    .is_some_and(|i| matches!(i.kind, TypeKind::Scalar(ScalarKind::Bool)));
+                let zero_arg_const = if ir_fn.arg_count == 0 && is_scalar_bool {
                     match &val {
                         ConstVal::Bool(b) => Some(IrConst::Bool(*b)),
                         _ => None,

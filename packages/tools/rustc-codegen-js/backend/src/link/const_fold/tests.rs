@@ -415,3 +415,114 @@ fn does_not_fold_escaped_witness_passed_to_unknown_fn() {
     assert!(reachable.contains(&esc_static), "escaped static must not be folded");
     assert!(reachable.contains(&sub), "branch guarded by escaped static must stay live");
 }
+
+#[test]
+fn single_bool_field_struct_constructor_is_not_folded_to_raw_bool() {
+    let mut types = TypeTable::default();
+    let unit_ty = TypeId(1);
+    let bool_ty = TypeId(2);
+    let struct_ty = TypeId(3);
+    types.insert(
+        unit_ty,
+        TypeInfo {
+            size: 0,
+            align: 1,
+            is_sized: true,
+            is_zst: true,
+            is_indirect_js: false,
+            kind: TypeKind::Zst,
+        },
+    );
+    types.insert(
+        bool_ty,
+        TypeInfo {
+            size: 1,
+            align: 1,
+            is_sized: true,
+            is_zst: false,
+            is_indirect_js: false,
+            kind: TypeKind::Scalar(ScalarKind::Bool),
+        },
+    );
+    types.insert(
+        struct_ty,
+        TypeInfo {
+            size: 1,
+            align: 1,
+            is_sized: true,
+            is_zst: false,
+            is_indirect_js: false,
+            kind: TypeKind::Struct {
+                fields: vec![FieldLayout { name: "flag".into(), ty: bool_ty, offset: 0 }],
+                transparent_field: None,
+                unsized_tail: None,
+            },
+        },
+    );
+
+    let ctor = JsName::new("make_flag".into());
+    let ctor_fn = IrFn {
+        locals: vec![local("_0", struct_ty)],
+        arg_count: 0,
+        tracks_caller: false,
+        blocks: vec![IrBlock {
+            stmts: vec![IrStmt::Assign {
+                place: IrPlace { local: 0, projections: vec![] },
+                rvalue: IrRvalue::Aggregate {
+                    kind: IrAggregateKind::Struct,
+                    operands: vec![IrOperand::Const(IrConst::Bool(false))],
+                    ty: struct_ty,
+                },
+            }],
+            term: IrTerm::Return,
+        }],
+    };
+    let entry_fn = IrFn {
+        locals: vec![local("_0", unit_ty), local("_1", struct_ty)],
+        arg_count: 0,
+        tracks_caller: false,
+        blocks: vec![
+            IrBlock {
+                stmts: vec![],
+                term: IrTerm::Call {
+                    callee: IrCallee::Direct(ctor.clone()),
+                    is_rust_call: false,
+                    args: vec![],
+                    dest: IrPlace { local: 1, projections: vec![] },
+                    target: Some(1),
+                    caller_loc: None,
+                },
+            },
+            IrBlock { stmts: vec![], term: IrTerm::Return },
+        ],
+    };
+
+    let mut table = BTreeMap::new();
+    table.insert(
+        ctor.clone(),
+        make_item(ctor.as_str(), ItemKind::Fn, IrItem::Fn(ctor_fn), &[], Linkage::internal()),
+    );
+    table.insert(
+        JsName::new("entry".into()),
+        make_item(
+            "entry",
+            ItemKind::Fn,
+            IrItem::Fn(entry_fn),
+            &[ctor.as_str()],
+            Linkage::exported("entry".into()),
+        ),
+    );
+
+    let roots = vec![JsName::new("entry".into())];
+    let (mut reachable, mut parents) = super::super::graph::reach_from(&table, &roots);
+    let _ = fold_program(&mut table, &types, &mut reachable, &mut parents, |tbl, _, r, p| {
+        let (r2, p2) = super::super::graph::reach_from(tbl, &roots);
+        *r = r2;
+        *p = p2;
+    });
+
+    assert!(
+        reachable.contains(&ctor),
+        "0-arg constructor returning a non-transparent 1-field bool struct must NOT be folded to raw IrConst::Bool"
+    );
+}

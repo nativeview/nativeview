@@ -151,14 +151,10 @@ pub(crate) fn docs_head_preloads(
     wasm_manifest: &AssetManifest,
     preloads: &RoutePreloads<'_>,
 ) -> String {
-    let mut out = if wasm_manifest.wasm.is_none() && wasm_manifest.js_fallback.is_some() {
-        String::new()
-    } else {
-        WebBootPlan::from_manifest(wasm_manifest, base_path)
-            .with_initial_chunks(preloads.initial_chunks)
-            .with_speculation(SpeculationPolicy::Disabled)
-            .head_html()
-    };
+    let mut out = WebBootPlan::from_manifest(wasm_manifest, base_path)
+        .with_initial_chunks(preloads.initial_chunks)
+        .with_speculation(SpeculationPolicy::Disabled)
+        .head_html();
     if let Some(nav) = preloads.nav_manifest {
         push_fetch_preload(&mut out, base_path, nav);
     }
@@ -397,52 +393,18 @@ pub(crate) fn hydration_bootstrap_script(
     let hydrate_args = format!(
         "\"app\", \"{escaped_base}\", \"{escaped_srcs}\", \"{escaped_data_srcs}\", {nav_arg}, {page_arg}, {prog_arg}, {bench_arg}, {api_arg}, {shard_arg}"
     );
-    if let Some(fb) = &wasm_manifest.js_fallback {
-        let shim_url = escape_inline_js_string(&resolve_asset_url(base_path, &fb.shim.path));
-        let shim_sri = escape_inline_js_string(fb.shim.integrity.as_deref().unwrap_or(""));
-        let app_url = escape_inline_js_string(&resolve_asset_url(base_path, &fb.app.path));
-        let app_sri = escape_inline_js_string(fb.app.integrity.as_deref().unwrap_or(""));
-        let load_engine = if wasm_manifest.wasm.is_some() {
-            format!(
-                "             let hydrate, engine;\n\
-                 if (typeof WebAssembly === \"object\") {{\n\
-                   const m = await import(\"{escaped_entry}\");\n\
-                   await m.default();\n\
-                   hydrate = m.hydrate_docs_app;\n\
-                   engine = \"wasm\";\n\
-                 }} else {{\n\
-                   await loadScript(\"{shim_url}\", \"{shim_sri}\");\n\
-                   await loadScript(\"{app_url}\", \"{app_sri}\");\n\
-                   hydrate = globalThis.__rt.initWbg().hydrate_docs_app;\n\
-                   engine = \"js\";\n\
-                 }}\n"
-            )
-        } else {
-            format!(
-                "             await loadScript(\"{shim_url}\", \"{shim_sri}\");\n\
-                 await loadScript(\"{app_url}\", \"{app_sri}\");\n\
-                 const hydrate = globalThis.__rt.initWbg().hydrate_docs_app;\n\
-                 const engine = \"js\";\n"
-            )
-        };
+    if wasm_manifest.js_fallback.is_some() {
         return format!(
             "<script type=\"module\">\n\
-             const loadScript = (src, sri) => new Promise((resolve, reject) => {{\n\
-               const s = document.createElement(\"script\");\n\
-               s.src = src;\n\
-               if (sri) {{ s.integrity = sri; s.crossOrigin = \"anonymous\"; }}\n\
-               s.onload = resolve;\n\
-               s.onerror = reject;\n\
-               document.head.appendChild(s);\n\
-             }});\n\
+             import init from \"{escaped_entry}\";\n\
              (async () => {{\n\
                try {{\n\
 {fetch_stmts}\
-{load_engine}\
+                 const mod = await init();\n\
                  while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
-                 const controller = hydrate({hydrate_args});\n\
+                 const controller = mod.hydrate_docs_app({hydrate_args});\n\
                  window.__NV_DOCS__ = controller;\n\
-                 window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ engine, adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
+                 window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ engine: globalThis.__nvWebEngine || \"wasm\", adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
                }} catch (err) {{\n\
                  console.error(\"[nativeview-docs] hydration failed:\", err);\n\
                  window.__NV_DOCS_ERROR__ = String(err);\n\

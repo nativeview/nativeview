@@ -121,7 +121,7 @@ pub struct WebDirectState {
     surface: SurfaceToken,
     active: AtomicBool,
     teardown_notified: AtomicBool,
-    ops: Mutex<Vec<Arc<dyn DirectOpsEntry>>>,
+    ops: Mutex<Vec<Arc<Box<dyn DirectOpsEntry>>>>,
     guards: Mutex<Vec<Box<dyn core::any::Any + Send + Sync>>>,
     queues: Mutex<WebDirectQueues>,
 }
@@ -143,7 +143,7 @@ impl WebDirectState {
             surface,
             active: AtomicBool::new(true),
             teardown_notified: AtomicBool::new(false),
-            ops: Mutex::new(ops.into_iter().map(Arc::from).collect()),
+            ops: Mutex::new(ops.into_iter().map(Arc::new).collect()),
             guards: Mutex::new(Vec::new()),
             queues: Mutex::new(WebDirectQueues {
                 completions: VecDeque::with_capacity(16),
@@ -181,7 +181,7 @@ impl WebDirectState {
 
     /// Lazily appends one or more Direct-FFI ops tables (for example, when a split chunk mounts).
     pub fn register_ops(&self, extra: impl IntoIterator<Item = Box<dyn DirectOpsEntry>>) {
-        let items: Vec<Arc<dyn DirectOpsEntry>> = extra.into_iter().map(Arc::from).collect();
+        let items: Vec<Arc<Box<dyn DirectOpsEntry>>> = extra.into_iter().map(Arc::new).collect();
         if items.is_empty() {
             return;
         }
@@ -347,7 +347,7 @@ impl WebDirectState {
     /// Invokes every registered `surface_scoped = true` ops teardown callback at most once.
     pub fn notify_surface_teardown(&self) {
         if !self.teardown_notified.swap(true, Ordering::AcqRel) {
-            let entries: Vec<Arc<dyn DirectOpsEntry>> = lock_unpoisoned(&self.ops).clone();
+            let entries: Vec<Arc<Box<dyn DirectOpsEntry>>> = lock_unpoisoned(&self.ops).clone();
             for entry in &entries {
                 entry.notify_teardown(self.surface);
             }
