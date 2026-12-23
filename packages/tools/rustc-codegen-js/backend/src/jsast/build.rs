@@ -37,11 +37,6 @@ pub fn id(name: impl Into<String>) -> Expr {
     Expr::Ident(name.into())
 }
 
-/// Verbatim JavaScript in expression position.
-pub fn raw_expr(text: impl Into<String>) -> Expr {
-    Expr::Raw(text.into())
-}
-
 /// `obj.name`, with a property read out of an object literal folded away.
 ///
 /// `{ buf: xs, off: 0 }.buf` is `xs`. The fold exists for the pointer model: a `&mut` to a local
@@ -87,7 +82,7 @@ pub(super) fn fold_property(entries: &[(String, Expr)], name: &str) -> Option<Ex
 
 /// Whether an expression can be dropped without changing what the program does.
 ///
-/// Deliberately narrow: anything that calls, assigns or is verbatim text is kept.
+/// Deliberately narrow: anything that calls or assigns is kept.
 pub(super) fn is_droppable(expr: &Expr) -> bool {
     match expr {
         Expr::Num(_)
@@ -107,8 +102,7 @@ pub(super) fn is_droppable(expr: &Expr) -> bool {
         Expr::Object(entries) => entries.iter().all(|(_, value)| is_droppable(value)),
         Expr::Call(..)
         | Expr::New(..)
-        | Expr::Assign(..)
-        | Expr::Raw(_) => false,
+        | Expr::Assign(..) => false,
     }
 }
 

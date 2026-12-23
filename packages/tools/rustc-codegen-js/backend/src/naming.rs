@@ -492,16 +492,6 @@ fn readable(path: &str, key: &str) -> String {
     out
 }
 
-/// The local a `#[js_extern]` import binds, stable across crates and unique per (module, name).
-///
-/// The module specifier is part of the hashed key, so two modules exporting the same name bind two
-/// different locals, while two crates importing the same name from the same module produce the
-/// same local and the same import text, which `link/` collapses like any other duplicate.
-pub(crate) fn extern_import(module: &str, name: &str) -> String {
-    // A NUL cannot appear in either half, so the key is unambiguous however they are spelled.
-    readable(&format!("ext::{name}"), &format!("{module}\u{0}{name}"))
-}
-
 /// Appends a separator, collapsing a run of them into one and never leading with one.
 fn push_sep(out: &mut String, sep: char) {
     if out.is_empty() || out.ends_with('_') || out.ends_with(PATH_SEP) {

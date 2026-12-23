@@ -314,8 +314,7 @@ pub(crate) fn module_dts(label: &str, items: &[&crate::item::LinkItem]) -> Strin
         }
     }
 
-    // What the module reaches out to. A consumer needs this to build an import map, and it is the
-    // declared-interface surface: every `#[js_extern]` that named a module is one of these.
+    // What the module reaches out to. A consumer needs this to build an import map.
     let mut modules: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for item in items {
         if item.kind != ItemKind::Import {

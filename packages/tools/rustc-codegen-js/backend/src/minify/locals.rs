@@ -38,13 +38,6 @@ pub(crate) fn shorten_locals_in(decl: &mut Stmt) {
         _ => return,
     };
 
-    // Verbatim JavaScript is opaque: it could mention any of these names and the walk would never
-    // know. A `js!{}` block is one, so an item holding a block keeps its long local names rather
-    // than being miscompiled.
-    if collect.has_raw {
-        return;
-    }
-
     let mut excluded: BTreeSet<String> = GLOBALS.iter().map(|name| (*name).to_string()).collect();
     excluded.extend(own);
     for name in collect.tally.keys() {
@@ -109,7 +102,6 @@ pub(super) trait Visit {
     fn used(&mut self, name: &mut String);
     fn label_declared(&mut self, name: &mut String);
     fn label_used(&mut self, name: &mut String);
-    fn raw(&mut self) {}
 }
 
 /// Every name a declaration binds, every name it mentions, and how often.
@@ -123,7 +115,6 @@ pub(super) struct Collect {
     pub(super) tally: BTreeMap<String, usize>,
     pub(super) labels: BTreeSet<String>,
     pub(super) label_tally: BTreeMap<String, usize>,
-    pub(super) has_raw: bool,
 }
 
 impl Collect {
@@ -158,10 +149,6 @@ impl Visit for Collect {
 
     fn label_used(&mut self, name: &mut String) {
         *self.label_tally.entry(name.clone()).or_default() += 1;
-    }
-
-    fn raw(&mut self) {
-        self.has_raw = true;
     }
 }
 
@@ -329,7 +316,6 @@ pub(super) fn walk_expr<V: Visit>(expr: &mut Expr, v: &mut V) {
                 ArrowBody::Expr(body) => walk_expr(body, v),
             }
         }
-        Expr::Raw(_) => v.raw(),
         Expr::Num(_)
         | Expr::BigInt(_)
         | Expr::Str(_)

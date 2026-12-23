@@ -227,12 +227,12 @@ fn mixed_logical_and_bitwise_precedence() {
     );
     // Equality binds tighter than bitwise and.
     assert_eq!(
-        p(binary(BinOp::BitAnd, binary(BinOp::Eq, a(), b()), c())),
-        "a == b & c"
+        p(binary(BinOp::BitAnd, binary(BinOp::StrictEq, a(), b()), c())),
+        "a === b & c"
     );
     assert_eq!(
-        p(binary(BinOp::Eq, binary(BinOp::BitAnd, a(), b()), c())),
-        "(a & b) == c"
+        p(binary(BinOp::StrictEq, binary(BinOp::BitAnd, a(), b()), c())),
+        "(a & b) === c"
     );
     // Shifts bind looser than addition, which is the classic trap.
     assert_eq!(
@@ -280,7 +280,7 @@ fn unary_minus_never_forms_a_decrement() {
     assert_eq!(p(member(id("a"), "b")), "a.b");
     assert_eq!(p(binary(BinOp::Mul, num(-1), id("b"))), "-1 * b");
     assert_eq!(p(neg(binary(BinOp::Add, id("a"), id("b")))), "-(a + b)");
-    assert_eq!(p(not(binary(BinOp::Eq, id("a"), id("b")))), "!(a == b)");
+    assert_eq!(p(not(binary(BinOp::StrictEq, id("a"), id("b")))), "!(a === b)");
     assert_eq!(p(bit_not(id("a"))), "~a");
 }
 
@@ -417,15 +417,12 @@ fn new_expressions() {
 }
 
 #[test]
-fn sequences_and_raw() {
+fn sequences() {
     assert_eq!(p(seq(vec![num(1), num(2), num(3)])), "1, 2, 3");
     assert_eq!(
         p(binary(BinOp::Add, seq(vec![num(1), num(2)]), num(3))),
         "(1, 2) + 3"
     );
-    assert_eq!(p(raw_expr("a ?? b")), "a ?? b");
-    // Raw is always parenthesized when nested, since its precedence is unknown.
-    assert_eq!(p(binary(BinOp::Add, raw_expr("a ?? b"), num(1))), "(a ?? b) + 1");
 }
 
 #[test]
@@ -446,10 +443,6 @@ fn statement_position_hazards_get_parentheses() {
     assert_eq!(
         stmt_to_string(&expr_stmt(object_of(vec![("a", num(1))]))),
         "({ a: 1 });\n"
-    );
-    assert_eq!(
-        stmt_to_string(&expr_stmt(raw_expr("function () {}"))),
-        "(function () {});\n"
     );
     // An arrow starts with a paren, so it is already fine.
     assert_eq!(
@@ -545,7 +538,7 @@ fn while_loops_nest_and_indent() {
         vec![
             assign_stmt(id("i"), binary(BinOp::Add, id("i"), num(1))),
             if_(
-                binary(BinOp::Eq, id("i"), num(5)),
+                binary(BinOp::StrictEq, id("i"), num(5)),
                 vec![Stmt::Break(None)],
             ),
         ],
@@ -555,7 +548,7 @@ fn while_loops_nest_and_indent() {
         "\
 while (i < 10) {
   i = i + 1;
-  if (i == 5) {
+  if (i === 5) {
     break;
   }
 }
@@ -1290,7 +1283,7 @@ fn compact_and_readable_programs_evaluate_the_same() {
                         binary(BinOp::Lt, id("c"), num(30)),
                         vec![
                             Stmt::If(
-                                binary(BinOp::Eq, id("c"), num(25)),
+                                binary(BinOp::StrictEq, id("c"), num(25)),
                                 vec![Stmt::Break(Some("outer".to_string()))],
                                 None,
                             ),

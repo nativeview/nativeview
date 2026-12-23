@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `rustc_codegen_js` Emit Goldens Restored & Unused Interop Removed
+
+- **Functions that return nothing emit nothing (`packages/tools/rustc-codegen-js/backend/src/body/uses.rs`)**: the MIR visitor reports a `return` as a read of `_0`, which kept `let _0; … _0 = undefined;` alive in every such function of the Object model. The use counts no longer include that read.
+- **Goldens that survive a toolchain bump (`scripts/emit-test.sh`)**: name hashes cover the crate's identity, which includes the compiler version, so the goldens now number them (`$h1`, `$h2`) in order of appearance. All 20 fixtures pass again and run in `scripts/check-all.sh --only codegen-js`.
+- **Removed `#[js_extern]` and `js!{}` lowering**: the Topcoat macros that write these markers were never vendored, so `interop/{block,descriptor,lower_block,lower_extern}.rs`, `jsast::Expr::Raw`, `BinOp::Eq` and the matching `docs/CONTRACT.md` chapters (with the chapter on the deleted `view-abi` templates) had no user.
+
+---
+
 ## Hot-Patch Codec Generated for C++ from the Rust Protocol
 
 - **One declaration of the `NV_HOT_PATCH` protocol (`packages/core/{abi,codec,codegen}/`)**:

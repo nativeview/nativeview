@@ -126,8 +126,6 @@ impl Queuer {
             Expr::Array(items) | Expr::Seq(items) => {
                 items.iter().fold(Purity::Const, |acc, item| acc.max(self.purity(item)))
             }
-            // Verbatim text the pass cannot read.
-            Expr::Raw(_) => Purity::Effect,
         }
     }
 

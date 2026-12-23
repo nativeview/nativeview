@@ -1,11 +1,11 @@
 function rust_entry() {
-  x08_match_200$mini_core$print_i32$h890fb54ca57cca56(x08_match_200$pick$ha84a8ddf9f43bcd8(0));
-  x08_match_200$mini_core$print_i32$h890fb54ca57cca56(x08_match_200$pick$ha84a8ddf9f43bcd8(1));
-  x08_match_200$mini_core$print_i32$h890fb54ca57cca56(x08_match_200$pick$ha84a8ddf9f43bcd8(99));
-  x08_match_200$mini_core$print_i32$h890fb54ca57cca56(x08_match_200$pick$ha84a8ddf9f43bcd8(199));
-  x08_match_200$mini_core$print_i32$h890fb54ca57cca56(x08_match_200$pick$ha84a8ddf9f43bcd8(200));
+  x08_match_200$mini_core$print_i32$h1(x08_match_200$pick$h2(0));
+  x08_match_200$mini_core$print_i32$h1(x08_match_200$pick$h2(1));
+  x08_match_200$mini_core$print_i32$h1(x08_match_200$pick$h2(99));
+  x08_match_200$mini_core$print_i32$h1(x08_match_200$pick$h2(199));
+  x08_match_200$mini_core$print_i32$h1(x08_match_200$pick$h2(200));
 }
-function x08_match_200$pick$ha84a8ddf9f43bcd8(n) {
+function x08_match_200$pick$h2(n) {
   let _0, $s0;
   L0: {
     $s0 = n;

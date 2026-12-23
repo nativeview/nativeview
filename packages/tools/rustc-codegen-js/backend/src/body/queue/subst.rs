@@ -127,7 +127,7 @@ impl Subst<'_> {
                     self.expr(item);
                 }
             }
-            Expr::Arrow(..) | Expr::Raw(_) => self.opaque(expr),
+            Expr::Arrow(..) => self.opaque(expr),
             Expr::Num(_)
             | Expr::BigInt(_)
             | Expr::Str(_)
