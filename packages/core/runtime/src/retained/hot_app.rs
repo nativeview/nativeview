@@ -207,18 +207,6 @@ impl ManagedHotApp {
         self.generation
     }
 
-    /// Borrows the underlying live [`HotAppInstance`], if present.
-    #[inline]
-    pub fn instance(&self) -> Option<&HotAppInstance> {
-        self.instance.as_ref()
-    }
-
-    /// Mutably borrows the underlying live [`HotAppInstance`], if present.
-    #[inline]
-    pub fn instance_mut(&mut self) -> Option<&mut HotAppInstance> {
-        self.instance.as_mut()
-    }
-
     /// Borrows the currently attached [`SharedTickHooks`] registry, if any.
     #[inline]
     pub fn tick_hooks(&self) -> Option<&SharedTickHooks> {
@@ -480,6 +468,9 @@ impl ManagedHotApp {
                 }
             },
         );
+        if let (Some(svc), Some(slot)) = (self.bindings.services(), self.bindings.slot_binding()) {
+            let _ = svc.discard_pending_for_owner(slot.owner_tag());
+        }
     }
 
     fn reload_with(
@@ -530,17 +521,15 @@ impl ManagedHotApp {
         let mut old_inst = self.instance.take();
         if let Some(ref mut old) = old_inst {
             self.unbind_instance(old);
-            if let (Some(svc), Some(slot)) = (self.bindings.services(), self.bindings.slot_binding())
-            {
-                let _ = svc.discard_pending_for_owner(slot.owner_tag());
-            }
+        } else {
+            self.bindings.clear_wake(|_, _| {});
         }
 
-        let next_inst = guard.inst.take().expect("candidate live");
-        let next_gen = next_inst.generation();
+        let next_gen = guard.inst.as_ref().expect("candidate live").generation();
         (old_slot, old_direct) =
             self.bindings
                 .swap_active(guard.slot.take(), guard.direct.take(), guard.wake.take());
+        let next_inst = guard.inst.take().expect("candidate live");
         self.instance = Some(next_inst);
         self.surface_id = surface_id;
         self.generation = next_gen;

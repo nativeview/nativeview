@@ -116,14 +116,6 @@ impl HostBindingState {
         self.direct_binding.is_some()
     }
 
-    /// Allocates a fresh `(SlotHostBinding, DirectSurfaceBinding)` pair for a reload candidate.
-    pub fn next_bindings(
-        &self,
-        sid: SurfaceId,
-    ) -> (Option<Arc<SlotHostBinding>>, Option<DirectSurfaceBinding>) {
-        self.next_bindings_with_caps(sid, true, true)
-    }
-
     /// Allocates only the bindings supported by the reload candidate (`need_slot`, `need_direct`).
     pub fn next_bindings_with_caps(
         &self,
@@ -172,17 +164,6 @@ impl HostBindingState {
         );
         self.wake_ctx = None;
         Self::discard_pair(svc.as_ref(), slot, db);
-    }
-
-    /// Swaps in a new `(SlotHostBinding, DirectSurfaceBinding)` pair and discards the old pair.
-    pub fn replace_active(
-        &mut self,
-        slot: Option<Arc<SlotHostBinding>>,
-        direct: Option<DirectSurfaceBinding>,
-    ) {
-        let old_db = std::mem::replace(&mut self.direct_binding, direct);
-        let old_slot = std::mem::replace(&mut self.slot_binding, slot);
-        Self::discard_pair(self.host_services.as_ref(), old_slot, old_db);
     }
 
     /// Swaps in new `(SlotHostBinding, DirectSurfaceBinding, wake_ctx)` and returns the previous
