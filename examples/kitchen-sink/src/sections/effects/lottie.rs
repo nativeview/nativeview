@@ -3,13 +3,13 @@
 //! Play/Pause, Loop/Once/PingPong, Reverse (`-1x`) / `1x` / `2x` speed, interactive `0%..100%`
 //! progress scrubbing, Reduced Motion poster-frame snap (0 Hz idle), and live `on_complete` count.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_lottie::{LottieAsset, LottieFit, LottieLoopMode, LottieView};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Overflow;
 use nativeview_tables::FlexWrap;
-use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Slider};
+use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Slider, Theme};
 use nativeview_view::{component, view, View};
 
 use crate::i18n_copy::copy;
@@ -347,8 +347,8 @@ pub(crate) fn LottieCard(handle: AppHandle) -> impl View {
                     .height_px(220.0)
                     .border_radius(14.0)
                     .overflow(Overflow::Hidden)
-                    .bg(ColorRgba::rgb(15, 23, 42))
-                    .border(1.0, ColorRgba::rgba(148, 163, 184, 64))
+                    .bg(Theme::DARK.surface.canvas)
+                    .border(1.0, Theme::DARK.border.default)
                     .flex_col()
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::Center)

@@ -36,7 +36,7 @@ use nativeview_view::{
 use super::toast::{use_toast, ToastItem, ToastSurface, ToastVariant};
 use crate::components::layout::safe_area::{use_display_cutout, use_window_safe_area_insets};
 use crate::components::pan::{PanEvent, PanNodeExt, PanPhase};
-use crate::theme::{use_theme, Layer};
+use crate::theme::{use_theme, Layer, Theme};
 
 /// Resolves target `(width, height)` for an Island Toast item before cutout anchoring.
 #[inline]
@@ -64,10 +64,10 @@ fn target_toast_size(item: &ToastItem) -> (f32, f32) {
 #[inline]
 fn severity_dot_color(variant: ToastVariant, theme: crate::theme::Theme) -> ColorRgba {
     match variant {
-        ToastVariant::Info => theme.status.info.solid,
-        ToastVariant::Success => theme.status.success.solid,
-        ToastVariant::Warning => theme.status.warning.solid,
-        ToastVariant::Danger => theme.status.danger.solid,
+        ToastVariant::Info => theme.status.info.text,
+        ToastVariant::Success => theme.status.success.text,
+        ToastVariant::Warning => theme.status.warning.text,
+        ToastVariant::Danger => theme.status.danger.text,
     }
 }
 
@@ -254,13 +254,12 @@ pub fn IslandToastViewport(
             let is_obsidian =
                 !glass && matches!(frame.anchor, IslandToastAnchor::DynamicIsland | IslandToastAnchor::TopNotch);
             let (bg, border) = if glass {
-                let ov = theme.surface.overlay;
                 (
-                    ColorRgba::rgba(ov.r, ov.g, ov.b, 222),
-                    ColorRgba::rgba(255, 255, 255, 86),
+                    theme.surface.overlay.with_alpha(222),
+                    theme.border.strong.with_alpha(86),
                 )
             } else if is_obsidian {
-                (ColorRgba::rgba(8, 8, 12, 255), ColorRgba::rgba(255, 255, 255, 34))
+                (Theme::DARK.surface.canvas, Theme::DARK.border.subtle)
             } else {
                 (theme.surface.overlay, theme.border.default)
             };
@@ -341,7 +340,7 @@ pub fn IslandToastViewport(
             let is_obsidian = !effective_glass()
                 && matches!(frame.anchor, IslandToastAnchor::DynamicIsland | IslandToastAnchor::TopNotch);
             if is_obsidian {
-                ColorRgba::rgba(250, 250, 252, 255)
+                Theme::DARK.text.primary
             } else {
                 use_theme().text.primary
             }
@@ -351,7 +350,7 @@ pub fn IslandToastViewport(
             let is_obsidian = !effective_glass()
                 && matches!(frame.anchor, IslandToastAnchor::DynamicIsland | IslandToastAnchor::TopNotch);
             if is_obsidian {
-                ColorRgba::rgba(196, 198, 210, 235)
+                Theme::DARK.text.secondary
             } else {
                 use_theme().text.secondary
             }
@@ -412,14 +411,16 @@ pub fn IslandToastViewport(
             move || {
                 Node::new()
                     .data_slot("island-toast-queue-badge")
-                    .style(TypedStyle::new()
-                        .padding_left(6.0)
-                        .padding_right(6.0)
-                        .padding_top(2.0)
-                        .padding_bottom(2.0)
-                        .border_radius(999.0)
-                        .flex_shrink(0.0)
-                        .bg(ColorRgba::rgba(255, 255, 255, 28)))
+                    .style(move || {
+                        TypedStyle::new()
+                            .padding_left(6.0)
+                            .padding_right(6.0)
+                            .padding_top(2.0)
+                            .padding_bottom(2.0)
+                            .border_radius(999.0)
+                            .flex_shrink(0.0)
+                            .bg(use_theme().state.active)
+                    })
                     .child(
                         Text(move || format!("+{}", queue_extra.get()))
                             .style(move || TypedStyle::new().font_size(10.5).font_weight(600).text_color(text_fg())),
@@ -493,7 +494,7 @@ pub fn IslandToastViewport(
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::Center)
                     .cursor(CursorKind::Pointer)
-                    .bg(ColorRgba::rgba(140, 144, 160, 42))
+                    .bg(theme.state.hover)
             })
             .on_press(move |cx| {
                 cx.stop_propagation();

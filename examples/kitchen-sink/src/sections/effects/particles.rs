@@ -3,13 +3,13 @@
 //! click button positioned directly underneath the full-stage `ParticleEmitter` overlay proving
 //! `PointerEvents::None` never blocks clicks or taps underneath.
 
-use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify};
+use nativeview_abi::{Dimension, FlexAlign, FlexJustify};
 use nativeview_particles::{EmissionMode, ParticleEmitter, ParticleSpec};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Overflow, PointerEvents};
 use nativeview_tables::FlexWrap;
-use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
+use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Theme};
 use nativeview_view::{component, view, View};
 
 use crate::i18n_copy::copy;
@@ -184,8 +184,8 @@ pub(crate) fn ParticlesCard(handle: AppHandle) -> impl View {
                     .height_px(230.0)
                     .border_radius(14.0)
                     .overflow(Overflow::Hidden)
-                    .bg(ColorRgba::rgb(15, 23, 42))
-                    .border(1.0, ColorRgba::rgba(148, 163, 184, 64))
+                    .bg(Theme::DARK.surface.canvas)
+                    .border(1.0, Theme::DARK.border.default)
                     .flex_col()
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::Center)
@@ -196,7 +196,7 @@ pub(crate) fn ParticlesCard(handle: AppHandle) -> impl View {
                     move || copy("Interactive target underneath particle overlay", pseudo()),
                     style: TypedStyle::new()
                         .font_size(12.0)
-                        .color(ColorRgba::rgba(203, 213, 225, 220)),
+                        .color(Theme::DARK.text.secondary),
                 )
                 Button(
                     test_id: "ks-particles-underneath-btn",
@@ -211,7 +211,7 @@ pub(crate) fn ParticlesCard(handle: AppHandle) -> impl View {
                     test_id: "ks-particles-underneath-count",
                     style: TypedStyle::new()
                         .font_size(13.0)
-                        .color(ColorRgba::rgb(125, 211, 252)),
+                        .color(Theme::DARK.status.info.text),
                 )
 
                 // Full-stage particle emitter overlay (PointerEvents::None by default)

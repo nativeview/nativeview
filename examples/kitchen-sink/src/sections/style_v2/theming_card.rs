@@ -6,7 +6,7 @@ use nativeview_abi::{ColorRgba, Polarity};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{ChannelOp, ColorRef, SemanticColor, TypedStyle};
 use nativeview_ui::{
-    Accent, Button, ButtonSize, ButtonVariant, Skin, TenantBrand, ThemeConfig,
+    Accent, Button, ButtonSize, ButtonVariant, Skin, TenantBrand, Theme, ThemeConfig,
 };
 use nativeview_view::{component, view, Prop, ScopedTheme, View};
 
@@ -101,17 +101,15 @@ fn wcag_contrast(l1: f32, l2: f32) -> f32 {
 fn contrasting_ink(bg: ColorRgba, surface: ColorRgba) -> ColorRgba {
     let a = f32::from(bg.a) / 255.0;
     let inv = 1.0 - a;
-    let composite = ColorRgba::rgb(
-        (f32::from(bg.r) * a + f32::from(surface.r) * inv).round().clamp(0.0, 255.0) as u8,
-        (f32::from(bg.g) * a + f32::from(surface.g) * inv).round().clamp(0.0, 255.0) as u8,
-        (f32::from(bg.b) * a + f32::from(surface.b) * inv).round().clamp(0.0, 255.0) as u8,
-    );
-    let dark = ColorRgba::rgb(17, 24, 39);
-    let bg_l = relative_luminance(composite);
+    let r = (f32::from(bg.r) * a + f32::from(surface.r) * inv).round().clamp(0.0, 255.0) as u8;
+    let g = (f32::from(bg.g) * a + f32::from(surface.g) * inv).round().clamp(0.0, 255.0) as u8;
+    let b = (f32::from(bg.b) * a + f32::from(surface.b) * inv).round().clamp(0.0, 255.0) as u8;
+    let dark = Theme::LIGHT.text.primary;
+    let bg_l = 0.2126 * srgb_to_linear(r) + 0.7152 * srgb_to_linear(g) + 0.0722 * srgb_to_linear(b);
     if wcag_contrast(bg_l, relative_luminance(dark)) >= wcag_contrast(bg_l, 1.0) {
         dark
     } else {
-        ColorRgba::WHITE
+        Theme::DARK.text.primary
     }
 }
 
@@ -235,7 +233,7 @@ pub fn ThemingCard(pseudo: Prop<bool>) -> impl View {
                         class: "flex-row flex-wrap items-center gap-2",
                     ) {
                         Text(
-                            "oklch(from primary):",
+                            "Relative OKLCH (from primary):",
                             class: "text-xs font-medium text-muted-foreground",
                         )
                         OklchDerivedPill(

@@ -12,7 +12,7 @@ use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     glass_modifier, use_theme, Button, ButtonSize, ButtonVariant, ChromeMaterial,
     GlassEffectContainer, GlassSpec, Sheet, SheetEdge, SheetVariant, Slider, TabList,
-    TabListVariant, TabPanel, TabTrigger, TabsRoot, ThemeProvider, Toolbar, ToolbarVariant,
+    TabListVariant, TabPanel, TabTrigger, TabsRoot, Theme, ThemeProvider, Toolbar, ToolbarVariant,
 };
 use nativeview_view::{component, view, View};
 
@@ -20,12 +20,12 @@ use crate::i18n_copy::copy;
 use crate::sections::DemoStage;
 use crate::shell::AppHandle;
 
-const CORAL: ColorRgba = ColorRgba::rgb(255, 94, 98);
-const AMBER: ColorRgba = ColorRgba::rgb(255, 195, 113);
-const CYAN: ColorRgba = ColorRgba::rgb(34, 211, 238);
-const INDIGO: ColorRgba = ColorRgba::rgb(79, 70, 229);
-const MAGENTA: ColorRgba = ColorRgba::rgb(217, 70, 239);
-const EMERALD: ColorRgba = ColorRgba::rgb(16, 185, 129);
+const CORAL: ColorRgba = Theme::DARK.syntax.diff_del;
+const AMBER: ColorRgba = Theme::DARK.syntax.number;
+const CYAN: ColorRgba = Theme::DARK.syntax.type_name;
+const INDIGO: ColorRgba = Theme::DARK.syntax.function;
+const MAGENTA: ColorRgba = Theme::DARK.syntax.keyword;
+const EMERALD: ColorRgba = Theme::DARK.syntax.string;
 
 fn pill_spec(group: u32, spacing: f32) -> GlassSpec {
     GlassSpec::regular()
@@ -180,7 +180,7 @@ pub(crate) fn GlassCard(handle: AppHandle) -> impl View {
                         .width_px(140.0)
                         .height_px(140.0)
                         .radius(70.0)
-                        .bg(ColorRgba::rgba(99, 102, 241, 185)),
+                        .bg(INDIGO.with_alpha(185)),
                 ) {}
                 Node(
                     style: TypedStyle::new()
@@ -190,7 +190,7 @@ pub(crate) fn GlassCard(handle: AppHandle) -> impl View {
                         .width_px(92.0)
                         .height_px(92.0)
                         .radius(46.0)
-                        .bg(ColorRgba::rgba(250, 204, 21, 220)),
+                        .bg(AMBER.with_alpha(220)),
                 ) {}
 
                 // 1. Variant showcase row: Regular, Clear, Tinted
@@ -224,7 +224,7 @@ pub(crate) fn GlassCard(handle: AppHandle) -> impl View {
                             "Balanced frost, lens rim, and contrast.",
                             style: TypedStyle::new()
                                 .font_size(12.0)
-                                .color(ColorRgba::rgba(255, 255, 255, 224)),
+                                .color(Theme::DARK.text.secondary),
                         )
                     }
 
@@ -251,14 +251,14 @@ pub(crate) fn GlassCard(handle: AppHandle) -> impl View {
                             "High clarity over rich media backdrops.",
                             style: TypedStyle::new()
                                 .font_size(12.0)
-                                .color(ColorRgba::rgba(255, 255, 255, 224)),
+                                .color(Theme::DARK.text.secondary),
                         )
                     }
 
                     Node(
                         test_id: "ks-glass-tinted",
                         with: glass_modifier(Some(
-                            GlassSpec::tinted(ColorRgba::rgba(56, 189, 248, 92))
+                            GlassSpec::tinted(CYAN.with_alpha(92))
                                 .interactive(true)
                                 .continuous_corners(true),
                         )),
@@ -282,7 +282,7 @@ pub(crate) fn GlassCard(handle: AppHandle) -> impl View {
                             "Interactive cyan wash + boosted specular.",
                             style: TypedStyle::new()
                                 .font_size(12.0)
-                                .color(ColorRgba::rgba(255, 255, 255, 224)),
+                                .color(Theme::DARK.text.secondary),
                         )
                     }
                 }

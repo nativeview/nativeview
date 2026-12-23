@@ -323,13 +323,13 @@ fn DialVisuals(
                 show_needle: show_needle_copy.get(),
                 track_color: ColorRgba::from(theme.border.default),
                 fill_color: ColorRgba::from(theme.status.accent.solid),
-                overscroll_color: ColorRgba::from(theme.status.warning.solid),
+                overscroll_color: ColorRgba::from(theme.status.warning.text),
                 tick_color: ColorRgba::from(theme.border.strong),
                 active_tick_color: ColorRgba::from(theme.status.accent.text),
                 needle_color: ColorRgba::from(if snap.overscroll_rad.abs() > 1e-3 {
-                    theme.status.warning.solid
+                    theme.status.warning.text
                 } else {
-                    theme.status.accent.solid
+                    theme.status.accent.text
                 }),
             });
             SvgValue {
@@ -490,9 +490,9 @@ fn DialVisuals(
             let top = dim * 0.5 + track_r * s - thumb_d * 0.5;
             let glass = is_glass();
             let accent = if snap.overscroll_rad.abs() > 1e-3 {
-                theme.status.warning.solid
+                theme.status.warning.text
             } else {
-                theme.status.accent.solid
+                theme.status.accent.text
             };
             let mut style = TypedStyle::new()
                 .position_absolute()
