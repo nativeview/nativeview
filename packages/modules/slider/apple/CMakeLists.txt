@@ -8,6 +8,6 @@ nv_define_apple_view_module(
   SOURCES
     Plugin.mm
     IosViews.mm
-    MacFluidView.mm
+    MacViews.mm
   FRAMEWORKS CoreGraphics QuartzCore
 )

@@ -13,7 +13,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <nv/macos_shell/testing/harness.hpp>
 #import <nv/slider/apple/plugin.h>
-#import "../MacFluidView.h"
+#import "../MacViews.h"
 
 #include <nv/slider/nv_slider_tables.generated.h>
 #include <nv/slider/state.hpp>
@@ -687,30 +687,43 @@ void test_fluid_slider_ticks_neutral_stretch_and_style_swap() {
   EXPECT([ticked sendAction:ticked.action to:ticked.target]);
   EXPECT(FluidApp::events.size() == 2u && std::abs(FluidApp::events[0].value - 75.0f) < 1e-4f);
 
-  // 2. Fluid style mounts NvMacFluidSliderView with neutral_value, ticks, a11y, and drag stretch.
+  // 2. Fluid style mounts real NSSlider (NvMacSlider + NvMacSliderCell) with neutral_value,
+  // ticks, a11y, and edge-to-edge drag stretch.
   NSView *fluidRaw = [v nativeViewForNodeId:FluidApp::kFluid];
-  EXPECT([fluidRaw isKindOfClass:[NvMacFluidSliderView class]]);
-  NvMacFluidSliderView *fluid = (NvMacFluidSliderView *)fluidRaw;
+  EXPECT([fluidRaw isKindOfClass:[NSSlider class]]);
+  EXPECT([fluidRaw isKindOfClass:[NvMacSlider class]]);
+  NvMacSlider *fluid = (NvMacSlider *)fluidRaw;
+  EXPECT([fluid.cell isKindOfClass:[NvMacSliderCell class]]);
+  NvMacSliderCell *fluidCell = (NvMacSliderCell *)fluid.cell;
   fluid.frame = NSMakeRect(20.0, 20.0, 160.0, 28.0);
-  EXPECT(fluid.hasNeutralValue == YES && std::abs(fluid.neutralValue - 50.0f) < 1e-4f);
-  EXPECT(fluid.tickCount == 5u && fluid.snapToTicks == YES);
+  EXPECT(fluid.nvFluid == YES);
+  EXPECT(fluid.nvHasNeutralValue == YES && std::abs(fluid.nvNeutralValue - 50.0f) < 1e-4f);
+  EXPECT(fluid.nvFluidTickCount == 5u && fluid.nvFluidSnapToTicks == YES);
+  EXPECT(fluid.numberOfTickMarks == 0);
   EXPECT([fluid.accessibilityRole isEqualToString:NSAccessibilitySliderRole]);
   EXPECT([fluid.accessibilityLabel isEqualToString:@"Balance"]);
 
-  // Drag past max (+20px overscroll past fluid.bounds.size.width) then release.
+  // Drag past max (+20px overscroll past fluid.bounds.size.width) via NvMacSliderCell tracking,
+  // then release.
   FluidApp::events.clear();
-  auto make_mouse = [&](NSEventType type, NSPoint localPt) {
-    const NSPoint winPt = [fluid convertPoint:localPt toView:nil];
-    return [NSEvent mouseEventWithType:type location:winPt modifierFlags:0 timestamp:1.0
-                          windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1.0f];
-  };
   const CGFloat fw = fluid.bounds.size.width;
   const CGFloat fh = fluid.bounds.size.height;
   EXPECT(fw > 0.0 && fh > 0.0);
-  [fluid mouseDown:make_mouse(NSEventTypeLeftMouseDown, NSMakePoint(fw * 0.5, fh * 0.5))];
-  [fluid mouseDragged:make_mouse(NSEventTypeLeftMouseDragged, NSMakePoint(fw + 20.0, fh * 0.5))];
+  [fluid display];
+  EXPECT(fluid.subviews.count == 0u);
+  const NSRect barRect = [fluidCell barRectFlipped:fluid.isFlipped];
+  EXPECT(std::abs(barRect.size.width - fw) < 1e-3);
+  EXPECT(fluidCell.knobThickness == 0.0);
+
+  EXPECT([fluidCell startTrackingAt:NSMakePoint(fw * 0.5, fh * 0.5) inView:fluid]);
+  EXPECT([fluidCell continueTracking:NSMakePoint(fw * 0.5, fh * 0.5)
+                                  at:NSMakePoint(fw + 20.0, fh * 0.5)
+                              inView:fluid]);
   EXPECT(fluid.layer != nil && !CATransform3DIsIdentity(fluid.layer.transform));
-  [fluid mouseUp:make_mouse(NSEventTypeLeftMouseUp, NSMakePoint(fw + 20.0, fh * 0.5))];
+  [fluidCell stopTracking:NSMakePoint(fw + 20.0, fh * 0.5)
+                       at:NSMakePoint(fw + 20.0, fh * 0.5)
+                   inView:fluid
+                mouseIsUp:YES];
 
   bool sawPosStretch = false;
   bool sawZeroStretch = false;
@@ -733,11 +746,15 @@ void test_fluid_slider_ticks_neutral_stretch_and_style_swap() {
   EXPECT([fluid accessibilityPerformDecrement]);
   EXPECT(FluidApp::events.size() == 2u && std::abs(FluidApp::events[0].value - 75.0f) < 1e-4f);
 
-  // 2b. Disabling mid-drag emits Stretch(0.0f) settle instead of dropping it, and tick_count=65535 caps to 128.
+  // 2b. Mid-drag layer transform + disabling mid-drag emits Stretch(0.0f) settle instead of
+  // dropping it, and tick_count=65535 caps to 128.
   fluid.frame = NSMakeRect(20.0, 20.0, 160.0, 28.0);
   FluidApp::events.clear();
-  [fluid mouseDown:make_mouse(NSEventTypeLeftMouseDown, NSMakePoint(fw * 0.5, fh * 0.5))];
-  [fluid mouseDragged:make_mouse(NSEventTypeLeftMouseDragged, NSMakePoint(fw + 20.0, fh * 0.5))];
+  EXPECT([fluidCell startTrackingAt:NSMakePoint(fw * 0.5, fh * 0.5) inView:fluid]);
+  EXPECT([fluidCell continueTracking:NSMakePoint(fw * 0.5, fh * 0.5)
+                                  at:NSMakePoint(fw + 20.0, fh * 0.5)
+                              inView:fluid]);
+  EXPECT(fluid.layer != nil && !CATransform3DIsIdentity(fluid.layer.transform));
   EXPECT(fluid.currentStretchPx > 0.0f);
   FluidApp::current->disable_fluid = true;
   FluidApp::current->default_ticks = 65535u;
@@ -757,12 +774,15 @@ void test_fluid_slider_ticks_neutral_stretch_and_style_swap() {
   EXPECT(sawDisableZeroStretch);
   EXPECT(ticked.numberOfTickMarks == static_cast<NSInteger>(NV_SLIDER_MAX_RENDERED_TICKS));
 
-  // 3. Dynamic style swap Fluid -> Default swaps NvMacFluidSliderView to NSSlider cleanly.
+  // 3. Dynamic style swap Fluid -> Default keeps the same NSSlider instance with nvFluid == NO.
   FluidApp::current->disable_fluid = false;
   FluidApp::current->swap_to_default = true;
   FluidApp::current->dirty = true;
   [v.nvHost dispatchCustomEvent:@"swap" onNodeId:1u];
-  EXPECT([[v nativeViewForNodeId:FluidApp::kFluid] isKindOfClass:[NSSlider class]]);
+  NSView *afterSwap = [v nativeViewForNodeId:FluidApp::kFluid];
+  EXPECT(afterSwap == fluid);
+  EXPECT([afterSwap isKindOfClass:[NSSlider class]]);
+  EXPECT(fluid.nvFluid == NO);
 
   [v.nvHost clearNativeNodeViews];
   window.contentView = nil;

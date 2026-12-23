@@ -1,6 +1,6 @@
 #import <nv/slider/apple/plugin.h>
 #import "IosViews.h"
-#import "MacFluidView.h"
+#import "MacViews.h"
 
 #if TARGET_OS_OSX || TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 #import <nv/apple/component_host.h>
@@ -24,7 +24,7 @@
 #include <utility>
 
 #if TARGET_OS_OSX
-@interface NvAppleSliderTarget : NSObject <NvMacFluidSliderDelegate>
+@interface NvAppleSliderTarget : NSObject <NvMacSliderStretchDelegate>
 #else
 @interface NvAppleSliderTarget : NSObject <NvIosSliderDelegate>
 #endif
@@ -107,17 +107,7 @@
 }
 
 #if TARGET_OS_OSX
-- (void)fluidSliderDidChangeValue:(float)value commit:(BOOL)commit {
-  if (self.syncing || !self.interactive) return;
-  const float q = nv::slider::quantize_slider_ticks(value, self.minVal, self.maxVal, self.stepVal, self.tickCount,
-                                                    self.snapToTicks != NO);
-  [self _dispatchEvent:NV_SLIDER_EVENT_CHANGE value:q];
-  if (commit) {
-    [self _dispatchEvent:NV_SLIDER_EVENT_COMMIT value:q];
-  }
-}
-
-- (void)fluidSliderDidStretch:(float)stretchPx {
+- (void)macSliderDidStretch:(float)stretchPx {
   [self handleSliderStretch:stretchPx];
 }
 
@@ -332,12 +322,6 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
 
   uint8_t subtag(uint32_t node_index) const noexcept override {
     if (scene_ != nullptr && nv::host::has_visual_children(*scene_, node_index)) return 1u;
-#if TARGET_OS_OSX
-    const nv::host::RowRef row = table_.at(node_index);
-    if (row.present() && row.opt_u32(NV_TABLE_SLIDER_STYLE).value_or(NV_SLIDER_STYLE_DEFAULT) == NV_SLIDER_STYLE_FLUID) {
-      return 2u;
-    }
-#endif
     return 0u;
   }
 
@@ -345,14 +329,12 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
     const bool composite = ctx.scene != nullptr && nv::host::has_visual_children(*ctx.scene, ctx.node_index);
     const nv::host::RowRef init_row = table_.at(ctx.node_index);
     float init_val = 0.0f;
-    bool init_fluid = false;
     if (init_row.present()) {
       init_val = nv::slider::quantize_slider_ticks(
           init_row.f32(NV_TABLE_SLIDER_VALUE), init_row.f32(NV_TABLE_SLIDER_MIN), init_row.f32(NV_TABLE_SLIDER_MAX),
           init_row.f32(NV_TABLE_SLIDER_STEP),
           static_cast<uint16_t>(init_row.opt_u32(NV_TABLE_SLIDER_TICK_COUNT).value_or(0u)),
           init_row.boolean(NV_TABLE_SLIDER_SNAP_TO_TICKS));
-      init_fluid = init_row.opt_u32(NV_TABLE_SLIDER_STYLE).value_or(NV_SLIDER_STYLE_DEFAULT) == NV_SLIDER_STYLE_FLUID;
     }
     NvAppleSliderTarget *target = [[NvAppleSliderTarget alloc] initWithHost:ctx.host nodeId:ctx.node_id value:init_val];
     targets_[ctx.node_id] = target;
@@ -371,23 +353,16 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
     }
 
 #if TARGET_OS_OSX
-    if (init_fluid) {
-      NvMacFluidSliderView *fluid = [[NvMacFluidSliderView alloc] initWithFrame:NSZeroRect];
-      fluid.nvNodeId = ctx.node_id;
-      fluid.nvFocusHost = ctx.host;
-      fluid.nvDelegate = target;
-      return fluid;
-    }
     NvMacSlider *slider = [[NvMacSlider alloc] initWithFrame:NSZeroRect];
     slider.nvNodeId = ctx.node_id;
     slider.nvFocusHost = ctx.host;
+    slider.nvStretchDelegate = target;
     slider.continuous = YES;
     slider.target = target;
     slider.action = @selector(handleSliderAction:);
     slider.wantsLayer = YES;
     return slider;
 #else
-    (void)init_fluid;
     NvIosSliderContainer *wrap = [[NvIosSliderContainer alloc] initWithFrame:CGRectZero];
     wrap.tag = static_cast<NSInteger>(ctx.node_id);
     wrap.userInteractionEnabled = YES;
@@ -459,49 +434,44 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
     }
 
 #if TARGET_OS_OSX
-    if ([view isKindOfClass:[NvMacFluidSliderView class]]) {
-      NvMacFluidSliderView *fluid = (NvMacFluidSliderView *)view;
-      fluid.nvNodeId = ctx.node_id;
-      fluid.nvFocusHost = ctx.host;
-      fluid.nvDelegate = target;
-      fluid.vertical = props.vertical ? YES : NO;
-      fluid.rtl = ctx.scene->is_rtl(ctx.node_index) ? YES : NO;
-      fluid.minValue = lo;
-      fluid.maxValue = hi > lo ? hi : lo + 1.0f;
-      fluid.stepValue = props.step;
-      fluid.hasNeutralValue = (props.neutral_value.has_value() && std::isfinite(*props.neutral_value)) ? YES : NO;
-      fluid.neutralValue = fluid.hasNeutralValue ? *props.neutral_value : 0.0f;
-      fluid.tickCount = props.tick_count;
-      fluid.snapToTicks = props.snap_to_ticks ? YES : NO;
-      fluid.value = q;
-      fluid.enabled = interactive ? YES : NO;
-      fluid.tintColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
-      fluid.refusesFirstResponder = (sem != nullptr && !sem->focusable) ? YES : NO;
-      [fluid setNeedsDisplay:YES];
-      apply_slider_accessibility(fluid, sem, props, interactive, lo, hi, q);
-    } else if ([view isKindOfClass:[NvMacSlider class]]) {
+    if ([view isKindOfClass:[NvMacSlider class]]) {
       NvMacSlider *slider = (NvMacSlider *)view;
+      const bool isFluid = props.is_fluid();
+      NSColor *tint = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
       slider.nvNodeId = ctx.node_id;
       slider.nvFocusHost = ctx.host;
+      slider.nvStretchDelegate = target;
       if (target != nil) target.syncing = YES;
+      slider.nvFluid = isFluid ? YES : NO;
+      slider.nvRtl = ctx.scene->is_rtl(ctx.node_index) ? YES : NO;
+      slider.nvStepValue = props.step;
+      slider.nvHasNeutralValue = (props.neutral_value.has_value() && std::isfinite(*props.neutral_value)) ? YES : NO;
+      slider.nvNeutralValue = slider.nvHasNeutralValue ? *props.neutral_value : 0.0f;
+      slider.nvFluidTickCount = props.tick_count;
+      slider.nvFluidSnapToTicks = props.snap_to_ticks ? YES : NO;
+      slider.nvFluidTintColor = tint;
       slider.vertical = props.vertical ? YES : NO;
       slider.minValue = static_cast<double>(lo);
       slider.maxValue = static_cast<double>(hi > lo ? hi : lo + 1.0f);
       const uint16_t visualTicks =
-          props.tick_count >= 2
+          (!isFluid && props.tick_count >= 2)
               ? std::min<uint16_t>(props.tick_count, static_cast<uint16_t>(NV_SLIDER_MAX_RENDERED_TICKS))
               : 0u;
       slider.numberOfTickMarks = static_cast<NSInteger>(visualTicks);
       slider.allowsTickMarkValuesOnly =
-          (visualTicks >= 2 && props.snap_to_ticks && props.tick_count <= static_cast<uint16_t>(NV_SLIDER_MAX_RENDERED_TICKS))
+          (!isFluid && visualTicks >= 2 && props.snap_to_ticks &&
+           props.tick_count <= static_cast<uint16_t>(NV_SLIDER_MAX_RENDERED_TICKS))
               ? YES
               : NO;
       slider.doubleValue = static_cast<double>(q);
       if (target != nil) target.syncing = NO;
       slider.continuous = YES;
       slider.enabled = interactive ? YES : NO;
-      slider.trackFillColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
+      slider.trackFillColor = tint;
       slider.refusesFirstResponder = (sem != nullptr && !sem->focusable) ? YES : NO;
+      if (isFluid) {
+        [slider setNeedsDisplay:YES];
+      }
       apply_slider_accessibility(slider, sem, props, interactive, lo, hi, q);
     }
 #else
@@ -558,13 +528,8 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
     if (const auto it = targets_.find(node_id); it != targets_.end()) {
       NvAppleSliderTarget *target = it->second;
 #if TARGET_OS_OSX
-      if ([view isKindOfClass:[NvMacFluidSliderView class]]) {
-        [(NvMacFluidSliderView *)view detach];
-      } else if ([view isKindOfClass:[NvMacSlider class]]) {
-        NvMacSlider *slider = (NvMacSlider *)view;
-        slider.target = nil;
-        slider.action = nullptr;
-        slider.nvFocusHost = nil;
+      if ([view isKindOfClass:[NvMacSlider class]]) {
+        [(NvMacSlider *)view detach];
       } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
       }
