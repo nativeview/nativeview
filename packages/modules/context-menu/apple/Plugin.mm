@@ -80,6 +80,7 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
     delegate.interaction = interaction;
     [container addInteraction:interaction];
     interactions_[ctx.node_id] = interaction;
+    [container addGestureRecognizer:delegate.touchScrubber];
     return container;
 #else
     NvAppleContainerView *container = [[NvAppleContainerView alloc] initWithFrame:CGRectZero];
@@ -158,6 +159,7 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
     if (const auto it = delegates_.find(ctx.node_id); it != delegates_.end()) {
       NvIOSContextMenuDelegate *delegate = it->second;
       delegate.host = ctx.host;
+      delegate.touchScrubber.nvHost = ctx.host;
       delegate.nodeId = ctx.node_id;
       delegate.interactive = interactive ? YES : NO;
       delegate->spec_ = std::move(spec);

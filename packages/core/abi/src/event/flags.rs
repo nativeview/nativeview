@@ -68,6 +68,12 @@ nativeview_abi_macros::abi_consts! {
     /// `NvPointerSample`s (bit 22).
     #[nativeview_abi(hex)]
     pub const POINTER_EXT: Self = Self(1 << 22);
+    /// Press-drag-release scrub sample of the contact that opened a menu or picker and still holds
+    /// it (bit 23). `PointerDown` starts the scrub where the contact rests, `PointerMove`
+    /// highlights the target, `PointerUp` activates it, `PointerCancel` ends the scrub. The host
+    /// hit-tests: the target is the event's node, or `payload[4]` naming a host-owned row.
+    #[nativeview_abi(hex)]
+    pub const SCRUB: Self = Self(1 << 23);
 }
 
 const _: () = {
@@ -84,7 +90,8 @@ const _: () = {
         | EventFlags::IN_TEXT_INPUT.0
         | EventFlags::TARGET_LOCAL_NORM.0
         | EventFlags::RAW_POINTER.0
-        | EventFlags::POINTER_EXT.0;
+        | EventFlags::POINTER_EXT.0
+        | EventFlags::SCRUB.0;
     assert!(
         (existing & added) == 0,
         "FOCUS_VISIBLE / IN_TEXT_INPUT / TARGET_LOCAL_NORM must not overlap existing EventFlags bits"
@@ -189,6 +196,12 @@ impl EventFlags {
     #[inline(always)]
     pub const fn in_text_input(self) -> bool {
         self.contains(Self::IN_TEXT_INPUT)
+    }
+
+    /// Returns `true` when this event is a continuous scrub sample ([`Self::SCRUB`]).
+    #[inline(always)]
+    pub const fn is_scrub(self) -> bool {
+        self.contains(Self::SCRUB)
     }
 
     /// Returns `true` when `payload[4..6]` carries normalized target-local coordinates.

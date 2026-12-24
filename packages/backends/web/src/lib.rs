@@ -100,14 +100,13 @@ pub mod table;
 pub mod wasm;
 
 pub use css::{layout_ext as layout_ext_css, media as media_css, patch as patch_css, state as state_css, stylesheet};
-pub use events::{keys as key_events, replay as event_replay};
+pub use events::{keys as key_events, replay as event_replay, MenuInput};
 #[cfg(target_arch = "wasm32")]
 pub use events::native as native_events;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use events::{dom as events_dom, drag as drag_dom, drag_targets as drag_dom_targets, pointer as pointer_dom};
-/// Pen / touch `NvPointerExt` of a DOM `PointerEvent` (`None` for mice), as the backend reports it.
 #[cfg(target_arch = "wasm32")]
-pub use events::pointer::pointer_ext as pointer_event_ext;
+pub use events::pointer::{hold as menu_request, pointer_ext as pointer_event_ext, scrub as menu_scrub};
 #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
 pub(crate) use hydrate::{native as hydrate_native, native_parse as hydrate_native_parse};
 #[cfg(feature = "ssr")]
@@ -173,6 +172,7 @@ pub use events::{
 #[cfg(target_arch = "wasm32")]
 pub use events::{
     collect_ancestors, find_owned_by_id, node_element_target, now_us, owned_child_index, owned_target,
+    project_active,
     root_active_element, target_to_element, DomListenerGuard,
 };
 #[cfg(target_arch = "wasm32")]

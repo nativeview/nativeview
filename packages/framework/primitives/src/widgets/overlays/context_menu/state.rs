@@ -12,7 +12,7 @@ use nativeview_context_menu::{
     PreviewConfig, PreviewSize, CONTEXT_MENU_MAX_ACCESSORIES,
 };
 use nativeview_engine::LayoutRect;
-use nativeview_interop::traits::{try_use_trait, ContainerSize, Locale};
+use nativeview_interop::traits::{try_use_trait, ContainerSize, Locale, PointerKind};
 use nativeview_reactive::{
     try_use_context, untrack, Callback, CopyProp, LocalSignal, ReadSignal,
 };
@@ -78,6 +78,8 @@ pub(super) struct ContextMenuContext {
     pub disabled: CopyProp<bool>,
     pub presentation: LocalSignal<PresentationMode>,
     pub anchor_point: LocalSignal<Option<(f32, f32)>>,
+    /// Bounds of the trigger when the menu was requested, in the space of `anchor_point`.
+    pub pressed_rect: LocalSignal<Option<LayoutRect>>,
     pub spec: CopyProp<Option<ContextMenuSpec>>,
     pub deferred_prop: CopyProp<Option<ContextMenuDeferred>>,
     pub deferred_entries: LocalSignal<(u32, Vec<DeferredResolution>)>,
@@ -89,6 +91,9 @@ pub(super) struct ContextMenuContext {
     pub preview_node: NodeRef,
     pub preview_rect: ReadSignal<Option<LayoutRect>>,
     pub preview_count: LocalSignal<usize>,
+    /// The layer behind the stack: it spans what `position: fixed` is laid out in.
+    pub backdrop_node: NodeRef,
+    pub backdrop_rect: ReadSignal<Option<LayoutRect>>,
     pub preview_slot: LocalSignal<Option<RegisteredPreview>>,
     pub content_ref: NodeRef,
     pub content_rect: ReadSignal<Option<LayoutRect>>,
@@ -150,7 +155,7 @@ impl ContextMenuContext {
 
     #[inline]
     pub fn has_custom_extras(&self) -> bool {
-        self.preview_count.get() > 0 || !self.accessories.with(Vec::is_empty)
+        self.lifts_preview() || !self.accessories.with(Vec::is_empty)
     }
 
     pub fn register_accessory(&self, entry: RegisteredAccessory) {
@@ -175,6 +180,19 @@ impl ContextMenuContext {
         next
     }
 
+    /// Whether Custom mode shows the `Preview`. A finger covers what it presses, so a touch menu
+    /// lifts it into view; with any other pointer the trigger is still in plain sight.
+    pub fn lifts_preview(&self) -> bool {
+        self.preview_count.get() > 0
+            && try_use_trait::<PointerKind>().is_some_and(|kind| kind == PointerKind::Coarse)
+    }
+
+    /// Whether the lifted preview stands in for the trigger, which is then hidden: the stack moves
+    /// away from it where the screen ends, and the page must not show it twice.
+    pub fn replaces_trigger(&self) -> bool {
+        !self.is_native() && self.open.get() && self.lifts_preview() && self.preview_rect.get().is_some()
+    }
+
     pub fn compute_custom_layout(&self) -> CustomStackLayout {
         let menu_size = self
             .content_rect
@@ -184,7 +202,7 @@ impl ContextMenuContext {
             .or_else(|| self.content_overlay_size.get())
             .unwrap_or(DEFAULT_MENU_SIZE);
 
-        let has_preview = self.preview_count.get() > 0;
+        let has_preview = self.lifts_preview();
         let preview_size = if has_preview {
             let measured = self
                 .preview_rect
@@ -201,11 +219,14 @@ impl ContextMenuContext {
             None
         };
 
-        let viewport = self.content_viewport.get().or_else(|| {
-            try_use_trait::<ContainerSize>()
-                .filter(|cs| cs.width > 0.0 && cs.height > 0.0)
-                .map(|cs| (cs.width, cs.height))
-        });
+        // The container is smaller than the window in an embedded surface or a split view, where a
+        // fixed stack still has the whole window.
+        let usable = |(w, h): &(f32, f32)| *w > 0.0 && *h > 0.0;
+        let viewport = self
+            .content_viewport
+            .get()
+            .or_else(|| self.backdrop_rect.get().map(|r| (r.width, r.height)).filter(usable))
+            .or_else(|| try_use_trait::<ContainerSize>().map(|cs| (cs.width, cs.height)).filter(usable));
 
         let registered = self.accessories.get();
         let acc_inputs: Vec<AccessoryLayoutInput> = registered
@@ -232,14 +253,32 @@ impl ContextMenuContext {
         let is_rtl = try_use_trait::<Locale>().is_some_and(|l| l.is_rtl());
 
         compute_custom_stack(&CustomStackInput {
-            anchor_point: self.anchor_point.get(),
-            trigger_rect: self.trigger_rect.get(),
+            // The lifted preview grows out of the trigger, not out of the finger.
+            anchor_point: self.anchor_point.get().filter(|_| !has_preview),
+            trigger_rect: self.pressed_rect.get().or_else(|| self.trigger_rect.get()),
             viewport,
             menu_size,
             preview_size,
             accessories: &acc_inputs,
             is_rtl,
         })
+    }
+
+    /// Remembers where the menu was requested: the pointer position, and the trigger's bounds when
+    /// the host reports the position inside the trigger as well.
+    pub fn set_anchor(&self, point: (f32, f32), norm: Option<(f32, f32)>) {
+        let _ = self.anchor_point.try_set(Some(point));
+        let rect = norm.zip(untrack(|| self.trigger_rect.get())).map(|((nx, ny), r)| LayoutRect {
+            x: point.0 - nx * r.width,
+            y: point.1 - ny * r.height,
+            ..r
+        });
+        let _ = self.pressed_rect.try_set(rect);
+    }
+
+    fn clear_anchor(&self) {
+        let _ = self.anchor_point.try_set(None);
+        let _ = self.pressed_rect.try_set(None);
     }
 
     pub fn restore_focus(&self) {
@@ -271,7 +310,7 @@ impl ContextMenuContext {
                     }
                 } else {
                     let _ = self.return_focus_id.try_set(None);
-                    let _ = self.anchor_point.try_set(None);
+                    self.clear_anchor();
                 }
             }
         } else {
@@ -284,7 +323,7 @@ impl ContextMenuContext {
                     let _ = cb.try_call(());
                 }
                 s.set(false);
-                let _ = ctx_close.anchor_point.try_set(None);
+                ctx_close.clear_anchor();
                 ctx_close.clear_local_deferred();
                 ctx_close.restore_focus();
                 if let Some(cb) = did_close {
@@ -386,7 +425,7 @@ impl ContextMenuContext {
         let _ = self.native_presenting.try_set(false);
         let s = self.open.clone();
         let _ = self.latch.close(move || s.set(false));
-        let _ = self.anchor_point.try_set(None);
+        self.clear_anchor();
         self.clear_local_deferred();
         if let Some(cb) = self.on_did_close {
             let _ = cb.try_call(());

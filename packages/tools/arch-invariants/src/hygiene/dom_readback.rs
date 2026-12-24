@@ -72,6 +72,7 @@ pub const ALLOWED_READS: &[(&str, &str, &str)] = &[
     ("packages/backends/web/src/wasm/scroll_dom.rs", "", "scroll offsets are browser-owned state"),
     ("packages/backends/web/src/wasm/theme_color.rs", "authored_theme_color", "reads host-authored <meta name=\"theme-color\"> media and content attributes"),
     ("packages/backends/web/src/wasm/theme_color.rs", "body_background_color", "reads browser-computed background-color of <body>/<html> for document chrome"),
+    ("packages/modules/context-menu/web/src/wasm/mod.rs", "declares_color_scheme", "reads the browser-computed color-scheme the page chose, for `light-dark()`"),
     ("packages/backends/web/src/wasm/mod.rs", "", "control `.value` is user input (hydration reconciles it)"),
     ("packages/backends/web/src/wasm/dom.rs", "attach_into", "reads the host-authored surface scope once at mount, before any sync"),
     ("packages/backends/web/src/wasm/inline.rs", "canonicalize_own_text", "shapes an adopted element's child nodes once"),
@@ -90,8 +91,8 @@ pub const ALLOWED_READS: &[(&str, &str, &str)] = &[
 pub const ALLOWED_CORE_WRITES: &[(&str, &str)] = &[
     ("packages/modules/inspector/web/src/", "styles the inspector's own overlay chrome, not node elements"),
     ("packages/modules/charts/web/src/lib.rs", "sets aria-pressed on the legend tiles it renders inside the node"),
-    ("packages/modules/context-menu/web/src/wasm.rs", "creates, labels and positions its own top-layer popover panel and stylesheet (body children, not node elements)"),
-    ("packages/modules/context-menu/web/src/wasm_cascade.rs", "creates, labels and positions its own cascading submenu popover panel"),
+    ("packages/modules/context-menu/web/src/wasm/mod.rs", "creates, labels and positions its own top-layer popover panel and stylesheet (body children, not node elements)"),
+    ("packages/modules/context-menu/web/src/wasm/cascade.rs", "creates, labels and positions its own cascading submenu popover panel"),
     ("packages/modules/segmented-control/web/src/dom.rs", "patches aria-checked, tabindex and disabled on the segment buttons of its own inner HTML (`patch_inner_html`), not node elements"),
     ("packages/modules/stepper/web/src/dom.rs", "patches tabindex and disabled on the two buttons of its own inner HTML (`patch_inner_html`), not node elements"),
     ("packages/modules/haptics/web/src/overlay.rs", "configures aria-hidden, tabindex, and inline style on its own detached <label><input switch> decoration elements"),

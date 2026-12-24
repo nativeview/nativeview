@@ -3,6 +3,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
+#import <nv/apple/touch_scrubber.h>
 
 #include <nv/context_menu/state.hpp>
 #include <nv/host/platform/apple_objc.hpp>
@@ -284,6 +285,17 @@ inline std::vector<CGRect> compute_accessory_frames(std::span<const MenuAccessor
 
 #if TARGET_OS_OSX
 
+/// Scrubs with the mouse button that opened an `NSMenu` and is still held. AppKit's menu tracking
+/// loop swallows the mouse events, so the button and the cursor are sampled from its run-loop mode.
+/// `NSMenu` highlights and activates its own rows; only accessories are targets here.
+@interface NvMacMenuScrubber : NSObject
+- (void)beginWithHost:(nullable NvAppleComponentHost *)host nodeAtScreenPoint:(uint32_t (^)(NSPoint))nodeAtScreenPoint;
+/// The menu closed on its own: activates the target when that was the release of the button.
+- (void)menuClosed;
+/// Ends the scrub without activation.
+- (void)cancel;
+@end
+
 @interface NvMacContextMenuTarget : NSObject <NSMenuDelegate> {
  @public
   nv::context_menu::MenuSpec spec_;
@@ -373,9 +385,16 @@ void uikit_animate_accessories_out(const std::vector<MountedUiViewRecord> &mount
                                    id<UIContextMenuInteractionAnimating> _Nullable animator,
                                    BOOL (^isValid)(void));
 CGSize uikit_resolve_preview_preferred_size(const PreviewConfig &pv, UIView *src, UIView *_Nullable anchor);
+UITargetedPreview *_Nullable uikit_make_targeted_preview(const MenuSpec &spec, UIView *_Nullable target_view);
 
 MountedUiViewRecord capture_ui_view_record(uint32_t node_id, UIView *view);
 void restore_ui_view_record(const MountedUiViewRecord &rec);
+void uikit_mount_accessory_slots(const MenuSpec &spec,
+                                 NvAppleComponentHost *host,
+                                 UIView *_Nullable interaction_view,
+                                 uint32_t preview_node_id,
+                                 UIView *overlay,
+                                 std::vector<MountedUiViewRecord> &mounted_out);
 UIWindow *_Nullable resolve_uikit_overlay_window(UIView *_Nullable anchor);
 void layout_uikit_mounted_accessories(std::vector<MountedUiViewRecord> &mounted,
                                       const MenuSpec &spec,
@@ -412,6 +431,8 @@ void layout_uikit_mounted_accessories(std::vector<MountedUiViewRecord> &mounted,
 }
 @property (nonatomic, weak, nullable) NvAppleComponentHost *host;
 @property (nonatomic, weak, nullable) UIContextMenuInteraction *interaction;
+/// Scrubs from the held trigger onto accessories (UIKit does the same for the menu's own rows).
+@property (nonatomic, readonly) NvAppleTouchScrubber *touchScrubber;
 @property (nonatomic, assign) uint32_t nodeId;
 @property (nonatomic, assign) BOOL interactive;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSMutableArray<NvDeferredCompletion> *> *pendingDeferred;

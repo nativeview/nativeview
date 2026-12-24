@@ -1,3 +1,4 @@
+import { runContextMenuScrubSuite } from "./context_menu_scrub.mjs";
 import { capturePng, findByTestId, getRawRect, getRect } from "./helpers.mjs";
 import { runIslandToastsShowcase } from "./island_toasts.mjs";
 
@@ -629,6 +630,8 @@ export async function runOverlaysSection({
     "Desktop fallback toast dismissed cleanly",
     () => !document.querySelector('[data-testid="nv-toast-viewport"]')
   );
+
+  await runContextMenuScrubSuite({ cdp, evalJs, waitForCondition, clickElement, qaDir });
 
   await runIslandToastsShowcase({ cdp, evalJs, waitForCondition, clickElement, qaDir });
 }

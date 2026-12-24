@@ -8,6 +8,7 @@
 
 #include "Events.hpp"
 #include "Helpers.hpp"
+#include "Scrub.hpp"
 #include <nv/qt/quick_item.hpp>
 
 #include <QContextMenuEvent>
@@ -71,6 +72,9 @@ class QuickAccessoryPopup final : public QWidget {
     lay->addWidget(lbl);
   }
 
+  /// The node a press here activates (0: not interactive).
+  [[nodiscard]] uint32_t press_node() const noexcept { return interactive_ ? acc_node_id_ : 0u; }
+
  protected:
   void mouseReleaseEvent(QMouseEvent* ev) override {
     if (interactive_ && ev->button() == Qt::LeftButton) {
@@ -100,6 +104,14 @@ void dismiss_quick_accessories(QuickContextMenuEntry& e) noexcept {
     }
   }
   e.active_accessories.clear();
+}
+
+uint32_t accessory_node_at(const QuickContextMenuEntry& e, QPoint at) {
+  for (auto it = e.active_accessories.rbegin(); it != e.active_accessories.rend(); ++it) {
+    const auto* popup = dynamic_cast<const QuickAccessoryPopup*>(it->data());
+    if (popup != nullptr && popup->geometry().contains(at)) return popup->press_node();
+  }
+  return 0u;
 }
 
 void present_quick_accessories(const std::shared_ptr<QuickContextMenuEntry>& e, QQuickItem* anchor, QMenu* menu,
@@ -252,7 +264,9 @@ class NvQuickContextMenuItem final : public QQuickItem {
       menu->setAttribute(Qt::WA_DeleteOnClose);
       if (!ep->state.spec.title.empty()) menu->addSection(nv::qt::scene_string(ep->state.spec.title));
       std::unordered_set<uint32_t> visited;
-      fill_quick_qmenu(ep, menu, ep->state.spec.items, true, 0u, visited);
+      // A copy: the app may answer a deferred request synchronously, replacing the spec being read.
+      const std::vector<MenuItem> items = ep->state.spec.items;
+      fill_quick_qmenu(ep, menu, items, true, 0u, visited);
       ep->active_menu = menu;
       const std::weak_ptr<QuickContextMenuEntry> weak = ep;
       QObject::connect(menu, &QMenu::aboutToHide, menu, [weak]() {
@@ -266,6 +280,9 @@ class NvQuickContextMenuItem final : public QQuickItem {
       const QPoint global_pos = event->globalPosition().toPoint();
       menu->popup(global_pos);
       present_quick_accessories(ep, this, menu, global_pos);
+      new MenuScrub(
+          menu, [weak] { const auto locked = weak.lock(); return locked ? locked->host : nullptr; },
+          [weak](QPoint at) { const auto locked = weak.lock(); return locked ? accessory_node_at(*locked, at) : 0u; });
       dispatch_menu_event(*ep, NV_CONTEXT_MENU_EVENT_DID_OPEN);
       event->accept();
       return;

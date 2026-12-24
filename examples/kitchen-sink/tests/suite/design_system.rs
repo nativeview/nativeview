@@ -1,19 +1,19 @@
 //! Integration tests covering the 3-layer design system dogfood showcases in Kitchen Sink:
 //! - Unified `UiProvider` subtree in `StylingShowcaseCard`
 //! - Interactive `ThemeStudio` + live `nv1:...` `ThemePresetCode` readout & export tabs
-//! - Interactive `nv.context_menu` (`PresentationPolicy` switcher, submenus, `CheckboxItem`,
-//!   `MenuActionAttributes::DESTRUCTIVE`, `Deferred`, `Preview`, `Accessory` + dismiss)
+//! - Message context menu (native spec, custom mode, pin, on-demand contacts, reactions, delete)
 //! - Headless form primitives (`Field`, `NumberField` + `ScrubArea`, `PinInput`, `TagInput`,
 //!   `Combobox`, `Dropzone`)
 //! - Cross-paragraph `SelectionArea` + `SelectionController`
 //! - Clean Web HTML SSR rendering across all updated sections with zero panics.
 
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, KeyEventInput, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
 use nativeview_example_kitchen_sink_app::create_surface;
-use nativeview_interop::traits::RealizedTables;
+use nativeview_interop::traits::{PointerKind, RealizedTables};
 use nativeview_store::NvTable;
 use nativeview_tables::tables::DragDrop;
 use nativeview_tables::TestIdExt;
@@ -76,12 +76,24 @@ fn theme_studio_card_updates_nv1_preset_code_and_exports_cleanly() {
     assert!(text_of(&app, "ks-theme-studio-copy-status").contains("Last exported snippet"));
 }
 
+/// Dispatches a secondary click on the node with `test_id`; the next commit shows its effect.
+fn secondary_press(app: &mut ReactiveRuntimeApp, backend: &HeadlessBackend, test_id: &str) {
+    let node = app.surface().store().get_by_test_id(test_id).expect("one node with this test_id");
+    let rect = backend.layout_of(node).unwrap_or_default();
+    let mut batch = EventBatchBuf::new();
+    batch.push_context_menu(SurfaceId::ROOT, node, TimestampUs(1), rect.x + 2.0, rect.y + 2.0);
+    assert!(app.dispatch_events(batch.as_validated()));
+    app.reconcile(FrameId(1_000));
+}
+
 #[test]
-fn context_menu_showcase_exercises_policies_submenus_checkboxes_deferred_preview_and_destructive() {
+fn context_menu_showcase_reacts_pins_forwards_and_deletes_a_message() {
     let mut app = create_surface(SurfaceId::ROOT);
     // Declare a host that realizes `nv.context_menu` so Native mode resolves natively.
     app.traits()
         .set::<RealizedTables>(RealizedTables::from_keys([ContextMenuTable::DESC.key.0]));
+    // A touch device: the custom menu lifts its preview.
+    app.traits().set::<PointerKind>(PointerKind::Coarse);
     let mut headless = HeadlessBackend::new();
     let mut web = WebBackend::new();
     register_all_web_systems(&mut web);
@@ -97,58 +109,60 @@ fn context_menu_showcase_exercises_policies_submenus_checkboxes_deferred_preview
     press_test_id(&mut app, &mut headless, "ks-nav-overlays", 2);
     assert!(app.surface().store().get_by_test_id("ks-context-menu-card").is_ok());
 
-    // Switch to Native policy -> trigger must carry nv.context_menu table + encoded spec.
-    press_test_id(&mut app, &mut headless, "ks-cm-policy-native", 3);
-    assert!(text_of(&app, "ks-cm-resolved-mode").contains("Native"));
+    // Native: the trigger carries the menu, its preview, and the reactions accessory.
     let trigger_id = app.surface().store().get_by_test_id("ks-cm-trigger").unwrap();
-    let cm_row = app
+    let spec_id = app
         .surface()
         .store()
         .try_row::<ContextMenuTable>(trigger_id)
-        .expect("nv.context_menu row must be attached in Native mode");
-    let spec_view = read_context_menu_spec(app.surface().store(), cm_row.spec())
-        .expect("ContextMenuSpec resource must decode cleanly");
-    assert_eq!(spec_view.title(), "Design Asset Actions");
-    assert!(spec_view.items().len() >= 5);
-    assert_eq!(spec_view.accessories().len(), 1);
+        .expect("nv.context_menu row must be attached in Native mode")
+        .spec();
+    let spec = read_context_menu_spec(app.surface().store(), spec_id).expect("spec decodes");
+    assert_eq!(spec.title(), "", "a title is only shown when it clarifies the menu");
+    assert_eq!(spec.items().len(), 6);
+    assert_eq!(spec.accessories().len(), 1);
 
-    // Open Custom mode menu -> exercises CheckboxItem, Submenu, Deferred, Preview, Accessory, Destructive.
-    press_test_id(&mut app, &mut headless, "ks-cm-open-custom", 4);
-    assert!(text_of(&app, "ks-cm-resolved-mode").contains("Custom"));
-    assert!(app.surface().store().get_by_test_id("ks-cm-content").is_ok());
+    // Custom: pinning keeps the menu open and shows up under the message.
+    press_test_id(&mut app, &mut headless, "ks-cm-mode-option-custom", 4);
+    let mut frame = 5;
+    let mut press = |app: &mut ReactiveRuntimeApp, headless: &mut HeadlessBackend, id: &str| {
+        press_test_id(app, headless, id, frame);
+        frame += 1;
+    };
+    let is_open = |app: &ReactiveRuntimeApp| app.surface().store().get_by_test_id("ks-cm-content").is_ok();
+    secondary_press(&mut app, &headless, "ks-cm-trigger");
+    assert!(is_open(&app));
     assert!(app.surface().store().get_by_test_id("ks-cm-preview").is_ok());
-    assert!(app.surface().store().get_by_test_id("ks-cm-accessory").is_ok());
-    // Deferred auto-resolved on Custom menu open.
-    assert!(text_of(&app, "ks-cm-deferred-badge").contains("Ready"));
-    assert!(app.surface().store().get_by_test_id("ks-cm-deferred-tokens").is_ok());
+    press(&mut app, &mut headless, "ks-cm-item-pin");
+    assert!(is_open(&app));
+    assert_eq!(text_of(&app, "ks-cm-status"), "Pinned");
 
-    // Toggle CheckboxItems (keeps menu presented).
-    press_test_id(&mut app, &mut headless, "ks-cm-item-pin", 5);
-    assert!(text_of(&app, "ks-cm-pin-badge").contains("Off"));
-    press_test_id(&mut app, &mut headless, "ks-cm-item-compact", 6);
-    assert!(text_of(&app, "ks-cm-compact-badge").contains("On"));
-
-    // Accessory reaction button updates reaction count (like keeps menu open).
-    press_test_id(&mut app, &mut headless, "ks-cm-react-like", 7);
-    assert!(text_of(&app, "ks-cm-reactions-badge").contains("Reactions: 1"));
-
-    // Open submenu and trigger Copy Link.
-    press_test_id(&mut app, &mut headless, "ks-cm-sub-trigger", 8);
+    // The submenu loads its contacts on demand; choosing one closes the menu.
+    press(&mut app, &mut headless, "ks-cm-sub-trigger");
     assert!(app.surface().store().get_by_test_id("ks-cm-sub-content").is_ok());
-    press_test_id(&mut app, &mut headless, "ks-cm-item-copy-link", 9);
-    assert!(text_of(&app, "ks-cm-feedback").contains("Copy Link"));
+    press(&mut app, &mut headless, "ks-cm-contact-20");
+    assert!(!is_open(&app));
 
-    // Reopen and click heart reaction in Accessory -> increments reaction count & dismisses menu.
-    press_test_id(&mut app, &mut headless, "ks-cm-open-custom", 10);
-    assert!(app.surface().store().get_by_test_id("ks-cm-accessory").is_ok());
-    press_test_id(&mut app, &mut headless, "ks-cm-react-heart", 11);
-    assert!(text_of(&app, "ks-cm-reactions-badge").contains("Reactions: 2"));
-    assert!(app.surface().store().get_by_test_id("ks-cm-content").is_err());
+    // A reaction closes the menu; choosing it again removes it.
+    for expected in ["❤️  ·  Pinned", "Pinned"] {
+        secondary_press(&mut app, &headless, "ks-cm-trigger");
+        press(&mut app, &mut headless, "ks-cm-react-heart");
+        assert!(!is_open(&app));
+        assert_eq!(text_of(&app, "ks-cm-status"), expected);
+    }
 
-    // Reopen and click Destructive item.
-    press_test_id(&mut app, &mut headless, "ks-cm-open-custom", 12);
-    press_test_id(&mut app, &mut headless, "ks-cm-item-delete", 13);
-    assert!(text_of(&app, "ks-cm-feedback").contains("Destructive action"));
+    // Delete can be undone.
+    secondary_press(&mut app, &headless, "ks-cm-trigger");
+    press(&mut app, &mut headless, "ks-cm-item-delete");
+    assert!(app.surface().store().get_by_test_id("ks-cm-trigger").is_err());
+    press(&mut app, &mut headless, "ks-cm-undo");
+    assert!(app.surface().store().get_by_test_id("ks-cm-trigger").is_ok());
+
+    // With a mouse the message stays visible, so the menu does not repeat it.
+    app.traits().set::<PointerKind>(PointerKind::Fine);
+    secondary_press(&mut app, &headless, "ks-cm-trigger");
+    assert!(is_open(&app));
+    assert!(app.surface().store().get_by_test_id("ks-cm-preview").is_err());
 
     // Render Overlays cleanly into Web HTML.
     web.commit(app.surface().store(), app.surface().last_changes())

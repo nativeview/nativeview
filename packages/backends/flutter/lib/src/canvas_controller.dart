@@ -16,6 +16,7 @@ import 'canvas_focus.dart';
 import 'scene_text_measure.dart';
 import 'scene_tree.dart';
 import 'scroll_paging.dart';
+import 'scrub_haptics.dart';
 import 'table_dispatch.dart' show NvTableLeaf;
 import 'table_overlay.dart';
 
@@ -293,12 +294,11 @@ class NvCanvasController extends ChangeNotifier {
     scheduleTick();
   }
 
-  /// Dispatches one untargeted raw pointer sample ([RuntimeEvent.pointerRaw]) to the core pointer
-  /// stage and schedules the follow-up tick, returning the `NV_POINTER_OUTCOME_*` bits (`0` when
-  /// disposed or failed) so the canvas can keep a stream the core claimed or consumed.
+  /// Dispatches one raw pointer sample to the core pointer stage and schedules the follow-up tick.
+  /// Returns the `NV_POINTER_OUTCOME_*` bits (`0` when disposed or failed).
   int dispatchPointer(RuntimeEvent sample) {
     if (isDisposed) return 0;
-    _scrollPaging.onPointerSample(sample);
+    if (!sample.isScrub) _scrollPaging.onPointerSample(sample);
     final int outcome;
     try {
       outcome = session.dispatchEventsEx([sample]).pointerOutcome;
@@ -306,6 +306,7 @@ class NvCanvasController extends ChangeNotifier {
       _report(e, st);
       return 0;
     }
+    performScrubHaptics(outcome);
     onEvent?.call(sample);
     scheduleTick();
     return outcome;

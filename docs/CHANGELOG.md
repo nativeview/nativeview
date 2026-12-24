@@ -4,6 +4,36 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Context Menu Presentation Follows the Input
+
+- **Web**: a menu opened by touch dims the page, lifts the pressed node (or its `Preview`) in place and uses 44 px rows (`CONTEXT_MENU_TOUCH_ITEM_HEIGHT_PX`); one opened with a mouse or keyboard is a compact panel without backdrop, preview, or (for the mouse) a preselected row. One highlight at a time follows the pointer or the keyboard. A clicked submenu opens beside its parent when there is room, and `ArrowLeft` / `ArrowRight` follow the reading direction.
+- **Placement (`compute_menu_stack`)**: pointer menus open in reading direction and flip when that side has no room; a menu shares the leading edge of its preview.
+- **Icons (`nativeview_context_menu::icons`)**: Web and Skia draw one bundled Lucide set for common SF Symbol names and resolve `"<pack>:<name>"` through `IconRegistry`; the two hand-drawn sets and the placeholder glyph for unknown names are gone.
+- **`Custom` presentation**: the preview shows for a coarse primary pointer only and covers the trigger where it was pressed, also after scrolling. The page behind it is dimmed, the trigger is hidden until the menu closes, and the stack is kept inside the window instead of the container it is mounted in.
+- **`NV_EVENT_WINDOW_POINTER_KIND`**: `SERVICE_WINDOW` push event with the primary `PointerKind`, latched and replayed like reduced motion. The web host sends it from `(pointer: coarse)`; before, every browser counted as a mouse device.
+- **Skia**: a menu opened by a finger uses the same 44 px rows and highlights none before the finger is on it; compact cells are hit where they are painted in right-to-left menus.
+- **`position: fixed` in an open overlay (`packages/core/layout/`)** is laid out in the viewport, as in CSS. Core used the overlay as its containing block, so the preview of a `Custom` menu had no room for its text on iOS and Android.
+- **`ContextMenu` events of core (`LaidOutScene::push_context_menu`)** go to the listening node and carry the position inside its visible box, as on the web, so a menu finds its trigger after scrolling.
+- **`@media (pointer: coarse)` on native hosts** matches on iOS and Android (`PointerKind::primary_of`); it never did.
+- Policy colors are neutral and translucent where they overlay (`HOVER_BG`, `BORDER`, `SEPARATOR`), and text meets WCAG AA in both schemes (tested).
+
+---
+
+## Hold → Drag → Release for `nv.context_menu` on One Core State Machine
+
+- **`TouchScrubber<T>` (`packages/core/engine/src/tracker/scrubber.rs`)**: contact lock, `SCRUB_SLOP_PX` threshold, highlight and haptic edges, activation, and every reset. Native hosts feed `NV_EVENT_FLAG_SCRUB` samples naming a node or a host-owned row and read `NV_POINTER_OUTCOME_*` (`TARGETED`, `PRESSED`, `HAPTIC_SELECTION`, `HAPTIC_IMPACT`); 0 allocations per sample.
+- **Highlights are style rules**: a scrubbed node gets `:active` (and `:hover` for hovering pointers). Web compiles `:active` to `:is(:active,[data-nv-active])` and projects it with `project_active`; the Skia popup paints accessory controls with their resolved cascade.
+- **Adapters**: UIKit (`NvAppleTouchScrubber`), AppKit (`NvMacMenuScrubber` inside `NSMenu` tracking), Web, Skia, Android Views and Compose (`PointerScrub`), Flutter (`NvPointerScrub`), Qt (`MenuScrub`).
+- **Menus made of scene nodes need no adapter**: the core long press that sends `ContextMenu` keeps its contact. `LaidOutScene` hit-tests the raw samples that follow and scrubs the focusable controls of the light-dismiss overlay the app opened, so the `Custom` presentation of `context_menu` works on every host that forwards raw touches. Hosts perform the haptics of any dispatched sample in one place (`nv::apple::perform_scrub_haptics`, `NvScrubHaptics`, `performScrubHaptics`).
+- **Web long press for every `ContextMenu` listener**: `backends/web` `events/pointer/{hold,scrub}.rs` turn `contextmenu` and a touch / pen long press (Safari on iOS sends no `contextmenu`) into one request, shared by core listeners and `nv.context_menu`, and run the one browser scrub session over either menu.
+- **Skia touch**: a long press opens the `nv.context_menu` popup, the finger goes on scrubbing it, and taps reach an open popup.
+- **Fixed by running it live**: UIKit re-targets the held touch to its menu container; the scrub follows it there. Android views shown in a menu's window were pulled back into the page by the next frame (`NvAndroidViewSurface.setHostedElsewhere`), its menu listed rows twice when a deferred item resolved at once, and `BoxFrameLayout` passed only the first `requestDisallowInterceptTouchEvent` up.
+- **`Custom` menu focus**: opens without a highlighted row; the host's real focus follows the highlight into and out of submenus (`autofocus`), so arrow keys work and `focus:` styles show on the Web.
+- **`Custom` menu highlight**: leaving a row clears it (`RovingFocus::clear_active`); a row and an accessory control are never highlighted together.
+- **Web triggers**: long press opens for touch and pen only, a held primary mouse button no longer does; the browser cannot turn the drag into a scroll, and the click it derives from the gesture is swallowed.
+
+---
+
 ## Scroll offsets and state that wait for their content
 
 - **`Scroll::requested_scroll_held_seq`**: a scroll request can be kept while the content is too short for it. The container follows the content as it grows until the offset is reached, the user scrolls, or another request is made. `ScrollProps` restores offsets this way. Before, a list whose data was still loading was scrolled once, to the end of what was there. Layout does this for all native hosts, the web backend in the browser (`wasm/held_scroll.rs`).

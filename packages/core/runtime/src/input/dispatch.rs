@@ -88,7 +88,10 @@ impl RuntimeInner {
         let mut close_done = false;
         let mut rest = events;
         loop {
-            let end = rest.iter().position(|ev| ev.is_raw_pointer()).map_or(rest.len(), |i| i + 1);
+            let end = rest
+                .iter()
+                .position(|ev| ev.is_raw_pointer() || ev.is_scrub_pointer())
+                .map_or(rest.len(), |i| i + 1);
             let (part, tail) = rest.split_at(end);
             outcome = outcome.merge(self.dispatch_segment(surface_id, part, &mut close_done));
             if tail.is_empty() {

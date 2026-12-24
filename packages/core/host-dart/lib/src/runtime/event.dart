@@ -194,6 +194,35 @@ final class RuntimeEvent {
           timestamp: timestamp,
         );
 
+  /// A press-drag-release scrub sample (`SCRUB`, Rust `push_pointer_scrub`) of the contact that
+  /// opened a menu: `pointerDown` starts where it rests, `pointerMove` highlights, `pointerUp`
+  /// activates, `pointerCancel` ends. The host-tested target is [nodeId], or the host-owned row
+  /// [hostRow] (nonzero token) when [nodeId] is 0; both 0: over nothing.
+  RuntimeEvent.pointerScrub(
+    NvInteractionEvent kind,
+    double x,
+    double y, {
+    required int pointerId,
+    required int pointerType,
+    int nodeId = 0,
+    int hostRow = 0,
+    int surfaceId = 0,
+    int timestampUs = 0,
+  }) : this(
+          table: nvTableInteraction,
+          event: kind.code,
+          surfaceId: surfaceId,
+          nodeId: nodeId,
+          x: x,
+          y: y,
+          pointerId: pointerId,
+          pointerType: pointerType & 0xFF,
+          isPrimary: true,
+          flags: nvEventFlagScrub,
+          timestampUs: timestampUs,
+          p4: nodeId == 0 ? hostRow : 0,
+        );
+
   /// An untargeted OS trackpad sample (`RAW_POINTER`, Rust `try_push_trackpad_raw`) the core hit-tests
   /// at its focal point: [kind] is `magnify` ([delta] = scale multiplier, `> 0`, `1` = no change) or
   /// `rotate` ([delta] = clockwise radians); only [modifiers] are kept. `null` for a sample ingress
@@ -516,6 +545,9 @@ final class RuntimeEvent {
   bool get isComposing => (flags & nvEventFlagComposing) != 0;
   bool get bubbles => (flags & nvEventFlagNoBubble) == 0;
   bool get isRawPointer => (flags & nvEventFlagRawPointer) != 0;
+
+  /// A press-drag-release scrub sample ([RuntimeEvent.pointerScrub]).
+  bool get isScrub => (flags & nvEventFlagScrub) != 0;
 }
 
 /// The `NvPointerExt` record (pressure in `[0, 1]`, tangential pressure in `[-1, 1]`, tilt in

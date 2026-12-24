@@ -23,6 +23,7 @@ import {
   NV_GESTURE_TOUCH_SHIFT,
   NV_GESTURE_TOUCH_SIZE,
   NV_EVENT_FLAG_RAW_POINTER,
+  NV_EVENT_FLAG_SCRUB,
   NV_EVENT_FLAG_TARGET_LOCAL_NORM,
   NV_EVENT_FLAG_UTF8_BYTES,
   NV_EVENT_LAYOUT,
@@ -483,6 +484,11 @@ test('NvPointerExt and pointer ingress validation parity with Rust', () => {
   expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_DOWN, 1, 0, [0x7fc0_0000, 0, 1, 0, 0, 0]), 'invalidPointer');
   expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_DOWN, 5, NV_EVENT_FLAG_RAW_POINTER, [0, 0, 1, 0, 0, 0]), 'invalidPointer');
   expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_ENTER, 0, NV_EVENT_FLAG_RAW_POINTER, [0, 0, 1, 0, 0, 0]), 'invalidPointer');
+  // SCRUB on a non-pointer event, with RAW_POINTER, naming a node and a host row, or on a boundary kind.
+  expectKind(makeWire(NV_INTERACTION_EVENT.WHEEL, 0, NV_EVENT_FLAG_SCRUB, [0, 0, 0, 0, 0, 0]), 'invalidPointer');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 0, NV_EVENT_FLAG_SCRUB | NV_EVENT_FLAG_RAW_POINTER, [0, 0, 1, 0, 0, 0]), 'invalidPointer');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 5, NV_EVENT_FLAG_SCRUB, [0, 0, 1, 0, 3, 0]), 'invalidPointer');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_LEAVE, 5, NV_EVENT_FLAG_SCRUB, [0, 0, 1, 0, 0, 0]), 'invalidPointer');
   // POINTER_EXT: short buffer, out-of-range pressure/twist, clashing UTF8 flag, bad coalesced order/future/pressure.
   expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_POINTER_EXT, [0, 0, 1, 0, 0, 0], new Uint8Array(16)), 'invalidPointerExt');
   expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_POINTER_EXT, [0, 0, 1, 0, 0, 0], extBuf([1.5, 0, 0, 0, 0, 0, 0])), 'invalidPointerExt');

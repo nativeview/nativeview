@@ -269,7 +269,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
         pointerId: mouse ? 1 : e.pointer,
         button: button,
         pointerButtons: e.buttons,
-        pointerType: _pointerType(e.kind),
+        pointerType: nvPointerTypeOf(e.kind),
         pointerExt: mouse ? null : _ext(e),
         timestampUs: e.timeStamp.inMicroseconds));
   }
@@ -278,7 +278,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   void _cancel(int pointer, PointerDeviceKind kind) {
     if (!_controller.isDisposed) {
       _controller.dispatchPointer(RuntimeEvent.pointerRaw(NvInteractionEvent.pointerCancel, 0, 0,
-          pointerId: kind == PointerDeviceKind.mouse ? 1 : pointer, pointerType: _pointerType(kind)));
+          pointerId: kind == PointerDeviceKind.mouse ? 1 : pointer, pointerType: nvPointerTypeOf(kind)));
     }
   }
 
@@ -303,12 +303,6 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   @override
   bool get validForMouseTracker => attached;
-
-  static int _pointerType(PointerDeviceKind kind) => switch (kind) {
-        PointerDeviceKind.touch => nvPointerTypeTouch,
-        PointerDeviceKind.stylus || PointerDeviceKind.invertedStylus => nvPointerTypePen,
-        _ => nvPointerTypeMouse,
-      };
 
   static PointerExt _ext(PointerEvent e) {
     final range = e.pressureMax - e.pressureMin;

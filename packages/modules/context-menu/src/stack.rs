@@ -5,6 +5,8 @@
 //! Skia (`nativeview-context-menu-skia`) so every host places previews and accessories without
 //! overlap and clamps the full stack rigidly inside the viewport.
 
+use nativeview_abi::num::finite_or_zero;
+
 use crate::policy::menu_viewport_margin;
 use crate::types::{AccessoryAlignment, AccessoryEdge, AccessoryLocation};
 
@@ -150,11 +152,6 @@ fn valid_size(sz: (f32, f32), fallback: (f32, f32)) -> (f32, f32) {
     (w, h)
 }
 
-#[inline]
-fn finite_or_zero(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
-
 /// Resolves [`AccessoryEdge::Auto`] into `Top` or `Bottom` based on available viewport space above
 /// vs below `target`. Defaults to `Top` when viewport is absent or space is equal.
 #[inline]
@@ -254,12 +251,19 @@ fn place_menu_and_preview(
     menu_size: (f32, f32),
     preview_sz: Option<(f32, f32)>,
     between_gap: f32,
+    is_rtl: bool,
 ) -> (StackRect, Option<StackRect>) {
     let (menu_w, menu_h) = menu_size;
+    // Menus share the leading edge of what they belong to.
+    let leading = |start: f32, len: f32, item: f32| if is_rtl { start + len - item } else { start };
     if let Some((ax, ay)) = anchor_point {
+        // Open away from the pointer: towards the reading direction, or the other way when that
+        // side has no room.
+        let fits_after = viewport.is_none_or(|(vw, _)| ax + menu_w <= vw);
+        let ax = if (is_rtl && ax >= menu_w) || !fits_after { ax - menu_w } else { ax };
         if let Some((pw, ph)) = preview_sz {
             let menu_r = StackRect::new(ax, ay, menu_w, menu_h);
-            let pv_r = StackRect::new(ax, ay - ph - between_gap, pw, ph);
+            let pv_r = StackRect::new(leading(ax, menu_w, pw), ay - ph - between_gap, pw, ph);
             (menu_r, Some(pv_r))
         } else {
             (StackRect::new(ax, ay, menu_w, menu_h), None)
@@ -268,10 +272,10 @@ fn place_menu_and_preview(
         if let Some((pw, ph)) = preview_sz {
             let x = tr.x + (tr.w - pw) * 0.5;
             let pv_r = StackRect::new(x, tr.y, pw, ph);
-            let menu_r = StackRect::new(x, pv_r.bottom() + between_gap, menu_w, menu_h);
+            let menu_r = StackRect::new(leading(x, pw, menu_w), pv_r.bottom() + between_gap, menu_w, menu_h);
             (menu_r, Some(pv_r))
         } else {
-            let x = tr.x + (tr.w - menu_w) * 0.5;
+            let x = leading(tr.x, tr.w, menu_w);
             let menu_r = StackRect::new(x, tr.y + tr.h + 6.0, menu_w, menu_h);
             (menu_r, None)
         }
@@ -338,7 +342,7 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
     // Resolve `AccessoryEdge::Auto` against the initial anchor positions so flipped accessories
     // sitting between Preview and Menu are also reserved in `between_gap`.
     let (init_menu, init_preview) =
-        place_menu_and_preview(anchor_point, trigger, viewport, menu_sz, preview_sz, stack_gap);
+        place_menu_and_preview(anchor_point, trigger, viewport, menu_sz, preview_sz, stack_gap, input.is_rtl);
     let resolved_edges: Vec<AccessoryEdge> = input
         .accessories
         .iter()
@@ -385,7 +389,7 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
 
     // 1. Place Menu and optional Preview relative to the anchor / trigger / viewport.
     let (mut menu, mut preview) =
-        place_menu_and_preview(anchor_point, trigger, viewport, menu_sz, preview_sz, between_gap);
+        place_menu_and_preview(anchor_point, trigger, viewport, menu_sz, preview_sz, between_gap, input.is_rtl);
 
     // 2. Place each Accessory relative to its anchor surface, stacking siblings on the same edge.
     let mut edge_stacks = [0.0f32; 8];
@@ -539,5 +543,50 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
         menu,
         preview,
         accessories,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(anchor: (f32, f32), is_rtl: bool) -> StackRect {
+        compute_menu_stack(&MenuStackInput {
+            anchor_point: Some(anchor),
+            viewport: Some((1000.0, 800.0)),
+            menu_size: (220.0, 300.0),
+            is_rtl,
+            ..MenuStackInput::default()
+        })
+        .menu
+    }
+
+    #[test]
+    fn pointer_menu_opens_in_reading_direction_and_flips_without_room() {
+        assert_eq!(place((400.0, 100.0), false).x, 400.0);
+        assert_eq!(place((900.0, 100.0), false).right(), 900.0);
+        assert_eq!(place((400.0, 100.0), true).right(), 400.0);
+        assert_eq!(place((100.0, 100.0), true).x, 100.0);
+        assert_eq!(place((400.0, 780.0), false).bottom(), 800.0 - menu_viewport_margin());
+    }
+
+    #[test]
+    fn preview_covers_its_trigger_and_menu_shares_its_leading_edge() {
+        let trigger = StackRect::new(40.0, 200.0, 320.0, 60.0);
+        let place = |is_rtl| {
+            compute_menu_stack(&MenuStackInput {
+                trigger_rect: Some(trigger),
+                viewport: Some((1000.0, 800.0)),
+                menu_size: (220.0, 300.0),
+                preview_size: Some((trigger.w, trigger.h)),
+                is_rtl,
+                ..MenuStackInput::default()
+            })
+        };
+        let (ltr, rtl) = (place(false), place(true));
+        assert_eq!((ltr.preview, rtl.preview), (Some(trigger), Some(trigger)));
+        assert_eq!(ltr.menu.x, trigger.x);
+        assert_eq!(rtl.menu.right(), trigger.right());
+        assert_eq!(ltr.menu.y, trigger.bottom() + DEFAULT_STACK_GAP);
     }
 }

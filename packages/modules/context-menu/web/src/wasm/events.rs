@@ -1,12 +1,10 @@
 //! `wasm32` DOM event listener builders, preview snapshot helpers, and structural target hit
 //! resolution for open Web context-menu popovers (zero DOM read-backs or core-owned writes).
 
-#![cfg(target_arch = "wasm32")]
-
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::hash::HashMap;
-use nativeview_backend_web::WebRootEventSinks;
+use nativeview_backend_web::{MenuInput, WebRootEventSinks};
 use nativeview_context_menu::ContextMenuEventBufExt;
 use nativeview_store::NodeId;
 use wasm_bindgen::JsCast;
@@ -15,7 +13,7 @@ use wasm_bindgen::closure::Closure;
 use crate::menu::{CachedMenuSpec, FlatMenuRow, MenuNavOutcome, render_menu_html};
 use crate::panel::{PanelChild, PanelHit};
 use crate::wasm::{close_open_popover, position_stack, with_active_popover};
-use crate::wasm_triggers::{HoistedSlot, focus_active_item};
+use crate::wasm::triggers::{HoistedSlot, focus_active_item, focus_in_place};
 
 /// Resolves a DOM click/hover `target` inside `panel_el` against `hits` using only structural
 /// child containment (`owned_child_index`), supporting both flat rows and `.nv-cm-grid` groups.
@@ -88,7 +86,7 @@ pub(crate) fn attach_popover_listeners(
             let map = specs_click.lock().unwrap_or_else(|e| e.into_inner());
             let (s, _) = map.get(&active.node_id)?;
             let hits = active.nav.panel_child_hits(s, true);
-            let (hit, _) = resolve_panel_target(&active.element, &target, &hits)?;
+            let (hit, row_el) = resolve_panel_target(&active.element, &target, &hits)?;
             match hit {
                 PanelHit::DisabledAction | PanelHit::Inert => return None,
                 PanelHit::Action { id, keep_open } => return Some((active.node_id, id, keep_open)),
@@ -96,6 +94,13 @@ pub(crate) fn attach_popover_listeners(
                     let _ = active.nav.handle_key(s, "ArrowLeft");
                 }
                 PanelHit::Submenu(sub_id) => {
+                    if active.input != MenuInput::Touch
+                        && active.cascade.open_from_click(
+                            sub_id, &row_el, &active.element, s, &active.nav, active.node_id, &active.sinks,
+                        )
+                    {
+                        return None;
+                    }
                     active.nav.submenu_path.push(sub_id);
                     let rows = active.nav.active_rows(s);
                     active.nav.focused_index = rows.iter().position(FlatMenuRow::is_focusable);
@@ -105,13 +110,12 @@ pub(crate) fn attach_popover_listeners(
             render_menu_html(s, &active.nav, &mut html);
             active.element.set_inner_html(&html);
             position_stack(
-                &active.root,
                 &active.element,
                 active.hoisted_preview.as_ref(),
                 &active.hoisted_accessories,
                 s,
-                active.anchor_x,
-                active.anchor_y,
+                active.anchor,
+                active.is_rtl,
                 false,
             );
             focus_active_item(&active.element);
@@ -129,6 +133,11 @@ pub(crate) fn attach_popover_listeners(
     let specs_move = Arc::clone(specs);
     let move_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
         with_active_popover(|active| {
+            // One highlight at a time: it follows the pointer again once the pointer moves.
+            if std::mem::take(&mut active.keyboard_highlight) {
+                let _ = active.element.remove_attribute("data-keys");
+                focus_in_place(&active.element);
+            }
             let map = specs_move.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((s, _)) = map.get(&active.node_id) {
                 active.cascade.handle_parent_pointer_move(
@@ -152,20 +161,27 @@ pub(crate) fn attach_popover_listeners(
         let outcome = with_active_popover(|active| {
             let map = specs_key.lock().unwrap_or_else(|e| e.into_inner());
             let (s, _) = map.get(&active.node_id)?;
-            let out = active.nav.handle_key(s, &key);
+            // "Into" and "out of" a submenu follow the reading direction.
+            let key = match key.as_str() {
+                "ArrowLeft" if active.is_rtl => "ArrowRight",
+                "ArrowRight" if active.is_rtl => "ArrowLeft",
+                other => other,
+            };
+            let out = active.nav.handle_key(s, key);
             if matches!(out, MenuNavOutcome::Updated) {
                 active.cascade.close();
+                let _ = active.element.set_attribute("data-keys", "");
+                active.keyboard_highlight = true;
                 let mut html = String::new();
                 render_menu_html(s, &active.nav, &mut html);
                 active.element.set_inner_html(&html);
                 position_stack(
-                    &active.root,
                     &active.element,
                     active.hoisted_preview.as_ref(),
                     &active.hoisted_accessories,
                     s,
-                    active.anchor_x,
-                    active.anchor_y,
+                    active.anchor,
+                    active.is_rtl,
                     false,
                 );
                 focus_active_item(&active.element);
@@ -202,12 +218,20 @@ pub(crate) fn attach_popover_listeners(
         .add_event_listener_with_callback("keydown", stack_key_cb.as_ref().unchecked_ref());
 
     let doc_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
-        let is_inside = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .and_then(|target_el| target_el.closest("[data-nv-cm-popover]").ok().flatten())
+        let target_el = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let is_inside = target_el
+            .as_ref()
+            .and_then(|el| el.closest("[data-nv-cm-popover]").ok().flatten())
             .is_some();
         if !is_inside {
+            if target_el
+                .as_ref()
+                .and_then(|el| el.closest("[data-nv-cm-backdrop]").ok().flatten())
+                .is_some()
+            {
+                ev.prevent_default();
+                ev.stop_propagation();
+            }
             close_open_popover(true);
         }
     });

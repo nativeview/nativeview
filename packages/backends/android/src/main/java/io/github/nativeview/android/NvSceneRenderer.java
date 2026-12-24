@@ -353,6 +353,15 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     public View viewOf(int nodeId) { final NvViewNode n = nodes.get(nodeId); return n == null ? null : n.view; }
 
+    /** Hands {@code nodeId}'s view to a component's own window ({@code false}: takes it back). */
+    void setHostedElsewhere(int nodeId, boolean hosted) {
+        final NvViewNode n = nodes.get(nodeId);
+        if (n == null || n.hostedElsewhere == hosted) return;
+        n.hostedElsewhere = hosted;
+        // Placed again whatever its last rect was.
+        n.x = Float.NaN;
+    }
+
     void drop(int nodeId) {
         final NvViewNode n = nodes.remove(nodeId);
         if (n == null) return;
@@ -506,7 +515,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
                 continue;
             }
             final NvViewNode child = nodes.get(cid);
-            if (child != null) desired.add(child.view);
+            if (child != null && !child.hostedElsewhere) desired.add(child.view);
         }
     }
 
@@ -532,7 +541,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         // same views and state.
         if (SceneSemantics.isHoisted(s, i)) return;
         final NvViewNode n = nodes.get(nodeId);
-        if (n == null) return;
+        if (n == null || n.hostedElsewhere) return;
         final int parentIndex = SceneSemantics.boxParentIndex(s, i);
         final boolean nested = parentIndex > 0 && parentIndex != SceneSemantics.ROOT_INDEX;
         final float x = SceneSemantics.finite(s.x(i) - (nested ? s.x(parentIndex) : 0f), 0f);

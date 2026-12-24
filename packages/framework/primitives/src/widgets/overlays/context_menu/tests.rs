@@ -474,8 +474,18 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     });
     surface.commit_to(FrameId(4), &mut headless).unwrap();
 
-    // ArrowDown from Open lands on item-dynamic (second visible item!), Enter selects "dyn".
+    // The first ArrowDown highlights Open, the next one item-dynamic (second visible item!), Enter
+    // selects "dyn".
     keys.clear();
+    keys.push_key_down(KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: content,
+        timestamp: TimestampUs(19),
+        key: "ArrowDown",
+        code: "ArrowDown",
+        flags: EventFlags::EMPTY,
+        key_code: 0,
+    });
     keys.push_key_down(KeyEventInput {
         surface: SurfaceId::ROOT,
         node: content,

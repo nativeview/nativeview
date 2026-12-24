@@ -204,7 +204,7 @@ mod tests {
         use nativeview_context_menu::{
             ContextMenu as ContextMenuTable, ContextMenuSpec, MenuAction,
         };
-        use nativeview_interop::traits::{RealizedTables, TraitOverrides};
+        use nativeview_interop::traits::{PointerKind, RealizedTables, TraitOverrides};
         use nativeview_store::NvTable;
         use nativeview_tables::tables::{DebugId, Layout, Overlay, OverlayFlags, OverlayLayer, Position};
         use nativeview_tables::TestIdExt;
@@ -261,7 +261,7 @@ mod tests {
         let custom_dismiss_cb = Rc::clone(&custom_dismiss);
         let mut custom_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
             let custom_dismiss_cb = Rc::clone(&custom_dismiss_cb);
-            Root::builder()
+            let menu = Root::builder()
                 .presentation(PresentationPolicy::CUSTOM)
                 .default_open(true)
                 .children(AnyView::new((
@@ -283,7 +283,9 @@ mod tests {
                         .children(ChildrenFn::new(|| AnyView::new(Text("Menu"))))
                         .build(),
                 )))
-                .build()
+                .build();
+            // A touch device, so the stack includes the lifted preview.
+            TraitScope::new(TraitOverrides::new().with::<PointerKind>(PointerKind::Coarse), menu)
         });
         custom_surface.commit_to(FrameId(1), &mut headless).unwrap();
         let content = custom_surface.store().find_by_test_id("cust-content").unwrap();

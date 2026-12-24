@@ -396,6 +396,7 @@ void runEventBatch(Check c) {
     c.eq(rt.flags, ev.flags, 'custom flags ($label) matches wire-decoded u32 flags');
   }
   _runPointerRecords(c);
+  _runScrubRecords(c);
   _runTrackpadRecords(c);
 }
 
@@ -428,6 +429,17 @@ void _runPointerRecords(Check c) {
   c.eq(rt[3].interaction, NvInteractionEvent.gotPointerCapture, 'got capture kind');
   c.that(rt[3].isPrimary && rt[3].pointerId == 9, 'got capture pointer fields');
   c.eq(rt[4].interaction, NvInteractionEvent.lostPointerCapture, 'lost capture kind');
+}
+
+/// Scrub samples name a node or, without one, a host-owned row in `payload[4]`.
+void _runScrubRecords(Check c) {
+  RuntimeEvent scrub(int node, int row) => RuntimeEvent.pointerScrub(NvInteractionEvent.pointerMove, 5, 6,
+      pointerId: 4, pointerType: nvPointerTypeTouch, nodeId: node, hostRow: row);
+  final rt = EventBatch.fromWireBytes(
+          EventBatch.encode([scrub(7, 0), scrub(0, 9), scrub(7, 9)], defaultSurfaceId: 1).toWireBytes())
+      .decodeEvents();
+  c.that(rt.every((e) => e.isScrub && !e.isRawPointer && e.pointerId == 4), 'scrub flag and contact');
+  c.eq([for (final e in rt) (e.nodeId, e.payload4)].toString(), '[(7, 0), (0, 9), (7, 0)]', 'one target per sample');
 }
 
 /// Raw trackpad `magnify` / `rotate` samples: `[x, y, delta, phase, 0, 0]`, modifiers + `RAW_POINTER`

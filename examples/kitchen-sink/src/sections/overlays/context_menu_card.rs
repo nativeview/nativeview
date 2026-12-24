@@ -1,18 +1,16 @@
-//! Interactive `nv.context_menu` showcase (`nativeview_ui::primitives::context_menu`) for Kitchen
-//! Sink (`OverlaysSection`): exercises submenus, `CheckboxItem`, `MenuActionAttributes::DESTRUCTIVE`,
-//! `Deferred` async items, `Preview` + interactive `Accessory` (with `use_context_menu_dismiss()`),
-//! and live `PresentationPolicy` switching (`Adaptive` / `Native` / `Custom`).
+//! `nativeview_ui::primitives::context_menu` in a chat: long-press or right-click a message to
+//! react, reply, forward (contacts load on demand), mute, or delete it.
 
 use nativeview_reactive::{Callback, LocalSignal};
+use nativeview_style::{tw, StyleSpec};
 use nativeview_ui::primitives::context_menu::{
     self, AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition,
     ContextMenuDeferred, ContextMenuItem, ContextMenuSpec, DeferredResolution, DeferredState,
-    MenuAction, MenuActionAttributes, MenuElementSize, MenuIconRenderingMode, MenuItemState,
-    MenuSubmenu, PreviewCommitStyle, PreviewConfig, PreviewSize,
+    MenuAction, MenuActionAttributes, MenuElementSize, MenuItemState, MenuSubmenu, PreviewConfig,
 };
 use nativeview_ui::{
-    use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, PresentationMode,
-    PresentationPolicy, ScaledRow, ToastOptions, ToastVariant,
+    use_toast, Button, ButtonSize, ButtonVariant, ListOption, PresentationPolicy, Pressable,
+    SegmentedControl, ToastOptions, ToastVariant,
 };
 use nativeview_view::{component, view, AnyView, ChildrenFn, View};
 
@@ -20,563 +18,392 @@ use crate::i18n_copy::copy;
 use crate::sections::DemoStage;
 use crate::shell::AppHandle;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ContextPolicyChoice {
-    Adaptive,
-    Native,
-    Custom,
+const REPLY: u32 = 1;
+const COPY: u32 = 2;
+const PIN: u32 = 3;
+const FORWARD: u32 = 10;
+const COPY_LINK: u32 = 11;
+const MUTE: u32 = 4;
+const DELETE: u32 = 99;
+const CONTACTS: u32 = 1;
+const FIRST_CONTACT: u32 = 20;
+
+const FORWARD_CONTACTS: [&str; 3] = ["Maya Lindqvist", "Jonas Weber", "Design team"];
+const REACTIONS: [(&str, &str, &str); 5] = [
+    ("like", "👍", "Like"),
+    ("heart", "❤️", "Love"),
+    ("laugh", "😂", "Laugh"),
+    ("wow", "😮", "Surprised"),
+    ("celebrate", "🎉", "Celebrate"),
+];
+const MODES: [(&str, &str, PresentationPolicy); 3] = [
+    ("adaptive", "Adaptive", PresentationPolicy::ADAPTIVE),
+    ("native", "Native", PresentationPolicy::NATIVE),
+    ("custom", "Custom", PresentationPolicy::CUSTOM),
+];
+
+fn menu_class() -> StyleSpec {
+    tw!("min-w-[220px] flex-col p-1 rounded-xl bg-popover border border-border shadow-lg focus-visible:outline-none")
 }
 
-impl ContextPolicyChoice {
-    const ALL: [Self; 3] = [Self::Adaptive, Self::Native, Self::Custom];
-
-    const fn id(self) -> &'static str {
-        match self {
-            Self::Adaptive => "adaptive",
-            Self::Native => "native",
-            Self::Custom => "custom",
-        }
-    }
-
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Adaptive => "Adaptive",
-            Self::Native => "Native",
-            Self::Custom => "Custom",
-        }
-    }
-
-    const fn policy(self) -> PresentationPolicy {
-        match self {
-            Self::Adaptive => PresentationPolicy::ADAPTIVE,
-            Self::Native => PresentationPolicy::NATIVE,
-            Self::Custom => PresentationPolicy::CUSTOM,
-        }
-    }
+fn item_class() -> StyleSpec {
+    tw!("flex-row items-center justify-between gap-6 px-2 min-h-8 pointer-coarse:min-h-11 rounded-lg cursor-default focus-visible:outline-none hover:bg-accent focus:bg-accent active:bg-accent")
 }
 
-/// Packed engine `Rgba` word (`r | g << 8 | b << 16 | a << 24`) for SF Symbol tinting.
-const fn pack_rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
-    u32::from_le_bytes([r, g, b, a])
+fn item_text() -> StyleSpec {
+    tw!("text-sm text-foreground")
 }
 
-fn build_context_menu_spec(pinned: bool, compact: MenuItemState) -> ContextMenuSpec {
-    let pin_state = if pinned { MenuItemState::On } else { MenuItemState::Off };
-    let accent_blue = pack_rgba(0x25, 0x63, 0xEB, 0xFF);
-    let accent_indigo = pack_rgba(0x63, 0x66, 0xF1, 0xFF);
-    let accent_teal = pack_rgba(0x0D, 0x94, 0x88, 0xFF);
+fn separator_class() -> StyleSpec {
+    tw!("h-px mx-2 my-1 bg-border")
+}
 
+/// What the message menu changes.
+#[derive(Clone, Copy)]
+struct Message {
+    pinned: LocalSignal<bool>,
+    muted: LocalSignal<bool>,
+    deleted: LocalSignal<bool>,
+    reaction: LocalSignal<Option<&'static str>>,
+}
+
+const fn check(on: bool) -> MenuItemState {
+    if on { MenuItemState::On } else { MenuItemState::Off }
+}
+
+fn message_menu(message: Message) -> ContextMenuSpec {
+    let (pinned, muted) = (message.pinned.get(), message.muted.get());
     ContextMenuSpec::new(vec![
         MenuSubmenu::new(
             100,
-            "Quick Actions",
+            "",
             vec![
-                MenuAction::new(1, "Pin")
-                    .icon("pin.fill")
-                    .icon_color(accent_blue)
-                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
-                    .state(pin_state)
+                MenuAction::new(REPLY, "Reply").icon("arrowshape.turn.up.left").into(),
+                MenuAction::new(COPY, "Copy").icon("doc.on.doc").into(),
+                MenuAction::new(PIN, if pinned { "Unpin" } else { "Pin" })
+                    .icon(if pinned { "pin.fill" } else { "pin" })
+                    .state(check(pinned))
                     .attributes(MenuActionAttributes::KEEPS_MENU_PRESENTED)
-                    .into(),
-                MenuAction::new(11, "Copy")
-                    .icon("doc.on.doc")
-                    .icon_color(accent_indigo)
-                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
-                    .into(),
-                MenuAction::new(13, "Share")
-                    .icon("square.and.arrow.up")
-                    .icon_color(accent_teal)
-                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
                     .into(),
             ],
         )
         .display_inline()
         .preferred_element_size(MenuElementSize::Small)
         .into(),
-        MenuAction::new(2, "Compact Rows")
-            .icon("list.bullet")
-            .icon_color(accent_blue)
-            .icon_rendering(MenuIconRenderingMode::Hierarchical)
-            .state(compact)
-            .attributes(MenuActionAttributes::KEEPS_MENU_PRESENTED)
+        MenuSubmenu::new(FORWARD, "Forward", vec![ContextMenuItem::Deferred { deferred_id: CONTACTS }])
+            .icon("arrowshape.turn.up.right")
             .into(),
-        MenuSubmenu::new(
-            10,
-            "Share & Export",
-            vec![
-                MenuAction::new(11, "Copy Link")
-                    .icon("link")
-                    .icon_color(accent_indigo)
-                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
-                    .into(),
-                MenuAction::new(12, "Export JSON")
-                    .icon("doc.text")
-                    .icon_color(accent_teal)
-                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
-                    .into(),
-            ],
-        )
-        .icon("square.and.arrow.up")
-        .icon_color(accent_blue)
-        .icon_rendering(MenuIconRenderingMode::Hierarchical)
-        .into(),
-        ContextMenuItem::Deferred { deferred_id: 1 },
+        MenuAction::new(COPY_LINK, "Copy link").icon("link").into(),
+        MenuAction::new(MUTE, if muted { "Unmute thread" } else { "Mute thread" })
+            .icon(if muted { "bell" } else { "bell.slash" })
+            .into(),
         ContextMenuItem::Separator,
-        MenuAction::new(99, "Delete Item")
-            .icon("trash")
-            .destructive()
-            .into(),
+        MenuAction::new(DELETE, "Delete").icon("trash").destructive().into(),
     ])
-    .title("Design Asset Actions")
 }
 
-fn sample_deferred_items() -> Vec<ContextMenuItem> {
-    vec![
-        MenuAction::new(21, "Recent: Design Tokens").icon("clock").into(),
-        MenuAction::new(22, "Recent: Release Notes").icon("clock").into(),
-    ]
+fn contacts() -> Vec<ContextMenuItem> {
+    (FIRST_CONTACT..)
+        .zip(FORWARD_CONTACTS)
+        .map(|(id, name)| {
+            MenuAction::new(id, name)
+                .icon(if name.ends_with("team") { "person.2" } else { "person" })
+                .into()
+        })
+        .collect()
 }
 
-const fn next_tri_state(cur: MenuItemState) -> MenuItemState {
-    match cur {
-        MenuItemState::Off => MenuItemState::Mixed,
-        MenuItemState::Mixed => MenuItemState::On,
-        MenuItemState::On => MenuItemState::Off,
-    }
-}
-
-const fn tri_state_glyph(state: MenuItemState) -> &'static str {
-    match state {
-        MenuItemState::Off => "○",
-        MenuItemState::Mixed => "◐",
-        MenuItemState::On => "✓",
-    }
-}
-
-/// Interactive `nv.context_menu` showcase exercising submenus, `CheckboxItem`,
-/// `MenuActionAttributes::DESTRUCTIVE`, `Deferred` async items, `Preview` + `Accessory`,
-/// and live `PresentationPolicy` switching (`Adaptive` / `Native` / `Custom`).
+/// A chat message with a context menu, in every presentation mode.
 #[component]
 pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
     let toast = use_toast();
     let pseudo = move || handle.read_state().pseudo_locale;
 
-    let policy_choice = LocalSignal::new(ContextPolicyChoice::Adaptive);
-    let cm_open = LocalSignal::new(false);
-    let pinned = LocalSignal::new(true);
-    let compact_state = LocalSignal::new(MenuItemState::Mixed);
-    let deferred_state = LocalSignal::new(DeferredState::Idle);
-    let deferred_items = LocalSignal::new(Option::<Vec<ContextMenuItem>>::None);
-    let deferred_rev = LocalSignal::new(0u32);
-    let last_event = LocalSignal::new(
-        "Right-click the card (or open Custom menu) to test nv.context_menu.".to_owned(),
-    );
-    let reaction_count = LocalSignal::new(0u32);
-
-    let trigger_action = move |action_id: u32, label: &str| match action_id {
-        1 => {
-            let next = !pinned.peek();
-            pinned.set(next);
-            last_event.set(format!(
-                "Pin to Top -> {}",
-                if next { "On" } else { "Off" }
-            ));
-        }
-        2 => {
-            let next = next_tri_state(compact_state.peek());
-            compact_state.set(next);
-            last_event.set(format!("Compact Rows -> {next:?}"));
-        }
-        99 => {
-            last_event.set("Destructive action invoked: Delete Item".to_owned());
-            toast.push(
-                ToastOptions::new("Destructive Action")
-                    .with_description("Delete Item fired via MenuActionAttributes::DESTRUCTIVE.")
-                    .with_variant(ToastVariant::Danger),
-            );
-        }
-        _ => {
-            last_event.set(format!("Action #{action_id}: {label}"));
-            toast.push(
-                ToastOptions::new(label)
-                    .with_description(format!("ContextMenu action #{action_id}"))
-                    .with_variant(ToastVariant::Info),
-            );
-        }
+    let mode = LocalSignal::new(MODES[0].0);
+    let open = LocalSignal::new(false);
+    let message = Message {
+        pinned: LocalSignal::new(false),
+        muted: LocalSignal::new(false),
+        deleted: LocalSignal::new(false),
+        reaction: LocalSignal::new(None),
     };
+    let contacts_state = LocalSignal::new(DeferredState::Idle);
+    let loaded_contacts = LocalSignal::new(Option::<Vec<ContextMenuItem>>::None);
+    let load_contacts = move || {
+        contacts_state.set(DeferredState::Ready);
+        loaded_contacts.set(Some(contacts()));
+    };
+
+    let run = Callback::new(move |action: u32| {
+        let note = match action {
+            PIN => {
+                message.pinned.set(!message.pinned.peek());
+                return;
+            }
+            MUTE => {
+                message.muted.set(!message.muted.peek());
+                return;
+            }
+            DELETE => {
+                message.deleted.set(true);
+                return;
+            }
+            REPLY => "Reply started".to_owned(),
+            COPY => "Message copied".to_owned(),
+            COPY_LINK => "Link copied".to_owned(),
+            contact => match FORWARD_CONTACTS.get(contact.wrapping_sub(FIRST_CONTACT) as usize) {
+                Some(name) => format!("Forwarded to {name}"),
+                None => return,
+            },
+        };
+        toast.push(ToastOptions::new(note).with_variant(ToastVariant::Info));
+    });
 
     view! {
         DemoStage(
             test_id: "ks-context-menu-card",
-            title: move || Some(copy("Context Menu (nv.context_menu)", pseudo())),
+            title: move || Some(copy("Context menu", pseudo())),
             description: move || Some(copy(
-                "Adaptive native/custom ContextMenu with submenus, CheckboxItem, MenuActionAttributes::DESTRUCTIVE, Deferred async items, Preview + interactive Accessory, and PresentationPolicy switcher.",
+                "Right-click the message, or touch and hold it. While holding, slide to a reaction or an action and let go.",
                 pseudo(),
             )),
         ) {
-            ScaledRow(justify: "space-between", align: "center") {
-                Node(class: "flex-row flex-wrap items-center gap-1.5") {
-                    for choice in ContextPolicyChoice::ALL {
-                        Button(
-                            test_id: format!("ks-cm-policy-{}", choice.id()),
-                            variant: move || {
-                                if policy_choice.get() == choice {
-                                    ButtonVariant::Primary
-                                } else {
-                                    ButtonVariant::Outline
-                                }
-                            },
-                            size: ButtonSize::Sm,
-                            on_press: move |()| {
-                                cm_open.set(false);
-                                policy_choice.set(choice);
-                            },
-                        ) {
-                            Text(choice.label())
+            Node(class: "w-full max-w-[280px]") {
+                SegmentedControl(
+                    test_id: "ks-cm-mode",
+                    accessibility_label: "Menu presentation",
+                    options: MODES
+                        .iter()
+                        .map(|(id, label, _)| ListOption::new(*id, *label))
+                        .collect::<Vec<_>>(),
+                    value: move || Some(mode.get().to_owned()),
+                    on_change: Callback::new(move |next: String| {
+                        if let Some((id, ..)) = MODES.iter().find(|(id, ..)| *id == next) {
+                            open.set(false);
+                            mode.set(id);
                         }
-                    }
-                }
-                Node(class: "flex-row flex-wrap items-center gap-1.5") {
-                    Button(
-                        test_id: "ks-cm-open-custom",
-                        variant: ButtonVariant::Secondary,
-                        size: ButtonSize::Sm,
-                        on_press: move |()| {
-                            policy_choice.set(ContextPolicyChoice::Custom);
-                            cm_open.set(!cm_open.peek());
-                        },
-                    ) {
-                        Text(move || if cm_open.get() { "Close Menu" } else { "Open Custom Menu" })
-                    }
-                    Button(
-                        test_id: "ks-cm-reset-deferred",
-                        variant: ButtonVariant::Ghost,
-                        size: ButtonSize::Sm,
-                        on_press: move |()| {
-                            deferred_state.set(DeferredState::Idle);
-                            deferred_items.set(None);
-                            deferred_rev.set(deferred_rev.peek().wrapping_add(1).max(1));
-                            last_event.set("Deferred items reset to Idle.".to_owned());
-                        },
-                    ) {
-                        Text("Reset Deferred")
-                    }
-                }
+                    }),
+                )
             }
 
             context_menu::Root(
                 id: "ks-context-menu",
-                open: cm_open,
-                presentation: move || Some(policy_choice.get().policy()),
-                spec: move || Some(build_context_menu_spec(pinned.get(), compact_state.get())),
-                deferred: move || {
-                    let rev = deferred_rev.get();
-                    deferred_items.get().map(|items| {
-                        ContextMenuDeferred::new(rev.max(1), vec![DeferredResolution::new(1, items)])
-                    })
+                open: open,
+                presentation: move || {
+                    MODES.iter().find(|(id, ..)| *id == mode.get()).map(|(.., policy)| *policy)
                 },
-                preview: Some(
-                    PreviewConfig::default()
-                        .size(280.0, 116.0)
-                        .border_radius(12.0)
-                        .commit_style(PreviewCommitStyle::Pop)
-                        .size_mode(PreviewSize::Inherit),
-                ),
-                accessibility_label: "Design asset context menu",
-                on_open_change: Callback::new(move |next: bool| cm_open.set(next)),
-                on_action: Callback::new(move |id: u32| {
-                    let lbl = match id {
-                        1 => "Pin to Top",
-                        2 => "Compact Rows",
-                        11 => "Copy Link",
-                        12 => "Export JSON",
-                        13 => "Share Asset",
-                        21 => "Recent: Design Tokens",
-                        22 => "Recent: Release Notes",
-                        99 => "Delete Item",
-                        _ => "Custom Action",
-                    };
-                    trigger_action(id, lbl);
-                }),
-                on_deferred_request: Callback::new(move |_deferred_id: u32| {
-                    deferred_state.set(DeferredState::Ready);
-                    deferred_items.set(Some(sample_deferred_items()));
-                    deferred_rev.set(deferred_rev.peek().wrapping_add(1).max(1));
-                    last_event.set("Resolved Deferred async menu items.".to_owned());
-                }),
-                on_preview_press: Callback::new(move |()| {
-                    last_event.set("Committed lifted Preview (PreviewCommitStyle::Pop).".to_owned());
-                }),
+                spec: move || Some(message_menu(message)),
+                deferred: move || {
+                    loaded_contacts
+                        .get()
+                        .map(|items| ContextMenuDeferred::new(1, vec![DeferredResolution::new(CONTACTS, items)]))
+                },
+                preview: Some(PreviewConfig::default().border_radius(16.0)),
+                accessibility_label: "Message actions",
+                on_open_change: Callback::new(move |next: bool| open.set(next)),
+                on_action: run,
+                on_deferred_request: Callback::new(move |_: u32| load_contacts()),
             ) {
-                ContextMenuResolvedRow(
-                    pinned: pinned,
-                    compact_state: compact_state,
-                    deferred_state: deferred_state,
-                    reaction_count: reaction_count,
-                )
-
-                context_menu::Trigger(
-                    test_id: "ks-cm-trigger",
-                    class: "w-full p-4 rounded-lg bg-surface border border-border flex-col gap-1.5 cursor-pointer",
-                ) {
-                    Text(
-                        "Right-click / Long-press this Asset Card",
-                        class: "text-sm font-semibold text-foreground",
-                    )
-                    Text(
-                        "In Native/Adaptive mode binds nv.context_menu + PreviewConfig + Deferred resolution; in Custom mode mounts OverlayLayer::Menu with roving focus.",
-                        class: "text-xs text-muted-foreground",
-                    )
-                }
-
-                context_menu::Preview(
-                    class: "p-3 rounded-lg bg-background border border-border shadow-md flex-col gap-1",
-                    children: ChildrenFn::new(move || {
-                        AnyView::new(view! {
-                            Node(test_id: "ks-cm-preview", class: "flex-col gap-1") {
-                                Text("Lifted Asset Preview", class: "text-xs font-bold text-foreground")
-                                Text(
-                                    move || {
-                                        format!(
-                                            "Pinned: {} · Reactions: {}",
-                                            pinned.get(),
-                                            reaction_count.get()
-                                        )
-                                    },
-                                    class: "text-xs text-muted-foreground",
-                                )
+                Node(class: "w-full flex-col items-start gap-1.5 py-6") {
+                    Text("Maya Lindqvist", class: "px-1 text-xs text-muted-foreground")
+                    if message.deleted.get() {
+                        Node(class: "flex-row items-center gap-3 px-1") {
+                            Text("Message deleted", test_id: "ks-cm-deleted", class: "text-sm text-muted-foreground")
+                            Button(
+                                test_id: "ks-cm-undo",
+                                variant: ButtonVariant::Outline,
+                                size: ButtonSize::Sm,
+                                on_press: move |()| message.deleted.set(false),
+                            ) {
+                                Text("Undo")
                             }
-                        })
-                    }),
-                )
+                        }
+                    } else {
+                        context_menu::Trigger(
+                            test_id: "ks-cm-trigger",
+                            class: "max-w-[320px] px-4 py-3 rounded-2xl bg-background border border-border",
+                        ) {
+                            MessageText()
+                        }
+                        MessageStatus(message: message)
+                    }
+                }
 
                 context_menu::Accessory(
                     location: AccessoryLocation::Preview,
                     edge: AccessoryEdge::Top,
-                    alignment: AccessoryAlignment::Center,
-                    offset_x: 0.0,
-                    offset_y: -12.0,
+                    alignment: AccessoryAlignment::Start,
+                    offset_y: -8.0,
                     interactive: true,
-                    transition: AccessoryTransition::Slide,
-                    transition_delay_ms: 40,
-                    class: "px-2 py-1 rounded-full bg-background border border-border shadow-md flex-row items-center gap-1.5",
+                    transition: AccessoryTransition::FadeScale,
+                    class: "w-[220px] p-1 rounded-full bg-popover border border-border shadow-lg",
                     children: ChildrenFn::new(move || {
                         let dismiss = context_menu::use_context_menu_dismiss();
                         AnyView::new(view! {
-                            Node(test_id: "ks-cm-accessory", class: "flex-row items-center gap-1.5") {
-                                Button(
-                                    test_id: "ks-cm-react-like",
-                                    variant: ButtonVariant::Ghost,
-                                    size: ButtonSize::Sm,
-                                    on_press: move |()| {
-                                        reaction_count.set(reaction_count.peek() + 1);
-                                        last_event.set("Reaction added via Accessory.".to_owned());
-                                    },
-                                ) {
-                                    Text("👍")
-                                }
-                                Button(
-                                    test_id: "ks-cm-react-heart",
-                                    variant: ButtonVariant::Ghost,
-                                    size: ButtonSize::Sm,
-                                    on_press: move |()| {
-                                        reaction_count.set(reaction_count.peek() + 1);
-                                        last_event.set("Heart reaction added & menu dismissed via Accessory.".to_owned());
-                                        dismiss.call(());
-                                    },
-                                ) {
-                                    Text("❤️")
+                            Node(test_id: "ks-cm-accessory", class: "w-full flex-row items-center") {
+                                for (id, emoji, label) in REACTIONS {
+                                    ReactionButton(
+                                        id: id,
+                                        emoji: emoji,
+                                        label: label,
+                                        reaction: message.reaction,
+                                        on_done: dismiss,
+                                    )
                                 }
                             }
                         })
                     }),
                 )
 
-                context_menu::Content(
-                    test_id: "ks-cm-content",
-                    class: "min-w-[220px] flex-col gap-0.5 p-1.5 rounded-lg bg-background border border-border shadow-lg",
-                    children: ChildrenFn::new(move || {
-                        AnyView::new(view! {
-                            context_menu::Group(class: "flex-col gap-0.5") {
-                                context_menu::Label(class: "px-2 py-1 text-xs font-semibold text-muted-foreground") {
-                                    Text("View Options")
-                                }
-                                context_menu::CheckboxItem(
-                                    test_id: "ks-cm-item-pin",
-                                    state: move || {
-                                        if pinned.get() {
-                                            MenuItemState::On
-                                        } else {
-                                            MenuItemState::Off
-                                        }
-                                    },
-                                    attributes: MenuActionAttributes::KEEPS_MENU_PRESENTED,
-                                    class: "flex-row items-center justify-between px-2.5 py-1.5 rounded-sm cursor-pointer hover:bg-subtle",
-                                    on_select: Callback::new(move |()| trigger_action(1, "Pin to Top")),
-                                ) {
-                                    Text("Pin to Top", class: "text-xs text-foreground")
-                                    Text(
-                                        move || if pinned.get() { "✓" } else { "○" },
-                                        class: "text-xs font-mono text-muted-foreground",
-                                    )
-                                }
-                                context_menu::CheckboxItem(
-                                    test_id: "ks-cm-item-compact",
-                                    state: compact_state,
-                                    attributes: MenuActionAttributes::KEEPS_MENU_PRESENTED,
-                                    class: "flex-row items-center justify-between px-2.5 py-1.5 rounded-sm cursor-pointer hover:bg-subtle",
-                                    on_select: Callback::new(move |()| trigger_action(2, "Compact Rows")),
-                                ) {
-                                    Text("Compact Rows (Tri-State)", class: "text-xs text-foreground")
-                                    Text(
-                                        move || tri_state_glyph(compact_state.get()),
-                                        class: "text-xs font-mono text-muted-foreground",
-                                    )
-                                }
-                            }
-
-                            context_menu::Separator(class: "h-px my-1 bg-border")
-
-                            context_menu::Sub(id: "ks-cm-sub-share") {
-                                context_menu::SubTrigger(
-                                    test_id: "ks-cm-sub-trigger",
-                                    class: "flex-row items-center justify-between px-2.5 py-1.5 rounded-sm cursor-pointer hover:bg-subtle",
-                                ) {
-                                    Text("Share & Export", class: "text-xs text-foreground")
-                                    Text("▸", class: "text-xs text-muted-foreground")
-                                }
-                                context_menu::SubContent(
-                                    test_id: "ks-cm-sub-content",
-                                    class: "min-w-[160px] flex-col gap-0.5 p-1.5 rounded-lg bg-background border border-border shadow-lg",
-                                    children: ChildrenFn::new(move || {
-                                        AnyView::new(view! {
-                                            context_menu::Item(
-                                                test_id: "ks-cm-item-copy-link",
-                                                class: "px-2.5 py-1.5 rounded-sm cursor-pointer hover:bg-subtle",
-                                                on_select: Callback::new(move |()| trigger_action(11, "Copy Link")),
-                                            ) {
-                                                Text("Copy Link", class: "text-xs text-foreground")
-                                            }
-                                            context_menu::Item(
-                                                test_id: "ks-cm-item-export-json",
-                                                class: "px-2.5 py-1.5 rounded-sm cursor-pointer hover:bg-subtle",
-                                                on_select: Callback::new(move |()| trigger_action(12, "Export JSON")),
-                                            ) {
-                                                Text("Export JSON", class: "text-xs text-foreground")
-                                            }
-                                        })
-                                    }),
-                                )
-                            }
-
-                            context_menu::Separator(class: "h-px my-1 bg-border")
-
-                            context_menu::Deferred(
-                                deferred_id: 1u32,
-                                state: deferred_state,
-                                resolved_items: deferred_items,
-                                on_request: Callback::new(move |()| {
-                                    deferred_state.set(DeferredState::Ready);
-                                    deferred_items.set(Some(sample_deferred_items()));
-                                }),
-                                loading: ChildrenFn::new(|| {
-                                    AnyView::new(view! {
-                                        Text(
-                                            "Loading recent items...",
-                                            test_id: "ks-cm-deferred-loading",
-                                            class: "px-2.5 py-1.5 text-xs text-muted-foreground",
-                                        )
-                                    })
-                                }),
-                                children: ChildrenFn::new(move || {
-                                    AnyView::new(view! {
-                                        context_menu::Item(
-                                            test_id: "ks-cm-deferred-tokens",
-                                            class: "px-2.5 py-1.5 rounded-sm cursor-pointer hover:bg-subtle",
-                                            on_select: Callback::new(move |()| {
-                                                trigger_action(21, "Recent: Design Tokens");
-                                            }),
-                                        ) {
-                                            Text("Recent: Design Tokens", class: "text-xs text-foreground")
-                                        }
-                                        context_menu::Item(
-                                            test_id: "ks-cm-deferred-notes",
-                                            class: "px-2.5 py-1.5 rounded-sm cursor-pointer hover:bg-subtle",
-                                            on_select: Callback::new(move |()| {
-                                                trigger_action(22, "Recent: Release Notes");
-                                            }),
-                                        ) {
-                                            Text("Recent: Release Notes", class: "text-xs text-foreground")
-                                        }
-                                    })
-                                }),
-                            )
-
-                            context_menu::Separator(class: "h-px my-1 bg-border")
-
-                            context_menu::Item(
-                                test_id: "ks-cm-item-delete",
-                                attributes: MenuActionAttributes::DESTRUCTIVE,
-                                class: "px-2.5 py-1.5 rounded-sm cursor-pointer hover:bg-subtle",
-                                on_select: Callback::new(move |()| trigger_action(99, "Delete Item")),
-                            ) {
-                                Text("Delete Item", class: "text-xs font-semibold text-destructive")
-                            }
-                        })
-                    }),
-                )
+                CustomMenu(message: message, run: run, contacts_state: contacts_state, contacts: loaded_contacts)
             }
-
-            Text(
-                move || last_event.get(),
-                test_id: "ks-cm-feedback",
-                class: "text-xs text-muted-foreground",
-            )
         }
     }
 }
 
 #[component]
-fn ContextMenuResolvedRow(
-    pinned: LocalSignal<bool>,
-    compact_state: LocalSignal<MenuItemState>,
-    deferred_state: LocalSignal<DeferredState>,
-    reaction_count: LocalSignal<u32>,
+fn MessageText() -> impl View {
+    view! {
+        Text(
+            "The new onboarding is ready to ship. Can you take a last look before Thursday?",
+            class: "text-sm leading-relaxed text-foreground",
+        )
+    }
+}
+
+/// Reaction, pin, and mute state under the message.
+#[component]
+fn MessageStatus(message: Message) -> impl View {
+    let status = move || {
+        let parts = [
+            message.reaction.get(),
+            message.pinned.get().then_some("Pinned"),
+            message.muted.get().then_some("Muted"),
+        ];
+        parts.into_iter().flatten().collect::<Vec<_>>().join("  ·  ")
+    };
+    view! {
+        Text(status, test_id: "ks-cm-status", class: "px-1 min-h-5 text-xs text-muted-foreground")
+    }
+}
+
+#[component]
+fn ReactionButton(
+    id: &'static str,
+    emoji: &'static str,
+    label: &'static str,
+    reaction: LocalSignal<Option<&'static str>>,
+    on_done: Callback<()>,
 ) -> impl View {
     view! {
-        Node(class: "flex-row flex-wrap items-center gap-2") {
-            Badge(
-                test_id: "ks-cm-resolved-mode",
-                label: move || {
-                    let mode = match context_menu::use_context_menu_presentation() {
-                        PresentationMode::Custom => "Custom",
-                        PresentationMode::NativePopup => "NativePopup",
-                        PresentationMode::Native => "Native",
-                    };
-                    format!("Resolved: {mode}")
-                },
-                variant: BadgeVariant::Accent,
-            )
-            Badge(
-                test_id: "ks-cm-pin-badge",
-                label: move || format!("Pinned: {}", if pinned.get() { "On" } else { "Off" }),
-                variant: BadgeVariant::Neutral,
-            )
-            Badge(
-                test_id: "ks-cm-compact-badge",
-                label: move || format!("Compact: {:?}", compact_state.get()),
-                variant: BadgeVariant::Neutral,
-            )
-            Badge(
-                test_id: "ks-cm-deferred-badge",
-                label: move || format!("Deferred: {:?}", deferred_state.get()),
-                variant: BadgeVariant::Neutral,
-            )
-            Badge(
-                test_id: "ks-cm-reactions-badge",
-                label: move || format!("Reactions: {}", reaction_count.get()),
-                variant: BadgeVariant::Neutral,
-            )
+        Pressable(
+            test_id: format!("ks-cm-react-{id}"),
+            accessibility_label: label,
+            class: "flex-1 h-11 items-center justify-center transition-transform duration-150 hover:scale-125 active:scale-125 motion-reduce:transition-none",
+            on_press: move |()| {
+                reaction.set((reaction.peek() != Some(emoji)).then_some(emoji));
+                on_done.call(());
+            },
+        ) {
+            Text(emoji, class: "text-2xl leading-none")
         }
+    }
+}
+
+#[component]
+fn MenuRow(
+    test_id: String,
+    label: &'static str,
+    #[prop(default = false)] destructive: bool,
+    on_select: Callback<()>,
+) -> impl View {
+    view! {
+        context_menu::Item(
+            test_id: test_id,
+            attributes: if destructive { MenuActionAttributes::DESTRUCTIVE } else { MenuActionAttributes::NONE },
+            class: item_class(),
+            on_select: on_select,
+        ) {
+            Text(label, class: if destructive { tw!("text-sm text-destructive-text") } else { item_text() })
+        }
+    }
+}
+
+/// The same menu built from primitives, for `PresentationPolicy::CUSTOM`.
+#[component]
+fn CustomMenu(
+    message: Message,
+    run: Callback<u32>,
+    contacts_state: LocalSignal<DeferredState>,
+    contacts: LocalSignal<Option<Vec<ContextMenuItem>>>,
+) -> impl View {
+    let select = move |action: u32| Callback::new(move |()| run.call(action));
+    view! {
+        context_menu::Preview(
+            class: "max-w-[320px] px-4 py-3 rounded-2xl bg-background border border-border",
+            children: ChildrenFn::new(|| AnyView::new(view! { Node(test_id: "ks-cm-preview") { MessageText() } })),
+        )
+        context_menu::Content(
+            test_id: "ks-cm-content",
+            class: menu_class(),
+            children: ChildrenFn::new(move || {
+                AnyView::new(view! {
+                    MenuRow(test_id: "ks-cm-item-reply".to_owned(), label: "Reply", on_select: select(REPLY))
+                    MenuRow(test_id: "ks-cm-item-copy".to_owned(), label: "Copy", on_select: select(COPY))
+                    context_menu::CheckboxItem(
+                        test_id: "ks-cm-item-pin",
+                        state: move || check(message.pinned.get()),
+                        attributes: MenuActionAttributes::KEEPS_MENU_PRESENTED,
+                        class: item_class(),
+                        on_select: select(PIN),
+                    ) {
+                        Text("Pinned", class: item_text())
+                        Text(move || if message.pinned.get() { "✓" } else { "" }, class: item_text())
+                    }
+                    context_menu::Separator(class: separator_class())
+                    context_menu::Sub(id: "ks-cm-sub-forward") {
+                        context_menu::SubTrigger(test_id: "ks-cm-sub-trigger", class: item_class()) {
+                            Text("Forward", class: item_text())
+                            Text("›", class: "text-sm text-muted-foreground")
+                        }
+                        context_menu::SubContent(
+                            test_id: "ks-cm-sub-content",
+                            class: menu_class(),
+                            children: ChildrenFn::new(move || AnyView::new(view! {
+                                context_menu::Deferred(
+                                    deferred_id: CONTACTS,
+                                    state: contacts_state,
+                                    resolved_items: contacts,
+                                    on_request: Callback::new(move |()| {
+                                        contacts_state.set(DeferredState::Ready);
+                                        contacts.set(Some(self::contacts()));
+                                    }),
+                                    loading: ChildrenFn::new(|| AnyView::new(view! {
+                                        Text("Loading…", class: "px-2 py-1.5 text-sm text-muted-foreground")
+                                    })),
+                                    children: ChildrenFn::new(move || AnyView::new(view! {
+                                        for (id, name) in (FIRST_CONTACT..).zip(FORWARD_CONTACTS) {
+                                            MenuRow(
+                                                test_id: format!("ks-cm-contact-{id}"),
+                                                label: name,
+                                                on_select: select(id),
+                                            )
+                                        }
+                                    })),
+                                )
+                            })),
+                        )
+                    }
+                    MenuRow(test_id: "ks-cm-item-copy-link".to_owned(), label: "Copy link", on_select: select(COPY_LINK))
+                    context_menu::Separator(class: separator_class())
+                    MenuRow(
+                        test_id: "ks-cm-item-delete".to_owned(),
+                        label: "Delete",
+                        destructive: true,
+                        on_select: select(DELETE),
+                    )
+                })
+            }),
+        )
     }
 }

@@ -8,6 +8,8 @@ import 'package:flutter/widgets.dart';
 import 'package:nativeview_context_menu_dart/nativeview_context_menu_dart.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
+import 'scrub_targets.dart';
+
 /// Live painted + interactive surface hosting one [NvContextMenuAccessory] node subtree.
 final class NvAccessorySurface extends StatefulWidget {
   const NvAccessorySurface({
@@ -29,7 +31,8 @@ final class NvAccessorySurface extends StatefulWidget {
   State<NvAccessorySurface> createState() => _NvAccessorySurfaceState();
 }
 
-final class _NvAccessorySurfaceState extends State<NvAccessorySurface> with SingleTickerProviderStateMixin {
+final class _NvAccessorySurfaceState extends State<NvAccessorySurface> with SingleTickerProviderStateMixin
+    implements NvScrubSurface {
   static const Duration _fadeDuration = Duration(milliseconds: 180);
   static const Duration _motionDuration = Duration(milliseconds: 200);
 
@@ -38,6 +41,7 @@ final class _NvAccessorySurfaceState extends State<NvAccessorySurface> with Sing
   late final Animation<double> _scaleAnim;
   late Animation<Offset> _slideAnim;
   Timer? _delayTimer;
+  final GlobalKey _contentKey = GlobalKey();
 
   Offset _slideBegin() {
     final edge = widget.resolvedEdge ?? widget.accessory.edge;
@@ -108,30 +112,40 @@ final class _NvAccessorySurfaceState extends State<NvAccessorySurface> with Sing
     return 0;
   }
 
-  void _handleTap(Offset localPosition) {
-    if (!widget.accessory.interactive || widget.controller.isDisposed) return;
-    final target = widget.controller.withTree((t) {
+  /// The nearest enabled press-subscribed node at [localPosition], and the node it hit.
+  ({int press, int hit}) _nodesAt(Offset localPosition) {
+    const none = (press: 0, hit: 0);
+    if (!widget.accessory.interactive || widget.controller.isDisposed) return none;
+    return widget.controller.withTree((t) {
       final idx = t.s.indexOf(widget.accessory.nodeId);
-      if (idx <= 0) return 0;
+      if (idx <= 0) return none;
       final origin = t.rectOf(idx).topLeft;
-      final scenePt = origin + localPosition;
-      final walk = t.walk();
-      final hit = _hitSubtree(t, idx, scenePt, walk);
-      if (hit == 0) return 0;
-      // Walk up from hit to accessory root to find the nearest press-subscribed node.
+      final hit = _hitSubtree(t, idx, origin + localPosition, t.walk());
+      if (hit == 0) return none;
       var curIdx = t.s.indexOf(hit);
       while (curIdx > 0) {
-        final curId = t.s.nodeId(curIdx);
         final ir = t.s.rowOf(t.interaction, curIdx);
         if (ir >= 0 && !t.interaction!.boolean(ir, InteractionTable.disabled)) {
           final events = t.interaction!.eventMask(ir, InteractionTable.eventsWord);
-          if ((events & NvInteractionEventSet.press) != 0) return curId;
+          if ((events & NvInteractionEventSet.press) != 0) return (press: t.s.nodeId(curIdx), hit: hit);
         }
         if (curIdx == idx) break;
         curIdx = t.s.indexOf(t.s.parentId(curIdx));
       }
-      return hit;
+      return (press: 0, hit: hit);
     });
+  }
+
+  @override
+  int nodeAtGlobal(Offset global) {
+    // The box under the entrance transition: a moving accessory is hit where it is painted.
+    final box = _contentKey.currentContext?.findRenderObject();
+    return box is RenderBox && box.hasSize ? _nodesAt(box.globalToLocal(global)).press : 0;
+  }
+
+  void _handleTap(Offset localPosition) {
+    final at = _nodesAt(localPosition);
+    final target = at.press != 0 ? at.press : at.hit;
     if (target != 0) {
       final ts = DateTime.now().microsecondsSinceEpoch;
       widget.controller.dispatch(<RuntimeEvent>[
@@ -156,10 +170,14 @@ final class _NvAccessorySurfaceState extends State<NvAccessorySurface> with Sing
       ),
     );
     final interactiveChild = widget.accessory.interactive
-        ? GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (TapUpDetails d) => _handleTap(d.localPosition),
-            child: painted,
+        ? MetaData(
+            key: _contentKey,
+            metaData: this,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (TapUpDetails d) => _handleTap(d.localPosition),
+              child: painted,
+            ),
           )
         : painted;
 

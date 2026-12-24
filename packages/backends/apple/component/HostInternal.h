@@ -222,6 +222,7 @@ NS_ASSUME_NONNULL_BEGIN
                         timestampUs:(uint64_t)timestampUs;
 /// Dispatches `_rawPointerEvents` to the runtime; `NO` when the runtime refused the batch.
 - (BOOL)_dispatchRawEvents:(uint32_t *)outcome changed:(bool *)changed;
+- (void)_finishRawDispatch:(bool)changed outcome:(uint32_t)outcome;
 /// Mirrors a changed scene and drains the emitted events after `_dispatchRawEvents:changed:`.
 - (void)_finishRawDispatch:(bool)changed;
 /// Consumes and returns whether the immediately preceding raw pointer release already targeted a node.

@@ -7,6 +7,7 @@ use nativeview_engine::semantics::is_subtree_disabled;
 
 use crate::tree::{
     MenuNode, MenuRowKind, active_level_with_size, build_menu_nodes, flatten_menu_level_sized,
+    submenu_title,
 };
 use crate::{
     ContextMenu, ContextMenuEventBufExt, MenuAccessory, MenuElementSize, PreviewConfig,
@@ -160,7 +161,9 @@ impl MenuSession {
     pub fn level_rows(&self, out: &mut Vec<MenuRowKind>) {
         out.clear();
         if !self.submenu_path.is_empty() {
-            out.push(MenuRowKind::Back);
+            out.push(MenuRowKind::Back {
+                title: submenu_title(&self.items, &self.submenu_path).to_owned(),
+            });
         } else if !self.title.is_empty() {
             out.push(MenuRowKind::Header(self.title.clone()));
         }

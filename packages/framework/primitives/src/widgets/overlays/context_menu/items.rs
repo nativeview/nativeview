@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 #[cfg(feature = "overlays")]
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{Dimension, InteractionEvent};
@@ -26,7 +27,7 @@ use crate::hover_corridor::PointerSample;
 use crate::id::use_instance_id;
 use crate::pressable::{PressActivationKeys, Pressable};
 
-use super::corridor::PendingHover;
+use super::corridor::{attach_item_interactions, follow_focus};
 use super::state::{
     handle_menu_keydown, ContextMenuContext, MenuEntry, MenuLevelContext, SubmenuContext,
 };
@@ -53,75 +54,6 @@ fn register_level_entry(
     on_cleanup(move || {
         lvl_clean.unregister_item(&item_id);
     });
-}
-
-fn attach_item_interactions(
-    mods: &mut ModifierList,
-    level: Option<MenuLevelContext>,
-    item_id: String,
-    submenu_id: Option<String>,
-    open_sub_on_hover: Option<Callback<()>>,
-    #[cfg(feature = "overlays")] opened_on_down: Option<Rc<Cell<bool>>>,
-) {
-    if let Some(lvl) = level.clone() {
-        let id_key = item_id.clone();
-        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::KeyDown,
-            listener: Rc::new(move |cx| {
-                #[cfg(feature = "overlays")]
-                lvl.handle_key_preempt();
-                handle_menu_keydown(cx, &lvl, Some(&id_key));
-            }),
-        }));
-    }
-    if let Some(lvl) = level {
-        let hover_enter = PendingHover {
-            item_id: item_id.clone(),
-            submenu_id: submenu_id.clone(),
-            open_sub_on_hover,
-        };
-        let lvl_enter = lvl.clone();
-        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::PointerEnter,
-            listener: Rc::new(move |cx| {
-                #[cfg(feature = "overlays")]
-                {
-                    let sample = PointerSample::from_event(cx.event());
-                    lvl_enter.handle_item_pointer_enter(sample, hover_enter.clone());
-                }
-                #[cfg(not(feature = "overlays"))]
-                {
-                    let _ = cx;
-                    lvl_enter.commit_hover(hover_enter.clone());
-                }
-            }),
-        }));
-        #[cfg(feature = "overlays")]
-        {
-            let lvl_move = lvl.clone();
-            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-                event: InteractionEvent::PointerMove,
-                listener: Rc::new(move |cx| {
-                    lvl_move.handle_panel_pointer_move(PointerSample::from_event(cx.event()));
-                }),
-            }));
-            let hover_down = PendingHover {
-                item_id,
-                submenu_id,
-                open_sub_on_hover,
-            };
-            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-                event: InteractionEvent::PointerDown,
-                listener: Rc::new(move |cx| {
-                    if lvl.handle_item_pointer_down(cx.event().pointer_id(), hover_down.clone())
-                        && let Some(flag) = opened_on_down.as_ref()
-                    {
-                        flag.set(true);
-                    }
-                }),
-            }));
-        }
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -194,6 +126,11 @@ fn build_action_item(
             Vec::new()
         }
     }));
+
+    if let Some(lvl) = level.clone() {
+        let id_focus = item_id.clone();
+        mods.push(follow_focus(move || lvl.holds_focus(&id_focus, None)));
+    }
 
     let enabled_prop = Prop::Derived(Box::new(move || !attrs_copy.get().is_disabled()));
     let lvl_mod = level.clone();
@@ -360,6 +297,16 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
     let explicit_id = untrack(|| id.get()).map(Cow::into_owned);
     let sub_id = use_instance_id("nv-cm-sub", explicit_id.as_deref());
     let open = LocalSignal::new(false);
+    // A closed submenu highlights nothing, which hands the focus back to its trigger.
+    let closed_level: Rc<RefCell<Option<MenuLevelContext>>> = Rc::default();
+    let level_on_close = Rc::clone(&closed_level);
+    create_effect(move || {
+        if !open.get()
+            && let Some(level) = level_on_close.borrow().as_ref()
+        {
+            level.clear_active();
+        }
+    });
 
     if let Some(parent) = parent_level.clone() {
         let sub_id_watch = sub_id.clone();
@@ -383,6 +330,7 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
         }
     });
     let level = MenuLevelContext::new(Some(close_cb));
+    *closed_level.borrow_mut() = Some(level.clone());
     #[cfg(feature = "overlays")]
     let (trigger_ref, content_ref) = (use_node_ref(), use_node_ref());
     #[cfg(feature = "overlays")]
@@ -409,7 +357,7 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
         .child(children)
 }
 
-/// Trigger opening/toggling the enclosing [`Sub`] submenu on hover, press, or `ArrowRight`.
+/// Trigger opening the enclosing [`Sub`] submenu on hover, press, or `ArrowRight`.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn SubTrigger(
@@ -440,21 +388,25 @@ pub fn SubTrigger(
 
     let open_sub_cb = sub.as_ref().map(|s| {
         let (s_open, s_lvl) = (s.open, s.level.clone());
+        let parent_open = parent_level.clone();
         #[cfg(feature = "overlays")]
-        let (parent_geo, trig_rect, cont_rect) = (parent_level.clone(), s.trigger_rect, s.content_rect);
+        let (trig_rect, cont_rect) = (s.trigger_rect, s.content_rect);
         Callback::new(move |()| {
-            #[cfg(feature = "overlays")]
-            if let Some(p) = parent_geo.as_ref() {
-                p.set_active_sub_geometry(trig_rect, cont_rect, s_lvl.clone());
+            if let Some(p) = parent_open.as_ref() {
+                #[cfg(feature = "overlays")]
+                p.set_active_sub_geometry(trig_rect, cont_rect);
+                *p.active_sub_level.borrow_mut() = Some(s_lvl.clone());
+            }
+            if !untrack(|| s_open.get()) {
+                s_lvl.clear_active();
             }
             let _ = s_open.try_set(true);
-            s_lvl.focus_first();
         })
     });
 
     #[cfg(feature = "overlays")]
     let opened_on_down = Rc::new(Cell::new(false));
-    let toggle_cb = sub.as_ref().map(|s| {
+    let press_cb = sub.as_ref().map(|s| {
         let (s_open, s_lvl, parent, sub_key) =
             (s.open, s.level.clone(), parent_level.clone(), s.id.clone());
         #[cfg(feature = "overlays")]
@@ -464,23 +416,23 @@ pub fn SubTrigger(
             if flag.replace(false) {
                 return;
             }
-            let next = !untrack(|| s_open.get());
-            #[cfg(feature = "overlays")]
-            if next && let Some(p) = parent.as_ref() {
-                p.set_active_sub_geometry(trig_rect, cont_rect, s_lvl.clone());
+            // Hovering, scrubbing or touching the row opened it already: pressing keeps it open.
+            if untrack(|| s_open.get()) {
+                return;
             }
-            let _ = s_open.try_set(next);
+            let _ = s_open.try_set(true);
             if let Some(p) = parent.as_ref() {
-                let _ = p.open_sub.try_set(next.then(|| sub_key.clone()));
+                #[cfg(feature = "overlays")]
+                p.set_active_sub_geometry(trig_rect, cont_rect);
+                *p.active_sub_level.borrow_mut() = Some(s_lvl.clone());
+                let _ = p.open_sub.try_set(Some(sub_key.clone()));
             }
-            if next {
-                s_lvl.focus_first();
-            }
+            s_lvl.focus_first();
         })
     });
 
     if let Some(lvl) = parent_level.as_ref() {
-        let activate_cb = toggle_cb.unwrap_or_else(|| Callback::new(|()| {}));
+        let activate_cb = press_cb.unwrap_or_else(|| Callback::new(|()| {}));
         register_level_entry(
             lvl,
             item_id.clone(),
@@ -498,6 +450,10 @@ pub fn SubTrigger(
     }
 
     let mut mods = ModifierList::new();
+    if let Some(lvl) = parent_level.clone() {
+        let (id_focus, child) = (item_id.clone(), sub.as_ref().map(|s| s.level.clone()));
+        mods.push(follow_focus(move || lvl.holds_focus(&id_focus, child.as_ref())));
+    }
     let enabled_prop = Prop::Derived(Box::new(move || !dis_copy.get()));
     let lvl_mod = parent_level.clone();
     let id_mod = item_id.clone();
@@ -559,7 +515,7 @@ pub fn SubTrigger(
     if let Some(ti) = tab_index {
         b = b.tab_index(ti);
     }
-    if let Some(cb) = toggle_cb {
+    if let Some(cb) = press_cb {
         b = b.on_press(cb);
     }
     #[cfg(feature = "overlays")]

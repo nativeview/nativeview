@@ -23,6 +23,7 @@ Each leaf entry is a `MenuAction` carrying an application-chosen `id: u32`, prim
 - **`MenuActionAttributes::HIDDEN`** (`.hidden()`): Encodes the item in the spec while omitting it from visible presentation.
 - **`MenuActionAttributes::KEEPS_MENU_PRESENTED`** (`.keeps_menu_presented()`): Keeps the menu open after activation so users can toggle multiple checkable options.
 - **`MenuItemState`**: `Off`, `On` (checked), or `Mixed` (indeterminate).
+- **`.icon(name)`**: Apple platforms resolve the name as an SF Symbol. Web and Skia draw a bundled icon for common SF Symbol names, and look up `"<pack>:<name>"` identifiers in your registered icon packs. A name they don't know leaves the icon out.
 - **`.icon_color(u32)` & `.icon_rendering(MenuIconRenderingMode)`**: Tints the item icon using a packed `Rgba` word and selects `Automatic`, `Monochrome`, `Hierarchical`, or `Multicolor` symbol rendering (also available on `MenuSubmenu`).
 
 ## 2. Submenus, Inline Sections & Element Sizes
@@ -39,6 +40,8 @@ Trees support up to `CONTEXT_MENU_MAX_ITEMS` (512) total items and `CONTEXT_MENU
 ## 3. Lifted Previews, Interactive Accessories & Programmatic Dismissal
 
 On iOS, iPadOS, visionOS (`UIContextMenuInteraction`), SwiftUI, and Custom overlays, attach a `PreviewConfig` and up to `CONTEXT_MENU_MAX_ACCESSORIES` (4) `MenuAccessory` views to `ContextMenuSpec`:
+
+On the web, the preview follows the input. A menu opened by touch dims the page, lifts the preview, and uses 44 px rows. A menu opened with a mouse or keyboard is a compact panel next to the target, with accessories attached to the menu, because the target is still visible. macOS menus don't show previews either.
 
 - **`PreviewConfig::custom(node_id)`**: Renders a separate scene node as the lifted preview (`custom_node_id: None` snapshots the target view).
 - **`.target_node(node_id)`**: Lifts a specific child scene node instead of the full trigger view.
@@ -163,8 +166,8 @@ fn main() {
 
 Non-native popup renderers (Web, Skia, TUI, and Flutter fallbacks) share dimensions, long-press timing, and light/dark colors from `nativeview_context_menu::policy`:
 
-- Surface width bounds: `180..=320 px` (`menu_min_width()`, `menu_max_width()`)
-- Row height `32 px`, separator height `9 px`, corner radius `10 px`, viewport margin `8 px`
+- Surface width bounds: `220..=320 px` (`menu_min_width()`, `menu_max_width()`)
+- Row height `32 px` (`44 px` when opened by touch), separator height `9 px`, corner radius `12 px`, viewport margin `8 px`
 - Touch long-press duration: `CONTEXT_MENU_LONG_PRESS_MS` (`500 ms`)
 - Viewport origin clamping helper: `policy::clamp_menu_origin(x, y, menu_w, menu_h, view_w, view_h)`
-- Light and dark color helpers: `menu_bg_color`, `menu_border_color`, `menu_text_color`, `menu_subtitle_color`, `menu_hover_bg_color`, `menu_destructive_color`, `menu_separator_color`, and `menu_disabled_alpha()` (`0.45`).
+- Light and dark color helpers: `menu_bg_color`, `menu_border_color`, `menu_text_color`, `menu_subtitle_color`, `menu_hover_bg_color`, `menu_destructive_color`, `menu_separator_color`, `menu_backdrop_color`, and `menu_disabled_alpha()` (`0.45`).

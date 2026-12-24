@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 @interface NvMacContextMenuAccessoryPanel : NSPanel
@@ -168,6 +169,8 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
   uint64_t presentationToken_;
   uint32_t lastDismissRevision_;
   BOOL hasDismissRevision_;
+  NvMacMenuScrubber *scrubber_;
+  std::vector<uint32_t> deferredRequests_;
 }
 
 - (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId {
@@ -179,6 +182,7 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
     presentationToken_ = 0u;
     lastDismissRevision_ = 0u;
     hasDismissRevision_ = NO;
+    scrubber_ = [[NvMacMenuScrubber alloc] init];
   }
   return self;
 }
@@ -191,7 +195,19 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
   return mountedAccessories_.size();
 }
 
+- (uint32_t)_accessoryNodeAtScreenPoint:(NSPoint)point {
+  for (auto it = mountedAccessories_.rbegin(); it != mountedAccessories_.rend(); ++it) {
+    NSView *content = it->accessory.interactive ? it->panel.contentView : nil;
+    if (content == nil || !NSPointInRect(point, it->panel.frame)) continue;
+    const NSPoint local = [content convertPoint:[it->panel convertPointFromScreen:point] fromView:nil];
+    const uint32_t node = nv::apple::scrub_target_in_view(content, local, self.host);
+    if (node != 0u) return node;
+  }
+  return 0u;
+}
+
 - (void)_restoreAccessoriesNow {
+  [scrubber_ cancel];
   ++presentationToken_;
   NvAppleComponentHost *host = self.host;
   // Restore in reverse order so original sibling indices remain exact.
@@ -278,7 +294,7 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
         [list addObject:placeholder];
         [out addObject:placeholder];
         if (firstForId) {
-          [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST word0:it.id hasWord:YES];
+          deferredRequests_.push_back(it.id);
         }
       }
     } else if (it.kind == nv::context_menu::kElementAction) {
@@ -358,6 +374,14 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
   return out;
 }
 
+/// Requests the deferred items the last build met. The app may answer synchronously, which replaces
+/// `spec_` and `deferred_`, so never while a build iterates them.
+- (void)_sendDeferredRequests {
+  for (const uint32_t id : std::exchange(deferredRequests_, {})) {
+    [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST word0:id hasWord:YES];
+  }
+}
+
 - (nullable NSMenu *)buildContextMenu {
   if (!self.interactive || spec_.items.empty()) return nil;
   [self.deferredPlaceholders removeAllObjects];
@@ -377,6 +401,7 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
   std::unordered_set<uint32_t> visited;
   for (NSMenuItem *mi in [self _buildItemsFrom:spec_.items depth:0u visited:visited]) [menu addItem:mi];
   self.activeMenu = menu;
+  [self _sendDeferredRequests];
   return menu;
 }
 
@@ -403,6 +428,7 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
       }
     }
   }
+  [self _sendDeferredRequests];
 }
 
 - (void)syncMountedAccessoryBounds {
@@ -596,10 +622,16 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
 - (void)menuWillOpen:(NSMenu *)menu {
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_WILL_OPEN word0:0u hasWord:NO];
   [self _mountAccessoryPanelsForMenu:menu];
+  if (!mountedAccessories_.empty()) {
+    __weak NvMacContextMenuTarget *weakSelf = self;
+    [scrubber_ beginWithHost:self.host
+           nodeAtScreenPoint:^uint32_t(NSPoint point) { return [weakSelf _accessoryNodeAtScreenPoint:point]; }];
+  }
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_OPEN word0:0u hasWord:NO];
 }
 
 - (void)menuDidClose:(NSMenu *)menu {
+  [scrubber_ menuClosed];
   [self _restoreAccessoriesNow];
   self.hasLastClickScreenPoint = NO;
   if (menu == self.activeMenu) {
@@ -608,26 +640,6 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
   }
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_WILL_CLOSE word0:0u hasWord:NO];
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
-}
-
-@end
-
-@implementation NvMacContextMenuContainerView
-
-- (nullable NSMenu *)menuForEvent:(NSEvent *)event {
-  if (self.nvContextMenuTarget != nil) {
-    self.nvContextMenuTarget.anchorView = self;
-    if (event != nil && self.window != nil) {
-      self.nvContextMenuTarget.lastClickScreenPoint = [self.window convertPointToScreen:event.locationInWindow];
-      self.nvContextMenuTarget.hasLastClickScreenPoint = YES;
-    } else {
-      self.nvContextMenuTarget.lastClickScreenPoint = [NSEvent mouseLocation];
-      self.nvContextMenuTarget.hasLastClickScreenPoint = YES;
-    }
-    NSMenu *m = [self.nvContextMenuTarget buildContextMenu];
-    if (m != nil) return m;
-  }
-  return [super menuForEvent:event];
 }
 
 @end

@@ -9,6 +9,7 @@ nv_define_apple_view_module(
   SOURCES
     Plugin.mm
     Mac.mm
+    MacTracking.mm
     Ios.mm
     IosOverlay.mm
     Tv.mm

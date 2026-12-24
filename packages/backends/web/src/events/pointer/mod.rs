@@ -8,7 +8,9 @@
 //! the browser's `gotpointercapture` / `lostpointercapture` become `GotPointerCapture` /
 //! `LostPointerCapture` and end a slot, exactly as the core resolver orders them on other hosts.
 
+pub mod hold;
 mod hover;
+pub mod scrub;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -92,6 +94,20 @@ impl Sample {
             primary: pe.is_primary(),
             flags,
             ext: pointer_ext(pe, pointer_type),
+        }
+    }
+
+    /// A held contact, sampled outside a DOM event.
+    fn of_contact(c: scrub::Contact) -> Self {
+        Self {
+            x: c.at[0],
+            y: c.at[1],
+            pointer_id: c.key.id,
+            buttons: 1,
+            pointer_type: c.key.kind.as_u8(),
+            primary: true,
+            flags: EventFlags::EMPTY,
+            ext: None,
         }
     }
 
@@ -382,24 +398,33 @@ pub(crate) fn apply_capture_request(
     }
 }
 
-/// Lazy `contextmenu` delegate (attached iff a `ContextMenu` listener exists): right-click, touch
-/// long-press, and Menu / Shift+F10 are unified natively by the browser. Calls `preventDefault()`
-/// only when an enabled NV listener handles the event.
-pub(crate) fn attach_contextmenu(root: &web_sys::Element, sinks: &EventSinks) -> DomListenerGuard {
-    let (r, sinks, scratch) = (root.clone(), sinks.clone(), ChainScratch::default());
-    on_root(root, "contextmenu", move |ev| {
-        let Some(me) = ev.dyn_ref::<web_sys::MouseEvent>() else { return };
-        let Some(el) = target_to_element(ev.target()) else { return };
-        collect_ancestors_into(&el, &r, &mut scratch.borrow_mut());
+/// Lazy `ContextMenu` delegate (attached iff a listener exists): secondary button, context-menu
+/// key and touch / pen long press ([`hold`]). Only an enabled listener takes a request from the
+/// browser. The contact that made it goes on scrubbing the menu the app opens for it.
+pub(crate) fn attach_contextmenu(root: &web_sys::Element, sinks: &EventSinks, hover: &SharedHover) -> Vec<DomListenerGuard> {
+    let (r, st, scratch) = (root.clone(), sinks.clone(), ChainScratch::default());
+    let listener = move |el: &web_sys::Element| {
+        collect_ancestors_into(el, &r, &mut scratch.borrow_mut());
         let chain = scratch.borrow();
-        let target = {
-            let st = sinks.state.borrow();
-            let disabled = chain.iter().any(|(cid, cel)| st.is_disabled(*cid) || is_dom_disabled(cel));
-            (!disabled).then(|| chain.iter().find(|(cid, _)| st.listens::<Interaction>(*cid, InteractionEvent::ContextMenu)).map(|&(cid, _)| cid)).flatten()
-        };
-        if let Some(id) = target {
-            ev.prevent_default();
-            sinks.emit(|q, sid, ts| q.push_context_menu(sid, id, ts, me.client_x() as f32, me.client_y() as f32));
+        let st = st.state.borrow();
+        let disabled = chain.iter().any(|(cid, cel)| st.is_disabled(*cid) || is_dom_disabled(cel));
+        (!disabled).then(|| chain.iter().find(|(cid, _)| st.listens::<Interaction>(*cid, InteractionEvent::ContextMenu)).cloned()).flatten()
+    };
+    let (root_el, sinks, hover) = (root.clone(), sinks.clone(), Rc::clone(hover));
+    hold::attach_menu_requests(root, listener, move |(id, owner), request| {
+        let [x, y] = request.at;
+        // Where inside the listener it was requested: `Layout` rects do not follow scrolling.
+        let r = owner.get_bounding_client_rect();
+        let norm = nativeview_abi::target_local_norm(r.left() as f32, r.top() as f32, r.width() as f32, r.height() as f32, x, y);
+        if let Some(contact) = request.held {
+            let (root, trigger, sinks, hover) = (root_el.clone(), owner.clone(), sinks.clone(), Rc::clone(&hover));
+            scrub::begin_scrub(contact, Rc::new(scrub::NodeMenu { root, trigger, sinks, hover, seen_open: Default::default() }));
         }
+        sinks.emit(|q, sid, ts| {
+            q.push_context_menu(sid, *id, ts, x, y);
+            if let Some((nx, ny)) = norm {
+                q.set_target_local_norm(q.len() - 1, nx, ny);
+            }
+        });
     })
 }

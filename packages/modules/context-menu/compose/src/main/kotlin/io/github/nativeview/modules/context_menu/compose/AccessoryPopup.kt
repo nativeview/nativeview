@@ -220,7 +220,8 @@ internal fun RenderAccessoryPopups(
                         }
                     }
                 }
-                Box(modifier = sizeMod.then(animMod)) {
+                val scrubMod = rememberScrubAccessory(acc.nodeId, acc.interactive, controller)
+                Box(modifier = sizeMod.then(animMod).then(scrubMod)) {
                     NvNodeSubtree(
                         controller = controller,
                         nodeId = acc.nodeId,

@@ -173,10 +173,10 @@ impl TuiTableSystem for ContextMenuTuiSystem {
                         p.draw_text(2, y, title, muted, CellAttrs::BOLD);
                     });
                 }
-                MenuRowKind::Back => {
+                MenuRowKind::Back { title } => {
                     let fg = if is_active { hover_ink } else { text };
                     painter.with_clip(row_rect, |p| {
-                        p.draw_text(2, y, "\u{2039} Back", fg, CellAttrs::BOLD);
+                        p.draw_text(2, y, &format!("\u{2039} {title}"), fg, CellAttrs::BOLD);
                     });
                 }
                 MenuRowKind::Separator => {

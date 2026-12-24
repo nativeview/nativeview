@@ -1,10 +1,11 @@
 //! Gesture conformance through `LaidOutScene::resolve_pointer` / `resolve_trackpad` /
 //! `tick_gestures`: the core arena ([`arena`]), an installed `GestureEngine` arbitrating with it
-//! ([`engine`]) and trackpad `Magnify` / `Rotate` samples ([`trackpad`]). Every case drives raw
+//! ([`engine`]), a long press scrubbing the menu it opened ([`held_scrub`]) and trackpad `Magnify` / `Rotate` samples ([`trackpad`]). Every case drives raw
 //! samples exactly as hosts send them.
 
 mod arena;
 mod engine;
+mod held_scrub;
 mod trackpad;
 
 use nativeview_abi::{

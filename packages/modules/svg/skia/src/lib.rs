@@ -4,8 +4,12 @@
 //! strokes matching the Web leaf) recorded once per `(content_hash, tint)` into a resolution-
 //! independent `skia_safe::Picture` in viewBox space, held in the byte-budgeted [`SvgCache`] and
 //! drawn with the node's `xMidYMid meet` transform. `nativeview-backend-skia` carries zero SVG code.
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//!
+//! - Draws only through the Skia API: no CPU rasterizer, no bitmap cache, no texture upload; zoom
+//!   and HiDPI changes replay vectors.
+//! - A cache hit verifies the picture words, so a `content_hash` collision never serves another
+//!   picture.
+//! - Empty and degenerate pictures (zero view box, non-finite coordinates) draw nothing.
 
 mod record;
 

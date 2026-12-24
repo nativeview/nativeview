@@ -1,7 +1,6 @@
 //! Pure-Rust menu flattening, accessible HTML rendering (`role="menu"`), roving-focus keyboard
-//! navigation, and viewport clamping shared between SSR/tests and `wasm32` live popovers.
+//! navigation shared between SSR/tests and `wasm32` live popovers.
 
-use nativeview_context_menu::policy::clamp_menu_origin;
 use nativeview_context_menu::{
     ContextMenuDeferredView, ContextMenuSpecView, MenuAccessory, MenuActionAttributes,
     MenuElementSize, MenuIconRenderingMode, MenuItemState, MenuNode, MenuSubmenuOptions,
@@ -261,33 +260,18 @@ pub struct MenuNavState {
     pub submenu_path: Vec<u32>,
     /// Currently focused flat-row index in the active panel.
     pub focused_index: Option<usize>,
-    /// Clamped viewport anchor `(x, y)` in logical px.
-    pub anchor_x: i32,
-    /// Clamped viewport anchor `y` in logical px.
-    pub anchor_y: i32,
 }
 
 impl MenuNavState {
-    /// Opens a menu at `(x, y)` clamped inside viewport `(view_w, view_h)` and focuses the first
-    /// enabled item.
-    pub fn open(
-        spec: &CachedMenuSpec,
-        x: f32,
-        y: f32,
-        menu_w: f32,
-        menu_h: f32,
-        view_w: f32,
-        view_h: f32,
-    ) -> Self {
-        let (cx, cy) = clamp_menu_origin(x, y, menu_w, menu_h, view_w, view_h);
-        let mut st = Self {
-            submenu_path: Vec::new(),
-            focused_index: None,
-            anchor_x: cx.round() as i32,
-            anchor_y: cy.round() as i32,
-        };
-        let rows = st.active_rows(spec);
-        st.focused_index = rows.iter().position(FlatMenuRow::is_focusable);
+    /// Navigation state of a freshly opened menu. `focus_first` focuses the first enabled item: a
+    /// menu opened from the keyboard needs a starting point, one opened with a pointer must not
+    /// look as if an item were already chosen.
+    #[must_use]
+    pub fn open(spec: &CachedMenuSpec, focus_first: bool) -> Self {
+        let mut st = Self::default();
+        if focus_first {
+            st.focused_index = st.active_rows(spec).iter().position(FlatMenuRow::is_focusable);
+        }
         st
     }
 
@@ -296,7 +280,7 @@ impl MenuNavState {
         let rows = self.active_rows(spec);
         if self
             .focused_index
-            .is_none_or(|i| i >= rows.len() || !rows[i].is_focusable())
+            .is_some_and(|i| i >= rows.len() || !rows[i].is_focusable())
         {
             self.focused_index = rows.iter().position(FlatMenuRow::is_focusable);
         }

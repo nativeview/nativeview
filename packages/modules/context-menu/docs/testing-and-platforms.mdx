@@ -109,6 +109,10 @@ cargo test --doc -p nativeview-context-menu
 
 ## 3. Platform Parity Notes
 
+Hold, drag, release works on UIKit, AppKit, Web, Skia, Android Views, Jetpack Compose, Flutter, and Qt. The pointer has to move 10 logical pixels after the menu opens before it highlights or activates anything. A second finger, a cancelled touch, or a menu that closes during the drag ends the gesture without a press. `NSMenu` and `QMenu` handle their own rows. On iOS the held finger reaches accessories only: sliding down from a lifted preview pulls the preview away, as in every system context menu, and rows are chosen with a tap. Android Views rows need API 29. Win32 sends `WM_CONTEXTMENU` when the button is released, so the opening press cannot continue into the menu there. GTK rows and accessories need a separate click.
+
+A menu drawn with `PresentationPolicy::CUSTOM` behaves the same for a finger or pen on every platform. Its rows are targets as they are; a control in an `Accessory` has to be focusable, which `Button` and `Pressable` are. Outside the browser its mouse menu opens when the button is released, so it needs a separate click.
+
 <Tabs default="Apple">
   <Tab label="Apple">
 

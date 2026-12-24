@@ -374,6 +374,16 @@ public final class NvBoxViews {
             return super.onTouchEvent(ev);
         }
 
+        /**
+         * This box never intercepts, and its own dispatch never resets the flag {@code ViewGroup}
+         * would remember: remembering it swallows the same request of the next gesture before a
+         * scroll view above hears it.
+         */
+        @Override
+        public void requestDisallowInterceptTouchEvent(boolean disallow) {
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(disallow);
+        }
+
         private boolean dispatchToSelf(MotionEvent ev) {
             return (selfTouchListener != null && isEnabled() && selfTouchListener.onTouch(this, ev))
                     || onTouchEvent(ev);

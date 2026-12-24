@@ -3,6 +3,7 @@
 #if TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 
 #include <algorithm>
+#include <unordered_set>
 #include <vector>
 
 namespace nv::context_menu::apple {
@@ -175,6 +176,23 @@ CGSize uikit_resolve_preview_preferred_size(const PreviewConfig &pv, UIView *src
   return CGSizeMake(w, h);
 }
 
+UITargetedPreview *_Nullable uikit_make_targeted_preview(const MenuSpec &spec, UIView *_Nullable target_view) {
+  if (!spec.preview.has_value()) return nil;
+  const auto &pv = *spec.preview;
+  if (pv.target_node_id == 0u && pv.border_radius < 0.0f && !pv.background_color.has_value()) return nil;
+  if (target_view == nil || target_view.window == nil) return nil;
+  UIPreviewParameters *params = [[UIPreviewParameters alloc] init];
+  if (pv.border_radius >= 0.0f) {
+    params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:target_view.bounds cornerRadius:pv.border_radius];
+  }
+  if (pv.background_color.has_value()) {
+    params.backgroundColor = uikit_color_from_rgba(*pv.background_color);
+  } else if (pv.border_radius >= 0.0f) {
+    params.backgroundColor = [UIColor clearColor];
+  }
+  return [[UITargetedPreview alloc] initWithView:target_view parameters:params];
+}
+
 MountedUiViewRecord capture_ui_view_record(uint32_t node_id, UIView *view) {
   MountedUiViewRecord rec{};
   rec.node_id = node_id;
@@ -237,6 +255,50 @@ void restore_ui_view_record(const MountedUiViewRecord &rec) {
   }
 }
 
+void uikit_mount_accessory_slots(const MenuSpec &spec,
+                                 NvAppleComponentHost *host,
+                                 UIView *_Nullable interaction_view,
+                                 uint32_t preview_node_id,
+                                 UIView *overlay,
+                                 std::vector<MountedUiViewRecord> &mounted_out) {
+  std::unordered_set<uint32_t> seenNodes;
+  if (preview_node_id != 0u) seenNodes.insert(preview_node_id);
+
+  for (const auto &acc : spec.accessories) {
+    if (acc.node_id == 0u || !seenNodes.insert(acc.node_id).second) continue;
+    UIView *src = [host nativeViewForNodeId:acc.node_id];
+    if (src == nil || src == interaction_view ||
+        (interaction_view != nil && [interaction_view isDescendantOfView:src])) {
+      continue;
+    }
+    MountedUiViewRecord rec = capture_ui_view_record(acc.node_id, src);
+    rec.accessory = acc;
+    [host setNodeId:acc.node_id externallyHosted:YES];
+    const CGSize sz = sanitize_accessory_size(rec.original_frame.size);
+    UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, sz.width, sz.height)];
+    slot.backgroundColor = [UIColor clearColor];
+    slot.opaque = NO;
+    slot.clipsToBounds = NO;
+    slot.userInteractionEnabled = acc.interactive ? YES : NO;
+
+    [src removeFromSuperview];
+    src.transform = CGAffineTransformIdentity;
+    src.frame = slot.bounds;
+    src.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    src.alpha = 1.0;
+    src.layer.opacity = 1.0f;
+    src.hidden = NO;
+    src.userInteractionEnabled = acc.interactive ? YES : NO;
+    if ([src isKindOfClass:[NvAppleContainerView class]]) {
+      ((NvAppleContainerView *)src).nvPointerEventsNone = acc.interactive ? NO : YES;
+    }
+    [slot addSubview:src];
+    [overlay addSubview:slot];
+    rec.slot_view = slot;
+    mounted_out.push_back(rec);
+  }
+}
+
 UIWindow *_Nullable resolve_uikit_overlay_window(UIView *_Nullable anchor) {
   if (anchor.window != nil) return anchor.window;
   for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -268,8 +330,9 @@ static CGRect estimate_uikit_menu_rect(CGRect preview_rect, CGRect safe_bounds, 
   const CGFloat minW = static_cast<CGFloat>(NV_CONTEXT_MENU_MIN_WIDTH_PX);
   const CGFloat maxW = static_cast<CGFloat>(NV_CONTEXT_MENU_MAX_WIDTH_PX);
   const CGFloat rowH = static_cast<CGFloat>(NV_CONTEXT_MENU_ITEM_HEIGHT_PX);
+  const CGFloat minH = static_cast<CGFloat>(NV_CONTEXT_MENU_TOUCH_ITEM_HEIGHT_PX);
   const CGFloat menuW = std::clamp(std::max(preview_rect.size.width, minW), minW, maxW);
-  const CGFloat menuH = std::clamp(static_cast<CGFloat>(std::max<size_t>(item_count, 1u)) * rowH + 16.0, 44.0, 320.0);
+  const CGFloat menuH = std::clamp(static_cast<CGFloat>(std::max<size_t>(item_count, 1u)) * rowH + 16.0, minH, 320.0);
   CGFloat x = preview_rect.origin.x;
   CGFloat y = CGRectGetMaxY(preview_rect) + kPreviewMenuGap;
   if (safe_bounds.size.height > 0.0 && y + menuH > CGRectGetMaxY(safe_bounds)) {
@@ -426,7 +489,9 @@ void layout_uikit_mounted_accessories(std::vector<MountedUiViewRecord> &mounted,
     const BOOL hadTransform = !CGAffineTransformIsIdentity(prevTransform);
     if (hadTransform) slot.transform = CGAffineTransformIdentity;
     slot.frame = frames[i];
-    if (UIView *v = rec.view; v != nil && v.superview == slot && !CGRectEqualToRect(v.frame, slot.bounds)) {
+    if (UIView *v = rec.view;
+        v != nil && v.superview == slot && CGAffineTransformIsIdentity(v.transform) &&
+        !CGRectEqualToRect(v.frame, slot.bounds)) {
       v.frame = slot.bounds;
     }
     if (hadTransform) slot.transform = prevTransform;

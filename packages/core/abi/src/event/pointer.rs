@@ -7,6 +7,8 @@
 //! ([`validate_pointer_event`]) rejects an unknown type, reserved `word3` bits, a targeted raw
 //! sample and a malformed extension record.
 
+use core::num::NonZeroU32;
+
 use nativeview_abi_macros::NvAbi;
 
 use crate::id::{EventFlags, NodeId, SurfaceId, TimestampUs};
@@ -240,6 +242,22 @@ pub const fn is_raw_pointer_kind(kind: InteractionEvent) -> bool {
     )
 }
 
+/// Whether `kind` may carry [`EventFlags::SCRUB`].
+#[inline]
+pub const fn is_scrub_pointer_kind(kind: InteractionEvent) -> bool {
+    is_raw_pointer_kind(kind) && !matches!(kind, InteractionEvent::PointerLeave)
+}
+
+/// The target a scrub sample ([`EventFlags::SCRUB`]) names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScrubTarget {
+    /// An NV node: core drives its `:active` / `:hover` state and its `Press`.
+    Node(NodeId),
+    /// A host-owned row (a native menu item) named by a host-chosen token: the host highlights
+    /// and activates it.
+    Host(NonZeroU32),
+}
+
 /// Ingress checks of a pointer event (called by `validate_one_event` with the event's `bytes`).
 pub(super) fn validate_pointer_event(
     index: usize,
@@ -248,6 +266,7 @@ pub(super) fn validate_pointer_event(
 ) -> Result<(), EventValidationError> {
     let raw = ev.flags.contains(EventFlags::RAW_POINTER);
     let ext = ev.flags.contains(EventFlags::POINTER_EXT);
+    let scrub = ev.flags.contains(EventFlags::SCRUB);
     let kind = (ev.table == NV_TABLE_INTERACTION)
         .then(|| InteractionEvent::from_event_id(ev.event))
         .flatten()
@@ -258,7 +277,7 @@ pub(super) fn validate_pointer_event(
             .then(|| InteractionEvent::from_event_id(ev.event))
             .flatten()
             .is_some_and(super::is_trackpad_kind);
-        return if (raw && !trackpad) || ext {
+        return if (raw && !trackpad) || ext || scrub {
             Err(EventValidationError::InvalidPointer { index })
         } else {
             Ok(())
@@ -273,6 +292,10 @@ pub(super) fn validate_pointer_event(
         return Err(EventValidationError::InvalidPointer { index });
     }
     if raw && (!is_raw_pointer_kind(kind) || !NodeId::from_raw_or_null(ev.node.raw()).is_null()) {
+        return Err(EventValidationError::InvalidPointer { index });
+    }
+    let two_targets = ev.payload[4] != 0 && !NodeId::from_raw_or_null(ev.node.raw()).is_null();
+    if scrub && (raw || ext || two_targets || !is_scrub_pointer_kind(kind)) {
         return Err(EventValidationError::InvalidPointer { index });
     }
     let framing = EventFlags::UTF8_BYTES.0
@@ -312,6 +335,23 @@ impl ValidatedEvent<'_> {
     #[inline(always)]
     pub const fn is_raw_pointer(&self) -> bool {
         self.flags().contains(EventFlags::RAW_POINTER)
+    }
+
+    /// A press-drag-release scrub sample ([`EventFlags::SCRUB`]).
+    #[inline(always)]
+    pub const fn is_scrub_pointer(&self) -> bool {
+        self.flags().contains(EventFlags::SCRUB)
+    }
+
+    /// The target a scrub sample names (`None`: the contact is over nothing).
+    #[inline]
+    pub fn scrub_target(&self) -> Option<ScrubTarget> {
+        let node = self.node();
+        if node.is_null() {
+            NonZeroU32::new(self.raw().payload[4]).map(ScrubTarget::Host)
+        } else {
+            Some(ScrubTarget::Node(node))
+        }
     }
 
     /// The validated [`NvPointerExt`] record, when [`EventFlags::POINTER_EXT`] is set.
@@ -492,7 +532,10 @@ impl EventBatchBuf {
         payload[4] = 0;
         payload[5] = 0;
         let mut flags = r.flags.without_internal_framing().union(target.extra);
-        flags.0 &= !(EventFlags::RAW_POINTER.0 | EventFlags::TARGET_LOCAL_NORM.0 | EventFlags::POINTER_EXT.0);
+        flags.0 &= !(EventFlags::RAW_POINTER.0
+            | EventFlags::TARGET_LOCAL_NORM.0
+            | EventFlags::POINTER_EXT.0
+            | EventFlags::SCRUB.0);
         let ev = NvEvent::new(NV_TABLE_INTERACTION, raw.surface(), target.target, r.timestamp, target.kind.event_id())
             .with_payload(payload)
             .with_flags(flags);
@@ -509,6 +552,19 @@ impl EventBatchBuf {
     #[inline]
     pub fn push_pointer_raw(&mut self, input: RawPointerInput) {
         let _ = self.try_push_pointer_raw_ext(input, None, &[]);
+    }
+
+    /// Pushes a press-drag-release scrub sample ([`EventFlags::SCRUB`]) over `target`
+    /// (`input.node` is ignored).
+    pub fn push_pointer_scrub(&mut self, input: PointerEventInput, target: Option<ScrubTarget>) {
+        let (node, host) = match target {
+            Some(ScrubTarget::Node(node)) => (node, 0),
+            Some(ScrubTarget::Host(token)) => (NodeId::NULL, token.get()),
+            None => (NodeId::NULL, 0),
+        };
+        let mut ev = NvEvent::pointer(PointerEventInput { node, norm: None, ..input });
+        ev.payload[4] = host;
+        let _ = self.try_push_raw(ev.with_flags(ev.flags.union(EventFlags::SCRUB)), &[]);
     }
 
     /// [`Self::push_pointer_raw`] carrying an [`NvPointerExt`] record plus its coalesced samples

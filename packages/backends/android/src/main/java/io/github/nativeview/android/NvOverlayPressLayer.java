@@ -192,6 +192,7 @@ final class NvOverlayPressLayer extends NvBoxViews.BoxFrameLayout {
         dispOut[0] = 0;
         dispOut[1] = 0;
         s.sendEx(r -> r.pointerRaw(kind, tsUs, x, y, pid, buttons, ptype, flags, ext), dispOut);
+        NvScrubHaptics.perform(this, dispOut[1]);
         return dispOut[1];
     }
 

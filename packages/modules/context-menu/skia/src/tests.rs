@@ -340,7 +340,7 @@ fn skia_preview_accessories_clamping_hit_routing_painting_and_dismiss_revision()
     let target = PluginCanvas::new(surface.canvas(), 800.0, 600.0, Rgba::BLACK);
     assert!(!SkiaTableSystem::paint(&sys, &store, trigger, &target));
     let mut layer = crate::ContextMenuPaintLayer::new();
-    layer.prepare(&sys, &store, false);
+    layer.prepare(&sys, &store, false, |_| nativeview_backend_skia::VisualSnapshot::default());
     assert!(layer.is_active());
     nativeview_backend_skia::PaintLayer::paint(&layer, surface.canvas(), 1.0);
 
@@ -574,7 +574,7 @@ fn skia_element_size_compact_cells_hit_testing_tinted_icons_and_stretched_extras
     // Paint via ContextMenuPaintLayer and verify preview background color + tinted icon pixels!
     let mut surface = skia_safe::surfaces::raster_n32_premul((800, 600)).expect("surface");
     let mut layer = crate::ContextMenuPaintLayer::new();
-    layer.prepare(&sys, &store, false);
+    layer.prepare(&sys, &store, false, |_| nativeview_backend_skia::VisualSnapshot::default());
     layer.paint(surface.canvas(), 1.0);
     let img = surface.image_snapshot();
     let mut px = [0u8; 4];
@@ -601,4 +601,107 @@ fn skia_element_size_compact_cells_hit_testing_tinted_icons_and_stretched_extras
         decode_context_menu_event(&ev_click.as_validated().get(0).expect("copy")),
         Some(ContextMenuEventData::Action { item_id: 2 })
     );
+}
+
+#[test]
+fn scrub_targets_are_accessory_controls_and_enabled_rows_and_controls_paint_their_state_style() {
+    use nativeview_abi::{InteractionEvent, ScrubTarget};
+    use nativeview_backend_skia::{PaintLayer, VisualSnapshot};
+    use nativeview_context_menu::{AccessoryAlignment, AccessoryEdge, AccessoryLocation, MenuAccessory};
+    use nativeview_store::{Length, Rgba};
+    use nativeview_tables::tables::{FlexDirection, Interaction, Layout, TextContent};
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let (trigger, acc_bar, btn_a, btn_b) = (tx.create(), tx.create(), tx.create(), tx.create());
+    tx.set_children(NodeId::ROOT, &[trigger, acc_bar]);
+    tx.set_children(acc_bar, &[btn_a, btn_b]);
+    tx.edit::<Layout>(acc_bar).flex_direction(FlexDirection::Row).width(Length::points(120.0)).height(Length::points(36.0));
+    tx.edit::<Interaction>(btn_a).listen(InteractionEvent::Press);
+    tx.edit::<TextContent>(btn_a).text("👍");
+    tx.edit::<Interaction>(btn_b).listen(InteractionEvent::Press);
+    tx.edit::<TextContent>(btn_b).text("❤️");
+    let spec = ContextMenuSpec::new(vec![MenuAction::new(1, "Pin").into()]).accessory(
+        MenuAccessory::new(acc_bar).location(AccessoryLocation::Menu).edge(AccessoryEdge::Top)
+            .alignment(AccessoryAlignment::Center).offset(0.0, -8.0).interactive(true),
+    );
+    ContextMenuValue { spec: Some(spec), deferred_resolution: None, disabled: false, label: String::new(), dismiss_revision: 0 }.write(&mut tx, trigger);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let sys = ContextMenuSkiaSystem::new();
+    let mut ev = EventBatchBuf::new();
+    assert!(sys.open(&store, trigger, 200.0, 200.0, 800.0, 600.0, SurfaceId::ROOT, TimestampUs(1), &mut ev));
+    let hit_b = sys.active_popup().expect("popup").accessories[0].child_hits[1];
+    let (bx, by) = (hit_b.x + hit_b.width * 0.5, hit_b.y + hit_b.height * 0.5);
+    let popup = sys.active_popup().expect("popup");
+    let (rx, ry) = (popup.origin_x + 20.0, popup.origin_y + popup.rows[0].y + popup.rows[0].height * 0.5);
+    let row = sys.scrub_target(rx, ry);
+    assert!(matches!(row, Some(ScrubTarget::Host(_))), "{row:?}");
+    assert_eq!(sys.scrub_target(rx + 4.0, ry), row, "a row keeps its token");
+    assert_eq!(sys.scrub_target(bx, by), Some(ScrubTarget::Node(btn_b)));
+    assert_eq!(sys.scrub_target(1.0, 1.0), None);
+
+    // The layer paints what the scene's cascade resolves for the control, e.g. its `:active` rule.
+    let red = |active: bool| {
+        let mut surface = skia_safe::surfaces::raster_n32_premul((800, 600)).expect("surface");
+        let mut layer = crate::ContextMenuPaintLayer::new();
+        layer.prepare(&sys, &store, true, |id| VisualSnapshot {
+            background: if active && id == btn_b { Rgba::rgb(255, 0, 0).into() } else { Rgba::rgb(0, 0, 255).into() },
+            ..VisualSnapshot::default()
+        });
+        layer.paint(surface.canvas(), 1.0);
+        let px = surface.image_snapshot().peek_pixels().expect("pixels").get_color((bx as i32, hit_b.y as i32 + 3));
+        px.r() > 200 && px.b() < 60
+    };
+    assert!(red(true) && !red(false));
+}
+
+#[test]
+fn a_menu_opened_by_a_finger_has_touch_sized_rows_and_no_highlight() {
+    use nativeview_context_menu::policy::{menu_item_height, menu_touch_item_height};
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let trigger = tx.create();
+    tx.set_children(NodeId::ROOT, &[trigger]);
+    let spec = ContextMenuSpec::new(vec![MenuAction::new(1, "Reply").into(), MenuAction::new(2, "Copy").into()]);
+    ContextMenuValue { spec: Some(spec), deferred_resolution: None, disabled: false, label: String::new(), dismiss_revision: 0 }.write(&mut tx, trigger);
+    tx.commit_into(&mut ChangeSet::default());
+
+    for (touch, height, active) in [(false, menu_item_height(), Some(0)), (true, menu_touch_item_height(), None)] {
+        let sys = ContextMenuSkiaSystem::new();
+        let mut ev = EventBatchBuf::new();
+        assert!(sys.open_for_ancestor(&store, trigger, 200.0, 200.0, 800.0, 600.0, SurfaceId::ROOT, TimestampUs(1), &mut ev, touch));
+        let popup = sys.active_popup().expect("popup");
+        assert!(popup.rows.iter().all(|r| r.height == height), "touch: {touch}");
+        assert_eq!(popup.active_row, active, "touch: {touch}");
+    }
+}
+
+#[test]
+fn compact_cells_run_from_the_reading_side_for_painting_and_hit_testing() {
+    use crate::layout::{hit_row, layout_rows, PanelMetrics};
+    use nativeview_context_menu::{flatten_menu_level_sized, MenuActionAttributes, MenuElementSize, MenuIconRenderingMode, MenuItemState, MenuNode};
+
+    let nodes = [1, 2, 3].map(|id| MenuNode::Action {
+        id,
+        title: id.to_string(),
+        subtitle: None,
+        icon: None,
+        icon_color: None,
+        icon_rendering: MenuIconRenderingMode::Automatic,
+        attributes: MenuActionAttributes::NONE,
+        state: MenuItemState::Off,
+    });
+    let cells = |is_rtl| {
+        let mut kinds = Vec::new();
+        flatten_menu_level_sized(&nodes, MenuElementSize::Small, &mut kinds);
+        layout_rows(kinds, 14, PanelMetrics { touch: false, is_rtl })
+    };
+    let (ltr, rtl) = (cells(false), cells(true));
+    for (i, (l, r)) in ltr.rows.iter().zip(&rtl.rows).enumerate() {
+        assert!((l.x + r.x + r.width - ltr.width).abs() < 0.01, "cell {i} is mirrored");
+        assert_eq!(hit_row(&rtl.rows, (0.0, 0.0, rtl.width, 200.0), r.x + 2.0, r.y + 2.0), Some(i));
+    }
+    assert!(rtl.rows[0].x > rtl.rows[2].x);
 }

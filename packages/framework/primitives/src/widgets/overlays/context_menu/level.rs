@@ -44,13 +44,15 @@ pub(super) struct MenuLevelContext {
     pub active_sub_trigger_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
     #[cfg(feature = "overlays")]
     pub active_sub_content_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
-    #[cfg(feature = "overlays")]
     pub active_sub_level: Rc<RefCell<Option<MenuLevelContext>>>,
 }
 
 impl MenuLevelContext {
     pub fn new(parent_close_sub: Option<Callback<()>>) -> Self {
-        let roving = LocalSignal::new(RovingFocus::new(Orientation::Vertical));
+        // Opens without a highlighted row, like a system menu; the first arrow key picks one.
+        let mut roving = RovingFocus::new(Orientation::Vertical);
+        roving.clear_active();
+        let roving = LocalSignal::new(roving);
         let open_sub = LocalSignal::new(None);
         #[cfg(feature = "overlays")]
         let pending_hover: Rc<RefCell<Option<PendingHover>>> = Rc::new(RefCell::new(None));
@@ -88,7 +90,6 @@ impl MenuLevelContext {
             active_sub_trigger_rect: Rc::new(RefCell::new(None)),
             #[cfg(feature = "overlays")]
             active_sub_content_rect: Rc::new(RefCell::new(None)),
-            #[cfg(feature = "overlays")]
             active_sub_level: Rc::new(RefCell::new(None)),
         }
     }
@@ -101,19 +102,7 @@ impl MenuLevelContext {
             .filter(|e| !e.hidden)
             .map(|e| FocusableEntry::disabled(e.id.clone(), e.disabled))
             .collect();
-        let _ = self.roving.try_write(|r| {
-            let prev_id = r.active_id().map(str::to_owned);
-            r.set_items(entries);
-            if let Some(id) = prev_id {
-                if r.set_active_id(&id).is_none()
-                    && let Some(first) = r.first_enabled()
-                {
-                    let _ = r.set_active_index(first);
-                }
-            } else if let Some(first) = r.first_enabled() {
-                let _ = r.set_active_index(first);
-            }
-        });
+        let _ = self.roving.try_write(|r| r.set_items(entries));
     }
 
     pub fn register_item(&self, entry: MenuEntry) {
@@ -163,12 +152,42 @@ impl MenuLevelContext {
         });
     }
 
+    /// The pointer left row `id`: no row is highlighted (unless the highlight moved on already).
+    pub fn clear_active_of(&self, id: &str) {
+        if self.roving.with_untracked(|r| r.active_id() == Some(id)) {
+            self.clear_active();
+        }
+    }
+
+    /// Highlights no row, whichever was.
+    pub fn clear_active(&self) {
+        if self.roving.with_untracked(|r| r.active_id().is_some()) {
+            let _ = self.roving.try_write(RovingFocus::clear_active);
+        }
+    }
+
+    /// The pointer went to a control next to the rows: no row is highlighted, no submenu open.
+    pub fn leave_rows(&self) {
+        if untrack(|| self.open_sub.get()).is_some() {
+            let _ = self.open_sub.try_set(None);
+        }
+        self.clear_active();
+    }
+
+    /// Highlights the first row, also one that is yet to mount (the keyboard opened the level).
     pub fn focus_first(&self) {
-        let _ = self.roving.try_write(|r| {
-            if let Some(idx) = r.first_enabled() {
-                let _ = r.set_active_index(idx);
-            }
-        });
+        let _ = self.roving.try_write(RovingFocus::activate_first);
+    }
+
+    /// Whether row `id` holds the keyboard focus: it is highlighted, and no row of its open
+    /// submenu `child` is. The focus is always on the deepest highlighted row.
+    pub fn holds_focus(&self, id: &str, child: Option<&Self>) -> bool {
+        self.roving.with(|r| r.active_id() == Some(id)) && !child.is_some_and(Self::is_highlighted)
+    }
+
+    /// Whether any row is highlighted.
+    pub fn is_highlighted(&self) -> bool {
+        self.roving.with(|r| r.active_id().is_some())
     }
 
     pub fn activate_id(&self, id: &str) -> bool {
@@ -196,6 +215,9 @@ impl MenuLevelContext {
         if let Some((sub_id, cb)) = target {
             let _ = self.open_sub.try_set(sub_id.or_else(|| Some(id.to_owned())));
             let _ = cb.try_call(());
+            if let Some(child) = self.active_sub_level.borrow().as_ref() {
+                child.focus_first();
+            }
             true
         } else {
             false

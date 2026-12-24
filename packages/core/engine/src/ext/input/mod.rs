@@ -25,7 +25,7 @@ use crate::LayoutRect;
 pub use chain::{InputChain, InputHookId, InputPriority};
 pub use pointer::{
     annotate_pointer_norms, capture_owner, has_ancestor_listener, has_direct_listener,
-    has_layout_listener, local_norm, needs_pointer_norms, pointer_norm_owner,
+    has_layout_listener, local_norm, nearest_listener, needs_pointer_norms, pointer_norm_owner,
 };
 
 /// What a hook did with an event.

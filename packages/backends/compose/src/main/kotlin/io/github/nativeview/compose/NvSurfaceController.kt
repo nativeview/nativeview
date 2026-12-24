@@ -429,6 +429,7 @@ class NvSurfaceController(
         return outcome
     }
 
+    val scrubSink: io.github.nativeview.host.EventSink get() = host /* of a `PointerScrub` over an open menu */
     /** Clears scoped raw pointer release suppression at `PointerEventPass.Final` / cancellation. */
     internal fun clearRawPointerRelease() {
         rawPointerHandledRelease = false

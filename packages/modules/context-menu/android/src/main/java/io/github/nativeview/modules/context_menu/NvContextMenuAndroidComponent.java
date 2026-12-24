@@ -81,6 +81,25 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         final NodeState state = new NodeState(container, nodeId, host, density);
         states.put(nodeId, state);
 
+        state.scrub = new MenuScrub(container, new MenuScrub.Accessories() {
+            @Override
+            public int count() {
+                return state.activeAccessories.size();
+            }
+
+            @Override
+            public View root(int index) {
+                final MountedAccessory m = state.activeAccessories.get(index);
+                return m.window.isTouchable() ? m.slotContainer : null;
+            }
+
+            @Override
+            public int nodeIdOf(View view) {
+                final NvAndroidViewSurface surface = surfaceOf(container);
+                return surface == null ? 0 : surface.nodeIdForNativeView(view);
+            }
+        });
+        container.setOnTouchListener(state.scrub);
         container.setLongClickable(true);
         container.setOnLongClickListener(v -> {
             showPopupMenu(state);
@@ -161,7 +180,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             if (st.effectiveDisabled || dismissBumped) {
                 dismissActivePopup(st, true);
             } else if (deferredChanged) {
-                rebuildMenu(st, st.activePopup.getMenu(), false);
+                rebuildMenu(st, st.activePopup.getMenu());
             }
         }
     }
@@ -216,10 +235,13 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
     private View resolveAccessoryView(View anchor, int nodeId) {
         if (nodeId == 0) return null;
         if (nodeViewResolver != null) return nodeViewResolver.apply(nodeId);
-        for (ViewParent p = anchor.getParent(); p != null; p = p.getParent()) {
-            if (p instanceof NvAndroidViewSurface) {
-                return ((NvAndroidViewSurface) p).findNativeViewForNodeId(nodeId);
-            }
+        final NvAndroidViewSurface surface = surfaceOf(anchor);
+        return surface == null ? null : surface.findNativeViewForNodeId(nodeId);
+    }
+
+    private static NvAndroidViewSurface surfaceOf(View view) {
+        for (ViewParent p = view.getParent(); p != null; p = p.getParent()) {
+            if (p instanceof NvAndroidViewSurface) return (NvAndroidViewSurface) p;
         }
         return null;
     }
@@ -313,6 +335,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             final float origTx = v.getTranslationX();
             final float origTy = v.getTranslationY();
 
+            final NvAndroidViewSurface surface = surfaceOf(st.view);
+            if (surface != null) surface.setHostedElsewhere(acc.nodeId, true);
             if (origParent != null) {
                 origParent.removeView(v);
             }
@@ -346,6 +370,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             MenuCustomizationHelper.startAccessoryTransition(slotContainer, acc, resolvedEdge, rtl, d);
 
             st.activeAccessories.add(new MountedAccessory(
+                    surface,
+                    acc.nodeId,
                     pw,
                     slotContainer,
                     v,
@@ -385,7 +411,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         st.activePopup = popup;
         st.cmdToItem.clear();
         dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.WILL_OPEN, 0);
-        rebuildMenu(st, popup.getMenu(), true);
+        final List<Integer> requests = rebuildMenu(st, popup.getMenu());
         popup.setOnMenuItemClickListener(item -> {
             final Integer actionId = st.cmdToItem.get(item.getItemId());
             if (actionId != null) {
@@ -403,20 +429,29 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         });
         popup.show();
         showAccessories(st);
+        st.scrub.begin(st.host, st.density);
         dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DID_OPEN, 0);
+        // The app may answer at once, which rebuilds the menu: only a finished one may be asked for.
+        for (int id : requests) {
+            if (st.activePopup != popup) return;
+            dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DEFERRED_REQUEST, id);
+        }
     }
 
-    private void rebuildMenu(NodeState st, Menu menu, boolean emitDeferred) {
+    /** Fills {@code menu}; returns the deferred items it shows a placeholder for. */
+    private List<Integer> rebuildMenu(NodeState st, Menu menu) {
         menu.clear();
         st.cmdToItem.clear();
         final boolean dark = isDark(st.view.getContext());
         final int destructiveArgb = Rgba.toArgb(ContextMenuModel.destructiveRgba(dark));
         final int[] nextCmd = new int[] {1000};
         final int[] groupId = new int[] {1};
-        populateMenu(st, menu, st.spec.items, destructiveArgb, nextCmd, groupId, emitDeferred, 0, new HashSet<>());
+        final List<Integer> unresolved = new ArrayList<>();
+        populateMenu(st, menu, st.spec.items, destructiveArgb, nextCmd, groupId, unresolved, 0, new HashSet<>());
         if (Build.VERSION.SDK_INT >= 28) {
             menu.setGroupDividerEnabled(true);
         }
+        return unresolved;
     }
 
     private void populateMenu(
@@ -426,7 +461,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             int destructiveArgb,
             int[] nextCmd,
             int[] groupId,
-            boolean emitDeferred,
+            List<Integer> unresolved,
             int depth,
             Set<Integer> visited) {
         if (depth > ContextMenuModel.MAX_DEPTH) return;
@@ -438,14 +473,12 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                 final List<ContextMenuModel.MenuItem> resolved = st.deferred.entries.get(it.id);
                 if (resolved != null) {
                     visited.add(it.id);
-                    populateMenu(st, menu, resolved, destructiveArgb, nextCmd, groupId, false, depth + 1, visited);
+                    populateMenu(st, menu, resolved, destructiveArgb, nextCmd, groupId, unresolved, depth + 1, visited);
                     visited.remove(it.id);
                 } else {
                     final android.view.MenuItem loading = menu.add(groupId[0], Menu.NONE, Menu.NONE, "Loading\u2026");
                     loading.setEnabled(false);
-                    if (emitDeferred) {
-                        dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DEFERRED_REQUEST, it.id);
-                    }
+                    unresolved.add(it.id);
                 }
             } else if (it.kind == ContextMenuModel.KIND_ACTION) {
                 if (it.isHidden()) continue;
@@ -470,12 +503,12 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             } else if (it.kind == ContextMenuModel.KIND_SUBMENU) {
                 if (it.isDisplayInline()) {
                     groupId[0]++;
-                    populateMenu(st, menu, it.children, destructiveArgb, nextCmd, groupId, emitDeferred, depth + 1, visited);
+                    populateMenu(st, menu, it.children, destructiveArgb, nextCmd, groupId, unresolved, depth + 1, visited);
                     groupId[0]++;
                 } else {
                     final SubMenu sub = menu.addSubMenu(groupId[0], Menu.NONE, Menu.NONE, it.title);
                     MenuCustomizationHelper.applyMenuItemIcon(st.view.getContext(), sub.getItem(), it, destructiveArgb);
-                    populateMenu(st, sub, it.children, destructiveArgb, nextCmd, groupId, emitDeferred, depth + 1, visited);
+                    populateMenu(st, sub, it.children, destructiveArgb, nextCmd, groupId, unresolved, depth + 1, visited);
                 }
             }
         }
@@ -506,65 +539,6 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                 null));
     }
 
-    static final class MountedAccessory {
-        final PopupWindow window;
-        final FrameLayout slotContainer;
-        final View view;
-        final ViewGroup originalParent;
-        final int originalIndex;
-        final ViewGroup.LayoutParams originalLayoutParams;
-        final int originalVisibility;
-        final float originalAlpha;
-        final float originalTranslationX;
-        final float originalTranslationY;
-
-        MountedAccessory(
-                PopupWindow window,
-                FrameLayout slotContainer,
-                View view,
-                ViewGroup originalParent,
-                int originalIndex,
-                ViewGroup.LayoutParams originalLayoutParams,
-                int originalVisibility,
-                float originalAlpha,
-                float originalTranslationX,
-                float originalTranslationY) {
-            this.window = window;
-            this.slotContainer = slotContainer;
-            this.view = view;
-            this.originalParent = originalParent;
-            this.originalIndex = originalIndex;
-            this.originalLayoutParams = originalLayoutParams;
-            this.originalVisibility = originalVisibility;
-            this.originalAlpha = originalAlpha;
-            this.originalTranslationX = originalTranslationX;
-            this.originalTranslationY = originalTranslationY;
-        }
-
-        void restore() {
-            slotContainer.animate().cancel();
-            final boolean stillInSlot = view.getParent() == slotContainer;
-            window.dismiss();
-            if (!stillInSlot) {
-                return;
-            }
-            if (view.getParent() == slotContainer) {
-                slotContainer.removeView(view);
-            }
-            view.setAlpha(originalAlpha);
-            view.setVisibility(originalVisibility);
-            view.setTranslationX(originalTranslationX);
-            view.setTranslationY(originalTranslationY);
-            if (originalLayoutParams != null) {
-                view.setLayoutParams(originalLayoutParams);
-            }
-            if (originalParent != null && view.getParent() == null) {
-                final int idx = Math.max(0, Math.min(originalIndex, originalParent.getChildCount()));
-                originalParent.addView(view, idx, originalLayoutParams);
-            }
-        }
-    }
-
     private static final class NodeState {
         final FrameLayout view;
         final int nodeId;
@@ -580,6 +554,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         boolean dismissRevInitialized;
         boolean effectiveDisabled;
         PopupMenu activePopup;
+        MenuScrub scrub;
         final List<MountedAccessory> activeAccessories = new ArrayList<>();
         final Map<Integer, Integer> cmdToItem = new HashMap<>();
 
@@ -590,7 +565,9 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             this.density = (Float.isFinite(density) && density > 0f) ? density : 1f;
         }
 
+        /** Ends a running scrub and puts the accessories back. */
         void dismissAccessories() {
+            scrub.cancel();
             for (int i = activeAccessories.size() - 1; i >= 0; i--) {
                 activeAccessories.get(i).restore();
             }
@@ -604,6 +581,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                 activePopup.dismiss();
                 activePopup = null;
             }
+            view.setOnTouchListener(null);
             view.setOnLongClickListener(null);
             if (Build.VERSION.SDK_INT >= 23) {
                 view.setOnContextClickListener(null);

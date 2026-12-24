@@ -283,7 +283,7 @@ pub(crate) trait PointerEventsHook {
 struct PointerEventsState {
     captures: SharedCaptures,
     entered_chain: SharedHover,
-    contextmenu: Option<DomListenerGuard>,
+    contextmenu: Option<Vec<DomListenerGuard>>,
     pointer_core: Option<[DomListenerGuard; 7]>,
     pointer_move: Option<DomListenerGuard>,
     pointer_hover: Option<[DomListenerGuard; 2]>,
@@ -316,7 +316,7 @@ impl PointerEventsHook for PointerEventsState {
         sync_slot!(
             self.contextmenu,
             want_contextmenu,
-            crate::pointer_dom::attach_contextmenu(root, sinks)
+            crate::pointer_dom::attach_contextmenu(root, sinks, &self.entered_chain)
         );
         if !want_pointer_core {
             self.pointer_core = None;

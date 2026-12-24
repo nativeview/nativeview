@@ -20,6 +20,10 @@ mod layout;
 mod level;
 mod state;
 #[cfg(test)]
+mod highlight_tests;
+#[cfg(test)]
+mod preview_tests;
+#[cfg(test)]
 mod tests;
 mod view;
 

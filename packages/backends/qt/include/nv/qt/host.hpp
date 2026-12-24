@@ -173,6 +173,10 @@ class QtHost {
   bool dispatch(const NvEvent& ev);
   bool dispatch(NvEventBatch batch);
   bool simulate_press(uint32_t node_id, float x = 0.0f, float y = 0.0f);
+  /// Feeds one sample of the pointer that opened a menu, and still holds it, to the core scrub
+  /// state machine (`HostSession::dispatch_pointer_scrub`), re-syncing views.
+  uint32_t dispatch_pointer_scrub(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                                  uint32_t node);
   /// One untargeted OS pointer sample through the core pointer stage
   /// (`HostSession::dispatch_pointer_raw`), re-syncing views; returns `NV_POINTER_OUTCOME_*`.
   uint32_t dispatch_pointer_raw(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
@@ -354,6 +358,15 @@ class QtHost {
   size_t sync();
 
  private:
+  /// Runs `dispatch` on the session and syncs; its default result while a sync runs.
+  template <class Dispatch>
+  auto dispatch_synced(Dispatch dispatch) -> decltype(dispatch(std::declval<host::HostSession &>())) {
+    if (syncing_) return {};
+    const auto alive = alive_;
+    const auto result = dispatch(*session_);
+    if (alive->load(std::memory_order_acquire)) (void)sync();
+    return result;
+  }
   void create_session();
   void clear_timers() noexcept;
   void drain_pending_scrolls() {

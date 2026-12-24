@@ -10,6 +10,7 @@
 
 pub mod cascade;
 mod layout;
+mod placement;
 mod overlay;
 mod paint_extras;
 mod paint_panel;
@@ -17,7 +18,7 @@ pub mod state;
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, ScrubTarget, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{
     PluginCanvas, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem,
 };
@@ -65,11 +66,11 @@ impl ContextMenuSkiaSystem {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) -> bool {
-        let Some(popup) =
-            ContextMenuPopupState::open(store, node, x, y, view_w, view_h, surface, timestamp, events)
-        else {
-            return false;
-        };
+        self.show(ContextMenuPopupState::open(store, node, x, y, view_w, view_h, surface, timestamp, events))
+    }
+
+    fn show(&self, popup: Option<ContextMenuPopupState>) -> bool {
+        let Some(popup) = popup else { return false };
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.popup = Some(popup);
         guard.pending_close = None;
@@ -80,6 +81,7 @@ impl ContextMenuSkiaSystem {
     /// Walks `target` and its ancestors in `store` for the nearest node carrying `nv.context_menu`
     /// and opens its popup at `(x, y)`. Stops and returns `false` if a closer ancestor listens to
     /// `InteractionEvent::ContextMenu` without a `ContextMenu` row (preserving Custom mode).
+    /// `touch`: a finger asked for the menu.
     #[allow(clippy::too_many_arguments)]
     pub fn open_for_ancestor(
         &self,
@@ -92,6 +94,7 @@ impl ContextMenuSkiaSystem {
         surface: SurfaceId,
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
+        touch: bool,
     ) -> bool {
         let mut cur = target;
         for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
@@ -99,7 +102,9 @@ impl ContextMenuSkiaSystem {
                 break;
             }
             if store.try_row::<ContextMenu>(cur).is_some() {
-                return self.open(store, cur, x, y, view_w, view_h, surface, timestamp, events);
+                let popup = ContextMenuPopupState::open(store, cur, x, y, view_w, view_h, surface, timestamp, events)
+                    .map(|popup| if touch { popup.for_touch(store) } else { popup });
+                return self.show(popup);
             }
             if store
                 .try_row::<Interaction>(cur)
@@ -168,6 +173,13 @@ impl ContextMenuSkiaSystem {
             .popup
             .as_ref()
             .and_then(|popup| popup.hit_test_stack(x, y))
+    }
+
+    /// What releasing a held pointer at `(x, y)` would activate in the open popup
+    /// ([`ContextMenuPopupState::scrub_target`]).
+    pub fn scrub_target(&self, x: f32, y: f32) -> Option<ScrubTarget> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.popup.as_ref()?.scrub_target(x, y)
     }
 
     /// Routes pointer hover to the active popup.
@@ -282,6 +294,7 @@ impl ContextMenuSkiaSystem {
             popup.height,
             &popup.rows,
             popup.active_row,
+            popup.is_rtl(),
             target,
         );
         if let Some(cas) = popup.cascade.as_ref() {
@@ -292,6 +305,7 @@ impl ContextMenuSkiaSystem {
                 cas.height,
                 &cas.rows,
                 cas.active_row,
+                popup.is_rtl(),
                 target,
             );
         }

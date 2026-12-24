@@ -6,7 +6,7 @@ use std::any::Any;
 use std::sync::Arc;
 use std::time::Instant;
 
-use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, ScrubTarget, SurfaceId, TimestampUs};
 use nativeview_app_scene::{
     AppPresence as ModAppPresence, AppSceneCommand, DismissPolicy as ModDismissPolicy,
     FlyoutSizing as ModFlyoutSizing, ScreenRect, SurfaceMaterial as ModSurfaceMaterial,
@@ -18,6 +18,7 @@ use nativeview_backend_skia_desktop::{
     ShellSkiaBackend, SurfaceOpenRequest, TextExchange, TransientOverlayHost,
 };
 use nativeview_clipboard::{ClipboardBackend, FallbackClipboard, NativeClipboard};
+use nativeview_context_menu::ContextMenu;
 use nativeview_context_menu_skia::{ContextMenuPaintLayer, ContextMenuSkiaSystem};
 use nativeview_inspector_skia::{InspectorFlags, SkiaInspector};
 use nativeview_splash::SplashState;
@@ -303,8 +304,11 @@ impl ContextMenuOverlayAdapter {
 
 impl TransientOverlayHost for ContextMenuOverlayAdapter {
     fn is_open(&self) -> bool { self.system.is_open() }
-    fn try_open_at(&mut self, store: &NodeStore, target: NodeId, x: f32, y: f32, view_w: f32, view_h: f32, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> bool {
-        self.system.open_for_ancestor(store, target, x, y, view_w, view_h, surface, timestamp, events)
+    fn try_open_at(&mut self, store: &NodeStore, target: NodeId, x: f32, y: f32, view_w: f32, view_h: f32, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf, touch: bool) -> bool {
+        self.system.open_for_ancestor(store, target, x, y, view_w, view_h, surface, timestamp, events, touch)
+    }
+    fn long_press_trigger(&self) -> Option<fn(&NodeStore, NodeId) -> bool> {
+        Some(|store, node| store.try_row::<ContextMenu>(node).is_some_and(|m| !m.disabled()))
     }
     fn handle_pointer_move(&mut self, x: f32, y: f32) -> OverlayInputOutcome {
         if !self.system.is_open() { return OverlayInputOutcome::default(); }
@@ -314,6 +318,7 @@ impl TransientOverlayHost for ContextMenuOverlayAdapter {
         let consumed = self.system.handle_pointer_down(x, y, surface, timestamp, events);
         OverlayInputOutcome { consumed, visual_changed: consumed }
     }
+    fn scrub_target(&self, x: f32, y: f32) -> Option<ScrubTarget> { self.system.scrub_target(x, y) }
     fn handle_key(&mut self, key: &str, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> OverlayInputOutcome {
         let consumed = self.system.handle_key(key, surface, timestamp, events);
         OverlayInputOutcome { consumed, visual_changed: consumed }
@@ -324,8 +329,10 @@ impl TransientOverlayHost for ContextMenuOverlayAdapter {
     fn sync_after_commit(&mut self, store: &NodeStore, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> bool {
         self.system.sync_from_store_with_events(store, surface, timestamp, events)
     }
-    fn prepare_paint(&mut self, store: &NodeStore, default_is_dark: bool) {
-        self.layer.prepare(&self.system, store, default_is_dark);
+    fn prepare_paint(&mut self, backend: &ShellSkiaBackend, store: &NodeStore, default_is_dark: bool) {
+        self.layer.prepare(&self.system, store, default_is_dark, |id| {
+            backend.layout_tree().scene().effective_visual(store, id)
+        });
     }
     fn paint_layer(&self) -> Option<&dyn PaintLayer> {
         self.layer.is_active().then_some(&self.layer as &dyn PaintLayer)

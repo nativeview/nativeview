@@ -128,6 +128,12 @@ final class EventRingTest {
         c.that(r.count() == 1 && r.event(0) == NvAbi.INTERACTION_EVENT_POINTER_MOVE
                 && r.payloadU32(0, 2) == 7 && r.pointerButtons(0) == 5 && r.pointerType(0) == 2,
                 "pointer buttons & pointerType payload[3] round-trip");
+        // Scrub samples name a node or, without one, a host-owned row in payload[4].
+        w.reset().pointerScrub(NvAbi.INTERACTION_EVENT_POINTER_MOVE, 25L, 1f, 2f, 4, NvAbi.POINTER_TYPE_TOUCH, node(8), 9);
+        w.pointerScrub(NvAbi.INTERACTION_EVENT_POINTER_UP, 26L, 1f, 2f, 4, NvAbi.POINTER_TYPE_TOUCH, 0, 9);
+        r.attach(w.buffer(), w.length());
+        c.that(r.flags(0) == NvAbi.EVENT_FLAG_SCRUB && r.node(0) == node(8) && r.payloadU32(0, 4) == 0
+                && r.node(1) == 0 && r.payloadU32(1, 4) == 9, "scrub sample targets");
         w.reset();
         c.that(w.count() == 0 && w.arenaLength() == 0 && w.length() == EventRingWriter.HEADER_SIZE, "reset");
         r.attach(w.buffer(), w.length());

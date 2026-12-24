@@ -350,6 +350,7 @@ mod app_scene_tests;
 mod camera_preview_tests;
 mod conformance_tests;
 mod context_menu_tests;
+mod context_menu_touch_tests;
 mod headless_multi_window_tests;
 mod hidpi_isolation_tests;
 mod env_tests;

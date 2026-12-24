@@ -231,7 +231,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 continue;
             }
             let em = Emit { store, ev: None, surface, timestamp, at: s.last_xy, key, primary: s.primary, extra_emit: EventSet::EMPTY, truncated: &truncated };
-            let _ = self.cancel_for_takeover(store, &em, out, r, TakenBy::Engine);
+            self.cancel_for_takeover(store, &em, out, r, TakenBy::Engine);
         }
         r.truncated |= truncated.get();
     }
@@ -269,7 +269,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if self.gestures.get(p.key).is_some_and(|a| a.taken_over()) {
             if p.phase != InteractionEvent::PointerDown {
                 let primary = self.interaction.pointers().get(p.key).is_some_and(|s| s.primary);
-                self.drive_taken_over(store, &Emit::sample(store, ev, p.key, primary, extra_emit, truncated), out, p, r);
+                let em = Emit::sample(store, ev, p.key, primary, extra_emit, truncated);
+                self.drive_held_scrub(store, &em, out, p, r);
+                self.drive_taken_over(store, &em, out, p, r);
                 return;
             }
             // The host lost the taken-over contact's end: drop it before the new contact.

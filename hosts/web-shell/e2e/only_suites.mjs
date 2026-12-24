@@ -10,6 +10,7 @@ import { runChartsParitySuite } from "./graphics/charts_parity.mjs";
 import { runClipboardWebSuite } from "./platform/clipboard.mjs";
 import { runCloseRequestFallbackSuite, runCloseRequestSuite } from "./kitchen_sink/close_request.mjs";
 import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "./conformance.mjs";
+import { runContextMenuScrubSuite } from "./kitchen_sink/context_menu_scrub.mjs";
 import { runContainerQuerySuite } from "./kitchen_sink/container_query.mjs";
 import { runDataGridScrollSuite } from "./kitchen_sink/data_grid_scroll.mjs";
 import { runLayoutAndDndSection, runLayoutObserverCheck } from "./kitchen_sink/layout_dnd.mjs";
@@ -45,6 +46,10 @@ const ONLY_SUITES = {
       await setViewport(ctx.cdp, 1280, 840, false);
       await runOverlaysSection({ ...ctx, qaDir: process.env.NV_KS_QA_DIR || ctx.qaDir });
     },
+  },
+  "context-menu-scrub": {
+    ...KITCHEN_SINK,
+    run: (ctx) => runContextMenuScrubSuite({ ...ctx, qaDir: process.env.NV_KS_QA_DIR || ctx.qaDir }),
   },
   "native-controls": {
     ...KITCHEN_SINK,

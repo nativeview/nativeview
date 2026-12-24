@@ -204,6 +204,23 @@ pub fn active_level_with_size<'a>(
     (cur, size)
 }
 
+/// Title of the submenu that `path` leads to (empty for the root level).
+#[must_use]
+pub fn submenu_title<'a>(root: &'a [MenuNode], path: &[u32]) -> &'a str {
+    fn find(items: &[MenuNode], wanted: u32) -> Option<&str> {
+        items.iter().find_map(|item| match item {
+            MenuNode::Submenu { id, title, .. } if *id == wanted => Some(title.as_str()),
+            MenuNode::Submenu { options, children, .. } if options.is_display_inline() => {
+                find(children, wanted)
+            }
+            _ => None,
+        })
+    }
+    path.split_last()
+        .and_then(|(last, parents)| find(active_level(root, parents), *last))
+        .unwrap_or_default()
+}
+
 /// The level reached by following submenu IDs `path` from `root` (stops at the first miss).
 pub fn active_level<'a>(root: &'a [MenuNode], path: &[u32]) -> &'a [MenuNode] {
     active_level_with_size(root, MenuElementSize::Default, path).0
@@ -214,8 +231,11 @@ pub fn active_level<'a>(root: &'a [MenuNode], path: &[u32]) -> &'a [MenuNode] {
 pub enum MenuRowKind {
     /// Non-interactive title / inline section header.
     Header(String),
-    /// Back button inside a nested submenu.
-    Back,
+    /// Returns from a nested submenu to its parent menu.
+    Back {
+        /// Title of the open submenu.
+        title: String,
+    },
     /// Separator line.
     Separator,
     /// Action leaf.
@@ -269,19 +289,32 @@ impl MenuRowKind {
     pub const fn is_interactive(&self) -> bool {
         match self {
             Self::Action { attributes, .. } => !attributes.is_disabled(),
-            Self::Submenu { .. } | Self::Back => true,
+            Self::Submenu { .. } | Self::Back { .. } => true,
             Self::Header(_) | Self::Separator | Self::Deferred { .. } => false,
         }
+    }
+
+    /// Returns `true` for a cell of an icon bar (`Small`) or grid (`Medium`), which shares its line
+    /// with its neighbours.
+    #[inline]
+    pub const fn is_compact(&self) -> bool {
+        matches!(
+            self,
+            Self::Action { element_size: MenuElementSize::Small | MenuElementSize::Medium, .. }
+        )
     }
 
     /// The row's label, if it has one.
     #[inline]
     pub fn title(&self) -> Option<&str> {
         match self {
-            Self::Header(title) | Self::Action { title, .. } | Self::Submenu { title, .. } => {
+            Self::Header(title)
+            | Self::Back { title }
+            | Self::Action { title, .. }
+            | Self::Submenu { title, .. } => {
                 Some(title)
             }
-            Self::Back | Self::Separator | Self::Deferred { .. } => None,
+            Self::Separator | Self::Deferred { .. } => None,
         }
     }
 }

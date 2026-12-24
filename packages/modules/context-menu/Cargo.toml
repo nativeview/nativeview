@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Declarative native context menu primitive (nv.context_menu), flat ContextMenuSpec and ContextMenuDeferred resources, ContextMenuEvent ABI, and shared visual policy for Native View Engine."
 keywords = ["nativeview", "gui", "ui", "context-menu", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "assets/**", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -56,7 +56,10 @@ factory = "nv::context_menu_windows::make_context_menu_component"
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false }
+nativeview-icons = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-svg-macros = { workspace = true }
 nativeview-tables = { workspace = true }
 
 [dev-dependencies]

@@ -4,7 +4,7 @@
 //! children:
 //! - Emits `data-nv-context-menu=""`, `aria-haspopup="menu"`, `data-nv-context-menu-disabled`,
 //!   and fallback `aria-label` in both SSR and live DOM commits.
-//! - On `wasm32`, installs root `contextmenu` + touch long-press (`CONTEXT_MENU_LONG_PRESS_MS`)
+//! - On `wasm32`, installs root `contextmenu` + touch long-press (`LONG_PRESS_MS`)
 //!   listeners and renders a top-layer `popover="manual"` `role="menu"` surface with roving focus,
 //!   nested submenus, tri-state `menuitemcheckbox`, `data-destructive`, viewport-clamped `(x, y)`
 //!   positioning, and live `ContextMenuDeferred` updates.
@@ -12,6 +12,7 @@
 #![warn(missing_docs)]
 
 pub mod cascade;
+pub mod css;
 pub mod html;
 pub mod icons;
 pub mod menu;
@@ -19,12 +20,6 @@ pub mod panel;
 pub mod stack;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
-#[cfg(target_arch = "wasm32")]
-mod wasm_cascade;
-#[cfg(target_arch = "wasm32")]
-mod wasm_events;
-#[cfg(target_arch = "wasm32")]
-mod wasm_triggers;
 
 use std::sync::{Arc, Mutex};
 
@@ -40,6 +35,7 @@ use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_engine::semantics::is_subtree_disabled;
 use nativeview_tables::tables::{Accessibility, Interaction};
 
+pub use css::build_popover_css;
 pub use icons::{render_icon_html, unpack_rgba_css};
 pub use menu::{
     CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, flatten_level, flatten_level_sized,
@@ -47,7 +43,7 @@ pub use menu::{
 };
 pub use panel::{PanelChild, PanelHit};
 pub use stack::{
-    WebStackSizes, accessory_transition_css, build_popover_css, dismiss_revision_changed,
+    StackAnchor, WebStackSizes, accessory_transition_css, dismiss_revision_changed,
     layout_web_stack, preview_background_css, preview_border_radius, resolved_accessory_edge,
 };
 

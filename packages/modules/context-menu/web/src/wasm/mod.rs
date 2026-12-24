@@ -2,47 +2,58 @@
 //! `MenuAccessory` views), roving-focus keyboard navigation, document light-dismiss, trigger focus
 //! restoration, programmatic `dismiss_revision`, and live deferred resolution updates.
 
-#![cfg(target_arch = "wasm32")]
+mod cascade;
+mod events;
+mod scrub;
+mod triggers;
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::hash::HashMap;
-use nativeview_backend_web::WebRootEventSinks;
-use nativeview_context_menu::policy::{CONTEXT_MENU_MAX_WIDTH_PX, CONTEXT_MENU_MIN_WIDTH_PX};
+use nativeview_backend_web::menu_request::MenuRequest;
+use nativeview_backend_web::menu_scrub::{end_scrub, resample_scrub};
+use nativeview_backend_web::{MenuInput, WebRootEventSinks};
 use nativeview_context_menu::{
     AccessoryAlignment, AccessoryEdge, ContextMenuEventBufExt, MenuAccessory, PreviewConfig,
-    PreviewSize,
+    PreviewSize, StackRect,
 };
 use nativeview_store::NodeId;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
+use crate::css::build_popover_css;
 use crate::menu::{CachedMenuSpec, MenuNavState, render_menu_html};
 use crate::stack::{
-    WebStackSizes, accessory_transition_css, build_popover_css, layout_web_stack,
+    StackAnchor, WebStackSizes, accessory_transition_css, layout_web_stack,
     preview_background_css, preview_border_radius, resolved_accessory_edge,
 };
-use crate::wasm_cascade::CascadeDom;
-use crate::wasm_events::{PreviewMount, attach_popover_listeners, strip_node_ids};
-pub(crate) use crate::wasm_triggers::{attach_root_listeners, hide_top_layer, show_top_layer};
-use crate::wasm_triggers::{
-    HoistedSlot, find_node_element, focus_active_item, hoist_node_into_slot, viewport_size,
+use crate::wasm::cascade::CascadeDom;
+use crate::wasm::events::{PreviewMount, attach_popover_listeners, strip_node_ids};
+pub(crate) use crate::wasm::triggers::{attach_root_listeners, hide_top_layer, show_top_layer};
+use crate::wasm::triggers::{
+    HoistedSlot, find_node_element, focus_active_item, focus_in_place, hoist_node_into_slot, viewport_size,
 };
 
 pub(crate) struct ActivePopover {
     pub node_id: NodeId,
     pub open_dismiss_revision: u32,
-    pub anchor_x: f32,
-    pub anchor_y: f32,
+    /// Decides the presentation: a menu opened by touch dims the page, lifts a preview, and uses
+    /// touch-sized rows; any other is a compact panel next to an item already in plain sight.
+    pub input: MenuInput,
+    pub anchor: StackAnchor,
+    pub is_rtl: bool,
+    /// The highlight follows the keyboard (`data-keys`), not the pointer.
+    pub keyboard_highlight: bool,
     pub root: web_sys::Element,
     pub nav: MenuNavState,
     pub stack_el: web_sys::HtmlElement,
+    pub backdrop_el: Option<web_sys::HtmlElement>,
     pub element: web_sys::HtmlElement,
     pub(crate) hoisted_preview: Option<PreviewMount>,
     pub(crate) hoisted_accessories: Vec<(usize, HoistedSlot)>,
     preview_snapshot: Option<PreviewConfig>,
-    accessories_snapshot: Vec<MenuAccessory>,
+    pub(crate) accessories_snapshot: Vec<MenuAccessory>,
     preview_click_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
     pub cascade: CascadeDom,
     pub sinks: WebRootEventSinks,
@@ -73,8 +84,12 @@ impl ActivePopover {
     }
 
     fn detach_listeners(&mut self) {
+        end_scrub();
         self.cascade.close();
         self.restore_hoisted();
+        if let Some(backdrop) = self.backdrop_el.take() {
+            backdrop.remove();
+        }
         let _ = self
             .element
             .remove_event_listener_with_callback("click", self.click_cb.as_ref().unchecked_ref());
@@ -116,6 +131,17 @@ pub(crate) fn on_cascade_panel_enter() {
     });
 }
 
+fn mount_backdrop(
+    doc: &web_sys::Document,
+    stack_el: &web_sys::HtmlElement,
+) -> Option<web_sys::HtmlElement> {
+    let el = doc.create_element("div").ok()?.dyn_into::<web_sys::HtmlElement>().ok()?;
+    let _ = el.set_attribute("class", "nv-cm-backdrop");
+    let _ = el.set_attribute("data-nv-cm-backdrop", "true");
+    stack_el.append_child(&el).ok()?;
+    Some(el)
+}
+
 fn ensure_popover_stylesheet(doc: &web_sys::Document) {
     if doc.get_element_by_id("nv-cm-styles").is_some() {
         return;
@@ -136,6 +162,7 @@ fn mount_hoisted_extras(
     stack_el: &web_sys::HtmlElement,
     spec: &CachedMenuSpec,
     node_id: NodeId,
+    input: MenuInput,
     sinks: &WebRootEventSinks,
 ) -> (
     Option<PreviewMount>,
@@ -146,7 +173,10 @@ fn mount_hoisted_extras(
     let mut preview_mount = None;
     let mut preview_cb = None;
 
-    if let Some(pv) = spec.preview
+    // Only a touch menu covers the page, so only it needs to show again what it acts on. Without a
+    // `Preview` it lifts the trigger itself.
+    let lifted = (input == MenuInput::Touch).then(|| spec.preview.unwrap_or_default());
+    if let Some(pv) = lifted
         && let Ok(raw) = doc.create_element("div")
         && let Ok(slot_el) = raw.dyn_into::<web_sys::HtmlElement>()
     {
@@ -159,6 +189,7 @@ fn mount_hoisted_extras(
             let _ = slot_el.style().set_property("background-color", &bg_css);
         }
         if pv.width.is_finite() && pv.width > 0.0 {
+            let _ = slot_el.set_attribute("data-sized", "");
             let _ = slot_el.style().set_property("width", &format!("{}px", pv.width));
         }
         if pv.height.is_finite() && pv.height > 0.0 {
@@ -172,8 +203,20 @@ fn mount_hoisted_extras(
                     slot_el: slot_el.clone(),
                 },
             )
-        } else if let Some(target_id) = pv.target_node_id {
-            find_node_element(root, target_id).and_then(|target_el| {
+        } else {
+            let lifts_trigger = pv.target_node_id.is_none();
+            find_node_element(root, pv.target_node_id.unwrap_or(node_id)).and_then(|target_el| {
+                let size = target_el.get_bounding_client_rect();
+                if !(pv.width.is_finite() && pv.width > 0.0) {
+                    let _ = slot_el.set_attribute("data-sized", "");
+                    let _ = slot_el.style().set_property("width", &format!("{}px", size.width()));
+                }
+                if !(pv.height.is_finite() && pv.height > 0.0) {
+                    let _ = slot_el.style().set_property("height", &format!("{}px", size.height()));
+                }
+                if lifts_trigger {
+                    let _ = slot_el.set_attribute("data-lift", "trigger");
+                }
                 let clone = target_el.clone_node_with_deep(true).ok()?;
                 let clone_el = clone.dyn_into::<web_sys::Element>().ok()?;
                 strip_node_ids(&clone_el);
@@ -183,8 +226,6 @@ fn mount_hoisted_extras(
                     slot_el: slot_el.clone(),
                 })
             })
-        } else {
-            None
         };
 
         if let Some(pm) = mounted {
@@ -227,36 +268,29 @@ fn mount_hoisted_extras(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn position_stack(
-    root: &web_sys::Element,
     panel_el: &web_sys::HtmlElement,
     preview: Option<&PreviewMount>,
     accessories: &[(usize, HoistedSlot)],
     spec: &CachedMenuSpec,
-    anchor_x: f32,
-    anchor_y: f32,
+    anchor: StackAnchor,
+    is_rtl: bool,
     apply_entrance: bool,
 ) {
     let Some(win) = web_sys::window() else { return };
     let viewport = viewport_size(&win);
-    let panel_rect = panel_el.get_bounding_client_rect();
-    let preview_sz = preview.map(|pv| {
-        let r = pv.slot_el.get_bounding_client_rect();
-        (r.width() as f32, r.height() as f32)
-    });
+    // Layout size: the bounding rect is scaled down while the entrance animation runs.
+    let layout_size = |el: &web_sys::HtmlElement| (el.offset_width() as f32, el.offset_height() as f32);
+    let preview_sz = preview.map(|pv| layout_size(&pv.slot_el));
     let acc_sizes: Vec<(usize, (f32, f32))> = accessories
         .iter()
-        .map(|(idx, acc)| {
-            let r = acc.slot_el.get_bounding_client_rect();
-            (*idx, (r.width() as f32, r.height() as f32))
-        })
+        .map(|(idx, acc)| (*idx, layout_size(&acc.slot_el)))
         .collect();
     let sizes = WebStackSizes {
-        menu: (panel_rect.width() as f32, panel_rect.height() as f32),
+        menu: layout_size(panel_el),
         preview: preview_sz,
         accessories: acc_sizes,
     };
-    let is_rtl = root.matches(":dir(rtl)").unwrap_or(false);
-    let layout = layout_web_stack(spec, anchor_x, anchor_y, viewport, &sizes, is_rtl);
+    let layout = layout_web_stack(spec, anchor, viewport, &sizes, is_rtl);
 
     let _ = panel_el
         .style()
@@ -277,6 +311,7 @@ pub(crate) fn position_stack(
         if spec.preview.is_some_and(|pv| {
             pv.size_mode == PreviewSize::Stretch && !(pv.width.is_finite() && pv.width > 0.0)
         }) {
+            let _ = pv_slot.slot_el.set_attribute("data-sized", "");
             let _ = pv_slot
                 .slot_el
                 .style()
@@ -365,6 +400,7 @@ pub(crate) fn refresh_open_popover_if_matching(node: NodeId, spec: &CachedMenuSp
                     &active.stack_el,
                     spec,
                     node,
+                    active.input,
                     &active.sinks,
                 );
                 active.hoisted_preview = pv;
@@ -376,13 +412,12 @@ pub(crate) fn refresh_open_popover_if_matching(node: NodeId, spec: &CachedMenuSp
         }
 
         position_stack(
-            &active.root,
             &active.element,
             active.hoisted_preview.as_ref(),
             &active.hoisted_accessories,
             spec,
-            active.anchor_x,
-            active.anchor_y,
+            active.anchor,
+            active.is_rtl,
             extras_remounted,
         );
         focus_active_item(&active.element);
@@ -401,6 +436,7 @@ pub(crate) fn refresh_open_popover_if_matching(node: NodeId, spec: &CachedMenuSp
             close_open_popover(true);
             return;
         }
+        resample_scrub();
         for def_id in fresh {
             sinks.emit(|q, sid, ts| q.push_context_menu_deferred_request(sid, node, ts, def_id));
         }
@@ -426,7 +462,7 @@ pub(crate) fn close_open_popover(emit_events: bool) {
     if let Some(ref prev) = active.previous_focus
         && prev.is_connected()
     {
-        let _ = prev.focus();
+        focus_in_place(prev);
     }
     if emit_events {
         let node_id = active.node_id;
@@ -437,11 +473,18 @@ pub(crate) fn close_open_popover(emit_events: bool) {
     }
 }
 
+/// Whether the page chose a `color-scheme` around `el`. Without one, `light-dark()` is always light,
+/// so the menu follows the system instead.
+fn declares_color_scheme(win: &web_sys::Window, el: &web_sys::Element) -> bool {
+    let scheme = win.get_computed_style(el).ok().flatten().and_then(|s| s.get_property_value("color-scheme").ok());
+    scheme.is_none_or(|s| s != "normal")
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn open_popover_for_node(
     root: &web_sys::Element,
     node_id: NodeId,
-    client_x: f32,
-    client_y: f32,
+    MenuRequest { at: [client_x, client_y], input, held }: MenuRequest,
     trigger_el: Option<web_sys::HtmlElement>,
     specs: &Arc<Mutex<HashMap<NodeId, (CachedMenuSpec, bool)>>>,
     sinks: &WebRootEventSinks,
@@ -459,15 +502,29 @@ pub(crate) fn open_popover_for_node(
     let Some(doc) = root.owner_document().or_else(|| win.document()) else { return };
     ensure_popover_stylesheet(&doc);
 
+    let is_rtl = trigger_el
+        .as_ref()
+        .map_or(root, |el| el.as_ref())
+        .matches(":dir(rtl)")
+        .unwrap_or(false);
+    let anchor = match (input, trigger_el.as_ref()) {
+        (MenuInput::Touch | MenuInput::Keyboard, Some(el)) => {
+            let r = el.get_bounding_client_rect();
+            StackAnchor::Trigger(StackRect::new(
+                r.left() as f32,
+                r.top() as f32,
+                r.width() as f32,
+                r.height() as f32,
+            ))
+        }
+        _ => StackAnchor::Point(client_x, client_y),
+    };
     let previous_focus = doc
         .active_element()
         .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
         .or(trigger_el);
 
-    let (vw, vh) = viewport_size(&win);
-    let est_w = f32::from(CONTEXT_MENU_MIN_WIDTH_PX).min(f32::from(CONTEXT_MENU_MAX_WIDTH_PX));
-    let est_h = ((spec.items.len().max(1) as f32) * 34.0 + 16.0).min(vh * 0.75);
-    let nav = MenuNavState::open(&spec, client_x, client_y, est_w, est_h, vw, vh);
+    let nav = MenuNavState::open(&spec, input == MenuInput::Keyboard);
 
     sinks.emit(|q, sid, ts| q.push_context_menu_will_open(sid, node_id, ts));
 
@@ -475,14 +532,23 @@ pub(crate) fn open_popover_for_node(
     let Ok(stack_el) = stack_raw.dyn_into::<web_sys::HtmlElement>() else { return };
     let _ = stack_el.set_attribute("popover", "manual");
     let _ = stack_el.set_attribute("data-nv-cm-stack", "true");
+    let _ = stack_el.set_attribute("data-input", input.as_str());
+    let _ = stack_el.set_attribute("dir", if is_rtl { "rtl" } else { "ltr" });
+    if !declares_color_scheme(&win, root) {
+        let _ = stack_el.style().set_property("color-scheme", "light dark");
+    }
+    let backdrop_el =
+        (input == MenuInput::Touch).then(|| mount_backdrop(&doc, &stack_el)).flatten();
 
     let Ok(raw_el) = doc.create_element("div") else { return };
     let Ok(el) = raw_el.dyn_into::<web_sys::HtmlElement>() else { return };
     let _ = el.set_attribute("class", "nv-cm-panel");
     let _ = el.set_attribute("role", "menu");
     let _ = el.set_attribute("data-nv-cm-popover", "true");
-    let _ = el.style().set_property("left", &format!("{}px", nav.anchor_x));
-    let _ = el.style().set_property("top", &format!("{}px", nav.anchor_y));
+    let _ = el.set_attribute("tabindex", "-1");
+    if input == MenuInput::Keyboard {
+        let _ = el.set_attribute("data-keys", "");
+    }
 
     let mut html = String::new();
     render_menu_html(&spec, &nav, &mut html);
@@ -490,7 +556,7 @@ pub(crate) fn open_popover_for_node(
     let _ = stack_el.append_child(&el);
 
     let (hoisted_preview, preview_click_cb, hoisted_accessories) =
-        mount_hoisted_extras(&doc, root, &stack_el, &spec, node_id, sinks);
+        mount_hoisted_extras(&doc, root, &stack_el, &spec, node_id, input, sinks);
 
     // Mount inside `root` so clicks/events inside hoisted interactive `MenuAccessory` subtrees
     // bubble directly to `RootEventDelegator` while `showPopover()` lifts the whole stack into
@@ -499,13 +565,12 @@ pub(crate) fn open_popover_for_node(
     show_top_layer(&stack_el);
 
     position_stack(
-        root,
         &el,
         hoisted_preview.as_ref(),
         &hoisted_accessories,
         &spec,
-        client_x,
-        client_y,
+        anchor,
+        is_rtl,
         true,
     );
     focus_active_item(&el);
@@ -517,18 +582,21 @@ pub(crate) fn open_popover_for_node(
         *slot.borrow_mut() = Some(ActivePopover {
             node_id,
             open_dismiss_revision: spec.dismiss_revision,
-            anchor_x: client_x,
-            anchor_y: client_y,
+            input,
+            anchor,
+            is_rtl,
+            keyboard_highlight: input == MenuInput::Keyboard,
             root: root.clone(),
             nav,
             stack_el,
+            backdrop_el,
             element: el,
             hoisted_preview,
             hoisted_accessories,
             preview_snapshot: spec.preview,
             accessories_snapshot: spec.accessories,
             preview_click_cb,
-            cascade: CascadeDom::default(),
+            cascade: CascadeDom::new(is_rtl),
             sinks: sinks.clone(),
             requested_deferred: pending.clone(),
             previous_focus,
@@ -539,6 +607,10 @@ pub(crate) fn open_popover_for_node(
             doc_pointerdown: Some(listeners.doc_pointerdown),
         });
     });
+
+    if let Some(contact) = held {
+        crate::wasm::scrub::begin(root, contact);
+    }
 
     // Emit after `ACTIVE_POPOVER` is registered so synchronous deferred resolutions or spec
     // updates flushed inside `sinks.emit` immediately refresh the open popover in place.

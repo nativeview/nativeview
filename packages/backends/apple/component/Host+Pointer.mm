@@ -7,6 +7,7 @@
 static char kNvNativeDragOwnerKey;
 #endif
 #import <nv/apple/top_layer.h>
+#import <nv/apple/touch_scrubber.h>
 
 #include <nv/host/owned_events.hpp>
 #include <nv/host/trackpad.hpp>
@@ -260,7 +261,7 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
 }
 
 - (void)_finishRawDispatch:(bool)changed outcome:(uint32_t)outcome {
-  (void)outcome;
+  nv::apple::perform_scrub_haptics(outcome);
   if (changed) [self _schedulePump];
   if (_tornDown) return;
   [self drainEmittedEvents];

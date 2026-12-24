@@ -128,7 +128,7 @@ pub use event::{
     DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, EventBatchBuf, EventEnum,
     EventSet, EventSetIter, EventValidationError, InteractionEvent, KeyEventInput, LayoutEvent,
     LayoutEventInput, NvEvent, NvEventBatch, PointerEventInput, RawEventBytes, RawPointerInput,
-    ResolvedPointerTarget, ScrollEvent, ScrollEventInput, ScrollPrepareEventInput, TableEventInput,
+    ResolvedPointerTarget, ScrollEvent, ScrollEventInput, ScrubTarget, ScrollPrepareEventInput, TableEventInput,
     ValidatedEvent,
     ValidatedEvents, ValidatedEventsIter, MAX_DRAG_FILES, MAX_DRAG_PAYLOAD_BYTES,
     NV_DRAG_MAX_FILES, NV_DRAG_MAX_PAYLOAD_BYTES, NV_DRAG_OUTCOME_CANCELLED,

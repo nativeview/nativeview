@@ -10,7 +10,7 @@ use nativeview_store::{NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{TextContent, Visual};
 use skia_safe::{ClipOp, Paint, PaintStyle, RRect, Rect};
 
-use crate::layout::{PlacedAccessory, PlacedPreview};
+use crate::placement::{PlacedAccessory, PlacedPreview};
 
 pub(crate) fn collect_subtree_texts<'a>(store: &'a NodeStore, node: NodeId, depth: usize, out: &mut Vec<&'a str>) {
     if depth > 6 || !store.is_live(node) || out.len() >= 8 {
@@ -205,15 +205,10 @@ pub(crate) fn paint_accessory(
                 .map(|v| v.border_radius())
                 .filter(|&r| r.is_finite() && r > 0.0)
                 .unwrap_or((child.height * 0.5).min(8.0));
+            let cell_rect = Rect::from_xywh(child.x, child.y, child.width, child.height);
+            let cell_rrect = RRect::new_rect_xy(cell_rect, cell_r, cell_r);
             paint.set_style(PaintStyle::Fill).set_color(to_skia_color(cell_bg));
-            canvas.draw_rrect(
-                RRect::new_rect_xy(
-                    Rect::from_xywh(child.x, child.y, child.width, child.height),
-                    cell_r,
-                    cell_r,
-                ),
-                &paint,
-            );
+            canvas.draw_rrect(cell_rrect, &paint);
             if let Some(lbl) = first_subtree_text(store, child.node_id, 0) {
                 let st = PluginTextStyle {
                     font_size: 13.0,

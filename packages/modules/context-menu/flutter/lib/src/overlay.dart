@@ -1,6 +1,7 @@
 /// Pluggable interactive Flutter [NvTableOverlay] leaf for `nv.context_menu`: attaches
 /// secondary-click (`onSecondaryTapDown`) and touch long-press (`onLongPressStart`) triggers
-/// over any live scene node, presenting a Material [showMenu] popup with nested submenus,
+/// over any live scene node, presenting a Material [showMenu] popup (in its own [Navigator]: the
+/// app's would cancel the pointer that is still held and may scrub over the menu) with nested submenus,
 /// Back navigation, tri-state checkmarks, destructive styling, subtitles, floating
 /// `MenuAccessory` [OverlayEntry]s, programmatic `dismiss_revision` handling, and
 /// `ContextMenuTable` event dispatch.
@@ -8,13 +9,15 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:nativeview_context_menu_dart/nativeview_context_menu_dart.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'accessory_surface.dart';
-import 'menu_items.dart';
+import 'items.dart';
+import 'scrub_targets.dart';
 
 final class _BackSentinel {
   const _BackSentinel();
@@ -178,8 +181,18 @@ final class _NvContextMenuTrigger extends StatefulWidget {
 final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
   final List<OverlayEntry> _accessoryEntries = <OverlayEntry>[];
   final NvScenePainter _accessoryPainter = NvScenePainter();
-  NavigatorState? _activeNavigator;
+  final GlobalKey<NavigatorState> _menuNavigator = GlobalKey<NavigatorState>();
+  OverlayEntry? _menuEntry;
+  LocalHistoryEntry? _backEntry;
+  ModalRoute<dynamic>? _backRoute;
   Route<dynamic>? _activeMenuRoute;
+  late final NvPointerScrub _scrub = NvPointerScrub(
+    controller: () => widget.controller,
+    hitTest: (Offset global) => mounted ? nvScrubHitTest(View.of(context).viewId, global) : null,
+  );
+
+  /// The latest sample of the pointer held on the trigger.
+  PointerEvent? _held;
   int _menuSession = 0;
   int? _pendingDismissSession;
   bool _menuOpen = false;
@@ -206,18 +219,23 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     _dismissRequested = true;
     final entries = List<OverlayEntry>.of(_accessoryEntries);
     _accessoryEntries.clear();
-    final nav = _activeNavigator;
-    final route = _activeMenuRoute;
-    _activeNavigator = null;
+    final menu = _menuEntry;
+    final removeBackEntry = _takeBackEntry();
+    _menuEntry = null;
     _activeMenuRoute = null;
-    if (entries.isNotEmpty || (route != null && route.isActive)) {
+    _scrub.cancel();
+    if (entries.isNotEmpty || menu != null) {
       void cleanup() {
         for (final entry in entries) {
           if (entry.mounted) entry.remove();
         }
-        _dismissMenuRoute(nav, route);
+        // Completes the pending `showMenu` before its navigator goes away.
+        _menuNavigator.currentState?.popUntil((Route<dynamic> r) => r.isFirst);
+        if (menu != null && menu.mounted) menu.remove();
+        removeBackEntry();
         _accessoryPainter.dispose();
       }
+
       if (WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
         WidgetsBinding.instance.addPostFrameCallback((_) => cleanup());
       } else {
@@ -245,11 +263,68 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     if (!_menuOpen || _dismissRequested || _menuSession != session) return;
     _dismissRequested = true;
     _removeAccessories();
-    final nav = _activeNavigator;
-    final route = _activeMenuRoute;
-    _activeMenuRoute = null;
-    _activeNavigator = null;
-    _dismissMenuRoute(nav, route);
+    _menuNavigator.currentState?.popUntil((Route<dynamic> r) => r.isFirst);
+  }
+
+  /// Mounts the menu's navigator above the app's routes and waits until it is built. The system
+  /// back button reaches it through a local history entry of the trigger's route.
+  Future<NavigatorState?> _mountMenuNavigator(OverlayState overlayState) async {
+    final themes = InheritedTheme.capture(from: context, to: overlayState.context);
+    final entry = OverlayEntry(
+      builder: (_) => themes.wrap(
+        Navigator(
+          key: _menuNavigator,
+          onGenerateRoute: (RouteSettings settings) => PageRouteBuilder<void>(
+            settings: settings,
+            opaque: false,
+            pageBuilder: (_, __, ___) => const IgnorePointer(child: SizedBox.expand()),
+          ),
+        ),
+      ),
+    );
+    _menuEntry = entry;
+    overlayState.insert(entry);
+    final session = _menuSession;
+    final back = LocalHistoryEntry(
+      impliesAppBarDismissal: false,
+      onRemove: () {
+        if (_backEntry == null) return;
+        _backEntry = null;
+        _requestProgrammaticDismiss(session);
+      },
+    );
+    _backEntry = back;
+    _backRoute = ModalRoute.of(context)?..addLocalHistoryEntry(back);
+    await WidgetsBinding.instance.endOfFrame;
+    return _menuNavigator.currentState;
+  }
+
+  /// Forgets the back-button entry and returns what removes it from the trigger's route (which may
+  /// be gone by then).
+  VoidCallback _takeBackEntry() {
+    final (back, route) = (_backEntry, _backRoute);
+    _backEntry = null;
+    _backRoute = null;
+    return () {
+      if (back != null && route != null && route.isActive) route.removeLocalHistoryEntry(back);
+    };
+  }
+
+  /// Unmounts the menu's navigator once the last menu's exit animation is over.
+  void _unmountMenuNavigator(Route<dynamic>? lastRoute) {
+    final entry = _menuEntry;
+    _menuEntry = null;
+    _takeBackEntry()();
+    if (entry == null) return;
+    void remove() {
+      if (entry.mounted) entry.remove();
+    }
+
+    if (lastRoute is TransitionRoute<dynamic>) {
+      lastRoute.completed.whenComplete(remove);
+    } else {
+      remove();
+    }
   }
 
   static Route<dynamic>? _peekTopRoute(NavigatorState nav) {
@@ -261,16 +336,8 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     return top;
   }
 
-  static void _dismissMenuRoute(NavigatorState? nav, Route<dynamic>? route) {
-    if (nav == null || !nav.mounted || route == null || !route.isActive) return;
-    if (route.isCurrent) {
-      nav.pop();
-    } else {
-      nav.removeRoute(route);
-    }
-  }
-
   void _removeAccessories() {
+    _scrub.cancel();
     for (final entry in _accessoryEntries) {
       if (entry.mounted) {
         entry.remove();
@@ -404,9 +471,8 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     _pendingDismissSession = null;
     _menuOpen = true;
     _dismissRequested = false;
-    final navigator = Navigator.of(context);
-    _activeNavigator = navigator;
     _activeMenuRoute = null;
+    Route<dynamic>? lastRoute;
     _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventWillOpen);
 
     final stack = <({String title, List<NvContextMenuItem> items, NvMenuElementSize preferredElementSize})>[
@@ -420,12 +486,13 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     var didEmitOpen = false;
 
     try {
-      while (stack.isNotEmpty && mounted && !_dismissRequested) {
+      final navigator = await _mountMenuNavigator(overlayState);
+      while (navigator != null && stack.isNotEmpty && mounted && !_dismissRequested) {
         final curSnap = widget.snapshot;
         final level = stack.last;
         final entries = <PopupMenuEntry<Object>>[];
         if (stack.length > 1) {
-          entries.add(const PopupMenuItem<Object>(
+          entries.add(const NvPopupMenuItem(
             value: _backAction,
             child: Text('\u2039 Back', style: TextStyle(fontWeight: FontWeight.w600)),
           ));
@@ -464,11 +531,14 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
         );
         if (!mounted) break;
         final routeBefore = _peekTopRoute(navigator);
-        final menuFuture = showMenu<Object>(context: context, position: position, items: entries);
+        final menuFuture =
+            showMenu<Object>(context: navigator.overlay!.context, position: position, items: entries);
         final routeAfter = _peekTopRoute(navigator);
         _activeMenuRoute =
             (routeAfter != null && !identical(routeAfter, routeBefore)) ? routeAfter : null;
+        lastRoute = _activeMenuRoute;
         _mountAccessories(overlayState, overlayBox, curSnap, globalPos);
+        if (_held case final held?) _scrub.begin(held);
         final chosen = await menuFuture;
         _activeMenuRoute = null;
         _removeAccessories();
@@ -496,8 +566,8 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     } finally {
       _removeAccessories();
       _activeMenuRoute = null;
-      _activeNavigator = null;
       _pendingDismissSession = null;
+      _unmountMenuNavigator(lastRoute);
       _menuOpen = false;
       _dismissRequested = false;
       if (!controller.isDisposed) {
@@ -512,11 +582,37 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
     if (!_enabled) {
       return const IgnorePointer(ignoring: true, child: SizedBox.expand());
     }
-    final detector = GestureDetector(
+    final detector = Listener(
       behavior: HitTestBehavior.translucent,
-      onSecondaryTapDown: (TapDownDetails d) => _openMenu(d.globalPosition),
-      onLongPressStart: (LongPressStartDetails d) => _openMenu(d.globalPosition),
-      child: const SizedBox.expand(),
+      onPointerDown: (PointerDownEvent e) {
+        if (_held == null) {
+          _held = e;
+        } else {
+          _scrub.secondPointer(e);
+        }
+      },
+      onPointerMove: (PointerMoveEvent e) {
+        if (e.pointer == _held?.pointer) _held = e;
+        _scrub.move(e);
+      },
+      onPointerUp: (PointerUpEvent e) {
+        if (e.pointer == _held?.pointer) _held = null;
+        _scrub.up(e);
+      },
+      onPointerCancel: (PointerCancelEvent e) {
+        if (e.pointer != _held?.pointer) return;
+        _held = null;
+        _scrub.cancel();
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTapDown: (TapDownDetails d) => _openMenu(d.globalPosition),
+        onLongPressStart: (LongPressStartDetails d) {
+          // A held primary mouse button is a drag or a slow click, not a menu request.
+          if (_held?.kind != PointerDeviceKind.mouse) _openMenu(d.globalPosition);
+        },
+        child: const SizedBox.expand(),
+      ),
     );
     if (widget.snapshot.label.isNotEmpty) {
       return Semantics(label: widget.snapshot.label, child: detector);

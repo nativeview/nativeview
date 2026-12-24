@@ -19,14 +19,16 @@ use crate::events_dom::EventSinks;
 pub(crate) struct HoverChains {
     chains: Vec<(i32, Vec<NodeId>)>,
     live: usize,
+    /// Reused `(leaves, enters)` buffers of [`enter_chain`].
+    scratch: (Vec<NodeId>, Vec<NodeId>),
 }
 
 pub(crate) type SharedHover = Rc<RefCell<HoverChains>>;
 
 impl HoverChains {
-    /// `pointer_id`'s entered chain (an empty one when it was not over the root).
-    pub(crate) fn chain_mut(&mut self, pointer_id: i32) -> &mut Vec<NodeId> {
-        let i = match self.chains[..self.live].iter().position(|(p, _)| *p == pointer_id) {
+    /// The slot of `pointer_id`'s entered chain (an empty one when it was not over the root).
+    fn index_of(&mut self, pointer_id: i32) -> usize {
+        match self.chains[..self.live].iter().position(|(p, _)| *p == pointer_id) {
             Some(i) => i,
             None => {
                 if self.live == self.chains.len() {
@@ -38,8 +40,14 @@ impl HoverChains {
                 self.live += 1;
                 self.live - 1
             }
-        };
-        &mut self.chains[i].1
+        }
+    }
+
+    /// `pointer_id`'s entered chain and the transition buffers.
+    fn transition_mut(&mut self, pointer_id: i32) -> (&mut Vec<NodeId>, &mut Vec<NodeId>, &mut Vec<NodeId>) {
+        let i = self.index_of(pointer_id);
+        let (leaves, enters) = &mut self.scratch;
+        (&mut self.chains[i].1, leaves, enters)
     }
 
     /// Ends `pointer_id`'s chain (it left the root), handing its nodes to `f` first.
@@ -83,34 +91,41 @@ fn attach_pointerover(root: &web_sys::Element, sinks: &EventSinks, hover: &Share
     let sinks = sinks.clone();
     let hover = Rc::clone(hover);
     let scratch = ChainScratch::default();
-    let transitions = RefCell::new((Vec::new(), Vec::new()));
+    let ids = RefCell::new(Vec::new());
     on_root(root, "pointerover", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
         if owned_chain(&ev, &r, &scratch).is_none() {
             return;
         }
-        let next = scratch.borrow();
-        let mut t = transitions.borrow_mut();
-        let (leaves, enters) = &mut *t;
-        leaves.clear();
-        enters.clear();
-        {
-            let mut chains = hover.borrow_mut();
-            let prev = chains.chain_mut(pe.pointer_id());
-            let st = sinks.state.borrow();
-            leaves.extend(prev.iter().copied().filter(|&id| {
-                !next.iter().any(|&(nid, _)| nid == id) && st.listens::<Interaction>(id, InteractionEvent::PointerLeave)
-            }));
-            enters.extend(next.iter().rev().map(|&(id, _)| id).filter(|id| {
-                !prev.contains(id) && st.listens::<Interaction>(*id, InteractionEvent::PointerEnter)
-            }));
-            prev.clear();
-            prev.extend(next.iter().map(|&(id, _)| id));
-        }
-        if !leaves.is_empty() || !enters.is_empty() {
-            emit_all(&sinks, &Sample::new(pe, -1), leaves, enters);
-        }
+        let mut ids = ids.borrow_mut();
+        ids.clear();
+        ids.extend(scratch.borrow().iter().map(|&(id, _)| id));
+        enter_chain(&sinks, &hover, &Sample::new(pe, -1), &ids);
     })
+}
+
+/// The pointer of `s` is over `next` (innermost first): `PointerLeave` to what it left, bottom-up,
+/// then `PointerEnter` to what it entered, top-down.
+pub(super) fn enter_chain(sinks: &EventSinks, hover: &SharedHover, s: &Sample, next: &[NodeId]) {
+    let (leaves, enters) = {
+        let mut chains = hover.borrow_mut();
+        let (prev, leaves, enters) = chains.transition_mut(s.pointer_id as i32);
+        let st = sinks.state.borrow();
+        leaves.clear();
+        leaves.extend(prev.iter().copied().filter(|id| {
+            !next.contains(id) && st.listens::<Interaction>(*id, InteractionEvent::PointerLeave)
+        }));
+        enters.clear();
+        enters.extend(next.iter().rev().copied().filter(|id| {
+            !prev.contains(id) && st.listens::<Interaction>(*id, InteractionEvent::PointerEnter)
+        }));
+        prev.clear();
+        prev.extend_from_slice(next);
+        // Handed out for the emission: it may re-enter through the app.
+        (std::mem::take(leaves), std::mem::take(enters))
+    };
+    emit_all(sinks, s, &leaves, &enters);
+    hover.borrow_mut().scratch = (leaves, enters);
 }
 
 fn attach_pointerout(root: &web_sys::Element, sinks: &EventSinks, hover: &SharedHover) -> DomListenerGuard {

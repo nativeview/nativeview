@@ -7,7 +7,7 @@ use nativeview_abi::{
     EventBatchBuf, EventFlags, EventSet, InteractionEvent, NodeId, NvEvent, PointerEventInput,
     ResolvedPointerTarget, SurfaceId, TimestampUs, ValidatedEvent, NV_POINTER_ID_ALL, ROOT_NODE_ID,
 };
-use nativeview_engine::ext::input::{has_ancestor_listener, has_direct_listener};
+use nativeview_engine::ext::input::{has_ancestor_listener, has_direct_listener, nearest_listener};
 use nativeview_engine::tracker::{button_bit, CaptureError, PointerCaptureRequest, PointerKey, PointerSlot, PointerType};
 use nativeview_store::NodeStore;
 
@@ -138,6 +138,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         out: &mut EventBatchBuf,
     ) -> PointerResolution {
         let mut r = PointerResolution { painted: p.painted, ..PointerResolution::default() };
+        if self.interaction.scrub().owns(p.key) && self.scrub_trigger.is_none() {
+            // The contact scrubs a menu; the same samples forwarded by the surface under it are
+            // not a second gesture. No outcome bit: the host must not claim the stream away from
+            // the view that feeds the scrub.
+            return r;
+        }
+        if p.phase == InteractionEvent::PointerDown {
+            self.end_scrub(store, ev, extra_emit, out, &mut r);
+        }
         let truncated = Cell::new(false);
         if self.apply_scrollbar_sample(store, ev, p, resolve_transform, resolve_rect, out, &mut r) {
             r.truncated = truncated.get();
@@ -305,7 +314,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 && !slot.down_target.is_null()
             {
                 context_target = Self::common_ancestor(store, slot.down_target, hit)
-                    .filter(|&t| !self.is_subtree_disabled(store, t) && has_ancestor_listener(store, t, InteractionEvent::ContextMenu));
+                    .filter(|&t| !self.is_subtree_disabled(store, t))
+                    .and_then(|t| nearest_listener(store, t, InteractionEvent::ContextMenu));
             }
             if self.interaction.pointers_mut().release_button(p.key, p.button) == Some(0) {
                 let _ = self.interaction.pointers_mut().end(p.key);
@@ -315,7 +325,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
         if let Some(target) = context_target {
-            out.push_context_menu(em.surface, target, p.timestamp, p.x, p.y);
+            self.push_context_menu(store, out, em.surface, target, p.timestamp, [p.x, p.y]);
             r.outcome.insert(PointerOutcomeFlags::TARGETED | PointerOutcomeFlags::CONSUMED);
         }
         false
@@ -487,7 +497,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         None
     }
 
-    fn apply_cancel(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf) -> bool {
+    pub(super) fn apply_cancel(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf) -> bool {
         self.cancel_arenas(store, em.key, em.timestamp);
         if em.key.id != NV_POINTER_ID_ALL {
             // W3C order: `pointercancel`, `lostpointercapture`, then the boundary events.
@@ -612,7 +622,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Non-bubbling `PointerLeave` (bottom-up) then `PointerEnter` (top-down) for the tracker's
     /// latest hover transition.
-    fn emit_transitions(&self, em: &Emit<'_, '_>, out: &mut EventBatchBuf) {
+    pub(super) fn emit_transitions(&self, em: &Emit<'_, '_>, out: &mut EventBatchBuf) {
         let tracker = &self.interaction;
         for &node in tracker.exited() {
             em.push(out, InteractionEvent::PointerLeave, node, EventFlags::NO_BUBBLE);

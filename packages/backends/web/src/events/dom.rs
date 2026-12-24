@@ -111,6 +111,11 @@ impl<'a> WebRootEventsCtx<'a> {
         self.guards.push(DomListenerGuard::attach(target, name, capture, cb));
     }
 
+    /// Keeps `guards` attached until [`Self::detach`] or surface drop.
+    pub fn keep(&mut self, guards: Vec<DomListenerGuard>) {
+        self.guards.extend(guards);
+    }
+
     /// [`Self::on_root`] on the root's owner `Document`, for events that never reach the root
     /// (WebKit fires text-control `selectionchange` only at the document).
     pub fn on_document(&mut self, name: &'static str, capture: bool, cb: impl Fn(web_sys::Event) + 'static) {

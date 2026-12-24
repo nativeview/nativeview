@@ -514,13 +514,15 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
     GMenu* root = g_menu_new();
     std::unordered_set<uint32_t> visited;
     uint32_t action_seq = 0u;
+    // A copy: the app may answer a deferred request synchronously, replacing the spec being read.
+    const std::vector<MenuItem> items = e.state.spec.items;
     if (!e.state.spec.title.empty()) {
       GMenu* titled = g_menu_new();
-      append_items_to_gmenu(e, titled, e.state.spec.items, emit_deferred, 0u, visited, action_seq);
+      append_items_to_gmenu(e, titled, items, emit_deferred, 0u, visited, action_seq);
       g_menu_append_section(root, e.state.spec.title.c_str(), G_MENU_MODEL(titled));
       g_object_unref(titled);
     } else {
-      append_items_to_gmenu(e, root, e.state.spec.items, emit_deferred, 0u, visited, action_seq);
+      append_items_to_gmenu(e, root, items, emit_deferred, 0u, visited, action_seq);
     }
     if (e.popover == nullptr) {
       e.popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(root));

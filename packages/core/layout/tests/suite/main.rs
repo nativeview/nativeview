@@ -24,6 +24,7 @@ mod inline_overlay_mount;
 mod layering;
 mod leaf_measure_hook;
 mod pointer_resolve;
+mod pointer_scrub;
 mod scroll;
 mod slot_registry_seams;
 mod style_rules_s1;

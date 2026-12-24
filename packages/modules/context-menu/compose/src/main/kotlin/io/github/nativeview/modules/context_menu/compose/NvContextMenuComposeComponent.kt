@@ -10,6 +10,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -21,9 +22,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -116,6 +127,10 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
         val latestSnap by rememberUpdatedState(snap)
         val latestController by rememberUpdatedState(controller)
 
+        val hostView = LocalView.current
+        val scrub = remember(node.id, hostView) { MenuScrub(hostView) }
+        var triggerCoordinates by remember(node.id) { mutableStateOf<LayoutCoordinates?>(null) }
+
         LaunchedEffect(canOpen) {
             if (!canOpen && expanded) {
                 expanded = false
@@ -124,6 +139,9 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
                 dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
             }
         }
+
+        // Whatever closed the menu ended the scrub.
+        LaunchedEffect(expanded) { if (!expanded) scrub.cancel() }
 
         LaunchedEffect(snap.dismissRevision) {
             if (snap.dismissRevision != lastDismissRevision) {
@@ -151,17 +169,21 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
 
         // Non-intrusive pointerInput long-press observer: does not consume taps or hijack child semantics.
         val triggerMod = if (canOpen) {
-            semanticsMod.pointerInput(node.id) {
+            semanticsMod.onGloballyPositioned { triggerCoordinates = it }.pointerInput(node.id) {
                 val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
                 val touchSlopSq = viewConfiguration.touchSlop * viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    // A held primary mouse button is a drag or a slow click, not a menu request.
+                    if (down.type == PointerType.Mouse && !currentEvent.buttons.isSecondaryPressed) return@awaitEachGesture
                     val downPos = down.position
+                    var latest = down
                     val completedBeforeTimeout = withTimeoutOrNull(longPressTimeoutMs) {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
                             if (!change.pressed) return@withTimeoutOrNull true
+                            latest = change
                             val delta = change.position - downPos
                             if ((delta.x * delta.x + delta.y * delta.y) > touchSlopSq) {
                                 return@withTimeoutOrNull true
@@ -175,6 +197,7 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
                         expanded = true
                         emitPendingDeferred(latestController, node.id, cur.spec.items, cur.deferred, 0, mutableSetOf())
                         dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.DID_OPEN)
+                        scrubUntilReleased(scrub, latestController, latest) { triggerCoordinates?.localToScreen(it) }
                     }
                 }
             }
@@ -185,57 +208,63 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
         Box(modifier = triggerMod) {
             children()
 
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = {
-                    expanded = false
-                    submenuPath.clear()
-                    dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
-                    dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
-                },
-            ) {
-                if (submenuPath.isNotEmpty()) {
-                    DropdownMenuItem(
-                        text = { Text("\u2039 Back", fontWeight = FontWeight.SemiBold) },
-                        onClick = { submenuPath.removeAt(submenuPath.lastIndex) },
-                    )
-                    HorizontalDivider()
-                } else if (snap.spec.title.isNotEmpty()) {
-                    Text(
-                        text = snap.spec.title,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = subtitleColor,
-                        modifier = Modifier.padding(horizontal = padX, vertical = padY),
+            CompositionLocalProvider(LocalMenuScrub provides scrub) {
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = {
+                        expanded = false
+                        submenuPath.clear()
+                        dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
+                        dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
+                    },
+                ) {
+                    if (submenuPath.isNotEmpty()) {
+                        val back = { submenuPath.removeAt(submenuPath.lastIndex); Unit }
+                        val scrubBack = rememberScrubRow(enabled = true, onClick = back)
+                        DropdownMenuItem(
+                            modifier = scrubBack.modifier,
+                            interactionSource = scrubBack.interactions,
+                            text = { Text("\u2039 Back", fontWeight = FontWeight.SemiBold) },
+                            onClick = back,
+                        )
+                        HorizontalDivider()
+                    } else if (snap.spec.title.isNotEmpty()) {
+                        Text(
+                            text = snap.spec.title,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = subtitleColor,
+                            modifier = Modifier.padding(horizontal = padX, vertical = padY),
+                        )
+                    }
+
+                    val activeLevel = resolveLevel(snap.spec, snap.deferred, submenuPath)
+                    RenderMenuItems(
+                        items = activeLevel.items,
+                        deferred = snap.deferred,
+                        destructiveColor = destructiveColor,
+                        subtitleColor = subtitleColor,
+                        padX = padX,
+                        padY = padY,
+                        preferredElementSize = activeLevel.preferredElementSize,
+                        depth = 0,
+                        visitedDeferred = emptySet(),
+                        onAction = { item ->
+                            dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.ACTION, item.id)
+                            if (!item.keepsMenuPresented()) {
+                                expanded = false
+                                submenuPath.clear()
+                                dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
+                                dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
+                            }
+                        },
+                        onEnterSubmenu = { subId -> submenuPath.add(subId) },
                     )
                 }
 
-                val activeLevel = resolveLevel(snap.spec, snap.deferred, submenuPath)
-                RenderMenuItems(
-                    items = activeLevel.items,
-                    deferred = snap.deferred,
-                    destructiveColor = destructiveColor,
-                    subtitleColor = subtitleColor,
-                    padX = padX,
-                    padY = padY,
-                    preferredElementSize = activeLevel.preferredElementSize,
-                    depth = 0,
-                    visitedDeferred = emptySet(),
-                    onAction = { item ->
-                        dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.ACTION, item.id)
-                        if (!item.keepsMenuPresented()) {
-                            expanded = false
-                            submenuPath.clear()
-                            dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
-                            dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
-                        }
-                    },
-                    onEnterSubmenu = { subId -> submenuPath.add(subId) },
-                )
-            }
-
-            if (expanded && snap.spec.accessories.isNotEmpty()) {
-                RenderAccessoryPopups(spec = snap.spec, controller = controller)
+                if (expanded && snap.spec.accessories.isNotEmpty()) {
+                    RenderAccessoryPopups(spec = snap.spec, controller = controller)
+                }
             }
         }
     }
@@ -246,6 +275,40 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
     )
 
     private companion object {
+        /**
+         * Follows the contact that opened the menu until it lifts, consuming it: an enclosing scroll
+         * container must not take the drag.
+         */
+        suspend fun AwaitPointerEventScope.scrubUntilReleased(
+            scrub: MenuScrub,
+            controller: NvSurfaceController,
+            down: PointerInputChange,
+            toScreen: (Offset) -> Offset?,
+        ) {
+            scrub.begin(controller.scrubSink, down, toScreen(down.position) ?: return, density)
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.firstOrNull { it.id != down.id && it.changedToDown() }?.let(scrub::secondPointer)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: return
+                    // Compose reports a cancelled stream as a release that is already consumed.
+                    if (change.previousPressed && !change.pressed && change.isConsumed) return
+                    val screen = toScreen(change.position) ?: return
+                    if (!change.pressed) {
+                        change.consume()
+                        scrub.up(change, screen)
+                        return
+                    }
+                    if (change.positionChanged()) {
+                        change.consume()
+                        scrub.move(change, screen)
+                    }
+                }
+            } finally {
+                scrub.cancel()
+            }
+        }
+
         fun dispatchEvent(controller: NvSurfaceController, nodeId: Int, eventId: Int, p0: Int = 0) {
             controller.sendTableEvent(
                 tableKey = NvContextMenuTables.ContextMenu.KEY,

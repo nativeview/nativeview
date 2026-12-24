@@ -113,6 +113,11 @@ pub struct LaidOutScene<L: StoreLayoutEngine = DynLayoutEngine> {
     pub(crate) gesture: nativeview_abi::runtime::NvGestureSettings,
     /// The installed gesture engine (`pointer::engine`); `None`: the core arenas alone.
     pub(crate) gesture_engine: Option<Box<dyn pointer::GestureEngine>>,
+    /// The node whose long press opened a menu, while core scrubs that menu with the raw samples
+    /// of the same contact (`pointer::scrub`); `None`: a host feeds the scrub, or there is none.
+    pub(crate) scrub_trigger: Option<NodeId>,
+    /// See `set_menu_trigger`.
+    pub(crate) menu_trigger: Option<fn(&NodeStore, NodeId) -> bool>,
     /// Opt-in core overlay scrollbar thumb drag (`SkiaBackend`, Windows D2D).
     pub(crate) overlay_scrollbars: bool,
     pub(crate) scrollbar_drag: Option<pointer::ScrollbarDrag>,
@@ -221,6 +226,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             gestures: Default::default(),
             gesture: nativeview_abi::runtime::NvGestureSettings::DEFAULT,
             gesture_engine: None,
+            scrub_trigger: None,
+            menu_trigger: None,
             overlay_scrollbars: false,
             scrollbar_drag: None,
             scroll: ScrollOffsets::default(),
@@ -351,6 +358,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             gestures: self.gestures,
             gesture: self.gesture,
             gesture_engine: self.gesture_engine,
+            scrub_trigger: self.scrub_trigger,
+            menu_trigger: self.menu_trigger,
             overlay_scrollbars: self.overlay_scrollbars,
             scrollbar_drag: None,
             scroll: self.scroll,

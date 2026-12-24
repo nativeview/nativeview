@@ -201,6 +201,7 @@ final class EventBatch {
             p3 = (e.pointerButtons & 0xFFFF) |
                 ((e.pointerType & 0xFF) << nvPointerTypeShift) |
                 (e.isPrimary && !e.isRawPointer ? nvPointerPrimaryBit : 0);
+            if (e.isScrub) p4 = e.payload4 & 0xFFFFFFFF;
             flags &= ~nvEventFlagPointerExt;
             if (e.pointerExt case final ext?) {
               flags |= nvEventFlagPointerExt;

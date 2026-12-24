@@ -1,11 +1,11 @@
 //! Side-by-side cascading submenu panel and safe-polygon hover corridor for
 //! `nativeview-context-menu-skia`.
 
-use nativeview_context_menu::policy::{menu_item_height, menu_padding_y};
+use nativeview_context_menu::policy::menu_padding_y;
 use nativeview_context_menu::{MenuElementSize, MenuNode, flatten_menu_level_sized};
 use nativeview_layout::overlay::{point_in_buffered_safe_polygon, Point, Rect};
 
-use crate::layout::{SkiaMenuRow, hit_row, layout_rows};
+use crate::layout::{PanelMetrics, SkiaMenuRow, hit_row, layout_rows};
 
 const CORRIDOR_BUFFER_PX: f32 = 2.0;
 
@@ -41,11 +41,12 @@ impl CascadePanel {
         trigger_y: f32,
         view_w: f32,
         view_h: f32,
+        metrics: PanelMetrics,
     ) -> Self {
-        let item_h = menu_item_height();
+        let item_h = metrics.item_height();
         let mut kinds = Vec::new();
         flatten_menu_level_sized(children, element_size, &mut kinds);
-        let laid = layout_rows(kinds, menu_padding_y(), false, 14);
+        let laid = layout_rows(kinds, 14, metrics);
         let rows = laid.rows;
         let width = laid.width;
         let height = (laid.bottom + menu_padding_y()).max(item_h);

@@ -57,6 +57,46 @@ class NvSceneRendererTest : RendererTestBase() {
         assertTrue("removed view detached", label.parent == null)
     }
 
+    /** A long press that opened a menu holds the page still in every gesture, not only the first. */
+    @Test
+    fun aBoxPassesEveryDisallowInterceptRequestUp() {
+        val asked = mutableListOf<Boolean>()
+        val scroller = object : FrameLayout(renderer.contentRoot().context) {
+            override fun requestDisallowInterceptTouchEvent(disallow: Boolean) { asked += disallow }
+        }
+        val outer = NvBoxViews.BoxFrameLayout(scroller.context)
+        val inner = NvBoxViews.BoxFrameLayout(scroller.context)
+        scroller.addView(outer)
+        outer.addView(inner)
+        repeat(2) { inner.requestDisallowInterceptTouchEvent(true) }
+        inner.requestDisallowInterceptTouchEvent(false)
+        assertEquals(listOf(true, true, false), asked)
+    }
+
+    /** A context menu shows live views in windows of its own while the scene goes on. */
+    @Test
+    fun aViewHostedElsewhereIsStyledButNeitherTakenBackNorPlaced() {
+        val first = scene(1)
+        apply(first)
+        val label = view(first, 5) as TextView
+        val home = label.parent as ViewGroup
+        val slot = FrameLayout(label.context)
+        renderer.setHostedElsewhere(first.id(5), true)
+        home.removeView(label)
+        slot.addView(label, FrameLayout.LayoutParams(11, 12))
+        label.text = "tampered"
+
+        apply(scene(9))  // a frame gap reconciles everything
+        assertSame("the renderer leaves it where it is", slot, label.parent)
+        assertEquals(11 to 12, label.layoutParams.width to label.layoutParams.height)
+        assertEquals("its content stays live", "Label", label.text.toString())
+
+        renderer.setHostedElsewhere(first.id(5), false)
+        apply(scene(19))
+        assertSame("and takes it back afterwards", home, label.parent)
+        assertNotSame(11, label.layoutParams.width)
+    }
+
     @Test
     fun aNewSceneEpochDropsEveryViewAndItsState() {
         val first = scene(1, epoch = 0)

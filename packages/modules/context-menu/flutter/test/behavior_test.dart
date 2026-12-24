@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_context_menu_flutter/nativeview_context_menu_flutter.dart';
 import 'package:nativeview_context_menu_flutter/src/accessory_surface.dart';
-import 'package:nativeview_context_menu_flutter/src/menu_items.dart';
+import 'package:nativeview_context_menu_flutter/src/items.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 final _contextMenuShape = TableShape(
@@ -544,6 +544,8 @@ void main() {
       buttons: kSecondaryMouseButton,
     );
     await g.up();
+    // One frame mounts the menu's navigator, the next the menu and its accessories.
+    await tester.pump();
     await tester.pump();
 
     // Two accessory surfaces mounted: slide uses SlideTransition + FadeTransition at 0.0 during delay;

@@ -266,6 +266,28 @@ fn skia_shell_context_menu_right_click_top_layer_paint_accessories_and_dismiss_r
         !log.lock().unwrap().contains(&"bg_press"),
         "light-dismiss pointer-up must not leak Press to underlying scene"
     );
+
+    // 5. Continuous hold -> drag -> release scrub onto interactive accessory: right-button down
+    //    opens menu, drag directly onto `acc-dismiss` while held, release -> fires `acc:dismiss`
+    //    and closes menu in one continuous gesture!
+    log.lock().unwrap().clear();
+    assert!(
+        host.session_mut()
+            .handle_pointer_down_logical(cx, cy, 2, ModifiersState::empty())
+            .expect("scrub reopen")
+    );
+    assert!(host.session().has_open_transient_overlay());
+    assert!(
+        host.session_mut()
+            .handle_pointer_move_logical(dx, dy)
+            .expect("scrub move onto dismiss")
+    );
+    let _ = host
+        .session_mut()
+        .handle_pointer_up_logical_ex(dx, dy, 2, ModifiersState::empty())
+        .expect("scrub release");
+    assert!(log.lock().unwrap().contains(&"acc:dismiss"), "release over scrubbed accessory must fire Press");
+    assert!(!host.session().has_open_transient_overlay(), "dismiss accessory must close menu on scrub release");
 }
 
 #[test]

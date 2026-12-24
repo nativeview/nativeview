@@ -4,7 +4,7 @@
 //! [`NodeStore`] before rasterization so GPU and CPU presenters paint the full context-menu stack
 //! above the entire retained scene (never clipped to the trigger node's `PluginPictureCache`).
 
-use nativeview_backend_skia::{PaintLayer, PluginCanvas, PluginTextStyle, to_skia_color};
+use nativeview_backend_skia::{PaintLayer, PluginCanvas, PluginTextStyle, VisualSnapshot, to_skia_color};
 use nativeview_context_menu::policy::{
     menu_bg_color, menu_border_color, menu_corner_radius, menu_hover_bg_color,
     menu_subtitle_color, menu_text_color,
@@ -97,6 +97,7 @@ struct AccessoryChildSnapshot {
     height: f32,
     background: Option<Rgba>,
     border_radius: Option<f32>,
+    opacity: f32,
     label: Option<String>,
 }
 
@@ -138,7 +139,12 @@ fn resolve_is_dark(store: &NodeStore, node: NodeId, default_is_dark: bool) -> bo
 }
 
 impl PopupPaintSnapshot {
-    fn capture(store: &NodeStore, popup: ContextMenuPopupState, default_is_dark: bool) -> Self {
+    fn capture(
+        store: &NodeStore,
+        popup: ContextMenuPopupState,
+        default_is_dark: bool,
+        style_of: impl Fn(NodeId) -> VisualSnapshot,
+    ) -> Self {
         let is_dark = resolve_is_dark(store, popup.node(), default_is_dark);
         let preview = popup.preview.map(|placed| {
             let mut raw_lines = Vec::new();
@@ -157,17 +163,15 @@ impl PopupPaintSnapshot {
                     .child_hits
                     .iter()
                     .map(|child| {
-                        let vis = store.try_row::<Visual>(child.node_id);
+                        let vis = style_of(child.node_id);
                         AccessoryChildSnapshot {
                             x: child.x,
                             y: child.y,
                             width: child.width,
                             height: child.height,
-                            background: vis.as_ref().map(|v| v.background()).filter(|c| c.a() > 0),
-                            border_radius: vis
-                                .as_ref()
-                                .map(|v| v.border_radius())
-                                .filter(|&r| r.is_finite() && r > 0.0),
+                            background: Some(Rgba::from(vis.background)).filter(|c| c.a() > 0),
+                            border_radius: Some(vis.border_radius).filter(|&r| r.is_finite() && r > 0.0),
+                            opacity: vis.opacity,
                             label: first_subtree_text(store, child.node_id, 0).map(str::to_owned),
                         }
                     })
@@ -198,6 +202,20 @@ impl PopupPaintSnapshot {
         let text_color = menu_text_color(is_dark);
         let sub_color = menu_subtitle_color(is_dark);
         let hover_bg = menu_hover_bg_color(is_dark);
+
+        if self.preview.is_some() || !self.accessories.is_empty() {
+            let scrim = if is_dark {
+                Rgba::new(0, 0, 0, 107)
+            } else {
+                Rgba::new(0, 0, 0, 36)
+            };
+            let mut sp = Paint::default();
+            sp.set_style(PaintStyle::Fill).set_color(to_skia_color(scrim));
+            target.canvas().draw_rect(
+                Rect::from_xywh(0.0, 0.0, self.popup.view_w, self.popup.view_h),
+                &sp,
+            );
+        }
 
         if let Some(pv) = self.preview.as_ref() {
             let rrect = pv.chrome.draw(
@@ -258,15 +276,16 @@ impl PopupPaintSnapshot {
                     let cell_r = child
                         .border_radius
                         .unwrap_or_else(|| (child.height * 0.5).min(8.0));
-                    paint.set_style(PaintStyle::Fill).set_color(to_skia_color(cell_bg));
-                    canvas.draw_rrect(
-                        RRect::new_rect_xy(
-                            Rect::from_xywh(child.x, child.y, child.width, child.height),
-                            cell_r,
-                            cell_r,
-                        ),
-                        &paint,
+                    let cell_rrect = RRect::new_rect_xy(
+                        Rect::from_xywh(child.x, child.y, child.width, child.height),
+                        cell_r,
+                        cell_r,
                     );
+                    if child.opacity < 1.0 {
+                        canvas.save_layer_alpha_f(*cell_rrect.rect(), child.opacity.max(0.0));
+                    }
+                    paint.set_style(PaintStyle::Fill).set_color(to_skia_color(cell_bg));
+                    canvas.draw_rrect(cell_rrect, &paint);
                     if let Some(lbl) = child.label.as_deref() {
                         let st = PluginTextStyle {
                             font_size: 13.0,
@@ -280,6 +299,9 @@ impl PopupPaintSnapshot {
                             child.y + (child.height - 14.0).max(2.0) * 0.5,
                             st,
                         );
+                    }
+                    if child.opacity < 1.0 {
+                        canvas.restore();
                     }
                 }
             } else if let Some(lbl) = acc.fallback_label.as_deref() {
@@ -318,10 +340,18 @@ impl ContextMenuPaintLayer {
     }
 
     /// Captures the active popup snapshot from `system` and `store` for the upcoming frame.
-    pub fn prepare(&mut self, system: &ContextMenuSkiaSystem, store: &NodeStore, default_is_dark: bool) {
+    /// `style_of` resolves an accessory control's style with its state rules applied, so
+    /// `:hover` and `:active` show as they do in the scene.
+    pub fn prepare(
+        &mut self,
+        system: &ContextMenuSkiaSystem,
+        store: &NodeStore,
+        default_is_dark: bool,
+        style_of: impl Fn(NodeId) -> VisualSnapshot,
+    ) {
         self.snapshot = system
             .active_popup()
-            .map(|popup| PopupPaintSnapshot::capture(store, popup, default_is_dark));
+            .map(|popup| PopupPaintSnapshot::capture(store, popup, default_is_dark, style_of));
     }
 
     /// Returns `true` when an active popup snapshot is ready to paint.

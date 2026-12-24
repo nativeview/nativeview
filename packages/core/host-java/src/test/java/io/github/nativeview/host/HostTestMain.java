@@ -15,6 +15,7 @@ public final class HostTestMain {
         OverlayFocusRestoreTest.run(c);
         CloseKeyPressTest.run(c);
         EventRingTest.run(c);
+        PointerScrubTest.run(c);
         GeneratedTest.run(c);
         HostTextTest.run(c);
         DirectBatchTest.run(c);

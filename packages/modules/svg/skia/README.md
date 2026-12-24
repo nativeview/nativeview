@@ -1,22 +1,28 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-svg-skia`
 
-Thin Skia (`nativeview-backend-skia`) leaf adapter drawing `nativeview-svg` `Svg` nodes as native Skia paths.
+[![crates.io](https://img.shields.io/crates/v/nativeview-svg-skia.svg)](https://crates.io/crates/nativeview-svg-skia)
+[![docs.rs](https://docs.rs/nativeview-svg-skia/badge.svg)](https://docs.rs/nativeview-svg-skia)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `SvgSkiaSystem` implementing `SkiaTableSystem` for `Svg` (`paint`, `trim_memory`).
-- Exports `record_svg_picture` and the byte-budgeted `SvgCache` (`SvgCacheKey { content_hash, tint }`): each SVG content + tint is recorded once into a resolution-independent `skia_safe::Picture` in viewBox space and shared by every node and size.
-- `paint` draws the cached picture with the node's `xMidYMid meet` transform (mirrored for `mirror_directional` in RTL); the renderer records that into its per-node plugin picture ([INV:plugins-native-skia]).
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-svg-skia) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/svg/skia)
 
-## Invariants
+Skia adapter for `nativeview-svg` (`SkiaTableSystem`).
 
-- Leaf backend adapter only; `nativeview-backend-skia` carries zero SVG code.
-- Draws only through the Skia API: no CPU rasterizer, no bitmap cache, no texture upload; zoom and HiDPI changes replay vectors.
-- A cache hit verifies the canonical picture words, so a 64-bit `content_hash` collision never serves another picture.
-- Handles empty and degenerate pictures (zero viewBox, non-finite coordinates) without drawing or panicking.
+Converts [`SvgPictureView`](https://docs.rs/nativeview-svg-skia/latest/nativeview_svg_skia/?search=SvgPictureView) shapes into Skia paths (`nonzero` / `evenodd` fills, round-capped
+strokes matching the Web leaf) recorded once per `(content_hash, tint)` into a resolution-
+independent `skia_safe::Picture` in viewBox space, held in the byte-budgeted [`SvgCache`](https://docs.rs/nativeview-svg-skia/latest/nativeview_svg_skia/?search=SvgCache) and
+drawn with the node's `xMidYMid meet` transform. `nativeview-backend-skia` carries zero SVG code.
 
-## Verification
+- Draws only through the Skia API: no CPU rasterizer, no bitmap cache, no texture upload; zoom
+  and HiDPI changes replay vectors.
+- A cache hit verifies the picture words, so a `content_hash` collision never serves another
+  picture.
+- Empty and degenerate pictures (zero view box, non-finite coordinates) draw nothing.
 
-```bash
-cargo test -p nativeview-svg-skia
-```
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

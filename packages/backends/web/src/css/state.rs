@@ -228,7 +228,7 @@ fn write_state_pseudos(state: InteractionState, include_disabled_is: bool, out: 
         out.push_str(":focus-visible");
     }
     if state.contains(InteractionState::ACTIVE) {
-        out.push_str(":active");
+        out.push_str(":is(:active,[data-nv-active])");
     }
     if state.contains(InteractionState::DRAG_OVER) {
         out.push_str("[data-nv-drag-over]");

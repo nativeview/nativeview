@@ -2,6 +2,7 @@ package io.github.nativeview.compose
 
 import android.view.KeyEvent
 import io.github.nativeview.android.NvReducedMotionObserver
+import io.github.nativeview.android.NvScrubHaptics
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -69,6 +70,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -144,6 +146,7 @@ fun NvSurface(
     var sizePx by remember { mutableStateOf(IntSize.Zero) }
     val densityValue = density.density
     val viewConfig = LocalViewConfiguration.current
+    val hostView = LocalView.current
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(controller, viewConfig, densityValue) {
         if (densityValue > 0f) {
@@ -269,6 +272,7 @@ fun NvSurface(
                                     buttons = buttons,
                                     pressure = change.pressure,
                                 )
+                                NvScrubHaptics.perform(hostView, outcome)
                                 if ((outcome and consumeMask) != 0) {
                                     change.consume()
                                 } else if (kind == NvAbi.INTERACTION_EVENT_POINTER_UP && button == 0) {

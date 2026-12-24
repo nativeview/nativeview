@@ -21,6 +21,8 @@ public final class NvViewNode {
     public TextView ownText;
     /** `nv.scroll.axes` the scroll view was built for. */
     public final int axes;
+    /** A component shows {@link #view} in a window of its own: the renderer styles it, but neither parents nor places it. */
+    public boolean hostedElsewhere;
     /** Runtime scroll offset (dp) last applied to a scroll view. */
     public float scrollX;
     public float scrollY;

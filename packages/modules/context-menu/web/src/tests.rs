@@ -89,8 +89,12 @@ fn roving_focus_submenus_deferred_splicing_and_html_rendering() {
     assert!(cached.pending_deferred_ids.is_empty());
 
     // Viewport clamping keeps menu within 8px margin.
-    let mut nav = MenuNavState::open(&cached, 980.0, 740.0, 220.0, 200.0, 1000.0, 760.0);
-    assert!(nav.anchor_x <= 772 && nav.anchor_y <= 552);
+    let mut nav = MenuNavState::open(&cached, true);
+    assert_eq!(
+        MenuNavState::open(&cached, false).focused_index,
+        None,
+        "a menu opened with a pointer shows no preselected item"
+    );
     assert_eq!(nav.focused_index, Some(0));
 
     // ArrowDown skips disabled index 1 and lands on submenu trigger at index 2.
@@ -233,7 +237,7 @@ fn panel_hits_name_every_rendered_child_in_order() {
     );
 
     // Root panel: title, then one child per row.
-    let mut nav = MenuNavState::open(&cached, 10.0, 10.0, 220.0, 200.0, 1000.0, 760.0);
+    let mut nav = MenuNavState::open(&cached, true);
     let hits = nav.panel_hits(&cached, true);
     assert_eq!(
         hits,
@@ -274,7 +278,7 @@ fn web_accessory_placement_viewport_clamping_and_rtl_mirroring() {
         StackRect,
     };
 
-    use crate::{WebStackSizes, build_popover_css, layout_web_stack, preview_border_radius};
+    use crate::{StackAnchor, WebStackSizes, layout_web_stack, preview_border_radius};
 
     fn overlaps(a: StackRect, b: StackRect) -> bool {
         a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
@@ -356,7 +360,7 @@ fn web_accessory_placement_viewport_clamping_and_rtl_mirroring() {
     };
 
     // Open at extreme bottom-right corner -> rigid clamping keeps entire stack in viewport.
-    let layout = layout_web_stack(&cached, 1270.0, 790.0, (1280.0, 800.0), &sizes, false);
+    let layout = layout_web_stack(&cached, StackAnchor::Point(1270.0, 790.0), (1280.0, 800.0), &sizes, false);
     let pv = layout.preview.expect("preview rect");
     assert_eq!((pv.w, pv.h), (260.0, 110.0), "explicit PreviewConfig size overrides measured");
     let margin = menu_viewport_margin();
@@ -381,7 +385,7 @@ fn web_accessory_placement_viewport_clamping_and_rtl_mirroring() {
     let trailing_ltr = layout.accessories[2].1;
     assert!(trailing_ltr.x >= layout.menu.right() + 7.9);
 
-    let rtl = layout_web_stack(&cached, 500.0, 400.0, (1280.0, 800.0), &sizes, true);
+    let rtl = layout_web_stack(&cached, StackAnchor::Point(500.0, 400.0), (1280.0, 800.0), &sizes, true);
     let trailing_rtl = rtl.accessories[2].1;
     assert!(
         trailing_rtl.right() <= rtl.menu.x - 7.9,
@@ -389,14 +393,6 @@ fn web_accessory_placement_viewport_clamping_and_rtl_mirroring() {
         rtl.menu
     );
     assert!(!overlaps(trailing_rtl, rtl.menu));
-
-    let css = build_popover_css();
-    assert!(css.contains(".nv-cm-preview-slot{position:fixed;inset:auto;margin:0;padding:0;display:flex;flex-direction:column;"));
-    assert!(css.contains("flex:1 1 auto !important;width:100% !important;box-sizing:border-box !important;border-radius:inherit !important;"));
-    assert!(css.contains(
-        ".nv-cm-accessory-slot[data-interactive='false'],.nv-cm-accessory-slot[data-interactive='false'] *{pointer-events:none !important;}"
-    ));
-    assert!(css.contains(".nv-cm-accessory-slot[data-interactive='true']{pointer-events:auto;}"));
 }
 
 #[test]
@@ -502,7 +498,7 @@ fn web_element_size_grids_tinted_icons_and_keyboard_nav() {
 
     let row = store.try_row::<ContextMenu>(n).expect("row");
     let cached = CachedMenuSpec::from_views(read_context_menu_spec(&store, row.spec()).expect("spec"), None);
-    let mut nav = MenuNavState::open(&cached, 20.0, 20.0, 240.0, 220.0, 1024.0, 768.0);
+    let mut nav = MenuNavState::open(&cached, true);
     assert_eq!(nav.focused_index, Some(1));
     assert_eq!(nav.handle_key(&cached, "ArrowRight"), MenuNavOutcome::Updated);
     assert_eq!(nav.focused_index, Some(2));
@@ -514,12 +510,14 @@ fn web_element_size_grids_tinted_icons_and_keyboard_nav() {
     render_menu_html(&cached, &nav, &mut html);
     assert!(html.contains("class=\"nv-cm-grid nv-cm-grid-small\"") && html.contains("class=\"nv-cm-grid nv-cm-grid-medium\""));
     assert!(html.contains("class=\"nv-cm-item nv-cm-item-compact\"") && html.contains("color:rgba(37, 99, 235, 1)"));
-    assert!(html.contains("data-icon-rendering=\"hierarchical\"") && html.contains("data-icon-rendering=\"monochrome\"") && html.contains("data-icon-rendering=\"multicolor\""));
+    assert!(!html.contains("Quick Actions"), "an icon bar needs no heading");
+    let small = &html[html.find("nv-cm-grid-small").expect("icon bar")..html.find("nv-cm-grid-medium").expect("grid")];
+    assert!(small.contains("aria-label=\"Pin\"") && small.contains("title=\"Pin\""), "icon-only buttons are named: {small}");
+    assert!(!small.contains("nv-cm-label"), "icon-only buttons draw no label");
 
     assert_eq!(
         nav.panel_child_hits(&cached, true),
         vec![
-            PanelChild::Single(PanelHit::Inert),
             PanelChild::Single(PanelHit::Inert),
             PanelChild::Group(vec![
                 PanelHit::Action { id: 1, keep_open: true },
@@ -545,7 +543,7 @@ fn web_preview_bg_stretch_and_accessory_transition_css() {
         PreviewConfig, PreviewSize,
     };
     use crate::{
-        WebStackSizes, accessory_transition_css, build_popover_css, layout_web_stack,
+        StackAnchor, WebStackSizes, accessory_transition_css, layout_web_stack,
         preview_background_css, resolved_accessory_edge,
     };
 
@@ -567,19 +565,19 @@ fn web_preview_bg_stretch_and_accessory_transition_css() {
     );
     let fs = accessory_transition_css(AccessoryTransition::FadeScale, AccessoryEdge::Top, 40, false)
         .expect("fade-scale");
-    assert!(fs.contains("nv-cm-acc-fade-scale") && fs.contains("40ms"));
+    assert!(fs.contains("nv-cm-grow") && fs.contains("40ms"));
     let fade = accessory_transition_css(AccessoryTransition::Fade, AccessoryEdge::Bottom, 0, false)
         .expect("fade");
-    assert!(fade.contains("nv-cm-acc-fade") && fade.contains("0ms"));
+    assert!(fade.contains("nv-cm-fade") && fade.contains("0ms"));
     let slide_top = accessory_transition_css(AccessoryTransition::Slide, AccessoryEdge::Top, 60, false)
         .expect("slide top");
-    assert!(slide_top.contains("nv-cm-acc-slide-top") && slide_top.contains("60ms"));
+    assert!(slide_top.contains("nv-cm-slide-top") && slide_top.contains("60ms"));
     let slide_lead_ltr = accessory_transition_css(AccessoryTransition::Slide, AccessoryEdge::Leading, 0, false)
         .expect("slide lead ltr");
     let slide_lead_rtl = accessory_transition_css(AccessoryTransition::Slide, AccessoryEdge::Leading, 0, true)
         .expect("slide lead rtl");
-    assert!(slide_lead_ltr.contains("nv-cm-acc-slide-left"));
-    assert!(slide_lead_rtl.contains("nv-cm-acc-slide-right"));
+    assert!(slide_lead_ltr.contains("nv-cm-slide-left"));
+    assert!(slide_lead_rtl.contains("nv-cm-slide-right"));
 
     // PreviewSize::Stretch + StretchTarget + StretchScreen + Auto edge resolution.
     let mut store = NodeStore::new();
@@ -622,16 +620,11 @@ fn web_preview_bg_stretch_and_accessory_transition_css() {
         preview: Some((160.0, 90.0)),
         accessories: vec![(0, (100.0, 36.0)), (1, (100.0, 32.0))],
     };
-    let layout = layout_web_stack(&cached, 200.0, 300.0, (800.0, 600.0), &sizes, false);
+    let layout = layout_web_stack(&cached, StackAnchor::Point(200.0, 300.0), (800.0, 600.0), &sizes, false);
     assert_eq!(layout.preview.expect("pv").w, 280.0, "PreviewSize::Stretch matches menu width");
     assert_eq!(layout.accessories[0].1.w, 280.0, "StretchTarget matches menu width");
     assert_eq!(layout.accessories[1].1.w, 784.0, "StretchScreen spans viewport minus margins");
     let resolved = resolved_accessory_edge(&cached.accessories[0], layout.accessories[0].1, &layout);
     assert!(matches!(resolved, AccessoryEdge::Top | AccessoryEdge::Bottom));
 
-    let css = build_popover_css();
-    assert!(css.contains(".nv-cm-grid-small{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;padding:4px;}"));
-    assert!(css.contains(".nv-cm-grid-medium{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;}"));
-    assert!(css.contains("@keyframes nv-cm-acc-slide-top"));
-    assert!(css.contains(".nv-cm-accessory-slot[data-stretched='horizontal'] > *{width:100% !important;"));
 }

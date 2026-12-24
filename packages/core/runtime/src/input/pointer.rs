@@ -24,11 +24,12 @@ pub(crate) struct PreparedPointers {
 }
 
 impl RuntimeInner {
-    /// Resolves `events`' raw pointer samples against the scene (dropped on headless surfaces)
+    /// Resolves `events`' raw pointer and scrub samples against the scene (dropped on headless surfaces)
     /// and annotates target-local norms. Zero-copy when the batch has neither raw samples nor
     /// pointer events lacking a norm.
     pub(crate) fn prepare_pointer_batch(&mut self, events: ValidatedEvents<'_>) -> PreparedPointers {
         let raw = events.iter().any(|ev| ev.is_raw_pointer());
+        let has_scrub = events.iter().any(|ev| ev.is_scrub_pointer());
         let has_wheel = events
             .iter()
             .any(|ev| ev.interaction() == Some(InteractionEvent::Wheel) && !ev.node().is_null());
@@ -39,13 +40,13 @@ impl RuntimeInner {
             scene_dirty: false,
             gesture_pending: false,
         };
-        if !raw && !has_wheel && !(has_scene && needs_pointer_norms(events)) {
+        if !raw && !has_scrub && !has_wheel && !(has_scene && needs_pointer_norms(events)) {
             return prepared;
         }
         let mut out = std::mem::take(&mut self.state.pointer_scratch);
         out.clear();
         let (store, _, state) = self.split_store_and_state();
-        if raw || has_wheel {
+        if raw || has_scrub || has_wheel {
             let extra_emit = state.input_interceptors.kinds_mask();
             let watch_snap = state
                 .input_interceptors
@@ -95,6 +96,12 @@ impl RuntimeInner {
                                 scene.clear_physics_snapped_nodes();
                             }
                         }
+                    }
+                } else if ev.is_scrub_pointer() {
+                    if let Some(scene) = state.scene.as_mut() {
+                        let r = scene.resolve_scrub_pointer(store, &ev, extra_emit, &mut out);
+                        prepared.outcome.insert(r.outcome);
+                        prepared.scene_dirty |= r.changed;
                     }
                 } else if ev.interaction() == Some(InteractionEvent::Wheel) && !ev.node().is_null() {
                     if let Some(scene) = state.scene.as_mut() {

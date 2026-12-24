@@ -30,6 +30,7 @@ use crate::overlay::{use_close_latch, with_overlay_close};
 use crate::positioning::{compute_overlay_position, Placement, PositionOptions, Rect, Size, Viewport};
 use crate::presentation::{use_presentation_mode, PresentationCaps, PresentationPolicy};
 
+use super::corridor::follow_focus;
 use super::extras::{build_overlay_shell_mods, wrap_custom_stack};
 use super::state::{
     capture_focus_scope, handle_menu_keydown, ContextMenuContext, MenuLevelContext,
@@ -134,6 +135,8 @@ pub fn Root(
     let trigger_rect = use_node_rect(trigger_ref);
     let preview_node = use_node_ref();
     let preview_rect = use_node_rect(preview_node);
+    let backdrop_node = use_node_ref();
+    let backdrop_rect = use_node_rect(backdrop_node);
     let content_ref = use_node_ref();
     let content_rect = use_node_rect(content_ref);
 
@@ -143,6 +146,7 @@ pub fn Root(
         disabled: disabled.into_copy(),
         presentation: presentation_sig,
         anchor_point: LocalSignal::new(None),
+        pressed_rect: LocalSignal::new(None),
         spec: spec.into_copy(),
         deferred_prop: deferred.into_copy(),
         deferred_entries: LocalSignal::new((0, Vec::new())),
@@ -154,6 +158,8 @@ pub fn Root(
         preview_node,
         preview_rect,
         preview_count: LocalSignal::new(0),
+        backdrop_node,
+        backdrop_rect,
         preview_slot: LocalSignal::new(None),
         content_ref,
         content_rect,
@@ -193,6 +199,7 @@ pub fn Trigger(
     children: AnyView,
 ) -> impl View {
     let ctx = try_use_context::<ContextMenuContext>();
+    let ctx_style = ctx.clone();
     let dis_copy = disabled.into_copy();
     let nv_copy = nv_style.into_copy();
 
@@ -281,7 +288,10 @@ pub fn Trigger(
                     let ev = cx.event();
                     let (x, y) = (ev.x(), ev.y());
                     if x.is_finite() && y.is_finite() {
-                        let _ = c_open.anchor_point.try_set(Some((x, y)));
+                        // Relative to the event's target: the trigger, unless a nested listener asked.
+                        let on_trigger = untrack(|| c_open.trigger_ref.get()) == Some(ev.node());
+                        let norm = ev.target_norm_x().zip(ev.target_norm_y()).filter(|_| on_trigger);
+                        c_open.set_anchor((x, y), norm);
                     }
                     c_open.set_open(true);
                 }),
@@ -299,8 +309,11 @@ pub fn Trigger(
     if let Some(tref) = trigger_ref {
         node = node.node_ref(tref);
     }
-    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-        node = node.style(move || nv_copy.get().unwrap_or_default());
+    if ctx_style.is_some() || nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
+        node = node.style(move || {
+            let style = nv_copy.get().unwrap_or_default();
+            if ctx_style.as_ref().is_some_and(ContextMenuContext::replaces_trigger) { style.opacity(0.0) } else { style }
+        });
     }
     node.child(children)
 }
@@ -349,6 +362,9 @@ fn build_menu_surface(
             mods.extend_list(ov_mods);
             close_hook = Some((open_copy, on_close));
         }
+
+        let lvl_rest = level.clone();
+        mods.push(follow_focus(move || !lvl_rest.is_highlighted()));
 
         let lvl_key = level.clone();
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
@@ -442,7 +458,7 @@ fn build_menu_surface(
         return menu_view;
     }
     match ctx {
-        Some(c) => wrap_custom_stack(&c, menu_view),
+        Some(c) => wrap_custom_stack(&c, &level, menu_view),
         None => menu_view,
     }
 }
@@ -554,7 +570,7 @@ pub fn Content(
         });
     }
     let compute_pos: ComputePosFn = Rc::new(move |c: &ContextMenuContext| {
-        let has_extras = c.preview_count.get() > 0 || !c.accessories.with(Vec::is_empty);
+        let has_extras = c.has_custom_extras();
         if !has_extras
             && let Some((x, y)) = c.anchor_point.get()
             && let Some(vp) = viewport.get()

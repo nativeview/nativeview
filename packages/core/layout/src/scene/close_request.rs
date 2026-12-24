@@ -17,8 +17,8 @@
 
 use std::convert::Infallible;
 
-use nativeview_abi::{DispatchResult, InteractionEvent, ROOT_NODE_ID};
-use nativeview_engine::ext::input::{has_ancestor_listener, DefaultAction, Disposition};
+use nativeview_abi::{DispatchResult, InteractionEvent, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_engine::ext::input::{local_norm, nearest_listener, DefaultAction, Disposition};
 use nativeview_store::{EventBatchBuf, EventFlags, NodeId, NodeStore, ValidatedEvent, ValidatedEvents};
 
 use super::{LaidOutScene, close_request_owner};
@@ -52,9 +52,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Synthesizes one `InteractionEvent::ContextMenu` into `out` (cleared first) for an
-    /// unconsumed `ContextMenu` / `Shift+F10` key down, targeting the focused node (or `ev.node()`
-    /// when it targets an explicit unfocused node) at the center of its layout box when an enabled
-    /// ancestor listens for `ContextMenu`. Zero allocations once `out` has capacity 1.
+    /// unconsumed `ContextMenu` / `Shift+F10` key down, sent to the nearest `ContextMenu` listener around
+    /// the focused node (or `ev.node()` when it targets an explicit unfocused node), at the center
+    /// of that node's visible box. Nothing without a listener or in a disabled subtree. Zero allocations once `out` has capacity 1.
     pub fn synthesize_context_menu_key(
         &self,
         store: &NodeStore,
@@ -77,16 +77,35 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             _ if !ev_node.is_null() && store.is_connected(ev_node) => ev_node,
             _ => ROOT_NODE_ID,
         };
-        if self.is_subtree_disabled(store, target)
-            || !has_ancestor_listener(store, target, InteractionEvent::ContextMenu)
-        {
+        if self.is_subtree_disabled(store, target) {
             return false;
         }
-        let (x, y) = self
-            .layout_of(target)
-            .map_or((0.0, 0.0), |r| (r.x + r.width * 0.5, r.y + r.height * 0.5));
-        out.push_context_menu(ev.surface(), target, ev.timestamp(), x, y);
+        let Some(listener) = nearest_listener(store, target, InteractionEvent::ContextMenu) else {
+            return false;
+        };
+        let at = self
+            .visual_rect_of(store, target)
+            .map_or([0.0, 0.0], |r| [r.x + r.width * 0.5, r.y + r.height * 0.5]);
+        self.push_context_menu(store, out, ev.surface(), listener, ev.timestamp(), at);
         true
+    }
+
+    /// Pushes `ContextMenu` at `at` to `target`, the node that asked for it, with the position
+    /// inside its visible box: `Layout` rects do not follow scrolling, a menu that covers its
+    /// trigger has to.
+    pub(super) fn push_context_menu(
+        &self,
+        store: &NodeStore,
+        out: &mut EventBatchBuf,
+        surface: SurfaceId,
+        target: NodeId,
+        timestamp: TimestampUs,
+        at: [f32; 2],
+    ) {
+        out.push_context_menu(surface, target, timestamp, at[0], at[1]);
+        if let Some((nx, ny)) = local_norm(&self.pointer_geometry(store), target, at[0], at[1]) {
+            out.set_target_local_norm(out.len() - 1, nx, ny);
+        }
     }
 
     /// Dispatches `events` through `dispatch`, cut after every close key (a batch without one is

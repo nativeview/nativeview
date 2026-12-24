@@ -1,9 +1,10 @@
 //! Accessible `role="menu"` HTML rendering shared between SSR/tests and `wasm32` live popovers.
 
 use nativeview_backend_web::html::{push_text_escaped, write_attr};
-use nativeview_context_menu::{MenuActionAttributes, MenuElementSize, MenuItemState};
+use nativeview_context_menu::icons::{CHECK, CHEVRON_BACK, CHEVRON_FORWARD, MIXED};
+use nativeview_context_menu::{MenuActionAttributes, MenuElementSize, MenuItemState, submenu_title};
 
-use crate::icons::render_icon_html;
+use crate::icons::{render_icon_html, write_glyph};
 use crate::menu::{CachedMenuSpec, FlatMenuRow, MenuNavState};
 
 /// Renders accessible `role="menu"` inner HTML for a desktop cascading submenu panel (no Back row).
@@ -14,15 +15,69 @@ pub fn render_cascade_panel_html(spec: &CachedMenuSpec, nav: &MenuNavState, out:
 /// Renders accessible `role="menu"` inner HTML for the active panel of `spec` and `nav`.
 pub fn render_menu_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String) {
     if !nav.submenu_path.is_empty() {
-        out.push_str(
-            "<button type=\"button\" class=\"nv-cm-back\" data-nv-cm-back=\"true\" tabindex=\"-1\">\u{2039} Back</button>",
-        );
+        out.push_str("<button type=\"button\" class=\"nv-cm-back\" data-nv-cm-back=\"true\" tabindex=\"-1\">");
+        write_glyph("nv-cm-chev", Some(&CHEVRON_BACK), None, out);
+        write_label(submenu_title(&spec.items, &nav.submenu_path), None, out);
+        out.push_str("</button>");
     } else if !spec.title.is_empty() {
         out.push_str("<div class=\"nv-cm-title\" data-nv-cm-title=\"true\">");
         push_text_escaped(&spec.title, out);
         out.push_str("</div>");
     }
     render_rows_html(spec, nav, out);
+}
+
+fn write_label(title: &str, subtitle: Option<&str>, out: &mut String) {
+    out.push_str("<span class=\"nv-cm-body\"><span class=\"nv-cm-label\">");
+    push_text_escaped(title, out);
+    out.push_str("</span>");
+    if let Some(sub) = subtitle {
+        out.push_str("<span class=\"nv-cm-sub\">");
+        push_text_escaped(sub, out);
+        out.push_str("</span>");
+    }
+    out.push_str("</span>");
+}
+
+/// Leading cells every full-width row of a panel reserves, so labels line up only as far in as
+/// the panel needs.
+#[derive(Clone, Copy, Default)]
+struct LeadingCells {
+    check: bool,
+    icon: bool,
+}
+
+impl LeadingCells {
+    fn of(rows: &[FlatMenuRow<'_>]) -> Self {
+        let mut cells = Self::default();
+        for row in rows {
+            match row {
+                FlatMenuRow::Action { icon, state, single_selection, element_size, .. }
+                    if !matches!(element_size, MenuElementSize::Small | MenuElementSize::Medium) =>
+                {
+                    cells.check |= *single_selection || *state != MenuItemState::Off;
+                    cells.icon |= icon.is_some();
+                }
+                FlatMenuRow::SubmenuTrigger { icon, .. } => cells.icon |= icon.is_some(),
+                _ => {}
+            }
+        }
+        cells
+    }
+
+    fn write(self, state: MenuItemState, icon: Option<&str>, icon_color: Option<u32>, out: &mut String) {
+        if self.check {
+            let mark = match state {
+                MenuItemState::On => Some(&CHECK),
+                MenuItemState::Mixed => Some(&MIXED),
+                MenuItemState::Off => None,
+            };
+            write_glyph("nv-cm-check", mark, None, out);
+        }
+        if self.icon {
+            render_icon_html(icon.unwrap_or_default(), icon_color, out);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -34,6 +89,7 @@ fn write_action_attrs(
     state: MenuItemState,
     single_selection: bool,
     compact: bool,
+    icon_only_label: Option<&str>,
     out: &mut String,
 ) {
     let is_check = single_selection || state != MenuItemState::Off;
@@ -59,6 +115,10 @@ fn write_action_attrs(
         };
         write_attr("aria-checked", checked, out);
     }
+    if let Some(label) = icon_only_label {
+        write_attr("aria-label", label, out);
+        write_attr("title", label, out);
+    }
     if attributes.is_destructive() {
         write_attr("data-destructive", "true", out);
     }
@@ -72,10 +132,29 @@ fn write_action_attrs(
     out.push('>');
 }
 
+/// Returns `true` when `rows[idx]` is a section header immediately preceding a `Small` compact
+/// horizontal action strip (suppressed so the action bar sits cleanly below the menu title).
+#[inline]
+pub(crate) fn is_suppressed_small_header(rows: &[FlatMenuRow<'_>], idx: usize) -> bool {
+    matches!(rows.get(idx), Some(FlatMenuRow::Header(_)))
+        && matches!(
+            rows.get(idx + 1),
+            Some(FlatMenuRow::Action {
+                element_size: MenuElementSize::Small,
+                ..
+            })
+        )
+}
+
 fn render_rows_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String) {
     let rows = nav.active_rows(spec);
+    let cells = LeadingCells::of(&rows);
     let mut idx = 0usize;
     while idx < rows.len() {
+        if is_suppressed_small_header(&rows, idx) {
+            idx += 1;
+            continue;
+        }
         if let FlatMenuRow::Action {
             element_size: sz @ (MenuElementSize::Small | MenuElementSize::Medium),
             ..
@@ -97,7 +176,6 @@ fn render_rows_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String)
                     title,
                     icon,
                     icon_color,
-                    icon_rendering,
                     attributes,
                     state,
                     single_selection,
@@ -111,18 +189,19 @@ fn render_rows_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String)
                     break;
                 }
                 let tab = if nav.focused_index == Some(idx) { "0" } else { "-1" };
-                write_action_attrs(id, idx, tab, attributes, state, single_selection, true, out);
-                if state != MenuItemState::Off {
-                    out.push_str("<span class=\"nv-cm-check-badge\" aria-hidden=\"true\">");
-                    out.push(if state == MenuItemState::On { '\u{2713}' } else { '\u{2212}' });
+                let icon_only = sz == MenuElementSize::Small && icon.is_some();
+                write_action_attrs(
+                    id, idx, tab, attributes, state, single_selection, true, icon_only.then_some(title), out,
+                );
+                if let Some(ic) = icon {
+                    render_icon_html(ic, icon_color, out);
+                }
+                if !icon_only {
+                    out.push_str("<span class=\"nv-cm-label\">");
+                    push_text_escaped(title, out);
                     out.push_str("</span>");
                 }
-                if let Some(ic) = icon {
-                    render_icon_html(ic, icon_color, icon_rendering, out);
-                }
-                out.push_str("<span class=\"nv-cm-label\">");
-                push_text_escaped(title, out);
-                out.push_str("</span></button>");
+                out.push_str("</button>");
                 idx += 1;
             }
             out.push_str("</div>");
@@ -141,9 +220,9 @@ fn render_rows_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String)
                 out.push_str("<div class=\"nv-cm-sep\" role=\"separator\"></div>");
             }
             FlatMenuRow::Deferred { deferred_id } => {
-                out.push_str("<div class=\"nv-cm-item nv-cm-loading\" role=\"menuitem\" aria-disabled=\"true\"");
+                out.push_str("<div class=\"nv-cm-item nv-cm-loading\" role=\"menuitem\" aria-disabled=\"true\" aria-busy=\"true\"");
                 write_attr("data-nv-cm-deferred", &deferred_id.to_string(), out);
-                out.push_str(">Loading\u{2026}</div>");
+                out.push_str("><span class=\"nv-cm-spinner\"></span></div>");
             }
             FlatMenuRow::Action {
                 id,
@@ -151,34 +230,14 @@ fn render_rows_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String)
                 subtitle,
                 icon,
                 icon_color,
-                icon_rendering,
                 attributes,
                 state,
                 single_selection,
                 ..
             } => {
-                write_action_attrs(id, idx, tab, attributes, state, single_selection, false, out);
-                out.push_str("<span class=\"nv-cm-check\" aria-hidden=\"true\">");
-                match state {
-                    MenuItemState::On => out.push('\u{2713}'),
-                    MenuItemState::Mixed => out.push('\u{2212}'),
-                    MenuItemState::Off => {}
-                }
-                out.push_str("</span>");
-
-                out.push_str("<span class=\"nv-cm-body\"><span class=\"nv-cm-label\">");
-                push_text_escaped(title, out);
-                out.push_str("</span>");
-                if let Some(sub) = subtitle {
-                    out.push_str("<span class=\"nv-cm-sub\">");
-                    push_text_escaped(sub, out);
-                    out.push_str("</span>");
-                }
-                out.push_str("</span>");
-
-                if let Some(ic) = icon {
-                    render_icon_html(ic, icon_color, icon_rendering, out);
-                }
+                write_action_attrs(id, idx, tab, attributes, state, single_selection, false, None, out);
+                cells.write(state, icon, icon_color, out);
+                write_label(title, subtitle, out);
                 out.push_str("</button>");
             }
             FlatMenuRow::SubmenuTrigger {
@@ -187,7 +246,6 @@ fn render_rows_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String)
                 subtitle,
                 icon,
                 icon_color,
-                icon_rendering,
                 options,
                 ..
             } => {
@@ -200,22 +258,50 @@ fn render_rows_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String)
                 }
                 out.push('>');
 
-                out.push_str("<span class=\"nv-cm-check\" aria-hidden=\"true\"></span>");
-                out.push_str("<span class=\"nv-cm-body\"><span class=\"nv-cm-label\">");
-                push_text_escaped(title, out);
-                out.push_str("</span>");
-                if let Some(sub) = subtitle {
-                    out.push_str("<span class=\"nv-cm-sub\">");
-                    push_text_escaped(sub, out);
-                    out.push_str("</span>");
-                }
-                out.push_str("</span>");
-                if let Some(ic) = icon {
-                    render_icon_html(ic, icon_color, icon_rendering, out);
-                }
-                out.push_str("<span class=\"nv-cm-chev\" aria-hidden=\"true\">\u{25B8}</span></button>");
+                cells.write(MenuItemState::Off, icon, icon_color, out);
+                write_label(title, subtitle, out);
+                write_glyph("nv-cm-chev", Some(&CHEVRON_FORWARD), None, out);
+                out.push_str("</button>");
             }
         }
         idx += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_context_menu::{
+        ContextMenu, ContextMenuItem, ContextMenuSpec, ContextMenuValue, MenuAction,
+        read_context_menu_spec,
+    };
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+    use super::*;
+
+    #[test]
+    fn labels_reserve_only_the_leading_cells_their_panel_uses() {
+        let spec = |items: Vec<ContextMenuItem>| {
+            let mut store = NodeStore::new();
+            let mut tx = store.tx();
+            let node = tx.create();
+            tx.set_children(NodeId::ROOT, &[node]);
+            ContextMenuValue { spec: Some(ContextMenuSpec::new(items)), ..Default::default() }.write(&mut tx, node);
+            tx.commit_into(&mut ChangeSet::default());
+            let row = store.try_row::<ContextMenu>(node).expect("row");
+            let cached = CachedMenuSpec::from_views(read_context_menu_spec(&store, row.spec()).expect("spec"), None);
+            let mut html = String::new();
+            render_menu_html(&cached, &MenuNavState::open(&cached, false), &mut html);
+            html
+        };
+        let plain = spec(vec![MenuAction::new(1, "Reply").into(), MenuAction::new(2, "Copy").into()]);
+        assert!(!plain.contains("nv-cm-check") && !plain.contains("nv-cm-icon"));
+        let icons = spec(vec![MenuAction::new(1, "Reply").icon("pin").into(), MenuAction::new(2, "Copy").into()]);
+        assert_eq!(icons.matches("nv-cm-icon").count(), 2, "a row without an icon keeps its label aligned");
+        assert_eq!(icons.matches("<svg").count(), 1);
+        let checks = spec(vec![
+            MenuAction::new(1, "Mute").state(MenuItemState::On).into(),
+            MenuAction::new(2, "Copy").into(),
+        ]);
+        assert_eq!(checks.matches("nv-cm-check").count(), 2);
     }
 }

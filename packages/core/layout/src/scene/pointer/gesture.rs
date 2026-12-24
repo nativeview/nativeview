@@ -12,7 +12,8 @@
 //! ([`PointerOutcomeFlags::CONSUMED`]): a scroll drag feeds `apply_scroll_chain` with
 //! `SmoothPixels { Started → Moved → Ended }` and ends with the arena's `VelocityTracker::DRAG`
 //! release velocity (fling, paging, chaining and rubber band come from the
-//! [`ScrollPhysicsEngine`](crate::ScrollPhysicsEngine)); a long press sends `ContextMenu`.
+//! [`ScrollPhysicsEngine`](crate::ScrollPhysicsEngine)); a long press sends `ContextMenu` and goes
+//! on scrubbing the menu it opened (`super::scrub`).
 //! Long-press deadlines run on the frame clock ([`LaidOutScene::tick_gestures`],
 //! [`LaidOutScene::gesture_demand`]).
 
@@ -45,6 +46,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.gesture = settings.resolved();
         self.interaction.pointers_mut().set_limit(self.gesture.max_pointers as usize);
         self.engine_settings(self.gesture);
+    }
+
+    /// Nodes `is_trigger` accepts ask for a context menu on a long press without listening to
+    /// `ContextMenu`: a host that draws the menu of a table row (`nv.context_menu`) itself opens it
+    /// for the event [`Self::tick_gestures`] emits.
+    pub fn set_menu_trigger(&mut self, is_trigger: Option<fn(&NodeStore, NodeId) -> bool>) {
+        self.menu_trigger = is_trigger;
     }
 
     /// The resolved gesture settings in effect.
@@ -111,7 +119,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// The takeover itself: the slot blocked, `:active` dropped, `pointercancel` emitted, the
-    /// installed gesture engine told. Returns the slot as it was.
+    /// installed gesture engine told.
     pub(super) fn cancel_for_takeover(
         &mut self,
         store: &NodeStore,
@@ -119,7 +127,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         out: &mut EventBatchBuf,
         r: &mut PointerResolution,
         by: TakenBy,
-    ) -> Option<nativeview_engine::tracker::PointerSlot> {
+    ) {
         self.notify_takeover(em.key, by);
         r.outcome.insert(PointerOutcomeFlags::CONSUMED);
         let slot = self.interaction.pointer_take_over(em.key);
@@ -127,7 +135,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if let Some(slot) = slot {
             self.emit_cancel(store, em, out, &slot);
         }
-        slot
     }
 
     /// Opens the arena of a primary touch / pen down (see the module docs).
@@ -162,7 +169,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     scroll = Some((rank, touch_action.pan_axes(), two_d));
                 }
             }
-            if menu.is_none() && has_direct_listener(store, cur, InteractionEvent::ContextMenu) {
+            if menu.is_none()
+                && (has_direct_listener(store, cur, InteractionEvent::ContextMenu)
+                    || self.menu_trigger.is_some_and(|is_trigger| is_trigger(store, cur)))
+            {
                 menu = Some((cur, rank));
             }
             match store.parent(cur) {
@@ -249,7 +259,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         p: &PointerProbe,
         r: &mut PointerResolution,
     ) {
-        r.outcome = PointerOutcomeFlags::CONSUMED;
+        r.outcome.insert(PointerOutcomeFlags::CONSUMED);
         let Some(mut a) = self.gestures.get(p.key).copied() else {
             return;
         };
@@ -290,7 +300,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                             extra_emit: em.extra_emit,
                             truncated: em.truncated,
                         };
-                        let _ = self.cancel_for_takeover(store, &next_em, out, r, TakenBy::Core(CoreRecognizer::ScrollDrag));
+                        self.cancel_for_takeover(store, &next_em, out, r, TakenBy::Core(CoreRecognizer::ScrollDrag));
                         if self.gestures.insert_rekeyed(a, next.key, next.last_xy, p.timestamp) {
                             return;
                         }
@@ -371,14 +381,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
             return false;
         };
-        let slot = self.cancel_for_takeover(store, em, out, r, TakenBy::Core(won.kind));
+        self.cancel_for_takeover(store, em, out, r, TakenBy::Core(won.kind));
         let Some(a) = self.gestures.get(em.key).copied() else {
             return true;
         };
         match won.kind {
             CoreRecognizer::ContextMenu => {
-                let target = slot.map_or(won.node, |s| if s.down_target.is_null() { won.node } else { s.down_target });
-                out.push_context_menu(em.surface, target, em.timestamp, em.at[0], em.at[1]);
+                self.push_context_menu(store, out, em.surface, won.node, em.timestamp, em.at);
+                self.begin_held_scrub(store, em, won.node);
             }
             CoreRecognizer::ScrollDrag => {
                 // The content follows the finger from the slop on: the travel inside the slop

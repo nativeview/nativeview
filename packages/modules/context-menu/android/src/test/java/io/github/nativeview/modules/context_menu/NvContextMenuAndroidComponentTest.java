@@ -47,9 +47,9 @@ public final class NvContextMenuAndroidComponentTest {
         final FrameLayout slotContainer = new FrameLayout(context);
         slotContainer.addView(accView);
         final PopupWindow pw = new PopupWindow(slotContainer, 48, 24, false);
-        final NvContextMenuAndroidComponent.MountedAccessory mounted =
-                new NvContextMenuAndroidComponent.MountedAccessory(
-                        pw, slotContainer, accView, originalParent, 1, origLp, View.INVISIBLE, 0.25f, 3f, 4f);
+        final MountedAccessory mounted =
+                new MountedAccessory(
+                        null, 0, pw, slotContainer, accView, originalParent, 1, origLp, View.INVISIBLE, 0.25f, 3f, 4f);
 
         // Normal restore: view is still inside slotContainer -> restored to originalParent.
         mounted.restore();
@@ -65,9 +65,9 @@ public final class NvContextMenuAndroidComponentTest {
         final FrameLayout slotContainer2 = new FrameLayout(context);
         slotContainer2.addView(accView);
         final PopupWindow pw2 = new PopupWindow(slotContainer2, 48, 24, false);
-        final NvContextMenuAndroidComponent.MountedAccessory mounted2 =
-                new NvContextMenuAndroidComponent.MountedAccessory(
-                        pw2, slotContainer2, accView, originalParent, 1, origLp, View.VISIBLE, 1f, 0f, 0f);
+        final MountedAccessory mounted2 =
+                new MountedAccessory(
+                        null, 0, pw2, slotContainer2, accView, originalParent, 1, origLp, View.VISIBLE, 1f, 0f, 0f);
 
         slotContainer2.removeView(accView);
         mounted2.restore();

@@ -25,8 +25,10 @@ public struct EventFlags: OptionSet, Hashable, Sendable {
     public static let rawPointer = EventFlags(rawValue: nvEventFlagRawPointer)
     /// `bytes` holds an `NvPointerExt` record (+ coalesced samples).
     public static let pointerExt = EventFlags(rawValue: nvEventFlagPointerExt)
+    /// A press-drag-release scrub sample (`push_pointer_scrub`).
+    public static let scrub = EventFlags(rawValue: nvEventFlagScrub)
     /// Flags only the pointer builders set.
-    static let pointerBuilderBits: EventFlags = [.targetLocalNorm, .rawPointer, .pointerExt]
+    static let pointerBuilderBits: EventFlags = [.targetLocalNorm, .rawPointer, .pointerExt, .scrub]
 
     private static let internalFramingMask: UInt32 =
         nvEventFlagUtf8Bytes | nvEventFlagInlineKeyUtf8 | nvEventFlagCustomNamed | nvEventFlagKeySplitBytes

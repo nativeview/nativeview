@@ -86,7 +86,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             let (store, backend) = self.replica.store_and_backend_mut();
             backend.tick_gestures(store, self.surface_id, now_ms, &mut events)
         };
-        let _ = self.finalize_input_turn(&mut events, r.changed);
+        let opened = self.open_held_overlay(&mut events);
+        let _ = self.finalize_input_turn(&mut events, r.changed || opened);
         self.event_batch_scratch = events;
     }
 

@@ -36,6 +36,7 @@ if(NOT TARGET nv_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+Session.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+TopLayer.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/PairUrl.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/component/TouchScrubber.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/ViewBase.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/ViewBase+Keyboard.mm"
   )

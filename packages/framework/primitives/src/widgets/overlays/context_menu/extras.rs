@@ -1,6 +1,7 @@
 //! Preview, interactive accessory, and deferred async menu components for [`super`] (`context_menu`).
 
-use nativeview_abi::NodeId;
+use nativeview_abi::{InteractionEvent, NodeId};
+use nativeview_context_menu::policy::menu_backdrop_color;
 use nativeview_context_menu::{
     AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition, ContextMenuItem,
     PreviewSize,
@@ -9,13 +10,13 @@ use nativeview_reactive::{create_effect, on_cleanup, try_use_context, untrack, C
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{Overflow, Overlay, OverlayLayer, PointerEvents};
 use nativeview_view::{
-    component, table_effect, use_node_rect, use_node_ref, AnyView, ChildrenFn, ModifierList, Node,
+    component, table_effect, use_node_rect, use_node_ref, use_theme_values, AnyView, ChildrenFn, ModifierList, Node,
     OptProp, Prop, Show, View,
 };
 
 use crate::overlay::{overlay_modifiers, with_overlay_close};
 
-use super::state::{ContextMenuContext, DeferredState, RegisteredAccessory, RegisteredPreview};
+use super::state::{ContextMenuContext, DeferredState, MenuLevelContext, RegisteredAccessory, RegisteredPreview};
 use super::view::popover_semantics_modifier;
 
 fn offscreen_native_style(base: TypedStyle) -> TypedStyle {
@@ -78,12 +79,12 @@ pub(super) fn build_overlay_shell_mods(
 /// top-layer `Overlay(Menu, LIGHT_DISMISS)` + `popover="auto"` stack container so clicks inside
 /// interactive `Accessory` / `Preview` slots never light-dismiss the menu and all pieces share the
 /// top layer.
-pub(super) fn wrap_custom_stack(c: &ContextMenuContext, menu_view: AnyView) -> AnyView {
+pub(super) fn wrap_custom_stack(c: &ContextMenuContext, level: &MenuLevelContext, menu_view: AnyView) -> AnyView {
     let (ov_mods, open_copy, on_close) = build_overlay_shell_mods(c);
-    let preview_view = untrack(|| c.preview_slot.get()).map(|pv| render_custom_preview(c, &pv));
+    let preview_view = untrack(|| c.lifts_preview().then(|| c.preview_slot.get()).flatten()).map(|pv| render_custom_preview(c, &pv));
     let acc_views: Vec<AnyView> = untrack(|| c.accessories.get())
         .iter()
-        .map(|acc| render_custom_accessory(c, acc))
+        .map(|acc| render_custom_accessory(c, level, acc))
         .collect();
     let mut stack = Node::new()
         .data_slot("context-menu-stack")
@@ -98,7 +99,7 @@ pub(super) fn wrap_custom_stack(c: &ContextMenuContext, menu_view: AnyView) -> A
                 .pointer_events_none(),
         )
         .with(ov_mods);
-    stack = with_overlay_close(stack, open_copy, on_close);
+    stack = with_overlay_close(stack, open_copy, on_close).child(backdrop(c));
     if let Some(pv) = preview_view {
         stack = stack.child(pv);
     }
@@ -106,6 +107,26 @@ pub(super) fn wrap_custom_stack(c: &ContextMenuContext, menu_view: AnyView) -> A
         stack = stack.child(av);
     }
     AnyView::new(stack.child(menu_view))
+}
+
+/// The layer behind the stack. It dims the page under a lifted preview and lets every pointer
+/// through, so a tap on it is a tap outside the menu.
+fn backdrop(c: &ContextMenuContext) -> AnyView {
+    let c_style = c.clone();
+    AnyView::new(Node::new().data_slot("context-menu-backdrop").node_ref(c.backdrop_node).style(move || {
+        let st = TypedStyle::new()
+            .position_fixed()
+            .inset_left_px(0.0)
+            .inset_top_px(0.0)
+            .inset_right_px(0.0)
+            .inset_bottom_px(0.0)
+            .pointer_events_none();
+        if c_style.lifts_preview() {
+            st.bg(menu_backdrop_color(use_theme_values().is_dark).into())
+        } else {
+            st
+        }
+    }))
 }
 
 /// Renders the registered [`Preview`] inside `Content`'s Custom-mode top-layer stack container so
@@ -144,6 +165,7 @@ fn render_custom_preview(
 /// Renders one registered [`Accessory`] inside `Content`'s Custom-mode top-layer stack container.
 fn render_custom_accessory(
     ctx: &ContextMenuContext,
+    level: &MenuLevelContext,
     acc: &RegisteredAccessory,
 ) -> AnyView {
     let ctx_style = ctx.clone();
@@ -153,9 +175,12 @@ fn render_custom_accessory(
     let edge_copy = acc.edge;
     let alignment_copy = acc.alignment;
     let key = acc.key;
+    let level = level.clone();
     AnyView::new(
         Node::new()
             .data_slot("context-menu-accessory")
+            // One highlight at a time: a row the keyboard or an earlier pointer left it on.
+            .on_pointer(InteractionEvent::PointerEnter, move |_| level.leave_rows())
             .node_ref(acc.node_ref)
             .class(move || class_copy.get())
             .style(move || {

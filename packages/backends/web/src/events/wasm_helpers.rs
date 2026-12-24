@@ -133,6 +133,26 @@ pub fn for_each_owned_ancestor(
     false
 }
 
+const PROJECTED_ACTIVE: &str = "data-nv-active";
+
+/// Applies the `:active` style rules of `target`'s node and its ancestors, taking them from
+/// whatever held them (`None`: from everything under `root`). The browser keeps its own `:active`
+/// on the element a contact went down on; a press-drag-release surface moves it to the element
+/// the contact is over (`[data-nv-active]` in the compiled rules).
+pub fn project_active(root: &web_sys::Element, target: Option<&web_sys::Element>) {
+    let _ = root.remove_attribute(PROJECTED_ACTIVE);
+    if let Ok(held) = root.query_selector_all("[data-nv-active]") {
+        for el in (0..held.length()).filter_map(|i| held.item(i)?.dyn_into::<web_sys::Element>().ok()) {
+            let _ = el.remove_attribute(PROJECTED_ACTIVE);
+        }
+    }
+    if let Some(target) = target {
+        let _ = for_each_owned_ancestor(target, root, |_, node| {
+            let _ = node.set_attribute(PROJECTED_ACTIVE, "");
+        });
+    }
+}
+
 /// RAII guard removing a registered DOM event listener automatically on drop.
 pub struct DomListenerGuard {
     target: web_sys::EventTarget,

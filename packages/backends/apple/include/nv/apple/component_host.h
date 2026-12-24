@@ -110,6 +110,17 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 /// Applies one `NV_HOT_PATCH` hot patch; `YES` when it changed the app (or was queued during reconcile).
 - (BOOL)applyHotPatch:(NSData *)patch;
 - (void)dispatchPressOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y;
+/// Feeds one sample of the pointer that opened a menu, and still holds it, to the core scrub state
+/// machine (`NV_EVENT_FLAG_SCRUB`): `POINTER_DOWN` starts where it rests, `POINTER_MOVE` highlights
+/// `nodeId` (0: over nothing), `POINTER_UP` activates it, `POINTER_CANCEL` ends. `point` may use any
+/// fixed coordinate space. Returns the `NV_POINTER_OUTCOME_*` bits (their haptics performed);
+/// 0 for a sample that arrives while a frame reconciles, which is delivered on the next turn.
+- (uint32_t)dispatchScrub:(NvInteractionEvent)kind
+                    nodeId:(uint32_t)nodeId
+                     point:(CGPoint)point
+                 pointerId:(uint32_t)pointerId
+               pointerType:(uint8_t)pointerType
+                 timestamp:(NSTimeInterval)timestamp;
 - (BOOL)consumeRawPointerRelease;
 - (void)dispatchFocusOnNodeId:(uint32_t)nodeId focused:(BOOL)focused;
 /// Dispatches a non-bubbling (`NV_EVENT_FLAG_NO_BUBBLE`) custom event (e.g. `"close"`).

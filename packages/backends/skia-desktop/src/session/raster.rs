@@ -162,9 +162,8 @@ impl<A: DesktopApp> DesktopSession<A> {
     ) -> R {
         self.prepare_debug_overlays();
         if let Some(ov) = self.transient_overlay.as_mut() {
-            let store = self.replica.store();
             let default_is_dark = self.clear_color.r < 96 && self.clear_color.g < 96 && self.clear_color.b < 96;
-            ov.prepare_paint(store, default_is_dark);
+            ov.prepare_paint(self.replica.backend(), self.replica.store(), default_is_dark);
         }
         let hud = self.show_hud.then_some(self.status_banner.as_deref()).flatten();
         let mut layers: [&dyn PaintLayer; 3] = [&(); 3];

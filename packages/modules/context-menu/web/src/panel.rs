@@ -82,6 +82,10 @@ impl MenuNavState {
         }
         let mut idx = 0usize;
         while idx < rows.len() {
+            if crate::html::is_suppressed_small_header(&rows, idx) {
+                idx += 1;
+                continue;
+            }
             if let FlatMenuRow::Action {
                 element_size: sz @ (MenuElementSize::Small | MenuElementSize::Medium),
                 ..

@@ -378,11 +378,7 @@ bool QtHost::dispatch(const NvEvent& ev) {
 }
 
 bool QtHost::dispatch(NvEventBatch batch) {
-  if (syncing_) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch(batch);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
+  return dispatch_synced([&](host::HostSession& s) { return s.dispatch(batch); });
 }
 
 bool QtHost::simulate_press(uint32_t node_id, float x, float y) {
@@ -399,11 +395,7 @@ bool QtHost::dispatch_custom(uint32_t node_id, std::string_view name, std::span<
 
 bool QtHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id,
                                        std::string_view text, uint32_t flags, std::array<uint32_t, 6> words) {
-  if (syncing_) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_table_event_text(table, node_id, event_id, text, flags, words);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
+  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_table_event_text(table, node_id, event_id, text, flags, words); });
 }
 
 bool QtHost::dispatch_focus(uint32_t node_id, bool focused) {
@@ -412,11 +404,7 @@ bool QtHost::dispatch_focus(uint32_t node_id, bool focused) {
 
 bool QtHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
                           uint32_t flags, uint32_t key_code) {
-  if (syncing_) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_key(node_id, kind, key, code, flags, key_code);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
+  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_key(node_id, kind, key, code, flags, key_code); });
 }
 
 bool QtHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width,
@@ -432,12 +420,12 @@ bool QtHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, f
 
 uint32_t QtHost::dispatch_pointer_raw(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
                                       uint8_t pointer_type, uint8_t button, uint16_t buttons, uint64_t timestamp_us) {
-  if (syncing_) return 0u;
-  const auto alive = alive_;
-  const uint32_t outcome =
-      session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, nullptr, timestamp_us);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return outcome;
+  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, nullptr, timestamp_us); });
+}
+
+uint32_t QtHost::dispatch_pointer_scrub(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
+                                        uint8_t pointer_type, uint32_t node) {
+  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_pointer_scrub(kind, x, y, pointer_id, pointer_type, node); });
 }
 
 bool QtHost::dispatch_wheel(uint32_t node_id, float dx, float dy, uint32_t flags, uint64_t timestamp_us) {

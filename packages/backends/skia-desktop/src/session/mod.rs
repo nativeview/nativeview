@@ -103,6 +103,8 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) debug_overlay: Box<dyn DebugOverlayHost>,
     pub(crate) transient_overlay: Option<Box<dyn TransientOverlayHost>>,
     pub(crate) transient_overlay_suppress_up: bool,
+    /// The touch contact the open overlay took on its down: the scene never hears of it.
+    pub(crate) transient_overlay_touch: Option<u32>,
     #[cfg(feature = "devtools")]
     pub(crate) devtools: nativeview_layout::DevToolsAgent,
     pub(crate) picker_suppress_up: bool,
@@ -200,18 +202,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(session)
     }
 
-    /// Records the [`LayoutEngineChoice`] associated with this session's replica.
-    pub fn with_layout_choice(mut self, layout_choice: LayoutEngineChoice) -> Self {
-        self.layout_choice = layout_choice;
-        self
-    }
-
     /// Attaches `bridge` (overlay, text exchange, and host-bridge slot) without re-running
     /// [`DesktopHostBridge::configure_backend`] — for replicas already configured via
     /// [`new_shell_skia_replica_with_bridge`] or [`prewarm_frame0_into_replica`].
     pub fn attach_configured_host_bridge(&mut self, bridge: Arc<dyn DesktopHostBridge>) {
         self.debug_overlay = bridge.create_debug_overlay();
-        self.transient_overlay = bridge.create_transient_overlay(self.replica.backend_mut());
+        let overlay = bridge.create_transient_overlay(self.replica.backend_mut());
+        self.set_transient_overlay(overlay);
         self.text_exchange = bridge.create_text_exchange();
         self.host_bridge = Some(bridge);
     }
@@ -281,6 +278,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             debug_overlay: Box::new(NoopDebugOverlay),
             transient_overlay: None,
             transient_overlay_suppress_up: false,
+            transient_overlay_touch: None,
             #[cfg(feature = "devtools")]
             devtools: nativeview_layout::DevToolsAgent::new(),
             picker_suppress_up: false,

@@ -175,7 +175,6 @@ pub const NEAR_DUP_RUST_ALLOWLIST: &[super::Pair] = &[
     ("packages/modules/clipboard/example/src/web_mount.rs::mount_clipboard_showcase", "packages/modules/share/example/src/web_mount.rs::mount_share_showcase"),
     ("packages/modules/clipboard/example/src/web_mount.rs::mount_clipboard_showcase", "packages/modules/web-auth/example/src/mount.rs::mount_web_auth_showcase"),
     ("packages/modules/context-menu/skia/src/lib.rs::ContextMenuSkiaSystem::handle_key", "packages/modules/context-menu/skia/src/lib.rs::ContextMenuSkiaSystem::handle_pointer_down"),
-    ("packages/modules/context-menu/web/src/wasm_triggers.rs::hide_top_layer", "packages/modules/context-menu/web/src/wasm_triggers.rs::show_top_layer"),
     ("packages/modules/date-picker/skia/src/lib.rs::DatePickerSkiaSystem::paint", "packages/modules/time-picker/skia/src/lib.rs::TimePickerSkiaSystem::paint"),
     ("packages/modules/date-picker/src/types.rs::days_from_civil", "packages/modules/date-picker/tui/src/calendar.rs::iso_weekday"),
     ("packages/modules/date-text/example/src/main.rs::run", "packages/modules/shader/example/src/main.rs::run"),

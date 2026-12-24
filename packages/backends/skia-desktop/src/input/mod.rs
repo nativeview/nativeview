@@ -73,8 +73,9 @@ impl<A: DesktopApp> DesktopSession<A> {
     pub(crate) fn finalize_input_turn(
         &mut self,
         events: &mut EventBatchBuf,
-        visual_changed: bool,
+        mut visual_changed: bool,
     ) -> Result<bool, DesktopHostError> {
+        visual_changed |= self.end_closed_overlay_scrub(events);
         if events.is_empty() && !visual_changed {
             return Ok(false);
         }

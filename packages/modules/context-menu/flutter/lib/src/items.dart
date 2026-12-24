@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:nativeview_context_menu_dart/nativeview_context_menu_dart.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
+import 'scrub_targets.dart';
+
 /// Resolves the tinted icon [Color] for [item], unpacking engine `Rgba` (`r | g<<8 | b<<16 | a<<24`).
 Color? nvResolveMenuIconColor(NvContextMenuItem item, Color destructiveColor) {
   if (item.iconColor != null) return nvColor(item.iconColor!);
@@ -157,10 +159,13 @@ final class _NvCompactActionGroupEntryState extends State<NvCompactActionGroupEn
     if (disabled) {
       body = Opacity(opacity: nvContextMenuDisabledAlpha, child: body);
     }
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: disabled ? null : () => Navigator.pop(context, action),
-      child: body,
+    final radius = BorderRadius.circular(8);
+    if (disabled) return InkWell(borderRadius: radius, child: body);
+    void choose() => Navigator.pop(context, action);
+    return NvScrubRowTarget(
+      onActivate: choose,
+      borderRadius: radius,
+      child: InkWell(borderRadius: radius, onTap: choose, child: body),
     );
   }
 }
@@ -237,7 +242,7 @@ void nvBuildPopupMenuEntries({
       };
       final hasState = it.state != NvMenuItemState.off;
       entries.add(
-        PopupMenuItem<Object>(
+        NvPopupMenuItem(
           value: it,
           enabled: !it.isDisabled,
           child: Row(
@@ -302,7 +307,7 @@ void nvBuildPopupMenuEntries({
         final iconColor = nvResolveMenuIconColor(it, destructiveColor);
         final iconData = nvResolveMenuIconData(it.icon);
         entries.add(
-          PopupMenuItem<Object>(
+          NvPopupMenuItem(
             value: it,
             child: Row(
               children: <Widget>[

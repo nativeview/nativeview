@@ -15,6 +15,8 @@ using nv::context_menu::apple::restore_ui_view_record;
 using nv::context_menu::apple::uikit_animate_accessories_in;
 using nv::context_menu::apple::uikit_animate_accessories_out;
 using nv::context_menu::apple::uikit_color_from_rgba;
+using nv::context_menu::apple::uikit_make_targeted_preview;
+using nv::context_menu::apple::uikit_mount_accessory_slots;
 using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
 
 @implementation NvIOSContextMenuDelegate {
@@ -34,6 +36,12 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
     _nodeId = nodeId;
     _interactive = YES;
     _pendingDeferred = [NSMutableDictionary dictionary];
+    _touchScrubber = [[NvAppleTouchScrubber alloc] initWithHost:host];
+    __weak NvIOSContextMenuDelegate *weakSelf = self;
+    _touchScrubber.nodeUnderTouch = ^uint32_t(UITouch *touch) {
+      return [weakSelf _accessoryNodeUnderTouch:touch];
+    };
+    _touchScrubber.onEnd = ^{ [weakSelf _settleAccessories]; };
     previewToken_ = 0u;
     presentationToken_ = 0u;
     lastDismissRevision_ = 0u;
@@ -58,6 +66,7 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
 }
 
 - (void)_restoreAccessoriesNow {
+  [_touchScrubber cancelScrub];
   NvAppleComponentHost *host = self.host;
   // Restore in reverse order so original sibling indices remain exact.
   for (auto it = mountedAccessories_.rbegin(); it != mountedAccessories_.rend(); ++it) {
@@ -108,6 +117,41 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
     [win bringSubviewToFront:overlay];
   }
   layout_uikit_mounted_accessories(mountedAccessories_, spec_, win, anchor, activePreviewController_);
+  [_touchScrubber resample];
+}
+
+/// UIKit leans the lifted preview towards the dragging finger and lets it spring back on release,
+/// without a layout pass: the accessories spring back with it.
+- (void)_settleAccessories {
+  if (isDismissing_ || mountedAccessories_.empty()) return;
+  __weak NvIOSContextMenuDelegate *weakSelf = self;
+  const uint64_t token = presentationToken_;
+  // After UIKit handled the same touch.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NvIOSContextMenuDelegate *s = weakSelf;
+    if (s == nil || s->isDismissing_ || UIAccessibilityIsReduceMotionEnabled()) {
+      [s _relayoutAccessoriesIfToken:token];
+      return;
+    }
+    [UIView animateWithDuration:0.4
+                          delay:0.0
+         usingSpringWithDamping:0.8
+          initialSpringVelocity:0.0
+                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{ [weakSelf _relayoutAccessoriesIfToken:token]; }
+                     completion:nil];
+  });
+}
+
+- (uint32_t)_accessoryNodeUnderTouch:(UITouch *)touch {
+  if (isDismissing_) return 0u;
+  for (auto it = mountedAccessories_.rbegin(); it != mountedAccessories_.rend(); ++it) {
+    UIView *slot = it->accessory.interactive ? it->slot_view : nil;
+    if (slot.window == nil) continue;
+    const uint32_t node = nv::apple::scrub_target_in_view(slot, [touch locationInView:slot], self.host);
+    if (node != 0u) return node;
+  }
+  return 0u;
 }
 
 - (void)syncMountedSurfaceBounds {
@@ -157,6 +201,7 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
   isDismissing_ = YES;
   [self dismissActiveMenu];
   [self _restoreAllNow];
+  [_touchScrubber.view removeGestureRecognizer:_touchScrubber];
   _host = nil;
   _interaction = nil;
   _nodeId = 0u;
@@ -462,21 +507,7 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
 }
 
 - (nullable UITargetedPreview *)_targetedPreviewForInteraction:(UIContextMenuInteraction *)interaction {
-  if (!spec_.preview.has_value()) return nil;
-  const auto &pv = *spec_.preview;
-  if (pv.target_node_id == 0u && pv.border_radius < 0.0f && !pv.background_color.has_value()) return nil;
-  UIView *v = [self _resolvedAnchorViewForInteraction:interaction];
-  if (v == nil || v.window == nil) return nil;
-  UIPreviewParameters *params = [[UIPreviewParameters alloc] init];
-  if (pv.border_radius >= 0.0f) {
-    params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:v.bounds cornerRadius:pv.border_radius];
-  }
-  if (pv.background_color.has_value()) {
-    params.backgroundColor = uikit_color_from_rgba(*pv.background_color);
-  } else if (pv.border_radius >= 0.0f) {
-    params.backgroundColor = [UIColor clearColor];
-  }
-  return [[UITargetedPreview alloc] initWithView:v parameters:params];
+  return uikit_make_targeted_preview(spec_, [self _resolvedAnchorViewForInteraction:interaction]);
 }
 
 - (nullable UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
@@ -509,42 +540,8 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
     overlay.userInteractionEnabled = YES;
     overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
-    std::unordered_set<uint32_t> seenNodes;
-    if (mountedPreview_.has_value()) seenNodes.insert(mountedPreview_->node_id);
-
-    for (const auto &acc : spec_.accessories) {
-      if (acc.node_id == 0u || !seenNodes.insert(acc.node_id).second) continue;
-      UIView *src = [self.host nativeViewForNodeId:acc.node_id];
-      if (src == nil || src == interaction.view ||
-          (interaction.view != nil && [interaction.view isDescendantOfView:src])) {
-        continue;
-      }
-      MountedUiViewRecord rec = capture_ui_view_record(acc.node_id, src);
-      rec.accessory = acc;
-      [self.host setNodeId:acc.node_id externallyHosted:YES];
-      const CGSize sz = nv::context_menu::apple::sanitize_accessory_size(rec.original_frame.size);
-      UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, sz.width, sz.height)];
-      slot.backgroundColor = [UIColor clearColor];
-      slot.opaque = NO;
-      slot.clipsToBounds = NO;
-      slot.userInteractionEnabled = acc.interactive ? YES : NO;
-
-      [src removeFromSuperview];
-      src.transform = CGAffineTransformIdentity;
-      src.frame = slot.bounds;
-      src.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-      src.alpha = 1.0;
-      src.layer.opacity = 1.0f;
-      src.hidden = NO;
-      src.userInteractionEnabled = acc.interactive ? YES : NO;
-      if ([src isKindOfClass:[NvAppleContainerView class]]) {
-        ((NvAppleContainerView *)src).nvPointerEventsNone = acc.interactive ? NO : YES;
-      }
-      [slot addSubview:src];
-      [overlay addSubview:slot];
-      rec.slot_view = slot;
-      mountedAccessories_.push_back(rec);
-    }
+    const uint32_t previewNodeId = mountedPreview_.has_value() ? mountedPreview_->node_id : 0u;
+    uikit_mount_accessory_slots(spec_, self.host, interaction.view, previewNodeId, overlay, mountedAccessories_);
 
     if (!mountedAccessories_.empty()) {
       __weak NvIOSContextMenuDelegate *weakSelf = self;
@@ -578,6 +575,8 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
                      });
     }
   }
+
+  [_touchScrubber beginScrub];
 
   if (animator != nil) {
     __weak NvIOSContextMenuDelegate *weakSelf = self;
@@ -616,6 +615,7 @@ using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_WILL_CLOSE word0:0u hasWord:NO];
   const uint64_t token = presentationToken_;
   isDismissing_ = YES;
+  [_touchScrubber cancelScrub];
   if (animator != nil) {
     __weak NvIOSContextMenuDelegate *weakSelf = self;
     uikit_animate_accessories_out(mountedAccessories_, animator, ^BOOL {

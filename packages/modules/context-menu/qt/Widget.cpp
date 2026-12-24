@@ -8,6 +8,7 @@
 
 #include "Events.hpp"
 #include "Helpers.hpp"
+#include "Scrub.hpp"
 #include <nv/qt/widget.hpp>
 #include <nv/qt_component_helpers.hpp>
 
@@ -172,6 +173,22 @@ void present_widget_accessories(ContextMenuEntry& e, QWidget* anchor, QMenu* men
   }
 }
 
+/// The node of the interactive accessory widget under global point `at` (0: none).
+uint32_t accessory_node_at(const ContextMenuEntry& e, QPoint at) {
+  auto* root = qobject_cast<nv::qt::NvQtWidget*>(e.root_widget.data());
+  if (root == nullptr) return 0u;
+  for (auto it = e.active_accessories.rbegin(); it != e.active_accessories.rend(); ++it) {
+    QWidget* popup = it->popup.data();
+    if (popup == nullptr || popup->testAttribute(Qt::WA_TransparentForMouseEvents) || !popup->geometry().contains(at)) {
+      continue;
+    }
+    for (QWidget* w = popup->childAt(popup->mapFromGlobal(at)); w != nullptr && w != popup; w = w->parentWidget()) {
+      if (const uint32_t node = root->nodeIdForNativeWidget(w); node != 0u) return node;
+    }
+  }
+  return 0u;
+}
+
 void teardown_widget_entry(const std::shared_ptr<ContextMenuEntry>& e) noexcept {
   if (!e) return;
   e->host = nullptr;
@@ -287,7 +304,9 @@ class QtWidgetContextMenuComponent final : public QtWidgetNativeViewComponent {
             menu->setAttribute(Qt::WA_DeleteOnClose);
             if (!ep->state.spec.title.empty()) menu->addSection(nv::qt::scene_string(ep->state.spec.title));
             std::unordered_set<uint32_t> visited;
-            populate_qmenu(ep, menu, ep->state.spec.items, true, 0u, visited);
+            // A copy: the app may answer a deferred request synchronously, replacing the spec being read.
+            const std::vector<MenuItem> items = ep->state.spec.items;
+            populate_qmenu(ep, menu, items, true, 0u, visited);
             ep->active_menu = menu;
             QObject::connect(menu, &QMenu::aboutToHide, safe_widget.data(), [weak]() {
               if (const auto locked = weak.lock()) {
@@ -300,6 +319,9 @@ class QtWidgetContextMenuComponent final : public QtWidgetNativeViewComponent {
             const QPoint global_pos = safe_widget->mapToGlobal(pos);
             menu->popup(global_pos);
             present_widget_accessories(*ep, safe_widget.data(), menu, global_pos);
+            new MenuScrub(
+                menu, [weak] { const auto locked = weak.lock(); return locked ? locked->host : nullptr; },
+                [weak](QPoint at) { const auto locked = weak.lock(); return locked ? accessory_node_at(*locked, at) : 0u; });
             dispatch_menu_event(*ep, NV_CONTEXT_MENU_EVENT_DID_OPEN);
           });
       *it.handle = widget;

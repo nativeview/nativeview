@@ -74,6 +74,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     self.surface_id,
                     key.timestamp(),
                     &mut self.close_request_batch,
+                    false,
                 ) {
                     let _ = self
                         .app
@@ -174,6 +175,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 self.pixel_buffer_dirty = true;
             }
         }
+        self.pixel_buffer_dirty |= self.end_closed_overlay_scrub(&mut batch);
         let handled = !batch.is_empty() && self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
         pass + 1 < crate::session::MAX_INGEST_FEEDBACK_PASSES && handled

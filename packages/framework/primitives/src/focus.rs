@@ -406,6 +406,8 @@ pub struct RovingFocus {
     orientation: Orientation,
     direction: LayoutDirection,
     loop_navigation: bool,
+    /// Cleared on purpose ([`Self::clear_active`]): changing the items activates none.
+    cleared: bool,
 }
 
 impl RovingFocus {
@@ -417,6 +419,7 @@ impl RovingFocus {
             orientation,
             direction: LayoutDirection::Ltr,
             loop_navigation: true,
+            cleared: false,
         }
     }
 
@@ -433,6 +436,7 @@ impl RovingFocus {
             orientation,
             direction: LayoutDirection::Ltr,
             loop_navigation: true,
+            cleared: false,
         }
     }
 
@@ -488,13 +492,27 @@ impl RovingFocus {
         self.active_index = prev_id
             .as_deref()
             .and_then(|id| self.items.iter().position(|e| !e.disabled && e.id == id))
-            .or_else(|| self.first_enabled());
+            .or_else(|| self.first_enabled().filter(|_| !self.cleared));
+    }
+
+    /// Activates no entry until the next navigation or activation (the pointer left the item it
+    /// highlighted). The first enabled entry stays the tab stop.
+    pub fn clear_active(&mut self) {
+        self.active_index = None;
+        self.cleared = true;
+    }
+
+    /// Activates the first enabled entry, now or when the first items arrive.
+    pub fn activate_first(&mut self) {
+        self.cleared = false;
+        self.active_index = self.first_enabled();
     }
 
     /// Activates `idx` if it exists and is enabled, returning `Some(idx)` on success.
     pub fn set_active_index(&mut self, idx: usize) -> Option<usize> {
         if self.items.get(idx).is_some_and(|e| !e.disabled) {
             self.active_index = Some(idx);
+            self.cleared = false;
             Some(idx)
         } else {
             None
@@ -504,8 +522,7 @@ impl RovingFocus {
     /// Activates the enabled entry matching `id` and returns its index.
     pub fn set_active_id(&mut self, id: &str) -> Option<usize> {
         let idx = self.items.iter().position(|e| !e.disabled && e.id == id)?;
-        self.active_index = Some(idx);
-        Some(idx)
+        self.set_active_index(idx)
     }
 
     /// Returns the index of the first enabled entry, if any.
@@ -570,10 +587,7 @@ impl RovingFocus {
             (_, "End") => self.last_enabled(),
             _ => return None,
         };
-        if let Some(idx) = next {
-            self.active_index = Some(idx);
-        }
-        next
+        next.and_then(|idx| self.set_active_index(idx))
     }
 
     /// Returns `0` for the active enabled item (or first enabled if unset) and `-1` otherwise.

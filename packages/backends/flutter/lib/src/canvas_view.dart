@@ -17,6 +17,7 @@ import 'canvas_keys.dart';
 import 'canvas_semantics.dart';
 import 'canvas_trackpad.dart';
 import 'canvas_controller.dart';
+import 'pointer_scrub.dart' show nvPointerTypeOf;
 import 'scene_effects.dart';
 import 'scene_painter.dart';
 import 'scene_tree.dart';

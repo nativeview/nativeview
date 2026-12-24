@@ -83,6 +83,7 @@
 
 mod codec;
 mod events;
+pub mod icons;
 pub mod policy;
 mod preview;
 mod session;
@@ -105,7 +106,7 @@ pub use stack::{
     StackRect, compute_menu_stack,
 };
 pub use tree::{
-    MenuNode, MenuRowKind, active_level, active_level_with_size, build_menu_nodes,
+    MenuNode, MenuRowKind, active_level, active_level_with_size, build_menu_nodes, submenu_title,
     find_submenu_children, find_submenu_children_with_size, flatten_menu_level,
     flatten_menu_level_sized,
 };

@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.context_menu.compose
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -255,9 +256,16 @@ private fun CompactActionTile(
     val fg = if (item.isDestructive()) destructiveColor else Color.Unspecified
     val iconTint = resolveItemIconColor(item, destructiveColor)
     val enabled = !item.isDisabled()
+    val scrub = rememberScrubRow(enabled, onClick)
     val tileMod = modifier
+        .then(scrub.modifier)
         .clip(RoundedCornerShape(8.dp))
-        .clickable(enabled = enabled, onClick = onClick)
+        .clickable(
+            interactionSource = scrub.interactions,
+            indication = LocalIndication.current,
+            enabled = enabled,
+            onClick = onClick,
+        )
         .alpha(if (enabled) 1f else ContextMenuModel.disabledAlpha())
         .heightIn(min = if (compact) 44.dp else 48.dp)
         .padding(horizontal = 6.dp, vertical = 6.dp)
@@ -357,7 +365,10 @@ private fun RenderSingleMenuItem(
                 }
                 val trailing: (@Composable () -> Unit)? =
                     if (hasState && hasIcon) ({ MenuItemIcon(iconName = item.icon, tint = iconTint) }) else null
+                val scrub = rememberScrubRow(!item.isDisabled()) { onAction(item) }
                 DropdownMenuItem(
+                    modifier = scrub.modifier,
+                    interactionSource = scrub.interactions,
                     text = {
                         Column {
                             Text(item.title, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -413,7 +424,10 @@ private fun RenderSingleMenuItem(
             } else {
                 val fg = if (item.isDestructive()) destructiveColor else Color.Unspecified
                 val iconTint = resolveItemIconColor(item, destructiveColor)
+                val scrub = rememberScrubRow(enabled = true) { onEnterSubmenu(item.id) }
                 DropdownMenuItem(
+                    modifier = scrub.modifier,
+                    interactionSource = scrub.interactions,
                     text = { Text(item.title, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = if (item.icon.isNotEmpty()) ({ MenuItemIcon(item.icon, iconTint) }) else null,
                     trailingIcon = { Text("\u25B8", color = fg) },
