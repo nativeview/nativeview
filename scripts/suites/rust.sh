@@ -104,7 +104,9 @@ suite_rust_workspace() {
 # The packages cargo could not compile, from its output on stdin, one per line.
 uncompiled_packages() {
   local esc=$'\033'
-  sed "s/${esc}\[[0-9;]*m//g" | sed -nE 's/^error: could not compile `([^`]+)`.*/\1/p' | sort -u
+  sed "s/${esc}\[[0-9;]*m//g" |
+    sed -nE -e 's/^error: could not compile `([^`]+)`.*/\1/p' \
+      -e 's/^error: failed to run custom build command for `([^ `]+) .*/\1/p' | sort -u
 }
 
 # Tests the workspace; arguments are extra cargo options. Cargo runs no test at all while one target
