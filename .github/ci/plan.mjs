@@ -4,8 +4,11 @@
 import { readFileSync } from "node:fs";
 
 const LINUX = "ubuntu-latest";
-// Not macos-15: its runners were not assigned within the 15 minutes GitHub waits (22-24 December 2026).
-const MACOS = "macos-26";
+// GitHub cancels a job that got no runner within 15 minutes. The arm64 pool often has none during US
+// working hours (all jobs of 24 December 2026, on macos-15 and macos-26), the Intel pool does.
+const MACOS = "macos-15-intel";
+// The iOS simulator slices the suites build are arm64 only.
+const MACOS_ARM = "macos-26";
 const WINDOWS = "windows-latest";
 
 const JOBS = [
@@ -23,7 +26,7 @@ const JOBS = [
   { id: "windows-host", os: WINDOWS, suites: "windows,native-modules", setup: "" },
   { id: "android", os: LINUX, suites: "android", setup: "java android" },
   { id: "macos-host", os: MACOS, suites: "macos,native-modules,os-modules", setup: "" },
-  { id: "ios-swift", os: MACOS, suites: "ios,host-swift,swiftui", setup: "" },
+  { id: "ios-swift", os: MACOS_ARM, suites: "ios,host-swift,swiftui", setup: "" },
   { id: "flutter", os: MACOS, suites: "flutter", setup: "flutter" },
 ];
 
