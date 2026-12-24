@@ -13,7 +13,7 @@ pub const UI_BYPASSES_PRIMITIVES_ALLOWLIST: &[(&str, &str)] = &[
     ("packages/framework/ui/src/components/inputs/forms.rs", "switch"),
     ("packages/framework/ui/src/components/inputs/radio.rs", "radio_group"),
     ("packages/framework/ui/src/components/inputs/range_slider.rs", "slider"),
-    ("packages/framework/ui/src/components/inputs/slider.rs", "slider"),
+    ("packages/framework/ui/src/components/inputs/slider/mod.rs", "slider"),
     ("packages/framework/ui/src/components/layout/collapsible.rs", "collapsible"),
     ("packages/framework/ui/src/components/layout/disclosure.rs", "accordion"),
     ("packages/framework/ui/src/components/layout/tabs.rs", "tabs"),

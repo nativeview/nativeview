@@ -44,7 +44,7 @@ const TOOLTIP_CONSUMERS: &[&str] = &[
     "selection/native_segmented_control.rs",
     "selection/native_select.rs",
     "selection/select.rs",
-    "inputs/slider.rs",
+    "inputs/slider/mod.rs",
     "inputs/range_slider.rs",
 ];
 
@@ -601,7 +601,7 @@ pub fn LeakyViewControl() -> impl View {
 
     #[test]
     fn draft_scan_covers_view_macro_signal_update_and_use_form_value() {
-        let rel = "packages/framework/ui/src/components/inputs/slider.rs";
+        let rel = "packages/framework/ui/src/components/inputs/slider/mod.rs";
         let bad_view = "let form_ctrl = use_form_context();\nform_ctrl.update(|c| { c.register_text_field(n, v); c.set_value(n, v); });\n";
         let mut out = Vec::new();
         scan_form_draft_writes(rel, bad_view, &mut out);

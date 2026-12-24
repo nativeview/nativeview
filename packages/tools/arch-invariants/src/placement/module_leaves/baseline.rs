@@ -222,7 +222,7 @@ pub const MODULE_FOREIGN_LEAF_LOC_CEILINGS: &[ModuleForeignLeafCeiling] = &[
     ("select", "windows", 606),
     ("shader", "android", 2542),
     ("shader", "apple", 2679),
-    ("shader", "compose", 416),
+    ("shader", "compose", 326),
     ("shader", "cxx", 1961),
     ("shader", "dart", 1363),
     ("shader", "flutter", 1232),
