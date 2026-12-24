@@ -149,7 +149,7 @@ impl Editor {
                 };
                 write(tx, edit, &mut first, &suggested)?;
             }
-            first.ok_or(EditorError::UnknownSuggestion)
+            first.ok_or(EditorError::NothingToInsert)
         })
     }
 
@@ -244,6 +244,7 @@ fn check(schema: &Schema, tx: &Transaction<'_>, edit: &Edit) -> Result<(), Edito
     };
     match edit {
         Edit::Rewrite { .. } => Ok(()),
+        Edit::Insert { blocks, .. } if blocks.is_empty() => Err(EditorError::NothingToInsert),
         Edit::Insert { after, .. } => after.map_or(Ok(()), |id| find(tx, id).map(drop)),
         Edit::Remove { block } => {
             let block = &tx.structure.blocks[find(tx, *block)?];

@@ -71,7 +71,7 @@ pub fn seen(desk: &Desk, who: usize) -> Vec<String> {
     let blocks = desk.blocks(who);
     blocks
         .iter()
-        .map(|b| show(b.text_with_versions(doc)))
+        .map(|b| show(b.text_with_versions(doc).0))
         .collect()
 }
 
@@ -547,4 +547,24 @@ fn an_empty_block_can_be_filled_by_a_rewrite() {
     desk.sync();
     desk.check();
     assert_eq!(desk.texts(0), ["a", "", "z"]);
+}
+
+/// B has deleted part of the passage that A replaced. Whoever joins now cannot know the deleted
+/// words, and is told that something is missing.
+#[test]
+fn versions_say_when_words_are_missing() {
+    let mut desk = Desk::with(2, &[SENTENCE]);
+    rewrite(&mut desk, 0, "14", "30");
+    type_behind(&mut desk, 1, "14", "0");
+    desk.sync();
+    desk.join_late();
+    let read = |who: usize| {
+        let doc = desk.client(who).doc();
+        desk.blocks(who)[0].text_with_versions(doc)
+    };
+    assert_eq!(
+        read(0),
+        ("Payment is due within {30|140} days.".into(), true)
+    );
+    assert!(!read(2).1, "{:?}", read(2));
 }

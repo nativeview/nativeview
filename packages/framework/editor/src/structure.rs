@@ -72,12 +72,15 @@ impl Block {
         self.segments.iter().map(|s| s.text(doc)).collect()
     }
 
-    /// Its text with all versions of every open passage: `within {30|7 working} days`.
-    pub fn text_with_versions(&self, doc: &SyncDoc) -> String {
-        let mut out = String::new();
+    /// Its text with all versions of every open passage, `within {30|7 working} days`, and whether
+    /// that is all of it ([`crate::Version::text`]).
+    pub fn text_with_versions(&self, doc: &SyncDoc) -> (String, bool) {
+        let (mut out, mut complete) = (String::new(), true);
         for ix in 0..=self.segments.len() {
             for open in self.open.iter().filter(|open| open.at == ix) {
-                let versions: Vec<String> = open.versions.iter().map(|v| v.text(doc).0).collect();
+                let texts = open.versions.iter().map(|v| v.text(doc));
+                let (versions, known): (Vec<String>, Vec<bool>) = texts.unzip();
+                complete &= !known.contains(&false);
                 out.push('{');
                 out.push_str(&versions.join("|"));
                 out.push('}');
@@ -86,7 +89,7 @@ impl Block {
                 out.push_str(segment.text(doc));
             }
         }
-        out
+        (out, complete)
     }
 
     /// Where the formatting `kind` covers characters its author wrote, in offsets of the block.
@@ -325,6 +328,7 @@ impl Structure {
         voices: &HashMap<Id, Vec<(Order, &Change)>>,
     ) {
         let mut at: HashMap<Id, usize> = HashMap::new();
+        let mut at_part: HashMap<Id, u32> = HashMap::new();
         for ((_, id), entry) in logged {
             let Some(suggested) = entry.suggested else {
                 continue;
@@ -338,10 +342,9 @@ impl Structure {
                 self.suggestions.len() - 1
             });
             let text = StateKey(log::text_of_entry(source.key, *id));
-            let known = self.suggestions[ix].parts.len();
-            let part = suggested.part as usize;
-            if part < known {
-                let part = &mut self.suggestions[ix].parts[part];
+            // The entries of a part follow each other. An earlier part can be missing.
+            let part = self.suggestions[ix].parts.last_mut();
+            if let Some(part) = part.filter(|_| at_part.get(&first) == Some(&suggested.part)) {
                 part.entries.push(*id);
                 match (&mut part.edit, &entry.change) {
                     (SuggestedEdit::Insert { blocks }, Change::New { kind, .. }) => {
@@ -380,6 +383,7 @@ impl Structure {
                 }
                 _ => continue,
             };
+            at_part.insert(first, suggested.part);
             let declined = self.latest.get(&Aspect::Declined(*id));
             let status = if voices.contains_key(id) {
                 SuggestionStatus::Accepted

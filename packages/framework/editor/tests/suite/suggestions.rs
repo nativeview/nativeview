@@ -5,7 +5,7 @@ use nativeview_editor::{
     Edit, EditorError, Id, Keep, SegmentId, SuggestedEdit, Suggestion, SuggestionStatus,
 };
 
-use super::harness::{Desk, TEXT};
+use super::harness::{DOC, Desk, TEXT};
 use super::rewrites::{open_id, passage, redo, rewrite, seen, type_behind, undo};
 
 const SENTENCE: &str = "Payment is due within 14 days.";
@@ -336,4 +336,53 @@ fn a_block_without_text_is_filled_or_removed_by_a_suggestion() {
     undo(&mut desk, 1);
     desk.sync();
     assert_eq!(desk.blocks(0)[1].kind, "image");
+}
+
+/// Each part keeps its place in the suggestion, whatever became of the others.
+#[test]
+fn a_part_without_anything_to_insert_is_refused() {
+    let mut desk = Desk::with(2, &["one", "two"]);
+    let edits = [
+        Edit::Insert {
+            after: None,
+            blocks: Vec::new(),
+        },
+        Edit::Remove {
+            block: desk.id(0, "two"),
+        },
+    ];
+    let result = desk.try_act(0, |e, c, now| e.suggest(c, now, &edits));
+    assert_eq!(result, Err(EditorError::NothingToInsert));
+    let result = desk.try_act(0, |e, c, now| e.suggest(c, now, &[]));
+    assert_eq!(result, Err(EditorError::NothingToInsert));
+    assert!(desk.structure(0).suggestions.is_empty());
+}
+
+/// An entry of the first part was refused, so the second part comes first for everybody.
+#[test]
+fn a_part_is_whole_even_when_an_earlier_one_is_missing() {
+    let mut desk = Desk::with(2, &["one", "two"]);
+    let edits = [
+        Edit::SetKind {
+            block: desk.id(0, "one"),
+            kind: "heading".into(),
+        },
+        Edit::Remove {
+            block: desk.id(0, "two"),
+        },
+    ];
+    let id = desk.act(0, |e, c, now| e.suggest(c, now, &edits));
+    let sid = desk.people[0].sid;
+    let client = desk.hub.client_mut(sid).expect("client");
+    client.rga_delete(DOC, id.into()).expect("delete");
+    desk.sync();
+    desk.check();
+    let part = suggestion(&desk, 1).parts.swap_remove(0);
+    assert!(
+        matches!(part.edit, SuggestedEdit::Remove { .. }),
+        "{part:?}"
+    );
+    accept(&mut desk, 1, id);
+    desk.sync();
+    assert_eq!(seen(&desk, 0), ["one"]);
 }

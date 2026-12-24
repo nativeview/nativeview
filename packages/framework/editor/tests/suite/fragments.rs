@@ -278,3 +278,30 @@ fn a_comment_comes_back_with_its_text() {
     assert_eq!(desk.texts(1), ["one two three", "xtwo"]);
     assert_eq!(all(&desk), ["two"]);
 }
+
+/// A command that fails leaves the document alone.
+#[test]
+fn pasting_blocks_next_to_an_open_passage_changes_nothing() {
+    for (around, offset) in [("within 14", 7), ("14 days", 0), ("in 14 days", 3)] {
+        let mut desk = Desk::with(3, &[around]);
+        for (who, new) in [(1, "30"), (2, "7")] {
+            super::rewrites::rewrite(&mut desk, who, "14", new);
+        }
+        desk.sync();
+        let before = super::rewrites::seen(&desk, 0);
+        let block = |text: &str| nativeview_editor::FragmentBlock {
+            kind: TEXT.into(),
+            text: text.into(),
+            ..Default::default()
+        };
+        for blocks in [vec![block("x")], vec![block("x"), block("y")]] {
+            let copied = Fragment { blocks };
+            let at = Position::new(desk.blocks(0)[0].id, offset);
+            let result = desk.try_act(0, |e, c, now| e.paste(c, now, at, &copied));
+            assert_eq!(result, Err(EditorError::OpenPassage));
+            desk.sync();
+            desk.check();
+            assert_eq!(super::rewrites::seen(&desk, 0), before);
+        }
+    }
+}

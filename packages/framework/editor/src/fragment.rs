@@ -106,6 +106,9 @@ impl Editor {
                 Some((last, middle)) if is_text(last) => (Some(last), middle),
                 _ => (None, rest),
             };
+            if block.open_at().any(|open| open == offset) {
+                return Err(EditorError::OpenPassage);
+            }
             let was_empty = block.is_empty();
             let rear = split(schema, tx, at, None)?;
             tx.refresh();
