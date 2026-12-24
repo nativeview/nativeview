@@ -200,7 +200,7 @@ impl WebBackend {
             classes_ref = &resolved.classes;
             compositor_in_stylesheet = resolved.compositor_in_stylesheet;
         } else {
-            let mut cls = String::from(if id == NodeId::ROOT { "nv nv-r" } else { "nv" });
+            let mut cls = String::from(crate::css::class_tokens::structural_classes(store, id));
             self.renderer.registry().append_class_tokens(store, id, active, &mut cls);
             classes_owned = cls;
             classes_ref = &classes_owned;

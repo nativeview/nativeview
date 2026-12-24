@@ -56,6 +56,7 @@ pub(crate) trait LayoutObserverOps {
 pub(crate) struct ObservedNode<E> {
     pub(crate) el: E,
     pub(crate) last_size: Option<(f32, f32)>,
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) last_origin: Option<(f32, f32)>,
     pub(crate) listeners: EventSet<LayoutEvent>,
 }
@@ -105,6 +106,7 @@ impl<E> LayoutObservationMap<E> {
     }
 
     /// Every node that subscribes to its position, once it has been measured.
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn positioned(&self) -> impl Iterator<Item = (NodeId, &E, (f32, f32))> {
         self.entries.iter().filter_map(|(&id, entry)| {
             let size = entry.last_size.filter(|_| entry.listeners.contains(LayoutEvent::Layout))?;
@@ -114,6 +116,7 @@ impl<E> LayoutObservationMap<E> {
 
     /// Evaluates the origin of an observed `id` against sub-pixel hysteresis, like
     /// [`Self::record_measurement`] does for its size: `Some((x, y))` iff the node moved.
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn record_origin(&mut self, id: NodeId, x: f32, y: f32) -> Option<(f32, f32)> {
         let next = sanitize_layout_origin(x, y);
         let entry = self.entries.get_mut(&id)?;

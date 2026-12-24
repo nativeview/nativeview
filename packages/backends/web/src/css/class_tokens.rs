@@ -19,6 +19,19 @@ pub(crate) fn inline_flags(store: &NodeStore, id: NodeId) -> (bool, bool) {
     (store.is_inline(id), store.is_inline_context_root(id) && !store.children(id).is_empty())
 }
 
+/// The classes of `id` that depend only on its place in the tree. Every renderer starts from them,
+/// with and without a style compiler.
+pub(crate) fn structural_classes(store: &NodeStore, id: NodeId) -> &'static str {
+    if id == NodeId::ROOT {
+        return "nv nv-r";
+    }
+    match inline_flags(store, id) {
+        (true, _) => "nv nv-i",
+        (false, true) => "nv nv-p",
+        (false, false) => "nv",
+    }
+}
+
 impl WebTableRegistry {
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn has_class_tokens(&self, store: &NodeStore, id: NodeId) -> bool {
