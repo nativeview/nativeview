@@ -5,13 +5,14 @@ use std::collections::BTreeMap;
 
 use nativeview_codec::{ByteReader, ByteWriter};
 
-use crate::ast::{Block, CardItem, CodeBlock, DirectiveBlock, ListItem, StepItem, TabItem};
-use crate::highlight::{HighlightLine, HighlightSpan, HighlightedCode};
+use crate::ast::{
+    Block, CalloutKind, CardItem, CodeBlock, DirectiveBlock, IslandTrigger, ListItem, MdxTableAlign,
+    StepItem, TabItem,
+};
+use crate::highlight::{HighlightLine, HighlightSpan, HighlightedCode, MdxTokenKind};
 
 use super::inlines::{
-    decode_callout_kind, decode_island_trigger, decode_table_align, decode_token_kind,
-    encode_callout_kind, encode_island_trigger, encode_table_align, encode_token_kind,
-    read_component, read_inlines, write_component, write_inlines,
+    read_component, read_inlines, read_tag, write_component, write_inlines,
 };
 use super::{
     PageCodecError, check_depth, read_compact_string, read_count, read_opt_compact_string,
@@ -99,7 +100,7 @@ fn write_block(w: &mut ByteWriter, block: &Block) -> Result<(), PageCodecError> 
             w.write_u8(5);
             write_count(w, alignments.len())?;
             for align in alignments {
-                w.write_u8(encode_table_align(*align));
+                w.write_u8(*align as u8);
             }
             write_count(w, headers.len())?;
             for h in headers {
@@ -193,7 +194,7 @@ fn read_block(r: &mut ByteReader<'_>, depth: usize) -> Result<Block, PageCodecEr
             let align_count = read_count(r, 1)?;
             let mut alignments = Vec::with_capacity(align_count);
             for _ in 0..align_count {
-                alignments.push(decode_table_align(r.read_u8()?)?);
+                alignments.push(read_tag(r, "MdxTableAlign", &MdxTableAlign::ALL)?);
             }
             let header_count = read_count(r, 1)?;
             let mut headers = Vec::with_capacity(header_count);
@@ -286,7 +287,7 @@ pub(crate) fn write_highlighted(w: &mut ByteWriter, hl: &HighlightedCode) -> Res
         for span in spans {
             let gap = span.start.checked_sub(cursor).ok_or(PageCodecError::InvalidSpan)?;
             let len = span.end.checked_sub(span.start).ok_or(PageCodecError::InvalidSpan)?;
-            w.write_u8(encode_token_kind(span.kind));
+            w.write_u8(span.kind as u8);
             write_usize(w, gap as usize)?;
             write_usize(w, len as usize)?;
             cursor = span.end;
@@ -311,7 +312,7 @@ pub(crate) fn read_highlighted(
         out.spans.reserve(span_count);
         let span_start = span_index(out.spans.len())?;
         for _ in 0..span_count {
-            let kind = decode_token_kind(r.read_u8()?)?;
+            let kind = read_tag(r, "MdxTokenKind", &MdxTokenKind::ALL)?;
             let start = cursor.checked_add(read_usize(r)?).ok_or(PageCodecError::InvalidSpan)?;
             let end = start.checked_add(read_usize(r)?).ok_or(PageCodecError::InvalidSpan)?;
             if code.get(start..end).is_none() {
@@ -347,7 +348,7 @@ fn write_directive(w: &mut ByteWriter, dir: &DirectiveBlock) -> Result<(), PageC
             line,
         } => {
             w.write_u8(0);
-            w.write_u8(encode_callout_kind(*kind));
+            w.write_u8(*kind as u8);
             write_opt_compact_str(w, title.as_deref())?;
             write_blocks(w, blocks)?;
             write_usize(w, *line)?;
@@ -402,7 +403,7 @@ fn write_directive(w: &mut ByteWriter, dir: &DirectiveBlock) -> Result<(), PageC
         } => {
             w.write_u8(4);
             write_compact_str(w, id)?;
-            w.write_u8(encode_island_trigger(*hydrate));
+            w.write_u8(*hydrate as u8);
             match height {
                 Some(h) => {
                     w.write_bool(true);
@@ -443,7 +444,7 @@ fn read_directive(
     let tag = r.read_u8()?;
     match tag {
         0 => Ok(DirectiveBlock::Callout {
-            kind: decode_callout_kind(r.read_u8()?)?,
+            kind: read_tag(r, "CalloutKind", &CalloutKind::ALL)?,
             title: read_opt_compact_string(r)?,
             blocks: read_blocks(r, next_depth)?,
             line: read_usize(r)?,
@@ -504,7 +505,7 @@ fn read_directive(
         }
         4 => {
             let id = read_compact_string(r)?;
-            let hydrate = decode_island_trigger(r.read_u8()?)?;
+            let hydrate = read_tag(r, "IslandTrigger", IslandTrigger::ALL)?;
             let height = if r.read_bool()? {
                 Some(r.read_var_u32()?)
             } else {

@@ -2,6 +2,7 @@
 //! rustdoc JSON extractor (`cargo nv docs api`) and `nativeview-docs` native API pages + inline
 //! code auto-linking.
 
+use nativeview_abi::ReprEnum;
 use nativeview_codec::NvCodec;
 
 mod code_refs;
@@ -141,7 +142,7 @@ impl ApiItemKind {
 
 /// Kind of child member documented under an [`ApiItem`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, NvCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, NvCodec, ReprEnum)]
 pub enum ApiMemberKind {
     /// Public struct field.
     Field = 0,
@@ -171,14 +172,7 @@ impl ApiMemberKind {
     /// Parses a docs.rs member anchor prefix (`"field"`, `"variant"`, `"method"`, ...).
     #[must_use]
     pub fn from_anchor_prefix(prefix: &str) -> Option<Self> {
-        match prefix {
-            "field" => Some(Self::Field),
-            "variant" => Some(Self::Variant),
-            "method" => Some(Self::Method),
-            "associatedtype" => Some(Self::AssocType),
-            "associatedconstant" => Some(Self::AssocConst),
-            _ => None,
-        }
+        Self::ALL.iter().copied().find(|kind| kind.anchor_prefix() == prefix)
     }
 
     /// Plural section heading on an API item page.

@@ -509,3 +509,23 @@ fn page_asset_slug_normalizes_routes() {
     assert_eq!(page_asset_slug("/quickstart/"), "quickstart");
     assert_eq!(page_asset_slug("/modules/camera"), "modules__camera");
 }
+
+#[test]
+fn enum_tags_keep_their_wire_numbers_and_reject_unknown_ones() {
+    fn check<T: Copy + PartialEq + std::fmt::Debug>(kind: &'static str, all: &[T], number: impl Fn(T) -> u8) {
+        for (raw, &value) in (0u8..).zip(all) {
+            assert_eq!(number(value), raw, "{value:?}");
+            assert_eq!(inlines::read_tag(&mut ByteReader::new(&[raw]), kind, all).expect("known tag"), value);
+        }
+        for raw in [all.len() as u8, u8::MAX] {
+            match inlines::read_tag(&mut ByteReader::new(&[raw]), kind, all) {
+                Err(PageCodecError::InvalidTag { kind: k, raw: r }) => assert_eq!((k, r), (kind, raw)),
+                other => panic!("{kind} {raw}: {other:?}"),
+            }
+        }
+    }
+    check("MdxTableAlign", &MdxTableAlign::ALL, |v| v as u8);
+    check("CalloutKind", &CalloutKind::ALL, |v| v as u8);
+    check("MdxTokenKind", &MdxTokenKind::ALL, |v| v as u8);
+    check("IslandTrigger", IslandTrigger::ALL, |v| v as u8);
+}

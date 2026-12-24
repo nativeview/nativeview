@@ -178,32 +178,33 @@ impl Language {
 }
 
 /// Semantic syntax token classification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum MdxTokenKind {
     /// Unstyled plain text or whitespace.
-    Plain,
+    Plain = 0,
     /// Language keyword (`fn`, `let`, `struct`, `if`, ...).
-    Keyword,
+    Keyword = 1,
     /// Built-in or PascalCase type name.
-    TypeName,
+    TypeName = 2,
     /// String or character literal.
-    StringLit,
+    StringLit = 3,
     /// Line or block comment.
-    Comment,
+    Comment = 4,
     /// Numeric literal.
-    Number,
+    Number = 5,
     /// Function or method identifier.
-    Function,
+    Function = 6,
     /// Macro invocation or shell variable.
-    Macro,
+    Macro = 7,
     /// Attribute, annotation, preprocessor directive, or table key.
-    Attribute,
+    Attribute = 8,
     /// Punctuation and operators.
-    Punctuation,
+    Punctuation = 9,
     /// Added line in a unified diff (`+...`).
-    DiffAdd,
+    DiffAdd = 10,
     /// Removed line in a unified diff (`-...`).
-    DiffDel,
+    DiffDel = 11,
 }
 
 impl MdxTokenKind {

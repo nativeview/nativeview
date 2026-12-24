@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use nativeview_abi::ReprEnum;
+
 use crate::highlight::HighlightedCode;
 use crate::nav::{NavTree, PrevNext};
 use crate::search::SearchIndex;
@@ -134,16 +136,17 @@ pub struct TocHeading {
 }
 
 /// Column alignment in a GFM table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ReprEnum)]
 pub enum MdxTableAlign {
     /// No explicit alignment marker.
-    None,
+    None = 0,
     /// Left-aligned column (`:---`).
-    Left,
+    Left = 1,
     /// Center-aligned column (`:---:`).
-    Center,
+    Center = 2,
     /// Right-aligned column (`---:`).
-    Right,
+    Right = 3,
 }
 
 /// Fenced code block AST node with pre-computed syntax highlighting.
@@ -196,18 +199,19 @@ pub struct ListItem {
 }
 
 /// Semantic kind of a `:::callout` directive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ReprEnum)]
 pub enum CalloutKind {
     /// Helpful tip or best practice.
-    Tip,
+    Tip = 0,
     /// Neutral informational note.
-    Info,
+    Info = 1,
     /// Cautionary warning.
-    Warning,
+    Warning = 2,
     /// Critical or destructive danger notice.
-    Danger,
+    Danger = 3,
     /// General editorial note.
-    Note,
+    Note = 4,
 }
 
 impl CalloutKind {

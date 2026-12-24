@@ -2,11 +2,7 @@
 
 use nativeview_codec::{ByteReader, ByteWriter};
 
-use crate::ast::{
-    CalloutKind, ComponentNode, ComponentProp, Inline, IslandTrigger, MdxTableAlign, PropValue,
-    SourcePos,
-};
-use crate::highlight::MdxTokenKind;
+use crate::ast::{ComponentNode, ComponentProp, Inline, PropValue, SourcePos};
 
 use super::blocks::{read_blocks, write_blocks};
 use super::{
@@ -215,118 +211,13 @@ fn read_pos(r: &mut ByteReader<'_>) -> Result<SourcePos, PageCodecError> {
     })
 }
 
+/// Reads the discriminant byte of an enum whose variants are `all`, numbered from zero.
 #[inline]
-pub(crate) fn encode_table_align(a: MdxTableAlign) -> u8 {
-    match a {
-        MdxTableAlign::None => 0,
-        MdxTableAlign::Left => 1,
-        MdxTableAlign::Center => 2,
-        MdxTableAlign::Right => 3,
-    }
-}
-
-#[inline]
-pub(crate) fn decode_table_align(raw: u8) -> Result<MdxTableAlign, PageCodecError> {
-    match raw {
-        0 => Ok(MdxTableAlign::None),
-        1 => Ok(MdxTableAlign::Left),
-        2 => Ok(MdxTableAlign::Center),
-        3 => Ok(MdxTableAlign::Right),
-        _ => Err(PageCodecError::InvalidTag {
-            kind: "MdxTableAlign",
-            raw,
-        }),
-    }
-}
-
-#[inline]
-pub(crate) fn encode_callout_kind(k: CalloutKind) -> u8 {
-    match k {
-        CalloutKind::Tip => 0,
-        CalloutKind::Info => 1,
-        CalloutKind::Warning => 2,
-        CalloutKind::Danger => 3,
-        CalloutKind::Note => 4,
-    }
-}
-
-#[inline]
-pub(crate) fn decode_callout_kind(raw: u8) -> Result<CalloutKind, PageCodecError> {
-    match raw {
-        0 => Ok(CalloutKind::Tip),
-        1 => Ok(CalloutKind::Info),
-        2 => Ok(CalloutKind::Warning),
-        3 => Ok(CalloutKind::Danger),
-        4 => Ok(CalloutKind::Note),
-        _ => Err(PageCodecError::InvalidTag {
-            kind: "CalloutKind",
-            raw,
-        }),
-    }
-}
-
-#[inline]
-pub(crate) fn encode_island_trigger(t: IslandTrigger) -> u8 {
-    match t {
-        IslandTrigger::Load => 0,
-        IslandTrigger::Visible => 1,
-        IslandTrigger::Idle => 2,
-        IslandTrigger::Interaction => 3,
-        IslandTrigger::Adaptive => 4,
-    }
-}
-
-#[inline]
-pub(crate) fn decode_island_trigger(raw: u8) -> Result<IslandTrigger, PageCodecError> {
-    match raw {
-        0 => Ok(IslandTrigger::Load),
-        1 => Ok(IslandTrigger::Visible),
-        2 => Ok(IslandTrigger::Idle),
-        3 => Ok(IslandTrigger::Interaction),
-        4 => Ok(IslandTrigger::Adaptive),
-        _ => Err(PageCodecError::InvalidTag {
-            kind: "IslandTrigger",
-            raw,
-        }),
-    }
-}
-
-#[inline]
-pub(crate) fn encode_token_kind(k: MdxTokenKind) -> u8 {
-    match k {
-        MdxTokenKind::Plain => 0,
-        MdxTokenKind::Keyword => 1,
-        MdxTokenKind::TypeName => 2,
-        MdxTokenKind::StringLit => 3,
-        MdxTokenKind::Comment => 4,
-        MdxTokenKind::Number => 5,
-        MdxTokenKind::Function => 6,
-        MdxTokenKind::Macro => 7,
-        MdxTokenKind::Attribute => 8,
-        MdxTokenKind::Punctuation => 9,
-        MdxTokenKind::DiffAdd => 10,
-        MdxTokenKind::DiffDel => 11,
-    }
-}
-
-#[inline]
-pub(crate) fn decode_token_kind(raw: u8) -> Result<MdxTokenKind, PageCodecError> {
-    match raw {
-        0 => Ok(MdxTokenKind::Plain),
-        1 => Ok(MdxTokenKind::Keyword),
-        2 => Ok(MdxTokenKind::TypeName),
-        3 => Ok(MdxTokenKind::StringLit),
-        4 => Ok(MdxTokenKind::Comment),
-        5 => Ok(MdxTokenKind::Number),
-        6 => Ok(MdxTokenKind::Function),
-        7 => Ok(MdxTokenKind::Macro),
-        8 => Ok(MdxTokenKind::Attribute),
-        9 => Ok(MdxTokenKind::Punctuation),
-        10 => Ok(MdxTokenKind::DiffAdd),
-        11 => Ok(MdxTokenKind::DiffDel),
-        _ => Err(PageCodecError::InvalidTag {
-            kind: "MdxTokenKind",
-            raw,
-        }),
-    }
+pub(crate) fn read_tag<T: Copy>(
+    r: &mut ByteReader<'_>,
+    kind: &'static str,
+    all: &[T],
+) -> Result<T, PageCodecError> {
+    let raw = r.read_u8()?;
+    all.get(usize::from(raw)).copied().ok_or(PageCodecError::InvalidTag { kind, raw })
 }
