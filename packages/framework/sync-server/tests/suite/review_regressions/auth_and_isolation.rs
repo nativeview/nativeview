@@ -457,8 +457,13 @@ async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_n
 
     // 3. Flood 64 KiB mutations while stalled thin1 never reads so the loopback TCP buffer fills,
     //    backpressure coalesces without spinning, and thin1 evicts at slow_peer_timeout!
+    //    How much the kernel buffers differs (Linux grows a loopback socket to about 10 MiB), so the
+    //    flood lasts until the eviction, within a bound far above every such buffer.
     let pad = "F".repeat(64 * 1024);
-    for i in 0..40usize {
+    for i in 0..1_000usize {
+        if wire.metrics().slow_peers_evicted > 0 {
+            break;
+        }
         let val = format!("{pad}-{i:04}");
         let _ = sync_srv.mutate_room_doc(room_id, |doc| {
             Ok(vec![doc.set_lww(TITLE_KEY.state_key(), &val, now_ms())?])
