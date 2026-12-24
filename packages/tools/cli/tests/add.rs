@@ -481,7 +481,7 @@ fn every_nv_add_recipe_compiles_with_cargo_check() {
     .expect("add all 43 recipes succeeds");
     assert_eq!(report.component_files.len(), 43);
 
-    let p = |rel: &str| workspace_root.join(rel).display().to_string();
+    let p = |rel: &str| workspace_root.join(rel).display().to_string().replace('\\', "/");
     let cargo_toml = format!(
         r#"[workspace]
 
