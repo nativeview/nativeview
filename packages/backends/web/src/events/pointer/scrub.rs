@@ -27,12 +27,14 @@ const CONTROL_SELECTOR: &str = "button:not([disabled]):not([aria-disabled='true'
 /// A pointer and where it is.
 #[derive(Debug, Clone, Copy)]
 pub struct Contact {
+    /// Which pointer it is.
     pub key: PointerKey,
     /// Client position.
     pub at: [f32; 2],
 }
 
 impl Contact {
+    /// The contact `ev` reports.
     pub fn of(ev: &web_sys::PointerEvent) -> Self {
         let kind = PointerType::try_from_u8(super::pointer_type_code(ev)).unwrap_or(PointerType::Mouse);
         Self {
@@ -45,6 +47,7 @@ impl Contact {
 /// What a contact is over: an element that a click activates.
 #[derive(Debug, Clone)]
 pub struct ScrubHit {
+    /// The element.
     pub el: web_sys::HtmlElement,
     /// A row the surface highlights itself, by its stable position (a live update may replace its
     /// element). `None`: a control, highlighted by its `:active` style.

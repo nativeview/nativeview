@@ -563,7 +563,6 @@ impl WebBackend {
     #[inline]
     pub fn renderer_mut(&mut self) -> &mut WebStoreRenderer { &mut self.renderer }
     /// Returns a shared reference to the deduplicated [`StyleSheetCache`].
-    #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     pub fn stylesheet(&self) -> &StyleSheetCache { &self.stylesheet }
     /// Returns the number of cached CSS rules currently held by this backend's stylesheet.

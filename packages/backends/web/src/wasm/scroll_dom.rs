@@ -15,7 +15,7 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{
     Display, Isolation, OverflowAnchor, Position, Scroll, Transform, Visual, is_translucent_opacity,
 };
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::JsValue;
 
 use super::dom::check_visibility;
 use super::hooks::MaintainScrollHook;
