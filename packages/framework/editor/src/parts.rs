@@ -83,11 +83,15 @@ pub(crate) struct Source<'a> {
     pub(crate) doc: &'a SyncDoc,
     pub(crate) key: StateKey,
     pub(crate) replacements: &'a [Replacement],
+    /// What a text says that this replica does not have.
+    pub(crate) empty: TextSeq,
 }
 
 impl Source<'_> {
-    fn text(&self, text: u64) -> Option<&TextSeq> {
-        self.doc.read_text(StateKey(text))
+    /// A text nobody has typed in is an empty one. Whether this replica has made it yet depends on
+    /// what it did itself, and nothing may depend on that.
+    fn text(&self, text: u64) -> &TextSeq {
+        self.doc.read_text(StateKey(text)).unwrap_or(&self.empty)
     }
 
     fn text_of(&self, replacement: usize) -> u64 {
@@ -135,7 +139,7 @@ impl Parts {
             return;
         }
         let points = points(source, named.get(&text).map_or(&[], Vec::as_slice), text);
-        let len = source.text(text).map_or(0, TextSeq::len);
+        let len = source.text(text).len();
         let first = self.all.len();
         for (ix, point) in points.iter().enumerate() {
             let next = points.get(ix + 1);
@@ -194,7 +198,7 @@ impl Parts {
     fn chars(&self, source: &Source<'_>, ix: usize) -> Vec<IdSpan> {
         let part = &self.all[ix];
         let text = source.text(part.id.text);
-        text.map_or_else(Vec::new, |t| t.chars_between(&part.start, &part.end))
+        text.chars_between(&part.start, &part.end)
     }
 
     /// Whether the passage of a replacement still says what it said. `None` for a passage whose
@@ -215,9 +219,10 @@ impl Parts {
                 if part.begin == Begin::Separator && !is_joined(part.id) {
                     return PassageState::Changed;
                 }
-                let text = source.text(stretch.text).filter(|_| !part.range.is_empty());
-                let seen = text.and_then(|t| t.passage(part.range.clone()).ok());
-                now_here.extend(seen.into_iter().flat_map(|p| p.chars));
+                if !part.range.is_empty() {
+                    let seen = source.text(stretch.text).passage(part.range.clone());
+                    now_here.extend(seen.into_iter().flat_map(|p| p.chars));
+                }
             }
             same &= ids(&now_here).eq(ids(&stretch.chars()));
             now.extend(now_here);
@@ -287,7 +292,7 @@ impl Parts {
             let left = group.iter().all(|&r| source.replacements[r].is_left);
             let changed = left || self.is_changed(source, &group, &passage, is_joined);
             let first = &source.replacements[group[0]];
-            let text = |r: usize| source.text(source.text_of(r)).map_or("", TextSeq::as_str);
+            let text = |r: usize| source.text(source.text_of(r)).as_str();
             // Something in it that was replaced in turn makes it more than its text.
             let is_plain = |r: usize| {
                 let brought = self
@@ -389,11 +394,8 @@ impl Parts {
             let known: Vec<IdSpan> = deletes_of(source, group);
             let texts = source.replacements[r].stretches.iter();
             texts
-                .filter_map(|s| Some((s, source.text(s.text)?)))
-                .any(|(stretch, text)| {
-                    let on = text.deletes_on(&stretch.chars());
-                    on.iter().any(|d| !without(&[d.ops], &known).is_empty())
-                })
+                .map(|s| source.text(s.text).deletes_on(&s.chars()))
+                .any(|on| on.iter().any(|d| !without(&[d.ops], &known).is_empty()))
         })
     }
 
@@ -409,10 +411,10 @@ impl Parts {
         let known = deletes_of(source, group);
         let mut parts = Vec::new();
         let mut add = |ix: usize, chars: &[IdSpan], known: &[IdSpan]| {
-            let Some(text) = source.text(self.all[ix].id.text) else {
-                return;
-            };
-            let gone = text.deletes_on(chars).into_iter();
+            let gone = source
+                .text(self.all[ix].id.text)
+                .deletes_on(chars)
+                .into_iter();
             let gone = gone.filter(|d| !without(&[d.ops], known).is_empty());
             let gone: Vec<IdSpan> = gone.flat_map(|d| d.chars).collect();
             parts.push(VersionPart {
@@ -510,9 +512,7 @@ fn points(source: &Source<'_>, named: &[Id], text: u64) -> Vec<Point> {
         id: SegmentId::start(text),
         begin: Begin::Text,
     };
-    let Some(seq) = source.text(text) else {
-        return vec![start];
-    };
+    let seq = source.text(text);
     let mut found = seq.occurrences(SEPARATOR);
     let named = named.iter().filter_map(|&id| seq.occurrence(id.into()));
     found.extend(named.filter(|o| o.bytes.is_empty()));

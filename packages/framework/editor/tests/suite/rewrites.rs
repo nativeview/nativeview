@@ -520,3 +520,31 @@ fn an_open_passage_is_not_edited_by_accident() {
             .passage(desk.client(0).doc(), at(0), Position::new(other, 1));
     assert_eq!(across.map(|_| ()), Err(EditorError::SeveralBlocks));
 }
+
+/// Nobody has ever typed in it, so there is no text yet that the new one could stand in.
+#[test]
+fn an_empty_block_can_be_filled_by_a_rewrite() {
+    let mut desk = Desk::with(2, &["a", "", "z"]);
+    let empty = desk.blocks(1)[1].id;
+    let fill = |desk: &mut Desk, new: &str| {
+        let at = Position::new(empty, 0);
+        let doc = desk.client(1).doc();
+        let place = desk.people[1].editor.passage(doc, at, at).expect("caret");
+        desk.act(1, |e, c, now| e.rewrite(c, now, &place, new));
+        desk.sync();
+        desk.check();
+    };
+    fill(&mut desk, "filled");
+    assert_eq!(desk.texts(0), ["a", "filled", "z"]);
+    assert!(desk.blocks(0).iter().all(|b| b.kind == TEXT));
+    assert_eq!(desk.id(0, "filled"), empty);
+    type_behind(&mut desk, 0, "filled", " in");
+    desk.sync();
+    assert_eq!(desk.texts(1), ["a", "filled in", "z"]);
+    undo(&mut desk, 0);
+    desk.sync();
+    undo(&mut desk, 1);
+    desk.sync();
+    desk.check();
+    assert_eq!(desk.texts(0), ["a", "", "z"]);
+}

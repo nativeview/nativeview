@@ -322,3 +322,18 @@ fn an_edit_that_cannot_be_suggested_leaves_nothing_behind() {
     let result = desk.try_act(0, |e, c, now| e.decline(c, now, id, Some(&[3])));
     assert_eq!(result, Err(EditorError::UnknownSuggestion));
 }
+
+#[test]
+fn a_block_without_text_is_filled_or_removed_by_a_suggestion() {
+    let mut desk = Desk::with(2, &["a", "", "z"]);
+    let block = desk.blocks(0)[1].id;
+    desk.act(0, |e, c, now| e.set_kind(c, now, block, "image"));
+    let id = suggest(&mut desk, 0, &[Edit::Remove { block }]);
+    accept(&mut desk, 1, id);
+    desk.sync();
+    desk.check();
+    assert_eq!(seen(&desk, 0), ["a", "z"]);
+    undo(&mut desk, 1);
+    desk.sync();
+    assert_eq!(desk.blocks(0)[1].kind, "image");
+}

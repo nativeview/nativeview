@@ -225,6 +225,7 @@ impl Structure {
             doc,
             key,
             replacements: &replacements,
+            empty: TextSeq::new(),
         };
         let is_joined = |id| {
             let last = latest.get(&Aspect::Joined(id));
