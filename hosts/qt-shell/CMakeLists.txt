@@ -122,7 +122,10 @@ target_link_libraries(nv_qt_shell_test PRIVATE
 nv_link_qt_os_modules(nv_qt_shell_test)
 nv_link_app_scene_module(nv_qt_shell_test qt)
 add_test(NAME qt_shell_test COMMAND nv_qt_shell_test)
-set_tests_properties(qt_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# With a D-Bus session the AT-SPI bridge follows the desktop's setting, which switches accessibility off
+# again behind `QAccessible::setActive(true)`. These two tests count its events.
+set(NV_QT_A11Y_ENV "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1")
+set_tests_properties(qt_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${NV_QT_A11Y_ENV}")
 
 # Own executable: it configures a two-screen (dpr 1 / dpr 2) offscreen QPA before `QApplication`.
 add_executable(nv_qt_dpr_reparent_test tests/dpr_reparent.cpp)
@@ -211,7 +214,7 @@ if(TARGET nv::backend_qt_quick)
   )
   nv_configure_host_modules(TARGET nv_qt_quick_test HOST qt SCOPE PRIVATE)
   add_test(NAME qt_quick_test COMMAND nv_qt_quick_test)
-  set_tests_properties(qt_quick_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+  set_tests_properties(qt_quick_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;${NV_QT_A11Y_ENV}")
 
   nv_host_sanitize(nv_backend_qt_quick nv_qt_quick_test)
 endif()

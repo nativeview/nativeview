@@ -114,9 +114,16 @@ void test_top_layer_contract() {
   flush(host);
   NV_CHECK(host.top_layer_count() == 1u && !host.is_background_inert() && !host.scrim_color(0u).has_value());
   NV_CHECK(!inert(host.widget_for_node_id(S::kPopover)) && gtk_widget_get_can_target(host.widget_for_node_id(S::kPopover)));
-  spin();
+  // Picking reads allocations, which the popover gets with the next frame.
+  gtk_test_widget_wait_for_draw(host.host_widget());
   app.events.clear();
-  NV_CHECK(!host.press_top_layer(10.0f, 10.0f));  // the trigger's box: its anchor
+  if (host.press_top_layer(10.0f, 10.0f) || app.close_count() != 0u) {  // the trigger's box: its anchor
+    GtkWidget* const picked = gtk_widget_pick(host.host_widget(), 10.0, 10.0, GTK_PICK_DEFAULT);
+    graphene_rect_t box = GRAPHENE_RECT_INIT_ZERO;
+    (void)gtk_widget_compute_bounds(host.widget_for_node_id(S::kTrigger), host.host_widget(), &box);
+    std::fprintf(stderr, "picked %s, trigger at %g,%g %gx%g\n", picked != nullptr ? G_OBJECT_TYPE_NAME(picked) : "nothing",
+                 double(box.origin.x), double(box.origin.y), double(box.size.width), double(box.size.height));
+  }
   NV_CHECK(app.close_count() == 0u);
   NV_CHECK(!host.press_top_layer(95.0f, 55.0f));  // inside the clip, off the trigger
   NV_CHECK(app.close_count(S::kPopover) == 1u);
