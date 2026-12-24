@@ -13,7 +13,8 @@ use crate::view::engine::ops::ControllerEngine;
 use crate::view::engine::types::{
     ControllerSignals, MountedItemInit, PersistedAnchor, ScrollCommand, SpacerSnapshot,
 };
-use crate::view::lifecycle::SlotSignals;
+use crate::view::hold::PlacedSpan;
+use crate::view::recycled::SlotSignals;
 use crate::view::slot::set_if_changed;
 use crate::view::sync_signal_vec;
 
@@ -33,7 +34,7 @@ impl ControllerEngine {
                 base_before,
                 base_after,
                 self.prepared_window.range,
-                self.config.lifecycle,
+                self.config.row_content,
             );
         if !keep {
             self.prepared_window.clear();
@@ -151,6 +152,9 @@ impl ControllerEngine {
                 signals.scroll_cmd.set(next_scroll_cmd);
             }
             self.sync_slot_signals(signals, logical_scroll, align_end_px16, axis, dir, reindexed);
+            if let Some(placed) = signals.placed {
+                set_if_changed(placed, self.placed_span(logical_scroll, align_end_px16, spacer_snap));
+            }
             let sticky_changed = untrack(|| {
                 signals
                     .sticky_placements
@@ -212,6 +216,34 @@ impl ControllerEngine {
         }
     }
 
+    /// What the hold layer covers: the viewport and the placed items, which in the flow lie between
+    /// the spacers.
+    fn placed_span(
+        &self,
+        logical_scroll: Px16Sum,
+        align_end_px16: Px16Sum,
+        spacers: SpacerSnapshot,
+    ) -> PlacedSpan {
+        let (axis, dir) = (self.layout.axis(), self.layout.direction());
+        let mirrored = (axis, dir) == (Axis::Horizontal, InlineDirection::Rtl);
+        let mut span = PlacedSpan::of_viewport(
+            self.coord_mapper.item_logical_to_visual(logical_scroll).to_f64(),
+            self.viewport_main_px16.to_f32(),
+            f64::from(spacers.visual_total_px),
+            mirrored,
+        );
+        if self.layout.positioning() == PositioningMode::FlowSpacers {
+            let size = spacers.visual_total_px - spacers.leading_px - spacers.trailing_px;
+            span.include(if mirrored { spacers.trailing_px } else { spacers.leading_px }, size);
+        } else {
+            for item in &self.visible_buf {
+                let start = self.item_visual_main_offset(item, align_end_px16, axis, dir);
+                span.include(start, item.main_size_px16.to_f32());
+            }
+        }
+        span
+    }
+
     /// Moves every mounted slot to the item it is assigned to. What it shows follows through
     /// [`crate::view::slot::SlotBinding`].
     #[allow(clippy::too_many_arguments)]
@@ -226,6 +258,7 @@ impl ControllerEngine {
     ) {
         let viewport_end = logical_scroll.saturating_add_px16(self.viewport_main_px16);
         for (assigned, placed) in self.slots.active().iter().zip(&self.visible_buf) {
+            let main_offset = self.item_visual_main_offset(placed, align_end_px16, axis, dir);
             let Some(slot) = self.slots.get(assigned.slot_id) else {
                 continue;
             };
@@ -236,10 +269,7 @@ impl ControllerEngine {
                     && placed.main_offset_px16.saturating_add_px16(placed.main_size_px16)
                         > logical_scroll;
             });
-            set_if_changed(
-                slot.main_offset,
-                self.item_visual_main_offset(placed, align_end_px16, axis, dir),
-            );
+            set_if_changed(slot.main_offset, main_offset);
             set_if_changed(slot.cross_offset, placed.cross_offset_px16.to_f32());
             set_if_changed(slot.cross_size, self.item_explicit_cross_size(placed));
             let fixed = self.fixed_main_for_index(assigned.index);
@@ -264,8 +294,9 @@ impl ControllerEngine {
         sync_signal_vec(signals.slot_order, self.slots.order());
     }
 
-    /// Points `slot`'s item signals at `key`, whose content it is about to show.
-    pub(crate) fn show_slot(&self, slot: SlotSignals, key: ItemKey) {
+    /// Points `slot`'s item signals at `key`, whose content (or placeholder, when it `waits`) it is
+    /// about to show.
+    pub(crate) fn show_slot(&self, slot: SlotSignals, key: ItemKey, waits: bool) {
         let Some(assigned) = self.slots.active_slot(slot.slot_id).filter(|a| a.key == key) else {
             return;
         };
@@ -273,7 +304,9 @@ impl ControllerEngine {
         set_if_changed(slot.key, assigned.key);
         set_if_changed(slot.epoch, u64::from(assigned.recycle_epoch));
         set_if_changed(slot.load_state, self.load_state_for(assigned.index));
-        set_if_changed(slot.held_main_size, None);
+        if !waits {
+            set_if_changed(slot.held_main_size, None);
+        }
     }
 
     pub(crate) fn initial_for_slot(&self, slot_id: SlotId) -> MountedItemInit {

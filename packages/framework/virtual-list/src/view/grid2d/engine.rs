@@ -11,13 +11,14 @@ use crate::layout::{
     CellCoord, CellPin, Grid2DLayout, InlineDirection, PlacedCell, Viewport2D, VisibleWindow2D,
 };
 use crate::px::{Px16, Px16Sum};
-use crate::recycle::{RecycleMode, SlotId, SlotRequest};
+use crate::recycle::{SlotId, SlotRequest};
 use crate::view::engine::types::{
     PreparedWindow, ScrollCommand, advance_scroll_seq, sanitize_nonneg_f64, step_clock,
 };
 use crate::view::grid2d::controller::Grid2DControllerConfig;
-use crate::view::lifecycle::LifecycleMode;
+use crate::view::rendering::RowContent;
 use crate::view::slot::{Slot, SlotBinding, SlotSet, set_if_changed};
+use crate::view::hold::PlacedSpan;
 use crate::view::sync_signal_vec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,8 +64,8 @@ pub(crate) struct Band {
 }
 
 impl Band {
-    fn new(mode: RecycleMode, capacity: usize) -> Self {
-        Self { cells: Vec::with_capacity(capacity), slots: SlotSet::new(mode, capacity) }
+    fn new(capacity: usize) -> Self {
+        Self { cells: Vec::with_capacity(capacity), slots: SlotSet::new(capacity) }
     }
 }
 
@@ -88,6 +89,8 @@ pub(crate) struct Grid2DSignals {
     pub total_height: LocalSignal<f64>,
     pub viewport_width: LocalSignal<f32>,
     pub viewport_height: LocalSignal<f32>,
+    /// What the hold layers cover, horizontally and vertically, for a grid that has them.
+    pub placed: Option<[LocalSignal<PlacedSpan>; 2]>,
     pub visible_rows: LocalSignal<Range<usize>>,
     pub visible_cols: LocalSignal<Range<usize>>,
     pub row_count: LocalSignal<usize>,
@@ -119,7 +122,7 @@ pub(crate) struct Grid2DEngine {
     pub bands: [Band; 4],
     /// A host scroll is running (cleared when it settles).
     pub scrolling: bool,
-    lifecycle: LifecycleMode,
+    row_content: RowContent,
     pub last_window: VisibleWindow2D,
     pub pending_measurement: bool,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
@@ -135,7 +138,6 @@ impl Grid2DEngine {
             config.col_count,
             config.to_layout_config(),
         );
-        let mode = config.lifecycle.to_recycle_mode();
         Self {
             layout,
             overscan_rows: config.overscan_rows,
@@ -151,13 +153,13 @@ impl Grid2DEngine {
             body_buf: Vec::with_capacity(128),
             frozen_buf: Vec::with_capacity(64),
             bands: [
-                Band::new(mode, 128),
-                Band::new(mode, 32),
-                Band::new(mode, 32),
-                Band::new(mode, 8),
+                Band::new(128),
+                Band::new(32),
+                Band::new(32),
+                Band::new(8),
             ],
             scrolling: false,
-            lifecycle: config.lifecycle,
+            row_content: config.row_content,
             last_window: VisibleWindow2D::default(),
             pending_measurement: false,
             post_dispatch_hook: None,
@@ -322,7 +324,7 @@ impl Grid2DEngine {
         scroll: Px16Sum,
         viewport: Px16,
         prepared: &mut PreparedWindow,
-        lifecycle: LifecycleMode,
+        row_content: RowContent,
     ) -> (Px16, Px16) {
         let (ov_b, ov_a, keep) =
             crate::view::engine::types::expand_overscan_with_prepared_window(
@@ -331,7 +333,7 @@ impl Grid2DEngine {
                 Px16::ZERO,
                 Px16::ZERO,
                 prepared.range,
-                lifecycle,
+                row_content,
             );
         if !keep {
             prepared.clear();
@@ -359,13 +361,13 @@ impl Grid2DEngine {
             self.scroll_y_px16,
             self.viewport_height_px16,
             &mut self.prepared_window_y,
-            self.lifecycle,
+            self.row_content,
         );
         let (ov_cols_before, ov_cols_after) = Self::effective_extra_overscan_px(
             self.scroll_x_px16,
             self.viewport_width_px16,
             &mut self.prepared_window_x,
-            self.lifecycle,
+            self.row_content,
         );
         let vp = Viewport2D::new(
             self.scroll_x_px16,
@@ -469,6 +471,17 @@ impl Grid2DEngine {
                 signals.scroll_cmd.set(next_cmd);
             }
 
+            if let Some(placed) = signals.placed {
+                let mirrored = self.layout.config().direction == InlineDirection::Rtl;
+                let mut x = PlacedSpan::of_viewport(sx, vw, tw, mirrored);
+                let mut y = PlacedSpan::of_viewport(sy, vh, th, false);
+                for cell in &self.bands[CellBand::Body as usize].cells {
+                    x.include(cell.x_px16.to_f32(), cell.width_px16.to_f32());
+                    y.include(cell.y_px16.to_f32(), cell.height_px16.to_f32());
+                }
+                set_if_changed(placed[0], x);
+                set_if_changed(placed[1], y);
+            }
             for i in 0..self.bands.len() {
                 self.sync_band(&self.bands[i]);
                 set_if_changed(signals.occupied[i], !self.bands[i].cells.is_empty());

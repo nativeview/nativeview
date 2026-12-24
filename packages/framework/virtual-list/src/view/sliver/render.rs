@@ -10,11 +10,12 @@ use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, table_effect};
 
 use crate::estimator::ItemKey;
 use crate::layout::{Axis, InlineDirection};
-use crate::recycle::{RecycleMode, SlotId};
+use crate::recycle::SlotId;
 use crate::sliver::SliverStickyPlacement;
+use crate::view::measure::{LayoutMark, measured};
 use crate::view::sliver::controller::SliverController;
 use crate::view::sliver::engine::{BoxSliverSignals, SliverItemKey, SliverItemSignals};
-use crate::view::slot::SlotMeasure;
+use crate::view::slot::SlotContent;
 
 pub(crate) fn build_sliver_boxes(
     ctrl: SliverController,
@@ -81,42 +82,34 @@ pub(crate) fn build_sliver_boxes(
 pub(crate) fn build_sliver_items(
     ctrl: SliverController,
     axis: Axis,
+    mark: LayoutMark,
     base_id: Option<Arc<str>>,
 ) -> AnyView {
-    let mode = ctrl.config().lifecycle.to_recycle_mode();
+    let row_content = ctrl.config().row_content;
     ForKeyed::from_signal(ctrl.signals().item_slots.read_only(), move |slot_id: SlotId| {
         let slot = ctrl.initial_item(slot_id);
         ctrl.register_item(slot);
         on_cleanup(move || ctrl.unregister_item(slot_id));
 
-        // A keyed slot stays in its sliver; a recycled one can move to one that measures.
-        let measures = matches!(mode, RecycleMode::Recycled(_))
-            || untrack(|| slot.fixed_main_size.get()).is_none();
-        let measure = measures.then(|| {
-            SlotMeasure::new(slot.binding, move |key: SliverItemKey, w, h| {
-                let (s, i) = untrack(|| (slot.sliver_index.get(), slot.item_index.get()));
-                ctrl.on_item_layout(s, i, key.item_key, slot.item_type, w, h, |_| false);
-            })
-        });
-        let rebound = measure.clone();
-        let content = slot.binding.content(
-            mode,
-            move |_| {
-                let (s, i) = untrack(|| (slot.sliver_index.get(), slot.item_index.get()));
+        let indices = move || untrack(|| (slot.sliver_index.get(), slot.item_index.get()));
+        let content = slot.binding.content(SlotContent {
+            mode: row_content,
+            render: move |_| {
+                let (s, i) = indices();
                 ctrl.render_item_view(s, i)
             },
-            move |key| {
-                ctrl.show_item(slot, key);
-                if let Some(measure) = &rebound {
-                    measure.rebound();
-                }
+            placeholder: move |_| {
+                let (s, i) = indices();
+                ctrl.render_placeholder_view(s, i)
             },
-        );
+            has_placeholder: move |key: SliverItemKey| ctrl.has_placeholder(key),
+            on_show: move |key, waits| ctrl.show_item(slot, key, waits),
+        });
 
         let mut node = Node::new();
         if let Some(base) = base_id.clone() {
             node = node.test_id(move || {
-                slot.binding.shown.get().map_or_else(
+                slot.binding.presented().map_or_else(
                     || format!("{base}-pooled"),
                     |key| {
                         format!("{base}-sliver-{}-item-{}", key.sliver_key.raw(), key.item_key.raw())
@@ -125,18 +118,18 @@ pub(crate) fn build_sliver_items(
             });
         }
         node = node.style(move || sliver_item_style(axis, slot));
-        if let Some(measure) = measure {
-            node = node.on_resize(move |cx| {
-                let (w, h) = (cx.event().width(), cx.event().height());
-                let Some(key) = measure.sized(w, h) else {
-                    return;
-                };
-                let (s, i) = untrack(|| (slot.sliver_index.get(), slot.item_index.get()));
+        node = measured(
+            node,
+            mark,
+            move || slot.binding.settled().filter(|_| slot.fixed_main_size.get().is_none()),
+            move |key: &SliverItemKey, size| {
+                let (s, i) = indices();
+                let (w, h) = (size.width, size.height);
                 ctrl.on_item_layout(s, i, key.item_key, slot.item_type, w, h, |id| {
-                    cx.mark_post_dispatch(id)
+                    size.mark_post_dispatch(id)
                 });
-            });
-        }
+            },
+        );
         node.child(content)
     })
     .into_any_view()

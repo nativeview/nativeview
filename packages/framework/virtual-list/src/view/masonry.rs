@@ -25,7 +25,8 @@ use crate::view::config::VirtualListControllerConfig;
 use crate::view::container::{VirtualScrollMountArgs, mount_virtual_scroll_view};
 use crate::view::controller::VirtualListController;
 use crate::view::engine::types::ControllerCallbacks;
-use crate::view::lifecycle::{LifecycleMode, RecycledSlot};
+use crate::view::recycled::RecycledSlot;
+use crate::view::rendering::{RowContent, ScrollEdge};
 
 /// `Copy` reactive controller handle for [`VirtualMasonry`].
 ///
@@ -37,7 +38,7 @@ pub type VirtualMasonryController = VirtualListController;
 ///
 /// Uses [`PositioningMode::PositionedCanvas`] with shortest-column or sequential placement,
 /// multi-column spans, dynamic item height measurement via `.on_resize(...)`, bounded chunked
-/// dirty recomputation for large feeds, keyed/recycled lifecycles, lazy placeholders, and 2D
+/// dirty recomputation for large feeds, lazy placeholders, and 2D
 /// spatial keyboard navigation.
 #[component]
 #[allow(clippy::too_many_arguments)]
@@ -60,7 +61,7 @@ pub fn VirtualMasonry(
     /// Renders the item at logical `index`, mounted while the item is in the window.
     #[prop(optional, strip_option, into)]
     render_item: Option<Callback<usize, AnyView>>,
-    /// Renders a reusable slot in [`LifecycleMode::Recycled`].
+    /// Renders a reusable slot.
     #[prop(optional, strip_option, into)]
     render_recycled_item: Option<Callback<RecycledSlot, AnyView>>,
     /// Optional stable identity key resolver `(index) -> ItemKey`.
@@ -81,7 +82,8 @@ pub fn VirtualMasonry(
     /// Optional per-index lazy-load readiness resolver (`Ready` vs `Loading`).
     #[prop(optional, strip_option, into)]
     get_load_state: Option<Callback<usize, ItemLoadState>>,
-    /// Optional placeholder renderer invoked for items in [`ItemLoadState::Loading`].
+    /// Renders the placeholder of an item in [`ItemLoadState::Loading`], and with
+    /// [`RowContent::Placeholder`] of a row a frame had no time for.
     #[prop(optional, strip_option, into)]
     render_placeholder: Option<Callback<usize, AnyView>>,
     /// Optional velocity-biased prefetch range callback fired as the user scrolls.
@@ -99,9 +101,13 @@ pub fn VirtualMasonry(
     /// Inline layout direction (`Ltr` default or `Rtl`).
     #[prop(default)]
     direction: InlineDirection,
-    /// How items share wrapper nodes (see [`LifecycleMode`] for the platform default).
+    /// What a row shows until its content is mounted (see [`RowContent`] for the platform default).
+    /// Ignored when `controller` is set, which carries its own.
     #[prop(default)]
-    lifecycle: LifecycleMode,
+    row_content: RowContent,
+    /// What happens when the browser scrolls past the placed rows. Ignored when `controller` is set.
+    #[prop(default)]
+    scroll_edge: ScrollEdge,
     /// Spacing between consecutive items in the same column in logical pixels.
     #[prop(default)]
     main_gap: f32,
@@ -219,7 +225,8 @@ pub fn VirtualMasonry(
                 prefetch,
                 edge_latch,
                 viewability,
-                lifecycle,
+                row_content,
+                scroll_edge,
                 enable_web_coord_compression: enable_web_coord_compression.unwrap_or(is_web),
                 recompute_chunk_size,
                 ..VirtualListControllerConfig::default()

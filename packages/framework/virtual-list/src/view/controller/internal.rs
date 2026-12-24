@@ -14,7 +14,7 @@ use crate::view::controller::VirtualListController;
 use crate::view::engine::types::{
     ControllerCallbacks, ControllerSignals, MountedItemInit, PendingMeasurement,
 };
-use crate::view::lifecycle::SlotSignals;
+use crate::view::recycled::SlotSignals;
 
 impl VirtualListController {
     pub(crate) fn config(self) -> VirtualListControllerConfig {
@@ -341,8 +341,8 @@ impl VirtualListController {
         self.engine.with(|eng| eng.initial_for_slot(slot_id))
     }
 
-    pub(crate) fn show_slot(self, slot: SlotSignals, key: ItemKey) {
-        self.engine.with(|eng| eng.show_slot(slot, key));
+    pub(crate) fn show_slot(self, slot: SlotSignals, key: ItemKey, waits: bool) {
+        self.engine.with(|eng| eng.show_slot(slot, key, waits));
     }
 
     pub(crate) fn register_slot(self, slot: SlotSignals) {

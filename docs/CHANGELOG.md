@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Virtualized Views: `RowContent` and `ScrollEdge`
+
+- **`RowContent` replaces `LifecycleMode`, `RecycleMode`, and `ContentRebind`** on `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, and `DataGrid`. `Exact` mounts every row in the frame that scrolls to it, `Stale` keeps a slot's old row until a frame has time for the new one, and `Placeholder` shows the view's `render_placeholder` instead. The default is `Stale` on the web and `Exact` elsewhere. Slots are always reused; a view that updates in place uses `render_recycled_item`.
+- **`ScrollEdge::Hold`**: a browser scrolls on its own thread and gets past the placed rows before the app sees the scroll. `Hold` puts the rows into sticky layers (`view/hold.rs`), so they stay in the viewport until the next frame while the scroll position, scrollbar, and momentum go on. Beside frozen rows or columns, cells move with the app's frames. `Free` stays the default.
+- **Blank frames, recorded from Chrome's compositor** (kitchen-sink `DataGrid 10k×50`, loaded machine): with `Free`, no frame at 120 px per wheel event, 8% at 300 px, 40% at 600 px, and 52% at 2,000 px had an empty body. With `Hold` none had. Work per wheel step is about 5 to 8% higher and frame times are the same. Earlier checks sampled on the main thread, which cannot see this.
+- **Layers keep their paint**: the box in a hold layer is as large as the canvas and composited on its own. Without that, Chrome painted the layer again for every move and showed it empty in between.
+- **Rows keep their own height**: with `ContentRebind::Stale`, about half of the auto-measured rows of a web `DataGrid` stayed at another row's height after a fast scroll. A slot that got a new row was given its last known size one frame later, but a browser can run that frame before it lays out the commit. One invisible node per view (`LayoutMark` in `view/measure.rs`) now changes its size with every commit that binds rows; its report means that layout is done, and only then does a slot without a report of its own count as unchanged. The `data-grid-scroll` suite checks the heights.
+- **Review fixes in the layers**: padding and gaps at the edge of the viewport stay where they are, and rows taller than their estimate are not cut off in a list that fits.
+- **`FrameJob::put_off`**: a job that gets no time in a frame can show a stand-in. `create_deferred_effect` takes the callback.
+- **Sticky boxes keep their geometry out of the stylesheet**, like absolutely positioned ones.
+
+---
+
 ## Collaborative text
 
 - **`TextSeq` (`packages/core/crdt/src/text/`)**: text that several people edit at once. Concurrent typing merges by character without mixing words, in both typing directions (Fugue order). Formatting marks overlap and grow at their edges by kind, anchors keep their place through edits, and undo reverts only one's own edits.

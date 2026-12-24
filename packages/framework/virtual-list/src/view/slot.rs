@@ -1,21 +1,21 @@
 //! Mounted slots shared by every virtualized view: where a slot is ([`SlotBinding::assigned`])
 //! and whose content it shows ([`SlotBinding::shown`]). The engine moves a slot in the frame that
-//! scrolls it; its content follows within the surface's frame budget
-//! ([`crate::ContentRebind::Stale`]) or in the same frame ([`crate::ContentRebind::Immediate`]).
+//! scrolls it; its content follows in the same frame
+//! ([`crate::RowContent::Exact`]) or within the surface's frame budget.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
-use nativeview_reactive::{LocalSignal, StoredValue, batch, untrack};
+use nativeview_reactive::{LocalSignal, StoredValue, batch, create_effect, untrack};
 use nativeview_view::{
-    AnyView, FrameJob, FrameJobHandle, FrameRank, FrameShare, FrameStep, IntoAnyView, Match,
-    MountCx, Node, create_deferred_effect, register_frame_job,
+    AnyView, FrameJob, FrameRank, FrameShare, FrameStep, IntoAnyView, Match, MountCx,
+    create_deferred_effect, register_frame_job,
 };
 
 use crate::estimator::ItemType;
 use crate::recycle::{
-    AssignedSlot, ContentRebind, RecycleMode, RenderStack, SlotId, SlotRequest,
+    AssignedSlot, RecyclePoolConfig, RenderStack, SlotId, SlotRequest,
 };
+use crate::view::rendering::RowContent;
 
 /// The part of a frame content rebinding may use. Half of a 120 Hz frame: the rest goes to
 /// moving slots, style, layout, and paint.
@@ -58,7 +58,6 @@ pub(crate) struct SlotSet<K, S> {
     live: Vec<SlotId>,
     placed: Vec<bool>,
     order: Vec<SlotId>,
-    recycles: bool,
 }
 
 /// Signals that know which item a slot shows.
@@ -67,8 +66,8 @@ pub(crate) trait Slot<K: 'static>: Copy {
 }
 
 impl<K: Copy + Ord + 'static, S: Slot<K>> SlotSet<K, S> {
-    pub(crate) fn new(mode: RecycleMode, capacity: usize) -> Self {
-        let mut stack = RenderStack::with_capacity(mode, capacity);
+    pub(crate) fn new(capacity: usize) -> Self {
+        let mut stack = RenderStack::with_capacity(RecyclePoolConfig::default(), capacity);
         stack.register_item_type(ItemType::DEFAULT);
         Self {
             stack,
@@ -78,14 +77,13 @@ impl<K: Copy + Ord + 'static, S: Slot<K>> SlotSet<K, S> {
             live: Vec::with_capacity(capacity),
             placed: Vec::with_capacity(capacity),
             order: Vec::with_capacity(capacity),
-            recycles: matches!(mode, RecycleMode::Recycled(_)),
         }
     }
 
     /// Assigns `requests` to slots; see [`RenderStack::sync_requests`].
     ///
     /// Node order is what Tab and screen readers follow, so it matches the visual order. While
-    /// `positioned_scroll` (a scroll of absolutely positioned slots) runs, recycled slots keep
+    /// `positioned_scroll` (a scroll of absolutely positioned slots) runs, slots keep
     /// their node: moving one in the document costs more than moving it on screen. The next
     /// assignment after the scroll restores the order.
     pub(crate) fn assign(
@@ -112,7 +110,7 @@ impl<K: Copy + Ord + 'static, S: Slot<K>> SlotSet<K, S> {
             .iter()
             .map(|slot| slot.slot_id)
             .chain(self.pooled.iter().copied());
-        if !(positioned_scroll && self.recycles) {
+        if !positioned_scroll {
             self.order.clear();
             self.order.extend(ids);
             return;
@@ -181,6 +179,8 @@ pub(crate) struct SlotBinding<K: 'static> {
     pub assigned: LocalSignal<Option<K>>,
     /// The item whose content is mounted.
     pub shown: LocalSignal<Option<K>>,
+    /// The item whose placeholder stands in for the content.
+    pub placeholder: LocalSignal<Option<K>>,
     /// The slot's place intersects the viewport.
     pub on_screen: StoredValue<bool>,
     /// The shown item may not lag: its index is no longer known.
@@ -194,11 +194,25 @@ impl<K> Clone for SlotBinding<K> {
 }
 impl<K> Copy for SlotBinding<K> {}
 
+/// What a slot's content is made of.
+pub(crate) struct SlotContent<R, P, H, S> {
+    pub mode: RowContent,
+    /// Mounts an item's content.
+    pub render: R,
+    /// Mounts an item's placeholder.
+    pub placeholder: P,
+    /// Whether an item has a placeholder.
+    pub has_placeholder: H,
+    /// Runs right before the slot shows an item, or its placeholder (`true`).
+    pub on_show: S,
+}
+
 impl<K: Copy + PartialEq + 'static> SlotBinding<K> {
     pub(crate) fn new(assigned: Option<K>) -> Self {
         Self {
             assigned: LocalSignal::new(assigned),
             shown: LocalSignal::new(assigned),
+            placeholder: LocalSignal::new(None),
             on_screen: StoredValue::new(true),
             must_show: StoredValue::new(false),
         }
@@ -209,44 +223,79 @@ impl<K: Copy + PartialEq + 'static> SlotBinding<K> {
         untrack(|| self.assigned.get() != self.shown.get())
     }
 
-    /// Mounts `render(item)` for the shown item and calls `on_show(item)` right before the content
-    /// changes. A pooled slot gives its content up, so no hidden row keeps running.
-    pub(crate) fn content(
-        self,
-        mode: RecycleMode,
-        render: impl Fn(K) -> AnyView + 'static,
-        on_show: impl Fn(K) + 'static,
-    ) -> AnyView {
-        let RecycleMode::Recycled(cfg) = mode else {
-            // A keyed slot lives and dies with its item.
-            return match untrack(|| self.shown.get()) {
-                Some(item) => render(item),
-                None => Node::new().into_any_view(),
-            };
-        };
-        self.follow(cfg.rebind, false, on_show);
+    /// The item the slot presents, by its content or its placeholder.
+    pub(crate) fn presented(self) -> Option<K> {
+        self.placeholder.get().or_else(|| self.shown.get())
+    }
+
+    /// Mounts what the slot presents. A pooled slot gives its content up, so no hidden row keeps
+    /// running.
+    pub(crate) fn content<R, P, H, S>(self, content: SlotContent<R, P, H, S>) -> AnyView
+    where
+        R: Fn(K) -> AnyView + 'static,
+        P: Fn(K) -> AnyView + 'static,
+        H: Fn(K) -> bool + 'static,
+        S: Fn(K, bool) + 'static,
+    {
+        let SlotContent { mode, render, placeholder, has_placeholder, on_show } = content;
+        let waits = move |item| mode == RowContent::Placeholder && has_placeholder(item);
+        self.follow(mode, false, waits, on_show);
         Match::new(
-            move || self.shown.get(),
-            move |item: &Option<K>| match *item {
-                Some(item) => render(item),
-                None => AnyView::new(()),
+            move || (self.placeholder.get(), self.shown.get()),
+            move |&(waiting, shown): &(Option<K>, Option<K>)| match (waiting, shown) {
+                (Some(item), _) => placeholder(item),
+                (None, Some(item)) => render(item),
+                (None, None) => AnyView::new(()),
             },
         )
         .into_any_view()
     }
 
     /// Makes [`Self::shown`] follow [`Self::assigned`]. `keep_pooled` leaves the last item's
-    /// content in a pooled slot.
+    /// content in a pooled slot, and an item that `waits` is presented by its placeholder until its turn.
     pub(crate) fn follow(
         self,
-        rebind: ContentRebind,
+        mode: RowContent,
         keep_pooled: bool,
-        on_show: impl Fn(K) + 'static,
+        waits: impl Fn(K) -> bool + 'static,
+        on_show: impl Fn(K, bool) + 'static,
     ) {
+        let on_show = Rc::new(on_show);
+        let waits = Rc::new(waits);
+        // How often the content was taken down. Then the slot has nothing mounted, also when it
+        // returns to the item it had.
+        let taken_down = LocalSignal::new(0u32);
+        // Presents an item by its placeholder. That takes the slot's old content down.
+        let wait_for = {
+            let (on_show, waits) = (Rc::clone(&on_show), Rc::clone(&waits));
+            move |item: K| {
+                if waits(item) && untrack(|| self.placeholder.get()) != Some(item) {
+                    batch(|| {
+                        on_show(item, true);
+                        self.placeholder.set(Some(item));
+                        self.shown.set(None);
+                        taken_down.set(untrack(|| taken_down.get()) + 1);
+                    });
+                }
+            }
+        };
+        let wait_for = Rc::new(wait_for);
+        if mode == RowContent::Placeholder {
+            // The slot moved on while it waited.
+            let wait_for = Rc::clone(&wait_for);
+            create_effect(move || {
+                if let (Some(_), Some(item)) = (self.placeholder.get(), self.assigned.get()) {
+                    untrack(|| wait_for(item));
+                }
+            });
+        }
         create_deferred_effect(
-            move || match self.assigned.get() {
-                None if keep_pooled => untrack(|| self.shown.get()),
-                assigned => assigned,
+            move || {
+                let item = match self.assigned.get() {
+                    None if keep_pooled => untrack(|| self.shown.get()),
+                    assigned => assigned,
+                };
+                (item, taken_down.get())
             },
             REBIND_SHARE,
             move || match untrack(|| self.assigned.get()) {
@@ -255,97 +304,40 @@ impl<K: Copy + PartialEq + 'static> SlotBinding<K> {
                 Some(_) => FrameRank::NearScreen,
             },
             move || {
-                rebind == ContentRebind::Immediate
+                !mode.may_wait()
                     || self.must_show.with(|must| *must)
-                    || untrack(|| self.assigned.get().is_some() && self.shown.get().is_none())
+                    // Nothing is on screen that could stay there.
+                    || untrack(|| {
+                        self.shown.get().is_none() && self.assigned.get().is_some_and(|item| !waits(item))
+                    })
             },
-            move |&next| {
+            move || {
+                if self.is_stale()
+                    && let Some(item) = untrack(|| self.assigned.get())
+                {
+                    wait_for(item);
+                }
+            },
+            move |&(next, _)| {
                 batch(|| {
-                    if let Some(item) = next {
-                        on_show(item);
+                    if untrack(|| self.shown.get()) != next {
+                        if let Some(item) = next {
+                            on_show(item, false);
+                        }
+                        self.shown.set(next);
                     }
-                    self.shown.set(next);
+                    set_if_changed(self.placeholder, None);
                     self.must_show.with_mut(|must| *must = false);
                 });
             },
         );
     }
-}
 
-struct Measure<K: 'static, R> {
-    binding: SlotBinding<K>,
-    last: Cell<Option<(f32, f32)>>,
-    /// The shown item has not reported a size since it was bound.
-    owed: Cell<bool>,
-    report: R,
-}
-
-struct MeasureJob<K: 'static, R>(Rc<Measure<K, R>>);
-
-impl<K: Copy + PartialEq + 'static, R: Fn(K, f32, f32)> FrameJob for MeasureJob<K, R> {
-    fn share(&self) -> FrameShare {
-        FrameShare { budget_us: u64::MAX, max_steps: 1 }
-    }
-
-    fn step(&self, _cx: &mut MountCx<'_>) -> FrameStep {
-        let m = &*self.0;
-        if m.owed.get()
-            && !m.binding.is_stale()
-            && let Some(item) = untrack(|| m.binding.shown.get())
-            && let Some((w, h)) = m.last.get()
-        {
-            m.owed.set(false);
-            (m.report)(item, w, h);
-        }
-        FrameStep::Done
-    }
-}
-
-/// Attributes the sizes a slot reports to the item it shows.
-///
-/// Hosts report a size only when it changes, so an item bound into a slot that already has its
-/// size would never be measured: `report` gets the slot's last size one frame after the bind when
-/// no event came.
-pub(crate) struct SlotMeasure<K: 'static, R> {
-    measure: Rc<Measure<K, R>>,
-    job: Option<FrameJobHandle>,
-}
-
-impl<K: 'static, R> Clone for SlotMeasure<K, R> {
-    fn clone(&self) -> Self {
-        Self { measure: Rc::clone(&self.measure), job: self.job.clone() }
-    }
-}
-
-impl<K: Copy + PartialEq + 'static, R: Fn(K, f32, f32) + 'static> SlotMeasure<K, R> {
-    pub(crate) fn new(binding: SlotBinding<K>, report: R) -> Self {
-        let measure = Rc::new(Measure {
-            binding,
-            last: Cell::new(None),
-            owed: Cell::new(false),
-            report,
-        });
-        let job = register_frame_job(MeasureJob(Rc::clone(&measure)));
-        Self { measure, job }
-    }
-
-    /// The slot now shows another item.
-    pub(crate) fn rebound(&self) {
-        self.measure.owed.set(true);
-        if let Some(job) = &self.job {
-            job.request_next_frame();
-        }
-    }
-
-    /// A size the host reported. Returns the item it belongs to, or `None` while the slot shows
-    /// another item than it is placed for and is held at that item's size.
-    pub(crate) fn sized(&self, width: f32, height: f32) -> Option<K> {
-        self.measure.last.set(Some((width, height)));
-        if self.measure.binding.is_stale() {
-            return None;
-        }
-        self.measure.owed.set(false);
-        untrack(|| self.measure.binding.shown.get())
+    /// The item whose own content the slot shows at its own place. Only then is the slot's size
+    /// the item's size.
+    pub(crate) fn settled(self) -> Option<K> {
+        let shown = self.shown.get();
+        shown.filter(|_| self.assigned.get() == shown)
     }
 }
 

@@ -9,7 +9,7 @@ use nativeview_tables::tables::{
     AriaRole, AriaTriState, Display, Interaction, Overflow, PointerEvents, Position, Transform,
 };
 use nativeview_view::{
-    AnyView, AriaProps, ForKeyed, IntoAnyView, ModifierList, Node, PostDispatchHookId, table_effect,
+    AnyView, AriaProps, ForKeyed, IntoAnyView, ModifierList, Node, table_effect,
 };
 
 use crate::layout::{CellCoord, CellPin};
@@ -17,15 +17,19 @@ use crate::recycle::SlotId;
 use crate::view::aria::AriaConfig;
 use crate::view::grid2d::controller::VirtualGrid2DController;
 use crate::view::grid2d::engine::{CellBand, CellSignals};
-use crate::view::slot::SlotMeasure;
+use crate::view::measure::{LayoutMark, measured};
+use crate::view::slot::{SlotBinding, SlotContent};
 
 #[derive(Clone, Copy)]
 pub(crate) struct CellRenderContext {
     pub ctrl: VirtualGrid2DController,
     pub render_cell: Option<Callback<(CellCoord, CellPin), AnyView>>,
+    pub render_placeholder: Option<Callback<(CellCoord, CellPin), AnyView>>,
     pub auto_measure_rows: bool,
     pub auto_measure_from_row: usize,
     pub auto_measure_cols: bool,
+    /// Set when rows or columns are measured.
+    pub measure: Option<LayoutMark>,
     pub selected_read: Option<ReadSignal<Option<CellCoord>>>,
     pub local_selected: LocalSignal<Option<CellCoord>>,
     pub on_select_cell: Option<Callback<CellCoord>>,
@@ -56,47 +60,38 @@ fn build_cell(
     aria: &AriaConfig,
     base_id: Option<&Arc<str>>,
 ) -> AnyView {
-    let shown = slot.binding.shown;
     let measures = move |cell: CellCoord| {
         (ctx.auto_measure_rows && cell.row >= ctx.auto_measure_from_row, ctx.auto_measure_cols)
     };
-    let report = move |cell: CellCoord, w, h, mark: &mut dyn FnMut(PostDispatchHookId) -> bool| {
-        let (rows, cols) = measures(cell);
-        if let Some(measured_h) = ctx.ctrl.on_cell_layout(cell, w, h, rows, cols, mark)
-            && let Some(cb) = ctx.on_row_measured
-        {
-            let _ = cb.try_call((cell.row, measured_h));
-        }
-    };
-    let measure = (ctx.auto_measure_rows || ctx.auto_measure_cols)
-        .then(|| SlotMeasure::new(slot.binding, move |cell, w, h| report(cell, w, h, &mut |_| false)));
-
-    let rebound = measure.clone();
-    let content = slot.binding.content(
-        ctx.ctrl.lifecycle().to_recycle_mode(),
-        move |cell| match ctx.render_cell {
+    let content = slot.binding.content(SlotContent {
+        mode: ctx.ctrl.row_content(),
+        render: move |cell| match ctx.render_cell {
             Some(cb) => cb.render((cell, band.pin())),
             None => Node::new().into_any_view(),
         },
-        move |_| {
-            slot.stale.set(false);
-            if let Some(measure) = &rebound {
-                measure.rebound();
+        placeholder: move |cell| match ctx.render_placeholder {
+            Some(cb) => cb.render((cell, band.pin())),
+            None => Node::new().into_any_view(),
+        },
+        has_placeholder: move |_| ctx.render_placeholder.is_some(),
+        on_show: move |_, waits| {
+            if !waits {
+                slot.stale.set(false);
             }
         },
-    );
+    });
 
     let mut node = Node::new();
     if let Some(base) = base_id.cloned() {
         node = node.test_id(move || {
-            shown.get().map_or_else(
+            slot.binding.presented().map_or_else(
                 || format!("{base}-pooled"),
                 |cell| format!("{base}-cell-{}-{}", cell.row, cell.col),
             )
         });
     }
     node = node
-        .with(build_cell_aria(aria, shown.read_only(), band.pin(), ctx.selected_read))
+        .with(build_cell_aria(aria, slot.binding, band.pin(), ctx.selected_read))
         .style(move || {
             let Some(cell) = slot.binding.assigned.get() else {
                 return TypedStyle::new().display(Display::None);
@@ -126,11 +121,21 @@ fn build_cell(
             }
         });
 
-    if let Some(measure) = measure {
-        node = node.on_resize(move |cx| {
-            let (w, h) = (cx.event().width(), cx.event().height());
-            if let Some(cell) = measure.sized(w, h) {
-                report(cell, w, h, &mut |id| cx.mark_post_dispatch(id));
+    if let Some(mark) = ctx.measure {
+        let subject = move || {
+            slot.binding.settled().filter(|&cell| {
+                let (rows, cols) = measures(cell);
+                rows || cols
+            })
+        };
+        node = measured(node, mark, subject, move |&cell, size| {
+            let (rows, cols) = measures(cell);
+            let (w, h) = (size.width, size.height);
+            let hook = |id| size.mark_post_dispatch(id);
+            if let Some(measured_h) = ctx.ctrl.on_cell_layout(cell, w, h, rows, cols, hook)
+                && let Some(cb) = ctx.on_row_measured
+            {
+                let _ = cb.try_call((cell.row, measured_h));
             }
         });
     }
@@ -138,7 +143,7 @@ fn build_cell(
     if let Some(on_select) = ctx.on_select_cell {
         node = node.on_press(move |_| {
             // The cell the user sees and presses, also while another one is due in this place.
-            let Some(cell) = untrack(|| shown.get()) else {
+            let Some(cell) = untrack(|| slot.binding.presented()) else {
                 return;
             };
             if untrack(|| ctx.local_selected.get()) != Some(cell) {
@@ -337,7 +342,7 @@ pub(crate) fn build_frozen_overlays(
 
 fn build_cell_aria(
     config: &AriaConfig,
-    shown: ReadSignal<Option<CellCoord>>,
+    binding: SlotBinding<CellCoord>,
     pin: CellPin,
     selected_sig: Option<ReadSignal<Option<CellCoord>>>,
 ) -> ModifierList {
@@ -353,7 +358,7 @@ fn build_cell_aria(
             && matches!(item_role, AriaRole::GridCell | AriaRole::Option)
         {
             aria = aria.selected(move || {
-                Some(if sel.get().is_some_and(|cell| shown.get() == Some(cell)) {
+                Some(if sel.get().is_some_and(|cell| binding.presented() == Some(cell)) {
                     AriaTriState::True
                 } else {
                     AriaTriState::False
@@ -365,7 +370,7 @@ fn build_cell_aria(
     if let Some(sel) = selected_sig {
         mods.push(table_effect(
             move || {
-                Some(if sel.get().is_some_and(|cell| shown.get() == Some(cell)) {
+                Some(if sel.get().is_some_and(|cell| binding.presented() == Some(cell)) {
                     0i16
                 } else {
                     -1i16

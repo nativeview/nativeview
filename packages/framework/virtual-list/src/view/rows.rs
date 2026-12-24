@@ -1,7 +1,6 @@
 //! Slot builder of the list-like views, `FlowSpacers` / `PositionedCanvas` bodies, and item style
 //! helpers used by [`super::list::VirtualList`].
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -9,23 +8,26 @@ use nativeview_reactive::{Callback, LocalSignal, ReadSignal, on_cleanup, untrack
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{Display, Position};
-use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, Show, table_effect};
+use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, Show};
 
 use crate::estimator::ItemKey;
 use crate::layout::{Axis, InlineDirection, NavDirection, PositioningMode};
-use crate::recycle::{RecycleMode, SlotId};
+use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
 use crate::view::aria::{AriaConfig, build_item_aria_modifiers};
 use crate::view::controller::VirtualListController;
-use crate::view::lifecycle::{RecycledSlot, SlotSignals};
-use crate::view::slot::SlotMeasure;
+use crate::view::measure::{LayoutMark, measured};
+use crate::view::recycled::{RecycledSlot, SlotSignals};
+use crate::view::rendering::RowContent;
+use crate::view::slot::SlotContent;
 
 /// How the mounted items of a view render and behave.
 pub(crate) struct RowsConfig {
     pub axis: Axis,
     pub positioning: PositioningMode,
-    pub mode: RecycleMode,
-    pub auto_measure: bool,
+    pub row_content: RowContent,
+    /// Set when the items' sizes are measured.
+    pub measure: Option<LayoutMark>,
     pub lazy: bool,
     pub render_item: Option<Callback<usize, AnyView>>,
     pub render_recycled_item: Option<Callback<RecycledSlot, AnyView>>,
@@ -59,58 +61,43 @@ pub(crate) fn build_rows(ctrl: VirtualListController, cfg: RowsConfig) -> AnyVie
 
 fn build_slot(ctrl: VirtualListController, cfg: &RowsConfig, slot: SlotSignals) -> AnyView {
     let (axis, positioning) = (cfg.axis, cfg.positioning);
-    let measure = cfg.auto_measure.then(|| {
-        SlotMeasure::new(slot.binding, move |key: ItemKey, w, h| {
-            let (index, load_state) = untrack(|| (slot.index.get(), slot.load_state.get()));
-            ctrl.on_item_layout(index, key, slot.item_type, w, h, load_state, 0, |_| false);
-        })
-    });
-    let rebound = measure.clone();
-    let on_show = move |key: ItemKey| {
-        ctrl.show_slot(slot, key);
-        if let Some(measure) = &rebound {
-            measure.rebound();
-        }
-    };
+    let on_show = move |key: ItemKey, waits: bool| ctrl.show_slot(slot, key, waits);
 
     let (lazy, render_item, render_placeholder) = (cfg.lazy, cfg.render_item, cfg.render_placeholder);
+    let placeholder = move || render_or_empty(render_placeholder, untrack(|| slot.index.get()));
     let when_ready = move |ready: Rc<dyn Fn() -> AnyView>| {
         if !lazy {
             return ready();
         }
-        Show::new(
-            move || slot.load_state.get() == ItemLoadState::Loading,
-            move || render_or_empty(render_placeholder, untrack(|| slot.index.get())),
-        )
-        .fallback(move || ready())
-        .into_any_view()
+        Show::new(move || slot.load_state.get() == ItemLoadState::Loading, placeholder)
+            .fallback(move || ready())
+            .into_any_view()
     };
-    let content = match (cfg.mode, cfg.render_recycled_item) {
+    let content = match cfg.render_recycled_item {
         // The app's view stays mounted and follows the slot's signals.
-        (RecycleMode::Recycled(pool), Some(render)) => {
-            slot.binding.follow(pool.rebind, true, on_show);
+        Some(render) => {
+            slot.binding.follow(cfg.row_content, true, |_| false, on_show);
             when_ready(Rc::new(move || render.render(slot.as_public())))
         }
-        (mode, _) => slot.binding.content(
-            mode,
-            move |_| {
+        None => slot.binding.content(SlotContent {
+            mode: cfg.row_content,
+            render: move |_| {
                 when_ready(Rc::new(move || {
                     render_or_empty(render_item, untrack(|| slot.index.get()))
                 }))
             },
+            placeholder: move |_| placeholder(),
+            has_placeholder: move |_| render_placeholder.is_some(),
             on_show,
-        ),
+        }),
     };
 
     let mut node = Node::new();
     if let Some(base) = cfg.base_id.clone() {
-        node = match (cfg.mode, cfg.render_recycled_item) {
-            (RecycleMode::Keyed, _) => {
-                node.test_id(format!("{base}-item-{}", untrack(|| slot.key.get()).raw()))
-            }
-            (_, Some(_)) => node.test_id(format!("{base}-slot-{}", slot.slot_id.raw())),
-            (_, None) => node.test_id(move || {
-                slot.binding.shown.get().map_or_else(
+        node = match cfg.render_recycled_item {
+            Some(_) => node.test_id(format!("{base}-slot-{}", slot.slot_id.raw())),
+            None => node.test_id(move || {
+                slot.binding.presented().map_or_else(
                     || format!("{base}-pooled"),
                     |key| format!("{base}-item-{}", key.raw()),
                 )
@@ -127,27 +114,19 @@ fn build_slot(ctrl: VirtualListController, cfg: &RowsConfig, slot: SlotSignals) 
         ))
         .style(move || item_wrapper_style(axis, positioning, slot));
 
-    if let Some(measure) = measure {
-        // A size on its way from before the last commit belongs to what was committed then.
-        let state = move || (slot.active.get(), slot.binding.shown.get(), slot.load_state.get());
-        let committed = Rc::new(Cell::new(untrack(state)));
-        let committed_write = Rc::clone(&committed);
-        node = node.with(table_effect(state, move |_, _, &now| committed_write.set(now)));
-        node = node.on_resize(move |cx| {
-            let ev = cx.event();
-            let (w, h, now_ms) = (ev.width(), ev.height(), ev.timestamp().0 / 1_000);
-            let current = untrack(state);
-            if !current.0 || committed.get() != current {
-                return;
-            }
-            let Some(key) = measure.sized(w, h) else {
-                return;
-            };
-            let index = untrack(|| slot.index.get());
-            ctrl.on_item_layout(index, key, slot.item_type, w, h, current.2, now_ms, |id| {
-                cx.mark_post_dispatch(id)
-            });
-        });
+    if let Some(mark) = cfg.measure {
+        node = measured(
+            node,
+            mark,
+            move || Some((slot.binding.settled()?, slot.load_state.get())),
+            move |&(key, load_state): &(ItemKey, ItemLoadState), size| {
+                let index = untrack(|| slot.index.get());
+                let (w, h, now_ms) = (size.width, size.height, size.now_ms());
+                ctrl.on_item_layout(index, key, slot.item_type, w, h, load_state, now_ms, |id| {
+                    size.mark_post_dispatch(id)
+                });
+            },
+        );
     }
 
     if let Some(on_select) = cfg.on_select {
@@ -168,29 +147,23 @@ fn build_slot(ctrl: VirtualListController, cfg: &RowsConfig, slot: SlotSignals) 
     node.child(content).into_any_view()
 }
 
-pub(crate) fn build_flow_spacers_body(
+/// The box of the items that lie in the flow of their view. On a canvas it is placed where the
+/// first of them belongs, otherwise the leading spacer does that.
+pub(crate) fn build_items_box(
     ctrl: VirtualListController,
     axis: Axis,
     direction: InlineDirection,
     gap: f32,
+    on_canvas: bool,
     rows_view: AnyView,
     base_id: Option<&str>,
 ) -> AnyView {
-    let signals = ctrl.signals();
-    let mut leading = Node::new();
+    let spacers = ctrl.signals().spacers;
     let mut items_box = Node::new();
-    let mut trailing = Node::new();
-
     if let Some(id) = base_id {
-        leading = leading.test_id(format!("{id}-leading-spacer"));
         items_box = items_box.test_id(format!("{id}-items"));
-        trailing = trailing.test_id(format!("{id}-trailing-spacer"));
     }
-
-    leading = leading.style(move || spacer_style(axis, signals.spacers.get().leading_px));
-    trailing = trailing.style(move || spacer_style(axis, signals.spacers.get().trailing_px));
-
-    let mut items_style = match axis {
+    let mut style = match axis {
         Axis::Vertical => TypedStyle::new()
             .width_pct(100.0)
             .flex_col()
@@ -201,12 +174,42 @@ pub(crate) fn build_flow_spacers_body(
             .flex_shrink(0.0),
     };
     if gap.is_finite() && gap > 0.0 {
-        items_style = items_style.gap(gap);
+        style = style.gap(gap);
     }
     if direction == InlineDirection::Rtl {
-        items_style = items_style.direction(LayoutDirection::Rtl);
+        style = style.direction(LayoutDirection::Rtl);
     }
-    items_box = items_box.style(items_style).child(rows_view);
+    let items_box = if on_canvas {
+        items_box.style(move || {
+            let start = spacers.get().leading_px;
+            let style = style.clone().position(Position::Absolute);
+            match (axis, direction) {
+                (Axis::Vertical, _) => style.inset_left_px(0.0).inset_top_px(start),
+                (Axis::Horizontal, InlineDirection::Ltr) => style.inset_top_px(0.0).inset_left_px(start),
+                (Axis::Horizontal, InlineDirection::Rtl) => style.inset_top_px(0.0).inset_right_px(start),
+            }
+        })
+    } else {
+        items_box.style(style)
+    };
+    items_box.child(rows_view).into_any_view()
+}
+
+pub(crate) fn build_flow_spacers_body(
+    ctrl: VirtualListController,
+    axis: Axis,
+    items_box: AnyView,
+    base_id: Option<&str>,
+) -> AnyView {
+    let signals = ctrl.signals();
+    let mut leading = Node::new();
+    let mut trailing = Node::new();
+    if let Some(id) = base_id {
+        leading = leading.test_id(format!("{id}-leading-spacer"));
+        trailing = trailing.test_id(format!("{id}-trailing-spacer"));
+    }
+    leading = leading.style(move || spacer_style(axis, signals.spacers.get().leading_px));
+    trailing = trailing.style(move || spacer_style(axis, signals.spacers.get().trailing_px));
     (leading, items_box, trailing).into_any_view()
 }
 

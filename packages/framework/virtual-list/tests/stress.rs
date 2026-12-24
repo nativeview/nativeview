@@ -6,7 +6,7 @@ use nativeview_hash::xxh64;
 use nativeview_virtual_list::{
     AnchorAction, AnchorConfig, AnchorEngine, Axis, CoordMapper, InlineDirection, ItemKey, ItemLoadState,
     ItemType, LayoutSignature, LinearLayout, LinearLayoutConfig, MvcpConfig, PlacedItem,
-    PositioningMode, Px16, ReconcileTrigger, RecycleMode, RecyclePoolConfig, RenderStack,
+    PositioningMode, Px16, ReconcileTrigger, RecyclePoolConfig, RenderStack,
     SizeModel, SliceCatalog, StickyHeaderEngine, StickyHeaderPlacement, StickyMode,
     UserScrollState, ViewportGeometry, VirtualLayout, WebAnchorLockConfig,
 };
@@ -84,14 +84,10 @@ fn property_600_randomized_sequences_preserve_all_invariants() {
             },
             vp_main,
         );
-        let mut stack = RenderStack::new(if seq % 5 == 0 {
-            RecycleMode::Keyed
-        } else {
-            RecycleMode::Recycled(RecyclePoolConfig {
-                max_pool_size: 24,
-                max_per_type: 12,
-                ..RecyclePoolConfig::default()
-            })
+        let mut stack = RenderStack::new(RecyclePoolConfig {
+            // Every fifth sequence keeps no unused slot, so nothing is reused.
+            max_pool_size: if seq % 5 == 0 { 0 } else { 24 },
+            max_per_type: 12,
         });
         let sticky = StickyHeaderEngine::new(if seq % 2 == 0 {
             StickyMode::Push

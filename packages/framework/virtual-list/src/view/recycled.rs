@@ -1,68 +1,15 @@
-//! Row lifecycle strategies ([`LifecycleMode`]), recycled slot handle ([`RecycledSlot`]),
-//! and [`use_recycling_state`] auto-reset hook.
+//! Reused row slots: the app's handle ([`RecycledSlot`]), its [`use_recycling_state`] reset hook,
+//! and the signals behind them.
 
 use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, create_effect, untrack};
 
 use crate::estimator::{ItemKey, ItemType};
-use crate::recycle::{ContentRebind, RecycleMode, RecyclePoolConfig, SlotId};
+use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
 use crate::view::engine::types::MountedItemInit;
 use crate::view::slot::{Slot, SlotBinding};
 
-/// Row mounting and reuse strategy of the virtualized views.
-///
-/// In every mode an item's content is mounted under its stable [`ItemKey`] (never the raw index):
-/// it stays mounted while the item is in the window, also across prepends and inserts, and is
-/// unmounted when the item leaves. The default is [`Self::STALE`] on the web, where mounting
-/// content is what a fast scroll waits for, and [`Self::Keyed`] elsewhere.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LifecycleMode {
-    /// Every item gets its own wrapper node, mounted and unmounted with it.
-    Keyed,
-    /// Wrapper nodes are reused: a slot whose item left the window moves to an entering item.
-    /// `render_item` content is swapped when it does; `render_recycled_item` content is mounted
-    /// once per slot and updated through [`RecycledSlot`], with no node created or destroyed in
-    /// steady state. [`RecyclePoolConfig::rebind`] decides when.
-    Recycled(RecyclePoolConfig),
-}
-
-impl Default for LifecycleMode {
-    fn default() -> Self {
-        if nativeview_style::PlatformKind::runtime().is_web() {
-            Self::STALE
-        } else {
-            Self::Keyed
-        }
-    }
-}
-
-impl LifecycleMode {
-    /// Recycled slots that keep showing the previous item's content until the new one's fits into
-    /// a frame ([`ContentRebind::Stale`]), so fast scrolling never shows an empty row.
-    pub const STALE: Self = Self::Recycled(RecyclePoolConfig {
-        max_pool_size: 64,
-        max_per_type: 32,
-        rebind: ContentRebind::Stale,
-    });
-
-    /// Converts to the sans-IO [`RecycleMode`] consumed by [`crate::RenderStack`].
-    #[inline(always)]
-    pub const fn to_recycle_mode(self) -> RecycleMode {
-        match self {
-            Self::Keyed => RecycleMode::Keyed,
-            Self::Recycled(cfg) => RecycleMode::Recycled(cfg),
-        }
-    }
-
-    /// Returns `true` when slot recycling is enabled.
-    #[inline(always)]
-    pub const fn is_recycled(self) -> bool {
-        matches!(self, Self::Recycled(_))
-    }
-}
-
-/// Reactive handle passed to `render_recycled_item` for a single pooled slot in
-/// [`LifecycleMode::Recycled`].
+/// Reactive handle passed to `render_recycled_item` for one reused slot.
 ///
 /// The slot's `NodeStore` subtree is mounted once and reused across items of the same
 /// [`ItemType`]; `index`, `key`, and `epoch` update reactively whenever the slot is reassigned.

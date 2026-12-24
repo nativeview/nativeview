@@ -12,9 +12,10 @@ use crate::layout::{
 };
 use crate::px::{Px16, Px16Sum};
 use crate::recycle::SlotId;
+use crate::view::hold::PlacedSpan;
 use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
 use crate::view::grid2d::engine::{CellBand, CellSignals, Grid2DEngine, Grid2DSignals};
-use crate::view::lifecycle::LifecycleMode;
+use crate::view::rendering::{RowContent, ScrollEdge};
 
 /// Configuration for [`VirtualGrid2DController::new`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,8 +50,10 @@ pub struct Grid2DControllerConfig {
     pub overscan_cols: usize,
     /// Inline layout direction (`Ltr` default or `Rtl`).
     pub direction: InlineDirection,
-    /// How cells share wrapper nodes (see [`LifecycleMode`] for the platform default).
-    pub lifecycle: LifecycleMode,
+    /// What a row shows until its content is mounted (see [`RowContent`] for the platform default).
+    pub row_content: RowContent,
+    /// What happens when the browser scrolls past the placed rows.
+    pub scroll_edge: ScrollEdge,
 }
 
 impl Default for Grid2DControllerConfig {
@@ -71,7 +74,8 @@ impl Default for Grid2DControllerConfig {
             overscan_rows: 2,
             overscan_cols: 2,
             direction: InlineDirection::Ltr,
-            lifecycle: LifecycleMode::default(),
+            row_content: RowContent::default(),
+            scroll_edge: ScrollEdge::default(),
         }
     }
 }
@@ -99,7 +103,7 @@ impl Grid2DControllerConfig {
 pub struct VirtualGrid2DController {
     engine: StoredValue<Grid2DEngine>,
     signals: Grid2DSignals,
-    lifecycle: LifecycleMode,
+    row_content: RowContent,
 }
 
 impl VirtualGrid2DController {
@@ -115,6 +119,10 @@ impl VirtualGrid2DController {
             total_height: LocalSignal::new(eng.layout.total_height().to_f64()),
             viewport_width: LocalSignal::new(0.0),
             viewport_height: LocalSignal::new(0.0),
+            placed: config
+                .scroll_edge
+                .holds()
+                .then(|| [0, 1].map(|_| LocalSignal::new(PlacedSpan::default()))),
             visible_rows: LocalSignal::new(0..0),
             visible_cols: LocalSignal::new(0..0),
             row_count: LocalSignal::new(eng.layout.row_count()),
@@ -129,7 +137,7 @@ impl VirtualGrid2DController {
         let ctrl = Self {
             engine: StoredValue::new(eng),
             signals,
-            lifecycle: config.lifecycle,
+            row_content: config.row_content,
         };
         if restored.0.is_finite()
             && restored.1.is_finite()
@@ -598,7 +606,7 @@ impl VirtualGrid2DController {
         let _ = self.engine.try_write(|eng| eng.unregister_cell(band, id));
     }
 
-    pub(crate) fn lifecycle(self) -> LifecycleMode {
-        self.lifecycle
+    pub(crate) fn row_content(self) -> RowContent {
+        self.row_content
     }
 }

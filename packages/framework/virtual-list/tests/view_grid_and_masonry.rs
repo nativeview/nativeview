@@ -18,8 +18,8 @@ use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Accessibility, AriaRole, Scroll};
 use nativeview_view::{IntoAnyView, Node, ReactiveSurface, Text, View};
 use nativeview_virtual_list::{
-    AriaConfig, GridColumns, GridLayoutConfig, ItemLoadState, LifecycleMode, MasonryLayoutConfig,
-    MasonryPlacement, NavDirection, OverscanConfig, PrefetchConfig, Px16, RecyclePoolConfig,
+    AriaConfig, GridColumns, GridLayoutConfig, ItemLoadState, MasonryLayoutConfig,
+    MasonryPlacement, NavDirection, OverscanConfig, PrefetchConfig, Px16, RowContent,
     RecycledSlot, VirtualGrid, VirtualGridController, VirtualListControllerConfig, VirtualMasonry,
     VirtualMasonryController,
 };
@@ -378,7 +378,7 @@ fn virtual_grid_recycled_and_lazy_placeholder_modes() {
             VirtualListControllerConfig {
                 item_count: 400,
                 fixed_item_size: Some(60.0),
-                lifecycle: LifecycleMode::Recycled(RecyclePoolConfig::default()),
+                row_content: RowContent::Exact,
                 prefetch: PrefetchConfig {
                     base_items: 4,
                     max_leading_items: 12,
@@ -618,7 +618,9 @@ fn virtual_masonry_coalesces_sixteen_item_resizes_into_single_chunk_recompute() 
             .build()
     });
     let ctrl = ctrl_slot.get().expect("ctrl");
-    let nodes: Vec<NodeId> = (0..16).map(|i| h.find(&format!("mas-coal-item-{i}"))).collect();
+    let nodes: Vec<NodeId> = (0..16)
+        .map(|i| h.find(&format!("mas-coal-item-{i}")))
+        .collect();
     let rec_before = h.surface.in_root_scope(|| ctrl.reconcile_count());
     let mut batch = EventBatchBuf::with_capacity(16, 0);
     for (i, &nid) in nodes.iter().enumerate() {

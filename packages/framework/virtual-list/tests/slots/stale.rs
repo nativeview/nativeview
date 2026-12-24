@@ -1,139 +1,20 @@
-//! `ContentRebind::Stale`: slots move in the frame that scrolls them, content follows within the
+//! `RowContent`: slots move in the frame that scrolls them, content follows within the
 //! frame budget, and nothing on screen is ever empty. Runs on a manual work clock.
-
-#![cfg(not(target_arch = "wasm32"))]
-
-nativeview_test_support::install_counting_allocator!();
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_abi::{EventBatchBuf, FrameId, NodeId, ScrollEventInput, SurfaceId, TimestampUs};
-use nativeview_backend_headless::HeadlessBackend;
-use nativeview_engine::ext::frame::{TickDemand, set_work_clock};
-use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_tables::TestIdExt;
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_reactive::on_cleanup;
 use nativeview_style::{PlatformKind, TypedStyle, scoped_runtime_platform_kind};
-use nativeview_test_support::text::{TextScope, subtree_text};
-use nativeview_tables::tables::{Display, Layout, Position, register_core_tables};
-use nativeview_view::{IntoAnyView, Node, ReactiveSurface, Text, View};
+use nativeview_tables::tables::{Display, Layout};
+use nativeview_view::{IntoAnyView, Node, Text};
 use nativeview_virtual_list::{
-    CellCoord, CellPin, Grid2DControllerConfig, ItemKey, LifecycleMode, OverscanConfig,
-    PositioningMode, Px16, RecycledSlot, Sliver, SliverScrollView, VirtualGrid2D, VirtualGrid2DController, VirtualList,
+    CellCoord, CellPin, Grid2DControllerConfig, ItemKey, PositioningMode, RecycledSlot, RowContent, Sliver, SliverScrollView, VirtualGrid2D, VirtualGrid2DController, VirtualList,
     VirtualListController, VirtualListControllerConfig,
 };
-
-thread_local! {
-    static NOW_US: Cell<u64> = const { Cell::new(0) };
-}
-
-fn spend(us: u64) {
-    NOW_US.set(NOW_US.get() + us);
-}
-
-struct Host {
-    surface: ReactiveSurface,
-    backend: HeadlessBackend,
-    frame: u64,
-    buf: EventBatchBuf,
-}
-
-impl Host {
-    fn new<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> Self {
-        register_core_tables();
-        set_work_clock(Some(|| NOW_US.get()));
-        let mut backend = HeadlessBackend::new();
-        backend.set_viewport(SurfaceId::ROOT, Viewport { width: 400.0, height: 400.0, scale_factor: 1.0 });
-        let mut host = Self {
-            surface: ReactiveSurface::new(SurfaceId::ROOT, root),
-            backend,
-            frame: 0,
-            buf: EventBatchBuf::new(),
-        };
-        host.commit();
-        host
-    }
-
-    fn commit(&mut self) {
-        self.frame += 1;
-        self.surface.commit_to(FrameId(self.frame), &mut self.backend).expect("commit");
-    }
-
-    fn find(&self, tid: &str) -> NodeId {
-        self.surface.store().find_by_test_id(tid).unwrap_or_else(|| panic!("no node {tid}"))
-    }
-
-    /// One frame: the scroll event, then a commit.
-    fn scroll(&mut self, node: NodeId, x: f32, y: f32) {
-        spend(16_000);
-        self.buf.clear();
-        self.buf.push_scroll(ScrollEventInput {
-            surface: SurfaceId::ROOT,
-            node,
-            timestamp: TimestampUs((self.frame + 1) * 16_000),
-            x,
-            y,
-            content_width: 100_000.0,
-            content_height: 1_000_000.0,
-        });
-        let _ = self.surface.dispatch_events(self.buf.as_validated());
-        self.commit();
-    }
-
-    /// Ticks until the surface asks for no next frame; returns how many it took.
-    fn settle(&mut self) -> u32 {
-        self.tick_while(|demand| demand == TickDemand::NextFrame)
-    }
-
-    /// Ticks until nothing is due at all, also not the end of the scroll.
-    fn rest(&mut self) {
-        self.tick_while(|demand| demand != TickDemand::Idle);
-    }
-
-    fn tick_while(&mut self, more: impl Fn(TickDemand) -> bool) -> u32 {
-        for n in 0..500 {
-            if !more(self.surface.tick_demand(0)) {
-                return n;
-            }
-            spend(16_000);
-            self.surface.tick(0);
-            self.commit();
-        }
-        panic!("never settled");
-    }
-
-    /// `(top, text)` of every displayed absolutely positioned slot below `parent`, in node order.
-    fn slots(&self, parent: NodeId) -> Vec<(f32, String)> {
-        let store = self.surface.store();
-        store
-            .children(parent)
-            .iter()
-            .filter_map(|&slot| {
-                let layout = store.try_row::<Layout>(slot)?;
-                (layout.position() == Position::Absolute && layout.display() != Display::None)
-                    .then(|| (layout.inset_top().value(), text_of(store, slot)))
-            })
-            .collect()
-    }
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        set_work_clock(None);
-    }
-}
-
-fn text_of(store: &nativeview_store::NodeStore, node: NodeId) -> String {
-    subtree_text(store, node, TextScope::All)
-}
-
-const NO_OVERSCAN: OverscanConfig = OverscanConfig {
-    base_px16: Px16::ZERO,
-    trailing_px16: Px16::ZERO,
-    max_leading_px16: Px16::ZERO,
-    lookahead_secs: 0.0,
-};
+use crate::support::{Host, NO_OVERSCAN, now_us, spend, text_of};
 
 /// A canvas list of 40 px rows whose content costs `cost_us` to mount.
 fn list(cost_us: u64) -> (Host, NodeId, NodeId, Rc<RefCell<Vec<usize>>>) {
@@ -144,7 +25,7 @@ fn list(cost_us: u64) -> (Host, NodeId, NodeId, Rc<RefCell<Vec<usize>>>) {
             item_count: 10_000,
             fixed_item_size: Some(40.0),
             positioning: PositioningMode::PositionedCanvas,
-            lifecycle: LifecycleMode::STALE,
+            row_content: RowContent::Stale,
             overscan: NO_OVERSCAN,
             ..VirtualListControllerConfig::default()
         });
@@ -226,7 +107,7 @@ fn rows_leave_the_tree_with_their_item_and_node_order_follows_when_the_scroll_se
             item_count: 1_000,
             fixed_item_size: Some(40.0),
             positioning: PositioningMode::PositionedCanvas,
-            lifecycle: LifecycleMode::STALE,
+            row_content: RowContent::Stale,
             overscan: NO_OVERSCAN,
             ..VirtualListControllerConfig::default()
         });
@@ -292,7 +173,7 @@ fn inserting_rows_leaves_no_slot_with_an_outdated_index() {
             item_count: 1_000,
             fixed_item_size: Some(40.0),
             positioning: PositioningMode::PositionedCanvas,
-            lifecycle: LifecycleMode::STALE,
+            row_content: RowContent::Stale,
             overscan: NO_OVERSCAN,
             ..VirtualListControllerConfig::default()
         });
@@ -338,7 +219,7 @@ fn sliver_items_recycle_across_sections_and_catch_up() {
                 }),
             ])
             .overscan_px(0.0)
-            .lifecycle(LifecycleMode::STALE)
+            .row_content(RowContent::Stale)
             .viewport_override(400.0)
             .viewport_cross_override(400.0)
             .test_id("sl")
@@ -363,7 +244,7 @@ fn recycled_views_update_in_place_and_lag_as_one() {
             item_count: 10_000,
             fixed_item_size: Some(40.0),
             positioning: PositioningMode::PositionedCanvas,
-            lifecycle: LifecycleMode::STALE,
+            row_content: RowContent::Stale,
             overscan: NO_OVERSCAN,
             ..VirtualListControllerConfig::default()
         });
@@ -399,14 +280,14 @@ fn recycled_views_update_in_place_and_lag_as_one() {
 }
 
 /// Rows of 60 and 30 px (`i % 3 == 0`) that size themselves.
-fn measured_list(cost_us: u64) -> (Host, VirtualListController) {
+fn measured_list(cost_us: u64, mode: RowContent) -> (Host, VirtualListController) {
     let slot: Rc<Cell<Option<VirtualListController>>> = Rc::default();
     let out = Rc::clone(&slot);
     let host = Host::new(move || {
         let ctrl = VirtualListController::new(VirtualListControllerConfig {
             item_count: 2_000,
             item_size_estimate: 45.0,
-            lifecycle: LifecycleMode::STALE,
+            row_content: mode,
             overscan: NO_OVERSCAN,
             ..VirtualListControllerConfig::default()
         });
@@ -415,6 +296,12 @@ fn measured_list(cost_us: u64) -> (Host, VirtualListController) {
             .controller(ctrl)
             .viewport_override(400.0)
             .test_id("list")
+            .render_placeholder(|_: usize| {
+                Node::new()
+                    .style(TypedStyle::new().height_px(75.0).flex_shrink(0.0))
+                    .child(Text("waiting"))
+                    .into_any_view()
+            })
             .render_item(move |i: usize| {
                 spend(cost_us);
                 let h = if i % 3 == 0 { 60.0 } else { 30.0 };
@@ -428,29 +315,51 @@ fn measured_list(cost_us: u64) -> (Host, VirtualListController) {
     (host, slot.get().expect("controller"))
 }
 
-/// Delivers the sizes the last commit laid out before the next frame, like a resize observer.
+/// Delivers the sizes the last commit laid out, like a resize observer.
 fn deliver_sizes(host: &mut Host, sizes: &mut std::collections::HashMap<NodeId, (f32, f32)>) {
     let items = host.find("list-items");
     let mut batch = EventBatchBuf::new();
-    for &slot in host.surface.store().children(items) {
+    let store = host.surface.store();
+    let mark = *store.children(host.find("list")).last().expect("layout mark");
+    for &slot in store.children(items).iter().chain([&mark]) {
         let Some(rect) = host.backend.layout_of(slot) else { continue };
         let size = (rect.width, rect.height);
         // An observer reports changes only.
         if size.1 > 0.0 && sizes.insert(slot, size) != Some(size) {
-            batch.push_resize(SurfaceId::ROOT, slot, TimestampUs(NOW_US.get()), size.0, size.1);
+            batch.push_resize(SurfaceId::ROOT, slot, TimestampUs(now_us()), size.0, size.1);
         }
     }
     let _ = host.surface.dispatch_events(batch.as_validated());
 }
 
+/// Every row is measured as its own height, or not at all.
+fn assert_own_sizes(host: &Host, ctrl: VirtualListController) {
+    host.surface.in_root_scope(|| {
+        for i in 0..300 {
+            let (size, own) = (ctrl.item_size(i), if i % 3 == 0 { 60.0 } else { 30.0 });
+            assert!(!ctrl.is_item_measured(i) || (size - own).abs() < 0.5, "row {i} measured as {size}, is {own}");
+        }
+    });
+}
+
 #[test]
 fn measured_rows_get_their_own_size_and_never_that_of_the_row_shown_before() {
-    for cost_us in [100, 1_500] {
-        let (mut host, ctrl) = measured_list(cost_us);
+    // A browser can run a frame between a commit and its layout, so sizes come late.
+    let modes = [RowContent::Exact, RowContent::Stale, RowContent::Placeholder];
+    let runs = modes.into_iter().flat_map(|mode| [100, 1_500].map(|cost_us| (mode, cost_us)));
+    for (mode, cost_us, late) in runs.flat_map(|(mode, cost)| [(mode, cost, false), (mode, cost, true)]) {
+        let (mut host, ctrl) = measured_list(cost_us, mode);
         let scroller = host.find("list");
         let mut sizes = std::collections::HashMap::new();
         for step in 0..40u32 {
             host.scroll(scroller, 0.0, step as f32 * 230.0);
+            if late {
+                spend(16_000);
+                host.surface.tick(0);
+                host.commit();
+            }
+            // Also before the sizes arrive: a grid row never gets smaller again.
+            assert_own_sizes(&host, ctrl);
             deliver_sizes(&mut host, &mut sizes);
         }
         for _ in 0..30 {
@@ -466,8 +375,8 @@ fn measured_rows_get_their_own_size_and_never_that_of_the_row_shown_before() {
                 let measured = ctrl.is_item_measured(i);
                 let size = ctrl.item_size(i);
                 let own = if i % 3 == 0 { 60.0 } else { 30.0 };
-                assert!(!measured || (size - own).abs() < 0.5, "row {i} measured as {size}, is {own}");
-                assert!(measured || !visible.contains(&i), "visible row {i} was never measured (cost {cost_us})");
+                assert!(!measured || (size - own).abs() < 0.5, "row {i} measured as {size}, is {own} ({mode:?}, cost {cost_us}, late {late})");
+                assert!(measured || !visible.contains(&i), "visible row {i} was never measured ({mode:?}, cost {cost_us}, late {late})");
             }
         });
     }
@@ -484,7 +393,7 @@ fn grid(cost_us: u64, frozen: usize) -> (Host, NodeId, NodeId) {
             overscan_cols: 1,
             frozen_rows: frozen,
             frozen_cols: frozen,
-            lifecycle: LifecycleMode::STALE,
+            row_content: RowContent::Stale,
             ..Grid2DControllerConfig::default()
         });
         VirtualGrid2D::builder()
@@ -562,13 +471,106 @@ fn steady_grid_scrolling_creates_no_wrapper_nodes() {
 }
 
 #[test]
-fn the_web_defaults_to_stale_slots_and_other_platforms_to_keyed() {
+fn the_web_defaults_to_stale_rows_and_other_platforms_to_exact_ones() {
     {
         let _web = scoped_runtime_platform_kind(PlatformKind::Web);
-        assert_eq!(LifecycleMode::default(), LifecycleMode::STALE);
-        assert_eq!(VirtualListControllerConfig::default().lifecycle, LifecycleMode::STALE);
-        assert_eq!(Grid2DControllerConfig::default().lifecycle, LifecycleMode::STALE);
+        assert_eq!(RowContent::default(), RowContent::Stale);
+        assert_eq!(VirtualListControllerConfig::default().row_content, RowContent::Stale);
+        assert_eq!(Grid2DControllerConfig::default().row_content, RowContent::Stale);
     }
     let _ios = scoped_runtime_platform_kind(PlatformKind::Ios);
-    assert_eq!(LifecycleMode::default(), LifecycleMode::Keyed);
+    assert_eq!(RowContent::default(), RowContent::Exact);
+}
+
+#[test]
+fn slots_that_leave_before_their_layout_is_reported_are_forgotten() {
+    let slot: Rc<Cell<Option<VirtualListController>>> = Rc::default();
+    let out = Rc::clone(&slot);
+    let mut host = Host::new(move || {
+        let ctrl = VirtualListController::new(VirtualListControllerConfig {
+            item_count: 2_000,
+            item_size_estimate: 40.0,
+            overscan: NO_OVERSCAN,
+            ..VirtualListControllerConfig::default()
+        });
+        out.set(Some(ctrl));
+        VirtualList::builder()
+            .controller(ctrl)
+            // More slots than the pool keeps.
+            .viewport_override(8_000.0)
+            .test_id("list")
+            .render_item(|i: usize| Text(format!("row {i}")).into_any_view())
+            .build()
+    });
+    let ctrl = slot.get().expect("controller");
+    let mounted = |host: &Host| host.surface.store().children(host.find("list-items")).len();
+    let before = mounted(&host);
+    host.surface.in_root_scope(|| ctrl.set_count(0));
+    host.commit();
+    assert!(mounted(&host) < before, "slots left while all of them wait");
+    let mark = *host.surface.store().children(host.find("list")).last().expect("layout mark");
+    let width = host.surface.store().try_row::<Layout>(mark).expect("mark").width().value();
+    let mut batch = EventBatchBuf::new();
+    batch.push_resize(SurfaceId::ROOT, mark, TimestampUs(now_us()), width, 1.0);
+    assert!(!crate::support::panics(|| {
+        let _ = host.surface.dispatch_events(batch.as_validated());
+        host.commit();
+    }));
+}
+
+fn mark_width(host: &Host, mark: NodeId) -> f32 {
+    host.surface.store().try_row::<Layout>(mark).expect("mark").width().value()
+}
+
+fn report_mark(host: &mut Host, mark: NodeId, width: f32, height: f32) {
+    let mut batch = EventBatchBuf::new();
+    batch.push_resize(SurfaceId::ROOT, mark, TimestampUs(now_us()), width, height);
+    let _ = host.surface.dispatch_events(batch.as_validated());
+    host.commit();
+}
+
+#[test]
+fn the_mark_moves_on_by_the_commit_however_many_cells_it_binds() {
+    for mode in [RowContent::Exact, RowContent::Stale] {
+        let mut host = Host::new(move || {
+            let ctrl = VirtualGrid2DController::new(Grid2DControllerConfig {
+                row_count: 5_000,
+                col_count: 20,
+                default_row_height: 40.0,
+                default_col_width: 40.0,
+                row_content: mode,
+                ..Grid2DControllerConfig::default()
+            });
+            VirtualGrid2D::builder()
+                .controller(ctrl)
+                .viewport_width_override(400.0)
+                .viewport_height_override(400.0)
+                .auto_measure_rows(true)
+                .test_id("grid")
+                .render_cell(|(c, _): (CellCoord, CellPin)| Text(format!("{}:{}", c.row, c.col)).into_any_view())
+                .build()
+        });
+        let scroller = host.find("grid");
+        let mark = *host.surface.store().children(scroller).last().expect("layout mark");
+        assert_eq!(mark_width(&host, mark), 2.0, "the first commit binds more than 64 cells");
+        for step in 1..200u32 {
+            host.scroll(scroller, 0.0, step as f32 * 2_000.0 % 190_000.0);
+            assert_eq!(mark_width(&host, mark), ((step + 1) % 64 + 1) as f32, "{mode:?}");
+        }
+    }
+}
+
+#[test]
+fn a_hidden_view_does_not_settle_what_waits() {
+    let (mut host, ctrl) = measured_list(100, RowContent::Stale);
+    let scroller = host.find("list");
+    let mark = *host.surface.store().children(scroller).last().expect("layout mark");
+    let mut sizes = std::collections::HashMap::new();
+    for step in 0..130u32 {
+        host.scroll(scroller, 0.0, step as f32 * 230.0);
+        // `display: none` reports every node as empty.
+        report_mark(&mut host, mark, 0.0, 0.0);
+        assert_own_sizes(&host, ctrl);
+        deliver_sizes(&mut host, &mut sizes);
+    }
 }

@@ -21,8 +21,8 @@ use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Interaction, Layout, PointerEvents, Scroll, Transform, Visual};
 use nativeview_view::{IntoAnyView, Node, ReactiveSurface, Text, View};
 use nativeview_virtual_list::{
-    AnchorConfig, Axis, InlineDirection, InitialAnchor, ItemKey, ItemLoadState, ItemType, LifecycleMode,
-    OverscanConfig, PositioningMode, Px16, RecyclePoolConfig, RecycledSlot, RevealPhase,
+    AnchorConfig, Axis, InlineDirection, InitialAnchor, ItemKey, ItemLoadState, ItemType,
+    OverscanConfig, PositioningMode, Px16, RowContent, RecycledSlot, RevealPhase,
     StickToEndConfig, StickyHeaderPlacement, StickyMode, UserScrollState, VirtualList,
     VirtualListController, VirtualListControllerConfig, sticky_specs_from_indices,
 };
@@ -120,11 +120,7 @@ fn stale_inflight_layout_event_after_recycle_never_poisons_new_item() {
             item_count: 100,
             item_size_estimate: 50.0,
             positioning: PositioningMode::PositionedCanvas,
-            lifecycle: LifecycleMode::Recycled(RecyclePoolConfig {
-                max_pool_size: 16,
-                max_per_type: 16,
-                ..RecyclePoolConfig::default()
-            }),
+            row_content: RowContent::Exact,
             overscan: OverscanConfig {
                 base_px16: Px16::ZERO,
                 trailing_px16: Px16::ZERO,
@@ -602,11 +598,7 @@ fn rtl_compressed_positioned_canvas_and_recycled_fallback_plus_pooled_item_type(
             .item_count(50usize)
             .fixed_item_size(50.0)
             .viewport_override(100.0)
-            .lifecycle(LifecycleMode::Recycled(RecyclePoolConfig {
-                max_pool_size: 4,
-                max_per_type: 4,
-                ..RecyclePoolConfig::default()
-            }))
+            .row_content(RowContent::Exact)
             .get_item_type(|idx| ItemType::new((idx % 2) as u16))
             .overscan(OverscanConfig {
                 base_px16: Px16::ZERO,

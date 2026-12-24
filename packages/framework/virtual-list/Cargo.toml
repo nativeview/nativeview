@@ -77,7 +77,7 @@ name = "view_s3b_edge_cases"
 required-features = ["view"]
 
 [[test]]
-name = "stale_slots"
+name = "slots"
 required-features = ["view"]
 
 [[test]]

@@ -1,7 +1,11 @@
 /**
  * Fast wheel scrolling of the kitchen-sink `DataGrid 10k×50` in real Chrome: the grid moves, no
  * displayed cell is ever empty, the live stylesheet does not grow with the distance scrolled, and
- * every cell shows its own row and column, in document order, once the scroll settles.
+ * every cell shows its own row and column, in document order and at its own height, once the scroll
+ * settles.
+ *
+ * With `ScrollEdge::Hold` cells also cover the viewport before the app has seen a scroll. The jump
+ * and the check run in one task, which is what the browser shows when it scrolls ahead.
  */
 
 import { findByTestId } from "./helpers.mjs";
@@ -16,15 +20,14 @@ const DIRECTIONS = [
   { name: "one notch", dx: 0, dy: 900, steps: 1 },
 ];
 
-const settled = (s) => s.count > 0 && s.rows && s.cols && s.unique && s.nodeOrder && s.holes === 0;
+const settled = (s) => s.count > 0 && s.rows && s.cols && s.unique && s.nodeOrder && s.holes === 0 && s.misfits.length === 0;
 
 const INSTALL = `(() => {
   const cell = document.querySelector('[data-testid$="-cell-3-1"]');
-  let scroller = cell;
-  while (scroller && scroller.scrollHeight <= scroller.clientHeight + 1000) scroller = scroller.parentElement;
+  const scroller = document.querySelector('[data-testid="ks-datagrid-body"]');
   if (!scroller) return null;
   scroller.scrollIntoView({ block: 'center' });
-  const canvas = scroller.firstElementChild;
+  const canvas = cell.parentElement;
   const shown = () => {
     const view = scroller.getBoundingClientRect();
     return [...canvas.children].filter((el) => {
@@ -38,6 +41,19 @@ const INSTALL = `(() => {
     frames: 0,
     empty: 0,
     running: false,
+    // An overlay scrollbar may cover the last pixels, so those are measured, not hit.
+    holes(top = 0.35) {
+      const view = scroller.getBoundingClientRect();
+      let holes = 0;
+      for (let x = 0.2; x < 1; x += 0.15) for (let y = top; y < 0.93; y += 0.14)
+        if (!document.elementFromPoint(view.left + view.width * x, view.top + view.height * y)?.closest('[data-testid*="-cell-"],[data-testid*="-hdr-"]')) holes++;
+      const [end, right] = shown().reduce(([b, x], el) => { const r = el.getBoundingClientRect(); return [Math.max(b, r.bottom), Math.max(x, r.right)]; }, [0, 0]);
+      return holes + (end < view.bottom - 1) + (right < view.right - 1);
+    },
+    jump(x, y) {
+      scroller.scrollTo(x, y);
+      return { holes: this.holes(), moved: Math.abs(scroller.scrollLeft - x) < 2 && Math.abs(scroller.scrollTop - y) < 2 };
+    },
     offset: () => [scroller.scrollLeft, scroller.scrollTop],
     rules: () => [...document.adoptedStyleSheets, ...document.styleSheets].reduce((n, s) => n + countRules(s.cssRules), 0),
     start() {
@@ -54,7 +70,6 @@ const INSTALL = `(() => {
     // Wrapper and content are both named after the shown cell, so what is right follows from the
     // places: rows and columns must count up without gaps, repeats, or tears.
     settled() {
-      const view = scroller.getBoundingClientRect();
       const cells = shown().map((el) => {
         const [row, col] = (el.getAttribute('data-testid').match(/-cell-(\\d+)-(\\d+)$/) || []).slice(1).map(Number);
         const r = el.getBoundingClientRect();
@@ -69,10 +84,15 @@ const INSTALL = `(() => {
       const names = new Set(cells.map((c) => c.row + ':' + c.col));
       // Tab and screen readers follow the node order.
       const nodeOrder = cells.every((c, i) => i === 0 || c.top > cells[i - 1].top || (c.top === cells[i - 1].top && c.left > cells[i - 1].left));
-      let holes = 0;
-      for (let x = 0.05; x < 1; x += 0.15) for (let y = 0.2; y < 1; y += 0.15)
-        if (!document.elementFromPoint(view.left + view.width * x, view.top + view.height * y)?.closest('[data-testid*="-cell-"],[data-testid*="-hdr-"]')) holes++;
-      return { count: cells.length, rows: lines('row', 'top'), cols: lines('col', 'left'), unique: names.size === cells.length, nodeOrder, holes };
+      // A row is as tall as its notes need, at least 34 px. A row of one line that is taller was
+      // measured from the row the slot showed before. Others may keep the height they needed
+      // before their column got wider.
+      const misfits = shown().filter((el) => /-cell-(?!0-|1-)\\d+-1$/.test(el.dataset.testid)).map((el) => {
+        const lines = [...el.querySelectorAll('*')].filter((e) => !e.childElementCount && e.textContent.trim()).map((e) => e.getBoundingClientRect());
+        const text = Math.max(...lines.map((r) => r.bottom)) - Math.min(...lines.map((r) => r.top));
+        return [Math.round(Math.max(34, text + 14)), Math.round(el.getBoundingClientRect().height), el.dataset.testid];
+      }).filter(([own, height]) => height < own - 1 || (own === 34 && height !== 34));
+      return { count: cells.length, misfits, rows: lines('row', 'top'), cols: lines('col', 'left'), unique: names.size === cells.length, nodeOrder, holes: this.holes(0.2) };
     },
   };
   const r = scroller.getBoundingClientRect();
@@ -82,6 +102,20 @@ const INSTALL = `(() => {
 export async function runDataGridScrollSuite({ cdp, evalJs, waitForCondition, clickElement }) {
   await waitForCondition(cdp, "Virtualization demos", () => Boolean(document.querySelector('[data-testid="ks-vl-demo-datagrid"]')));
   await clickElement(cdp, findByTestId("ks-vl-demo-datagrid"), "Switch to DataGrid demo");
+  await scrollEveryWay({ cdp, evalJs, waitForCondition }, "Free");
+  // A new grid starts where the last one was.
+  await clickElement(cdp, findByTestId("ks-dg-jump-top"), "Back to the top");
+  await clickElement(cdp, findByTestId("ks-dg-scroll-edge"), "Hold the scroll edge");
+  await scrollEveryWay({ cdp, evalJs, waitForCondition }, "Hold");
+  for (const [x, y] of [[0, 3000], [0, 250000], [0, 249000], [3000, 249000], [0, 0]]) {
+    const at = await evalJs(cdp, `__grid.jump(${x}, ${y})`);
+    if (at.holes || !at.moved) throw new Error(`DataGrid Hold: jump to ${x},${y} left the viewport uncovered: ${JSON.stringify(at)}`);
+    await waitForCondition(cdp, "cells after a jump", () => { const s = window.__grid.settled(); return s.rows && s.cols && s.holes === 0; });
+  }
+  console.log("    PASS DataGrid Hold: cells cover the viewport before the app follows a jump");
+}
+
+async function scrollEveryWay({ cdp, evalJs, waitForCondition }, edge) {
   await waitForCondition(cdp, "DataGrid cells", () => Boolean(document.querySelector('[data-testid$="-cell-3-1"]')));
   const at = await evalJs(cdp, INSTALL);
   if (!at) throw new Error("DataGrid scroll container not found");
@@ -93,7 +127,7 @@ export async function runDataGridScrollSuite({ cdp, evalJs, waitForCondition, cl
       await new Promise((r) => setTimeout(r, 16));
     }
     await Promise.all(sent);
-    const fail = (msg, detail) => { throw new Error(`DataGrid ${name}: ${msg}: ${JSON.stringify(detail)}`); };
+    const fail = (msg, detail) => { throw new Error(`DataGrid ${edge} ${name}: ${msg}: ${JSON.stringify(detail)}`); };
     let state;
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 50));
@@ -108,6 +142,6 @@ export async function runDataGridScrollSuite({ cdp, evalJs, waitForCondition, cl
     if (after[4]) fail("displayed cells were empty", { frames: after[3], empty: after[4] });
     if (after[2] - before[2] > 40) fail("the stylesheet grows while scrolling", { before: before[2], after: after[2] });
     if (!settled(state)) fail("cells did not catch up", state);
-    console.log(`    PASS DataGrid ${name}: ${Math.round(Math.hypot(after[0] - before[0], after[1] - before[1]))} px, ${after[3]} frames, 0 empty cells, ${after[2] - before[2]} new rules`);
+    console.log(`    PASS DataGrid ${edge} ${name}: ${Math.round(Math.hypot(after[0] - before[0], after[1] - before[1]))} px, ${after[3]} frames, 0 empty cells, ${after[2] - before[2]} new rules`);
   }
 }

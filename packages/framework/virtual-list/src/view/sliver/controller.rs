@@ -2,7 +2,7 @@
 
 use core::ops::Range;
 
-use nativeview_reactive::{LocalSignal, ReadSignal, Signal, StoredValue, untrack};
+use nativeview_reactive::{Callback, LocalSignal, ReadSignal, Signal, StoredValue, untrack};
 use nativeview_view::{AnyView, IntoAnyView, Node, PostDispatchHookId};
 
 use crate::anchor::UserScrollState;
@@ -15,8 +15,9 @@ use crate::sliver::{
     ActiveSliver, SliverCoordinator, SliverKind, SliverPlacedItem, SliverStickyPlacement,
 };
 use crate::sticky::StickyMode;
+use crate::view::hold::PlacedSpan;
 use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
-use crate::view::lifecycle::LifecycleMode;
+use crate::view::rendering::{RowContent, ScrollEdge};
 use crate::view::sliver::descriptors::{Sliver, SliverRenderSpec};
 use crate::view::sliver::engine::{
     BoxSliverSignals, SliverEngine, SliverItemKey, SliverItemSignals, SliverSignals,
@@ -41,8 +42,10 @@ pub struct SliverControllerConfig {
     pub overscan_px: f32,
     /// Preserves visible scroll anchor via MVCP when slivers above the viewport resize (default `true`).
     pub mvcp_enabled: bool,
-    /// How items share wrapper nodes (see [`LifecycleMode`] for the platform default).
-    pub lifecycle: LifecycleMode,
+    /// What a row shows until its content is mounted (see [`RowContent`] for the platform default).
+    pub row_content: RowContent,
+    /// What happens when the browser scrolls past the placed rows.
+    pub scroll_edge: ScrollEdge,
 }
 
 impl Default for SliverControllerConfig {
@@ -56,10 +59,13 @@ impl Default for SliverControllerConfig {
             sticky_mode: StickyMode::Push,
             overscan_px: 240.0,
             mvcp_enabled: true,
-            lifecycle: LifecycleMode::default(),
+            row_content: RowContent::default(),
+            scroll_edge: ScrollEdge::default(),
         }
     }
 }
+
+type ItemRenderer = Callback<usize, AnyView>;
 
 /// `Copy` reactive controller handle driving a [`super::SliverScrollView`].
 #[derive(Clone, Copy)]
@@ -84,6 +90,7 @@ impl SliverController {
                 0.0
             }),
             total_extent: LocalSignal::new(eng.coordinator.total_extent().to_f64()),
+            placed: config.scroll_edge.holds().then(|| LocalSignal::new(PlacedSpan::default())),
             viewport_main: LocalSignal::new(0.0),
             viewport_cross: LocalSignal::new(0.0),
             sliver_count: LocalSignal::new(0),
@@ -568,17 +575,39 @@ impl SliverController {
         self.engine.with(|eng| eng.initial_item(slot_id))
     }
 
-    pub(crate) fn show_item(self, slot: SliverItemSignals, key: SliverItemKey) {
-        self.engine.with(|eng| eng.show_item(slot, key));
+    pub(crate) fn show_item(self, slot: SliverItemSignals, key: SliverItemKey, waits: bool) {
+        self.engine.with(|eng| eng.show_item(slot, key, waits));
     }
 
     pub(crate) fn render_item_view(self, sliver_index: usize, item_index: usize) -> AnyView {
-        let cb = self.engine.with(|eng| match eng.specs.get(sliver_index) {
-            Some(SliverRenderSpec::Items { render_item, .. }) => *render_item,
+        self.render_item_with(sliver_index, item_index, |render_item, _| render_item)
+    }
+
+    pub(crate) fn render_placeholder_view(self, sliver_index: usize, item_index: usize) -> AnyView {
+        self.render_item_with(sliver_index, item_index, |_, render_placeholder| render_placeholder)
+    }
+
+    pub(crate) fn has_placeholder(self, key: SliverItemKey) -> bool {
+        self.engine.with(|eng| {
+            let spec = eng.sliver_index_by_key(key.sliver_key).and_then(|i| eng.specs.get(i));
+            matches!(spec, Some(SliverRenderSpec::Items { render_placeholder: Some(_), .. }))
+        })
+    }
+
+    fn render_item_with(
+        self,
+        sliver_index: usize,
+        item_index: usize,
+        pick: impl Fn(Option<ItemRenderer>, Option<ItemRenderer>) -> Option<ItemRenderer>,
+    ) -> AnyView {
+        let render = self.engine.with(|eng| match eng.specs.get(sliver_index) {
+            Some(SliverRenderSpec::Items { render_item, render_placeholder, .. }) => {
+                pick(*render_item, *render_placeholder)
+            }
             _ => None,
         });
-        match cb {
-            Some(f) => f.render(item_index),
+        match render {
+            Some(render) => render.render(item_index),
             None => Node::new().into_any_view(),
         }
     }

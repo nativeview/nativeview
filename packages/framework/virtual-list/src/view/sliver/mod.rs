@@ -32,7 +32,9 @@ use crate::layout::{Axis, InlineDirection};
 use crate::sticky::StickyMode;
 use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::engine::types::ScrollCommand;
-use crate::view::lifecycle::LifecycleMode;
+use crate::view::hold::{HoldAxis, hold};
+use crate::view::measure::LayoutMark;
+use crate::view::rendering::{RowContent, ScrollEdge};
 use crate::view::pos_finite;
 use crate::view::slot::on_scroll_settled;
 use crate::view::sliver::render::{
@@ -90,10 +92,13 @@ pub fn SliverScrollView(
     /// Preserves visible scroll anchor when slivers above the viewport resize (default `true`).
     #[prop(default = true)]
     mvcp_enabled: bool,
-    /// How items share wrapper nodes (see [`LifecycleMode`] for the platform default). Ignored
-    /// when `controller` is set, which carries its own.
+    /// What a row shows until its content is mounted (see [`RowContent`] for the platform default).
+    /// Ignored when `controller` is set, which carries its own.
     #[prop(default)]
-    lifecycle: LifecycleMode,
+    row_content: RowContent,
+    /// What happens when the browser scrolls past the placed rows. Ignored when `controller` is set.
+    #[prop(default)]
+    scroll_edge: ScrollEdge,
     /// Optional explicit main-axis viewport length override.
     #[prop(default)]
     viewport_override: OptProp<f32>,
@@ -130,7 +135,8 @@ pub fn SliverScrollView(
             sticky_mode,
             overscan_px,
             mvcp_enabled,
-            lifecycle,
+            row_content,
+            scroll_edge,
         }),
     };
 
@@ -145,7 +151,8 @@ pub fn SliverScrollView(
     create_effect(move || apply_overrides(ctrl, eff_axis, vp_ov.get(), vp_cross_ov.get()));
 
     let boxes_view = build_sliver_boxes(ctrl, eff_axis, base_id.clone());
-    let items_view = build_sliver_items(ctrl, eff_axis, base_id.clone());
+    let mark = LayoutMark::new();
+    let items_view = build_sliver_items(ctrl, eff_axis, mark, base_id.clone());
 
     let scrolled = on_scroll_settled(move || {
         // A finger resting on the content has not let go.
@@ -154,6 +161,21 @@ pub fn SliverScrollView(
         }
     });
 
+    let rows = (boxes_view, items_view).into_any_view();
+    let rows = if let Some(placed) = signals.placed {
+        hold(
+            rows,
+            &[HoldAxis {
+                axis: eff_axis,
+                direction: eff_dir,
+                placed,
+                viewport: signals.viewport_main,
+                frozen: None,
+            }],
+        )
+    } else {
+        rows
+    };
     let mut canvas = Node::new();
     if let Some(ref id) = base_id {
         canvas = canvas.test_id(format!("{id}-canvas"));
@@ -169,7 +191,7 @@ pub fn SliverScrollView(
                 Axis::Horizontal => base.height_pct(100.0).width_px(total),
             }
         })
-        .child((boxes_view, items_view));
+        .child(rows);
 
     let scroll_axes = match eff_axis {
         Axis::Vertical => ScrollAxes::Vertical,
@@ -281,7 +303,7 @@ pub fn SliverScrollView(
         .on_pointer(InteractionEvent::PointerCancel, move |_| {
             ctrl.set_user_scroll_state(UserScrollState::Idle);
         })
-        .child(canvas);
+        .child((canvas, mark.node()));
 
     let sticky_overlay = build_sliver_sticky_overlay(ctrl, base_id.clone());
     let mut wrapper = Node::new();

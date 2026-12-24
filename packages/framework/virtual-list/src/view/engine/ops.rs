@@ -24,7 +24,7 @@ use crate::view::engine::types::{
     DeferredCallbacks, PendingMeasurement, PreparedWindow, ScrollCommand, advance_scroll_seq,
     resolve_key_index, step_clock,
 };
-use crate::view::lifecycle::SlotSignals;
+use crate::view::recycled::SlotSignals;
 use crate::view::slot::SlotSet;
 
 /// Duration (ms) without scroll events before an active `Flinging` gesture settles back to `Idle`.
@@ -123,7 +123,7 @@ impl ControllerEngine {
             visible_buf: Vec::with_capacity(64),
             sticky_buf: Vec::with_capacity(8),
             viewability_events_buf: Vec::with_capacity(64),
-            slots: SlotSet::new(config.lifecycle.to_recycle_mode(), 64),
+            slots: SlotSet::new(64),
             reindexed: false,
             last_window: VisibleWindow::default(),
             pending_measurement: None,
@@ -450,7 +450,7 @@ impl ControllerEngine {
                 base_before,
                 base_after,
                 self.prepared_window.range,
-                self.config.lifecycle,
+                self.config.row_content,
             );
         if !keep_prepared {
             self.prepared_window.clear();

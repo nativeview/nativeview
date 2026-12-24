@@ -18,8 +18,8 @@ use nativeview_tables::tables::{
 use nativeview_view::{IntoAnyView, Node, ReactiveSurface, Text, View};
 use nativeview_virtual_list::{
     Axis, CellCoord, CellPin, InlineDirection, Grid2DControllerConfig, GridColumns, GridLayoutConfig,
-    ItemKey, LifecycleMode, MasonryLayoutConfig, MasonryPlacement, NavDirection, OverscanConfig,
-    Px16, RecyclePoolConfig, RecycledSlot, ScrollAlign, Sliver, SliverController,
+    ItemKey, MasonryLayoutConfig, MasonryPlacement, NavDirection, OverscanConfig,
+    Px16, RowContent, RecycledSlot, ScrollAlign, Sliver, SliverController,
     SliverControllerConfig, SliverScrollView, StickyMode, VirtualGrid, VirtualGrid2D,
     VirtualGrid2DController, VirtualGridController, VirtualListControllerConfig, VirtualMasonry,
     VirtualMasonryController,
@@ -166,7 +166,7 @@ fn virtual_grid_and_masonry_recycled_retire_never_writes_zero_and_updates_cross_
             VirtualListControllerConfig {
                 item_count: 80,
                 item_size_estimate: 60.0,
-                lifecycle: LifecycleMode::Recycled(RecyclePoolConfig::default()),
+                row_content: RowContent::Exact,
                 overscan: OverscanConfig {
                     base_px16: Px16::from_px_u32(40),
                     trailing_px16: Px16::from_px_u32(40),

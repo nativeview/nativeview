@@ -7,7 +7,7 @@ use nativeview_virtual_list::{
     AnchorConfig, AnchorEngine, CoordMapper, EdgeLatch, EdgeLatchConfig, FenwickSizeTree,
     IndexCatalog, ItemKey, ItemLoadState, ItemType, LinearLayout, LinearLayoutConfig,
     NavDirection, OverscanConfig, PlacedItem, PrefetchConfig, Px16, Px16Sum, ReconcileTrigger,
-    RecycleMode, RecyclePoolConfig, RenderStack, ScrollAlign, SizeModel, StickyHeaderEngine,
+    RecyclePoolConfig, RenderStack, ScrollAlign, SizeModel, StickyHeaderEngine,
     StickyHeaderPlacement, StickyMode, StickySpec, UserScrollState, VelocityTracker,
     ViewabilityConfig, ViewabilityEvent, ViewabilityTracker, ViewportGeometry, VirtualLayout,
 };
@@ -159,11 +159,10 @@ fn hot_paths_perform_zero_heap_allocations_at_100k() {
 
     // 4. RenderStack steady-state recycling sync.
     let mut stack = RenderStack::with_capacity(
-        RecycleMode::Recycled(RecyclePoolConfig {
+        RecyclePoolConfig {
             max_pool_size: 64,
             max_per_type: 64,
-            ..RecyclePoolConfig::default()
-        }),
+        },
         128,
     );
     stack.register_item_type(ItemType::DEFAULT);

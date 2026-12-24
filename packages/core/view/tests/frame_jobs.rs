@@ -62,6 +62,7 @@ fn followers(
                 SHARE,
                 move || rank(i),
                 || false,
+                || {},
                 move |_| {
                     spend(cost_us);
                     sink.borrow_mut().push(i);
@@ -134,8 +135,8 @@ fn replaced_values_are_skipped_and_a_return_cancels_the_work() {
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
             let (busy, value) = (Signal::new(0u32), Signal::new(0u32));
             out.set(Some((busy, value)));
-            create_deferred_effect(move || busy.get(), SHARE, || FrameRank::OnScreen, || false, |_| spend(5_000));
-            create_deferred_effect(move || value.get(), SHARE, || FrameRank::NearScreen, || false, move |v| {
+            create_deferred_effect(move || busy.get(), SHARE, || FrameRank::OnScreen, || false, || {}, |_| spend(5_000));
+            create_deferred_effect(move || value.get(), SHARE, || FrameRank::NearScreen, || false, || {}, move |v| {
                 sink.borrow_mut().push(*v);
             });
         });
@@ -181,7 +182,7 @@ fn urgent_work_ignores_the_budget() {
             out.set(Some(value));
             for i in 0..6 {
                 let sink = Rc::clone(&sink);
-                create_deferred_effect(move || value.get(), SHARE, || FrameRank::OnScreen, move || i % 2 == 1, move |_| {
+                create_deferred_effect(move || value.get(), SHARE, || FrameRank::OnScreen, move || i % 2 == 1, || {}, move |_| {
                     spend(4_000);
                     sink.borrow_mut().push(i);
                 });
@@ -208,7 +209,7 @@ fn the_budget_covers_the_reactive_work_a_step_causes() {
             let mut root = Node::new();
             for _ in 0..6 {
                 let shown = Signal::new(0u32);
-                create_deferred_effect(move || value.get(), SHARE, || FrameRank::OnScreen, || false, move |v| shown.set(*v));
+                create_deferred_effect(move || value.get(), SHARE, || FrameRank::OnScreen, || false, || {}, move |v| shown.set(*v));
                 let count = Rc::clone(&count);
                 root = root.child(Match::new(move || shown.get(), move |v: &u32| {
                     if *v > 0 {
@@ -239,7 +240,7 @@ fn a_deferred_view_requested_beside_a_running_queue_still_waits_for_the_next_fra
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
             let value = Signal::new(0u32);
             out.set(Some(value));
-            create_deferred_effect(move || value.get(), SHARE, || FrameRank::OnScreen, || false, |_| {});
+            create_deferred_effect(move || value.get(), SHARE, || FrameRank::OnScreen, || false, || {}, |_| {});
             Node::new().child(Show::new(
                 move || value.get() > 0,
                 || Deferred::new(|| Text("heavy")).fallback(|| Text("skeleton")),
@@ -269,11 +270,11 @@ fn suspended_jobs_ask_for_no_frame_and_disposed_ones_leave_the_queue() {
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
             let (busy, value, visible) = (Signal::new(0u32), Signal::new(0u32), Signal::new(true));
             out.set(Some((busy, value, visible)));
-            create_deferred_effect(move || busy.get(), SHARE, || FrameRank::OnScreen, || false, |_| spend(5_000));
+            create_deferred_effect(move || busy.get(), SHARE, || FrameRank::OnScreen, || false, || {}, |_| spend(5_000));
             Node::new().child(Show::new(visible, move || {
                 scope_out.set(Some(current_scope_id()));
                 let sink = Rc::clone(&sink);
-                create_deferred_effect(move || value.get(), SHARE, || FrameRank::NearScreen, || false, move |v| sink.set(*v));
+                create_deferred_effect(move || value.get(), SHARE, || FrameRank::NearScreen, || false, || {}, move |v| sink.set(*v));
                 Text("row")
             }))
         });
@@ -421,7 +422,7 @@ fn a_panicking_step_reaches_its_error_boundary_and_not_the_queue() {
                 },
                 |_, _| Text("failed"),
             );
-            create_deferred_effect(move || value.get(), SHARE, || FrameRank::Background, || false, move |v| sink.set(*v));
+            create_deferred_effect(move || value.get(), SHARE, || FrameRank::Background, || false, || {}, move |v| sink.set(*v));
             Node::new().child(boundary)
         });
         surface.reconcile(FrameId(1));
@@ -474,6 +475,7 @@ fn a_steady_queue_allocates_nothing() {
                     SHARE,
                     move || if i % 2 == 0 { FrameRank::OnScreen } else { FrameRank::NearScreen },
                     || false,
+                    || {},
                     |_| spend(100),
                 );
             }
@@ -496,5 +498,114 @@ fn a_steady_queue_allocates_nothing() {
             }
         });
         assert_eq!(allocs, 0);
+    });
+}
+
+struct PutOff {
+    log: Rc<RefCell<Vec<&'static str>>>,
+    hook: Rc<dyn Fn()>,
+}
+
+impl FrameJob for PutOff {
+    fn share(&self) -> FrameShare {
+        SHARE
+    }
+
+    fn put_off(&self) {
+        self.log.borrow_mut().push("put off");
+        (self.hook)();
+    }
+
+    fn step(&self, _cx: &mut MountCx<'_>) -> FrameStep {
+        spend(5_000);
+        self.log.borrow_mut().push("step");
+        FrameStep::Done
+    }
+}
+
+/// Two jobs of which one fits a frame, inside an error boundary; `hook` runs with each put-off.
+fn put_off_jobs(
+    hook: impl Fn(&FrameJobHandle) + 'static,
+) -> (ReactiveSurface, Rc<RefCell<Vec<&'static str>>>) {
+    let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+    let sink = Rc::clone(&log);
+    let hook = Rc::new(hook);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        ErrorBoundary::new(
+            move || {
+                for _ in 0..2 {
+                    let own: Rc<RefCell<Option<FrameJobHandle>>> = Rc::default();
+                    let (hook, handle) = (Rc::clone(&hook), Rc::clone(&own));
+                    let job = PutOff {
+                        log: Rc::clone(&sink),
+                        hook: Rc::new(move || hook(handle.borrow().as_ref().expect("handle"))),
+                    };
+                    let registered = register_frame_job(job).expect("queue");
+                    registered.request();
+                    *own.borrow_mut() = Some(registered);
+                }
+                Text("jobs")
+            },
+            |_, _| Text("failed"),
+        )
+    });
+    surface.reconcile(FrameId(1));
+    (surface, log)
+}
+
+#[test]
+fn a_job_without_time_is_put_off_once_per_frame_and_what_that_changes_lands_in_it() {
+    with_manual_clock(|| {
+        let shown = Rc::new(Cell::new(None));
+        let out = Rc::clone(&shown);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let (value, stand_in) = (Signal::new(0u32), Signal::new(false));
+            out.set(Some(value));
+            for _ in 0..2 {
+                create_deferred_effect(
+                    move || value.get(),
+                    SHARE,
+                    || FrameRank::OnScreen,
+                    || false,
+                    move || stand_in.set(true),
+                    |_| spend(5_000),
+                );
+            }
+            Text(move || if stand_in.get() { "waiting" } else { "all shown" })
+        });
+        surface.reconcile(FrameId(1));
+        set(&surface, shown.get().expect("mounted"), 1);
+        next_frame();
+        surface.reconcile(FrameId(2));
+        assert_eq!(live_texts(surface.store()), ["waiting"], "in the frame that had no time");
+
+        let (mut surface, log) = put_off_jobs(|_| {});
+        assert_eq!(*log.borrow(), ["step", "put off"]);
+        next_frame();
+        surface.tick(0);
+        surface.reconcile(FrameId(2));
+        assert_eq!(*log.borrow(), ["step", "put off", "step"]);
+        assert_eq!(surface.tick_demand(16), TickDemand::Idle);
+    });
+}
+
+#[test]
+fn a_job_can_cancel_itself_when_it_is_put_off() {
+    with_manual_clock(|| {
+        let (surface, log) = put_off_jobs(FrameJobHandle::cancel);
+        assert_eq!(*log.borrow(), ["step", "put off"]);
+        assert_eq!(surface.tick_demand(16), TickDemand::Idle, "a cancelled job is not queued again");
+    });
+}
+
+#[test]
+fn a_panic_while_put_off_reaches_the_error_boundary_and_not_the_queue() {
+    with_manual_clock(|| {
+        let (mut surface, _) = put_off_jobs(|_| panic!("no stand-in"));
+        next_frame();
+        surface.tick(0);
+        surface.reconcile(FrameId(2));
+        assert_eq!(live_texts(surface.store()), ["failed"]);
+        assert_eq!(surface.tick_demand(16), TickDemand::Idle);
     });
 }

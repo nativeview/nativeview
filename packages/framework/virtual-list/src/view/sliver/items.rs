@@ -2,8 +2,11 @@
 
 use nativeview_reactive::LocalSignal;
 
+use crate::layout::{Axis, InlineDirection};
+use crate::px::Px16Sum;
 use crate::estimator::ItemType;
 use crate::recycle::SlotId;
+use crate::view::hold::PlacedSpan;
 use crate::view::sliver::descriptors::SliverRenderSpec;
 use crate::view::sliver::engine::{SliverEngine, SliverItemKey, SliverItemSignals};
 use crate::view::slot::{SlotBinding, set_if_changed};
@@ -14,6 +17,29 @@ impl SliverEngine {
             Some(SliverRenderSpec::Items { fixed_item_size, .. }) => *fixed_item_size,
             _ => None,
         }
+    }
+
+    /// What the hold layer covers: the viewport and the placed boxes and items.
+    pub(crate) fn placed_span(&self) -> PlacedSpan {
+        let total = self.last_slice.total_extent_px16.to_f64();
+        let mirrored =
+            (self.config.axis, self.config.direction) == (Axis::Horizontal, InlineDirection::Rtl);
+        let viewport = self.viewport_main_px16.to_f32();
+        let mut span = PlacedSpan::of_viewport(self.scroll_px16.to_f64(), viewport, total, mirrored);
+        let mut include = |start: Px16Sum, size: f32| {
+            let start = start.to_f64();
+            let start = if mirrored { total - start - f64::from(size) } else { start };
+            span.include(start as f32, size);
+        };
+        for active in &self.buffers.active_slivers {
+            if self.next_box_keys.contains(&active.sliver_key) {
+                include(active.global_offset_px16, active.extent_px16.to_f32());
+            }
+        }
+        for item in &self.buffers.items {
+            include(item.global_main_offset_px16, item.local.main_size_px16.to_f32());
+        }
+        span
     }
 
     /// Moves every mounted item slot to the item it is assigned to.
@@ -80,7 +106,7 @@ impl SliverEngine {
     }
 
     /// Points `slot`'s indices at `key`, whose content it is about to show.
-    pub(crate) fn show_item(&self, slot: SliverItemSignals, key: SliverItemKey) {
+    pub(crate) fn show_item(&self, slot: SliverItemSignals, key: SliverItemKey, waits: bool) {
         let placed = self
             .items
             .active_slot(slot.slot_id)
@@ -89,7 +115,9 @@ impl SliverEngine {
         if let Some(placed) = placed {
             set_if_changed(slot.sliver_index, placed.sliver_index);
             set_if_changed(slot.item_index, placed.local.index);
-            set_if_changed(slot.held_main_size, None);
+            if !waits {
+                set_if_changed(slot.held_main_size, None);
+            }
         }
     }
 }

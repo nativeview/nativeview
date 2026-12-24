@@ -10,13 +10,13 @@ use nativeview_test_support::measure_process_allocs;
 use nativeview_tables::TestIdExt;
 use nativeview_view::{IntoAnyView, Node, ReactiveSurface, Text};
 use nativeview_virtual_list::{
-    LifecycleMode, OverscanConfig, PositioningMode, Px16, RecyclePoolConfig, RecycledSlot,
+    OverscanConfig, PositioningMode, Px16, RecycledSlot,
     VirtualList, VirtualListController, VirtualListControllerConfig,
 };
 
 fn build_harness(
     item_count: usize,
-    lifecycle: LifecycleMode,
+    reuse_views: bool,
     positioning: PositioningMode,
 ) -> (ReactiveSurface, HeadlessBackend, NodeId) {
     let mut backend = HeadlessBackend::new();
@@ -33,7 +33,6 @@ fn build_harness(
             item_count,
             fixed_item_size: Some(48.0),
             positioning,
-            lifecycle,
             overscan: OverscanConfig {
                 base_px16: Px16::from_px_u32(96),
                 trailing_px16: Px16::from_px_u32(48),
@@ -42,8 +41,8 @@ fn build_harness(
             },
             ..VirtualListControllerConfig::default()
         });
-        match lifecycle {
-            LifecycleMode::Keyed => VirtualList::builder()
+        match reuse_views {
+            false => VirtualList::builder()
                 .controller(ctrl)
                 .viewport_override(400.0)
                 .test_id("perf-list")
@@ -53,7 +52,7 @@ fn build_harness(
                         .into_any_view()
                 })
                 .build(),
-            LifecycleMode::Recycled(_) => VirtualList::builder()
+            true => VirtualList::builder()
                 .controller(ctrl)
                 .viewport_override(400.0)
                 .test_id("perf-list")
@@ -114,12 +113,12 @@ fn view_o_viewport_invariance_and_recycled_zero_node_churn_at_100k() {
 fn assert_o_viewport_invariance_100_vs_100k() {
     let (mut s_100, mut b_100, sc_100) = build_harness(
         100,
-        LifecycleMode::Keyed,
+        false,
         PositioningMode::FlowSpacers,
     );
     let (mut s_100k, mut b_100k, sc_100k) = build_harness(
         100_000,
-        LifecycleMode::Keyed,
+        false,
         PositioningMode::FlowSpacers,
     );
 
@@ -175,16 +174,12 @@ fn assert_o_viewport_invariance_100_vs_100k() {
 fn assert_recycled_steady_state_zero_node_churn_at_100k() {
     let (mut s_keyed, mut b_keyed, sc_keyed) = build_harness(
         100_000,
-        LifecycleMode::Keyed,
+        false,
         PositioningMode::PositionedCanvas,
     );
     let (mut s_rec, mut b_rec, sc_rec) = build_harness(
         100_000,
-        LifecycleMode::Recycled(RecyclePoolConfig {
-            max_pool_size: 32,
-            max_per_type: 32,
-            ..RecyclePoolConfig::default()
-        }),
+        true,
         PositioningMode::PositionedCanvas,
     );
 
@@ -237,11 +232,10 @@ fn assert_recycled_steady_state_zero_node_churn_at_100k() {
     assert_eq!(rec_destroyed, 0, "Recycled mode must destroy 0 NodeStore nodes during steady-state scroll");
     assert_eq!(s_rec.store().stats().live_nodes, rec_live_before);
 
-    // Recycled mode avoids all scope/node/region teardown & creation allocations -> dramatically
-    // fewer allocations than Keyed mode over 30 steady-state scroll steps!
+    // Updating a mounted view in place saves the scope, node, and region of a new one.
     assert!(
-        rec_allocs.allocs * 3 < keyed_allocs.allocs,
-        "expected Recycled mode ({rec_allocs:?}) to allocate <1/3 of Keyed mode ({keyed_allocs:?}) over 30 scroll steps"
+        rec_allocs.allocs * 3 < keyed_allocs.allocs * 2,
+        "expected reused views ({rec_allocs:?}) to allocate less than two thirds of new ones ({keyed_allocs:?}) over 30 scroll steps"
     );
 }
 

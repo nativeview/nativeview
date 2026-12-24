@@ -71,6 +71,10 @@ pub trait FrameJob {
         false
     }
 
+    /// The frame has no time for the job, which waits for the next one. Runs inside the scope that
+    /// registered the job, again for every frame that puts it off.
+    fn put_off(&self) {}
+
     /// Runs one step inside the scope that registered the job.
     fn step(&self, cx: &mut MountCx<'_>) -> FrameStep;
 }
@@ -359,6 +363,7 @@ impl FrameJobs {
             _ => None,
         };
         let mut steps = 0usize;
+        let mut put_off = false;
         while let Some(cell) = self.pop_ready() {
             if !is_scope_alive(cell.scope) {
                 cell.place.set(Place::Idle);
@@ -377,7 +382,15 @@ impl FrameJobs {
                         None => steps < UNTIMED_STEPS,
                     };
                 if !(cell.job.is_urgent() || (has_time && own_steps < share.max_steps.max(1))) {
-                    self.park(cell);
+                    // Parked first, so the job may cancel or reschedule itself.
+                    self.park(Rc::clone(&cell));
+                    if own_steps == 0 {
+                        put_off = true;
+                        let hook = || in_scope(cell.scope, || untrack(|| cell.job.put_off()));
+                        if let Err(error) = catch_boundary_panic(hook) {
+                            in_scope(cell.scope, || throw_error(error));
+                        }
+                    }
                     break;
                 }
                 cell.place.set(Place::Running);
@@ -414,22 +427,26 @@ impl FrameJobs {
                 break;
             }
         }
+        if put_off {
+            flush(cx);
+        }
         if let Some(us) = elapsed_us() {
             self.0.spent_us.set(self.0.spent_us.get().saturating_add(us));
         }
     }
 }
 
-struct DeferredApply<T, R, U, A> {
+struct DeferredApply<T, R, U, P, A> {
     applied: RefCell<T>,
     pending: RefCell<Option<T>>,
     rank: R,
     urgent: U,
+    put_off: P,
     apply: A,
     share: FrameShare,
 }
 
-impl<T, R, U, A> DeferredApply<T, R, U, A>
+impl<T, R, U, P, A> DeferredApply<T, R, U, P, A>
 where
     T: Clone,
     A: Fn(&T),
@@ -441,13 +458,14 @@ where
     }
 }
 
-struct DeferredApplyJob<T, R, U, A>(Rc<DeferredApply<T, R, U, A>>);
+struct DeferredApplyJob<T, R, U, P, A>(Rc<DeferredApply<T, R, U, P, A>>);
 
-impl<T, R, U, A> FrameJob for DeferredApplyJob<T, R, U, A>
+impl<T, R, U, P, A> FrameJob for DeferredApplyJob<T, R, U, P, A>
 where
     T: Clone,
     R: Fn() -> FrameRank,
     U: Fn() -> bool,
+    P: Fn(),
     A: Fn(&T),
 {
     fn rank(&self) -> FrameRank {
@@ -462,6 +480,10 @@ where
         (self.0.urgent)()
     }
 
+    fn put_off(&self) {
+        (self.0.put_off)();
+    }
+
     fn step(&self, _cx: &mut MountCx<'_>) -> FrameStep {
         self.0.apply_pending();
         FrameStep::Done
@@ -473,13 +495,15 @@ where
 /// before that are skipped. What the last applied value shows stays up until then.
 ///
 /// `apply` is not called for the value `source` has now. `rank` orders the work among the
-/// surface's [`FrameJob`]s, and `urgent` applies it whatever the budget (nothing is shown yet).
+/// surface's [`FrameJob`]s, `urgent` applies it whatever the budget (nothing is shown yet), and
+/// `put_off` runs when a frame ends without it.
 /// Outside a `ReactiveSurface` every change applies at once.
 pub fn create_deferred_effect<T: Clone + PartialEq + 'static>(
     source: impl Fn() -> T + 'static,
     share: FrameShare,
     rank: impl Fn() -> FrameRank + 'static,
     urgent: impl Fn() -> bool + 'static,
+    put_off: impl Fn() + 'static,
     apply: impl Fn(&T) + 'static,
 ) {
     let state = Rc::new(DeferredApply {
@@ -487,6 +511,7 @@ pub fn create_deferred_effect<T: Clone + PartialEq + 'static>(
         pending: RefCell::new(None),
         rank,
         urgent,
+        put_off,
         apply,
         share,
     });

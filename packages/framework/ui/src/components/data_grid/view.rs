@@ -9,12 +9,12 @@ use nativeview_reactive::{create_effect, on_cleanup, untrack, Callback, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
-    component, table_effect, table_fn, AnyView, AriaProps, ModifierList, Node, OptProp,
+    component, table_effect, table_fn, AnyView, AriaProps, IntoAnyView, ModifierList, Node, OptProp,
     OptTextProp, Prop, View,
 };
 use nativeview_virtual_list::{
-    CellCoord as VCellCoord, CellPin, Grid2DControllerConfig, Px16, VirtualGrid2D,
-    VirtualGrid2DController,
+    CellCoord as VCellCoord, CellPin, Grid2DControllerConfig, Px16, RowContent, ScrollEdge,
+    VirtualGrid2D, VirtualGrid2DController,
 };
 
 use crate::components::interactive::{use_instance_id, InteractionProps};
@@ -43,6 +43,13 @@ pub fn DataGrid(
     grid: DataGridHandle,
     #[prop(into)] render_cell: DataGridCellRenderer,
     #[prop(default = 36u32)] header_height: Prop<u32>,
+    /// What a cell shows while a scroll is faster than its content.
+    #[prop(default)] row_content: RowContent,
+    /// Content of a waiting cell with [`RowContent::Placeholder`]. Without it a waiting cell keeps
+    /// its old content.
+    #[prop(optional, strip_option, into)] render_placeholder: Option<DataGridCellRenderer>,
+    /// What happens when the browser scrolls past the placed rows.
+    #[prop(default)] scroll_edge: ScrollEdge,
     #[prop(optional, strip_option, into)] on_action: Option<Callback<DataGridAction>>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default = "Data grid")] accessibility_label: OptTextProp,
@@ -91,6 +98,11 @@ pub fn DataGrid(
         frozen_cols: init_frozen_cols,
         overscan_rows: init_overscan.0,
         overscan_cols: init_overscan.1,
+        row_content: match row_content {
+            RowContent::Placeholder if render_placeholder.is_none() => RowContent::Stale,
+            content => content,
+        },
+        scroll_edge,
         ..Grid2DControllerConfig::default()
     });
 
@@ -196,7 +208,54 @@ pub fn DataGrid(
         }
     };
 
-    let cell_base = base_id.clone();
+    let (cell_base, header_base) = (base_id.clone(), base_id.clone());
+    let cell = move |(vcoord, pin): (VCellCoord, CellPin)| {
+        if vcoord.row == 0 {
+            return render_header_cell(grid, &cell_base, vcoord.col, on_action);
+        }
+        let row = vcoord.row - 1;
+        let col = vcoord.col;
+        let cid = format!("{cell_base}-cell-{row}-{col}");
+        let sel_state = Memo::new(move || {
+            let _ = grid.selection_rev_signal().get();
+            match grid.selection() {
+                Some(range) => (
+                    range.contains(row, col),
+                    range.focus == CellCoord::new(row, col),
+                ),
+                None => (false, false),
+            }
+        });
+
+        AnyView::new(
+            Node::new()
+                .debug_id(cid.clone())
+                .test_id(cid)
+                .aria(AriaProps::new().role(AriaRole::GridCell).selected(move || {
+                    Some(if sel_state.get().0 {
+                        AriaTriState::True
+                    } else {
+                        AriaTriState::False
+                    })
+                }))
+                .with(table_fn(move |tx, node| {
+                    tx.edit::<TableSemantics>(node)
+                        .row_index((row + 2) as u32)
+                        .col_index((col + 1) as u32);
+                }))
+                .style(move || {
+                    let (selected, focused) = sel_state.get();
+                    cell_style(pin, auto_measure, selected, focused)
+                })
+                .on_press(move |ev_cx| {
+                    let extend = ev_cx.event().shift();
+                    if let Some(range) = grid.select_cell(CellCoord::new(row, col), extend) {
+                        emit(DataGridAction::Selected(range));
+                    }
+                })
+                .child(render_cell.render((row, col))),
+        )
+    };
     let virtual_body = VirtualGrid2D::builder()
         .controller(ctrl)
         .test_id(format!("{base_id}-body"))
@@ -228,86 +287,16 @@ pub fn DataGrid(
                 .min_width_px(0.0)
                 .min_height_px(0.0),
         )
-        .render_cell(move |(vcoord, pin): (VCellCoord, CellPin)| {
+        .render_cell(cell)
+        .render_placeholder(move |(vcoord, pin): (VCellCoord, CellPin)| {
             if vcoord.row == 0 {
-                return render_header_cell(grid, &cell_base, vcoord.col, on_action);
+                return render_header_cell(grid, &header_base, vcoord.col, on_action);
             }
-            let row = vcoord.row - 1;
-            let col = vcoord.col;
-            let cid = format!("{cell_base}-cell-{row}-{col}");
-            let sel_state = Memo::new(move || {
-                let _ = grid.selection_rev_signal().get();
-                match grid.selection() {
-                    Some(range) => (
-                        range.contains(row, col),
-                        range.focus == CellCoord::new(row, col),
-                    ),
-                    None => (false, false),
-                }
-            });
-            let is_frozen_row = matches!(pin, CellPin::FrozenCorner | CellPin::FrozenRow);
-            let is_frozen_col = matches!(pin, CellPin::FrozenCorner | CellPin::FrozenCol);
-
-            AnyView::new(
-                Node::new()
-                    .debug_id(cid.clone())
-                    .test_id(cid)
-                    .aria(AriaProps::new().role(AriaRole::GridCell).selected(move || {
-                        Some(if sel_state.get().0 {
-                            AriaTriState::True
-                        } else {
-                            AriaTriState::False
-                        })
-                    }))
-                    .with(table_fn(move |tx, node| {
-                        tx.edit::<TableSemantics>(node)
-                            .row_index((row + 2) as u32)
-                            .col_index((col + 1) as u32);
-                    }))
-                    .style(move || {
-                        let theme = use_theme();
-                        let (selected, focused) = sel_state.get();
-                        let bg = if selected {
-                            theme.status.accent.subtle
-                        } else if is_frozen_row {
-                            theme.surface.raised
-                        } else if is_frozen_col {
-                            theme.surface.subtle
-                        } else {
-                            theme.surface.base
-                        };
-                        let border_col = if focused {
-                            theme.border.focus
-                        } else if is_frozen_row || is_frozen_col {
-                            theme.border.default
-                        } else {
-                            theme.border.subtle
-                        };
-                        let mut s = TypedStyle::new()
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                            .width_pct(100.0)
-                            .min_width_px(0.0)
-                            .padding_xy(theme.spacing.sm, if auto_measure { 6.0 } else { 0.0 })
-                            .overflow_clip()
-                            .background(bg)
-                            .border_width(1.0)
-                            .border_color(border_col);
-                        if auto_measure {
-                            s = s.flex_grow(1.0);
-                        } else {
-                            s = s.height_pct(100.0).min_height_px(0.0);
-                        }
-                        s
-                    })
-                    .on_press(move |ev_cx| {
-                        let extend = ev_cx.event().shift();
-                        if let Some(range) = grid.select_cell(CellCoord::new(row, col), extend) {
-                            emit(DataGridAction::Selected(range));
-                        }
-                    })
-                    .child(render_cell.render((row, col))),
-            )
+            let at = (vcoord.row - 1, vcoord.col);
+            Node::new()
+                .style(move || cell_style(pin, auto_measure, false, false))
+                .child(render_placeholder.map(|render| render.render(at)))
+                .into_any_view()
         })
         .build();
 
@@ -364,4 +353,42 @@ pub fn DataGrid(
                 .merge_opt(nv_style.get().as_ref())
         })
         .child(virtual_body)
+}
+
+fn cell_style(pin: CellPin, auto_measure: bool, selected: bool, focused: bool) -> TypedStyle {
+    let theme = use_theme();
+    let is_frozen_row = matches!(pin, CellPin::FrozenCorner | CellPin::FrozenRow);
+    let is_frozen_col = matches!(pin, CellPin::FrozenCorner | CellPin::FrozenCol);
+    let bg = if selected {
+        theme.status.accent.subtle
+    } else if is_frozen_row {
+        theme.surface.raised
+    } else if is_frozen_col {
+        theme.surface.subtle
+    } else {
+        theme.surface.base
+    };
+    let border_col = if focused {
+        theme.border.focus
+    } else if is_frozen_row || is_frozen_col {
+        theme.border.default
+    } else {
+        theme.border.subtle
+    };
+    let mut s = TypedStyle::new()
+        .flex_row()
+        .align_items(FlexAlign::Center)
+        .width_pct(100.0)
+        .min_width_px(0.0)
+        .padding_xy(theme.spacing.sm, if auto_measure { 6.0 } else { 0.0 })
+        .overflow_clip()
+        .background(bg)
+        .border_width(1.0)
+        .border_color(border_col);
+    if auto_measure {
+        s = s.flex_grow(1.0);
+    } else {
+        s = s.height_pct(100.0).min_height_px(0.0);
+    }
+    s
 }

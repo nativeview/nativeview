@@ -1,6 +1,6 @@
 //! Interactive `"virtual-list-100k"` demo showcasing 100,000 virtualized rows powered by
 //! `nativeview-virtual-list`'s [`VirtualList`] and [`VirtualListController`], with instant
-//! category filtering, jump-to-row controls, live Keyed / Recycled lifecycle switching, and live
+//! category filtering, jump-to-row controls, switching between one view per slot and one per row, and live
 //! visible-window telemetry.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -8,8 +8,8 @@ use nativeview_reactive::{Callback, LocalSignal, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    AriaConfig, Button, ButtonSize, ButtonVariant, LifecycleMode, PositioningMode,
-    RecyclePoolConfig, RecycledSlot, ScrollAlign, VirtualList, VirtualListController,
+    AriaConfig, Button, ButtonSize, ButtonVariant, PositioningMode,
+    RecycledSlot, ScrollAlign, VirtualList, VirtualListController,
     VirtualListControllerConfig, use_theme,
 };
 use nativeview_view::{AnyView, Match, Node, Text, View, component};
@@ -22,7 +22,7 @@ pub const VIRTUAL_LIST_SOURCE: &str = r#"use nativeview_abi::{FlexAlign, FlexJus
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_ui::{
-    AriaConfig, LifecycleMode, RecyclePoolConfig, RecycledSlot, ScrollAlign, VirtualList,
+    AriaConfig, RecycledSlot, ScrollAlign, VirtualList,
     VirtualListController, VirtualListControllerConfig,
 };
 use nativeview_view::{component, AnyView, Node, Text, View};
@@ -33,7 +33,6 @@ pub fn VirtualList100kDemo() -> impl View {
     let ctrl = VirtualListController::new(VirtualListControllerConfig {
         item_count: 100_000,
         fixed_item_size: Some(34.0),
-        lifecycle: LifecycleMode::Recycled(RecyclePoolConfig::default()),
         ..VirtualListControllerConfig::default()
     });
 
@@ -121,11 +120,6 @@ fn make_controller(item_count: usize, recycled: bool) -> VirtualListController {
         } else {
             PositioningMode::FlowSpacers
         },
-        lifecycle: if recycled {
-            LifecycleMode::Recycled(RecyclePoolConfig::default())
-        } else {
-            LifecycleMode::Keyed
-        },
         ..VirtualListControllerConfig::default()
     })
 }
@@ -206,9 +200,9 @@ pub fn VirtualList100kDemo() -> impl View {
         })
         .children(Text(move || {
             if recycled_mode.get() {
-                "Mode: Recycled"
+                "View: one per slot"
             } else {
-                "Mode: Keyed"
+                "View: one per row"
             }
         }));
 
@@ -435,9 +429,9 @@ pub fn VirtualList100kDemo() -> impl View {
                 .child(
                     Text(move || {
                         if recycled_mode.get() {
-                            "Recycled pool · 34px rows"
+                            "One view per slot · 34px rows"
                         } else {
-                            "Keyed rows · 34px rows"
+                            "One view per row · 34px rows"
                         }
                     })
                     .style(move || {

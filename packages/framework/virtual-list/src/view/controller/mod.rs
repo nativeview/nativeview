@@ -15,6 +15,7 @@ use crate::layout::{NavDirection, ScrollAlign, VirtualLayout};
 use crate::px::Px16Sum;
 use crate::recycle::AssignedSlot;
 use crate::size_model::ItemLoadState;
+use crate::view::hold::PlacedSpan;
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::engine::ops::ControllerEngine;
 use crate::view::engine::types::{
@@ -65,6 +66,7 @@ impl VirtualListController {
         };
         let initial_at_end = config.anchor.stick_to_end.enabled
             && matches!(config.anchor.initial_anchor, InitialAnchor::End);
+        let holds = config.scroll_edge.holds();
         let engine_val = ControllerEngine::new(config, Box::new(layout));
         let init_total = engine_val.layout.total_extent(&engine_val.sizes).to_f64();
         let init_count = engine_val.sizes.len();
@@ -84,6 +86,7 @@ impl VirtualListController {
                 visual_total_px: init_total as f32,
                 ..SpacerSnapshot::default()
             }),
+            placed: holds.then(|| LocalSignal::new(PlacedSpan::default())),
             scroll_cmd: LocalSignal::new(ScrollCommand::default()),
             slot_order: LocalSignal::new(Vec::with_capacity(64)),
             sticky_placements: LocalSignal::new(Vec::with_capacity(8)),

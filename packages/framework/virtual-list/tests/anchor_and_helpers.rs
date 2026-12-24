@@ -5,7 +5,7 @@ use nativeview_virtual_list::{
     AdjustmentReason, AnchorAction, AnchorConfig, AnchorEngine, CoordMapper, EdgeLatch,
     EdgeLatchConfig, EdgeThreshold, IndexCatalog, InitialAnchor, ItemKey, ItemLoadState, ItemType,
     LinearLayout, LinearLayoutConfig, MvcpConfig, OverscanConfig, PlacedItem, PrefetchConfig, Px16,
-    Px16Sum, ReconcileTrigger, RecycleMode, RecyclePoolConfig, RenderStack, RevealPhase,
+    Px16Sum, ReconcileTrigger, RecyclePoolConfig, RenderStack, RevealPhase,
     ScrollAlign, SizeModel, SliceCatalog, StickToEndConfig, StickyHeaderEngine,
     StickyHeaderPlacement, StickyMode, StickySpec, TravelDirection, UserScrollState,
     VelocityTracker, ViewabilityConfig, ViewabilityEvent, ViewabilityTracker, ViewportGeometry,
@@ -472,11 +472,10 @@ fn render_stack_two_pass_preservation_typed_isolation_and_zero_pool() {
         measured: true,
     };
 
-    let mut stack = RenderStack::new(RecycleMode::Recycled(RecyclePoolConfig {
+    let mut stack = RenderStack::new(RecyclePoolConfig {
         max_pool_size: 8,
         max_per_type: 4,
-        ..RecyclePoolConfig::default()
-    }));
+        });
     let frame1 = [mk(0, 0), mk(1, 0), mk(2, 1)];
     let s1 = stack.sync(&frame1).to_vec();
     let slot_of_1 = s1[1].slot_id;
@@ -501,24 +500,15 @@ fn render_stack_two_pass_preservation_typed_isolation_and_zero_pool() {
     assert_eq!(s3[0].item_type, ItemType::new(5));
 
     // max_pool_size == 0 discards retired slots cleanly without recycling.
-    let mut zero_pool = RenderStack::new(RecycleMode::Recycled(RecyclePoolConfig {
+    let mut zero_pool = RenderStack::new(RecyclePoolConfig {
         max_pool_size: 0,
         max_per_type: 4,
-        ..RecyclePoolConfig::default()
-    }));
+        });
     let z1 = zero_pool.sync(&[mk(0, 0)]).to_vec();
     let z2 = zero_pool.sync(&[mk(1, 0)]).to_vec();
     assert_ne!(z1[0].slot_id, z2[0].slot_id);
     assert!(!z2[0].reused);
     assert_eq!(zero_pool.pooled_count(), 0);
-
-    // Keyed mode (opt-out) never recycles.
-    let mut keyed = RenderStack::new(RecycleMode::Keyed);
-    let k1 = keyed.sync(&[mk(0, 0)]).to_vec();
-    let k2 = keyed.sync(&[mk(1, 0)]).to_vec();
-    assert_ne!(k1[0].slot_id, k2[0].slot_id);
-    assert!(!k2[0].reused);
-    assert_eq!(keyed.pooled_count(), 0);
 }
 
 #[test]

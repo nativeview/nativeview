@@ -75,7 +75,7 @@ pub fn resolve_store_node_style_with_naming(
     )
 }
 
-/// Where the box geometry of an absolutely positioned node goes.
+/// Where the box geometry of an absolute, fixed, or sticky node goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GeometryPlacement {
     /// Into the structural class like every other declaration.
@@ -94,7 +94,7 @@ fn owns_box_geometry(store: &NodeStore, id: NodeId, systems: &WebTableRegistry, 
     use nativeview_tables::tables::{Layout, Position};
     store
         .try_row::<Layout>(id)
-        .is_some_and(|l| matches!(l.position(), Position::Absolute | Position::Fixed))
+        .is_some_and(|l| matches!(l.position(), Position::Absolute | Position::Fixed | Position::Sticky))
         && !store.has::<Responsive>(id)
         && !store.has::<nativeview_tables::tables::Overlay>(id)
         && active & systems.class_tokens_mask() == 0

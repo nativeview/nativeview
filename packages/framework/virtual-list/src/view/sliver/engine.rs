@@ -20,7 +20,8 @@ use crate::view::engine::types::{
 };
 use crate::view::sliver::controller::SliverControllerConfig;
 use crate::view::sliver::descriptors::SliverRenderSpec;
-use crate::view::slot::{Slot, SlotBinding, SlotSet};
+use crate::view::slot::{Slot, SlotBinding, SlotSet, set_if_changed};
+use crate::view::hold::PlacedSpan;
 use crate::view::sync_signal_vec;
 
 /// Composite stable identity key for a mounted child item inside a sliver.
@@ -64,6 +65,8 @@ impl Slot<SliverItemKey> for SliverItemSignals {
 pub(crate) struct SliverSignals {
     pub scroll_offset: LocalSignal<f64>,
     pub total_extent: LocalSignal<f64>,
+    /// What the hold layer covers, for a view that has one.
+    pub placed: Option<LocalSignal<PlacedSpan>>,
     pub viewport_main: LocalSignal<f32>,
     pub viewport_cross: LocalSignal<f32>,
     pub sliver_count: LocalSignal<usize>,
@@ -124,7 +127,7 @@ pub(crate) struct SliverEngine {
     pub user_state: UserScrollState,
     pub last_emitted_scroll: Option<Px16Sum>,
     pub(crate) req_seq: u32,
-    next_box_keys: Vec<ItemKey>,
+    pub(crate) next_box_keys: Vec<ItemKey>,
     pub mounted_boxes: Vec<(ItemKey, BoxSliverSignals)>,
     pub items: SlotSet<SliverItemKey, SliverItemSignals>,
     /// A host scroll is running (cleared when it settles).
@@ -162,7 +165,7 @@ impl SliverEngine {
             req_seq: 0,
             next_box_keys: Vec::with_capacity(16),
             mounted_boxes: Vec::with_capacity(16),
-            items: SlotSet::new(config.lifecycle.to_recycle_mode(), 128),
+            items: SlotSet::new(128),
             scrolling: false,
             pending_measurement: false,
             pending_mvcp_snap: None,
@@ -483,7 +486,7 @@ impl SliverEngine {
                 ov,
                 ov,
                 self.prepared_window.range,
-                self.config.lifecycle,
+                self.config.row_content,
             );
         if !keep_prepared {
             self.prepared_window.clear();
@@ -621,6 +624,9 @@ impl SliverEngine {
             }
 
             self.sync_items();
+            if let Some(placed) = signals.placed {
+                set_if_changed(placed, self.placed_span());
+            }
             sync_signal_vec(signals.item_slots, self.items.order());
             sync_signal_vec(signals.box_keys, &self.next_box_keys);
             sync_signal_vec(signals.sticky_placements, &self.buffers.sticky_headers);

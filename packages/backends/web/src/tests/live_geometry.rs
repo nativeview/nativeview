@@ -71,6 +71,31 @@ fn cells_at_unique_positions_share_one_rule() {
     }
 }
 
+/// The layer and spacer of `ScrollEdge::Hold` change with every placed row.
+#[test]
+fn a_sticky_box_keeps_its_class_while_its_size_and_insets_change() {
+    let mut doc = Doc::new();
+    let mut sheet = StyleSheetCache::live();
+    let layer = doc.cell(0.0, 0.0);
+    doc.edit(|tx| {
+        tx.edit::<Layout>(layer).position(Position::Sticky);
+    });
+    let class = doc.resolve(&mut sheet, layer).classes.clone();
+    for step in 1..100 {
+        doc.edit(|tx| {
+            tx.edit::<Layout>(layer)
+                .height(Length::points(400.0 + step as f32))
+                .inset_top(Length::points(-(step as f32)))
+                .inset_bottom(Length::points(-(step as f32)));
+        });
+        let style = doc.resolve(&mut sheet, layer);
+        assert_eq!(style.classes, class);
+        assert!(style.inline_fallback.contains(&format!("top:-{step}px")), "{}", style.inline_fallback);
+        assert!(style.inline_fallback.contains(&format!("bottom:-{step}px")), "{}", style.inline_fallback);
+    }
+    assert_eq!(sheet.rule_count(), 1);
+}
+
 #[test]
 fn a_moving_node_keeps_its_class() {
     let mut doc = Doc::new();
