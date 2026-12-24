@@ -228,7 +228,7 @@ static IN_PLACE_FILES: Mutex<Vec<InPlaceEntry>> = Mutex::new(Vec::new());
 pub(super) struct InPlaceClaim {
     entry_id: u64,
     resolved_path: PathBuf,
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(test)]
     content: ContentCheck,
     sealed: bool,
 }
@@ -303,7 +303,7 @@ impl InPlaceClaim {
         Ok(Self {
             entry_id,
             resolved_path,
-            #[cfg(all(test, target_os = "macos"))]
+            #[cfg(test)]
             content,
             sealed: false,
         })
@@ -313,7 +313,7 @@ impl InPlaceClaim {
         &self.resolved_path
     }
 
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(test)]
     pub(super) fn content_check(&self) -> ContentCheck {
         self.content
     }
