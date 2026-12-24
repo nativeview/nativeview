@@ -454,7 +454,7 @@ fi
 
 if unselected native-modules; then :
 elif has_cmake; then
-  run_suite "Native modules C++" suite_native_modules "assets/camera/charts/image/media-fit CTest (ASan + UBSan)"
+  run_suite "Native modules C++" suite_native_modules "every module CTest (ASan + UBSan)"
 else
   skip_suite "Native modules C++" "cmake not found"
 fi
@@ -504,7 +504,7 @@ fi
 DETECTED_JAVA_HOME=""
 if unselected android-jni; then :
 elif has_cmake && DETECTED_JAVA_HOME="$(detect_java_home)"; then
-  run_suite "Android JNI host" suite_android_jni_host "android_{scene,events,pair}_jni_test (desktop JVM + libnv_runtime)"
+  run_suite "Android JNI host" suite_android_jni_host "host and widgets JNI suites (desktop JVM + libnv_runtime)"
 elif ! has_cmake; then
   skip_suite "Android JNI host" "cmake not found"
 else

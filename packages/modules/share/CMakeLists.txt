@@ -19,3 +19,8 @@ nv_define_os_module(
   APPLE_FRAMEWORKS_MACOS AppKit
   APPLE_FRAMEWORKS_IOS UIKit
 )
+
+if(PROJECT_IS_TOP_LEVEL)
+  enable_testing()
+  nv_add_module_test(nv_share_host_helpers_test SOURCES cxx/tests/host_helpers.cpp LIBS nv::share_cxx)
+endif()

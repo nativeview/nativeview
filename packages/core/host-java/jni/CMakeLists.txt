@@ -142,6 +142,15 @@ if(NOT ANDROID)
   include(CTest)
   if(BUILD_TESTING)
     target_sources(nv_android_shell PRIVATE tests/alloc_counter.cpp)
+    include("${NV_REPO_ROOT}/cxx/cmake/NvModuleCxx.cmake")
+    nv_add_module_test(nv_image_cache_zero_alloc_test
+      SOURCES
+        "${NV_REPO_ROOT}/packages/modules/image/android/jni/Cache.cpp"
+        "${NV_REPO_ROOT}/packages/modules/image/android/jni/tests/cache_zero_alloc.cpp")
+    target_include_directories(nv_image_cache_zero_alloc_test PRIVATE
+      ${JNI_INCLUDE_DIRS}
+      "${NV_REPO_ROOT}/packages/modules/image/cxx/include"
+      "${NV_REPO_ROOT}/packages/core/host-cxx/include")
     find_package(Java 11 REQUIRED COMPONENTS Runtime Development)
     find_program(NV_CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
 

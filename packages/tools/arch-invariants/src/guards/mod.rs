@@ -140,6 +140,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hygiene::hot_path::check_hot_path_perf_and_utf8,
     idx hygiene::hot_path::check_zero_fnv1a_repo_wide,
     idx hygiene::zero_python::check_zero_python,
+    idx hygiene::native_tests::check_native_tests_are_registered,
     idx guards::viewport_meta::check_canonical_viewport_meta,
     idx hygiene::dom_readback::check_web_dom_access,
     idx hygiene::hot_path::check_zero_per_node_downcast_ref,

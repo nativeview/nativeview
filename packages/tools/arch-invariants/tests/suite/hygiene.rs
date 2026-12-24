@@ -133,6 +133,15 @@ fn zero_python_sources_or_invocations() {
     );
 }
 
+/// Enforces [INV:no-silent-tests].
+#[test]
+fn every_native_test_program_is_registered() {
+    assert_no_violations(
+        "Every native test file with a `main` is named by a build",
+        &hygiene::native_tests::check_native_tests_are_registered(repo_index()),
+    );
+}
+
 /// Enforces [INV:canonical-viewport-meta].
 #[test]
 fn web_pages_declare_the_canonical_viewport_and_color_scheme() {

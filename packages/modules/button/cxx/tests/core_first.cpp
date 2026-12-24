@@ -25,6 +25,7 @@ void test_core_first_include_order() {
   static_assert(NV_BUTTON_VARIANT_GHOST == 2u);
   static_assert(NV_BUTTON_VARIANT_DESTRUCTIVE == 3u);
   static_assert(NV_BUTTON_VARIANT_OUTLINE == 4u);
+  static_assert(NV_BUTTON_VARIANT_GLASS == 5u);
 
   static_assert(NV_BUTTON_SIZE_SM == 0u);
   static_assert(NV_BUTTON_SIZE_MD == 1u);
@@ -35,7 +36,7 @@ void test_core_first_include_order() {
   static_assert(NV_BUTTON_ROLE_RESET == 2u);
 
   static_assert(NV_BUTTON_HEIGHT_PX_COUNT == 3u);
-  static_assert(NV_BUTTON_VARIANT_FILL_RGBA_COUNT == 5u);
+  static_assert(NV_BUTTON_VARIANT_FILL_RGBA_COUNT == 6u);
   static_assert(nv::button::policy_radius_px() == static_cast<float>(NV_BUTTON_RADIUS_PX));
   static_assert(nv::button::policy_border_px() == static_cast<float>(NV_BUTTON_BORDER_PX));
   assert(nv::button::policy_height_px(NV_BUTTON_SIZE_MD) == static_cast<float>(NV_BUTTON_HEIGHT_PX[1]));

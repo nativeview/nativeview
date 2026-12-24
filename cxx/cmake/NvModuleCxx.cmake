@@ -33,6 +33,21 @@ function(nv_module_warnings out_var)
   endif()
 endfunction()
 
+# Declares the CTest `name`: one executable from `SOURCES`, warnings as errors, linked with `LIBS`.
+function(nv_add_module_test name)
+  cmake_parse_arguments(ARG "" "" "SOURCES;LIBS" ${ARGN})
+  nv_module_warnings(_cxx_warnings)
+  nv_module_c_warnings(_c_warnings)
+  add_executable(${name} ${ARG_SOURCES})
+  set_target_properties(${name} PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON
+    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+  target_compile_options(${name} PRIVATE
+    "$<$<COMPILE_LANGUAGE:C>:${_c_warnings}>" "$<$<COMPILE_LANGUAGE:CXX>:${_cxx_warnings}>")
+  target_link_libraries(${name} PRIVATE ${ARG_LIBS})
+  add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
 function(_nv_link_frameworks target visibility)
   foreach(_fw IN LISTS ARGN)
     target_link_libraries(${target} ${visibility} "-framework ${_fw}")

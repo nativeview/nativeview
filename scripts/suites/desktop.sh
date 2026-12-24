@@ -1,17 +1,25 @@
 # shellcheck shell=bash
 # Native C++ modules, OS modules, and Windows/Qt6/GTK4 desktop host suite definitions.
 
-# Native C++ / Apple module suites under AddressSanitizer / UBSan.
+# Native C++ / Apple module suites under AddressSanitizer / UBSan: every CMake project of a module
+# that declares a CTest and builds on this OS. Projects whose only test is the generated client's
+# (`cxx/tests/client.cpp`) are left to `module_sdk_run_cxx`, which compiles and runs those.
 native_modules() {
-  echo assets/cxx
-  echo camera/cxx
-  echo canvas/cxx
-  echo charts/cxx
-  echo gpu-canvas/cxx
-  echo image/cxx
-  echo media-fit/cxx
-  echo notifications/cxx
-  [ "$OS_NAME" != "Darwin" ] || echo camera/apple
+  local file dir
+  while IFS= read -r file; do
+    grep -qE '^ *(add_test|nv_add_module_test)\(' "$REPO_ROOT/$file" || continue
+    dir="${file%/CMakeLists.txt}"
+    case "$dir" in
+      */cxx) [ -n "$(find "$REPO_ROOT/$dir" -path '*/tests/*.c*' ! -name 'client.cpp' -print -quit)" ] || continue ;;
+      */apple) [ "$OS_NAME" = "Darwin" ] || continue ;;
+      */linux/*) [ "$OS_NAME" = "Linux" ] || continue ;;
+      */gtk) pkg-config --exists gtk4 2>/dev/null || { echo "note: skipping $dir (gtk4 not found)" >&2; continue; } ;;
+      */qt) command -v qmake6 >/dev/null 2>&1 || { echo "note: skipping $dir (Qt 6 not found)" >&2; continue; } ;;
+      */windows) case "$OS_NAME" in MINGW*|MSYS*|CYGWIN*) ;; *) continue ;; esac ;;
+      */android/*) continue ;; # suite_android_jni_host
+    esac
+    printf '%s\n' "${dir#packages/}"
+  done < <(git -C "$REPO_ROOT" ls-files 'packages/modules/*CMakeLists.txt' 'packages/framework/*CMakeLists.txt' | grep -v /example/)
 }
 
 build_native_modules() {
@@ -25,7 +33,7 @@ build_native_modules() {
       ;;
   esac
   for mod in $(native_modules); do
-    cmake_build_host "packages/modules/$mod" "modules/$mod" -DNV_HOST_CXX_BUILD_TESTS=OFF "${san[@]}" || return 1
+    cmake_build_host "packages/$mod" "$mod" -DNV_HOST_CXX_BUILD_TESTS=OFF "${san[@]}" || return 1
   done
 }
 
@@ -33,7 +41,7 @@ suite_native_modules() {
   local mod
   build_native_modules
   for mod in $(native_modules); do
-    ctest --test-dir "$BUILD_ROOT/modules/$mod" --output-on-failure
+    ctest --test-dir "$BUILD_ROOT/$mod" --no-tests=error --output-on-failure
   done
 }
 

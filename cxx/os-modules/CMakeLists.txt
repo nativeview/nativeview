@@ -108,4 +108,26 @@ if(PROJECT_IS_TOP_LEVEL)
   target_compile_options(nv_os_modules_c_api_test PRIVATE ${_nv_os_mod_warnings})
   target_link_libraries(nv_os_modules_c_api_test PRIVATE nv::os_modules)
   add_test(NAME nv_os_modules_c_api_test COMMAND nv_os_modules_c_api_test)
+
+  # An app that only links a module's leaf gets its provider without registering it.
+  if(APPLE)
+    set(_leaf apple)
+  elseif(WIN32)
+    set(_leaf win)
+  else()
+    set(_leaf linux)
+  endif()
+  foreach(_test
+    "clipboard:packages/modules/clipboard/cxx/tests/auto_register.cpp"
+    "system_env:packages/modules/system-env/cxx/tests/auto_register.cpp"
+  )
+    string(REPLACE ":" ";" _test "${_test}")
+    list(GET _test 0 _mod)
+    list(GET _test 1 _source)
+    if(TARGET nv::${_mod}_${_leaf})
+      nv_add_module_test(nv_${_mod}_auto_register_test
+        SOURCES "${_nv_repo_root}/${_source}"
+        LIBS nv::${_mod}_cxx nv::${_mod}_${_leaf} nv::runtime)
+    endif()
+  endforeach()
 endif()

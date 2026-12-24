@@ -310,19 +310,8 @@ class TestSceneBuilder {
     }
 
     rects_.assign(cap, NvLayoutRect{});
-    top_layer_states_.assign(cap, NV_TOP_LAYER_STATE_NONE);
-    focusable_.assign(cap, 0u);
-    layout_direction_.assign(cap, NV_LAYOUT_DIR_LTR);
-
-    facts_ = {{
-        {host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, cap, top_layer_states_.data()},
-        {host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar_.data()},
-        {host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar_.data()},
-        {host::SCENE_FACT_BOX_KINDS_ID, 1u, cap, box_kinds_.data()},
-        {host::SCENE_FACT_FOCUSABLE_ID, 1u, cap, focusable_.data()},
-        {host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, cap, layout_direction_.data()},
-        {host::SCENE_FACT_BACK_HANDLER_ID, 4u, 1u, zero_scalar_.data()},
-    }};
+    facts_ = {};
+    facts_.box_kinds = box_kinds_;
 
     table_views_.clear();
     const uint32_t pages_needed = (cap + NV_ROW_INDEX_PAGE_LEN - 1u) / NV_ROW_INDEX_PAGE_LEN;
@@ -361,8 +350,7 @@ class TestSceneBuilder {
     view_.children_slab_len = static_cast<uint32_t>(children_slab_.size());
     view_.tables = table_views_.empty() ? nullptr : table_views_.data();
     view_.table_count = static_cast<uint32_t>(table_views_.size());
-    view_.facts = facts_.data();
-    view_.fact_count = static_cast<uint32_t>(facts_.size());
+    facts_.bind(view_);
     return &view_;
   }
 
@@ -398,11 +386,7 @@ class TestSceneBuilder {
   std::vector<NvNodeRow> rows_;
   std::vector<NvLayoutRect> rects_;
   std::vector<uint8_t> box_kinds_;
-  std::vector<uint8_t> top_layer_states_;
-  std::vector<uint8_t> focusable_;
-  std::vector<uint8_t> layout_direction_;
-  std::array<uint8_t, 4> zero_scalar_{};
-  std::array<NvSceneFact, 7> facts_{};
+  host::SceneFactsTable facts_{};
   std::string text_slab_;
   std::vector<uint32_t> children_slab_;
   std::map<uint32_t, std::vector<uint32_t>> children_map_;

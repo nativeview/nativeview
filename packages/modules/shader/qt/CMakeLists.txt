@@ -12,7 +12,7 @@ if(NOT TARGET nv_shader_qt)
 
   nv_define_desktop_component_module(
     TARGET nv_shader_qt ALIAS nv::shader_qt TOOLKIT QT
-    SOURCES PaintComponent.cpp LIBS nv::shader_cxx
+    SOURCES PaintComponent.cpp LIBS nv::shader_cxx Qt6::Widgets
   )
 
   find_package(Qt6 COMPONENTS OpenGL QUIET)

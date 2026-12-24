@@ -19,3 +19,15 @@ nv_define_os_module(
   APPLE_FRAMEWORKS_MACOS AppKit
   APPLE_FRAMEWORKS_IOS UIKit
 )
+
+if(PROJECT_IS_TOP_LEVEL)
+  enable_testing()
+  nv_add_module_test(nv_web_auth_validation_test SOURCES cxx/tests/validation.cpp LIBS nv::web_auth_cxx)
+  if(UNIX)
+    find_package(Threads REQUIRED)
+    nv_add_module_test(nv_web_auth_linux_loopback_test
+      SOURCES cxx/tests/linux_loopback.c linux/core.c
+      LIBS nv::web_auth_cxx Threads::Threads)
+    target_include_directories(nv_web_auth_linux_loopback_test PRIVATE linux/include)
+  endif()
+endif()

@@ -91,19 +91,8 @@ class ShaderSceneFixture {
   host::SceneReader open_scene(uint64_t frame_id = 1u) {
     const uint32_t cap = static_cast<uint32_t>(rows_.size());
     rects_.assign(cap, NvLayoutRect{});
-    box_kinds_.assign(cap, NV_BOX_KIND_BOX);
-    top_layer_states_.assign(cap, NV_TOP_LAYER_STATE_NONE);
-    focusable_.assign(cap, 0u);
-    layout_direction_.assign(cap, NV_LAYOUT_DIR_LTR);
-    facts_ = {{
-        {host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, cap, top_layer_states_.data()},
-        {host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar_.data()},
-        {host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar_.data()},
-        {host::SCENE_FACT_BOX_KINDS_ID, 1u, cap, box_kinds_.data()},
-        {host::SCENE_FACT_FOCUSABLE_ID, 1u, cap, focusable_.data()},
-        {host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, cap, layout_direction_.data()},
-        {host::SCENE_FACT_BACK_HANDLER_ID, 4u, 1u, zero_scalar_.data()},
-    }};
+    facts_ = {};
+    facts_.box_kinds.assign(cap, NV_BOX_KIND_BOX);
     table_views_.clear();
     const uint32_t pages_needed = (cap + NV_ROW_INDEX_PAGE_LEN - 1u) / NV_ROW_INDEX_PAGE_LEN;
     for (auto& [key, tbl] : sparse_tables_) {
@@ -137,8 +126,7 @@ class ShaderSceneFixture {
     view_.rects = rects_.data();
     view_.tables = table_views_.empty() ? nullptr : table_views_.data();
     view_.table_count = static_cast<uint32_t>(table_views_.size());
-    view_.facts = facts_.data();
-    view_.fact_count = static_cast<uint32_t>(facts_.size());
+    facts_.bind(view_);
     host::SceneError err = host::SceneError::None;
     auto opened = host::SceneReader::open(&view_, host::Key64{NV_RUNTIME_SCHEMA_HASH}, &err);
     if (!opened) return {};
@@ -196,12 +184,7 @@ class ShaderSceneFixture {
 
   std::vector<NvNodeRow> rows_;
   std::vector<NvLayoutRect> rects_;
-  std::vector<uint8_t> box_kinds_;
-  std::vector<uint8_t> top_layer_states_;
-  std::vector<uint8_t> focusable_;
-  std::vector<uint8_t> layout_direction_;
-  std::array<uint8_t, 4> zero_scalar_{};
-  std::array<NvSceneFact, 7> facts_{};
+  host::SceneFactsTable facts_{};
   std::map<uint64_t, SparseTableData> sparse_tables_;
   std::vector<NvTableView> table_views_;
   std::map<uint32_t, StoredResource> resources_;

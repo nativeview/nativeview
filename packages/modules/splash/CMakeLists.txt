@@ -30,3 +30,13 @@ if(TARGET nv_splash_qt AND TARGET nv_splash_linux)
   target_compile_definitions(nv_splash_qt PRIVATE NV_HAVE_QT6=1)
   target_link_libraries(nv_splash_qt PRIVATE nv::splash_linux)
 endif()
+
+if(PROJECT_IS_TOP_LEVEL)
+  enable_testing()
+  nv_add_module_test(nv_splash_state_machine_test SOURCES cxx/tests/state_machine.cpp LIBS nv::splash_cxx)
+  # Both desktop providers keep their state in portable code, so one test drives them on every OS.
+  nv_add_module_test(nv_splash_hosts_test
+    SOURCES cxx/tests/hosts.cpp linux/core.c linux/Host.cpp windows/core.c windows/Host.cpp
+    LIBS nv::splash_cxx)
+  target_include_directories(nv_splash_hosts_test PRIVATE linux/include windows/include)
+endif()
