@@ -39,33 +39,29 @@ struct JavaCallback {
   void release(JNIEnv* env) noexcept;
 };
 
-/// Two-slot ping-pong cache of `GlobalRef` `DirectByteBuffer`s over native memory.
-/// Double-buffered native emitters (e.g. `OwnedEvents::swap` in `drain_emitted_events`) alternate
-/// between two stable buffer addresses `A <-> B`; a 1-slot cache misses every call, whereas a
-/// 2-slot cache hits 100% in steady state with zero `NewDirectByteBuffer` allocations.
-struct CachedDirectBufferPair {
-  std::array<const void*, 2> ptrs{nullptr, nullptr};
-  std::array<size_t, 2> lens{0u, 0u};
-  std::array<jobject, 2> refs{nullptr, nullptr};
-  uint8_t next_evict = 0u;
+/// `N`-slot cache of `GlobalRef` `DirectByteBuffer`s over native memory whose address alternates
+/// between a few stable places: double-buffered emitters (`OwnedEvents::swap` in
+/// `drain_emitted_events`) or allocations freed and made again every frame. One slot would miss
+/// every call; with as many slots as places no call makes a `NewDirectByteBuffer`.
+template <size_t N>
+struct CachedDirectBuffers {
+  std::array<const void*, N> ptrs{};
+  std::array<size_t, N> lens{};
+  std::array<jobject, N> refs{};
+  size_t next = 0u;
 
   [[nodiscard]] bool sync(JNIEnv* env, const void* ptr, size_t len, jobject* out) noexcept {
     *out = nullptr;
     if (ptr == nullptr || len == 0u) return true;
-    for (size_t i = 0u; i < 2u; ++i) {
+    for (size_t i = 0u; i < N; ++i) {
       if (refs[i] != nullptr && ptrs[i] == ptr && lens[i] == len) {
         *out = refs[i];
         return true;
       }
     }
-    const size_t slot = refs[0] == nullptr ? 0u : (refs[1] == nullptr ? 1u : static_cast<size_t>(next_evict & 1u));
-    next_evict = static_cast<uint8_t>((slot + 1u) & 1u);
-    if (refs[slot] != nullptr) {
-      env->DeleteGlobalRef(refs[slot]);
-      refs[slot] = nullptr;
-      ptrs[slot] = nullptr;
-      lens[slot] = 0u;
-    }
+    const size_t slot = next;
+    next = (next + 1u) % N;
+    drop(env, slot);
     jobject local = env->NewDirectByteBuffer(const_cast<void*>(ptr), static_cast<jlong>(len));
     if (local == nullptr) { (void)nv::host::jni::clear_exception(env); return false; }
     jobject gref = env->NewGlobalRef(local);
@@ -79,13 +75,16 @@ struct CachedDirectBufferPair {
   }
 
   void release(JNIEnv* env) noexcept {
-    for (size_t i = 0u; i < 2u; ++i) {
-      if (refs[i] != nullptr && env != nullptr) env->DeleteGlobalRef(refs[i]);
-      refs[i] = nullptr;
-      ptrs[i] = nullptr;
-      lens[i] = 0u;
-    }
-    next_evict = 0u;
+    for (size_t i = 0u; i < N; ++i) drop(env, i);
+    next = 0u;
+  }
+
+ private:
+  void drop(JNIEnv* env, size_t slot) noexcept {
+    if (refs[slot] != nullptr && env != nullptr) env->DeleteGlobalRef(refs[slot]);
+    refs[slot] = nullptr;
+    ptrs[slot] = nullptr;
+    lens[slot] = 0u;
   }
 };
 
@@ -102,8 +101,8 @@ struct JavaMeasurer {
   jmethodID view_detach = nullptr;
   nv::host::jni::CachedDirectBuffer text_buf;
   nv::host::jni::CachedDirectBuffer runs_buf;
-  /// The store's text slab alternates between two buffers from frame to frame.
-  CachedDirectBufferPair families_buf;
+  /// The text slab moves between a few allocations from frame to frame.
+  CachedDirectBuffers<4> families_buf;
   nv::host::jni::CachedDirectBuffer settings_buf;
 
   JavaMeasurer() noexcept = default;
@@ -192,8 +191,8 @@ struct AndroidSurface {
   std::vector<NvEvent, nv::host::AlignedAllocator<NvEvent, NV_EVENT_ALIGN>> events;
   /// Reusable scratch storage for decoding `setProps` binary `NvBinValue` maps with zero steady-state allocs.
   nv::host::NvValueTree props_tree;
-  CachedDirectBufferPair emitted_events_buf;
-  CachedDirectBufferPair emitted_arena_buf;
+  CachedDirectBuffers<2> emitted_events_buf;
+  CachedDirectBuffers<2> emitted_arena_buf;
   JavaMeasurer measurer;
   jfloatArray measure_out = nullptr;
   std::unordered_map<uint64_t, std::unique_ptr<JavaLeafMeasurer>> leaf_measurers;
