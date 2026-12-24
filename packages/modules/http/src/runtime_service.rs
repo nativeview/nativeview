@@ -174,22 +174,24 @@ pub fn register_http_direct_service(allow_local_dev: bool) -> NvModStatus {
 /// Decrements the reference count and unregisters the in-process [`DirectHttpEngine`] when the
 /// final holder releases it (draining leases and dropping the worker pool on a detached thread).
 pub fn unregister_http_direct_service() -> NvModStatus {
-    let removed = {
-        let mut slot = HTTP_SERVICE_SLOT.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(entry) = slot.as_mut() else {
-            return NvModStatus::Ok;
-        };
-        if entry.ref_count > 1 {
-            entry.ref_count -= 1;
-            return NvModStatus::Ok;
-        }
-        slot.take()
+    let mut slot = HTTP_SERVICE_SLOT.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(entry) = slot.as_mut() else {
+        return NvModStatus::Ok;
     };
-    if let Some(entry) = removed {
+    if entry.ref_count > 1 {
+        entry.ref_count -= 1;
+        return NvModStatus::Ok;
+    }
+    // Out of the registry before the slot is free again: no caller finds a service that is going
+    // away, and the next registration does not meet it. Only the draining may take long.
+    let draining = entry.handle.begin_unregister_in_process();
+    if let Some(entry) = slot.take() {
         let _ = std::thread::Builder::new()
             .name("nv-http-teardown".into())
             .spawn(move || {
-                let _ = entry.handle.unregister_in_process();
+                if let Some(draining) = draining {
+                    draining.wait();
+                }
                 drop(entry);
             });
     }

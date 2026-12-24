@@ -98,7 +98,7 @@ pub use protocol::{
 };
 pub use registry::{
     get_direct_host_ops, register_direct_host_ops, DirectHostRegistry, HostOpsKeepAlive,
-    HostOpsLease,
+    HostOpsLease, UnregisteredOps,
 };
 pub use rust_module::{
     borrow_rust_service_state, dispatch_rust_async_wire, dispatch_rust_sync_wire,

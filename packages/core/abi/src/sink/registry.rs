@@ -61,14 +61,30 @@ impl RegistryLeaseState {
         self.state.fetch_or(LEASE_UNREGISTERED_BIT, Ordering::AcqRel);
     }
 
-    fn mark_unregistered_and_wait(&self) {
-        let prev = self.state.fetch_or(LEASE_UNREGISTERED_BIT, Ordering::AcqRel);
-        if (prev & LEASE_COUNT_MASK) == 0 {
+    /// Waits until every lease of an entry marked by [`Self::mark_unregistered`] is released.
+    fn wait_released(&self) {
+        if (self.state.load(Ordering::Acquire) & LEASE_COUNT_MASK) == 0 {
             return;
         }
         let mut guard = self.wait_mu.lock().unwrap_or_else(|e| e.into_inner());
         while (self.state.load(Ordering::Acquire) & LEASE_COUNT_MASK) > 0 {
             guard = self.wait_cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Ops that [`DirectHostRegistry::begin_unregister`] took out of the registry. Callers that found them
+/// before may still hold a lease.
+pub struct UnregisteredOps {
+    /// Rust-owned ops stay alive with their leases; only the memory of foreign ones must be waited for.
+    foreign_lease: Option<Arc<RegistryLeaseState>>,
+}
+
+impl UnregisteredOps {
+    /// Returns once no caller uses the ops any more: their memory may be freed.
+    pub fn wait(self) {
+        if let Some(lease) = self.foreign_lease {
+            lease.wait_released();
         }
     }
 }
@@ -347,19 +363,7 @@ impl DirectHostRegistry {
     /// Unregisters `(interface_id, schema_hash)` iff the currently registered pointer equals `ops`
     /// without blocking (existing [`HostOpsKeepAlive`] leases continue keeping Rust-owned ops alive).
     pub fn unregister(&self, interface_id: InterfaceId, schema_hash: u64, ops: *const c_void) -> bool {
-        let removed = {
-            let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
-            guard
-                .iter()
-                .position(|e| e.interface_id == interface_id && e.schema_hash == schema_hash && e.ops == ops)
-                .map(|pos| guard.swap_remove(pos))
-        };
-        if let Some(entry) = removed {
-            entry.lease.mark_unregistered();
-            true
-        } else {
-            false
-        }
+        self.begin_unregister(interface_id, schema_hash, ops).is_some()
     }
 
     /// Unregisters `(interface_id, schema_hash)` iff the currently registered pointer equals `ops`,
@@ -371,22 +375,31 @@ impl DirectHostRegistry {
         schema_hash: u64,
         ops: *const c_void,
     ) -> bool {
-        let removed = {
+        self.begin_unregister(interface_id, schema_hash, ops)
+            .map(UnregisteredOps::wait)
+            .is_some()
+    }
+
+    /// The first half of [`Self::unregister_and_wait`]: nobody finds the ops any more when this
+    /// returns. Their memory must outlive [`UnregisteredOps::wait`], which another thread may call.
+    #[must_use = "wait for the leases before freeing the ops"]
+    pub fn begin_unregister(
+        &self,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        ops: *const c_void,
+    ) -> Option<UnregisteredOps> {
+        let entry = {
             let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
-            guard
+            let pos = guard
                 .iter()
-                .position(|e| e.interface_id == interface_id && e.schema_hash == schema_hash && e.ops == ops)
-                .map(|pos| guard.swap_remove(pos))
+                .position(|e| e.interface_id == interface_id && e.schema_hash == schema_hash && e.ops == ops)?;
+            guard.swap_remove(pos)
         };
-        let Some(entry) = removed else {
-            return false;
-        };
-        if entry.pin.is_none() {
-            entry.lease.mark_unregistered_and_wait();
-        } else {
-            entry.lease.mark_unregistered();
-        }
-        true
+        entry.lease.mark_unregistered();
+        Some(UnregisteredOps {
+            foreign_lease: entry.pin.is_none().then_some(entry.lease),
+        })
     }
 
     /// Resolves `(interface_id, schema_hash)` with `ops_size >= expected_size` and atomically

@@ -171,6 +171,43 @@ fn foreign_overwrite_rejects_active_lease_and_allows_after_drop() {
     drop(ops1);
 }
 
+/// The two halves of `unregister_and_wait`: nobody finds the ops after the first, and only the second
+/// waits for those who already had.
+#[test]
+fn foreign_begin_unregister_hides_the_ops_at_once_and_waits_later() {
+    let reg = DirectHostRegistry::new();
+    let iid = InterfaceId(0x20AA_0012);
+    let hash = 0x1122_3344_5566_7788;
+    let ops = Box::new(TestOps {
+        header: DirectOpsHeader {
+            abi_version: NV_DIRECT_ABI_VERSION,
+            struct_size: size_of::<TestOps>() as u32,
+            interface_id: iid,
+            reserved: 0,
+            schema_hash: hash,
+        },
+        host_ctx: core::ptr::null_mut(),
+        tag: 7,
+    });
+    let ops_ptr = (&*ops as *const TestOps).cast::<c_void>();
+    assert_eq!(
+        // SAFETY: `ops` stays alive until `UnregisteredOps::wait` returns below.
+        unsafe { reg.register(iid, hash, ops_ptr, size_of::<TestOps>()) },
+        NvModStatus::Ok
+    );
+    let lease = reg.acquire::<TestOps>(iid, hash).expect("foreign lease");
+    let draining = reg.begin_unregister(iid, hash, ops_ptr).expect("registered");
+    assert!(reg.acquire::<TestOps>(iid, hash).is_none(), "gone while a lease is still held");
+    assert!(reg.begin_unregister(iid, hash, ops_ptr).is_none(), "only once");
+    thread::scope(|s| {
+        let waiter = s.spawn(|| draining.wait());
+        thread::sleep(Duration::from_millis(20));
+        assert!(!waiter.is_finished(), "waits for the lease");
+        assert_eq!(lease.ops().tag, 7);
+        drop(lease);
+    });
+}
+
 #[test]
 fn foreign_unregister_and_wait_stress_zero_lost_wakeup() {
     let reg = Arc::new(DirectHostRegistry::new());

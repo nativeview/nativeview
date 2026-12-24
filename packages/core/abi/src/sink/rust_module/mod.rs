@@ -22,7 +22,7 @@ use super::direct::{
     DirectOpsHeader, NvDirectRegisterOpsFn, NvDirectRegisterWireBridgeFn, NvDirectUnregisterOpsFn,
     NvDirectWireBridgeFn, NvModStatus, NV_DIRECT_ABI_VERSION,
 };
-use super::registry::DirectHostRegistry;
+use super::registry::{DirectHostRegistry, UnregisteredOps};
 use super::wire::bridge::DirectWireBridgeRegistry;
 use crate::id::InterfaceId;
 
@@ -209,7 +209,16 @@ impl RustServiceHandle {
     /// Unregisters this service from the in-process [`DirectHostRegistry::global`], draining
     /// active leases before returning.
     pub fn unregister_in_process(&self) -> bool {
-        DirectHostRegistry::global().unregister_and_wait(
+        self.begin_unregister_in_process()
+            .map(UnregisteredOps::wait)
+            .is_some()
+    }
+
+    /// Takes this service out of [`DirectHostRegistry::global`] without waiting for its leases.
+    /// `self` must outlive [`UnregisteredOps::wait`].
+    #[must_use = "wait for the leases before dropping the service"]
+    pub fn begin_unregister_in_process(&self) -> Option<UnregisteredOps> {
+        DirectHostRegistry::global().begin_unregister(
             self.interface_id,
             self.schema_hash,
             self.ops_ptr(),
