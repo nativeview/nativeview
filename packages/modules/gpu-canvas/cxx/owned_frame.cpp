@@ -318,7 +318,9 @@ int32_t OwnedFrame::create_gpu(NvSurfaceToken owner,
     return NV_MOD_INVALID_ARG;
   }
   HANDLE src = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(desc.rawHandle));
-  if (src == nullptr || src == INVALID_HANDLE_VALUE) {
+  // Negative values are no handles of an object but pseudo-handles that mean "the current process"
+  // (also `INVALID_HANDLE_VALUE`), "the current thread", and so on; `DuplicateHandle` accepts them.
+  if (reinterpret_cast<intptr_t>(src) <= 0) {
     return NV_MOD_INVALID_ARG;
   }
   DWORD handle_flags = 0u;
