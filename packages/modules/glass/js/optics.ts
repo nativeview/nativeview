@@ -38,7 +38,7 @@ export interface ResolvedGlassStyle {
   readonly opacity: string;
 }
 
-export function parseGlassVariant(value: GlassVariantInput | null | undefined): number {
+export function parseGlassVariant(value: GlassVariantInput | string | null | undefined): number {
   if (typeof value === 'number' && Number.isFinite(value)) {
     const v = value | 0;
     if (v >= NvGlassVariant.REGULAR && v <= NvGlassVariant.CONTAINER) return v;

@@ -172,7 +172,7 @@ export class NvGlassElement extends BaseHTMLElement {
   attributeChangedCallback(name: string, _oldValue: string | null, newValue: string | null): void {
     switch (name) {
       case 'variant':
-        this.variant = newValue ?? 'regular';
+        this.variant = parseGlassVariant(newValue);
         break;
       case 'tint':
         this.tint = newValue;
