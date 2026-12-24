@@ -16,8 +16,9 @@ find_program(CMAKE_C_COMPILER NAMES x86_64-w64-mingw32-gcc-posix x86_64-w64-ming
 find_program(CMAKE_CXX_COMPILER NAMES x86_64-w64-mingw32-g++-posix x86_64-w64-mingw32-g++ REQUIRED)
 find_program(CMAKE_RC_COMPILER NAMES x86_64-w64-mingw32-windres REQUIRED)
 
-# The C99 `printf` family: msvcrt's knows no `%zu`, and GCC checks the format against it.
-set(CMAKE_C_FLAGS_INIT -D__USE_MINGW_ANSI_STDIO=1)
+# The C99 `printf` family: msvcrt's knows no `%zu`. In C, GCC checks its built-in declarations
+# against msvcrt whatever the header says, so they are off there.
+set(CMAKE_C_FLAGS_INIT "-D__USE_MINGW_ANSI_STDIO=1 -fno-builtin-printf -fno-builtin-fprintf -fno-builtin-snprintf")
 set(CMAKE_CXX_FLAGS_INIT -D__USE_MINGW_ANSI_STDIO=1)
 
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
