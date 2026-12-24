@@ -1,7 +1,7 @@
 //! Operation lifecycles: which time limits apply, pause/cancel races, partial-file ownership, and
 //! what redirects, cookies, and sessions may retain.
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::disallowed_methods)]
 
 use std::io::Write;
 use std::net::TcpStream;

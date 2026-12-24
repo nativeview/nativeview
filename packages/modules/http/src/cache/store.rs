@@ -357,7 +357,7 @@ impl HttpCacheStore {
                     if tok == "*" {
                         return;
                     }
-                    let lower = tok.to_ascii_lowercase();
+                    let lower = crate::url::lowercase_key(tok);
                     if !vary_names.contains(&lower) {
                         vary_names.push(lower);
                     }

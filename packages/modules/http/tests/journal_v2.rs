@@ -1,6 +1,6 @@
 //! Background transfers that outlive the engine, the process, or the connection.
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::disallowed_methods)]
 
 use std::io::Write;
 use std::net::TcpStream;

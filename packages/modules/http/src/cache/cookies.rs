@@ -11,7 +11,7 @@ use minicbor::{Decode, Encode};
 use crate::cache::date::parse_http_date_ms;
 use crate::cache::store::now_unix_ms;
 use crate::spec::{HttpCookie, HttpCookieConfig, HttpCookieMode, HttpCookieSameSite, HttpHeader};
-use crate::url::ParsedUrl;
+use crate::url::{ParsedUrl, lowercase_key};
 
 #[derive(Debug, Clone, Encode, Decode)]
 struct StoredCookie {
@@ -49,7 +49,7 @@ impl StoredCookie {
         if self.secure && !parsed.is_https {
             return false;
         }
-        let req_host = parsed.host.to_ascii_lowercase();
+        let req_host = lowercase_key(&parsed.host);
         if !domain_matches(&req_host, &self.domain, self.host_only) {
             return false;
         }
@@ -172,7 +172,7 @@ impl CookieJar {
             return false;
         }
         let now_ms = now_unix_ms();
-        let req_host = parsed.host.to_ascii_lowercase();
+        let req_host = lowercase_key(&parsed.host);
         let (domain, host_only) = match cookie.domain.as_deref() {
             Some(d) if !d.trim().is_empty() => match cookie_scope(&req_host, d) {
                 Some(scope) => scope,
@@ -371,7 +371,7 @@ fn parse_set_cookie(raw: &str, parsed: &ParsedUrl, now_ms: i64) -> Option<Stored
         return None;
     }
 
-    let req_host = parsed.host.to_ascii_lowercase();
+    let req_host = lowercase_key(&parsed.host);
     let mut domain = req_host.clone();
     let mut host_only = true;
     let mut path = default_cookie_path(&parsed.path_and_query);
@@ -446,10 +446,7 @@ fn parse_set_cookie(raw: &str, parsed: &ParsedUrl, now_ms: i64) -> Option<Stored
 /// Resolves a `Domain` attribute to the stored domain and whether only that host receives the
 /// cookie; `None` rejects the cookie (RFC 6265 §5.3 steps 5 and 6).
 fn cookie_scope(request_host_lower: &str, attribute: &str) -> Option<(String, bool)> {
-    let domain = attribute
-        .trim()
-        .trim_start_matches('.')
-        .to_ascii_lowercase();
+    let domain = lowercase_key(attribute.trim().trim_start_matches('.'));
     if !domain_matches(request_host_lower, &domain, false) {
         return None;
     }

@@ -5,6 +5,8 @@
 //! - Pure-Rust WHATWG `SseParser` / `SseStream` / `ReconnectingSseStream` (BOM, split UTF-8, CR/LF/CRLF, `Last-Event-ID`)
 //! - Pure-Rust `NdjsonParser` / `NdjsonStream` (split chunks, no trailing newline, blank lines, oversized line error)
 
+#![allow(clippy::disallowed_methods)]
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};

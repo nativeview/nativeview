@@ -37,6 +37,16 @@ impl ParsedUrl {
     }
 }
 
+/// Owned lower-case form of a host or header name that serves as a key.
+#[cfg(not(target_arch = "wasm32"))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keys are stored, so they have to be owned"
+)]
+pub(crate) fn lowercase_key(text: &str) -> String {
+    text.to_ascii_lowercase()
+}
+
 /// Parses and validates an `http://` or `https://` URL within `max_url_bytes`.
 pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError> {
     let url = raw.trim();

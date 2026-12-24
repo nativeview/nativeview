@@ -38,7 +38,7 @@ impl PoolKey {
     ) -> Self {
         Self {
             is_https,
-            host_lower: host.to_ascii_lowercase(),
+            host_lower: crate::url::lowercase_key(host),
             port,
             tls_cfg_key,
             proxy,

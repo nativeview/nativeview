@@ -1,7 +1,7 @@
 //! Regression tests for the cache and cookie findings of the v2 core review: HTTP-date parsing,
 //! RFC 9111 storage rules, and the RFC 6265 cookie jar.
 
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::panic, clippy::disallowed_methods)]
 
 use std::io::Write;
 use std::net::TcpListener;

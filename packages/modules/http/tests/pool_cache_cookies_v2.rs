@@ -1,6 +1,8 @@
 //! Integration tests for `nativeview-http` v2 connection pooling, TLS reuse, RFC 9111 HTTP cache,
 //! RFC 6265 cookie jar, SSRF across redirects, W3C `traceparent`, and DevTools metrics wiring.
 
+#![allow(clippy::disallowed_methods)]
+
 use std::io::Write;
 use std::net::TcpListener;
 use std::sync::Arc;
