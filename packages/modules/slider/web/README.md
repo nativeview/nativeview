@@ -12,15 +12,20 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 Web DOM & SSR adapter for `nativeview-slider` (`WebTableSystem`).
 
-- For standalone `nv.slider` nodes (`!has_visual_children`), renders a native
-  `<input type="range">` with `min`, `max`, `step` (`"any"` when continuous or non-dividing so
-  `max` stays reachable), `value`, `disabled`, `aria-orientation="vertical"` (when vertical),
-  fallback `aria-label`, `data-nv-slider=""`, live DOM `.value`/`.disabled` IDL sync,
-  controlled `input`/`change` forwarding (`SliderEvent::{Change, Commit}`) with drift snapback
-  when Rust rejects or lacks a listener, `keydown` `preventDefault()` when Rust handles slider
-  navigation keys, and `@layer nv-base` styles (`.nv-slider`, mutually exclusive `.nv-slider-h`
-  / `.nv-slider-v`, `.nv-slider-dis`, and hashed `--nv-slider-tint` / `accent-color` rules)
-  strictly below user `TypedStyle` (`@layer nv-s`).
+- For standalone `SliderStyle::Default` nodes (`!has_visual_children`), renders a native
+  `<input type="range">` with `min`, `max`, `step` (honoring `snap_to_ticks` when
+  `tick_count >= 2`, or `"any"` when continuous/non-dividing so `max` stays reachable), `value`,
+  `disabled`, `aria-orientation="vertical"` (when vertical), fallback `aria-label`,
+  `data-nv-slider*` attributes, live DOM `.value`/`.disabled` IDL sync, controlled
+  `input`/`change` forwarding (`SliderEvent::{Change, Commit}`) with drift snapback, `keydown`
+  `preventDefault()` when Rust handles slider navigation keys, and `@layer nv-base` styles
+  strictly below `@layer nv-s`.
+- For standalone `SliderStyle::Fluid` nodes (`!has_visual_children`), renders a thumbless
+  rounded capsule slider (`<div role="slider" data-nv-slider-style="fluid">`) styled in
+  `@layer nv-base` with press-expansion spring transition (`cubic-bezier(0.22,1.2,0.36,1)`),
+  rubber-band edge overscroll (`SliderEvent::Stretch` with `0.0` on release), bidirectional
+  `neutral_value` fill + anchor marker, tick dots (`tick_count >= 2`, `snap_to_ticks`), full
+  ARIA + APG keyboard navigation, RTL, vertical orientation, disabled state, tint, and SSR.
 - For composite sliders that own visual children, leaves the element tag and children untouched
   while syncing ARIA and `data-nv-slider*` attributes.
 

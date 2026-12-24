@@ -38,36 +38,6 @@ steady-state scroll, measurement, anchoring, recycling, and sticky-header paths.
   (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`) with
   `.on_resize` auto-measurement, keyed or recycled row lifecycles, and ARIA set semantics.
 
-## Row lifecycles
-
-[`LifecycleMode`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=LifecycleMode)
-decides what happens to a row's wrapper node when the row scrolls out of the window. In every mode
-the content of an item is mounted while the item is in the window and unmounted when it leaves.
-
-- `LifecycleMode::Keyed` mounts and unmounts a wrapper with its item. This is the default outside
-  the web.
-- `LifecycleMode::STALE` reuses wrappers. A wrapper moves to its new row in the frame that scrolls
-  it, and its content follows as soon as a frame has time for it. A fast scroll can therefore show
-  the content of an earlier row for a few frames, but never an empty row. This is the default on the
-  web, for `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, and
-  `DataGrid`.
-- `LifecycleMode::Recycled(RecyclePoolConfig { rebind: ContentRebind::Immediate, .. })` reuses
-  wrappers and swaps the content in the same frame, however long that takes.
-
-Presses, selection, and measured sizes always refer to the row whose content is on screen.
-
-```rust
-use nativeview_virtual_list::{LifecycleMode, VirtualListControllerConfig};
-
-let config = VirtualListControllerConfig {
-    item_count: 100_000,
-    // Never show another row's content, also not during a fast scroll on the web.
-    lifecycle: LifecycleMode::Keyed,
-    ..VirtualListControllerConfig::default()
-};
-assert_eq!(config.lifecycle, LifecycleMode::Keyed);
-```
-
 ## Example
 
 ```rust

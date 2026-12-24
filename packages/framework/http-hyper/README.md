@@ -63,7 +63,7 @@ let _svc = NvHyperService::new(server);
 
 ## Key Types & Architecture
 
-- [`HttpBody`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=HttpBody) & [`ChannelBody`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=ChannelBody): Unified response body supporting direct buffered
+- [`HttpBody`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=HttpBody) & [`ChannelBody`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=ChannelBody): Unified response body supporting zero-overhead buffered
   [`HttpBody::Full`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=HttpBody%3A%3AFull) replies and backpressured streaming [`HttpBody::Stream`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=HttpBody%3A%3AStream) channels (used by
   `nativeview-ssr` and `nativeview-sync-server`).
 - [`collect_body_limited`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=collect_body_limited) & [`collect_body_limited_timeout`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=collect_body_limited_timeout): Per-frame bounded body readers
