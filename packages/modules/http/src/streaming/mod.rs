@@ -181,15 +181,22 @@ impl StreamManager {
         stream_id: u64,
         additional_bytes: u32,
     ) -> Result<(), NvModStatus> {
-        let ctrl = {
-            let map = self.active.lock().unwrap_or_else(|e| e.into_inner());
-            map.get(&stream_id).cloned()
-        };
-        let Some(ctrl) = ctrl else {
-            return Err(NvModStatus::NotFound);
-        };
-        ctrl.grant(additional_bytes);
+        if let Some(ctrl) = self.find_unless_ended(stream_id)? {
+            ctrl.grant(additional_bytes);
+        }
         Ok(())
+    }
+
+    /// `None` for a stream that has ended: a caller cannot know that yet when it grants credits for
+    /// the last chunk or cancels, so neither is an error.
+    fn find_unless_ended(&self, stream_id: u64) -> Result<Option<Arc<StreamControl>>, NvModStatus> {
+        let map = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let ctrl = map.get(&stream_id).cloned();
+        let was_opened = (1..self.next_stream_id.load(Ordering::Relaxed)).contains(&stream_id);
+        if ctrl.is_none() && !was_opened {
+            return Err(NvModStatus::NotFound);
+        }
+        Ok(ctrl)
     }
 
     pub(crate) fn write_stream_chunk_async(
@@ -219,14 +226,9 @@ impl StreamManager {
     }
 
     pub(crate) fn cancel_stream(&self, stream_id: u64) -> Result<(), NvModStatus> {
-        let ctrl = {
-            let map = self.active.lock().unwrap_or_else(|e| e.into_inner());
-            map.get(&stream_id).cloned()
-        };
-        let Some(ctrl) = ctrl else {
-            return Err(NvModStatus::NotFound);
-        };
-        ctrl.cancel();
+        if let Some(ctrl) = self.find_unless_ended(stream_id)? {
+            ctrl.cancel();
+        }
         Ok(())
     }
 

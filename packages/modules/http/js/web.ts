@@ -146,6 +146,13 @@ export async function loadHttpWasm(
   const host = new _nv.DirectWasmHost();
   const activeFetches = new Map<bigint, () => void>();
   const activeStreams = new Map<bigint, { sessionId: bigint; controller: BrowserStreamController }>();
+  let lastStreamId = 0n;
+  /**
+   * A caller cannot know yet that a stream has ended when it grants credits for the last chunk or
+   * cancels, so neither is an error.
+   */
+  const statusWithoutStream = (streamId: bigint): number =>
+    streamId > 0n && streamId <= lastStreamId ? HttpStatus.Ok : HttpStatus.NotFound;
   let wasmExports!: HttpWasmExportsV2;
   let disposed = false;
 
@@ -243,6 +250,7 @@ export async function loadHttpWasm(
         reqLen: number,
         initialReadCredits: number,
       ): number {
+        lastStreamId = streamId;
         let req: HttpRequest;
         try {
           const r = new _nv.WireReader(copyFromWasm(reqPtr, reqLen));
@@ -303,7 +311,7 @@ export async function loadHttpWasm(
 
       grant_read_credits(streamId: bigint, additionalBytes: number): number {
         const entry = activeStreams.get(streamId);
-        if (!entry) return HttpStatus.NotFound;
+        if (!entry) return statusWithoutStream(streamId);
         entry.controller.grantReadCredits(additionalBytes >>> 0);
         return 0;
       },
@@ -333,7 +341,7 @@ export async function loadHttpWasm(
 
       cancel_stream(streamId: bigint): number {
         const entry = activeStreams.get(streamId);
-        if (!entry) return HttpStatus.NotFound;
+        if (!entry) return statusWithoutStream(streamId);
         activeStreams.delete(streamId);
         entry.controller.cancel();
         return 0;

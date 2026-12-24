@@ -345,9 +345,11 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
     }
 
     public func grantReadCredits(streamId: UInt64, additionalBytes: UInt32) throws {
-        let session = try lookupSessionForStream(streamId)
-        guard session.delegate.grantReadCredits(streamId: streamId, additionalBytes: additionalBytes) else {
-            throw DirectError.status(ModStatus.notFound.rawValue)
+        guard let session = try lookupSessionUnlessEnded(streamId) else { return }
+        // Data arrives on this queue. Granting anywhere else could overtake a chunk, or resume the task
+        // before the delegate suspends it.
+        session.delegateQueue.addOperation {
+            session.delegate.grantReadCredits(streamId: streamId, additionalBytes: additionalBytes)
         }
     }
 
@@ -380,11 +382,9 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
     }
 
     public func cancelStream(streamId: UInt64) throws {
-        let session = try lookupSessionForStream(streamId)
+        guard let session = try lookupSessionUnlessEnded(streamId) else { return }
         _ = state.withLock { $0.streamToSession.removeValue(forKey: streamId) }
-        guard session.delegate.cancelStream(streamId: streamId) else {
-            throw DirectError.status(ModStatus.notFound.rawValue)
-        }
+        session.delegateQueue.addOperation { session.delegate.cancelStream(streamId: streamId) }
     }
 
     // MARK: - Beacon
@@ -450,6 +450,16 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
             throw DirectError.status(ModStatus.notFound.rawValue)
         }
         return session
+    }
+
+    /// `nil` for a stream that has ended: a caller cannot know that yet when it grants credits for the
+    /// last chunk or cancels, so neither is an error.
+    private func lookupSessionUnlessEnded(_ streamId: UInt64) throws -> ManagedSession? {
+        let (sessionId, wasOpened) = state.withLock {
+            ($0.streamToSession[streamId], streamId > 0 && streamId < $0.nextStreamId)
+        }
+        guard wasOpened else { throw DirectError.status(ModStatus.notFound.rawValue) }
+        return sessionId.flatMap { id in state.withLock { $0.sessions[id] } }
     }
 
     internal func lookupSessionForStream(_ streamId: UInt64) throws -> ManagedSession {

@@ -226,7 +226,10 @@ impl HttpRequest {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    all(feature = "cdylib", nv_runtime_module)
+))]
 impl HttpNetworkConstraints {
     /// Whether any network the device could use is excluded, or waiting for one is asked for.
     pub(crate) fn restricts(&self) -> bool {

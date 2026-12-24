@@ -289,7 +289,15 @@ final class AppleUrlSessionEngineTests: XCTestCase {
         }
         let slowClosed = try XCTUnwrap(closedCollector.withLock { $0.first(where: { $0.streamId == slowId }) })
         XCTAssertEqual(slowClosed.status, .cancelled)
-        XCTAssertThrowsError(try client.grantReadCredits(streamId: slowId, additionalBytes: 1024))
+        // The end may cross a grant or a cancellation on its way, so neither is an error.
+        try client.grantReadCredits(streamId: slowId, additionalBytes: 1024)
+        try client.cancelStream(slowId)
+        for unknown in [0, slowId + 1] {
+            XCTAssertThrowsError(try client.grantReadCredits(streamId: unknown, additionalBytes: 1)) { err in
+                XCTAssertEqual(err as? DirectError, .status(ModStatus.notFound.rawValue))
+            }
+            XCTAssertThrowsError(try client.cancelStream(unknown))
+        }
     }
 
     func testStreamingFileMultipartAndPushStreamUploads() async throws {

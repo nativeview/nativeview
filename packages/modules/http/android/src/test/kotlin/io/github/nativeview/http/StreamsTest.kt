@@ -64,7 +64,13 @@ class StreamsTest {
         assertArrayEquals(body, events.body(stream))
         assertEquals(body.size.toLong(), closed.metrics!!.responseDecodedBytes)
         assertEquals(listOf(true), events.chunks.filter { it.eof }.map { it.chunk.isEmpty() })
-        assertStatus(ModStatus.NOT_FOUND) { fixture.engine.grantReadCredits(stream, 1) }
+        // The end may cross a grant or a cancellation on its way, so neither is an error.
+        fixture.engine.grantReadCredits(stream, 1)
+        fixture.engine.cancelStream(stream)
+        for (unknown in listOf(0L, -1L, stream + 1)) {
+            assertStatus(ModStatus.NOT_FOUND) { fixture.engine.grantReadCredits(unknown, 1) }
+            assertStatus(ModStatus.NOT_FOUND) { fixture.engine.cancelStream(unknown) }
+        }
     }
 
     @Test

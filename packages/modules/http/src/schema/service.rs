@@ -35,7 +35,8 @@ pub trait HttpSpec {
         initial_read_credits: u32,
     ) -> Result<u64, NvModStatus>;
 
-    /// Refills the response read credit window for `stream_id` by `additional_bytes`.
+    /// Refills the response read credit window for `stream_id` by `additional_bytes`. Does nothing
+    /// once the stream has ended.
     fn grant_read_credits(&self, stream_id: u64, additional_bytes: u32) -> Result<(), NvModStatus>;
 
     /// Pushes an outgoing request body chunk to an open streaming upload request.

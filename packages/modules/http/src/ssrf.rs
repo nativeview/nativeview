@@ -8,6 +8,7 @@
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use crate::error::HttpError;
+use crate::spec::HttpSchemePolicy;
 
 /// Policy governing which resolved IP addresses outbound HTTP connections may dial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -273,6 +274,16 @@ pub fn validate_scheme(is_https: bool, policy: SchemePolicy) -> Result<(), HttpE
         ));
     }
     Ok(())
+}
+
+impl From<HttpSchemePolicy> for SchemePolicy {
+    fn from(policy: HttpSchemePolicy) -> Self {
+        match policy {
+            HttpSchemePolicy::HttpsOnly => Self::HttpsOnly,
+            HttpSchemePolicy::HttpAndHttps => Self::HttpAndHttps,
+            HttpSchemePolicy::HttpsOrLoopbackHttp => Self::HttpsOrLoopbackHttp,
+        }
+    }
 }
 
 /// Validates that `is_https` for `host` is allowed under `policy`.

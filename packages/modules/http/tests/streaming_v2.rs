@@ -125,8 +125,6 @@ fn credit_gated_stream_stalls_at_zero_and_streams_33_mib_bounded() {
         );
         drain_and_verify(&mut verified_offset);
     }
-    // Grant 1 byte so EOF read completes cleanly.
-    let _ = engine.grant_read_credits(sid, 64);
     assert!(
         cap.wait_for(Duration::from_secs(5), |c| !c
             .closed

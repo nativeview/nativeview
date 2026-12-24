@@ -174,6 +174,10 @@ void streams_follow_credits(const HttpClient& client, const LocalHttpServer& ser
     require(ev.closed[id] == NV_MOD_OK, "closed ok");
     require(ev.body[id] == file_bytes(), "bytes in order");
   });
+  // The end may cross a grant or a cancellation on its way, so neither is an error.
+  require(client.grant_read_credits(id, 1).has_value(), "grant after the end");
+  require(client.cancel_stream(id).has_value(), "cancel after the end");
+  require(client.grant_read_credits(1u << 30, 1).error().code() == NV_MOD_NOT_FOUND, "unknown stream");
 
   HttpRequest upload = get(server.url("/upload"));
   upload.method = HttpMethod::Post;

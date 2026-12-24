@@ -194,7 +194,11 @@ void main() {
       client.grantReadCredits(stream, _file.length);
       expect(await closed.future.timeout(_timeout), ModStatus.ok.code);
       expect(chunks.takeBytes(), _file);
-      expect(() => client.cancelStream(stream), _throwsStatus(ModStatus.notFound));
+      // The end may cross a grant or a cancellation on its way, so neither is an error.
+      client.grantReadCredits(stream, 1);
+      client.cancelStream(stream);
+      expect(() => client.grantReadCredits(1 << 40, 1), _throwsStatus(ModStatus.notFound));
+      expect(() => client.cancelStream(1 << 40), _throwsStatus(ModStatus.notFound));
       for (final s in subscriptions) {
         await s.cancel();
       }

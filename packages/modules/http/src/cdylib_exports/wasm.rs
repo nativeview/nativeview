@@ -6,15 +6,17 @@ use std::collections::HashMap;
 use nativeview_abi::NvModStatus;
 use nativeview_abi::codec::{ByteReader, ByteWriter, NvDecode, NvEncode};
 
+use crate::error::http_error_to_status;
 use crate::policy::{MAX_BEACON_BYTES, MAX_URL_BYTES};
 use crate::spec::{
     AuthChallengeDecision, DownloadRequest, HttpBodySource, HttpCapabilities, HttpCookie,
-    HttpEngine, HttpHeader, HttpHybrid, HttpRequest, HttpResponse, HttpResponseHead,
-    HttpSessionConfig, HttpSsrfPolicy, HttpTransactionMetrics, ResumeTransferRequest, TransferInfo,
-    TransferProgress, TransferStateEvent, UploadRequest, push_http_response_head,
-    push_http_stream_chunk, push_http_stream_closed, push_http_transfer_progress,
-    push_http_transfer_state,
+    HttpEngine, HttpHeader, HttpHybrid, HttpProxyConfig, HttpRequest, HttpResponse,
+    HttpResponseHead, HttpSessionConfig, HttpSsrfPolicy, HttpTlsVersion, HttpTransactionMetrics,
+    ResumeTransferRequest, TransferInfo, TransferProgress, TransferStateEvent, UploadRequest,
+    push_http_response_head, push_http_stream_chunk, push_http_stream_closed,
+    push_http_transfer_progress, push_http_transfer_state,
 };
+use crate::ssrf::validate_scheme_for_host;
 use crate::url::{parse_url, validate_header_name, validate_header_value};
 
 type SendDoneCb = Box<dyn FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static>;
@@ -110,27 +112,35 @@ fn ensure_session(session_id: u64) -> Result<(), NvModStatus> {
     }
 }
 
-fn prepare_request(session_id: u64, mut req: HttpRequest) -> Result<HttpRequest, NvModStatus> {
-    if parse_url(&req.url, MAX_URL_BYTES as usize).is_err() {
-        return Err(NvModStatus::InvalidArg);
+/// Applies the session's rules to a request for `url` and adds its default headers.
+fn admit(
+    session_id: u64,
+    url: &str,
+    headers: &mut Vec<HttpHeader>,
+) -> Result<Option<HttpSessionConfig>, NvModStatus> {
+    ensure_session(session_id)?;
+    let url = parse_url(url, MAX_URL_BYTES as usize).map_err(|_| NvModStatus::InvalidArg)?;
+    validate_headers(headers)?;
+    let config = SESSIONS.with(|s| s.borrow().get(&session_id).cloned());
+    if let Some(config) = &config {
+        validate_scheme_for_host(url.is_https, &url.host, config.scheme_policy.into())
+            .map_err(|err| http_error_to_status(&err))?;
+        for header in &config.default_headers {
+            let same = |other: &HttpHeader| other.name.eq_ignore_ascii_case(&header.name);
+            if !headers.iter().any(same) {
+                headers.push(header.clone());
+            }
+        }
     }
-    validate_headers(&req.headers)?;
+    Ok(config)
+}
+
+fn prepare_request(session_id: u64, mut req: HttpRequest) -> Result<HttpRequest, NvModStatus> {
+    let config = admit(session_id, &req.url, &mut req.headers)?;
     if matches!(req.body_source, Some(HttpBodySource::File { .. })) {
         return Err(NvModStatus::Unsupported);
     }
-    if session_id != 0 {
-        let cfg = SESSIONS
-            .with(|s| s.borrow().get(&session_id).cloned())
-            .ok_or(NvModStatus::NotFound)?;
-        for h in &cfg.default_headers {
-            if !req
-                .headers
-                .iter()
-                .any(|e| e.name.eq_ignore_ascii_case(&h.name))
-            {
-                req.headers.push(h.clone());
-            }
-        }
+    if let Some(cfg) = config {
         if req.redirect_policy_override.is_none() {
             req.redirect_policy_override = Some(cfg.redirect_policy);
         }
@@ -204,11 +214,16 @@ impl HttpHybrid for WasmFetchHttpService {
     }
 
     fn create_session(&mut self, config: HttpSessionConfig) -> Result<u64, NvModStatus> {
+        // The browser decides about these on its own, so asking for them must not appear to work.
+        let tls = &config.tls;
         if config.engine == HttpEngine::HardenedRust
-            || matches!(
-                config.ssrf_policy,
-                HttpSsrfPolicy::BlockNonGlobal | HttpSsrfPolicy::BlockPrivate
-            )
+            || config.ssrf_policy != HttpSsrfPolicy::AllowAll
+            || !tls.spki_sha256_pins.is_empty()
+            || !tls.extra_ca_pem.is_empty()
+            || tls.client_identity.is_some()
+            || tls.min_version != HttpTlsVersion::Tls12
+            || matches!(config.proxy, HttpProxyConfig::Manual { .. })
+            || config.constraints.restricts()
         {
             return Err(NvModStatus::Unsupported);
         }
@@ -336,14 +351,12 @@ impl HttpHybrid for WasmFetchHttpService {
         session_id: u64,
         mut req: DownloadRequest,
     ) -> Result<String, NvModStatus> {
-        ensure_session(session_id)?;
         if req.dest_path.trim().is_empty()
-            || parse_url(&req.url, MAX_URL_BYTES as usize).is_err()
             || req.expected_sha256.as_ref().is_some_and(|s| s.len() != 32)
         {
             return Err(NvModStatus::InvalidArg);
         }
-        validate_headers(&req.headers)?;
+        admit(session_id, &req.url, &mut req.headers)?;
         let id = alloc_transfer_id(&mut req.transfer_id, "dl");
         let wire = encode_wire(&req)?;
         let bytes = wire.as_slice();
@@ -357,13 +370,10 @@ impl HttpHybrid for WasmFetchHttpService {
         session_id: u64,
         mut req: UploadRequest,
     ) -> Result<String, NvModStatus> {
-        ensure_session(session_id)?;
-        if parse_url(&req.url, MAX_URL_BYTES as usize).is_err()
-            || matches!(req.body, HttpBodySource::Stream)
-        {
+        if matches!(req.body, HttpBodySource::Stream) {
             return Err(NvModStatus::InvalidArg);
         }
-        validate_headers(&req.headers)?;
+        admit(session_id, &req.url, &mut req.headers)?;
         if matches!(req.body, HttpBodySource::File { .. }) {
             return Err(NvModStatus::Unsupported);
         }

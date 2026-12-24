@@ -48,7 +48,7 @@ internal class Streams(private val challenges: Challenges, private val events: S
     }
 
     fun grant(id: Long, bytes: Int) {
-        val stream = find(id)
+        val stream = findUnlessEnded(id) ?: return
         stream.lock.hold {
             stream.credits = minOf(stream.credits + bytes.unsigned, Long.MAX_VALUE / 2)
             stream.lock.wakeAll()
@@ -60,7 +60,15 @@ internal class Streams(private val challenges: Challenges, private val events: S
         upload.write(data, eof, done)
     }
 
-    fun cancel(id: Long) = find(id).signal.stop()
+    fun cancel(id: Long) {
+        findUnlessEnded(id)?.signal?.stop()
+    }
+
+    /**
+     * Null for a stream that has ended: a caller cannot know that yet when it grants credits for the
+     * last chunk or cancels, so neither is an error.
+     */
+    private fun findUnlessEnded(id: Long): Stream? = if (id in 1 until nextId.get()) open[id] else find(id)
 
     private fun find(id: Long) = open[id] ?: throw failure(ModStatus.NOT_FOUND, "no open stream $id")
 

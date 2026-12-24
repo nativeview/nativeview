@@ -82,4 +82,38 @@ final class ConformanceTests: XCTestCase {
             }
         }
     }
+
+    /// Data arrives on the session's queue. A grant that did not wait for it could overtake a chunk or
+    /// resume the task before the delegate suspends it, which would stall the stream.
+    func testGrantsTakeEffectOnTheQueueThatDeliversData() async throws {
+        let server = try TestLoopbackServer()
+        defer { server.stop() }
+        let engine = AppleUrlSessionEngine()
+        defer { engine.shutdown() }
+        let client = HttpClient(transport: engine)
+        let received = NvLockedState(0)
+        let collector = Task {
+            for try await part in client.streamChunk { received.withLock { $0 += part.chunk.count } }
+        }
+        defer { collector.cancel() }
+        func wait(for count: Int) async throws {
+            for _ in 0..<500 where received.withLock({ $0 }) < count {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            XCTAssertEqual(received.withLock { $0 }, count)
+        }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        let request = HttpRequest(url: "\(server.baseURL)/download")
+        let stream = try client.openStream(sessionId: 0, req: request, initialReadCredits: 1)
+        try await wait(for: 1)
+
+        let queue = try engine.lookupSession(0).delegateQueue
+        queue.isSuspended = true
+        try client.grantReadCredits(streamId: stream, additionalBytes: 1)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(received.withLock { $0 }, 1)
+        queue.isSuspended = false
+        try await wait(for: 2)
+        try client.cancelStream(stream)
+    }
 }

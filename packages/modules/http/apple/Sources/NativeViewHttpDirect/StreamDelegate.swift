@@ -103,14 +103,15 @@ internal final class SessionDelegateBridge: NSObject,
         state.withLockUnchecked { $0.streamsById[streamId] != nil }
     }
 
-    func grantReadCredits(streamId: UInt64, additionalBytes: UInt32) -> Bool {
+    /// Runs on the delegate queue, like everything else that emits chunks.
+    func grantReadCredits(streamId: UInt64, additionalBytes: UInt32) {
         var chunksToEmit: [[UInt8]] = []
         var terminalMetrics: HttpTransactionMetrics?
         var shouldCloseOk = false
         var taskToResume: URLSessionDataTask?
 
-        let found: Bool = state.withLockUnchecked { s in
-            guard var entry = s.streamsById[streamId], !entry.closed else { return false }
+        state.withLockUnchecked { s in
+            guard var entry = s.streamsById[streamId], !entry.closed else { return }
             entry.remainingCredits &+= UInt64(additionalBytes)
 
             if !entry.pendingBuffer.isEmpty && entry.remainingCredits > 0 {
@@ -134,10 +135,8 @@ internal final class SessionDelegateBridge: NSObject,
                 }
                 s.streamsById[streamId] = entry
             }
-            return true
         }
 
-        guard found else { return false }
         for chunk in chunksToEmit {
             callbacks.onStreamChunk(streamId, chunk, false)
         }
@@ -147,7 +146,6 @@ internal final class SessionDelegateBridge: NSObject,
         } else if let task = taskToResume {
             task.resume()
         }
-        return true
     }
 
     func writeStreamChunk(streamId: UInt64, data: [UInt8], eof: Bool) throws -> Bool {
@@ -169,18 +167,17 @@ internal final class SessionDelegateBridge: NSObject,
         return true
     }
 
-    func cancelStream(streamId: UInt64) -> Bool {
+    func cancelStream(streamId: UInt64) {
         let removed: StreamEntry? = state.withLockUnchecked { s in
             guard var entry = s.streamsById.removeValue(forKey: streamId) else { return nil }
             entry.closed = true
             s.streamsByTask.removeValue(forKey: ObjectIdentifier(entry.task))
             return entry
         }
-        guard let removed else { return false }
+        guard let removed else { return }
         removed.pushChannel?.cancel()
         removed.task.cancel()
         callbacks.onStreamClosed(streamId, .cancelled, removed.metrics)
-        return true
     }
 
     func cancelAllStreams() {

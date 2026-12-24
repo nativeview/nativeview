@@ -19,7 +19,7 @@ use crate::spec::{
     HttpSchemePolicy, HttpSessionConfig, HttpSsrfPolicy, HttpTlsConfig, HttpTlsVersion,
     HttpTracePropagation,
 };
-use crate::ssrf::{SchemePolicy, SsrfPolicy};
+use crate::ssrf::SsrfPolicy;
 use crate::transfer::{Journal, Owner, default_state_root};
 
 pub use metrics::{MetricsTracker, generate_traceparent, inject_w3c_trace_headers};
@@ -56,16 +56,6 @@ pub const fn map_ssrf_policy(policy: HttpSsrfPolicy) -> SsrfPolicy {
         HttpSsrfPolicy::AllowAll => SsrfPolicy::AllowAll,
         HttpSsrfPolicy::BlockNonGlobal | HttpSsrfPolicy::BlockPrivate => SsrfPolicy::BlockNonGlobal,
         HttpSsrfPolicy::AllowLoopback => SsrfPolicy::AllowLoopback,
-    }
-}
-
-/// Converts a spec [`HttpSchemePolicy`] into [`SchemePolicy`].
-#[must_use]
-pub const fn map_scheme_policy(policy: HttpSchemePolicy) -> SchemePolicy {
-    match policy {
-        HttpSchemePolicy::HttpsOnly => SchemePolicy::HttpsOnly,
-        HttpSchemePolicy::HttpAndHttps => SchemePolicy::HttpAndHttps,
-        HttpSchemePolicy::HttpsOrLoopbackHttp => SchemePolicy::HttpsOrLoopbackHttp,
     }
 }
 
@@ -210,7 +200,7 @@ impl SessionRegistry {
         #[allow(unused_mut)]
         let mut client_cfg = HttpClientConfig {
             ssrf_policy: map_ssrf_policy(config.ssrf_policy),
-            scheme_policy: map_scheme_policy(config.scheme_policy),
+            scheme_policy: config.scheme_policy.into(),
             default_redirect_policy: config.redirect_policy,
             max_redirects,
             user_agent: config.user_agent.unwrap_or(base_cfg.user_agent),
