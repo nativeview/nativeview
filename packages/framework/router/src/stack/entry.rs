@@ -4,6 +4,8 @@ use std::fmt;
 
 use crate::route::Routable;
 
+use super::views::Views;
+
 /// Wire-compatible navigation transition kind (matches navigation packet byte `[9]`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_codec::ReprEnum)]
@@ -100,20 +102,21 @@ pub struct RouteEntry<R> {
     pub entry_id: u64,
     /// Typed route payload.
     pub route: R,
-    /// Identity of the view shown at each level ([`Routable::levels`]), outermost first. Entries
-    /// with the same path share their views, so moving between them rebuilds nothing.
-    pub views: Vec<u64>,
+    /// The views shown at each level. Entries with the same path share them, so moving between them
+    /// rebuilds nothing.
+    pub views: Views,
 }
 
 impl<R: Routable> RouteEntry<R> {
     /// Entry `entry_id` for `route`, sharing the views it has in common with `from`.
     pub(crate) fn following(entry_id: u64, route: R, from: Option<&Self>) -> Self {
-        let mut views = from.map_or_else(Vec::new, |from| {
-            let shared = from.route.shared_levels(&route).min(from.views.len());
-            from.views[..shared].to_vec()
-        });
-        views.resize(route.levels().max(views.len()), entry_id);
+        let views = from.map_or_else(|| Views::of(&route, &[], entry_id), |from| from.views.then(&route, entry_id));
         Self { entry_id, route, views }
+    }
+
+    /// What is kept for this entry (scroll offsets) is kept under this: the entry and its view.
+    pub(crate) fn state_key(&self) -> u64 {
+        nativeview_hash::xxh64(&self.entry_id.to_le_bytes(), self.views.last().map_or(0, |v| v.get()))
     }
 }
 
@@ -127,7 +130,7 @@ pub struct NavigationTransition<R> {
     /// Resulting active route after guards resolved.
     pub route: R,
     /// Views the entry shows ([`RouteEntry::views`]).
-    pub views: Vec<u64>,
+    pub views: Views,
     /// Active stack depth from root through cursor (`>= 1`).
     pub stack_depth: u32,
     /// Whether back navigation is currently possible.

@@ -65,6 +65,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A screen never appears under the address of another
+
+- **The identity of a view is computed from its path (`packages/framework/router/`)**: `ViewId` is a hash of the path and the number of the visit. A mounted screen, its saved state, and its scroll offsets are kept under it, so they cannot reach a page with another path. Before, a guard that redirected Back, Forward, or a reload gave the new page the identity of the old one: the login page got the saved state of a document, and the frame of one project stayed under the address of another.
+  - `Routable::view_paths` replaces `levels` and `shared_levels`. `RouteEntry::views` and `NavigationTransition::views` are `Views`; `EntryState::views` is `EntryState::serials`.
+  - `tests/suite/walk` takes random walks through history (open, replace, select, Back, Forward, reload, redirects) and checks after each step that address, route, screen, and state belong together. `NV_ROUTER_WALKS` sets how many.
+
+---
+
 ## The address as state
 
 - **The path is the view, query and fragment are its state (`packages/framework/router/`)**: a view is built again only when its path changes. Before, every change of the address built the whole screen again, so an app could not keep a selection in it.

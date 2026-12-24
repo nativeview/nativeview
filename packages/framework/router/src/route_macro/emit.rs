@@ -366,38 +366,20 @@ macro_rules! __nv_define_routes_format_field_stmts {
     };
 }
 
-/// Returns from `levels` when `$self_val` is `$variant` and has a `#[nest]` field.
+/// Returns from `view_paths` when `$self_val` is `$variant` and has a `#[nest]` field.
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __nv_define_routes_nested_levels {
+macro_rules! __nv_define_routes_nested_paths {
     ($name:ident, $variant:ident, $self_val:ident, []) => {};
     ($name:ident, $variant:ident, $self_val:ident, [ #[doc = $doc:expr] $($rest:tt)* ]) => {
-        $crate::__nv_define_routes_nested_levels!($name, $variant, $self_val, [ $($rest)* ]);
+        $crate::__nv_define_routes_nested_paths!($name, $variant, $self_val, [ $($rest)* ]);
     };
     ($name:ident, $variant:ident, $self_val:ident, [ #[nest] $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
         if let $name::$variant { $f: nested, .. } = $self_val {
-            return 1 + $crate::Routable::levels(nested);
+            return $crate::route::__private::nested_view_paths($self_val, nested);
         }
     };
     ($name:ident, $variant:ident, $self_val:ident, [ $(#[$attr:meta])? $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
-        $crate::__nv_define_routes_nested_levels!($name, $variant, $self_val, [ $($($rest)*)? ]);
-    };
-}
-
-/// Returns from `shared_levels` when both routes are `$variant` and it has a `#[nest]` field.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __nv_define_routes_nested_shared {
-    ($name:ident, $variant:ident, $self_val:ident, $other:ident, []) => {};
-    ($name:ident, $variant:ident, $self_val:ident, $other:ident, [ #[doc = $doc:expr] $($rest:tt)* ]) => {
-        $crate::__nv_define_routes_nested_shared!($name, $variant, $self_val, $other, [ $($rest)* ]);
-    };
-    ($name:ident, $variant:ident, $self_val:ident, $other:ident, [ #[nest] $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
-        if let ($name::$variant { $f: a, .. }, $name::$variant { $f: b, .. }) = ($self_val, $other) {
-            return $crate::route::__private::shared_nested_levels($self_val, a, $other, b);
-        }
-    };
-    ($name:ident, $variant:ident, $self_val:ident, $other:ident, [ $(#[$attr:meta])? $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
-        $crate::__nv_define_routes_nested_shared!($name, $variant, $self_val, $other, [ $($($rest)*)? ]);
+        $crate::__nv_define_routes_nested_paths!($name, $variant, $self_val, [ $($($rest)*)? ]);
     };
 }

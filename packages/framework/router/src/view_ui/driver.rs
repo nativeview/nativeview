@@ -8,7 +8,7 @@ use std::rc::Rc;
 use crate::devtools::RouterHistoryEvent;
 use crate::guard::{GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
-use crate::stack::{NavigationError, NavigationTransition, RouteEntry, RouterState};
+use crate::stack::{NavigationError, NavigationTransition, RouteEntry, RouterState, ViewId};
 use crate::tabs::TabRouterState;
 use crate::web::{HistoryBackend, WebHistoryAdapter};
 
@@ -28,7 +28,7 @@ pub trait NavDriver<R: Routable> {
     fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>>;
     /// Returns the outermost views of all tabs' current entries (just the current one for
     /// non-tabbed routers) for [`super::RetentionPolicy::KeepTabs`].
-    fn retained_tab_views(&self) -> Vec<u64> {
+    fn retained_tab_views(&self) -> Vec<ViewId> {
         vec![self.current_entry().views[0]]
     }
     /// Returns the top-most active modal route, if any.
@@ -390,7 +390,7 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> NavDriver<R> for SharedTabDriver
     fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>> {
         self.0.borrow().active_stack().entry_at(delta).cloned()
     }
-    fn retained_tab_views(&self) -> Vec<u64> {
+    fn retained_tab_views(&self) -> Vec<ViewId> {
         self.0.borrow().tab_current_views()
     }
     fn active_modal(&self) -> Option<R> {

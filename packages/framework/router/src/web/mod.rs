@@ -21,7 +21,7 @@ use std::marker::PhantomData;
 use crate::query::{split_uri, QueryParams};
 use crate::route::Routable;
 use crate::stack::{
-    HistoryMode, NavigationAction, NavigationTransition, RouteEntry, RouterState,
+    HistoryMode, NavigationAction, NavigationTransition, RouteEntry, RouterState, Views,
 };
 
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
@@ -110,7 +110,7 @@ pub struct WebHistoryAdapter<R: Routable, H: HistoryBackend> {
     positions: Vec<(u64, u32)>,
     position: u32,
     /// Views of the current entry, to tell a new view from a change of state.
-    views: Vec<u64>,
+    views: Option<Views>,
     _route: PhantomData<fn() -> R>,
 }
 
@@ -122,7 +122,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             backend,
             positions: Vec::new(),
             position: 0,
-            views: Vec::new(),
+            views: None,
             _route: PhantomData,
         }
     }
@@ -203,11 +203,11 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         self.position = state.as_ref().map_or(0, |s| s.position);
         router.resume_current(
             self.backend.first_entry_id(),
-            state.map(|s| (s.entry_id, s.views)),
+            state.map(|s| (s.entry_id, s.serials)),
         );
         let entry = router.current();
         self.remember(entry.entry_id);
-        self.views.clone_from(&entry.views);
+        self.views = Some(entry.views.clone());
     }
 
     /// Marks the current entry of the browser as `entry`, keeping its address.
@@ -235,12 +235,12 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
 
     /// Records an entry showing `route` in the browser, returning `false` if it already is there.
     /// The viewport moves to the top (or the anchor of `route`) only for a new view.
-    pub fn record(&mut self, mode: HistoryMode, route: &R, entry_id: u64, views: &[u64]) -> bool {
+    pub fn record(&mut self, mode: HistoryMode, route: &R, entry_id: u64, views: &Views) -> bool {
         let url = self.href_for(route);
         let old_url = self.backend.current_href();
         let old_anchor = decode_anchor_from_href(&old_url);
         if extract_relative_part(&old_url) == url
-            && self.backend.current_state().is_some_and(|s| s.entry_id == entry_id && s.views == views)
+            && self.backend.current_state().is_some_and(|s| s.entry_id == entry_id && s.serials == views.serials())
         {
             return false;
         }
@@ -263,8 +263,8 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             }
         }
         let anchor = decode_anchor_from_href(&url);
-        let new_view = self.views != views;
-        self.views = views.to_vec();
+        let new_view = self.views.as_ref() != Some(views);
+        self.views = Some(views.clone());
         match anchor {
             Some(anchor) if new_view || old_anchor.as_ref() != Some(&anchor) => {
                 self.backend.scroll_to_anchor(&anchor);
@@ -282,7 +282,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         if let Some(position) = target.and_then(|id| self.position_of(id)) {
             let delta = position as isize - self.position as isize;
             self.position = position;
-            self.views.clone_from(&entry.views);
+            self.views = Some(entry.views.clone());
             if delta != 0 {
                 self.backend.go(delta);
             }
@@ -337,10 +337,10 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
                     router.go(index as isize - router.cursor() as isize)
                 } else {
                     let index = self.index_for(router, state.position);
-                    let entry = if state.views.len() == target.levels() {
-                        RouteEntry { entry_id: state.entry_id, route: target.clone(), views: state.views }
-                    } else {
-                        RouteEntry::following(state.entry_id, target.clone(), None)
+                    let entry = RouteEntry {
+                        entry_id: state.entry_id,
+                        views: Views::of(&target, &state.serials, state.entry_id),
+                        route: target.clone(),
                     };
                     router.go_to_new(index, entry)
                 };
@@ -363,7 +363,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             }
         };
         let (tr, target) = outcome.ok()?;
-        self.views.clone_from(&tr.views);
+        self.views = Some(tr.views.clone());
         if tr.route == target
             && let Some(id) = anchor
         {
@@ -415,8 +415,8 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             .map_or(0, |i| i + 1)
     }
 
-    fn state_of(&self, entry_id: u64, views: &[u64]) -> EntryState {
-        EntryState { entry_id, position: self.position, views: views.to_vec() }
+    fn state_of(&self, entry_id: u64, views: &Views) -> EntryState {
+        EntryState { entry_id, position: self.position, serials: views.serials().to_vec() }
     }
 
     fn position_of(&self, entry_id: u64) -> Option<u32> {

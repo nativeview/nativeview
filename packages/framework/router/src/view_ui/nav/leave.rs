@@ -7,13 +7,13 @@ use std::rc::Rc;
 use nativeview_reactive::{on_cleanup, try_use_context, untrack};
 
 use crate::route::Routable;
-use crate::stack::RouteEntry;
+use crate::stack::{RouteEntry, ViewId};
 
 use super::scope::use_route_scope;
 
 /// View a scope belongs to: the innermost outlet's.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct CurrentView(pub(crate) u64);
+pub(crate) struct CurrentView(pub(crate) ViewId);
 
 /// A navigation held up by [`use_leave_guard`].
 #[derive(Clone)]
@@ -33,7 +33,7 @@ type ShownFn = Rc<dyn Fn(&dyn Any) -> bool>;
 
 struct LeaveGuard {
     id: u64,
-    view: Option<u64>,
+    view: Option<ViewId>,
     /// Whether the guarded part of the view is still shown on a route of the outermost type.
     shown: ShownFn,
     when: Rc<dyn Fn() -> bool>,
@@ -64,7 +64,7 @@ impl LeaveGuards {
         if self.0.open.get() || self.0.guards.borrow().is_empty() {
             return true;
         }
-        let shared = from.route.shared_levels(to);
+        let shared = from.views.shared_with(&from.views.then(to, u64::MAX));
         let asked = self
             .0
             .guards

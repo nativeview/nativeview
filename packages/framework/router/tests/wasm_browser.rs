@@ -57,7 +57,7 @@ impl Routable for DemoRoute {
 }
 
 fn state(entry_id: u64) -> EntryState {
-    EntryState { entry_id, position: 0, views: vec![entry_id] }
+    EntryState { entry_id, position: 0, serials: vec![entry_id] }
 }
 
 fn reset_url(backend: &mut BrowserHistoryBackend) {
@@ -104,7 +104,7 @@ fn browser_history_push_replace_and_base_path_sync() {
     // The entry carries its identity.
     let stored = adapter.backend().current_state().expect("entry state");
     assert_eq!((stored.entry_id, stored.position), (pushed.entry_id, 1));
-    assert_eq!(stored.views, pushed.views);
+    assert_eq!(stored.serials, pushed.views.serials());
     // Recording the same transition again is a no-op.
     assert!(!adapter.sync_transition(&pushed));
     assert_eq!(adapter.initial_route(), Some(docs.clone()));

@@ -25,7 +25,7 @@ use nativeview_view::{
 };
 
 use crate::route::Routable;
-use crate::stack::RouteEntry;
+use crate::stack::{RouteEntry, ViewId};
 
 use super::{RetentionPolicy, ScreenBoundaries};
 use crate::view_ui::back::BackGestureState;
@@ -48,7 +48,7 @@ enum SlotDisplayMode {
 }
 
 struct MountedSlot<R: Routable> {
-    view: u64,
+    view: ViewId,
     route: RouteScope<R>,
     scroll: ScrollMemory,
     wrapper_scope: ScopeId,
@@ -83,7 +83,7 @@ impl<R: Routable> RetainSlot for MountedSlot<R> {
 
 /// Route content mounted directly (no wrapper) by the plain `Unmount` outlet.
 struct PlainSlot<R: Routable> {
-    view: u64,
+    view: ViewId,
     route: RouteScope<R>,
     scroll: ScrollMemory,
     scope: ScopeId,
@@ -109,9 +109,9 @@ pub(crate) struct OutletSource<R: Routable> {
     /// The entry Back leads to.
     pub(crate) previous: Rc<dyn Fn() -> Option<RouteEntry<R>>>,
     /// Views `KeepTabs` keeps.
-    pub(crate) tab_views: Rc<dyn Fn() -> Vec<u64>>,
+    pub(crate) tab_views: Rc<dyn Fn() -> Vec<ViewId>>,
     /// What the screen of a view can do.
-    pub(crate) ops_for: Rc<dyn Fn(u64) -> Rc<dyn RouteOps<R>>>,
+    pub(crate) ops_for: Rc<dyn Fn(ViewId) -> Rc<dyn RouteOps<R>>>,
     /// Offsets per history entry; kept by the outermost outlet for everything inside.
     pub(crate) scroll: Option<ScrollHistory>,
 }
@@ -124,17 +124,17 @@ impl<R: Routable> OutletSource<R> {
         entry: &RouteEntry<R>,
         show: impl FnOnce(Option<&[nativeview_view::ScrollPosition]>) -> Option<ScrollMemory>,
     ) {
-        let Some(scroll) = self.scroll.as_ref().filter(|s| !s.is_shown(entry.entry_id)) else {
+        let Some(scroll) = self.scroll.as_ref().filter(|s| !s.is_shown(entry.state_key())) else {
             show(None);
             return;
         };
         scroll.leave();
-        let positions = scroll.of(entry.entry_id);
+        let positions = scroll.of(entry.state_key());
         if let Some(memory) = show(positions.as_deref()) {
             if let Some(positions) = positions {
                 memory.restore(&positions);
             }
-            scroll.enter(entry.entry_id, &memory);
+            scroll.enter(entry.state_key(), &memory);
         }
     }
 }
@@ -210,7 +210,7 @@ impl<R: Routable> RetainedOutlet<R> {
         let parent_scope = current_scope_id();
         let Self { source, screens, .. } = self;
 
-        let mut past = RetainSet::<u64, PlainSlot<R>>::new(parent_scope, RetentionPolicy::Unmount.retain_policy());
+        let mut past = RetainSet::<ViewId, PlainSlot<R>>::new(parent_scope, RetentionPolicy::Unmount.retain_policy());
         let mut shown: Option<PlainSlot<R>> = None;
 
         create_effect_with_payload_in_scope(parent_scope, move |payload| {
@@ -226,7 +226,7 @@ impl<R: Routable> RetainedOutlet<R> {
                         if let Some(old) = shown.take() {
                             past.hide(cx, old.view, old, KeepAlive::Unmount);
                         }
-                        let Some(scope) = create_keyed_child_scope(parent_scope, view) else {
+                        let Some(scope) = create_keyed_child_scope(parent_scope, view.get()) else {
                             cx.regions_mut().replace_group_children(group, &[]);
                             return;
                         };
@@ -351,7 +351,7 @@ struct StackSlots<R: Routable> {
     gesture: BackGestureState,
     /// Visible slots: the active route and, while swiping back, its underlay.
     shown: Vec<MountedSlot<R>>,
-    hidden: RetainSet<u64, MountedSlot<R>>,
+    hidden: RetainSet<ViewId, MountedSlot<R>>,
     order: Vec<RegionChild>,
 }
 
@@ -374,7 +374,7 @@ impl<R: Routable> StackSlots<R> {
         let source = self.source.clone();
         source.change_entry(active, |positions| {
             // 1. Hide (or dispose) visible slots that are neither the active route nor the underlay.
-            let wanted = |view: u64| {
+            let wanted = |view: ViewId| {
                 view == active.views[0] || underlay.as_ref().is_some_and(|(p, _)| p.views[0] == view)
             };
             while let Some(i) = self.shown.iter().position(|s| !wanted(s.view)) {
@@ -470,7 +470,7 @@ impl<R: Routable> StackSlots<R> {
         positions: Option<&[nativeview_view::ScrollPosition]>,
     ) -> Option<MountedSlot<R>> {
         let view = entry.views[0];
-        let wrapper_scope = create_keyed_child_scope(self.outlet_scope, view)?;
+        let wrapper_scope = create_keyed_child_scope(self.outlet_scope, view.get())?;
         let route_scope = create_child_scope(wrapper_scope)?;
         let parent = self.parent;
         let region = cx

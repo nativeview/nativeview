@@ -363,7 +363,7 @@ impl<R: Routable> Link<R> {
 
 /// Whether `current` is the place `link` leads to: the same views, with every parameter of the link.
 fn leads_to_current<R: Routable>(link: &R, current: &R) -> bool {
-    if link.shared_levels(current) < link.levels().max(current.levels()) {
+    if link.view_paths() != current.view_paths() {
         return false;
     }
     let (link, current) = (link.to_path(), current.to_path());

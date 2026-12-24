@@ -7783,6 +7783,7 @@ dependencies = [
  "nativeview-codec",
  "nativeview-codegen",
  "nativeview-engine",
+ "nativeview-hash",
  "nativeview-host-services",
  "nativeview-hybrid-macros",
  "nativeview-interop",

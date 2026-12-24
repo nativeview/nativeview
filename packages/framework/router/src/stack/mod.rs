@@ -1,12 +1,14 @@
 //! History stack and modal overlay state machine (`RouterState<R>`).
 
 mod entry;
+mod views;
 
 use crate::guard::{guard_fn, GuardChain, GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
 #[cfg(feature = "devtools")]
 use crate::devtools::{RouterEventKind, RouterEventLog};
 
+pub use views::{ViewId, Views};
 pub use entry::{
     HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouteEntry,
 };
@@ -358,7 +360,7 @@ impl<R: Routable> RouterState<R> {
         let from = self.entries[self.cursor].clone();
         let (target, hops) =
             self.eval_guard(extra_guards, Some(&from.route), route, NavigationAction::Replace)?;
-        let same_view = from.route.shared_levels(&target) == target.levels();
+        let same_view = from.views.then(&target, u64::MAX) == from.views;
         let entry_id = if same_view { from.entry_id } else { self.alloc_id_from(external_id) };
         self.entries[self.cursor] = RouteEntry::following(entry_id, target, Some(&from));
         #[cfg(feature = "devtools")]
@@ -487,17 +489,14 @@ impl<R: Routable> RouterState<R> {
     pub(crate) fn resume_current(&mut self, next_id: u64, identity: Option<(u64, Vec<u64>)>) {
         self.next_entry_id = self.next_entry_id.max(next_id);
         let entry = &mut self.entries[self.cursor];
-        let (entry_id, views) = match identity {
-            Some((id, views)) if views.len() == entry.route.levels() => (id, views),
-            _ if next_id <= entry.entry_id => return,
-            _ => {
-                let id = self.next_entry_id;
-                self.next_entry_id += 1;
-                (id, vec![id; entry.route.levels()])
-            }
-        };
-        entry.entry_id = entry_id;
-        entry.views = views;
+        if let Some((id, serials)) = identity {
+            entry.entry_id = id;
+            entry.views = Views::of(&entry.route, &serials, id);
+        } else if next_id > entry.entry_id {
+            entry.entry_id = self.next_entry_id;
+            entry.views = Views::of(&entry.route, &[], self.next_entry_id);
+            self.next_entry_id += 1;
+        }
     }
 
     /// Goes to `entry`, which exists in the browser's history but not here yet, by inserting it at
