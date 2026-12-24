@@ -57,6 +57,7 @@ nativeview-tables = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 nativeview-app = { workspace = true }
 nativeview-backend-web-runtime = { workspace = true }
+nativeview-reactive = { workspace = true }
 nativeview-view = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen-futures = "0.4.80"

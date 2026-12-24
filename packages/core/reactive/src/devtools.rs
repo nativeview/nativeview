@@ -196,15 +196,17 @@ pub(crate) struct ReactiveDevToolsState {
     /// Lists for the timeline entries to come, so that recording a flush allocates nothing: made
     /// for a whole timeline with the first flush, then taken back from the oldest entry.
     spare_lists: Vec<(Vec<ReactiveDepRef>, Vec<u32>)>,
+    /// Effects every list has room for: the most that ran in one flush so far.
+    effect_capacity: usize,
 }
 
-/// Room of a timeline entry's lists before one has to grow.
-const SPARE_LIST_CAPACITY: usize = 8;
+/// Causes kept of one flush.
+const MAX_FLUSH_CAUSES: usize = 32;
 
 impl ReactiveDevToolsState {
     pub(crate) fn record_cause(&mut self, dep: DepId) {
         let r = ReactiveDepRef::from_dep(dep);
-        if self.pending_causes.len() < 32 && !self.pending_causes.contains(&r) {
+        if self.pending_causes.len() < MAX_FLUSH_CAUSES && !self.pending_causes.contains(&r) {
             self.pending_causes.push(r);
         }
     }
@@ -235,9 +237,15 @@ impl ReactiveDevToolsState {
     ) {
         if self.next_flush_seq == 0 {
             self.flushes.reserve_exact(MAX_FLUSH_TRACE_ENTRIES);
-            self.spare_lists.resize_with(MAX_FLUSH_TRACE_ENTRIES, || {
-                (Vec::with_capacity(SPARE_LIST_CAPACITY), Vec::with_capacity(SPARE_LIST_CAPACITY))
-            });
+            self.spare_lists.resize_with(MAX_FLUSH_TRACE_ENTRIES, || (Vec::with_capacity(MAX_FLUSH_CAUSES), Vec::new()));
+        }
+        if self.ran_effects.len() > self.effect_capacity {
+            // The next flushes of this size must not grow a list each.
+            self.effect_capacity = self.ran_effects.len().next_power_of_two();
+            let recorded = self.flushes.iter_mut().map(|entry| &mut entry.ran_effects);
+            for list in recorded.chain(self.spare_lists.iter_mut().map(|(_, effects)| effects)) {
+                list.reserve_exact(self.effect_capacity - list.len());
+            }
         }
         self.next_flush_seq = self.next_flush_seq.saturating_add(1);
         if self.flushes.len() >= MAX_FLUSH_TRACE_ENTRIES {
