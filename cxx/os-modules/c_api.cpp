@@ -24,6 +24,8 @@
 #include <nv/haptics/unsupported_haptics_host.hpp>
 #endif
 
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,38 +33,51 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace {
 
 #if !defined(__APPLE__) && !defined(_WIN32)
-class UnsupportedClipboardHost final : public nv::hybrid::HybridClipboardHost {
+using Rich = nv::hybrid::RichClipboardPayload;
+using Png = std::vector<uint8_t>;
+using Paths = std::vector<std::string>;
+template <typename T>
+using Read = std::function<void(int32_t, std::optional<T>)>;
+using Written = std::function<void(int32_t)>;
+
+class UnsupportedClipboardHost final : public nv::hybrid::ClipboardProvider {
  public:
-  std::optional<std::string> readText(NvSurfaceToken /*surface*/) override {
+  std::optional<std::string> readText(NvSurfaceToken) override { unsupported(); }
+  void writeText(NvSurfaceToken, std::string_view) override { unsupported(); }
+  bool hasText(NvSurfaceToken) override { unsupported(); }
+  void clear(NvSurfaceToken) override { unsupported(); }
+  void readTextAsync(NvSurfaceToken, uint64_t, Read<std::string> done) override { refuse(done); }
+  void writeTextAsync(NvSurfaceToken, uint64_t, std::string_view, Written done) override { refuse(done); }
+  std::optional<Rich> readRich(NvSurfaceToken) override { unsupported(); }
+  void writeRich(NvSurfaceToken, const Rich&) override { unsupported(); }
+  bool hasFormat(NvSurfaceToken, nv::hybrid::ClipboardFormat) override { unsupported(); }
+  void readRichAsync(NvSurfaceToken, uint64_t, Read<Rich> done) override { refuse(done); }
+  void writeRichAsync(NvSurfaceToken, uint64_t, const Rich&, Written done) override { refuse(done); }
+  std::optional<Png> readImagePng(NvSurfaceToken) override { unsupported(); }
+  void writeImagePng(NvSurfaceToken, nv::host::ByteView) override { unsupported(); }
+  void readImagePngAsync(NvSurfaceToken, uint64_t, Read<Png> done) override { refuse(done); }
+  void writeImagePngAsync(NvSurfaceToken, uint64_t, nv::host::ByteView, Written done) override { refuse(done); }
+  std::optional<Paths> readFiles(NvSurfaceToken) override { unsupported(); }
+  void writeFiles(NvSurfaceToken, const Paths&) override { unsupported(); }
+  void readFilesAsync(NvSurfaceToken, uint64_t, Read<Paths> done) override { refuse(done); }
+  void writeFilesAsync(NvSurfaceToken, uint64_t, const Paths&, Written done) override { refuse(done); }
+
+ private:
+  [[noreturn]] static void unsupported() {
     throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "native clipboard requires a desktop display host");
   }
-  void writeText(NvSurfaceToken /*surface*/, std::string_view /*text*/) override {
-    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "native clipboard requires a desktop display host");
+  template <typename T>
+  static void refuse(const Read<T>& done) {
+    if (done) done(NV_MOD_UNSUPPORTED, std::nullopt);
   }
-  bool hasText(NvSurfaceToken /*surface*/) override {
-    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "native clipboard requires a desktop display host");
+  static void refuse(const Written& done) {
+    if (done) done(NV_MOD_UNSUPPORTED);
   }
-  void clear(NvSurfaceToken /*surface*/) override {
-    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "native clipboard requires a desktop display host");
-  }
-  void readTextAsync(
-      NvSurfaceToken /*surface*/,
-      uint64_t /*request_id*/,
-      std::function<void(int32_t, std::optional<std::string>)> on_done) override {
-    if (on_done) on_done(NV_MOD_UNSUPPORTED, std::nullopt);
-  }
-  void writeTextAsync(
-      NvSurfaceToken /*surface*/,
-      uint64_t /*request_id*/,
-      std::string_view /*text*/,
-      std::function<void(int32_t)> on_done) override {
-    if (on_done) on_done(NV_MOD_UNSUPPORTED);
-  }
-  void cancel(NvSurfaceToken /*surface*/, uint64_t /*request_id*/) override {}
 };
 #endif
 
