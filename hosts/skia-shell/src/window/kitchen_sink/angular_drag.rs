@@ -8,6 +8,7 @@
 
 use nativeview_abi::{ColorRgba, NodeId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
+use nativeview_backend_skia_desktop::set_input_time_us;
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
@@ -88,13 +89,15 @@ fn step_frames(session: &mut Session, frames: u32) {
     }
 }
 
+/// Drags along an arc in `steps` moves that are `step_ms` apart on the input clock, however long
+/// this machine takes to render between them.
 fn drag_arc(
     session: &mut Session,
     rect: LayoutRect,
     start_deg: f32,
     end_deg: f32,
     steps: usize,
-    sleep_ms: u64,
+    step_ms: u64,
     release: bool,
 ) -> (f32, f32) {
     let none = ModifiersState::empty();
@@ -105,15 +108,18 @@ fn drag_arc(
         let (s, c) = deg.to_radians().sin_cos();
         (cx + r * c, cy + r * s)
     };
+    let start_us = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_micros() as u64);
+    let at_step = |i: usize| set_input_time_us(Some(start_us + i as u64 * step_ms * 1_000));
+    at_step(0);
     let (x0, y0) = pt(start_deg);
     session
         .handle_pointer_down_logical(x0, y0, 0, none)
         .expect("dial pointer down");
     let mut last = (x0, y0);
     for i in 1..=steps {
-        if sleep_ms > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
-        }
+        at_step(i);
         let deg = start_deg + (end_deg - start_deg) * (i as f32 / steps as f32);
         last = pt(deg);
         session
@@ -125,6 +131,7 @@ fn drag_arc(
             .handle_pointer_up_logical_ex(last.0, last.1, 0, none)
             .expect("dial pointer up");
     }
+    set_input_time_us(None);
     last
 }
 

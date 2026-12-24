@@ -153,7 +153,8 @@ pub use macos_bundle::{detect_macos_bundle, parse_presence_str, BundleDefaults};
 pub use multi_window::{HostWakeEvent, SurfaceWindow};
 pub use nativeview_wire::PairConnectConfig;
 pub use session::{
-    new_shell_skia_replica_with_layout, DesktopSession, OffscreenMode, ShellSkiaBackend,
+    new_shell_skia_replica_with_layout, set_input_time_us, DesktopSession, OffscreenMode,
+    ShellSkiaBackend,
 };
 pub use surface::macos_fast_launch::{
     launch_display_scale, now_ns as fast_launch_now_ns, prestart_fast_launch, FastLaunchGuard,
