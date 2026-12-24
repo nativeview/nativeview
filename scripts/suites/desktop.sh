@@ -1,11 +1,14 @@
 # shellcheck shell=bash
 # Native C++ modules, OS modules, and Windows/Qt6/GTK4 desktop host suite definitions.
 
-# Runs a command that may open windows, on a virtual display when a Linux machine has none.
+# Runs a command that may open windows, on a virtual display when a Linux machine has none. That
+# session also gets a D-Bus of its own: Qt and GTK post accessibility events only with one.
 with_display() {
   local -x LSAN_OPTIONS="suppressions=$REPO_ROOT/cxx/lsan.supp:print_suppressions=0"
   if [ "$OS_NAME" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
-    xvfb-run -a "$@"
+    local -a session=()
+    ! command -v dbus-run-session >/dev/null 2>&1 || session=(dbus-run-session --)
+    QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 ${session[@]+"${session[@]}"} xvfb-run -a "$@"
   else
     "$@"
   fi
