@@ -6,7 +6,7 @@
 
 #include <nv/host/utf16.hpp>
 
-#include <UIAutomation.h>
+#include <uiautomation.h>
 #include <windows.h>
 #include <wrl/client.h>
 
