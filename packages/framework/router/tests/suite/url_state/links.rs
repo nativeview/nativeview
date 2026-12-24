@@ -84,3 +84,28 @@ fn links_lead_to_the_place_they_were_taken_from_on_every_host() {
         });
     }
 }
+
+#[test]
+fn the_style_of_a_link_follows_its_signals() {
+    let wide: Slot<Signal<bool>> = Rc::default();
+    let w = Rc::clone(&wide);
+    let mut surface = ReactiveSurface::new(SID, move || {
+        let on = Signal::new(false);
+        w.borrow_mut().replace(on);
+        RouterProvider::new(App::Home, |_: &App| Text("home")).child(nativeview_view::LazyChildren::new(move || {
+            Link::new(App::Home, Text("Home"))
+                .test_id("home")
+                .style(move || nativeview_style::TypedStyle::new().opacity(if on.get() { 1.0 } else { 0.5 }))
+        }))
+    });
+    let opacity = |s: &ReactiveSurface| {
+        let node = s.store().find_by_test_id("home").unwrap();
+        s.store().try_row::<nativeview_tables::tables::Visual>(node).unwrap().opacity()
+    };
+    let _ = surface.reconcile(FrameId(1));
+    assert_eq!(opacity(&surface), 0.5);
+    let wide = wide.borrow().unwrap();
+    surface.runtime().run(|| wide.set(true));
+    let _ = surface.reconcile(FrameId(2));
+    assert_eq!(opacity(&surface), 1.0);
+}
