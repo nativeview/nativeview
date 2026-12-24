@@ -303,7 +303,11 @@ fn emit_method(
     let mut staged = CodeWriter::with_capacity(512);
     let (mut args, claims) = emit_args(&mut staged, m, method, spec);
     if !claims && out_scalar.is_none() && !uses_frame && !method.is_async {
-        emit_direct_return(out, &c_fn, &args, &ret);
+        if ret.wasm_direct_scalar_ok() {
+            emit_direct_return(out, &c_fn, &args, &ret);
+        } else {
+            emit_sync_status_body(out, imports, &c_fn, &args, &ret, None, false, spec);
+        }
         writeln!(out, "  }}");
         writeln!(out);
         return;

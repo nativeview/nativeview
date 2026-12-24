@@ -474,6 +474,7 @@ pub mod ffi {
     #[nv_hybrid_module(name = "UsizeEdge", binding = "direct", impl = "rust", stateless = true)]
     pub trait UsizeEdgeSpec {
         fn ok_usize(v: usize) -> Result<usize, NvModStatus>;
+        fn check_usize(v: usize) -> Result<(), NvModStatus>;
         fn opt_usize(v: Option<usize>) -> Result<Option<usize>, String>;
         fn raw_usize(v: usize) -> usize;
         fn raw_u32(v: u32) -> u32;
@@ -491,6 +492,9 @@ struct Impl;
 impl UsizeEdgeHybrid for Impl {
     fn ok_usize(v: usize) -> Result<usize, NvModStatus> {
         if v == 0 { Err(NvModStatus::InvalidArg) } else { Ok(v) }
+    }
+    fn check_usize(v: usize) -> Result<(), NvModStatus> {
+        Self::ok_usize(v).map(drop)
     }
     fn opt_usize(v: Option<usize>) -> Result<Option<usize>, String> {
         match v {
@@ -535,6 +539,10 @@ assert(edge.okUsize(0x80000001) === 0x80000001, 'okUsize high-bit u32');
 let errCaught = false;
 try { edge.okUsize(0); } catch (e) { errCaught = e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg; }
 assert(errCaught, 'okUsize(0) -> InvalidArg');
+edge.checkUsize(1);
+let voidErr = false;
+try { edge.checkUsize(0); } catch (e) { voidErr = e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg; }
+assert(voidErr, 'checkUsize(0) -> InvalidArg although it returns nothing');
 
 assert(edge.optUsize(null) === null, 'optUsize(null)');
 assert(edge.optUsize(0x12345678) === 0x12345678, 'optUsize(0x12345678)');
