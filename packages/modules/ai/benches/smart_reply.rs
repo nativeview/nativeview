@@ -16,6 +16,7 @@ use nativeview_ai::{
 };
 
 /// Every provider measured here resolves without I/O; one poll completes it.
+#[expect(clippy::panic, reason = "a test helper that names what is missing")]
 fn ready<F: Future>(fut: F) -> F::Output {
     match pin!(fut).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(out) => out,

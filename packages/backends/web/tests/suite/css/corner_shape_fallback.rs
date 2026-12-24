@@ -97,7 +97,7 @@ fn ssr_css(build: impl FnOnce(&mut nativeview_store::Transaction<'_>) -> Vec<Nod
     tx.set_children(NodeId::ROOT, &kids);
     tx.commit_into(&mut changes);
     let mut web = WebBackend::new();
-    web.commit(&store, &changes).unwrap();
+    web.commit(&store, &changes).expect("the web backend takes the scene");
     web.render_ssr(&store).style_css
 }
 

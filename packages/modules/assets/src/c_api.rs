@@ -130,6 +130,7 @@ pub unsafe extern "C" fn nv_assets_hybrid_create(
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: caller guarantees valid slices when pointers are non-null.
         let root = unsafe { slice_str(root_ptr, root_len) }.map(PathBuf::from);
+        // SAFETY: as for `root`.
         let cache_dir = unsafe { slice_str(cache_dir_ptr, cache_dir_len) }.map(PathBuf::from);
         match build_source(root, cache_dir) {
             Some(src) => Box::into_raw(Box::new(src)),

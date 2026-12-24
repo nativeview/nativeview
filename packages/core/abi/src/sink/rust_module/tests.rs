@@ -104,6 +104,7 @@ fn handle_dispatches_sync_wire_isolates_panic_and_drops_state() {
     assert_eq!(captured.1, b"hello");
 
     // Cancel sentinel (method_id == 0) returns Ok with empty payload.
+    // SAFETY: the module handle is live, and `captured` outlives the synchronous call.
     let rc_cancel = unsafe {
         test_sync_bridge(
             handle.ops_ptr(),
@@ -121,6 +122,7 @@ fn handle_dispatches_sync_wire_isolates_panic_and_drops_state() {
     assert!(captured.1.is_empty());
 
     // Panic is isolated cleanly as InternalError.
+    // SAFETY: the module handle is live, and `captured` outlives the synchronous call.
     let rc_panic = unsafe {
         test_sync_bridge(
             handle.ops_ptr(),

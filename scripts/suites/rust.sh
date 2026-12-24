@@ -79,7 +79,10 @@ suite_rust_clippy() {
   cd "$REPO_ROOT"
   local yoga_dir
   yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
-  RN_REACT_COMMON_DIR="$yoga_dir" attempt cargo clippy --locked --keep-going --workspace --all-targets -- -D warnings
+  # Cargo, not rustc, fails on a warning: with `-D warnings` no crate behind the first finding is
+  # checked, so every run showed the findings of one more crate only.
+  RN_REACT_COMMON_DIR="$yoga_dir" CARGO_BUILD_WARNINGS=deny \
+    attempt cargo clippy --locked --keep-going --workspace --all-targets -- --cap-lints warn
   attempt cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
 }
 

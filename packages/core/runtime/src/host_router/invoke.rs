@@ -497,6 +497,8 @@ pub(super) unsafe extern "C" fn router_invoke(
                 if !binding.active.load(Ordering::Acquire) {
                     return NvHostStatus::Cancelled.as_i32();
                 }
+                // SAFETY: the registrant installed `invoke_fn` for `host_ctx`; the caller's request and output buffers are
+                // valid for this call.
                 let rc = unsafe {
                     invoke_fn(
                         cb.host_ctx,
@@ -531,6 +533,7 @@ pub(super) unsafe extern "C" fn router_invoke(
                     Ok(InvokeResult::Ready(bytes)) => {
                         drop(in_flight);
                         if !out_len.is_null() {
+                            // SAFETY: `out_len` is not null, and the caller passes a writable `usize`.
                             unsafe { *out_len = bytes.len() };
                         }
                         if bytes.len() > out_cap {
@@ -540,6 +543,7 @@ pub(super) unsafe extern "C" fn router_invoke(
                             if out_buf.is_null() {
                                 return NvHostStatus::InvalidArg.as_i32();
                             }
+                            // SAFETY: `out_buf` is not null and has `out_cap >= bytes.len()` writable bytes.
                             unsafe {
                                 std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
                             }
@@ -549,6 +553,7 @@ pub(super) unsafe extern "C" fn router_invoke(
                     Ok(InvokeResult::Pending { .. }) => {
                         in_flight.disarm();
                         if !out_len.is_null() {
+                            // SAFETY: `out_len` is not null, and the caller passes a writable `usize`.
                             unsafe { *out_len = 0 };
                         }
                         NvHostStatus::Pending.as_i32()
@@ -562,6 +567,7 @@ pub(super) unsafe extern "C" fn router_invoke(
         Ok(code) => code,
         Err(_) => {
             if !out_len.is_null() {
+                // SAFETY: `out_len` is not null, and the caller passes a writable `usize`.
                 unsafe { *out_len = 0 };
             }
             NvHostStatus::InternalError.as_i32()

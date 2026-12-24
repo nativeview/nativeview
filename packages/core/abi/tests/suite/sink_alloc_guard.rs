@@ -542,6 +542,7 @@ fn dispatch_rust_sync_wire_zero_alloc_steady_state() {
         // SAFETY: `ctx` points to a local `usize` accumulator; `ptr..len` is valid during `on_done`.
         let acc = unsafe { &mut *ctx.cast::<usize>() };
         if len > 0 && !ptr.is_null() {
+            // SAFETY: `ptr` has `len` readable bytes during the callback.
             let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
             *acc = acc.wrapping_add(slice.len() + usize::from(slice[0]));
         }

@@ -12,6 +12,7 @@ use nativeview_ai_genai::{is_loopback_url, to_chat_request, GenAiProvider, DEFAU
 nativeview_test_support::install_counting_allocator!();
 
 /// Polls a future that `GenAiProvider` resolves without I/O (availability) exactly once.
+#[expect(clippy::panic, reason = "a test helper that names what is missing")]
 fn ready<F: Future>(fut: F) -> F::Output {
     match pin!(fut).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(out) => out,

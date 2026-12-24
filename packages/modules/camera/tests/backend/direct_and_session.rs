@@ -399,11 +399,13 @@ fn memory_and_native_camera_barcode_detection_pipeline_end_to_end() {
         ptr: *const u8,
         len: usize,
     ) -> i32 {
+        // SAFETY: `ctx` is the sink this test registered and keeps alive.
         let log = unsafe { &*(ctx as *const SinkLog) };
         if service_id == NV_MOD_CAMERA_SERVICE_ID {
             let bytes = if ptr.is_null() || len == 0 {
                 &[][..]
             } else {
+                // SAFETY: the sink is called with `len` readable bytes at `ptr`.
                 unsafe { std::slice::from_raw_parts(ptr, len) }
             };
             if let Some(ev) = CameraEvent::read_direct(event_id, bytes) {

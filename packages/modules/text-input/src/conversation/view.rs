@@ -150,8 +150,11 @@ impl<'a> Iterator for ConversationEntriesIter<'a> {
         self.pos += 3;
         // SAFETY: constructed only from validated `ConversationContextView` words.
         let entry_id = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
+        // SAFETY: constructed only from validated `ConversationContextView` words.
         let sender_id = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
+        // SAFETY: constructed only from validated `ConversationContextView` words.
         let text = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
+        // SAFETY: constructed only from validated `ConversationContextView` words.
         let reply_raw = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
         let reply_thread_id = if reply_raw.is_empty() { None } else { Some(reply_raw) };
         let recipients_pos = self.pos;

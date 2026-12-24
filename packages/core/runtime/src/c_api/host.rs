@@ -317,21 +317,26 @@ pub unsafe extern "C" fn nv_runtime_owned_complete_trampoline(
 ) {
     let ctx_ptr = raw_ctx.cast::<NvOwnedCompleteCtx>();
     if ctx_ptr.is_null() || !ctx_ptr.is_aligned() {
+        // SAFETY: the caller passes a live `payload` and gives it up; it is consumed once.
         unsafe { payload.release_now() };
         return;
     }
     // SAFETY: Caller passes a valid aligned `NvOwnedCompleteCtx*`.
     let ctx = unsafe { &*ctx_ptr };
     let Some(cb) = ctx.inner_cb else {
+        // SAFETY: the caller passes a live `payload` and gives it up; it is consumed once.
         unsafe { payload.release_now() };
         return;
     };
     let inner_ctx = ctx.inner_ctx;
     // Zero-copy identity when `payload.release.is_some()` or empty!
+    // SAFETY: the caller passes a live `payload` and gives it up; it is consumed once.
     let Some(owned) = (unsafe { payload.try_into_owned() }) else {
+        // SAFETY: the caller installed `cb` for `inner_ctx`, and `owned` moves into it.
         unsafe { cb(inner_ctx, request_id, NvHostStatus::InternalError.as_i32(), NvOwnedBuf::EMPTY) };
         return;
     };
+    // SAFETY: the caller installed `cb` for `inner_ctx`, and `owned` moves into it.
     unsafe { cb(inner_ctx, request_id, status, owned) };
 }
 
@@ -352,19 +357,23 @@ pub unsafe extern "C" fn nv_runtime_owned_event_trampoline(
 ) {
     let ctx_ptr = raw_ctx.cast::<NvOwnedEventCtx>();
     if ctx_ptr.is_null() || !ctx_ptr.is_aligned() {
+        // SAFETY: the caller passes a live `payload` and gives it up; it is consumed once.
         unsafe { payload.release_now() };
         return;
     }
     // SAFETY: Caller passes a valid aligned `NvOwnedEventCtx*`.
     let ctx = unsafe { &*ctx_ptr };
     let Some(cb) = ctx.inner_cb else {
+        // SAFETY: the caller passes a live `payload` and gives it up; it is consumed once.
         unsafe { payload.release_now() };
         return;
     };
     let inner_ctx = ctx.inner_ctx;
     // Zero-copy identity when `payload.release.is_some()` or empty!
+    // SAFETY: the caller passes a live `payload` and gives it up; it is consumed once.
     let Some(owned) = (unsafe { payload.try_into_owned() }) else {
         return;
     };
+    // SAFETY: the caller installed `cb` for `inner_ctx`, and `owned` moves into it.
     unsafe { cb(inner_ctx, service_id, event_id, flags, owned) };
 }

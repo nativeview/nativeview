@@ -237,7 +237,7 @@ mod native {
                     black_box(&decoded),
                     black_box(&mut out_wire),
                 )
-                .unwrap();
+                .expect("the output buffer is large enough");
                 black_box(n)
             });
         });
@@ -269,7 +269,7 @@ mod native {
                     black_box(&q_luma),
                     black_box(&mut out_wire),
                 )
-                .unwrap();
+                .expect("the output buffer is large enough");
                 black_box(n)
             });
         });

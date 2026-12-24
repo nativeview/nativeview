@@ -53,6 +53,7 @@ fn snapshot_rects(store: &NodeStore, layout: &TaffyStoreLayout) -> HashMap<NodeI
     out
 }
 
+#[expect(clippy::panic, reason = "a test helper that names what is missing")]
 fn assert_full_parity(
     store: &NodeStore,
     layout: &TaffyStoreLayout,

@@ -45,7 +45,7 @@ unsafe extern "C" fn capture_event_sink(
         };
         let mut r = ByteReader::new(bytes);
         if let Ok(ev) = QueryDirtyEvent::decode(&mut r) {
-            EVENT_LOG.lock().unwrap().push(ev);
+            EVENT_LOG.lock().expect("event log lock").push(ev);
         }
     }
     NvModStatus::Ok.as_i32()
@@ -61,8 +61,8 @@ struct MockRpcServer {
 impl MockRpcServer {
     fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-        let addr = listener.local_addr().unwrap();
-        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().expect("bound address");
+        listener.set_nonblocking(true).expect("nonblocking listener");
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = Arc::clone(&stop);
         let hits = Arc::new(AtomicUsize::new(0));

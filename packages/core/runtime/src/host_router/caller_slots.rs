@@ -272,6 +272,7 @@ impl HostCallerSlots {
                 // SAFETY: Holding `self.inner` mutex guarantees `HostCallerGuard` has not yet
                 // exited the caller's stack frame.
                 let sync = unsafe { &mut *sync_ptr };
+                // SAFETY: the caller keeps `payload` alive for this call.
                 let slice = unsafe { payload.try_as_slice() }.unwrap_or(&[]);
                 // When an async caller (`entry.target.is_some()`) gets an inline `DirectWireBridge`
                 // reply larger than `out_cap`, defer delivery to `on_complete` instead of returning
@@ -281,6 +282,7 @@ impl HostCallerSlots {
                     && slice.len() > sync.out_cap
                 {
                     if let EntryState::InInvoke { deferred, .. } = &mut entry.state {
+                        // SAFETY: the caller passes a live `payload`, which is not used afterwards.
                         let owned = unsafe { payload.into_owned() };
                         *deferred = Some((status, OwnedBufGuard::new(owned)));
                         return None;
@@ -303,6 +305,7 @@ impl HostCallerSlots {
             if let EntryState::InInvoke { deferred, .. } = &mut entry.state {
                 if deferred.is_none() {
                     // Promote only if borrowed; already-owned buffers move with 0 alloc & 0 copy.
+                    // SAFETY: the caller passes a live `payload`, which is not used afterwards.
                     let owned = unsafe { payload.into_owned() };
                     *deferred = Some((status, OwnedBufGuard::new(owned)));
                     return None;

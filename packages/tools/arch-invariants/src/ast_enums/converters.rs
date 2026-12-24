@@ -411,10 +411,15 @@ fn check_converter_fn(
     // Projecting a payload-carrying tagged union to its unit tag enum (`Filter::kind -> FilterKind`)
     // or building a default payload from a unit tag (`FilterKind::identity -> Filter`) cannot be
     // collapsed into a single enum.
-    let crosses_payload_unit = param_enums.len() == 1
-        && ret_enums.len() == 1
-        && (embedded_variant_types.contains_key(param_enums.iter().next().unwrap())
-            != embedded_variant_types.contains_key(ret_enums.iter().next().unwrap()));
+    // `Some` for exactly one enum: whether it carries a payload.
+    let one_has_payload = |enums: &BTreeSet<String>| match enums.len() {
+        1 => enums.iter().next().map(|name| embedded_variant_types.contains_key(name)),
+        _ => None,
+    };
+    let crosses_payload_unit = matches!(
+        (one_has_payload(&param_enums), one_has_payload(&ret_enums)),
+        (Some(param), Some(ret)) if param != ret
+    );
 
     let distinct_e2e = !param_enums.is_empty()
         && !ret_enums.is_empty()

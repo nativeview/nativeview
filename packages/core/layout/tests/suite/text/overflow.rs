@@ -75,17 +75,17 @@ impl Fixture {
 
     /// The painted text; also checks that the published span still addresses the logical text.
     fn painted(&self) -> String {
-        let view = self.scene.paragraphs().unwrap().paragraph_view(&self.store, self.text).unwrap();
+        let view = self.scene.paragraphs().expect("laid-out paragraphs").paragraph_view(&self.store, self.text).expect("a paragraph view");
         let painted = paragraph_text_str(&view).to_owned();
         let spoken = spoken(&self.scene, &self.store, self.text);
         assert_eq!(spoken, self.measured(), "the published logical text is the full text");
-        let span = *self.scene.paragraphs().unwrap().paragraph_of(self.text).unwrap();
+        let span = *self.scene.paragraphs().expect("laid-out paragraphs").paragraph_of(self.text).expect("a paragraph");
         assert_eq!(span.is_truncated(), painted != spoken, "truncation state of {painted:?}");
         painted
     }
 
     fn measured(&self) -> String {
-        let view = self.scene.paragraphs().unwrap().layout_paragraph_view(&self.store, self.text).unwrap();
+        let view = self.scene.paragraphs().expect("laid-out paragraphs").layout_paragraph_view(&self.store, self.text).expect("a paragraph view");
         paragraph_text_str(&view).to_owned()
     }
 
@@ -97,11 +97,11 @@ impl Fixture {
 /// The logical text of paragraph `id` resolved from its published span's `full_text_{off,len}`
 /// the way hosts read it (the span's slab), cross-checked with `paragraph_text_str`.
 fn spoken(scene: &LaidOutScene<TaffyStoreLayout>, store: &NodeStore, id: NodeId) -> String {
-    let paras = scene.paragraphs().unwrap();
-    let span = paras.paragraph_of(id).unwrap();
+    let paras = scene.paragraphs().expect("laid-out paragraphs");
+    let span = paras.paragraph_of(id).expect("a paragraph");
     let slab = if span.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB != 0 { store.text_slab() } else { paras.text_slab() };
     let range = span.full_text_off.as_usize()..span.full_text_off.as_usize() + span.full_text_len.as_usize();
-    let spoken = core::str::from_utf8(&slab[range]).unwrap().to_owned();
+    let spoken = core::str::from_utf8(&slab[range]).expect("UTF-8 text").to_owned();
     assert_eq!(paras.paragraph_text_str(store, id), Some(spoken.as_str()));
     spoken
 }

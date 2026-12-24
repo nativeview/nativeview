@@ -220,6 +220,7 @@ fn affected_lists_owners_dependents_and_readers_of_the_real_workspace() {
 }
 
 /// The nextest line of a `test-affected.sh` run with the fake cargo.
+#[expect(clippy::panic, reason = "a test helper that names what is missing")]
 fn nextest_line(out: &Run) -> &str {
     out.stdout.lines().find(|l| l.starts_with("cargo nextest run")).unwrap_or_else(|| panic!("no nextest line:\n{}", out.all()))
 }

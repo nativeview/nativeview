@@ -15,7 +15,7 @@ const fn ts(ms: u64) -> TimestampUs {
 }
 
 fn arena<'a>(arenas: &'a mut GestureArenas, members: &[(R, NodeId, usize)], pan: (bool, bool)) -> &'a mut PointerArena {
-    let a = arenas.begin(TOUCH, [100.0, 100.0], ts(0), SLOP, pan).unwrap();
+    let a = arenas.begin(TOUCH, [100.0, 100.0], ts(0), SLOP, pan).expect("a free arena");
     for &(kind, node, rank) in members {
         a.add(kind, node, rank);
     }

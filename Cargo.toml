@@ -311,6 +311,10 @@ unsafe_op_in_unsafe_fn = "deny"
 # Set by `nativeview_web_pack::js_codegen` when `rustc_codegen_js` compiles the crate to JavaScript.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(nv_js_codegen)"] }
 
+[workspace.lints.cargo]
+# The table lists every crate of the workspace, also one no other crate uses yet.
+unused_workspace_dependencies = "allow"
+
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
 todo = "deny"

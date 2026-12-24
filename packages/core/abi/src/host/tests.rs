@@ -162,12 +162,14 @@ fn owned_buf_and_shared_bytes_zero_copy_transfer() {
     assert_eq!(buf1.len, 21);
 
     // into_owned on an already-owned buffer is a zero-copy identity pass-through.
+    // SAFETY: each buffer is owned by this test and released once.
     let buf1_again = unsafe { buf1.into_owned() };
     assert_eq!(buf1_again.ptr, orig_ptr);
     assert_eq!(buf1_again.release_ctx, buf1.release_ctx);
 
     let buf2 = cloned.into_owned_buf();
     assert_eq!(buf2.ptr, orig_ptr);
+    // SAFETY: each buffer is owned by this test and released once.
     unsafe {
         assert_eq!(buf1_again.try_as_slice(), Some(&b"zero-copy-payload-128"[..]));
         buf1_again.release_now();
@@ -180,6 +182,7 @@ fn owned_buf_and_shared_bytes_zero_copy_transfer() {
     let stack = *b"borrowed-slice";
     let borrowed = NvOwnedBuf::borrowed(&stack);
     assert!(!borrowed.is_owned());
+    // SAFETY: each buffer is owned by this test and released once.
     let promoted = OwnedBufGuard::new(unsafe { borrowed.into_owned() });
     assert_eq!(promoted.as_slice(), &stack);
     assert_ne!(promoted.as_slice().as_ptr(), stack.as_ptr());

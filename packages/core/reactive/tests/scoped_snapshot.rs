@@ -9,9 +9,9 @@ fn mount_page_signals() -> (Signal<i32>, Signal<String>, Signal<i32>, Signal<u64
     let count = Signal::new(0i32);
     let query = Signal::new(String::new());
     let ephemeral = Signal::new(99i32).volatile();
-    let nested_scope = create_child_scope(nativeview_reactive::current_scope_id()).unwrap();
+    let nested_scope = create_child_scope(nativeview_reactive::current_scope_id()).expect("a child scope");
     let nested_val = in_scope(nested_scope, || {
-        let deep = create_child_scope(nested_scope).unwrap();
+        let deep = create_child_scope(nested_scope).expect("a child scope");
         in_scope(deep, || Signal::new(1u64))
     });
     (count, query, ephemeral, nested_val)

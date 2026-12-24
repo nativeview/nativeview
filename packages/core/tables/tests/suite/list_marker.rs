@@ -8,13 +8,13 @@ use nativeview_test_support::count_allocs;
 fn counter(t: T, v: i32) -> String {
     let mut out = Vec::new();
     t.write_counter(v, &mut out);
-    String::from_utf8(out).unwrap()
+    String::from_utf8(out).expect("UTF-8 marker")
 }
 
 fn marker(t: T, template: &str, v: i32) -> String {
     let mut out = Vec::new();
     t.write_marker(template, v, &mut out);
-    String::from_utf8(out).unwrap()
+    String::from_utf8(out).expect("UTF-8 marker")
 }
 
 #[test]

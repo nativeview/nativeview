@@ -347,6 +347,7 @@ fn barcode_wire_into_and_invalid_bounds_allocate_zero_bytes() {
             assert_eq!(req, n);
             let empty = encode_decoded_barcodes_wire_into(7, &[], &mut out).unwrap();
             assert_eq!(empty, 0);
+            // SAFETY: null, or a buffer of this test with its own length.
             let rc = unsafe {
                 nv_camera_decode_qr_luma_strided_into(
                     7,

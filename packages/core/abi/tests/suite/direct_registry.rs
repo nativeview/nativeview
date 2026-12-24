@@ -399,6 +399,7 @@ fn verify_schema_detects_hash_drift_and_service_id_drift() {
         host_ctx: core::ptr::null_mut(),
     };
     assert_eq!(
+        // SAFETY: the interface and its context outlive the registry of this test.
         unsafe {
             reg.register(
                 canonical_id,

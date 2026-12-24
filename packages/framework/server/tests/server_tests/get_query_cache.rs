@@ -26,7 +26,7 @@ procedures! {
 
 fn encode_u64(n: u64) -> Vec<u8> {
     let mut buf = Vec::new();
-    CborCodec::default().encode_into(&n, &mut buf).unwrap();
+    CborCodec::default().encode_into(&n, &mut buf).expect("a number encodes");
     buf
 }
 
@@ -451,7 +451,7 @@ impl AuthResolver<(), Option<String>> for OptionalPrincipalAuth {
         state: &'a (),
         headers: &'a HeaderMap,
     ) -> BoxFuture<'a, Result<Option<String>, AuthError>> {
-        let res = self.try_resolve_sync(state, headers).unwrap();
+        let res = self.try_resolve_sync(state, headers).expect("resolved synchronously");
         Box::pin(async move { res })
     }
 }

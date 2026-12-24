@@ -123,7 +123,7 @@ fn make_qr_nv12_frame(payload: &str, source_id: u32, frame_seq: u64) -> nativevi
         CpuFrameDesc, FrameColorRange, FrameColorSpace, FrameLease, FrameTransfer, NvFramePlane,
         NV_VIDEO_FRAME_MAX_PLANES,
     };
-    let qr = qrcodegen::QrCode::encode_text(payload, qrcodegen::QrCodeEcc::Medium).unwrap();
+    let qr = qrcodegen::QrCode::encode_text(payload, qrcodegen::QrCodeEcc::Medium).expect("the payload fits a QR code");
     let modules = qr.size() as usize;
     let quiet = 4usize;
     let scale = 4usize;
@@ -163,7 +163,7 @@ fn make_qr_nv12_frame(payload: &str, source_id: u32, frame_seq: u64) -> nativevi
         },
         nv12_buf.into_boxed_slice(),
     )
-    .unwrap()
+    .expect("the buffer matches its description")
 }
 
 pub(crate) struct BarcodeGateInner {
@@ -206,6 +206,7 @@ impl BarcodeGateSink {
             len: usize,
         ) -> i32 {
             use std::sync::atomic::Ordering;
+            // SAFETY: `ctx` is the sink this test registered and keeps alive.
             let state = unsafe { &*(ctx as *const BarcodeGateSink) };
             if service_id == NV_MOD_CAMERA_SERVICE_ID
                 && event_id == nativeview_camera::EVENT_BARCODE_DETECTED
@@ -213,6 +214,7 @@ impl BarcodeGateSink {
                 let bytes = if ptr.is_null() || len == 0 {
                     &[][..]
                 } else {
+                    // SAFETY: the sink is called with `len` readable bytes at `ptr`.
                     unsafe { std::slice::from_raw_parts(ptr, len) }
                 };
                 if let Some(CameraEvent::BarcodeDetected(b)) =
@@ -230,7 +232,7 @@ impl BarcodeGateSink {
                     }
                     drop(g);
                     if state.clear_reentrantly.swap(false, Ordering::AcqRel) {
-                        if let Some(cam) = state.native_slot.lock().unwrap().clone() {
+                        if let Some(cam) = state.native_slot.lock().expect("camera slot lock").clone() {
                             cam.set_event_sink(None);
                         }
                     }
