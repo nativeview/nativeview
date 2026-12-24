@@ -26,7 +26,7 @@ if(PROJECT_IS_TOP_LEVEL)
     LIB_STEM nativeview_http
   )
 
-  foreach(test client sessions)
+  foreach(test client sessions guide)
     add_executable(nv_http_${test}_test tests/${test}.cpp)
     if(MSVC)
       target_compile_options(nv_http_${test}_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX)

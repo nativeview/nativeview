@@ -164,6 +164,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
   - **Android leaf**: opt-in `Cronet` for HTTP/3.
   - **Windows leaf**: `WinHTTP` (HTTP/2 + HTTP/3, automatic/PAC proxy, certificate store) + WinRT `BackgroundDownloader`/`BackgroundUploader` for packaged apps; run on a Windows machine.
   - **Rust engine**: HTTP/2 and HTTP/3, certificate pins and client certificates, `401`/`407` challenges. Run the desktop portal proxy lookup on GNOME and KDE.
+  - **Request defaults in Dart and TypeScript**: the generated `HttpRequest`, `HttpSessionConfig`, and `DownloadRequest` need every field, while Swift, Kotlin, and C++ have defaults. Generate the same defaults for both languages.
   - **Phase 5 & Realtime sibling**: HTTP auth challenge callbacks (`401`/`407`), opt-in `SharedWithWebView` cookie sync, Companion `ORIGIN_POLICY_TABLE` sandbox rules, and a separate cross-platform `WebSocket` client module (text + binary, custom close codes, auth/origin headers, reconnect) for non-NativeView realtime servers.
 - [ ] **WASM Crash Isolation (`ErrorBoundary`) & Source-Map / Crash Observability**:
   - Optional `.wasm.map` / DWARF preservation in `nativeview-web-pack` (currently runs `wasm-opt --strip-debug` unconditionally), browser `std::panic::set_hook` / `window.onerror` / `unhandledrejection` / client problem-recorder hooks, and addressing `ErrorBoundary` isolation under `wasm32` `panic = "abort"`.

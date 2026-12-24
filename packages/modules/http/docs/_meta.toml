@@ -1,2 +1,5 @@
 index = "Overview"
-getting-started = "Getting Started"
+getting-started = "Getting started"
+streaming = "Streams"
+file-transfers = "File transfers"
+sessions = "Sessions"

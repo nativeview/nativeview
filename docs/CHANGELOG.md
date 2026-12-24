@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## HTTP guide with tested examples
+
+- **Docs (`packages/modules/http/docs/`)**: new pages for streams, file transfers, and sessions, and rewritten overview and getting started pages, in all six languages. Every example is a region of a test that runs against the real engine. `packages/modules/http/examples/`, whose Dart and Kotlin clients never used the module, is gone.
+- **Streams**: granting credits to a stream that has ended, or cancelling it, does nothing on every platform. Before, it failed with `NotFound` whenever the end crossed the call. A stream that was never opened still fails.
+- **Apple**: credits take effect on the session's queue. A grant from another thread could deliver a chunk before an earlier one, or resume the connection before it was suspended, which stalled the stream.
+- **Web**: `create_session` refuses certificate pins, own authorities, client certificates, manual proxies, and network constraints instead of ignoring them. `HttpsOnly` is enforced, and transfers send the session's default headers.
+- **TypeScript clients of every module**: a WebAssembly method that returns nothing and takes only numbers now throws when it fails. Its status was dropped.
+
+---
+
 ## Block editor model
 
 - **`nativeview-editor` (`packages/framework/editor/`)**: a document of blocks that several people edit at once, without a surface. Blocks are cut out of shared texts by separators, so splitting, joining, and moving never move text: somebody who types in a block while another person splits, joins, or moves it types in the right place. Commands for inserting, splitting, joining, moving, removing, formatting, and deleting over blocks; undo and redo over text and structure; kinds of blocks a newer version added are kept and locked.
