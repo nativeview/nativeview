@@ -25,10 +25,10 @@ nativeview-codec = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
-nativeview-host-services = { workspace = true }
 nativeview-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-host-services = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
