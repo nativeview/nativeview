@@ -35,5 +35,9 @@ nativeview-workspace-hack = { workspace = true }
 name = "bench"
 harness = false
 
+[[test]]
+name = "devtools_zero_alloc"
+required-features = ["devtools"]
+
 [lints]
 workspace = true
