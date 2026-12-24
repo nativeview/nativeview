@@ -296,7 +296,10 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         &root,
     )
     .expect("camera macos screenshot direct dry-run");
-    assert!(cam_macos_direct.contains("Contents/MacOS/NvCameraDemo --screenshot out.png"));
+    assert!(
+        cam_macos_direct.replace('\\', "/").contains("Contents/MacOS/NvCameraDemo --screenshot out.png"),
+        "{cam_macos_direct}"
+    );
     assert!(!cam_macos_direct.contains("open -W -n"));
 
     let cam_ios = run_run_command(

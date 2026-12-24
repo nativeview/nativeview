@@ -76,3 +76,10 @@ slow-timeout = { period = "300s", terminate-after = 6 }
 retries = 1
 test-threads = "num-cpus"
 slow-timeout = { period = "90s", terminate-after = 3 }
+
+[[profile.ci.overrides]]
+# Paint hundreds of whole pages on the CPU without optimizations: a minute on Linux, five on the
+# Windows runner.
+platform = "cfg(windows)"
+filter = "package(nativeview-skia-shell) & test(/^window::kitchen_sink::/)"
+slow-timeout = { period = "120s", terminate-after = 5 }

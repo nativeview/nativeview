@@ -100,7 +100,7 @@ fn cpp20_fixed_arrays_cross_the_codec_c_abi_and_live_provider() {
         .arg(&exe);
     crate::common::native::link_rust_std(&mut compile);
     run_ok(&mut compile, "clang++ fixed-array driver");
-    assert_eq!(run_ok(&mut Command::new(&exe), "C++ fixed-array driver"), "cpp fixed array ok\n");
+    assert_eq!(run_ok(&mut Command::new(&exe), "C++ fixed-array driver").trim_end(), "cpp fixed array ok");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

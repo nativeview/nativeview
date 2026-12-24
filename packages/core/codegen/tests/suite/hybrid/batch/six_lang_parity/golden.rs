@@ -165,9 +165,11 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
     }
 
     // Every other toolchain must be there where the checks run; Swift needs an Apple host, and only
-    // the Flutter job installs Dart.
+    // the Flutter job installs Dart. The Windows job has no Kotlin compiler.
     let expected: &[&str] = if cfg!(target_vendor = "apple") {
         &["Rust", "C++20", "Swift 6", "Kotlin", "TypeScript", "Dart"]
+    } else if cfg!(windows) {
+        &["Rust", "C++20", "TypeScript"]
     } else {
         &["Rust", "C++20", "Kotlin", "TypeScript"]
     };
