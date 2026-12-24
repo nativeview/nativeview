@@ -11,7 +11,7 @@ use nativeview_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout};
 use nativeview_layout_yoga::YogaLayoutEngine;
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, RowPatch, RowPatchView};
 use nativeview_tables::rules::StyleRules;
-use nativeview_tables::tables::{Display, Layout, Responsive, TextContent};
+use nativeview_tables::tables::{DebugId, Display, Layout, Responsive, TextContent};
 use nativeview_tables::MediaEnv;
 use nativeview_test_support::text::{subtree_texts, TextScope};
 
@@ -26,6 +26,26 @@ fn assert_rect_parity(label: &str, id: NodeId, taffy: LayoutRect, yoga: LayoutRe
         "[{label}] node #{} diverged beyond {PARITY_TOLERANCE_PX}px:\n  taffy: {taffy:?}\n  yoga : {yoga:?}",
         id.raw()
     );
+}
+
+/// Where `id` is in the page: test id or first text of each ancestor, with its layout mode.
+fn place_of(store: &NodeStore, id: NodeId) -> String {
+    let mut path = Vec::new();
+    let mut at = Some(id);
+    while let Some(node) = at {
+        let name = store
+            .try_row::<DebugId>(node)
+            .map(|d| d.test_id().to_owned())
+            .filter(|t| !t.is_empty())
+            .or_else(|| subtree_texts(store, node, TextScope::All).into_iter().next())
+            .unwrap_or_default();
+        let mode = store
+            .try_row::<Layout>(node)
+            .map(|l| format!("{:?} {:?} w={:?} h={:?}", l.display(), l.position(), l.width(), l.height()));
+        path.push(format!("#{} {name:?} {}", node.raw(), mode.unwrap_or_default()));
+        at = store.parent(node);
+    }
+    path.join("\n    in ")
 }
 
 fn require_yoga_or_skip() -> bool {
@@ -193,8 +213,9 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
             desktop_over_1px += 1;
             assert!(
                 pinned_sidebar_subtree.contains(&id),
-                "[examples/kitchen-sink desktop] unexpected node #{} outside pinned SidebarNavItem subtree diverged by {max_d}px:\n  taffy: {tr:?}\n  yoga : {yr:?}",
-                id.raw()
+                "[examples/kitchen-sink desktop] unexpected node #{} outside pinned SidebarNavItem subtree diverged by {max_d}px:\n  taffy: {tr:?}\n  yoga : {yr:?}\n  {}",
+                id.raw(),
+                place_of(store, id)
             );
             assert!(
                 max_d <= 2.0,
@@ -397,8 +418,9 @@ fn parity_kitchen_sink_forms_overlays_layout_and_vertical_slider() {
                     .unwrap_or("");
                 assert!(
                     max_d <= max_xy_tol,
-                    "[kitchen-sink {label} {vp_name}] node #{} (tid={tid:?}) diverged by {max_d}px (> {max_xy_tol}px):\n  taffy: {tr:?}\n  yoga : {yr:?}",
-                    id.raw()
+                    "[kitchen-sink {label} {vp_name}] node #{} (tid={tid:?}) diverged by {max_d}px (> {max_xy_tol}px):\n  taffy: {tr:?}\n  yoga : {yr:?}\n  {}",
+                    id.raw(),
+                    place_of(store, id)
                 );
             }
         }
