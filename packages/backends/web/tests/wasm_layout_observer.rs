@@ -16,7 +16,7 @@ use nativeview_backend_web::WebBackend;
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeStore};
 use nativeview_tables::tables::{
-    register_core_tables, Accessibility, AriaRole, Layout, TextContent, Visual,
+    register_core_tables, Accessibility, AriaRole, Layout, Scroll, ScrollAxes, TextContent, Visual,
 };
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
@@ -413,6 +413,91 @@ async fn resize_only_observer_skips_get_bounding_client_rect_and_disconnects() {
     assert_eq!(backend.layout_observer_count(), 0);
 
     let _ = restore_spy.call0(&wasm_bindgen::JsValue::NULL);
+    drop(backend);
+    container.remove();
+}
+
+/// A scroll container of 100 px holding two blocks, `first` (80 px) above `second` (40 px).
+fn scrolling_pair(store: &mut NodeStore, changes: &mut ChangeSet) -> (NodeId, NodeId, NodeId) {
+    let mut tx = store.tx();
+    let (scroller, first, second) = (tx.create(), tx.create(), tx.create());
+    tx.set_children(NodeId::ROOT, &[scroller]);
+    tx.set_children(scroller, &[first, second]);
+    tx.edit::<Layout>(scroller).width(Length::points(200.0)).height(Length::points(100.0));
+    tx.edit::<Scroll>(scroller).axes(ScrollAxes::Vertical);
+    for (node, height) in [(first, 80.0), (second, 240.0)] {
+        tx.edit::<Layout>(node)
+            .width(Length::points(180.0))
+            .height(Length::points(height))
+            .flex_shrink(0.0)
+            .listeners(EventSet::one(LayoutEvent::Layout));
+    }
+    tx.commit_into(changes);
+    (scroller, first, second)
+}
+
+fn y_of(events: &[(NodeId, f32, f32, f32, f32)], id: NodeId) -> Option<f32> {
+    events.iter().rev().find(|e| e.0 == id).map(|e| e.2)
+}
+
+#[wasm_bindgen_test]
+async fn a_node_that_is_pushed_down_reports_its_new_place() {
+    let container = make_mount_container("nv-wasm-lo-pushed");
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let mut backend = WebBackend::mount_into(container.clone());
+    let (_, first, second) = scrolling_pair(&mut store, &mut changes);
+    backend.commit(&store, &changes).expect("mount");
+    wait_frames(3).await;
+    let before = y_of(&drain_layout_events(&mut backend), second).expect("first measurement");
+
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(first).height(Length::points(130.0));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("grow the first");
+    wait_frames(3).await;
+    let events = drain_layout_events(&mut backend);
+    let after = y_of(&events, second).expect("the second moved without changing its size");
+    assert!((after - before - 50.0).abs() <= 1.0, "{before} -> {after}");
+
+    wait_frames(3).await;
+    assert!(drain_layout_events(&mut backend).is_empty(), "a node that rests is silent");
+    drop(backend);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn the_reported_place_does_not_depend_on_scrolling() {
+    let container = make_mount_container("nv-wasm-lo-scrolled");
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let mut backend = WebBackend::mount_into(container.clone());
+    let (_, first, second) = scrolling_pair(&mut store, &mut changes);
+    backend.commit(&store, &changes).expect("mount");
+    wait_frames(3).await;
+    let before = y_of(&drain_layout_events(&mut backend), second).expect("first measurement");
+
+    let all = container.query_selector_all("*").expect("elements");
+    let scroller = (0..all.length())
+        .filter_map(|index| all.item(index)?.dyn_into::<web_sys::Element>().ok())
+        .find(|el| el.client_height() > 0 && el.scroll_height() > el.client_height())
+        .expect("a scroller with more content than room");
+    scroller.set_scroll_top(60);
+    wait_frames(2).await;
+    assert_eq!(scroller.scroll_top(), 60, "the container scrolls");
+    let _ = drain_layout_events(&mut backend);
+
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(first).height(Length::points(100.0));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("grow while scrolled");
+    wait_frames(3).await;
+    let after = y_of(&drain_layout_events(&mut backend), second).expect("moved");
+    assert!((after - before - 20.0).abs() <= 1.0, "20 px further down in the content: {before} -> {after}");
     drop(backend);
     container.remove();
 }

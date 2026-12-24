@@ -30,7 +30,7 @@ pub fn sanitize_layout_origin(x: f32, y: f32) -> (f32, f32) {
     (if x.is_finite() { x } else { 0.0 }, if y.is_finite() { y } else { 0.0 })
 }
 
-/// Returns `true` when `next` should be emitted given the previously emitted size `last`.
+/// Returns `true` when `next` should be emitted given the previously emitted `(width, height)` or `(x, y)` in `last`.
 #[inline]
 pub fn should_emit_layout_size(last: Option<(f32, f32)>, next: (f32, f32)) -> bool {
     match last {
@@ -56,6 +56,7 @@ pub(crate) trait LayoutObserverOps {
 pub(crate) struct ObservedNode<E> {
     pub(crate) el: E,
     pub(crate) last_size: Option<(f32, f32)>,
+    pub(crate) last_origin: Option<(f32, f32)>,
     pub(crate) listeners: EventSet<LayoutEvent>,
 }
 
@@ -100,6 +101,26 @@ impl<E> LayoutObservationMap<E> {
             return None;
         }
         entry.last_size = Some(next);
+        Some(next)
+    }
+
+    /// Every node that subscribes to its position, once it has been measured.
+    pub(crate) fn positioned(&self) -> impl Iterator<Item = (NodeId, &E, (f32, f32))> {
+        self.entries.iter().filter_map(|(&id, entry)| {
+            let size = entry.last_size.filter(|_| entry.listeners.contains(LayoutEvent::Layout))?;
+            Some((id, &entry.el, size))
+        })
+    }
+
+    /// Evaluates the origin of an observed `id` against sub-pixel hysteresis, like
+    /// [`Self::record_measurement`] does for its size: `Some((x, y))` iff the node moved.
+    pub(crate) fn record_origin(&mut self, id: NodeId, x: f32, y: f32) -> Option<(f32, f32)> {
+        let next = sanitize_layout_origin(x, y);
+        let entry = self.entries.get_mut(&id)?;
+        if !should_emit_layout_size(entry.last_origin, next) {
+            return None;
+        }
+        entry.last_origin = Some(next);
         Some(next)
     }
 
@@ -248,6 +269,7 @@ impl<E> LayoutObservationMap<E> {
             ObservedNode {
                 el,
                 last_size: None,
+                last_origin: None,
                 listeners,
             },
         );
