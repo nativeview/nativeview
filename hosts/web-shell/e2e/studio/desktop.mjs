@@ -183,11 +183,11 @@ export async function runStudioDesktopAndResponsiveSuites({ cdp, baseUrl, screen
   await pressKey(cdp, { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
   await waitForCondition(
     cdp,
-    "Command palette ArrowDown + Enter applied Accent -> Violet and closed",
+    "Command palette ArrowDown + Enter applied the second match (Accent -> Green) and closed",
     () => {
       const pal = document.querySelector('[data-testid="command-palette"]');
       const text = document.getElementById("app")?.innerText || "";
-      return !pal && text.includes("Accent -> Violet");
+      return !pal && text.includes("Accent -> Green");
     }
   );
   // Re-open with Ctrl+K and close with Escape

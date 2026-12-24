@@ -18,7 +18,7 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
 
   // 1a. Landing Page (/) & Examples Gallery (/examples/)
   for (const [route, expectedH1] of [
-    ["/", "Cross-platform UI in Rust"],
+    ["/", "One Rust codebase."],
     ["/examples/", "Interactive Examples"],
   ]) {
     const resp = await fetch(`${origin}${route}`);

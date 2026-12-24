@@ -72,7 +72,8 @@ function build(profile) {
   const wasm = path.join(targetDir, "wasm32-unknown-unknown", profile === "dev" ? "debug" : profile, "nativeview_web_dom_bench.wasm");
   run("cargo", ["rustc", "--locked", "-p", CRATE, "--lib", "--crate-type", "cdylib", "--target", "wasm32-unknown-unknown", "--profile", profile]);
   fs.rmSync(outDir, { recursive: true, force: true });
-  run("wasm-bindgen", ["--target", "web", "--out-dir", outDir, "--no-typescript", wasm]);
+  // The generator every web build uses (`hosts/web-shell/build.sh`); no `wasm-bindgen` CLI is needed.
+  run("cargo", ["run", "--locked", "-q", "-p", "nativeview-repo-tools", "--features", "web-pack", "--", "wasm", "bindgen", wasm, "--out-dir", outDir]);
   // Counting runs load an instrumented copy (`counted/`); timed runs load the untouched glue.
   const counted = path.join(outDir, "counted");
   for (const entry of fs.readdirSync(outDir)) {
