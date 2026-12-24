@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 #[cfg(feature = "devtools")]
 use crate::devtools::RouterHistoryEvent;
-use crate::guard::{GuardDecision, NavigationContext, NavigationGuard};
+use crate::guard::{GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
 use crate::stack::{NavigationError, NavigationTransition, RouteEntry, RouterState};
 use crate::tabs::TabRouterState;
@@ -22,18 +22,14 @@ impl<R> NavigationGuard<R> for BoxedGuard<R> {
 
 /// Object-safe navigation state machine interface backing [`super::Navigator<R>`].
 pub trait NavDriver<R: Routable> {
-    /// Returns the currently active main-stack route.
-    fn current_route(&self) -> R;
-    /// Returns the currently active main-stack [`RouteEntry`] (carrying `entry_id` + `route`).
+    /// Returns the currently active main-stack [`RouteEntry`].
     fn current_entry(&self) -> RouteEntry<R>;
-    /// Returns the route immediately below the active entry, if any.
-    fn previous_route(&self) -> Option<R>;
-    /// Returns the [`RouteEntry`] immediately below the active entry, if any.
-    fn previous_entry(&self) -> Option<RouteEntry<R>>;
-    /// Returns the active top `entry_id`s across all tabs (or `[current_entry().entry_id]` for
+    /// Returns the entry `delta` steps from the active one, if any.
+    fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>>;
+    /// Returns the outermost views of all tabs' current entries (just the current one for
     /// non-tabbed routers) for [`super::RetentionPolicy::KeepTabs`].
-    fn retained_tab_entry_ids(&self) -> Vec<u64> {
-        vec![self.current_entry().entry_id]
+    fn retained_tab_views(&self) -> Vec<u64> {
+        vec![self.current_entry().views[0]]
     }
     /// Returns the top-most active modal route, if any.
     fn active_modal(&self) -> Option<R>;
@@ -54,14 +50,6 @@ pub trait NavDriver<R: Routable> {
     fn replace(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError>;
     /// Pops the top route entry.
     fn pop(&mut self) -> Result<NavigationTransition<R>, NavigationError>;
-    /// Dismisses the top-most modal if open, otherwise pops the top route entry.
-    fn pop_or_dismiss(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
-        if self.active_modal().is_some() {
-            self.dismiss_modal()
-        } else {
-            self.pop()
-        }
-    }
     /// Pops all entries back to the root route.
     fn pop_to_root(&mut self) -> Result<NavigationTransition<R>, NavigationError>;
     /// Moves the history cursor by `delta`.
@@ -75,10 +63,34 @@ pub trait NavDriver<R: Routable> {
     /// Dismisses all open modal overlays, returning the count dismissed.
     fn dismiss_all_modals(&mut self) -> usize;
     /// Registers a boxed synchronous [`NavigationGuard`].
-    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>);
+    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) -> GuardId;
+    /// Removes a guard. Returns whether it was registered.
+    fn remove_guard(&mut self, id: GuardId) -> bool;
 
     /// Synchronizes an external browser `popstate` transition if this driver wraps a history adapter.
     fn handle_popstate(&mut self) -> Option<R> {
+        None
+    }
+    /// The route a `popstate` that was not handled yet leads to, and its distance in history.
+    fn popstate_target(&self) -> Option<(R, isize)> {
+        None
+    }
+    /// Steps `distance` entries in the browser's history only; `popstate` brings the result.
+    fn travel(&mut self, _distance: isize) {}
+    /// Whether the browser is still on its way to an entry.
+    fn is_going(&self) -> bool {
+        false
+    }
+    /// The `href` of a link to `route` inside the app.
+    fn href_for(&self, route: &R) -> String {
+        route.to_path()
+    }
+    /// The complete address of `route`, if the app has one of its own.
+    fn url_for(&self, _route: &R) -> Option<String> {
+        None
+    }
+    /// The route an address of this app leads to.
+    fn route_of(&self, _link: &str) -> Option<R> {
         None
     }
 
@@ -114,17 +126,11 @@ pub trait NavDriver<R: Routable> {
 }
 
 impl<R: Routable> NavDriver<R> for RouterState<R> {
-    fn current_route(&self) -> R {
-        self.current_route().clone()
-    }
     fn current_entry(&self) -> RouteEntry<R> {
         self.current().clone()
     }
-    fn previous_route(&self) -> Option<R> {
-        self.previous_route().cloned()
-    }
-    fn previous_entry(&self) -> Option<RouteEntry<R>> {
-        self.previous_entry().cloned()
+    fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>> {
+        self.entry_at(delta).cloned()
     }
     fn active_modal(&self) -> Option<R> {
         self.active_modal().map(|e| e.route.clone())
@@ -171,8 +177,11 @@ impl<R: Routable> NavDriver<R> for RouterState<R> {
     fn dismiss_all_modals(&mut self) -> usize {
         self.dismiss_all_modals()
     }
-    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) {
-        self.add_guard(BoxedGuard(guard));
+    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) -> GuardId {
+        self.add_guard(BoxedGuard(guard))
+    }
+    fn remove_guard(&mut self, id: GuardId) -> bool {
+        self.guards_mut().remove(id)
     }
     #[cfg(feature = "devtools")]
     fn devtools_entries(&self) -> Vec<RouteEntry<R>> {
@@ -244,17 +253,11 @@ impl<R: Routable, H: HistoryBackend> WebHistoryNavDriver<R, H> {
 }
 
 impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> {
-    fn current_route(&self) -> R {
-        self.router.current_route().clone()
-    }
     fn current_entry(&self) -> RouteEntry<R> {
         self.router.current().clone()
     }
-    fn previous_route(&self) -> Option<R> {
-        self.router.previous_route().cloned()
-    }
-    fn previous_entry(&self) -> Option<RouteEntry<R>> {
-        self.router.previous_entry().cloned()
+    fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>> {
+        self.router.entry_at(delta).cloned()
     }
     fn active_modal(&self) -> Option<R> {
         self.router.active_modal().map(|e| e.route.clone())
@@ -263,7 +266,7 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
         self.router.depth()
     }
     fn can_go_back(&self) -> bool {
-        self.router.can_go_back()
+        self.router.can_go_back() || self.adapter.has_earlier_entry()
     }
     fn can_pop_sync(&self) -> bool {
         self.router.can_pop_sync()
@@ -285,18 +288,27 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
         Ok(tr)
     }
     fn pop(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        if !self.router.can_go_back() && self.adapter.has_earlier_entry() {
+            // An entry of an earlier document: the browser knows it, `popstate` brings it.
+            self.adapter.backend_mut().go(-1);
+            self.handle_popstate();
+            return Ok(self.router.snapshot());
+        }
+        let target = self.router.entry_at(-1).map(|e| e.entry_id);
         let tr = self.router.pop()?;
-        self.adapter.sync_replace(&tr.route);
+        self.adapter.step(&self.router, target);
         Ok(tr)
     }
     fn pop_to_root(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        let target = self.router.entries().first().map(|e| e.entry_id);
         let tr = self.router.pop_to_root()?;
-        self.adapter.sync_replace(&tr.route);
+        self.adapter.step(&self.router, target);
         Ok(tr)
     }
     fn go(&mut self, delta: isize) -> Result<NavigationTransition<R>, NavigationError> {
+        let target = self.router.entry_at(delta).map(|e| e.entry_id);
         let tr = self.router.go(delta)?;
-        self.adapter.sync_replace(&tr.route);
+        self.adapter.step(&self.router, target);
         Ok(tr)
     }
     fn apply_deep_link(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
@@ -313,11 +325,32 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
     fn dismiss_all_modals(&mut self) -> usize {
         self.router.dismiss_all_modals()
     }
-    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) {
-        self.router.add_guard(BoxedGuard(guard));
+    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) -> GuardId {
+        self.router.add_guard(BoxedGuard(guard))
+    }
+    fn remove_guard(&mut self, id: GuardId) -> bool {
+        self.router.guards_mut().remove(id)
     }
     fn handle_popstate(&mut self) -> Option<R> {
         self.adapter.handle_popstate(&mut self.router)
+    }
+    fn popstate_target(&self) -> Option<(R, isize)> {
+        self.adapter.popstate_target(&self.router)
+    }
+    fn travel(&mut self, distance: isize) {
+        self.adapter.backend_mut().go(distance);
+    }
+    fn is_going(&self) -> bool {
+        self.adapter.backend().is_going()
+    }
+    fn href_for(&self, route: &R) -> String {
+        self.adapter.href_for(route)
+    }
+    fn url_for(&self, route: &R) -> Option<String> {
+        Some(self.adapter.backend().origin()? + &self.adapter.href_for(route))
+    }
+    fn route_of(&self, link: &str) -> Option<R> {
+        self.adapter.route_of(link)
     }
     fn teardown(&mut self) {
         if let Some(f) = self.on_teardown.take() {
@@ -351,20 +384,14 @@ pub(crate) struct SharedTabDriver<T: Copy + Eq + Ord + 'static, R: Routable>(
 );
 
 impl<T: Copy + Eq + Ord + 'static, R: Routable> NavDriver<R> for SharedTabDriver<T, R> {
-    fn current_route(&self) -> R {
-        self.0.borrow().current_route().clone()
-    }
     fn current_entry(&self) -> RouteEntry<R> {
         self.0.borrow().current().clone()
     }
-    fn previous_route(&self) -> Option<R> {
-        self.0.borrow().previous_route().cloned()
+    fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>> {
+        self.0.borrow().active_stack().entry_at(delta).cloned()
     }
-    fn previous_entry(&self) -> Option<RouteEntry<R>> {
-        self.0.borrow().previous_entry().cloned()
-    }
-    fn retained_tab_entry_ids(&self) -> Vec<u64> {
-        self.0.borrow().tab_current_entry_ids()
+    fn retained_tab_views(&self) -> Vec<u64> {
+        self.0.borrow().tab_current_views()
     }
     fn active_modal(&self) -> Option<R> {
         self.0.borrow().active_modal().map(|e| e.route.clone())
@@ -411,8 +438,11 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> NavDriver<R> for SharedTabDriver
     fn dismiss_all_modals(&mut self) -> usize {
         self.0.borrow_mut().dismiss_all_modals()
     }
-    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) {
-        self.0.borrow_mut().add_guard(BoxedGuard(guard));
+    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) -> GuardId {
+        self.0.borrow_mut().add_guard(BoxedGuard(guard))
+    }
+    fn remove_guard(&mut self, id: GuardId) -> bool {
+        self.0.borrow_mut().remove_guard(id)
     }
     #[cfg(feature = "devtools")]
     fn devtools_entries(&self) -> Vec<RouteEntry<R>> {

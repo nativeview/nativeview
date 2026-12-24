@@ -62,11 +62,17 @@ impl HistoryBackend for SharedMemoryHistory {
     fn current_href(&self) -> String {
         self.0.borrow().current_href()
     }
-    fn push_state(&mut self, url: &str) {
-        self.0.borrow_mut().push_state(url);
+    fn current_state(&self) -> Option<EntryState> {
+        self.0.borrow().current_state()
     }
-    fn replace_state(&mut self, url: &str) {
-        self.0.borrow_mut().replace_state(url);
+    fn push(&mut self, url: &str, state: &EntryState) -> bool {
+        self.0.borrow_mut().push(url, state)
+    }
+    fn replace(&mut self, url: &str, state: &EntryState) {
+        self.0.borrow_mut().replace(url, state);
+    }
+    fn go(&mut self, delta: isize) {
+        self.0.borrow_mut().go(delta);
     }
     fn scroll_to_anchor(&mut self, id: &str) -> bool {
         self.0.borrow_mut().scroll_to_anchor(id)

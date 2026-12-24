@@ -303,15 +303,22 @@ impl QueryParams {
         self.get(key)?.parse::<T>().ok()
     }
 
-    /// Parses the first value of `key` via [`FromStr`], distinguishing absence (`None`) from a parse
-    /// error (`Some(Err(_))`).
-    pub fn get_parse_result<T: FromStr>(&self, key: &str) -> Option<Result<T, T::Err>> {
-        self.get(key).map(str::parse::<T>)
-    }
-
     /// Iterates over all `(key, value)` pairs in order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
         self.entries.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
+    /// Adds the query parameters and fragment of `uri` and returns its (still encoded) path.
+    #[doc(hidden)]
+    pub fn merge_uri(&mut self, uri: &str) -> String {
+        if let Ok((path, nested)) = Self::from_uri(uri) {
+            self.entries.extend(nested.entries);
+            if nested.fragment.is_some() {
+                self.fragment = nested.fragment;
+            }
+            return path.to_owned();
+        }
+        String::new()
     }
 
     /// Encodes all query parameters using RFC 3986 percent-encoding (without leading `?`).

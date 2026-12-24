@@ -328,6 +328,7 @@ fn map_nav_error(err: NavigationError) -> NvModStatus {
         | NavigationError::CannotPopRoot
         | NavigationError::HistoryOutOfBounds { .. }
         | NavigationError::NoActiveModal
+        | NavigationError::NotShown
         | NavigationError::UnknownTab
         | NavigationError::InvalidTabConfig(_) => NvModStatus::InvalidArg,
     }

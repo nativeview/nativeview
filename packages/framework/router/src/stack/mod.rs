@@ -1,121 +1,15 @@
 //! History stack and modal overlay state machine (`RouterState<R>`).
 
-use std::fmt;
+mod entry;
 
-use crate::guard::{guard_fn, GuardChain, GuardDecision, NavigationContext, NavigationGuard};
+use crate::guard::{guard_fn, GuardChain, GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
 #[cfg(feature = "devtools")]
 use crate::devtools::{RouterEventKind, RouterEventLog};
 
-/// Wire-compatible navigation transition kind (matches navigation packet byte `[9]`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_codec::ReprEnum)]
-pub enum NavigationAction {
-    /// Passive state snapshot broadcast without mutating history.
-    Snapshot = 0,
-    /// Pushed a new route onto the history stack.
-    Push = 1,
-    /// Replaced the current route entry in place.
-    Replace = 2,
-    /// Popped or stepped backward in history.
-    Pop = 3,
-    /// Popped all entries back to the root entry.
-    PopToRoot = 4,
-    /// Switched the active tab.
-    SwitchTab = 5,
-    /// Applied an inbound deep-link route.
-    DeepLink = 6,
-    /// Opened a modal overlay route.
-    OpenModal = 7,
-    /// Dismissed the top-most modal overlay.
-    DismissModal = 8,
-}
-
-/// Errors returned when a navigation transition is rejected or out of bounds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NavigationError {
-    /// A synchronous guard returned [`GuardDecision::Block`].
-    Blocked,
-    /// A guard redirect chain hit a cycle or exceeded the hop limit.
-    RedirectCycle {
-        /// Number of redirect hops executed before aborting.
-        hops: usize,
-    },
-    /// Cannot pop when already at the root entry (`cursor == 0`).
-    CannotPopRoot,
-    /// `go(delta)` stepped outside `[0, history_len)`.
-    HistoryOutOfBounds {
-        /// Current history cursor index.
-        cursor: usize,
-        /// Total length of the history entries slice.
-        len: usize,
-        /// Requested signed delta.
-        delta: isize,
-    },
-    /// Attempted to dismiss a modal when the modal overlay stack is empty.
-    NoActiveModal,
-    /// Tab key/index/id did not match any registered tab.
-    UnknownTab,
-    /// Tab router was constructed with an empty tab list or unknown initial tab.
-    InvalidTabConfig(&'static str),
-}
-
-impl fmt::Display for NavigationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Blocked => write!(f, "navigation blocked by guard"),
-            Self::RedirectCycle { hops } => {
-                write!(f, "navigation guard redirect cycle detected after {hops} hop(s)")
-            }
-            Self::CannotPopRoot => write!(f, "cannot pop root route entry"),
-            Self::HistoryOutOfBounds { cursor, len, delta } => {
-                write!(
-                    f,
-                    "history delta {delta} out of bounds for cursor {cursor} (len {len})"
-                )
-            }
-            Self::NoActiveModal => write!(f, "no active modal to dismiss"),
-            Self::UnknownTab => write!(f, "unknown tab key or index"),
-            Self::InvalidTabConfig(msg) => write!(f, "invalid tab router configuration: {msg}"),
-        }
-    }
-}
-
-impl std::error::Error for NavigationError {}
-
-/// One committed entry on a router history stack or modal overlay stack.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RouteEntry<R> {
-    /// Monotonically increasing identifier unique within this router instance.
-    pub entry_id: u64,
-    /// Typed route payload.
-    pub route: R,
-}
-
-/// Summary of a committed router transition, ready for [`crate::NavPacket`] channel broadcast or UI sync.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NavigationTransition<R> {
-    /// Transition kind that occurred.
-    pub action: NavigationAction,
-    /// Unique history/modal entry identifier.
-    pub entry_id: u64,
-    /// Resulting active route after guards resolved.
-    pub route: R,
-    /// Active stack depth from root through cursor (`>= 1`).
-    pub stack_depth: u32,
-    /// Whether back navigation is currently possible.
-    pub can_go_back: bool,
-    /// Whether forward navigation is currently possible.
-    pub can_go_forward: bool,
-    /// Whether `route` is presented in a modal overlay.
-    pub is_modal: bool,
-    /// Zero-based active tab index (`0` for non-tabbed routers).
-    pub active_tab_index: u32,
-    /// Active tab wire identifier (empty for non-tabbed routers).
-    pub active_tab_id: String,
-    /// Number of guard redirects followed to reach `route`.
-    pub redirect_hops: usize,
-}
+pub use entry::{
+    HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouteEntry,
+};
 
 /// Type-safe navigation history stack with cursor, forward history, isolated modal overlay stack,
 /// and synchronous navigation guards.
@@ -137,10 +31,7 @@ impl<R: Routable> RouterState<R> {
     }
 
     pub(crate) fn with_starting_id(initial: R, first_entry_id: u64) -> Self {
-        let root = RouteEntry {
-            entry_id: first_entry_id,
-            route: initial,
-        };
+        let root = RouteEntry::following(first_entry_id, initial, None);
         Self {
             next_entry_id: first_entry_id.saturating_add(1),
             entries: vec![root],
@@ -193,16 +84,16 @@ impl<R: Routable> RouterState<R> {
     }
 
     /// Registers a synchronous [`NavigationGuard`] evaluated before every transition.
-    pub fn add_guard(&mut self, guard: impl NavigationGuard<R> + 'static) {
-        self.guards.add(guard);
+    pub fn add_guard(&mut self, guard: impl NavigationGuard<R> + 'static) -> GuardId {
+        self.guards.add(guard)
     }
 
     /// Registers a synchronous closure guard evaluated before every transition.
-    pub fn add_guard_fn<F>(&mut self, f: F)
+    pub fn add_guard_fn<F>(&mut self, f: F) -> GuardId
     where
         F: Fn(&NavigationContext<'_, R>) -> GuardDecision<R> + Send + Sync + 'static,
     {
-        self.guards.add(guard_fn(f));
+        self.guards.add(guard_fn(f))
     }
 
     /// Returns a reference to the guard chain.
@@ -255,6 +146,12 @@ impl<R: Routable> RouterState<R> {
     #[inline]
     pub fn history_len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// Returns the entry `delta` steps from the active one, if any.
+    #[inline]
+    pub fn entry_at(&self, delta: isize) -> Option<&RouteEntry<R>> {
+        self.entries.get(self.cursor.checked_add_signed(delta)?)
     }
 
     /// Returns `true` when at least one back entry exists (`cursor > 0`).
@@ -334,6 +231,7 @@ impl<R: Routable> RouterState<R> {
             action: NavigationAction::Snapshot,
             entry_id: top.entry_id,
             route: top.route.clone(),
+            views: top.views.clone(),
             stack_depth: self.depth() as u32,
             can_go_back: self.can_go_back(),
             can_go_forward: self.can_go_forward(),
@@ -390,6 +288,7 @@ impl<R: Routable> RouterState<R> {
             action,
             entry_id: entry.entry_id,
             route: entry.route.clone(),
+            views: entry.views.clone(),
             stack_depth: self.depth() as u32,
             can_go_back: self.can_go_back(),
             can_go_forward: self.can_go_forward(),
@@ -419,11 +318,15 @@ impl<R: Routable> RouterState<R> {
     ) -> Result<NavigationTransition<R>, NavigationError> {
         #[cfg(feature = "devtools")]
         let from_path = self.current_route().to_path();
-        let from = self.entries[self.cursor].route.clone();
-        let (target, hops) = self.eval_guard(extra_guards, Some(&from), route, action)?;
+        let from = self.entries[self.cursor].clone();
+        let (target, hops) = self.eval_guard(extra_guards, Some(&from.route), route, action)?;
+        if target == from.route {
+            // Like a browser: going where one already is adds no entry.
+            return Ok(self.make_transition(NavigationAction::Replace, &from, false, hops));
+        }
         self.entries.truncate(self.cursor + 1);
         let entry_id = self.alloc_id_from(external_id);
-        self.entries.push(RouteEntry { entry_id, route: target });
+        self.entries.push(RouteEntry::following(entry_id, target, Some(&from)));
         self.cursor = self.entries.len() - 1;
         #[cfg(feature = "devtools")]
         {
@@ -438,7 +341,8 @@ impl<R: Routable> RouterState<R> {
         Ok(self.make_transition(action, &self.entries[self.cursor], false, hops))
     }
 
-    /// Replaces the current entry at `cursor` with `route` without altering stack depth.
+    /// Replaces the current entry at `cursor` with `route` without altering stack depth. The entry
+    /// keeps its identity while `route` shows the same views.
     pub fn replace(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
         self.replace_inner(route, None, None)
     }
@@ -451,11 +355,12 @@ impl<R: Routable> RouterState<R> {
     ) -> Result<NavigationTransition<R>, NavigationError> {
         #[cfg(feature = "devtools")]
         let from_path = self.current_route().to_path();
-        let from = self.entries[self.cursor].route.clone();
+        let from = self.entries[self.cursor].clone();
         let (target, hops) =
-            self.eval_guard(extra_guards, Some(&from), route, NavigationAction::Replace)?;
-        let entry_id = self.alloc_id_from(external_id);
-        self.entries[self.cursor] = RouteEntry { entry_id, route: target };
+            self.eval_guard(extra_guards, Some(&from.route), route, NavigationAction::Replace)?;
+        let same_view = from.route.shared_levels(&target) == target.levels();
+        let entry_id = if same_view { from.entry_id } else { self.alloc_id_from(external_id) };
+        self.entries[self.cursor] = RouteEntry::following(entry_id, target, Some(&from));
         #[cfg(feature = "devtools")]
         {
             let to_path = self.entries[self.cursor].route.to_path();
@@ -487,7 +392,7 @@ impl<R: Routable> RouterState<R> {
         self.entries.truncate(self.cursor + 1);
         if hops > 0 && resolved != candidate {
             let entry_id = self.alloc_id_from(external_id);
-            self.entries[self.cursor] = RouteEntry { entry_id, route: resolved };
+            self.entries[self.cursor] = RouteEntry::following(entry_id, resolved, None);
         }
         #[cfg(feature = "devtools")]
         {
@@ -525,7 +430,7 @@ impl<R: Routable> RouterState<R> {
         self.cursor = 0;
         if hops > 0 && resolved != root_route {
             let entry_id = self.alloc_id_from(external_id);
-            self.entries[0] = RouteEntry { entry_id, route: resolved };
+            self.entries[0] = RouteEntry::following(entry_id, resolved, None);
         }
         #[cfg(feature = "devtools")]
         {
@@ -566,7 +471,7 @@ impl<R: Routable> RouterState<R> {
         self.cursor = target_idx;
         if hops > 0 && resolved != candidate {
             let entry_id = self.alloc_id_from(external_id);
-            self.entries[self.cursor] = RouteEntry { entry_id, route: resolved };
+            self.entries[self.cursor] = RouteEntry::following(entry_id, resolved, None);
         }
         #[cfg(feature = "devtools")]
         {
@@ -577,6 +482,45 @@ impl<R: Routable> RouterState<R> {
         Ok(self.make_transition(action, &self.entries[self.cursor], false, hops))
     }
 
+    /// Gives the current entry the identity it had in an earlier document, and starts new
+    /// identifiers at `next_id`.
+    pub(crate) fn resume_current(&mut self, next_id: u64, identity: Option<(u64, Vec<u64>)>) {
+        self.next_entry_id = self.next_entry_id.max(next_id);
+        let entry = &mut self.entries[self.cursor];
+        let (entry_id, views) = match identity {
+            Some((id, views)) if views.len() == entry.route.levels() => (id, views),
+            _ if next_id <= entry.entry_id => return,
+            _ => {
+                let id = self.next_entry_id;
+                self.next_entry_id += 1;
+                (id, vec![id; entry.route.levels()])
+            }
+        };
+        entry.entry_id = entry_id;
+        entry.views = views;
+    }
+
+    /// Goes to `entry`, which exists in the browser's history but not here yet, by inserting it at
+    /// `index`.
+    pub(crate) fn go_to_new(
+        &mut self,
+        index: usize,
+        entry: RouteEntry<R>,
+    ) -> Result<NavigationTransition<R>, NavigationError> {
+        let index = index.min(self.entries.len());
+        let action = if index <= self.cursor { NavigationAction::Pop } else { NavigationAction::Push };
+        let from = self.current_route().clone();
+        let (resolved, hops) = self.eval_guard(None, Some(&from), entry.route.clone(), action)?;
+        let entry = if hops > 0 && resolved != entry.route {
+            RouteEntry::following(entry.entry_id, resolved, None)
+        } else {
+            entry
+        };
+        self.entries.insert(index, entry);
+        self.cursor = index;
+        Ok(self.make_transition(action, &self.entries[index], false, hops))
+    }
+
     /// Pushes `route` onto the isolated modal overlay stack without modifying main history.
     pub fn open_modal(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
         #[cfg(feature = "devtools")]
@@ -585,7 +529,7 @@ impl<R: Routable> RouterState<R> {
         let (resolved, hops) =
             self.eval_guard(None, Some(&from), route, NavigationAction::OpenModal)?;
         let entry_id = self.alloc_id_from(None);
-        self.modals.push(RouteEntry { entry_id, route: resolved });
+        self.modals.push(RouteEntry::following(entry_id, resolved, None));
         #[cfg(feature = "devtools")]
         {
             let to_path = self.modals.last().expect("just pushed modal").route.to_path();

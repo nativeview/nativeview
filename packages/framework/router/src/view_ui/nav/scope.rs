@@ -1,0 +1,195 @@
+//! [`RouteScope`]: the route a view belongs to, and reading and changing its parts.
+
+use std::any::Any;
+use std::rc::Rc;
+
+use nativeview_reactive::{try_use_context, LocalSignal, Memo, ScopeId};
+
+use crate::route::Routable;
+use crate::stack::{HistoryMode, NavigationError, RouteEntry};
+
+/// Where [`RouteOps::navigate`] takes a route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Destination {
+    History(HistoryMode),
+    Modal,
+}
+
+/// What a view can do with routes of type `R`, at the level it is mounted.
+pub(crate) trait RouteOps<R: Routable> {
+    /// Address of `route` for the `href` of a link.
+    fn href(&self, route: &R) -> String;
+    fn navigate(&self, route: R, to: Destination) -> Result<(), NavigationError>;
+    /// Changes the current route in place. Refused when the view it is for is not shown.
+    fn edit(&self, mode: HistoryMode, f: &mut dyn FnMut(&mut R)) -> Result<(), NavigationError>;
+    /// The part of type `R` of a route of the outermost type.
+    fn part_of(&self, outermost: &dyn Any) -> Option<R>;
+}
+
+/// The route of type `R` at the current place in the tree.
+///
+/// Inside an outlet this is the route of the screen itself, not of whatever is shown now: a screen
+/// kept alive in the background keeps its own route, and can no longer change the address.
+pub(crate) struct RouteScope<R: Routable> {
+    pub(crate) entry: LocalSignal<RouteEntry<R>>,
+    pub(crate) ops: LocalSignal<Rc<dyn RouteOps<R>>>,
+}
+
+impl<R: Routable> Copy for RouteScope<R> {}
+
+impl<R: Routable> Clone for RouteScope<R> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R: Routable> RouteScope<R> {
+    pub(crate) fn new_in_scope(
+        scope: ScopeId,
+        entry: RouteEntry<R>,
+        ops: Rc<dyn RouteOps<R>>,
+    ) -> Self {
+        Self {
+            entry: LocalSignal::new_in_scope(scope, entry),
+            ops: LocalSignal::new_in_scope(scope, ops),
+        }
+    }
+
+    /// Updates the entry, notifying readers only if it changed.
+    pub(crate) fn show(&self, entry: &RouteEntry<R>) {
+        if self.entry.with_untracked(|e| e != entry) {
+            self.entry.set(entry.clone());
+        }
+    }
+
+    pub(crate) fn ops(&self) -> Rc<dyn RouteOps<R>> {
+        self.ops.with_untracked(Rc::clone)
+    }
+}
+
+pub(crate) fn try_use_route_scope<R: Routable>() -> Option<RouteScope<R>> {
+    try_use_context::<RouteScope<R>>()
+}
+
+pub(super) fn use_route_scope<R: Routable>() -> RouteScope<R> {
+    try_use_route_scope::<R>()
+        .expect("no router of this route type above (RouterProvider, Tabs or a nested Outlet)")
+}
+
+/// Returns a reactive [`Memo<R>`] of the route this view belongs to: its own screen's route inside
+/// an outlet, the active route outside of one.
+///
+/// It changes with every part of the address. Read a single part with [`use_params`] or
+/// [`use_url_state`] so that only changes of that part reach the view.
+pub fn use_route<R: Routable>() -> Memo<R> {
+    use_params::<R, R>(R::clone)
+}
+
+/// Returns a reactive [`Memo<P>`] of a part of the route this view belongs to. Its readers update
+/// only when `extract` returns something else.
+pub fn use_params<R: Routable, P: PartialEq + Clone + 'static>(
+    extract: impl Fn(&R) -> P + 'static,
+) -> Memo<P> {
+    let entry = use_route_scope::<R>().entry;
+    Memo::new(move || entry.with(|e| extract(&e.route)))
+}
+
+/// Selects a part of a route, or `None` for routes that do not have it.
+pub type RoutePart<R, T> = fn(&mut R) -> Option<&mut T>;
+
+/// One part of the address as readable and writable state. Created by [`use_url_state`].
+pub struct UrlState<R: Routable, T: 'static> {
+    scope: RouteScope<R>,
+    part: RoutePart<R, T>,
+    value: Memo<Option<T>>,
+}
+
+impl<R: Routable, T> Copy for UrlState<R, T> {}
+
+impl<R: Routable, T> Clone for UrlState<R, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R: Routable, T: PartialEq + Clone + 'static> UrlState<R, T> {
+    /// The value, or `None` while the route does not have this part. Tracks the reader.
+    #[inline]
+    pub fn try_get(self) -> Option<T> {
+        self.value.get()
+    }
+
+    /// The value, or `T::default()` while the route does not have this part. Tracks the reader.
+    #[inline]
+    pub fn get(self) -> T
+    where
+        T: Default,
+    {
+        self.try_get().unwrap_or_default()
+    }
+
+    /// Changes the value in the current history entry: Back leaves the view. For a selection, a
+    /// filter, a sort order.
+    ///
+    /// Returns whether the address has the value now. It has not when the route lacks this part,
+    /// a guard refused, or this view is no longer the one shown.
+    #[inline]
+    pub fn set(self, value: T) -> bool {
+        self.update(HistoryMode::Replace, |v| *v = value.clone())
+    }
+
+    /// Changes the value in a new history entry: Back returns to the old one. For switching a tab
+    /// or a panel. Changes made before the next update of the view make one entry together.
+    #[inline]
+    pub fn push(self, value: T) -> bool {
+        self.update(HistoryMode::Push, |v| *v = value.clone())
+    }
+
+    /// Changes the value in place with `f`.
+    pub fn update(self, mode: HistoryMode, f: impl Fn(&mut T)) -> bool {
+        let mut found = false;
+        let done = self.scope.ops().edit(mode, &mut |route| {
+            if let Some(value) = (self.part)(route) {
+                found = true;
+                f(value);
+            }
+        });
+        done.is_ok() && found
+    }
+}
+
+/// One part of the address as state: a query parameter, or the fragment.
+///
+/// Only readers of this part update when it changes; no view is rebuilt, so inputs, focus and
+/// scroll offsets stay.
+///
+/// ```rust
+/// use nativeview_router::{define_routes, use_url_state};
+///
+/// define_routes! {
+///     pub enum AppRoute {
+///         #[route("/documents")]
+///         Documents { #[query] selected: Option<u64> },
+///     }
+/// }
+///
+/// fn row_pressed(id: u64) {
+///     let selected = use_url_state(|route: &mut AppRoute| match route {
+///         AppRoute::Documents { selected } => Some(selected),
+///     });
+///     selected.set(Some(id));
+/// }
+/// ```
+pub fn use_url_state<R: Routable, T: PartialEq + Clone + 'static>(
+    part: RoutePart<R, T>,
+) -> UrlState<R, T> {
+    let scope = use_route_scope::<R>();
+    let value = Memo::new(move || {
+        // `part` selects mutably so that one function serves reading and writing.
+        let mut route = scope.entry.with(|e| e.route.clone());
+        part(&mut route).cloned()
+    });
+    UrlState { scope, part, value }
+}

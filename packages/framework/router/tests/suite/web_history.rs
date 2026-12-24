@@ -146,8 +146,6 @@ fn initial_route_parses_subpaths_trailing_slashes_queries_percent_encoding_and_a
         "/docs/intro",
         "/native-view-engine-2/docs/intro",
         "/native-view-engine//docs/intro",
-        "/native-view-engine/docs/bad%ZZ",
-        "/native-view-engine/search?q=ok&p=not-a-number",
     ] {
         let bad: WebHistoryAdapter<DocsRoute, _> =
             WebHistoryAdapter::new("/native-view-engine", MemoryHistoryBackend::new(rejected));
@@ -156,55 +154,52 @@ fn initial_route_parses_subpaths_trailing_slashes_queries_percent_encoding_and_a
 }
 
 #[test]
-fn sync_push_and_replace_deduplicate_and_dispatch_scrolls() {
+fn transitions_are_recorded_once_and_scroll_the_viewport_for_new_views() {
+    let mut router = RouterState::new(DocsRoute::Home);
     let mut adapter: WebHistoryAdapter<DocsRoute, _> = WebHistoryAdapter::new(
         "/native-view-engine/",
         MemoryHistoryBackend::new("/native-view-engine/"),
     );
-
-    // Pushing current URL is a no-op.
-    assert!(!adapter.sync_push(&DocsRoute::Home));
+    adapter.apply_initial_route(&mut router);
     assert_eq!(adapter.backend().push_count(), 0);
-    assert!(adapter.backend().scroll_events().is_empty());
 
-    // Pushing new route appends and scrolls to top.
-    let guide = DocsRoute::Guide { slug: "architecture".into() };
-    assert!(adapter.sync_push(&guide));
+    // Going where one already is adds no entry.
+    let tr = router.push(DocsRoute::Home).unwrap();
+    assert!(!adapter.sync_transition(&tr));
+    assert_eq!(adapter.backend().len(), 1);
+
+    let tr = router.push(DocsRoute::Guide { slug: "architecture".into() }).unwrap();
+    assert!(adapter.sync_transition(&tr));
+    assert!(!adapter.sync_transition(&tr), "recorded once");
     assert_eq!(adapter.backend().push_count(), 1);
     assert_eq!(adapter.backend().current_href(), "/native-view-engine/guide/architecture");
     assert_eq!(adapter.backend().scroll_events(), &[ScrollTarget::Top]);
 
-    // Repeat push deduplicates.
-    assert!(!adapter.sync_push(&guide));
-    assert_eq!(adapter.backend().push_count(), 1);
-    assert_eq!(adapter.backend().len(), 2);
-
-    // Route with `#heading` scrolls to decoded anchor.
-    let docs_anchor = DocsRoute::Docs {
+    // A new view with `#heading` scrolls to the decoded anchor, and so does another heading of it.
+    let docs = |version: Option<&str>, heading: &str| DocsRoute::Docs {
         slug: "router".into(),
-        version: None,
-        heading: Some("history api".into()),
+        version: version.map(Into::into),
+        heading: Some(heading.into()),
     };
-    assert!(adapter.sync_push(&docs_anchor));
+    let anchor = |id: &str| ScrollTarget::Anchor(id.into());
+    adapter.sync_transition(&router.push(docs(None, "history api")).unwrap());
     assert_eq!(adapter.backend().current_href(), "/native-view-engine/docs/router#history%20api");
-    assert_eq!(adapter.backend().last_scroll(), Some(&ScrollTarget::Anchor("history api".into())));
+    assert_eq!(adapter.backend().last_scroll(), Some(&anchor("history api")));
+    adapter.sync_transition(&router.replace(docs(None, "deep-link")).unwrap());
+    assert_eq!(adapter.backend().last_scroll(), Some(&anchor("deep-link")));
 
-    // `sync_push_with_anchor` overrides existing fragment cleanly without `#a#b`.
-    assert!(adapter.sync_push_with_anchor(&docs_anchor, Some("#deep-link")));
-    assert_eq!(adapter.backend().current_href(), "/native-view-engine/docs/router#deep-link");
-    assert_eq!(adapter.backend().last_scroll(), Some(&ScrollTarget::Anchor("deep-link".into())));
+    // Other state of the view leaves the viewport alone.
+    adapter.backend_mut().clear_scroll_events();
+    adapter.sync_transition(&router.replace(docs(Some("2"), "deep-link")).unwrap());
+    assert!(adapter.backend().scroll_events().is_empty());
 
-    // `sync_replace` updates in place and deduplicates repeats.
-    let search = DocsRoute::Search { q: "layout".into(), page: Some(1) };
+    // Replacing the view keeps the number of entries.
     let len_before = adapter.backend().len();
-    assert!(adapter.sync_replace(&search));
+    let search = DocsRoute::Search { q: "layout".into(), page: Some(1) };
+    assert!(adapter.sync_transition(&router.replace(search).unwrap()));
     assert_eq!(adapter.backend().len(), len_before);
-    assert_eq!(adapter.backend().replace_count(), 1);
     assert_eq!(adapter.backend().current_href(), "/native-view-engine/search?q=layout&p=1");
     assert_eq!(adapter.backend().last_scroll(), Some(&ScrollTarget::Top));
-
-    assert!(!adapter.sync_replace(&search));
-    assert_eq!(adapter.backend().replace_count(), 1);
 }
 
 #[test]
@@ -214,6 +209,8 @@ fn popstate_sync_preserves_forward_history_and_prevents_push_loops() {
         MemoryHistoryBackend::new("/native-view-engine/"),
     );
     let mut router = RouterState::new(DocsRoute::Home);
+    adapter.apply_initial_route(&mut router);
+    let replaced = adapter.backend().replace_count();
 
     let intro = DocsRoute::Guide { slug: "intro".into() };
     let api = DocsRoute::Docs {
@@ -224,18 +221,18 @@ fn popstate_sync_preserves_forward_history_and_prevents_push_loops() {
 
     assert!(adapter.sync_transition(&router.push(intro.clone()).unwrap()));
     assert!(adapter.sync_transition(&router.push(api.clone()).unwrap()));
-    assert_eq!((adapter.backend().push_count(), adapter.backend().replace_count()), (2, 0));
+    assert_eq!((adapter.backend().push_count(), adapter.backend().replace_count()), (2, replaced));
 
     // Back -> `intro`: preserves forward history, zero duplicate push/replace.
     adapter.backend_mut().clear_scroll_events();
     assert_eq!(adapter.backend_mut().go_back(), Some("/native-view-engine/guide/intro"));
     assert_eq!(adapter.handle_popstate(&mut router), Some(intro.clone()));
     assert_eq!((router.cursor(), router.can_go_back(), router.can_go_forward()), (1, true, true));
-    assert_eq!((adapter.backend().push_count(), adapter.backend().replace_count()), (2, 0));
+    assert_eq!((adapter.backend().push_count(), adapter.backend().replace_count()), (2, replaced));
 
-    // Even a redundant `sync_push` from a reactive effect stays loop-free.
-    assert!(!adapter.sync_push(router.current_route()));
-    assert_eq!(adapter.backend().push_count(), 2);
+    // Handling the same `popstate` again changes nothing.
+    assert_eq!(adapter.handle_popstate(&mut router), None);
+    assert_eq!(router.cursor(), 1);
 
     // Back -> `Home`, then Forward -> `intro`, then Forward -> `api` (with `#methods` scroll).
     assert_eq!(adapter.backend_mut().go_back(), Some("/native-view-engine/"));
@@ -251,7 +248,7 @@ fn popstate_sync_preserves_forward_history_and_prevents_push_loops() {
     assert_eq!(adapter.handle_popstate(&mut router), Some(api));
     assert_eq!(router.cursor(), 2);
     assert_eq!(adapter.backend().scroll_events(), &[ScrollTarget::Anchor("methods".into())]);
-    assert_eq!((adapter.backend().push_count(), adapter.backend().replace_count()), (2, 0));
+    assert_eq!((adapter.backend().push_count(), adapter.backend().replace_count()), (2, replaced));
 
     // Same-route browser `#hash` popstate scrolls to anchor without mutating history.
     let mut same_router = RouterState::new(intro.clone());
@@ -263,7 +260,9 @@ fn popstate_sync_preserves_forward_history_and_prevents_push_loops() {
         .backend_mut()
         .navigate_browser("/native-view-engine/guide/intro#install-steps");
     assert_eq!(same_adapter.handle_popstate(&mut same_router), Some(intro));
-    assert_eq!((same_adapter.backend().push_count(), same_adapter.backend().replace_count()), (0, 0));
+    // The browser made this entry; it only gets its identity.
+    assert_eq!((same_adapter.backend().push_count(), same_adapter.backend().replace_count()), (0, 1));
+    assert_eq!(same_adapter.backend().current_href(), "/native-view-engine/guide/intro#install-steps");
     assert_eq!(
         same_adapter.backend().scroll_events(),
         &[ScrollTarget::Anchor("install-steps".into())]
@@ -271,7 +270,7 @@ fn popstate_sync_preserves_forward_history_and_prevents_push_loops() {
 }
 
 #[test]
-fn guard_redirect_and_block_update_browser_history_via_replace_state() {
+fn a_redirect_rewrites_the_address_and_a_block_returns_to_the_old_one() {
     let redirect_admin = |ctx: &NavigationContext<'_, DocsRoute>| {
         if *ctx.to == DocsRoute::Admin {
             GuardDecision::Redirect(DocsRoute::Login)
@@ -300,7 +299,7 @@ fn guard_redirect_and_block_update_browser_history_via_replace_state() {
     assert_eq!(init_adapter.backend().current_href(), "/app/login");
     assert_eq!((init_adapter.backend().push_count(), init_adapter.backend().replace_count()), (0, 1));
 
-    // 3. Guard block on `handle_popstate` restores browser URL via `replace_state`.
+    // 3. Guard block on `handle_popstate` goes back to the entry that was left.
     let mut block_adapter: WebHistoryAdapter<DocsRoute, _> =
         WebHistoryAdapter::new("/app", MemoryHistoryBackend::new("/app/"));
     let mut block_router = RouterState::new(DocsRoute::Home);
@@ -311,7 +310,7 @@ fn guard_redirect_and_block_update_browser_history_via_replace_state() {
     assert_eq!(block_adapter.handle_popstate(&mut block_router), None);
     assert_eq!(block_router.current_route(), &DocsRoute::Home);
     assert_eq!(block_adapter.backend().current_href(), "/app/");
-    assert_eq!((block_adapter.backend().push_count(), block_adapter.backend().replace_count()), (0, 1));
+    assert_eq!((block_adapter.backend().push_count(), block_adapter.backend().replace_count()), (0, 0));
 }
 
 #[test]

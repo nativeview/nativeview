@@ -102,9 +102,14 @@ impl<R> GuardOutcome<R> {
     }
 }
 
+/// Identifies a registered guard, to remove it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GuardId(u64);
+
 /// Ordered list of synchronous [`NavigationGuard`]s with redirect cycle & hop-limit protection.
 pub struct GuardChain<R> {
-    guards: Vec<Arc<dyn NavigationGuard<R>>>,
+    guards: Vec<(GuardId, Arc<dyn NavigationGuard<R>>)>,
+    next_id: u64,
     max_redirect_hops: usize,
 }
 
@@ -112,6 +117,7 @@ impl<R> Clone for GuardChain<R> {
     fn clone(&self) -> Self {
         Self {
             guards: self.guards.clone(),
+            next_id: self.next_id,
             max_redirect_hops: self.max_redirect_hops,
         }
     }
@@ -137,6 +143,7 @@ impl<R> GuardChain<R> {
     pub fn new() -> Self {
         Self {
             guards: Vec::new(),
+            next_id: 0,
             max_redirect_hops: DEFAULT_MAX_REDIRECT_HOPS,
         }
     }
@@ -168,13 +175,23 @@ impl<R> GuardChain<R> {
     }
 
     /// Appends a guard to the end of the evaluation chain.
-    pub fn add(&mut self, guard: impl NavigationGuard<R> + 'static) {
-        self.guards.push(Arc::new(guard));
+    pub fn add(&mut self, guard: impl NavigationGuard<R> + 'static) -> GuardId {
+        self.add_arc(Arc::new(guard))
     }
 
     /// Appends a pre-wrapped `Arc` guard to the end of the evaluation chain.
-    pub fn add_arc(&mut self, guard: Arc<dyn NavigationGuard<R>>) {
-        self.guards.push(guard);
+    pub fn add_arc(&mut self, guard: Arc<dyn NavigationGuard<R>>) -> GuardId {
+        let id = GuardId(self.next_id);
+        self.next_id += 1;
+        self.guards.push((id, guard));
+        id
+    }
+
+    /// Removes one guard. Returns whether it was registered.
+    pub fn remove(&mut self, id: GuardId) -> bool {
+        let before = self.guards.len();
+        self.guards.retain(|(other, _)| *other != id);
+        self.guards.len() < before
     }
 
     /// Removes all registered guards from the chain.
@@ -204,7 +221,7 @@ impl<R: Routable> GuardChain<R> {
         let mut hops = 0usize;
 
         'outer: loop {
-            for guard in &self.guards {
+            for (_, guard) in &self.guards {
                 let ctx = NavigationContext {
                     from,
                     to: &current,

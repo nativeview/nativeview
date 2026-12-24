@@ -40,6 +40,15 @@ macro_rules! __nv_define_routes_parse_variant {
 macro_rules! __nv_define_routes_parse_fields {
     (
         matched = $matched:ident, query = $query:ident, name = $name:ident, variant = $variant:ident,
+        bound $bound:tt, rest [ #[doc = $doc:expr] $($rest:tt)* ]
+    ) => {
+        $crate::__nv_define_routes_parse_fields!(
+            matched = $matched, query = $query, name = $name, variant = $variant,
+            bound $bound, rest [ $($rest)* ]
+        )
+    };
+    (
+        matched = $matched:ident, query = $query:ident, name = $name:ident, variant = $variant:ident,
         bound [ $($f:ident),* ], rest []
     ) => {
         ::core::option::Option::Some($name::$variant { $($f),* })
@@ -47,13 +56,45 @@ macro_rules! __nv_define_routes_parse_fields {
     (
         matched = $matched:ident, query = $query:ident, name = $name:ident, variant = $variant:ident,
         bound [ $($b:ident),* ],
+        rest [ #[query(default)] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
+    ) => {{
+        let $f: $ty = $query.get_parse::<$ty>(::core::stringify!($f)).unwrap_or_default();
+        $crate::__nv_define_routes_parse_fields!(
+            matched = $matched, query = $query, name = $name, variant = $variant,
+            bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
+        )
+    }};
+    (
+        matched = $matched:ident, query = $query:ident, name = $name:ident, variant = $variant:ident,
+        bound [ $($b:ident),* ],
+        rest [ #[query($qkey:literal, default)] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
+    ) => {{
+        let $f: $ty = $query.get_parse::<$ty>($qkey).unwrap_or_default();
+        $crate::__nv_define_routes_parse_fields!(
+            matched = $matched, query = $query, name = $name, variant = $variant,
+            bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
+        )
+    }};
+    (
+        matched = $matched:ident, query = $query:ident, name = $name:ident, variant = $variant:ident,
+        bound [ $($b:ident),* ],
         rest [ #[query($qkey:literal)] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]
     ) => {{
-        let $f: ::core::option::Option<$inner> = match $query.get_parse_result::<$inner>($qkey) {
-            ::core::option::Option::None => ::core::option::Option::None,
-            ::core::option::Option::Some(::core::result::Result::Ok(v)) => ::core::option::Option::Some(v),
-            ::core::option::Option::Some(::core::result::Result::Err(_)) => return ::core::option::Option::None,
-        };
+        let $f: ::core::option::Option<$inner> = $query.get_parse::<$inner>($qkey);
+        $crate::__nv_define_routes_parse_fields!(
+            matched = $matched, query = $query, name = $name, variant = $variant,
+            bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
+        )
+    }};
+    (
+        matched = $matched:ident, query = $query:ident, name = $name:ident, variant = $variant:ident,
+        bound [ $($b:ident),* ],
+        rest [ #[query($qkey:literal)] $f:ident : Vec<$inner:ty> $(, $($rest:tt)*)? ]
+    ) => {{
+        let $f: ::std::vec::Vec<$inner> = $query
+            .get_all($qkey)
+            .filter_map(|raw| raw.parse::<$inner>().ok())
+            .collect();
         $crate::__nv_define_routes_parse_fields!(
             matched = $matched, query = $query, name = $name, variant = $variant,
             bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
@@ -75,12 +116,21 @@ macro_rules! __nv_define_routes_parse_fields {
         bound [ $($b:ident),* ],
         rest [ #[query] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]
     ) => {{
-        let $f: ::core::option::Option<$inner> =
-            match $query.get_parse_result::<$inner>(::core::stringify!($f)) {
-                ::core::option::Option::None => ::core::option::Option::None,
-                ::core::option::Option::Some(::core::result::Result::Ok(v)) => ::core::option::Option::Some(v),
-                ::core::option::Option::Some(::core::result::Result::Err(_)) => return ::core::option::Option::None,
-            };
+        let $f: ::core::option::Option<$inner> = $query.get_parse::<$inner>(::core::stringify!($f));
+        $crate::__nv_define_routes_parse_fields!(
+            matched = $matched, query = $query, name = $name, variant = $variant,
+            bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
+        )
+    }};
+    (
+        matched = $matched:ident, query = $query:ident, name = $name:ident, variant = $variant:ident,
+        bound [ $($b:ident),* ],
+        rest [ #[query] $f:ident : Vec<$inner:ty> $(, $($rest:tt)*)? ]
+    ) => {{
+        let $f: ::std::vec::Vec<$inner> = $query
+            .get_all(::core::stringify!($f))
+            .filter_map(|raw| raw.parse::<$inner>().ok())
+            .collect();
         $crate::__nv_define_routes_parse_fields!(
             matched = $matched, query = $query, name = $name, variant = $variant,
             bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
@@ -102,12 +152,31 @@ macro_rules! __nv_define_routes_parse_fields {
         bound [ $($b:ident),* ],
         rest [ #[fragment] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]
     ) => {{
-        let $f: ::core::option::Option<$inner> = match $query.fragment() {
+        let $f: ::core::option::Option<$inner> = $query.fragment().and_then(|raw| raw.parse::<$inner>().ok());
+        $crate::__nv_define_routes_parse_fields!(
+            matched = $matched, query = $query, name = $name, variant = $variant,
+            bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
+        )
+    }};
+    (
+        matched = $matched:ident, query = $query:ident, name = $name:ident, variant = $variant:ident,
+        bound [ $($b:ident),* ],
+        rest [ #[nest] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
+    ) => {{
+        let $f: $ty = <$ty as $crate::Routable>::parse_path($matched.rest(), $query)?;
+        $crate::__nv_define_routes_parse_fields!(
+            matched = $matched, query = $query, name = $name, variant = $variant,
+            bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
+        )
+    }};
+    (
+        matched = $matched:ident, query = $query:ident, name = $name:ident, variant = $variant:ident,
+        bound [ $($b:ident),* ],
+        rest [ $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]
+    ) => {{
+        let $f: ::core::option::Option<$inner> = match $matched.get(::core::stringify!($f)) {
             ::core::option::Option::None => ::core::option::Option::None,
-            ::core::option::Option::Some(raw) => match raw.parse::<$inner>() {
-                ::core::result::Result::Ok(v) => ::core::option::Option::Some(v),
-                ::core::result::Result::Err(_) => return ::core::option::Option::None,
-            },
+            ::core::option::Option::Some(raw) => ::core::option::Option::Some(raw.parse::<$inner>().ok()?),
         };
         $crate::__nv_define_routes_parse_fields!(
             matched = $matched, query = $query, name = $name, variant = $variant,
@@ -166,6 +235,7 @@ macro_rules! __nv_define_routes_to_path_body {
         $crate::route::__private::format_route_pattern(
             $pat,
             &[],
+            "",
             &$crate::QueryParams::new(),
         )
     };
@@ -175,65 +245,159 @@ macro_rules! __nv_define_routes_to_path_body {
             ::std::vec::Vec::new();
         #[allow(unused_mut)]
         let mut __query = $crate::QueryParams::new();
+        #[allow(unused_mut)]
+        let mut __rest = ::std::string::String::new();
         $crate::__nv_define_routes_format_field_stmts!(
             p = __params,
             q = __query,
+            n = __rest,
             rest [ $($fields)+ ]
         );
-        $crate::route::__private::format_route_pattern($pat, &__params, &__query)
+        $crate::route::__private::format_route_pattern($pat, &__params, &__rest, &__query)
     }};
 }
 
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __nv_define_routes_format_field_stmts {
-    (p = $p:ident, q = $q:ident, rest []) => {};
+    (p = $p:ident, q = $q:ident, n = $n:ident, rest [ #[doc = $doc:expr] $($rest:tt)* ]) => {
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($rest)* ]);
+    };
+    (p = $p:ident, q = $q:ident, n = $n:ident, rest []) => {};
     (
-        p = $p:ident, q = $q:ident,
+        p = $p:ident, q = $q:ident, n = $n:ident,
+        rest [ #[query(default)] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
+    ) => {
+        if *$f != <$ty as ::core::default::Default>::default() {
+            $q.push(::core::stringify!($f), ::std::string::ToString::to_string($f));
+        }
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
+    };
+    (
+        p = $p:ident, q = $q:ident, n = $n:ident,
+        rest [ #[query($qkey:literal, default)] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
+    ) => {
+        if *$f != <$ty as ::core::default::Default>::default() {
+            $q.push($qkey, ::std::string::ToString::to_string($f));
+        }
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
+    };
+    (
+        p = $p:ident, q = $q:ident, n = $n:ident,
         rest [ #[query($qkey:literal)] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]
     ) => {
         if let ::core::option::Option::Some(v) = $f {
             $q.push($qkey, ::std::string::ToString::to_string(v));
         }
-        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
     };
     (
-        p = $p:ident, q = $q:ident,
+        p = $p:ident, q = $q:ident, n = $n:ident,
+        rest [ #[query($qkey:literal)] $f:ident : Vec<$inner:ty> $(, $($rest:tt)*)? ]
+    ) => {
+        for v in $f {
+            $q.push($qkey, ::std::string::ToString::to_string(v));
+        }
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
+    };
+    (
+        p = $p:ident, q = $q:ident, n = $n:ident,
         rest [ #[query($qkey:literal)] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
     ) => {
         $q.push($qkey, ::std::string::ToString::to_string($f));
-        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
     };
     (
-        p = $p:ident, q = $q:ident,
+        p = $p:ident, q = $q:ident, n = $n:ident,
         rest [ #[query] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]
     ) => {
         if let ::core::option::Option::Some(v) = $f {
             $q.push(::core::stringify!($f), ::std::string::ToString::to_string(v));
         }
-        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
     };
     (
-        p = $p:ident, q = $q:ident,
+        p = $p:ident, q = $q:ident, n = $n:ident,
+        rest [ #[query] $f:ident : Vec<$inner:ty> $(, $($rest:tt)*)? ]
+    ) => {
+        for v in $f {
+            $q.push(::core::stringify!($f), ::std::string::ToString::to_string(v));
+        }
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
+    };
+    (
+        p = $p:ident, q = $q:ident, n = $n:ident,
         rest [ #[query] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
     ) => {
         $q.push(::core::stringify!($f), ::std::string::ToString::to_string($f));
-        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
     };
     (
-        p = $p:ident, q = $q:ident,
+        p = $p:ident, q = $q:ident, n = $n:ident,
         rest [ #[fragment] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]
     ) => {
         if let ::core::option::Option::Some(v) = $f {
             $q.set_fragment(::core::option::Option::Some(::std::string::ToString::to_string(v)));
         }
-        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
     };
     (
-        p = $p:ident, q = $q:ident,
+        p = $p:ident, q = $q:ident, n = $n:ident,
+        rest [ #[nest] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
+    ) => {
+        $n = $q.merge_uri(&$crate::Routable::to_path($f));
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
+    };
+    (
+        p = $p:ident, q = $q:ident, n = $n:ident,
+        rest [ $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]
+    ) => {
+        if let ::core::option::Option::Some(v) = $f {
+            $p.push((::core::stringify!($f), ::std::string::ToString::to_string(v)));
+        }
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
+    };
+    (
+        p = $p:ident, q = $q:ident, n = $n:ident,
         rest [ $f:ident : $ty:ty $(, $($rest:tt)*)? ]
     ) => {
         $p.push((::core::stringify!($f), ::std::string::ToString::to_string($f)));
-        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, n = $n, rest [ $($($rest)*)? ]);
+    };
+}
+
+/// Returns from `levels` when `$self_val` is `$variant` and has a `#[nest]` field.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nv_define_routes_nested_levels {
+    ($name:ident, $variant:ident, $self_val:ident, []) => {};
+    ($name:ident, $variant:ident, $self_val:ident, [ #[doc = $doc:expr] $($rest:tt)* ]) => {
+        $crate::__nv_define_routes_nested_levels!($name, $variant, $self_val, [ $($rest)* ]);
+    };
+    ($name:ident, $variant:ident, $self_val:ident, [ #[nest] $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
+        if let $name::$variant { $f: nested, .. } = $self_val {
+            return 1 + $crate::Routable::levels(nested);
+        }
+    };
+    ($name:ident, $variant:ident, $self_val:ident, [ $(#[$attr:meta])? $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
+        $crate::__nv_define_routes_nested_levels!($name, $variant, $self_val, [ $($($rest)*)? ]);
+    };
+}
+
+/// Returns from `shared_levels` when both routes are `$variant` and it has a `#[nest]` field.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nv_define_routes_nested_shared {
+    ($name:ident, $variant:ident, $self_val:ident, $other:ident, []) => {};
+    ($name:ident, $variant:ident, $self_val:ident, $other:ident, [ #[doc = $doc:expr] $($rest:tt)* ]) => {
+        $crate::__nv_define_routes_nested_shared!($name, $variant, $self_val, $other, [ $($rest)* ]);
+    };
+    ($name:ident, $variant:ident, $self_val:ident, $other:ident, [ #[nest] $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
+        if let ($name::$variant { $f: a, .. }, $name::$variant { $f: b, .. }) = ($self_val, $other) {
+            return $crate::route::__private::shared_nested_levels($self_val, a, $other, b);
+        }
+    };
+    ($name:ident, $variant:ident, $self_val:ident, $other:ident, [ $(#[$attr:meta])? $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
+        $crate::__nv_define_routes_nested_shared!($name, $variant, $self_val, $other, [ $($($rest)*)? ]);
     };
 }

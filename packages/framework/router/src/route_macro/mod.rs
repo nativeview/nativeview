@@ -6,9 +6,19 @@
 /// Supports:
 /// - Static segments: `#[route("/settings/profile", title = "Profile")]`
 /// - Typed path parameters via `FromStr`: `#[route("/issues/:id")] Issue { id: u64 }`
-/// - Catch-all wildcards: `#[route("/docs/*slug")] Docs { slug: String }`
-/// - Required and optional query parameters (`#[query]` / `#[query("custom_key")]`)
+/// - Catch-all wildcards: `#[route("/docs/*slug")] Docs { slug: String }`; as `Option<String>` the
+///   rest may be empty, so `#[route("/*path")] NotFound { path: Option<String> }` takes every
+///   address no variant above it matched
+/// - Nested routes: `#[route("/projects/:id/*page")] Project { id: u64, #[nest] page: PageRoute }`,
+///   where `PageRoute` is another route enum with its own query and fragment
+/// - Query parameters (`#[query]` / `#[query("custom_key")]`): required (`T`), optional
+///   (`Option<T>`), repeated (`Vec<T>`), and with a default (`#[query(default)]` /
+///   `#[query("custom_key", default)]`), which is left out of the address; a value of the last three
+///   that does not parse counts as missing, it never loses the page
 /// - Optional `#fragment` capture (`#[fragment] hash: Option<String>`)
+///
+/// The path identifies the view: it is rebuilt when a path field changes. Query and fragment are
+/// the state of the view: they change in place ([`crate::use_url_state`]).
 ///
 /// # Example
 /// ```rust
@@ -140,6 +150,22 @@ macro_rules! __nv_define_routes_parse_variants {
                         )*
                     ]
                 }
+            }
+
+            fn levels(&self) -> usize {
+                $(
+                    $(#[cfg($($cfg)*)])*
+                    $crate::__nv_define_routes_nested_levels!($name, $variant, self, [ $($raw_fields)* ]);
+                )*
+                1
+            }
+
+            fn shared_levels(&self, other: &Self) -> usize {
+                $(
+                    $(#[cfg($($cfg)*)])*
+                    $crate::__nv_define_routes_nested_shared!($name, $variant, self, other, [ $($raw_fields)* ]);
+                )*
+                $crate::route::__private::shares_path(self, other)
             }
 
             fn title(&self) -> ::core::option::Option<&'static str> {

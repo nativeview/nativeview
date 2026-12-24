@@ -61,7 +61,10 @@
 //!   modal stack) and [`TabRouterState`] (independent per-tab back-stacks + shared modals).
 //! - **Reactive View Integration** ([`view_ui`]): [`RouterProvider`], [`Tabs`], [`Outlet`],
 //!   [`ModalHost`], [`Link`], [`Navigator`], and hooks ([`use_router`], [`use_route`],
-//!   [`use_params`], [`use_query`], [`use_active_modal`]).
+//!   [`use_params`], [`use_active_modal`]).
+//! - **State in the Address** ([`use_url_state`], [`Outlet::nested`], [`use_leave_guard`]): the
+//!   path identifies a view, query and fragment are its state. Changing state updates its readers
+//!   and builds nothing; Back restores views, state, and scroll offsets.
 //! - **Navigation Guards** ([`guard`]): synchronous [`NavigationGuard`] / [`GuardChain`] with
 //!   automatic redirect-cycle and hop-limit protection.
 //! - **Deep Links & Host Drain** ([`deeplink`], [`drain`]): [`DeepLinkConfig`] matching
@@ -145,13 +148,15 @@ pub use drain::{
 pub use view_ui::{
     lazy_route, lazy_route_with_fallback, lazy_route_with_suspense, try_use_back_gesture_state,
     try_use_hero_registry, try_use_router, try_use_tab_navigator, use_active_modal,
-    use_active_tab, use_back_gesture_state, use_can_pop_sync, use_hero_registry, use_params,
-    use_query, use_route, use_router, use_tab_navigator, BackGestureState, Hero, HeroRegistry,
-    Link, ModalHost, NavDriver, Navigator, Outlet, RetentionPolicy, RouteRenderer,
-    RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver, DEFAULT_KEEP_STACK_MAX_ALIVE,
+    use_active_tab, use_back_gesture_state, use_can_pop_sync, use_guard, use_hero_registry,
+    use_leave_guard, use_leave_guard_while, use_params, use_route, use_router, use_tab_navigator, use_url_state,
+    BackGestureState, Hero, HeroRegistry,
+    LeaveAttempt, Link, ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError, Outlet,
+    RetentionPolicy, RoutePart, RouteRenderer, RouterProvider, TabNavigator, Tabs, UrlState,
+    WebHistoryNavDriver, DEFAULT_KEEP_STACK_MAX_ALIVE,
 };
 pub use guard::{
-    guard_fn, FnGuard, GuardChain, GuardDecision, GuardOutcome, NavigationContext, NavigationGuard,
+    guard_fn, FnGuard, GuardChain, GuardDecision, GuardId, GuardOutcome, NavigationContext, NavigationGuard,
     DEFAULT_MAX_REDIRECT_HOPS,
 };
 pub use query::{
@@ -160,14 +165,14 @@ pub use query::{
 };
 pub use route::{normalize_path, Routable};
 pub use stack::{
-    NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState,
+    HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState,
 };
 pub use tabs::{TabRouterState, TabSpec};
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub use web::BrowserHistoryBackend;
 pub use web::{
-    normalize_base_path, HistoryBackend, MemoryHistoryBackend, ScrollTarget, WebHistoryAdapter,
-    WebHistoryError, HISTORY_STATE_ENTRY_ID_KEY, MAX_SAFE_JS_ENTRY_ID,
+    normalize_base_path, EntryState, HistoryBackend, MemoryHistoryBackend, ScrollTarget,
+    WebHistoryAdapter, WebHistoryError, HISTORY_STATE_KEY,
 };
 
 /// Convenient prelude re-exporting everyday router types, macros, hooks, and components.
@@ -203,21 +208,22 @@ pub mod prelude {
         lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
         try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
         use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync,
-        use_hero_registry, use_params, use_query, use_route, use_router, use_tab_navigator,
-        BackGestureState, Hero, HeroRegistry, Link, ModalHost, NavDriver, Navigator, Outlet,
-        RetentionPolicy, RouteRenderer, RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver,
+        use_guard, use_hero_registry, use_leave_guard, use_leave_guard_while, use_params, use_route, use_router,
+        use_tab_navigator, use_url_state, BackGestureState, Hero, HeroRegistry, LeaveAttempt, Link,
+        ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError, Outlet, RetentionPolicy,
+        RouteRenderer, RouterProvider, TabNavigator, Tabs, UrlState, WebHistoryNavDriver,
         DEFAULT_KEEP_STACK_MAX_ALIVE,
     };
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
     pub use crate::query::QueryParams;
     pub use crate::route::Routable;
-    pub use crate::stack::{NavigationAction, NavigationError, NavigationTransition, RouterState};
+    pub use crate::stack::{HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouterState};
     pub use crate::tabs::{TabRouterState, TabSpec};
     #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
     pub use crate::web::BrowserHistoryBackend;
     pub use crate::web::{
-        normalize_base_path, HistoryBackend, MemoryHistoryBackend, ScrollTarget, WebHistoryAdapter,
-        WebHistoryError,
+        normalize_base_path, EntryState, HistoryBackend, MemoryHistoryBackend, ScrollTarget,
+        WebHistoryAdapter, WebHistoryError,
     };
 }
 

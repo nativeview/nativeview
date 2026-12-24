@@ -1,0 +1,84 @@
+---
+title: "State in the Address"
+description: "Keep views, tabs, panels, and selections of a workspace in its URL: nested routes, typed parts of the address, links, history, scroll offsets, and unsaved work."
+order: 2
+---
+
+# State in the Address
+
+An address says where the user is. If it also holds the open tab and the selected row, a link leads someone else to exactly the same place, Back undoes a change of view, and a reload loses nothing.
+
+The path of a route identifies its view. The query parameters and the fragment are the state of that view. A view is built again when its path changes, and stays mounted when only its state does.
+
+<LangOnly lang="rust">
+
+## Declare the address
+
+```rust file=../example/src/routes.rs region=routes
+```
+
+A `#[nest]` field holds another route enum. The enum it stands in is the frame, and the nested enum is the page inside. For `/projects/7/documents?doc=Plan`:
+
+- Another `id` builds the whole project again.
+- Another page builds only the page. The frame keeps its inputs, focus, and scroll offsets.
+- Another `doc` builds nothing.
+
+Query parameters are required (`T`), optional (`Option<T>`), repeated (`Vec<T>`), or have a default (`#[query(default)]`) that is left out of the address. A value that does not parse counts as missing, except for a required one. An address no variant matches goes to the `/*path` variant of its level, so an unknown page keeps the frame around it.
+
+## Show nested pages
+
+`Outlet::nested` shows the nested part of the frame's route:
+
+```rust file=../example/src/app.rs region=nested
+```
+
+Below it, `use_route`, `use_url_state`, and `Link` work with the nested route type.
+
+`.loading(view)` and `.on_error(view)` on an outlet or on `RouterProvider` replace a page that loads or failed. Everything around the outlet stays.
+
+## Read and write one part
+
+Name a part of the route once:
+
+```rust file=../example/src/app.rs region=parts
+```
+
+`use_url_state` turns it into state:
+
+```rust file=../example/src/app.rs region=selection
+```
+
+- `get()` updates its reader only when this part changes.
+- `set(value)` changes the current history entry. Use it for a selection or a filter.
+- `push(value)` adds a history entry, so Back returns to the old value. Use it for a tab or a panel.
+
+Changes made in one event handler make one history entry together. Browsers limit how often an app may change the address. The router writes each change at once and combines them only when they come faster than that.
+
+The screen passed to `RouterProvider::new` or `Outlet::nested` is built once per view. Read query parameters with `use_url_state` or `use_params` there, not from the route argument.
+
+## Link to a place
+
+`Link` renders `<a href>` on the web, so the browser's own ways to open, copy, and announce a link work. Register `nativeview_linking_web::register_linking_web_tables` on the web backend.
+
+`Navigator::current_link()` returns the link to the current place, and `open_link(link)` goes to one. On hosts without an address bar, links use the scheme or universal host given to `with_deep_links`.
+
+## Back and Forward
+
+Back and Forward restore the route and every scroll offset of the entry, in inner scroll containers too. A list whose data is still loading gets its offset when it is long enough. Offsets survive a reload. Set `ScrollProps::restore_scroll(false)` for a container that manages its own offset.
+
+## Ask before leaving
+
+```rust file=../example/src/app.rs region=leave
+```
+
+`use_leave_guard(when, on_leave)` holds up every navigation away from its view while `when` returns `true`, and ends with the view. These notes are the panel of a tab, so another tab leaves them as well; `use_leave_guard_while` takes the routes that show them as its first closure. `LeaveAttempt::proceed()` continues the navigation. In a browser, closing or reloading the window asks as well.
+
+`use_guard` registers a `NavigationGuard` for as long as a view lives.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+These view bindings are part of the Rust view layer. In other languages, `RouterClient` parses and formats addresses with query parameters; see [Getting Started](/modules/router/getting-started).
+
+</LangOnly>

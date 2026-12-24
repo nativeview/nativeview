@@ -55,7 +55,7 @@ nativeview-runtime = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
-web-sys = { workspace = true, optional = true, features = ["console", "Document", "Element", "Event", "EventTarget", "History", "Location", "PopStateEvent", "ScrollRestoration", "Window"] }
+web-sys = { workspace = true, optional = true, features = ["console", "Document", "Element", "Event", "EventTarget", "History", "Location", "ScrollRestoration", "Storage", "Window"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

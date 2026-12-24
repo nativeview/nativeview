@@ -73,11 +73,12 @@ fn main() -> Result<(), NavigationError> {
 
 ## Capabilities
 
-- **Typed routes & URI parsing (`define_routes!`, `Routable`, `normalize_path`)**: defines route enums with `:param` segments, `*wildcard` tails, `#[query]` parameters, and `#[fragment]` values without procedural macros.
+- **Typed routes & URI parsing (`define_routes!`, `Routable`, `normalize_path`)**: defines route enums with `:param` segments, `*wildcard` tails, `#[nest]`ed routes, `#[query]` parameters, and `#[fragment]` values without procedural macros.
 - **History, tab & modal stacks (`RouterState`, `TabRouterState`, `TabSpec`)**: maintains forward/back history cursors, independent per-tab back-stacks, and isolated modal overlays.
 - **Navigation guards (`NavigationGuard`, `GuardChain`)**: evaluates synchronous block and redirect rules with redirect-cycle detection and hop limits.
 - **Deep links & host draining (`DeepLinkConfig`, `NotificationDeepLinkMatch`)**: matches custom URL schemes, HTTPS universal links, web paths, and pending notification taps into typed routes.
-- **Reactive UI components & hooks (`RouterProvider`, `Tabs`, `Outlet`, `ModalHost`, `Link`, `Navigator`)**: integrates routing into `view!` trees alongside `use_router`, `use_route`, `use_params`, `use_query`, and `use_active_modal`.
+- **Reactive UI components & hooks (`RouterProvider`, `Tabs`, `Outlet`, `ModalHost`, `Link`, `Navigator`)**: integrates routing into `view!` trees alongside `use_router`, `use_route`, `use_params`, and `use_active_modal`.
+- **State in the address (`use_url_state`, `Outlet::nested`, `use_leave_guard`)**: keeps selections, tabs, and nested pages in the URL and updates only the views that read the changed part.
 - **Browser history & cross-surface sync (`WebHistoryAdapter`, `BrowserHistoryBackend`, `MemoryHistoryBackend`, `NavPacket`, `RouterChannelBridge`)**: synchronizes with the browser History API on `wasm32` and encodes compact binary navigation packets across surfaces.
 
 ## Languages
@@ -91,5 +92,10 @@ fn main() -> Result<(), NavigationError> {
     title="Getting Started"
     href="/modules/router/getting-started"
     description="Install NativeView Router in Rust, Swift, Kotlin, Dart, C++, or TypeScript, configure route patterns and guards, and handle deep links and route events."
+  />
+  <Card
+    title="State in the Address"
+    href="/modules/router/state-in-the-address"
+    description="Keep views, tabs, and selections in the URL, link to them, and restore them with Back."
   />
 </Cards>

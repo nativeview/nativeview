@@ -1,6 +1,8 @@
 //! Pure URL, `base_path`, origin, and `#anchor` helpers backing [`super::WebHistoryAdapter`].
 
-use crate::query::{percent_decode, percent_encode_into, split_uri};
+use std::borrow::Cow;
+
+use crate::query::{percent_decode, split_uri};
 use crate::route::normalize_path;
 
 /// Normalizes a deployment `base_path` into `""` (root) or `"/seg1/seg2"` (no trailing slash).
@@ -70,22 +72,43 @@ pub(super) fn decode_anchor_from_href(href: &str) -> Option<String> {
     (!decoded.is_empty()).then(|| decoded.into_owned())
 }
 
-pub(super) fn append_or_replace_anchor(mut url: String, anchor: Option<&str>) -> String {
-    if let Some(hash_idx) = url.find('#') {
-        if anchor.is_some() {
-            url.truncate(hash_idx);
+/// Writes every percent escape of `href` that does not decode as the literal text it is read as
+/// (`100%` becomes `100%25`).
+pub(super) fn repair_escapes(href: &str) -> Cow<'_, str> {
+    if !href.contains('%') || percent_decode(href).is_ok() {
+        return Cow::Borrowed(href);
+    }
+    let bytes = href.as_bytes();
+    let is_escape = |i: usize| {
+        bytes[i] == b'%'
+            && bytes.get(i + 1..i + 3).is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit))
+    };
+    let mut out = String::with_capacity(href.len() + 8);
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            let end = href[i..].find('%').map_or(href.len(), |n| i + n);
+            out.push_str(&href[i..end]);
+            i = end;
+        } else if is_escape(i) {
+            // Escapes of one character stand together, so a whole run decodes or none of it does.
+            let mut end = i;
+            while end < bytes.len() && is_escape(end) {
+                end += 3;
+            }
+            let run = &href[i..end];
+            if percent_decode(run).is_ok() {
+                out.push_str(run);
+            } else {
+                out.push_str(&run.replace('%', "%25"));
+            }
+            i = end;
         } else {
-            return url;
+            out.push_str("%25");
+            i += 1;
         }
     }
-    if let Some(clean) = anchor
-        .map(|a| a.strip_prefix('#').unwrap_or(a))
-        .filter(|a| !a.is_empty())
-    {
-        url.push('#');
-        percent_encode_into(clean, &mut url);
-    }
-    url
+    Cow::Owned(out)
 }
 
 pub(super) fn leading_scheme(input: &str) -> Option<&str> {

@@ -190,16 +190,16 @@ assert_eq!(route.to_path(), "/issues/42?tab=activity");
 
 ## Stack, Tabs, Modals & Navigation Guards
 
-- **`RouterState<R>`** — Manages the primary back/forward history stack (`push`, `replace`, `pop`, `go_forward`, `reset`), an independent modal presentation stack (`present_modal`, `dismiss_modal`), and emits typed `NavigationTransition<R>` deltas.
-- **`TabRouterState<R>`** — Coordinates multiple persistent tabs (`TabSpec`), preserving an independent navigation stack per tab (`switch_tab`, `active_tab_index`).
-- **`GuardChain<R>` & `NavigationGuard`** — Intercepts every transition before mutation with `GuardDecision::Allow`, `GuardDecision::Redirect(target)` (loop-protected by `DEFAULT_MAX_REDIRECT_HOPS`), or `GuardDecision::Deny(reason)`.
+- **`RouterState<R>`** — Manages the primary back/forward history stack (`push`, `replace`, `pop`, `go`), an independent modal presentation stack (`open_modal`, `dismiss_modal`), and emits typed `NavigationTransition<R>` deltas.
+- **`TabRouterState<T, R>`** — Coordinates multiple persistent tabs (`TabSpec`), preserving an independent navigation stack per tab (`select_tab`, `active_tab_index`).
+- **`GuardChain<R>` & `NavigationGuard`** — Intercepts every transition before mutation with `GuardDecision::Allow`, `GuardDecision::Redirect(target)` (loop-protected by `DEFAULT_MAX_REDIRECT_HOPS`), or `GuardDecision::Block`.
 - **`DeepLinkConfig`** — Matches custom URL schemes (`myapp://issue/42`), universal/app links (`https://app.example.com/issues/42`), and bare web paths (`/issues/42`), normalizes base paths, and reports the matched `DeepLinkOrigin` (`CustomScheme`, `UniversalLink`, `WebPath`).
 
 <LangOnly lang="rust">
 
 ### View Bindings
 
-Wrap your root tree in `RouterProvider` (or `Tabs` for per-tab stacks), render the active route with `Outlet`, and trigger transitions with `Link` or hooks (`use_router()`, `use_route()`, `use_params()`, `use_active_modal()`, `use_tab_navigator()`):
+Wrap your root tree in `RouterProvider` (or `Tabs` for per-tab stacks), render the active route with `Outlet`, and trigger transitions with `Link` or hooks (`use_router()`, `use_route()`, `use_params()`, `use_url_state()`, `use_active_modal()`, `use_tab_navigator()`):
 
 ```rust title="Mounting RouterProvider, Link, and Outlet"
 RouterProvider::new(AppRoute::Home, |route: &AppRoute| match route {
@@ -219,6 +219,8 @@ RouterProvider::new(AppRoute::Home, |route: &AppRoute| match route {
         .child(Outlet),
 )
 ```
+
+A screen is built once per path. Query parameters change in place; read and write them with `use_url_state`. [State in the Address](/modules/router/state-in-the-address) covers nested routes, links, scroll offsets, and unsaved work.
 
 </LangOnly>
 
@@ -300,4 +302,4 @@ Experiment with stack pushes, pops, modal sheets, guarded redirects, and deep-li
 `packages/framework/router/src/web/mod.rs` connects `RouterState<R>` to browser URLs without custom JavaScript:
 
 - **`HistoryBackend` trait** — Implemented by **`BrowserHistoryBackend`** on `wasm32` (wrapping `web-sys` `window.history` with RAII `popstate` listener cleanup on `Drop`) and **`MemoryHistoryBackend`** on all targets for deterministic native unit tests.
-- **`WebHistoryAdapter`** — Handles subpath deployments (e.g. GitHub Pages `normalize_base_path("/nativeview")`), loop-free `pushState`/`replaceState`/`popstate` synchronization, `<a>` click interception (`should_intercept_link_click` leaves `Cmd`/`Ctrl`/`Shift`/`Alt`-clicks, non-primary buttons, any `target` other than `_self`, non-HTTP schemes, and other origins to the browser), and `#anchor` scrolling (`ScrollTarget::Top` / `ScrollTarget::Anchor(id)`).
+- **`WebHistoryAdapter`** — Handles subpath deployments (e.g. GitHub Pages `normalize_base_path("/nativeview")`), finds the entry Back and Forward lead to by the identity in `history.state` (also after a reload), combines address changes that come faster than browsers allow, covers `<a>` click interception (`should_intercept_link_click` leaves `Cmd`/`Ctrl`/`Shift`/`Alt`-clicks, non-primary buttons, any `target` other than `_self`, non-HTTP schemes, and other origins to the browser), and `#anchor` scrolling (`ScrollTarget::Top` / `ScrollTarget::Anchor(id)`).

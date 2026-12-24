@@ -9,7 +9,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_router::{
-    BrowserHistoryBackend, HistoryBackend, QueryParams, Routable, RouterState, WebHistoryAdapter,
+    BrowserHistoryBackend, EntryState, HistoryBackend, QueryParams, Routable, RouterState,
+    WebHistoryAdapter,
 };
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
@@ -55,8 +56,12 @@ impl Routable for DemoRoute {
     }
 }
 
+fn state(entry_id: u64) -> EntryState {
+    EntryState { entry_id, position: 0, views: vec![entry_id] }
+}
+
 fn reset_url(backend: &mut BrowserHistoryBackend) {
-    backend.replace_state("/");
+    backend.replace("/", &state(1));
 }
 
 #[wasm_bindgen_test]
@@ -77,12 +82,14 @@ fn browser_history_push_replace_and_base_path_sync() {
         .expect("history.length");
 
     let mut adapter: WebHistoryAdapter<DemoRoute, _> = WebHistoryAdapter::new("/app", backend);
+    let mut router = RouterState::new(DemoRoute::Home);
     let docs = DemoRoute::Docs {
         slug: "routing".to_owned(),
         tab: Some("api".to_owned()),
     };
 
-    assert!(adapter.sync_push_with_anchor(&docs, Some("overview")));
+    let pushed = router.push(docs.clone()).expect("push docs");
+    assert!(adapter.sync_transition(&pushed));
     let len_after_push = web_sys::window()
         .expect("window")
         .history()
@@ -93,16 +100,16 @@ fn browser_history_push_replace_and_base_path_sync() {
         len_after_push >= len_before,
         "pushState must not shrink history length"
     );
-    assert_eq!(
-        adapter.backend().current_href(),
-        "/app/docs/routing?tab=api#overview"
-    );
-    // Duplicate push to identical URL is a no-op.
-    assert!(!adapter.sync_push_with_anchor(&docs, Some("overview")));
+    assert_eq!(adapter.backend().current_href(), "/app/docs/routing?tab=api");
+    // The entry carries its identity.
+    let stored = adapter.backend().current_state().expect("entry state");
+    assert_eq!((stored.entry_id, stored.position), (pushed.entry_id, 1));
+    assert_eq!(stored.views, pushed.views);
+    // Recording the same transition again is a no-op.
+    assert!(!adapter.sync_transition(&pushed));
     assert_eq!(adapter.initial_route(), Some(docs.clone()));
-    assert_eq!(adapter.current_anchor().as_deref(), Some("overview"));
 
-    assert!(adapter.sync_replace(&DemoRoute::Settings));
+    assert!(adapter.sync_transition(&router.replace(DemoRoute::Settings).expect("replace")));
     assert_eq!(adapter.backend().current_href(), "/app/settings");
     assert_eq!(adapter.initial_route(), Some(DemoRoute::Settings));
 
@@ -140,7 +147,7 @@ fn browser_popstate_dispatch_and_raii_drop_teardown() {
             .expect("register popstate");
         assert!(backend.has_popstate_listener());
 
-        let ev = web_sys::PopStateEvent::new("popstate").expect("PopStateEvent");
+        let ev = web_sys::Event::new("popstate").expect("event");
         window.dispatch_event(&ev).expect("dispatch popstate");
         assert_eq!(pop_count.get(), 1);
 
@@ -151,13 +158,13 @@ fn browser_popstate_dispatch_and_raii_drop_teardown() {
                 count_cb2.set(count_cb2.get() + 10);
             })
             .expect("re-register popstate");
-        let ev2 = web_sys::PopStateEvent::new("popstate").expect("PopStateEvent");
+        let ev2 = web_sys::Event::new("popstate").expect("event");
         window.dispatch_event(&ev2).expect("dispatch popstate 2");
         assert_eq!(pop_count.get(), 11);
     }
 
     // After Drop, dispatching popstate must NOT invoke the detached callback.
-    let ev3 = web_sys::PopStateEvent::new("popstate").expect("PopStateEvent");
+    let ev3 = web_sys::Event::new("popstate").expect("event");
     window.dispatch_event(&ev3).expect("dispatch popstate after drop");
     assert_eq!(pop_count.get(), 11);
 }
@@ -192,8 +199,8 @@ fn browser_popstate_syncs_router_and_anchor_scroll_and_link_interception() {
     assert!(adapter.sync_transition(&tr));
     assert_eq!(adapter.backend().current_href(), "/docs/intro");
 
-    // Simulate browser location changing back to `/` with an anchor, then handle_popstate.
-    adapter.backend_mut().replace_state("/#router-test-anchor");
+    // Simulate the browser being at another entry, `/` with an anchor, then handle_popstate.
+    adapter.backend_mut().replace("/#router-test-anchor", &state(1));
     let synced = adapter.handle_popstate(&mut router);
     assert_eq!(synced, Some(DemoRoute::Home));
     assert_eq!(router.current_route(), &DemoRoute::Home);

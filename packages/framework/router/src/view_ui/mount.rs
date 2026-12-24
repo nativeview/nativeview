@@ -18,15 +18,18 @@ use crate::stack::RouterState;
 use crate::web::{HistoryBackend, WebHistoryAdapter};
 
 use super::back::{BackGestureState, SystemBackBridge};
-use super::elements::{make_modal_context, make_outlet_context, ModalHost, Outlet};
+use super::elements::{
+    make_modal_context, make_outlet_context, wrap_outlet_devtools, ModalHost, Outlet,
+};
 use super::hero::HeroRegistry;
-use super::retention::RetentionPolicy;
+use super::retention::{RetentionPolicy, ScreenBoundaries, ScreenBuilder};
 use super::{Navigator, RouteRenderer};
 
 pub(crate) struct SubtreeMount<R: Routable> {
     pub(crate) render: RouteRenderer<R>,
     pub(crate) render_modal: Option<RouteRenderer<R>>,
     pub(crate) retention: RetentionPolicy,
+    pub(crate) boundaries: ScreenBoundaries,
     pub(crate) system_back: bool,
     pub(crate) edge_swipe: Option<EdgeSwipeConfig>,
     pub(crate) child: Option<AnyView>,
@@ -54,7 +57,11 @@ pub(crate) fn mount_router_subtree<R: Routable>(
         router_scope,
         make_outlet_context(
             nav,
-            subtree.render,
+            ScreenBuilder {
+                renderer: subtree.render,
+                boundaries: subtree.boundaries,
+                wrap_devtools: wrap_outlet_devtools::<R>,
+            },
             subtree.retention,
             subtree.edge_swipe.is_some(),
             gesture,
@@ -111,16 +118,18 @@ pub(crate) fn apply_history_initial_or_restored<R: Routable, H: HistoryBackend>(
         if !router.guards().is_empty() || &restored != router.current_route() {
             let _ = router.replace(restored);
         }
-        adapter.sync_replace(router.current_route());
+        adapter.resume(router);
+        adapter.write_current(router);
         return;
     }
 
-    if adapter.initial_route_with_anchor().is_some() {
-        let _ = adapter.apply_initial_route(router);
-    } else if !router.guards().is_empty() {
+    if adapter.initial_route().is_none() && !router.guards().is_empty() {
         let initial = router.current_route().clone();
         let _ = router.replace(initial);
-        adapter.sync_replace(router.current_route());
+        adapter.resume(router);
+        adapter.write_current(router);
+    } else {
+        let _ = adapter.apply_initial_route(router);
     }
 }
 
@@ -140,4 +149,22 @@ pub(crate) fn install_popstate_drain_hook<R: Routable>(
         }
     });
     (pending, waker)
+}
+
+/// Keeps the scroll offsets of every entry while the page is away (a reload, a visit to another
+/// site), and brings back those of an earlier document of this tab.
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+pub(crate) fn keep_scroll_in_session(scroll: super::nav::ScrollHistory) {
+    const KEY: &str = "nv.router.scroll";
+    let storage = || web_sys::window().and_then(|w| w.session_storage().ok().flatten());
+    if let Some(saved) = storage().and_then(|s| s.get_item(KEY).ok().flatten()) {
+        scroll.decode(&saved);
+    }
+    let listener = crate::web::on_page_hide(move || {
+        if let Some(storage) = storage() {
+            // A full or forbidden storage only costs the offsets.
+            let _ = storage.set_item(KEY, &scroll.encode());
+        }
+    });
+    nativeview_reactive::on_cleanup(move || drop(listener));
 }

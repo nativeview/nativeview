@@ -308,7 +308,9 @@ pub(super) fn consume_initial_search_query_param(window: &web_sys::Window) -> bo
             clean.push_str(&remaining.join("&"));
         }
         clean.push_str(&hash);
-        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&clean));
+        // The entry keeps its identity.
+        let state = history.state().unwrap_or(JsValue::NULL);
+        let _ = history.replace_state_with_url(&state, "", Some(&clean));
     }
     true
 }

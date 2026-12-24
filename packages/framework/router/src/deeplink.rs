@@ -212,9 +212,7 @@ impl DeepLinkConfig {
             ));
         }
 
-        let extracted = if let Some(pos) = raw_uri.find("://") {
-            self.extract_with_scheme(raw_uri, pos)?
-        } else if raw_uri.starts_with('/') {
+        let extracted = if raw_uri.starts_with('/') {
             if !self.allow_web_paths {
                 return Err(DeepLinkError::UnsupportedScheme(String::new()));
             }
@@ -225,6 +223,8 @@ impl DeepLinkConfig {
                 raw_fragment: parts.raw_fragment,
                 origin: DeepLinkOrigin::WebPath,
             }
+        } else if let Some(pos) = raw_uri.find("://") {
+            self.extract_with_scheme(raw_uri, pos)?
         } else {
             // Reject relative strings or bare scheme:opaque URIs such as `javascript:...`.
             if let Some((scheme, _)) = raw_uri.split_once(':')
@@ -247,6 +247,21 @@ impl DeepLinkConfig {
         let stripped = self.strip_prefix(&normalized)?;
         let query = QueryParams::parse_parts(extracted.raw_query, extracted.raw_fragment)?;
         Ok((stripped, query, extracted.origin))
+    }
+
+    /// The link other apps and devices open `path` with: `https://` with the first universal host,
+    /// otherwise the first custom scheme (and scheme host). `None` when neither is configured.
+    /// [`Self::match_uri`] reads every link this returns.
+    pub fn link_for(&self, path: &str) -> Option<String> {
+        let base = self.base_prefix.as_deref().unwrap_or("");
+        if let Some(host) = self.universal_hosts.first() {
+            return Some(format!("https://{host}{base}{path}"));
+        }
+        let scheme = self.schemes.first()?;
+        Some(match self.scheme_hosts.first() {
+            Some(host) => format!("{scheme}://{host}{base}{path}"),
+            None => format!("{scheme}://{base}{path}"),
+        })
     }
 
     /// Matches `raw_uri` against this config and parses it into route `R`.

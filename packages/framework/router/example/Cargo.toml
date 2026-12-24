@@ -1,0 +1,71 @@
+[workspace]
+
+[package]
+name = "nativeview-example-router-workspace"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A document workspace whose whole state is in its address: nested routes, two panes, tabs, a selection, and unsaved notes, on the Web and Skia desktop."
+publish = false
+
+[lib]
+name = "nativeview_router_workspace"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "router-workspace"
+path = "src/main.rs"
+
+[features]
+web = [
+    "dep:nativeview-backend-web",
+    "dep:nativeview-backend-web-runtime",
+    "dep:nativeview-linking-web",
+    "dep:nativeview-text-input-web",
+    "dep:wasm-bindgen",
+    "dep:web-sys",
+]
+
+[dependencies]
+nativeview-abi = { path = "../../../core/abi" }
+nativeview-reactive = { path = "../../../core/reactive" }
+nativeview-router = { path = ".." }
+nativeview-style = { path = "../../../core/style" }
+nativeview-tables = { path = "../../../core/tables" }
+nativeview-timer = { path = "../../timer" }
+nativeview-ui = { path = "../../ui" }
+nativeview-view = { path = "../../../core/view", features = ["macros"] }
+
+nativeview-backend-web = { path = "../../../backends/web", optional = true }
+nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optional = true }
+nativeview-linking-web = { path = "../../../modules/linking/web", optional = true }
+nativeview-text-input-web = { path = "../../../modules/text-input/web", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+web-sys = { version = "0.3.107", features = ["console"], optional = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
+nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+panic = "deny"
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"

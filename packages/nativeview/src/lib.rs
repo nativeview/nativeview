@@ -359,9 +359,10 @@ pub mod prelude {
     #[cfg(feature = "router")]
     pub use nativeview_router::view_ui::{
         try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab,
-        use_params, use_query as use_route_query, use_route, use_router,
-        use_tab_navigator, Link as RouterLink, ModalHost, NavDriver, Navigator, Outlet,
-        RouteRenderer, RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver,
+        use_guard, use_leave_guard, use_leave_guard_while, use_params, use_route, use_router, use_tab_navigator,
+        use_url_state, LeaveAttempt, Link as RouterLink, ModalHost, NavDriver, Navigator,
+        NestedOutlet, Outlet, RouteRenderer, RouterProvider, TabNavigator, Tabs, UrlState,
+        WebHistoryNavDriver,
     };
     #[cfg(feature = "router")]
     pub use nativeview_router::Routable;

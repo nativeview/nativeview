@@ -1,11 +1,80 @@
 //! Route retention policies (`Unmount`, `KeepStack`, `KeepTabs`, `KeepAlive`) and the
 //! [`RetainedOutlet`] built on `nativeview_view`'s shared [`RetainSet`](nativeview_view::RetainSet).
 
+mod nested;
 mod outlet;
 
-use nativeview_view::{MemoryPressurePolicy, RetainPolicy};
+use std::rc::Rc;
 
-pub(crate) use outlet::RetainedOutlet;
+use nativeview_reactive::{ErrorBoundaryReset, UiErrorReport};
+use nativeview_view::{
+    AnyView, ErrorBoundary, LazyChildren, MemoryPressurePolicy, RetainPolicy, SuspenseBoundary,
+};
+
+pub use nested::NestedOutlet;
+pub(crate) use outlet::{OutletSource, RetainedOutlet, ScreenBuilder};
+
+type LoadingFn = Rc<dyn Fn() -> AnyView>;
+type ErrorFn = Rc<dyn Fn(UiErrorReport, ErrorBoundaryReset) -> AnyView>;
+
+/// What an outlet shows in place of a screen that loads or failed.
+#[derive(Clone, Default)]
+pub(crate) struct ScreenBoundaries {
+    pub(crate) loading: Option<LoadingFn>,
+    pub(crate) error: Option<ErrorFn>,
+}
+
+impl ScreenBoundaries {
+    /// `screen` with the boundaries around it that were asked for.
+    pub(crate) fn wrap(&self, screen: impl Fn() -> AnyView + Clone + 'static) -> AnyView {
+        let loading = self.loading.clone();
+        let screen = move || match loading.clone() {
+            // Built inside of the boundary, so that data the screen asks for suspends it.
+            Some(loading) => AnyView::new(SuspenseBoundary::new(
+                LazyChildren::new(screen.clone()),
+                move || loading(),
+            )),
+            None => screen(),
+        };
+        match self.error.clone() {
+            Some(error) => AnyView::new(ErrorBoundary::new(screen, move |report, retry| error(report, retry))),
+            None => screen(),
+        }
+    }
+}
+
+/// Builder methods of everything that shows screens and holds `boundaries: ScreenBoundaries`.
+macro_rules! screen_builders {
+    () => {
+        /// Shows `view` in place of a screen while data it asked for loads (anything that suspends
+        /// a [`nativeview_view::SuspenseBoundary`]). Everything around the outlet stays.
+        pub fn loading<LV: nativeview_view::View + 'static>(
+            mut self,
+            view: impl Fn() -> LV + 'static,
+        ) -> Self {
+            self.boundaries.loading =
+                Some(std::rc::Rc::new(move || nativeview_view::AnyView::new(view())));
+            self
+        }
+
+        /// Shows `view` in place of a screen that failed. Everything around the outlet stays;
+        /// [`nativeview_reactive::ErrorBoundaryReset::reset`] builds the screen again.
+        pub fn on_error<EV: nativeview_view::View + 'static>(
+            mut self,
+            view: impl Fn(
+                nativeview_reactive::UiErrorReport,
+                nativeview_reactive::ErrorBoundaryReset,
+            ) -> EV
+            + 'static,
+        ) -> Self {
+            self.boundaries.error = Some(std::rc::Rc::new(move |report, retry| {
+                nativeview_view::AnyView::new(view(report, retry))
+            }));
+            self
+        }
+    };
+}
+pub(crate) use screen_builders;
 
 /// Default number of mounted route entries (active included) for [`RetentionPolicy::KeepStack`].
 pub const DEFAULT_KEEP_STACK_MAX_ALIVE: usize = 8;
@@ -60,7 +129,7 @@ impl RetentionPolicy {
         match self {
             Self::Unmount => RetainPolicy::new(0).memory_pressure(MemoryPressurePolicy::Ignore),
             Self::KeepStack { max_alive } => {
-                RetainPolicy::new(if max_alive > 1 { max_alive - 1 } else { 0 })
+                RetainPolicy::new(max_alive.saturating_sub(1))
             }
             Self::KeepTabs => RetainPolicy::new(usize::MAX),
             Self::KeepAlive(policy) => policy,

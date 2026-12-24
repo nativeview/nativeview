@@ -1,0 +1,116 @@
+//! Deterministic in-memory [`HistoryBackend`].
+
+use super::{EntryState, HistoryBackend, ScrollTarget};
+
+/// Deterministic in-memory [`HistoryBackend`] available on all targets for native host tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryHistoryBackend {
+    entries: Vec<String>,
+    states: Vec<Option<EntryState>>,
+    cursor: usize,
+    origin: Option<String>,
+    push_count: usize,
+    replace_count: usize,
+    scroll_events: Vec<ScrollTarget>,
+}
+
+impl Default for MemoryHistoryBackend {
+    fn default() -> Self { Self::new("/") }
+}
+
+impl MemoryHistoryBackend {
+    /// Creates an in-memory history backend starting at `initial_href`.
+    pub fn new(initial_href: impl Into<String>) -> Self {
+        let initial = initial_href.into();
+        Self {
+            entries: vec![if initial.is_empty() { "/".to_owned() } else { initial }],
+            states: vec![None],
+            cursor: 0,
+            origin: None,
+            push_count: 0,
+            replace_count: 0,
+            scroll_events: Vec::new(),
+        }
+    }
+
+    /// Sets the simulated browser origin (e.g. `"https://example.com"`).
+    pub fn with_origin(mut self, origin: impl Into<String>) -> Self {
+        let raw = origin.into();
+        self.origin = (!raw.is_empty()).then_some(raw);
+        self
+    }
+
+    /// All recorded history entries.
+    #[inline] pub fn entries(&self) -> &[String] { &self.entries }
+    /// Current zero-based history cursor index.
+    #[inline] pub fn cursor(&self) -> usize { self.cursor }
+    /// Total number of history entries.
+    #[inline] pub fn len(&self) -> usize { self.entries.len() }
+    /// Returns `true` if the history list is empty.
+    #[inline] pub fn is_empty(&self) -> bool { self.entries.is_empty() }
+    /// Returns `true` if a previous entry exists.
+    #[inline] pub fn can_go_back(&self) -> bool { self.cursor > 0 }
+    /// Returns `true` if a forward entry exists.
+    #[inline] pub fn can_go_forward(&self) -> bool { self.cursor + 1 < self.entries.len() }
+    /// Total `push` calls recorded.
+    #[inline] pub fn push_count(&self) -> usize { self.push_count }
+    /// Total `replace` calls recorded.
+    #[inline] pub fn replace_count(&self) -> usize { self.replace_count }
+    /// All recorded viewport scroll targets.
+    #[inline] pub fn scroll_events(&self) -> &[ScrollTarget] { &self.scroll_events }
+    /// Most recently recorded viewport scroll target.
+    #[inline] pub fn last_scroll(&self) -> Option<&ScrollTarget> { self.scroll_events.last() }
+    /// Clears all recorded viewport scroll events.
+    pub fn clear_scroll_events(&mut self) { self.scroll_events.clear(); }
+
+    /// Simulates clicking browser Back (`go(-1)`) before `popstate`.
+    pub fn go_back(&mut self) -> Option<&str> { self.go(-1) }
+    /// Simulates clicking browser Forward (`go(1)`) before `popstate`.
+    pub fn go_forward(&mut self) -> Option<&str> { self.go(1) }
+
+    /// Moves the simulated browser history cursor by `delta`.
+    pub fn go(&mut self, delta: isize) -> Option<&str> {
+        let target = self.cursor.checked_add_signed(delta)?;
+        (target < self.entries.len()).then(|| {
+            self.cursor = target;
+            self.entries[self.cursor].as_str()
+        })
+    }
+
+    /// Simulates a browser-initiated URL/hash jump prior to `popstate`.
+    pub fn navigate_browser(&mut self, href: impl Into<String>) {
+        self.entries.truncate(self.cursor + 1);
+        self.states.truncate(self.cursor + 1);
+        self.entries.push(href.into());
+        self.states.push(None);
+        self.cursor = self.entries.len() - 1;
+    }
+}
+
+impl HistoryBackend for MemoryHistoryBackend {
+    fn current_href(&self) -> String { self.entries[self.cursor].clone() }
+    fn current_state(&self) -> Option<EntryState> { self.states[self.cursor].clone() }
+    fn push(&mut self, url: &str, state: &EntryState) -> bool {
+        self.navigate_browser(url);
+        self.states[self.cursor] = Some(state.clone());
+        self.push_count += 1;
+        true
+    }
+    fn replace(&mut self, url: &str, state: &EntryState) {
+        self.entries[self.cursor] = url.to_owned();
+        self.states[self.cursor] = Some(state.clone());
+        self.replace_count += 1;
+    }
+    fn go(&mut self, delta: isize) { Self::go(self, delta); }
+    fn first_entry_id(&self) -> u64 {
+        self.states.iter().flatten().map(|s| s.entry_id + 1).max().unwrap_or(1)
+    }
+    fn scroll_to_anchor(&mut self, id: &str) -> bool {
+        let id = id.strip_prefix('#').unwrap_or(id);
+        if id.is_empty() { return false; }
+        self.scroll_events.push(ScrollTarget::Anchor(id.to_owned()));
+        true
+    }
+    fn scroll_to_top(&mut self) { self.scroll_events.push(ScrollTarget::Top); }
+    fn origin(&self) -> Option<String> { self.origin.clone() }
+}

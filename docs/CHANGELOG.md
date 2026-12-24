@@ -4,6 +4,28 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## The address as state
+
+- **The path is the view, query and fragment are its state (`packages/framework/router/`)**: a view is built again only when its path changes. Before, every change of the address built the whole screen again, so an app could not keep a selection in it.
+  - `use_url_state(part)` reads and writes one part of the route. Only readers of that part update. `set` changes the history entry, `push` adds one; all changes of one event handler make one entry together.
+  - `#[nest]` puts a route enum into another one, and `Outlet::nested` shows it inside of a frame that stays. `Link`, `use_route`, and `use_url_state` work with the nested type below it. Wildcards may be empty as `Option<String>`, so `/*path` catches unknown addresses per level.
+  - Query parameters can repeat (`Vec<T>`) or have a default (`#[query(default)]`), which stays out of the address. An optional value that does not parse no longer loses the page.
+  - `.loading(..)` and `.on_error(..)` on `RouterProvider`, `Tabs`, and `Outlet::nested` stand in for one screen.
+- **`Link` is an `<a href>` on the web**: middle click, Cmd/Ctrl click, and "copy link" work, and it carries `aria-current`. Its name is its content; before, the page title or the raw path was announced instead.
+- **`use_leave_guard`** holds up leaving a view with unsaved work, in a browser also closing the window; `use_leave_guard_while` does so for the panel of a tab. `use_guard` and `Navigator::remove_guard` end a guard, which was not possible.
+- **Links on every host**: `Navigator::current_link`, `link_to`, and `open_link`; `DeepLinkConfig::link_for` is the inverse of `match_uri`.
+- **Scroll offsets per history entry**: Back returns every container to where it was when the entry was left, also within one view and after a reload.
+- **Browser history fixed**:
+  - `pop` and `go` rewrote the current entry instead of going back, which left a wrong entry behind.
+  - A guard that refused Back overwrote the entry the browser had gone to.
+  - After a reload, entry ids started at 1 again, so Back could show the wrong page.
+  - Address changes faster than browsers allow were dropped (Chrome, Firefox) or threw (Safari). They are combined now.
+  - Damaged escapes (`/50%`) are read literally, as browsers do. A web path with `://` in its query is a valid deep link.
+- **Removed**: `use_query` (`use_url_state`, `use_params`), `HistoryBackend::{push_state, replace_state, *_with_entry_id, current_entry_id}` (`push`, `replace`, `current_state`, `go`), `WebHistoryAdapter::sync_push` and its variants (`sync_transition`, `record`), `QueryParams::get_parse_result`. `TabNavigator` is a `Navigator` plus tab switching.
+- **Example and checks**: `packages/framework/router/example` with `web/e2e.mjs`: nine scenarios in Chrome with real input. 500 selections in a burst build nothing, add no entry, and stay below the browser's limit.
+
+---
+
 ## `nativeview-http` on Apple: background transfers that outlive the app
 
 - **Background transfers survive the end of the process (`packages/modules/http/apple/Sources/NativeViewHttpDirect/Transfers/`)**: the system went on before, but the next run of the app had forgotten the transfers and lost their files. Each now has a record in private storage. A session with the same `backgroundSessionId` lists it, joins it with the system's task, checks and moves the file, and reports what ended meanwhile. `ackBackgroundSession` forgets what has ended. Checked on macOS with killed processes and on an iOS Simulator, where the system woke the terminated app.
@@ -61,6 +83,8 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **`Scroll::requested_scroll_held_seq`**: a scroll request can be kept while the content is too short for it. The container follows the content as it grows until the offset is reached, the user scrolls, or another request is made. `ScrollProps` restores offsets this way. Before, a list whose data was still loading was scrolled once, to the end of what was there. Layout does this for all native hosts, the web backend in the browser (`wasm/held_scroll.rs`).
 - **`ScrollMemory` (`nativeview-view`)**: captures the offsets of all containers below a scope and gives them back later. Containers that mount later claim theirs.
 - **State of conditional views is found again**: `Show`, `Match`, `view!` conditions, `LazyView`, and `ErrorBoundary` give their branch a fixed place in the scope tree (`ChildPlace`). Before, a page that first showed a spinner lost the state and offset of its content when it was rebuilt with the data already there. `create_keyed_child_scope` does the same for children with a key.
+
+---
 
 ## Suggestions, origin of text, and copies in the block editor
 

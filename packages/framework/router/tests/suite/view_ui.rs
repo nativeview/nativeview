@@ -1,6 +1,6 @@
 //! Integration tests for `nativeview-router` `view_ui` (`--features view`):
 //! stack push/pop/replace, tabs, modals, deep links, guards, reactive hooks (`use_route`,
-//! `use_params`, `use_query`), browser history rehydration (`use_local_from` + `StateSlab`),
+//! `use_params`, `use_url_state`), browser history rehydration (`use_local_from` + `StateSlab`),
 //! `Link` press dispatch, and clean scope disposal (`on_cleanup`).
 
 use std::cell::Cell;
@@ -121,7 +121,10 @@ fn view_router_stack_push_pop_replace_link_params_query_and_modal_isolation() {
                 ViewRoute::Issue { id, .. } => Some(*id),
                 _ => None,
             });
-            let query = use_query::<ViewRoute>();
+            let tab = use_url_state(|r: &mut ViewRoute| match r {
+                ViewRoute::Issue { tab, .. } => Some(tab),
+                _ => None,
+            });
             let route = use_route::<ViewRoute>();
             Node::new()
                 .child(Text(move || {
@@ -129,7 +132,7 @@ fn view_router_stack_push_pop_replace_link_params_query_and_modal_isolation() {
                         "HOOK:route={}|param={:?}|tab={:?}",
                         route.get().to_path(),
                         issue_id.get(),
-                        query.get().get("tab").map(str::to_owned),
+                        tab.get(),
                     )
                 }))
                 .child(Outlet::new())

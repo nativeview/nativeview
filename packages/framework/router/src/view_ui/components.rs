@@ -24,12 +24,12 @@ use crate::web::{HistoryBackend, WebHistoryAdapter};
 
 use super::driver::BoxedGuard;
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
-use super::mount::install_popstate_drain_hook;
+use super::mount::{install_popstate_drain_hook, keep_scroll_in_session};
 use super::mount::{
     apply_history_initial_or_restored, apply_initial_or_restored, mount_router_subtree,
     SubtreeMount,
 };
-use super::retention::RetentionPolicy;
+use super::retention::{screen_builders, RetentionPolicy, ScreenBoundaries};
 use super::{
     Navigator, RouteRenderer, SharedDriver, SharedTabDriver, TabNavigator, WebHistoryNavDriver,
 };
@@ -53,6 +53,7 @@ pub struct RouterProvider<R: Routable> {
     render: RouteRenderer<R>,
     render_modal: Option<RouteRenderer<R>>,
     retention: RetentionPolicy,
+    boundaries: ScreenBoundaries,
     system_back: bool,
     edge_swipe: Option<EdgeSwipeConfig>,
     #[cfg(feature = "devtools")]
@@ -81,6 +82,7 @@ impl<R: Routable> RouterProvider<R> {
             render: RouteRenderer::new(render),
             render_modal: None,
             retention: RetentionPolicy::default_for_router(),
+            boundaries: ScreenBoundaries::default(),
             system_back: true,
             edge_swipe: None,
             #[cfg(feature = "devtools")]
@@ -140,6 +142,7 @@ impl<R: Routable> RouterProvider<R> {
 
         self.history_hook = Some(Box::new(move |router_scope, nav, _driver| {
             if let Some(concrete) = shared_driver_slot.borrow().as_ref() {
+                keep_scroll_in_session(nav.scroll());
                 let (pending, waker) = install_popstate_drain_hook(router_scope, nav);
                 if let Err(err) = concrete
                     .borrow_mut()
@@ -176,6 +179,8 @@ impl<R: Routable> RouterProvider<R> {
     }
 
     deep_link_builders!();
+
+    screen_builders!();
 
     /// Configures the modal overlay renderer consumed by [`ModalHost`].
     pub fn with_modal<MV: View + 'static>(
@@ -251,7 +256,6 @@ impl<R: Routable> View for RouterProvider<R> {
             // Empty sentinel distinguishes cold load (`""`) from a real `StateSlab` snapshot value
             // (e.g. `"/"` when the snapshot restored `Home` while the browser URL is `/other`).
             let route_uri: Signal<FlatStr> = Signal::new_in_scope(router_scope, String::new());
-            let rev: Signal<u64> = Signal::new_in_scope(router_scope, 0);
 
             let mut router_state = self.router_state;
             for g in self.guards {
@@ -268,24 +272,16 @@ impl<R: Routable> View for RouterProvider<R> {
                 }
             });
 
-            // Sync `route_uri` with the final post-guard / post-history initial route.
             let shared_driver = driver.with_untracked(Rc::clone);
-            let actual_uri = shared_driver.borrow().current_route().to_path();
-            let _ = route_uri.set_str(&actual_uri);
-
-            let nav = Navigator {
-                driver,
-                rev,
-                route_uri,
-            };
+            // Navigation contexts exist before the first drain, so `on_notification_event` hooks
+            // can use `use_router()`; the subtree mounts after it and renders the linked route.
+            let links = self.deep_links.config.clone();
+            let nav = Navigator::provide_in_scope(router_scope, driver, route_uri, links);
 
             if let Some(hook) = self.history_hook {
                 hook(router_scope, nav, &shared_driver);
             }
 
-            // Navigation contexts exist before the first drain, so `on_notification_event` hooks
-            // can use `use_router()`; the subtree mounts after it and renders the linked route.
-            provide_context_in_scope(router_scope, nav);
             self.deep_links.install(move |route| {
                 let _ = nav.apply_deep_link(route);
             });
@@ -316,6 +312,7 @@ impl<R: Routable> View for RouterProvider<R> {
                     render: self.render,
                     render_modal: self.render_modal,
                     retention: self.retention,
+                    boundaries: self.boundaries,
                     system_back: self.system_back,
                     edge_swipe: self.edge_swipe,
                     child: self.child,
@@ -337,6 +334,7 @@ pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
     render: RouteRenderer<R>,
     render_modal: Option<RouteRenderer<R>>,
     retention: RetentionPolicy,
+    boundaries: ScreenBoundaries,
     system_back: bool,
     edge_swipe: Option<EdgeSwipeConfig>,
     #[cfg(feature = "devtools")]
@@ -369,6 +367,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
             render: RouteRenderer::new(render),
             render_modal: None,
             retention: RetentionPolicy::default_for_tabs(),
+            boundaries: ScreenBoundaries::default(),
             system_back: true,
             edge_swipe: None,
             #[cfg(feature = "devtools")]
@@ -394,6 +393,8 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
     }
 
     deep_link_builders!();
+
+    screen_builders!();
 
     /// Configures the modal overlay renderer consumed by [`ModalHost`].
     pub fn with_modal<MV: View + 'static>(
@@ -465,7 +466,6 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
         in_scope(router_scope, || {
             let route_uri: Signal<FlatStr> = Signal::new_in_scope(router_scope, String::new());
             let active_tab_index: Signal<u32> = Signal::new_in_scope(router_scope, u32::MAX);
-            let rev: Signal<u64> = Signal::new_in_scope(router_scope, 0);
 
             let mut tab_state = self.tab_state;
             for g in self.guards {
@@ -505,34 +505,16 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                 });
 
             let shared_tab = tab_state_sig.with_untracked(Rc::clone);
-            let (actual_uri, actual_tab_idx) = {
-                let borrowed = shared_tab.borrow();
-                (
-                    borrowed.current_route().to_path(),
-                    borrowed.active_tab_index() as u32,
-                )
-            };
-            let _ = route_uri.set_str(&actual_uri);
-            active_tab_index.set(actual_tab_idx);
+            active_tab_index.set(shared_tab.borrow().active_tab_index() as u32);
 
             let driver_sig: LocalSignal<SharedDriver<R>> = LocalSignal::new_in_scope(
                 router_scope,
                 Rc::new(RefCell::new(SharedTabDriver(Rc::clone(&shared_tab)))) as SharedDriver<R>,
             );
 
-            let nav = Navigator {
-                driver: driver_sig,
-                rev,
-                route_uri,
-            };
-            let tab_nav = TabNavigator {
-                state: tab_state_sig,
-                rev,
-                route_uri,
-                active_tab_index,
-            };
-
-            provide_context_in_scope(router_scope, nav);
+            let links = self.deep_links.config.clone();
+            let nav = Navigator::provide_in_scope(router_scope, driver_sig, route_uri, links);
+            let tab_nav = TabNavigator { nav, state: tab_state_sig, active_tab_index };
             provide_context_in_scope(router_scope, tab_nav);
             self.deep_links.install(move |route| {
                 let _ = tab_nav.apply_deep_link(route);
@@ -557,6 +539,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                     render: self.render,
                     render_modal: self.render_modal,
                     retention: self.retention,
+                    boundaries: self.boundaries,
                     system_back: self.system_back,
                     edge_swipe: self.edge_swipe,
                     child: self.child,

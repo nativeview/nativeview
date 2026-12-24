@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 #[cfg(feature = "devtools")]
 use crate::devtools::{RouterEventKind, RouterEventLog};
-use crate::guard::{guard_fn, GuardChain, GuardDecision, NavigationContext, NavigationGuard};
+use crate::guard::{guard_fn, GuardChain, GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
 use crate::stack::{NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState};
 
@@ -145,16 +145,32 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
     }
 
     /// Registers a synchronous [`NavigationGuard`] shared across all tabs and modals.
-    pub fn add_guard(&mut self, guard: impl NavigationGuard<R> + 'static) {
-        self.guards.add(guard);
+    pub fn add_guard(&mut self, guard: impl NavigationGuard<R> + 'static) -> GuardId {
+        self.guards.add(guard)
     }
 
     /// Registers a synchronous closure guard shared across all tabs and modals.
-    pub fn add_guard_fn<F>(&mut self, f: F)
+    pub fn add_guard_fn<F>(&mut self, f: F) -> GuardId
     where
         F: Fn(&NavigationContext<'_, R>) -> GuardDecision<R> + Send + Sync + 'static,
     {
-        self.guards.add(guard_fn(f));
+        self.guards.add(guard_fn(f))
+    }
+
+    /// Removes a guard. Returns whether it was registered.
+    pub fn remove_guard(&mut self, id: GuardId) -> bool {
+        self.guards.remove(id)
+    }
+
+    /// The route shown after switching to tab `index`: its current one, or its root when the tab is
+    /// active already.
+    pub(crate) fn route_after_switch(&self, index: usize) -> Option<R> {
+        let stack = &self.tabs.get(index)?.stack;
+        Some(if index == self.active_index {
+            stack.entries()[0].route.clone()
+        } else {
+            stack.current_route().clone()
+        })
     }
 
     /// Returns a reference to the shared guard chain.
@@ -246,11 +262,11 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         self.active_stack().previous_entry()
     }
 
-    /// Returns the current top `entry_id` for every registered tab (used by `KeepTabs` retention).
-    pub fn tab_current_entry_ids(&self) -> Vec<u64> {
+    /// Returns the outermost view of every tab's current entry (used by `KeepTabs` retention).
+    pub fn tab_current_views(&self) -> Vec<u64> {
         self.tabs
             .iter()
-            .map(|t| t.stack.current().entry_id)
+            .map(|t| t.stack.current().views[0])
             .collect()
     }
 
@@ -301,6 +317,7 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
             action: NavigationAction::Snapshot,
             entry_id: top.entry_id,
             route: top.route.clone(),
+            views: top.views.clone(),
             stack_depth: self.depth() as u32,
             can_go_back: self.can_go_back(),
             can_go_forward: self.can_go_forward(),
@@ -396,6 +413,7 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
             action: NavigationAction::SwitchTab,
             entry_id: current.entry_id,
             route: current.route.clone(),
+            views: current.views.clone(),
             stack_depth: self.depth() as u32,
             can_go_back: self.can_go_back(),
             can_go_forward: self.can_go_forward(),
@@ -512,10 +530,7 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         self.next_entry_id = self.next_entry_id.saturating_add(1);
         #[cfg(feature = "devtools")]
         let to_path = resolved.to_path();
-        self.modals.push(RouteEntry {
-            entry_id,
-            route: resolved,
-        });
+        self.modals.push(RouteEntry::following(entry_id, resolved, None));
         #[cfg(feature = "devtools")]
         self.event_log.record(
             RouterEventKind::ModalPush,
@@ -528,6 +543,7 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
             action: NavigationAction::OpenModal,
             entry_id: top.entry_id,
             route: top.route.clone(),
+            views: top.views.clone(),
             stack_depth: self.depth() as u32,
             can_go_back: self.can_go_back(),
             can_go_forward: self.can_go_forward(),
@@ -561,6 +577,7 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
             action: NavigationAction::DismissModal,
             entry_id: exposed.entry_id,
             route: exposed.route.clone(),
+            views: exposed.views.clone(),
             stack_depth: self.depth() as u32,
             can_go_back: self.can_go_back(),
             can_go_forward: self.can_go_forward(),

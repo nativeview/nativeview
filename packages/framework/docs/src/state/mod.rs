@@ -2,6 +2,7 @@
 
 mod api_helpers;
 mod disclosure;
+mod history;
 mod language;
 mod nav_helpers;
 mod remote_pages;
@@ -315,54 +316,6 @@ impl DocsAppState {
     pub fn navigate(&mut self, route: DocsRoute) {
         self.push_history_entry(&route);
         self.navigate_inner(route, PageScroll::Top);
-    }
-
-    /// Key of the active history entry (`nativeview_router::RouteEntry::entry_id`).
-    #[inline]
-    pub fn history_entry(&self) -> u64 {
-        self.router.current().entry_id
-    }
-
-    /// Back / Forward to history entry `entry` showing `route` (and optional `#anchor`): moves
-    /// `self.router` to the matching `entry_id` so `DocsShell`'s scoped `StateSlab` boundary
-    /// restores the entry's `ScrollProps` offset and state automatically.
-    pub fn restore_history_entry(
-        &mut self,
-        route: DocsRoute,
-        entry: Option<u64>,
-        anchor: Option<String>,
-    ) {
-        let matched = entry.and_then(|key| {
-            self.router
-                .entries()
-                .iter()
-                .position(|e| e.entry_id == key)
-        });
-        if let Some(idx) = matched {
-            let delta = idx as isize - self.router.cursor() as isize;
-            if delta != 0 {
-                let _ = self.router.go(delta);
-            }
-            let target = self.router.current_route().clone();
-            if target != self.active_route {
-                self.navigate_inner(target, PageScroll::Keep);
-            }
-            return;
-        }
-        // Unstamped / external entry (e.g. native `#fragment` navigation): open a fresh entry.
-        let _ = self.router.push(route.clone());
-        let scroll = if anchor.is_some() {
-            PageScroll::Keep
-        } else {
-            PageScroll::Top
-        };
-        if route != self.active_route {
-            self.navigate_inner(route, scroll);
-        } else if anchor.is_none() {
-            self.scroll_spy.request_scroll(0.0);
-            self.refresh_scroll_spy_anchor();
-        }
-        self.jump_to(anchor);
     }
 
     /// A route change opens a new history entry; re-navigating to the active route stays in it.

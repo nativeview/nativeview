@@ -4,7 +4,7 @@ use std::fmt::Debug;
 
 use nativeview_view::KeepAlive;
 
-use crate::query::{percent_decode, percent_encode_into, QueryParams};
+use crate::query::{percent_decode, percent_encode_into, split_uri, QueryParams};
 
 /// Implemented by route enums to bidirectionally convert between typed Rust variants and URI paths.
 pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
@@ -36,6 +36,20 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
     /// Returns `None` for routes that stay in the Primary bundle.
     fn split_chunk_id(&self) -> Option<&'static str> {
         None
+    }
+
+    /// Number of nested views this route shows: `1`, plus the levels of a `#[nest]` field.
+    fn levels(&self) -> usize {
+        1
+    }
+
+    /// Number of leading levels at which `self` and `other` show the same view.
+    ///
+    /// The path identifies a view; query parameters and the fragment are its state. A level stays
+    /// mounted while it is shared, so `/projects/7/a?sel=1` and `/projects/7/a?sel=2` share every
+    /// level and only readers of `sel` update.
+    fn shared_levels(&self, other: &Self) -> usize {
+        __private::shares_path(self, other)
     }
 
     /// Convenience helper parsing a full relative URI (`"/issues/42?tab=comments#top"`).
@@ -92,9 +106,16 @@ pub mod __private {
     #[derive(Debug, Default)]
     pub struct RouteMatch {
         params: Vec<(&'static str, String)>,
+        rest: String,
     }
 
     impl RouteMatch {
+        /// Undecoded path below the pattern's trailing `*wildcard`, for a nested route.
+        #[inline]
+        pub fn rest(&self) -> &str {
+            &self.rest
+        }
+
         #[inline]
         pub fn get(&self, name: &str) -> Option<&str> {
             self.params
@@ -110,7 +131,8 @@ pub mod __private {
     }
 
     /// Matches `pattern` (supporting static segments, `:param`, and trailing `*wildcard`) against
-    /// `path`, performing strict RFC 3986 percent-decoding on every segment.
+    /// `path`, performing strict RFC 3986 percent-decoding on every segment. A wildcard with nothing
+    /// left to match has no value.
     pub fn match_route_pattern(pattern: &'static str, path: &str) -> Option<RouteMatch> {
         let pat_body = strip_normalized_bounds(pattern)?;
         let path_body = strip_normalized_bounds(path)?;
@@ -129,7 +151,7 @@ pub mod __private {
                     if path_iter.as_mut().and_then(Iterator::next).is_some() {
                         return None;
                     }
-                    return Some(RouteMatch { params });
+                    return Some(RouteMatch { params, rest: String::new() });
                 }
                 Some(pseg) if pseg.starts_with('*') => {
                     if pat_iter.as_mut().and_then(Iterator::next).is_some() {
@@ -139,17 +161,20 @@ pub mod __private {
                     if name.is_empty() {
                         return None;
                     }
-                    let first = path_iter.as_mut().and_then(Iterator::next)?;
-                    let mut joined = percent_decode(first).ok()?.into_owned();
-                    if let Some(iter) = path_iter.as_mut() {
-                        for seg in iter {
+                    let mut rest = String::from("/");
+                    let mut joined = String::new();
+                    for seg in path_iter.into_iter().flatten() {
+                        if rest.len() > 1 {
+                            rest.push('/');
                             joined.push('/');
-                            let decoded = percent_decode(seg).ok()?;
-                            joined.push_str(&decoded);
                         }
+                        rest.push_str(seg);
+                        joined.push_str(&percent_decode(seg).ok()?);
                     }
-                    params.push((name, joined));
-                    return Some(RouteMatch { params });
+                    if !joined.is_empty() {
+                        params.push((name, joined));
+                    }
+                    return Some(RouteMatch { params, rest });
                 }
                 Some(pseg) if pseg.starts_with(':') => {
                     let name = &pseg[1..];
@@ -171,11 +196,31 @@ pub mod __private {
         }
     }
 
+    /// `1` when both routes have the same path, `0` otherwise.
+    pub fn shares_path<R: Routable>(a: &R, b: &R) -> usize {
+        usize::from(a == b || split_uri(&a.to_path()).path == split_uri(&b.to_path()).path)
+    }
+
+    /// Shared levels of two routes of the same variant with nested routes `an` and `bn`.
+    pub fn shared_nested_levels<R: Routable, N: Routable>(a: &R, an: &N, b: &R, bn: &N) -> usize {
+        fn own_path<'a>(full: &'a str, nested: &str) -> &'a str {
+            let full = split_uri(full).path;
+            let nested = split_uri(nested).path.trim_end_matches('/');
+            full.strip_suffix(nested).unwrap_or(full).trim_end_matches('/')
+        }
+        if own_path(&a.to_path(), &an.to_path()) == own_path(&b.to_path(), &bn.to_path()) {
+            1 + an.shared_levels(bn)
+        } else {
+            0
+        }
+    }
+
     /// Formats a route pattern with percent-encoded `:param` / `*wildcard` values and optional
-    /// query parameters + `#fragment`.
+    /// query parameters + `#fragment`. `rest` is the already encoded path of a nested route.
     pub fn format_route_pattern(
         pattern: &str,
         params: &[(&str, String)],
+        rest: &str,
         query: &QueryParams,
     ) -> String {
         let pat_body = strip_normalized_bounds(pattern).unwrap_or("");
@@ -186,16 +231,12 @@ pub mod __private {
             for seg in pat_body.split('/') {
                 if let Some(name) = seg.strip_prefix('*') {
                     if let Some((_, val)) = params.iter().find(|(k, _)| *k == name) {
-                        let trimmed = val.trim_matches('/');
-                        if trimmed.is_empty() {
+                        for part in val.split('/').filter(|p| !p.is_empty()) {
                             path.push('/');
-                        } else {
-                            for part in trimmed.split('/').filter(|p| !p.is_empty()) {
-                                path.push('/');
-                                percent_encode_into(part, &mut path);
-                            }
+                            percent_encode_into(part, &mut path);
                         }
                     }
+                    path.push_str(rest.trim_end_matches('/'));
                 } else if let Some(name) = seg.strip_prefix(':') {
                     path.push('/');
                     if let Some((_, val)) = params.iter().find(|(k, _)| *k == name) {
@@ -205,6 +246,9 @@ pub mod __private {
                     path.push('/');
                     path.push_str(seg);
                 }
+            }
+            if path.is_empty() {
+                path.push('/');
             }
         }
         query.append_to_path(&path)

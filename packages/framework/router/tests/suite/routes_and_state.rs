@@ -98,12 +98,10 @@ fn define_routes_static_typed_wildcard_query_fragment_roundtrip() {
         "//issues/42",
         "/issues//42",
         "/issues/not-a-number",
-        "/issues/42?p=bad-int",
         "/issues/42?tab=%ZZ",
         "/docs",
         "/docs/good/%2",
         "/search",
-        "/search?q=ok&limit=nope",
     ] {
         assert_eq!(AppRoute::parse_uri(invalid), None, "expected None for {invalid:?}");
     }

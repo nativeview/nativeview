@@ -35,6 +35,7 @@ use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
 use nativeview_mdx::{ApiIndex, CompiledPage, CompiledSite, NavManifest};
 use nativeview_interop::traits::reactive::use_trait_store;
 use nativeview_interop::traits::TextScale;
+use nativeview_router::HistoryMode;
 use nativeview_router::web::{BrowserHistoryBackend, HistoryBackend, WebHistoryAdapter};
 use nativeview_tables::TestIdExt;
 use nativeview_ui::ThemeMode;
@@ -248,12 +249,9 @@ impl DocsWebSession {
             self.last_route = route.clone();
             let parsed = DocsRoute::new(&route);
             if push_history
-                && let Some(entry_id) = self.host.state_handle().read_with(|s| s.history_entry())
+                && let Some(entry) = self.host.state_handle().read_with(|s| s.history().current().clone())
             {
-                let href = self.history.href_for(&parsed);
-                self.history
-                    .backend_mut()
-                    .push_state_with_entry_id(&href, entry_id);
+                self.history.record(HistoryMode::Push, &parsed, entry.entry_id, &entry.views);
             }
             sync_document_title(&route, &self.base_path, &self.host);
         }
@@ -341,18 +339,13 @@ impl DocsWebSession {
         let Some((route, anchor)) = self.history.initial_route_with_anchor() else {
             return Ok(());
         };
-        let entry = self.history.backend().current_entry_id();
-        let key = self.host.state_handle().write_with(|s| {
+        let entry = self.history.backend().current_state().map(|s| s.entry_id);
+        let reached = self.host.state_handle().write_with(|s| {
             s.restore_history_entry(route, entry, anchor);
-            s.history_entry()
+            s.history().current().clone()
         });
-        if entry.is_none()
-            && let Some(key) = key
-        {
-            let href = self.history.backend().current_href();
-            self.history
-                .backend_mut()
-                .replace_state_with_entry_id(&href, key);
+        if let Some(reached) = reached.filter(|r| entry != Some(r.entry_id)) {
+            self.history.identify_current(&reached);
         }
         self.render_next_frame()?;
         let _ = self.pump_async_work();
@@ -590,13 +583,11 @@ pub fn hydrate_docs_app(
         guard.sync_dom_scroll_spy_metrics().map_err(|e| JsValue::from_str(&e))?;
         guard.pump_events().map_err(|e| JsValue::from_str(&e))?;
         let _ = guard.pump_async_work();
-        if let Some(entry_id) = host.state_handle().read_with(|s| s.history_entry()) {
-            let href = guard.history.backend().current_href();
-            guard
-                .history
-                .backend_mut()
-                .replace_state_with_entry_id(&href, entry_id);
-        }
+        let history = &mut guard.history;
+        host.state_handle().write_with(|s| {
+            history.resume(s.history_mut());
+            history.identify_current(s.history().current());
+        });
     }
 
     // Honor any initial `#hash` fragment on deep-linked docs URLs via Rust's scroll-spy state.
