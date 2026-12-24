@@ -134,6 +134,16 @@ jobs:
         with:
           tool: cargo-nextest
 
+      # The Kotlin tests of the code generator compile against it (kotlinc has no dependency resolution).
+      - name: Fetch kotlinx-coroutines
+        if: contains(matrix.suites, 'workspace-e2e')
+        shell: bash
+        run: |
+          jar="$RUNNER_TEMP/kotlinx-coroutines-core-jvm-1.8.1.jar"
+          curl --fail --silent --show-error --location --retry 5 --output "$jar" \
+            https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.1/kotlinx-coroutines-core-jvm-1.8.1.jar
+          echo "NV_KOTLINX_COROUTINES_JAR=$jar" >> "$GITHUB_ENV"
+
       - name: Install lint tools
         if: contains(matrix.setup, 'lints')
         uses: taiki-e/install-action@v2

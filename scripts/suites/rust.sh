@@ -148,7 +148,7 @@ run_tests() {
     cargo test --locked --no-fail-fast "$@"
     return
   fi
-  cargo nextest run --locked --no-fail-fast --no-tests=pass ${CI:+--profile ci} "$@" || rc=1
+  with_display cargo nextest run --locked --no-fail-fast --no-tests=pass ${CI:+--profile ci} "$@" || rc=1
   cargo test --locked --no-fail-fast --doc "$@" || rc=1
   return "$rc"
 }

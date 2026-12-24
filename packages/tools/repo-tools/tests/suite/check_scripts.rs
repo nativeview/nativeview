@@ -338,7 +338,7 @@ fn attempt_reports_every_failed_step_and_fails_the_suite() {
 fn run_all_tests(broken: &str, args: &str) -> Run {
     let dir = tmp();
     let script = format!(
-        "set -euo pipefail; REPO_ROOT='{root}'; BUILD_ROOT='{build}'; unset CI; source '{root}/scripts/suites/rust.sh'\n\
+        "set -euo pipefail; REPO_ROOT='{root}'; BUILD_ROOT='{build}'; unset CI; source '{root}/scripts/suites/rust.sh'; with_display() {{ \"$@\"; }}\n\
          cargo() {{ [ \"$1 $2\" = 'nextest --version' ] && return 0; echo \"cargo $*\"; [ \"$1\" = build ] || return 0\n\
            local p; for p in {broken}; do echo \"error: could not compile \\`$p\\` (lib) due to 1 previous error\"; done\n\
            [ -z '{broken}' ]; }}\n\
