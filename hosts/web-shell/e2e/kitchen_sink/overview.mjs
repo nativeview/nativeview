@@ -41,8 +41,12 @@ export async function runOverviewSection({
 
   // Hover Primary button -> backgroundColor MUST change.
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: restBtn.cx, y: restBtn.cy, button: "none" });
-  await new Promise((r) => setTimeout(r, 80));
-  const hoverBg = await evalJs(cdp, `getComputedStyle(document.querySelector('[data-testid="ks-btn-primary"]')).backgroundColor`);
+  // The color changes with a transition; on a busy machine its first frame takes a while.
+  let hoverBg = restBtn.bg;
+  for (let i = 0; i < 40 && hoverBg === restBtn.bg; i++) {
+    await new Promise((r) => setTimeout(r, 80));
+    hoverBg = await evalJs(cdp, `getComputedStyle(document.querySelector('[data-testid="ks-btn-primary"]')).backgroundColor`);
+  }
   if (hoverBg === restBtn.bg) {
     throw new Error(`Expected :hover to change ks-btn-primary backgroundColor (${restBtn.bg} === ${hoverBg})`);
   }

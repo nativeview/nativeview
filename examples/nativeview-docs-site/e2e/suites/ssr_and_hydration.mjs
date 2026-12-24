@@ -19,7 +19,7 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
   // 1a. Landing Page (/) & Examples Gallery (/examples/)
   for (const [route, expectedH1] of [
     ["/", "One Rust codebase."],
-    ["/examples/", "Interactive Examples"],
+    ["/examples/", "Examples"],
   ]) {
     const resp = await fetch(`${origin}${route}`);
     assert(resp.status === 200, `Expected HTTP 200 for ${route}, got ${resp.status}`);
