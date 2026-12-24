@@ -76,6 +76,8 @@ pub fn build_host_swift(dir: &Path, extra: &[&str]) -> SwiftHost {
         let mut cmd = Command::new("swiftc");
         cmd.args(SWIFT_STRICT)
             .args(extra)
+            // One package, as in `Package.swift`: `NativeViewHostAbi` conforms C types to `NativeViewHost` protocols.
+            .args(["-package-name", "host_swift"])
             .args(["-parse-as-library", "-wmo", "-static", "-emit-library", "-module-name"])
             .arg(module)
             .arg("-emit-module-path")

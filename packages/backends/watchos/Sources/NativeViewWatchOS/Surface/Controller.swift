@@ -2,7 +2,6 @@ import CNvAbi
 import Foundation
 import NativeViewHost
 import NativeViewHostAbi
-import QuartzCore
 import SwiftUI
 
 /// Weak controller reference handed to runtime callbacks (`wake`, `intrinsic_size_invalidated`);
@@ -25,15 +24,6 @@ public struct NvSurfaceMeasurement: Equatable, Sendable {
     }
 }
 
-/// Result of `NvRuntimeSession.focusTraverse(current:direction:flags:)`.
-public struct NvFocusTraverseOutcome: Equatable, Sendable {
-    public let target: NodeId
-    public let flags: UInt32
-    public var isTrapped: Bool { (flags & UInt32(NV_FOCUS_TRAVERSE_OUT_TRAPPED)) != 0 }
-    public var didScroll: Bool { (flags & UInt32(NV_FOCUS_TRAVERSE_OUT_SCROLLED)) != 0 }
-    public var didWrap: Bool { (flags & UInt32(NV_FOCUS_TRAVERSE_OUT_WRAPPED)) != 0 }
-}
-
 // MARK: - Surface Controller (`libnv_runtime` surface + attached `nv_get_interface` app)
 
 /// One NV surface hosted by `libnv_runtime`: attaches an app (static, explicit, process image,
@@ -53,12 +43,13 @@ public final class NvSurfaceController: ObservableObject {
     /// Monotonically increments whenever the runtime fires `intrinsic_size_invalidated_callback`.
     @Published public private(set) var intrinsicSizeRevision: UInt64 = 0
 
-    public var onEvent: ((NvEvent) -> Void)?
+    /// Receives every event the app emits, in order, on the owner thread.
+    public var onEvent: ((BatchEvent) -> Void)?
 
-    /// `true` when `dispatchEvents` runs synchronously against an in-process / dylib app.
+    /// `true` when `dispatchBatch` runs synchronously against an in-process / dylib app.
     public var dispatchesSynchronously: Bool { !isPaired }
 
-    private var lastPropsValue: NvBinValue?
+    private var lastPropsValue: DynamicValue?
     private var lastDirectPropsEqual: ((Any) -> Bool)?
     var inboundBatch = EventBatchBuilder()
     var lastTick: CFTimeInterval = 0
@@ -260,7 +251,7 @@ public final class NvSurfaceController: ObservableObject {
     @discardableResult
     public func setDirectProps<P: NvDirectEncodable & Equatable>(_ props: P) -> Bool {
         if let eq = lastDirectPropsEqual, eq(props) { return false }
-        guard let changed = push({ try NvDirectPropsWriter.withEncodedProps(props, $0) }) else { return false }
+        guard let changed = push({ try session.setProps(props) }) else { return false }
         lastPropsValue = nil
         lastDirectPropsEqual = { ($0 as? P) == props }
         return changed
@@ -271,32 +262,26 @@ public final class NvSurfaceController: ObservableObject {
     public func setDirectProps<P: NvDirectEncodable>(_ props: P) -> Bool {
         lastPropsValue = nil
         lastDirectPropsEqual = nil
-        return push({ try NvDirectPropsWriter.withEncodedProps(props, $0) }) ?? false
+        return push { try session.setProps(props) } ?? false
     }
 
+    /// Dynamic props, a map: skipped when equal to the last push.
     @discardableResult
-    public func setProps(_ entries: [(String, NvBinValue)]) -> Bool {
-        let canonical = NvBinValue.map(entries)
-        guard lastPropsValue != canonical,
-              let changed = push({ try NvDirectPropsWriter.withEntries(entries, $0) })
-        else { return false }
-        lastPropsValue = canonical
+    public func setProps(_ props: DynamicValue) -> Bool {
+        guard lastPropsValue != props, let changed = push({ try session.setProps(props) }) else { return false }
+        lastPropsValue = props
         lastDirectPropsEqual = nil
         return changed
     }
 
     @discardableResult
     public func setProps(_ props: [String: Any]) -> Bool {
-        guard let entries = try? NvBinValue.canonicalEntries(from: props) else { return false }
-        return setProps(entries)
+        guard let value = try? DynamicValue(any: props) else { return false }
+        return setProps(value)
     }
 
-    private func push(
-        _ encode: ((UnsafePointer<NvMapEntry>?, UInt32) throws -> Bool) throws -> Bool
-    ) -> Bool? {
-        guard let changed = try? encode({ ptr, count in
-            try session.setProps(UnsafeBufferPointer(start: ptr, count: Int(count)))
-        }) else { return nil }
+    private func push(_ setProps: () throws -> Bool) -> Bool? {
+        guard let changed = try? setProps() else { return nil }
         pump()
         return changed
     }
@@ -320,45 +305,43 @@ public final class NvSurfaceController: ObservableObject {
     /// updates).
     lazy var scenePointers = NvScenePointerForwarder(self)
 
-    @discardableResult
-    public func dispatchEvents(_ events: [NvEvent]) -> Bool {
-        guard !events.isEmpty else { return false }
-        return sendInboundBatch { batch in for event in events { trackFocus(event); batch.push(event) }; return true }
-    }
-
-    @discardableResult
-    public func dispatchEvent(_ event: NvEvent) -> Bool { dispatchEvents([event]) }
-
-    /// Builds and dispatches one wire-ready `EventBatchBuilder` batch (for opt-in module table
-    /// events such as `pushTableEvent` / `pushTableEventText`) and pumps the runtime.
+    /// Dispatches the events `build` pushes as one batch and pumps the runtime; returns whether the
+    /// app requested a re-render. Pushed `focus` / `blur` events move ``focusedNodeId``.
     @discardableResult
     public func dispatchBatch(_ build: (inout EventBatchBuilder) -> Void) -> Bool {
         sendInboundBatch { batch in
             build(&batch)
             guard !batch.isEmpty else { return false }
             batch.withValidated { reader in
-                for i in 0 ..< reader.count {
-                    guard let rec = reader.record(at: i), let inter = rec.interaction else { continue }
-                    if inter == .focus { focusedNodeId = rec.node }
-                    else if inter == .blur, rec.node == focusedNodeId { focusedNodeId = 0 }
-                }
+                reader.forEach { _, record in trackFocus(record) }
             }
             return true
         }
     }
 
-    public func dispatchCommand(name: String, value: NvBinValue, nodeId: UInt32 = 1) {
-        _ = sendInboundBatch { (try? $0.pushCustomEvent(surfaceId: surfaceId, nodeId: nodeId, timestampUs: NvEvent.nowUs(), name: name, value: value)) != nil }
+    /// Dispatches one word event of the module table `table` on `node`, stamped now.
+    @discardableResult
+    public func dispatchTableEvent(_ table: Key64, _ event: UInt32, node: NodeId, p0: UInt32 = 0) -> Bool {
+        dispatchBatch {
+            $0.pushTableEvent(table: table, surface: surfaceId, node: node.raw, timestamp: EventRecord.nowUs(), event: event, p0: p0)
+        }
+    }
+
+    /// Dispatches the custom event `name` with `value` as its data.
+    public func dispatchCommand(name: String, value: DynamicValue, nodeId: UInt32 = NodeId.root.raw) {
+        dispatchBatch {
+            $0.pushCustom(surface: surfaceId, node: nodeId, timestamp: EventRecord.nowUs(), name: name, data: value.bytes)
+        }
     }
 
     public func dispatchCommand(name: String, args: [String: Any] = [:]) {
-        if let entries = try? NvBinValue.canonicalEntries(from: args) { dispatchCommand(name: name, value: .map(entries)) }
+        if let value = try? DynamicValue(any: args) { dispatchCommand(name: name, value: value) }
     }
 
     @discardableResult
     public func dispatchClose(_ ids: [NodeId], timestampUs: UInt64? = nil) -> Bool {
         guard !ids.isEmpty else { return false }
-        let ts = timestampUs ?? NvEvent.nowUs()
+        let ts = timestampUs ?? EventRecord.nowUs()
         return dispatchBatch { batch in
             for id in ids {
                 batch.pushCustom(surface: surfaceId, node: id.raw, timestamp: ts, name: "close", data: EmptyCollection<UInt8>(), flags: .noBubble)

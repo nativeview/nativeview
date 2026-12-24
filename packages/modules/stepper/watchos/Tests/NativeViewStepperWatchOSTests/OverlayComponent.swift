@@ -2,6 +2,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewStepperApple
 import NativeViewWatchOS
 import NativeViewWatchOSTestSupport
@@ -88,16 +89,16 @@ final class NvStepperOverlayComponentTests: XCTestCase {
         v0.dispatchStep(5) // unchanged -> suppressed
         NvSwiftUIStepperView(descriptor: steppers[2], controller: controller).dispatchStep(4)
 
-        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
+        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.table == NvStepperTables.Stepper.key }
         XCTAssertEqual(emitted.count, 2)
         if emitted.count == 2 {
-            XCTAssertEqual(emitted[0].nodeId, st.raw)
-            XCTAssertEqual(emitted[0].payload, .tableWords(
+            XCTAssertEqual(emitted[0].record.node, st.raw)
+            XCTAssertEqual(emitted[0].record.tableWords, NvTableWords(
                 table: NvStepperTables.Stepper.key,
                 event: NvStepperTables.Stepper.Event.change.rawValue,
                 p0: Float(6).bitPattern
             ))
-            XCTAssertEqual(emitted[1].payload, .tableWords(
+            XCTAssertEqual(emitted[1].record.tableWords, NvTableWords(
                 table: NvStepperTables.Stepper.key,
                 event: NvStepperTables.Stepper.Event.commit.rawValue,
                 p0: Float(6).bitPattern

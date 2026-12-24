@@ -5,6 +5,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSliderApple
 import NativeViewWatchOS
 import SwiftUI
@@ -86,17 +87,7 @@ internal struct NvSwiftUISliderView: View {
         guard !descriptor.isDisabled, descriptor.hasValidSpan else { return }
         let quantized = descriptor.model.quantize(rawValue)
         interaction.lastInteractedValue = quantized
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: NvEvent.nowUs(),
-            kind: .tableEvent,
-            payload: .tableWords(
-                table: NvSliderTables.Slider.key,
-                event: event.rawValue,
-                p0: quantized.bitPattern
-            )
-        ))
+        controller.dispatchTableEvent(NvSliderTables.Slider.key, event.rawValue, node: descriptor.id, p0: quantized.bitPattern)
     }
 
     @MainActor
@@ -133,17 +124,7 @@ internal struct NvSwiftUISliderView: View {
             return
         }
         interaction.lastStretch = canonical
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: NvEvent.nowUs(),
-            kind: .tableEvent,
-            payload: .tableWords(
-                table: NvSliderTables.Slider.key,
-                event: NvSliderTables.Slider.Event.stretch.rawValue,
-                p0: canonical.bitPattern
-            )
-        ))
+        controller.dispatchTableEvent(NvSliderTables.Slider.key, NvSliderTables.Slider.Event.stretch.rawValue, node: descriptor.id, p0: canonical.bitPattern)
     }
 
     @MainActor

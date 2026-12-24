@@ -5,8 +5,9 @@ let package = Package(
     name: "NativeViewWatchOS",
     platforms: [
         .watchOS(.v9),
-        // Kept ONLY so `swift test` runs on macOS host; all rendering is pure SwiftUI/watchOS.
-        .macOS(.v13),
+        // Rendering is pure SwiftUI for watchOS. macOS runs `swift test`; the module leaves and the
+        // standard pack build for the other platforms too, with the floors of `host-swift`.
+        .macOS(.v13), .iOS(.v16), .tvOS(.v16), .visionOS(.v1),
     ],
     products: [
         .library(

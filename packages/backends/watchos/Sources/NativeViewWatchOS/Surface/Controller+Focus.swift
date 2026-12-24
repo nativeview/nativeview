@@ -6,10 +6,10 @@ import NativeViewHost
 // MARK: - Focus, Close-Request Forwarding & Top-Layer Focus Restore
 
 extension NvSurfaceController {
-    func trackFocus(_ event: NvEvent) {
-        switch event.kind {
-        case .focus: focusedNodeId = event.nodeId
-        case .blur where event.nodeId == focusedNodeId: focusedNodeId = 0
+    func trackFocus(_ record: EventRecord) {
+        switch record.interaction {
+        case .focus: focusedNodeId = record.node
+        case .blur where record.node == focusedNodeId: focusedNodeId = 0
         default: break
         }
     }
@@ -19,11 +19,11 @@ extension NvSurfaceController {
         let prev = focusedNodeId
         guard next != prev else { return }
         focusedNodeId = next
-        let ts = NvEvent.nowUs()
-        var evs: [NvEvent] = []
-        if prev != 0 { evs.append(NvEvent(surfaceId: surfaceId, nodeId: prev, timestampUs: ts, kind: .blur)) }
-        if next != 0 { evs.append(NvEvent(surfaceId: surfaceId, nodeId: next, timestampUs: ts, kind: .focus)) }
-        dispatchEvents(evs)
+        let ts = EventRecord.nowUs()
+        dispatchBatch { batch in
+            if prev != 0 { batch.pushBlur(surface: surfaceId, node: prev, timestamp: ts) }
+            if next != 0 { batch.pushFocus(surface: surfaceId, node: next, timestamp: ts) }
+        }
     }
 
     /// Moves focus for a primary press at canvas-local `point` via `hit_test_painted` and
@@ -85,10 +85,10 @@ extension NvSurfaceController {
             consumed = up.consumed
         }
         let target = focusedNodeId != 0 ? focusedNodeId : NodeId.root.raw
-        let modifiers = isRepeat ? UInt8(truncatingIfNeeded: EventFlags.modRepeat.rawValue) : 0
-        dispatchEvent(NvEvent(
-            surfaceId: surfaceId, nodeId: target, timestampUs: NvEvent.nowUs(),
-            kind: down ? .keyDown : .keyUp, payload: .key(key: key, modifiers: modifiers)))
+        dispatchBatch {
+            $0.pushKey(surface: surfaceId, node: target, timestamp: EventRecord.nowUs(),
+                       event: down ? .keyDown : .keyUp, key: key, flags: isRepeat ? .modRepeat : [])
+        }
         return consumed
     }
 
@@ -107,12 +107,10 @@ extension NvSurfaceController {
     }
 
     /// Dispatches one tvOS Siri Remote command targeting the live focused node (or root).
-    public func dispatchTvRemoteCommand(_ command: NvTvRemoteCommand, timestampUs: UInt64 = NvEvent.nowUs()) {
-        dispatchEvent(command.makeKeyDownEvent(
-            surfaceId: surfaceId,
-            nodeId: tvRemoteTargetNodeId,
-            timestampUs: timestampUs
-        ))
+    public func dispatchTvRemoteCommand(_ command: NvTvRemoteCommand, timestampUs: UInt64 = EventRecord.nowUs()) {
+        dispatchBatch {
+            $0.pushKeyDown(surface: surfaceId, node: tvRemoteTargetNodeId, timestamp: timestampUs, key: command.keyName)
+        }
     }
 
     /// Advances focus in `direction` (`NV_FOCUS_DIR_*`) through the runtime's unified

@@ -109,6 +109,20 @@ final class NvTransformPaintTests: XCTestCase {
         }
     }
 
+    #if canImport(AppKit)
+    func testProjectionTransformMatchesCoreAnimation() {
+        let mat = NvMat4.perspectiveAbout(400, cx: 30, cy: 20) * .rotateY(35) * .rotateX(-20) * .translation(3, 5, 7) * .scale(2, 0.5)
+        let m = mat.m
+        let ca = CATransform3D(
+            m11: CGFloat(m.0), m12: CGFloat(m.1), m13: CGFloat(m.2), m14: CGFloat(m.3),
+            m21: CGFloat(m.4), m22: CGFloat(m.5), m23: CGFloat(m.6), m24: CGFloat(m.7),
+            m31: CGFloat(m.8), m32: CGFloat(m.9), m33: CGFloat(m.10), m34: CGFloat(m.11),
+            m41: CGFloat(m.12), m42: CGFloat(m.13), m43: CGFloat(m.14), m44: CGFloat(m.15))
+        XCTAssertNotEqual(m.3, 0, "the sample has perspective")
+        XCTAssertEqual(NvSceneRenderer.projectionTransform(of: mat), ProjectionTransform(ca))
+    }
+    #endif
+
     @MainActor
     func test3DCardFlipPerspectiveAndBackfaceCulling() throws {
         func render(angle: Float) throws -> (red: Int, blue: Int, leftH: Int, rightH: Int) {

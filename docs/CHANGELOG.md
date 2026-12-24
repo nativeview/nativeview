@@ -4,6 +4,22 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## One Swift Host Runtime
+
+The watchOS backend carried its own copy of the Swift host runtime. It now uses `packages/core/host-swift`, like every other Swift host, and holds only SwiftUI rendering.
+
+- **Shared now (`packages/core/host-swift`)**: `NvRuntimeSession`, `NvStaticInterfaceTable`, `NvInterfaceResolver`, typed props (`NvDirectEncodable`), and leaf measuring moved into `NativeViewHostAbi`. `DynamicValue(any:)` converts untyped Swift values for both the watchOS and the UIKit / AppKit backend. `BatchEvent` is an event an `onEvent` handler can keep.
+- **Removed**: `NvBinValue`, `NvBinValueView`, `NvDirectArena`, `NvDirectPropsWriter`, `NvEvent`, `NvGestureDisposition`, and `NvChannelClient`. Use `DynamicValue`, `BinReader` / `BinWriter`, `NvValueTree`, `BatchEvent`, and `controller.dispatchBatch { … }`. `NvChannelClient` never reached the app's channel bus; `NvRuntimeSession.publishHostChannel` does.
+- **Props**: in `NativeViewApple`, `NSNumber(value: 1)` no longer becomes `true`, integers over `Int64.max` no longer crash, and `Int16`, `UInt32`, `CGFloat` and similar values are no longer sent as `null`. In both backends a `nil` value is `null`, a value without an encoding rejects the whole push, and `[UInt8]` is bytes, as in typed props. `NvDirectPropsBuilder` has one `write`, which throws and also takes arrays.
+- **32-bit watches (`arm64_32`)**: every event sent to the app crashed it, because a limit was converted to a 32-bit `Int`. A tick delay over 24 days did too.
+- **Renamed or retyped**: `NvRuntimeSession.scroll(_:by:)` is `scroll(_:dx:dy:)`, and `NvDefaultRuntimeTransport.ensureAttached` takes no `api:`. `nvTvRemoteControls` reports an `NvTvRemoteCommand` through `onCommand:` instead of an event, without `surfaceId:` and `resolveNodeId:`. Exported SwiftUI views use `[UInt8]`, `ModStatus` and `DynamicValue` where they had `Data`, `Int32` and `NvBinValue`.
+- **Events**: `onEvent` receives every event the app emits. Events the old decoder did not recognize, such as binary table events, used to be dropped.
+- **SwiftUI export (`nv codegen export --target swiftui`)**: generated views compile against the real host packages. They used to call functions that did not exist.
+- **Fixed**: `packages/backends/watchos` and every package that uses it did not build with SwiftPM (missing header path in `packages/backends/apple/Package.swift`), and `packages/modules/lottie` depended on a deleted package.
+- **watchOS builds**: the backend, its module leaves and `packages/packs/standard-swift` compile for watchOS devices (`arm64_32` included) and the watchOS Simulator. They only built for macOS before: the renderer used `CATransform3D`, a context-menu preview needed watchOS 10, and generated policy colors overflowed a 32-bit `Int` (they are `Int64` now).
+
+---
+
 ## Virtualized Views: `RowContent` and `ScrollEdge`
 
 - **`RowContent` replaces `LifecycleMode`, `RecycleMode`, and `ContentRebind`** on `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, and `DataGrid`. `Exact` mounts every row in the frame that scrolls to it, `Stale` keeps a slot's old row until a frame has time for the new one, and `Placeholder` shows the view's `render_placeholder` instead. The default is `Stale` on the web and `Exact` elsewhere. Slots are always reused; a view that updates in place uses `render_recycled_item`.

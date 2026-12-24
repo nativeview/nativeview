@@ -166,10 +166,10 @@ final class NvToggleOverlayComponentTests: XCTestCase {
         d.dispatchedBatches.removeAll()
         NvSwiftUIToggleView(descriptor: descs[0], controller: controller).dispatchPressIfEnabled()
         NvSwiftUIToggleView(descriptor: descs[1], controller: controller).dispatchPressIfEnabled()
-        let presses = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }
+        let presses = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.interaction == .press }
         XCTAssertEqual(presses.count, 1)
-        XCTAssertEqual(presses[0].nodeId, enabledOn.raw)
-        XCTAssertEqual(presses[0].payload, .point(x: 30, y: 20))
+        XCTAssertEqual(presses[0].record.node, enabledOn.raw)
+        XCTAssertEqual([presses[0].record.x, presses[0].record.y], [30, 20])
 
         // Verify SwiftUI view renders cleanly for both empty-label and labeled toggles.
         for desc in descs {

@@ -40,7 +40,7 @@ private func reencode(_ v: NvValue, into w: inout BinWriter) throws {
     }
 }
 
-private func reencoded(_ v: NvValue) throws -> [UInt8] {
+func reencoded(_ v: NvValue) throws -> [UInt8] {
     var w = BinWriter()
     try reencode(v, into: &w)
     return w.bytes

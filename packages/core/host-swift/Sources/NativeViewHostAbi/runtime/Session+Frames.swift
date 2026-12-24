@@ -1,8 +1,8 @@
+/// `NvRuntimeSession` frames, input, sizing, frame-0 boot, and host services.
+
 import CNvAbi
-import CoreGraphics
 import Foundation
 import NativeViewHost
-import NativeViewHostAbi
 
 extension NvRuntimeSession {
     /// Renders, reconciles, lays out, and publishes; `true` when a new scene was published.
@@ -89,36 +89,19 @@ extension NvRuntimeSession {
         return out
     }
 
-    public func setIntrinsicSizeInvalidatedHandler(_ handler: (@Sendable () -> Void)?) throws {
-        let next = handler.map { Unmanaged.passRetained(WakeBox($0)) }
-        let status = next == nil
-            ? api.pointee.set_intrinsic_size_invalidated_callback(handle, nil, nil)
-            : api.pointee.set_intrinsic_size_invalidated_callback(handle, { ctx in
-                guard let ctx else { return }
-                Unmanaged<WakeBox>.fromOpaque(ctx).takeUnretainedValue().handler()
-            }, next?.toOpaque())
-        try swapBox(&intrinsicSizeBox, next, status)
-    }
-
     @discardableResult
     public func saveFrame0File(path: String, appBuildId: UInt64 = 0, envHash: UInt64 = 0) throws -> Bool {
-        var path = path
-        return try path.withUTF8 { p in
-            try checkFound(api.pointee.save_frame0_file(handle, NvStrSlice(ptr: p.baseAddress, len: p.count), appBuildId, envHash))
-        }
+        try withStrSlice(path) { try checkFound(api.pointee.save_frame0_file(handle, $0, appBuildId, envHash)) }
     }
 
     @discardableResult
     public func bootFrame0File(path: String, appBuildId: UInt64 = 0, envHash: UInt64 = 0) throws -> Bool {
-        var path = path
-        return try path.withUTF8 { p in
-            try checkFound(api.pointee.boot_frame0_file(handle, NvStrSlice(ptr: p.baseAddress, len: p.count), appBuildId, envHash))
-        }
+        try withStrSlice(path) { try checkFound(api.pointee.boot_frame0_file(handle, $0, appBuildId, envHash)) }
     }
 
     @discardableResult
     public func bootFrame0Bytes(_ envelope: Data, appBuildId: UInt64 = 0, envHash: UInt64 = 0) throws -> Bool {
-        try withBuffer(envelope) { try checkFound(api.pointee.boot_frame0_bytes(handle, $0, appBuildId, envHash)) }
+        try withBufferSlice(envelope) { try checkFound(api.pointee.boot_frame0_bytes(handle, $0, appBuildId, envHash)) }
     }
 
     public func setHostCallbacks(_ callbacks: NvHostCallbacks?) throws {
@@ -127,15 +110,15 @@ extension NvRuntimeSession {
     }
 
     public func completeHostRequest(requestId: UInt64, status: Int32, payload: Data = Data()) throws {
-        try withBuffer(payload) { try check(api.pointee.complete_host_request(handle, requestId, status, $0)) }
+        try withBufferSlice(payload) { try check(api.pointee.complete_host_request(handle, requestId, status, $0)) }
     }
 
     public func pushHostEvent(serviceId: UInt32, eventId: UInt32, payload: Data = Data()) throws {
-        try withBuffer(payload) { try check(api.pointee.push_host_event(handle, serviceId, eventId, $0)) }
+        try withBufferSlice(payload) { try check(api.pointee.push_host_event(handle, serviceId, eventId, $0)) }
     }
 
     public func publishHostChannel(channelId: UInt32, flags: UInt32 = 0, payload: Data = Data()) throws {
-        try withBuffer(payload) { try check(api.pointee.publish_host_channel(handle, channelId, flags, $0)) }
+        try withBufferSlice(payload) { try check(api.pointee.publish_host_channel(handle, channelId, flags, $0)) }
     }
 
     @discardableResult
@@ -161,13 +144,6 @@ extension NvRuntimeSession {
         var token = NvSurfaceToken(surface_id: 0, reload_gen: 0)
         try check(api.pointee.direct_surface_token(handle, &token))
         return token
-    }
-
-    private func withBuffer<R>(_ data: Data, _ body: (NvBufferSlice) throws -> R) rethrows -> R {
-        try data.withUnsafeBytes { raw in
-            let bytes = raw.bindMemory(to: UInt8.self)
-            return try body(NvBufferSlice(ptr: bytes.baseAddress, len: bytes.count))
-        }
     }
 
     private func checkFound(_ status: Int32) throws -> Bool {

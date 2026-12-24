@@ -3,7 +3,7 @@ import Foundation
 import NativeViewHost
 import NativeViewLottieApple
 import NativeViewLottieAppleCore
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import SwiftUI
 
 /// Mounted overlay descriptor for one live visible `nv.lottie` player in surface coordinates.
@@ -112,19 +112,9 @@ public final class NvLottieOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         guard let desc = descriptor.payload(as: NvLottieOverlayDescriptor.self) else {
             return AnyView(EmptyView())
         }
-        let nodeId = desc.id.raw
+        let nodeId = desc.id
         let onComplete: @MainActor @Sendable () -> Void = { [weak controller] in
-            guard let controller else { return }
-            controller.dispatchEvent(NvEvent(
-                surfaceId: controller.surfaceId,
-                nodeId: nodeId,
-                timestampUs: NvEvent.nowUs(),
-                kind: .tableEvent,
-                payload: .tableWords(
-                    table: NvLottieTables.Lottie.key,
-                    event: NvLottieTables.Lottie.Event.complete.rawValue
-                )
-            ))
+            controller?.dispatchTableEvent(NvLottieTables.Lottie.key, NvLottieTables.Lottie.Event.complete.rawValue, node: nodeId)
         }
         return AnyView(
             NvClippedOverlayHost(

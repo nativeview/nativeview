@@ -45,21 +45,3 @@ extension HybridEnum {
         return value
     }
 }
-
-/// Owned dynamic value in the compact `NvBinValue` encoding; always exactly one valid value.
-public struct DynamicValue: Hashable, Sendable {
-    public let bytes: [UInt8]
-
-    /// `null`.
-    public init() { bytes = [BinTag.null.rawValue] }
-
-    /// Validated copy of `bytes`.
-    public init(bytes: [UInt8]) throws(BinError) {
-        try BinReader.validate(bytes)
-        self.bytes = bytes
-    }
-
-    public var tag: BinTag { BinTag(rawValue: bytes[0]) ?? .null }
-    public var isNull: Bool { tag == .null }
-    public var reader: BinReader { BinReader(bytes) }
-}

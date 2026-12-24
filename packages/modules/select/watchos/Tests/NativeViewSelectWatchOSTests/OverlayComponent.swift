@@ -2,6 +2,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSelectApple
 import NativeViewWatchOS
 import NativeViewWatchOSTestSupport
@@ -86,11 +87,11 @@ final class NvSelectOverlayComponentTests: XCTestCase {
         view0.dispatchSelection(2) // valid option -> dispatched
         NvSwiftUISelectView(descriptor: selects[2], controller: controller).dispatchSelection(2)
 
-        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
+        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.table == NvSelectTables.Select.key }
         XCTAssertEqual(emitted.count, 1)
         if emitted.count == 1 {
-            XCTAssertEqual(emitted[0].nodeId, sel.raw)
-            XCTAssertEqual(emitted[0].payload, .tableWords(
+            XCTAssertEqual(emitted[0].record.node, sel.raw)
+            XCTAssertEqual(emitted[0].record.tableWords, NvTableWords(
                 table: NvSelectTables.Select.key,
                 event: NvSelectTables.Select.Event.change.rawValue,
                 p0: 2

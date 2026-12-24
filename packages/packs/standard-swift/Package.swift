@@ -28,7 +28,6 @@ let appleOnlyVisualProducts: [(String, String)] = [
 ]
 
 let sharedTargetDeps: [Target.Dependency] = [
-    .product(name: "NativeViewApple", package: "apple"),
     .product(name: "NativeViewWatchOS", package: "watchos"),
     .product(name: "CNvAbi", package: "host-swift"),
     .product(name: "NativeViewHost", package: "host-swift"),
@@ -64,7 +63,6 @@ let package = Package(
     products: [.library(name: "NativeViewStandardSwift", targets: ["NativeViewStandardSwift"])],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/apple"),
         .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ] + (osModules + visualModules).map { .package(path: "../../modules/\($0)") },

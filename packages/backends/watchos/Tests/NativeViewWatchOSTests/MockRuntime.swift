@@ -39,7 +39,7 @@ final class MockRuntime: @unchecked Sendable {
     /// `load_app_module` calls: path and `carry_state`.
     var loads: [(String, UInt32)] = []
     var propCounts: [UInt32] = []
-    var dispatched: [[NativeViewWatchOS.NvEvent]] = []
+    var dispatched: [[BatchEvent]] = []
     var dispatchExChanged: UInt32 = 1
     var dispatchExDisposition: UInt32 = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
     var gestureSettings: NvGestureSettings?
@@ -71,7 +71,7 @@ final class MockRuntime: @unchecked Sendable {
     var focusTraverseCalls: [(current: UInt32, direction: UInt8, flags: UInt32)] = []
     var focusTraverseHandler: ((UInt32, UInt8, UInt32) -> (UInt32, UInt32))?
     var failCallbackClearWith: Int32?
-    var onDispatchEvents: (([NativeViewWatchOS.NvEvent]) -> Void)?
+    var onDispatchEvents: (([BatchEvent]) -> Void)?
     var resourcePayloadCalls = 0
     var registeredInterfaces: [UInt32] = []
     var unregisteredInterfaces: [UInt32] = []
@@ -238,7 +238,7 @@ final class MockRuntime: @unchecked Sendable {
             return m.status()
         }
         a.dispatch_events = { _, batch, changed in
-            let decoded = (try? EventBatchReader.validate(batch: batch).decodeEvents()) ?? []
+            let decoded = (try? EventBatchBuilder.copy(from: batch)).map { Array($0.events) } ?? []
             MockRuntime.shared.dispatched.append(decoded)
             MockRuntime.shared.onDispatchEvents?(decoded)
             changed?.pointee = 1
@@ -464,7 +464,7 @@ final class MockRuntime: @unchecked Sendable {
         }
         a.dispatch_events_ex = { _, batch, changed, disposition in
             let m = MockRuntime.shared
-            let decoded = (try? EventBatchReader.validate(batch: batch).decodeEvents()) ?? []
+            let decoded = (try? EventBatchBuilder.copy(from: batch)).map { Array($0.events) } ?? []
             m.dispatched.append(decoded)
             m.onDispatchEvents?(decoded)
             changed?.pointee = m.dispatchExChanged
@@ -504,4 +504,14 @@ final class MockRuntime: @unchecked Sendable {
         p.initialize(to: a)
         return UnsafePointer(p)
     }()
+}
+
+/// Runs the main run loop until `done()` is true, for work a framework schedules at a time of its
+/// own choosing. Gives up after ten seconds; the caller asserts the outcome.
+@MainActor
+func runMainLoop(until done: () -> Bool) {
+    let deadline = Date().addingTimeInterval(10)
+    while !done() && Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+    }
 }

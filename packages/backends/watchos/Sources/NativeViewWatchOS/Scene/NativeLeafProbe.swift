@@ -2,6 +2,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import SwiftUI
 
 /// Border-box size the real SwiftUI control of a leaf reports, and the narrowest border-box width

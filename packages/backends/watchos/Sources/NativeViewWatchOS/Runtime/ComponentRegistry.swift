@@ -2,6 +2,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import SwiftUI
 
 /// Paint order of a SwiftUI `PaintComponent` relative to node borders and child nodes.
@@ -193,8 +194,10 @@ public extension NvSurfaceController {
     @MainActor
     func dispatchOverlayPress(nodeId: NodeId, frame: CGRect, enabled: Bool) {
         guard enabled else { return }
-        dispatchEvent(NvEvent(surfaceId: surfaceId, nodeId: nodeId.raw, timestampUs: NvEvent.nowUs(), kind: .press,
-                              payload: .point(x: Float(frame.midX), y: Float(frame.midY))))
+        dispatchBatch {
+            $0.pushPress(surface: surfaceId, node: nodeId.raw, timestamp: EventRecord.nowUs(),
+                         x: Float(frame.midX), y: Float(frame.midY))
+        }
     }
 }
 

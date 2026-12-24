@@ -1,5 +1,5 @@
 /// Process-wide headless `NvRuntimeRouterTransport` helper for standalone `impl = "rust"` Swift
-/// modules (`StorageClient()`, `HttpClient()`, ...) used without a SwiftUI `NvRuntimeSession`.
+/// modules (`StorageClient()`, `HttpClient()`, ...) used without a UI `NvRuntimeSession`.
 
 import CNvAbi
 import Foundation
@@ -15,9 +15,8 @@ import Glibc
 /// module is used in a fresh app that has not created a UI `NvRuntimeSession`.
 public enum NvDefaultRuntimeTransport {
     private struct State: @unchecked Sendable {
-        var api: UnsafePointer<NvRuntimeApi>?
-        var handle: NvRuntimeHandle?
-        var transport: NvRuntimeRouterTransport?
+        /// Never used as a surface: it only owns the router transport and stays for the process lifetime.
+        var session: NvRuntimeSession?
         var loadedLibs: Set<String> = []
     }
 
@@ -34,12 +33,7 @@ public enum NvDefaultRuntimeTransport {
         guard !NvServiceRegistry.shared.isDefaultsCleared else { return false }
         let already = state.withLock { $0.loadedLibs.contains(libStem) }
         if !already {
-            #if canImport(Darwin)
-            let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
-            #else
-            let rtldDefault: UnsafeMutableRawPointer? = nil
-            #endif
-            var found = dlsym(rtldDefault, probeSymbol) != nil
+            var found = nvProcessSymbol(probeSymbol) != nil
             if !found {
                 var candidates: [String] = []
                 if let env = ProcessInfo.processInfo.environment[envVar], !env.isEmpty {
@@ -68,9 +62,7 @@ public enum NvDefaultRuntimeTransport {
     /// Returns `NvServiceRegistry.shared.defaultTransport()` if set; otherwise creates one shared
     /// headless runtime surface on the linked `libnv_runtime` and installs its router transport.
     @discardableResult
-    public static func ensureAttached(
-        api explicitApi: UnsafePointer<NvRuntimeApi>? = nil
-    ) -> (any NvServiceTransport)? {
+    public static func ensureAttached() -> (any NvServiceTransport)? {
         if let existing = NvServiceRegistry.shared.defaultTransport() {
             return existing
         }
@@ -78,48 +70,13 @@ public enum NvDefaultRuntimeTransport {
             if let existing = NvServiceRegistry.shared.defaultTransport() {
                 return existing
             }
-            if let cached = s.transport {
-                NvServiceRegistry.shared.setDefaultTransport(cached)
-                return cached
+            if let cached = s.session {
+                NvServiceRegistry.shared.setDefaultTransport(cached.routerTransport)
+                return cached.routerTransport
             }
-            guard let api = explicitApi ?? probeLinkedRuntimeApi() else {
-                return nil
-            }
-            var cfg = NvRuntimeConfig(
-                surface_id: 0, width: 1, height: 1, scale_factor: 1, flags: 0, _reserved: 0
-            )
-            guard let handle = api.pointee.create(&cfg) else {
-                return nil
-            }
-            let tx = NvRuntimeRouterTransport(api: api, handle: handle)
-            s.api = api
-            s.handle = handle
-            s.transport = tx
-            NvServiceRegistry.shared.setDefaultTransport(tx)
-            return tx
+            // Installs its router transport as the default.
+            s.session = try? NvRuntimeSession(surfaceId: 0, size: CGSize(width: 1, height: 1))
+            return s.session?.routerTransport
         }
-    }
-
-    private static func probeLinkedRuntimeApi() -> UnsafePointer<NvRuntimeApi>? {
-        #if canImport(Darwin)
-        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
-        #else
-        let rtldDefault: UnsafeMutableRawPointer? = nil
-        #endif
-        guard let sym = dlsym(rtldDefault, "nv_runtime_get_interface") else {
-            return nil
-        }
-        typealias GetIface = @convention(c) (UInt32) -> UnsafePointer<NvRuntimeApi>?
-        guard let api = unsafeBitCast(sym, to: GetIface.self)(NV_RUNTIME_ABI_VERSION) else {
-            return nil
-        }
-        let a = api.pointee
-        guard a.abi_version == NV_RUNTIME_ABI_VERSION,
-              Int(a.struct_size) == MemoryLayout<NvRuntimeApi>.size,
-              a.schema_hash == NV_RUNTIME_SCHEMA_HASH,
-              nv_runtime_api_slots_complete(api) != 0 else {
-            return nil
-        }
-        return api
     }
 }

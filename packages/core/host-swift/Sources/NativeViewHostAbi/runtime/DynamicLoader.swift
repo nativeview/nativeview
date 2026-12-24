@@ -43,17 +43,7 @@ public final class NvRuntimeLibrary: @unchecked Sendable {
             dlclose(handle)
             return nil
         }
-        typealias GetIfaceFn = @convention(c) (UInt32) -> UnsafePointer<NvRuntimeApi>?
-        let fn = unsafeBitCast(sym, to: GetIfaceFn.self)
-        guard let api = fn(NV_RUNTIME_ABI_VERSION) else {
-            dlclose(handle)
-            return nil
-        }
-        guard nv_runtime_api_slots_complete(api) != 0,
-              api.pointee.abi_version == NV_RUNTIME_ABI_VERSION,
-              api.pointee.struct_size == UInt32(MemoryLayout<NvRuntimeApi>.size),
-              api.pointee.schema_hash == NV_RUNTIME_SCHEMA_HASH
-        else {
+        guard let api = NvRuntimeSession.api(from: sym), NvRuntimeSession.isCompatible(api) else {
             dlclose(handle)
             return nil
         }

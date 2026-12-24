@@ -27,6 +27,7 @@ let package = Package(
                 "NativeViewSelectApple",
                 .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
             path: "watchos/Sources/NativeViewSelectWatchOS"
         ),
@@ -47,6 +48,7 @@ let package = Package(
                 .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "watchos/Tests/NativeViewSelectWatchOSTests"

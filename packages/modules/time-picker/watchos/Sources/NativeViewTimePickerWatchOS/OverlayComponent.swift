@@ -7,6 +7,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewWatchOS
 import NativeViewTimePickerApple
 import SwiftUI
@@ -27,17 +28,7 @@ internal struct NvSwiftUITimePickerView: View {
         guard !descriptor.isDisabled else { return }
         let clamped = descriptor.model.clamp(candidateSeconds)
         guard clamped != NvTimePickerModel.timeNone, clamped != descriptor.model.clampedValue else { return }
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: NvEvent.nowUs(),
-            kind: .tableEvent,
-            payload: .tableWords(
-                table: NvTimePickerTables.TimePicker.key,
-                event: NvTimePickerTables.TimePicker.Event.change.rawValue,
-                p0: NvTimePickerModel.encodeTimePayload(clamped)
-            )
-        ))
+        controller.dispatchTableEvent(NvTimePickerTables.TimePicker.key, NvTimePickerTables.TimePicker.Event.change.rawValue, node: descriptor.id, p0: NvTimePickerModel.encodeTimePayload(clamped))
     }
 
     @ViewBuilder

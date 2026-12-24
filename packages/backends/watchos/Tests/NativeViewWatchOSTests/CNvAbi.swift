@@ -94,18 +94,6 @@ final class CNvAbiTests: XCTestCase {
         XCTAssertEqual(UInt32(NV_IFACE_DEV), 4)
     }
 
-    func testGestureDispositionMatchesSwiftOverlay() {
-        XCTAssertEqual(UInt8(NV_GESTURE_CLAIM.rawValue), NativeViewWatchOS.NvGestureDisposition.claim.rawValue)
-        XCTAssertEqual(
-            UInt8(NV_GESTURE_PASS_THROUGH.rawValue),
-            NativeViewWatchOS.NvGestureDisposition.passThrough.rawValue
-        )
-        XCTAssertEqual(
-            UInt8(NV_GESTURE_DEFER_TO_PARENT.rawValue),
-            NativeViewWatchOS.NvGestureDisposition.deferToParent.rawValue
-        )
-    }
-
     func testResolveModuleWithNilResolverReturnsEmptyModule() {
         let module = nv_resolve_module(nil)
         XCTAssertNil(module.surface)

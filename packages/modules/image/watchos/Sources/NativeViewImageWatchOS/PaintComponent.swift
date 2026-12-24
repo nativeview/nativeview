@@ -1,6 +1,6 @@
-import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewImageApple
 import NativeViewMediaFit
 import NativeViewWatchOS

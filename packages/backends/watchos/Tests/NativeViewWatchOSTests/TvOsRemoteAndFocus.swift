@@ -35,8 +35,8 @@ final class NvTvOsRemoteAndFocusTests: XCTestCase {
         XCTAssertEqual(ctrl.focusedNodeId, 0)
         XCTAssertEqual(resolveTarget(), NodeId.root.raw)
         ctrl.dispatchTvRemoteCommand(.select, timestampUs: 100)
-        XCTAssertEqual(MockRuntime.shared.dispatched.last?.first?.nodeId, NodeId.root.raw)
-        XCTAssertEqual(MockRuntime.shared.dispatched.last?.first?.payload, .key(key: "Select"))
+        XCTAssertEqual(MockRuntime.shared.dispatched.last?.first?.record.node, NodeId.root.raw)
+        XCTAssertEqual(MockRuntime.shared.dispatched.last?.first?.key, "Select")
 
         // Focus tile WITHOUT recreating `resolveTarget` (non-@Published `focusedNodeId` changes live).
         MockRuntime.shared.hitResult = tile.raw
@@ -47,9 +47,9 @@ final class NvTvOsRemoteAndFocusTests: XCTestCase {
         for cmd in [NvTvRemoteCommand.up, .down, .left, .right, .select, .playPause] {
             ctrl.dispatchTvRemoteCommand(cmd, timestampUs: 200)
             let sent = MockRuntime.shared.dispatched.last?.first
-            XCTAssertEqual(sent?.kind, .keyDown)
-            XCTAssertEqual(sent?.nodeId, tile.raw)
-            XCTAssertEqual(sent?.payload, .key(key: cmd.keyName))
+            var expected = EventBatchBuilder()
+            expected.pushKeyDown(surface: ctrl.surfaceId, node: tile.raw, timestamp: 200, key: cmd.keyName)
+            XCTAssertEqual(sent, expected.events.first)
         }
     }
 
@@ -72,11 +72,9 @@ final class NvTvOsRemoteAndFocusTests: XCTestCase {
         MockRuntime.shared.dispatched.removeAll()
         XCTAssertFalse(ctrl.forwardCloseKeyPress(CloseRequestKey.goBack))
         let rootEvents = MockRuntime.shared.dispatched.flatMap { $0 }
-        XCTAssertEqual(rootEvents.map(\.kind), [.keyDown, .keyUp])
-        XCTAssertEqual(rootEvents.map(\.payload), [
-            .key(key: CloseRequestKey.goBack),
-            .key(key: CloseRequestKey.goBack),
-        ])
+        XCTAssertEqual(rootEvents.map(\.record.interaction), [.keyDown, .keyUp])
+        XCTAssertEqual(rootEvents.map(\.key), [CloseRequestKey.goBack, CloseRequestKey.goBack])
+        XCTAssertTrue(rootEvents.allSatisfy { $0.record.flags.isDisjoint(with: .modMask) })
         // Lone UP without recorded DOWN is dropped.
         let beforeLoneUp = MockRuntime.shared.dispatched.count
         XCTAssertFalse(ctrl.forwardCloseKey(CloseRequestKey.goBack, down: false))
@@ -112,18 +110,14 @@ final class NvTvOsRemoteAndFocusTests: XCTestCase {
         XCTAssertTrue(ctrl.forwardCloseKey(CloseRequestKey.goBack, down: true, repeat: true))
         XCTAssertTrue(ctrl.forwardCloseKey(CloseRequestKey.goBack, down: false))
 
-        let modalKeyEvents = MockRuntime.shared.dispatched.flatMap { $0 }.filter {
-            $0.kind == .keyDown || $0.kind == .keyUp
-        }
-        XCTAssertEqual(modalKeyEvents.map(\.kind), [.keyDown, .keyDown, .keyUp])
-        XCTAssertEqual(modalKeyEvents[0].nodeId, modalBtn.raw)
-        XCTAssertEqual(modalKeyEvents[0].payload, .key(key: CloseRequestKey.goBack, modifiers: 0))
-        XCTAssertEqual(
-            modalKeyEvents[1].payload,
-            .key(key: CloseRequestKey.goBack, modifiers: UInt8(truncatingIfNeeded: EventFlags.modRepeat.rawValue))
-        )
-        // Hosts never send Overlay.close (`tableEvent`) for Menu/GoBack ([INV:close-request-single-path]).
-        XCTAssertTrue(MockRuntime.shared.dispatched.flatMap { $0 }.allSatisfy { $0.kind != .tableEvent })
+        let modalKeyEvents: [BatchEvent] = MockRuntime.shared.dispatched.joined().filter { $0.key != nil }
+        XCTAssertEqual(modalKeyEvents.map(\.record.interaction), [.keyDown, .keyDown, .keyUp])
+        XCTAssertEqual(modalKeyEvents[0].record.node, modalBtn.raw)
+        XCTAssertTrue(modalKeyEvents.allSatisfy { $0.key == CloseRequestKey.goBack })
+        XCTAssertEqual(modalKeyEvents[0].record.flags.intersection(.modMask), [])
+        XCTAssertEqual(modalKeyEvents[1].record.flags.intersection(.modMask), .modRepeat)
+        // Hosts never send Overlay.close (a module table event) for Menu/GoBack ([INV:close-request-single-path]).
+        XCTAssertTrue(MockRuntime.shared.dispatched.flatMap { $0 }.allSatisfy { $0.record.interaction != nil })
     }
 
     func testTvOsSpatialDirectionalFocusTraversalAndScrollIntoView() {
@@ -184,18 +178,12 @@ final class NvTvOsRemoteAndFocusTests: XCTestCase {
         XCTAssertEqual(insets4k.top, 108.0, accuracy: 1e-4)
         XCTAssertEqual(insets4k.edgeInsets, EdgeInsets(top: 108, leading: 192, bottom: 108, trailing: 192))
 
-        // Exercise view modifier construction with live resolveNodeId closures and nil/non-nil Menu close handlers.
-        var dynamicTarget: UInt32 = 1
+        // Exercise view modifier construction with nil and non-nil Menu close handlers.
         _ = Color.clear.nvTvRemoteControls(
-            surfaceId: 1,
-            resolveNodeId: { dynamicTarget },
             applyTitleSafeOverscan: true,
             onCloseRequest: nil
         ) { _ in }
-        dynamicTarget = 2
         _ = Color.clear.nvTvRemoteControls(
-            surfaceId: 1,
-            resolveNodeId: { dynamicTarget },
             applyTitleSafeOverscan: false,
             onCloseRequest: {}
         ) { _ in }

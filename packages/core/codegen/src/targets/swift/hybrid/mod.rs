@@ -9,7 +9,7 @@
 //! Zero `@objc`, zero `NSObject`: native Swift `enum` / `struct`, Direct-FFI `<Name>Provider`
 //! protocols, and unified `final class <Name>Client` over `NvTransport` / Direct C-ABI.
 
-mod codec_emitter;
+pub(in crate::targets::swift) mod codec_emitter;
 mod direct;
 mod types_emitter;
 

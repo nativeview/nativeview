@@ -2,7 +2,6 @@ import CNvAbi
 import Foundation
 import NativeViewHost
 import NativeViewHostAbi
-import QuartzCore
 import SwiftUI
 
 // MARK: - Model A Layout Measurement, Viewport Sizing, Frame Pacing & Host-Written Scenes
@@ -88,7 +87,7 @@ extension NvSurfaceController {
     private func armTickTimer(milliseconds delayMs: UInt32) {
         cancelTickTimer()
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + .milliseconds(Int(max(1, delayMs))), leeway: .milliseconds(1))
+        timer.schedule(deadline: .now() + .milliseconds(Int(clamping: max(1, delayMs))), leeway: .milliseconds(1))
         timer.setEventHandler { [weak self] in
             guard let self, self.tickTimer === timer else { return }
             self.cancelTickTimer(); self.pump()
@@ -112,11 +111,7 @@ extension NvSurfaceController {
     /// Ticks the runtime, absorbs a published frame, forwards outbound events, and schedules pacing.
     public func pump() {
         cancelTickTimer()
-        #if os(watchOS)
         let now = ProcessInfo.processInfo.systemUptime
-        #else
-        let now = CACurrentMediaTime()
-        #endif
         let dt = lastTick == 0 ? 0 : Float(min(now - lastTick, 0.1))
         let outcome = (try? session.tickEx(dt: dt, nowMs: UInt64(max(0, now) * 1000)))
             ?? (changed: false, demand: UInt32(NV_TICK_DEMAND_IDLE), nextTickMs: 0)
@@ -130,9 +125,10 @@ extension NvSurfaceController {
         }
         isPaired = session.isPaired
         syncTickPacing(demand: outcome.demand, nextTickMs: outcome.nextTickMs)
+        // One owned copy per batch: a handler may call back into the runtime, which ends the borrow.
         if let batch = try? session.drainEmittedEvents(), batch.event_count > 0, let onEvent,
-           let reader = try? EventBatchReader.validate(batch: batch) {
-            for event in reader.decodeEvents() { onEvent(event) }
+           let owned = try? EventBatchBuilder.copy(from: batch) {
+            for event in owned.events { onEvent(event) }
         }
     }
 }

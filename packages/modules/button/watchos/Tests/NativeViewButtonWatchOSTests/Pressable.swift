@@ -312,7 +312,7 @@ final class NativeViewPressableSwiftUITests: XCTestCase {
         NvSwiftUIPressableView(descriptor: inh, controller: controller).dispatchPressIfEnabled()
         NvSwiftUIPressableView(descriptor: inhTab, controller: controller).dispatchPressIfEnabled()
         NvSwiftUIPressableView(descriptor: pt, controller: controller).dispatchPressIfEnabled()
-        XCTAssertTrue(d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }.isEmpty)
+        XCTAssertTrue(d.dispatchedBatches.flatMap { $0 }.filter { $0.record.interaction == .press }.isEmpty)
     }
 
     @MainActor
@@ -385,15 +385,15 @@ final class NativeViewPressableSwiftUITests: XCTestCase {
 
         d.dispatchedBatches.removeAll()
         NvSwiftUIPressableView(descriptor: pressables[0], controller: controller).dispatchPressIfEnabled()
-        let presses = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }
+        let presses = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.interaction == .press }
         XCTAssertEqual(presses.count, 1)
-        XCTAssertEqual(presses[0].nodeId, enabledPress.raw)
-        XCTAssertEqual(presses[0].surfaceId, 96)
-        XCTAssertEqual(presses[0].payload, .point(x: 70, y: 29))
+        XCTAssertEqual(presses[0].record.node, enabledPress.raw)
+        XCTAssertEqual(presses[0].record.surface, 96)
+        XCTAssertEqual([presses[0].record.x, presses[0].record.y], [70, 29])
 
         d.dispatchedBatches.removeAll()
         NvSwiftUIPressableView(descriptor: pressables[1], controller: controller).dispatchPressIfEnabled()
-        XCTAssertTrue(d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }.isEmpty)
+        XCTAssertTrue(d.dispatchedBatches.flatMap { $0 }.filter { $0.record.interaction == .press }.isEmpty)
     }
 
     #if os(macOS)
@@ -484,11 +484,11 @@ final class NativeViewPressableSwiftUITests: XCTestCase {
         XCTAssertEqual(enabledA11y.accessibilityLabel?(), "Tap Card")
         XCTAssertEqual(enabledA11y.isAccessibilityEnabled?(), true)
         XCTAssertEqual(enabledA11y.accessibilityPerformPress?(), true)
-        let presses = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }
+        let presses = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.interaction == .press }
         XCTAssertEqual(presses.count, 1)
-        XCTAssertEqual(presses[0].nodeId, enabledPress.raw)
-        XCTAssertEqual(presses[0].surfaceId, 93)
-        XCTAssertEqual(presses[0].payload, .point(x: 70, y: 29))
+        XCTAssertEqual(presses[0].record.node, enabledPress.raw)
+        XCTAssertEqual(presses[0].record.surface, 93)
+        XCTAssertEqual([presses[0].record.x, presses[0].record.y], [70, 29])
 
         let hostDisabled = NSHostingView(rootView: comp.makeView(descriptor: overlays[1], controller: controller))
         hostDisabled.frame = NSRect(x: 0, y: 0, width: 120, height: 38)
@@ -514,7 +514,7 @@ final class NativeViewPressableSwiftUITests: XCTestCase {
         )
         XCTAssertEqual(disabledA11y.isAccessibilityEnabled?(), false)
         _ = disabledA11y.accessibilityPerformPress?()
-        XCTAssertTrue(d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }.isEmpty)
+        XCTAssertTrue(d.dispatchedBatches.flatMap { $0 }.filter { $0.record.interaction == .press }.isEmpty)
     }
     #endif
 }

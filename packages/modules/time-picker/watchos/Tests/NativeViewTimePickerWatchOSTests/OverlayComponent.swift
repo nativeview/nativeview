@@ -2,6 +2,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewWatchOS
 import NativeViewWatchOSTestSupport
 import NativeViewTimePickerApple
@@ -92,11 +93,11 @@ final class NvTimePickerOverlayComponentTests: XCTestCase {
         NvSwiftUITimePickerView(descriptor: pickers[0], controller: controller).dispatchTimeChange(80_000)
         NvSwiftUITimePickerView(descriptor: pickers[2], controller: controller).dispatchTimeChange(40_000)
 
-        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
+        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.table == NvTimePickerTables.TimePicker.key }
         XCTAssertEqual(emitted.count, 1)
         if emitted.count == 1 {
-            XCTAssertEqual(emitted[0].nodeId, tp24.raw)
-            XCTAssertEqual(emitted[0].payload, .tableWords(
+            XCTAssertEqual(emitted[0].record.node, tp24.raw)
+            XCTAssertEqual(emitted[0].record.tableWords, NvTableWords(
                 table: NvTimePickerTables.TimePicker.key,
                 event: NvTimePickerTables.TimePicker.Event.change.rawValue,
                 p0: 61_200

@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 
 /// The published core tables of one borrowed scene, read through `NvTables`, plus an optional
 /// immutable per-scene `BoundComponentSlots` snapshot for modular paint & overlay component leaves.

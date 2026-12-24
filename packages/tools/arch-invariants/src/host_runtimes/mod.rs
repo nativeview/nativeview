@@ -472,7 +472,7 @@ const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
     ),
     (
         "packages/core/host-swift/Sources/NativeViewHost/codec/Bin.swift",
-        "private mutating func checkValue(depth: Int)",
+        "mutating func checkValue(depth: Int)",
         &[
             "String",
             "Array",

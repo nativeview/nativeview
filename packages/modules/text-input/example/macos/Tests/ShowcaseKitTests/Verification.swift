@@ -42,7 +42,7 @@ final class ShowcaseVerificationTests: XCTestCase {
 
         let nodeId = bridge.inputNodeId
         let sid = bridge.controller.surfaceId
-        let ts = NativeViewWatchOS.NvEvent.nowUs()
+        let ts = EventRecord.nowUs()
         bridge.controller.dispatchBatch { batch in
             batch.pushTableEventText(
                 table: NvTextInputTables.TextInput.key,
@@ -278,7 +278,7 @@ final class ShowcaseVerificationTests: XCTestCase {
                 table: NvTextInputTables.TextInput.key,
                 surface: sid,
                 node: nodeId.raw,
-                timestamp: NativeViewWatchOS.NvEvent.nowUs(),
+                timestamp: EventRecord.nowUs(),
                 event: NvTextInputTables.TextInput.Event.change.rawValue,
                 text: "custom-user@nativeview.dev"
             )

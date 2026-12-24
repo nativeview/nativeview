@@ -103,6 +103,7 @@ To avoid `[String: Any]` boxing, conform a Swift struct to `NvDirectEncodable & 
 
 ```swift title="Typed props with NvDirectEncodable and NvDirectPropsBuilder"
 import SwiftUI
+import NativeViewHostAbi
 import NativeViewWatchOS
 
 struct CounterProps: Equatable, NvDirectEncodable {
@@ -112,8 +113,8 @@ struct CounterProps: Equatable, NvDirectEncodable {
     var directPropCount: Int { 2 }
 
     func encodeDirect(into builder: inout NvDirectPropsBuilder) throws {
-        builder.write("title", title)
-        builder.write("count", count)
+        try builder.write("title", title)
+        try builder.write("count", count)
     }
 }
 
@@ -136,14 +137,29 @@ struct TypedCounterHostView: View {
 }
 ```
 
+Props can be `Bool`, any integer or floating-point type, `String`, `Data`, `DynamicValue`, enums with such a raw value, nested `NvDirectEncodable` structs, and optionals and arrays of these.
+
 You can generate typed SwiftUI views and `NvDirectEncodable` prop structs from a Rust `#[nv_hybrid_view]` spec using `cargo nv codegen export <spec.rs> --target swiftui`.
+
+### Events from the App
+
+`onEvent` receives a `BatchEvent` for everything the app emits. `name` is the name of a custom event, `value` its data as a `DynamicValue`, and `record` the raw 64-byte event with its node, timestamp, and flags. An event owns its bytes, so you can keep it after the handler returns.
+
+```swift title="Reading the data of a custom event"
+import NativeViewHost
+
+func handle(_ event: BatchEvent) throws {
+    guard event.name == "onSelect", var index = try event.value?.reader.field("index") else { return }
+    print("selected", try index.readI64())
+}
+```
 
 ### Loading a `.dylib`, Hot Reload, and Pairing
 
 `NvSurfaceController` can load a compiled app library at runtime, hot-reload it with state preservation, or connect to a remote `nv dev` session:
 
 ```swift title="Dynamic library loading, hot reload, and live pairing"
-import NativeViewSwiftUI
+import NativeViewWatchOS
 
 let controller = try NvSurfaceController(dylibPath: "/path/to/libmy_app.dylib")
 
@@ -170,7 +186,7 @@ Embed `NvSurfaceRepresentable` or `NvSceneCanvasView` inside an AppKit or UIKit 
 ```swift title="Registering standard components and Apple OS modules"
 import Foundation
 import NativeViewHost
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import NativeViewStandardSwift
 
 let components = NvStandardComponents.makeRegistry()
@@ -191,32 +207,29 @@ func handleOpenURL(_ url: URL) {
 
 If you only need a single bridge such as app scenes or macOS desktop menus, `NativeViewStandardSwift` also exports `NvAppSceneBridge` and `NvDesktopMenuBridge`, both built on `NvDirectSessionBridge`.
 
-For pub/sub topic messaging across Swift code and binary `NvBinValue` payloads, use `NvChannelClient` from `NativeViewSwiftUI`.
+To publish on the app's channel bus (theme, locale, auth, navigation, or your own channel ids), call `controller.session.publishHostChannel(channelId:flags:payload:)`.
 
 ## Low-Level Runtime and Scene Reading
 
-When writing custom host code or module bindings without SwiftUI, import `NativeViewHost` and `CNvAbi` from `packages/core/host-swift`:
+When writing custom host code or module bindings without SwiftUI, import `NativeViewHost`, `NativeViewHostAbi`, and `CNvAbi` from `packages/core/host-swift`:
 
 - `Xxh64` and `Key64` compute canonical 64-bit hashes matching Rust `nativeview-hash`.
 - `BinWriter` and `BinReader` encode and validate `NvBinValue` buffers with typed `throws(BinError)`.
+- `DynamicValue` owns one encoded value; `DynamicValue(any:)` converts `[String: Any]` and other untyped Swift values.
 - `EventBatchBuilder` and `EventBatchReader` build and validate `NV0V` v2 event batches.
+- `NvRuntimeSession` owns one `libnv_runtime` surface: frames, input, props, resources, callbacks, and pairing.
+- `NvStaticInterfaceTable` registers statically linked apps, so an App Store app needs no `dlopen`.
 - `SceneReader<View: SceneViewABI>` validates an acquired `NvSceneView` once and provides bounds-checked reads over rows, rects, slabs, and word tables.
 
-```swift title="Reading an acquired NvSceneView with SceneReader"
-import CNvAbi
+```swift title="Reading the published scene of a session"
 import NativeViewHost
+import NativeViewHostAbi
 
-extension NvTableView: TableViewABI {}
-extension NvNodeRow: NodeRowABI {}
-extension NvLayoutRect: LayoutRectABI {}
-extension NvSceneView: SceneViewABI {}
-
-func inspectScene(api: UnsafePointer<NvRuntimeApi>, handle: NvRuntimeHandle) throws {
-    var raw = NvSceneView()
-    guard api.pointee.scene_acquire(handle, &raw) == 0 else { return }
-    defer { _ = api.pointee.scene_release(handle) }
-    let scene = try SceneReader.open(raw, expectedSchema: Key64(NV_RUNTIME_SCHEMA_HASH))
-    _ = scene.frameId
+func liveNodes(of session: NvRuntimeSession) throws -> Int {
+    // The scene is borrowed from the runtime and valid only inside the closure.
+    try session.withScene { scene in
+        (0..<scene.nodeCapacity).filter { scene.isLive($0) }.count
+    }
 }
 ```
 
@@ -245,6 +258,6 @@ When an `NvRuntimeSession` is created, it attaches itself as `NvServiceRegistry.
 
 ```bash title="Run Swift SDK test suites"
 swift test --package-path packages/core/host-swift --scratch-path "$TMPDIR/nv-host-swift" -Xswiftc -warnings-as-errors
-swift test --package-path packages/backends/swiftui
+swift test --package-path packages/backends/watchos
 swift test --package-path packages/packs/standard-swift
 ```

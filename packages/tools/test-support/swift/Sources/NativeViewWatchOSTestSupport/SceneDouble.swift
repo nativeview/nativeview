@@ -88,6 +88,32 @@ public func nvRenderScene(_ store: NvSceneStore, width: CGFloat, height: CGFloat
     return renderer.cgImage
 }
 
+/// What a table event says besides where and when: compare a sent record's `tableWords` with the
+/// expected value.
+public struct NvTableWords: Equatable {
+    public let table: Key64
+    public let event: UInt32
+    public let words: [UInt32]
+    public let flags: EventFlags
+    public let bytesLen: UInt32
+
+    public init(table: Key64, event: UInt32, p0: UInt32 = 0) {
+        self.init(EventRecord(timestamp: 0, table: table, surface: 0, node: 0, event: event, p0: p0))
+    }
+
+    fileprivate init(_ r: EventRecord) {
+        table = r.table
+        event = r.event
+        words = (0..<6).map(r.payloadU32)
+        flags = r.flags
+        bytesLen = r.bytesLen
+    }
+}
+
+public extension EventRecord {
+    var tableWords: NvTableWords { NvTableWords(self) }
+}
+
 /// Shared in-memory scene double for SwiftUI paint-component and pack tests: a `SceneSurface`
 /// served by `SceneRuntime` that republishes on every acquire (tests edit the scene directly)
 /// and records every dispatched batch.
@@ -95,9 +121,7 @@ public final class NvSwiftUISceneDouble: SceneSurface, @unchecked Sendable {
     public static let shared = NvSwiftUISceneDouble()
     public static var api: UnsafePointer<NvRuntimeApi> { SceneRuntime.api }
 
-    public var dispatchedBatches: [[NativeViewWatchOS.NvEvent]] = []
-    public var dispatchedRecords: [[EventRecord]] = []
-    public var onDispatchEvents: (([NativeViewWatchOS.NvEvent]) -> Void)?
+    public var dispatchedBatches: [[BatchEvent]] = []
 
     public func reset() {
         clearNodes()
@@ -106,24 +130,14 @@ public final class NvSwiftUISceneDouble: SceneSurface, @unchecked Sendable {
         frameId = 1
         sceneEpoch = 1
         dispatchedBatches = []
-        dispatchedRecords = []
-        onDispatchEvents = nil
     }
 
     override public func needsPublish(_ current: PublishedScene) -> Bool { true }
 
     /// Records one dispatched batch (`dispatch_events` and `dispatch_events_ex`, which carries raw
-    /// pointer samples) as records and decoded events.
+    /// pointer samples).
     override public func dispatch(_ reader: EventBatchReader) -> Bool {
-        var recs: [EventRecord] = []
-        recs.reserveCapacity(reader.count)
-        for i in 0..<reader.count {
-            if let rec = reader.record(at: i) { recs.append(rec) }
-        }
-        dispatchedRecords.append(recs)
-        let events = reader.decodeEvents()
-        dispatchedBatches.append(events)
-        onDispatchEvents?(events)
+        dispatchedBatches.append(Array(EventBatchBuilder.copy(from: reader).events))
         return false
     }
 

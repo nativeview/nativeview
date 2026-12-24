@@ -252,11 +252,11 @@ final class NativeViewButtonSwiftUITests: XCTestCase {
             // Headless XCTest without window-server accessibility tree: invoke the SwiftUI Button action directly.
             enabledView.dispatchPressIfEnabled()
         }
-        let presses = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }
+        let presses = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.interaction == .press }
         XCTAssertEqual(presses.count, 1)
-        XCTAssertEqual(presses[0].nodeId, enabledBtn.raw)
-        XCTAssertEqual(presses[0].surfaceId, 82)
-        XCTAssertEqual(presses[0].payload, .point(x: 70, y: 29))
+        XCTAssertEqual(presses[0].record.node, enabledBtn.raw)
+        XCTAssertEqual(presses[0].record.surface, 82)
+        XCTAssertEqual([presses[0].record.x, presses[0].record.y], [70, 29])
         win1.contentView = nil
 
         let hostDisabled = NSHostingView(rootView: comp.makeView(descriptor: overlays[1], controller: controller))
@@ -279,7 +279,7 @@ final class NativeViewButtonSwiftUITests: XCTestCase {
         } else {
             disabledView.dispatchPressIfEnabled()
         }
-        XCTAssertTrue(d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }.isEmpty)
+        XCTAssertTrue(d.dispatchedBatches.flatMap { $0 }.filter { $0.record.interaction == .press }.isEmpty)
         win2.contentView = nil
 
         // Verify ImageRenderer renders every variant, size, loading, disabled, italic custom font, and custom-style combination.

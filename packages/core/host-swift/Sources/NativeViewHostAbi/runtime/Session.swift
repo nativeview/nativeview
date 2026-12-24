@@ -1,23 +1,12 @@
+/// `NvRuntimeSession`: one `libnv_runtime` surface for any Swift host, over every `NvRuntimeApi` slot.
+
 import CNvAbi
-import CoreGraphics
-import Darwin
 import Foundation
 import NativeViewHost
-import NativeViewHostAbi
 
-// The generated C structs satisfy the zero-dependency `NativeViewHost` reader protocols unchanged.
-extension NvTableView: @retroactive TableViewABI {}
-extension NvNodeRow: @retroactive NodeRowABI {}
-extension NvLayoutRect: @retroactive LayoutRectABI {}
-extension NvScrollOffset: @retroactive ScrollOffsetABI {}
-extension NvTextRun: @retroactive TextRunABI {}
-extension NvParagraphSpan: @retroactive ParagraphSpanABI {}
-extension NvOverlayItem: @retroactive OverlayItemABI {}
-extension NvSceneView: @retroactive SceneViewABI {}
-extension NvSceneFact: @retroactive SceneFactABI {}
-
-/// Validated zero-copy reader over the scene borrowed from `scene_acquire`.
-public typealias NvScene = SceneReader<NvSceneView>
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 public enum NvRuntimeError: Error, Equatable {
     /// `nv_runtime_get_interface` is not linked into this process.
@@ -38,6 +27,15 @@ public enum NvRuntimeError: Error, Equatable {
         guard case let .status(code, _) = self else { return false }
         return code == Int32(Self.unsupported) || code == Int32(Self.notFound)
     }
+}
+
+/// Result of `NvRuntimeSession.focusTraverse(current:direction:flags:)`.
+public struct NvFocusTraverseOutcome: Equatable, Sendable {
+    public let target: NodeId
+    public let flags: UInt32
+    public var isTrapped: Bool { (flags & UInt32(NV_FOCUS_TRAVERSE_OUT_TRAPPED)) != 0 }
+    public var didScroll: Bool { (flags & UInt32(NV_FOCUS_TRAVERSE_OUT_SCROLLED)) != 0 }
+    public var didWrap: Bool { (flags & UInt32(NV_FOCUS_TRAVERSE_OUT_WRAPPED)) != 0 }
 }
 
 /// Host paragraph measurement & hit-testing used by runtime layout (`set_paragraph_measurer`).
@@ -78,34 +76,34 @@ public extension NvTextRun {
 
 /// One `libnv_runtime` surface: RAII over `NvRuntimeApi` + `NvRuntimeHandle`.
 ///
-/// Owner-thread affinity: create and drive it from one thread (the main thread for SwiftUI);
+/// Owner-thread affinity: create and drive it from one thread (the main thread for UI hosts);
 /// `withScene`, `resource(_:in:)`, `metrics`, and `isPaired` are safe from any thread.
 public final class NvRuntimeSession {
     public let api: UnsafePointer<NvRuntimeApi>
     public let handle: NvRuntimeHandle
     private var wakeBox: Unmanaged<WakeBox>?
-    var intrinsicSizeBox: Unmanaged<WakeBox>?
+    private var intrinsicSizeBox: Unmanaged<WakeBox>?
     private var measurerBox: Unmanaged<MeasurerBox>?
-    internal var leafMeasurerBoxes: [Key64: Unmanaged<LeafMeasurerBox>] = [:]
+    var leafMeasurerBoxes: [Key64: Unmanaged<LeafMeasurerBox>] = [:]
     private let validationCacheLock = NSLock()
     private var validationCache = SceneValidationCache()
-    private var defaultRouterTransport: NvRuntimeRouterTransport?
+    /// Carries module client calls over this surface; the process default until `deinit`.
+    let routerTransport: NvRuntimeRouterTransport
 
     /// The `NvRuntimeApi` of the `libnv_runtime` linked into this process, if any.
     public static func linkedApi() -> UnsafePointer<NvRuntimeApi>? {
-        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "nv_runtime_get_interface") else {
-            return nil
-        }
+        nvProcessSymbol("nv_runtime_get_interface").flatMap(api(from:))
+    }
+
+    /// The `NvRuntimeApi` the `nv_runtime_get_interface` at `symbol` serves for this ABI version.
+    static func api(from symbol: UnsafeMutableRawPointer) -> UnsafePointer<NvRuntimeApi>? {
         typealias GetInterface = @convention(c) (UInt32) -> UnsafePointer<NvRuntimeApi>?
-        return unsafeBitCast(sym, to: GetInterface.self)(NV_RUNTIME_ABI_VERSION)
+        return unsafeBitCast(symbol, to: GetInterface.self)(NV_RUNTIME_ABI_VERSION)
     }
 
     /// The exported `nv_runtime_register_wire_bridge` symbol of a linked `libnv_runtime`, if any.
     public static func linkedWireBridgeRegisterFn() -> NvDirectRegisterWireBridgeFn? {
-        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "nv_runtime_register_wire_bridge") else {
-            return nil
-        }
-        return unsafeBitCast(sym, to: NvDirectRegisterWireBridgeFn.self)
+        nvProcessSymbol("nv_runtime_register_wire_bridge").map { unsafeBitCast($0, to: NvDirectRegisterWireBridgeFn.self) }
     }
 
     /// `true` when `api` matches this build's ABI version, struct size, schema hash and has every slot.
@@ -132,17 +130,13 @@ public final class NvRuntimeSession {
         guard let handle = api.pointee.create(&config) else { throw NvRuntimeError.createFailed }
         self.api = api
         self.handle = handle
-        let router = NvRuntimeRouterTransport(api: api, handle: handle)
-        self.defaultRouterTransport = router
-        NvServiceRegistry.shared.setDefaultTransport(router)
+        routerTransport = NvRuntimeRouterTransport(api: api, handle: handle)
+        NvServiceRegistry.shared.setDefaultTransport(routerTransport)
     }
 
     deinit {
-        if let router = defaultRouterTransport {
-            NvServiceRegistry.shared.clearDefaultTransportIf(router)
-            router.shutdown()
-            defaultRouterTransport = nil
-        }
+        NvServiceRegistry.shared.clearDefaultTransportIf(routerTransport)
+        routerTransport.shutdown()
         // Clear callbacks via the ABI before destroying the handle: if `deinit` runs off the owner
         // thread, clearing returns `WRONG_THREAD` and `destroy` returns early without stopping
         // workers. `swapBox` releases each callback box ONLY when the runtime returned `OK`,
@@ -171,10 +165,7 @@ public final class NvRuntimeSession {
     /// destroyed) and attaches it, replacing the running app or pairing. `carryState` restores the
     /// running app's state into the new app before it goes live. A failure keeps the running app.
     public func loadAppModule(path: String, carryState: Bool) throws {
-        var path = path
-        try path.withUTF8 { p in
-            try check(api.pointee.load_app_module(handle, NvStrSlice(ptr: p.baseAddress, len: p.count), carryState ? 1 : 0))
-        }
+        try withStrSlice(path) { try check(api.pointee.load_app_module(handle, $0, carryState ? 1 : 0)) }
     }
 
     public func submitNv02(_ bytes: [UInt8]) throws {
@@ -206,9 +197,9 @@ public final class NvRuntimeSession {
     }
 
     /// Scrolls `node` by a delta (zero queries) and returns the clamped absolute offset.
-    @discardableResult public func scroll(_ node: NodeId, by delta: CGVector) throws -> CGPoint {
+    @discardableResult public func scroll(_ node: NodeId, dx: CGFloat, dy: CGFloat) throws -> CGPoint {
         var x: Float = 0, y: Float = 0
-        try check(api.pointee.scroll_by(handle, node.raw, Float(delta.dx), Float(delta.dy), &x, &y))
+        try check(api.pointee.scroll_by(handle, node.raw, Float(dx), Float(dy), &x, &y))
         return CGPoint(x: CGFloat(x), y: CGFloat(y))
     }
 
@@ -238,13 +229,8 @@ public final class NvRuntimeSession {
     // MARK: Pairing
 
     public func pairConnect(uri: String, token: String = "") throws {
-        var uri = uri
-        var token = token
-        try uri.withUTF8 { u in
-            try token.withUTF8 { t in
-                try check(api.pointee.pair_connect(
-                    handle, NvStrSlice(ptr: u.baseAddress, len: u.count), NvStrSlice(ptr: t.baseAddress, len: t.count)))
-            }
+        try withStrSlice(uri) { u in
+            try withStrSlice(token) { t in try check(api.pointee.pair_connect(handle, u, t)) }
         }
     }
 
@@ -256,9 +242,29 @@ public final class NvRuntimeSession {
     /// Pushes props into the attached app; `true` when it requested a re-render.
     @discardableResult
     public func setProps(_ entries: UnsafeBufferPointer<NvMapEntry>) throws -> Bool {
+        guard let count = UInt32(exactly: entries.count) else { throw BinError.tooLarge }
         var changed: UInt32 = 0
-        try check(api.pointee.set_props(handle, entries.baseAddress, UInt32(entries.count), &changed))
+        try check(api.pointee.set_props(handle, entries.baseAddress, count, &changed))
         return changed != 0
+    }
+
+    /// Pushes typed props; `true` when the app requested a re-render.
+    @discardableResult
+    public func setProps<P: NvDirectEncodable>(_ props: P) throws -> Bool {
+        try props.withDirectEntries { try setProps($0) }
+    }
+
+    /// Pushes the entries of a dynamic map, borrowing its bytes; `true` when the app requested a
+    /// re-render. Throws `BinError.unexpectedTag` for any value but a map.
+    @discardableResult
+    public func setProps(_ props: DynamicValue) throws -> Bool {
+        guard props.tag == .map else { throw BinError.unexpectedTag(expected: .map, actual: props.tag) }
+        return try NvValueTree.withScratch { tree in
+            try tree.withBorrowed(props) { root in
+                let map = root.data.map_val
+                return try setProps(UnsafeBufferPointer(start: map.ptr, count: map.len))
+            }
+        }
     }
 
     /// Outbound app events since the last drain, borrowed until the next owner-thread call.
@@ -271,10 +277,7 @@ public final class NvRuntimeSession {
     @discardableResult
     public func applyHotPatch(_ patch: Data) throws -> Bool {
         var changed: UInt32 = 0
-        try patch.withUnsafeBytes { raw in
-            let bytes = raw.bindMemory(to: UInt8.self)
-            try check(api.pointee.apply_hot_patch(handle, NvBufferSlice(ptr: bytes.baseAddress, len: bytes.count), &changed))
-        }
+        try withBufferSlice(patch) { try check(api.pointee.apply_hot_patch(handle, $0, &changed)) }
         return changed != 0
     }
 
@@ -287,10 +290,7 @@ public final class NvRuntimeSession {
     }
 
     public func restoreState(_ state: Data) throws {
-        try state.withUnsafeBytes { raw in
-            let bytes = raw.bindMemory(to: UInt8.self)
-            try check(api.pointee.restore_state(handle, NvBufferSlice(ptr: bytes.baseAddress, len: bytes.count)))
-        }
+        try withBufferSlice(state) { try check(api.pointee.restore_state(handle, $0)) }
     }
 
     /// Borrows resource `id` from `scene` without copying (`nil` on kind mismatch).
@@ -300,7 +300,8 @@ public final class NvRuntimeSession {
         try check(api.pointee.resource_payload(handle, id, &kind, &payload))
         let k = Key64(kind)
         if let expectedKind, k != expectedKind { return nil }
-        return try body(k, UnsafeRawBufferPointer(start: payload.len > 0 ? UnsafeRawPointer(payload.ptr) : nil, count: payload.len))
+        guard let ptr = payload.ptr, payload.len > 0 else { return try body(k, UnsafeRawBufferPointer(start: nil, count: 0)) }
+        return try body(k, UnsafeRawBufferPointer(start: ptr, count: payload.len))
     }
 
     /// Borrows resource `id` matching `kind` from `scene` without copying (`nil` on mismatch).
@@ -319,13 +320,16 @@ public final class NvRuntimeSession {
     /// It must only schedule work (e.g. hop to the main queue and `tick`).
     public func setWakeHandler(_ handler: (@Sendable () -> Void)?) throws {
         let next = handler.map { Unmanaged.passRetained(WakeBox($0)) }
-        let status = next == nil
-            ? api.pointee.set_wake_callback(handle, nil, nil)
-            : api.pointee.set_wake_callback(handle, { ctx in
-                guard let ctx else { return }
-                Unmanaged<WakeBox>.fromOpaque(ctx).takeUnretainedValue().handler()
-            }, next?.toOpaque())
+        let status = api.pointee.set_wake_callback(handle, next == nil ? nil : WakeBox.fire, next?.toOpaque())
         try swapBox(&wakeBox, next, status)
+    }
+
+    /// Installs a handler for `intrinsic_size_invalidated`, invoked on ANY thread, like `setWakeHandler`.
+    public func setIntrinsicSizeInvalidatedHandler(_ handler: (@Sendable () -> Void)?) throws {
+        let next = handler.map { Unmanaged.passRetained(WakeBox($0)) }
+        let status = api.pointee.set_intrinsic_size_invalidated_callback(
+            handle, next == nil ? nil : WakeBox.fire, next?.toOpaque())
+        try swapBox(&intrinsicSizeBox, next, status)
     }
 
     /// Installs a host paragraph measurer & hit-tester for layout (`nil` restores the built-in heuristic).
@@ -347,7 +351,7 @@ public final class NvRuntimeSession {
 
     /// Commits a callback-box swap. On success the runtime has drained in-flight calls of the old
     /// box, so it may die; on failure the runtime still holds the old box and never saw `next`.
-    func swapBox<Box>(_ slot: inout Unmanaged<Box>?, _ next: Unmanaged<Box>?, _ status: Int32) throws {
+    private func swapBox<Box>(_ slot: inout Unmanaged<Box>?, _ next: Unmanaged<Box>?, _ status: Int32) throws {
         guard status == Int32(NV_RUNTIME_OK.rawValue) else {
             next?.release()
             try check(status)
@@ -367,13 +371,28 @@ public final class NvRuntimeSession {
         return String(decoding: buf.prefix(min(written, needed)), as: UTF8.self)
     }
 
+    func withStrSlice<R>(_ s: String, _ body: (NvStrSlice) throws -> R) rethrows -> R {
+        var s = s  // `withUTF8` is mutating; native strings are already contiguous (no copy)
+        return try s.withUTF8 { try body(NvStrSlice(ptr: $0.baseAddress, len: $0.count)) }
+    }
+
+    func withBufferSlice<R>(_ data: Data, _ body: (NvBufferSlice) throws -> R) rethrows -> R {
+        try data.withUnsafeBytes { try body(NvBufferSlice(ptr: $0.bindMemory(to: UInt8.self).baseAddress, len: $0.count)) }
+    }
+
     func check(_ status: Int32) throws {
         guard status != Int32(NV_RUNTIME_OK.rawValue) else { return }
         throw NvRuntimeError.status(code: status, message: lastError)
     }
 }
 
-final class WakeBox {
+private final class WakeBox {
+    /// The C callback of a retained `WakeBox` context.
+    static let fire: @convention(c) (UnsafeMutableRawPointer?) -> Void = { ctx in
+        guard let ctx else { return }
+        Unmanaged<WakeBox>.fromOpaque(ctx).takeUnretainedValue().handler()
+    }
+
     let handler: @Sendable () -> Void
     init(_ handler: @escaping @Sendable () -> Void) { self.handler = handler }
 }

@@ -6,103 +6,7 @@ import NativeViewWatchOS
 import SwiftUI
 import XCTest
 
-private final class StaticMockCounter: @unchecked Sendable {
-    static let shared = StaticMockCounter()
-    private let lock = NSLock()
-    var createCount = 0
-    var destroyCount = 0
-    var lastSurfaceId: UInt32 = 0
-
-    func reset() {
-        lock.lock()
-        createCount = 0
-        destroyCount = 0
-        lastSurfaceId = 0
-        lock.unlock()
-    }
-
-    func onCreate(_ surfaceId: UInt32) -> NvAppHandle? {
-        lock.lock()
-        createCount += 1
-        lastSurfaceId = surfaceId
-        let ptr = UnsafeMutableRawPointer(bitPattern: 0x5000 + createCount * 16)!
-        lock.unlock()
-        return ptr
-    }
-
-    func onDestroy(_ handle: NvAppHandle?) {
-        guard handle != nil else { return }
-        lock.lock()
-        destroyCount += 1
-        lock.unlock()
-    }
-}
-
-private enum StaticMockVtable {
-    static let surfaceApi: UnsafePointer<NvSurfaceApi> = {
-        let ptr = UnsafeMutablePointer<NvSurfaceApi>.allocate(capacity: 1)
-        ptr.initialize(
-            to: NvSurfaceApi(
-                create: { sid in StaticMockCounter.shared.onCreate(sid) },
-                destroy: { handle in StaticMockCounter.shared.onDestroy(handle) },
-                render: { _, _ in NvBufferSlice(ptr: nil, len: 0) },
-                dispatch_events: { _, _ in 0 },
-                poll_work: nil,
-                set_wake_callback: nil
-            )
-        )
-        return UnsafePointer(ptr)
-    }()
-
-    static let layoutApi: UnsafePointer<NvLayoutApi> = {
-        let ptr = UnsafeMutablePointer<NvLayoutApi>.allocate(capacity: 1)
-        ptr.initialize(
-            to: NvLayoutApi(
-                measure: { _, _ in NvIntrinsicSize(width: 320, height: 180) },
-                hit_test: { _, _, _, _ in UInt8(NV_GESTURE_CLAIM.rawValue) }
-            )
-        )
-        return UnsafePointer(ptr)
-    }()
-}
-
-private func staticMockGetInterface(_ id: UInt32) -> UnsafeRawPointer? {
-    switch id {
-    case UInt32(NV_IFACE_SURFACE): return UnsafeRawPointer(StaticMockVtable.surfaceApi)
-    case UInt32(NV_IFACE_LAYOUT): return UnsafeRawPointer(StaticMockVtable.layoutApi)
-    default: return nil
-    }
-}
-
 final class NvMultiApplePlatformTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        StaticMockCounter.shared.reset()
-    }
-
-    func testStaticInterfaceResolverPrecedence() throws {
-        let table = NvStaticInterfaceTable()
-        table.register(symbol: "nv_static_app", getInterface: staticMockGetInterface)
-        table.register(symbol: "  ", getInterface: staticMockGetInterface)
-        XCTAssertEqual(table.registeredSymbols, ["nv_static_app"])
-
-        // Static registrations resolve without dlopen; the entry point is handed to the runtime as-is.
-        let fromTable = try XCTUnwrap(NvInterfaceResolver.resolve(symbol: "nv_static_app", staticTable: table))
-        XCTAssertEqual(fromTable.source, .staticTable)
-        XCTAssertNotNil(fromTable.getInterface(UInt32(NV_IFACE_SURFACE)))
-        XCTAssertNil(fromTable.getInterface(UInt32(NV_IFACE_DEV)))
-
-        // Explicit entry points win over the table.
-        let explicit = try XCTUnwrap(
-            NvInterfaceResolver.resolve(symbol: "nv_static_app", getInterface: staticMockGetInterface, staticTable: table))
-        XCTAssertEqual(explicit.source, .explicit)
-        XCTAssertNil(NvInterfaceResolver.resolve(symbol: "nv_symbol_that_does_not_exist", staticTable: table))
-
-        XCTAssertTrue(table.unregister(symbol: "nv_static_app"))
-        XCTAssertFalse(table.unregister(symbol: "nv_static_app"))
-        XCTAssertTrue(table.registeredSymbols.isEmpty)
-    }
-
     func testAppleDeviceProfilesAcrossAllFiveApplePlatforms() {
         XCTAssertEqual(NvApplePlatform.allCases.count, 5)
         XCTAssertEqual(NvAppleDeviceProfile.current.platform, NvApplePlatform.current)
@@ -142,7 +46,7 @@ final class NvMultiApplePlatformTests: XCTestCase {
         XCTAssertEqual(vision.recommendedMinimumHitTargetPt, 60.0)
     }
 
-    func testTvOsSiriRemoteKeyDownMappingAndOverscanInsets() throws {
+    func testTvOsSiriRemoteKeyNamesAndOverscanInsets() throws {
         let cases: [(NvTvRemoteCommand, String)] = [
             (.up, "ArrowUp"),
             (.down, "ArrowDown"),
@@ -154,29 +58,6 @@ final class NvMultiApplePlatformTests: XCTestCase {
 
         for (command, expectedKey) in cases {
             XCTAssertEqual(command.keyName, expectedKey)
-            let event = command.makeKeyDownEvent(surfaceId: 7, nodeId: 19, timestampUs: 123_456)
-            XCTAssertEqual(event.surfaceId, 7)
-            XCTAssertEqual(event.nodeId, 19)
-            XCTAssertEqual(event.kind, .keyDown)
-            XCTAssertNil(event.name)
-            XCTAssertEqual(event.payload, .key(key: expectedKey))
-
-            // Direct 64-byte `NvEventBatch` roundtrip (what `dispatch_events` receives).
-            try EventBatchBuilder(events: [event]).withRawBatch { batch in
-                XCTAssertEqual(try EventBatchReader.validate(batch: batch).decodeEvents(), [event])
-            }
-        }
-
-        // Typed KeyDown with modifiers + code roundtrips cleanly through NV0V v2 and NvEventBatch.
-        let modified = NativeViewWatchOS.NvEvent(
-            surfaceId: 7,
-            nodeId: 19,
-            timestampUs: 999,
-            kind: .keyDown,
-            payload: .key(key: "ArrowRight", code: "ArrowRight", modifiers: 0x0D, keyCode: 39, isComposing: true)
-        )
-        try EventBatchBuilder(events: [modified]).withRawBatch { batch in
-            XCTAssertEqual(try EventBatchReader.validate(batch: batch).decodeEvents(), [modified])
         }
 
         // 5% title-safe overscan on 1080p tvOS logical viewport (1920x1080) => 96pt H / 54pt V.

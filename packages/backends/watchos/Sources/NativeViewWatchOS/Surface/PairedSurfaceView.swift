@@ -1,5 +1,6 @@
 import CNvAbi
 import NativeViewHost
+import NativeViewHostAbi
 import Foundation
 import SwiftUI
 

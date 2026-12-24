@@ -2,6 +2,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSegmentedControlApple
 import NativeViewWatchOS
 import NativeViewWatchOSTestSupport
@@ -82,11 +83,11 @@ final class NvSegmentedControlOverlayComponentTests: XCTestCase {
         view0.dispatchSelection(2) // valid segment -> dispatched
         NvSwiftUISegmentedControlView(descriptor: controls[2], controller: controller).dispatchSelection(2)
 
-        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
+        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.record.table == NvSegmentedControlTables.SegmentedControl.key }
         XCTAssertEqual(emitted.count, 1)
         if emitted.count == 1 {
-            XCTAssertEqual(emitted[0].nodeId, seg.raw)
-            XCTAssertEqual(emitted[0].payload, .tableWords(
+            XCTAssertEqual(emitted[0].record.node, seg.raw)
+            XCTAssertEqual(emitted[0].record.tableWords, NvTableWords(
                 table: NvSegmentedControlTables.SegmentedControl.key,
                 event: NvSegmentedControlTables.SegmentedControl.Event.change.rawValue,
                 p0: 2

@@ -5,7 +5,7 @@ use crate::writer::CodeWriter;
 
 use super::*;
 
-pub(super) fn swift_type(ty: &HybridType) -> String {
+pub(in crate::targets::swift) fn swift_type(ty: &HybridType) -> String {
     match ty {
         HybridType::Void => "Void".to_string(),
         HybridType::Bool => "Bool".to_string(),
@@ -106,7 +106,7 @@ pub(super) fn swift_param_type(ty: &HybridType) -> String {
     }
 }
 
-pub(super) fn swift_default_value(
+pub(in crate::targets::swift) fn swift_default_value(
     ty: &HybridType,
     def: Option<&HybridDefaultValue>,
     spec: &HybridFileSpec,
@@ -166,7 +166,7 @@ pub(super) fn swift_default_value(
 
 /// Writes `expr` as one `NvBinValue` into the `BinWriter` named `w`. `depth` suffixes the locals,
 /// so nested sequences and options never shadow each other or user field names.
-pub(super) fn emit_swift_bin_write(
+pub(in crate::targets::swift) fn emit_swift_bin_write(
     out: &mut CodeWriter,
     indent: &str,
     w: &str,
@@ -227,7 +227,7 @@ pub(super) fn emit_swift_bin_write(
 }
 
 /// Reads one `NvBinValue` from the `BinReader` named `r` into the assignable `dst`.
-pub(super) fn emit_swift_bin_read(
+fn emit_swift_bin_read(
     out: &mut CodeWriter,
     indent: &str,
     r: &str,
@@ -321,4 +321,39 @@ pub(super) fn emit_swift_bin_read(
             }
         }
     }
+}
+
+/// Writes the `NvBinValue` map codec of the Swift type `name`: `encodeBin(into:)` and
+/// `decodeBin(from:)`. `fields` are `(map key, Swift property, type)`; every property is a `var` with
+/// a default, which a missing key keeps. Properties reach the codec only through `self.` / `_nvOut.`.
+pub(in crate::targets::swift) fn emit_swift_bin_codec(
+    out: &mut CodeWriter,
+    name: &str,
+    fields: &[(&str, String, &HybridType)],
+) {
+    writeln!(out, "    public func encodeBin(into w: inout BinWriter) throws(BinError) {{");
+    writeln!(out, "        let _nvMap = w.beginMap({})", fields.len());
+    for (key, property, ty) in fields {
+        writeln!(out, "        try w.writeMapKey(\"{}\")", escape_c_like_string(key));
+        emit_swift_bin_write(out, "        ", "w", &format!("self.{property}"), ty, 0);
+    }
+    writeln!(out, "        try w.end(_nvMap)");
+    writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(out, "    public static func decodeBin(from r: inout BinReader) throws -> {name} {{");
+    // Open the map first: malformed input throws before any default (e.g. `[T; N]`) is built.
+    writeln!(out, "        let _nvCount = try r.beginMap()");
+    writeln!(out, "        var _nvOut = {name}()");
+    writeln!(out, "        for _ in 0..<_nvCount {{");
+    writeln!(out, "            switch try r.readMapKey() {{");
+    for (key, property, ty) in fields {
+        writeln!(out, "            case \"{}\":", escape_c_like_string(key));
+        emit_swift_bin_read(out, "                ", "r", &format!("_nvOut.{property}"), ty, 0);
+    }
+    writeln!(out, "            default:");
+    writeln!(out, "                try r.skipValue()");
+    writeln!(out, "            }}");
+    writeln!(out, "        }}");
+    writeln!(out, "        return _nvOut");
+    writeln!(out, "    }}");
 }

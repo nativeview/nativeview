@@ -160,7 +160,7 @@ extension NvSurfaceController {
         let before = canDragScroll ? capturePagingOffsets() : []
         let dismissBefore = (event == .pointerMove && canDragScroll) ? captureKeyboardDismissScrollOffsets() : []
         var batch = EventBatchBuilder(); swap(&batch, &inboundBatch); batch.clear()
-        batch.pushPointerRaw(surface: surfaceId, timestamp: timestampUs ?? NvEvent.nowUs(), event: event, x: x, y: y, pointerId: pointerId, flags: EventFlags().withPointerButton(UInt8(button & 7)), buttons: buttons, pointerType: pointerType, ext: ext)
+        batch.pushPointerRaw(surface: surfaceId, timestamp: timestampUs ?? EventRecord.nowUs(), event: event, x: x, y: y, pointerId: pointerId, flags: EventFlags().withPointerButton(UInt8(button & 7)), buttons: buttons, pointerType: pointerType, ext: ext)
         let outcome = (try? batch.withRawBatch { try session.dispatchEx($0) })?.pointerOutcome ?? 0
         batch.clear(); if inboundBatch.isEmpty { swap(&inboundBatch, &batch) }; pump()
         if !before.isEmpty { noteUserScrollMovement(before: before, forDrag: true) }
@@ -183,7 +183,7 @@ extension NvSurfaceController {
         timestampUs: UInt64? = nil
     ) -> UInt32? {
         var batch = EventBatchBuilder(); swap(&batch, &inboundBatch); batch.clear()
-        let pushed = batch.pushTrackpadRaw(surface: surfaceId, timestamp: timestampUs ?? NvEvent.nowUs(), event: event,
+        let pushed = batch.pushTrackpadRaw(surface: surfaceId, timestamp: timestampUs ?? EventRecord.nowUs(), event: event,
                                            x: x, y: y, delta: delta, phase: phase, flags: flags)
         let outcome = pushed ? (try? batch.withRawBatch { try session.dispatchEx($0) })?.pointerOutcome ?? 0 : nil
         batch.clear(); if inboundBatch.isEmpty { swap(&inboundBatch, &batch) }

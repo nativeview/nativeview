@@ -67,10 +67,8 @@ public struct NvSceneCanvasView: View {
                 .onChange(of: displayScale) { controller.resize(geo.size, scale: $0) }
         })
         .nvTvRemoteControls(
-            surfaceId: controller.surfaceId,
-            resolveNodeId: { [controller] in controller.tvRemoteTargetNodeId },
             onCloseRequest: store.closeRequestTarget != nil ? { controller.forwardCloseKeyPress(CloseRequestKey.goBack) } : nil
-        ) { controller.dispatchEvent($0) }
+        ) { controller.dispatchTvRemoteCommand($0) }
         .nvWatchCrownScroll { dy in
             if let target = store.scrollTarget(at: CGPoint(x: 1, y: 1)) { scroll(target, by: CGVector(dx: 0, dy: dy)) }
         }
@@ -167,9 +165,10 @@ struct NvSceneAccessibilityLayer: View {
 
     /// VoiceOver activation (not a pointer: no slop, no arena).
     private func press(_ node: NodeId, at location: CGPoint) {
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId, nodeId: node.raw, timestampUs: NvEvent.nowUs(), kind: .press,
-            payload: .point(x: Float(location.x), y: Float(location.y))))
+        controller.dispatchBatch {
+            $0.pushPress(surface: controller.surfaceId, node: node.raw, timestamp: EventRecord.nowUs(),
+                         x: Float(location.x), y: Float(location.y))
+        }
     }
 
     internal static func accessibilityValueText(for element: NvSceneAccessibilityElement) -> String {

@@ -36,11 +36,6 @@ private final class MockOverlayControlComponent: NvSwiftUIOverlayComponent, @unc
     }
 }
 
-private func keyOf(_ event: NativeViewWatchOS.NvEvent?) -> String? {
-    if case let .key(key, _, _, _, _)? = event?.payload { return key }
-    return nil
-}
-
 /// RGBA of `image` at `(x, y)` (top-left origin).
 private func rgba(_ image: CGImage, _ x: Int, _ y: Int) -> [UInt8] {
     var px = [UInt8](repeating: 0, count: 4)
@@ -178,8 +173,8 @@ final class NvTopLayerPortalTests: XCTestCase {
         let env = makeSceneWithOverlay(flags: modalFlags, layer: 2)
         XCTAssertFalse(env.controller.forwardCloseKey(esc, down: true))
         XCTAssertFalse(env.controller.forwardCloseKey(esc, down: false))
-        XCTAssertEqual(sent().suffix(2).map(\.kind), [.keyDown, .keyUp])
-        XCTAssertEqual(sent().suffix(2).map(\.nodeId), [NodeId.root.raw, NodeId.root.raw], "nothing focused: the root")
+        XCTAssertEqual(sent().suffix(2).map(\.record.interaction), [.keyDown, .keyUp])
+        XCTAssertEqual(sent().suffix(2).map(\.record.node), [NodeId.root.raw, NodeId.root.raw], "nothing focused: the root")
 
         // An escapable overlay owns it: the press is consumed, DOWN to UP; the runtime sends
         // `close` ([INV:close-request-single-path]).
@@ -187,35 +182,35 @@ final class NvTopLayerPortalTests: XCTestCase {
         XCTAssertEqual(escEnv.controller.store.closeRequestTarget, escEnv.overlay)
         mark = MockRuntime.shared.dispatched.count
         XCTAssertTrue(escEnv.controller.forwardCloseKeyPress(CloseRequestKey.goBack))
-        XCTAssertEqual(sent().map(\.kind), [.keyDown, .keyUp])
-        XCTAssertEqual(sent().map(keyOf), [CloseRequestKey.goBack, CloseRequestKey.goBack])
+        XCTAssertEqual(sent().map(\.record.interaction), [.keyDown, .keyUp])
+        XCTAssertEqual(sent().map(\.key), [CloseRequestKey.goBack, CloseRequestKey.goBack])
         XCTAssertFalse(sent().contains { $0.name == "close" })
 
         // A focused control (its native input reported `focus`) gets the keys first; repeats keep
         // the first DOWN's answer and are flagged; a lone UP is never consumed.
         let input = escEnv.overlayInput.raw
-        escEnv.controller.dispatchEvent(NvEvent(surfaceId: escEnv.controller.surfaceId, nodeId: input,
-                                                 timestampUs: NvEvent.nowUs(), kind: .focus))
+        escEnv.controller.dispatchBatch {
+            $0.pushFocus(surface: escEnv.controller.surfaceId, node: input, timestamp: EventRecord.nowUs())
+        }
         XCTAssertEqual(escEnv.controller.focusedNodeId, input)
         mark = MockRuntime.shared.dispatched.count
         XCTAssertTrue(escEnv.controller.forwardCloseKey(esc, down: true))
         XCTAssertTrue(escEnv.controller.forwardCloseKey(esc, down: true, repeat: true))
         XCTAssertTrue(escEnv.controller.forwardCloseKey(esc, down: false))
         XCTAssertFalse(escEnv.controller.forwardCloseKey(esc, down: false), "a lone UP")
-        XCTAssertEqual(sent().map(\.nodeId), Array(repeating: input, count: 3), "the lone UP is dropped")
-        if case let .key(_, _, modifiers, _, _) = sent()[1].payload {
-            XCTAssertNotEqual(UInt32(modifiers) & EventFlags.modRepeat.rawValue, 0, "auto-repeat flagged")
-        } else {
-            XCTFail("repeat is a key event")
+        XCTAssertEqual(sent().map(\.record.node), Array(repeating: input, count: 3), "the lone UP is dropped")
+        XCTAssertEqual(sent()[1].key, esc)
+        XCTAssertTrue(sent()[1].record.flags.isRepeat, "auto-repeat flagged")
+        escEnv.controller.dispatchBatch {
+            $0.pushBlur(surface: escEnv.controller.surfaceId, node: input, timestamp: EventRecord.nowUs())
         }
-        escEnv.controller.dispatchEvent(NvEvent(surfaceId: escEnv.controller.surfaceId, nodeId: input,
-                                                 timestampUs: NvEvent.nowUs(), kind: .blur))
         XCTAssertEqual(escEnv.controller.focusedNodeId, 0, "blur clears focus")
 
         // A focused node that stops being focusable without a `blur` (removed, hidden, disabled,
         // closed) is dropped on the next frame: close keys go to the root, never a stale target.
-        escEnv.controller.dispatchEvent(NvEvent(surfaceId: escEnv.controller.surfaceId, nodeId: input,
-                                                 timestampUs: NvEvent.nowUs(), kind: .focus))
+        escEnv.controller.dispatchBatch {
+            $0.pushFocus(surface: escEnv.controller.surfaceId, node: input, timestamp: EventRecord.nowUs())
+        }
         XCTAssertEqual(escEnv.controller.focusedNodeId, input)
         MockRuntime.shared.scene.focusable.remove(input)
         MockRuntime.shared.frameId += 1
@@ -223,13 +218,13 @@ final class NvTopLayerPortalTests: XCTestCase {
         XCTAssertEqual(escEnv.controller.focusedNodeId, 0, "the focusable fact dropped the stale target")
         mark = MockRuntime.shared.dispatched.count
         XCTAssertTrue(escEnv.controller.forwardCloseKeyPress(CloseRequestKey.escape))
-        XCTAssertEqual(sent().map(\.nodeId), [NodeId.root.raw, NodeId.root.raw])
+        XCTAssertEqual(sent().map(\.record.node), [NodeId.root.raw, NodeId.root.raw])
 
         // Only close-request keys are consumed, even while an overlay owns the request (tvOS
         // Menu forwards `GoBack`; a legacy `Back` is no close request).
         XCTAssertFalse(escEnv.controller.forwardCloseKey("Back", down: true))
         XCTAssertFalse(escEnv.controller.forwardCloseKey("Enter", down: true))
-        XCTAssertEqual(keyOf(MockRuntime.shared.dispatched.last?.first), "Enter", "still forwarded")
+        XCTAssertEqual(MockRuntime.shared.dispatched.last?.first?.key, "Enter", "still forwarded")
     }
 
     @MainActor
@@ -277,10 +272,7 @@ final class NvTopLayerPortalTests: XCTestCase {
         let compBefore = store.componentRevision
         let paintBefore = store.paintRevision
         store.requestComponentRepaint()
-        let deadline = Date().addingTimeInterval(1.0)
-        while store.paintRevision == paintBefore && Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        }
+        runMainLoop { store.paintRevision != paintBefore }
         XCTAssertEqual(store.paintRevision, paintBefore + 1)
         XCTAssertEqual(store.componentRevision, compBefore)
         XCTAssertNotNil(store.layeredCache, "paint-only repaint wake must preserve layeredCache")
@@ -309,8 +301,8 @@ final class NvTopLayerPortalTests: XCTestCase {
         XCTAssertFalse(ctrl.handleTabKey(reverse: false))
         XCTAssertEqual(ctrl.focusedNodeId, 0)
         let exitEvents = MockRuntime.shared.dispatched[mark...].flatMap { $0 }
-        XCTAssertEqual(exitEvents.map(\.kind), [.blur])
-        XCTAssertEqual(exitEvents.map(\.nodeId), [n2])
+        XCTAssertEqual(exitEvents.map(\.record.interaction), [.blur])
+        XCTAssertEqual(exitEvents.map(\.record.node), [n2])
 
         // Step 3: Inside a modal with no focusables (target == 0, TRAPPED), Tab is consumed.
         MockRuntime.shared.focusTraverseHandler = { _, _, _ in
@@ -377,8 +369,8 @@ final class NvTopLayerPortalTests: XCTestCase {
         ctrl.pump()
         XCTAssertEqual(ctrl.focusedNodeId, opener.raw, "closing modal restores focus to its opener")
         let restored = MockRuntime.shared.dispatched[mark...].flatMap { $0 }
-        XCTAssertEqual(restored.map(\.kind), [.blur, .focus])
-        XCTAssertEqual(restored.map(\.nodeId), [modalBtn.raw, opener.raw])
+        XCTAssertEqual(restored.map(\.record.interaction), [.blur, .focus])
+        XCTAssertEqual(restored.map(\.record.node), [modalBtn.raw, opener.raw])
 
         // 6. Primary press on non-focusable background blurs `opener`.
         MockRuntime.shared.hitResult = root.raw
@@ -484,8 +476,8 @@ final class NvTopLayerPortalTests: XCTestCase {
         pump()
         XCTAssertEqual(ctrl.focusedNodeId, 0, "closing modal whose opener was removed blurs")
         let evs = MockRuntime.shared.dispatched[mark...].flatMap { $0 }
-        XCTAssertEqual(evs.map(\.kind), [.blur])
-        XCTAssertEqual(evs.map(\.nodeId), [outerBtn.raw])
+        XCTAssertEqual(evs.map(\.record.interaction), [.blur])
+        XCTAssertEqual(evs.map(\.record.node), [outerBtn.raw])
     }
 
     func testAccessibilitySkipsNonAccessibleHiddenAndDecorativeNodesWithoutConcatenatingText() {

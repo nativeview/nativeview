@@ -1,5 +1,6 @@
+/// Intrinsic leaf measuring: the text measurer, input helpers, and `NvRuntimeSession` registration.
+
 import CNvAbi
-import CoreGraphics
 import Foundation
 import NativeViewHost
 
@@ -9,7 +10,7 @@ internal final class LeafMeasureScope {
     var active = false
 }
 
-/// Text measurement helper passed to `NvSwiftUIOverlayComponent.measureLeaf(_:textMeasurer:)`,
+/// Text measurement helper passed to a leaf measurer (`NvRuntimeSession.setLeafMeasurer`),
 /// backed by the surface's active `TextMeasurer` (`NvLeafMeasureInput.measure_text`) during layout.
 public struct NvLeafTextMeasurer {
     private enum Backend {

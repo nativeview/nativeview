@@ -191,15 +191,15 @@ void draw_cg_gradient(CGContextRef ctx, const nv::svg::GradientPaint &g) noexcep
     if (dr > 1e-6) {
       const CGFloat denom = std::max(dr, CGFloat(1e-3));
       k_lo = (g.fr > 0.0f) ? std::clamp(-static_cast<CGFloat>(g.fr) / denom, CGFloat(-32.0), CGFloat(0.0)) : 0.0;
-      k_hi = std::clamp(std::ceil(max_dist / denom) + 1.0, CGFloat(1.0), CGFloat(32.0));
+      k_hi = std::clamp(std::ceil(max_dist / denom) + CGFloat(1.0), CGFloat(1.0), CGFloat(32.0));
     } else if (dr < -1e-6) {
       const CGFloat denom = std::max(-dr, CGFloat(1e-3));
-      k_lo = std::clamp(-(std::ceil(max_dist / denom) + 1.0), CGFloat(-32.0), CGFloat(0.0));
+      k_lo = std::clamp(-(std::ceil(max_dist / denom) + CGFloat(1.0)), CGFloat(-32.0), CGFloat(0.0));
       k_hi = std::clamp(static_cast<CGFloat>(g.fr) / denom, CGFloat(1.0), CGFloat(32.0));
     } else {
       const CGFloat denom = std::max(std::hypot(dcx, dcy), CGFloat(1e-3));
-      k_lo = std::clamp(-(std::ceil(max_dist / denom) + 1.0), CGFloat(-32.0), CGFloat(0.0));
-      k_hi = std::clamp(std::ceil(max_dist / denom) + 1.0, CGFloat(1.0), CGFloat(32.0));
+      k_lo = std::clamp(-(std::ceil(max_dist / denom) + CGFloat(1.0)), CGFloat(-32.0), CGFloat(0.0));
+      k_hi = std::clamp(std::ceil(max_dist / denom) + CGFloat(1.0), CGFloat(1.0), CGFloat(32.0));
     }
     ramp.u_start = k_lo;
     ramp.u_span = std::max(CGFloat(1e-6), k_hi - k_lo);

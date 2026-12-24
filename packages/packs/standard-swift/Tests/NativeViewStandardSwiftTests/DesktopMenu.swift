@@ -3,6 +3,7 @@ import DesktopMenuHybridAbi
 import Foundation
 import NativeViewDesktopMenuApple
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewStandardSwift
 import NativeViewWatchOS
 import XCTest

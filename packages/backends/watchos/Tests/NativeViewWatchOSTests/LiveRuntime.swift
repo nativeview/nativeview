@@ -1,6 +1,7 @@
 import CNvAbi
 import Darwin
 import NativeViewHost
+import NativeViewHostAbi
 @testable import NativeViewWatchOS
 import XCTest
 
@@ -53,11 +54,11 @@ final class NvLiveRuntimeTests: XCTestCase {
         XCTAssertTrue(controller.isMounted)
         XCTAssertGreaterThan(controller.store.frameId, 0, "the loaded app published a scene")
 
-        var received: [NativeViewWatchOS.NvEvent] = []
+        var received: [BatchEvent] = []
         controller.onEvent = { received.append($0) }
         XCTAssertTrue(controller.setProps(["count": 3, "label": "hi"]))
-        XCTAssertEqual(received.map(\.kind), [.custom], "the app echoes new props as one custom event")
-        XCTAssertEqual(received.first?.nodeId, 1)
+        XCTAssertEqual(received.map(\.record.isCustom), [true], "the app echoes new props as one custom event")
+        XCTAssertEqual(received.first?.record.node, 1)
         XCTAssertFalse(controller.setProps(["label": "hi", "count": 3]), "canonical props dedupe")
 
         // Hot reload of the same file: the runtime stages a fresh copy and carries the state.
@@ -65,7 +66,7 @@ final class NvLiveRuntimeTests: XCTestCase {
         XCTAssertEqual(controller.resolutionSource, .dynamicLibrary)
         received.removeAll()
         XCTAssertTrue(controller.setProps(["count": 4]), "props are resent to the reloaded app")
-        XCTAssertEqual(received.map(\.kind), [.custom], "the reloaded module runs")
+        XCTAssertEqual(received.map(\.record.isCustom), [true], "the reloaded module runs")
 
         // A missing module is refused by the runtime and the running app keeps going.
         XCTAssertThrowsError(try controller.reload(dylibPath: "/nonexistent/libnv_missing_app.dylib"))
@@ -218,7 +219,7 @@ final class NvLiveRuntimeTests: XCTestCase {
                 return nil
             }
             if let f = found, let sid = f.scrollId, f.deltaY != 0 {
-                _ = try controller.session.scroll(sid, by: CGVector(dx: 0, dy: f.deltaY))
+                _ = try controller.session.scroll(sid, dx: 0, dy: f.deltaY)
                 controller.pump()
             }
             return try XCTUnwrap(controller.session.withScene { scene -> CGRect? in
@@ -242,7 +243,7 @@ final class NvLiveRuntimeTests: XCTestCase {
             })
         }
 
-        var nowMs: UInt64 = NvEvent.nowUs() / 1000 + 1000
+        var nowMs: UInt64 = EventRecord.nowUs() / 1000 + 1000
         try stepFrames(4, startMs: &nowMs)
         XCTAssertEqual(try textOf(testId: "ks-angular-bounded-value"), "£35")
 

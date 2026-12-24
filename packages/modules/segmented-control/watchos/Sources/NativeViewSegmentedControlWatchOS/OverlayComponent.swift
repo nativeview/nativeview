@@ -7,6 +7,7 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewSegmentedControlApple
 import NativeViewWatchOS
 import SwiftUI
@@ -30,17 +31,7 @@ internal struct NvSwiftUISegmentedControlView: View {
               index != descriptor.model.validSelectedIndex,
               !descriptor.model.options[index].disabled
         else { return }
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId,
-            nodeId: descriptor.id.raw,
-            timestampUs: NvEvent.nowUs(),
-            kind: .tableEvent,
-            payload: .tableWords(
-                table: NvSegmentedControlTables.SegmentedControl.key,
-                event: NvSegmentedControlTables.SegmentedControl.Event.change.rawValue,
-                p0: UInt32(index)
-            )
-        ))
+        controller.dispatchTableEvent(NvSegmentedControlTables.SegmentedControl.key, NvSegmentedControlTables.SegmentedControl.Event.change.rawValue, node: descriptor.id, p0: UInt32(index))
     }
 
     /// The native control the overlay mounts for `options`. The leaf measurer probes this same

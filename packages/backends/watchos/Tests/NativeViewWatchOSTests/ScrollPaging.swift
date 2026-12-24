@@ -1,6 +1,7 @@
 import CNvAbi
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 import XCTest
 @testable import NativeViewWatchOS
 
@@ -49,8 +50,8 @@ final class NvScrollPagingTests: XCTestCase {
         return (root, scroller)
     }
 
-    private func snapEvents() -> [NativeViewWatchOS.NvEvent] {
-        MockRuntime.shared.dispatched.flatMap { $0 }.filter { $0.kind == .scrollSnap }
+    private func snapEvents() -> [BatchEvent] {
+        MockRuntime.shared.dispatched.flatMap { $0 }.filter { $0.record.scrollEvent == .snap }
     }
 
     @MainActor
@@ -58,7 +59,7 @@ final class NvScrollPagingTests: XCTestCase {
         let (_, scroller) = buildScene(paging: true, listenSnap: true)
         let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api)
         MockRuntime.shared.onDispatchEvents = { events in
-            for ev in events where ev.kind == .pointerMove {
+            for ev in events where ev.record.interaction == .pointerMove {
                 MockRuntime.shared.scroll[scroller.raw] = (0, 140)
             }
         }
@@ -72,15 +73,12 @@ final class NvScrollPagingTests: XCTestCase {
         XCTAssertEqual(MockRuntime.shared.scroll[scroller.raw]?.1 ?? -1, 200, accuracy: 0.5)
         let snaps = snapEvents()
         XCTAssertEqual(snaps.count, 1)
-        XCTAssertEqual(snaps[0].nodeId, scroller.raw)
-        if case let .scroll(x, y, cw, ch) = snaps[0].payload {
-            XCTAssertEqual(x, 0, accuracy: 0.5)
-            XCTAssertEqual(y, 200, accuracy: 0.5)
-            XCTAssertEqual(cw, 600, accuracy: 0.5)
-            XCTAssertEqual(ch, 600, accuracy: 0.5)
-        } else {
-            XCTFail("expected .scroll payload on .scrollSnap")
-        }
+        XCTAssertEqual(snaps[0].record.node, scroller.raw)
+        let snap = snaps[0].record
+        XCTAssertEqual(snap.x, 0, accuracy: 0.5)
+        XCTAssertEqual(snap.y, 200, accuracy: 0.5)
+        XCTAssertEqual(snap.width, 600, accuracy: 0.5)
+        XCTAssertEqual(snap.height, 600, accuracy: 0.5)
     }
 
     @MainActor
@@ -89,11 +87,9 @@ final class NvScrollPagingTests: XCTestCase {
         let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api)
         MockRuntime.shared.dispatchExDisposition = UInt32(NV_POINTER_OUTCOME_CONSUMED)
         MockRuntime.shared.onDispatchEvents = { events in
-            for ev in events where ev.kind == .wheel {
-                if case let .wheel(dx, dy, _) = ev.payload {
-                    let cur = MockRuntime.shared.scroll[scroller.raw] ?? (0, 0)
-                    MockRuntime.shared.scroll[scroller.raw] = (max(0, cur.0 + dx), max(0, cur.1 + dy))
-                }
+            for ev in events where ev.record.interaction == .wheel {
+                let cur = MockRuntime.shared.scroll[scroller.raw] ?? (0, 0)
+                MockRuntime.shared.scroll[scroller.raw] = (max(0, cur.0 + ev.record.deltaX), max(0, cur.1 + ev.record.deltaY))
             }
         }
 
@@ -229,7 +225,7 @@ final class NvScrollPagingTests: XCTestCase {
 
         // 1. Wheel handler that bumps `requested_scroll_seq` must NOT schedule snap.
         MockRuntime.shared.onDispatchEvents = { [self] events in
-            for ev in events where ev.kind == .wheel {
+            for ev in events where ev.record.interaction == .wheel {
                 MockRuntime.shared.scroll[scroller.raw] = (0, 140)
                 _ = self.buildScene(paging: true, listenSnap: true, requestedSeq: 2)
                 MockRuntime.shared.frameId += 1
@@ -242,7 +238,7 @@ final class NvScrollPagingTests: XCTestCase {
 
         // 2. Touch drag handler that bumps `requested_scroll_seq` must NOT arm drag snap.
         MockRuntime.shared.onDispatchEvents = { [self] events in
-            for ev in events where ev.kind == .pointerMove {
+            for ev in events where ev.record.interaction == .pointerMove {
                 MockRuntime.shared.scroll[scroller.raw] = (0, 150)
                 _ = self.buildScene(paging: true, listenSnap: true, requestedSeq: 3)
                 MockRuntime.shared.frameId += 1
@@ -257,7 +253,7 @@ final class NvScrollPagingTests: XCTestCase {
 
         // 3. Mouse hover (`buttons: 0`) must NOT arm drag snap even if runtime offset shifts.
         MockRuntime.shared.onDispatchEvents = { events in
-            for ev in events where ev.kind == .pointerMove {
+            for ev in events where ev.record.interaction == .pointerMove {
                 MockRuntime.shared.scroll[scroller.raw] = (0, 130)
             }
         }
@@ -284,18 +280,7 @@ final class NvScrollPagingTests: XCTestCase {
     }
 
     @MainActor
-    func testScrollPrepareEventRoundTripAndListenerBit() throws {
-        let ev = NativeViewWatchOS.NvEvent(
-            surfaceId: 3,
-            nodeId: 42,
-            timestampUs: 99,
-            kind: .scrollPrepare,
-            payload: .scroll(x: 10, y: 600, contentWidth: 320, contentHeight: 900)
-        )
-        let builder = EventBatchBuilder(events: [ev])
-        let decoded = builder.withValidated { $0.decodeEvents() }
-        XCTAssertEqual(decoded, [ev])
-
+    func testScrollPrepareListenerBit() throws {
         var b = SceneBuilder()
         let root = b.node(rect: CGRect(x: 0, y: 0, width: 300, height: 300))
         let scSub = b.node(parent: root, rect: CGRect(x: 0, y: 0, width: 300, height: 150))

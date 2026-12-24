@@ -331,7 +331,7 @@ private struct NvWatchTextInputView: View {
                         table: NvTextInputTables.TextInput.key,
                         surface: controller.surfaceId,
                         node: descriptor.id.raw,
-                        timestamp: NvEvent.nowUs(),
+                        timestamp: EventRecord.nowUs(),
                         event: NvTextInputTables.TextInput.Event.change.rawValue,
                         text: clamped
                     )
@@ -370,7 +370,7 @@ private struct NvWatchTextInputView: View {
                     table: NvTextInputTables.TextInput.key,
                     surface: controller.surfaceId,
                     node: descriptor.id.raw,
-                    timestamp: NvEvent.nowUs(),
+                    timestamp: EventRecord.nowUs(),
                     event: NvTextInputTables.TextInput.Event.submit.rawValue,
                     text: descriptor.props.value
                 )
