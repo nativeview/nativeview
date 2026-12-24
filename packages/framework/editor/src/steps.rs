@@ -8,6 +8,7 @@ use nativeview_crdt::text::AnchorBias;
 use nativeview_sync::{StateKey, SyncDoc, TextCommand};
 use unicode_segmentation::GraphemeCursor;
 
+use crate::editor::Position;
 use crate::error::EditorError;
 use crate::log::{Behind, Change, Id, Place, SegmentId, text_of_entry};
 use crate::schema::{BlockContent, Schema};
@@ -304,4 +305,39 @@ pub(crate) fn part_at(
         tx.refresh();
     }
     Ok(rear)
+}
+
+/// Splits a block and returns the start of the rear part.
+pub(crate) fn split(
+    schema: &Schema,
+    tx: &mut Transaction<'_>,
+    at: Position,
+    kind: Option<&str>,
+) -> Result<Position, EditorError> {
+    let block = editable(schema, tx, at.block)?;
+    let offset = checked(tx.client.doc(), &block, at.offset)?;
+    let kind = kind.unwrap_or(&block.kind).to_owned();
+    if offset == 0 && !block.is_empty() {
+        let index = find(tx, block.id)?;
+        let before = index.checked_sub(1).map(|ix| tx.structure.blocks[ix].id);
+        let place = before.map(|id| place_behind(tx, id)).transpose()?;
+        let new = new_block(tx, place, &block.kind, "")?;
+        copy_attributes(tx, &block, new)?;
+        return Ok(Position::new(block.id, 0));
+    }
+    let place = place_behind(tx, block.id)?;
+    let rear = if offset == block.len() {
+        new_block(tx, Some(place), &kind, "")?
+    } else {
+        let rear = part_at(tx, &block, offset, place)?;
+        if kind != block.kind || rear.separator.is_none() {
+            tx.push(Change::Kind {
+                segment: rear,
+                kind: kind.clone(),
+            })?;
+        }
+        rear
+    };
+    copy_attributes(tx, &block, rear)?;
+    Ok(Position::new(rear, 0))
 }

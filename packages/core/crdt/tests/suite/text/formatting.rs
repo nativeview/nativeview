@@ -206,3 +206,36 @@ fn typing_on_and_starting_again_end_up_at_the_same_place() {
         assert_eq!(on, again);
     });
 }
+
+/// A mark that says where text comes from holds for what its author wrote, not for what others
+/// typed into it.
+#[test]
+fn a_mark_on_own_text_leaves_out_what_others_typed_into_it() {
+    let (mut a, mut b) = (Peer::new(1), Peer::new(2));
+    let mut log = Vec::new();
+    a.insert(0, "written by a program", &mut log);
+    a.mark(0..20, LINK, Some(CrdtValue::U32(7)), &mut log);
+    log.iter().for_each(|op| b.receive(op));
+    let mut from_b = Vec::new();
+    b.insert(8, "not ", &mut from_b);
+    b.insert(24, "!", &mut from_b);
+    b.insert(0, "* ", &mut from_b);
+    from_b.iter().for_each(|op| a.receive(op));
+    a.insert(6, "quickly ", &mut log);
+    assert_eq!(a.text.as_str(), "* writquickly ten not by a program!");
+    let found = |text: &nativeview_crdt::TextSeq, within: core::ops::Range<usize>| {
+        let spans = text.marks_on_own_text(LINK.id, within).into_iter();
+        let show = spans.map(|s| (s.start..s.end, s.value == CrdtValue::U32(7)));
+        show.collect::<Vec<_>>()
+    };
+    // What the author itself adds later is not covered either: nobody has marked it.
+    let own = vec![(2..6, true), (14..18, true), (22..34, true)];
+    assert_eq!(found(&a.text, 0..a.text.len()), own);
+    assert_eq!(found(&a.text, 16..25), [(16..18, true), (22..25, true)]);
+    // Somebody who has checked it clears the mark.
+    log.iter().skip(2).for_each(|op| b.receive(op));
+    b.mark(0..18, LINK, None, &mut from_b);
+    assert_eq!(found(&b.text, 0..b.text.len()), [(22..34, true)]);
+    b.undo(false, &mut from_b);
+    assert_eq!(found(&b.text, 0..b.text.len()), own);
+}

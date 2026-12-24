@@ -24,6 +24,8 @@ pub enum EditorError {
     OpenPassage,
     /// There is no such open passage or version.
     UnknownPassage,
+    /// There is no such suggestion or part of one.
+    UnknownSuggestion,
     /// A passage lies in one block.
     SeveralBlocks,
     /// The room client refused the edit.
@@ -47,6 +49,7 @@ impl fmt::Display for EditorError {
             Self::NoText => write!(f, "the block has no text"),
             Self::OpenPassage => write!(f, "several versions of a passage stand there"),
             Self::UnknownPassage => write!(f, "there is no such open passage"),
+            Self::UnknownSuggestion => write!(f, "there is no such suggestion"),
             Self::SeveralBlocks => write!(f, "the passage reaches over several blocks"),
             Self::Sync(error) => error.fmt(f),
         }

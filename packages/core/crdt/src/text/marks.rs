@@ -136,6 +136,41 @@ impl TextSeq {
         out
     }
 
+    /// Where the formatting `kind` covers characters its author had written before, inside a byte
+    /// range. For a kind that says where text comes from: what somebody else typed into the middle
+    /// of it is not their text, although it is formatted like it.
+    pub fn marks_on_own_text(&self, kind: u16, within: Range<usize>) -> Vec<TextMarkSpan> {
+        let marks = self.marks().filter(|mark| mark.kind == kind);
+        let covered = self.winners(within, marks);
+        let mut out: Vec<TextMarkSpan> = Vec::new();
+        let mut runs = self.authored_ranges().peekable();
+        for (range, mark) in covered {
+            let Some(value) = &mark.value else {
+                continue;
+            };
+            while let Some((run, ids)) = runs.peek() {
+                let (start, end) = (run.start.max(range.start), run.end.min(range.end));
+                let own = ids.id.peer == mark.op.peer && ids.id.seq < mark.op.seq;
+                if start < end && own {
+                    match out.last_mut() {
+                        Some(last) if last.end == start && last.value == *value => last.end = end,
+                        _ => out.push(TextMarkSpan {
+                            start,
+                            end,
+                            kind,
+                            value: value.clone(),
+                        }),
+                    }
+                }
+                if run.end > range.end {
+                    break;
+                }
+                runs.next();
+            }
+        }
+        out
+    }
+
     /// Splits `range` into maximal pieces with one winning mark. Pieces without a mark are left
     /// out. All `marks` must be of one kind.
     fn winners<'a>(

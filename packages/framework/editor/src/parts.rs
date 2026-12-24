@@ -4,7 +4,8 @@
 use core::ops::Range;
 use std::collections::{HashMap, HashSet};
 
-use nativeview_crdt::text::{IdSpan, TextAnchor, TextPosition, TextSeq};
+use nativeview_crdt::OpId;
+use nativeview_crdt::text::{IdSpan, PassageState, TextAnchor, TextPosition, TextSeq};
 use nativeview_sync::{StateKey, SyncDoc};
 
 use crate::SEPARATOR;
@@ -45,6 +46,8 @@ pub(crate) struct Part {
     pub(crate) next: Option<SegmentId>,
     /// It begins a text that replaces a passage: what is typed right in front belongs to it.
     pub(crate) replaces: bool,
+    /// It begins a text that was put behind a passage.
+    follows: bool,
     /// Not shown where it stands: replaced, or a version of an open passage.
     pub(crate) dropped: bool,
     begin: Begin,
@@ -57,7 +60,7 @@ pub(crate) struct Part {
 impl Part {
     /// Continues what stands before it unless an entry says otherwise.
     pub(crate) fn continues(&self) -> bool {
-        self.replaces || matches!(self.begin, Begin::Passage(..) | Begin::Behind(_))
+        self.replaces || self.follows || matches!(self.begin, Begin::Passage(..) | Begin::Behind(_))
     }
 }
 
@@ -143,6 +146,7 @@ impl Parts {
                 before: None,
                 next: next.map(|n| n.id),
                 replaces: false,
+                follows: false,
                 dropped: false,
                 begin: point.begin,
                 start: point.begins,
@@ -155,7 +159,9 @@ impl Parts {
         let mut open: Vec<usize> = Vec::new();
         for ix in first..first + points.len() {
             match self.all[ix].begin {
-                Begin::Passage(r, stretch) if source.replacements[r].stands() => {
+                Begin::Passage(r, stretch)
+                    if source.replacements[r].stands() && !source.replacements[r].is_beside =>
+                {
                     let from = self.flow.len();
                     if stretch == 0 {
                         self.add_text(source, named, source.text_of(r));
@@ -166,7 +172,18 @@ impl Parts {
                     }
                     open.push(r);
                 }
-                Begin::Behind(r) => open.retain(|&o| o != r),
+                Begin::Behind(r) => {
+                    open.retain(|&o| o != r);
+                    let own = &source.replacements[r];
+                    let last = 2 * own.stretches.len() as u32;
+                    if own.stands() && own.is_beside && self.all[ix].id.cut == last {
+                        let from = self.flow.len();
+                        self.add_text(source, named, source.text_of(r));
+                        if let Some(&start) = self.flow.get(from) {
+                            self.all[start].follows = true;
+                        }
+                    }
+                }
                 _ => {}
             }
             self.flow.push(ix);
@@ -178,6 +195,71 @@ impl Parts {
         let part = &self.all[ix];
         let text = source.text(part.id.text);
         text.map_or_else(Vec::new, |t| t.chars_between(&part.start, &part.end))
+    }
+
+    /// Whether the passage of a replacement still says what it said. `None` for a passage whose
+    /// place is unknown.
+    pub(crate) fn state(
+        &self,
+        source: &Source<'_>,
+        replacement: usize,
+        is_joined: impl Fn(SegmentId) -> bool,
+    ) -> PassageState {
+        let mut now: Vec<IdSpan> = Vec::new();
+        let mut same = true;
+        let own = &source.replacements[replacement];
+        for (k, stretch) in own.stretches.iter().enumerate() {
+            let mut now_here: Vec<IdSpan> = Vec::new();
+            for ix in self.between(own.id, stretch.text, k) {
+                let part = &self.all[ix];
+                if part.begin == Begin::Separator && !is_joined(part.id) {
+                    return PassageState::Changed;
+                }
+                let text = source.text(stretch.text).filter(|_| !part.range.is_empty());
+                let seen = text.and_then(|t| t.passage(part.range.clone()).ok());
+                now_here.extend(seen.into_iter().flat_map(|p| p.chars));
+            }
+            same &= ids(&now_here).eq(ids(&stretch.chars()));
+            now.extend(now_here);
+        }
+        if same {
+            return PassageState::Same;
+        }
+        let now: Vec<OpId> = ids(&now).collect();
+        let then: Vec<OpId> = own
+            .stretches
+            .iter()
+            .flat_map(|s| ids(&s.chars()).collect::<Vec<_>>())
+            .collect();
+        let inside = !then.is_empty() && now.windows(then.len()).any(|w| w == then);
+        if inside {
+            PassageState::EdgeChanged
+        } else {
+            PassageState::Changed
+        }
+    }
+
+    /// Segments of the stretch `k` of the passage that the entry `id` replaces.
+    fn between(&self, id: Id, text: u64, k: usize) -> core::ops::Range<usize> {
+        let cut = |cut: u32| {
+            let segment = SegmentId {
+                separator: Some(id),
+                cut,
+                ..SegmentId::start(text)
+            };
+            self.by_id.get(&segment).copied()
+        };
+        match (cut(2 * k as u32 + 1), cut(2 * k as u32 + 2)) {
+            (Some(from), Some(to)) => from..to,
+            _ => 0..0,
+        }
+    }
+
+    /// The segment where the passage of a replacement stands.
+    pub(crate) fn place_of(&self, source: &Source<'_>, replacement: usize) -> Option<usize> {
+        let own = &source.replacements[replacement];
+        let text = own.stretches.first()?.text;
+        self.between(own.id, text, 0).next()
     }
 
     /// Decides for every replaced passage what is shown: the new text, or all versions.
@@ -401,6 +483,14 @@ impl Parts {
         };
         Some(self.shown(ix?))
     }
+}
+
+fn ids(spans: &[IdSpan]) -> impl Iterator<Item = OpId> + '_ {
+    let one = |s: &IdSpan| {
+        let (peer, first) = (s.id.peer, s.id.seq);
+        (0..u64::from(s.len)).map(move |i| OpId::new(peer, first + i))
+    };
+    spans.iter().flat_map(one)
 }
 
 /// The delete operations that belong to the replacements `group`.

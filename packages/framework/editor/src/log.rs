@@ -3,6 +3,8 @@
 //! The structure is a function of the set of entries ([`crate::Structure`]). Replicas that have the
 //! same entries have the same blocks, whatever the order of arrival.
 
+use std::collections::{HashMap, HashSet};
+
 use minicbor::{Decode, Encode};
 use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{OpId, PeerId};
@@ -261,7 +263,7 @@ pub enum Change {
         #[n(1)]
         deletes: Vec<Ids>,
     },
-    /// Puts a [`Self::Replace`] into effect, again or as somebody else's decision. It is in effect
+    /// Puts a suggested entry into effect, or a withdrawn [`Self::Replace`] again. It is in effect
     /// while one entry that says so has not been withdrawn, so two people who do the same get it
     /// once.
     #[n(10)]
@@ -272,14 +274,46 @@ pub enum Change {
         /// The delete operations on the passage its author knew.
         #[n(1)]
         deletes: Vec<Ids>,
+        /// The passage stays, and the new text follows it.
+        #[n(2)]
+        beside: bool,
     },
-    /// Withdraws entries that put a replacement into effect.
+    /// Withdraws entries that put something into effect, or lets them count again. Everyone has one
+    /// say per entry, the last one counts, and an entry that somebody withdraws has no effect.
     #[n(11)]
     Withdraw {
         /// [`Self::Replace`] and [`Self::Accept`] entries.
         #[n(0)]
         voices: Vec<Id>,
+        /// `false` takes back what this author said before.
+        #[n(1)]
+        withdrawn: bool,
     },
+    /// A suggested entry is declined.
+    #[n(12)]
+    Decline {
+        /// The entry.
+        #[n(0)]
+        entry: Id,
+    },
+    /// A declined entry waits for a decision again.
+    #[n(13)]
+    Reopen {
+        /// The entry.
+        #[n(0)]
+        entry: Id,
+    },
+}
+
+/// Marks an entry as a suggestion: it has no effect until somebody accepts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct Suggested {
+    /// First entry of the suggestion, or `None` when this is it.
+    #[n(0)]
+    pub first: Option<Id>,
+    /// Which part of the suggestion it belongs to. A part is decided as a whole.
+    #[n(1)]
+    pub part: u32,
 }
 
 /// What a later entry about the same thing replaces.
@@ -290,6 +324,7 @@ pub(crate) enum Aspect {
     Hidden(SegmentId),
     Kind(SegmentId),
     Attribute(SegmentId, u16),
+    Declined(Id),
 }
 
 impl Change {
@@ -299,7 +334,9 @@ impl Change {
             Self::New { .. }
             | Self::Replace { .. }
             | Self::Accept { .. }
-            | Self::Withdraw { .. } => None,
+            | Self::Withdraw { .. }
+            | Self::Decline { .. }
+            | Self::Reopen { .. } => None,
             Self::Put { segment, .. }
             | Self::Return { segment, .. }
             | Self::Join { segment, .. }
@@ -315,6 +352,7 @@ impl Change {
     pub(crate) fn aspect(&self, own: SegmentId) -> Option<Aspect> {
         Some(match self {
             Self::Replace { .. } | Self::Accept { .. } | Self::Withdraw { .. } => return None,
+            Self::Decline { entry } | Self::Reopen { entry } => Aspect::Declined(*entry),
             Self::New { .. } => Aspect::Hidden(own),
             Self::Put { segment, .. } | Self::Return { segment, .. } => Aspect::Slot(*segment),
             Self::Join { segment, .. } | Self::Part { segment } => Aspect::Joined(*segment),
@@ -336,6 +374,9 @@ pub struct Entry {
     /// What it says.
     #[n(1)]
     pub change: Change,
+    /// Set when it is only suggested.
+    #[n(2)]
+    pub suggested: Option<Suggested>,
 }
 
 impl Entry {
@@ -355,16 +396,69 @@ pub(crate) fn text_of_entry(doc: StateKey, id: Id) -> u64 {
     StateKey::of(&format!("{:016x}/{:x}.{:x}", doc.raw(), id.peer, id.seq)).raw()
 }
 
+/// An entry with its place in the log.
+pub(crate) type Logged = (Order, Entry);
+
 /// Entries of the document `key` in their order, and how many are unreadable.
-pub(crate) fn read(doc: &SyncDoc, key: StateKey) -> (Vec<(Order, Change)>, usize) {
+pub(crate) fn read(doc: &SyncDoc, key: StateKey) -> (Vec<Logged>, usize) {
     let mut unknown = 0;
     let mut out = Vec::new();
     for node in doc.read_rga(key).into_iter().flat_map(|l| l.iter_visible()) {
         match Entry::from_value(&node.value) {
-            Some(entry) => out.push(((entry.rank, node.id.into()), entry.change)),
+            Some(entry) => out.push(((entry.rank, node.id.into()), entry)),
             None => unknown += 1,
         }
     }
     out.sort_unstable_by_key(|(order, _)| *order);
     (out, unknown)
+}
+
+/// The entries that put `entry` into effect and have not been withdrawn, by suggestion or
+/// replacement.
+pub(crate) fn voices(entries: &[Logged]) -> HashMap<Id, Vec<(Order, &Change)>> {
+    let mut said: HashSet<(Id, u64)> = HashSet::new();
+    for ((_, id), entry) in entries {
+        if let Change::Withdraw { voices, withdrawn } = &entry.change {
+            for voice in voices {
+                if *withdrawn {
+                    said.insert((*voice, id.peer));
+                } else {
+                    said.remove(&(*voice, id.peer));
+                }
+            }
+        }
+    }
+    let withdrawn: HashSet<Id> = said.into_iter().map(|(voice, _)| voice).collect();
+    let mut out: HashMap<Id, Vec<(Order, &Change)>> = HashMap::new();
+    for (order, entry) in entries {
+        let about = match &entry.change {
+            Change::Accept { entry, .. } => *entry,
+            Change::Replace { .. } if entry.suggested.is_none() => order.1,
+            _ => continue,
+        };
+        if !withdrawn.contains(&order.1) {
+            out.entry(about).or_default().push((*order, &entry.change));
+        }
+    }
+    out
+}
+
+/// What is in effect: every entry nobody only suggested, and accepted ones as of the moment they
+/// were accepted.
+pub(crate) fn in_effect(
+    entries: &[Logged],
+    voices: &HashMap<Id, Vec<(Order, &Change)>>,
+) -> Vec<(Order, Change)> {
+    let mut out: Vec<(Order, Change)> = entries
+        .iter()
+        .filter_map(|((rank, id), entry)| {
+            let rank = match entry.suggested {
+                None => *rank,
+                Some(_) => voices.get(id)?.first()?.0.0,
+            };
+            Some(((rank, *id), entry.change.clone()))
+        })
+        .collect();
+    out.sort_by_key(|(order, _)| *order);
+    out
 }

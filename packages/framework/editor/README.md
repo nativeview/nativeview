@@ -37,6 +37,10 @@ Replacing a passage as a whole ([`Editor::rewrite`](https://docs.rs/nativeview-e
 ([`Editor::passage`](https://docs.rs/nativeview-editor/latest/nativeview_editor/?search=Editor%3A%3Apassage)). If somebody changed it in the meantime, the block has an
 [`OpenPassage`](https://docs.rs/nativeview-editor/latest/nativeview_editor/?search=OpenPassage) with all versions, and a person chooses ([`Editor::choose`](https://docs.rs/nativeview-editor/latest/nativeview_editor/?search=Editor%3A%3Achoose)).
 
+A [`Suggestion`](https://docs.rs/nativeview-editor/latest/nativeview_editor/?search=Suggestion) is a change that everybody sees and that waits for a decision
+([`Editor::suggest`](https://docs.rs/nativeview-editor/latest/nativeview_editor/?search=Editor%3A%3Asuggest), [`Editor::accept`](https://docs.rs/nativeview-editor/latest/nativeview_editor/?search=Editor%3A%3Aaccept)). [`Schema::with_origin`](https://docs.rs/nativeview-editor/latest/nativeview_editor/?search=Schema%3A%3Awith_origin) keeps track of text that a
+program wrote and nobody has checked yet.
+
 # Example
 
 ```rust

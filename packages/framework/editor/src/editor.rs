@@ -9,8 +9,8 @@ use crate::error::EditorError;
 use crate::log::{Change, SegmentId};
 use crate::schema::Schema;
 use crate::steps::{
-    check_text, checked, clean, copy_attributes, delete_cuts, delete_text, editable, end_of_block,
-    find, hiding, join, new_block, part_at, place_behind, remove, settled, slot_of, write_text,
+    check_text, checked, clean, delete_cuts, delete_text, editable, end_of_block, find, hiding,
+    join, new_block, place_behind, remove, settled, slot_of, split, write_text,
 };
 use crate::structure::Structure;
 use crate::transaction::{StandsFor, Transaction, Undo};
@@ -177,34 +177,7 @@ impl Editor {
         at: Position,
         kind: Option<&str>,
     ) -> Result<Position, EditorError> {
-        self.run(client, now_ms, false, |schema, tx| {
-            let block = editable(schema, tx, at.block)?;
-            let offset = checked(tx.client.doc(), &block, at.offset)?;
-            let kind = kind.unwrap_or(&block.kind).to_owned();
-            if offset == 0 && !block.is_empty() {
-                let index = find(tx, block.id)?;
-                let before = index.checked_sub(1).map(|ix| tx.structure.blocks[ix].id);
-                let place = before.map(|id| place_behind(tx, id)).transpose()?;
-                let new = new_block(tx, place, &block.kind, "")?;
-                copy_attributes(tx, &block, new)?;
-                return Ok(Position::new(block.id, 0));
-            }
-            let place = place_behind(tx, block.id)?;
-            let rear = if offset == block.len() {
-                new_block(tx, Some(place), &kind, "")?
-            } else {
-                let rear = part_at(tx, &block, offset, place)?;
-                if kind != block.kind || rear.separator.is_none() {
-                    tx.push(Change::Kind {
-                        segment: rear,
-                        kind: kind.clone(),
-                    })?;
-                }
-                rear
-            };
-            copy_attributes(tx, &block, rear)?;
-            Ok(Position::new(rear, 0))
-        })
+        self.run(client, now_ms, false, |schema, tx| split(schema, tx, at, kind))
     }
 
     /// Joins a block with the one before it and returns the place where they meet. The front block

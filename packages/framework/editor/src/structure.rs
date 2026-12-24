@@ -5,14 +5,17 @@
 //! circle, gives way, and what cannot be reached from the start of the document comes at its end.
 
 use core::ops::Range;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use nativeview_crdt::text::{PassageState, TextMarkSpan};
+use nativeview_crdt::{CrdtValue, TextSeq};
 use nativeview_sync::{StateKey, SyncDoc};
 
 use crate::build::Builder;
-use crate::log::{self, Aspect, Change, Id, Order, SegmentId};
+use crate::log::{self, Aspect, Change, Id, Logged, Order, SegmentId};
 use crate::parts::{Part, Parts, Source};
 use crate::replace::{self, OpenPassage, Replacement};
+use crate::suggest::{SuggestedEdit, SuggestedPart, Suggestion, SuggestionStatus};
 
 /// Visible part of a text that belongs to a block.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +89,40 @@ impl Block {
         out
     }
 
+    /// Where the formatting `kind` covers characters its author wrote, in offsets of the block.
+    /// Meant for kinds that say where text comes from ([`crate::Schema::with_origin`]).
+    pub fn marked(&self, doc: &SyncDoc, kind: u16) -> Vec<(Range<usize>, CrdtValue)> {
+        let whole = |text: &TextSeq, range| text.marks_on_own_text(kind, range);
+        self.marks_in(doc, 0..self.len(), whole)
+    }
+
+    /// Marks that `find` returns for the segments in a range, in offsets from its start.
+    pub(crate) fn marks_in(
+        &self,
+        doc: &SyncDoc,
+        range: Range<usize>,
+        find: impl Fn(&TextSeq, Range<usize>) -> Vec<TextMarkSpan>,
+    ) -> Vec<(Range<usize>, CrdtValue)> {
+        let mut out: Vec<(Range<usize>, CrdtValue)> = Vec::new();
+        let mut before = 0;
+        for (segment, bytes) in self.cut(range) {
+            if let Some(text) = doc.read_text(segment.text_key()) {
+                for mark in find(text, bytes.clone()) {
+                    let at = |offset: usize| before + offset - bytes.start;
+                    let (start, end) = (at(mark.start), at(mark.end));
+                    match out.last_mut() {
+                        Some((last, value)) if last.end == start && *value == mark.value => {
+                            last.end = end;
+                        }
+                        _ => out.push((start..end, mark.value)),
+                    }
+                }
+            }
+            before += bytes.len();
+        }
+        out
+    }
+
     /// Offsets of the open passages.
     pub(crate) fn open_at(&self) -> impl Iterator<Item = usize> + '_ {
         let start = |ix: usize| self.segments[..ix].iter().map(|s| s.range.len()).sum();
@@ -138,6 +175,8 @@ pub struct Structure {
     pub removed: Vec<SegmentId>,
     /// Segments that are not shown: passages somebody replaced, and versions of open ones.
     pub replaced: Vec<SegmentId>,
+    /// What people have suggested, decided or not, oldest first.
+    pub suggestions: Vec<Suggestion>,
     /// Entries a newer version wrote and this one cannot read. They stay in the document.
     pub unknown_entries: usize,
     pub(crate) next_rank: u64,
@@ -145,6 +184,8 @@ pub struct Structure {
     /// Where each segment stands: an entry of the log.
     pub(crate) slots: HashMap<SegmentId, Id>,
     pub(crate) replacements: Vec<Replacement>,
+    /// Replacements and suggested entries in effect.
+    voiced: HashSet<Id>,
     /// Segments of replaced passages, with the replacements that cover them.
     covered: Vec<(Segment, Vec<Id>)>,
     first_kinds: HashMap<u64, String>,
@@ -155,7 +196,9 @@ pub struct Structure {
 impl Structure {
     /// Reads the blocks of the document `key`.
     pub fn read(doc: &SyncDoc, key: StateKey) -> Self {
-        let (entries, unknown_entries) = log::read(doc, key);
+        let (logged, unknown_entries) = log::read(doc, key);
+        let voices = log::voices(&logged);
+        let entries = log::in_effect(&logged, &voices);
         let own = |order: &Order| SegmentId::start(log::text_of_entry(key, order.1));
         let mut latest: HashMap<Aspect, (Id, Change)> = HashMap::new();
         let mut first_kinds = HashMap::new();
@@ -167,7 +210,17 @@ impl Structure {
                 latest.insert(aspect, (order.1, change.clone()));
             }
         }
-        let replacements = replace::read(doc, key, &entries);
+        for ((_, id), entry) in &logged {
+            if entry.suggested.is_some() {
+                // Nobody has decided yet.
+                let waits = Change::Reopen { entry: *id };
+                let none = latest.get(&Aspect::Declined(*id)).is_none();
+                if none {
+                    latest.insert(Aspect::Declined(*id), (*id, waits));
+                }
+            }
+        }
+        let replacements = replace::read(doc, key, &logged, &voices);
         let source = Source {
             doc,
             key,
@@ -183,14 +236,16 @@ impl Structure {
         let gone = builder.hidden(&latest);
         let mut out = Self {
             unknown_entries,
-            next_rank: entries.last().map_or(1, |((rank, _), _)| rank + 1),
+            next_rank: logged.last().map_or(1, |((rank, _), _)| rank + 1),
             slots: builder.standing(),
             latest,
             first_kinds,
+            voiced: voices.keys().copied().collect(),
             ..Self::default()
         };
         out.replacements.clone_from(&replacements);
         out.fill(&builder, &order, &gone);
+        out.read_suggestions(&source, &builder.parts, &logged, &voices);
         out
     }
 
@@ -254,6 +309,91 @@ impl Structure {
         let covered = self.covered.iter();
         let own = covered.filter(|(_, covers)| covers.contains(&replacement));
         own.map(|(segment, _)| segment.clone()).collect()
+    }
+
+    /// Whether the entry `id`, a replacement or a suggestion, is in effect.
+    pub(crate) fn is_in_effect(&self, id: Id) -> bool {
+        self.voiced.contains(&id)
+    }
+
+    fn read_suggestions(
+        &mut self,
+        source: &Source<'_>,
+        parts: &Parts,
+        logged: &[Logged],
+        voices: &HashMap<Id, Vec<(Order, &Change)>>,
+    ) {
+        let mut at: HashMap<Id, usize> = HashMap::new();
+        for ((_, id), entry) in logged {
+            let Some(suggested) = entry.suggested else {
+                continue;
+            };
+            let first = suggested.first.unwrap_or(*id);
+            let ix = *at.entry(first).or_insert_with(|| {
+                self.suggestions.push(Suggestion {
+                    id: first,
+                    parts: Vec::new(),
+                });
+                self.suggestions.len() - 1
+            });
+            let text = StateKey(log::text_of_entry(source.key, *id));
+            let known = self.suggestions[ix].parts.len();
+            let part = suggested.part as usize;
+            if part < known {
+                let part = &mut self.suggestions[ix].parts[part];
+                part.entries.push(*id);
+                match (&mut part.edit, &entry.change) {
+                    (SuggestedEdit::Insert { blocks }, Change::New { kind, .. }) => {
+                        blocks.push((kind.clone(), text));
+                    }
+                    (edit, Change::Hide { segment, .. }) => {
+                        *edit = SuggestedEdit::Remove { block: *segment };
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let mut passage = PassageState::Same;
+            let edit = match &entry.change {
+                Change::New { kind, .. } => SuggestedEdit::Insert {
+                    blocks: vec![(kind.clone(), text)],
+                },
+                Change::Kind { segment, kind } => SuggestedEdit::SetKind {
+                    block: *segment,
+                    kind: kind.clone(),
+                },
+                Change::Replace { .. } => {
+                    let own = source.replacements.iter().position(|r| r.id == *id);
+                    let is_joined = |id| {
+                        let last = self.latest.get(&Aspect::Joined(id));
+                        matches!(last, Some((_, Change::Join { .. })))
+                    };
+                    passage =
+                        own.map_or(PassageState::Changed, |r| parts.state(source, r, is_joined));
+                    let place = own.and_then(|r| parts.place_of(source, r));
+                    let place = place.and_then(|p| self.block_of(parts.all[p].id));
+                    SuggestedEdit::Rewrite {
+                        block: place.map(|ix| self.blocks[ix].id),
+                        text,
+                    }
+                }
+                _ => continue,
+            };
+            let declined = self.latest.get(&Aspect::Declined(*id));
+            let status = if voices.contains_key(id) {
+                SuggestionStatus::Accepted
+            } else if matches!(declined, Some((_, Change::Decline { .. }))) {
+                SuggestionStatus::Declined
+            } else {
+                SuggestionStatus::Open
+            };
+            self.suggestions[ix].parts.push(SuggestedPart {
+                edit,
+                status,
+                passage,
+                entries: vec![*id],
+            });
+        }
     }
 
     /// Kind of the block that begins with `head`. One that was split off and got none has the kind

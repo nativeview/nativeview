@@ -13,8 +13,9 @@ use crate::editor::{Editor, Position};
 use crate::error::EditorError;
 use crate::log::{Change, Edge, Id, Ids, SegmentId, Stretch, text_of_entry};
 use crate::replace::{Replacement, without};
-use crate::steps::{check_text, checked, clean, insert_raw};
-use crate::structure::Segment;
+use crate::rich::RichText;
+use crate::steps::{check_text, checked};
+use crate::structure::{Block, Segment};
 use crate::transaction::Transaction;
 
 /// A passage of one block as somebody saw it. Take it when a person or a program begins to work on
@@ -43,32 +44,7 @@ impl Editor {
         check_text(self.schema(), block)?;
         let from = checked(doc, block, from.offset)?;
         let to = checked(doc, block, to.offset)?.max(from);
-        if block.open_at().any(|at| (from..=to).contains(&at)) {
-            return Err(EditorError::OpenPassage);
-        }
-        let mut stretches = Vec::new();
-        if from == to {
-            let (ix, at) = block.locate(from).ok_or(EditorError::UnknownBlock)?;
-            stretches.push(stretch(doc, &block.segments[ix], at, at)?);
-        }
-        let mut before = 0;
-        for segment in &block.segments {
-            let len = segment.range.len();
-            let (a, b) = (
-                from.clamp(before, before + len),
-                to.clamp(before, before + len),
-            );
-            if a < b {
-                let start = segment.range.start;
-                let (a, b) = (start + a - before, start + b - before);
-                stretches.push(stretch(doc, segment, a, b)?);
-            }
-            before += len;
-        }
-        Ok(Passage {
-            block: block.id,
-            stretches,
-        })
+        describe(doc, block, from, to)
     }
 
     /// Replaces a passage by `text`. Undo brings back exactly the old passage.
@@ -81,8 +57,9 @@ impl Editor {
         client: &mut SyncClient,
         now_ms: u64,
         passage: &Passage,
-        text: &str,
+        text: impl Into<RichText>,
     ) -> Result<Id, EditorError> {
+        let text: RichText = text.into();
         self.run(client, now_ms, false, |_, tx| {
             let mut deletes = Vec::new();
             for stretch in &passage.stretches {
@@ -94,7 +71,7 @@ impl Editor {
             };
             let entry = tx.replace(change, None)?;
             let key = StateKey(text_of_entry(tx.key, entry));
-            insert_raw(tx, key, 0, &clean(text))?;
+            text.write(tx, key, 0)?;
             Ok(entry)
         })
     }
@@ -149,10 +126,44 @@ impl Editor {
                 }
             }
             let known = tx.deletes_on_passage(chosen.id);
-            tx.accept(chosen.id, known)?;
+            tx.accept(chosen.id, known, false)?;
             Ok(())
         })
     }
+}
+
+/// The whole text of a block as a passage.
+pub(crate) fn whole(doc: &SyncDoc, block: &Block) -> Result<Passage, EditorError> {
+    describe(doc, block, 0, block.len())
+}
+
+fn describe(doc: &SyncDoc, block: &Block, from: usize, to: usize) -> Result<Passage, EditorError> {
+    if block.open_at().any(|at| (from..=to).contains(&at)) {
+        return Err(EditorError::OpenPassage);
+    }
+    let mut stretches = Vec::new();
+    if from == to {
+        let (ix, at) = block.locate(from).ok_or(EditorError::UnknownBlock)?;
+        stretches.push(stretch(doc, &block.segments[ix], at, at)?);
+    }
+    let mut before = 0;
+    for segment in &block.segments {
+        let len = segment.range.len();
+        let (a, b) = (
+            from.clamp(before, before + len),
+            to.clamp(before, before + len),
+        );
+        if a < b {
+            let start = segment.range.start;
+            let (a, b) = (start + a - before, start + b - before);
+            stretches.push(stretch(doc, segment, a, b)?);
+        }
+        before += len;
+    }
+    Ok(Passage {
+        block: block.id,
+        stretches,
+    })
 }
 
 /// Withdraws a replacement: its text goes, and the passage returns with everything that others did
@@ -188,6 +199,10 @@ fn drop_replacement(tx: &mut Transaction<'_>, other: &Replacement) -> Result<(),
             tx.text(StateKey(stretch.text), &TextCommand::Revert(&undo))?;
         }
     }
+    if other.is_suggested {
+        tx.push(Change::Decline { entry: other.id })?;
+        return Ok(());
+    }
     let text = text_of_entry(tx.key, other.id);
     let chars = tx.client.doc().read_text(StateKey(text));
     let chars = chars.map_or_else(Vec::new, |t| t.visible_spans().collect());
@@ -196,7 +211,7 @@ fn drop_replacement(tx: &mut Transaction<'_>, other: &Replacement) -> Result<(),
 }
 
 /// Deletes characters by id, also those somebody else has deleted. Returns the operation.
-fn delete(
+pub(crate) fn delete(
     tx: &mut Transaction<'_>,
     text: u64,
     chars: Vec<IdSpan>,

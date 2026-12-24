@@ -1,6 +1,7 @@
 //! Several people with editors at one document, through an in-memory room.
 
 use nativeview_crdt::OpId;
+use nativeview_crdt::text::{MarkExpand, MarkKind};
 use nativeview_editor::{
     Block, BlockContent, Editor, EditorError, Position, Schema, SegmentId, Structure,
 };
@@ -12,12 +13,19 @@ use nativeview_sync::{
 pub const ROOM: RoomId = RoomId::of("editor");
 pub const DOC: StateKey = StateKey::of("doc");
 pub const TEXT: &str = "paragraph";
+pub const BOLD: MarkKind = MarkKind::new(1, MarkExpand::After);
+/// Written by a program, and nobody has checked it yet.
+pub const DRAFT: MarkKind = MarkKind::new(2, MarkExpand::None);
+/// Not in the schema: it belongs to one place.
+pub const COMMENT: MarkKind = MarkKind::new(3, MarkExpand::None);
 
 pub fn schema() -> Schema {
     Schema::new()
         .with(TEXT, BlockContent::Text)
         .with("heading", BlockContent::Text)
         .with("image", BlockContent::Atom)
+        .with_mark(BOLD)
+        .with_origin(DRAFT)
 }
 
 pub struct Person {
@@ -147,6 +155,7 @@ impl<P: RoomPolicy> Desk<P> {
             assert_eq!(structure.blocks, first.blocks);
             assert_eq!(structure.removed, first.removed);
             assert_eq!(structure.replaced, first.replaced);
+            assert_eq!(structure.suggestions, first.suggestions);
             check_partition(self.client(who), &structure);
         }
         for who in 0..self.people.len() {

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nativeview_crdt::CrdtValue;
 use nativeview_crdt::OpId;
 use nativeview_crdt::text::{MarkExpand, MarkKind};
-use nativeview_editor::{EditorError, Passage, Position, SEPARATOR};
+use nativeview_editor::{Edit, EditorError, Keep, Passage, Position, SEPARATOR};
 use nativeview_sync::{NetworkFaults, StateKey};
 
 use super::harness::{Desk, TEXT, characters, check_partition};
@@ -131,6 +131,40 @@ fn rewrite_or_choose(
         let result = desk.try_act(who, |e, c, now| e.choose(c, now, open.id, version));
         return assert_expected(result);
     }
+    if rng.below(6) == 0 {
+        let (from, to) = (
+            &blocks[rng.below(blocks.len())],
+            &blocks[rng.below(blocks.len())],
+        );
+        let (from, to) = (
+            Position::new(from.id, rng.below(from.len() + 1)),
+            Position::new(to.id, rng.below(to.len() + 1)),
+        );
+        let editor = &desk.people[who].editor;
+        let result = editor
+            .copy(desk.client(who).doc(), from, to)
+            .and_then(|copied| {
+                // Copies of copies would grow without end.
+                let small = copied.blocks.len() <= 3 && blocks.len() < 30;
+                desk.try_act(who, |e, c, now| match small {
+                    true => e.paste(c, now, at, &copied).map(drop),
+                    false => Ok(()),
+                })
+            });
+        return assert_expected(result);
+    }
+    let suggestions = desk.structure(who).suggestions;
+    if !suggestions.is_empty() && rng.below(3) == 0 {
+        let one = &suggestions[suggestions.len() - 1 - rng.below(suggestions.len().min(4))];
+        let part = [rng.below(one.parts.len())];
+        let parts = (rng.below(2) == 0).then_some(&part[..]);
+        let keep = [Keep::New, Keep::New, Keep::Both][rng.below(3)];
+        let result = desk.try_act(who, |e, c, now| match rng.below(4) {
+            0 => e.decline(c, now, one.id, parts),
+            _ => e.accept(c, now, one.id, parts, keep),
+        });
+        return assert_expected(result);
+    }
     let end = blocks
         .iter()
         .find(|b| b.id == at.block)
@@ -155,7 +189,25 @@ fn rewrite_or_choose(
         0 => String::new(),
         n => format!("{}{}", ["new", "ganz neu", "אב", "👩‍👩‍👧"][n - 1], desk.now),
     };
-    let result = desk.try_act(who, |e, c, now| e.rewrite(c, now, &passage, &text));
+    let result = if rng.below(2) == 0 {
+        desk.try_act(who, |e, c, now| e.rewrite(c, now, &passage, text.as_str()))
+    } else {
+        let text = text.as_str().into();
+        let mut edits = vec![Edit::Rewrite { passage, text }];
+        match rng.below(4) {
+            0 => edits.push(Edit::Remove { block: at.block }),
+            1 => edits.push(Edit::SetKind {
+                block: at.block,
+                kind: "heading".into(),
+            }),
+            2 => edits.push(Edit::Insert {
+                after: (rng.below(2) == 0).then_some(at.block),
+                blocks: vec![(TEXT.into(), "i".into()), (TEXT.into(), "ii".into())],
+            }),
+            _ => {}
+        }
+        desk.try_act(who, |e, c, now| e.suggest(c, now, &edits))
+    };
     assert_expected(result.map(drop));
 }
 

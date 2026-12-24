@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Suggestions, origin of text, and copies in the block editor
+
+- **`Editor::suggest`, `accept`, `decline` (`packages/framework/editor/src/suggest.rs`)**: changes everybody sees that wait for a decision, part by part. Accepted twice at the same time, a suggestion takes effect once. If somebody changed the passage in the meantime, both versions stay until a person chooses.
+- **`Schema::with_origin`, `Block::marked`**: text written by a program stays recognizable until somebody has checked it, through splitting, joining, moving, copying, and undo. Words a person types into it are not counted as the program's.
+- **`Editor::copy`, `Editor::paste`** with `Fragment` and `RichText`: kinds, attributes, and formatting go along, comments do not.
+- **`TextSeq::marks_on_own_text`**: where a mark covers characters its author wrote before.
+
+---
+
 ## NativeView builds as a Cargo `git` dependency
 
 - **`nativeview-module-build`**: its `build.rs` collects the core C runtime headers from the checkout. Before, a fresh clone or a `git` dependency failed on macOS, Windows, and Linux with `'nv/host/api.h' file not found` until `cargo xtask codegen abi` had run, which an app that depends on NativeView cannot do.

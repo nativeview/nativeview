@@ -178,8 +178,10 @@ Formatting that somebody puts on the old passage at the same time goes with it.
 Rejected: writing the new text into the same sequence. Both versions then stand next to each other as one string until somebody notices, and everything that reads the text without knowing about rewrites shows a sentence nobody wrote.
 
 - **Commands are the only way to change a document**: keyboard, toolbar, assistant, and remote control call the same ones. A transaction reports what it touches, so an app can refuse or review it.
-- **Suggestion**: a transaction that is stored and shown but not applied, with author and base version. Accept, reject, or keep both.
-- **Origin**: every run knows its author, so “written by the assistant, not reviewed” can be rendered and cleared.
+- **Suggestions** (`Editor::suggest`, `accept`, `decline`) are the same entries, marked as not in effect: rewrite a passage, insert blocks, remove a block, change a kind. Everybody sees them with their author, the state of the passage they are about (`Same`, `EdgeChanged`, `Changed`), and what was decided. Each part of a suggestion is decided on its own. Accepting adds an entry that says so, and a change is in effect while one such entry counts: two people who accept at once get it once, and when one of them undoes that, the other's decision stands. A rewrite can also be accepted next to the old passage (`Keep::Both`). If somebody has changed the passage since, accepting it opens the passage with both versions.
+- **Everyone has one say per entry**, as with `TakeBack`: withdrawing an acceptance, and taking the withdrawal back, are statements of one person, and the last one counts.
+- **Origin** is formatting, not authorship: a program marks what it writes with a kind of its own (`Schema::with_origin`), and `Block::marked` finds the characters that are still its words. What a person types into them is not marked. The mark stays through splitting, joining, moving, undo, and accepting; a copy keeps it; clearing it means somebody has checked the text.
+- **Copy and paste inside a document** (`Fragment`) keep kinds, attributes, origin, and the kinds of formatting the schema names. Comments are not copied: a comment belongs to one place.
 - **Undo** reverts the local user's transactions in place, never someone else's text.
 - Block kinds state what they allow. An unknown kind from a newer peer is kept and shown as locked, never dropped.
 
@@ -214,7 +216,7 @@ Each lands on its own with tests, docs, and a live check.
 | 1 (built) | `TextSeq`, anchors, marks, undo, records, wire | random concurrent histories converge under reordering and duplication; `loro` oracle agrees on surviving text; warm insert allocates nothing; benchmark against `RgaList<char>` |
 | 2 (built) | Text slots in `SyncDoc`, rooms, `use_synced_text`, selections in presence | two clients over `MemorySyncHub` with loss and delay; a rejected record rolls back locally |
 | 3 (built) | Shared editing state moved out of `markdown` into `nativeview_ui::text_editing` | `MarkdownInput` behaves as before on top of it; no second copy. A value set from outside begins the undo steps anew, so nobody can undo what others wrote |
-| 4 (blocks, commands, undo built) | `nativeview-editor` model: blocks, commands, undo, suggestions, rewrite rule | headless tests for every command at block edges, with emoji, combining marks, RTL |
+| 4 (built) | `nativeview-editor` model: blocks, commands, undo, suggestions, rewrite rule, origin, copies | headless tests for every command at block edges, with emoji, combining marks, RTL |
 | 5 | `BlockEditor` on Web and Skia: structure keys, toolbar, clipboard | live check including IME (Japanese, German dead keys), VoiceOver, 300 blocks |
 | 6 | Peer carets and decorations on every leaf | live check on each locally runnable host |
 | 7 | Cross-block selection, touch handles | live check with mouse, keyboard, and touch |

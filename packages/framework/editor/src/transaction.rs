@@ -6,7 +6,7 @@ use nativeview_crdt::text::{IdSpan, TextUndo};
 use nativeview_crdt::{OpIdShift, Undoable};
 use nativeview_sync::{CborSync, StateKey, SyncClient, SyncError, TextCommand};
 
-use crate::log::{Aspect, Behind, Change, Entry, Id, Ids, SegmentId, text_of_entry};
+use crate::log::{Aspect, Behind, Change, Entry, Id, Ids, SegmentId, Suggested, text_of_entry};
 use crate::steps::hiding;
 use crate::structure::{Block, Structure};
 
@@ -22,16 +22,17 @@ pub(crate) enum Undo {
         /// The entry that was in effect before, which `restore` brings back.
         before: Option<Id>,
     },
-    /// Withdraws an entry that put a replacement into effect.
+    /// Withdraws entries that put a replacement into effect.
     Withdraw {
         replacement: Id,
-        voice: Id,
+        voices: Vec<Id>,
     },
     /// Puts a replacement into effect again, with the deletes on its passage that were known.
     Accept {
         replacement: Id,
-        by: Id,
+        voices: Vec<Id>,
         known: Vec<Ids>,
+        beside: bool,
     },
 }
 
@@ -60,10 +61,9 @@ impl Undoable for Undo {
     fn forget(&mut self, ids: IdSpan) -> bool {
         match self {
             Self::Text(_, text) => text.forget(ids),
-            Self::Entry { entry, .. } | Self::Withdraw { voice: entry, .. } => {
-                !ids.contains((*entry).into())
-            }
-            Self::Accept { by, .. } => !ids.contains((*by).into()),
+            Self::Entry { entry, .. } => !ids.contains((*entry).into()),
+            // The history knows the entry that made them.
+            Self::Withdraw { .. } | Self::Accept { .. } => true,
         }
     }
 
@@ -115,10 +115,31 @@ impl<'a> Transaction<'a> {
         Ok(())
     }
 
+    /// Writes an entry that has no effect until somebody accepts it. Undo declines it.
+    pub(crate) fn suggest(&mut self, change: Change, as_part: Suggested) -> Result<Id, SyncError> {
+        let entry = self.append_as(change, Some(as_part))?;
+        let aspect = Aspect::Declined(entry);
+        let waits = Change::Reopen { entry };
+        self.structure.latest.insert(aspect, (entry, waits));
+        let undo = Undo::Entry {
+            aspect,
+            entry,
+            restore: Change::Decline { entry },
+            before: None,
+        };
+        self.step.push((undo, IdSpan::new(entry.into(), 1)));
+        Ok(entry)
+    }
+
     fn append(&mut self, change: Change) -> Result<Id, SyncError> {
+        self.append_as(change, None)
+    }
+
+    fn append_as(&mut self, change: Change, suggested: Option<Suggested>) -> Result<Id, SyncError> {
         let entry = Entry {
             rank: self.structure.next_rank,
             change,
+            suggested,
         };
         self.structure.next_rank += 1;
         Ok(self.client.rga_push(self.key, &CborSync(entry))?.into())
@@ -133,7 +154,7 @@ impl<'a> Transaction<'a> {
         let voice = self.append(change)?;
         let undo = Undo::Withdraw {
             replacement: replacement.unwrap_or(voice),
-            voice,
+            voices: vec![voice],
         };
         self.step.push((undo, IdSpan::new(voice.into(), 1)));
         Ok(voice)
@@ -141,17 +162,22 @@ impl<'a> Transaction<'a> {
 
     /// Withdraws everything that puts `replacement` into effect.
     pub(crate) fn withdraw(&mut self, replacement: Id, voices: Vec<Id>) -> Result<(), SyncError> {
-        let known = self.structure.replacements.iter();
-        let known = known.filter(|r| r.id == replacement);
-        let known = known.flat_map(|r| &r.voices);
+        let own = self.structure.replacements.iter();
+        let own = own.filter(|r| r.id == replacement);
+        let beside = own.clone().any(|r| r.is_beside);
+        let known = own.flat_map(|r| &r.voices);
         let known = known.filter(|(voice, _)| voices.contains(voice));
         let known = known.flat_map(|(_, ops)| ops.iter().map(|&op| op.into()));
         let known = known.collect();
-        let by = self.append(Change::Withdraw { voices })?;
+        let by = self.append(Change::Withdraw {
+            voices: voices.clone(),
+            withdrawn: true,
+        })?;
         let undo = Undo::Accept {
             replacement,
-            by,
+            voices,
             known,
+            beside,
         };
         self.step.push((undo, IdSpan::new(by.into(), 1)));
         Ok(())
@@ -174,19 +200,51 @@ impl<'a> Transaction<'a> {
         deletes
     }
 
-    /// Puts `replacement` into effect, knowing `deletes` and what this transaction deleted.
+    /// Puts `replacement` into effect, knowing `deletes`.
     pub(crate) fn accept(
         &mut self,
         replacement: Id,
-        mut deletes: Vec<Ids>,
+        deletes: Vec<Ids>,
+        beside: bool,
     ) -> Result<(), SyncError> {
-        for ops in self.deletes_on_passage(replacement) {
-            if self.made.contains(&ops.into()) && !deletes.contains(&ops) {
-                deletes.push(ops);
-            }
+        let change = Change::Accept {
+            entry: replacement,
+            deletes,
+            beside,
+        };
+        self.replace(change, Some(replacement))?;
+        Ok(())
+    }
+
+    /// Takes back that this person withdrew `voices`.
+    fn revive(
+        &mut self,
+        replacement: Id,
+        voices: &[Id],
+        mut known: Vec<Ids>,
+        beside: bool,
+    ) -> Result<(), SyncError> {
+        let own = self.append(Change::Withdraw {
+            voices: voices.to_vec(),
+            withdrawn: false,
+        })?;
+        let undo = Undo::Withdraw {
+            replacement,
+            voices: voices.to_vec(),
+        };
+        self.step.push((undo, IdSpan::new(own.into(), 1)));
+        // Text that somebody else keeps alive had to be deleted anew, and an entry somebody else
+        // has withdrawn as well does not come back by itself.
+        let made = self.deletes_on_passage(replacement);
+        let made: Vec<Ids> = made
+            .into_iter()
+            .filter(|ops| self.made.contains(&(*ops).into()) && !known.contains(ops))
+            .collect();
+        self.refresh();
+        if !made.is_empty() || !self.structure.is_in_effect(replacement) {
+            known.extend(made);
+            self.accept(replacement, known, beside)?;
         }
-        let entry = replacement;
-        self.replace(Change::Accept { entry, deletes }, Some(replacement))?;
         Ok(())
     }
 
@@ -295,6 +353,10 @@ impl<'a> Transaction<'a> {
                     _ => None,
                 },
             },
+            Aspect::Declined(entry) => match latest {
+                Some(decline @ Change::Decline { .. }) => decline.clone(),
+                _ => Change::Reopen { entry },
+            },
         })
     }
 
@@ -315,12 +377,16 @@ impl<'a> Transaction<'a> {
     ) -> Result<Step, SyncError> {
         match undo {
             Undo::Text(key, undo) => self.text(*key, &TextCommand::Revert(undo))?,
-            Undo::Withdraw { replacement, voice } => {
-                self.withdraw(*replacement, vec![*voice])?;
-            }
+            Undo::Withdraw {
+                replacement,
+                voices,
+            } => self.withdraw(*replacement, voices.clone())?,
             Undo::Accept {
-                replacement, known, ..
-            } => self.accept(*replacement, known.clone())?,
+                replacement,
+                voices,
+                known,
+                beside,
+            } => self.revive(*replacement, voices, known.clone(), *beside)?,
             Undo::Entry {
                 aspect,
                 entry,

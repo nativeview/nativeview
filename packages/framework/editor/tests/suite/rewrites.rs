@@ -9,7 +9,7 @@ const SENTENCE: &str = "Payment is due within 14 days.";
 
 type Act<'a> = &'a dyn Fn(&mut Desk, usize);
 
-fn passage(desk: &Desk, who: usize, text: &str) -> Passage {
+pub fn passage(desk: &Desk, who: usize, text: &str) -> Passage {
     let from = desk.find(who, text);
     let to = Position::new(from.block, from.offset + text.len());
     let editor = &desk.people[who].editor;
@@ -18,7 +18,7 @@ fn passage(desk: &Desk, who: usize, text: &str) -> Passage {
         .expect("passage")
 }
 
-fn rewrite(desk: &mut Desk, who: usize, old: &str, new: &str) {
+pub fn rewrite(desk: &mut Desk, who: usize, old: &str, new: &str) {
     let passage = passage(desk, who, old);
     desk.act(who, |e, c, now| e.rewrite(c, now, &passage, new));
 }
@@ -31,7 +31,7 @@ fn typed(behind: &'static str, text: &'static str) -> impl Fn(&mut Desk, usize) 
     move |desk, who| type_behind(desk, who, behind, text)
 }
 
-fn type_behind(desk: &mut Desk, who: usize, behind: &str, text: &str) {
+pub fn type_behind(desk: &mut Desk, who: usize, behind: &str, text: &str) {
     let at = desk.behind(who, behind);
     desk.act(who, |e, c, now| e.insert_text(c, now, at, text, false));
 }
@@ -44,16 +44,16 @@ fn deleted(text: &'static str) -> impl Fn(&mut Desk, usize) {
     }
 }
 
-fn undo(desk: &mut Desk, who: usize) -> bool {
+pub fn undo(desk: &mut Desk, who: usize) -> bool {
     desk.act(who, |e, c, now| e.undo(c, now))
 }
 
-fn redo(desk: &mut Desk, who: usize) -> bool {
+pub fn redo(desk: &mut Desk, who: usize) -> bool {
     desk.act(who, |e, c, now| e.redo(c, now))
 }
 
 /// What somebody sees, open passages with all their versions in a fixed order.
-fn seen(desk: &Desk, who: usize) -> Vec<String> {
+pub fn seen(desk: &Desk, who: usize) -> Vec<String> {
     let doc = desk.client(who).doc();
     let show = |text: String| {
         let (Some(from), Some(to)) = (text.find('{'), text.find('}')) else {
@@ -248,7 +248,7 @@ fn a_rewrite_of_an_old_state_does_not_overwrite_what_came_since() {
     assert_eq!(seen(&desk, 0), ["Payment is due within ten days."]);
 }
 
-fn open_id(
+pub fn open_id(
     e: &nativeview_editor::Editor,
     c: &nativeview_sync::SyncClient,
 ) -> nativeview_editor::Id {

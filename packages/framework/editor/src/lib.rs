@@ -25,6 +25,10 @@
 //! ([`Editor::passage`]). If somebody changed it in the meantime, the block has an
 //! [`OpenPassage`] with all versions, and a person chooses ([`Editor::choose`]).
 //!
+//! A [`Suggestion`] is a change that everybody sees and that waits for a decision
+//! ([`Editor::suggest`], [`Editor::accept`]). [`Schema::with_origin`] keeps track of text that a
+//! program wrote and nobody has checked yet.
+//!
 //! # Example
 //!
 //! ```rust
@@ -54,22 +58,28 @@
 mod build;
 mod editor;
 mod error;
+mod fragment;
 mod log;
 mod parts;
 mod replace;
 mod rewrite;
+mod rich;
 mod schema;
 mod steps;
 mod structure;
+mod suggest;
 mod transaction;
 
 pub use editor::{Editor, Position};
 pub use error::EditorError;
-pub use log::{Behind, Change, Edge, Entry, Id, Ids, Place, SegmentId, Stretch};
+pub use fragment::{Fragment, FragmentBlock};
+pub use log::{Behind, Change, Edge, Entry, Id, Ids, Place, SegmentId, Stretch, Suggested};
 pub use replace::{OpenPassage, Version};
 pub use rewrite::Passage;
+pub use rich::RichText;
 pub use schema::{BlockContent, Schema};
 pub use structure::{Block, Segment, Structure};
+pub use suggest::{Edit, Keep, SuggestedEdit, SuggestedPart, Suggestion, SuggestionStatus};
 
 /// Separates two segments of a text (U+2029, paragraph separator).
 pub const SEPARATOR: char = '\u{2029}';

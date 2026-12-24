@@ -1,14 +1,14 @@
 //! Replaced passages: which rewrites are in effect, and what stands side by side when several people
 //! changed the same words.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use nativeview_crdt::PeerId;
 use nativeview_crdt::text::IdSpan;
 use nativeview_sync::{StateKey, SyncDoc};
 
 use crate::SEPARATOR;
-use crate::log::{Change, Id, Order, Stretch, text_of_entry};
+use crate::log::{Change, Id, Logged, Order, Stretch, text_of_entry};
 
 /// A passage that somebody replaced by a text of its own.
 #[derive(Debug, Clone)]
@@ -22,6 +22,10 @@ pub(crate) struct Replacement {
     /// All of them were withdrawn, but somebody else has typed into the new text. That is a version
     /// to decide about, not something to lose.
     pub(crate) is_left: bool,
+    /// It began as a suggestion.
+    pub(crate) is_suggested: bool,
+    /// Everybody who put it into effect wants to keep the passage as well.
+    pub(crate) is_beside: bool,
 }
 
 impl Replacement {
@@ -50,45 +54,46 @@ impl Replacement {
     }
 }
 
-/// All replacements the entries speak of, in their order.
-pub(crate) fn read(doc: &SyncDoc, key: StateKey, entries: &[(Order, Change)]) -> Vec<Replacement> {
-    let spans = |ids: &[crate::log::Ids]| ids.iter().map(|&i| i.into()).collect::<Vec<IdSpan>>();
-    let withdrawn: HashSet<Id> = entries
-        .iter()
-        .filter_map(|(_, change)| match change {
-            Change::Withdraw { voices } => Some(voices),
-            _ => None,
-        })
-        .flatten()
-        .copied()
-        .collect();
+/// All replacements the entries speak of, suggested ones included, in their order.
+pub(crate) fn read(
+    doc: &SyncDoc,
+    key: StateKey,
+    entries: &[Logged],
+    voices: &HashMap<Id, Vec<(Order, &Change)>>,
+) -> Vec<Replacement> {
     let mut out: Vec<Replacement> = Vec::new();
-    for ((_, id), change) in entries {
-        if let Change::Replace { stretches, deletes } = change
-            && !stretches.is_empty()
-        {
-            out.push(Replacement {
-                id: *id,
-                stretches: stretches.clone(),
-                voices: vec![(*id, spans(deletes))],
-                is_left: false,
-            });
+    for ((_, id), entry) in entries {
+        let Change::Replace { stretches, .. } = &entry.change else {
+            continue;
+        };
+        if stretches.is_empty() {
+            continue;
         }
-    }
-    for ((_, id), change) in entries {
-        if let Change::Accept { entry, deletes } = change
-            && let Some(replacement) = out.iter_mut().find(|r| r.id == *entry)
-        {
-            replacement.voices.push((*id, spans(deletes)));
-        }
-    }
-    for replacement in &mut out {
-        replacement
-            .voices
-            .retain(|(voice, _)| !withdrawn.contains(voice));
-        let text = doc.read_text(StateKey(text_of_entry(key, replacement.id)));
-        replacement.is_left = !replacement.in_effect()
-            && text.is_some_and(|t| t.as_str().chars().any(|c| c != SEPARATOR));
+        let own = voices.get(id).map_or(&[][..], Vec::as_slice);
+        let mut is_beside = !own.is_empty();
+        let known = own.iter().map(|((_, voice), change)| {
+            let (deletes, beside) = match change {
+                Change::Accept {
+                    deletes, beside, ..
+                } => (deletes.as_slice(), *beside),
+                Change::Replace { deletes, .. } => (deletes.as_slice(), false),
+                _ => (&[][..], false),
+            };
+            is_beside &= beside;
+            (*voice, deletes.iter().map(|&ids| ids.into()).collect())
+        });
+        let voices: Vec<(Id, Vec<IdSpan>)> = known.collect();
+        // A suggestion that is not in effect keeps its text, whoever wrote it.
+        let text = doc.read_text(StateKey(text_of_entry(key, *id)));
+        let has_text = text.is_some_and(|t| t.as_str().chars().any(|c| c != SEPARATOR));
+        out.push(Replacement {
+            id: *id,
+            stretches: stretches.clone(),
+            is_left: voices.is_empty() && entry.suggested.is_none() && has_text,
+            is_suggested: entry.suggested.is_some(),
+            voices,
+            is_beside,
+        });
     }
     out
 }
