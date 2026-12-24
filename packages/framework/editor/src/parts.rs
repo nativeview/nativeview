@@ -4,13 +4,12 @@
 use core::ops::Range;
 use std::collections::{HashMap, HashSet};
 
-use nativeview_crdt::OpId;
 use nativeview_crdt::text::{IdSpan, PassageState, TextAnchor, TextPosition, TextSeq};
 use nativeview_sync::{StateKey, SyncDoc};
 
 use crate::SEPARATOR;
-use crate::log::{Behind, Change, Edge, Id, Order, SegmentId, text_of_entry};
-use crate::replace::{OpenPassage, Replacement, Version, VersionPart, without};
+use crate::log::{Behind, Change, Edge, Id, Order, SegmentId, Stretch, text_of_entry};
+use crate::replace::{OpenPassage, Replacement, Version, VersionPart, holds, joined, without};
 
 /// What a segment begins with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,20 +223,14 @@ impl Parts {
                     now_here.extend(seen.into_iter().flat_map(|p| p.chars));
                 }
             }
-            same &= ids(&now_here).eq(ids(&stretch.chars()));
+            same &= joined(now_here.iter().copied()) == joined(stretch.chars());
             now.extend(now_here);
         }
         if same {
             return PassageState::Same;
         }
-        let now: Vec<OpId> = ids(&now).collect();
-        let then: Vec<OpId> = own
-            .stretches
-            .iter()
-            .flat_map(|s| ids(&s.chars()).collect::<Vec<_>>())
-            .collect();
-        let inside = !then.is_empty() && now.windows(then.len()).any(|w| w == then);
-        if inside {
+        let then = joined(own.stretches.iter().flat_map(Stretch::chars));
+        if holds(&joined(now), &then) {
             PassageState::EdgeChanged
         } else {
             PassageState::Changed
@@ -487,14 +480,6 @@ impl Parts {
     }
 }
 
-fn ids(spans: &[IdSpan]) -> impl Iterator<Item = OpId> + '_ {
-    let one = |s: &IdSpan| {
-        let (peer, first) = (s.id.peer, s.id.seq);
-        (0..u64::from(s.len)).map(move |i| OpId::new(peer, first + i))
-    };
-    spans.iter().flat_map(one)
-}
-
 /// The delete operations that belong to the replacements `group`.
 fn deletes_of(source: &Source<'_>, group: &[usize]) -> Vec<IdSpan> {
     let voices = group.iter().flat_map(|&r| &source.replacements[r].voices);
@@ -546,7 +531,7 @@ fn cut(
     seq: &TextSeq,
     (r, entry): (usize, Id),
     k: usize,
-    stretch: &crate::log::Stretch,
+    stretch: &Stretch,
 ) {
     let chars = stretch.chars();
     // An edge that has been refused falls back to the characters of the passage.

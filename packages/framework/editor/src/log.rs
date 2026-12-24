@@ -328,6 +328,21 @@ pub(crate) enum Aspect {
 }
 
 impl Change {
+    /// Whether the characters and operations it names can exist, and are not too many to look at.
+    pub(crate) fn is_sound(&self) -> bool {
+        let (stretches, deletes) = match self {
+            Self::Replace { stretches, deletes } => (stretches.as_slice(), deletes),
+            Self::Accept { deletes, .. } => (&[][..], deletes),
+            _ => return true,
+        };
+        let spans = || stretches.iter().flat_map(|s| &s.chars).chain(deletes);
+        let exists = |ids: &Ids| {
+            let end = ids.first.seq.checked_add(u64::from(ids.len));
+            ids.first.seq > 0 && ids.len > 0 && end.is_some()
+        };
+        stretches.len() + spans().count() <= MAX_SPANS && spans().all(exists)
+    }
+
     /// The segment it is about, unless it creates one.
     pub(crate) fn segment(&self) -> Option<SegmentId> {
         match self {
@@ -379,12 +394,18 @@ pub struct Entry {
     pub suggested: Option<Suggested>,
 }
 
+/// Runs of characters and operations one entry may name.
+pub(crate) const MAX_SPANS: usize = 16_384;
+/// How far an entry can be ahead of all others. Whoever writes one has seen another with the rank
+/// before it, or a few that were refused since.
+const MAX_AHEAD: u64 = 1 << 20;
+
 impl Entry {
-    /// Reads an entry. `None` for one this version does not know.
+    /// Reads an entry. `None` for one this version does not know, and for one that no editor writes:
+    /// a room policy should refuse both.
     pub fn from_value(value: &nativeview_crdt::CrdtValue) -> Option<Self> {
-        CborSync::from_crdt_value(value)
-            .ok()
-            .map(|CborSync(entry)| entry)
+        let CborSync(entry): CborSync<Self> = CborSync::from_crdt_value(value).ok()?;
+        entry.change.is_sound().then_some(entry)
     }
 }
 
@@ -410,6 +431,16 @@ pub(crate) fn read(doc: &SyncDoc, key: StateKey) -> (Vec<Logged>, usize) {
         }
     }
     out.sort_unstable_by_key(|(order, _)| *order);
+    // An entry from far ahead would be the last word about everything for good.
+    let mut last = 0;
+    let near = out.iter().take_while(|((rank, _), _)| {
+        let is_near = *rank - last <= MAX_AHEAD;
+        last = *rank;
+        is_near
+    });
+    let near = near.count();
+    unknown += out.len() - near;
+    out.truncate(near);
     (out, unknown)
 }
 

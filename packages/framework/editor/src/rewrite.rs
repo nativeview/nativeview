@@ -11,7 +11,7 @@ use nativeview_sync::{StateKey, SyncClient, SyncDoc, SyncError, TextCommand};
 
 use crate::editor::{Editor, Position};
 use crate::error::EditorError;
-use crate::log::{Change, Edge, Id, Ids, SegmentId, Stretch, text_of_entry};
+use crate::log::{Change, Edge, Id, Ids, MAX_SPANS, SegmentId, Stretch, text_of_entry};
 use crate::replace::{Replacement, without};
 use crate::rich::RichText;
 use crate::steps::{check_text, checked};
@@ -159,6 +159,11 @@ fn describe(doc: &SyncDoc, block: &Block, from: usize, to: usize) -> Result<Pass
             stretches.push(stretch(doc, segment, a, b)?);
         }
         before += len;
+    }
+    // One more for each delete that is named when it is replaced.
+    let pieces: usize = stretches.iter().map(|s| s.chars.len() + 2).sum();
+    if pieces > MAX_SPANS {
+        return Err(EditorError::PassageTooLong);
     }
     Ok(Passage {
         block: block.id,

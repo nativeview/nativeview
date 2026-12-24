@@ -98,6 +98,40 @@ pub(crate) fn read(
     out
 }
 
+/// The same characters in as few spans as possible.
+pub(crate) fn joined(spans: impl IntoIterator<Item = IdSpan>) -> Vec<IdSpan> {
+    let mut out: Vec<IdSpan> = Vec::new();
+    for span in spans {
+        if let Some(last) = out.last_mut()
+            && last.id.peer == span.id.peer
+            && last.id.seq + u64::from(last.len) == span.id.seq
+            && let Some(len) = last.len.checked_add(span.len)
+        {
+            last.len = len;
+        } else {
+            out.push(span);
+        }
+    }
+    out
+}
+
+/// Whether `all` has the characters `part` one after another. Both are [`joined`].
+pub(crate) fn holds(all: &[IdSpan], part: &[IdSpan]) -> bool {
+    let end = |s: &IdSpan| s.id.seq + u64::from(s.len);
+    let last = part.len().wrapping_sub(1);
+    let fits = |window: &[IdSpan]| {
+        let mut pairs = window.iter().zip(part).enumerate();
+        pairs.all(|(ix, (a, p))| {
+            a.id.peer == p.id.peer
+                && a.id.seq <= p.id.seq
+                && end(p) <= end(a)
+                && (ix == 0 || a.id.seq == p.id.seq)
+                && (ix == last || end(p) == end(a))
+        })
+    };
+    !part.is_empty() && all.windows(part.len()).any(fits)
+}
+
 /// `spans` without everything in `other`.
 pub(crate) fn without(spans: &[IdSpan], other: &[IdSpan]) -> Vec<IdSpan> {
     let end = |s: &IdSpan| s.id.seq + u64::from(s.len);
