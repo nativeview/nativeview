@@ -11,6 +11,7 @@
 include_guard(GLOBAL)
 
 include("${CMAKE_CURRENT_LIST_DIR}/NvCodegen.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NvMsvc.cmake")
 
 function(_nv_mod_get_repo_root out_var)
   get_filename_component(_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)

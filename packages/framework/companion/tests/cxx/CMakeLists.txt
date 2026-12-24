@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(NV_ENABLE_COMPANION "Build Companion runtime staticlib for C++ Companion tests" ON)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../../cxx/cmake/NvHostStack.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../../cxx/cmake/NvMsvc.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../../cxx/cmake/NvDesktopToolkits.cmake")
 
 add_subdirectory(

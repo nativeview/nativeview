@@ -128,7 +128,7 @@ void test_cpu_publish_strided_uid_and_observers() {
   desc.frameSeq = 11u;
 
   CHECK(store.publish_cpu_frame(owner, desc, strided) == NV_MOD_OK);
-  std::fill(strided.begin(), strided.end(), 0u);
+  std::fill(strided.begin(), strided.end(), uint8_t{0});
 
   CHECK(obs_calls.load() == 1);
   CHECK(last_sid.load() == 42u);
