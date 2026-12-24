@@ -139,7 +139,7 @@ pub use nativeview_reactive::with_component_mount;
 pub use nativeview_tables::tables::MaintainVisibleContentPosition;
 pub use modifier::{
     merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
-    Modifier, ModifierFn, ModifierList, ScrollProps, TableCleanupModifier, TableEffectModifier,
+    Modifier, ModifierFn, ModifierList, ScrollMemory, ScrollPosition, ScrollProps, TableCleanupModifier, TableEffectModifier,
     TableFnModifier, WhenModifier, WhenTableModifier,
 };
 pub use node::{

@@ -1,14 +1,15 @@
 //! Typed drag-and-drop ([`DragProps`]) and scroll-container ([`ScrollProps`]) modifiers
 //! writing directly into `DragDrop` and `Scroll` word tables.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_abi::ScrollEvent;
 use nativeview_reactive::{
-    create_effect_with_payload_in_scope, current_scope_id, on_activate_in_scope, untrack, Signal,
-    Trigger,
+    create_effect_with_payload_in_scope, current_scope_id, on_activate_in_scope, on_cleanup,
+    try_use_context, untrack, Signal, Trigger,
 };
-use nativeview_store::{NodeId, NvTable};
+use nativeview_store::{NodeId, NvTable, Transaction};
 use nativeview_style::{
     OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X,
     OVERRIDE_OVERSCROLL_Y, OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS,
@@ -25,6 +26,7 @@ use crate::modifier::Modifier;
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
 
 use super::aria::{bind_opt_prop, bind_opt_text, bind_prop};
+use super::{ScrollMemory, ScrollPosition};
 
 /// Typed drag-and-drop configuration modifier writing directly to [`DragDrop`].
 #[derive(Default)]
@@ -380,71 +382,102 @@ impl Modifier for ScrollProps {
             tx.edit::<Scroll>(n).scroll_padding_left(to_u16_pad(v));
         });
         if self.restore_scroll.unwrap_or(true) {
-            let saved_offset = Signal::new((0.0f32, 0.0f32));
-            let (rx, ry) = saved_offset.peek();
-            if rx.is_finite() && ry.is_finite() && (rx > 0.0 || ry > 0.0) {
-                cx.on_node_post_mount(node, move |tx| {
-                    let already_requested = tx
-                        .store()
-                        .try_row::<Scroll>(node)
-                        .is_some_and(|sc| sc.requested_scroll_seq() != 0);
-                    if !already_requested {
-                        tx.edit::<Scroll>(node)
-                            .requested_scroll_x(Some(rx.max(0.0)))
-                            .requested_scroll_y(Some(ry.max(0.0)))
-                            .requested_scroll_seq(1);
-                    }
-                });
-            }
-            let scope = current_scope_id();
-            let restore_trigger = Trigger::new_in_scope(scope);
-            on_activate_in_scope(scope, move || {
-                restore_trigger.notify();
-            });
-            let mut initialized = false;
-            create_effect_with_payload_in_scope(scope, move |payload| {
-                restore_trigger.track();
-                if !initialized {
-                    initialized = true;
-                    return;
-                }
-                let (rx, ry) = saved_offset.peek();
-                if !rx.is_finite() || !ry.is_finite() || (rx <= 0.0 && ry <= 0.0) {
-                    return;
-                }
-                untrack(|| {
-                    let _ = with_mount_cx(payload, |cx| {
-                        if !cx.tx.store().is_live(node) {
-                            return;
-                        }
-                        let next_seq = cx
-                            .tx
-                            .store()
-                            .try_row::<Scroll>(node)
-                            .map_or(1, |sc| sc.requested_scroll_seq().wrapping_add(1).max(1));
-                        cx.tx
-                            .edit::<Scroll>(node)
-                            .requested_scroll_x(Some(rx.max(0.0)))
-                            .requested_scroll_y(Some(ry.max(0.0)))
-                            .requested_scroll_seq(next_seq);
-                    });
-                });
-            });
-            TypedEventModifier::<Scroll> {
-                event: ScrollEvent::Scroll,
-                listener: Rc::new(move |ev_cx| {
-                    let ev = ev_cx.event();
-                    let x = ev.x();
-                    let y = ev.y();
-                    if x.is_finite() && y.is_finite() {
-                        let next = (x.max(0.0), y.max(0.0));
-                        if saved_offset.peek() != next {
-                            saved_offset.set(next);
-                        }
-                    }
-                }),
-            }
-            .apply(cx, node);
+            keep_scroll_offset(cx, node);
         }
     }
+}
+
+/// Persists the offset of scroll container `node` and brings it back: after the view was rebuilt,
+/// after it was hidden, and when an enclosing [`ScrollMemory`] returns to an earlier one.
+fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
+    let scope = current_scope_id();
+    let saved_offset = Signal::new((0.0f32, 0.0f32));
+    let returned = Trigger::new_in_scope(scope);
+    // A return to the start is a request too; showing a hidden view that never moved is not.
+    let to_start = Rc::new(Cell::new(false));
+
+    let memory = saved_offset
+        .persistent_key()
+        .and_then(|key| Some((key, try_use_context::<ScrollMemory>()?)));
+    if let Some((container, memory)) = &memory {
+        let container = *container;
+        let (x, y) = saved_offset.peek();
+        let to_start = Rc::clone(&to_start);
+        let seek = Rc::new(move |x: f32, y: f32| {
+            to_start.set(true);
+            saved_offset.set((x, y));
+            returned.notify();
+        });
+        if let Some(awaited) = memory.enter(ScrollPosition { container, x, y }, seek) {
+            saved_offset.set((awaited.x, awaited.y));
+        }
+        let memory = memory.clone();
+        on_cleanup(move || memory.leave(container));
+    }
+
+    let (x, y) = saved_offset.peek();
+    if is_scrolled(x, y) {
+        cx.on_node_post_mount(node, move |tx| {
+            let already_requested = tx
+                .store()
+                .try_row::<Scroll>(node)
+                .is_some_and(|sc| sc.requested_scroll_seq() != 0);
+            if !already_requested {
+                request_offset(tx, node, x, y);
+            }
+        });
+    }
+    on_activate_in_scope(scope, move || returned.notify());
+    let mut initialized = false;
+    create_effect_with_payload_in_scope(scope, move |payload| {
+        returned.track();
+        if !std::mem::replace(&mut initialized, true) {
+            return;
+        }
+        let (x, y) = saved_offset.peek();
+        if !to_start.replace(false) && !is_scrolled(x, y) {
+            return;
+        }
+        untrack(|| {
+            let _ = with_mount_cx(payload, |cx| {
+                if cx.tx.store().is_live(node) {
+                    request_offset(&mut cx.tx, node, x, y);
+                }
+            });
+        });
+    });
+    TypedEventModifier::<Scroll> {
+        event: ScrollEvent::Scroll,
+        listener: Rc::new(move |ev_cx| {
+            let ev = ev_cx.event();
+            let (x, y) = (ev.x(), ev.y());
+            if x.is_finite() && y.is_finite() {
+                let next = (x.max(0.0), y.max(0.0));
+                if saved_offset.peek() != next {
+                    saved_offset.set(next);
+                }
+                if let Some((container, memory)) = &memory {
+                    memory.moved(ScrollPosition { container: *container, x: next.0, y: next.1 });
+                }
+            }
+        }),
+    }
+    .apply(cx, node);
+}
+
+fn is_scrolled(x: f32, y: f32) -> bool {
+    x.is_finite() && y.is_finite() && (x > 0.0 || y > 0.0)
+}
+
+/// Requests an offset the content may still have to grow to.
+fn request_offset(tx: &mut Transaction<'_>, node: NodeId, x: f32, y: f32) {
+    let seq = tx
+        .store()
+        .try_row::<Scroll>(node)
+        .map_or(1, |sc| sc.requested_scroll_seq().wrapping_add(1).max(1));
+    tx.edit::<Scroll>(node)
+        .requested_scroll_x(Some(x.max(0.0)))
+        .requested_scroll_y(Some(y.max(0.0)))
+        .requested_scroll_seq(seq)
+        .requested_scroll_held_seq(seq);
 }

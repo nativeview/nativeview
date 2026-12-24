@@ -406,6 +406,7 @@ impl WebBackend {
         if self.last_requested_scroll_seq.get(idx).is_some_and(|&(nid, _)| nid == id) {
             self.last_requested_scroll_seq[idx] = (NodeId::NULL, 0);
         }
+        self.held_scrolls.release(id);
         self.programmatic_scroll_guard.borrow_mut().remove(id);
         self.programmatic_snap_guard.borrow_mut().remove(id);
     }
@@ -461,6 +462,11 @@ impl WebBackend {
         });
         let ny = sc.requested_scroll_y().filter(|v| v.is_finite()).map_or(cur_y, |ry| (ry as f64).max(0.0));
         let _ = self.apply_scroll_f64(id, el, nx, ny);
+        if sc.requested_scroll_held_seq() == seq {
+            self.held_scrolls.hold(id, el, (nx, ny), &self.programmatic_scroll_guard);
+        } else {
+            self.held_scrolls.release(id);
+        }
     }
 }
 

@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Scroll offsets and state that wait for their content
+
+- **`Scroll::requested_scroll_held_seq`**: a scroll request can be kept while the content is too short for it. The container follows the content as it grows until the offset is reached, the user scrolls, or another request is made. `ScrollProps` restores offsets this way. Before, a list whose data was still loading was scrolled once, to the end of what was there. Layout does this for all native hosts, the web backend in the browser (`wasm/held_scroll.rs`).
+- **`ScrollMemory` (`nativeview-view`)**: captures the offsets of all containers below a scope and gives them back later. Containers that mount later claim theirs.
+- **State of conditional views is found again**: `Show`, `Match`, `view!` conditions, `LazyView`, and `ErrorBoundary` give their branch a fixed place in the scope tree (`ChildPlace`). Before, a page that first showed a spinner lost the state and offset of its content when it was rebuilt with the data already there. `create_keyed_child_scope` does the same for children with a key.
+
 ## Suggestions, origin of text, and copies in the block editor
 
 - **`Editor::suggest`, `accept`, `decline` (`packages/framework/editor/src/suggest.rs`)**: changes everybody sees that wait for a decision, part by part. Accepted twice at the same time, a suggestion takes effect once. If somebody changed the passage in the meantime, both versions stay until a person chooses.

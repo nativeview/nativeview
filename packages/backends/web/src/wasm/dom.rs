@@ -139,6 +139,7 @@ impl WebBackend {
         self.own_text.clear();
         self.last_requested_scroll_seq.clear();
         self.pending_scroll_sync.clear();
+        self.held_scrolls.clear();
         if let Some(ms) = self.maintain_scroll.as_deref_mut() {
             ms.clear();
         }
@@ -580,6 +581,7 @@ impl WebBackend {
                 scroll_synced = true;
             }
         }
+        self.held_scrolls.follow_commit(&self.programmatic_scroll_guard);
         // If descendant `@container anchored(fallback: ...)` rules changed, re-evaluate enclosing
         // anchored elements so JS fallback activates/deactivates when `Side*`/tactic rules appear.
         if let Some(anchors) = self.anchor_fallback.as_deref_mut() {

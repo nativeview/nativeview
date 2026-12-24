@@ -42,6 +42,15 @@ pub(super) const EMPTY_SEQ_SLOT: SeqSlot = SeqSlot {
     seq: 0,
 };
 
+/// A request that waits for its content to grow, and the offset it could be given so far. Any
+/// other offset means that the user scrolled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct HeldRequest {
+    pub(super) node: NodeId,
+    pub(super) seq: u32,
+    pub(super) reached: (f32, f32),
+}
+
 /// Summary outcome of [`LaidOutScene::apply_scroll_chain`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScrollChainOutcome {
@@ -76,6 +85,8 @@ pub struct ScrollOffsets {
     pub(crate) step_visual_scratch: Vec<NodeId>,
     pub(crate) step_clamped_scratch: Vec<NodeId>,
     pub(crate) step_snapped_scratch: Vec<NodeId>,
+    /// Requests the content is still too small for (`Scroll::requested_scroll_held_seq`).
+    pub(super) held: Vec<HeldRequest>,
     /// Set whenever an offset moves; consumed by the next overlay reconcile, so anchored
     /// top-layer geometry follows scrolling exactly once per frame.
     moved: bool,
@@ -162,6 +173,7 @@ impl ScrollOffsets {
     #[inline]
     pub fn remove(&mut self, id: NodeId) {
         self.offsets.remove(&id);
+        self.held.retain(|h| h.node != id);
         self.remove_snapped(id);
         self.remove_maintain_node(id);
         if let Some(slot) = self.last_requested_seq.get_mut(id.index())
@@ -175,6 +187,7 @@ impl ScrollOffsets {
     #[inline]
     pub fn clear(&mut self) {
         self.offsets.clear();
+        self.held.clear();
         self.last_requested_seq.fill(EMPTY_SEQ_SLOT);
         self.reconcile_scratch.clear();
         self.changed_scratch.clear();
@@ -223,6 +236,8 @@ pub(super) struct ScrollReconcileEntry {
     pub(super) anchor_dy: f32,
     pub(super) seq: u32,
     pub(super) explicit_seek: bool,
+    /// The request was not reached and is kept.
+    pub(super) held: bool,
     pub(super) changed: bool,
 }
 

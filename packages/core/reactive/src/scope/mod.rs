@@ -3,6 +3,7 @@
 
 mod activity;
 mod dispose;
+mod place;
 
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
@@ -24,6 +25,7 @@ pub use activity::{
     set_scope_activity, use_is_active, ScopeActivity,
 };
 pub(crate) use dispose::dispose_scope_inner;
+pub use place::{create_keyed_child_scope, ChildPlace};
 
 /// Lifecycle state of a scope.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -254,19 +256,18 @@ impl ScopeTree {
             .map_or(0, |n| n.depth)
     }
 
-    pub(crate) fn create_child(&mut self, parent: ScopeId) -> Option<ScopeId> {
+    /// Creates a child whose place in the tree is `place` (an ordinal: 4 bytes, a key: 8 bytes).
+    pub(crate) fn create_child_at(&mut self, parent: ScopeId, place: &[u8]) -> Option<ScopeId> {
         if !self.is_alive(parent) {
             return None;
         }
-        let p = &mut self.records[parent.index as usize];
+        let p = &self.records[parent.index as usize];
         let depth = p.depth.saturating_add(1);
         let parent_suspended_depth = p.suspended_depth;
-        let child_ord = p.next_child_ordinal;
-        p.next_child_ordinal = child_ord.wrapping_add(1);
-        let mut hbuf = [0u8; 12];
+        let mut hbuf = [0u8; 16];
         hbuf[0..8].copy_from_slice(&p.path_hash.to_le_bytes());
-        hbuf[8..12].copy_from_slice(&child_ord.to_le_bytes());
-        let path_hash = xxh64(&hbuf, 0);
+        hbuf[8..8 + place.len()].copy_from_slice(place);
+        let path_hash = xxh64(&hbuf[..8 + place.len()], 0);
 
         let id = if let Some(idx) = self.free_list.pop_front() {
             let node = &mut self.records[idx as usize];

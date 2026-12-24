@@ -288,6 +288,7 @@ pub struct WebBackend {
     pub(crate) last_requested_scroll_seq: Vec<(NodeId, u32)>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_scroll_sync: Vec<NodeId>,
+    #[cfg(target_arch = "wasm32")] pub(crate) held_scrolls: wasm::held_scroll::HeldScrolls,
     #[cfg(target_arch = "wasm32")]
     pub(crate) maintain_scroll: Option<Box<dyn wasm::hooks::MaintainScrollHook>>,
     #[cfg(target_arch = "wasm32")]
@@ -392,6 +393,7 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")] retagged_scratch: Vec::new(),
             #[cfg(target_arch = "wasm32")] last_requested_scroll_seq: Vec::new(),
             #[cfg(target_arch = "wasm32")] pending_scroll_sync: Vec::new(),
+            #[cfg(target_arch = "wasm32")] held_scrolls: wasm::held_scroll::HeldScrolls::default(),
             #[cfg(target_arch = "wasm32")] maintain_scroll: None,
             #[cfg(target_arch = "wasm32")] pending_autofocus: Vec::new(),
             #[cfg(target_arch = "wasm32")] pending_roving_focus: Vec::new(),
