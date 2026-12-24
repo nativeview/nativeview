@@ -33,8 +33,8 @@ use crate::view::{MarkdownSelectable, dispatch_standalone_copy};
 use ambient::{is_code_highlighting_deferred, resolve_active_highlighter};
 use lines::{CodeLines, CodeLinesKey, ResolvedCodeLineStyles};
 
-/// Renders a compiled [`nativeview_mdx::CodeBlock`] with syntax tokens, optional title bar, line
-/// highlights, and Copy button.
+/// Renders a compiled [`nativeview_mdx::CodeBlock`] with syntax tokens, line highlights, and Copy
+/// button. Its title is its accessible name.
 #[component]
 pub fn CodeBlockView(
     /// Compiled MDX code block AST node.

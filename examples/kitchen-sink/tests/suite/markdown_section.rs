@@ -128,15 +128,20 @@ fn markdown_section_renders_gfm_sample_and_swaps_recipe_theme() {
         "Editor shortcuts",
         "Cmd/Ctrl+Enter",
         "Inline code",
-        "editor.rs",
         "GFM tables with column alignment",
         "Task lists continued by",
     ] {
         assert!(tree.contains(text), "missing {text:?} in the rendered sample\n{tree}");
     }
-    for slot in ["md-heading", "md-list-item", "md-blockquote", "md-code-block", "md-code-title", "md-inline-code"] {
+    for slot in ["md-heading", "md-list-item", "md-blockquote", "md-code-block", "md-inline-code"] {
         assert!(!g.slots_under("ks-md-view", slot).is_empty(), "sample lacks a `{slot}` node");
     }
+    // The title of a code block is its accessible name; there is no title bar.
+    let code = g.slots_under("ks-md-view", "md-code-block")[0];
+    let label = g.app.surface().store()
+        .try_row::<Accessibility>(code)
+        .expect("a11y row").label();
+    assert!(label.contains("editor.rs"), "code block label {label:?}");
     g.assert_no_horizontal_overflow(1440.0, "markdown-1440");
 
     let radius = |g: &Gallery| {
