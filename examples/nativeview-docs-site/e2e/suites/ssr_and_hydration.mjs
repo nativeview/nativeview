@@ -174,24 +174,24 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
   // Screenshot 1: Landing Desktop Dark (1440x900)
   await cdp.capturePng(path.join(shotsDir, "landing-desktop-dark.png"));
 
-  // Interactive Hero Preview Card checks (Live UI increment -> view! Code -> Binary IR -> Live UI)
-  await cdp.eval(`document.querySelector('[data-testid="hero-live-inc"]').click()`);
-  await cdp.waitFor(
-    `document.querySelector('[data-testid="hero-live-count"]')?.textContent?.includes("Count: 4")`,
-    4000,
-    "hero live counter increment"
-  );
+  // Hero card: the live spring demo and its source share one state across the two tabs.
+  const readout = `document.querySelector('[data-testid="hero-readout"]')?.textContent`;
+  const before = await cdp.eval(readout);
+  await cdp.eval(`(() => {
+    const el = document.querySelector('[data-testid="hero-reduced-toggle"]');
+    (el.matches("input,button,[role=switch]") ? el : el.querySelector("input,button,[role=switch]")).click();
+  })()`);
+  await cdp.waitFor(`${readout} && ${readout} !== ${JSON.stringify(before)}`, 4000, "hero readout follows the motion switch");
+  const reduced = await cdp.eval(readout);
   await cdp.eval(`document.querySelector('[data-testid="hero-tab-code"]').click()`);
-  await cdp.waitFor(`!!document.querySelector('[data-testid="hero-panel-code"]')`, 4000, "hero view! Code tab");
-  await cdp.eval(`document.querySelector('[data-testid="hero-tab-ir"]').click()`);
   await cdp.waitFor(
-    `document.querySelector('[data-testid="hero-panel-ir"]')?.textContent?.includes("Count: 4")`,
+    `!!document.querySelector('[data-testid="hero-panel-code"]') && !document.querySelector('[data-testid="hero-panel-live"]')`,
     4000,
-    "hero Binary IR live sync"
+    "hero Rust tab"
   );
   await cdp.eval(`document.querySelector('[data-testid="hero-tab-live"]').click()`);
-  await cdp.waitFor(`!!document.querySelector('[data-testid="hero-panel-live"]')`, 4000, "hero Live UI restore");
-  console.log("    ✓ Hero Preview Card tabs (Live UI -> view! Code -> Binary IR) verified");
+  await cdp.waitFor(`${readout} === ${JSON.stringify(reduced)}`, 4000, "hero Live tab keeps its state");
+  console.log("    ✓ Hero card (motion switch, Live <-> Rust tabs) verified");
 
   // Theme toggle Dark -> Light -> Screenshot 2 -> Dark
   await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-light"]').click()`);
