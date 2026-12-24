@@ -246,7 +246,7 @@ final class AppleUrlSessionEdgeCaseTests: XCTestCase {
             )
             XCTFail("Expected response exceeding maxResponseBytes to fail")
         } catch let err as DirectError {
-            XCTAssertEqual(err, .status(ModStatus.invalidArg.rawValue))
+            XCTAssertEqual(err, .status(ModStatus.ioError.rawValue))
         }
     }
 

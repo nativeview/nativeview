@@ -59,11 +59,7 @@ internal enum SessionConfigBuilder {
         for header in config.defaultHeaders {
             try validateHeader(header)
         }
-        if case .manual(let urlStr, _, _, _) = config.proxy {
-            guard let url = URL(string: urlStr), let host = url.host, !host.isEmpty else {
-                throw DirectError.status(ModStatus.invalidArg.rawValue)
-            }
-        }
+        _ = try ManualProxy(config.proxy)
     }
 
     static func buildForegroundConfiguration(
@@ -267,7 +263,7 @@ internal enum SessionConfigBuilder {
             case .manual:
                 return (false, 0)
             case .follow(let maxHops):
-                return (true, maxHops == 0 ? UInt32(NvHttpPolicy.maxRedirects) : maxHops)
+                return (true, maxHops)
             }
         }
         if !req.followRedirects {
@@ -277,7 +273,7 @@ internal enum SessionConfigBuilder {
         case .manual:
             return (false, 0)
         case .follow(let maxHops):
-            return (true, maxHops == 0 ? UInt32(NvHttpPolicy.maxRedirects) : maxHops)
+            return (true, maxHops)
         }
     }
 
@@ -503,37 +499,9 @@ internal enum SessionConfigBuilder {
             // Leave connectionProxyDictionary nil to inherit OS system + PAC proxy configuration.
             cfg.connectionProxyDictionary = nil
         case .direct:
-            cfg.connectionProxyDictionary = [
-                "HTTPEnable": 0,
-                "HTTPSEnable": 0,
-                "SOCKSEnable": 0,
-                "ProxyAutoConfigEnable": 0,
-                "ProxyAutoDiscoveryEnable": 0,
-            ]
-        case .manual(let urlStr, _, _, let bypassHosts):
-            guard let url = URL(string: urlStr), let host = url.host, !host.isEmpty else {
-                throw DirectError.status(ModStatus.invalidArg.rawValue)
-            }
-            let scheme = (url.scheme ?? "http").lowercased()
-            let defaultPort = scheme.hasPrefix("socks") ? 1080 : (scheme == "https" ? 443 : 8080)
-            let port = url.port ?? defaultPort
-            var dict: [AnyHashable: Any] = [:]
-            if scheme.hasPrefix("socks") {
-                dict["SOCKSEnable"] = 1
-                dict["SOCKSProxy"] = host
-                dict["SOCKSPort"] = port
-            } else {
-                dict["HTTPEnable"] = 1
-                dict["HTTPProxy"] = host
-                dict["HTTPPort"] = port
-                dict["HTTPSEnable"] = 1
-                dict["HTTPSProxy"] = host
-                dict["HTTPSPort"] = port
-            }
-            if !bypassHosts.isEmpty {
-                dict["ExceptionsList"] = bypassHosts
-            }
-            cfg.connectionProxyDictionary = dict
+            cfg.connectionProxyDictionary = ManualProxy.direct
+        case .manual(_, _, _, let bypassHosts):
+            cfg.connectionProxyDictionary = try ManualProxy(proxy)?.settings(bypassing: bypassHosts)
         }
     }
 

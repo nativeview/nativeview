@@ -351,7 +351,7 @@ internal final class SessionDelegateBridge: NSObject,
                 return
             }
             if entry.exceededLimit {
-                entry.completion(.failure(.status(ModStatus.invalidArg.rawValue)))
+                entry.completion(.failure(.status(ModStatus.ioError.rawValue)))
                 return
             }
             if let error {

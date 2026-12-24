@@ -187,9 +187,6 @@ internal enum BodyStreamFactory {
         guard !path.isEmpty else {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
-        guard FileManager.default.fileExists(atPath: path) else {
-            throw DirectError.status(ModStatus.notFound.rawValue)
-        }
         do {
             let attrs = try FileManager.default.attributesOfItem(atPath: path)
             guard let sizeNum = attrs[.size] as? NSNumber else {

@@ -21,6 +21,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Fixes from the second review**: a background session can be reopened after it was closed; a process that ends while moving a finished file completes the move on the next start; finished records keep no headers or bodies; repeatable background uploads wait out lost connections. A partial file is only continued when a strong validator proves the rest belongs to it. The end of a stream is reported without further read credits. A desktop proxy lookup that fails is an error instead of a direct connection.
 - **Cookies**: `Domain` attributes that name a public suffix (`com`, `co.uk`, `github.io`) are rejected, using the public suffix list.
 - **Apple**: `createSession` refuses every `ssrfPolicy` other than `allowAll`, which `URLSession` cannot enforce.
+- **Apple conformance**: manual proxies follow the rules of the Rust engine (credentials in the address, port 80 by default, loopback never proxied, bare domains and `*` in `bypassHosts`, `https://` proxies refused), a redirect limit of `0` allows none, and oversized responses and missing upload files return `IoError`.
 - **Kotlin event flows (all modules)**: generated `Flow`s no longer drop events when a collector falls more than 64 behind.
 
 ---

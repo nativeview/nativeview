@@ -191,10 +191,9 @@ extension SessionDelegateBridge {
             return
         }
 
-        if space.isProxy(),
-           case .manual(_, let user?, let pass, _) = config.proxy,
-           challenge.previousFailureCount == 0 {
-            let cred = URLCredential(user: user, password: pass ?? "", persistence: .forSession)
+        if space.isProxy(), challenge.previousFailureCount == 0,
+           let proxy = try? ManualProxy(config.proxy), let user = proxy.user {
+            let cred = URLCredential(user: user, password: proxy.password, persistence: .forSession)
             completionHandler(.useCredential, cred)
             return
         }
