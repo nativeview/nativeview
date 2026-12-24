@@ -28,6 +28,9 @@ pub const GEOMETRY: &[(&str, &str, &str)] = &[
     ("packages/framework/ui/src/components/layout/dock/view.rs", "render_split", "splitter thickness"),
     ("packages/framework/ui/src/components/layout/foldable.rs", "TwoPaneFoldable", "pane and hinge sizes reported by the device posture"),
     ("packages/framework/ui/src/components/document/preview.rs", "render_sheet", "page and shape boxes in document coordinates"),
+    ("packages/framework/ui/src/components/inputs/slider/fluid.rs", "apply_fluid_rail_style", "thickness of the track; its label lies beside it"),
+    ("packages/framework/ui/src/components/inputs/slider/fluid.rs", "slider_ticks_layer", "diameter of a tick dot"),
+    ("packages/framework/ui/src/components/overlays/sheet/dock/morph.rs", "apply_morph_style", "one frame of the flight between two boxes that were laid out"),
     ("packages/framework/ui/src/components/canvas_viewport/mod.rs", "InfiniteCanvas", "viewport size and item bounds in canvas coordinates"),
 ];
 
