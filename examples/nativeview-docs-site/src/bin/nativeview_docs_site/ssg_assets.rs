@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 
 use nativeview_hash::xxh64;
 use nativeview_mdx::{
-    CompiledSite, NAV_MANIFEST_FILE_NAME, NavManifest, NavPageMeta, page_asset_slug,
+    ApiIndex, CompiledPage, CompiledSite, NAV_MANIFEST_FILE_NAME, NavManifest, NavPageMeta,
+    page_asset_slug,
 };
 
 /// Content-hashed binary SSG page and dataset artifacts emitted into `<out>/pages/` and `<out>/data/`.
@@ -34,6 +35,7 @@ fn short_hash12(bytes: &[u8]) -> String {
 pub(crate) fn emit_ssg_pages_and_datasets(
     out_dir: &Path,
     site: &CompiledSite,
+    api_index: Option<&ApiIndex>,
 ) -> Result<SsgDataAssets, String> {
     let pages_dir = out_dir.join("pages");
     fs::create_dir_all(&pages_dir)
@@ -48,7 +50,11 @@ pub(crate) fn emit_ssg_pages_and_datasets(
     let mut pages_total_bytes = 0usize;
 
     for page in &site.pages {
-        let bytes = page
+        let stored = CompiledPage {
+            code_refs: api_index.map(|idx| idx.stored_page_refs(page)),
+            ..page.clone()
+        };
+        let bytes = stored
             .encode()
             .map_err(|e| format!("failed to encode page '{}': {e}", page.route))?;
         let slug = page_asset_slug(&page.route);

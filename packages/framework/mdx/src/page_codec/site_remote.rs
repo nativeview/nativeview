@@ -31,6 +31,23 @@ impl RemotePageSlot {
 }
 
 impl CompiledPage {
+    /// Page at the normalized `route` with no metadata or content.
+    #[must_use]
+    pub(crate) fn stub(route: String) -> Self {
+        Self {
+            route,
+            source_path: String::new(),
+            frontmatter: crate::ast::Frontmatter::default(),
+            title: String::new(),
+            description: String::new(),
+            toc: Vec::new(),
+            blocks: Vec::new(),
+            live_blocks: Vec::new(),
+            plain_text: String::new(),
+            code_refs: None,
+        }
+    }
+
     /// Encodes this page into the checksummed binary `*.nv-page` wire format.
     pub fn encode(&self) -> Result<Vec<u8>, PageCodecError> {
         PageCodec::encode(self)
@@ -74,15 +91,11 @@ impl CompiledSite {
             } else {
                 let cell = Arc::new(OnceLock::new());
                 let stub = CompiledPage {
-                    route: norm.clone(),
                     source_path: page.source_path.clone(),
                     frontmatter: page.frontmatter.clone(),
                     title: page.title.clone(),
                     description: page.description.clone(),
-                    toc: Vec::new(),
-                    blocks: Vec::new(),
-                    live_blocks: Vec::new(),
-                    plain_text: String::new(),
+                    ..CompiledPage::stub(norm.clone())
                 };
                 let _ = cell.set(page);
                 remote_pages.insert(

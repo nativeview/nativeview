@@ -7,6 +7,7 @@
 //! default.
 
 mod adaptive;
+mod chunks;
 mod early_start;
 mod island;
 mod island_loader;
@@ -21,6 +22,7 @@ use crate::manifest::{
 };
 
 pub use self::adaptive::{AdaptiveBootPolicy, DeviceTier};
+pub use self::chunks::initial_chunks_statement;
 pub use self::early_start::{
     EarlyCacheMode, EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec,
 };
@@ -507,21 +509,12 @@ impl WebBootPlan {
                 .collect(),
             None => self.initial_chunks.iter().map(String::as_str).collect(),
         };
-        if active.is_empty() {
-            return None;
-        }
-        let mut json = String::from("[");
-        for (i, id) in active.iter().enumerate() {
-            if i > 0 {
-                json.push(',');
-            }
-            push_string(&mut json, id);
-        }
-        json.push(']');
-        let safe_json = escape_script_json(&json);
-        Some(format!(
-            "<script data-nv-chunks>(document.__nvHost??={{}})._initialChunks={safe_json};</script>"
-        ))
+        (!active.is_empty()).then(|| {
+            format!(
+                "<script data-nv-chunks>{}</script>",
+                initial_chunks_statement(&active)
+            )
+        })
     }
 
     /// Renders the optional `<script data-nv-early>` block when early fetches or early sync are

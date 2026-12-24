@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use nativeview_codec::{ByteReader, ByteWriter};
 
+use crate::api::StoredCodeRefs;
 use crate::ast::{CompiledPage, Frontmatter, LiveBlock, TocHeading};
 
 use super::blocks::{read_blocks, write_blocks};
@@ -21,13 +22,7 @@ pub(crate) fn encode_page(page: &CompiledPage) -> Result<Vec<u8>, PageCodecError
     write_compact_str(&mut w, &page.title)?;
     write_compact_str(&mut w, &page.description)?;
 
-    write_count(&mut w, page.toc.len())?;
-    for h in &page.toc {
-        w.write_u8(h.level);
-        write_compact_str(&mut w, &h.id)?;
-        write_compact_str(&mut w, &h.text)?;
-        write_usize(&mut w, h.line)?;
-    }
+    write_toc(&mut w, &page.toc)?;
 
     write_blocks(&mut w, &page.blocks)?;
 
@@ -41,6 +36,10 @@ pub(crate) fn encode_page(page: &CompiledPage) -> Result<Vec<u8>, PageCodecError
     }
 
     write_compact_str(&mut w, &page.plain_text)?;
+    w.write_bool(page.code_refs.is_some());
+    if let Some(refs) = &page.code_refs {
+        refs.encode(&mut w, &[])?;
+    }
     Ok(finish_envelope(w))
 }
 
@@ -52,17 +51,7 @@ pub(crate) fn decode_page(bytes: &[u8]) -> Result<CompiledPage, PageCodecError> 
     let title = read_compact_string(&mut r)?;
     let description = read_compact_string(&mut r)?;
 
-    let toc_count = read_count(&mut r, 4)?;
-    let mut toc = Vec::with_capacity(toc_count);
-    for _ in 0..toc_count {
-        toc.push(TocHeading {
-            level: r.read_u8()?,
-            id: read_compact_string(&mut r)?,
-            text: read_compact_string(&mut r)?,
-            line: read_usize(&mut r)?,
-        });
-    }
-
+    let toc = read_toc(&mut r)?;
     let blocks = read_blocks(&mut r, 0)?;
 
     let live_count = read_count(&mut r, 5)?;
@@ -78,6 +67,11 @@ pub(crate) fn decode_page(bytes: &[u8]) -> Result<CompiledPage, PageCodecError> 
     }
 
     let plain_text = read_compact_string(&mut r)?;
+    let code_refs = if r.read_bool()? {
+        Some(StoredCodeRefs::decode(&mut r, &[])?)
+    } else {
+        None
+    };
     r.finish()?;
 
     Ok(CompiledPage {
@@ -90,7 +84,33 @@ pub(crate) fn decode_page(bytes: &[u8]) -> Result<CompiledPage, PageCodecError> 
         blocks,
         live_blocks,
         plain_text,
+        code_refs,
     })
+}
+
+pub(crate) fn write_toc(w: &mut ByteWriter, toc: &[TocHeading]) -> Result<(), PageCodecError> {
+    write_count(w, toc.len())?;
+    for h in toc {
+        w.write_u8(h.level);
+        write_compact_str(w, &h.id)?;
+        write_compact_str(w, &h.text)?;
+        write_usize(w, h.line)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn read_toc(r: &mut ByteReader<'_>) -> Result<Vec<TocHeading>, PageCodecError> {
+    let count = read_count(r, 4)?;
+    let mut toc = Vec::with_capacity(count);
+    for _ in 0..count {
+        toc.push(TocHeading {
+            level: r.read_u8()?,
+            id: read_compact_string(r)?,
+            text: read_compact_string(r)?,
+            line: read_usize(r)?,
+        });
+    }
+    Ok(toc)
 }
 
 pub(crate) fn write_frontmatter(

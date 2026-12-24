@@ -276,7 +276,7 @@ fn read_code_block(r: &mut ByteReader<'_>) -> Result<CodeBlock, PageCodecError> 
 
 /// Spans index `CodeBlock::code`, so the wire carries each span as `(kind, gap since the previous
 /// span's end, byte length)` and never repeats the token text.
-fn write_highlighted(w: &mut ByteWriter, hl: &HighlightedCode) -> Result<(), PageCodecError> {
+pub(crate) fn write_highlighted(w: &mut ByteWriter, hl: &HighlightedCode) -> Result<(), PageCodecError> {
     write_count(w, hl.len())?;
     let mut cursor = 0u32;
     for (line, spans) in hl.iter_lines() {
@@ -296,7 +296,10 @@ fn write_highlighted(w: &mut ByteWriter, hl: &HighlightedCode) -> Result<(), Pag
 }
 
 /// Rebuilds the flat span table, rejecting spans outside `code` or off a UTF-8 boundary.
-fn read_highlighted(r: &mut ByteReader<'_>, code: &str) -> Result<HighlightedCode, PageCodecError> {
+pub(crate) fn read_highlighted(
+    r: &mut ByteReader<'_>,
+    code: &str,
+) -> Result<HighlightedCode, PageCodecError> {
     let line_count = read_count(r, 3)?;
     let mut out = HighlightedCode::new();
     out.lines.reserve_exact(line_count);

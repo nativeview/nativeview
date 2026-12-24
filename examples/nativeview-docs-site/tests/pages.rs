@@ -191,8 +191,8 @@ fn zero_mismatch_hydrate_from_ssr_preserves_dom_identity() {
     assert!(
         sdks_ssr
             .html
-            .contains("docs-heading-crate-categories-multi-language-sdks-ui-components-and-rust-only-crates"),
-        "/docs/sdks SSR must render the Crate Categories heading past block 15"
+            .contains("docs-heading-library-taxonomy-three-tiers"),
+        "/docs/sdks SSR must render the Library Taxonomy heading past block 15"
     );
     assert!(
         sdks_ssr

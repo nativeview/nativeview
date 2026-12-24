@@ -559,5 +559,41 @@ console.log("SPLIT_ESM_OK");
             String::from_utf8_lossy(&out.stderr),
         );
         assert!(String::from_utf8_lossy(&out.stdout).contains("SPLIT_ESM_OK"));
+
+        // Every `init()` loads the chunks declared in `_initialChunks`: concurrent calls all wait
+        // for them, a retry after a failed chunk loads it, and later calls see new declarations.
+        let runner = format!(
+            r#"import assert from "node:assert/strict";
+import init from "./{}";
+const host = (globalThis.__nvHost = {{ _initialChunks: ["lazy", "unknown_chunk"] }});
+const loadedAfterInit = async () => {{
+  const exp = await init();
+  return [exp, host.isChunkLoaded("lazy")];
+}};
+const [[exp, first], [again, second]] = await Promise.all([loadedAfterInit(), loadedAfterInit()]);
+assert.equal(exp, again);
+assert.deepEqual([first, second, host.isChunkLoaded("extra")], [true, true, false]);
+assert.equal(exp.call_lazy(10), (10 + 5) * 2 + 7);
+
+const {{ loadChunk }} = host;
+host._initialChunks = ["extra"];
+host.loadChunk = () => Promise.reject(new Error("offline"));
+await assert.rejects(init(), /offline/);
+host.loadChunk = loadChunk;
+await init();
+assert.equal(host.isChunkLoaded("extra"), true);
+"#,
+            boot.path
+        );
+        fs::write(&runner_path, runner).expect("write initial-chunks runner");
+        let out = Command::new("node")
+            .arg(&runner_path)
+            .output()
+            .expect("run node");
+        assert!(
+            out.status.success(),
+            "init() must load declared initial chunks:\n{}",
+            String::from_utf8_lossy(&out.stderr),
+        );
     }
 }

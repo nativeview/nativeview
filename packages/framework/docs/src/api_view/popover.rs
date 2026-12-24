@@ -83,7 +83,6 @@ pub(crate) enum SymbolStyle {
     /// paragraph's font size.
     Chip(CopyProp<u32>),
     /// Code token: keeps its syntax color and box (zero layout shift), underlines on hover.
-    #[cfg_attr(not(feature = "compile"), allow(dead_code))]
     Token,
 }
 

@@ -116,7 +116,7 @@ pub(crate) fn escape_xml(raw: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn escape_inline_js_string(raw: &str) -> String {
+pub(crate) fn escape_inline_js_string(raw: &str) -> String {
     raw.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('<', "\\u003c")
@@ -396,13 +396,6 @@ pub(crate) fn hydration_bootstrap_script(
         None
     };
     let shard_arg = push_opt_fetch(&mut fetch_stmts, "apiShard", base_path, shard_rel.as_deref());
-    let await_initial_chunks = "             const nvHost = document.__nvHost;\n\
-             const initChunks = nvHost?._initialChunks;\n\
-             if (Array.isArray(initChunks) && typeof nvHost?.loadChunk === \"function\") {\n\
-               const chunkMap = nvHost._wasmChunks || nvHost._jsChunks;\n\
-               const pendingChunks = initChunks.filter((id) => (!chunkMap || chunkMap[id]) && !nvHost.isChunkLoaded?.(id));\n\
-               if (pendingChunks.length) await Promise.all(pendingChunks.map((id) => nvHost.loadChunk(id)));\n\
-             }\n";
     let hydrate_args = format!(
         "\"app\", \"{escaped_base}\", \"{escaped_srcs}\", \"{escaped_data_srcs}\", {nav_arg}, {page_arg}, {prog_arg}, {bench_arg}, {api_arg}, {shard_arg}"
     );
@@ -414,7 +407,6 @@ pub(crate) fn hydration_bootstrap_script(
                try {{\n\
 {fetch_stmts}\
                  const mod = await init();\n\
-{await_initial_chunks}\
                  while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
                  const controller = mod.hydrate_docs_app({hydrate_args});\n\
                  window.__NV_DOCS__ = controller;\n\
@@ -436,7 +428,6 @@ pub(crate) fn hydration_bootstrap_script(
            try {{\n\
 {fetch_stmts}\
              await init();\n\
-{await_initial_chunks}\
              while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
              const controller = hydrate_docs_app({hydrate_args});\n\
              window.__NV_DOCS__ = controller;\n\

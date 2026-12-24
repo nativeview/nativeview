@@ -39,15 +39,11 @@ impl NavPageMeta {
     #[must_use]
     pub fn to_stub_page(&self) -> CompiledPage {
         CompiledPage {
-            route: self.route.clone(),
             source_path: self.source_path.clone(),
             frontmatter: self.frontmatter.clone(),
             title: self.title.clone(),
             description: self.description.clone(),
-            toc: Vec::new(),
-            blocks: Vec::new(),
-            live_blocks: Vec::new(),
-            plain_text: String::new(),
+            ..CompiledPage::stub(self.route.clone())
         }
     }
 }

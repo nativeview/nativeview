@@ -244,6 +244,7 @@ fn sample_full_page() -> CompiledPage {
             line: 15,
         }],
         plain_text: "Setup Use CameraView directly".into(),
+        code_refs: None,
     }
 }
 

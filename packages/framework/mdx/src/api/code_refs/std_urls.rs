@@ -5,9 +5,6 @@
 use crate::api::ApiLanguage;
 
 /// Indexed official standard-library documentation entries: `(language, identifier, url)`.
-///
-/// Storing a flat static table lets [`super::precomputed::PrecomputedCodeRefs`] serialize stdlib
-/// targets as a compact `u16` index instead of repeating URL strings.
 const STD_DOC_TABLE: &[(ApiLanguage, &str, &str)] = &[
     // Rust (`doc.rust-lang.org/std`)
     (ApiLanguage::Rust, "bool", "https://doc.rust-lang.org/std/primitive.bool.html"),

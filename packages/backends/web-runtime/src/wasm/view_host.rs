@@ -31,12 +31,8 @@ export function nvPrefetchSplitChunk(hostKey, prefetchKey, chunkId) {
 export function nvIsSplitChunkLoaded(hostKey, chunkId) {
   try {
     const host = typeof document === "undefined" ? undefined : document[hostKey];
-    if (!host) return false;
-    if (typeof host.isChunkLoaded === "function") return Boolean(host.isChunkLoaded(chunkId));
-    if (host._loadedChunks && typeof host._loadedChunks.has === "function") {
-      return host._loadedChunks.has(chunkId);
-    }
-    return Boolean(host._loadedChunks && host._loadedChunks[chunkId]);
+    // Without a chunk loader the bundle was not split, so every split view is already in it.
+    return typeof host?.isChunkLoaded === "function" ? Boolean(host.isChunkLoaded(chunkId)) : true;
   } catch {
     return false;
   }

@@ -205,6 +205,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Split Routes & Docs Demos Hydrate in Place
+
+- **One mount path for split routes (`packages/framework/router/src/route_macro/split_emit.rs`)**: `define_routes!` split variants forward to `define_split_route!` on every target, so the server render records each route's chunk whether or not the route has a `setup:` hook. `/download/` and `/examples/` no longer hydrate before their chunk is loaded.
+- **One initial-chunk contract (`packages/framework/web-delivery/src/boot_plan/chunks.rs`)**: `initial_chunks_statement` declares a page's chunks on `document.__nvHost._initialChunks`, and the packed entry's `init()` loads them in both the WASM and JS engines. Docs pages with embedded demos now declare theirs, and the docs site's own chunk-await loop is gone.
+- **JS engine and unsplit bundles**: repeated, concurrent and retried `init()` calls on the JS engine load every declared chunk, and a WASM bundle built without splitting mounts split views synchronously.
+- **Code links and highlighting survive hydration (`packages/framework/mdx/src/api/stored/`)**: browsers carry no analyzer, highlighter, or Markdown parser, so hydration used to strip the links and colors the static HTML had. `*.nv-page` files now store the resolved links of their code (`StoredCodeRefs`), and API crate shards store signature highlighting, links, and doc comments compiled to blocks. `resolve_code_refs`, `compile_docs`, and `stored_highlight` serve both sides, and the docs UI has no separate browser branch.
+- **`examples/nativeview-docs-site/e2e/split_routes.mjs`** accepts a deployed origin as well as a local build directory and `--jitless`, which checks the JS engine in Chrome without WebAssembly (needs `build --web-engine dual`).
+
+---
+
 ## All 14 Tier 2 Standalone Cross-Language UI Components & Typed `NvTable` `Row` Codegen
 
 - **`NvTable` typed `Row` structs & `decode(table, row)` codegen (`41748955c1`, `packages/core/codegen/`)**:
@@ -1054,7 +1064,7 @@ Where a platform cannot do a feature natively, the engine computes it once in co
   - **Windows 10/11**: WinRT Toast XML `<progress>` (`value` / `"indeterminate"`, `compact_label` `valueStringOverride`) + silent in-place updates & monotonic `rev`.
   - **Linux**: C11 GIO D-Bus `org.freedesktop.Notifications` `replaces_id`, `"value"` (`0..100`) progress hint, `"resident"` hint, `"suppress-sound"` on updates, and monotonic `rev`.
   - **Web & Dart/Flutter**: Service Worker `showNotification` (`tag`, `renotify: false`, `silent: true`, formatted progress/compact label, `Ended` auto-dismiss) and Dart builders/validation/`MemoryNotificationsHost`.
-- **Docs**: added [packages/modules/notifications/docs/live-notifications.mdx](../packages/modules/notifications/docs/live-notifications.mdx) (compile-tested doctests) and cross-linked from `packages/modules/widgets/docs/live-activities.mdx`.
+- **Docs**: added [packages/modules/notifications/docs/live-notifications.mdx](../packages/modules/notifications/docs/live.mdx) (compile-tested doctests) and cross-linked from `packages/modules/widgets/docs/live-activities.mdx`.
 
 ---
 

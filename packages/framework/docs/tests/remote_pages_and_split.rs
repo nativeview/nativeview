@@ -37,6 +37,7 @@ fn page_with_heading(route: &str, title: &str, body: &str) -> CompiledPage {
         }],
         live_blocks: Vec::new(),
         plain_text: body.to_owned(),
+        code_refs: None,
     }
 }
 

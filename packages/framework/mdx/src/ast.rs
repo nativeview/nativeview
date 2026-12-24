@@ -560,6 +560,8 @@ pub struct CompiledPage {
     pub live_blocks: Vec<LiveBlock>,
     /// Concatenated plain text for excerpts and search.
     pub plain_text: String,
+    /// Links of the page's code, stored for browsers (`None` resolves them live).
+    pub code_refs: Option<crate::api::StoredCodeRefs>,
 }
 
 /// Full compiled documentation site.

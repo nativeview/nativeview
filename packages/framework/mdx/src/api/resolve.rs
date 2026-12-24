@@ -1,6 +1,9 @@
 //! Symbol resolution over [`ApiIndex`]: inline code spans, `Type::member` paths, unqualified
 //! members (scoped by [`ApiScope`]), and full-text API search.
 
+use std::ops::ControlFlow;
+
+use crate::api::code_refs::CodeRef;
 use crate::api::{
     ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind, ApiScope,
 };
@@ -118,44 +121,66 @@ impl ApiIndex {
         raw_code: &str,
         scope: &ApiScope,
     ) -> Option<ResolvedApiLink<'_>> {
-        if self.is_empty() {
-            return None;
-        }
+        self.resolve_inline_code_with(raw_code, scope, &|code, scope| {
+            self.resolve_code_refs(code, scope)
+        })
+    }
+
+    /// [`Self::resolve_inline_code`] with `code_refs` analyzing expressions.
+    pub(crate) fn resolve_inline_code_with<'a>(
+        &'a self,
+        raw_code: &str,
+        scope: &ApiScope,
+        code_refs: &dyn Fn(&str, &ApiScope) -> Vec<CodeRef<'a>>,
+    ) -> Option<ResolvedApiLink<'a>> {
         let trimmed = raw_code.trim();
-        if trimmed.is_empty() || trimmed.len() > 120 {
-            return None;
-        }
-        if let Some(path) = parse_simple_path(trimmed, scope.language) {
-            if let Some(link) = self.resolve_simple_path(&path, scope) {
-                return Some(link);
-            }
-            if !path.has_args {
-                return None;
-            }
+        match self.resolve_inline_path(trimmed, scope) {
+            ControlFlow::Break(link) => return link,
+            ControlFlow::Continue(()) => {}
         }
         // Expressions and type expressions (`client.cancel(req_id)`, `Option<CameraFormatInfo>`,
         // `Ok(CameraPermissionState::Granted)`): link the chip to its primary symbol, the first
         // call, else the first type.
-        #[cfg(feature = "compile")]
+        let mut first_type = None;
+        for link in code_refs(trimmed, scope)
+            .into_iter()
+            .filter_map(|r| r.target.into_api())
         {
-            let refs = self.resolve_code_refs(trimmed, scope);
-            let mut api = refs.into_iter().filter_map(|r| r.target.into_api());
-            let mut first_type = None;
-            for link in api.by_ref() {
-                let is_call = link.member.is_some_and(|m| m.kind == ApiMemberKind::Method)
-                    || matches!(link.item.kind, ApiItemKind::Function | ApiItemKind::Macro)
-                        && link.member.is_none();
-                if is_call {
-                    return Some(link);
-                }
-                first_type.get_or_insert(link);
+            let is_call = link.member.is_some_and(|m| m.kind == ApiMemberKind::Method)
+                || matches!(link.item.kind, ApiItemKind::Function | ApiItemKind::Macro)
+                    && link.member.is_none();
+            if is_call {
+                return Some(link);
             }
-            first_type
+            first_type.get_or_insert(link);
         }
-        #[cfg(not(feature = "compile"))]
-        {
-            None
+        first_type
+    }
+
+    /// Whether the trimmed inline `code` is an expression only the code analyzer can link.
+    #[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
+    pub(crate) fn inline_needs_code_refs(&self, code: &str, scope: &ApiScope) -> bool {
+        self.resolve_inline_path(code, scope).is_continue()
+    }
+
+    /// Resolves plain names and paths; continues when `trimmed` is a larger expression.
+    fn resolve_inline_path(
+        &self,
+        trimmed: &str,
+        scope: &ApiScope,
+    ) -> ControlFlow<Option<ResolvedApiLink<'_>>> {
+        if self.is_empty() || trimmed.is_empty() || trimmed.len() > 120 {
+            return ControlFlow::Break(None);
         }
+        if let Some(path) = parse_simple_path(trimmed, scope.language) {
+            if let Some(link) = self.resolve_simple_path(&path, scope) {
+                return ControlFlow::Break(Some(link));
+            }
+            if !path.has_args {
+                return ControlFlow::Break(None);
+            }
+        }
+        ControlFlow::Continue(())
     }
 
     fn resolve_simple_path(
@@ -454,7 +479,7 @@ impl ApiIndex {
                 member: Some(m),
                 route,
                 anchor: Some(m.anchor_id()),
-                signature: &m.signature,
+                signature: m.declaration(item.language),
                 summary: if m.summary.is_empty() {
                     &item.summary
                 } else {

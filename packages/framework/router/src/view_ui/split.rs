@@ -259,6 +259,9 @@ mod tests {
             #[route("/", title = "Home")]
             #[view(|| Text("Auto Home"))]
             Home,
+            #[route("/download", title = "Download", split = "auto_download")]
+            #[view(|| Text("Auto Download"))]
+            Download,
             #[route("/benchmarks", title = "Benchmarks", split = "auto_benchmarks")]
             #[view(|| Text("Auto Benchmarks"), setup: |cx| {
                 cx.register_backend_extension_once("ext:auto_bench", |_| {});
@@ -267,14 +270,28 @@ mod tests {
             #[route("/docs/:slug", title = "Doc", split = "auto_doc")]
             #[view(|slug| Text(format!("AutoDoc:{slug}")), fallback: || Text("Loading doc..."))]
             Doc { slug: String },
+            #[route("/teams/:team/:member", title = "Member", split = "auto_member")]
+            #[view(
+                |member, team| Text(format!("{team}/{member}")),
+                setup: |cx| { cx.register_backend_extension_once("ext:auto_member", |_| {}); },
+                fallback: || Text("Loading member...")
+            )]
+            Member { team: String, member: String },
+            #[route("/files/:folder/:file", title = "Folder", split = "auto_folder")]
+            #[view(|folder| Text(format!("Folder:{folder}")))]
+            Folder { folder: String, file: String },
         }
     }
 
     #[test]
-    fn define_routes_automatic_split_metadata_and_zero_overhead_native_render() {
+    fn define_routes_split_variants_mount_on_frame_0_and_record_their_chunk() {
         use crate::Routable;
 
         assert_eq!(AutoSplitRoute::Home.split_chunk_id(), None);
+        assert_eq!(
+            AutoSplitRoute::Download.split_chunk_id(),
+            Some("auto_download")
+        );
         assert_eq!(
             AutoSplitRoute::Benchmarks.split_chunk_id(),
             Some("auto_benchmarks")
@@ -285,10 +302,13 @@ mod tests {
         );
 
         let renderer = AutoSplitRoute::route_renderer();
-        for (idx, (uri, expected)) in [
-            ("/", "Auto Home"),
-            ("/benchmarks", "Auto Benchmarks"),
-            ("/docs/intro", "AutoDoc:intro"),
+        for (idx, (uri, expected, expected_chunk, expects_ext)) in [
+            ("/", "Auto Home", None, false),
+            ("/download", "Auto Download", Some("auto_download"), false),
+            ("/benchmarks", "Auto Benchmarks", Some("auto_benchmarks"), true),
+            ("/docs/intro", "AutoDoc:intro", Some("auto_doc"), false),
+            ("/teams/core/ada", "core/ada", Some("auto_member"), true),
+            ("/files/docs/a", "Folder:docs", Some("auto_folder"), false),
         ]
         .into_iter()
         .enumerate()
@@ -305,10 +325,23 @@ mod tests {
                 texts.iter().any(|t| t == expected),
                 "expected {expected:?} in {texts:?} for uri {uri}"
             );
-            if uri == "/benchmarks" {
-                assert!(surface.mounted_split_chunks().contains("auto_benchmarks"));
-                assert!(surface.has_pending_extensions());
+            match expected_chunk {
+                Some(chunk) => assert!(
+                    surface.mounted_split_chunks().contains(chunk),
+                    "expected mounted_split_chunks to contain {chunk:?} for uri {uri}; got {:?}",
+                    surface.mounted_split_chunks()
+                ),
+                None => assert!(
+                    surface.mounted_split_chunks().is_empty(),
+                    "non-split route {uri} must not record split chunks; got {:?}",
+                    surface.mounted_split_chunks()
+                ),
             }
+            assert_eq!(
+                surface.has_pending_extensions(),
+                expects_ext,
+                "unexpected pending extensions state for uri {uri}"
+            );
         }
     }
 }

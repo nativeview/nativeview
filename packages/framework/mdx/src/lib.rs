@@ -126,11 +126,11 @@ pub use runtime_service::{
 pub use api::{
     API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, API_MANIFEST_FILE_NAME, ApiCrate,
     ApiIndex, ApiIndexError, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
-    ApiRouteMatch, ApiScope, ApiSearchHit, LinkedRun, ResolvedApiLink, api_crate_shard_path,
-    first_doc_summary, highlighted_source, is_valid_api_route, overlay_code_refs,
+    ApiRouteMatch, ApiScope, ApiSearchHit, CodeRef, CodeRefTarget, LinkedRun, ResolvedApiLink,
+    StoredCodeRefs, api_crate_shard_path, first_doc_summary, highlighted_source, is_valid_api_route, overlay_code_refs,
 };
 #[cfg(feature = "compile")]
-pub use api::{CodeRef, CodeRefTarget, rust_std_doc_url, std_doc_url};
+pub use api::{rust_std_doc_url, std_doc_url};
 pub use ast::{
     Block, CalloutKind, CardItem, CodeBlock, CompiledPage, CompiledSite, ComponentNode,
     ComponentProp, DirectiveBlock, Frontmatter, Inline, IslandTrigger, ListItem, LiveBlock,
@@ -312,6 +312,7 @@ pub fn compile_document_with_options(
         blocks: parsed.blocks,
         live_blocks: parsed.live_blocks,
         plain_text: parsed.plain_text,
+        code_refs: None,
     }
 }
 
@@ -412,15 +413,11 @@ pub fn compile_document_metadata(route: &str, source_path: &str, source: &str) -
     let title = frontmatter.title.clone().or(first_h1).unwrap_or_default();
     let description = frontmatter.description.clone().or(first_para).unwrap_or_default();
     CompiledPage {
-        route: norm_route,
         source_path: source_path.to_owned(),
         frontmatter,
         title,
         description,
-        toc: Vec::new(),
-        blocks: Vec::new(),
-        live_blocks: Vec::new(),
-        plain_text: String::new(),
+        ..CompiledPage::stub(norm_route)
     }
 }
 

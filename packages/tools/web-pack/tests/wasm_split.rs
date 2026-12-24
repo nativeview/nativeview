@@ -533,11 +533,14 @@ fn pack_web_bundle_emits_lazy_wasm_chunks_manifest_and_working_js_loader() {
 export function wasmUrl() {
   return new URL("app_bg.wasm", import.meta.url).href;
 }
+let wasm;
 async function __wbg_init(moduleOrPath) {
+  if (wasm !== undefined) return wasm;
   const url = moduleOrPath ?? new URL("app_bg.wasm", import.meta.url);
   const res = await fetch(url);
   const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
-  return instance.exports;
+  wasm = instance.exports;
+  return wasm;
 }
 export { __wbg_init as default };
 "#,
@@ -676,6 +679,47 @@ console.log(JSON.stringify({{
     assert_eq!(val["betaLoaded"], true);
     assert_eq!(val["totalFetches"], 4); // 1 primary + 1 shared (deduped) + 1 alpha + 1 beta
     assert_eq!(val["sriCount"], 3); // shared + alpha + beta all passed SRI integrity to fetch()
+
+    // 4. `init()` alone loads chunks declared in `_initialChunks` (and ignores unknown ids), so a
+    //    page can hydrate synchronously after it, including when `init()` runs a second time.
+    let val = run_node_json(&format!(
+        r#"
+import fs from "node:fs";
+import {{ fileURLToPath }} from "node:url";
+globalThis.fetch = async (url) => {{
+  const buf = fs.readFileSync(fileURLToPath(url));
+  return {{
+    ok: true,
+    status: 200,
+    headers: new Headers({{ "content-type": "application/wasm" }}),
+    arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+  }};
+}};
+WebAssembly.instantiateStreaming = undefined;
+globalThis.__nvHost = {{ _initialChunks: ["alpha", "unknown_chunk"] }};
+const mod = await import({entry_url:?});
+const exports = await mod.default();
+const host = globalThis.__nvHost;
+const alphaAfterInit = host.isChunkLoaded("alpha");
+const betaAfterInit = host.isChunkLoaded("beta");
+const mainRes = exports.main(10);
+const alphaRes = exports.__nv_split_alpha(10);
+host._initialChunks = ["beta"];
+await mod.default();
+console.log(JSON.stringify({{
+  alphaAfterInit,
+  betaAfterInit,
+  mainRes,
+  alphaRes,
+  betaAfterReinit: host.isChunkLoaded("beta"),
+}}));
+"#
+    ));
+    assert_eq!(val["alphaAfterInit"], true);
+    assert_eq!(val["betaAfterInit"], false);
+    assert_eq!(val["mainRes"], 1037);
+    assert_eq!(val["alphaRes"], 1218);
+    assert_eq!(val["betaAfterReinit"], true);
 }
 
 fn push_uleb(buf: &mut Vec<u8>, mut val: u64) {
