@@ -477,6 +477,7 @@ fn status_str(status: RoomStatus) -> &'static str {
         RoomStatus::Connecting => "Connecting",
         RoomStatus::Syncing => "Syncing",
         RoomStatus::Connected => "Connected",
+        RoomStatus::Refused => "Refused",
     }
 }
 

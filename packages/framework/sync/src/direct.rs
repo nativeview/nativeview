@@ -128,6 +128,7 @@ fn map_status(st: CoreRoomStatus) -> RoomStatus {
         CoreRoomStatus::Connecting => RoomStatus::Connecting,
         CoreRoomStatus::Syncing => RoomStatus::Syncing,
         CoreRoomStatus::Connected => RoomStatus::Connected,
+        CoreRoomStatus::Refused => RoomStatus::Refused,
     }
 }
 
@@ -545,19 +546,17 @@ impl SyncHybrid for DirectSyncEngine {
         bytes: &[u8],
         now_ms: u64,
     ) -> Result<(), NvModStatus> {
-        let frame = SyncFrame::decode(bytes, MAX_INBOUND_SYNC_FRAME_BYTES).map_err(map_sync_error)?;
-        let (changed_keys, prev_status, new_status, has_outbound) = {
+        let (res, changed_keys, prev_status, new_status, has_outbound) = {
             let mut st = self.lock_inner();
             let entry = st.rooms.get_mut(&room.raw()).ok_or(NvModStatus::NullHandle)?;
             let prev = map_status(entry.client.status());
-            entry
+            let res = entry
                 .client
-                .handle_sync_frame(frame, now_ms)
-                .map_err(map_sync_error)?;
+                .handle_sync_bytes(bytes, MAX_INBOUND_SYNC_FRAME_BYTES, now_ms);
             let keys = entry.drain_dirty_key_names();
             let next = map_status(entry.client.status());
             let has_out = !entry.client.sync_outbox.is_empty();
-            (keys, prev, next, has_out)
+            (res, keys, prev, next, has_out)
         };
         if !changed_keys.is_empty() || prev_status != new_status {
             let _ = push_sync_doc_changed(RoomDirtyEvent {
@@ -569,7 +568,7 @@ impl SyncHybrid for DirectSyncEngine {
         if has_outbound {
             let _ = push_sync_outbound_ready(room.raw(), false);
         }
-        Ok(())
+        res.map_err(map_sync_error)
     }
 
     fn ingest_presence_frame(

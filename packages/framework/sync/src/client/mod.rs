@@ -32,6 +32,9 @@ pub enum RoomStatus {
     Syncing,
     /// Joined and synchronized with the authoritative room.
     Connected,
+    /// The room does not take this client ([`SyncClient::join_refusal`]). Local writes stay enabled
+    /// and reach the room if a later join succeeds.
+    Refused,
 }
 
 /// Recorded rejection reported by the server via `SyncReject`.
@@ -58,6 +61,8 @@ pub struct SyncClient {
     pub(crate) pending_records: Vec<CrdtRecord>,
     /// Local records without a verdict from the room, oldest first.
     pub(crate) unacked_records: Vec<CrdtRecord>,
+    /// Why the room did not take this client.
+    pub(crate) join_refusal: Option<RejectedOp>,
     /// A delta overtook the acknowledgement of joining and was dropped.
     pub(crate) missed_delta: bool,
     /// How the operations made before joining were renumbered, until somebody asks.
@@ -121,6 +126,7 @@ impl SyncClient {
             ),
             pending_records: Vec::new(),
             unacked_records: Vec::new(),
+            join_refusal: None,
             missed_delta: false,
             renumbered: None,
             owed_counts: Vec::new(),
@@ -153,6 +159,14 @@ impl SyncClient {
     /// Returns the current [`RoomStatus`].
     #[inline]
     pub const fn status(&self) -> RoomStatus { self.status }
+
+    /// Why the room does not take this client, while [`Self::status`] is [`RoomStatus::Refused`].
+    #[inline]
+    pub const fn join_refusal(&self) -> Option<&RejectedOp> { self.join_refusal.as_ref() }
+
+    /// Sets the authorization token of the next [`Self::connect`].
+    #[inline]
+    pub fn set_token(&mut self, token: impl Into<String>) { self.token = token.into(); }
 
     /// Returns the room's negotiated [`AuthorityMode`].
     #[inline]
@@ -214,6 +228,7 @@ impl SyncClient {
     /// Initiates or re-initiates a 0-RTT room join carrying the local `VersionVector`.
     pub fn connect(&mut self) {
         self.status = RoomStatus::Connecting;
+        self.join_refusal = None;
         self.sync_outbox.push_back(SyncFrame::new(
             self.room_id,
             SyncBody::JoinRoom {

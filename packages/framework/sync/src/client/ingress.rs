@@ -1,15 +1,50 @@
 //! Incoming `SyncFrame` and `PresenceFrame` handlers for [`SyncClient`].
 
-use nativeview_crdt::text::TextError;
+use nativeview_crdt::OpId;
+use nativeview_crdt::text::{IdSpan, TextError};
 
 use crate::error::SyncError;
 use crate::wire::{
-    PresenceFrameView, PresenceOp, SyncBody, SyncFrame,
+    PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SyncRejectReason,
 };
 
 use super::{RejectedOp, RoomStatus, SyncClient};
 
 impl SyncClient {
+    fn refuse_join(&mut self, reason: SyncRejectReason, detail: String) {
+        self.status = RoomStatus::Refused;
+        let refusal = RejectedOp {
+            ops: IdSpan::new(OpId::new(self.peer_id, 0), 1),
+            reason,
+            detail,
+        };
+        self.rejections.push(refusal.clone());
+        self.join_refusal = Some(refusal);
+    }
+
+    /// Handles an incoming frame as bytes of at most `max_delta_bytes`.
+    ///
+    /// A room that speaks another version cannot be joined; that ends in [`RoomStatus::Refused`]
+    /// as well, so that nobody waits for an answer that will never be understood.
+    pub fn handle_sync_bytes(
+        &mut self,
+        bytes: &[u8],
+        max_delta_bytes: usize,
+        now_ms: u64,
+    ) -> Result<(), SyncError> {
+        match SyncFrame::decode(bytes, max_delta_bytes) {
+            Ok(frame) => self.handle_sync_frame(frame, now_ms),
+            Err(error) => {
+                if let SyncError::UnsupportedVersion(_) = error
+                    && self.status == RoomStatus::Connecting
+                {
+                    self.refuse_join(SyncRejectReason::UnsupportedVersion, error.to_string());
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Handles an incoming [`SyncFrame`] from the room.
     pub fn handle_sync_frame(&mut self, frame: SyncFrame, now_ms: u64) -> Result<(), SyncError> {
         if frame.room_id != self.room_id {
@@ -167,6 +202,11 @@ impl SyncClient {
                 reason,
                 detail,
             } => {
+                // Sequence number 0 stands for no operation: this is about the client itself.
+                if rejected.id.seq == 0 && self.status == RoomStatus::Connecting {
+                    self.refuse_join(reason, detail);
+                    return Ok(());
+                }
                 if self.is_retracted(rejected) {
                     return Ok(());
                 }

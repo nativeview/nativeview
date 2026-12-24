@@ -2,6 +2,7 @@
 //! sessions and in-process server/SSR [`SyncDoc`] + [`PresenceTable`] sessions with zero-polling
 //! UI wake callbacks and zero-allocation dirty draining.
 
+mod ingest;
 mod ops;
 mod text;
 #[cfg(not(target_arch = "wasm32"))]
@@ -12,11 +13,12 @@ use core::any::TypeId;
 use nativeview_crdt::text::TextHistory;
 
 use crate::clock::{default_sync_clock, SyncClock};
+use crate::client::RejectedOp;
 use crate::handles::SharedAny;
 use crate::presence::state::{LocalPresenceState, PresenceSnapshotCaches};
 use crate::{
-    CrdtRecord, OpId, PeerId, PresenceTable, RoomId, RoomStatus, Shared, StateKey, SyncBody,
-    SyncClient, SyncDoc, SyncError, SyncFrame, SyncSlotId, SyncSlotKind,
+    CrdtRecord, OpId, PeerId, PresenceTable, RoomId, RoomStatus, Shared, StateKey,
+    SyncClient, SyncDoc, SyncError, SyncSlotId, SyncSlotKind,
 };
 
 pub use text::TextEditor;
@@ -369,6 +371,14 @@ impl RoomHandle {
         self.0.state.with(|st| st.backend.status())
     }
 
+    /// Why the room does not take this client, while [`Self::status`] is [`RoomStatus::Refused`].
+    pub fn join_refusal(&self) -> Option<RejectedOp> {
+        self.0.state.with(|st| match &st.backend {
+            SyncRoomBackend::Client(c) => c.join_refusal().cloned(),
+            SyncRoomBackend::InProcess(_) => None,
+        })
+    }
+
     /// Samples the room's configured [`SyncClock`] in milliseconds.
     #[inline]
     pub fn now_ms(&self) -> u64 {
@@ -497,66 +507,6 @@ impl RoomHandle {
             cb();
         }
         out
-    }
-
-    /// Ingests a decoded [`SyncFrame`] into the room runtime and wakes UI on change.
-    pub fn ingest_sync_frame(&self, frame: SyncFrame, now_ms: u64) -> Result<(), SyncError> {
-        let (res, wake, outbound) = self.0.state.with(|st| match &mut st.backend {
-            SyncRoomBackend::Client(c) => {
-                let res = c.handle_sync_frame(frame, now_ms);
-                if let Some(shift) = c.take_renumbered() {
-                    st.text_history.renumber(&shift);
-                }
-                for (key, ids) in c.take_refused_text() {
-                    st.text_history.forget(&key, ids);
-                }
-                let has_out = c.has_sync_outbound();
-                let dirty_slots = c.doc().has_dirty_slots();
-                let wake = st.sync_versions_and_pick_wake(dirty_slots);
-                let outbound = has_out.then(|| st.outbound_cb()).flatten();
-                (res, wake, outbound)
-            }
-            SyncRoomBackend::InProcess(ip) => {
-                let completes = frame.completes(ip.doc.version_vector());
-                let res = if frame.room_id != ip.room_id {
-                    Err(SyncError::RoomMismatch {
-                        expected: ip.room_id,
-                        actual: frame.room_id,
-                    })
-                } else {
-                    match frame.body {
-                        SyncBody::SyncDelta { room_epoch, delta } => {
-                            let expected_epoch = ip.doc.room_epoch();
-                            if expected_epoch != 0 && room_epoch != expected_epoch {
-                                Err(SyncError::EpochMismatch {
-                                    expected: expected_epoch,
-                                    actual: room_epoch,
-                                })
-                            } else {
-                                ip.doc
-                                    .apply_delta_with_frontier(
-                                        &delta,
-                                        now_ms,
-                                        completes,
-                                    )
-                                    .map(|_| ())
-                            }
-                        }
-                        _ => Ok(()),
-                    }
-                };
-                let dirty_slots = ip.doc.has_dirty_slots();
-                let wake = st.sync_versions_and_pick_wake(dirty_slots);
-                (res, wake, None)
-            }
-        });
-        if let Some(cb) = wake {
-            cb();
-        }
-        if let Some(cb) = outbound {
-            cb(OutboundWakeKind::SyncDelta);
-        }
-        res
     }
 
     /// Ensures a dense [`SyncSlotId`] exists for `(key, kind)` and returns `(slot, data_version)`.

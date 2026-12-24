@@ -6,6 +6,9 @@
 //! - offset 2 (2B): `flags: u16` (`FULL_SNAPSHOT = 1<<0`, `AUTHORITATIVE_OVERRIDE = 1<<1`)
 //! - offset 4 (8B): `room_id: RoomId` (`XXH64`)
 //! - offset 12..  : op-specific body
+//!
+//! The header and the whole `SyncReject` frame never change, so that two versions can at least tell
+//! each other that they do not understand each other.
 
 use bytes::Bytes;
 use nativeview_codec::{ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode};
@@ -104,6 +107,8 @@ pub enum SyncRejectReason {
     ClockDriftExceeded = 6,
     /// Target room does not exist on the server.
     RoomNotFound = 7,
+    /// The other side speaks another protocol version ([`SYNC_FRAME_VERSION`]).
+    UnsupportedVersion = 8,
 }
 
 /// Decoded payload variant of a [`SyncFrame`].
@@ -195,10 +200,10 @@ impl SyncFrameHeader {
     /// Decodes and validates the 12-byte header prefix from `r` with zero heap allocations.
     pub fn decode_from(r: &mut ByteReader<'_>) -> Result<Self, SyncError> {
         let version = r.read_u8()?;
-        if version != SYNC_FRAME_VERSION {
+        let raw_op = r.read_u8()?;
+        if version != SYNC_FRAME_VERSION && raw_op != SyncOp::SyncReject as u8 {
             return Err(SyncError::UnsupportedVersion(version));
         }
-        let raw_op = r.read_u8()?;
         let op = SyncOp::from_repr(raw_op).ok_or(SyncError::InvalidOp(raw_op))?;
         let flags = r.read_u16()?;
         if (flags & !SYNC_FLAGS_KNOWN_MASK) != 0 {
@@ -478,7 +483,11 @@ impl SyncFrame {
                     return Err(SyncError::InvalidValue("rejected id span is invalid"));
                 }
                 let raw_reason = r.read_u8()?;
+                // A newer version may have reasons this one does not know.
+                let foreign = (header.version != SYNC_FRAME_VERSION)
+                    .then_some(SyncRejectReason::UnsupportedVersion);
                 let reason = SyncRejectReason::from_repr(raw_reason)
+                    .or(foreign)
                     .ok_or(SyncError::InvalidRejectReason(raw_reason))?;
                 let reserved = r.read_u8()?;
                 if reserved != 0 {
@@ -500,6 +509,32 @@ impl SyncFrame {
             since,
             body,
         })
+    }
+
+    /// Encodes the refusal of `join`, a frame this side may not be able to read. The answer is in the
+    /// version of the client. `None` when it is no join: only those are answered, or two sides could
+    /// go on refusing each other's refusals.
+    pub fn refuse_join(join: &[u8], reason: SyncRejectReason) -> Option<Vec<u8>> {
+        let (&version, &op) = (join.first()?, join.get(1)?);
+        if op != SyncOp::JoinRoom as u8 {
+            return None;
+        }
+        let mut room = ByteReader::new(join.get(4..SYNC_FRAME_HEADER_LEN)?);
+        let detail = match reason {
+            SyncRejectReason::UnsupportedVersion => format!(
+                "the room speaks protocol version {SYNC_FRAME_VERSION}, the client {version}"
+            ),
+            _ => String::new(),
+        };
+        let refusal = SyncBody::SyncReject {
+            rejected: IdSpan::new(OpId::ZERO, 1),
+            reason,
+            detail,
+        };
+        let frame = Self::new(RoomId::decode(&mut room).ok()?, refusal);
+        let mut bytes = frame.encode().ok()?;
+        bytes[0] = version;
+        Some(bytes)
     }
 
     /// Wraps this [`SyncFrame`] into an `NvWireFrame` on `NvWireChannel::StateSync`.

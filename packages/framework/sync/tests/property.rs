@@ -524,7 +524,7 @@ fn server_validated_mode_emits_reject_and_monotone_compensating_crdt_convergence
 
     // Banned peer was rejected and never admitted.
     assert_eq!(hub.room().peer_count(), 2);
-    assert_eq!(hub.client(s_banned).unwrap().status(), RoomStatus::Connecting);
+    assert_eq!(hub.client(s_banned).unwrap().status(), RoomStatus::Refused);
     assert_eq!(
         hub.client(s_banned).unwrap().rejections()[0].reason,
         SyncRejectReason::Unauthorized
@@ -850,10 +850,13 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
         // Header version/op/flag corruption must fail.
         let mut bad_ver = encoded.clone();
         bad_ver[0] = 99;
-        assert!(matches!(
-            SyncFrame::decode(&bad_ver, 1024 * 1024),
-            Err(SyncError::UnsupportedVersion(99))
-        ));
+        let read = SyncFrame::decode(&bad_ver, 1024 * 1024);
+        if let SyncBody::SyncReject { .. } = frame.body {
+            // The only frame every version can read: it says why nothing else is.
+            assert_eq!(read.as_ref(), Ok(frame));
+        } else {
+            assert!(matches!(read, Err(SyncError::UnsupportedVersion(99))));
+        }
         let mut bad_flags = encoded.clone();
         bad_flags[2] = 0x80;
         assert!(matches!(
