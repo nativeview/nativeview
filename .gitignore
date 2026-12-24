@@ -54,6 +54,7 @@ core.*.dmp
 javacore.*.txt
 Snap.*.trc
 hs_err_pid*.log
+rustc-ice-*.txt
 
 
 # rustc_codegen_js: compiled examples, the backend-built sysroot and logs.
