@@ -540,9 +540,9 @@ nativeview-stepper-web = { version = "=0.1.0", path = "packages/modules/stepper/
 nativeview-storage = { path = "packages/modules/storage" }
 nativeview-storage-web = { path = "packages/modules/storage/web" }
 nativeview-svg = { version = "=0.1.0", path = "packages/modules/svg" }
-nativeview-svg-export = { version = "=0.1.0", path = "packages/modules/svg/svg" }
 nativeview-svg-macros = { version = "=0.1.0", path = "packages/modules/svg/macros" }
 nativeview-svg-skia = { version = "=0.1.0", path = "packages/modules/svg/skia" }
+nativeview-svg-export = { version = "=0.1.0", path = "packages/modules/svg/svg" }
 nativeview-svg-tui = { version = "=0.1.0", path = "packages/modules/svg/tui" }
 nativeview-svg-web = { version = "=0.1.0", path = "packages/modules/svg/web" }
 nativeview-system-env = { version = "=0.1.0", path = "packages/modules/system-env" }
