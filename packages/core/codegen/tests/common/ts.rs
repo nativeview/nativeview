@@ -115,7 +115,7 @@ pub fn run_tsc_no_emit(tsconfig: &Path) {
 
 /// Runs the TypeScript `driver` on Node with `@nativeview/host` resolved through `hook`, returning stdout.
 pub fn run_node(hook: &Path, driver: &Path) -> String {
-    let out = Command::new("node").arg("--import").arg(hook).arg(driver).output().expect("run node");
+    let out = Command::new("node").arg("--import").arg(super::dart::to_file_uri(hook)).arg(driver).output().expect("run node");
     assert!(
         out.status.success(),
         "node {} failed:\nstdout:\n{}\nstderr:\n{}",

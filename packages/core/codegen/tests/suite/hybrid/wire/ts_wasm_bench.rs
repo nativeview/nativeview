@@ -64,7 +64,7 @@ fn run(dir: &Path, hook: &Path, scale: &str, filter: &str) -> Vec<BenchRow> {
     let mut cmd = Command::new("node");
     cmd.args(["--expose-gc", "--min-semi-space-size=1024", "--max-semi-space-size=1024"])
         .arg("--import")
-        .arg(hook)
+        .arg(crate::common::dart::to_file_uri(hook))
         .arg(dir.join("driver.ts"))
         .env("NV_BENCH_SCALE", std::env::var("NV_BENCH_SCALE").unwrap_or_else(|_| scale.to_owned()))
         .env("NV_BENCH_FILTER", std::env::var("NV_BENCH_FILTER").unwrap_or_else(|_| filter.to_owned()));

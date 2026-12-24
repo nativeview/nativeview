@@ -81,8 +81,9 @@ fn create_clip_fixture(root: &Path, explicit_modules: Option<&[&str]>) -> (PathB
              [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n\
              [features]\ndefault = [\"full\"]\nfull = [\"dep:fake-cam\", \"dep:fake-link\"]\nclip = [\"dep:fake-link\"]\n\n\
              [dependencies]\nfake-cam = {{ path = \"{}\", optional = true }}\nfake-link = {{ path = \"{}\", optional = true }}\n",
-            mod_cam.display(),
-            mod_link.display(),
+            // A backslash is an escape in TOML; Windows takes slashes too.
+            mod_cam.display().to_string().replace('\\', "/"),
+            mod_link.display().to_string().replace('\\', "/"),
         ),
     )
     .unwrap();

@@ -122,6 +122,8 @@ case "$OS_NAME" in
       PATH="$(cygpath -u "$(dirname "$(cygpath -u "$CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER")")"):$PATH"
       export PATH
     fi
+    # Rust's standard library waits on addresses; tests link it into C programs without rustc.
+    export _LINK_="synchronization.lib"
     # Microsoft's library refuses a Clang older than the one it was released with.
     export CCC_OVERRIDE_OPTIONS="+-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
     KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/nativeview_example_kitchen_sink.dll"
