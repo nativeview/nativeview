@@ -443,8 +443,8 @@ mod tests {
         let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
         let (a, b) = rt.run(|| {
             let (a, b) = (Signal::new(0i32), Signal::new(0i32));
-            create_effect(move || drop(a.get()));
-            create_effect(move || drop(b.get()));
+            create_effect(move || { let _ = a.get(); });
+            create_effect(move || { let _ = b.get(); });
             (a, b)
         });
         rt.devtools_clear_timeline();
