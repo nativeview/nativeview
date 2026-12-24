@@ -381,7 +381,7 @@ final class AppleUrlSessionEngineTests: XCTestCase {
             initialReadCredits: 65_536
         )
         try await client.writeStreamChunk(streamId: pushId, data: Array("chunk-1|".utf8), eof: false)
-        try await client.writeStreamChunk(streamId: pushId, data: Array("chunk-2|".utf8), eof: false)
+        try await client.writeStreamChunk(streamId: pushId, data: "chunk-2|", eof: false)
         try await client.writeStreamChunk(streamId: pushId, data: Array("chunk-3".utf8), eof: true)
 
         for _ in 0..<200 {

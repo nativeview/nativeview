@@ -354,14 +354,19 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
     public func writeStreamChunk(
         requestId: UInt64,
         streamId: UInt64,
-        data: [UInt8],
+        data: some WireBytes,
         eof: Bool,
         completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
     ) {
         _ = requestId
         do {
             let session = try lookupSessionForStream(streamId)
-            let ok = try session.delegate.writeStreamChunk(streamId: streamId, data: data, eof: eof)
+            // Sent later, so the queue needs its own bytes; an array is shared, not copied.
+            let ok = try session.delegate.writeStreamChunk(
+                streamId: streamId,
+                data: data.copyWireBytes(),
+                eof: eof
+            )
             if ok {
                 completion(.success(()))
             } else {
