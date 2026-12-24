@@ -194,8 +194,8 @@ impl<'a> Iterator for StyleRulesIter<'a> {
 
         let acount = ((hdr & HDR_ATTR_MASK) >> HDR_ATTR_SHIFT) as usize;
         pred.attr_count = acount as u8;
-        for ai in 0..acount {
-            pred.attrs[ai] = Some(read_attr_match(self.words, &mut self.pos)?);
+        for attr in &mut pred.attrs[..acount] {
+            *attr = Some(read_attr_match(self.words, &mut self.pos)?);
         }
 
         if (hdr & HDR_HAS_CHILD_HAS) != 0 {

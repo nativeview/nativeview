@@ -192,7 +192,7 @@ pub(crate) fn layout_rows(kinds: Vec<MenuRowKind>, min_chars: usize, metrics: Pa
                     y += item_h;
                 }
                 MenuElementSize::Medium => {
-                    let cols = count.min(2).max(1);
+                    let cols = count.clamp(1, 2);
                     let total_gap = COMPACT_GRID_GAP * cols.saturating_sub(1) as f32;
                     let cell_w = ((inner_w - total_gap) / cols as f32).max(1.0);
                     let num_rows = count.div_ceil(cols);

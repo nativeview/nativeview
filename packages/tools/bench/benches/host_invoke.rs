@@ -57,18 +57,22 @@ unsafe extern "C" fn cb_echo_invoke(
 ) -> i32 {
     if method_id == 2 {
         if !out_len.is_null() {
+            // SAFETY: `out_len` is not null and points to a writable `usize` of the caller.
             unsafe { *out_len = 0 };
         }
         return NvHostStatus::Pending.as_i32();
     }
+    // SAFETY: the runtime lends a live buffer for the duration of this callback.
     let slice = unsafe { request.try_as_slice() }.unwrap_or(&[]);
     if !out_len.is_null() {
+        // SAFETY: `out_len` is not null and points to a writable `usize` of the caller.
         unsafe { *out_len = slice.len() };
     }
     if slice.len() > out_cap {
         return NvHostStatus::BufferTooSmall.as_i32();
     }
     if !slice.is_empty() && !out_buf.is_null() {
+        // SAFETY: `out_buf` has at least this many writable bytes, checked above.
         unsafe { std::ptr::copy_nonoverlapping(slice.as_ptr(), out_buf, slice.len()) };
     }
     NvHostStatus::Ok.as_i32()
@@ -80,7 +84,9 @@ unsafe extern "C" fn noop_complete(
     _status: i32,
     payload: NvOwnedBuf,
 ) {
+    // SAFETY: this callback owns `payload` and does not use it afterwards.
     unsafe { payload.release_now() };
+    // SAFETY: the context is the local this callback was registered with.
     let counter = unsafe { &*(ctx.cast::<AtomicUsize>()) };
     counter.fetch_add(1, Ordering::Relaxed);
 }
@@ -92,7 +98,9 @@ unsafe extern "C" fn noop_event(
     _flags: u32,
     payload: NvOwnedBuf,
 ) {
+    // SAFETY: this callback owns `payload` and does not use it afterwards.
     unsafe { payload.release_now() };
+    // SAFETY: the context is the local this callback was registered with.
     let counter = unsafe { &*(ctx.cast::<AtomicUsize>()) };
     counter.fetch_add(1, Ordering::Relaxed);
 }
@@ -115,6 +123,7 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     // Warm & verify 0 allocs
     for _ in 0..16 {
+        // SAFETY: the request, reply buffer and length are locals that outlive the call.
         let rc = unsafe {
             rt_cb.invoke_host_service(
                 1,
@@ -133,6 +142,7 @@ fn bench_host_invoke(c: &mut Criterion) {
     }
     let (_, allocs) = count_allocs(|| {
         for _ in 0..1000 {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt_cb.invoke_host_service(
                     1,
@@ -154,6 +164,7 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     group.bench_function("sync_callbacks_15b", |b| {
         b.iter(|| {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt_cb.invoke_host_service(
                     1,
@@ -179,6 +190,7 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     let (_, allocs) = count_allocs(|| {
         for _ in 0..1000 {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt_reg.invoke_host_service(
                     1,
@@ -200,6 +212,7 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     group.bench_function("sync_registry_15b", |b| {
         b.iter(|| {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt_reg.invoke_host_service(
                     1,
@@ -224,6 +237,7 @@ fn bench_host_invoke(c: &mut Criterion) {
     let mut req_id = HostRequestId(0);
     let (_, allocs) = count_allocs(|| {
         for _ in 0..1000 {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt_cb.invoke_host_service(
                     1,
@@ -249,6 +263,7 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     group.bench_function("async_pending_and_complete_15b", |b| {
         b.iter(|| {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt_cb.invoke_host_service(
                     1,
@@ -329,6 +344,7 @@ fn bench_host_invoke(c: &mut Criterion) {
         on_done: nativeview_abi::NvAsyncBytesDone,
         done_ctx: *mut c_void,
     ) -> i32 {
+        // SAFETY: the caller passed `on_done` with its context and waits for exactly one completion.
         unsafe {
             on_done(
                 done_ctx,
@@ -341,6 +357,7 @@ fn bench_host_invoke(c: &mut Criterion) {
         nativeview_abi::NvModStatus::Ok.as_i32()
     }
     let bench_iface = nativeview_abi::InterfaceId(SVC_BENCH_DIRECT);
+    // SAFETY: the operations table is a static, so it outlives the registry.
     unsafe {
         let _ = nativeview_abi::DirectHostRegistry::global().register(
             bench_iface,
@@ -355,6 +372,7 @@ fn bench_host_invoke(c: &mut Criterion) {
         );
     }
     let rt_bridge = RuntimeBuilder::new().build();
+    // SAFETY: the request, reply buffer and length are locals that outlive the call.
     let _ = unsafe {
         rt_bridge.invoke_host_service(
             1,
@@ -371,6 +389,7 @@ fn bench_host_invoke(c: &mut Criterion) {
     };
     let (_, bridge_allocs) = count_allocs(|| {
         for _ in 0..1000 {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt_bridge.invoke_host_service(
                     1,
@@ -391,6 +410,7 @@ fn bench_host_invoke(c: &mut Criterion) {
     assert_eq!(bridge_allocs, 0, "DirectWireBridge sync must allocate 0 bytes");
     group.bench_function("direct_wire_bridge_sync_15b", |b| {
         b.iter(|| {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt_bridge.invoke_host_service(
                     1,
@@ -464,6 +484,7 @@ fn bench_host_invoke(c: &mut Criterion) {
         .expect("set owned event cb");
     let (_, owned_allocs) = count_allocs(|| {
         for _ in 0..1000 {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt_cb.invoke_host_service(
                     1,
@@ -496,6 +517,7 @@ fn bench_host_invoke(c: &mut Criterion) {
 
     group.bench_function("async_owned_transfer_1k", |b| {
         b.iter(|| {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt_cb.invoke_host_service(
                     1,

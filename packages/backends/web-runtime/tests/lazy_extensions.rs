@@ -36,7 +36,9 @@ fn lazy_web_systems_and_direct_ops_register_on_split_mount_same_frame() {
         header: DirectOpsHeader,
         host_ctx: *mut core::ffi::c_void,
     }
+    // SAFETY: the table only holds plain function pointers and numbers.
     unsafe impl Send for DummyOps {}
+    // SAFETY: the table only holds plain function pointers and numbers.
     unsafe impl Sync for DummyOps {}
     unsafe fn noop_drop(_: *mut core::ffi::c_void) {}
 
@@ -56,6 +58,7 @@ fn lazy_web_systems_and_direct_ops_register_on_split_mount_same_frame() {
     let resolved = WebDirectState::from_env(env).expect("resolve live state from env");
     let iface = InterfaceId(9099);
     let hash = 0x1234_5678_9abc_def0;
+    // SAFETY: the header describes `DummyOps`, and dropping it does nothing.
     let ops = unsafe {
         OwnedHostOps::new(
             DummyOps {
@@ -77,6 +80,7 @@ fn lazy_web_systems_and_direct_ops_register_on_split_mount_same_frame() {
     resolved.register_op(Box::new(ops));
     resolved.retain_guard(Box::new(GuardRecorder(Arc::clone(&events))));
 
+    // SAFETY: `env` is live, and the size is that of the requested table.
     let ptr = unsafe {
         (env.get_host_ops.unwrap())(env.env_ctx, iface, hash, core::mem::size_of::<DummyOps>())
     };

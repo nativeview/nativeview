@@ -4,6 +4,7 @@
 //!   underneath click counter (proving `PointerEvents::None` hit-test pass-through).
 //! - Clicking **Sparkles** renders twinkling 4-point sparkles.
 //! - After waiting past particle lifetime, the emitter drains cleanly to 0 Hz idle.
+//!
 //! Set `NV_KS_QA_DIR=<dir>` to write rendered PNGs for visual inspection.
 
 use std::time::Duration;

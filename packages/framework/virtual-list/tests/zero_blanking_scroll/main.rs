@@ -247,6 +247,7 @@ fn assert_zero_blank_coverage(
     // SAFETY: `view` borrows live slabs under `guard`.
     let rows = unsafe { std::slice::from_raw_parts(view.rows, view.node_capacity as usize) };
     let children_slab =
+        // SAFETY: the published scene view is live and its indices are in range.
         unsafe { std::slice::from_raw_parts(view.children_slab, view.children_slab_len as usize) };
     let parent_row = rows[rows_parent.index()];
     let c_off = parent_row.child_off as usize;

@@ -22,8 +22,11 @@ unsafe extern "C" fn log_event(
     flags: u32,
     payload: NvOwnedBuf,
 ) {
+    // SAFETY: the context is the local this callback was registered with.
     let log = unsafe { &*(ctx as *const EventLog) };
+    // SAFETY: the runtime lends a live buffer for the duration of this callback.
     let bytes = unsafe { payload.try_as_slice() }.unwrap_or(&[]).to_vec();
+    // SAFETY: this callback owns `payload` and does not use it afterwards.
     unsafe { payload.release_now() };
     log.entries
         .lock()
@@ -61,12 +64,15 @@ fn host_event_observer_reentrant_clear_during_retained_replay_does_not_deadlock(
         _flags: u32,
         payload: NvOwnedBuf,
     ) {
+        // SAFETY: this callback owns `payload` and does not use it afterwards.
         unsafe { payload.release_now() };
         if service_id.0 != SVC_REENTRANT {
             return;
         }
+        // SAFETY: the context is the local this callback was registered with.
         let c = unsafe { &*(ctx as *const ReentrantCtx) };
         c.seen.fetch_add(1, Ordering::SeqCst);
+        // SAFETY: the runtime outlives the callback it calls.
         let rt = unsafe { &*c.rt };
         rt.set_host_event_callback(None, std::ptr::null_mut())
             .expect("re-entrant clear during retained replay");
@@ -170,8 +176,10 @@ fn host_event_observer_concurrent_set_clear_and_emit_stress() {
         _flags: u32,
         payload: NvOwnedBuf,
     ) {
+        // SAFETY: this callback owns `payload` and does not use it afterwards.
         unsafe { payload.release_now() };
         if service_id.0 == SVC_STRESS {
+            // SAFETY: the context is the local this callback was registered with.
             let counter = unsafe { &*(ctx as *const AtomicUsize) };
             counter.fetch_add(1, Ordering::Relaxed);
         }
@@ -249,10 +257,12 @@ fn host_event_observer_reentrant_emit_during_delivery_does_not_deadlock() {
         _flags: u32,
         payload: NvOwnedBuf,
     ) {
+        // SAFETY: this callback owns `payload` and does not use it afterwards.
         unsafe { payload.release_now() };
         if service_id.0 != SVC_REENT_EMIT {
             return;
         }
+        // SAFETY: the context is the local this callback was registered with.
         let c = unsafe { &*(ctx as *const ReemitCtx) };
         c.seen.fetch_add(1, Ordering::SeqCst);
         if event_id == 1 {

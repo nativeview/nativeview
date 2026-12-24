@@ -895,7 +895,9 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
         _status: i32,
         payload: NvOwnedBuf,
     ) {
+        // SAFETY: this callback owns `payload` and does not use it afterwards.
         unsafe { payload.release_now() };
+        // SAFETY: the context is the local this callback was registered with.
         let count = unsafe { &*(ctx.cast::<AtomicUsize>()) };
         count.fetch_add(1, Ordering::Relaxed);
     }
@@ -907,7 +909,9 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
         _flags: u32,
         payload: NvOwnedBuf,
     ) {
+        // SAFETY: this callback owns `payload` and does not use it afterwards.
         unsafe { payload.release_now() };
+        // SAFETY: the context is the local this callback was registered with.
         let count = unsafe { &*(ctx.cast::<AtomicUsize>()) };
         count.fetch_add(1, Ordering::Relaxed);
     }
@@ -938,6 +942,7 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
     let kb_payload = [0u8; 8];
 
     // Warm once so locks/TLS are primed.
+    // SAFETY: the request, reply buffer and length are locals that outlive the call.
     let rc = unsafe {
         rt.invoke_host_service(
             1,
@@ -963,6 +968,7 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
     // 1. Steady-state sync invoke: 0 allocations.
     let (_, sync_allocs) = count_allocs(|| {
         for _ in 0..64 {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt.invoke_host_service(
                     1,
@@ -986,6 +992,7 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
     // 2. Steady-state async invoke + completion + cancel: 0 allocations.
     let (_, async_allocs) = count_allocs(|| {
         for _ in 0..32 {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt.invoke_host_service(
                     7,
@@ -1005,6 +1012,7 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
                 .complete_host_request(req_id, NvHostStatus::Ok, req)
                 .expect("complete"));
 
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt.invoke_host_service(
                     7,
@@ -1064,6 +1072,7 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
         on_done: nativeview_abi::NvAsyncBytesDone,
         done_ctx: *mut c_void,
     ) -> i32 {
+        // SAFETY: the caller passed `on_done` with its context and waits for exactly one completion.
         unsafe {
             on_done(
                 done_ctx,
@@ -1076,6 +1085,7 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
         nativeview_abi::NvModStatus::Ok.as_i32()
     }
     let iface = nativeview_abi::InterfaceId(SVC_DIRECT_ZA);
+    // SAFETY: the operations table is a static, so it outlives the registry.
     unsafe {
         assert_eq!(
             nativeview_abi::DirectHostRegistry::global().register(
@@ -1091,6 +1101,7 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
     }
     rt.set_host_callbacks(None).expect("clear callbacks");
     // Warm DirectWireBridge lookup path once.
+    // SAFETY: the request, reply buffer and length are locals that outlive the call.
     let rc_warm = unsafe {
         rt.invoke_host_service(
             7,
@@ -1108,6 +1119,7 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
     assert_eq!(rc_warm, NvHostStatus::Ok.as_i32());
     let (_, bridge_allocs) = count_allocs(|| {
         for _ in 0..64 {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt.invoke_host_service(
                     7,
@@ -1164,6 +1176,7 @@ fn host_invoke_async_cancel_and_event_observer_are_zero_alloc() {
     );
     let (_, owned_xfer_allocs) = count_allocs(|| {
         for _ in 0..32 {
+            // SAFETY: the request, reply buffer and length are locals that outlive the call.
             let rc = unsafe {
                 rt.invoke_host_service(
                     7,

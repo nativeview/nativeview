@@ -3,6 +3,7 @@
 //!   and spring rebound, detent ticks, and APG keyboard stepping.
 //! - Unbounded inertial spinner: high-velocity flick across `±180°`, VSync frame-clock inertial
 //!   coasting + detent settle, and `prefers-reduced-motion` instant snap.
+//!
 //! Set `NV_KS_QA_DIR=<dir>` to write rendered PNGs for visual inspection.
 
 use nativeview_abi::{ColorRgba, NodeId, SurfaceId};

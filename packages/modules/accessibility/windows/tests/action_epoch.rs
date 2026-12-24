@@ -107,8 +107,10 @@ fn paused_queued_action_is_dropped_after_scene_replacement_with_reused_node_id()
     // SAFETY: `handle` is live.
     let h_ref = unsafe { &*handle };
     assert_eq!(h_ref.current_scene_epoch(), None);
+    // SAFETY: `handle` is null or the live scene handle of this test.
     assert_eq!(unsafe { nv_a11y_win_is_action_epoch_live(handle, 0, 1) }, 0);
     assert_eq!(
+        // SAFETY: `handle` is null or the live scene handle of this test.
         unsafe { nv_a11y_win_is_action_epoch_live(core::ptr::null(), 1, 1) },
         0
     );
@@ -143,6 +145,7 @@ fn paused_queued_action_is_dropped_after_scene_replacement_with_reused_node_id()
     assert_eq!(paused.scene_epoch, 0);
     assert_eq!(paused.store_epoch, store_epoch_1.raw());
     assert_eq!(
+        // SAFETY: `handle` is null or the live scene handle of this test.
         unsafe { nv_a11y_win_is_action_epoch_live(handle, paused.scene_epoch, paused.store_epoch) },
         1
     );
@@ -164,19 +167,23 @@ fn paused_queued_action_is_dropped_after_scene_replacement_with_reused_node_id()
 
     // The paused action from scene 1 must be rejected at execution time.
     assert_eq!(
+        // SAFETY: `handle` is null or the live scene handle of this test.
         unsafe { nv_a11y_win_is_action_epoch_live(handle, paused.scene_epoch, paused.store_epoch) },
         0,
         "paused action from replaced scene epoch must be dropped"
     );
     // Mismatched pairs and zero store_epoch must also be rejected.
     assert_eq!(
+        // SAFETY: `handle` is null or the live scene handle of this test.
         unsafe { nv_a11y_win_is_action_epoch_live(handle, 1, store_epoch_1.raw()) },
         0
     );
     assert_eq!(
+        // SAFETY: `handle` is null or the live scene handle of this test.
         unsafe { nv_a11y_win_is_action_epoch_live(handle, 0, store_epoch_2.raw()) },
         0
     );
+    // SAFETY: `handle` is null or the live scene handle of this test.
     assert_eq!(unsafe { nv_a11y_win_is_action_epoch_live(handle, 1, 0) }, 0);
     assert!(!is_action_epoch_live(1, 0, 1, store_epoch_2.raw()));
 
@@ -196,6 +203,7 @@ fn paused_queued_action_is_dropped_after_scene_replacement_with_reused_node_id()
     assert_eq!(fresh.scene_epoch, 1);
     assert_eq!(fresh.store_epoch, store_epoch_2.raw());
     assert_eq!(
+        // SAFETY: `handle` is null or the live scene handle of this test.
         unsafe { nv_a11y_win_is_action_epoch_live(handle, fresh.scene_epoch, fresh.store_epoch) },
         1
     );
@@ -288,6 +296,7 @@ fn multi_item_batch_rechecks_epoch_between_items_after_scene_replacement() {
     assert_eq!(fresh_batch[0].scene_epoch, 11);
     assert_eq!(fresh_batch[0].store_epoch, epoch2.raw());
     assert_eq!(
+        // SAFETY: `handle` is null or the live scene handle of this test.
         unsafe {
             nv_a11y_win_is_action_epoch_live(
                 handle,

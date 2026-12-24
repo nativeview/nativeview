@@ -209,8 +209,8 @@ impl BoxBorders {
     pub fn clear_side_colors(&mut self) {
         self.side_color_mask = 0;
         self.colors = [Rgba::TRANSPARENT; 4];
-        for i in 0..4 {
-            self.semantic_slots[i] = SemanticColorSlot::NONE;
+        for slot in &mut self.semantic_slots[..4] {
+            *slot = SemanticColorSlot::NONE;
         }
         if !self.has_sides() {
             self.logical_inline = false;

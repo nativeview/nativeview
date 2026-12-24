@@ -475,7 +475,7 @@ pub(super) fn resolve_sheet_root_style(
             let sheet_h = if compact {
                 (cs.height - win_safe.top - 12.0).max(240.0)
             } else {
-                (cs.height - win_safe.top - 48.0).min(720.0).max(320.0)
+                (cs.height - win_safe.top - 48.0).clamp(320.0, 720.0)
             };
             s = s.height_px(sheet_h);
         } else {

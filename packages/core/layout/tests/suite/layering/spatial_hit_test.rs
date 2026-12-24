@@ -134,7 +134,7 @@ fn spatial_grid_hit_test_matches_linear_reference_across_overlaps_z_clips_scroll
     let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
     scene.set_viewport(vp);
     assert!(scene.commit_frame(&store, &changes).layout_ran);
-    assert!(400 >= SPATIAL_GRID_THRESHOLD);
+    const { assert!(400 >= SPATIAL_GRID_THRESHOLD) };
 
     let linear_plan = build_linear_reference_plan(&scene, &store);
 

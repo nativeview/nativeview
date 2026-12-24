@@ -71,7 +71,9 @@ fn on_demand_coretext_resolves_css_families_and_rare_scripts() {
 fn unknown_family_coretext_fallback_survives_subprocess() {
     const CHILD_ENV: &str = "NV_TEXT_APPLE_UNKNOWN_FAMILY_CHILD";
     if std::env::var_os(CHILD_ENV).is_some() {
+        // SAFETY: a null reference is refused.
         assert!(unsafe { CfOwned::from_create(std::ptr::null()) }.is_none());
+        // SAFETY: a null reference is refused.
         assert!(unsafe { CfBorrowed::from_raw(std::ptr::null()) }.is_none());
         let paths = resolve_family_paths("UnlistedFamilyZXQ987");
         assert!(

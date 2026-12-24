@@ -318,6 +318,8 @@ unused_workspace_dependencies = "allow"
 unused_dependencies = "allow"
 
 [workspace.lints.clippy]
+# Waived at more than 570 functions before it was turned off here: it decided nothing.
+too_many_arguments = "allow"
 undocumented_unsafe_blocks = "deny"
 todo = "deny"
 unimplemented = "deny"

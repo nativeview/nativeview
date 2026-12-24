@@ -194,6 +194,7 @@ fn invoke_host_service_reports_schema_mismatch_with_service_name_and_hashes() {
         flags: 0,
         _reserved: 0,
     };
+    // SAFETY: `cfg` is a local that outlives the call.
     let h = unsafe { (api.create)(&cfg) };
     assert!(!h.is_null());
 
@@ -223,6 +224,7 @@ fn invoke_host_service_reports_schema_mismatch_with_service_name_and_hashes() {
     stale_req.extend_from_slice(&stale_hash.to_le_bytes());
     stale_req.extend_from_slice(svc_name.as_bytes());
 
+    // SAFETY: the operations table is leaked, so it outlives the registry.
     unsafe {
         assert_eq!(
             (api.register_host_ops)(canonical_id, runtime_hash, ops.cast(), ops_size),

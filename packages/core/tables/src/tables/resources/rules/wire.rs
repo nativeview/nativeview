@@ -466,8 +466,8 @@ pub(crate) fn decode_rule_validated<'a>(words: &'a [u32], pos: &mut usize) -> Op
         return None;
     }
     pred.attr_count = acount as u8;
-    for ai in 0..acount {
-        pred.attrs[ai] = Some(decode_attr_match(words, pos)?);
+    for attr in &mut pred.attrs[..acount] {
+        *attr = Some(decode_attr_match(words, pos)?);
     }
 
     let has_child = (hdr & HDR_HAS_CHILD_HAS) != 0;

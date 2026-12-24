@@ -56,7 +56,7 @@ mod suite {
         use std::sync::{Arc, Mutex};
 
         use nativeview_abi::{LocalAsyncTable, NvModStatus};
-        use nativeview_clipboard::{ClipboardAsyncBackend, DirectClipboardClient};
+        use nativeview_clipboard::DirectClipboardClient;
 
         let clip = Arc::new(WebClipboard::default());
         clip.set_text(Some("reentrant-payload".to_owned()));
@@ -295,7 +295,7 @@ mod suite {
 
     #[test]
     fn web_host_services_wires_app_scene_slot_and_direct_ops() {
-        use nativeview_app_scene::{AppPresence, AppSceneBackend, AppSceneService, DirectAppSceneClient};
+        use nativeview_app_scene::{AppPresence, AppSceneService, DirectAppSceneClient};
 
         let services = WebHostServices::new();
         let slot_backend = services

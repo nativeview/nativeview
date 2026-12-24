@@ -84,21 +84,21 @@ fn GenericBox<V: View + 'static>(child: V) -> impl View {
 
 #[test]
 fn leaf_and_combinator_staticity() {
-    assert!(<() as View>::IS_STATIC);
-    assert!(<&'static str as View>::IS_STATIC);
-    assert!(<String as View>::IS_STATIC);
-    assert!(<Cow<'static, str> as View>::IS_STATIC);
-    assert!(<Option<&'static str> as View>::IS_STATIC);
-    assert!(<Vec<String> as View>::IS_STATIC);
-    assert!(<(&'static str, String, ()) as View>::IS_STATIC);
+    const { assert!(<() as View>::IS_STATIC) };
+    const { assert!(<&'static str as View>::IS_STATIC) };
+    const { assert!(<String as View>::IS_STATIC) };
+    const { assert!(<Cow<'static, str> as View>::IS_STATIC) };
+    const { assert!(<Option<&'static str> as View>::IS_STATIC) };
+    const { assert!(<Vec<String> as View>::IS_STATIC) };
+    const { assert!(<(&'static str, String, ()) as View>::IS_STATIC) };
 
-    assert!(!<AnyView as View>::IS_STATIC);
-    assert!(!<ChildrenFn as View>::IS_STATIC);
-    assert!(!<Node as View>::IS_STATIC);
-    assert!(!<LeafNode as View>::IS_STATIC);
-    assert!(!<TextView as View>::IS_STATIC);
-    assert!(!<Option<AnyView> as View>::IS_STATIC);
-    assert!(!<(&'static str, AnyView) as View>::IS_STATIC);
+    const { assert!(!<AnyView as View>::IS_STATIC) };
+    const { assert!(!<ChildrenFn as View>::IS_STATIC) };
+    const { assert!(!<Node as View>::IS_STATIC) };
+    const { assert!(!<LeafNode as View>::IS_STATIC) };
+    const { assert!(!<TextView as View>::IS_STATIC) };
+    const { assert!(!<Option<AnyView> as View>::IS_STATIC) };
+    const { assert!(!<(&'static str, AnyView) as View>::IS_STATIC) };
 
     let show = Show::new(|| true, || "static");
     assert!(!is_static_val(&show));
@@ -160,14 +160,14 @@ fn view_macro_propagates_staticity_automatically() {
 
 #[test]
 fn component_macro_propagates_staticity_automatically() {
-    assert!(<StaticBadge as View>::IS_STATIC);
-    assert!(<StaticArticle as View>::IS_STATIC);
+    const { assert!(<StaticBadge as View>::IS_STATIC) };
+    const { assert!(<StaticArticle as View>::IS_STATIC) };
 
-    assert!(!<ClickableButton as View>::IS_STATIC);
-    assert!(!<ReactiveTextCard as View>::IS_STATIC);
-    assert!(!<SignalHookCard as View>::IS_STATIC);
-    assert!(!<MixedPage as View>::IS_STATIC);
+    const { assert!(!<ClickableButton as View>::IS_STATIC) };
+    const { assert!(!<ReactiveTextCard as View>::IS_STATIC) };
+    const { assert!(!<SignalHookCard as View>::IS_STATIC) };
+    const { assert!(!<MixedPage as View>::IS_STATIC) };
 
-    assert!(<GenericBox<StaticArticle> as View>::IS_STATIC);
-    assert!(!<GenericBox<ClickableButton> as View>::IS_STATIC);
+    const { assert!(<GenericBox<StaticArticle> as View>::IS_STATIC) };
+    const { assert!(!<GenericBox<ClickableButton> as View>::IS_STATIC) };
 }

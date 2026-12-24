@@ -322,8 +322,11 @@ fn warm_font_family_text_res_patch_cascade_toggle_allocates_zero() {
     {
         let guard = rt.acquire_scene().expect("scene");
         let view = guard.view();
+        // SAFETY: the published scene view is live and its indices are in range.
         let slot = unsafe { *view.node_to_paragraph.add(label.index()) };
+        // SAFETY: the published scene view is live and its indices are in range.
         let span = unsafe { *view.paragraphs.add(slot as usize) };
+        // SAFETY: the published scene view is live and its indices are in range.
         let run = unsafe { *view.paragraph_runs.add(span.run_off.0 as usize) };
         assert_eq!(run.font_family, mono_id.raw(), "focused run must carry patched TextRes id");
     }

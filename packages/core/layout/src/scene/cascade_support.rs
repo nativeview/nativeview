@@ -415,6 +415,7 @@ impl<L: crate::StoreLayoutEngine> super::LaidOutScene<L> {
     /// - descendants with `HAS_GROUP` under any dirty anonymous or named `.group` node,
     /// - following siblings with `HAS_PEER` after any dirty anonymous or named `.peer` node,
     /// - ancestors within `MAX_HAS_DEPTH` with `HAS_CHILD_HAS` above any dirty node.
+    ///
     /// Reuses scratch buffers for zero steady-state heap allocations.
     pub(super) fn expand_dirty_group_descendants(&mut self, store: &NodeStore) {
         use nativeview_tables::interaction::node_selectors_of;

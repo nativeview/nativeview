@@ -35,6 +35,7 @@ unsafe extern "C" fn counting_host_measure(
     } else {
         18.0
     };
+    // SAFETY: the engine passes two writable floats.
     unsafe {
         *out_w = w;
         *out_h = h;
@@ -217,6 +218,7 @@ fn host_paragraph_measurer_caches_repeated_probes_with_zero_alloc_hits() {
     );
 
     // Clear measurer before `ffi_calls` drops.
+    // SAFETY: clearing the measurer takes null callbacks.
     unsafe {
         let _ = ((*iface).set_paragraph_measurer)(handle, None, None, core::ptr::null_mut());
     }

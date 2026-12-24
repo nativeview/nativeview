@@ -446,6 +446,10 @@ pub fn decode_qr_luma_wire_into(
 /// - `2` ([`NV_CAMERA_BARCODE_BUFFER_TOO_SMALL`]): `out_cap` is too small (`*out_written` holds
 ///   the exact required byte length).
 /// - `-4` (`NV_MOD_INVALID_ARG`): `out_written` is null.
+///
+/// # Safety
+/// A luma pointer that is not null has its length in readable bytes, `out_buf` has `out_cap` writable
+/// bytes, and `out_written` is null or writable, all for the duration of the call.
 #[cfg(not(target_arch = "wasm32"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_camera_decode_qr_luma_strided_into(

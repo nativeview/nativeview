@@ -206,17 +206,17 @@ impl AppTickHooksCompositorHook {
         }
 
         // 3. Honor explicit settled lists.
-        for i in 0..self.overrides.settled_transform.len() {
+        for &node in &self.overrides.settled_transform {
             changed = true;
-            push_unique(composite_dirty, self.overrides.settled_transform[i]);
+            push_unique(composite_dirty, node);
         }
-        for i in 0..self.overrides.settled_visual.len() {
+        for &node in &self.overrides.settled_visual {
             changed = true;
-            push_unique(paint_dirty, self.overrides.settled_visual[i]);
+            push_unique(paint_dirty, node);
         }
-        for i in 0..self.overrides.settled_typography.len() {
+        for &node in &self.overrides.settled_typography {
             changed = true;
-            push_unique(paint_dirty, self.overrides.settled_typography[i]);
+            push_unique(paint_dirty, node);
         }
         for i in 0..self.overrides.settled_rect.len() {
             changed = true;

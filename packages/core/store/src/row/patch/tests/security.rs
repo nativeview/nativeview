@@ -243,7 +243,7 @@ fn row_patch_unbounded_merge_word_mask_and_view_hardening() {
     ]).is_none());
     // Rejects non-zero alpha byte when alpha flag (bit 7) is clear.
     assert!(RowPatchView::from_words(&[
-        1, 1, 0, 1, sem_wf(0), u32::MAX, ((128u32 << 8)),
+        1, 1, 0, 1, sem_wf(0), u32::MAX, 128u32 << 8,
     ]).is_none());
 
     // Replay ignores SemanticColor ops targeting str_words or res_words, and resolves valid words.

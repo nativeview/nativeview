@@ -461,6 +461,7 @@ fn qr_jni_decodes_real_qr_code_from_luma_plane() {
     });
 
     // 1. Undersized direct output buffer returns negative required byte count.
+    // SAFETY: the environment and the direct buffers live for this call.
     let rc_small = unsafe {
         Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect(
             env,
@@ -479,6 +480,7 @@ fn qr_jni_decodes_real_qr_code_from_luma_plane() {
     assert!(rc_small < 0 && rc_small != i32::MIN, "rc_small={rc_small}");
 
     // 2. Reusable direct output buffer receives wire bytes directly with 0 JNI byte[] calls.
+    // SAFETY: the environment and the direct buffers live for this call.
     let written = unsafe {
         Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect(
             env,
@@ -513,6 +515,7 @@ fn qr_jni_decodes_real_qr_code_from_luma_plane() {
     }
     let strided_len = strided_luma.len();
     let strided_obj = register_direct_buf(&mut strided_luma);
+    // SAFETY: the environment and the direct buffers live for this call.
     let written2 = unsafe {
         Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect(
             env,
@@ -543,12 +546,14 @@ fn qr_jni_decodes_real_qr_code_from_luma_plane() {
     );
 
     // Invalid dimensions or out-of-bounds offset return i32::MIN safely.
+    // SAFETY: the environment and the direct buffers live for this call.
     let bad = unsafe {
         Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect(
             env, cls, 7, luma_obj, 0, luma_len as i32, 0, 10, 10, 1, out_obj,
         )
     };
     assert_eq!(bad, i32::MIN);
+    // SAFETY: the environment and the direct buffers live for this call.
     let bad_oob = unsafe {
         Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaDirect(
             env,

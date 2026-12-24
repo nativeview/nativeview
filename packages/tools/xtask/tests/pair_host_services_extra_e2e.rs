@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use nativeview_abi::{HostServiceId, NvModStatus, SurfaceId, SurfaceToken};
 use nativeview_app_scene::spec::wire::WireAppSceneClient;
-use nativeview_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
 use nativeview_app_scene::{
     box_app_scene_host_ops, decode_app_scene_presence_changed,
     decode_app_scene_surface_lifecycle, emit_app_scene_presence_changed,
@@ -17,14 +16,13 @@ use nativeview_app_scene::{
 };
 use nativeview_cli::pair_host::PairByteTransport;
 use nativeview_desktop_menu::spec::wire::WireDesktopMenuClient;
-use nativeview_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
 use nativeview_desktop_menu::{
     box_desktop_menu_host_ops,
     decode_desktop_menu_tray_activated, emit_desktop_menu_tray_activated, DirectDesktopMenuClient,
     MemoryDesktopMenu, TrayAnchorRect, TrayIconSpec, TrayTrigger, NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
 use nativeview_haptics::spec::wire::WireHapticsClient;
-use nativeview_haptics::{box_haptics_host_ops, DirectHapticsClient, HapticsBackend, MemoryHaptics};
+use nativeview_haptics::{box_haptics_host_ops, DirectHapticsClient, MemoryHaptics};
 use nativeview_wire::{NvWireServer, NvWireServerConfig};
 use nv_runtime::{
     nv_runtime_direct_event_sink, DirectDrainScratch, DirectEventHub, DirectSurfaceQueue,
