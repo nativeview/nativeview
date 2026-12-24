@@ -4,6 +4,7 @@
 
 mod dial;
 mod execute;
+pub(crate) mod hop;
 #[cfg(feature = "https")]
 mod tls;
 
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 use crate::cache::{CookieJar, HttpCacheStore};
 use crate::error::HttpError;
 use crate::framing::{IoGuard, validate_method_token};
+use crate::platform::Platform;
 use crate::policy::{
     DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, MAX_REDIRECTS, MAX_RESPONSE_BYTES,
     MAX_URL_BYTES,
@@ -21,7 +23,7 @@ use crate::policy::{
 use crate::pool::{
     ConnectionPool, DEFAULT_IDLE_TTL, DEFAULT_MAX_IDLE_PER_HOST, DEFAULT_MAX_IDLE_TOTAL,
 };
-use crate::proxy::{ProxyEndpoint, ProxySelector};
+use crate::proxy::{ProxyEndpoint, ProxySelector, Route};
 use crate::session::metrics::inject_w3c_trace_headers;
 use crate::session::{build_session_cache, build_session_cookies, merge_session_headers};
 use crate::spec::{
@@ -143,6 +145,8 @@ pub struct HttpClient {
     pub(super) pool: Arc<ConnectionPool>,
     pub(super) cache: Option<Arc<HttpCacheStore>>,
     pub(super) cookies: Option<Arc<CookieJar>>,
+    /// Carries the requests instead of this client's own connections.
+    pub(crate) platform: Option<Arc<Platform>>,
 }
 
 impl Default for HttpClient {
@@ -173,6 +177,15 @@ impl HttpClient {
             pool,
             cache,
             cookies,
+            platform: None,
+        }
+    }
+
+    /// Creates an [`HttpClient`] whose requests go through the operating system's HTTP stack.
+    pub(crate) fn on_platform(config: HttpClientConfig, platform: Platform) -> Self {
+        Self {
+            platform: Some(Arc::new(platform)),
+            ..Self::with_config(config)
         }
     }
 
@@ -307,6 +320,8 @@ impl HttpClient {
         guard: IoGuard<'_>,
     ) -> Result<Option<ProxyEndpoint>, HttpError> {
         let proxy = match &self.config.proxy {
+            // The platform's transport asks `Self::route` instead.
+            _ if self.platform.is_some() => None,
             HttpProxyConfig::Direct => None,
             config => ProxySelector::from_config(config)?.select(target, guard)?,
         };
@@ -317,6 +332,11 @@ impl HttpClient {
             ));
         }
         Ok(proxy)
+    }
+
+    /// Chooses how the platform's transport reaches `target`.
+    pub(super) fn route(&self, target: &ParsedUrl) -> Result<Route, HttpError> {
+        ProxySelector::from_config(&self.config.proxy)?.route(target)
     }
 
     pub(super) fn resolve_redirect_policy(&self, req: &HttpRequest) -> (bool, u32) {

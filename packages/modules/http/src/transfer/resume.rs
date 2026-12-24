@@ -28,6 +28,9 @@ pub struct ResumeToken {
     /// Expected total bytes when known from `Content-Length` / `Content-Range`.
     #[n(6)]
     pub total_bytes: Option<u64>,
+    /// Paused task of the system's transfer service that holds the bytes received so far.
+    #[n(7)]
+    pub service_task: Option<String>,
 }
 
 impl ResumeToken {

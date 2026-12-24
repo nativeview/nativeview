@@ -1,7 +1,7 @@
 //! Downloads never mix versions of a file, streams end where the body ends, and cookies stay within
 //! their site.
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::disallowed_methods)]
 
 use std::io::Write;
 use std::thread;
@@ -43,6 +43,7 @@ fn a_partial_file_without_a_strong_validator_is_downloaded_again() {
             temp_path: partial.to_string_lossy().into_owned(),
             dest_path: dest.to_string_lossy().into_owned(),
             total_bytes: Some(15),
+            service_task: None,
         };
         engine
             .resume_transfer(0, resume_request(id, token.encode_cbor().unwrap()))
@@ -83,6 +84,7 @@ fn a_range_of_another_version_is_refused_and_callers_cannot_set_ranges() {
         temp_path: partial.to_string_lossy().into_owned(),
         dest_path: tmp.path().join("v").to_string_lossy().into_owned(),
         total_bytes: Some(10),
+        service_task: None,
     };
     let mut engine =
         DirectHttpEngine::with_client(HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback));
@@ -129,6 +131,7 @@ fn a_range_response_that_stops_short_never_completes_the_file() {
         temp_path: partial.to_string_lossy().into_owned(),
         dest_path: dest.to_string_lossy().into_owned(),
         total_bytes: Some(100),
+        service_task: None,
     };
     let mut engine =
         DirectHttpEngine::with_client(HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback));

@@ -1,0 +1,178 @@
+//! One hop of a request: over a pooled or fresh socket, or through the platform's HTTP stack.
+
+use std::io::{self, BufRead, BufReader, Read};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::error::HttpError;
+use crate::framing::{
+    ExchangeParams, ParsedResponseHead, RawResponse, exchange_http1_buffered, is_idempotent_method,
+    read_body, send_and_read_head,
+};
+use crate::platform::Exchange;
+use crate::pool::{ConnectionPool, PoolKey, PooledConn, TransportStream};
+use crate::session::metrics::MetricsTracker;
+use crate::streaming::body::PreparedBody;
+
+use super::HttpClient;
+use super::dial::configure_socket_slice;
+
+pub(crate) type UploadProgress<'a> = dyn FnMut(u64, Option<u64>) + 'a;
+
+/// What a response body is read from.
+pub(crate) enum Carrier {
+    Socket {
+        conn: PooledConn,
+        pool: Arc<ConnectionPool>,
+        key: PoolKey,
+    },
+    Platform(BufReader<Box<dyn Exchange>>),
+}
+
+impl Carrier {
+    /// Keeps the connection for later requests. The body must have been read to its end; the
+    /// platform manages its connections itself.
+    pub(crate) fn recycle(self) {
+        if let Self::Socket { conn, pool, key } = self {
+            pool.put(key, conn);
+        }
+    }
+}
+
+impl Read for Carrier {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Socket { conn, .. } => conn.reader.read(buf),
+            Self::Platform(exchange) => exchange.read(buf),
+        }
+    }
+}
+
+impl BufRead for Carrier {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        match self {
+            Self::Socket { conn, .. } => conn.reader.fill_buf(),
+            Self::Platform(exchange) => exchange.fill_buf(),
+        }
+    }
+
+    fn consume(&mut self, amount: usize) {
+        match self {
+            Self::Socket { conn, .. } => conn.reader.consume(amount),
+            Self::Platform(exchange) => exchange.consume(amount),
+        }
+    }
+}
+
+/// Whether the request can be sent again after its connection turned out to be closed.
+pub(crate) fn can_repeat(params: &ExchangeParams<'_>) -> bool {
+    is_idempotent_method(params.method_str)
+        && matches!(params.body, PreparedBody::Empty | PreparedBody::Bytes(_))
+}
+
+impl HttpClient {
+    /// Sends the request and reads the whole response.
+    pub(super) fn hop_buffered(
+        &self,
+        params: &ExchangeParams<'_>,
+        connect_timeout: Duration,
+        metrics: &mut MetricsTracker,
+        mut on_upload_progress: Option<&mut UploadProgress<'_>>,
+    ) -> Result<RawResponse, HttpError> {
+        if let Some(platform) = &self.platform {
+            let (head, mut body) = platform.exchange(
+                params,
+                self.route(params.parsed)?,
+                self.config.scheme_policy,
+                connect_timeout,
+                metrics,
+                on_upload_progress,
+            )?;
+            return read_body(&mut body, head, params, metrics);
+        }
+        let (raw, carrier) =
+            self.on_socket(params, connect_timeout, metrics, |reader, metrics| {
+                let progress = on_upload_progress.as_mut().map(|f| &mut **f as _);
+                exchange_http1_buffered(reader, params, metrics, progress)
+            })?;
+        if raw.keep_alive && params.keep_alive {
+            carrier.recycle();
+        }
+        Ok(raw)
+    }
+
+    /// Sends the request and reads the response head.
+    pub(super) fn hop_head(
+        &self,
+        params: &ExchangeParams<'_>,
+        connect_timeout: Duration,
+        metrics: &mut MetricsTracker,
+    ) -> Result<(ParsedResponseHead, Carrier), HttpError> {
+        if let Some(platform) = &self.platform {
+            let route = self.route(params.parsed)?;
+            let (head, body) = platform.exchange(
+                params,
+                route,
+                self.config.scheme_policy,
+                connect_timeout,
+                metrics,
+                None,
+            )?;
+            return Ok((head, Carrier::Platform(body)));
+        }
+        self.on_socket(params, connect_timeout, metrics, |reader, metrics| {
+            send_and_read_head(reader, params, metrics, None)
+        })
+    }
+
+    /// Runs `exchange` on a pooled connection, or on a fresh one when there is none or the server
+    /// had closed it.
+    fn on_socket<T>(
+        &self,
+        params: &ExchangeParams<'_>,
+        connect_timeout: Duration,
+        metrics: &mut MetricsTracker,
+        mut exchange: impl FnMut(
+            &mut BufReader<TransportStream>,
+            &mut MetricsTracker,
+        ) -> Result<T, HttpError>,
+    ) -> Result<(T, Carrier), HttpError> {
+        let target = params.parsed;
+        let key = PoolKey::new(
+            target.is_https,
+            &target.host,
+            target.port,
+            self.tls_config_key(),
+            params.proxy.cloned(),
+        );
+        let carrier = |conn, key| Carrier::Socket {
+            conn,
+            pool: Arc::clone(&self.pool),
+            key,
+        };
+        if let Some(mut pooled) =
+            self.pool
+                .take(&key, self.config.ssrf_policy, self.config.scheme_policy)
+        {
+            configure_socket_slice(pooled.reader.get_ref(), params.guard);
+            metrics.set_reused_connection(true);
+            metrics.set_remote_addr(pooled.remote_addr);
+            match exchange(&mut pooled.reader, metrics) {
+                Ok(result) => return Ok((result, carrier(pooled, key))),
+                Err(err) if can_repeat(params) && is_stale_pool_error(&err) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        let mut fresh =
+            self.dial_connection(target, params.proxy, connect_timeout, params.guard, metrics)?;
+        metrics.set_reused_connection(false);
+        metrics.set_remote_addr(fresh.remote_addr);
+        let result = exchange(&mut fresh.reader, metrics)?;
+        Ok((result, carrier(fresh, key)))
+    }
+}
+
+fn is_stale_pool_error(err: &HttpError) -> bool {
+    matches!(err, HttpError::Io(_))
+        || matches!(err, HttpError::MalformedResponse(msg) if msg.contains("empty HTTP response"))
+}

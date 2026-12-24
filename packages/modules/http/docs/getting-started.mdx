@@ -151,6 +151,7 @@ In browsers, only `timeoutMs` ends an upload.
 | :--- | :---: | :--- |
 | `https` | No | Enables `rustls` TLS for `https://` requests on native targets using OS trust roots. |
 | `rpc` | No | Enables `HttpRpcTransport` adapting any `HttpAsyncBackend` (`DirectHttpEngine`, `WireHttpClient`) to `nativeview_rpc::Transport`. |
+| `native` | No | On Windows, sends the requests of sessions with `HttpEngine::Platform` through WinHTTP. In preview: tested under Wine, not yet on Windows. |
 | `devtools` | No | Enables `HttpDevToolsRecorder`, `DevToolsHttpClient`, and `http_devtools_plugin` (`"nv.http"`). |
 
 In the browser, use `nativeview-http-browser`.

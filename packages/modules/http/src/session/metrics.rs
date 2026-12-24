@@ -107,6 +107,16 @@ impl MetricsTracker {
         self.remote_ip = Some(addr.ip().to_string());
     }
 
+    /// Adds what a platform transport measured during one hop.
+    pub(crate) fn add_connection(&mut self, connection: crate::platform::Connection) {
+        self.add_dns_ms(connection.dns_ms);
+        self.add_connect_ms(connection.connect_ms);
+        self.tls_ms = self.tls_ms.saturating_add(connection.tls_ms);
+        self.reused_connection = connection.reused;
+        self.proxy_used = connection.proxied;
+        self.remote_ip = connection.remote_ip;
+    }
+
     pub(crate) fn add_request_wire_bytes(&mut self, n: u64) {
         self.request_wire_bytes = self.request_wire_bytes.saturating_add(n);
     }

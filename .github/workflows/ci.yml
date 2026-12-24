@@ -250,6 +250,9 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
             -DNV_MODULES=""
           cmake --build build/windows-shell-mingw-nomod
+          cmake -S packages/modules/http -B build/http-windows-mingw -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
+          cmake --build build/http-windows-mingw
 
       - name: Build and test Android JNI host bridge
         run: |
@@ -610,6 +613,9 @@ jobs:
           cargo test --locked -p nativeview-arch-invariants -- --skip growth::placement_tables_only_shrink
           # Also runs every golden suite (see the Linux job).
           cargo test --workspace --exclude nativeview-arch-invariants
+          # The WinHTTP transport is opt-in, and this is the only place that runs it on Windows.
+          cargo test --locked -p nativeview-http --features https,native
+          cargo clippy --locked -p nativeview-http --features https,native --all-targets -- -D warnings
           cargo test --locked -p nativeview-backend-web-runtime --all-features
           cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
           cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
@@ -631,6 +637,9 @@ jobs:
           cmake -S hosts/windows-shell -B build/windows-shell-nomod -G Ninja -DNV_MODULES=""
           cmake --build build/windows-shell-nomod
           ctest --test-dir build/windows-shell-nomod --output-on-failure
+          cmake -S packages/modules/http -B build/http-windows -G Ninja
+          cmake --build build/http-windows
+          ctest --test-dir build/http-windows --output-on-failure
 
       - name: Flush and push kache remote cache
         if: always() && steps.kache.outputs.writable == 'true'

@@ -112,6 +112,7 @@ fn p1_7_transfer_atomicity_206_range_416_dup_id_quiet_pause_cancel_and_upload_by
         temp_path: p_206.to_string_lossy().into_owned(),
         dest_path: tmp.path().join("bad206.bin").to_string_lossy().into_owned(),
         total_bytes: Some(100),
+        service_task: None,
     }
     .encode_cbor()
     .unwrap();
@@ -154,6 +155,7 @@ fn p1_7_transfer_atomicity_206_range_416_dup_id_quiet_pause_cancel_and_upload_by
         temp_path: p_416.to_string_lossy().into_owned(),
         dest_path: tmp.path().join("r416.bin").to_string_lossy().into_owned(),
         total_bytes: Some(60),
+        service_task: None,
     }
     .encode_cbor()
     .unwrap();

@@ -163,7 +163,11 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
   - Extend `nv build -t web` PWA manifest config (`start_url`, `scope`, `id`, `description`, `maskable` icons, dynamic per-host manifest hook) and stage origin-root PWA push Service Workers with `skipWaiting` and `beforeinstallprompt` hooks.
 - [ ] **`nativeview-http` v2 (OS-Native Leaves, Streaming, Background Transfers) & Generic App `WebSocket` Client** ([docs/design/http-v2.md](./design/http-v2.md), [ADR-021](./architecture.md#adr-021-dual-transport-nativeview-http-v2-os-native-leaves--streaming--background-transfers)):
   - **Android leaf**: opt-in `Cronet` for HTTP/3.
-  - **Windows leaf**: `WinHTTP` (HTTP/2 + HTTP/3, automatic/PAC proxy, certificate store) + WinRT `BackgroundDownloader`/`BackgroundUploader` for packaged apps; run on a Windows machine.
+  - **Windows leaf** (opt-in `native` feature; built with MinGW, run only under Wine):
+    - Run `cargo test -p nativeview-http --features https,native` and `packages/modules/http/CMakeLists.txt` with MSVC on Windows. Wine cannot check that a refused server never receives the request, that cancelling ends blocked I/O, proxies per request, truncated chunked bodies, TLS version bounds, or imported client keys.
+    - Run `Windows.Networking.BackgroundTransfer` (`src/platform/background_transfer.rs`) in an installed MSIX package; it has never been executed.
+    - Check HTTP/2, HTTP/3, PAC scripts, and NTLM / Negotiate against real servers and proxies.
+    - Then decide whether `HttpEngine::Platform` uses WinHTTP by default. Pushed bodies use HTTP/1.1; network constraints and the `WebView` cookie store are refused.
   - **Rust engine**: HTTP/2 and HTTP/3, certificate pins and client certificates, `401`/`407` challenges. Run the desktop portal proxy lookup on GNOME and KDE.
   - **Request defaults in Dart and TypeScript**: the generated `HttpRequest`, `HttpSessionConfig`, and `DownloadRequest` need every field, while Swift, Kotlin, and C++ have defaults. Generate the same defaults for both languages.
   - **Phase 5 & Realtime sibling**: HTTP auth challenge callbacks (`401`/`407`), opt-in `SharedWithWebView` cookie sync, Companion `ORIGIN_POLICY_TABLE` sandbox rules, and a separate cross-platform `WebSocket` client module (text + binary, custom close codes, auth/origin headers, reconnect) for non-NativeView realtime servers.

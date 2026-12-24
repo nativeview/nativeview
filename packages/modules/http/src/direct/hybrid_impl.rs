@@ -8,8 +8,6 @@ use std::thread;
 
 use nativeview_abi::NvModStatus;
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::session::rust_engine_capabilities;
 use crate::spec::{
     AuthChallengeDecision, DownloadRequest, HttpCapabilities, HttpCookie, HttpHybrid, HttpRequest,
     HttpResponse, HttpSessionConfig, ResumeTransferRequest, TransferInfo, UploadRequest,
@@ -38,7 +36,7 @@ macro_rules! impl_http_hybrid_for_engine {
             }
 
             fn capabilities(&mut self) -> Result<HttpCapabilities, NvModStatus> {
-                Ok(rust_engine_capabilities())
+                Ok(self.inner.sessions.capabilities())
             }
 
             fn create_session(&mut self, config: HttpSessionConfig) -> Result<u64, NvModStatus> {
@@ -206,13 +204,17 @@ macro_rules! impl_http_hybrid_for_engine {
                 self.clear_cookies_impl(session_id)
             }
 
-            /// This engine reports `auth_challenges: false` and never emits a challenge.
+            /// Only the platform's stack emits challenges.
             fn respond_auth_challenge(
                 &mut self,
-                _challenge_id: u64,
-                _decision: AuthChallengeDecision,
+                challenge_id: u64,
+                decision: AuthChallengeDecision,
             ) -> Result<(), NvModStatus> {
-                Err(NvModStatus::Unsupported)
+                let sessions = &self.inner.sessions;
+                if sessions.platform.is_none() {
+                    return Err(NvModStatus::Unsupported);
+                }
+                sessions.challenges.respond(challenge_id, decision)
             }
         }
     };

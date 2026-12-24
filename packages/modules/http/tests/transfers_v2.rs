@@ -1,5 +1,7 @@
 //! Integration tests for resumable disk downloads/uploads, `send_beacon`, and session/capability lifecycle.
 
+#![allow(clippy::disallowed_methods)]
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -289,6 +291,7 @@ fn resumable_downloads_sha256_conflict_pause_resume_206_200_cancel_and_upload() 
         temp_path: stale_temp.to_string_lossy().into_owned(),
         dest_path: dest_restart.to_string_lossy().into_owned(),
         total_bytes: Some(payload.len() as u64),
+        service_task: None,
     }
     .encode_cbor()
     .unwrap();

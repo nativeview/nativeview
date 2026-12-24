@@ -48,7 +48,7 @@ pub(super) fn default_temp_path(dest_path: &str, transfer_id: &str, nonce: u64) 
     PathBuf::from(format!("{dest_path}.nvpart.{safe_id}.{nonce}"))
 }
 
-struct ProgressThrottle {
+pub(super) struct ProgressThrottle {
     last_emit_at: Option<Instant>,
     last_emit_bytes: u64,
     min_interval: Duration,
@@ -56,7 +56,7 @@ struct ProgressThrottle {
 }
 
 impl ProgressThrottle {
-    fn new(initial_bytes: u64) -> Self {
+    pub(super) fn new(initial_bytes: u64) -> Self {
         Self {
             last_emit_at: None,
             last_emit_bytes: initial_bytes,
@@ -65,7 +65,7 @@ impl ProgressThrottle {
         }
     }
 
-    fn should_emit(&mut self, current_bytes: u64, force: bool) -> bool {
+    pub(super) fn should_emit(&mut self, current_bytes: u64, force: bool) -> bool {
         if force
             || self
                 .last_emit_at
@@ -411,7 +411,7 @@ fn download_body(
 }
 
 /// Moves the finished temporary file to its destination, honoring the conflict policy atomically.
-fn finalize_file(plan: &DownloadPlan, token: &ResumeToken) -> Result<(), String> {
+pub(super) fn finalize_file(plan: &DownloadPlan, token: &ResumeToken) -> Result<(), String> {
     let (temp, dest) = (Path::new(&token.temp_path), Path::new(&token.dest_path));
     let result = match plan.conflict_policy {
         HttpConflictPolicy::Overwrite | HttpConflictPolicy::ResumeIfCompatible => {
@@ -446,7 +446,10 @@ fn finalize_file(plan: &DownloadPlan, token: &ResumeToken) -> Result<(), String>
 
 /// Completes the move a previous run was interrupted in; `None` when the file has to be downloaded
 /// again.
-fn finish_interrupted_move(plan: &DownloadPlan, token: &ResumeToken) -> Option<Result<(), String>> {
+pub(super) fn finish_interrupted_move(
+    plan: &DownloadPlan,
+    token: &ResumeToken,
+) -> Option<Result<(), String>> {
     let (temp, dest) = (Path::new(&token.temp_path), Path::new(&token.dest_path));
     match (temp.exists(), dest.exists()) {
         (false, moved) => moved.then_some(Ok(())),
@@ -495,7 +498,11 @@ fn open_download_temp_file(path: &Path, offset: u64) -> io::Result<File> {
     Ok(file)
 }
 
-fn hash_existing_prefix(file: &mut File, len: u64, hasher: &mut Sha256) -> io::Result<()> {
+pub(super) fn hash_existing_prefix(
+    file: &mut File,
+    len: u64,
+    hasher: &mut Sha256,
+) -> io::Result<()> {
     file.seek(SeekFrom::Start(0))?;
     let mut rem = len;
     let mut buf = [0u8; TRANSFER_BUF_BYTES];

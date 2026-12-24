@@ -6678,6 +6678,7 @@ version = "0.1.0"
 dependencies = [
  "brotli-decompressor",
  "bytes",
+ "cc",
  "core-foundation 0.10.1",
  "criterion",
  "flate2",
@@ -6704,6 +6705,8 @@ dependencies = [
  "rustls-native-certs",
  "security-framework",
  "sha2 0.11.3",
+ "windows",
+ "windows-future",
 ]
 
 [[package]]

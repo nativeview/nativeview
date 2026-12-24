@@ -64,6 +64,9 @@ pub(super) struct Record {
     /// The whole file arrived and was verified; only moving it to its destination may be missing.
     #[n(9)]
     pub received: bool,
+    /// Task of the system's transfer service that carries this transfer.
+    #[n(10)]
+    pub service_task: Option<String>,
 }
 
 impl Record {
@@ -79,6 +82,7 @@ impl Record {
             status_code: None,
             error_message: None,
             received: false,
+            service_task: None,
         })
     }
 

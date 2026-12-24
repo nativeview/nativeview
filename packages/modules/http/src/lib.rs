@@ -36,6 +36,13 @@ pub mod error;
 mod framing;
 #[cfg(all(feature = "https", target_os = "ios"))]
 mod ios_trust;
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(
+    not(all(windows, feature = "native")),
+    allow(dead_code, reason = "only a platform's transport uses all of it")
+)]
+#[doc(hidden)]
+pub mod platform;
 /// Single-source [`HTTP_POLICY`](policy::HTTP_POLICY) limits shared across native and Web leaves.
 pub mod policy;
 #[cfg(not(target_arch = "wasm32"))]

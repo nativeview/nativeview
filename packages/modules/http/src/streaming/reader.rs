@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+use crate::client::hop::Carrier;
 use crate::error::HttpError;
 use crate::framing::{
     BodyFraming, BodyState, COMPRESSED_BODY_SLACK_BYTES, ContentEncoding, Decoder, IoGuard, RawCap,
     clamp_len, wrap_http_io_err,
 };
-use crate::pool::{ConnectionPool, PoolKey, PooledConn};
 use crate::session::metrics::MetricsTracker;
 use crate::spec::{HttpResponseHead, HttpTransactionMetrics};
 
@@ -25,18 +25,18 @@ pub(crate) struct BodyLimits {
 
 /// Response body reader owning its connection until the body is drained.
 struct OwnedBody {
-    conn: Option<PooledConn>,
+    carrier: Option<Carrier>,
     state: BodyState,
     limits: BodyLimits,
 }
 
 impl OwnedBody {
     /// Takes the connection when the body was drained cleanly enough to reuse it.
-    fn take_reusable_conn(&mut self) -> Option<PooledConn> {
-        let mut conn = self.conn.take()?;
+    fn take_reusable(&mut self) -> Option<Carrier> {
+        let mut carrier = self.carrier.take()?;
         self.state
-            .finish(&mut conn.reader, self.limits.guard())
-            .then_some(conn)
+            .finish(&mut carrier, self.limits.guard())
+            .then_some(carrier)
     }
 }
 
@@ -53,13 +53,13 @@ impl BodyLimits {
 impl Read for OwnedBody {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         // Drained streams never read again, so a missing connection means an earlier failure.
-        let Some(conn) = self.conn.as_mut() else {
+        let Some(carrier) = self.carrier.as_mut() else {
             return Err(wrap_http_io_err(HttpError::Io(
                 "HTTP response stream already failed".into(),
             )));
         };
         self.state
-            .read(&mut conn.reader, buf, self.limits.guard())
+            .read(carrier, buf, self.limits.guard())
             .map_err(wrap_http_io_err)
     }
 }
@@ -68,12 +68,12 @@ impl Read for OwnedBody {
 ///
 /// Reads response payload chunks lazily via pull-based decoders without buffering the body in
 /// memory. When drained cleanly to EOF on a keep-alive connection, the underlying socket is
-/// returned to the owning [`ConnectionPool`].
+/// returned to the pool of its client.
 pub struct HttpResponseStream {
     head: HttpResponseHead,
     body: Decoder<OwnedBody>,
-    /// Pool the connection returns to; `None` when the connection must not be reused.
-    pool: Option<(Arc<ConnectionPool>, PoolKey)>,
+    /// Whether the connection may carry another request once the body was read.
+    reusable: bool,
     eof_reached: bool,
     decoded_bytes: u64,
     metrics: MetricsTracker,
@@ -83,8 +83,8 @@ pub struct HttpResponseStream {
 impl HttpResponseStream {
     pub(crate) fn new(
         head: HttpResponseHead,
-        conn: PooledConn,
-        pool: Option<(Arc<ConnectionPool>, PoolKey)>,
+        carrier: Carrier,
+        reusable: bool,
         framing: BodyFraming,
         encoding: ContentEncoding,
         limits: BodyLimits,
@@ -93,7 +93,7 @@ impl HttpResponseStream {
         let eof_reached = framing == BodyFraming::Empty
             || (framing == BodyFraming::Fixed(0) && encoding == ContentEncoding::Identity);
         let body = OwnedBody {
-            conn: Some(conn),
+            carrier: Some(carrier),
             state: BodyState::new(
                 framing,
                 // Compressed input that decodes to nothing must not evade the output limit.
@@ -107,7 +107,7 @@ impl HttpResponseStream {
         let mut this = Self {
             head,
             body: Decoder::new(encoding, body),
-            pool,
+            reusable,
             eof_reached,
             decoded_bytes: 0,
             metrics,
@@ -186,7 +186,7 @@ impl HttpResponseStream {
                 if let Some(cap) = cap
                     && self.decoded_bytes > cap
                 {
-                    self.body.get_mut().conn = None;
+                    self.body.get_mut().carrier = None;
                     return Err(HttpError::ResponseTooLarge {
                         size: usize::try_from(self.decoded_bytes).unwrap_or(usize::MAX),
                         limit: usize::try_from(cap).unwrap_or(usize::MAX),
@@ -195,7 +195,7 @@ impl HttpResponseStream {
                 Ok(n)
             }
             Err(err) => {
-                self.body.get_mut().conn = None;
+                self.body.get_mut().carrier = None;
                 Err(err)
             }
         }
@@ -203,12 +203,11 @@ impl HttpResponseStream {
 
     /// Returns a cleanly drained connection to its pool and closes any other.
     fn release_conn(&mut self) {
-        let Some((pool, key)) = self.pool.take() else {
-            self.body.get_mut().conn = None;
-            return;
-        };
-        if let Some(conn) = self.body.get_mut().take_reusable_conn() {
-            pool.put(key, conn);
+        let body = self.body.get_mut();
+        if !self.reusable {
+            body.carrier = None;
+        } else if let Some(carrier) = body.take_reusable() {
+            carrier.recycle();
         }
     }
 }

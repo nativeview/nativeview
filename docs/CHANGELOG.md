@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nativeview-http` WinHTTP Transport (opt-in, not yet run on Windows)
+
+- **WinHTTP behind the Rust client (`packages/modules/http/{src/platform,windows}/`)**: with the `native` feature, sessions with `HttpEngine::Platform` send each request through WinHTTP. Redirects, cookies, caching, time limits, streams, and transfers stay those of the Rust client. New for such sessions: HTTP/2 and HTTP/3, the system's proxy settings including PAC, TLS version bounds, SPKI pins, extra certificate authorities, client certificates (certificate store, PKCS#12, PEM), and `401`/`407` challenges. Without the feature nothing changes.
+- **Background transfers of packaged apps**: `Windows.Networking.BackgroundTransfer` carries transfers whose session and headers it can treat as asked. All others continue in the next run of the app, as before.
+- **State of verification**: compiled with MinGW and tested under Wine, which has its own WinHTTP. Nothing has run on Windows; the background transfer service has not run at all.
+- **Codegen**: C ABI headers of modules may use types of the Core header they include, such as `NvStrSlice`.
+
+---
+
 ## Smaller public surface for text editing
 
 - **`TextEditorState`, `MarkdownInput`**: a controlled value that changes from outside begins the undo steps anew. Before, every such change was a step of its own, so with a value other people edit, undo took back what they had written.

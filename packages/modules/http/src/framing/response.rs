@@ -1,6 +1,6 @@
 //! HTTP/1.1 response head parser, body framing classifier, and buffered exchange driver.
 
-use std::io::{BufReader, Read};
+use std::io::{BufRead, BufReader, Read};
 
 use crate::error::HttpError;
 use crate::policy::{MAX_HEADER_LINE_BYTES, MAX_RESPONSE_HEADERS};
@@ -16,8 +16,8 @@ use super::{ExchangeParams, ParsedResponseHead, RawResponse, send_and_read_head,
 const MAX_INTERIM_RESPONSES: usize = 8;
 
 /// Reads and validates an HTTP/1.1 response status line and headers, skipping `1xx` interim frames.
-pub(crate) fn read_response_head(
-    reader: &mut BufReader<TransportStream>,
+pub(crate) fn read_response_head<R: BufRead>(
+    reader: &mut R,
     params: &ExchangeParams<'_>,
     auto_decompress: bool,
     metrics: &mut MetricsTracker,
@@ -256,7 +256,17 @@ pub(crate) fn exchange_http1_buffered(
     metrics: &mut MetricsTracker,
     on_upload_progress: Option<&mut dyn FnMut(u64, Option<u64>)>,
 ) -> Result<RawResponse, HttpError> {
-    let mut head = send_and_read_head(reader, params, metrics, on_upload_progress)?;
+    let head = send_and_read_head(reader, params, metrics, on_upload_progress)?;
+    read_body(reader, head, params, metrics)
+}
+
+/// Reads the body that belongs to `head` into memory.
+pub(crate) fn read_body<R: BufRead>(
+    reader: &mut R,
+    mut head: ParsedResponseHead,
+    params: &ExchangeParams<'_>,
+    metrics: &mut MetricsTracker,
+) -> Result<RawResponse, HttpError> {
     let will_follow_redirect =
         params.follow_redirects && matches!(head.status, 301 | 302 | 303 | 307 | 308);
 

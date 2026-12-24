@@ -16,7 +16,9 @@ use crate::streaming::body::PreparedBody;
 use crate::url::{ParsedUrl, validate_header_name, validate_header_value};
 
 pub(crate) use decode::{ContentEncoding, Decoder};
-pub(crate) use response::{classify_response_body, exchange_http1_buffered, read_response_head};
+pub(crate) use response::{
+    classify_response_body, exchange_http1_buffered, read_body, read_response_head,
+};
 pub(crate) use wire::{
     BodyFraming, BodyState, COMPRESSED_BODY_SLACK_BYTES, GuardedWriter, IoGuard, RawCap, clamp_len,
     downcast_http_io_err, into_http_err, wrap_http_io_err,
@@ -78,9 +80,13 @@ pub(crate) fn is_idempotent_method(method_str: &str) -> bool {
         || method_str.eq_ignore_ascii_case("DELETE")
 }
 
-/// Encodes an HTTP/1.1 request head into `out` after validating every caller header.
-pub(crate) fn encode_request_head(
+/// Encodes the header lines that do not depend on how the message is framed, after validating every
+/// caller header. Returns whether the response may be decompressed.
+///
+/// `caller_proxy_authorization`: the caller's `Proxy-Authorization` reaches a proxy, not the origin.
+pub(crate) fn encode_fields(
     params: &ExchangeParams<'_>,
+    caller_proxy_authorization: bool,
     out: &mut Vec<u8>,
 ) -> Result<bool, HttpError> {
     let mut has_user_agent = false;
@@ -98,6 +104,39 @@ pub(crate) fn encode_request_head(
         }
     }
 
+    if !has_user_agent && !params.user_agent.is_empty() {
+        validate_header_value(params.user_agent)?;
+        let _ = write!(out, "User-Agent: {}\r\n", params.user_agent);
+    }
+    let auto_decompress = params.accept_compressed && !has_accept_encoding;
+    if auto_decompress {
+        out.extend_from_slice(b"Accept-Encoding: br, gzip, deflate\r\n");
+    }
+    if !has_content_type && let Some(auto_ct) = params.body.auto_content_type() {
+        let _ = write!(out, "Content-Type: {auto_ct}\r\n");
+    }
+    for h in params.headers {
+        if h.name.eq_ignore_ascii_case("proxy-authorization") && !caller_proxy_authorization {
+            continue;
+        }
+        // Never allow callers to smuggle conflicting Host / Connection / Transfer-Encoding / Content-Length headers.
+        if h.name.eq_ignore_ascii_case("host")
+            || h.name.eq_ignore_ascii_case("connection")
+            || h.name.eq_ignore_ascii_case("transfer-encoding")
+            || h.name.eq_ignore_ascii_case("content-length")
+        {
+            continue;
+        }
+        let _ = write!(out, "{}: {}\r\n", h.name, h.value);
+    }
+    Ok(auto_decompress)
+}
+
+/// Encodes an HTTP/1.1 request head into `out` after validating every caller header.
+pub(crate) fn encode_request_head(
+    params: &ExchangeParams<'_>,
+    out: &mut Vec<u8>,
+) -> Result<bool, HttpError> {
     let forwarded = params
         .proxy
         .filter(|proxy| proxy.protocol == ProxyProtocol::Http && !params.parsed.is_https);
@@ -119,39 +158,9 @@ pub(crate) fn encode_request_head(
             basic_credentials(user, pass)
         );
     }
-
-    if !has_user_agent && !params.user_agent.is_empty() {
-        validate_header_value(params.user_agent)?;
-        let _ = write!(out, "User-Agent: {}\r\n", params.user_agent);
-    }
-
-    let auto_decompress = params.accept_compressed && !has_accept_encoding;
-    if auto_decompress {
-        out.extend_from_slice(b"Accept-Encoding: br, gzip, deflate\r\n");
-    }
-
-    if !has_content_type && let Some(auto_ct) = params.body.auto_content_type() {
-        let _ = write!(out, "Content-Type: {auto_ct}\r\n");
-    }
-
-    for h in params.headers {
-        // Only a forwarding proxy may see this one, and configured credentials come first.
-        if h.name.eq_ignore_ascii_case("proxy-authorization")
-            && forwarded.is_none_or(|proxy| proxy.credentials.is_some())
-        {
-            continue;
-        }
-        // Never allow callers to smuggle conflicting Host / Connection / Transfer-Encoding / Content-Length headers.
-        if h.name.eq_ignore_ascii_case("host")
-            || h.name.eq_ignore_ascii_case("connection")
-            || h.name.eq_ignore_ascii_case("transfer-encoding")
-            || h.name.eq_ignore_ascii_case("content-length")
-        {
-            continue;
-        }
-        let _ = write!(out, "{}: {}\r\n", h.name, h.value);
-    }
-
+    // Only a forwarding proxy may see the caller's, and configured credentials come first.
+    let callers = forwarded.is_some_and(|proxy| proxy.credentials.is_none());
+    let auto_decompress = encode_fields(params, callers, out)?;
     if params.body.is_chunked() {
         out.extend_from_slice(b"Transfer-Encoding: chunked\r\n");
     } else if let Some(len) = params.body.content_length() {
@@ -168,7 +177,6 @@ pub(crate) fn encode_request_head(
             let _ = write!(out, "Content-Length: {len}\r\n");
         }
     }
-
     if params.keep_alive {
         out.extend_from_slice(b"Connection: keep-alive\r\n\r\n");
     } else {

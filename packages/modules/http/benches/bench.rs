@@ -138,6 +138,7 @@ mod native {
             temp_path: "/tmp/file.nvpart".into(),
             dest_path: "/tmp/file.bin".into(),
             total_bytes: Some(8_388_608),
+            service_task: None,
         };
         c.bench_function("http_resume_token_cbor_roundtrip", |b| {
             b.iter(|| {

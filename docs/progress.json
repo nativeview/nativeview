@@ -1213,7 +1213,8 @@
           "apple": "cross-verified",
           "cxx": "cross-verified",
           "dart": "cross-verified",
-          "web": "verified"
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
         "summary": "Standalone Direct-FFI outbound HTTP capability module (`impl = \"rust\"`, `interface_id = 0x0023`) backed by a unified SSRF-hardened HTTP/1.1 + `rustls` client (full IPv4/IPv6/CGNAT/IPv4-mapped/NAT64 deny-lists, single-resolve DNS-rebinding defense, per-hop redirect validation with cross-origin credential stripping, streaming byte and gzip/deflate/brotli decompression caps), bounded-pool `DirectHttpEngine` with cooperative cancellation, single-sourced `HTTP_POLICY`, `nativeview-http-browser` / `web/js/fetch.js` browser leaf, optional `nativeview_rpc::Transport` adapter (`HttpRpcTransport`), and `nativeview-image` `StdHttpTransport` unification.",

@@ -2,16 +2,11 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use crate::cache::CacheLookup;
 use crate::cache::store::{is_cacheable_method, now_unix_ms};
 use crate::error::HttpError;
-use crate::framing::{
-    ContentEncoding, ExchangeParams, IoGuard, ParsedResponseHead, RawResponse,
-    classify_response_body, exchange_http1_buffered, is_idempotent_method, send_and_read_head,
-};
-use crate::pool::{PoolKey, PooledConn};
+use crate::framing::{ContentEncoding, ExchangeParams, IoGuard, classify_response_body};
 use crate::session::metrics::MetricsTracker;
 use crate::spec::{HttpCachePolicy, HttpHeader, HttpRequest, HttpResponse, HttpResponseHead};
 use crate::ssrf::validate_scheme_for_host;
@@ -19,7 +14,6 @@ use crate::streaming::body::{PreparedBody, UploadChunkChannel};
 use crate::streaming::reader::{BodyLimits, HttpResponseStream};
 use crate::url::{ParsedUrl, is_sensitive_redirect_header, parse_url, resolve_redirect};
 
-use super::dial::configure_socket_slice;
 use super::{ExchangeKind, HttpClient};
 
 impl HttpClient {
@@ -142,7 +136,7 @@ impl HttpClient {
             }
             validate_scheme_for_host(current.is_https, &current.host, self.config.scheme_policy)?;
             #[cfg(not(feature = "https"))]
-            if current.is_https {
+            if current.is_https && self.platform.is_none() {
                 return Err(HttpError::UnsupportedHttps);
             }
 
@@ -167,29 +161,12 @@ impl HttpClient {
                 guard,
             };
 
-            let pool_key = PoolKey::new(
-                current.is_https,
-                &current.host,
-                current.port,
-                self.tls_config_key(),
-                proxy.clone(),
-            );
-            let can_retry_stale = is_idempotent_method(&method_str)
-                && matches!(prepared_body, PreparedBody::Empty | PreparedBody::Bytes(_));
-
-            let (raw, conn) = self.execute_hop_with_pool(
-                &current,
-                &pool_key,
+            let raw = self.hop_buffered(
                 &params,
                 timeouts.connect,
-                can_retry_stale,
                 &mut metrics,
-                &mut on_upload_progress,
+                on_upload_progress.as_mut().map(|f| &mut **f as _),
             )?;
-
-            if raw.keep_alive && keep_alive_enabled {
-                self.pool.put(pool_key, conn);
-            }
 
             if let Some(ref jar) = self.cookies {
                 jar.store_response_headers(&current, &raw.headers);
@@ -322,7 +299,7 @@ impl HttpClient {
             }
             validate_scheme_for_host(current.is_https, &current.host, self.config.scheme_policy)?;
             #[cfg(not(feature = "https"))]
-            if current.is_https {
+            if current.is_https && self.platform.is_none() {
                 return Err(HttpError::UnsupportedHttps);
             }
 
@@ -347,24 +324,8 @@ impl HttpClient {
                 guard,
             };
 
-            let pool_key = PoolKey::new(
-                current.is_https,
-                &current.host,
-                current.port,
-                self.tls_config_key(),
-                proxy.clone(),
-            );
-            let can_retry_stale = is_idempotent_method(&method_str)
-                && matches!(prepared_body, PreparedBody::Empty | PreparedBody::Bytes(_));
-
-            let (mut parsed_head, conn) = self.open_head_with_pool(
-                &current,
-                &pool_key,
-                &params,
-                timeouts.connect,
-                can_retry_stale,
-                &mut metrics,
-            )?;
+            let (mut parsed_head, carrier) =
+                self.hop_head(&params, timeouts.connect, &mut metrics)?;
 
             if let Some(ref jar) = self.cookies {
                 jar.store_response_headers(&current, &parsed_head.headers);
@@ -381,7 +342,7 @@ impl HttpClient {
                     && !parsed_head.chunked
                     && parsed_head.content_length == Some(0)
                 {
-                    self.pool.put(pool_key, conn);
+                    carrier.recycle();
                 }
                 let Some(loc) = parsed_head.location.as_deref() else {
                     return Err(HttpError::MalformedResponse(format!(
@@ -417,8 +378,6 @@ impl HttpClient {
                 final_url: current.to_url_string(),
                 protocol: parsed_head.protocol,
             };
-            let pool_return = (keep_alive_enabled && parsed_head.keep_alive)
-                .then(|| (Arc::clone(&self.pool), pool_key));
             let limits = BodyLimits {
                 cancel: Arc::clone(&cancel),
                 deadline: timeouts.deadline,
@@ -427,8 +386,8 @@ impl HttpClient {
             };
             return Ok(HttpResponseStream::new(
                 head,
-                conn,
-                pool_return,
+                carrier,
+                keep_alive_enabled && parsed_head.keep_alive,
                 framing,
                 encoding,
                 limits,
@@ -439,81 +398,6 @@ impl HttpClient {
         Err(HttpError::TooManyRedirects {
             limit: max_redirects,
         })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn execute_hop_with_pool<'a>(
-        &self,
-        parsed: &ParsedUrl,
-        pool_key: &PoolKey,
-        params: &ExchangeParams<'_>,
-        connect_timeout: Duration,
-        can_retry_stale: bool,
-        metrics: &mut MetricsTracker,
-        on_upload_progress: &mut Option<&'a mut (dyn FnMut(u64, Option<u64>) + 'a)>,
-    ) -> Result<(RawResponse, PooledConn), HttpError> {
-        if let Some(mut pooled) =
-            self.pool
-                .take(pool_key, self.config.ssrf_policy, self.config.scheme_policy)
-        {
-            configure_socket_slice(pooled.reader.get_ref(), params.guard);
-            metrics.set_reused_connection(true);
-            metrics.set_remote_addr(pooled.remote_addr);
-            let cb = on_upload_progress
-                .as_mut()
-                .map(|f| &mut **f as &mut dyn FnMut(u64, Option<u64>));
-            match exchange_http1_buffered(&mut pooled.reader, params, metrics, cb) {
-                Ok(raw) => return Ok((raw, pooled)),
-                Err(err) if can_retry_stale && is_stale_pool_error(&err) => {
-                    metrics.set_reused_connection(false);
-                }
-                Err(err) => return Err(err),
-            }
-        }
-
-        let mut fresh =
-            self.dial_connection(parsed, params.proxy, connect_timeout, params.guard, metrics)?;
-        metrics.set_reused_connection(false);
-        metrics.set_remote_addr(fresh.remote_addr);
-        let cb = on_upload_progress
-            .as_mut()
-            .map(|f| &mut **f as &mut dyn FnMut(u64, Option<u64>));
-        let raw = exchange_http1_buffered(&mut fresh.reader, params, metrics, cb)?;
-        Ok((raw, fresh))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn open_head_with_pool(
-        &self,
-        parsed: &ParsedUrl,
-        pool_key: &PoolKey,
-        params: &ExchangeParams<'_>,
-        connect_timeout: Duration,
-        can_retry_stale: bool,
-        metrics: &mut MetricsTracker,
-    ) -> Result<(ParsedResponseHead, PooledConn), HttpError> {
-        if let Some(mut pooled) =
-            self.pool
-                .take(pool_key, self.config.ssrf_policy, self.config.scheme_policy)
-        {
-            configure_socket_slice(pooled.reader.get_ref(), params.guard);
-            metrics.set_reused_connection(true);
-            metrics.set_remote_addr(pooled.remote_addr);
-            match send_and_read_head(&mut pooled.reader, params, metrics, None) {
-                Ok(head) => return Ok((head, pooled)),
-                Err(err) if can_retry_stale && is_stale_pool_error(&err) => {
-                    metrics.set_reused_connection(false);
-                }
-                Err(err) => return Err(err),
-            }
-        }
-
-        let mut fresh =
-            self.dial_connection(parsed, params.proxy, connect_timeout, params.guard, metrics)?;
-        metrics.set_reused_connection(false);
-        metrics.set_remote_addr(fresh.remote_addr);
-        let head = send_and_read_head(&mut fresh.reader, params, metrics, None)?;
-        Ok((head, fresh))
     }
 }
 
@@ -554,9 +438,4 @@ fn apply_redirect_mutation(
         )));
     }
     Ok(())
-}
-
-fn is_stale_pool_error(err: &HttpError) -> bool {
-    matches!(err, HttpError::Io(_))
-        || matches!(err, HttpError::MalformedResponse(msg) if msg.contains("empty HTTP response"))
 }

@@ -18,7 +18,16 @@ impl TransferManager {
         let Some(journal) = &owner.journal else {
             return;
         };
-        for record in journal.load() {
+        let records = journal.load();
+        if let Some(session) = &owner.service {
+            // A run that ended at the wrong moment may have left a task that nothing refers to.
+            let known: Vec<String> = records
+                .iter()
+                .filter_map(|r| r.service_task.clone())
+                .collect();
+            session.service.retain(&known);
+        }
+        for record in records {
             let Some(job) = record.job() else {
                 // Written by an incompatible version; nothing can continue it.
                 journal.remove(&record.transfer_id);
@@ -31,28 +40,34 @@ impl TransferManager {
                 .and_then(|t| ResumeToken::decode_cbor(t).ok());
             let queued = record.state() == HttpTransferState::Queued;
             match (job, token) {
-                (Job::Download(req), Some(token)) if queued => {
+                (Job::Download(req), Some(mut token)) if queued => {
+                    token.service_task.clone_from(&record.service_task);
                     let failed = self.restored_info(owner, &record, &Job::Download(req.clone()));
                     let origin = Origin::Restored {
                         received: record.received,
                     };
                     if let Err(status) = self.run_download(owner.clone(), id, req, token, origin) {
-                        self.restore_settled(journal, record, failed, Some(status));
+                        self.restore_settled(owner, journal, record, failed, Some(status));
                     }
                 }
-                (Job::Upload(req), _) if queued && is_repeatable(req.method) => {
+                (Job::Upload(req), _)
+                    if queued
+                        && (is_repeatable(req.method)
+                            || (record.service_task.is_some() && owner.service.is_some())) =>
+                {
                     let failed = self.restored_info(owner, &record, &Job::Upload(req.clone()));
                     let req = UploadRequest {
                         transfer_id: Some(id),
                         ..req
                     };
-                    if let Err(status) = self.start_upload(owner.clone(), req) {
-                        self.restore_settled(journal, record, failed, Some(status));
+                    let task = record.service_task.clone();
+                    if let Err(status) = self.run_upload(owner.clone(), req, task) {
+                        self.restore_settled(owner, journal, record, failed, Some(status));
                     }
                 }
                 (job, _) => {
                     let info = self.restored_info(owner, &record, &job);
-                    self.restore_settled(journal, record, info, None);
+                    self.restore_settled(owner, journal, record, info, None);
                 }
             }
         }
@@ -80,6 +95,7 @@ impl TransferManager {
     /// Lists a transfer that needs no worker: finished, paused, or impossible to continue.
     fn restore_settled(
         &self,
+        owner: &Owner,
         journal: &Arc<Journal>,
         record: Record,
         mut info: TransferInfo,
@@ -99,6 +115,7 @@ impl TransferManager {
             .and_then(|t| ResumeToken::decode_cbor(t).ok())
             .map(|t| PathBuf::from(t.temp_path));
         let token = record.resume_token.clone();
+        let service_task = record.service_task.clone();
         let entry = self.build_entry(
             info,
             temp_path,
@@ -106,7 +123,9 @@ impl TransferManager {
                 journal: Arc::clone(journal),
                 record: Mutex::new(record),
             }),
+            owner.service.as_ref(),
         );
+        entry.set_service_task(service_task);
         *entry.resume_token.lock().unwrap_or_else(|e| e.into_inner()) = token;
         *entry.settled.lock().unwrap_or_else(|e| e.into_inner()) = true;
         entry.record();
@@ -180,6 +199,7 @@ mod tests {
             temp_path: partial_path.to_string_lossy().into_owned(),
             dest_path: request.dest_path.clone(),
             total_bytes: Some(4),
+            service_task: None,
         };
         let mut record = Record::new("dl-1", &Job::Download(request)).expect("record");
         record.resume_token = token.encode_cbor().ok();
@@ -191,6 +211,7 @@ mod tests {
             session_id: 1,
             client: Arc::new(HttpClient::new()),
             journal: Some(journal),
+            service: None,
         });
         let end = Instant::now() + Duration::from_secs(10);
         let state = loop {
@@ -251,7 +272,7 @@ mod tests {
             record: Mutex::new(record),
         };
         let transfers = TransferManager::new();
-        let entry = transfers.build_entry(info, Some(partial.clone()), Some(slot));
+        let entry = transfers.build_entry(info, Some(partial.clone()), Some(slot), None);
         entry.record();
         assert_eq!(journal.load().len(), 1);
 

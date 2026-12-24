@@ -10,6 +10,8 @@ use crate::spec::{
     push_http_transfer_progress, push_http_transfer_state,
 };
 
+use crate::platform::service::TransferService;
+
 use super::journal::{Journal, Record};
 use super::resume::ResumeToken;
 use super::worker::{Report, Stop};
@@ -37,6 +39,9 @@ pub(super) struct ActiveTransfer {
     pub(super) suspend_requested: AtomicBool,
     /// Present for background transfers.
     pub(super) journal: Option<JournalSlot>,
+    /// Present while a service of the system may carry this transfer.
+    pub(super) service: Option<Arc<dyn TransferService>>,
+    pub(super) service_task: Mutex<Option<String>>,
 }
 
 pub(super) struct JournalSlot {
@@ -136,6 +141,7 @@ impl ActiveTransfer {
             return;
         }
         record.update(&info, self.token());
+        record.service_task = self.service_task();
         // A full disk must not stop the transfer; it only loses the ability to outlive the process.
         let _ = slot.journal.write(&record);
     }
@@ -176,6 +182,17 @@ impl ActiveTransfer {
         false
     }
 
+    pub(super) fn service_task(&self) -> Option<String> {
+        self.service_task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(super) fn set_service_task(&self, task: Option<String>) {
+        *self.service_task.lock().unwrap_or_else(|e| e.into_inner()) = task;
+    }
+
     pub(super) fn token(&self) -> Option<Vec<u8>> {
         self.resume_token
             .lock()
@@ -206,6 +223,12 @@ impl ActiveTransfer {
                 return;
             }
             info.state = HttpTransferState::Cancelled;
+        }
+        if let Some(service) = &self.service
+            && let Some(task) = self.service_task()
+            && let Some(task) = service.find(&task, self.info().is_upload)
+        {
+            task.cancel();
         }
         self.remove_temp_file();
         *self.resume_token.lock().unwrap_or_else(|e| e.into_inner()) = None;

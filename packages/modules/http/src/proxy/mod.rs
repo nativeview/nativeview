@@ -137,8 +137,7 @@ impl ProxySelector {
         }
     }
 
-    /// Returns the proxy for `target`, or `None` to connect directly. Loopback targets are never
-    /// proxied.
+    /// Returns the proxy for `target`, or `None` to connect directly.
     ///
     /// `guard` limits how long the desktop may take to answer.
     pub(crate) fn select(
@@ -146,20 +145,37 @@ impl ProxySelector {
         target: &ParsedUrl,
         guard: IoGuard<'_>,
     ) -> Result<Option<ProxyEndpoint>, HttpError> {
-        if is_loopback_name(&target.host) {
-            return Ok(None);
-        }
-        match self {
-            Self::Direct => Ok(None),
-            Self::Manual { endpoint, bypass } => {
-                Ok((!bypass.matches(target)).then(|| endpoint.clone()))
-            }
-            Self::System => match from_environment(target, |name| std::env::var(name).ok()) {
-                Some(choice) => choice,
-                None => from_desktop(target, guard),
-            },
+        match self.route(target)? {
+            Route::Direct => Ok(None),
+            Route::Via(endpoint) => Ok(Some(endpoint)),
+            Route::Automatic => from_desktop(target, guard),
         }
     }
+
+    /// Decides as far as this crate can by itself. Loopback targets are never proxied.
+    pub(crate) fn route(&self, target: &ParsedUrl) -> Result<Route, HttpError> {
+        let route = |endpoint: Option<ProxyEndpoint>| endpoint.map_or(Route::Direct, Route::Via);
+        if is_loopback_name(&target.host) {
+            return Ok(Route::Direct);
+        }
+        match self {
+            Self::Direct => Ok(Route::Direct),
+            Self::Manual { endpoint, bypass } => {
+                Ok(route((!bypass.matches(target)).then(|| endpoint.clone())))
+            }
+            Self::System => from_environment(target, |name| std::env::var(name).ok())
+                .map_or(Ok(Route::Automatic), |choice| choice.map(route)),
+        }
+    }
+}
+
+/// How to reach a target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Route {
+    Direct,
+    Via(ProxyEndpoint),
+    /// As the desktop's proxy settings say.
+    Automatic,
 }
 
 #[cfg(target_os = "linux")]
@@ -318,7 +334,8 @@ impl BypassRule {
     }
 }
 
-fn is_within(host: &str, domain: &str) -> bool {
+/// Whether `host` is `domain` or below it.
+pub(crate) fn is_within(host: &str, domain: &str) -> bool {
     let host = host.trim_end_matches('.').as_bytes();
     let domain = domain.as_bytes();
     let Some(split) = host.len().checked_sub(domain.len()) else {

@@ -6,6 +6,7 @@ mod active;
 mod journal;
 mod restore;
 pub mod resume;
+mod serviced;
 mod worker;
 
 use std::collections::HashMap;
@@ -19,6 +20,7 @@ use nativeview_abi::NvModStatus;
 use crate::cache::store::now_unix_ms;
 use crate::client::HttpClient;
 use crate::framing::is_idempotent_method;
+use crate::platform::service::SessionService;
 use crate::spec::{
     DownloadRequest, HttpBodySource, HttpConflictPolicy, HttpMethod, HttpNetworkConstraints,
     HttpTransferMode, HttpTransferState, ResumeTransferRequest, TransferInfo, TransferStateEvent,
@@ -42,6 +44,8 @@ pub(crate) struct Owner {
     pub client: Arc<HttpClient>,
     /// Present when the session has a background identifier.
     pub journal: Option<Arc<Journal>>,
+    /// Service of the system for background transfers of this session.
+    pub service: Option<SessionService>,
 }
 
 impl Owner {
@@ -70,6 +74,7 @@ fn begin_time(
     owner: &Owner,
     mode: &HttpTransferMode,
     constraints: Option<&HttpNetworkConstraints>,
+    serviced: bool,
 ) -> Result<Option<Duration>, NvModStatus> {
     if constraints.is_some_and(HttpNetworkConstraints::restricts) {
         return Err(NvModStatus::Unsupported);
@@ -77,7 +82,10 @@ fn begin_time(
     let HttpTransferMode::Background(options) = mode else {
         return Ok(None);
     };
-    if owner.journal.is_none() || options.requires_unmetered || options.requires_charging {
+    if owner.journal.is_none()
+        || (options.requires_unmetered && !serviced)
+        || options.requires_charging
+    {
         return Err(NvModStatus::Unsupported);
     }
     Ok(options
@@ -89,6 +97,10 @@ fn begin_time(
 /// Whether sending the request again after an unknown outcome is safe (RFC 9110 §9.2.2).
 fn is_repeatable(method: HttpMethod) -> bool {
     is_idempotent_method(method.as_str())
+}
+
+fn needs_unmetered(mode: &HttpTransferMode) -> bool {
+    matches!(mode, HttpTransferMode::Background(options) if options.requires_unmetered)
 }
 
 fn unix_nanos() -> u64 {
@@ -157,6 +169,7 @@ impl TransferManager {
                 .into_owned(),
             dest_path: req.dest_path.clone(),
             total_bytes: None,
+            service_task: None,
         };
         self.run_download(owner, id, req, token, Origin::New)
     }
@@ -215,7 +228,14 @@ impl TransferManager {
         }
         let on_disk = std::fs::metadata(&token.temp_path).map_or(0, |m| m.len());
         token.bytes_written = token.bytes_written.min(on_disk);
-        let begin = begin_time(&owner, &req.mode, req.constraints.as_ref())?;
+        let service = owner.service.clone().filter(|s| s.carries_download(&req));
+        let begin = begin_time(
+            &owner,
+            &req.mode,
+            req.constraints.as_ref(),
+            service.is_some(),
+        )?;
+        let unmetered_only = needs_unmetered(&req.mode);
         let info = TransferInfo {
             transfer_id: transfer_id.clone(),
             session_id: owner.session_id,
@@ -240,8 +260,11 @@ impl TransferManager {
             info,
             Some(PathBuf::from(&token.temp_path)),
             owner.journal_for(&req.mode),
+            service.as_ref(),
             || Job::Download(req),
         )?;
+        let service_task = token.service_task.take();
+        entry.set_service_task(service_task.clone().filter(|_| service.is_some()));
         if let Some(slot) = &entry.journal {
             slot.record
                 .lock()
@@ -251,10 +274,25 @@ impl TransferManager {
                 token.encode_cbor().ok();
         }
         self.register_transfer(&entry, origin != Origin::New)?;
+        if service.is_none()
+            && let (Some(session), Some(task)) = (&owner.service, service_task)
+            && let Some(task) = session.service.find(&task, false)
+        {
+            // Continues in this process instead, for example because it became a foreground transfer.
+            task.cancel();
+        }
         let client = owner.client;
-        self.spawn(transfer_id, entry, begin, move |entry, report| {
-            download(&client, entry, &plan, token, report)
-        })
+        self.spawn(
+            transfer_id,
+            entry,
+            begin,
+            move |entry, report| match &service {
+                Some(service) => {
+                    serviced::download(service, entry, &plan, unmetered_only, token, report)
+                }
+                None => download(&client, entry, &plan, token, report),
+            },
+        )
     }
 
     pub(crate) fn start_upload(
@@ -262,10 +300,29 @@ impl TransferManager {
         owner: Owner,
         req: UploadRequest,
     ) -> Result<String, NvModStatus> {
+        self.run_upload(owner, req, None)
+    }
+
+    /// `service_task`: the task of the system's service that already carries this upload.
+    fn run_upload(
+        &self,
+        owner: Owner,
+        req: UploadRequest,
+        service_task: Option<String>,
+    ) -> Result<String, NvModStatus> {
         if matches!(req.body, HttpBodySource::Stream) {
             return Err(NvModStatus::InvalidArg);
         }
-        let begin = begin_time(&owner, &req.mode, req.constraints.as_ref())?;
+        let service = owner
+            .service
+            .clone()
+            .filter(|s| s.carries_upload(&req).is_some());
+        let begin = begin_time(
+            &owner,
+            &req.mode,
+            req.constraints.as_ref(),
+            service.is_some(),
+        )?;
         let transfer_id = self.alloc_transfer_id(req.transfer_id.clone(), "ul");
         let info = TransferInfo {
             transfer_id: transfer_id.clone(),
@@ -279,14 +336,28 @@ impl TransferManager {
             status_code: None,
             error_message: None,
         };
-        let entry = self.new_entry(info, None, owner.journal_for(&req.mode), || {
+        let journal = owner.journal_for(&req.mode);
+        let entry = self.new_entry(info, None, journal, service.as_ref(), || {
             Job::Upload(req.clone())
         })?;
+        entry.set_service_task(service_task);
         self.register_transfer(&entry, false)?;
         let client = owner.client;
-        self.spawn(transfer_id, entry, begin, move |entry, report| {
-            upload(&client, entry, req, report)
-        })
+        self.spawn(
+            transfer_id,
+            entry,
+            begin,
+            move |entry, report| match service
+                .as_ref()
+                .and_then(|s| Some((s, s.carries_upload(&req)?)))
+            {
+                Some((service, path)) => {
+                    let unmetered_only = needs_unmetered(&req.mode);
+                    serviced::upload(service, entry, &req, path, unmetered_only, report)
+                }
+                None => upload(&client, entry, req, report),
+            },
+        )
     }
 
     fn new_entry(
@@ -294,6 +365,7 @@ impl TransferManager {
         info: TransferInfo,
         temp_path: Option<PathBuf>,
         journal: Option<Arc<Journal>>,
+        service: Option<&SessionService>,
         job: impl FnOnce() -> Job,
     ) -> Result<Arc<ActiveTransfer>, NvModStatus> {
         let slot = journal
@@ -304,7 +376,7 @@ impl TransferManager {
                 })
             })
             .transpose()?;
-        Ok(self.build_entry(info, temp_path, slot))
+        Ok(self.build_entry(info, temp_path, slot, service))
     }
 
     fn build_entry(
@@ -312,6 +384,7 @@ impl TransferManager {
         info: TransferInfo,
         temp_path: Option<PathBuf>,
         journal: Option<JournalSlot>,
+        service: Option<&SessionService>,
     ) -> Arc<ActiveTransfer> {
         Arc::new(ActiveTransfer {
             info: Mutex::new(info),
@@ -325,6 +398,8 @@ impl TransferManager {
             cv: Condvar::new(),
             created_seq: self.created_seq.fetch_add(1, Ordering::Relaxed),
             journal,
+            service: service.map(|session| Arc::clone(&session.service)),
+            service_task: Mutex::new(None),
         })
     }
 
