@@ -157,18 +157,16 @@ nv cache pull            # runs `kache sync --pull --workspace --allow-partial` 
 NV_SDK_CDN_URL="https://cache.example.com/sdk" nv sdk install
 ```
 
-## Landing & verification
+## Finishing & verification
 
-There is no pre-land gate. Commit, then land and test only what you changed:
+`AGENTS.md` (*Workflow*) says how work gets onto `main`: plain git, no landing tool. Before the merge, run only the tests of what you changed, once. The full suite runs on GitHub for pull requests and release tags (`ci.yml`); at night only benchmarks, the docs site, and the placement tables. **Nothing tests `main` as a whole after a merge**: a red there is found by whoever meets it, and is fixed forward.
 
-1. `land` (agents with the harness tool; otherwise `node ~/.pi/agent/harness/current/extensions/land/cli.ts land`) rebases onto `origin/main` and pushes (`.pi/land.json`: `mode: push`). Seconds, no tests.
-2. `test_changed` (or `cli.ts test-changed`; `--dry-run` lists the commands) runs the commands the `.pi/land.json` rules map your changed paths to (committed, staged, unstaged and untracked since the merge base). Fix failures forward with a new commit and land it; never revert, never run the whole suite.
-3. The full suite runs on `main` via the land verifier (after each landing, the full gate nightly / when idle; it sends a red to the thread that landed it), while GitHub Actions runs on pull requests, release tags, and nightly schedules (zero workflows trigger on every push to `main`). It covers what the rules leave out (other platforms' suites for shared inputs, the scaffold roundtrip for unrelated changes).
+This table says which suite covers which paths. Pick the smallest one that can fail because of your change; `check-all.sh --only <id>` runs a single suite.
 
-| Changed paths | `test_changed` runs |
+| Changed paths | Covered by |
 | :--- | :--- |
 | Rust sources / manifests | `scripts/test-affected.sh --files {files}`: nextest + doctests over the owning packages, what depends on them through normal / build edges (dev-dependents: their tests only) and the packages reading the files (`nv-repo affected`; an unowned, unread file such as `rust-toolchain.toml` selects every package) |
-| `Cargo.lock`, any `Cargo.toml` | + `scripts/cargo-affected.sh … -- check` and `-- clippy` over the same selection. `nv-repo affected` compares the Cargo files with the merge base (`--base` / `$LAND_BASE`): changed lock packages and what reaches them; a member manifest changed only in `dev-dependencies` / test targets selects that member alone; a root `[patch]` / `[profile]` / `workspace.lints` / `workspace.package` change, or no known base (the verifier), selects every package |
+| `Cargo.lock`, any `Cargo.toml` | + `scripts/cargo-affected.sh … -- check` and `-- clippy` over the same selection. `nv-repo affected` compares the Cargo files with the merge base (`--base`): changed lock packages and what reaches them; a member manifest changed only in `dev-dependencies` / test targets selects that member alone; a root `[patch]` / `[profile]` / `workspace.lints` / `workspace.package` change, or no known base, selects every package |
 | `packages/core/**` Rust | + `cargo check --workspace --all-targets` (dependents still compile) |
 | any source tree (`packages`, `hosts`, `examples`, `cxx`, `lints`, `scripts`, …) | arch invariants via nextest (minus the scaffold roundtrip) |
 | `packages/core/{abi,codegen,tables}`, `spec.rs`, xtask | `cargo xtask codegen abi` + `--check`, `cargo xtask codegen specs` + `--check`, host-cxx / host-ts runtimes (`abi`: release clamp + 32-bit layouts) |
@@ -180,11 +178,11 @@ There is no pre-land gate. Commit, then land and test only what you changed:
 | `docs/content/**` | `cargo xtask docs-site check`; other docs: nothing |
 | `.cargo/**`, `rust-toolchain.toml`, `clippy.toml` (`everything`) | workspace Clippy (the Rust rule tests every package); `Cargo.lock` / `deny.toml`: `cargo deny check` |
 
-A suite gaining an input outside its globs needs a rule update; `packages/tools/repo-tools/tests/suite/check_scripts.rs` checks that every `--only` id of a rule exists and every script it names is present.
+A suite gaining an input outside these paths needs a new entry here.
 
 ### The full suite (`scripts/check-all.sh`)
 
-`./scripts/check-all.sh` runs every suite the machine has a toolchain for (30+ min); `--only <id,…>` runs a subset (ids: `SUITE_IDS` in `scripts/check-select.sh`; an unknown id exits 2 before anything builds). ABI codegen always runs first: later suites read its gitignored outputs. `NV_HOST_RUNTIMES_OPTIONAL=1` (set by `.pi/land.json`) skips a host runtime whose toolchain is missing instead of failing it.
+`./scripts/check-all.sh` runs every suite the machine has a toolchain for (30+ min); `--only <id,…>` runs a subset (ids: `SUITE_IDS` in `scripts/check-select.sh`; an unknown id exits 2 before anything builds). ABI codegen always runs first: later suites read its gitignored outputs. `NV_HOST_RUNTIMES_OPTIONAL=1` skips a host runtime whose toolchain is missing instead of failing it.
 
 - **Background lane:** suites that never build with cargo (ast-grep, cargo-deny, hakari, host-ts) run concurrently with the cargo lane; cargo stages stay sequential (they serialize on the target-dir lock, and one build at a time bounds memory).
 - **Persistent build dirs:** CMake / SwiftPM outputs live in `target/nv-check-build/` (Ninja + ccache); a second run in the same worktree builds in a temp dir (an `flock` on fd 9 of `target/nv-check-build.flock` via `nv-repo lock-fd`, which the kernel drops however the run ends). INT / TERM stop the running suite's whole process tree (cargo, rustc, ninja).
