@@ -30,7 +30,9 @@ struct SceneFixture {
   std::vector<NvLayoutRect> rects{{0.f, 0.f, 1.f, 1.f}, {1.f, 1.f, 2.f, 2.f}, {2.f, 2.f, 3.f, 3.f}};
   /// Scene facts; `view()` binds them (mutable: binding fills the entry table).
   mutable nv::host::SceneFactsTable facts{.top_layer_states = std::vector<uint8_t>(3, NV_TOP_LAYER_STATE_NONE),
-                                           .box_kinds = std::vector<uint8_t>(3, NV_BOX_KIND_BOX)};
+                                           .box_kinds = std::vector<uint8_t>(3, NV_BOX_KIND_BOX),
+                                           .focusable = {},
+                                           .layout_direction = {}};
   std::string_view text = "h\xC3\xA9" "\xF0\x9F\x9A\x80";  // "hé" + rocket
   std::vector<uint32_t> children{2u, 3u};
   std::vector<uint32_t> dirty{0u, 2u};

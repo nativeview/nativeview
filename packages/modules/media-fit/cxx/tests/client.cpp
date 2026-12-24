@@ -29,7 +29,7 @@ void require(bool cond, const char* msg) {
   }
 }
 
-bool near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
+bool is_near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
 
 std::filesystem::path find_repo_root() {
   std::error_code ec;
@@ -122,7 +122,7 @@ int main() {
   auto cover = client.compute_placement(0.0f, 0.0f, 100.0f, 100.0f, 200.0f, 100.0f,
                                         plain_framing(nv::hybrid::ImageFit::Cover));
   require(cover.has_value() && cover->has_value(), "cover placement");
-  require(near((*cover)->srcX, 50.0f) && near((*cover)->srcW, 100.0f) && near((*cover)->dstW, 100.0f),
+  require(is_near((*cover)->srcX, 50.0f) && is_near((*cover)->srcW, 100.0f) && is_near((*cover)->dstW, 100.0f),
           "cover geometry");
 
   // 2. ViewBox crop + ObjectPosition::TOP
@@ -132,8 +132,8 @@ int main() {
   crop.viewBox = nv::hybrid::ViewBox{0.0f, 0.0f, 0.5f, 0.5f};
   auto cropped = client.compute_placement(0.0f, 0.0f, 100.0f, 100.0f, 200.0f, 100.0f, crop);
   require(cropped.has_value() && cropped->has_value(), "cropped placement");
-  require(near((*cropped)->srcW, 100.0f) && near((*cropped)->srcH, 50.0f) &&
-              near((*cropped)->dstY, 0.0f) && near((*cropped)->dstH, 50.0f),
+  require(is_near((*cropped)->srcW, 100.0f) && is_near((*cropped)->srcH, 50.0f) &&
+              is_near((*cropped)->dstY, 0.0f) && is_near((*cropped)->dstH, 50.0f),
           "cropped geometry");
 
   // Invalid dimensions return nullopt
@@ -145,7 +145,7 @@ int main() {
   auto scaled = client.compute_placement_scaled(0.0f, 0.0f, 100.0f, 100.0f, 400u, 200u, 200u, 100u,
                                                 plain_framing(nv::hybrid::ImageFit::Cover));
   require(scaled.has_value() && scaled->has_value(), "scaled placement");
-  require(near((*scaled)->srcX, 50.0f) && near((*scaled)->srcW, 100.0f), "scaled geometry");
+  require(is_near((*scaled)->srcX, 50.0f) && is_near((*scaled)->srcW, 100.0f), "scaled geometry");
 
   // 4. compute_scaled_dimensions
   auto dims = client.compute_scaled_dimensions(4000u, 2000u, 512u);

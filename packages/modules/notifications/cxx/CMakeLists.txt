@@ -103,4 +103,6 @@ if(APPLE)
 endif()
 
 # Linux core state-model, GVariant, and private-bus tests (`linux/tests/`).
-add_subdirectory(../linux/tests linux-tests)
+if(NOT WIN32)
+  add_subdirectory(../linux/tests linux-tests)
+endif()

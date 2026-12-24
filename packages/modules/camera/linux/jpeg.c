@@ -246,7 +246,7 @@ static void build_huff_table(
       codes[sym] = code++;
       lens[sym] = len;
     }
-    code <<= 1u;
+    code = (uint16_t)(code << 1u);
   }
 }
 

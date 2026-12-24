@@ -31,7 +31,7 @@ class ShaderRenderer final {
 
   void clear() noexcept {
 #if defined(_WIN32)
-    hlsl_renderer_.clear();
+    hlsl_renderer_.reset();
     scratch_bgra_.clear();
 #endif
   }

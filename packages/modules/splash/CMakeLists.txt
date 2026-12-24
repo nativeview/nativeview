@@ -34,9 +34,12 @@ endif()
 if(PROJECT_IS_TOP_LEVEL)
   enable_testing()
   nv_add_module_test(nv_splash_state_machine_test SOURCES cxx/tests/state_machine.cpp LIBS nv::splash_cxx)
-  # Both desktop providers keep their state in portable code, so one test drives them on every OS.
-  nv_add_module_test(nv_splash_hosts_test
-    SOURCES cxx/tests/hosts.cpp linux/core.c linux/Host.cpp windows/core.c windows/Host.cpp
-    LIBS nv::splash_cxx)
-  target_include_directories(nv_splash_hosts_test PRIVATE linux/include windows/include)
+  # Both desktop providers keep their state in portable code, so one test drives them wherever
+  # there are POSIX threads, which the Linux provider locks with.
+  if(NOT MSVC)
+    nv_add_module_test(nv_splash_hosts_test
+      SOURCES cxx/tests/hosts.cpp linux/core.c linux/Host.cpp windows/core.c windows/Host.cpp
+      LIBS nv::splash_cxx)
+    target_include_directories(nv_splash_hosts_test PRIVATE linux/include windows/include)
+  endif()
 endif()
