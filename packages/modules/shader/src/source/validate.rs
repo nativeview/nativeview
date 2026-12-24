@@ -2,6 +2,8 @@
 
 use core::fmt;
 
+use nativeview_codec::read_u32_at;
+
 use super::{
     MAX_SHADER_SOURCE_BYTES, MAX_SHADER_SPIRV_BYTES, SHADER_SPIRV_MAGIC, SHADER_SPIRV_MIN_WORDS,
     ShaderLanguage,
@@ -158,13 +160,10 @@ pub const fn validate_spirv_bytes(bytes: &[u8]) -> Result<(), ShaderValidationEr
     if bytes.len() < SHADER_SPIRV_MIN_WORDS * 4 {
         return Err(ShaderValidationError::InvalidSpirv);
     }
-    let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    let bound = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
-    let schema = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
-    if magic != SHADER_SPIRV_MAGIC || bound == 0 || schema != 0 {
-        return Err(ShaderValidationError::InvalidSpirv);
+    match (read_u32_at(bytes, 0), read_u32_at(bytes, 12), read_u32_at(bytes, 16)) {
+        (Some(SHADER_SPIRV_MAGIC), Some(1..), Some(0)) => Ok(()),
+        _ => Err(ShaderValidationError::InvalidSpirv),
     }
-    Ok(())
 }
 
 /// Validates a custom shader source string for basic safety, size bounds, balanced delimiters

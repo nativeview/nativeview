@@ -58,15 +58,15 @@ pub(super) fn start_rpc(
     let _ = w.put_str(url);
     match bearer_token {
         Some(tok) if !tok.is_empty() => {
-            let _ = w.put_u8(1);
+            w.write_u8(1);
             let _ = w.put_str(tok);
         }
         _ => {
-            let _ = w.put_u8(0);
+            w.write_u8(0);
         }
     }
     let _ = w.put_bytes(body);
-    let _ = w.put_u32(timeout_ms);
+    w.write_u32(timeout_ms);
 
     INFLIGHT.with(|slot| {
         slot.borrow_mut().insert(request_id, Box::new(on_done));

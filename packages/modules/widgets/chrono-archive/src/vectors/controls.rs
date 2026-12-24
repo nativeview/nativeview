@@ -252,11 +252,8 @@ pub fn compile_image_node(
 ) -> Option<DlItem> {
     let row = scene.words_of::<Image>(idx)?;
     let raw = scene.read_resource_bytes(row, Image::SRC)?;
-    if raw.len() < 8 {
-        return None;
-    }
-    let tag = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-    let byte_len = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]) as usize;
+    let tag = nativeview_codec::read_u32_at(raw, 0)?;
+    let byte_len = nativeview_codec::read_u32_at(raw, 4)? as usize;
     if tag != 1 || 8 + byte_len > raw.len() {
         return None;
     }

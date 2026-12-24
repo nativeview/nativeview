@@ -3,7 +3,9 @@
 use std::borrow::Cow;
 
 use nativeview_abi::NvModStatus;
-use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
+use nativeview_codec::{
+    read_u32_at, ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES,
+};
 use nativeview_http::{
     parse_url, HttpBodySource, HttpMultipartSource, HttpRedirectPolicy, HttpRequest,
     MAX_BEACON_BYTES, NV_MOD_HTTP_METHOD_ACK_BACKGROUND_SESSION,
@@ -23,7 +25,6 @@ use nativeview_http::{
 use crate::manifest::parse::canonical_origin_from_parsed;
 use crate::sanitize::{check_host_ssrf, is_loopback_host, starts_with_ascii_ci};
 
-use super::events::read_u32_head;
 use super::store::Capability;
 use super::{OriginPolicyProxy, PostReplyAction, ProxyAction};
 
@@ -119,7 +120,7 @@ impl OriginPolicyProxy {
                 }
             }
             3 => {
-                let Some(sid) = read_u32_head(req) else {
+                let Some(sid) = read_u32_at(req, 0) else {
                     return ProxyAction::Deny(NvModStatus::Codec);
                 };
                 if !self.owns_webview_session(sid) {
@@ -184,7 +185,7 @@ impl OriginPolicyProxy {
             // cross-origin JavaScript injection after client-side redirects/navigations.
             14 => ProxyAction::Deny(NvModStatus::PermissionDenied),
             6..=13 => {
-                let Some(sid) = read_u32_head(req) else {
+                let Some(sid) = read_u32_at(req, 0) else {
                     return ProxyAction::Deny(NvModStatus::Codec);
                 };
                 if !self.owns_webview_session(sid) {

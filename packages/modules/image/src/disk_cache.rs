@@ -243,8 +243,8 @@ fn decode_entry(raw: &[u8], expected_uri: &str, max_payload_bytes: usize) -> Opt
     if raw.len() < header_len || &raw[..DISK_MAGIC.len()] != DISK_MAGIC {
         return None;
     }
-    let uri_len = u32::from_le_bytes(raw[8..12].try_into().ok()?) as usize;
-    let mime_len = u32::from_le_bytes(raw[12..16].try_into().ok()?) as usize;
+    let uri_len = nativeview_codec::read_u32_at(raw, 8)? as usize;
+    let mime_len = nativeview_codec::read_u32_at(raw, 12)? as usize;
     let payload_start = header_len.checked_add(uri_len)?.checked_add(mime_len)?;
     if payload_start >= raw.len() {
         return None;

@@ -5,6 +5,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::XChaCha20Poly1305;
 use hkdf::Hkdf;
+use nativeview_codec::read_u32_at;
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
@@ -230,9 +231,11 @@ pub fn open_portable(
     }
     validate_magic_and_version(envelope, KIND_PORTABLE_ARGON2ID)?;
     let header = &envelope[..PORTABLE_HEADER_LEN];
-    let m_cost_kib = u32::from_le_bytes([header[6], header[7], header[8], header[9]]);
-    let t_cost = u32::from_le_bytes([header[10], header[11], header[12], header[13]]);
-    let p_cost = u32::from_le_bytes([header[14], header[15], header[16], header[17]]);
+    let (Some(m_cost_kib), Some(t_cost), Some(p_cost)) =
+        (read_u32_at(header, 6), read_u32_at(header, 10), read_u32_at(header, 14))
+    else {
+        return Err(VaultError::InvalidEnvelope("portable envelope too short".to_owned()));
+    };
     let params = KdfParams {
         m_cost_kib,
         t_cost,

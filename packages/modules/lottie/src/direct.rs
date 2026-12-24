@@ -2,6 +2,7 @@
 //! callers onto `nativeview-lottie`'s zero-`serde_json` Lottie JSON compiler and validator.
 
 use nativeview_abi::NvModStatus;
+use nativeview_codec::words_from_le_bytes;
 use nativeview_store::words_as_le_bytes;
 
 use crate::format::{LottieAsset, LottieAssetView, validate_lottie_words};
@@ -10,18 +11,6 @@ use crate::spec::{LottieAssetInfo, LottieHybrid};
 /// Zero-sized stateless Direct-FFI implementation of [`LottieHybrid`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DirectLottieEngine;
-
-#[inline]
-fn decode_le_words(bytes: &[u8]) -> Option<Vec<u32>> {
-    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
-        return None;
-    }
-    let mut words = Vec::with_capacity(bytes.len() / 4);
-    for chunk in bytes.chunks_exact(4) {
-        words.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-    }
-    Some(words)
-}
 
 impl LottieHybrid for DirectLottieEngine {
     fn parse_json(json: &str) -> Result<Vec<u8>, NvModStatus> {
@@ -36,7 +25,7 @@ impl LottieHybrid for DirectLottieEngine {
     }
 
     fn inspect_asset(asset_bytes: &[u8]) -> Result<LottieAssetInfo, NvModStatus> {
-        let words = decode_le_words(asset_bytes).ok_or(NvModStatus::Codec)?;
+        let words = words_from_le_bytes(asset_bytes).ok_or(NvModStatus::Codec)?;
         if !validate_lottie_words(&words) {
             return Err(NvModStatus::Codec);
         }
@@ -58,6 +47,6 @@ impl LottieHybrid for DirectLottieEngine {
     }
 
     fn validate_asset(asset_bytes: &[u8]) -> bool {
-        decode_le_words(asset_bytes).is_some_and(|words| validate_lottie_words(&words))
+        words_from_le_bytes(asset_bytes).is_some_and(|words| validate_lottie_words(&words))
     }
 }

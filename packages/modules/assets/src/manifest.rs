@@ -595,13 +595,11 @@ fn encode_url_rel_path(out: &mut String, rel_path: &str) {
 }
 
 fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32, AssetManifestError> {
-    let s = bytes.get(offset..offset + 4).ok_or(AssetManifestError::Truncated)?;
-    Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    nativeview_codec::read_u32_at(bytes, offset).ok_or(AssetManifestError::Truncated)
 }
 
 fn read_u64_le(bytes: &[u8], offset: usize) -> Result<u64, AssetManifestError> {
-    let s = bytes.get(offset..offset + 8).ok_or(AssetManifestError::Truncated)?;
-    Ok(u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
+    nativeview_codec::read_u64_at(bytes, offset).ok_or(AssetManifestError::Truncated)
 }
 
 impl From<AssetManifestError> for AssetError {

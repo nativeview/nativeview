@@ -72,8 +72,8 @@ rule:
 id: rust-no-private-slice-byte-readers
 language: rust
 severity: error
-message: "Direct `from_le_bytes` binary decoding outside Tier-1/ABI allowlisted crates is banned; use `nativeview_codec::ByteReader`."
-note: "[stage: Post1B1D] Flags all hand-rolled `from_le_bytes` calls (free fns, `pub fn`, methods, closures, signed/float types) outside the explicit Tier-1/ABI/wire allowlist."
+message: "Direct `from_le_bytes` decoding of a byte slice outside Tier-1/ABI allowlisted crates is banned; use `nativeview_codec::ByteReader` or `nativeview_codec::read_u32_at`."
+note: "[stage: Post1B1D] Flags every number `from_le_bytes` whose bytes are picked out of a slice (free fns, `pub fn`, methods, closures, signed/float types) outside the explicit Tier-1/ABI/wire allowlist. Converting an array that already exists (`len_buf`, `*chunk`, `*b\"NVIP\"`, `[c.r, c.g, c.b, c.a]`) reads nothing and has no bounds to get wrong."
 files:
   - "packages/**/*.rs"
 ignores:
@@ -100,8 +100,29 @@ rule:
   regex: '^from_le_bytes$'
   inside:
     kind: scoped_identifier
-  not:
-    matches: rust-in-test-code
+    has:
+      field: path
+      regex: '^(?:[ui](?:16|32|64|128|size)|f(?:32|64))$'
+  all:
+    - not:
+        matches: rust-in-test-code
+    - not:
+        inside:
+          kind: scoped_identifier
+          inside:
+            kind: call_expression
+            has:
+              field: arguments
+              has:
+                any:
+                  - kind: identifier
+                  - kind: unary_expression
+                    regex: '^\*(?:\w+|b".*")$'
+                  - kind: array_expression
+                    not:
+                      has:
+                        stopBy: end
+                        kind: index_expression
 ---
 id: rust-no-swallowed-codec-write
 language: rust

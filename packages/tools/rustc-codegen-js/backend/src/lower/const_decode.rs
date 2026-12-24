@@ -1,6 +1,7 @@
 //! Link-time decoding of static `IrConst::RawAlloc` byte buffers into Object-model JS values.
 
 use base64::Engine as _;
+use nativeview_codec::read_u32_at;
 
 use crate::ir::types::{EnumByteLayout, ScalarKind};
 use crate::ir::{TypeId, TypeKind, TypeTable};
@@ -50,13 +51,11 @@ pub(super) fn decode_const_bytes(
                 return match &reloc.target {
                     crate::ir::body::IrRelocTarget::Fn(name) => Some(jsast::id(name.as_str())),
                     crate::ir::body::IrRelocTarget::Static(name) => {
-                        let addend = u32::from_le_bytes(bytes[offset..offset + 4].try_into().ok()?);
+                        let addend = read_u32_at(bytes, offset)?;
                         let p_info = types.get(*pointee);
                         match p_info.map(|i| &i.kind) {
                             Some(TypeKind::Slice(elem)) if size >= 8 => {
-                                let len = u32::from_le_bytes(
-                                    bytes[offset + 4..offset + 8].try_into().ok()?,
-                                );
+                                let len = read_u32_at(bytes, offset + 4)?;
                                 let kind = super::operand::scalar_slot_kind(types, *elem);
                                 let mut args =
                                     vec![jsast::id(name.as_str()), jsast::num(f64::from(len))];
@@ -74,9 +73,7 @@ pub(super) fn decode_const_bytes(
                                 Some(jsast::rt_call("slice", args))
                             }
                             Some(TypeKind::Str) if size >= 8 => {
-                                let len = u32::from_le_bytes(
-                                    bytes[offset + 4..offset + 8].try_into().ok()?,
-                                );
+                                let len = read_u32_at(bytes, offset + 4)?;
                                 Some(jsast::rt_call(
                                     "bytes_str",
                                     vec![
@@ -97,21 +94,17 @@ pub(super) fn decode_const_bytes(
                         relocs: inner_relocs,
                     } => {
                         let addend =
-                            u32::from_le_bytes(bytes[offset..offset + 4].try_into().ok()?) as usize;
+                            read_u32_at(bytes, offset)? as usize;
                         let p_info = types.get(*pointee)?;
                         match &p_info.kind {
                             TypeKind::Str if size >= 8 => {
-                                let len = u32::from_le_bytes(
-                                    bytes[offset + 4..offset + 8].try_into().ok()?,
-                                ) as usize;
+                                let len = read_u32_at(bytes, offset + 4)? as usize;
                                 let end = addend.checked_add(len)?;
                                 let s = std::str::from_utf8(inner_bytes.get(addend..end)?).ok()?;
                                 Some(jsast::string(s))
                             }
                             TypeKind::Slice(elem) if size >= 8 => {
-                                let len = u32::from_le_bytes(
-                                    bytes[offset + 4..offset + 8].try_into().ok()?,
-                                ) as usize;
+                                let len = read_u32_at(bytes, offset + 4)? as usize;
                                 let buf_expr = if len > 64
                                     && matches!(
                                         types.get(*elem).map(|i| &i.kind),
@@ -169,7 +162,7 @@ pub(super) fn decode_const_bytes(
                 };
             }
             if size >= 8 {
-                let len = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().ok()?);
+                let len = read_u32_at(bytes, offset + 4)?;
                 if len == 0 {
                     match types.get(*pointee).map(|i| &i.kind) {
                         Some(TypeKind::Str) => return Some(jsast::string("")),
@@ -184,7 +177,7 @@ pub(super) fn decode_const_bytes(
                     }
                 }
             }
-            let addr = u32::from_le_bytes(bytes[offset..offset + 4].try_into().ok()?);
+            let addr = read_u32_at(bytes, offset)?;
             Some(jsast::num(f64::from(addr)))
         }
         TypeKind::Struct { fields, transparent_field: Some(idx), .. }

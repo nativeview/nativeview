@@ -386,12 +386,8 @@ impl ChronoArchiveCompiler<'_> {
             let payload_str = scene
                 .read_resource_bytes(wa, WidgetAction::PAYLOAD)
                 .and_then(|raw| {
-                    if raw.len() >= 4 {
-                        let blen = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
-                        raw.get(4..4 + blen).and_then(|s| core::str::from_utf8(s).ok())
-                    } else {
-                        None
-                    }
+                    // Padding to a whole word may follow the string.
+                    nativeview_codec::ByteReader::new(raw).read_str(raw.len()).ok()
                 })
                 .unwrap_or("")
                 .to_owned();

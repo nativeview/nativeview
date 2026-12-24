@@ -1,5 +1,7 @@
 //! Operand, constant, and type-layout/masking helpers for the link-time hybrid lowerer.
 
+use nativeview_codec::read_u32_at;
+
 use crate::classify::ByteSet;
 use crate::ir::body::*;
 use crate::ir::types::{EnumJsRepr, ScalarKind};
@@ -134,9 +136,8 @@ pub(super) fn lower_const_standalone(
                                 inner_relocs,
                                 lin_statics.as_deref_mut(),
                             );
-                            let addend =
-                                u32::from_le_bytes(bytes[0..4].try_into().unwrap_or([0; 4]));
-                            let len = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or([0; 4]));
+                            let addend = read_u32_at(bytes, 0).unwrap_or(0);
+                            let len = read_u32_at(bytes, 4).unwrap_or(0);
                             let off = super::mem::addr_offset(base, addend);
                             return jsast::object_of(vec![
                                 ("buf", jsast::member(jsast::id("__rt"), "U8")),
@@ -145,9 +146,8 @@ pub(super) fn lower_const_standalone(
                             ]);
                         }
                         IrRelocTarget::Static(name) => {
-                            let addend =
-                                u32::from_le_bytes(bytes[0..4].try_into().unwrap_or([0; 4]));
-                            let len = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or([0; 4]));
+                            let addend = read_u32_at(bytes, 0).unwrap_or(0);
+                            let len = read_u32_at(bytes, 4).unwrap_or(0);
                             let kind = scalar_slot_kind(types, *elem);
                             let mut args =
                                 vec![jsast::id(name.as_str()), jsast::num(f64::from(len))];
@@ -180,9 +180,7 @@ pub(super) fn lower_const_standalone(
                     && bytes.len() == 4
                     && pointee_info.is_some_and(|p| p.is_sized && p.size != 4)
                 {
-                    return jsast::num(f64::from(u32::from_le_bytes(
-                        bytes[..4].try_into().unwrap_or([0; 4]),
-                    )));
+                    return jsast::num(f64::from(read_u32_at(bytes, 0).unwrap_or(0)));
                 }
                 let is_byte_pointee = byte_set.contains(*pointee)
                     || matches!(

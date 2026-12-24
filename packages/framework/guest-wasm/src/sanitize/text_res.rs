@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 
 use nativeview_abi::Key64;
+use nativeview_codec::read_u32_at;
 use nativeview_store::wire::{pad4_checked, Op, WireError, HEADER_WORDS};
 use nativeview_store::{FlatResource, NvTable, RowPatch, RowPatchView, TextRes, ValidatedWords, MAX_TEXT_RES_BYTES};
 use nativeview_tables::rules::StyleRules;
@@ -21,13 +22,10 @@ impl Nv02Sanitizer {
         kind: Key64,
         blob: &[u8],
     ) -> Result<Option<Vec<u8>>, SanitizeError> {
-        if blob.len() < 4 {
-            return Err(SanitizeError::MalformedResource {
-                kind: kind.0,
-                reason: "TextRes blob shorter than 1 word",
-            });
-        }
-        let byte_len = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
+        let byte_len = read_u32_at(blob, 0).ok_or(SanitizeError::MalformedResource {
+            kind: kind.0,
+            reason: "TextRes blob shorter than 1 word",
+        })? as usize;
         if byte_len > MAX_TEXT_RES_BYTES {
             return Err(SanitizeError::MalformedResource {
                 kind: kind.0,

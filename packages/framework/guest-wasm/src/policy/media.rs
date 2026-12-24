@@ -6,13 +6,14 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use nativeview_abi::NvModStatus;
-use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
+use nativeview_codec::{
+    read_u32_at, ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES,
+};
 
 use crate::sanitize::{
     percent_decode_strict, starts_with_ascii_ci, validate_asset_rel, validate_http_or_https,
 };
 
-use super::events::read_u32_head;
 use super::web_net::is_allowed_linking_url;
 use super::{OriginPolicyProxy, PostReplyAction, ProxyAction};
 
@@ -82,7 +83,7 @@ impl OriginPolicyProxy {
                 }
             }
             3 => {
-                let Some(sid) = read_u32_head(req) else {
+                let Some(sid) = read_u32_at(req, 0) else {
                     return ProxyAction::Deny(NvModStatus::Codec);
                 };
                 if !self.owns_video_session(sid) {
@@ -129,7 +130,7 @@ impl OriginPolicyProxy {
                 }
             }
             5..=14 => {
-                let Some(sid) = read_u32_head(req) else {
+                let Some(sid) = read_u32_at(req, 0) else {
                     return ProxyAction::Deny(NvModStatus::Codec);
                 };
                 if !self.owns_video_session(sid) {
@@ -229,7 +230,7 @@ impl OriginPolicyProxy {
                 }
             }
             5 | 6 => {
-                let Some(pid) = read_u32_head(req) else {
+                let Some(pid) = read_u32_at(req, 0) else {
                     return ProxyAction::Deny(NvModStatus::Codec);
                 };
                 if !self.owns_media_picker(pid) {
@@ -241,7 +242,7 @@ impl OriginPolicyProxy {
                 }
             }
             7 => {
-                let Some(pid) = read_u32_head(req) else {
+                let Some(pid) = read_u32_at(req, 0) else {
                     return ProxyAction::Deny(NvModStatus::Codec);
                 };
                 if !self.owns_media_picker(pid) {

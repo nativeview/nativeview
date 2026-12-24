@@ -7882,6 +7882,7 @@ name = "nativeview-rustc-codegen-js"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "nativeview-codec",
  "nativeview-hash",
  "nativeview-structurizer",
  "nativeview-workspace-hack",
@@ -8085,6 +8086,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-codec",
  "nativeview-engine",
  "nativeview-hash",
  "nativeview-reactive",
@@ -9720,6 +9722,7 @@ dependencies = [
  "brotli-decompressor",
  "flate2",
  "nativeview-abi",
+ "nativeview-codec",
  "nativeview-hash",
  "nativeview-web-delivery",
  "nativeview-workspace-hack",

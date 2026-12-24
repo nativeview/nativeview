@@ -43,6 +43,7 @@ base64 = { workspace = true, optional = true }
 brotli = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
 nativeview-hash = { workspace = true, optional = true, features = ["sha256"] }
 nativeview-web-delivery = { workspace = true, optional = true }
 oxc = { workspace = true, optional = true, features = ["ast_visit", "minifier", "semantic"] }

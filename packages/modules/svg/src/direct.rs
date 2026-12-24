@@ -2,6 +2,7 @@
 //! callers onto `nativeview-svg`'s SVG markup compiler and flat `nv.res.svg_picture` validator.
 
 use nativeview_abi::NvModStatus;
+use nativeview_codec::words_from_le_bytes;
 #[cfg(feature = "markup")]
 use nativeview_store::{words_as_le_bytes, FlatResource};
 
@@ -13,18 +14,6 @@ use crate::SvgPicture;
 /// Zero-sized stateless Direct-FFI implementation of [`SvgHybrid`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DirectSvgEngine;
-
-#[inline]
-fn decode_le_words(bytes: &[u8]) -> Option<Vec<u32>> {
-    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
-        return None;
-    }
-    let mut words = Vec::with_capacity(bytes.len() / 4);
-    for chunk in bytes.chunks_exact(4) {
-        words.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-    }
-    Some(words)
-}
 
 impl SvgHybrid for DirectSvgEngine {
     fn parse_markup(markup: &str) -> Result<Vec<u8>, NvModStatus> {
@@ -50,7 +39,7 @@ impl SvgHybrid for DirectSvgEngine {
     }
 
     fn inspect_picture(picture_bytes: &[u8]) -> Result<SvgPictureInfo, NvModStatus> {
-        let words = decode_le_words(picture_bytes).ok_or(NvModStatus::Codec)?;
+        let words = words_from_le_bytes(picture_bytes).ok_or(NvModStatus::Codec)?;
         let meta = validate_svg_words_const(&words).ok_or(NvModStatus::Codec)?;
         Ok(SvgPictureInfo {
             view_box_x: meta.view_box.0,
@@ -65,6 +54,6 @@ impl SvgHybrid for DirectSvgEngine {
     }
 
     fn validate_picture(picture_bytes: &[u8]) -> bool {
-        decode_le_words(picture_bytes).is_some_and(|words| validate_svg_words_const(&words).is_some())
+        words_from_le_bytes(picture_bytes).is_some_and(|words| validate_svg_words_const(&words).is_some())
     }
 }

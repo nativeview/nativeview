@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use nativeview_codec::{read_u32_at, read_u64_at};
 use nativeview_hash::xxh64;
 
 use crate::error::ChronoError;
@@ -116,18 +117,12 @@ impl<'a> FileArchiveReader<'a> {
             return Err(ChronoError::Truncated("file shorter than header + trailer"));
         }
         let trailer_start = data.len() - TRAILER_BYTES;
-        let count = u32::from_le_bytes([
-            data[trailer_start],
-            data[trailer_start + 1],
-            data[trailer_start + 2],
-            data[trailer_start + 3],
-        ]) as usize;
-        let magic = u32::from_le_bytes([
-            data[trailer_start + 4],
-            data[trailer_start + 5],
-            data[trailer_start + 6],
-            data[trailer_start + 7],
-        ]);
+        let (Some(count), Some(magic)) =
+            (read_u32_at(data, trailer_start), read_u32_at(data, trailer_start + 4))
+        else {
+            return Err(ChronoError::Truncated("file shorter than header + trailer"));
+        };
+        let count = count as usize;
         if magic != CHRONO_ARCHIVE_MAGIC {
             return Err(ChronoError::InvalidMagic(magic));
         }
@@ -141,12 +136,10 @@ impl<'a> FileArchiveReader<'a> {
         let mut entries = Vec::with_capacity(count);
         for index in 0..count {
             let p = toc_start + index * TOC_ENTRY_BYTES;
-            let mut off_bytes = [0u8; 8];
-            let mut len_bytes = [0u8; 8];
-            off_bytes.copy_from_slice(&data[p..p + 8]);
-            len_bytes.copy_from_slice(&data[p + 8..p + 16]);
-            let offset = u64::from_le_bytes(off_bytes);
-            let length = u64::from_le_bytes(len_bytes);
+            let (Some(offset), Some(length)) = (read_u64_at(data, p), read_u64_at(data, p + 8))
+            else {
+                return Err(ChronoError::Truncated("TOC exceeds file bounds"));
+            };
             let end = offset
                 .checked_add(length)
                 .ok_or(ChronoError::InvalidTocEntry { index, offset, length })?;

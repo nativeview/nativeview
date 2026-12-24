@@ -7,6 +7,8 @@
 use std::io::{self, BufRead, Read, Write};
 
 #[cfg(target_os = "linux")]
+use nativeview_codec::read_u32_at;
+
 use crate::error::HttpError;
 #[cfg(target_os = "linux")]
 use crate::framing::{GuardedWriter, IoGuard, into_http_err, wrap_http_io_err};
@@ -205,7 +207,7 @@ fn await_reply(reader: &mut impl Read, serial: u32) -> io::Result<Vec<u8>> {
             // Linux target supported here.
             return Err(io::Error::other("unexpected D-Bus byte order"));
         }
-        let length = |at: usize| u32_at(&head, at).unwrap_or(0) as usize;
+        let length = |at: usize| read_u32_at(&head, at).unwrap_or(0) as usize;
         let (body_len, fields_len) = (length(4), length(12));
         if fields_len > MAX_MESSAGE_BYTES || body_len > MAX_MESSAGE_BYTES {
             return Err(io::Error::other("oversized D-Bus message"));
@@ -216,7 +218,7 @@ fn await_reply(reader: &mut impl Read, serial: u32) -> io::Result<Vec<u8>> {
         let mut body = vec![0u8; body_len];
         reader.read_exact(&mut body)?;
         let fields = &fields[..fields_len];
-        if header_field(fields, REPLY_SERIAL).and_then(|raw| u32_at(raw, 0)) != Some(serial) {
+        if header_field(fields, REPLY_SERIAL).and_then(|raw| read_u32_at(raw, 0)) != Some(serial) {
             continue;
         }
         match head[1] {
@@ -253,11 +255,6 @@ fn is_absence(error: &str) -> bool {
         })
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    let raw = bytes.get(at..at.checked_add(4)?)?;
-    raw.try_into().ok().map(u32::from_le_bytes)
-}
-
 /// Finds the value of one header field.
 fn header_field(fields: &[u8], wanted: u8) -> Option<&[u8]> {
     let mut at = 0usize;
@@ -268,7 +265,7 @@ fn header_field(fields: &[u8], wanted: u8) -> Option<&[u8]> {
         at += 4;
         let (start, len, terminator) = match signature {
             b'u' => (at, 4, 0),
-            b's' | b'o' => (at + 4, u32_at(fields, at)? as usize, 1),
+            b's' | b'o' => (at + 4, read_u32_at(fields, at)? as usize, 1),
             b'g' => (at + 1, usize::from(*fields.get(at)?), 1),
             _ => return None,
         };
@@ -283,14 +280,14 @@ fn header_field(fields: &[u8], wanted: u8) -> Option<&[u8]> {
 }
 
 fn decode_string_array(body: &[u8]) -> Option<Vec<String>> {
-    let end = (u32_at(body, 0)? as usize).checked_add(4)?;
+    let end = (read_u32_at(body, 0)? as usize).checked_add(4)?;
     let body = body.get(..end)?;
     let mut out = Vec::new();
     let mut at = 4usize;
     while at < end {
         at = at.next_multiple_of(4);
         let start = at + 4;
-        let stop = start.checked_add(u32_at(body, at)? as usize)?;
+        let stop = start.checked_add(read_u32_at(body, at)? as usize)?;
         out.push(String::from_utf8(body.get(start..stop)?.to_vec()).ok()?);
         at = stop + 1;
     }

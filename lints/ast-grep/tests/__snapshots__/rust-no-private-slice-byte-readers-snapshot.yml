@@ -6,16 +6,38 @@ snapshots:
       style: primary
       start: 84
       end: 97
+    - source: u32
+      style: secondary
+      start: 79
+      end: 82
     - source: u32::from_le_bytes
       style: secondary
       start: 79
       end: 97
+  "fn head(bytes: &[u8]) -> u64 { u64::from_le_bytes(bytes[..8].try_into().unwrap_or([0; 8])) }\n":
+    labels:
+    - source: from_le_bytes
+      style: primary
+      start: 36
+      end: 49
+    - source: u64
+      style: secondary
+      start: 31
+      end: 34
+    - source: u64::from_le_bytes
+      style: secondary
+      start: 31
+      end: 49
   "fn read_u32(buf: &[u8], pos: &mut usize) -> Option<u32> {\n    let s = buf.get(*pos..*pos + 4)?;\n    *pos += 4;\n    Some(u32::from_le_bytes(s.try_into().ok()?))\n}\n":
     labels:
     - source: from_le_bytes
       style: primary
       start: 125
       end: 138
+    - source: u32
+      style: secondary
+      start: 120
+      end: 123
     - source: u32::from_le_bytes
       style: secondary
       start: 120
@@ -37,12 +59,30 @@ snapshots:
       style: secondary
       start: 3
       end: 11
+  "fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {\n    bytes.get(at..at + 4)?.try_into().ok().map(u32::from_le_bytes)\n}\n":
+    labels:
+    - source: from_le_bytes
+      style: primary
+      start: 104
+      end: 117
+    - source: u32
+      style: secondary
+      start: 99
+      end: 102
+    - source: u32::from_le_bytes
+      style: secondary
+      start: 99
+      end: 117
   "pub fn decode_i32(buf: &[u8]) -> i32 {\n    i32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]])\n}\n":
     labels:
     - source: from_le_bytes
       style: primary
       start: 48
       end: 61
+    - source: i32
+      style: secondary
+      start: 43
+      end: 46
     - source: i32::from_le_bytes
       style: secondary
       start: 43
@@ -53,6 +93,10 @@ snapshots:
       style: primary
       start: 95
       end: 108
+    - source: f32
+      style: secondary
+      start: 90
+      end: 93
     - source: f32::from_le_bytes
       style: secondary
       start: 90

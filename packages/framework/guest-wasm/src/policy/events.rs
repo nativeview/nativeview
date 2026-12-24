@@ -4,7 +4,9 @@
 use std::borrow::Cow;
 
 use nativeview_abi::{HostServiceId, NvModStatus, NV_DIRECT_EVENT_FLAG_RETAINED};
-use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
+use nativeview_codec::{
+    read_u32_at, read_u64_at, ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES,
+};
 use nativeview_http::{
     NV_MOD_HTTP_EVENT_RESPONSE_HEAD, NV_MOD_HTTP_EVENT_STREAM_CHUNK,
     NV_MOD_HTTP_EVENT_STREAM_CLOSED,
@@ -43,7 +45,7 @@ impl OriginPolicyProxy {
     ) {
         if matches!(action, PostReplyAction::RecordHttpStream)
             && status == NvModStatus::Ok.as_i32()
-            && let Some(sid) = read_u64_head(payload)
+            && let Some(sid) = read_u64_at(payload, 0)
         {
             self.http_streams.release(sid, |e| {
                 deliver(HostServiceId(SVC_HTTP), e.event_id, e.flags, e.payload);
@@ -65,31 +67,31 @@ impl OriginPolicyProxy {
         match action {
             PostReplyAction::None => Cow::Borrowed(payload),
             PostReplyAction::RecordCameraSession => {
-                if let Some(sid) = read_u32_head(payload) {
+                if let Some(sid) = read_u32_at(payload, 0) {
                     self.record_camera_session(sid);
                 }
                 Cow::Borrowed(payload)
             }
             PostReplyAction::RecordWebViewSession { initial_url } => {
-                if let Some(sid) = read_u32_head(payload) {
+                if let Some(sid) = read_u32_at(payload, 0) {
                     self.record_webview_session(sid, initial_url.clone());
                 }
                 Cow::Borrowed(payload)
             }
             PostReplyAction::RecordVideoSession => {
-                if let Some(sid) = read_u32_head(payload) {
+                if let Some(sid) = read_u32_at(payload, 0) {
                     self.record_video_session(sid);
                 }
                 Cow::Borrowed(payload)
             }
             PostReplyAction::RecordMediaPicker => {
-                if let Some(pid) = read_u32_head(payload) {
+                if let Some(pid) = read_u32_at(payload, 0) {
                     self.record_media_picker(pid);
                 }
                 Cow::Borrowed(payload)
             }
             PostReplyAction::RecordHttpStream => {
-                self.http_streams.claim(read_u64_head(payload).unwrap_or(0));
+                self.http_streams.claim(read_u64_at(payload, 0).unwrap_or(0));
                 Cow::Borrowed(payload)
             }
             PostReplyAction::FilterNotifications { method_id } => {
@@ -228,7 +230,7 @@ impl OriginPolicyProxy {
                     1 => Some(Cow::Borrowed(payload)),
                     4 if payload.len() == 1 => Some(Cow::Borrowed(payload)),
                     2 | 3 | 5..=8 => {
-                        let sid = read_u32_head(payload)?;
+                        let sid = read_u32_at(payload, 0)?;
                         self.owns_camera_session(sid).then_some(Cow::Borrowed(payload))
                     }
                     _ => None,
@@ -240,7 +242,7 @@ impl OriginPolicyProxy {
                 if (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0 {
                     return None;
                 }
-                let sid = read_u32_head(payload)?;
+                let sid = read_u32_at(payload, 0)?;
                 if !self.owns_webview_session(sid) {
                     return None;
                 }
@@ -260,7 +262,7 @@ impl OriginPolicyProxy {
                 if (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0 {
                     return None;
                 }
-                let sid = read_u32_head(payload)?;
+                let sid = read_u32_at(payload, 0)?;
                 self.owns_video_session(sid).then_some(Cow::Borrowed(payload))
             }
 
@@ -269,7 +271,7 @@ impl OriginPolicyProxy {
                 if (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0 {
                     return None;
                 }
-                let pid = read_u32_head(payload)?;
+                let pid = read_u32_at(payload, 0)?;
                 self.owns_media_picker(pid).then_some(Cow::Borrowed(payload))
             }
 
@@ -283,7 +285,7 @@ impl OriginPolicyProxy {
                     NV_MOD_HTTP_EVENT_RESPONSE_HEAD
                     | NV_MOD_HTTP_EVENT_STREAM_CHUNK
                     | NV_MOD_HTTP_EVENT_STREAM_CLOSED => {
-                        let sid = read_u64_head(payload)?;
+                        let sid = read_u64_at(payload, 0)?;
                         self.http_streams
                             .admit(sid, event_id, flags, payload)
                             .then_some(Cow::Borrowed(payload))
@@ -333,18 +335,4 @@ fn encode_dismissed_event_record(guest_id: &str) -> Option<Vec<u8>> {
     w.put_bool(false).ok()?; // is_remote
     w.put_bool(false).ok()?; // foreground
     Some(w.into_bytes())
-}
-
-#[inline]
-pub(crate) fn read_u32_head(bytes: &[u8]) -> Option<u32> {
-    let head = bytes.get(0..4)?;
-    Some(u32::from_le_bytes([head[0], head[1], head[2], head[3]]))
-}
-
-#[inline]
-pub(crate) fn read_u64_head(bytes: &[u8]) -> Option<u64> {
-    let head = bytes.get(0..8)?;
-    Some(u64::from_le_bytes([
-        head[0], head[1], head[2], head[3], head[4], head[5], head[6], head[7],
-    ]))
 }

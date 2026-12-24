@@ -42,6 +42,7 @@
 //!
 //! - [`ByteReader`] — Strictly bounds-checked, DoS-hardened little-endian reader with nesting
 //!   depth limits ([`DEFAULT_MAX_DEPTH`]) and zero-byte amplification budgets.
+//! - [`read_u32_at`] (and `u16` / `u64`) — One value at a byte offset of a slice.
 //! - [`ByteSink`], [`ByteWriter`], [`SliceWriter`], and [`StackWriter`] — Shared writing trait
 //!   covering heap buffers, fixed-size stack slices ([`write_fixed`]), and stack-first spill
 //!   writers ([`with_stack_writer`]).
@@ -66,6 +67,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::let_underscore_must_use)]
 
+mod at;
 mod flat;
 pub mod base64;
 pub mod json;
@@ -87,6 +89,7 @@ mod tests_words;
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
+pub use at::{read_u16_at, read_u32_at, read_u64_at, words_from_le_bytes};
 pub use flat::op::{
     flat_op_bit_flags_mask, validate_flat_op_bit_flags, FlatOpDesc, FlatOpFieldDesc,
     FlatOpFieldType, FlatOpFlagBitDesc, FlatOpScopeDesc, FlatOpStreamDesc, FlatOpZeroMask,

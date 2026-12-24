@@ -249,15 +249,11 @@ fn find_eocd(data: &[u8]) -> Result<usize, ExtractError> {
 }
 
 fn read_u16(data: &[u8], offset: usize) -> Result<u16, ExtractError> {
-    let slice = data
-        .get(offset..offset + 2)
-        .ok_or_else(|| ExtractError::MalformedArchive("unexpected EOF reading u16".into()))?;
-    Ok(u16::from_le_bytes([slice[0], slice[1]]))
+    nativeview_codec::read_u16_at(data, offset)
+        .ok_or_else(|| ExtractError::MalformedArchive("unexpected EOF reading u16".into()))
 }
 
 fn read_u32(data: &[u8], offset: usize) -> Result<u32, ExtractError> {
-    let slice = data
-        .get(offset..offset + 4)
-        .ok_or_else(|| ExtractError::MalformedArchive("unexpected EOF reading u32".into()))?;
-    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+    nativeview_codec::read_u32_at(data, offset)
+        .ok_or_else(|| ExtractError::MalformedArchive("unexpected EOF reading u32".into()))
 }

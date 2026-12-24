@@ -189,16 +189,10 @@ pub(crate) fn analyze_table_slots(
         else {
             return Ok(None);
         };
-        if seg_off + 4 > seg.bytes.len() {
+        let Some(raw_val) = nativeview_codec::read_u32_at(&seg.bytes, seg_off) else {
             return Ok(None);
-        }
+        };
         let mem_addr = seg.mem_base.wrapping_add(seg_off as u32);
-        let raw_val = u32::from_le_bytes([
-            seg.bytes[seg_off],
-            seg.bytes[seg_off + 1],
-            seg.bytes[seg_off + 2],
-            seg.bytes[seg_off + 3],
-        ]);
         let src_obj = lookup_data_obj(&data_objects, mem_addr);
 
         match entry.rtype {

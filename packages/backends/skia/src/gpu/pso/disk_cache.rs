@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, RwLock};
 
 use nativeview_abi::xxh64;
+use nativeview_codec::{read_u32_at, read_u64_at};
 use skia_safe::gpu::ContextOptions;
 #[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
 use skia_safe::wrapper::PointerWrapper;
@@ -268,40 +269,26 @@ fn decode_cache_file(
     if raw.len() < 20 || &raw[0..4] != MAGIC {
         return false;
     }
-    let version = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
-    if version != FORMAT_VERSION {
+    if read_u32_at(raw, 4) != Some(FORMAT_VERSION) {
         return false;
     }
-    let count = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]) as usize;
-    if count > MAX_ENTRIES {
+    let Some(count) = read_u32_at(raw, 8).filter(|&count| count as usize <= MAX_ENTRIES) else {
         return false;
-    }
-    let expected_hash = u64::from_le_bytes([
-        raw[12], raw[13], raw[14], raw[15], raw[16], raw[17], raw[18], raw[19],
-    ]);
+    };
     let payload = &raw[20..];
-    if xxh64(payload, 0x4E56_5043) != expected_hash {
+    if read_u64_at(raw, 12) != Some(xxh64(payload, 0x4E56_5043)) {
         return false;
     }
     let mut cursor = 0usize;
     for _ in 0..count {
-        if cursor + 8 > payload.len() {
+        let (Some(klen), Some(vlen)) =
+            (read_u32_at(payload, cursor), read_u32_at(payload, cursor + 4))
+        else {
             out.clear();
             *total_bytes = 0;
             return false;
-        }
-        let klen = u32::from_le_bytes([
-            payload[cursor],
-            payload[cursor + 1],
-            payload[cursor + 2],
-            payload[cursor + 3],
-        ]) as usize;
-        let vlen = u32::from_le_bytes([
-            payload[cursor + 4],
-            payload[cursor + 5],
-            payload[cursor + 6],
-            payload[cursor + 7],
-        ]) as usize;
+        };
+        let (klen, vlen) = (klen as usize, vlen as usize);
         cursor += 8;
         if cursor.saturating_add(klen).saturating_add(vlen) > payload.len() {
             out.clear();

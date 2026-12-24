@@ -120,15 +120,15 @@ pub(super) unsafe fn invoke_from_host(
     //    Runs against `DirectHostRegistry` first so schema/service-ID drift fails loudly with
     //    `NV_HOST_SCHEMA_MISMATCH (-9)` + diagnostic message naming the service and both hashes.
     if method_id == NV_HOST_METHOD_VERIFY_SCHEMA {
-        if req_bytes.len() < 8 {
+        let Some((client_schema_hash, service_name)) = req_bytes.split_first_chunk::<8>() else {
             if !out_len.is_null() {
                 // SAFETY: Caller supplied a writable aligned `out_len` pointer.
                 unsafe { *out_len = 0 };
             }
             return NvHostStatus::InvalidArg.as_i32();
-        }
-        let client_schema_hash = u64::from_le_bytes(req_bytes[..8].try_into().unwrap_or([0; 8]));
-        let Ok(service_name) = std::str::from_utf8(&req_bytes[8..]) else {
+        };
+        let client_schema_hash = u64::from_le_bytes(*client_schema_hash);
+        let Ok(service_name) = std::str::from_utf8(service_name) else {
             if !out_len.is_null() {
                 // SAFETY: Caller supplied a writable aligned `out_len` pointer.
                 unsafe { *out_len = 0 };

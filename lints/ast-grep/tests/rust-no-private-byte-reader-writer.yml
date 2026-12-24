@@ -98,7 +98,31 @@ valid:
             Some(u32::from_le_bytes(s.try_into().ok()?))
         }
     }
+  - |
+    fn frame_len(r: &mut impl std::io::Read) -> std::io::Result<u32> {
+        let mut len_buf = [0u8; 4];
+        r.read_exact(&mut len_buf)?;
+        Ok(u32::from_le_bytes(len_buf))
+    }
+  - |
+    const MAGIC: u32 = u32::from_le_bytes(*b"NVIP");
+  - |
+    fn words(bytes: &[u8], out: &mut Vec<u32>) {
+        for chunk in bytes.as_chunks::<4>().0 {
+            out.push(u32::from_le_bytes(*chunk));
+        }
+    }
+  - |
+    const fn pack(c: ColorRgba) -> u32 { u32::from_le_bytes([c.r, c.g, c.b, c.a]) }
+  - |
+    fn header(raw: &[u8; 32]) -> Result<GuestInfo, Error> { GuestInfo::from_le_bytes(&raw[..]) }
 invalid:
+  - |
+    fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+        bytes.get(at..at + 4)?.try_into().ok().map(u32::from_le_bytes)
+    }
+  - |
+    fn head(bytes: &[u8]) -> u64 { u64::from_le_bytes(bytes[..8].try_into().unwrap_or([0; 8])) }
   - |
     fn read_u32(buf: &[u8], pos: &mut usize) -> Option<u32> {
         let s = buf.get(*pos..*pos + 4)?;

@@ -171,28 +171,21 @@ macro_rules! decode_api {
 
 wasm_bindgen_shared::shared_api!(decode_api);
 
+/// Splits `u32` length + that many bytes off the front of `bytes`: `(them, the rest)`.
+fn split_len_prefixed(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let len = nativeview_codec::read_u32_at(bytes, 0)? as usize;
+    bytes[4..].split_at_checked(len)
+}
+
 /// Decodes every binary `Program` embedded in `__wasm_bindgen_unstable` sections.
 fn decode_sections<'a>(sections: &'a [Vec<u8>]) -> Vec<Program<'a>> {
     let mut programs = Vec::new();
     for raw in sections {
         let mut slice = raw.as_slice();
-        while slice.len() >= 4 {
-            // Prefix JSON length + bytes (schema version header).
-            let prefix_len = u32::from_le_bytes(slice[..4].try_into().expect("4 bytes")) as usize;
-            slice = &slice[4..];
-            if slice.len() < prefix_len + 4 {
-                break;
-            }
-            slice = &slice[prefix_len..];
-            // Payload length + binary-encoded `Program`.
-            let payload_len =
-                u32::from_le_bytes(slice[..4].try_into().expect("4 bytes")) as usize;
-            slice = &slice[4..];
-            if slice.len() < payload_len {
-                break;
-            }
-            let mut payload = &slice[..payload_len];
-            slice = &slice[payload_len..];
+        // Each entry: length + JSON prefix (schema version header), length + binary-encoded `Program`.
+        while let Some((_, rest)) = split_len_prefixed(slice) {
+            let Some((mut payload, rest)) = split_len_prefixed(rest) else { break };
+            slice = rest;
             if let Some(prog) = Program::decode(&mut payload) {
                 programs.push(prog);
             }
