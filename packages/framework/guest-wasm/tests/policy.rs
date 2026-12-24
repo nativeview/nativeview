@@ -43,7 +43,7 @@ fn origin_id_is_128_bit_sha256_hex_and_collision_resistant() {
 
 #[test]
 fn policy_table_covers_all_direct_modules_and_denies_unknown() {
-    assert_eq!(ORIGIN_POLICY_TABLE.len(), 38);
+    // That every direct module has an entry is checked against the tree ([INV:origin-proxy-covers-all-direct-modules]).
     let mut unique = std::collections::BTreeSet::new();
     for entry in ORIGIN_POLICY_TABLE {
         assert!(

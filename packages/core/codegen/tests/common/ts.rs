@@ -85,12 +85,14 @@ registerHooks({
 
 /// `tsc --noEmit -p tsconfig` (or `npx -p typescript@5.9 tsc`), failing the test with its report.
 pub fn run_tsc_no_emit(tsconfig: &Path) {
-    let mut cmd = if super::tool_available("tsc") {
-        let mut c = Command::new("tsc");
+    // npm installs `.cmd` scripts on Windows, which are only found by their full name.
+    let (tsc, npx) = if cfg!(windows) { ("tsc.cmd", "npx.cmd") } else { ("tsc", "npx") };
+    let mut cmd = if super::tool_available(tsc) {
+        let mut c = Command::new(tsc);
         c.args(["--noEmit", "-p"]).arg(tsconfig);
         c
-    } else if super::tool_available("npx") {
-        let mut c = Command::new("npx");
+    } else if super::tool_available(npx) {
+        let mut c = Command::new(npx);
         c.args(["-y", "-p", "typescript@5.9", "tsc", "--noEmit", "-p"])
             .arg(tsconfig);
         c
