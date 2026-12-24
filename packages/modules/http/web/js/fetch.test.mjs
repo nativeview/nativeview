@@ -67,6 +67,10 @@ test('resolveRequestBounds clamps to single-sourced NvHttpPolicy ceilings and su
     redirectPolicyOverride: { tag: 'Follow', maxHops: 99 },
   });
   assert.equal(followOverride.maxRedirects, NvHttpPolicy.maxRedirects);
+  assert.deepEqual([def.redirect, clamped.redirect, manualOverride.redirect], ['follow', 'manual', 'manual']);
+  // Following none makes a redirect an error instead of a response.
+  const none = resolveRequestBounds({ redirectPolicyOverride: { tag: 'Follow', maxHops: 0 } });
+  assert.equal(none.redirect, 'error');
 });
 
 test('buildRequestInit maps every WebFetchOptions enum variant, cache modes, and custom methods', () => {
@@ -125,23 +129,25 @@ test('buildRequestInit maps every WebFetchOptions enum variant, cache modes, and
   }
 });
 
-test('buildMultipartBody assembles zero-buffering FormData and explicit-boundary segmented Blobs', async () => {
+test('buildMultipartBody keeps the bytes of every part', async () => {
   const binary = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
   const blobPart = new Blob(['blob-text'], { type: 'text/plain' });
 
-  // Default: native FormData with binary + text + Blob parts
-  const fdRes = buildMultipartBody([
-    { name: 'note', source: { tag: 'Bytes', value: new TextEncoder().encode('hello') } },
-    { name: 'avatar', filename: 'a.png', contentType: 'image/png', source: { tag: 'Bytes', value: binary } },
+  // Values arrive byte for byte, also without a file name or type.
+  const raw = new Uint8Array([0xff, 0xfe, 0x00, 0x80, 0x0a]);
+  const plain = buildMultipartBody([
+    { name: 'raw', source: { tag: 'Bytes', value: raw } },
+    { name: 'text', source: { tag: 'Bytes', value: new TextEncoder().encode('a\nb') } },
     { name: 'doc', filename: 'doc.txt', source: blobPart },
   ]);
-  assert.ok(fdRes.body instanceof FormData);
-  assert.equal(fdRes.contentType, null);
-  assert.equal(fdRes.body.get('note'), 'hello');
-  const avatar = fdRes.body.get('avatar');
-  assert.ok(avatar instanceof Blob);
-  assert.equal(avatar.type, 'image/png');
-  assert.deepEqual(new Uint8Array(await avatar.arrayBuffer()), binary);
+  const boundary = plain.contentType.split('boundary=')[1];
+  const latin1 = Buffer.from(await plain.body.arrayBuffer()).toString('latin1');
+  assert.ok(latin1.includes(`name="raw"\r\n\r\n\xff\xfe\x00\x80\n\r\n--${boundary}`));
+  assert.ok(latin1.includes('name="text"\r\n\r\na\nb\r\n'));
+  assert.ok(latin1.includes('filename="doc.txt"\r\n\r\nblob-text\r\n'));
+  for (const bad of ['', 'a"b', 'a\r\nX: y', 'ä', 'x'.repeat(71)]) {
+    assert.throws(() => buildMultipartBody([], bad), (err) => err.code === HttpStatus.InvalidArg);
+  }
 
   // Explicit boundary + custom per-part headers: segmented Blob
   const blobRes = buildMultipartBody(
@@ -404,4 +410,22 @@ test('sendBrowserBeacon enforces MAX_BEACON_BYTES, uses keepalive fetch, and fal
       ),
     (err) => err && err.code === HttpStatus.InvalidArg,
   );
+});
+
+test('sendBrowserHttp gives up when no data arrives within readTimeoutMs', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hangs = (signal) =>
+    new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  const beforeHead = sendBrowserHttp({ url: 'https://example.com/', readTimeoutMs: 50 }, (_u, init) => hangs(init.signal));
+  const inBody = sendBrowserHttp({ url: 'https://example.com/', readTimeoutMs: 50 }, async (_u, init) => {
+    let reads = 0;
+    const read = async () => ((reads += 1) === 1 ? { done: false, value: new Uint8Array(1) } : hangs(init.signal));
+    return { status: 200, headers: new Headers(), body: { getReader: () => ({ read, cancel: async () => {} }) } };
+  });
+  for (const call of [beforeHead, inBody]) {
+    const failed = assert.rejects(call.promise, (err) => err.code === HttpStatus.IoError);
+    await new Promise(setImmediate);
+    t.mock.timers.tick(60);
+    await failed;
+  }
 });

@@ -75,6 +75,25 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## One contract for all HTTP engines
+
+A comparison of the Rust, Apple, Android, browser, and WinHTTP engines, setting by setting. A setting is honored or refused, never ignored.
+
+- **Browser**:
+  - Transfers through the shared router (`new HttpClient()`) work. Their IDs and tokens arrived with four extra bytes, and pausing or cancelling failed.
+  - A stream ends when its last byte has been read. It waited for one more credit, and forever for a response without a body.
+  - A download that is resumed after a reload starts again. Before, it completed without its beginning. Ranges are only requested with a strong validator, and a changed file fails.
+  - The page gets the content of a finished background fetch, after checking status and checksum. A background session has its own transfers, and `ack_background_session` forgets them.
+  - `read_timeout_ms`, `max_response_bytes` of streams, W3C trace context, and `HttpCookieMode::Disabled` have an effect. Own cookie jars, `userAgent`, `Direct` proxies, TLS 1.2 as the maximum, connect timeouts, and network and charging conditions of transfers are refused.
+  - `write_stream_chunk` waits while more than 256 KiB are unsent. Browsers that cannot send a stream get the complete body instead of the text "[object ReadableStream]".
+  - Multipart values arrive byte for byte. `close_session` cancels buffered requests.
+- **Rust**: cache policies apply to streams, extra authorities must contain a certificate and add to those of iOS, the read timeout pauses with the consumer, beacons no longer collide with request IDs, and the cookie jar has limits and checks `__Secure-` and `__Host-`.
+- **Android**: host names of certificate pins match whatever their case or final dot.
+- **WinHTTP**: a `POST` that the transfer service may have sent is not repeated by the app.
+- **`HttpConflictPolicy::ResumeIfCompatible`** is gone. It did what `Overwrite` does.
+
+---
+
 ## HTTP guide with tested examples
 
 - **Docs (`packages/modules/http/docs/`)**: new pages for streams, file transfers, and sessions, and rewritten overview and getting started pages, in all six languages. Every example is a region of a test that runs against the real engine. `packages/modules/http/examples/`, whose Dart and Kotlin clients never used the module, is gone.

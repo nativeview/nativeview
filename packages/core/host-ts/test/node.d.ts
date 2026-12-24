@@ -30,6 +30,7 @@ declare module 'node:assert/strict' {
     notEqual(actual: unknown, expected: unknown, message?: string): void;
     deepEqual<T>(actual: unknown, expected: T, message?: string): asserts actual is T;
     ok(value: unknown, message?: string): asserts value;
+    match(value: string, pattern: RegExp, message?: string): void;
     throws(
       fn: () => unknown,
       expected?: ((err: unknown) => boolean) | (abstract new (...args: never[]) => Error),

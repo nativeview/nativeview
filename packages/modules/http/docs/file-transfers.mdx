@@ -37,7 +37,7 @@ A download writes to a temporary file and moves it to its destination once it is
 
 <LangOnly lang="typescript">
 
-A browser has no file paths, so `destPath` is only a name. `loadHttpWasm` returns an object with `transfers`. When a transfer has completed, `transfers.getDownloadedBytes(id)` gives you the content.
+A browser has no file paths, so `destPath` is only a name. `loadHttpWasm` returns an object with `transfers`. When a transfer has completed, `transfers.getDownloadedBytes(id)` gives you the content. The bytes of an unfinished download are kept in memory, so after a reload it starts again.
 
 </LangOnly>
 
@@ -79,7 +79,7 @@ Choose an ID that belongs to your app, such as `com.example.maps`. On Linux and 
 | Apple, `AppleUrlSessionEngine` | The system continues the transfer. |
 | Android, `PlatformEngine` | `WorkManager` continues the transfer. |
 | Linux, Windows | The transfer waits and continues when your app opens the session again. |
-| Web | The browser continues a download where it supports Background Fetch. Elsewhere the transfer ends with the page. |
+| Web | Browsers with Background Fetch continue the transfer if your page has a service worker. Elsewhere it ends with the page. |
 | macOS, iOS, and Android with the Rust engine | `Unsupported`. Use the platform engine. |
 
 A `POST` upload that loses its connection after the whole body was sent fails instead of being sent twice.

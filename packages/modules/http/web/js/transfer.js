@@ -12,6 +12,7 @@ import {
   parseContentRange,
   shouldEmitTransferProgress,
 } from './resume.js';
+import { ID_SEPARATOR, attachBackgroundFetch, isFinished } from './background.js';
 import { runForegroundDownload, runForegroundUpload } from './foreground.js';
 
 export {
@@ -64,6 +65,7 @@ export {
  *   result: '' | 'success' | 'failure', failureReason?: string,
  *   abort: () => Promise<boolean>,
  *   addEventListener?: (type: string, listener: () => void) => void,
+ *   matchAll?: () => Promise<Array<{ responseReady: Promise<Response> }>>,
  * }} BackgroundFetchRegistrationLike
  * @typedef {{
  *   fetch: (id: string, requests: Array<string | Request>, options?: { title?: string, downloadTotal?: number }) => Promise<BackgroundFetchRegistrationLike>,
@@ -125,6 +127,43 @@ export class BrowserTransferManager {
     /** @type {Map<string, { chunks: Uint8Array[], bytesWritten: number }>} */
     this.partials = new Map();
     this._bgFetchAvailable = false;
+    /** Background session of each session that has one. @type {Map<bigint, string>} */
+    this.backgroundSessions = new Map();
+    /** Sessions that send no cookies. @type {Set<bigint>} */
+    this.anonymousSessions = new Set();
+  }
+
+  /**
+   * Applies the settings of a session to its transfers, and brings back those of its background
+   * session.
+   * @param {bigint} sessionId
+   * @param {{ omitCredentials: boolean, backgroundId: string | null }} settings
+   */
+  openSession(sessionId, { omitCredentials, backgroundId }) {
+    if (omitCredentials) this.anonymousSessions.add(sessionId);
+    if (backgroundId === null) return;
+    for (const [other, id] of this.backgroundSessions) {
+      if (id === backgroundId && other !== sessionId) {
+        throw httpStatusError(HttpStatus.InvalidArg, `background session '${backgroundId}' is already open`);
+      }
+    }
+    this.backgroundSessions.set(sessionId, backgroundId);
+    void this.syncBackgroundTransfers(sessionId);
+  }
+
+  /**
+   * Forgets the transfers of a background session that have completed or failed.
+   * @param {string} backgroundId
+   */
+  ackBackgroundSession(backgroundId) {
+    const owner = [...this.backgroundSessions].find(([, id]) => id === backgroundId)?.[0];
+    if (owner === undefined) {
+      throw httpStatusError(HttpStatus.NotFound, `unknown background session '${backgroundId}'`);
+    }
+    for (const [id, { info }] of this.transfers) {
+      const ended = info.state === TransferStateCode.Completed || info.state === TransferStateCode.Failed;
+      if (info.sessionId === owner && ended) this.transfers.delete(id);
+    }
   }
 
   /**
@@ -161,24 +200,43 @@ export class BrowserTransferManager {
     return null;
   }
 
+  /**
+   * @param {bigint} sessionId
+   * @returns {{ credentials: 'omit' } | null}
+   */
+  _webOptions(sessionId) {
+    return this.anonymousSessions.has(sessionId) ? { credentials: 'omit' } : null;
+  }
+
+  /**
+   * @param {bigint} sessionId
+   * @param {string} transferId
+   */
+  _fetchId(sessionId, transferId) {
+    return (this.backgroundSessions.get(sessionId) ?? '') + ID_SEPARATOR + transferId;
+  }
+
   hasBackgroundFetch() {
     return this._bgFetchAvailable;
   }
 
   /**
    * Re-attaches active Service Worker Background Fetch registrations via `getIds()`.
-   * @param {bigint} [sessionId]
+   * @param {bigint} sessionId
    * @returns {Promise<BrowserTransferInfo[]>}
    */
-  async syncBackgroundTransfers(sessionId = 0n) {
+  async syncBackgroundTransfers(sessionId) {
+    const backgroundId = this.backgroundSessions.get(sessionId);
     const bg = await this.resolveBackgroundFetch();
-    if (!bg) return this.listTransfers(sessionId);
+    if (!bg || backgroundId === undefined) return this.listTransfers(sessionId);
+    const prefix = backgroundId + ID_SEPARATOR;
     try {
-      const ids = await bg.getIds();
-      for (const id of ids) {
-        if (this.transfers.has(id)) continue;
-        const reg = await bg.get(id);
-        if (reg) this._attachBackgroundRegistration(sessionId, id, '', false, null, reg, false);
+      for (const fetchId of await bg.getIds()) {
+        if (!fetchId.startsWith(prefix)) continue;
+        const transferId = fetchId.slice(prefix.length);
+        if (this.transfers.has(transferId)) continue;
+        const reg = await bg.get(fetchId);
+        if (reg) attachBackgroundFetch(this, sessionId, transferId, '', false, null, reg, true);
       }
     } catch {
       // ignore SW query failure
@@ -202,9 +260,17 @@ export class BrowserTransferManager {
   /**
    * @param {string | null | undefined} supplied
    * @param {'dl' | 'ul'} prefix
+   * @param {boolean} [mayReplacePaused]
    */
-  _allocId(supplied, prefix) {
-    if (typeof supplied === 'string' && supplied.trim().length > 0) return supplied.trim();
+  _allocId(supplied, prefix, mayReplacePaused = false) {
+    if (typeof supplied === 'string' && supplied.trim().length > 0) {
+      const id = supplied.trim();
+      const state = this.transfers.get(id)?.info.state;
+      if (state !== undefined && !isFinished(state) && !(mayReplacePaused && state === TransferStateCode.Paused)) {
+        throw httpStatusError(HttpStatus.InvalidArg, `transfer '${id}' already exists`);
+      }
+      return id;
+    }
     const id = `${prefix}-${this.nextSeq}`;
     this.nextSeq += 1;
     return id;
@@ -256,87 +322,6 @@ export class BrowserTransferManager {
 
   /**
    * @param {bigint} sessionId
-   * @param {string} transferId
-   * @param {string} url
-   * @param {boolean} isUpload
-   * @param {string | null} destPath
-   * @param {BackgroundFetchRegistrationLike} bgReg
-   * @param {boolean} emitInitialState
-   */
-  _attachBackgroundRegistration(sessionId, transferId, url, isUpload, destPath, bgReg, emitInitialState) {
-    const total = bgReg.downloadTotal > 0 ? bgReg.downloadTotal : null;
-    const state =
-      bgReg.result === 'success'
-        ? TransferStateCode.Completed
-        : bgReg.result === 'failure'
-          ? bgReg.failureReason === 'aborted'
-            ? TransferStateCode.Cancelled
-            : TransferStateCode.Failed
-          : TransferStateCode.Running;
-
-    let entry = this.transfers.get(transferId);
-    if (!entry) {
-      entry = {
-        info: {
-          transferId,
-          sessionId,
-          url,
-          isUpload,
-          state,
-          bytesTransferred: BigInt(Math.max(0, Math.trunc(bgReg.downloaded || 0))),
-          totalBytes: total !== null ? BigInt(total) : null,
-          destPath,
-          statusCode: bgReg.result === 'success' ? 200 : null,
-          errorMessage: bgReg.result === 'failure' ? bgReg.failureReason || 'background fetch failed' : null,
-        },
-        partialKey: null,
-        abortController: null,
-        bgReg,
-        pausing: false,
-        cancelled: false,
-        donePromise: Promise.resolve(),
-        resumeToken: null,
-        lastEmitMs: -1,
-        lastEmitBytes: 0,
-        completedBytes: null,
-      };
-      this.transfers.set(transferId, entry);
-    } else {
-      entry.bgReg = bgReg;
-    }
-
-    const onBgProgress = () => {
-      const currentBytes = isUpload ? Number(bgReg.uploaded ?? 0) : Number(bgReg.downloaded ?? 0);
-      const currentTotal = isUpload
-        ? bgReg.uploadTotal && bgReg.uploadTotal > 0 ? bgReg.uploadTotal : null
-        : bgReg.downloadTotal > 0 ? bgReg.downloadTotal : null;
-      const done = bgReg.result === 'success' || bgReg.result === 'failure';
-      this._recordProgress(transferId, currentBytes, currentTotal, done);
-      if (bgReg.result === 'success' && entry.info.state !== TransferStateCode.Completed) {
-        this._setState(transferId, TransferStateCode.Completed, 200);
-      } else if (
-        bgReg.result === 'failure' &&
-        entry.info.state !== TransferStateCode.Failed &&
-        entry.info.state !== TransferStateCode.Cancelled
-      ) {
-        if (bgReg.failureReason === 'aborted') {
-          this._setState(transferId, TransferStateCode.Cancelled);
-        } else {
-          this._setState(transferId, TransferStateCode.Failed, null, bgReg.failureReason || 'background fetch failed');
-        }
-      }
-    };
-
-    if (typeof bgReg.addEventListener === 'function') {
-      bgReg.addEventListener('progress', onBgProgress);
-    }
-    if (emitInitialState) {
-      this._setState(transferId, state, state === TransferStateCode.Completed ? 200 : null, entry.info.errorMessage);
-    }
-  }
-
-  /**
-   * @param {bigint} sessionId
    * @param {BrowserDownloadRequest} req
    * @returns {string}
    */
@@ -356,6 +341,7 @@ export class BrowserTransferManager {
       headers: req.headers ?? [],
       destPath: req.destPath,
       expectedSha256: req.expectedSha256 ?? null,
+      webOptions: this._webOptions(sessionId),
       timeoutMs: req.timeoutMs ?? 0,
       resumeFrom: 0,
       ifRange: null,
@@ -378,9 +364,13 @@ export class BrowserTransferManager {
     }
     const targetUrl = validateBrowserUrl(token.url);
     const destPath = req.destPath && req.destPath.trim().length > 0 ? req.destPath : token.destPath;
-    const transferId = this._allocId(req.transferId, 'dl');
-    const saved = this.partials.get(token.partialKey);
-    const resumeFrom = saved ? Math.min(token.bytesWritten, saved.bytesWritten) : token.bytesWritten;
+    const transferId = this._allocId(req.transferId, 'dl', true);
+    // `If-Range` never matches a weak tag, and without a validator another version could follow.
+    const strongEtag = token.etag && !token.etag.startsWith('W/') ? token.etag : null;
+    const ifRange = strongEtag ?? token.lastModified;
+    // The bytes received so far live in memory, so they are gone after a reload.
+    const partial = this.partials.get(token.partialKey);
+    const saved = ifRange && partial?.bytesWritten === token.bytesWritten ? partial : undefined;
     return this._launchDownload(sessionId, req.mode ?? { tag: 'Foreground' }, {
       transferId,
       url: targetUrl,
@@ -388,13 +378,14 @@ export class BrowserTransferManager {
       headers: req.headers ?? [],
       destPath,
       expectedSha256: req.expectedSha256 ?? null,
+      webOptions: this._webOptions(sessionId),
       timeoutMs: req.timeoutMs ?? 0,
-      resumeFrom,
-      ifRange: token.etag ?? token.lastModified,
+      resumeFrom: saved ? saved.bytesWritten : 0,
+      ifRange,
       priorEtag: token.etag,
       priorLastModified: token.lastModified,
       partialKey: token.partialKey,
-      initialChunks: saved ? saved.chunks.slice() : [],
+      initialChunks: saved ? saved.chunks : [],
     });
   }
 
@@ -443,12 +434,14 @@ export class BrowserTransferManager {
                 ? new Request(plan.url, {
                     method: plan.method,
                     headers: plan.headers.map((h) => [h.name, h.value]),
+                    ...plan.webOptions,
                   })
                 : plan.url;
-            const bgReg = await bg.fetch(plan.transferId, [bgReq], {
+            const bgReg = await bg.fetch(this._fetchId(sessionId, plan.transferId), [bgReq], {
               title: mode.value?.notificationTitle || plan.transferId,
             });
-            this._attachBackgroundRegistration(
+            attachBackgroundFetch(
+              this,
               sessionId,
               plan.transferId,
               plan.url,
@@ -456,6 +449,7 @@ export class BrowserTransferManager {
               plan.destPath,
               bgReg,
               true,
+              plan.expectedSha256,
             );
             return;
           } catch {
@@ -481,7 +475,7 @@ export class BrowserTransferManager {
     const transferId = this._allocId(req.transferId, 'ul');
     const ac = new AbortController();
     const built = buildRequestInit(
-      { method: req.method ?? 'POST', url: targetUrl, headers: req.headers ?? [], bodySource: req.body, followRedirects: true },
+      { method: req.method ?? 'POST', url: targetUrl, headers: req.headers ?? [], bodySource: req.body, followRedirects: false, webOptions: this._webOptions(sessionId) },
       ac.signal,
     );
 
@@ -518,10 +512,10 @@ export class BrowserTransferManager {
         if (bg && !entry.cancelled) {
           try {
             const bgReq = typeof Request === 'function' ? new Request(built.targetUrl, built.init) : built.targetUrl;
-            const bgReg = await bg.fetch(transferId, [bgReq], {
+            const bgReg = await bg.fetch(this._fetchId(sessionId, transferId), [bgReq], {
               title: req.mode.value?.notificationTitle || transferId,
             });
-            this._attachBackgroundRegistration(sessionId, transferId, targetUrl, true, null, bgReg, true);
+            attachBackgroundFetch(this, sessionId, transferId, targetUrl, true, null, bgReg, true);
             return;
           } catch {
             // Fall back to foreground upload.
@@ -551,13 +545,10 @@ export class BrowserTransferManager {
   async pauseTransfer(transferId) {
     const entry = this.transfers.get(transferId);
     if (!entry) throw httpStatusError(HttpStatus.NotFound, `unknown transfer '${transferId}'`);
-    if (entry.bgReg || entry.info.isUpload) return null;
-    if (
-      entry.info.state === TransferStateCode.Completed ||
-      entry.info.state === TransferStateCode.Failed ||
-      entry.info.state === TransferStateCode.Cancelled
-    ) {
-      return null;
+    if (entry.info.isUpload) throw httpStatusError(HttpStatus.Unsupported, 'uploads cannot be paused');
+    if (isFinished(entry.info.state)) return null;
+    if (entry.bgReg) {
+      throw httpStatusError(HttpStatus.Unsupported, 'the browser cannot pause a background fetch');
     }
     if (entry.info.state === TransferStateCode.Paused) return entry.resumeToken;
     entry.pausing = true;
@@ -586,6 +577,8 @@ export class BrowserTransferManager {
 
   /** @param {bigint} sessionId */
   cancelSession(sessionId) {
+    this.backgroundSessions.delete(sessionId);
+    this.anonymousSessions.delete(sessionId);
     for (const [id, entry] of this.transfers) {
       if (entry.info.sessionId === sessionId) {
         try { this.cancelTransfer(id); } catch { /* ignore */ }

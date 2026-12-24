@@ -13,6 +13,8 @@ import {
 } from '../web/ts/http_hybrid.generated.ts';
 
 /**
+ * A call with a single string or byte array, and a reply of one, carries it without a length.
+ *
  * Creates the `WasmServiceHandler` bridging all `HttpMethods` and push `events`
  * on a shared `WasmServiceRouter` to a live WASM `HttpClient` + `DirectWasmHost`.
  */
@@ -74,27 +76,22 @@ export function createHttpRouterHandler(
           const sid = r.readU64();
           const req = decodeDownloadRequestWire(r);
           r.requireEnd();
-          w.putStr(client.startDownload(sid, req));
-          return w.toBytes();
+          return _nv.encodeUtf8Strict(client.startDownload(sid, req));
         }
         case HttpMethods.startUpload: {
           const sid = r.readU64();
           const req = decodeUploadRequestWire(r);
           r.requireEnd();
-          w.putStr(client.startUpload(sid, req));
-          return w.toBytes();
+          return _nv.encodeUtf8Strict(client.startUpload(sid, req));
         }
         case HttpMethods.resumeTransfer: {
           const sid = r.readU64();
           const req = decodeResumeTransferRequestWire(r);
           r.requireEnd();
-          w.putStr(client.resumeTransfer(sid, req));
-          return w.toBytes();
+          return _nv.encodeUtf8Strict(client.resumeTransfer(sid, req));
         }
         case HttpMethods.cancelTransfer: {
-          const id = r.readStr();
-          r.requireEnd();
-          client.cancelTransfer(id);
+          client.cancelTransfer(_nv.decodeRawStr(request));
           return _nv.EMPTY_BYTES;
         }
         case HttpMethods.listTransfers: {
@@ -106,9 +103,7 @@ export function createHttpRouterHandler(
           return w.toBytes();
         }
         case HttpMethods.ackBackgroundSession: {
-          const bgId = r.readStr();
-          r.requireEnd();
-          client.ackBackgroundSession(bgId);
+          client.ackBackgroundSession(_nv.decodeRawStr(request));
           return _nv.EMPTY_BYTES;
         }
         default:
@@ -145,16 +140,7 @@ export function createHttpRouterHandler(
           return _nv.EMPTY_BYTES;
         }
         case HttpMethods.pauseTransfer: {
-          const id = r.readStr();
-          r.requireEnd();
-          const token = await client.pauseTransfer(id, options);
-          if (token === null) {
-            w.putBool(false);
-          } else {
-            w.putBool(true);
-            w.putBytes(token);
-          }
-          return w.toBytes();
+          return _nv.encodeOptRawBytes(await client.pauseTransfer(_nv.decodeRawStr(request), options));
         }
         default:
           throw new _nv.DirectError(_nv.ModStatus.Unsupported, `unsupported async http method ${methodId}`);

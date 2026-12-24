@@ -10,6 +10,7 @@ import {
   buildMultipartBody,
   buildRequestInit,
   httpStatusError,
+  idleTimer,
   isHttpStatusError,
   resolveMethod,
   resolveRequestBounds,
@@ -226,17 +227,16 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = un
     if (typeof fetchImpl !== 'function') {
       throw httpStatusError(HttpStatus.Unsupported, 'globalThis.fetch is unavailable');
     }
-    const { targetUrl, method, init, timeoutMs, maxResponseBytes, maxRedirects, requestWireBytes } =
+    const { targetUrl, method, init, timeoutMs, readTimeoutMs, maxResponseBytes, maxRedirects, requestWireBytes } =
       buildRequestInit(req, ac.signal);
 
-    timer = startTimer(() => {
+    const expire = () => {
       timedOut = true;
-      try {
-        ac.abort('timeout');
-      } catch {
-        // ignore
-      }
-    }, timeoutMs);
+      ac.abort('timeout');
+    };
+    timer = startTimer(expire, timeoutMs);
+    const idle = idleTimer(expire, readTimeoutMs);
+    idle.reset();
 
     const perf = perfImpl === undefined ? globalThis.performance : perfImpl;
     const now = () => (typeof perf?.now === 'function' ? perf.now() : Date.now());
@@ -303,6 +303,7 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = un
           let total = 0;
           for (;;) {
             const { done, value } = await reader.read();
+            idle.reset();
             if (done) break;
             if (!value || value.byteLength === 0) continue;
             total += value.byteLength;
@@ -371,6 +372,7 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = un
       if (ac.signal.aborted) throw httpStatusError(HttpStatus.Cancelled, 'browser fetch cancelled');
       throw httpStatusError(HttpStatus.IoError, err instanceof Error ? err.message : String(err));
     } finally {
+      idle.stop();
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;

@@ -126,8 +126,8 @@ A status such as `404` is a response, not an error. Check `status` before you us
 | Field | Meaning of a value | Meaning of `0` |
 | :--- | :--- | :--- |
 | `timeoutMs` | The whole request, including redirects and the body, has to finish in this time. | A buffered request gets 15 seconds. A stream only has to deliver its response head in this time, and a file transfer fails after 60 seconds without progress. |
-| `connectTimeoutMs` | Limits each attempt to connect. | The engine's default. |
-| `readTimeoutMs` | Limits each wait for more data. | No limit of its own. |
+| `connectTimeoutMs` | Limits each attempt to connect. Browsers refuse it. | The engine's default. |
+| `readTimeoutMs` | Limits each wait for more data. The time in which a stream has no credits left does not count. | No limit of its own. |
 
 In browsers, only `timeoutMs` ends an upload.
 

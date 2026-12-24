@@ -13,9 +13,10 @@ import {
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
 
-function createMockBgReg(id, total) {
+function createMockBgReg(id, total, answer = () => new Response('content')) {
   const listeners = [];
   return {
+    matchAll: async () => [{ responseReady: Promise.resolve(answer()) }],
     id,
     downloaded: 0,
     downloadTotal: total,
@@ -42,9 +43,11 @@ function createMockBgReg(id, total) {
 
 test('BrowserTransferManager delegates Background mode to Service Worker Background Fetch with throttled progress and getIds re-attachment', async () => {
   const regs = new Map();
+  const fetchId = (id, session = 'app') => `${session}\u001f${id}`;
   const preExisting = createMockBgReg('bg-existing-1', 200_000);
   preExisting.downloaded = 50_000;
-  regs.set('bg-existing-1', preExisting);
+  regs.set(fetchId('bg-existing-1'), preExisting);
+  regs.set(fetchId('foreign', 'other'), createMockBgReg('foreign', 1));
 
   const bgFetchCalls = [];
   const mockSw = {
@@ -79,14 +82,15 @@ test('BrowserTransferManager delegates Background mode to Service Worker Backgro
   });
 
   // 1. Re-attach active registration via getIds()
-  const synced = await mgr.syncBackgroundTransfers(0n);
+  mgr.openSession(1n, { omitCredentials: false, backgroundId: 'app' });
+  const synced = await mgr.syncBackgroundTransfers(1n);
   assert.equal(mgr.hasBackgroundFetch(), true);
   assert.equal(synced.length, 1);
   assert.equal(synced[0].transferId, 'bg-existing-1');
   assert.equal(synced[0].bytesTransferred, 50_000n);
 
   // 2. Start new Background download
-  const id = mgr.startDownload(0n, {
+  const id = mgr.startDownload(1n, {
     transferId: 'bg-dl-2',
     url: 'https://example.com/archive.tar',
     destPath: '/downloads/archive.tar',
@@ -97,7 +101,7 @@ test('BrowserTransferManager delegates Background mode to Service Worker Backgro
   assert.equal(bgFetchCalls.length, 1);
   assert.equal(bgFetchCalls[0].options.title, 'Archive Download');
 
-  const reg = regs.get('bg-dl-2');
+  const reg = regs.get(fetchId('bg-dl-2'));
   // First progress fires immediately
   reg.emitProgress(1_000);
   assert.equal(progressEvents.length, 1);
@@ -117,6 +121,9 @@ test('BrowserTransferManager delegates Background mode to Service Worker Backgro
   reg.emitProgress(300_000, 'success');
   assert.equal(progressEvents.length, 4);
   assert.equal(progressEvents[3].bytesTransferred, 300_000n);
+  await mgr.waitForTransfer(id);
+  assert.equal(DEC.decode(mgr.getDownloadedBytes(id)), 'content', 'the page gets what the browser fetched');
+  await assert.rejects(mgr.pauseTransfer('bg-existing-1'), (err) => err.code === HttpStatus.Unsupported);
   assert.ok(stateEvents.some((e) => e.transferId === 'bg-dl-2' && e.state === TransferStateCode.Completed));
 
   // 3. Cancel active re-attached Background Fetch calls bgReg.abort()
@@ -234,6 +241,7 @@ test('BrowserTransferManager falls back to foreground resumable Range + If-Range
 
   // 2. Resume with mismatched ETag -> server sends 200 OK -> discards partial and downloads new content!
   etag = '"v2"';
+  mgr.partials.set(decoded.partialKey, { chunks: [fullPayload.subarray(0, 8)], bytesWritten: 8 });
   const dl3 = mgr.resumeTransfer(0n, { resumeToken: token });
   await mgr.waitForTransfer(dl3);
   assert.equal(DEC.decode(mgr.getDownloadedBytes(dl3)), 'NEW-CONTENT-V2!!');
@@ -251,10 +259,10 @@ test('BrowserTransferManager verifies SHA-256 mismatch failure, Content-Range pa
   assert.deepEqual(parseContentRange('bytes 0-5/*'), { start: 0, end: 5, total: null });
   assert.equal(parseContentRange('invalid'), null);
 
-  let uploadSawFormData = false;
+  let uploadSawMultipart = false;
   const mockFetch = async (url, init) => {
     if (url.endsWith('/upload')) {
-      uploadSawFormData = init.body instanceof FormData;
+      uploadSawMultipart = init.body instanceof Blob && init.headers.get('content-type').startsWith('multipart/form-data');
       return new Response('ok', { status: 201 });
     }
     return new Response(ENC.encode('actual-data'), { status: 200 });
@@ -290,7 +298,7 @@ test('BrowserTransferManager verifies SHA-256 mismatch failure, Content-Range pa
     },
   });
   await mgr.waitForTransfer(ul);
-  assert.equal(uploadSawFormData, true);
+  assert.equal(uploadSawMultipart, true);
   assert.ok(states.some((s) => s.transferId === ul && s.state === TransferStateCode.Completed && s.statusCode === 201));
 });
 
@@ -376,4 +384,119 @@ test('a range response that stops short or starts elsewhere never completes a do
     for (let i = 0; i < 10; i += 1) await settle();
     assert.equal(states.at(-1), TransferStateCode.Failed, String(contentRange));
   }
+});
+
+test('background fetches are checked like other downloads and forgotten when acknowledged', async () => {
+  const regs = new Map();
+  const answers = { ok: () => new Response('content'), missing: () => new Response('no', { status: 404 }) };
+  const backgroundFetch = {
+    async fetch(id) {
+      const name = id.split('\u001f')[1];
+      const reg = createMockBgReg(id, 7, name === 'missing' ? answers.missing : answers.ok);
+      regs.set(name, reg);
+      return reg;
+    },
+    get: async (id) => regs.get(id.split('\u001f')[1]),
+    getIds: async () => [...regs.values()].map((r) => r.id),
+  };
+  const serviceWorker = { getRegistration: async () => ({ backgroundFetch }) };
+  const mgr = new BrowserTransferManager({ serviceWorker });
+  mgr.openSession(1n, { omitCredentials: false, backgroundId: 'app' });
+  assert.throws(
+    () => mgr.openSession(2n, { omitCredentials: false, backgroundId: 'app' }),
+    (err) => err.code === HttpStatus.InvalidArg,
+  );
+  const start = async (transferId, expectedSha256 = null) => {
+    mgr.startDownload(1n, { transferId, url: 'https://a.test/', destPath: 'f', expectedSha256, mode: { tag: 'Background', value: {} } });
+    await mgr.waitForTransfer(transferId);
+    regs.get(transferId).emitProgress(7, 'success');
+    await mgr.waitForTransfer(transferId);
+    return mgr.listTransfers(1n).find((t) => t.transferId === transferId);
+  };
+  assert.equal((await start('good')).state, TransferStateCode.Completed);
+  assert.equal((await start('changed', new Uint8Array(32))).state, TransferStateCode.Failed);
+  const missing = await start('missing');
+  assert.deepEqual([missing.state, missing.statusCode], [TransferStateCode.Failed, 404]);
+
+  // The next page finds what has ended in the meantime.
+  const next = new BrowserTransferManager({ serviceWorker });
+  next.openSession(5n, { omitCredentials: false, backgroundId: 'app' });
+  await next.syncBackgroundTransfers(5n);
+  await next.waitForTransfer('good');
+  assert.equal(DEC.decode(next.getDownloadedBytes('good')), 'content');
+
+  mgr.ackBackgroundSession('app');
+  assert.deepEqual(mgr.listTransfers(1n), []);
+  assert.throws(() => mgr.ackBackgroundSession('unknown'), (err) => err.code === HttpStatus.NotFound);
+});
+
+/** Downloads 4 of 8 bytes and pauses. */
+async function pausedAt4(headers, seen = []) {
+  const fetchImpl = async (url, init) => {
+    seen.push(init.headers.get('range'));
+    if (init.headers.get('range')) {
+      return new Response('5678', { status: 206, headers: { ...headers(true), 'content-range': 'bytes 4-7/8' } });
+    }
+    let sent = false;
+    const body = new ReadableStream({
+      pull(ctrl) {
+        if (!sent) ctrl.enqueue(ENC.encode('1234'));
+        sent = true;
+        if (seen.length > 1) { ctrl.enqueue(ENC.encode('5678')); ctrl.close(); }
+        else return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+      },
+    });
+    return new Response(body, { headers: headers(false) });
+  };
+  const mgr = new BrowserTransferManager({ fetchImpl, serviceWorker: null });
+  const id = mgr.startDownload(0n, { transferId: 'd', url: 'https://a.test/', destPath: 'f' });
+  while (mgr.listTransfers(0n)[0].bytesTransferred < 4n) await new Promise((r) => setTimeout(r, 1));
+  return { mgr, id, seen, fetchImpl, token: await mgr.pauseTransfer(id) };
+}
+
+test('a download continues only when the server can prove that the file is the same', async () => {
+  const cases = [
+    [() => ({ etag: '"1"' }), 'bytes=4-'],
+    [() => ({ 'last-modified': 'Wed, 21 Oct 2015 07:28:00 GMT' }), 'bytes=4-'],
+    [() => ({ etag: 'W/"1"' }), null],
+    [() => ({}), null],
+  ];
+  for (const [headers, range] of cases) {
+    const { mgr, id, seen, token } = await pausedAt4(headers);
+    mgr.resumeTransfer(0n, { transferId: id, resumeToken: token });
+    await mgr.waitForTransfer(id);
+    assert.equal(seen[1], range);
+    assert.equal(DEC.decode(mgr.getDownloadedBytes(id)), '12345678');
+  }
+  const { mgr, id, token } = await pausedAt4((isRange) => ({ etag: isRange ? '"2"' : '"1"' }));
+  mgr.resumeTransfer(0n, { transferId: id, resumeToken: token });
+  await mgr.waitForTransfer(id);
+  assert.equal(mgr.listTransfers(0n)[0].state, TransferStateCode.Failed);
+  assert.equal(mgr.getDownloadedBytes(id), null);
+});
+
+test('a download resumed after a reload starts again instead of missing its beginning', async () => {
+  const { token, seen, fetchImpl } = await pausedAt4(() => ({ etag: '"1"' }));
+  const reloaded = new BrowserTransferManager({ fetchImpl, serviceWorker: null });
+  const id = reloaded.resumeTransfer(0n, { resumeToken: token });
+  await reloaded.waitForTransfer(id);
+  assert.equal(seen[1], null);
+  assert.equal(DEC.decode(reloaded.getDownloadedBytes(id)), '12345678');
+});
+
+test('transfer IDs are unique, uploads cannot be paused, and sessions can be anonymous', async () => {
+  const inits = [];
+  const fetchImpl = async (_url, init) => {
+    inits.push(init);
+    return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  };
+  const mgr = new BrowserTransferManager({ fetchImpl, serviceWorker: null });
+  mgr.openSession(3n, { omitCredentials: true, backgroundId: null });
+  const download = { transferId: 'same', url: 'https://a.test/', destPath: 'f' };
+  mgr.startDownload(3n, download);
+  assert.throws(() => mgr.startDownload(3n, download), (err) => err.code === HttpStatus.InvalidArg);
+  const upload = mgr.startUpload(3n, { url: 'https://a.test/', body: { tag: 'Bytes', value: ENC.encode('x') } });
+  await assert.rejects(mgr.pauseTransfer(upload), (err) => err.code === HttpStatus.Unsupported);
+  assert.deepEqual(inits.map((i) => [i.credentials, i.redirect]), [['omit', 'follow'], ['omit', 'manual']]);
+  mgr.cancelAll();
 });

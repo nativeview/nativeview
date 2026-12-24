@@ -71,7 +71,7 @@ Credits are the number of bytes you are ready to receive. The engine never deliv
 
 </LangTabs>
 
-The request has no known length, so it is sent in chunks over HTTP/1.1. A server that needs `Content-Length` needs one of the other sources.
+The request has no known length, so over HTTP/1.1 it is sent in chunks. A server that needs `Content-Length` needs one of the other sources.
 
 ## Choose a body source
 
@@ -80,7 +80,7 @@ The request has no known length, so it is sent in chunks over HTTP/1.1. A server
 | `Bytes` | Data you already have in memory. | Yes |
 | `File` | A file, or a part of it given by `offset` and `length`. | No |
 | `Multipart` | A form with fields and files. | Yes, with parts made of bytes |
-| `Stream` | Data you produce while you send it. | Yes. Some browsers collect it first and send it when it is complete. |
+| `Stream` | Data you produce while you send it. | Yes. Chrome needs a server with HTTP/2 for it. Safari and Firefox collect the body and send it when it is complete. |
 
 <LangOnly lang="rust">
 

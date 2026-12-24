@@ -176,7 +176,7 @@ pub fn generate_traceparent() -> String {
     let hi = xxh64(&seed, 0x5733_4354_5241_4345).max(1);
     let lo = xxh64(&seed, 0x5733_4354_5241_4346).max(1);
     let span = xxh64(&seed, 0x5733_4353_5041_4E31).max(1);
-    format!("00-{hi:016x}{lo:016x}-{span:016x}-01")
+    crate::format_traceparent(hi, lo, span)
 }
 
 /// Ensures W3C `traceparent` (and optional default `baggage`) headers are present on `headers`

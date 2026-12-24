@@ -75,5 +75,5 @@ On Apple platforms and Android you pass the platform engine to the client; other
 
 - Requests of the Rust engine to private, loopback, and link-local addresses fail with `PermissionDenied`. The address is checked after the name was resolved and again for every redirect. The other engines leave the choice of address to the system and refuse a session that asks for this.
 - A redirect to another origin loses its credentials and cookies.
-- A buffered response may have up to 16 MiB, compressed or not. `maxResponseBytes` lowers that. Streams and file transfers have no such limit.
+- A buffered response may have up to 16 MiB, compressed or not. `maxResponseBytes` lowers that. Streams have no limit unless you set one, and file transfers never have one.
 - Header names and values with line breaks are rejected.

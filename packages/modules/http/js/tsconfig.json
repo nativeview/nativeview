@@ -26,6 +26,7 @@
   },
   "include": [
     "index.ts",
+    "convert.ts",
     "router.ts",
     "web.ts",
     "test/*.ts",

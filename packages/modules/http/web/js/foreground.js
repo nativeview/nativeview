@@ -27,6 +27,7 @@ import {
  *   headers: HttpHeader[],
  *   destPath: string,
  *   expectedSha256: Uint8Array | null,
+ *   webOptions: { credentials: 'omit' } | null,
  *   timeoutMs: number,
  *   resumeFrom: number,
  *   ifRange: string | null,
@@ -53,8 +54,21 @@ import {
  */
 
 /**
+ * Returns why `bytes` do not have the expected checksum, or `null` when they do.
+ * @param {Crypto | null | undefined} cryptoImpl
+ * @param {Uint8Array<ArrayBuffer>} bytes
+ * @param {Uint8Array | null} expected
+ */
+export async function checksumProblem(cryptoImpl, bytes, expected) {
+  if (!expected) return null;
+  if (!cryptoImpl?.subtle) return 'crypto.subtle unavailable';
+  const digest = new Uint8Array(await cryptoImpl.subtle.digest('SHA-256', bytes));
+  return bytesEqual(digest, expected) ? null : 'SHA-256 integrity mismatch';
+}
+
+/**
  * Executes a foreground resumable download with `Range` / `If-Range`, `206` vs `200` restart,
- * `416` recovery, optional SHA-256 verification, and pause/cancel handling.
+ * optional SHA-256 verification, and pause/cancel handling.
  * @param {ForegroundRunnerHost} host
  * @param {TransferEntryState} entry
  * @param {ForegroundDownloadPlan} plan
@@ -123,23 +137,12 @@ export async function runForegroundDownload(host, entry, plan, ac) {
       if (plan.ifRange) reqHeaders.push({ name: 'If-Range', value: plan.ifRange });
     }
     const built = buildRequestInit(
-      { method: plan.method, url: plan.url, headers: reqHeaders, followRedirects: true },
+      { method: plan.method, url: plan.url, headers: reqHeaders, followRedirects: true, webOptions: plan.webOptions },
       ac.signal,
     );
 
     progressed();
-    let res = await host.fetchImpl(built.targetUrl, built.init);
-    if (res.status === 416 && plan.resumeFrom > 0) {
-      try { await res.body?.cancel(); } catch { /* ignore */ }
-      chunks = [];
-      bytesWritten = 0;
-      const fresh = buildRequestInit(
-        { method: plan.method, url: plan.url, headers: plan.headers, followRedirects: true },
-        ac.signal,
-      );
-      res = await host.fetchImpl(fresh.targetUrl, fresh.init);
-    }
-
+    const res = await host.fetchImpl(built.targetUrl, built.init);
     statusCode = res.status;
     finalUrl = res.url || plan.url;
 
@@ -148,6 +151,11 @@ export async function runForegroundDownload(host, entry, plan, ac) {
       if (range === null || range.start !== bytesWritten) {
         try { await res.body?.cancel(); } catch { /* ignore */ }
         throw new Error(`HTTP 206 Content-Range does not continue at byte ${bytesWritten}`);
+      }
+      const answered = res.headers?.get('etag');
+      if (plan.priorEtag && answered && answered !== plan.priorEtag) {
+        try { await res.body?.cancel(); } catch { /* ignore */ }
+        throw new Error('HTTP 206 belongs to another version of the file');
       }
       totalBytes = range.total;
     } else if (res.status === 200) {
@@ -211,17 +219,11 @@ export async function runForegroundDownload(host, entry, plan, ac) {
     }
 
     const fullBytes = concatChunks(chunks, bytesWritten);
-    if (plan.expectedSha256) {
-      if (!host.cryptoImpl?.subtle) {
-        host.setState(plan.transferId, TransferStateCode.Failed, statusCode, 'crypto.subtle unavailable');
-        return;
-      }
-      const digest = new Uint8Array(await host.cryptoImpl.subtle.digest('SHA-256', fullBytes));
-      if (!bytesEqual(digest, plan.expectedSha256)) {
-        host.partials.delete(plan.partialKey);
-        host.setState(plan.transferId, TransferStateCode.Failed, statusCode, 'SHA-256 integrity mismatch');
-        return;
-      }
+    const mismatch = await checksumProblem(host.cryptoImpl, fullBytes, plan.expectedSha256);
+    if (mismatch) {
+      host.partials.delete(plan.partialKey);
+      host.setState(plan.transferId, TransferStateCode.Failed, statusCode, mismatch);
+      return;
     }
 
     host.partials.delete(plan.partialKey);

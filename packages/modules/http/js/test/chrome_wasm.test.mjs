@@ -39,7 +39,8 @@ function transpileTsForBrowser(filePath, rewriteSpecifiers = false) {
       .replaceAll("'@nativeview/host'", "'/host/index.js'")
       .replaceAll('"@nativeview/host"', '"/host/index.js"')
       .replaceAll("'../web/ts/http_hybrid.generated.ts'", "'/http/web/ts/http_hybrid.generated.js'")
-      .replaceAll("'./router.ts'", "'/http/js/router.js'");
+      .replaceAll("'./router.ts'", "'/http/js/router.js'")
+      .replaceAll("'./convert.ts'", "'/http/js/convert.js'");
   }
   return js;
 }
@@ -69,7 +70,7 @@ const HARNESS_HTML = `<!doctype html>
       tls: { minVersion: HttpTlsVersion.Tls12, maxVersion: HttpTlsVersion.Tls13, spkiSha256Pins: [], extraCaPem: [], clientIdentity: null },
       proxy: { tag: 'System' },
       cache: { policy: HttpCachePolicy.NoStore, memoryCapacityBytes: 0n, diskCapacityBytes: 0n, diskPath: null },
-      cookies: { mode: HttpCookieMode.Ephemeral, storagePath: null },
+      cookies: { mode: HttpCookieMode.SharedWithWebView, storagePath: null },
       constraints: { allowsCellular: true, allowsExpensive: true, allowsConstrained: true, waitsForConnectivity: false },
       redirectPolicy: { tag: 'Follow', maxHops: 5 },
       defaultHeaders: [], userAgent: null, tracePropagation: HttpTracePropagation.Disabled, backgroundSessionId: null,
@@ -204,25 +205,26 @@ const HARNESS_HTML = `<!doctype html>
         } catch (e) { beaconTooBigCode = e.code ?? -1; }
 
         // 8. Resumable download: Background fallback -> pause at 16 KiB -> Range + If-Range 206 -> SHA-256 verify
-        const dl1 = client.startDownload(0n, {
+        const bg = client.createSession(baseSession({ backgroundSessionId: 'chrome-test' }));
+        const dl1 = client.startDownload(bg, {
           transferId: 'chrome-dl-1', url: origin + '/api/range-file', method: HttpMethod.Get, headers: [],
           destPath: '/downloads/range.bin', conflictPolicy: HttpConflictPolicy.Overwrite, expectedSha256: null,
           mode: { tag: 'Background', value: { discretionary: false, earliestBeginUnixMs: null, requiresUnmetered: false, requiresCharging: false, notificationTitle: 'Chrome Test' } },
           constraints: null, timeoutMs: 10000,
         });
         for (let i = 0; i < 80; i += 1) {
-          const cur = client.listTransfers(0n).find((t) => t.transferId === dl1);
+          const cur = client.listTransfers(bg).find((t) => t.transferId === dl1);
           if (cur && cur.bytesTransferred >= 16384n) break;
           await new Promise((r) => setTimeout(r, 15));
         }
         const resumeToken = await client.pauseTransfer(dl1);
-        const dl2 = client.resumeTransfer(0n, {
+        const dl2 = client.resumeTransfer(bg, {
           transferId: 'chrome-dl-2', resumeToken, destPath: null, conflictPolicy: HttpConflictPolicy.Overwrite,
           expectedSha256: hexToBytes(expectedRangeShaHex), headers: [], mode: { tag: 'Foreground' },
           constraints: null, timeoutMs: 10000,
         });
         await transfers.waitForTransfer(dl2);
-        const dl2Info = client.listTransfers(0n).find((t) => t.transferId === dl2);
+        const dl2Info = client.listTransfers(bg).find((t) => t.transferId === dl2);
         const dl2Bytes = transfers.getDownloadedBytes(dl2)?.byteLength ?? 0;
 
         const summary = {

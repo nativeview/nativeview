@@ -41,6 +41,7 @@ import { NvHttpPolicy } from './nv_http_policy.generated.js';
  *   body?: Uint8Array | Blob | FormData | null,
  *   bodySource?: BrowserBodySource | null,
  *   timeoutMs?: number,
+ *   readTimeoutMs?: number,
  *   maxResponseBytes?: number,
  *   followRedirects?: boolean,
  *   redirectPolicyOverride?: BrowserRedirectPolicy | null,
@@ -196,6 +197,24 @@ export function startTimer(fn, ms) {
 }
 
 /**
+ * Runs `fn` when `reset` was not called for `ms`; `stop` ends that.
+ * @param {() => void} fn
+ * @param {number} ms
+ */
+export function idleTimer(fn, ms) {
+  let timer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
+  const stop = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+  const reset = () => {
+    stop();
+    timer = startTimer(fn, ms);
+  };
+  return { reset, stop };
+}
+
+/**
  * Resolves effective request bounds clamped to `NvHttpPolicy`.
  * @param {BrowserHttpRequest} req
  */
@@ -208,6 +227,7 @@ export function resolveRequestBounds(req) {
     typeof req.maxResponseBytes === 'number' && req.maxResponseBytes > 0
       ? req.maxResponseBytes
       : NvHttpPolicy.maxResponseBytes;
+  const readTimeoutMs = req.readTimeoutMs ?? 0;
   const maxResponseBytes = Math.min(requestedCap, NvHttpPolicy.maxResponseBytes);
   let maxRedirects = req.followRedirects === false ? 0 : NvHttpPolicy.maxRedirects;
   if (req.redirectPolicyOverride) {
@@ -220,7 +240,10 @@ export function resolveRequestBounds(req) {
       );
     }
   }
-  return { timeoutMs, maxResponseBytes, maxRedirects };
+  // `Follow` without any hop makes a redirect an error; `Manual` hands it to the caller.
+  const followsNone = req.redirectPolicyOverride?.tag === 'Follow' && maxRedirects === 0;
+  const redirect = maxRedirects > 0 ? 'follow' : followsNone ? 'error' : 'manual';
+  return { timeoutMs, readTimeoutMs, maxResponseBytes, maxRedirects, redirect };
 }
 
 /**
@@ -270,66 +293,24 @@ function normalizePartPayload(source) {
   throw httpStatusError(HttpStatus.InvalidArg, 'invalid multipart part source');
 }
 
+/** The rule of the Rust engine: printable ASCII without quotes. */
+const BOUNDARY_RE = /^[ !#-~]{1,70}$/;
+
 /**
- * Builds a zero-buffering multipart request body (`FormData` by default, or segmented `Blob` when
- * an explicit `boundary` or custom per-part headers are requested).
+ * Builds a multipart body from its parts without copying them. `FormData` is no substitute: it
+ * changes line breaks in text and cannot carry binary values without a file name.
  * @param {BrowserMultipartPart[]} parts
  * @param {string | null | undefined} boundary
- * @returns {{ body: FormData | Blob, contentType: string | null, estimatedBytes: number }}
+ * @returns {{ body: Blob, contentType: string, estimatedBytes: number }}
  */
 export function buildMultipartBody(parts, boundary) {
   if (!Array.isArray(parts)) {
     throw httpStatusError(HttpStatus.InvalidArg, 'multipart parts must be an array');
   }
-  const hasExplicitBoundary = typeof boundary === 'string' && boundary.length > 0;
-  const hasCustomPartHeaders = parts.some((p) => Array.isArray(p.headers) && p.headers.length > 0);
-  if (hasExplicitBoundary && FORBIDDEN_HEADER_RE.test(boundary)) {
+  const hasExplicitBoundary = typeof boundary === 'string';
+  if (hasExplicitBoundary && !BOUNDARY_RE.test(boundary)) {
     throw httpStatusError(HttpStatus.InvalidArg, 'invalid multipart boundary');
   }
-
-  let estimatedBytes = 0;
-  if (!hasExplicitBoundary && !hasCustomPartHeaders && typeof FormData === 'function') {
-    const fd = new FormData();
-    for (const part of parts) {
-      if (!part || typeof part.name !== 'string' || part.name.length === 0) {
-        throw httpStatusError(HttpStatus.InvalidArg, 'multipart part missing field name');
-      }
-      const payload = normalizePartPayload(part.source);
-      if (typeof payload === 'string') {
-        estimatedBytes += new TextEncoder().encode(payload).byteLength;
-        if (part.filename || part.contentType) {
-          const blob = new Blob([payload], { type: part.contentType || 'text/plain;charset=utf-8' });
-          if (part.filename) fd.append(part.name, blob, part.filename);
-          else fd.append(part.name, blob);
-        } else {
-          fd.append(part.name, payload);
-        }
-      } else if (payload instanceof Blob) {
-        estimatedBytes += payload.size;
-        const blob =
-          part.contentType && payload.type !== part.contentType
-            ? payload.slice(0, payload.size, part.contentType)
-            : payload;
-        if (part.filename) fd.append(part.name, blob, part.filename);
-        else fd.append(part.name, blob);
-      } else {
-        estimatedBytes += payload.byteLength;
-        if (!part.filename && !part.contentType) {
-          fd.append(part.name, new TextDecoder().decode(payload));
-        } else {
-          const mime = part.contentType || 'application/octet-stream';
-          const item =
-            part.filename && typeof File === 'function'
-              ? new File([payload], part.filename, { type: mime })
-              : new Blob([payload], { type: mime });
-          if (part.filename) fd.append(part.name, item, part.filename);
-          else fd.append(part.name, item);
-        }
-      }
-    }
-    return { body: fd, contentType: null, estimatedBytes };
-  }
-
   const bound = hasExplicitBoundary
     ? boundary
     : `----NativeViewFormBoundary${Math.random().toString(16).slice(2)}${Date.now().toString(16)}`;
@@ -374,7 +355,7 @@ export function buildMultipartBody(parts, boundary) {
 export function buildRequestInit(req, signal) {
   const method = resolveMethod(req);
   const targetUrl = validateBrowserUrl(req.url);
-  const { timeoutMs, maxResponseBytes, maxRedirects } = resolveRequestBounds(req);
+  const { timeoutMs, readTimeoutMs, maxResponseBytes, maxRedirects, redirect } = resolveRequestBounds(req);
 
   const headers = new Headers();
   if (Array.isArray(req.headers)) {
@@ -415,8 +396,7 @@ export function buildRequestInit(req, signal) {
           const built = buildMultipartBody(req.bodySource.parts, req.bodySource.boundary);
           body = built.body;
           requestWireBytes = built.estimatedBytes;
-          if (built.contentType) headers.set('content-type', built.contentType);
-          else headers.delete('content-type');
+          headers.set('content-type', built.contentType);
           break;
         }
         case 'File':
@@ -444,7 +424,7 @@ export function buildRequestInit(req, signal) {
   }
 
   /** @type {RequestInit & { priority?: 'auto' | 'high' | 'low' }} */
-  const init = { method, headers, redirect: maxRedirects > 0 ? 'follow' : 'manual' };
+  const init = { method, headers, redirect: /** @type {RequestRedirect} */ (redirect) };
   if (signal) init.signal = signal;
   if (body !== undefined) init.body = body;
 
@@ -485,5 +465,5 @@ export function buildRequestInit(req, signal) {
     init.cache = cache;
   }
 
-  return { targetUrl, method, init, timeoutMs, maxResponseBytes, maxRedirects, requestWireBytes };
+  return { targetUrl, method, init, timeoutMs, readTimeoutMs, maxResponseBytes, maxRedirects, requestWireBytes };
 }

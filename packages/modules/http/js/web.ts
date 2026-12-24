@@ -1,7 +1,6 @@
 import * as _nv from '@nativeview/host';
 import {
   HttpClient,
-  HttpMethod,
   decodeDownloadRequestWire,
   decodeHttpRequestWire,
   decodeResumeTransferRequestWire,
@@ -17,20 +16,20 @@ import {
   type HttpRequest,
   type HttpTransferState,
 } from '../web/ts/http_hybrid.generated.ts';
+import { HTTP_METHOD_NAMES, statusCodeFromError, toBrowserRequest, toWireMetrics } from './convert.ts';
 import { createHttpRouterHandler } from './router.ts';
 import {
   HttpStatus,
-  isHttpStatusError,
   sendBrowserBeacon,
   sendBrowserHttp,
-  type BrowserHttpRequest,
 } from '../web/js/fetch.js';
 import { openBrowserStream, type BrowserStreamController } from '../web/js/stream.js';
 import {
   BrowserTransferManager,
+  decodeResumeToken,
   type ServiceWorkerContainerLike,
 } from '../web/js/transfer.js';
-import type { BrowserHttpMetrics, PerformanceLike } from '../web/js/metrics.js';
+import type { PerformanceLike } from '../web/js/metrics.js';
 
 export * from '../web/ts/http_hybrid.generated.ts';
 
@@ -56,17 +55,8 @@ interface HttpWasmExportsV2 extends HttpDirectWasmExports {
   nv_http_wasm_emit_transfer_progress(ptr: number, len: number): number;
   nv_http_wasm_emit_transfer_state(ptr: number, len: number): number;
   nv_http_wasm_set_transfer_list(ptr: number, len: number): number;
+  nv_http_wasm_set_resume_url(ptr: number, len: number): number;
 }
-
-const HTTP_METHOD_NAMES: Record<number, string> = {
-  [HttpMethod.Get]: 'GET',
-  [HttpMethod.Post]: 'POST',
-  [HttpMethod.Put]: 'PUT',
-  [HttpMethod.Patch]: 'PATCH',
-  [HttpMethod.Delete]: 'DELETE',
-  [HttpMethod.Head]: 'HEAD',
-  [HttpMethod.Options]: 'OPTIONS',
-};
 
 const UTF8_DECODER = new TextDecoder();
 
@@ -84,53 +74,6 @@ export interface LoadedHttpModule {
   dispose(): void;
 }
 
-function statusCodeFromError(err: unknown): number {
-  if (isHttpStatusError(err)) {
-    return (err as { code: number }).code;
-  }
-  if (err instanceof _nv.DirectError) {
-    return err.code;
-  }
-  return _nv.ModStatus.IoError;
-}
-
-function toBrowserRequest(req: HttpRequest): BrowserHttpRequest {
-  return {
-    method: HTTP_METHOD_NAMES[req.method] ?? 'GET',
-    customMethod: req.customMethod,
-    url: req.url,
-    headers: req.headers,
-    body: req.body,
-    bodySource: req.bodySource,
-    timeoutMs: req.timeoutMs,
-    maxResponseBytes: req.maxResponseBytes,
-    followRedirects: req.followRedirects,
-    redirectPolicyOverride: req.redirectPolicyOverride,
-    cachePolicyOverride: req.cachePolicyOverride,
-    webOptions: req.webOptions,
-  };
-}
-
-function toWireMetrics(m: BrowserHttpMetrics) {
-  return {
-    dnsMs: m.dnsMs,
-    connectMs: m.connectMs,
-    tlsMs: m.tlsMs,
-    requestSendMs: m.requestSendMs,
-    ttfbMs: m.ttfbMs,
-    responseReadMs: m.responseReadMs,
-    totalMs: m.totalMs,
-    protocol: m.protocol as HttpProtocol,
-    reusedConnection: m.reusedConnection,
-    proxyUsed: m.proxyUsed,
-    fromCache: m.fromCache,
-    requestWireBytes: m.requestWireBytes,
-    responseWireBytes: m.responseWireBytes,
-    responseDecodedBytes: m.responseDecodedBytes,
-    remoteIp: m.remoteIp,
-  };
-}
-
 /**
  * Loads the standalone `nativeview_http.wasm` module against `@nativeview/host`'s shared
  * `DirectWasmHost` + full v2 browser transport (`fetch`, credit-gated `ReadableStream`,
@@ -144,7 +87,7 @@ export async function loadHttpWasm(
   options: LoadHttpWasmOptions = {},
 ): Promise<LoadedHttpModule> {
   const host = new _nv.DirectWasmHost();
-  const activeFetches = new Map<bigint, () => void>();
+  const activeFetches = new Map<bigint, { sessionId: bigint; cancel: () => void }>();
   const activeStreams = new Map<bigint, { sessionId: bigint; controller: BrowserStreamController }>();
   let lastStreamId = 0n;
   /**
@@ -156,7 +99,7 @@ export async function loadHttpWasm(
   let wasmExports!: HttpWasmExportsV2;
   let disposed = false;
 
-  const copyFromWasm = (ptr: number, len: number): Uint8Array => {
+  const copyFromWasm = (ptr: number, len: number): Uint8Array<ArrayBuffer> => {
     const n = len >>> 0;
     if (n === 0) return new Uint8Array(0);
     return new Uint8Array(wasmExports.memory.buffer, ptr >>> 0, n).slice();
@@ -210,7 +153,7 @@ export async function loadHttpWasm(
           return _nv.ModStatus.Codec;
         }
         const call = sendBrowserHttp(toBrowserRequest(req), fetchImpl, options.perfImpl);
-        activeFetches.set(requestId, call.cancel);
+        activeFetches.set(requestId, { sessionId: req.sessionId, cancel: call.cancel });
         void call.promise.then(
           (resp) => {
             activeFetches.delete(requestId);
@@ -238,9 +181,9 @@ export async function loadHttpWasm(
       },
 
       cancel_fetch(requestId: bigint): void {
-        const cancel = activeFetches.get(requestId);
+        const active = activeFetches.get(requestId);
         activeFetches.delete(requestId);
-        cancel?.();
+        active?.cancel();
       },
 
       open_stream(
@@ -250,7 +193,6 @@ export async function loadHttpWasm(
         reqLen: number,
         initialReadCredits: number,
       ): number {
-        lastStreamId = streamId;
         let req: HttpRequest;
         try {
           const r = new _nv.WireReader(copyFromWasm(reqPtr, reqLen));
@@ -303,6 +245,7 @@ export async function loadHttpWasm(
             },
           );
           activeStreams.set(streamId, { sessionId, controller });
+          lastStreamId = streamId;
           return 0;
         } catch (err) {
           return statusCodeFromError(err);
@@ -486,6 +429,9 @@ export async function loadHttpWasm(
       },
 
       cancel_session(sessionId: bigint): void {
+        for (const active of activeFetches.values()) {
+          if (active.sessionId === sessionId) active.cancel();
+        }
         for (const [streamId, st] of activeStreams) {
           if (st.sessionId === sessionId) {
             activeStreams.delete(streamId);
@@ -493,6 +439,42 @@ export async function loadHttpWasm(
           }
         }
         transfers.cancelSession(sessionId);
+      },
+
+      open_session(sessionId: bigint, omitCredentials: number, idPtr: number, idLen: number): number {
+        try {
+          transfers.openSession(sessionId, {
+            omitCredentials: omitCredentials !== 0,
+            backgroundId: idLen > 0 ? UTF8_DECODER.decode(copyFromWasm(idPtr, idLen)) : null,
+          });
+          return 0;
+        } catch (err) {
+          return statusCodeFromError(err);
+        }
+      },
+
+      ack_background_session(idPtr: number, idLen: number): number {
+        try {
+          transfers.ackBackgroundSession(UTF8_DECODER.decode(copyFromWasm(idPtr, idLen)));
+          return 0;
+        } catch (err) {
+          return statusCodeFromError(err);
+        }
+      },
+
+      resume_url(tokenPtr: number, tokenLen: number): number {
+        try {
+          const { url } = decodeResumeToken(copyFromWasm(tokenPtr, tokenLen));
+          return withWasmBytes(_nv.encodeUtf8Strict(url), (ptr, len) =>
+            wasmExports.nv_http_wasm_set_resume_url(ptr, len),
+          );
+        } catch (err) {
+          return statusCodeFromError(err);
+        }
+      },
+
+      random(): bigint {
+        return globalThis.crypto.getRandomValues(new BigUint64Array(1))[0] ?? 1n;
       },
 
       has_background_fetch(): number {
@@ -503,12 +485,13 @@ export async function loadHttpWasm(
 
   wasmExports = instance.exports as unknown as HttpWasmExportsV2;
   const client = HttpClient.fromWasm(wasmExports, host);
-  void transfers.syncBackgroundTransfers(0n);
+  // Finds out whether `capabilities` can offer background transfers.
+  void transfers.resolveBackgroundFetch();
 
   let unregister: (() => void) | null = null;
 
   const cleanup = (): void => {
-    for (const cancel of activeFetches.values()) cancel();
+    for (const active of activeFetches.values()) active.cancel();
     activeFetches.clear();
     for (const st of activeStreams.values()) st.controller.cancel();
     activeStreams.clear();

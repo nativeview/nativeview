@@ -13,7 +13,7 @@ function tick(ms = 10) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-test('openBrowserStream enforces true zero-overread backpressure, partial slicing, and refill', async () => {
+test('openBrowserStream reads at most one chunk ahead of the credits, partial slicing, and refill', async () => {
   const sourceChunks = [
     ENC.encode('0123456789'), // 10 bytes
     new Uint8Array(0),        // 0-byte chunk must be skipped without consuming credit or emitting
@@ -50,7 +50,7 @@ test('openBrowserStream enforces true zero-overread backpressure, partial slicin
   const received = [];
   let closedEvent = null;
 
-  // Start with 0 credits: head arrives, reader.read() MUST NOT be called!
+  // Start with 0 credits: one chunk is read ahead and held back.
   const stream = openBrowserStream(
     { method: 'GET', url: 'https://example.com/stream' },
     {
@@ -64,7 +64,7 @@ test('openBrowserStream enforces true zero-overread backpressure, partial slicin
   await tick();
   assert.ok(head !== null);
   assert.equal(head.status, 200);
-  assert.equal(readCalls, 0, 'reader.read() must NOT be called when credits == 0');
+  assert.equal(readCalls, 1, 'one chunk ahead');
   assert.equal(received.length, 0);
 
   // Grant 4 credits: pulls 10-byte chunk once, delivers 4 bytes, buffers 6 bytes without calling read() again.
@@ -206,7 +206,7 @@ test('openBrowserStream handles abrupt mid-stream reader error and bodyless 204 
   await failing.done;
   assert.equal(errClosed, HttpStatus.IoError);
 
-  // 2. Bodyless 204 waits for credit then emits EOF + Ok cleanly
+  // 2. A response without a body ends without any credits
   const emptyFetch = async (url) => ({
     status: 204,
     type: 'basic',
@@ -224,9 +224,6 @@ test('openBrowserStream handles abrupt mid-stream reader error and bodyless 204 
     },
     { initialReadCredits: 0, fetchImpl: emptyFetch },
   );
-  await tick();
-  assert.deepEqual(events, ['head:204']);
-  empty.grantReadCredits(1);
   await empty.done;
   assert.deepEqual(events, ['head:204', 'chunk:0:true', 'closed:0']);
 });
@@ -341,4 +338,112 @@ test('a pushed body is not timed, and a limit no timer can express does not fire
   assert.deepEqual(closed, [HttpStatus.IoError]);
   huge.cancel();
   await huge.done;
+});
+
+/** Opens a stream over `body` and collects what it reports. */
+function collect(req, options) {
+  const seen = { text: '', closed: null, eof: false };
+  const stream = openBrowserStream(
+    { method: 'GET', url: 'https://example.com/', ...req },
+    {
+      onHead: () => {},
+      onChunk: (chunk, eof) => {
+        seen.text += DEC.decode(chunk);
+        seen.eof ||= eof;
+      },
+      onClosed: (status) => {
+        seen.closed = status;
+      },
+    },
+    options,
+  );
+  return { stream, seen };
+}
+
+test('a body that ends with the last credit needs no more of them', async () => {
+  const { stream, seen } = collect({}, { initialReadCredits: 4, fetchImpl: async () => new Response('data') });
+  await stream.done;
+  assert.deepEqual(seen, { text: 'data', closed: HttpStatus.Ok, eof: true });
+});
+
+test('maxResponseBytes limits a stream', async () => {
+  const fetchImpl = async () => new Response('0123456789');
+  for (const [max, text, closed] of [[10, '0123456789', HttpStatus.Ok], [9, '012345678', HttpStatus.IoError]]) {
+    // Credits for exactly the limit must not leave the stream waiting for more of them.
+    const { stream, seen } = collect({ maxResponseBytes: max }, { initialReadCredits: max, fetchImpl });
+    await stream.done;
+    assert.deepEqual(seen, { text, closed, eof: closed === HttpStatus.Ok });
+  }
+});
+
+test('the read timeout runs only while somebody waits for data', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const open = async (credits) => {
+    let push;
+    const body = new ReadableStream({ start: (ctrl) => { push = ctrl; } });
+    const opened = collect({ readTimeoutMs: 100 }, { initialReadCredits: credits, fetchImpl: async () => new Response(body) });
+    await new Promise(setImmediate);
+    push.enqueue(ENC.encode('data'));
+    await new Promise(setImmediate);
+    t.mock.timers.tick(1_000);
+    await new Promise(setImmediate);
+    return { ...opened, push };
+  };
+  const waiting = await open(100);
+  assert.deepEqual([waiting.seen.text, waiting.seen.closed], ['data', HttpStatus.IoError]);
+
+  const paused = await open(4);
+  assert.deepEqual([paused.seen.text, paused.seen.closed], ['data', null]);
+  // Credits mean that somebody waits again.
+  paused.stream.grantReadCredits(10);
+  t.mock.timers.tick(1_000);
+  await paused.stream.done;
+  assert.equal(paused.seen.closed, HttpStatus.IoError);
+
+  const silent = collect({ readTimeoutMs: 100 }, { fetchImpl: () => new Promise(() => {}) });
+  t.mock.timers.tick(1_000);
+  await silent.stream.done;
+  assert.equal(silent.seen.closed, HttpStatus.IoError);
+});
+
+test('a producer waits while the network is slower', async () => {
+  let reader;
+  const fetchImpl = async (_url, init) => {
+    reader = init.body.getReader();
+    return new Promise(() => {});
+  };
+  const { stream } = collect({ method: 'POST', bodySource: { tag: 'Stream' } }, { fetchImpl, streamsUploads: true });
+  await tick();
+  let written = 0;
+  const writing = (async () => {
+    for (let i = 0; i < 8; i += 1) {
+      await stream.writeChunk(new Uint8Array(100 * 1024), false);
+      written += 1;
+    }
+  })();
+  await tick();
+  assert.equal(written, 2, 'the third part exceeds 256 KiB');
+  for (let i = 0; i < 6; i += 1) await reader.read();
+  await writing;
+  assert.equal(written, 8);
+
+  const stuck = stream.writeChunk(new Uint8Array(300 * 1024), false);
+  stream.cancel();
+  await assert.rejects(stuck, (err) => err.code === HttpStatus.Cancelled);
+});
+
+test('a browser that cannot send a stream gets the whole body', async () => {
+  const bodies = [];
+  const fetchImpl = async (_url, init) => {
+    assert.equal(init.duplex, undefined);
+    bodies.push(await new Response(init.body).text());
+    return new Response('ok');
+  };
+  const { stream, seen } = collect({ method: 'POST', bodySource: { tag: 'Stream' } }, { fetchImpl, streamsUploads: false });
+  await stream.writeChunk(ENC.encode('one '), false);
+  await tick();
+  assert.deepEqual(bodies, [], 'not before it is complete');
+  await stream.writeChunk(ENC.encode('two'), true);
+  await stream.done;
+  assert.deepEqual([bodies, seen.text], [['one two'], 'ok']);
 });

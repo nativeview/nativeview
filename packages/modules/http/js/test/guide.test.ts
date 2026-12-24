@@ -158,7 +158,8 @@ const accountSession: HttpSessionConfig = {
     diskCapacityBytes: 0n,
     diskPath: null,
   },
-  cookies: { mode: HttpCookieMode.Ephemeral, storagePath: null },
+  // The cookies of the page, which are the only ones a page has.
+  cookies: { mode: HttpCookieMode.SharedWithWebView, storagePath: null },
   constraints: {
     allowsCellular: true,
     allowsExpensive: true,
@@ -246,6 +247,10 @@ test('the guide works on the WebAssembly module', { skip: !existsSync(wasmPath),
     // What only the browser decides cannot be asked for.
     const refused: Partial<HttpSessionConfig>[] = [
       { ssrfPolicy: HttpSsrfPolicy.AllowLoopback },
+      { proxy: { tag: 'Direct' } },
+      { cookies: { mode: HttpCookieMode.Ephemeral, storagePath: null } },
+      { userAgent: 'App/1' },
+      { tls: { ...accountSession.tls, maxVersion: HttpTlsVersion.Tls12 } },
       { proxy: { tag: 'Manual', url: 'http://proxy.test', username: null, password: null, bypassHosts: [] } },
       { constraints: { ...accountSession.constraints, allowsCellular: false } },
       { tls: { ...accountSession.tls, minVersion: HttpTlsVersion.Tls13 } },
@@ -266,6 +271,112 @@ test('the guide works on the WebAssembly module', { skip: !existsSync(wasmPath),
     assert.equal(new TextDecoder().decode(seen.body), 'en');
     signOut(http, session);
     await assert.rejects(() => http.sendWithSession(session, request(`${base}/me`)));
+  } finally {
+    loaded.dispose();
+    server.closeAllConnections?.();
+    server.close();
+  }
+});
+
+test('calls through the shared router behave like calls to the module', { skip: !existsSync(wasmPath), timeout: 30_000 }, async () => {
+  const seen: Array<string | undefined> = [];
+  const server = createServer((req, res) => {
+    const range = String(req.headers.range ?? '');
+    seen.push(String(req.headers.traceparent ?? ''), String(req.headers['x-app'] ?? ''), range);
+    if (req.url === '/slow') return;
+    if (range) {
+      const start = Number(range.slice(6, -1));
+      res.writeHead(206, { ETag: '"1"', 'Content-Range': `bytes ${start}-${file.length - 1}/${file.length}` });
+      res.end(file.subarray(start));
+    } else {
+      res.writeHead(200, { ETag: '"1"', 'Content-Length': String(file.length) });
+      res.write(file.subarray(0, 1000));
+    }
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const router = new host.WasmServiceRouter();
+  const loaded = await loadHttpWasm(readFileSync(wasmPath), router);
+  const { HttpClient: Client } = await import('../index.ts');
+  const http = Client.fromTransport(router);
+  const status = (code: number) => (e: unknown) => e instanceof host.DirectError && e.code === code;
+  const { Cancelled, InvalidArg, NotFound, PermissionDenied, Unsupported } = host.ModStatus;
+  try {
+    const session = http.createSession({
+      ...accountSession,
+      defaultHeaders: [{ name: 'X-App', value: 'yes' }],
+      tracePropagation: HttpTracePropagation.W3cTraceContext,
+      backgroundSessionId: 'app/üñ',
+    });
+    const download = {
+      transferId: 'dl-é',
+      url: `${base}/map`,
+      method: HttpMethod.Get,
+      headers: [],
+      destPath: 'map',
+      conflictPolicy: HttpConflictPolicy.Overwrite,
+      expectedSha256: null,
+      mode: { tag: 'Foreground' as const },
+      constraints: null,
+      timeoutMs: 0,
+    };
+    const list = () => http.listTransfers(session)[0];
+    assert.equal(http.startDownload(session, download), 'dl-é');
+    while ((list()?.bytesTransferred ?? 0n) === 0n) await new Promise((next) => setTimeout(next, 2));
+    assert.throws(() => http.startDownload(session, download), status(InvalidArg));
+    const token = await http.pauseTransfer('dl-é');
+    assert.ok(token);
+
+    const resume = { ...download, resumeToken: token };
+    const httpsOnly = http.createSession({ ...accountSession, schemePolicy: HttpSchemePolicy.HttpsOnly });
+    assert.throws(() => http.resumeTransfer(httpsOnly, resume), status(PermissionDenied));
+    assert.equal(http.resumeTransfer(session, resume), 'dl-é');
+    await loaded.transfers.waitForTransfer('dl-é');
+    assert.equal(list()?.state, HttpTransferState.Completed);
+    assert.deepEqual(loaded.transfers.getDownloadedBytes('dl-é'), file);
+    const [trace, app, , resumedTrace, resumedApp, range] = seen;
+    assert.match(trace ?? '', /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+    assert.match(resumedTrace ?? '', /^00-/);
+    assert.notEqual(trace, resumedTrace);
+    assert.deepEqual([app, resumedApp, range], ['yes', 'yes', 'bytes=1000-']);
+
+    http.ackBackgroundSession('app/üñ');
+    assert.deepEqual(http.listTransfers(session), []);
+    assert.throws(() => http.ackBackgroundSession('other'), status(NotFound));
+    assert.throws(() => http.cancelTransfer('other'), status(NotFound));
+
+    const upload = http.startUpload(session, {
+      ...download,
+      transferId: null,
+      url: `${base}/slow`,
+      method: HttpMethod.Post,
+      body: { tag: 'Bytes', value: new Uint8Array(1) },
+    });
+    await assert.rejects(() => http.pauseTransfer(upload), status(Unsupported));
+    http.cancelTransfer(upload);
+
+    // What only the operating system could observe is refused, not dropped.
+    const background = { discretionary: false, earliestBeginUnixMs: null, requiresUnmetered: false, requiresCharging: false, notificationTitle: null };
+    const { constraints } = accountSession;
+    for (const change of [
+      { constraints: { ...constraints, allowsCellular: false } },
+      { mode: { tag: 'Background' as const, value: { ...background, requiresUnmetered: true } } },
+      { mode: { tag: 'Background' as const, value: { ...background, requiresCharging: true } } },
+      { mode: { tag: 'Background' as const, value: { ...background, earliestBeginUnixMs: 1n } } },
+    ]) {
+      assert.throws(() => http.startDownload(session, { ...download, transferId: null, ...change }), status(Unsupported));
+    }
+    const inBackground = { ...download, transferId: null, mode: { tag: 'Background' as const, value: background } };
+    assert.throws(() => http.startDownload(0n, inBackground), status(Unsupported), 'needs a background session');
+    await assert.rejects(() => http.send(request(base, { connectTimeoutMs: 1 })), status(Unsupported));
+
+    // IDs of sessions and refused streams are no streams.
+    assert.throws(() => http.openStream(0n, request(base, { method: HttpMethod.Get, bodySource: { tag: 'Stream' } }), 1), status(InvalidArg));
+    for (const id of [session, 1n, 2n]) assert.throws(() => http.grantReadCredits(id, 1), status(NotFound));
+
+    const pending = assert.rejects(() => http.sendWithSession(session, request(`${base}/slow`)), status(Cancelled));
+    http.closeSession(session);
+    await pending;
   } finally {
     loaded.dispose();
     server.closeAllConnections?.();

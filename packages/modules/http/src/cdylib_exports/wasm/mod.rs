@@ -1,21 +1,16 @@
 //! WASM module exports backed by the browser transport of the host page.
 
-use std::cell::RefCell;
+mod callbacks;
+
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use nativeview_abi::NvModStatus;
-use nativeview_abi::codec::{ByteReader, ByteWriter, NvDecode, NvEncode};
+use nativeview_abi::codec::{ByteWriter, NvEncode};
 
 use crate::error::http_error_to_status;
-use crate::policy::{MAX_BEACON_BYTES, MAX_URL_BYTES};
-use crate::spec::{
-    AuthChallengeDecision, DownloadRequest, HttpBodySource, HttpCapabilities, HttpCookie,
-    HttpEngine, HttpHeader, HttpHybrid, HttpProxyConfig, HttpRequest, HttpResponse,
-    HttpResponseHead, HttpSessionConfig, HttpSsrfPolicy, HttpTlsVersion, HttpTransactionMetrics,
-    ResumeTransferRequest, TransferInfo, TransferProgress, TransferStateEvent, UploadRequest,
-    push_http_response_head, push_http_stream_chunk, push_http_stream_closed,
-    push_http_transfer_progress, push_http_transfer_state,
-};
+use crate::policy::MAX_URL_BYTES;
+use crate::spec::{AuthChallengeDecision, DownloadRequest, HttpBodySource, HttpCapabilities, HttpCookie, HttpCookieMode, HttpEngine, HttpHeader, HttpHybrid, HttpNetworkConstraints, HttpProxyConfig, HttpRequest, HttpResponse, HttpSessionConfig, HttpSsrfPolicy, HttpTlsVersion, HttpTracePropagation, HttpTransferMode, ResumeTransferRequest, TransferInfo, UploadRequest, WebCredentialsMode, WebFetchMode, WebFetchOptions, WebFetchPriority};
 use crate::ssrf::validate_scheme_for_host;
 use crate::url::{parse_url, validate_header_name, validate_header_value};
 
@@ -29,6 +24,8 @@ thread_local! {
     static INFLIGHT_PAUSE: RefCell<HashMap<u64, PauseDoneCb>> = RefCell::new(HashMap::new());
     static SESSIONS: RefCell<HashMap<u64, HttpSessionConfig>> = RefCell::new(HashMap::new());
     static NEXT_ID: RefCell<u64> = const { RefCell::new(1) };
+    static NEXT_STREAM_ID: Cell<u64> = const { Cell::new(1) };
+    static RESUME_URL: RefCell<String> = const { RefCell::new(String::new()) };
     static LAST_TRANSFERS: RefCell<Option<Result<Vec<TransferInfo>, NvModStatus>>> =
         const { RefCell::new(None) };
 }
@@ -62,6 +59,21 @@ unsafe extern "C" {
     fn list_transfers(session_id: u64) -> i32;
     fn cancel_session(session_id: u64);
     fn has_background_fetch() -> u32;
+    fn open_session(
+        session_id: u64,
+        omit_credentials: u32,
+        id_ptr: *const u8,
+        id_len: usize,
+    ) -> i32;
+    fn ack_background_session(id_ptr: *const u8, id_len: usize) -> i32;
+    fn resume_url(token_ptr: *const u8, token_len: usize) -> i32;
+    fn random() -> u64;
+}
+
+/// Streams have numbers of their own: every number below the last one opened counts as a stream
+/// that has ended.
+fn next_stream_id() -> u64 {
+    NEXT_STREAM_ID.with(|slot| slot.replace(slot.get() + 1))
 }
 
 fn next_id() -> u64 {
@@ -131,11 +143,53 @@ fn admit(
                 headers.push(header.clone());
             }
         }
+        let traced = |h: &HttpHeader| h.name.eq_ignore_ascii_case("traceparent");
+        if config.trace_propagation == HttpTracePropagation::W3cTraceContext
+            && !headers.iter().any(traced)
+        {
+            // SAFETY: Stateless host call.
+            let random = || unsafe { random() }.max(1);
+            headers.push(HttpHeader {
+                name: "traceparent".to_owned(),
+                value: crate::format_traceparent(random(), random(), random()),
+            });
+        }
     }
     Ok(config)
 }
 
+/// Refuses what a page cannot ask the browser for.
+fn check_transfer(
+    session_id: u64,
+    mode: &HttpTransferMode,
+    constraints: Option<&HttpNetworkConstraints>,
+) -> Result<(), NvModStatus> {
+    let has_background_id = SESSIONS.with(|s| {
+        let sessions = s.borrow();
+        let config = sessions.get(&session_id);
+        config.is_some_and(|c| c.background_session_id.is_some())
+    });
+    let is_unsupported = constraints.is_some_and(HttpNetworkConstraints::restricts)
+        || match mode {
+            HttpTransferMode::Foreground => false,
+            HttpTransferMode::Background(options) => {
+                !has_background_id
+                    || options.requires_unmetered
+                    || options.requires_charging
+                    || options.earliest_begin_unix_ms.is_some()
+            }
+        };
+    if is_unsupported {
+        return Err(NvModStatus::Unsupported);
+    }
+    Ok(())
+}
+
 fn prepare_request(session_id: u64, mut req: HttpRequest) -> Result<HttpRequest, NvModStatus> {
+    if req.connect_timeout_ms != 0 {
+        // `fetch` does not tell connecting from waiting.
+        return Err(NvModStatus::Unsupported);
+    }
     let config = admit(session_id, &req.url, &mut req.headers)?;
     if matches!(req.body_source, Some(HttpBodySource::File { .. })) {
         return Err(NvModStatus::Unsupported);
@@ -146,6 +200,18 @@ fn prepare_request(session_id: u64, mut req: HttpRequest) -> Result<HttpRequest,
         }
         if req.cache_policy_override.is_none() {
             req.cache_policy_override = Some(cfg.cache.policy);
+        }
+        if cfg.cookies.mode == HttpCookieMode::Disabled {
+            req.web_options
+                .get_or_insert(WebFetchOptions {
+                    credentials: WebCredentialsMode::Omit,
+                    mode: WebFetchMode::Cors,
+                    referrer_policy: None,
+                    integrity: None,
+                    priority: WebFetchPriority::Auto,
+                    keepalive: false,
+                })
+                .credentials = WebCredentialsMode::Omit;
         }
     }
     req.session_id = session_id;
@@ -206,7 +272,7 @@ impl HttpHybrid for WasmFetchHttpService {
             auth_challenges: false,
             http_cache: true,
             cookie_jar: true,
-            webview_cookie_sync: false,
+            webview_cookie_sync: true,
             transaction_metrics: true,
             keepalive_beacon: true,
             hardened_ssrf: false,
@@ -222,13 +288,32 @@ impl HttpHybrid for WasmFetchHttpService {
             || !tls.extra_ca_pem.is_empty()
             || tls.client_identity.is_some()
             || tls.min_version != HttpTlsVersion::Tls12
-            || matches!(config.proxy, HttpProxyConfig::Manual { .. })
+            || tls.max_version != HttpTlsVersion::Tls13
+            || config.proxy != HttpProxyConfig::System
+            || config.user_agent.is_some()
+            // The jar of the page, shared with everything else in it, is the only one there is.
+            || !matches!(
+                config.cookies.mode,
+                HttpCookieMode::SharedWithWebView | HttpCookieMode::Disabled
+            )
             || config.constraints.restricts()
         {
             return Err(NvModStatus::Unsupported);
         }
         validate_headers(&config.default_headers)?;
         let id = next_id();
+        let omits_credentials = config.cookies.mode == HttpCookieMode::Disabled;
+        let background_id = config.background_session_id.clone().unwrap_or_default();
+        let bytes = background_id.as_bytes();
+        // SAFETY: Host synchronously reads `ptr..len`.
+        rc_unit(unsafe {
+            open_session(
+                id,
+                u32::from(omits_credentials),
+                slice_ptr(bytes),
+                bytes.len(),
+            )
+        })?;
         SESSIONS.with(|s| s.borrow_mut().insert(id, config));
         Ok(id)
     }
@@ -278,7 +363,7 @@ impl HttpHybrid for WasmFetchHttpService {
         initial_read_credits: u32,
     ) -> Result<u64, NvModStatus> {
         let wire = encode_wire(&prepare_request(session_id, req)?)?;
-        let stream_id = next_id();
+        let stream_id = next_stream_id();
         let bytes = wire.as_slice();
         // SAFETY: Host reads `ptr..len` synchronously before returning.
         rc_unit(unsafe {
@@ -357,6 +442,7 @@ impl HttpHybrid for WasmFetchHttpService {
             return Err(NvModStatus::InvalidArg);
         }
         admit(session_id, &req.url, &mut req.headers)?;
+        check_transfer(session_id, &req.mode, req.constraints.as_ref())?;
         let id = alloc_transfer_id(&mut req.transfer_id, "dl");
         let wire = encode_wire(&req)?;
         let bytes = wire.as_slice();
@@ -374,6 +460,7 @@ impl HttpHybrid for WasmFetchHttpService {
             return Err(NvModStatus::InvalidArg);
         }
         admit(session_id, &req.url, &mut req.headers)?;
+        check_transfer(session_id, &req.mode, req.constraints.as_ref())?;
         if matches!(req.body, HttpBodySource::File { .. }) {
             return Err(NvModStatus::Unsupported);
         }
@@ -407,11 +494,15 @@ impl HttpHybrid for WasmFetchHttpService {
         session_id: u64,
         mut req: ResumeTransferRequest,
     ) -> Result<String, NvModStatus> {
-        ensure_session(session_id)?;
-        validate_headers(&req.headers)?;
         if req.expected_sha256.as_ref().is_some_and(|s| s.len() != 32) {
             return Err(NvModStatus::InvalidArg);
         }
+        let token = &req.resume_token;
+        // SAFETY: Host synchronously reads the token and calls `nv_http_wasm_set_resume_url`.
+        rc_unit(unsafe { resume_url(slice_ptr(token), token.len()) })?;
+        let url = RESUME_URL.with(RefCell::take);
+        admit(session_id, &url, &mut req.headers)?;
+        check_transfer(session_id, &req.mode, req.constraints.as_ref())?;
         let id = alloc_transfer_id(&mut req.transfer_id, "dl");
         let wire = encode_wire(&req)?;
         let bytes = wire.as_slice();
@@ -436,8 +527,9 @@ impl HttpHybrid for WasmFetchHttpService {
         out.unwrap_or_else(|| Ok(Vec::new()))
     }
 
-    fn ack_background_session(&mut self, _: &str) -> Result<(), NvModStatus> {
-        Ok(())
+    fn ack_background_session(&mut self, id: &str) -> Result<(), NvModStatus> {
+        // SAFETY: Host synchronously reads `ptr..len`.
+        rc_unit(unsafe { ack_background_session(slice_ptr(id.as_bytes()), id.len()) })
     }
     fn clear_cache(&mut self, _: u64) -> Result<(), NvModStatus> {
         Err(NvModStatus::Unsupported)
@@ -462,165 +554,3 @@ impl HttpHybrid for WasmFetchHttpService {
 
 export_http_direct!(WasmFetchHttpService);
 nativeview_abi::export_wasm_direct_alloc!();
-
-unsafe fn raw_slice<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
-    if len == 0 || ptr.is_null() {
-        &[]
-    } else {
-        unsafe { core::slice::from_raw_parts(ptr, len) }
-    }
-}
-
-/// Completes an in-flight WASM `nv_http_fetch` request (`status == 0` + wire `HttpResponse` or `< 0`).
-/// # Safety
-/// When `resp_len > 0`, `resp_ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_complete(
-    request_id: u64,
-    status: i32,
-    resp_ptr: *const u8,
-    resp_len: usize,
-) {
-    let Some(done) = INFLIGHT.with(|slot| slot.borrow_mut().remove(&request_id)) else {
-        return;
-    };
-    if status < 0 {
-        return done(Err(NvModStatus::from_i32(status)));
-    }
-    done(
-        HttpResponse::decode_exact(unsafe { raw_slice(resp_ptr, resp_len) })
-            .map_err(|_| NvModStatus::Codec),
-    );
-}
-
-/// Completes an in-flight `write_stream_chunk` call.
-#[unsafe(no_mangle)]
-pub extern "C" fn nv_http_wasm_write_chunk_done(request_id: u64, status: i32) {
-    if let Some(done) = INFLIGHT_WRITE.with(|slot| slot.borrow_mut().remove(&request_id)) {
-        done(if status < 0 {
-            Err(NvModStatus::from_i32(status))
-        } else {
-            Ok(())
-        });
-    }
-}
-
-/// Completes an in-flight `pause_transfer` call with an optional opaque resume token.
-/// # Safety
-/// When `token_len > 0`, `token_ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_pause_complete(
-    request_id: u64,
-    status: i32,
-    has_token: u32,
-    token_ptr: *const u8,
-    token_len: usize,
-) {
-    let Some(done) = INFLIGHT_PAUSE.with(|slot| slot.borrow_mut().remove(&request_id)) else {
-        return;
-    };
-    if status < 0 {
-        return done(Err(NvModStatus::from_i32(status)));
-    }
-    done(Ok((has_token != 0).then(|| {
-        unsafe { raw_slice(token_ptr, token_len) }.to_vec()
-    })));
-}
-
-/// Emits `response_head` for `stream_id` from wire-encoded `HttpResponseHead`.
-/// # Safety
-/// When `head_len > 0`, `head_ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_emit_response_head(
-    stream_id: u64,
-    head_ptr: *const u8,
-    head_len: usize,
-) -> i32 {
-    match HttpResponseHead::decode_exact(unsafe { raw_slice(head_ptr, head_len) }) {
-        Ok(head) => push_http_response_head(stream_id, head).as_i32(),
-        Err(_) => NvModStatus::Codec.as_i32(),
-    }
-}
-
-/// Emits `stream_chunk` for `stream_id` directly from linear memory.
-/// # Safety
-/// When `chunk_len > 0`, `chunk_ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_emit_stream_chunk(
-    stream_id: u64,
-    chunk_ptr: *const u8,
-    chunk_len: usize,
-    eof: u32,
-) -> i32 {
-    push_http_stream_chunk(
-        stream_id,
-        unsafe { raw_slice(chunk_ptr, chunk_len) },
-        eof != 0,
-    )
-    .as_i32()
-}
-
-/// Emits `stream_closed` for `stream_id` with optional wire-encoded `HttpTransactionMetrics`.
-/// # Safety
-/// When `metrics_len > 0`, `metrics_ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_emit_stream_closed(
-    stream_id: u64,
-    status: i32,
-    has_metrics: u32,
-    metrics_ptr: *const u8,
-    metrics_len: usize,
-) -> i32 {
-    let metrics = if has_metrics == 0 {
-        None
-    } else {
-        match HttpTransactionMetrics::decode_exact(unsafe { raw_slice(metrics_ptr, metrics_len) }) {
-            Ok(m) => Some(m),
-            Err(_) => return NvModStatus::Codec.as_i32(),
-        }
-    };
-    push_http_stream_closed(stream_id, NvModStatus::from_i32(status), metrics).as_i32()
-}
-
-/// Emits `transfer_progress` from wire-encoded `TransferProgress`.
-/// # Safety
-/// When `len > 0`, `ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_emit_transfer_progress(ptr: *const u8, len: usize) -> i32 {
-    match TransferProgress::decode_exact(unsafe { raw_slice(ptr, len) }) {
-        Ok(p) => push_http_transfer_progress(p).as_i32(),
-        Err(_) => NvModStatus::Codec.as_i32(),
-    }
-}
-
-/// Emits `transfer_state` from wire-encoded `TransferStateEvent`.
-/// # Safety
-/// When `len > 0`, `ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_emit_transfer_state(ptr: *const u8, len: usize) -> i32 {
-    match TransferStateEvent::decode_exact(unsafe { raw_slice(ptr, len) }) {
-        Ok(ev) => push_http_transfer_state(ev).as_i32(),
-        Err(_) => NvModStatus::Codec.as_i32(),
-    }
-}
-
-/// Supplies wire-encoded `Vec<TransferInfo>` during synchronous `list_transfers`.
-/// # Safety
-/// When `len > 0`, `ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_set_transfer_list(ptr: *const u8, len: usize) -> i32 {
-    let mut r = ByteReader::new(unsafe { raw_slice(ptr, len) });
-    let parsed = Vec::<TransferInfo>::decode(&mut r)
-        .and_then(|v| {
-            r.finish()?;
-            Ok(v)
-        })
-        .map_err(|_| NvModStatus::Codec);
-    let ok = parsed.is_ok();
-    LAST_TRANSFERS.with(|slot| *slot.borrow_mut() = Some(parsed));
-    if ok {
-        NvModStatus::Ok.as_i32()
-    } else {
-        NvModStatus::Codec.as_i32()
-    }
-}

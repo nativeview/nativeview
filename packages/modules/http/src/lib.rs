@@ -233,6 +233,15 @@ impl HttpRequest {
     }
 }
 
+/// Formats a sampled W3C `traceparent` (`trace_id` = `hi` and `lo`).
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    all(feature = "cdylib", nv_runtime_module)
+))]
+pub(crate) fn format_traceparent(hi: u64, lo: u64, span: u64) -> String {
+    format!("00-{hi:016x}{lo:016x}-{span:016x}-01")
+}
+
 #[cfg(any(
     not(target_arch = "wasm32"),
     all(feature = "cdylib", nv_runtime_module)

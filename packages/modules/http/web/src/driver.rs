@@ -26,8 +26,20 @@ fn is_valid_http_token(s: &str) -> bool {
             b.is_ascii_alphanumeric()
                 || matches!(
                     b,
-                    b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^'
-                        | b'_' | b'`' | b'|' | b'~'
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
                 )
         })
 }
@@ -35,9 +47,8 @@ fn is_valid_http_token(s: &str) -> bool {
 /// Validates and normalizes `req` against single-sourced `nativeview-http` rules before passing
 /// it to the browser `fetch()` bridge.
 pub fn validate_browser_request(req: &HttpRequest) -> Result<HttpRequest, NvModStatus> {
-    let parsed = parse_url(&req.url, MAX_URL_BYTES as usize).map_err(|e| {
-        nativeview_http::http_error_to_status(&e)
-    })?;
+    let parsed = parse_url(&req.url, MAX_URL_BYTES as usize)
+        .map_err(|e| nativeview_http::http_error_to_status(&e))?;
     if let Some(ref custom) = req.custom_method {
         let trimmed = custom.trim();
         if !is_valid_http_token(trimmed)
@@ -49,8 +60,13 @@ pub fn validate_browser_request(req: &HttpRequest) -> Result<HttpRequest, NvModS
             return Err(NvModStatus::InvalidArg);
         }
     }
-    if matches!(req.body_source, Some(HttpBodySource::File { .. })) {
-        return Err(NvModStatus::Unsupported);
+    match &req.body_source {
+        None | Some(HttpBodySource::Empty | HttpBodySource::Bytes(_)) => {}
+        // Its body would be missing.
+        Some(HttpBodySource::File { .. } | HttpBodySource::Multipart { .. }) => {
+            return Err(NvModStatus::Unsupported);
+        }
+        Some(HttpBodySource::Stream) => return Err(NvModStatus::InvalidArg),
     }
     for h in &req.headers {
         validate_header_name(&h.name).map_err(|e| nativeview_http::http_error_to_status(&e))?;

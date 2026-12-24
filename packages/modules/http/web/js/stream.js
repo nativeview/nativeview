@@ -4,9 +4,9 @@
  * for the `nativeview-http` browser leaf.
  *
  * Backpressure invariant:
- * `reader.read()` is NEVER invoked while remaining read credits are `0` or buffered
- * excess bytes remain undelivered. Excess bytes from an oversized chunk are retained
- * and sliced via zero-copy `.subarray()` views as `grantReadCredits()` refills the window.
+ * at most one chunk is read ahead of the credits, which finds the end of the body without them.
+ * It is held back and sliced via zero-copy `.subarray()` views as `grantReadCredits()` refills
+ * the window.
  */
 
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
@@ -17,7 +17,7 @@ import {
   isHttpStatusError,
 } from './fetch.js';
 import { extractResourceTimingMetrics } from './metrics.js';
-import { startTimer } from './request.js';
+import { idleTimer, startTimer } from './request.js';
 
 /**
  * @typedef {import('./fetch.js').BrowserHttpRequest} BrowserHttpRequest
@@ -39,16 +39,46 @@ import { startTimer } from './request.js';
  *   initialReadCredits?: number,
  *   fetchImpl?: typeof globalThis.fetch,
  *   perfImpl?: PerformanceLike | null,
+ *   streamsUploads?: boolean,
  * }} BrowserStreamOptions
  * @typedef {{
  *   grantReadCredits: (additionalBytes: number) => void,
- *   writeChunk: (data: Uint8Array, eof: boolean) => Promise<void>,
+ *   writeChunk: (data: Uint8Array<ArrayBuffer>, eof: boolean) => Promise<void>,
  *   cancel: () => void,
  *   done: Promise<void>,
  * }} BrowserStreamController
  */
 
 const EMPTY_U8 = new Uint8Array(0);
+
+/** Bytes of a pushed body that may wait for the network before its producer has to. */
+const UPLOAD_BUFFER_BYTES = 256 * 1024;
+
+let _streamsUploads = /** @type {boolean | null} */ (null);
+
+/**
+ * Whether `fetch` sends a `ReadableStream` as it is filled. Browsers that do not would send the
+ * text "[object ReadableStream]", and give themselves away by not reading `duplex`.
+ */
+function streamsUploads() {
+  if (_streamsUploads === null) {
+    let readsDuplex = false;
+    try {
+      const probe = new Request('https://probe.invalid/', /** @type {RequestInit} */ ({
+        method: 'POST',
+        body: new ReadableStream(),
+        get duplex() {
+          readsDuplex = true;
+          return 'half';
+        },
+      }));
+      _streamsUploads = readsDuplex && !probe.headers.has('content-type');
+    } catch {
+      _streamsUploads = false;
+    }
+  }
+  return _streamsUploads;
+}
 
 /**
  * Opens a credit-gated streaming HTTP request over browser `fetch()` + `ReadableStream`.
@@ -75,6 +105,18 @@ export function openBrowserStream(req, callbacks, options = {}) {
   let uploadController = null;
   let uploadClosed = false;
   let uploadBytesSent = 0;
+  /** Parts of a pushed body that this browser can only send as a whole. */
+  const collected =
+    isPushUpload && !(options.streamsUploads ?? streamsUploads())
+      ? /** @type {Uint8Array<ArrayBuffer>[]} */ ([])
+      : null;
+  /** @type {Array<() => void>} */
+  let waitingProducers = [];
+  const releaseProducers = () => {
+    const waiting = waitingProducers;
+    waitingProducers = [];
+    for (const release of waiting) release();
+  };
 
   if (isPushUpload) {
     if (built.method === 'GET' || built.method === 'HEAD') {
@@ -83,18 +125,25 @@ export function openBrowserStream(req, callbacks, options = {}) {
         `streaming request body is not allowed for ${built.method}`,
       );
     }
-    const uploadStream = new ReadableStream({
-      start(ctrl) {
-        uploadController = ctrl;
-      },
-      cancel() {
-        uploadClosed = true;
-      },
-    });
-    /** @type {RequestInit & { duplex?: 'half' }} */
-    const streamInit = built.init;
-    streamInit.body = uploadStream;
-    streamInit.duplex = 'half';
+    if (collected === null) {
+      const uploadStream = new ReadableStream(
+        {
+          start(ctrl) {
+            uploadController = ctrl;
+          },
+          pull: releaseProducers,
+          cancel() {
+            uploadClosed = true;
+            releaseProducers();
+          },
+        },
+        new ByteLengthQueuingStrategy({ highWaterMark: UPLOAD_BUFFER_BYTES }),
+      );
+      /** @type {RequestInit & { duplex?: 'half' }} */
+      const streamInit = built.init;
+      streamInit.body = uploadStream;
+      streamInit.duplex = 'half';
+    }
   }
 
   const perf = options.perfImpl === undefined ? globalThis.performance : options.perfImpl;
@@ -121,6 +170,9 @@ export function openBrowserStream(req, callbacks, options = {}) {
   let timedOut = false;
   let closed = false;
   let totalDecodedBytes = 0;
+  let receivedBytes = 0;
+  let tooLarge = false;
+  const maxBytes = req.maxResponseBytes && req.maxResponseBytes > 0 ? req.maxResponseBytes : Infinity;
   let finalUrl = built.targetUrl;
   let timer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
   let resolveDone = () => {};
@@ -135,6 +187,14 @@ export function openBrowserStream(req, callbacks, options = {}) {
     }
   };
 
+  const expire = () => {
+    timedOut = true;
+    ac.abort('timeout');
+    finish(HttpStatus.IoError);
+  };
+  // Runs while somebody waits for the next bytes, not while the consumer has no credits left.
+  const idle = idleTimer(expire, built.readTimeoutMs);
+
   /**
    * Emits `onClosed` at most once and cleans up resources.
    * @param {number} status
@@ -143,6 +203,8 @@ export function openBrowserStream(req, callbacks, options = {}) {
     if (closed) return;
     closed = true;
     clearTimer();
+    idle.stop();
+    releaseProducers();
     pending = null;
     pendingOffset = 0;
     const activeReader = reader;
@@ -218,54 +280,32 @@ export function openBrowserStream(req, callbacks, options = {}) {
 
         if (closed || cancelled) return;
 
-        // 2. If EOF was already observed once pending drained, finalize cleanly.
-        if (eofReached && pending === null) {
-          callbacks.onChunk(EMPTY_U8, true);
-          finish(HttpStatus.Ok);
+        if (pending !== null) return;
+        if (tooLarge) {
+          finish(HttpStatus.IoError);
           return;
         }
 
-        // 3. Hard backpressure gate: never read while credits == 0 or pending bytes remain.
-        if (credits <= 0 || pending !== null) {
-          if (pumpRequested && credits > 0) continue;
-          return;
+        // 2. The end needs no credits, so one chunk is read ahead and held back to find it.
+        if (!noBody && reader) {
+          if (credits > 0) idle.reset();
+          const step = await reader.read();
+          idle.stop();
+          if (closed || cancelled) return;
+          if (!step.done) {
+            const value = step.value;
+            const room = maxBytes - receivedBytes;
+            tooLarge = value.byteLength > room;
+            pending = tooLarge ? value.subarray(0, room) : value;
+            if (pending.byteLength === 0) pending = null;
+            receivedBytes += pending?.byteLength ?? 0;
+            continue;
+          }
         }
-
-        // 4. Bodyless responses (HEAD / 204 / 304 / null body) emit EOF once credits > 0.
-        if (noBody || !reader) {
-          eofReached = true;
-          callbacks.onChunk(EMPTY_U8, true);
-          finish(HttpStatus.Ok);
-          return;
-        }
-
-        // 5. Pull next chunk from ReadableStreamDefaultReader.
-        const step = await reader.read();
-        if (closed || cancelled) return;
-        if (step.done) {
-          eofReached = true;
-          callbacks.onChunk(EMPTY_U8, true);
-          finish(HttpStatus.Ok);
-          return;
-        }
-        const value = step.value;
-        if (!value || value.byteLength === 0) {
-          continue;
-        }
-
-        if (value.byteLength <= credits) {
-          credits -= value.byteLength;
-          totalDecodedBytes += value.byteLength;
-          callbacks.onChunk(value, false);
-        } else {
-          const take = credits;
-          const headSlice = value.subarray(0, take);
-          pending = value;
-          pendingOffset = take;
-          credits = 0;
-          totalDecodedBytes += take;
-          callbacks.onChunk(headSlice, false);
-        }
+        eofReached = true;
+        callbacks.onChunk(EMPTY_U8, true);
+        finish(HttpStatus.Ok);
+        return;
       }
     } catch (err) {
       if (closed) return;
@@ -287,22 +327,16 @@ export function openBrowserStream(req, callbacks, options = {}) {
   };
 
   const startLimit = () => {
-    timer = startTimer(() => {
-      timedOut = true;
-      try {
-        ac.abort('timeout');
-      } catch {
-        // ignore
-      }
-      finish(HttpStatus.IoError);
-    }, built.timeoutMs);
+    timer = startTimer(expire, built.timeoutMs);
+    // The wait for the head only begins once a pushed body is complete.
+    if (!headReady && (!isPushUpload || uploadClosed)) idle.reset();
   };
   // A pushed body takes as long as its producer needs, so by default the wait for the response
   // starts when the body has been sent.
   const limitsBody = Boolean(req.timeoutMs && req.timeoutMs > 0);
   if (limitsBody || !isPushUpload) startLimit();
 
-  void (async () => {
+  const run = async () => {
     try {
       const res = await fetchImpl(built.targetUrl, built.init);
       if (closed || cancelled) {
@@ -317,6 +351,7 @@ export function openBrowserStream(req, callbacks, options = {}) {
       // Without an explicit limit only the wait for the response head is timed: the body of an
       // event stream may stay open indefinitely.
       if (!limitsBody) clearTimer();
+      idle.stop();
 
       finalUrl = res.url || built.targetUrl;
       /** @type {HttpHeader[]} */
@@ -375,9 +410,7 @@ export function openBrowserStream(req, callbacks, options = {}) {
         reader = res.body.getReader();
       }
 
-      if (credits > 0) {
-        void pump();
-      }
+      void pump();
     } catch (err) {
       if (closed) return;
       if (isHttpStatusError(err)) {
@@ -390,7 +423,8 @@ export function openBrowserStream(req, callbacks, options = {}) {
         finish(HttpStatus.IoError);
       }
     }
-  })();
+  };
+  if (collected === null) void run();
 
   return {
     grantReadCredits(additionalBytes) {
@@ -398,26 +432,38 @@ export function openBrowserStream(req, callbacks, options = {}) {
       const add = Math.max(0, Math.trunc(Number(additionalBytes)));
       if (add === 0) return;
       credits = Math.min(Number.MAX_SAFE_INTEGER, credits + add);
-      if (headReady) {
-        void pump();
-      }
+      if (pumping) idle.reset();
+      if (headReady) void pump();
     },
     async writeChunk(data, eof) {
-      if (!isPushUpload || !uploadController) {
+      if (!isPushUpload) {
         throw httpStatusError(HttpStatus.InvalidArg, 'stream was not opened with HttpBodySource::Stream');
       }
       if (closed || cancelled || uploadClosed) {
         throw httpStatusError(HttpStatus.Cancelled, 'upload stream is closed');
       }
-      if (data && data.byteLength > 0) {
+      if (data.byteLength > 0) {
         uploadBytesSent += data.byteLength;
-        uploadController.enqueue(new Uint8Array(data));
+        if (collected) collected.push(data);
+        else uploadController?.enqueue(data);
       }
       if (eof) {
         uploadClosed = true;
-        uploadController.close();
-        if (!limitsBody && !headReady) startLimit();
+        uploadController?.close();
+        if (!headReady) {
+          if (limitsBody) idle.reset();
+          else startLimit();
+        }
+        if (collected) {
+          built.init.body = new Blob(collected);
+          void run();
+        }
+        return;
       }
+      while (uploadController && !uploadClosed && !closed && (uploadController.desiredSize ?? 1) <= 0) {
+        await new Promise((release) => waitingProducers.push(() => release(undefined)));
+      }
+      if (closed || cancelled) throw httpStatusError(HttpStatus.Cancelled, 'upload stream is closed');
     },
     cancel() {
       if (closed) return;
