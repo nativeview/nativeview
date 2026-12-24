@@ -187,11 +187,11 @@ pub fn generate_c_abi_header() -> Result<String, CodegenError> {
 /// Renders a standalone capability-module C11 / C++20 ABI header from a `#[derive(NvAbi)]`
 /// [`AbiFileDescriptor`], with cross-data-model `NV_STATIC_ASSERT` layout locks.
 pub fn generate_module_c_abi_header(
-    desc: &AbiFileDescriptor,
+    desc: &'static AbiFileDescriptor,
     stem: &str,
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
-    let m = ModuleAbiModel::new(desc)?;
+    let m = ModuleAbiModel::new(desc, &abi_model()?)?;
     let guard = format!("NV_{}_ABI_GENERATED_H", spell::screaming(stem));
     render(&CModuleAbi { m: &m, guard }, relative_path)
 }
@@ -201,10 +201,10 @@ pub fn generate_module_c_abi_header(
 pub fn generate_module_java_abi_file(
     package: &str,
     class: &str,
-    desc: &AbiFileDescriptor,
+    desc: &'static AbiFileDescriptor,
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
-    let m = ModuleAbiModel::new(desc)?;
+    let m = ModuleAbiModel::new(desc, &abi_model()?)?;
     let has_u64_const = m.consts().any(|k| k.ty == "u64");
     render(&JavaModuleAbi { package, class, has_u64_const, m: &m }, relative_path)
 }

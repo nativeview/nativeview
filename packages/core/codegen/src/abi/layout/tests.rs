@@ -192,3 +192,32 @@ fn slab_alignment_embedded_through_an_array_is_rejected() {
         "{message}"
     );
 }
+
+#[test]
+fn a_module_abi_builds_on_the_core_header_it_includes() {
+    use crate::abi::model::ModuleAbiModel;
+
+    static USES_CORE: [AbiRecordDescriptor; 1] =
+        [record(&[field("name", "NvStrSlice", 0, None)], 16, None)];
+    static USES_CORE_FILE: AbiFileDescriptor = file(&USES_CORE);
+    let core = crate::abi::abi_model().expect("core ABI");
+    let model = ModuleAbiModel::new(&USES_CORE_FILE, &core).expect("a record holding a Core record");
+    assert_eq!(model.records.len(), 1, "without the records of the Core header");
+
+    static REDECLARES: [AbiRecordDescriptor; 1] =
+        [AbiRecordDescriptor::Struct(AbiStructDescriptor {
+            name: "NvStrSlice",
+            doc: None,
+            size: 4,
+            align: 4,
+            explicit_align: None,
+            expected_size: None,
+            expected_size_64: None,
+            fields: &[field("len", "u32", 0, None)],
+        })];
+    static REDECLARES_FILE: AbiFileDescriptor = file(&REDECLARES);
+    let err = ModuleAbiModel::new(&REDECLARES_FILE, &core)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("a module ABI redeclares `NvStrSlice`"), "{err}");
+}
