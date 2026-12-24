@@ -114,19 +114,9 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     has_rule: impl Fn(&str) -> bool,
 ) -> ResolvedNodeStyle {
     let mut out = ResolvedNodeStyle::with_naming(naming);
-    if id == NodeId::ROOT {
-        out.classes.push_str("nv nv-r");
-    } else {
-        out.classes.push_str("nv");
-        let (inline, paragraph) = crate::css::class_tokens::inline_flags(store, id);
-        if inline {
-            out.classes.push_str(" nv-i");
-        } else if paragraph {
-            out.classes.push_str(" nv-p");
-        }
-        if nativeview_tables::usage::list_style_used() && is_list_marker(store, id) {
-            out.classes.push_str(" nv-mk");
-        }
+    out.classes.push_str(crate::css::class_tokens::structural_classes(store, id));
+    if id != NodeId::ROOT && nativeview_tables::usage::list_style_used() && is_list_marker(store, id) {
+        out.classes.push_str(" nv-mk");
     }
     // Scroll-container marker: snapshot restore, hydration DSD promotion, and `wasm_snapshot`
     // locate scroll offsets via `.nv-s` in DOM order. `nv-sy` / `nv-sx` name the scrolling
