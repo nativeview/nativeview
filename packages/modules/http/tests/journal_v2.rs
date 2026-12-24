@@ -332,16 +332,36 @@ fn a_paused_download_stays_paused_across_runs() {
         engine.pause_transfer(1, id, move |res| tx.send(res).unwrap());
         rx.recv_timeout(WAIT).unwrap().unwrap().unwrap()
     };
+    let secret = HttpHeader {
+        name: "Authorization".into(),
+        value: "Bearer secret-token".into(),
+    };
     let mut later = download(&url, &out.join("later.bin"));
     if let HttpTransferMode::Background(options) = &mut later.mode {
         options.earliest_begin_unix_ms = Some(i64::MAX);
     }
     let scheduled = engine.start_download(session, later).unwrap();
     let id = engine
-        .start_download(session, download(&url, &out.join("file.bin")))
+        .start_download(
+            session,
+            DownloadRequest {
+                headers: vec![secret],
+                ..download(&url, &out.join("file.bin"))
+            },
+        )
         .unwrap();
     received(&sink, &id, 1);
+    let is_on_disk = || {
+        let journals = std::fs::read_dir(&state).unwrap().flatten();
+        let mut files = journals.flat_map(|dir| std::fs::read_dir(dir.path()).unwrap().flatten());
+        files.any(|file| {
+            let content = std::fs::read(file.path()).unwrap_or_default();
+            content.windows(12).any(|part| part == b"secret-token")
+        })
+    };
+    assert!(is_on_disk(), "a running transfer may have to continue");
     let token = pause(&mut engine, &id);
+    assert!(!is_on_disk(), "resuming brings its own headers");
     pause(&mut engine, &scheduled);
     drop(engine);
 

@@ -20,10 +20,6 @@ use super::dial::configure_socket_slice;
 pub(crate) type UploadProgress<'a> = dyn FnMut(u64, Option<u64>) + 'a;
 
 /// What a response body is read from.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "there is one per response, and boxing would cost every socket request an allocation"
-)]
 pub(crate) enum Carrier {
     Socket {
         conn: PooledConn,
@@ -31,6 +27,8 @@ pub(crate) enum Carrier {
         key: PoolKey,
     },
     Platform(PlatformBody),
+    /// A response from the HTTP cache.
+    Stored(io::Cursor<Vec<u8>>),
 }
 
 impl Carrier {
@@ -48,6 +46,7 @@ impl Read for Carrier {
         match self {
             Self::Socket { conn, .. } => conn.reader.read(buf),
             Self::Platform(body) => body.read(buf),
+            Self::Stored(body) => body.read(buf),
         }
     }
 }
@@ -57,6 +56,7 @@ impl BufRead for Carrier {
         match self {
             Self::Socket { conn, .. } => conn.reader.fill_buf(),
             Self::Platform(body) => body.fill_buf(),
+            Self::Stored(body) => body.fill_buf(),
         }
     }
 
@@ -64,6 +64,7 @@ impl BufRead for Carrier {
         match self {
             Self::Socket { conn, .. } => conn.reader.consume(amount),
             Self::Platform(body) => body.consume(amount),
+            Self::Stored(body) => body.consume(amount),
         }
     }
 }
@@ -73,6 +74,7 @@ impl WireRead for Carrier {
         match self {
             Self::Socket { conn, .. } => conn.reader.read_within(buf, guard),
             Self::Platform(body) => body.read_within(buf, guard),
+            Self::Stored(body) => Ok(body.read(buf).unwrap_or(0)),
         }
     }
 }

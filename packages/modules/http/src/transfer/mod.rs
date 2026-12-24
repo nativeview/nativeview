@@ -330,6 +330,10 @@ impl TransferManager {
             .service
             .clone()
             .filter(|s| s.carries_upload(&req).is_some());
+        if service_task.is_some() && service.is_none() && !is_repeatable(req.method) {
+            // The service was carrying it and may have finished; sending it here could repeat it.
+            return Err(NvModStatus::Unsupported);
+        }
         let begin = begin_time(
             &owner,
             &req.mode,

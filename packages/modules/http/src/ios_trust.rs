@@ -12,7 +12,11 @@ use security_framework::trust::SecTrust;
 use std::sync::Arc;
 
 #[derive(Debug)]
-pub(crate) struct IosTrust(pub(crate) WebPkiSupportedAlgorithms);
+pub(crate) struct IosTrust {
+    pub algorithms: WebPkiSupportedAlgorithms,
+    /// Authorities trusted in addition to those of the system.
+    pub extra: Vec<CertificateDer<'static>>,
+}
 
 impl ServerCertVerifier for IosTrust {
     fn verify_server_cert(
@@ -23,11 +27,7 @@ impl ServerCertVerifier for IosTrust {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        let certificates = std::iter::once(leaf)
-            .chain(intermediates)
-            .map(|cert| SecCertificate::from_der(cert.as_ref()))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?;
+        let certificates = to_sec_certificates(std::iter::once(leaf).chain(intermediates))?;
         let host = server_name.to_str();
         let policy = SecPolicy::create_ssl(
             SslProtocolSide::SERVER,
@@ -35,6 +35,15 @@ impl ServerCertVerifier for IosTrust {
         );
         let mut trust = SecTrust::create_with_certificates(&certificates, &[policy])
             .map_err(trust_setup_error)?;
+        if !self.extra.is_empty() {
+            let anchors = to_sec_certificates(&self.extra)?;
+            trust
+                .set_anchor_certificates(&anchors)
+                .map_err(trust_setup_error)?;
+            trust
+                .set_trust_anchor_certificates_only(false)
+                .map_err(trust_setup_error)?;
+        }
         // SSL policy enables issuer retrieval by default. Keep certificate-supplied
         // URLs out of the network path, which requires SSRF validation before dialing.
         trust
@@ -65,7 +74,7 @@ impl ServerCertVerifier for IosTrust {
         cert: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        verify_tls12_signature(message, cert, signature, &self.0)
+        verify_tls12_signature(message, cert, signature, &self.algorithms)
     }
 
     fn verify_tls13_signature(
@@ -74,12 +83,22 @@ impl ServerCertVerifier for IosTrust {
         cert: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        verify_tls13_signature(message, cert, signature, &self.0)
+        verify_tls13_signature(message, cert, signature, &self.algorithms)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.supported_schemes()
+        self.algorithms.supported_schemes()
     }
+}
+
+fn to_sec_certificates<'a>(
+    certificates: impl IntoIterator<Item = &'a CertificateDer<'a>>,
+) -> Result<Vec<SecCertificate>, Error> {
+    certificates
+        .into_iter()
+        .map(|certificate| SecCertificate::from_der(certificate.as_ref()))
+        .collect::<Result<_, _>>()
+        .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))
 }
 
 fn trust_setup_error(err: security_framework::base::Error) -> Error {

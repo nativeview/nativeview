@@ -199,6 +199,10 @@ struct Run {
 
 impl Run {
     fn new(root: &TempDirGuard, fake: &Fake) -> Self {
+        Self::with(root, fake, &config())
+    }
+
+    fn with(root: &TempDirGuard, fake: &Fake, config: &HttpSessionConfig) -> Self {
         let run = Self {
             transfers: TransferManager::new(),
             owner: Owner {
@@ -207,7 +211,7 @@ impl Run {
                 journal: Some(Arc::new(
                     Journal::open(&root.path().join("state"), "bg").unwrap(),
                 )),
-                service: Some(session_service(&config(), fake).unwrap()),
+                service: Some(session_service(config, fake).unwrap()),
             },
         };
         run.transfers.restore(&run.owner);
@@ -441,6 +445,30 @@ fn an_upload_that_may_have_arrived_is_not_repeated_blindly() {
             assert_eq!(fake.jobs().len(), 1);
         }
     }
+}
+
+#[test]
+fn an_upload_does_not_leave_the_service_when_the_next_run_has_other_settings() {
+    let (root, fake) = (TempDirGuard::new("serviced-settings"), Fake::default());
+    let first = Run::new(&root, &fake);
+    first
+        .transfers
+        .start_upload(first.owner.clone(), upload(&root, HttpMethod::Post))
+        .unwrap();
+    until(|| fake.jobs().len() == 1 && !fake.log(0).is_empty());
+    first.transfers.shut_down();
+    drop(first);
+
+    // The service gets no secrets, so with this header it would not carry the upload any more.
+    let mut with_secret = config();
+    with_secret.default_headers.push(HttpHeader {
+        name: "Authorization".into(),
+        value: "Bearer x".into(),
+    });
+    let second = Run::with(&root, &fake, &with_secret);
+    let info = second.only();
+    assert_eq!(info.state, HttpTransferState::Failed, "{info:?}");
+    assert_eq!(fake.jobs().len(), 1);
 }
 
 #[test]

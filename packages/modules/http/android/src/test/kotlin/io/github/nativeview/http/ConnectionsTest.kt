@@ -89,6 +89,9 @@ class ConnectionsTest {
         assertEquals(200, server.fetch(pinned("localhost", true, pin(visitor), pin(authority))).status)
         assertStatus(ModStatus.IO_ERROR) { server.fetch(pinned("localhost", false, pin(visitor))) }
         assertStatus(ModStatus.IO_ERROR) { server.fetch(pinned("localhost", true, pin(visitor))) }
+        // Other spellings of the host are pinned as well, not left unprotected.
+        assertStatus(ModStatus.IO_ERROR) { server.fetch(pinned(" LocalHost. ", false, pin(visitor))) }
+        assertStatus(ModStatus.INVALID_ARG) { pinned(" . ", false, pin(leaf)) }
         assertStatus(ModStatus.INVALID_ARG) { pinned("localhost", false) }
         assertStatus(ModStatus.INVALID_ARG) { pinned("localhost", false, ByteArray(20)) }
         assertStatus(ModStatus.INVALID_ARG) { pinned("*.localhost", false, pin(leaf)) }

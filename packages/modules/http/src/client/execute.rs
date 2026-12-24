@@ -36,6 +36,7 @@ impl HttpClient {
             cancel,
             deadline: timeouts.deadline,
             idle_timeout: timeouts.head_idle,
+            paused: None,
         };
         let hard_cap = self.config.max_response_bytes;
         let max_bytes = if req.max_response_bytes == 0 {
@@ -50,28 +51,7 @@ impl HttpClient {
         let mut headers = self.prepare_request_headers(req, &current)?;
 
         let cache_policy = self.effective_cache_policy(req);
-        let mut cache_req_headers = headers.clone();
-        self.attach_cookies_for_hop(&current, &mut cache_req_headers);
-        if self.config.accept_compressed
-            && !cache_req_headers
-                .iter()
-                .any(|h| h.name.eq_ignore_ascii_case("accept-encoding"))
-        {
-            cache_req_headers.push(HttpHeader {
-                name: "Accept-Encoding".to_owned(),
-                value: "br, gzip, deflate".to_owned(),
-            });
-        }
-        if !self.config.user_agent.is_empty()
-            && !cache_req_headers
-                .iter()
-                .any(|h| h.name.eq_ignore_ascii_case("user-agent"))
-        {
-            cache_req_headers.push(HttpHeader {
-                name: "User-Agent".to_owned(),
-                value: self.config.user_agent.clone(),
-            });
-        }
+        let cache_req_headers = self.cache_request_headers(&headers, &current);
 
         let mut revalidation_stale: Option<HttpResponse> = None;
         let mut injected_if_none_match = false;
@@ -266,6 +246,46 @@ impl HttpClient {
         })
     }
 
+    /// The headers that decide which stored response fits the request (`Vary`).
+    fn cache_request_headers(&self, headers: &[HttpHeader], url: &ParsedUrl) -> Vec<HttpHeader> {
+        let mut out = headers.to_vec();
+        self.attach_cookies_for_hop(url, &mut out);
+        let mut add = |name: &str, value: &str| {
+            if !value.is_empty() && !out.iter().any(|h| h.name.eq_ignore_ascii_case(name)) {
+                out.push(HttpHeader {
+                    name: name.to_owned(),
+                    value: value.to_owned(),
+                });
+            }
+        };
+        if self.config.accept_compressed {
+            add("Accept-Encoding", "br, gzip, deflate");
+        }
+        add("User-Agent", &self.config.user_agent);
+        out
+    }
+
+    /// A stored response for a stream. Streams are not stored themselves, so a stale response is
+    /// replaced by a new request instead of being revalidated.
+    fn stored_stream(
+        &self,
+        req: &HttpRequest,
+        headers: &[HttpHeader],
+        url: &ParsedUrl,
+    ) -> Result<Option<HttpResponse>, HttpError> {
+        let policy = self.effective_cache_policy(req);
+        let found = self.cache.as_ref().map(|cache| {
+            cache.lookup_with_headers(req, &self.cache_request_headers(headers, url), policy)
+        });
+        match found {
+            Some(CacheLookup::Hit(stored)) => Ok(Some(stored)),
+            _ if policy == HttpCachePolicy::ReturnCacheDontLoad => Err(HttpError::Unavailable(
+                "HTTP cache miss under ReturnCacheDontLoad".into(),
+            )),
+            _ => Ok(None),
+        }
+    }
+
     pub(crate) fn open_exchange(
         &self,
         req: &HttpRequest,
@@ -282,6 +302,7 @@ impl HttpClient {
             cancel: &cancel,
             deadline: timeouts.deadline,
             idle_timeout: timeouts.head_idle,
+            paused: None,
         };
         let max_output_bytes = (req.max_response_bytes > 0 && kind == ExchangeKind::Stream)
             .then(|| u64::from(req.max_response_bytes));
@@ -289,6 +310,18 @@ impl HttpClient {
         let mut current = parse_url(&req.url, self.config.max_url_bytes)?;
         let mut method_str = self.resolve_method(req)?;
         let mut headers = self.prepare_request_headers(req, &current)?;
+        let limits = BodyLimits {
+            cancel: Arc::clone(&cancel),
+            deadline: timeouts.deadline,
+            idle_timeout: timeouts.body_idle,
+            paused: None,
+            max_output_bytes,
+        };
+        if kind == ExchangeKind::Stream
+            && let Some(stored) = self.stored_stream(req, &headers, &current)?
+        {
+            return Ok(HttpResponseStream::from_cache(stored, limits, metrics));
+        }
         let mut prepared_body =
             PreparedBody::prepare(&req.body, req.body_source.as_ref(), upload_channel)?;
         let keep_alive_enabled = self.config.pool_max_idle_per_host > 0;
@@ -377,12 +410,6 @@ impl HttpClient {
                 headers: parsed_head.headers,
                 final_url: current.to_url_string(),
                 protocol: parsed_head.protocol,
-            };
-            let limits = BodyLimits {
-                cancel: Arc::clone(&cancel),
-                deadline: timeouts.deadline,
-                idle_timeout: timeouts.body_idle,
-                max_output_bytes,
             };
             return Ok(HttpResponseStream::new(
                 head,

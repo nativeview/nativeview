@@ -28,6 +28,8 @@ const MAX_RESENDS: u32 = 3;
 struct Login {
     current: Option<(HttpAuthChallengeKind, Credential)>,
     failures: u32,
+    /// `current` comes from the settings and went out with a guessed scheme.
+    is_configured: bool,
 }
 
 impl Login {
@@ -138,6 +140,7 @@ impl Platform {
         let mut logins = Logins {
             origin: Login::default(),
             proxy: Login {
+                is_configured: configured.is_some(),
                 current: configured.map(|(username, password)| {
                     let credential = Credential { username, password };
                     (HttpAuthChallengeKind::Basic, credential)
@@ -266,10 +269,11 @@ impl Platform {
         };
         // Configured credentials went out as `Basic`; the proxy may insist on a stronger scheme.
         if let Some((used, _)) = &mut login.current
-            && login.failures == 0
+            && login.is_configured
             && *used != scheme
         {
             *used = scheme;
+            login.is_configured = false;
             return Ok(true);
         }
         if login.failures >= MAX_AUTH_ATTEMPTS {

@@ -128,6 +128,11 @@ class RequestsTest {
         assertStatus(ModStatus.INVALID_ARG) {
             fixture.get { copy(method = HttpMethod.Post, bodySource = HttpBodySource.Multipart(null, emptyList())) }
         }
+        for (boundary in listOf("", "a\"b", "a\r\nX: y", "ä", "x".repeat(71))) {
+            assertStatus(ModStatus.INVALID_ARG) {
+                fixture.get { copy(method = HttpMethod.Post, bodySource = HttpBodySource.Multipart(boundary, parts)) }
+            }
+        }
     }
 
     @Test

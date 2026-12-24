@@ -127,9 +127,11 @@ internal class Streams(private val challenges: Challenges, private val events: S
                 events.chunk(id, ByteArray(0), true)
                 return
             }
-            val count = source.read(chunk, minOf(awaitCredits(stream), CHUNK_BYTES))
+            // Before waiting for credits, which nobody grants for bytes beyond the limit.
+            if (limit != 0L && total >= limit) throw IOException("the response is larger than $limit bytes")
+            val room = if (limit == 0L) CHUNK_BYTES else minOf(limit - total, CHUNK_BYTES)
+            val count = source.read(chunk, minOf(awaitCredits(stream), room))
             total += count
-            if (limit != 0L && total > limit) throw IOException("the response is larger than $limit bytes")
             stream.lock.hold { stream.credits -= count }
             onReceived(count)
             events.chunk(id, chunk.readByteArray(), false)

@@ -301,8 +301,10 @@ NvStrSlice Exchange::head() {
 }
 
 NvStrSlice Exchange::resolved() {
+  // Callbacks may still replace `resolved_` after an abort, until the handle is closed.
   const std::lock_guard lock(mutex_);
-  return {reinterpret_cast<const uint8_t*>(resolved_.data()), resolved_.size()};
+  text_ = resolved_;
+  return {reinterpret_cast<const uint8_t*>(text_.data()), text_.size()};
 }
 
 NvHttpConnection Exchange::connection() {

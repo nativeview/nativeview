@@ -66,9 +66,10 @@ internal object Trust {
         val pinner = CertificatePinner.Builder()
         for (pin in pins) {
             // An empty or malformed set would otherwise leave the host unprotected.
-            if (pin.host.isBlank() || pin.host.contains('*')) throw invalid("invalid pinned host '${pin.host}'")
+            val host = pin.host.trim().removeSuffix(".").lowercase()
+            if (host.isEmpty() || '*' in host) throw invalid("invalid pinned host '${pin.host}'")
             if (pin.spkiSha256Pins.isEmpty()) throw invalid("no pins given for '${pin.host}'")
-            val pattern = if (pin.includeSubdomains) "**.${pin.host}" else pin.host
+            val pattern = if (pin.includeSubdomains) "**.$host" else host
             for (digest in pin.spkiSha256Pins) {
                 if (digest.size != PIN_BYTES) throw invalid("a pin for '${pin.host}' is not a SHA-256 digest")
                 pinner.add(pattern, "sha256/${digest.toByteString().base64()}")

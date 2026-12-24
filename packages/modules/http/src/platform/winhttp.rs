@@ -6,7 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::ptr::{self, NonNull};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nativeview_abi::{NvModStatus, NvStrSlice};
 
@@ -315,7 +315,7 @@ impl WinHttpExchange {
     /// Waits for the running operation within the limits of `guard`. When this returns, WinHTTP no
     /// longer uses memory lent to the operation.
     fn finish(&mut self, guard: IoGuard<'_>) -> Result<u32, Fault> {
-        let started = Instant::now();
+        let mut idle = guard.idle_clock();
         loop {
             match self.poll(SLICE) {
                 // Being cancelled is the reason, whatever else ended the operation at that moment.
@@ -325,16 +325,10 @@ impl WinHttpExchange {
                 Some(result) => return result,
                 None => {}
             }
-            let idle = guard
-                .idle_timeout
-                .is_some_and(|limit| started.elapsed() >= limit);
-            let expired = match guard.check() {
-                Ok(()) if idle => HttpError::Timeout("HTTP idle timeout exceeded".into()),
-                Ok(()) => continue,
-                Err(err) => err,
-            };
-            self.abort();
-            return Err(expired.into());
+            if let Err(expired) = guard.check().and_then(|()| idle.check()) {
+                self.abort();
+                return Err(expired.into());
+            }
         }
     }
 

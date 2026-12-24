@@ -38,6 +38,18 @@ struct StoredCookie {
 }
 
 impl StoredCookie {
+    /// Whether the cookie is what its name promises (RFC 6265bis §4.1.3).
+    fn keeps_its_prefix(&self) -> bool {
+        let has = |prefix: &str| {
+            let start = self.name.get(..prefix.len());
+            start.is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        };
+        if has("__Host-") {
+            return self.secure && self.host_only && self.path == "/";
+        }
+        self.secure || !has("__Secure-")
+    }
+
     fn is_expired(&self, now_ms: i64) -> bool {
         self.expires_unix_ms.is_some_and(|exp| exp <= now_ms)
     }
@@ -80,6 +92,27 @@ impl StoredCookie {
 struct JarInner {
     cookies: Vec<StoredCookie>,
     next_seq: u64,
+}
+
+/// What RFC 6265 §6.1 asks for at least, and browsers keep per domain. Servers fill the jar, so it
+/// needs a limit.
+const MAX_COOKIES: usize = 3000;
+const MAX_COOKIES_PER_DOMAIN: usize = 180;
+const MAX_COOKIE_BYTES: usize = 4096;
+
+impl JarInner {
+    /// Drops the oldest of the cookies in `scope` beyond `limit`. `Secure` ones go last, so that
+    /// `http://` cannot push them out.
+    fn evict_beyond(&mut self, limit: usize, scope: impl Fn(&StoredCookie) -> bool) {
+        while self.cookies.iter().filter(|c| scope(c)).count() > limit {
+            let oldest = (0..self.cookies.len())
+                .filter(|&i| scope(&self.cookies[i]))
+                .min_by_key(|&i| (self.cookies[i].secure, self.cookies[i].creation_seq));
+            if let Some(index) = oldest {
+                self.cookies.remove(index);
+            }
+        }
+    }
 }
 
 /// Thread-safe RFC 6265 cookie jar for an HTTP session.
@@ -276,6 +309,9 @@ impl CookieJar {
         if cookie.secure && !parsed_is_https {
             return false;
         }
+        if cookie.name.len() + cookie.value.len() > MAX_COOKIE_BYTES || !cookie.keeps_its_prefix() {
+            return false;
+        }
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         st.cookies.retain(|c| !c.is_expired(now_ms));
 
@@ -312,7 +348,10 @@ impl CookieJar {
         if !cookie.is_expired(now_ms) {
             cookie.creation_seq = st.next_seq;
             st.next_seq = st.next_seq.wrapping_add(1);
+            let domain = cookie.domain.clone();
             st.cookies.push(cookie);
+            st.evict_beyond(MAX_COOKIES_PER_DOMAIN, |c| c.domain == domain);
+            st.evict_beyond(MAX_COOKIES, |_| true);
         }
         true
     }

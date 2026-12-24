@@ -490,6 +490,7 @@ mod tests {
             cancel: &cancel,
             deadline: std::time::Instant::now(),
             idle_timeout: None,
+            paused: None,
         };
         let select = |target: &str| selector.select(&url(target), guard).expect("ok");
         for target in [

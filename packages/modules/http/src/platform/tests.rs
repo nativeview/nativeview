@@ -509,6 +509,24 @@ fn configured_proxy_credentials_adapt_to_the_scheme_the_proxy_wants() {
     );
 }
 
+#[test]
+fn a_proxy_that_keeps_changing_the_scheme_gets_one_change() {
+    let _sink = hold_sink();
+    let wants = |scheme: &str| {
+        let header = format!("Proxy-Authenticate: {scheme} realm=p\r\n");
+        reply(407, &header, "")
+    };
+    let steps = ["Digest", "Basic", "Digest", "Basic", "Digest"].map(wants);
+    let config = HttpClientConfig {
+        proxy: manual_proxy(Some("user")),
+        ..config()
+    };
+    let (http, script) = client_with(config, steps.to_vec());
+    let response = http.send(&HttpRequest::get("http://a.test/")).unwrap();
+    assert_eq!(response.status, 407);
+    assert_eq!(script.opened().len(), 2, "Basic, then Digest");
+}
+
 /// An origin behind the tunnel of a proxy, or reached without one, that claims to be a proxy.
 #[test]
 fn an_origin_cannot_pose_as_a_proxy() {

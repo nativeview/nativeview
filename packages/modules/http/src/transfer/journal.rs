@@ -48,10 +48,12 @@ pub(super) struct Record {
     is_upload: bool,
     /// Wire encoding of the request.
     #[n(2)]
+    #[cbor(with = "minicbor::bytes")]
     request: Vec<u8>,
     #[n(3)]
     state: u8,
     #[n(4)]
+    #[cbor(with = "minicbor::bytes")]
     pub resume_token: Option<Vec<u8>>,
     #[n(5)]
     pub bytes_transferred: u64,
@@ -95,13 +97,14 @@ impl Record {
         self.error_message.clone_from(&info.error_message);
         if matches!(
             info.state,
-            HttpTransferState::Completed | HttpTransferState::Failed
+            HttpTransferState::Completed | HttpTransferState::Failed | HttpTransferState::Paused
         ) {
             self.forget_secrets();
         }
     }
 
-    /// Drops the credentials and the payload, which a finished transfer has no use for.
+    /// Drops the credentials and the payload. A finished transfer has no use for them, and resuming
+    /// a paused one brings its own headers.
     fn forget_secrets(&mut self) {
         let job = self.job().map(|job| match job {
             Job::Download(req) => Job::Download(DownloadRequest {

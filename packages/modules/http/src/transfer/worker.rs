@@ -414,9 +414,7 @@ fn download_body(
 pub(super) fn finalize_file(plan: &DownloadPlan, token: &ResumeToken) -> Result<(), String> {
     let (temp, dest) = (Path::new(&token.temp_path), Path::new(&token.dest_path));
     let result = match plan.conflict_policy {
-        HttpConflictPolicy::Overwrite | HttpConflictPolicy::ResumeIfCompatible => {
-            std::fs::rename(temp, dest)
-        }
+        HttpConflictPolicy::Overwrite => std::fs::rename(temp, dest),
         HttpConflictPolicy::FailIfExists => match std::fs::hard_link(temp, dest) {
             Ok(()) => std::fs::remove_file(temp),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Err(err),

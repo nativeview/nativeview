@@ -24,9 +24,40 @@ pub(crate) struct IoGuard<'a> {
     pub deadline: Instant,
     /// Longest time a single read or write may wait without moving a byte.
     pub idle_timeout: Option<Duration>,
+    /// While set, nobody waits for the next bytes, and the time does not count as idle.
+    pub paused: Option<&'a AtomicBool>,
 }
 
-impl IoGuard<'_> {
+/// Measures how long one operation has been waiting.
+pub(crate) struct IdleClock<'a> {
+    limit: Option<Duration>,
+    paused: Option<&'a AtomicBool>,
+    since: Instant,
+}
+
+impl IdleClock<'_> {
+    pub(crate) fn check(&mut self) -> Result<(), HttpError> {
+        let Some(limit) = self.limit else {
+            return Ok(());
+        };
+        if self.paused.is_some_and(|p| p.load(Ordering::Acquire)) {
+            self.since = Instant::now();
+        } else if self.since.elapsed() >= limit {
+            return Err(HttpError::Timeout("HTTP idle timeout exceeded".into()));
+        }
+        Ok(())
+    }
+}
+
+impl<'a> IoGuard<'a> {
+    pub(crate) fn idle_clock(&self) -> IdleClock<'a> {
+        IdleClock {
+            limit: self.idle_timeout,
+            paused: self.paused,
+            since: Instant::now(),
+        }
+    }
+
     #[inline]
     pub(crate) fn check(&self) -> Result<(), HttpError> {
         if self.cancel.load(Ordering::Acquire) {
@@ -40,18 +71,12 @@ impl IoGuard<'_> {
 
     /// Runs `op` until it completes, fails, or a limit of this guard is reached.
     pub(crate) fn retry<T>(&self, mut op: impl FnMut() -> io::Result<T>) -> Result<T, HttpError> {
-        let started = self.idle_timeout.map(|limit| (limit, Instant::now()));
+        let mut idle = self.idle_clock();
         loop {
             self.check()?;
             match op() {
                 Ok(value) => return Ok(value),
-                Err(err) if is_retryable(&err) => {
-                    if let Some((limit, start)) = started
-                        && start.elapsed() >= limit
-                    {
-                        return Err(HttpError::Timeout("HTTP idle timeout exceeded".into()));
-                    }
-                }
+                Err(err) if is_retryable(&err) => idle.check()?,
                 Err(err) => return Err(into_http_err(err)),
             }
         }

@@ -22,6 +22,9 @@ import java.util.UUID
 
 /** Turns spec body sources into OkHttp bodies that stream files from disk. */
 internal object Bodies {
+    /** Printable ASCII without quotes: it ends up in a header and between the parts. */
+    private val boundaryRule = Regex("[ !#-~]{1,70}")
+
     /** Returns `null` when there is nothing to send. [channel] backs [HttpBodySource.Stream]. */
     fun prepare(inline: ByteArray, source: HttpBodySource?, channel: UploadChannel? = null): RequestBody? {
         if (inline.isNotEmpty() && source != null) throw invalid("body and body_source are mutually exclusive")
@@ -37,9 +40,7 @@ internal object Bodies {
 
     private fun multipart(boundary: String?, parts: List<HttpMultipartPart>): RequestBody {
         if (parts.isEmpty()) throw invalid("a multipart body needs at least one part")
-        if (boundary != null && (boundary.isEmpty() || boundary.length > 70)) {
-            throw invalid("a multipart boundary has 1 to 70 characters")
-        }
+        if (boundary != null && !boundaryRule.matches(boundary)) throw invalid("invalid multipart boundary")
         val body = MultipartBody.Builder(boundary ?: UUID.randomUUID().toString()).setType(MultipartBody.FORM)
         for (part in parts) {
             if (part.name.isEmpty()) throw invalid("a multipart part needs a name")

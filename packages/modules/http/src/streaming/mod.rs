@@ -40,6 +40,8 @@ struct StreamControl {
     credits: Mutex<u64>,
     cv: Condvar,
     cancel: Arc<AtomicBool>,
+    /// Set while the consumer has no credits left and therefore waits for nothing.
+    paused: Arc<AtomicBool>,
     upload_channel: Option<Arc<UploadChunkChannel>>,
 }
 
@@ -47,6 +49,7 @@ impl StreamControl {
     fn grant(&self, additional: u32) {
         let mut guard = self.credits.lock().unwrap_or_else(|e| e.into_inner());
         *guard = guard.saturating_add(u64::from(additional));
+        self.paused.store(*guard == 0, Ordering::Release);
         self.cv.notify_all();
     }
 
@@ -88,6 +91,7 @@ impl StreamControl {
     fn consume_credit(&self, bytes: usize) {
         let mut guard = self.credits.lock().unwrap_or_else(|e| e.into_inner());
         *guard = guard.saturating_sub(bytes as u64);
+        self.paused.store(*guard == 0, Ordering::Release);
     }
 }
 
@@ -132,22 +136,25 @@ impl StreamManager {
         let upload_channel =
             is_push_upload.then(|| Arc::new(UploadChunkChannel::new(UPLOAD_CHANNEL_BUFFER_BYTES)));
 
-        let stream_id = self.next_stream_id.fetch_add(1, Ordering::Relaxed);
         let control = Arc::new(StreamControl {
             session_id,
             credits: Mutex::new(u64::from(initial_read_credits)),
             cv: Condvar::new(),
             cancel: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(initial_read_credits == 0)),
             upload_channel: upload_channel.clone(),
         });
 
-        {
+        let stream_id = {
             let mut map = self.active.lock().unwrap_or_else(|e| e.into_inner());
             if map.len() >= self.max_active_streams {
                 return Err(NvModStatus::IoError);
             }
-            map.insert(stream_id, Arc::clone(&control));
-        }
+            // Only here, because every ID below the next one counts as a stream that has ended.
+            let id = self.next_stream_id.fetch_add(1, Ordering::Relaxed);
+            map.insert(id, Arc::clone(&control));
+            id
+        };
 
         let active_map = Arc::clone(&self.active);
         let spawn_res = std::thread::Builder::new()
@@ -275,6 +282,7 @@ fn run_stream_worker(
     };
     let _ = push_http_response_head(stream_id, stream.head().clone());
 
+    stream.stop_idle_clock_while(Arc::clone(&control.paused));
     let deadline = stream.deadline();
     let mut scratch = vec![0u8; MAX_CHUNK_EMIT_BYTES];
     let status = loop {

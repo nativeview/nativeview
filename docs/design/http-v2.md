@@ -164,7 +164,7 @@ fn ack_background_session(&self, background_session_id: String) -> Result<(), Nv
     - `notification_title: Option<String>` (Android foreground service / DownloadManager notification, Web Background Fetch UI title)
 - **`DownloadRequest`**:
   - `url`, `method`, `headers`, `dest_path` (temp file + atomic rename on completion)
-  - `conflict_policy`: `Overwrite` | `FailIfExists` | `ResumeIfCompatible`
+  - `conflict_policy`: `Overwrite` | `FailIfExists`
   - `expected_sha256: Option<Vec<u8>>` (verified before atomic rename; mismatch fails with `NvModStatus::Codec` / `IntegrityMismatch`)
   - `mode: TransferMode`, `constraints: Option<NetworkConstraints>`
 - **Pause & Resume** (downloads only; pausing an upload fails with `Unsupported`):

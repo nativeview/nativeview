@@ -90,6 +90,10 @@ struct PoolState {
     workers_spawned: bool,
 }
 
+/// Clients number their requests from 1 on, and share `inflight` with requests numbered here.
+#[cfg(not(target_arch = "wasm32"))]
+const FIRST_INTERNAL_ID: u64 = 1 << 63;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) struct PoolInner {
     pub sessions: SessionRegistry,
@@ -140,7 +144,7 @@ impl DirectHttpEngine {
             transfers: TransferManager::new(),
             worker_threads: worker_threads.max(1),
             max_inflight: max_inflight.max(1),
-            next_id: AtomicU64::new(1),
+            next_id: AtomicU64::new(FIRST_INTERNAL_ID),
             state: Mutex::new(PoolState {
                 queue: VecDeque::new(),
                 inflight: HashMap::new(),

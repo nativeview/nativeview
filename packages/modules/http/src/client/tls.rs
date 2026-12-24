@@ -17,39 +17,34 @@ pub fn tls_config_with_roots(
 pub(crate) fn tls_config_with_extra_pem(
     extra_ca_pem: &[Vec<u8>],
 ) -> Result<Arc<rustls::ClientConfig>, HttpError> {
-    let mut roots = rustls::RootCertStore::empty();
+    let mut extra = Vec::with_capacity(extra_ca_pem.len());
+    let mut checked = rustls::RootCertStore::empty();
+    for pem in extra_ca_pem {
+        for certificate in parse_pem_certs(pem)? {
+            checked
+                .add(certificate.clone())
+                .map_err(|e| HttpError::InvalidRequest(format!("invalid CA cert: {e}")))?;
+            extra.push(certificate);
+        }
+    }
+    #[cfg(target_os = "ios")]
+    return ios_tls_config(extra);
     #[cfg(not(target_os = "ios"))]
     {
-        if let Ok(native) = load_platform_roots() {
-            roots = native;
-        }
+        let mut roots = load_platform_roots().unwrap_or_else(|_| rustls::RootCertStore::empty());
+        roots.roots.extend(checked.roots);
+        tls_config_with_roots(roots)
     }
-    for pem_bytes in extra_ca_pem {
-        let mut cursor = std::io::Cursor::new(pem_bytes.as_slice());
-        for item in parse_pem_certs(&mut cursor)? {
-            roots
-                .add(item)
-                .map_err(|e| HttpError::InvalidRequest(format!("invalid CA cert: {e}")))?;
-        }
-    }
-    if roots.is_empty() {
-        return Err(HttpError::InvalidRequest(
-            "no valid CA certificates found".into(),
-        ));
-    }
-    tls_config_with_roots(roots)
 }
 
+/// Reads all certificates of one PEM file, which has to contain at least one.
 fn parse_pem_certs(
-    reader: &mut dyn std::io::BufRead,
+    pem: &[u8],
 ) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, HttpError> {
     use rustls::pki_types::CertificateDer;
-    let mut text = String::new();
-    reader
-        .read_to_string(&mut text)
+    let mut rest = std::str::from_utf8(pem)
         .map_err(|e| HttpError::InvalidRequest(format!("invalid PEM UTF-8: {e}")))?;
     let mut out = Vec::new();
-    let mut rest = text.as_str();
     const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
     const END: &str = "-----END CERTIFICATE-----";
     while let Some(start) = rest.find(BEGIN) {
@@ -67,6 +62,11 @@ fn parse_pem_certs(
             .map_err(|_| HttpError::InvalidRequest("invalid base64 in PEM certificate".into()))?;
         out.push(CertificateDer::from(der));
         rest = &after[end + END.len()..];
+    }
+    if out.is_empty() {
+        return Err(HttpError::InvalidRequest(
+            "no certificate in the PEM data".into(),
+        ));
     }
     Ok(out)
 }
@@ -109,8 +109,19 @@ pub(super) fn default_tls_config() -> Result<Arc<rustls::ClientConfig>, HttpErro
 
 #[cfg(target_os = "ios")]
 fn platform_tls_config() -> Result<Arc<rustls::ClientConfig>, HttpError> {
+    ios_tls_config(Vec::new())
+}
+
+/// Trusts what iOS trusts, and `extra` authorities.
+#[cfg(target_os = "ios")]
+fn ios_tls_config(
+    extra: Vec<rustls::pki_types::CertificateDer<'static>>,
+) -> Result<Arc<rustls::ClientConfig>, HttpError> {
     let provider = ring_provider();
-    let verifier = crate::ios_trust::IosTrust(provider.signature_verification_algorithms);
+    let verifier = crate::ios_trust::IosTrust {
+        algorithms: provider.signature_verification_algorithms,
+        extra,
+    };
     let builder = tls_builder(provider)?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier));

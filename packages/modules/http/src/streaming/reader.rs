@@ -13,13 +13,15 @@ use crate::framing::{
     clamp_len, wrap_http_io_err,
 };
 use crate::session::metrics::MetricsTracker;
-use crate::spec::{HttpResponseHead, HttpTransactionMetrics};
+use crate::spec::{HttpResponse, HttpResponseHead, HttpTransactionMetrics};
 
 /// Limits applied while the response body is read.
 pub(crate) struct BodyLimits {
     pub cancel: Arc<AtomicBool>,
     pub deadline: Instant,
     pub idle_timeout: Option<Duration>,
+    /// See [`IoGuard::paused`].
+    pub paused: Option<Arc<AtomicBool>>,
     pub max_output_bytes: Option<u64>,
 }
 
@@ -46,6 +48,7 @@ impl BodyLimits {
             cancel: &self.cancel,
             deadline: self.deadline,
             idle_timeout: self.idle_timeout,
+            paused: self.paused.as_deref(),
         }
     }
 }
@@ -78,6 +81,7 @@ pub struct HttpResponseStream {
     decoded_bytes: u64,
     metrics: MetricsTracker,
     read_started: bool,
+    from_cache: bool,
 }
 
 impl HttpResponseStream {
@@ -112,10 +116,37 @@ impl HttpResponseStream {
             decoded_bytes: 0,
             metrics,
             read_started: false,
+            from_cache: false,
         };
         if this.eof_reached {
             this.release_conn();
         }
+        this
+    }
+
+    /// Streams a stored response as if it came from the network.
+    pub(crate) fn from_cache(
+        stored: HttpResponse,
+        limits: BodyLimits,
+        metrics: MetricsTracker,
+    ) -> Self {
+        let head = HttpResponseHead {
+            status: stored.status,
+            headers: stored.headers,
+            final_url: stored.final_url,
+            protocol: stored.protocol,
+        };
+        let framing = BodyFraming::Fixed(stored.body.len() as u64);
+        let mut this = Self::new(
+            head,
+            Carrier::Stored(io::Cursor::new(stored.body)),
+            false,
+            framing,
+            ContentEncoding::Identity,
+            limits,
+            metrics,
+        );
+        this.from_cache = true;
         this
     }
 
@@ -129,6 +160,11 @@ impl HttpResponseStream {
     #[must_use]
     pub(crate) fn deadline(&self) -> Instant {
         self.body.get_ref().limits.deadline
+    }
+
+    /// Time that passes while `paused` is set does not count against the read timeout.
+    pub(crate) fn stop_idle_clock_while(&mut self, paused: Arc<AtomicBool>) {
+        self.body.get_mut().limits.paused = Some(paused);
     }
 
     /// Returns cumulative raw wire body bytes received so far.
@@ -147,7 +183,7 @@ impl HttpResponseStream {
     #[must_use]
     pub fn finish_metrics(&self) -> HttpTransactionMetrics {
         self.metrics
-            .finish(self.wire_bytes(), self.decoded_bytes, false)
+            .finish(self.wire_bytes(), self.decoded_bytes, self.from_cache)
     }
 
     /// Reads the next chunk of decoded response bytes directly into `buf` (returns `Ok(0)` at EOF).

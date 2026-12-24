@@ -140,8 +140,6 @@ pub enum HttpConflictPolicy {
     Overwrite = 0,
     /// Fails immediately if the destination file already exists.
     FailIfExists = 1,
-    /// Attempts to resume if a compatible partial file or token exists, otherwise restarts.
-    ResumeIfCompatible = 2,
 }
 
 /// Lifecycle state of a foreground or background file transfer.

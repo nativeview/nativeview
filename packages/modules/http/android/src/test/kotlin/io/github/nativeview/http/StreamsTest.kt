@@ -337,6 +337,10 @@ class StreamsTest {
         fixture.route = { MockResponse().setBody("0123456789") }
         assertEquals(ModStatus.OK.code, events.awaitClosed(open(100) { copy(maxResponseBytes = 10) }).status)
         assertEquals(ModStatus.IO_ERROR.code, events.awaitClosed(open(100) { copy(maxResponseBytes = 9) }).status)
+        // Credits for exactly the limit must not leave the stream waiting for more of them.
+        val exact = open(9) { copy(maxResponseBytes = 9) }
+        assertEquals(ModStatus.IO_ERROR.code, events.awaitClosed(exact).status)
+        assertEquals(9, events.received(exact))
         val open = List(Workers.MAX_REQUESTS) { open(0) }
         assertStatus(ModStatus.IO_ERROR) { open(0) }
         open.forEach { fixture.engine.cancelStream(it) }
