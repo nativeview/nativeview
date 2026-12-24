@@ -3,15 +3,16 @@ import Foundation
 import PackageDescription
 
 let stripPrivateApis = ProcessInfo.processInfo.environment["NV_ALLOW_PRIVATE_APIS"] == "0"
-let coreCSettings: [CSetting] = stripPrivateApis ? [.define("NV_ALLOW_PRIVATE_APIS", to: "0")] : []
+let hostInclude = ["-I", "\(Context.packageDirectory)/../../core/host-cxx/include"]
+let coreCSettings: [CSetting] =
+    (stripPrivateApis ? [.define("NV_ALLOW_PRIVATE_APIS", to: "0")] : [])
+    + [.unsafeFlags(hostInclude)]
 let surfaceCSettings: [CSetting] =
-    [.define("NV_APPLE_RUNTIME_DLSYM", to: "1")]
-    + (stripPrivateApis ? [.define("NV_ALLOW_PRIVATE_APIS", to: "0")] : [])
-    + [.unsafeFlags(["-fobjc-arc", "-I", "\(Context.packageDirectory)/../../core/host-cxx/include"])]
+    [.define("NV_APPLE_RUNTIME_DLSYM", to: "1"), .unsafeFlags(["-fobjc-arc"])] + coreCSettings
 let surfaceCxxSettings: [CXXSetting] =
     [.define("NV_APPLE_RUNTIME_DLSYM", to: "1")]
     + (stripPrivateApis ? [.define("NV_ALLOW_PRIVATE_APIS", to: "0")] : [])
-    + [.unsafeFlags(["-std=c++20", "-fobjc-arc", "-I", "\(Context.packageDirectory)/../../core/host-cxx/include"])]
+    + [.unsafeFlags(["-std=c++20", "-fobjc-arc"] + hostInclude)]
 let testSwiftSettings: [SwiftSetting] = stripPrivateApis ? [.define("NV_PRIVATE_APIS_STRIPPED")] : []
 
 let package = Package(
