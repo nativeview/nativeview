@@ -189,6 +189,31 @@ impl ActiveTransfer {
             .clone()
     }
 
+    /// Asks the service, which is another process; the caller must not hold a lock.
+    fn cancel_service_task(&self, is_upload: bool) {
+        if let Some(service) = &self.service
+            && let Some(task) = self.service_task()
+            && let Some(task) = service.find(&task, is_upload)
+        {
+            task.cancel();
+        }
+    }
+
+    /// Continues a download in this process that the service had or refused. The service may still
+    /// hold or delete its partial file, so the download starts over in another one.
+    pub(super) fn leave_service(&self, token: &mut ResumeToken) {
+        self.cancel_service_task(false);
+        self.set_service_task(None);
+        let abandoned = std::mem::take(&mut token.temp_path);
+        token.temp_path = format!("{abandoned}.own");
+        token.service_task = None;
+        token.bytes_written = 0;
+        (token.etag, token.last_modified) = (None, None);
+        *self.lock_temp_path() = Some(PathBuf::from(&token.temp_path));
+        let _ = std::fs::remove_file(abandoned);
+        self.checkpoint(token);
+    }
+
     pub(super) fn set_service_task(&self, task: Option<String>) {
         *self.service_task.lock().unwrap_or_else(|e| e.into_inner()) = task;
     }
@@ -217,19 +242,15 @@ impl ActiveTransfer {
     /// Turns a settled transfer that could still continue, because it was paused or suspended, into a
     /// cancelled one, deleting its partial file.
     pub(super) fn discard_unfinished(&self) {
-        {
+        let is_upload = {
             let mut info = self.info();
             if is_finished(info.state) {
                 return;
             }
             info.state = HttpTransferState::Cancelled;
-        }
-        if let Some(service) = &self.service
-            && let Some(task) = self.service_task()
-            && let Some(task) = service.find(&task, self.info().is_upload)
-        {
-            task.cancel();
-        }
+            info.is_upload
+        };
+        self.cancel_service_task(is_upload);
         self.remove_temp_file();
         *self.resume_token.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.set_state(HttpTransferState::Cancelled, Report::default(), None);

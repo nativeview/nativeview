@@ -31,6 +31,7 @@ use active::{ActiveTransfer, JournalSlot, is_finished};
 use journal::{Job, Record};
 pub(crate) use journal::{Journal, default_state_root};
 pub use resume::ResumeToken;
+use serviced::Detour;
 
 use worker::{DownloadPlan, Report, Stop, default_temp_path, download, run_worker, upload};
 
@@ -260,11 +261,12 @@ impl TransferManager {
             info,
             Some(PathBuf::from(&token.temp_path)),
             owner.journal_for(&req.mode),
-            service.as_ref(),
+            // Also when it only has to end what the service had begun.
+            owner.service.as_ref(),
             || Job::Download(req),
         )?;
-        let service_task = token.service_task.take();
-        entry.set_service_task(service_task.clone().filter(|_| service.is_some()));
+        let had_service_task = token.service_task.is_some();
+        entry.set_service_task(token.service_task.take());
         if let Some(slot) = &entry.journal {
             slot.record
                 .lock()
@@ -274,12 +276,9 @@ impl TransferManager {
                 token.encode_cbor().ok();
         }
         self.register_transfer(&entry, origin != Origin::New)?;
-        if service.is_none()
-            && let (Some(session), Some(task)) = (&owner.service, service_task)
-            && let Some(task) = session.service.find(&task, false)
-        {
-            // Continues in this process instead, for example because it became a foreground transfer.
-            task.cancel();
+        if service.is_none() && had_service_task {
+            // For example because it became a foreground transfer.
+            entry.leave_service(&mut token);
         }
         let client = owner.client;
         self.spawn(
@@ -288,7 +287,21 @@ impl TransferManager {
             begin,
             move |entry, report| match &service {
                 Some(service) => {
-                    serviced::download(service, entry, &plan, unmetered_only, token, report)
+                    match serviced::download(
+                        service,
+                        entry,
+                        &plan,
+                        unmetered_only,
+                        &mut token,
+                        report,
+                    ) {
+                        Err(Detour::Refused) => {
+                            entry.leave_service(&mut token);
+                            download(&client, entry, &plan, token, report)
+                        }
+                        Err(Detour::Stop(stop)) => Err(stop),
+                        Ok(()) => Ok(()),
+                    }
                 }
                 None => download(&client, entry, &plan, token, report),
             },
@@ -353,7 +366,15 @@ impl TransferManager {
             {
                 Some((service, path)) => {
                     let unmetered_only = needs_unmetered(&req.mode);
-                    serviced::upload(service, entry, &req, path, unmetered_only, report)
+                    match serviced::upload(service, entry, &req, path, unmetered_only, report) {
+                        Err(Detour::Refused) => {
+                            entry.set_service_task(None);
+                            entry.record();
+                            upload(&client, entry, req, report)
+                        }
+                        Err(Detour::Stop(stop)) => Err(stop),
+                        Ok(()) => Ok(()),
+                    }
                 }
                 None => upload(&client, entry, req, report),
             },

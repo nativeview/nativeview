@@ -23,19 +23,37 @@ mod tests;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+/// Why a transfer is not carried to its end by the service.
+pub(super) enum Detour {
+    Stop(Stop),
+    /// The service does not take the transfer, and nothing of it has been sent: this process has to
+    /// carry it.
+    Refused,
+}
+
+impl From<Stop> for Detour {
+    fn from(stop: Stop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
+fn failed(message: impl ToString) -> Detour {
+    Stop::Failed(message.to_string()).into()
+}
+
 /// Follows the download that `task` names, or starts one.
 pub(super) fn download(
     session: &SessionService,
     entry: &ActiveTransfer,
     plan: &DownloadPlan,
     unmetered_only: bool,
-    mut token: ResumeToken,
+    token: &mut ResumeToken,
     report: &mut Report,
-) -> Result<(), Stop> {
+) -> Result<(), Detour> {
     if plan.received
-        && let Some(moved) = finish_interrupted_move(plan, &token)
+        && let Some(moved) = finish_interrupted_move(plan, token)
     {
-        return moved.map_err(Stop::Failed);
+        return moved.map_err(failed);
     }
     // Where the file stands is the service's business; without it the download starts over.
     token.bytes_written = 0;
@@ -51,18 +69,21 @@ pub(super) fn download(
         unmetered_only,
     };
     match follow(session, entry, &order, report) {
-        Err(Stop::Interrupted(_)) => {
+        Err(Detour::Stop(Stop::Interrupted(_))) => {
+            if entry.service_task().is_none() {
+                entry.leave_service(token);
+            }
             token.service_task = entry.service_task();
-            return Err(Stop::Interrupted(Some(Box::new(token))));
+            return Err(Stop::Interrupted(Some(Box::new(token.clone()))).into());
         }
         other => other?,
     }
-    let len = verify(Path::new(&token.temp_path), plan).map_err(Stop::Failed)?;
+    let len = verify(Path::new(&token.temp_path), plan).map_err(failed)?;
     entry.set_service_task(None);
     token.bytes_written = len;
     entry.update_progress(len, Some(len), true);
-    entry.mark_received(&token);
-    finalize_file(plan, &token).map_err(Stop::Failed)
+    entry.mark_received(token);
+    finalize_file(plan, token).map_err(failed)
 }
 
 pub(super) fn upload(
@@ -72,7 +93,7 @@ pub(super) fn upload(
     path: &str,
     unmetered_only: bool,
     report: &mut Report,
-) -> Result<(), Stop> {
+) -> Result<(), Detour> {
     let headers: Vec<HttpHeader> = session.headers(&req.headers);
     let order = Order {
         url: &req.url,
@@ -85,8 +106,8 @@ pub(super) fn upload(
     follow(session, entry, &order, report)
 }
 
-fn absolute_path(path: &str) -> Result<String, Stop> {
-    let resolved = absolute(PathBuf::from(path)).map_err(|err| Stop::Failed(err.to_string()))?;
+fn absolute_path(path: &str) -> Result<String, Detour> {
+    let resolved = absolute(PathBuf::from(path)).map_err(failed)?;
     Ok(resolved.to_string_lossy().into_owned())
 }
 
@@ -96,47 +117,59 @@ fn follow(
     entry: &ActiveTransfer,
     order: &Order<'_>,
     report: &mut Report,
-) -> Result<(), Stop> {
-    let found = entry
-        .service_task()
-        .and_then(|id| session.service.find(&id, order.is_upload));
+) -> Result<(), Detour> {
+    let known = entry.service_task();
+    let found = known
+        .as_ref()
+        .and_then(|id| session.service.find(id, order.is_upload));
+    let may_repeat = is_idempotent_method(order.method);
+    if known.is_some() && found.is_none() && !may_repeat {
+        // The service forgets a task once it was followed to its end.
+        return Err(failed("interrupted; the upload may have been completed"));
+    }
+    // What this process sends itself may use any network.
+    let refuse = |message: String| {
+        if order.unmetered_only {
+            failed(message)
+        } else {
+            Detour::Refused
+        }
+    };
+    let is_new = found.is_none();
     let mut task = match found {
         Some(task) => task,
-        None if order.is_upload
-            && entry.service_task().is_some()
-            && !is_idempotent_method(order.method) =>
-        {
-            // The service forgets a task once it was followed to its end.
-            return Err(Stop::Failed(
-                "interrupted; the upload may have been completed".into(),
-            ));
-        }
         None => {
             if entry.stop_io.load(Ordering::Acquire) {
-                return Err(Stop::Interrupted(None));
+                return Err(Stop::Interrupted(None).into());
             }
             if !order.is_upload
                 && let Some(parent) = Path::new(order.path).parent()
             {
-                std::fs::create_dir_all(parent).map_err(|err| Stop::Failed(err.to_string()))?;
+                std::fs::create_dir_all(parent).map_err(failed)?;
             }
-            let task = session.service.create(order).map_err(Stop::Failed)?;
+            let task = session.service.create(order).map_err(refuse)?;
             // Recorded before it starts: no run of the app may lose sight of a running task.
             entry.set_service_task(Some(task.id()));
             entry.record();
             task
         }
     };
-    if let Err(err) = task.start() {
+    if let Err(message) = task.start() {
         task.cancel();
-        return Err(Stop::Failed(err));
+        entry.set_service_task(None);
+        // A task from an earlier run may have been carried out in part.
+        return Err(if is_new || may_repeat {
+            refuse(message)
+        } else {
+            failed(message)
+        });
     }
     let mut throttle = ProgressThrottle::new(0);
     let mut shown = HttpTransferState::Running;
     loop {
         if entry.stop_io.load(Ordering::Acquire) {
             interrupt(entry, task.as_ref());
-            return Err(Stop::Interrupted(None));
+            return Err(Stop::Interrupted(None).into());
         }
         let progress = task.progress();
         let ended = matches!(
@@ -148,13 +181,13 @@ fn follow(
         let state = match progress.state {
             TaskState::Running => HttpTransferState::Running,
             TaskState::Waiting => HttpTransferState::WaitingForConnectivity,
-            TaskState::Failed(message) => return Err(Stop::Failed(message)),
+            TaskState::Failed(message) => return Err(failed(message)),
             TaskState::Finished(status) => {
                 report.status = Some(status);
                 return if (200..300).contains(&status) {
                     Ok(())
                 } else {
-                    Err(Stop::Failed(format!("HTTP {status}")))
+                    Err(failed(format!("HTTP {status}")))
                 };
             }
         };
@@ -171,7 +204,11 @@ fn interrupt(entry: &ActiveTransfer, task: &dyn Task) {
     if entry.cancel_requested.load(Ordering::Acquire) {
         task.cancel();
     } else if entry.pause_requested.load(Ordering::Acquire) {
-        task.pause();
+        if !task.pause() {
+            // It would go on behind a paused transfer. Without it, resuming starts over.
+            task.cancel();
+            entry.set_service_task(None);
+        }
     } else if !entry.suspend_requested.load(Ordering::Acquire) {
         task.cancel();
     }

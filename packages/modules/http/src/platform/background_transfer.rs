@@ -11,10 +11,10 @@ use windows::ApplicationModel::Package;
 use windows::Foundation::Uri;
 use windows::Networking::BackgroundTransfer::{
     BackgroundDownloader, BackgroundTransferCostPolicy, BackgroundTransferGroup,
-    BackgroundTransferStatus, BackgroundUploader, DownloadOperation, ResponseInformation,
-    UploadOperation,
+    BackgroundTransferStatus, BackgroundUploader, DownloadOperation, UploadOperation,
 };
 use windows::Storage::{CreationCollisionOption, StorageFile, StorageFolder};
+use windows::Win32::Foundation::E_NOTIMPL;
 use windows::core::{HSTRING, Result};
 use windows_future::{AsyncStatus, IAsyncOperationWithProgress};
 
@@ -39,7 +39,8 @@ fn cost_policy(order: &Order<'_>) -> BackgroundTransferCostPolicy {
     if order.unmetered_only {
         BackgroundTransferCostPolicy::UnrestrictedOnly
     } else {
-        BackgroundTransferCostPolicy::Always
+        // Uses metered networks, but neither roams nor exceeds a data limit, as `Always` would.
+        BackgroundTransferCostPolicy::Default
     }
 }
 
@@ -48,17 +49,20 @@ macro_rules! task {
     ($task:ident, $operation:ty, $creator:ty, $progress:ident => $counts:expr) => {
         struct $task {
             operation: $operation,
-            is_new: bool,
             running: Option<IAsyncOperationWithProgress<$operation, $operation>>,
         }
 
         impl $task {
-            fn found(operation: $operation) -> Self {
+            fn new(operation: $operation) -> Self {
                 Self {
                     operation,
-                    is_new: false,
                     running: None,
                 }
+            }
+
+            fn status(&self) -> Option<BackgroundTransferStatus> {
+                let progress = self.operation.Progress();
+                progress.ok().map(|progress| progress.Status)
             }
 
             fn prepare(group: &BackgroundTransferGroup, order: &Order<'_>) -> Result<$creator> {
@@ -75,12 +79,22 @@ macro_rules! task {
                 Ok(creator)
             }
 
-            fn result(&self) -> Result<TaskState> {
-                // Raises the error of a failed operation.
-                if let Some(running) = &self.running {
-                    running.GetResults()?;
+            fn result(&self) -> TaskState {
+                let status = self
+                    .operation
+                    .GetResponseInformation()
+                    .and_then(|response| response.StatusCode())
+                    .map(|status| u16::try_from(status).unwrap_or(0));
+                // Raises the error of a failed operation, which a refusal of the server is as well.
+                let outcome = match &self.running {
+                    Some(running) => running.GetResults().map(drop),
+                    None => Ok(()),
+                };
+                match (outcome, status) {
+                    (Err(_), Ok(status)) if status >= 400 => TaskState::Finished(status),
+                    (Err(err), _) | (Ok(()), Err(err)) => TaskState::Failed(message(err)),
+                    (Ok(()), Ok(status)) => TaskState::Finished(status),
                 }
-                Ok(response_state(self.operation.GetResponseInformation()))
             }
         }
 
@@ -93,16 +107,17 @@ macro_rules! task {
             }
 
             fn start(&mut self) -> std::result::Result<(), String> {
-                self.running = Some(
-                    if self.is_new {
-                        self.operation.StartAsync()
-                    } else {
-                        let attached = self.operation.AttachAsync();
-                        self.resume_operation();
-                        attached
-                    }
-                    .map_err(message)?,
-                );
+                let status = self.status();
+                // Idle is a new task, and one whose app ended right after creating it.
+                let running = if status == Some(BackgroundTransferStatus::Idle) {
+                    self.operation.StartAsync()
+                } else {
+                    self.operation.AttachAsync()
+                };
+                self.running = Some(running.map_err(message)?);
+                if status == Some(BackgroundTransferStatus::PausedByApplication) {
+                    self.resume_operation().map_err(message)?;
+                }
                 Ok(())
             }
 
@@ -121,9 +136,7 @@ macro_rules! task {
                         _ => TaskState::Running,
                     },
                     Some(Err(err)) => TaskState::Failed(message(err)),
-                    _ => self
-                        .result()
-                        .unwrap_or_else(|err| TaskState::Failed(message(err))),
+                    _ => self.result(),
                 };
                 TaskProgress {
                     state,
@@ -133,8 +146,8 @@ macro_rules! task {
                 }
             }
 
-            fn pause(&self) {
-                self.pause_operation();
+            fn pause(&self) -> bool {
+                self.pause_operation().is_ok()
             }
 
             fn cancel(&self) {
@@ -152,26 +165,18 @@ macro_rules! task {
     };
 }
 
-fn response_state(response: Result<ResponseInformation>) -> TaskState {
-    match response.and_then(|response| response.StatusCode()) {
-        Ok(status) => TaskState::Finished(u16::try_from(status).unwrap_or(0)),
-        Err(err) => TaskState::Failed(message(err)),
-    }
-}
-
 task!(Download, DownloadOperation, BackgroundDownloader,
     progress => (progress.BytesReceived, progress.TotalBytesToReceive));
 task!(Upload, UploadOperation, BackgroundUploader,
     progress => (progress.BytesSent, progress.TotalBytesToSend));
 
 impl Download {
-    fn pause_operation(&self) {
-        let _ = self.operation.Pause();
+    fn pause_operation(&self) -> Result<()> {
+        self.operation.Pause()
     }
 
-    /// Fails when the download is not paused, which is fine.
-    fn resume_operation(&self) {
-        let _ = self.operation.Resume();
+    fn resume_operation(&self) -> Result<()> {
+        self.operation.Resume()
     }
 
     fn create(group: &BackgroundTransferGroup, order: &Order<'_>) -> Result<Self> {
@@ -186,28 +191,28 @@ impl Download {
             )?
             .join()?;
         let uri = Uri::CreateUri(&order.url.into())?;
-        Ok(Self {
-            operation: Self::prepare(group, order)?.CreateDownload(&uri, &file)?,
-            is_new: true,
-            running: None,
-        })
+        Ok(Self::new(
+            Self::prepare(group, order)?.CreateDownload(&uri, &file)?,
+        ))
     }
 }
 
 /// Windows cannot pause uploads, and `pause_transfer` refuses to.
 impl Upload {
-    fn pause_operation(&self) {}
+    fn pause_operation(&self) -> Result<()> {
+        Err(E_NOTIMPL.into())
+    }
 
-    fn resume_operation(&self) {}
+    fn resume_operation(&self) -> Result<()> {
+        Err(E_NOTIMPL.into())
+    }
 
     fn create(group: &BackgroundTransferGroup, order: &Order<'_>) -> Result<Self> {
         let file = StorageFile::GetFileFromPathAsync(&order.path.into())?.join()?;
         let uri = Uri::CreateUri(&order.url.into())?;
-        Ok(Self {
-            operation: Self::prepare(group, order)?.CreateUpload(&uri, &file)?,
-            is_new: true,
-            running: None,
-        })
+        Ok(Self::new(
+            Self::prepare(group, order)?.CreateUpload(&uri, &file)?,
+        ))
     }
 }
 
@@ -216,13 +221,13 @@ impl BackgroundTransfer {
         let group = &self.group;
         let current =
             BackgroundDownloader::GetCurrentDownloadsForTransferGroupAsync(group)?.join()?;
-        Ok(current.into_iter().map(Download::found).collect())
+        Ok(current.into_iter().map(Download::new).collect())
     }
 
     fn uploads(&self) -> Result<Vec<Upload>> {
         let group = &self.group;
         let current = BackgroundUploader::GetCurrentUploadsForTransferGroupAsync(group)?.join()?;
-        Ok(current.into_iter().map(Upload::found).collect())
+        Ok(current.into_iter().map(Upload::new).collect())
     }
 }
 

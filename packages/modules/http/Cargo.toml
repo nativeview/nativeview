@@ -69,6 +69,7 @@ windows = { version = "0.62", default-features = false, optional = true, feature
     "Networking_BackgroundTransfer",
     "Storage_Search",
     "Storage_Streams",
+    "Win32_Foundation",
 ] }
 windows-future = { version = "0.3", optional = true }
 
