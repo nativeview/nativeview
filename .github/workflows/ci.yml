@@ -57,6 +57,8 @@ jobs:
         uses: ./.github/actions/setup-rust
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+      - name: Install what the task runner links against
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfreetype-dev libfontconfig-dev
       - name: Generate
         run: |
           cargo build --locked -p nativeview-xtask

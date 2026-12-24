@@ -251,7 +251,6 @@ fn eval_call<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) -> Optio
 
     let ctor_owner = is_ctor.then_some(res.ty).flatten();
     if let Some(suffix) = suffix {
-        let mut arg_idx = 0usize;
         if suffix.kind() == "value_arguments" {
             let mut ac = suffix.walk();
             for arg in suffix.named_children(&mut ac) {
@@ -260,10 +259,8 @@ fn eval_call<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) -> Optio
                         ctx,
                         arg,
                         ctor_owner,
-                        res.sig.param_types.get(arg_idx).copied().flatten(),
                         &res.sig.callback_params,
                     );
-                    arg_idx += 1;
                 }
             }
         } else {
@@ -278,10 +275,8 @@ fn eval_call<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) -> Optio
                                     ctx,
                                     arg,
                                     ctor_owner,
-                                    res.sig.param_types.get(arg_idx).copied().flatten(),
                                     &res.sig.callback_params,
                                 );
-                                arg_idx += 1;
                             }
                         }
                     }
@@ -302,16 +297,15 @@ fn eval_value_argument<'a, 's>(
     ctx: &mut SemanticContext<'a, 's>,
     arg: Node<'_>,
     ctor_owner: Option<usize>,
-    expected_param_ty: Option<usize>,
     callback_params: &[Option<usize>],
 ) {
     // Kotlin named argument: `plainText = "Native View"` -> children: `[identifier, expr]`
     let mut cursor = arg.walk();
     let children: Vec<Node<'_>> = arg.named_children(&mut cursor).collect();
     if children.len() == 2 && children[0].kind() == "identifier" {
-        let field_ty = ctor_owner
-            .and_then(|o| ctx.resolve_record_field(o, children[0]))
-            .or(expected_param_ty);
+        if let Some(owner) = ctor_owner {
+            ctx.resolve_record_field(owner, children[0]);
+        }
         eval(ctx, children[1], callback_params);
     } else {
         for child in children {

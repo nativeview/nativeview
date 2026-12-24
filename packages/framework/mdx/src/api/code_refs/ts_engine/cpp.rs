@@ -290,8 +290,7 @@ fn eval_call<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) -> Optio
 
     if let Some(args_node) = args {
         let mut cursor = args_node.walk();
-        for (idx, arg) in args_node.named_children(&mut cursor).enumerate() {
-            let expected = res.sig.param_types.get(idx).copied().flatten();
+        for arg in args_node.named_children(&mut cursor) {
             eval(ctx, arg, &res.sig.callback_params);
         }
     }

@@ -213,7 +213,9 @@ fn eval<'a, 's>(
                 for child in body.named_children(&mut cursor) {
                     match child.kind() {
                         "field_initializer" => {
-                            let fty = child.child_by_field_name("field").and_then(|f| owner.and_then(|o| ctx.resolve_record_field(o, f)));
+                            if let (Some(o), Some(field)) = (owner, child.child_by_field_name("field")) {
+                                ctx.resolve_record_field(o, field);
+                            }
                             if let Some(val) = child.child_by_field_name("value") {
                                 eval(ctx, val, &[]);
                             }
@@ -362,8 +364,7 @@ fn eval_call<'a, 's>(
 
     if let Some(args_node) = args {
         let mut cursor = args_node.walk();
-        for (idx, arg) in args_node.named_children(&mut cursor).enumerate() {
-            let expected = res.sig.param_types.get(idx).copied().flatten();
+        for arg in args_node.named_children(&mut cursor) {
             eval(ctx, arg, &res.sig.callback_params);
         }
     }
