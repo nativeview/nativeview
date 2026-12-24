@@ -68,7 +68,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Bound;
 
-pub use anchor::{AnchorBias, AnchorPosition, AnchorSide, TextAnchor};
+pub use anchor::{
+    AnchorBias, AnchorPosition, AnchorSide, TextAnchor, TextOccurrence, TextPosition,
+};
 pub use apply::TextApply;
 pub use history::{TextEdit, TextHistory, TextUndo};
 pub use marks::{MarkExpand, MarkKind, TextMark, TextMarkSpan};

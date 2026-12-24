@@ -50,7 +50,7 @@ impl TextInsert {
 impl TextUndo {
     /// Joins `next`, a later edit that is always undone together with this one. Returns `false`
     /// and changes nothing when both are of different kinds.
-    fn try_append(&mut self, next: &Self) -> bool {
+    pub fn try_append(&mut self, next: &Self) -> bool {
         match (self, next) {
             (Self::Remove(spans), Self::Remove(more)) => {
                 more.iter().for_each(|&span| push_span(spans, span));
@@ -82,8 +82,24 @@ impl TextUndo {
         }
     }
 
-    /// Drops everything about the operations `ids`. Returns `false` when nothing is left.
-    fn forget(&mut self, ids: &IdSet) -> bool {
+    /// Drops everything about the refused operations `ids`. Returns `false` when nothing is left to
+    /// undo.
+    pub fn forget(&mut self, ids: IdSpan) -> bool {
+        self.forget_all(&[ids].iter().collect())
+    }
+
+    /// Follows operations that got other ids before anyone else saw them.
+    pub fn renumber(&mut self, shift: &OpIdShift) {
+        match self {
+            Self::Remove(spans) => shift.spans(spans),
+            Self::TakeBack { targets, chars, .. } => {
+                shift.spans(targets);
+                shift.spans(chars);
+            }
+        }
+    }
+
+    fn forget_all(&mut self, ids: &IdSet) -> bool {
         let spans = match self {
             Self::Remove(spans) => spans,
             Self::TakeBack { targets, .. } => targets,
@@ -199,7 +215,7 @@ impl<K: Clone + PartialEq> TextHistory<K> {
         let ids: IdSet = [ids].iter().collect();
         for stack in [&mut self.undo, &mut self.redo] {
             stack.retain_mut(|group| {
-                group.retain_mut(|(k, entry)| k != key || entry.forget(&ids));
+                group.retain_mut(|(k, entry)| k != key || entry.forget_all(&ids));
                 !group.is_empty()
             });
         }
@@ -208,13 +224,7 @@ impl<K: Clone + PartialEq> TextHistory<K> {
     /// Follows operations that got other ids before anyone else saw them.
     pub fn renumber(&mut self, shift: &OpIdShift) {
         for (_, entry) in self.undo.iter_mut().chain(&mut self.redo).flatten() {
-            match entry {
-                TextUndo::Remove(spans) => shift.spans(spans),
-                TextUndo::TakeBack { targets, chars, .. } => {
-                    shift.spans(targets);
-                    shift.spans(chars);
-                }
-            }
+            entry.renumber(shift);
         }
     }
 

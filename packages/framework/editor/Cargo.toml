@@ -1,0 +1,27 @@
+[package]
+name = "nativeview-editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless model of a collaborative block editor: blocks cut out of shared texts, commands, and undo over text and structure."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "editor", "rich-text", "crdt", "gui"]
+categories = ["text-editors", "gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+minicbor = { workspace = true }
+nativeview-crdt = { workspace = true }
+nativeview-sync = { workspace = true }
+unicode-segmentation = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

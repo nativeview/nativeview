@@ -327,3 +327,50 @@ fn waiting_operations_are_limited_by_size() {
     assert_eq!(seq.as_str(), "b".repeat(100));
     seq.check_invariants();
 }
+
+#[test]
+fn occurrences_and_positions_include_deleted_characters() {
+    for_seeds(150, |seed| {
+        let mut world = World::new(seed);
+        world.run(25);
+        world.deliver_all();
+        let text = &world.peers[0].text;
+        // Every character ever typed, in the order the text has them.
+        let mut all = Vec::new();
+        for c in ['a', 'e', '\u{301}', '\u{1F469}', '\u{200D}', 'x', '\n'] {
+            let found = text.occurrences(c);
+            assert!(found.is_sorted_by_key(|o| o.position));
+            let visible: String = found
+                .iter()
+                .map(|o| &text.as_str()[o.bytes.clone()])
+                .collect();
+            assert_eq!(visible.chars().count(), text.as_str().matches(c).count());
+            for o in &found {
+                assert_eq!(text.position(o.id), Some(o.position));
+                assert_eq!(text.text_of(&[IdSpan::new(o.id, 1)]), c.to_string());
+                let place = text.resolve(&TextAnchor::before(o.id)).unwrap();
+                assert_eq!(
+                    (place.offset, place.gone),
+                    (o.bytes.start, o.bytes.is_empty())
+                );
+            }
+            all.extend(found);
+        }
+        let ever: usize = world
+            .log
+            .iter()
+            .map(|op| match op {
+                TextOp::Insert {
+                    body: TextBody::Text(t),
+                    ..
+                } => t
+                    .chars()
+                    .filter(|c| "ae\u{301}\u{1F469}\u{200D}x\n".contains(*c))
+                    .count(),
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(all.len(), ever);
+    });
+    assert_eq!(TextSeq::new().position(id(1, 1)), None);
+}

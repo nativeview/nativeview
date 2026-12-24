@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Block editor model
+
+- **`nativeview-editor` (`packages/framework/editor/`)**: a document of blocks that several people edit at once, without a surface. Blocks are cut out of shared texts by separators, so splitting, joining, and moving never move text: somebody who types in a block while another person splits, joins, or moves it types in the right place. Commands for inserting, splitting, joining, moving, removing, formatting, and deleting over blocks; undo and redo over text and structure; kinds of blocks a newer version added are kept and locked.
+- **`TextSeq::occurrences`, `TextSeq::position`**: find a character everywhere in a text, deleted ones included, and compare places.
+
+---
+
 ## Undo in collaborative text takes operations back
 
 - **`TextOp::TakeBack` (`packages/core/crdt/src/text/`)**: undo no longer inserts deleted text a second time, it takes the delete back. Characters return with their ids, author, comments, and place.

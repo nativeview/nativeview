@@ -233,6 +233,12 @@ impl RunStore {
                 .sum::<usize>()
     }
 
+    /// Place of run `ix` in the document order: `(chunk, run in it)`.
+    pub(super) fn rank(&self, ix: RunIx) -> (u32, u32) {
+        let (chunk, at) = self.slot(ix);
+        (self.chunks[chunk as usize].pos, at as u32)
+    }
+
     /// Visible run with `start < offset <= start + bytes`, and its `start`. `None` at offset `0`.
     pub(super) fn run_ending_at_or_over(&self, offset: usize) -> Option<(RunIx, usize)> {
         if offset == 0 {

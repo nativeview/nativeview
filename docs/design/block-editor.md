@@ -124,16 +124,34 @@ Command = pure function (Doc, Selection) -> Transaction
 | types "XX" inside "world" | "Hello XX" / "world": wrong block | "Hello " / "woXXrld" |
 | types "!" while B joins the blocks | "!" stays behind in a removed block | nothing moves, so it stays in place |
 
-So text never moves:
+So text never moves. A document has a **log** of structure entries that only grows, and its blocks are a pure function of that log and the texts (`Structure::read`). Everybody with the same entries sees the same blocks, whatever the order of arrival.
 
-- **Split** inserts one separator character. Ids, authors, comments, and undo steps behind it stay valid. Enter at the very end of a block starts a new text instead, so texts stay short.
+- **Split** inserts one separator character. Ids, authors, comments, and undo steps behind it stay valid. Enter at the very end of a block starts a new text instead, so texts stay short. A separator counts even if somebody deletes it.
 - **Join** marks the second segment as a continuation of the block before it. It touches no text.
-- **Move** gives segments a new place. Typing in them is not affected.
-- **Delete** deletes the characters and hides the block, unless text that somebody typed there at the same time is still visible: then the block stays.
+- **Move** gives a block a new slot. The old slot stays as a gap, so whatever followed the block stays where it was.
+- **Remove** deletes the characters and hides the block, unless text that somebody typed there at the same time is still visible: then the block stays with it.
 
-A segment without a place of its own follows the separator order of its text. One that was inserted, joined, or moved is placed behind a character, not behind a block: if that block is split meanwhile, the character knows which half it belongs to. Places that refer to each other in a circle, after concurrent moves, are resolved by the later one giving way.
+**Every segment is in exactly one block, or removed.** That is how the function is built, not a property of well-behaved entries: each segment has one latest word on whether it continues another one, a circle is broken by the later entry giving way, and what cannot be reached from the start of the document comes at its end.
 
-**Rejected:** copying text (see the table); forwarding old ids to the new text, because every operation, anchor, and undo step would have to ask for the current address, and an operation that arrives late would have to be cut into two; one text for the whole document, because blocks move independently of each other, and a policy or a view could not address a part of it.
+| At the same time | Result |
+| :-- | :-- |
+| A joins 1+2, B joins 2+3 | one block 1+2+3 |
+| A joins 2 to 1, B moves 2 behind 3 and joins it there | 2 is in one of them: the one who said more about it later wins |
+| A splits 2, B joins 2 to 1 | 1 + front of 2, then the rear of 2 |
+| A moves 2, B splits it | both parts move |
+| A removes 2, B splits it | both parts are gone; what B typed stays |
+| both split at the same place | an empty block in between: two people pressed Enter |
+| A inserts a block behind 2, B splits 2 | it comes behind both parts |
+
+**Between two parts of a joined block** (between "front" and "rear" of "frontrear"), typed text goes to the front part: typing on stays with what it continues. If the block is split there again, it stays in front. Selecting, deleting, and formatting over the seam become one edit per part and are undone as one.
+
+**Undo** of a split says that the rear part continues whatever stands before it; undo of a join parts them; undo of a move returns to the old slot. None of that touches text, so what others typed in the rear part meanwhile stays in place. An entry somebody else has overridden since is left alone, and the step is still used up.
+
+**Identity.** A block is named by the segment it begins with. Splitting leaves the name with the front part; the rear part has a new one and knows what it was split off (`split_from`). After a join, the name of the rear part leads to the block that has its text (`Structure::block_of`), and names it again when they part. One exception: Enter at the very start of a block inserts an empty one in front, so the name stays with the text.
+
+**Why not one sequence for the whole document**, with paragraph characters, as other editors have it? Splitting and joining work the same way. Moving a paragraph is then deleting and inserting it. Measured with `TextSeq`: B moves "Clause two" to the end while A types " applies" behind it. The result is "Intro / applies" + "Clause three / Clause two": the typed word is in a foreign paragraph, and a comment on "Clause" is gone. With slots, the word and the comment move along. Texts are also what a policy, a view, and a late load address, and shorter ones are cheaper.
+
+**Rejected:** copying text (see the table); forwarding old ids to the new text, because every operation, anchor, and undo step would have to ask for the current address, and an operation that arrives late would have to be cut into two.
 
 - **Commands are the only way to change a document**: keyboard, toolbar, assistant, and remote control call the same ones. A transaction reports what it touches, so an app can refuse or review it.
 - **Suggestion**: a transaction that is stored and shown but not applied, with author and base version. Accept, reject, or keep both.
@@ -161,7 +179,7 @@ Copy writes HTML, Markdown, and plain text. Paste maps known HTML to registered 
 
 ## 5. Word files (separate module)
 
-Paragraph-level editing of existing `.docx` files belongs in its own module next to `nativeview-document-extract`. A trial with 19 public forms and contracts used `docxee` 0.1.1: 837 tracked replacements changed only `word/document.xml`, rejecting them restored the original text in every file, and edits that would cut a bookmark, field, or hyperlink were refused with a reason. Missing there: comments, headers, footnotes, and tracked paragraph insertion. Files were checked structurally and with macOS text import, not in Microsoft Word.
+Paragraph-level editing of existing `.docx` files belongs in its own module next to `nativeview-document-extract`. A trial with 19 public forms and contracts used `docxee` 0.1.1: 837 tracked replacements changed only `word/document.xml`, rejecting them restored the original text in every file, and edits that would cut a bookmark, field, or hyperlink were refused with a reason. Missing there: comments, headers, footnotes, and tracked paragraph insertion. Files were checked structurally and with macOS text import; the most difficult one was also opened in Microsoft Word for Mac, without a repair message.
 
 ## 6. Slices
 
@@ -172,7 +190,7 @@ Each lands on its own with tests, docs, and a live check.
 | 1 (built) | `TextSeq`, anchors, marks, undo, records, wire | random concurrent histories converge under reordering and duplication; `loro` oracle agrees on surviving text; warm insert allocates nothing; benchmark against `RgaList<char>` |
 | 2 (built) | Text slots in `SyncDoc`, rooms, `use_synced_text`, selections in presence | two clients over `MemorySyncHub` with loss and delay; a rejected record rolls back locally |
 | 3 (built) | Shared editing state moved out of `markdown` into `nativeview_ui::text_editing` | `MarkdownInput` behaves as before on top of it; no second copy |
-| 4 | `nativeview-editor` model: blocks, commands, undo, suggestions, rewrite rule | headless tests for every command at block edges, with emoji, combining marks, RTL |
+| 4 (blocks, commands, undo built) | `nativeview-editor` model: blocks, commands, undo, suggestions, rewrite rule | headless tests for every command at block edges, with emoji, combining marks, RTL |
 | 5 | `BlockEditor` on Web and Skia: structure keys, toolbar, clipboard | live check including IME (Japanese, German dead keys), VoiceOver, 300 blocks |
 | 6 | Peer carets and decorations on every leaf | live check on each locally runnable host |
 | 7 | Cross-block selection, touch handles | live check with mouse, keyboard, and touch |

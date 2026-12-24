@@ -5898,6 +5898,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-editor"
+version = "0.1.0"
+dependencies = [
+ "minicbor",
+ "nativeview-crdt",
+ "nativeview-sync",
+ "nativeview-workspace-hack",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "nativeview-embed-card"
 version = "0.1.0"
 dependencies = [

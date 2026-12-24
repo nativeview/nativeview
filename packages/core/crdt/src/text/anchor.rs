@@ -2,7 +2,8 @@
 
 use nativeview_codec::NvCodec;
 
-use super::{TextError, TextSeq, id_add};
+use super::order::RunBody;
+use super::{IdSpan, TextError, TextSeq, id_add};
 use crate::hlc::OpId;
 
 /// Edge of a character an anchor sticks to.
@@ -74,6 +75,21 @@ pub struct AnchorPosition {
     pub gone: bool,
 }
 
+/// Place of a character in the document order. Comparable until the text changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TextPosition((u32, u32), u32);
+
+/// One occurrence of a character ([`TextSeq::occurrences`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextOccurrence {
+    /// Its id.
+    pub id: OpId,
+    /// Its place among all characters.
+    pub position: TextPosition,
+    /// Its bytes in the visible text; empty at the place where it was when it is deleted.
+    pub bytes: core::ops::Range<usize>,
+}
+
 impl TextSeq {
     /// Creates an anchor at byte `offset`.
     pub fn anchor(&self, offset: usize, bias: AnchorBias) -> Result<TextAnchor, TextError> {
@@ -142,5 +158,48 @@ impl TextSeq {
             self.store.run(ix).id,
             self.chars_in(ix, start, offset - start),
         ))
+    }
+
+    /// Place of a character among all characters, deleted ones included. `None` while it is unknown.
+    pub fn position(&self, id: OpId) -> Option<TextPosition> {
+        let (ix, off) = self.store.find(id)?;
+        Some(TextPosition(self.store.rank(ix), off))
+    }
+
+    /// Every occurrence of `wanted` in document order, deleted ones included: an application can
+    /// divide a text with a separator character.
+    pub fn occurrences(&self, wanted: char) -> Vec<TextOccurrence> {
+        let mut out = Vec::new();
+        let mut start = 0usize;
+        for (ix, run) in self.store.iter() {
+            let rank = self.store.rank(ix);
+            let mut push = |off: u32, bytes: core::ops::Range<usize>| {
+                out.push(TextOccurrence {
+                    id: id_add(run.id, off),
+                    position: TextPosition(rank, off),
+                    bytes,
+                });
+            };
+            if run.visible() {
+                let text = &self.text[start..start + run.bytes as usize];
+                let mut chars = 0u32;
+                let mut seen = 0usize;
+                for (at, found) in text.match_indices(wanted) {
+                    chars += text[seen..at].chars().count() as u32;
+                    push(chars, start + at..start + at + found.len());
+                    seen = at + found.len();
+                    chars += 1;
+                }
+                start += run.bytes as usize;
+            } else if run.state.body == RunBody::Text {
+                for (span, text) in self.hidden.parts(IdSpan::new(run.id, run.len)) {
+                    let first = (span.id.seq - run.id.seq) as u32;
+                    for (off, _) in text.chars().enumerate().filter(|(_, c)| *c == wanted) {
+                        push(first + off as u32, start..start);
+                    }
+                }
+            }
+        }
+        out
     }
 }

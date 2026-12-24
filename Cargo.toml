@@ -44,6 +44,7 @@ members = [
     "packages/backends/tui",
     "packages/backends/web",
     "packages/backends/web-runtime",
+    "packages/framework/editor",
     "packages/framework/primitives",
     "packages/framework/ui",
     "packages/framework/virtual-list",
@@ -380,6 +381,7 @@ nativeview-query = { version = "=0.1.0", path = "packages/framework/query" }
 nativeview-query-view = { version = "=0.1.0", path = "packages/framework/query-view" }
 nativeview-router = { version = "=0.1.0", path = "packages/framework/router" }
 nativeview-sync = { version = "=0.1.0", path = "packages/framework/sync" }
+nativeview-editor = { version = "=0.1.0", path = "packages/framework/editor" }
 nativeview-sync-view = { version = "=0.1.0", path = "packages/framework/sync-view" }
 nativeview-vault = { path = "packages/framework/vault" }
 nativeview-i18n = { version = "=0.1.0", path = "packages/framework/i18n" }

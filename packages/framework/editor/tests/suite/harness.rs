@@ -1,0 +1,189 @@
+//! Several people with editors at one document, through an in-memory room.
+
+use nativeview_crdt::OpId;
+use nativeview_editor::{
+    Block, BlockContent, Editor, EditorError, Position, Schema, SegmentId, Structure,
+};
+use nativeview_sync::{
+    AllowAllPolicy, MemorySyncHub, PeerId, RoomConfig, RoomId, SessionId, StateKey, SyncClient,
+};
+
+pub const ROOM: RoomId = RoomId::of("editor");
+pub const DOC: StateKey = StateKey::of("doc");
+pub const TEXT: &str = "paragraph";
+
+pub fn schema() -> Schema {
+    Schema::new()
+        .with(TEXT, BlockContent::Text)
+        .with("heading", BlockContent::Text)
+        .with("image", BlockContent::Atom)
+}
+
+pub struct Person {
+    pub sid: SessionId,
+    pub editor: Editor,
+}
+
+pub struct Desk {
+    pub hub: MemorySyncHub<AllowAllPolicy>,
+    pub people: Vec<Person>,
+    pub now: u64,
+}
+
+impl Desk {
+    pub fn new(people: u64, seed: u64) -> Self {
+        let mut desk = Self {
+            hub: MemorySyncHub::with_policy(RoomConfig::new(ROOM), AllowAllPolicy, seed),
+            people: Vec::new(),
+            now: 1_000,
+        };
+        for peer in 1..=people {
+            let sid = desk
+                .hub
+                .add_client(SyncClient::new(ROOM, PeerId::new(peer)));
+            let editor = Editor::new(DOC, schema());
+            desk.people.push(Person { sid, editor });
+        }
+        desk.sync();
+        desk
+    }
+
+    pub fn sync(&mut self) {
+        self.now += 1;
+        self.hub.pump_until_idle(self.now, 30).expect("pump");
+    }
+
+    pub fn client(&self, who: usize) -> &SyncClient {
+        self.hub.client(self.people[who].sid).expect("client")
+    }
+
+    /// Lets `who` use their editor.
+    pub fn act<R>(
+        &mut self,
+        who: usize,
+        f: impl FnOnce(&mut Editor, &mut SyncClient, u64) -> Result<R, EditorError>,
+    ) -> R {
+        self.try_act(who, f).expect("command")
+    }
+
+    pub fn try_act<R>(
+        &mut self,
+        who: usize,
+        f: impl FnOnce(&mut Editor, &mut SyncClient, u64) -> Result<R, EditorError>,
+    ) -> Result<R, EditorError> {
+        self.now += 1;
+        let person = &mut self.people[who];
+        let client = self.hub.client_mut(person.sid).expect("client");
+        f(&mut person.editor, client, self.now)
+    }
+
+    pub fn structure(&self, who: usize) -> Structure {
+        self.people[who].editor.structure(self.client(who).doc())
+    }
+
+    pub fn blocks(&self, who: usize) -> Vec<Block> {
+        self.structure(who).blocks
+    }
+
+    pub fn texts(&self, who: usize) -> Vec<String> {
+        let doc = self.client(who).doc();
+        self.blocks(who).iter().map(|b| b.text(doc)).collect()
+    }
+
+    /// The block whose text contains `text`, and where.
+    pub fn find(&self, who: usize, text: &str) -> Position {
+        let doc = self.client(who).doc();
+        let found = self
+            .blocks(who)
+            .into_iter()
+            .find_map(|b| Some(Position::new(b.id, b.text(doc).find(text)?)));
+        found.unwrap_or_else(|| panic!("no {text:?} in {:?}", self.texts(who)))
+    }
+
+    /// The place behind `text`.
+    pub fn behind(&self, who: usize, text: &str) -> Position {
+        let at = self.find(who, text);
+        Position::new(at.block, at.offset + text.len())
+    }
+
+    pub fn id(&self, who: usize, text: &str) -> SegmentId {
+        self.find(who, text).block
+    }
+
+    /// A document with these blocks, known to all.
+    pub fn with(people: u64, texts: &[&str]) -> Self {
+        let mut desk = Self::new(people, 1);
+        let mut after = None;
+        for text in texts {
+            let id = desk.act(0, |e, c, now| e.insert_block(c, now, after, TEXT, text));
+            after = Some(id);
+        }
+        desk.sync();
+        desk.check();
+        desk
+    }
+
+    /// Everybody sees the same blocks, and every segment is in one place.
+    pub fn check(&self) {
+        let first = self.structure(0);
+        for who in 0..self.people.len() {
+            let structure = self.structure(who);
+            assert_eq!(structure.blocks, first.blocks);
+            assert_eq!(structure.removed, first.removed);
+            check_partition(self.client(who), &structure);
+        }
+        for who in 0..self.people.len() {
+            assert_eq!(self.texts(who), self.texts(0));
+        }
+    }
+}
+
+/// Every segment of every text is in exactly one block or removed, and all visible text is shown.
+pub fn check_partition(client: &SyncClient, structure: &Structure) {
+    let shown = structure.blocks.iter().flat_map(|b| &b.segments);
+    let mut seen: Vec<SegmentId> = shown.clone().map(|s| s.id).collect();
+    seen.extend(&structure.removed);
+    let count = seen.len();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), count, "a segment is in two places");
+    let mut texts: Vec<u64> = seen.iter().map(|s| s.text).collect();
+    texts.dedup();
+    let mut expected = 0;
+    let mut visible = 0;
+    for &text in &texts {
+        let seq = client.doc().read_text(StateKey(text));
+        let separators = seq.map_or_else(Vec::new, |t| t.occurrences(nativeview_editor::SEPARATOR));
+        expected += 1 + separators.len();
+        let standing: usize = separators.iter().map(|o| o.bytes.len()).sum();
+        visible += seq.map_or(0, |t| t.len()) - standing;
+    }
+    assert_eq!(count, expected, "a segment is missing");
+    assert_eq!(
+        shown.map(|s| s.range.len()).sum::<usize>(),
+        visible,
+        "hidden text"
+    );
+    for block in &structure.blocks {
+        let at = structure.block_of(block.id).expect("found");
+        assert_eq!(structure.blocks[at].id, block.id);
+    }
+}
+
+/// Who typed a visible character, by id, over all blocks.
+pub fn characters(client: &SyncClient, structure: &Structure) -> Vec<(OpId, char)> {
+    let mut out = Vec::new();
+    for segment in structure.blocks.iter().flat_map(|b| &b.segments) {
+        let Some(text) = client.doc().read_text(segment.id.text_key()) else {
+            continue;
+        };
+        for (range, span) in text.authored_ranges() {
+            for (i, (at, c)) in text.as_str()[range.clone()].char_indices().enumerate() {
+                if segment.range.contains(&(range.start + at)) {
+                    out.push((OpId::new(span.id.peer, span.id.seq + i as u64), c));
+                }
+            }
+        }
+    }
+    out
+}
