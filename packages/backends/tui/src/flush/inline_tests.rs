@@ -379,7 +379,7 @@ fn sixel_spare_row_clears_stale_row_on_shrink_and_reflow_into_bottom_sixel() {
     write_row(&mut buf, 0, "Live 0");
     let mut presenter = PixelPresenter::new(RasterProtocol::Sixel);
     presenter.begin_frame();
-    presenter.push_direct_placement_for_test(buf.curr_mut(), 0, 1, 8, 1, sixel_payload.clone(), 77);
+    presenter.push_direct_placement_for_test(buf.curr_mut(), crate::units::CellRect::new(0, 1, 8, 1), sixel_payload.clone(), 77);
     out.clear();
     flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     assert_no_cup_or_vpa(&out, "shrink 4->2 with bottom sixel");
@@ -395,7 +395,7 @@ fn sixel_spare_row_clears_stale_row_on_shrink_and_reflow_into_bottom_sixel() {
 
     // Frame 3: steady-state with identical bottom Sixel emits 0 bytes (spare_row_at == Some(2)).
     presenter.begin_frame();
-    presenter.push_direct_placement_for_test(buf.curr_mut(), 0, 1, 8, 1, sixel_payload.clone(), 77);
+    presenter.push_direct_placement_for_test(buf.curr_mut(), crate::units::CellRect::new(0, 1, 8, 1), sixel_payload.clone(), 77);
     out.clear();
     flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     assert!(out.is_empty(), "steady-state bottom sixel after shrink must emit 0 bytes");
@@ -413,7 +413,7 @@ fn sixel_spare_row_clears_stale_row_on_shrink_and_reflow_into_bottom_sixel() {
     buf.resize(32, 2);
     write_row(&mut buf, 0, "Two 0");
     presenter.begin_frame();
-    presenter.push_direct_placement_for_test(buf.curr_mut(), 0, 1, 8, 1, sixel_payload, 78);
+    presenter.push_direct_placement_for_test(buf.curr_mut(), crate::units::CellRect::new(0, 1, 8, 1), sixel_payload, 78);
     out.clear();
     flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     vt.process(&out);
@@ -461,7 +461,7 @@ fn sixel_spare_row_emits_before_sixel_only_when_inline_shorter_than_terminal() {
     write_row(&mut buf, 0, "Above sixel");
     let mut presenter = PixelPresenter::new(RasterProtocol::Sixel);
     presenter.begin_frame();
-    presenter.push_direct_placement_for_test(buf.curr_mut(), 2, 1, 6, 2, sixel_payload.clone(), 42);
+    presenter.push_direct_placement_for_test(buf.curr_mut(), crate::units::CellRect::new(2, 1, 6, 2), sixel_payload.clone(), 42);
 
     let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
     flusher.set_screen_mode(ScreenMode::Inline { max_rows: None });
@@ -483,7 +483,7 @@ fn sixel_spare_row_emits_before_sixel_only_when_inline_shorter_than_terminal() {
     // Steady-state frame 2 with identical Sixel: must NOT shrink away the spare row or re-emit.
     buf.commit_present();
     presenter.begin_frame();
-    presenter.push_direct_placement_for_test(buf.curr_mut(), 2, 1, 6, 2, sixel_payload.clone(), 42);
+    presenter.push_direct_placement_for_test(buf.curr_mut(), crate::units::CellRect::new(2, 1, 6, 2), sixel_payload.clone(), 42);
     out.clear();
     flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     assert!(out.is_empty(), "unchanged inline Sixel frame should emit 0 bytes: {:?}", String::from_utf8_lossy(&out));
@@ -493,7 +493,7 @@ fn sixel_spare_row_emits_before_sixel_only_when_inline_shorter_than_terminal() {
     let mut buf_full = CellBuffer::new(20, 3);
     let mut pres_full = PixelPresenter::new(RasterProtocol::Sixel);
     pres_full.begin_frame();
-    pres_full.push_direct_placement_for_test(buf_full.curr_mut(), 2, 1, 6, 2, sixel_payload, 43);
+    pres_full.push_direct_placement_for_test(buf_full.curr_mut(), crate::units::CellRect::new(2, 1, 6, 2), sixel_payload, 43);
 
     let mut flusher_full = AnsiFlusher::new(ColorDepth::TrueColor);
     flusher_full.set_screen_mode(ScreenMode::Inline { max_rows: None });
@@ -610,7 +610,7 @@ fn sixel_feature_inline_present_emits_spare_row_and_real_sixel_without_cup() {
     use crate::units::CellRect;
 
     let mut rgba = vec![0u8; 16 * 16 * 4];
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         px.copy_from_slice(&[240, 80, 40, 255]);
     }
     let pixels = PixelBuffer::new(&rgba, 16, 16);

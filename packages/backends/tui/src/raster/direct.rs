@@ -101,13 +101,11 @@ impl PixelPresenter {
     pub(crate) fn push_direct_placement_for_test(
         &mut self,
         grid: &mut crate::cell::CellGrid,
-        x: u16,
-        y: u16,
-        width: u16,
-        height: u16,
+        vis: crate::units::CellRect,
         payload: Vec<u8>,
         content_hash: u64,
     ) {
+        let crate::units::CellRect { x, y, width, height } = vis;
         let key = super::UploadKey {
             content_hash,
             px_width: u32::from(width) * 8,
@@ -122,7 +120,6 @@ impl PixelPresenter {
         } else {
             self.uploads.upsert(key, 0, payload, footprint)
         };
-        let vis = crate::units::CellRect::new(x, y, width, height);
         self.mark_direct_skip_cells(grid, vis, id);
         self.curr_direct.push(super::DirectPlacement {
             x,

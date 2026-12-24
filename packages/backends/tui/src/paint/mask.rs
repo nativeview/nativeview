@@ -63,9 +63,8 @@ impl TuiMaskEntry {
             entry.stop_len = n as u8;
         } else {
             let last = src_stops.len() - 1;
-            for i in 0..MAX_TUI_MASK_STOPS {
-                let idx = (i * last) / (MAX_TUI_MASK_STOPS - 1);
-                entry.stops[i] = src_stops[idx];
+            for (i, stop) in entry.stops.iter_mut().enumerate() {
+                *stop = src_stops[(i * last) / (MAX_TUI_MASK_STOPS - 1)];
             }
             entry.stop_len = MAX_TUI_MASK_STOPS as u8;
         }

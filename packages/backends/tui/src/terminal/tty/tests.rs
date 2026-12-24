@@ -457,7 +457,7 @@ mod unix_tests {
                 &mut slave_fd,
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
-                &mut ws,
+                &ws,
             )
         };
         assert_eq!(rc, 0, "openpty failed: {}", io::Error::last_os_error());

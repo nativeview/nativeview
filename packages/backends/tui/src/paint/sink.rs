@@ -280,10 +280,8 @@ impl<'a> CellReplaySink<'a> {
         rect: LayoutRect,
         node_world: LayoutRect,
         radius: f32,
-        stroke_width: f32,
-        color: ColorRgba,
+        (stroke_width, color, border_style): (f32, ColorRgba, nativeview_tables::tables::BorderStyle),
         is_outline: bool,
-        border_style: nativeview_tables::tables::BorderStyle,
     ) {
         if border_style == nativeview_tables::tables::BorderStyle::None {
             return;
@@ -510,12 +508,12 @@ impl ReplaySink for CellReplaySink<'_> {
                     || (local_rect.height - height).abs() > 0.05;
                 let world = self.world_rect(local_rect, wx, wy);
                 let node_world = self.world_rect(LayoutRect { x: 0.0, y: 0.0, width, height }, wx, wy);
-                self.stroke_world_rect(world, node_world, radius, stroke_w, color, is_outline, border_style);
+                self.stroke_world_rect(world, node_world, radius, (stroke_w, color, border_style), is_outline);
             }
             LocalPaintOp::StrokeShape { local_rect, width: stroke_w, inset_px, color, border_style, .. } => {
                 let world = self.world_rect(local_rect, wx, wy);
                 let node_world = self.world_rect(LayoutRect { x: 0.0, y: 0.0, width, height }, wx, wy);
-                self.stroke_world_rect(world, node_world, 0.0, stroke_w, color, inset_px.abs() > 0.05, border_style);
+                self.stroke_world_rect(world, node_world, 0.0, (stroke_w, color, border_style), inset_px.abs() > 0.05);
             }
             LocalPaintOp::StrokeBoxBorders { local_rect, radius, borders_idx, .. } => {
                 if let Some(b) = scene.arenas().box_borders(borders_idx) {
@@ -537,7 +535,7 @@ impl ReplaySink for CellReplaySink<'_> {
                     let nw = self.world_rect(local_rect, wx, wy);
                     let ext = if ring.inset { 0.0 } else { ring.offset_width.max(0.0) + ring.width };
                     let rw = LayoutRect { x: nw.x - ext, y: nw.y - ext, width: nw.width + 2.0 * ext, height: nw.height + 2.0 * ext };
-                    self.stroke_world_rect(rw, nw, radius, ring.width, ColorRgba::from(ring.color), !ring.inset, nativeview_tables::tables::BorderStyle::Solid);
+                    self.stroke_world_rect(rw, nw, radius, (ring.width, ColorRgba::from(ring.color), nativeview_tables::tables::BorderStyle::Solid), !ring.inset);
                 }
             }
             LocalPaintOp::FillSnappedRect {
