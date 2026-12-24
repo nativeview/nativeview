@@ -70,6 +70,15 @@ fn format_radius_tenths(radius: f32, buf: &mut [u8; 16]) -> &str {
     core::str::from_utf8(&buf[..len + 2]).unwrap_or("0.0")
 }
 
+/// Calls `write` with each attribute the host script reads from a picker container.
+fn for_each_attr(row: &<MediaPicker as NvTable>::Ref<'_>, mut write: impl FnMut(&str, &str)) {
+    let mut id_buf = [0u8; 10];
+    write(MEDIA_PICKER_ID_ATTR, format_u32_ascii(row.picker_id(), &mut id_buf));
+    write(MEDIA_PICKER_INTERACTIVE_ATTR, if row.interactive() { "true" } else { "false" });
+    let mut radius_buf = [0u8; 16];
+    write(MEDIA_PICKER_RADIUS_ATTR, format_radius_tenths(row.border_radius_dp(), &mut radius_buf));
+}
+
 impl WebTableSystem for MediaPickerWebSystem {
     fn slot(&self) -> TableSlot {
         MediaPicker::slot()
@@ -91,53 +100,24 @@ impl WebTableSystem for MediaPickerWebSystem {
         out: &mut String,
     ) {
         if let Some(row) = store.try_row::<MediaPicker>(node) {
-            let mut id_buf = [0u8; 10];
-            let id_str = format_u32_ascii(row.picker_id(), &mut id_buf);
-            write_attr(MEDIA_PICKER_ID_ATTR, id_str, out);
-            write_attr(
-                MEDIA_PICKER_INTERACTIVE_ATTR,
-                if row.interactive() { "true" } else { "false" },
-                out,
-            );
-            let mut rad_buf = [0u8; 16];
-            write_attr(
-                MEDIA_PICKER_RADIUS_ATTR,
-                format_radius_tenths(row.border_radius_dp(), &mut rad_buf),
-                out,
-            );
+            for_each_attr(&row, |name, value| write_attr(name, value, out));
         }
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, node: NodeId, changed_words: u32) {
-        if changed_words & BIND_SYNC_WORDS == 0 {
+    fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, dirty_words: u32) {
+        if dirty_words & BIND_SYNC_WORDS == 0 {
             return;
         }
-        let Some(el) = ctx.element(node) else {
-            return;
-        };
-        if let Some(row) = ctx.store().try_row::<MediaPicker>(node) {
-            let mut id_buf = [0u8; 10];
-            let id_str = format_u32_ascii(row.picker_id(), &mut id_buf);
-            let _ = el.set_attribute(MEDIA_PICKER_ID_ATTR, id_str);
-            let _ = el.set_attribute(
-                MEDIA_PICKER_INTERACTIVE_ATTR,
-                if row.interactive() { "true" } else { "false" },
-            );
-            let mut rad_buf = [0u8; 16];
-            let _ = el.set_attribute(
-                MEDIA_PICKER_RADIUS_ATTR,
-                format_radius_tenths(row.border_radius_dp(), &mut rad_buf),
-            );
-            ctx.queue_sync_connected(node);
+        if let Some(row) = store.try_row::<MediaPicker>(node) {
+            for_each_attr(&row, |name, value| ctx.set_attr(node, name, value));
+            ctx.request_connected_sync(node);
         }
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_connected(&self, ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        if let Some(el) = ctx.element(node) {
-            Self::request_bind(el);
-        }
+    fn sync_connected(&self, _store: &NodeStore, _node: NodeId, el: &web_sys::Element) {
+        Self::request_bind(el);
     }
 }
 
