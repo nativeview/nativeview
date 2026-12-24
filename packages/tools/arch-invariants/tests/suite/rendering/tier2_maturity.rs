@@ -73,7 +73,8 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
 
     // Checked-in references only guard anything if the suites actually run them: every crate with
     // `tests/goldens/` is a workspace member (so `cargo test --workspace` runs its golden tests,
-    // nativeview-arch-invariants being the only exclusion), and the suites run that workspace test.
+    // nativeview-arch-invariants being the only exclusion), and the `workspace` suite runs that test
+    // (`.github/ci/plan.mjs` fails when no CI job runs a suite).
     let members: Vec<String> = idx
         .graph
         .workspace()
@@ -87,18 +88,13 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
             "[INV:golden-artifacts-out-of-tree] {krate} holds golden references but is not run by `cargo test --workspace --exclude nativeview-arch-invariants`"
         );
     }
-    const GOLDEN_SUITE: &str = "cargo test --workspace --exclude nativeview-arch-invariants";
-    for (path, min_runs) in [
-        (".github/workflows/ci.yml", 3),
-        ("scripts/suites/rust.sh", 1),
-    ] {
-        let text = idx.read_text(path).unwrap_or_else(|| panic!("read {path}"));
-        let runs = text.matches(GOLDEN_SUITE).count();
-        assert!(
-            runs >= min_runs,
-            "[INV:golden-artifacts-out-of-tree] {path} must run `{GOLDEN_SUITE}` (found {runs}, need {min_runs})"
-        );
-    }
+    const GOLDEN_SUITE: &str = "cargo_test_workspace --exclude nativeview-arch-invariants";
+    let path = "scripts/suites/rust.sh";
+    let text = idx.read_text(path).unwrap_or_else(|| panic!("read {path}"));
+    assert!(
+        text.contains(GOLDEN_SUITE),
+        "[INV:golden-artifacts-out-of-tree] {path} must run `{GOLDEN_SUITE}`"
+    );
 
     // Runtime containment guard: GoldenArtifactDir MUST reject workspace root and any tracked
     // source directory (including `..` traversal escaping `target/`), while allowing `target/`

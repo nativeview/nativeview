@@ -170,6 +170,7 @@ This table says which suite covers which paths. Pick the smallest one that can f
 | `packages/core/**` Rust | + `cargo check --workspace --all-targets` (dependents still compile) |
 | any source tree (`packages`, `hosts`, `examples`, `cxx`, `lints`, `scripts`, …) | arch invariants via nextest (minus the scaffold roundtrip) |
 | `packages/core/{abi,codegen,tables}`, `spec.rs`, xtask | `cargo xtask codegen abi` + `--check`, `cargo xtask codegen specs` + `--check`, host-cxx / host-ts runtimes (`abi`: release clamp + 32-bit layouts) |
+| rules with known open findings (`arch-invariants/src/debt.rs`) | `check-all.sh --only arch-debt`: their counts against the base commit |
 | scaffold / arch-invariants / codegen | `check-all.sh --only scaffold` |
 | lint rules / any lintable source | `ast-grep test` + `scan` / `ast-grep scan {files}` |
 | `packages/core/host-*`, codegen templates | that host runtime (`--only host-ts`, …) |

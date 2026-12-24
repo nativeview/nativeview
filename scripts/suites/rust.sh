@@ -18,7 +18,35 @@ suite_arch_invariants() {
     echo "error: found no nativeview-arch-invariants test targets" >&2
     return 1
   fi
-  cargo test --locked --no-fail-fast -p nativeview-arch-invariants --lib "${targets[@]}"
+  local -a skip=()
+  # In CI the rules with known open findings have a suite of their own (`arch-debt`), which fails when
+  # one grows; here they would hide every new violation of another rule.
+  if [ -n "${CI:-}" ]; then
+    while IFS= read -r name; do skip+=(--skip "$name"); done < <(
+      sed -nE 's/^ +test: "([a-z_:]+)",$/\1/p' packages/tools/arch-invariants/src/debt.rs
+    )
+    [ "${#skip[@]}" -gt 0 ] || { echo "error: found no rules in arch-invariants/src/debt.rs" >&2; return 1; }
+  fi
+  cargo test --locked --no-fail-fast -p nativeview-arch-invariants --lib "${targets[@]}" -- ${skip[@]+"${skip[@]}"}
+}
+
+# The rules with known open findings (`arch-invariants/src/debt.rs`): prints their counts next to
+# those of a base commit and fails when one grew. Base: `NV_PLACEMENT_BASE`, else the merge base with
+# `origin/main`, on `main` itself the commits of the last 25 hours like `placement-growth.yml`.
+suite_arch_debt() {
+  cd "$REPO_ROOT"
+  local base="${NV_PLACEMENT_BASE:-}" dir="$BUILD_ROOT/arch-debt-base" report="$BUILD_ROOT/arch-debt.md" rc=0
+  [ -n "$base" ] || base="$(git merge-base HEAD origin/main)"
+  [ "$base" != "$(git rev-parse HEAD)" ] || base="$(git rev-list -1 --before='25 hours ago' HEAD)"
+  cargo build --locked -p nativeview-arch-invariants --example debt
+  git worktree remove --force "$dir" 2>/dev/null || true
+  git worktree add --detach "$dir" "$base"
+  "$CARGO_TARGET_ROOT/debug/examples/debt" "$dir" | tee "$report" || rc=1
+  git worktree remove --force "$dir"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    { printf '### Open architecture findings (base %s)\n\n' "${base:0:10}"; cat "$report"; } >> "$GITHUB_STEP_SUMMARY"
+  fi
+  return "$rc"
 }
 
 # [INV:module-scaffold-roundtrip]: the scaffold output laid over the tree passes every repository

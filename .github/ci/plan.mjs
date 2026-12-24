@@ -10,6 +10,7 @@ const WINDOWS = "windows-latest";
 
 const JOBS = [
   { id: "guards", os: LINUX, suites: "ast-grep,cargo-deny,hakari,arch,scaffold", setup: "history lints" },
+  { id: "arch-debt", os: LINUX, suites: "arch-debt", setup: "history" },
   { id: "rust-linux", os: LINUX, suites: "abi,workspace", setup: "disk" },
   { id: "rust-macos", os: MACOS, suites: "workspace,skia", setup: "" },
   { id: "rust-windows", os: WINDOWS, suites: "workspace,skia", setup: "" },

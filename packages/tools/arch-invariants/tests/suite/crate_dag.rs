@@ -2,7 +2,7 @@
 //! (see `tests/suite/unit_tests/` for synthetic positive/negative unit tests).
 
 use nativeview_arch_invariants::{
-    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, core_tables_guard, dag,
+    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, core_tables_guard, dag, debt,
     dup_functions, examples_dag, hot_path, image_eviction_guard, is_self_invariant_file,
     link_eviction_guard, manifest_boundaries, native_build, repo_index, rpc_dag,
     single_source_abi_guard, table_semantics_eviction_guard, text_input_eviction_guard, Stage,
@@ -440,21 +440,7 @@ fn no_manual_repr_enum_converters() {
 #[test]
 fn cross_file_enums_converters_and_match_tables() {
     let idx = repo_index();
-    let all_owned = ast_enums::collect_workspace_prod_rs(idx);
-    let mut violations = Vec::new();
-
-    for f in &all_owned {
-        if f.rel.starts_with("packages/") {
-            ast_enums::scan_match_tables(&f.rel, &f.parsed.raw, &f.parsed.ast, &mut violations);
-        }
-    }
-
-    let all_refs: Vec<_> = all_owned
-        .iter()
-        .map(|f| (f.rel.clone(), f.parsed.raw.as_str(), &f.parsed.ast))
-        .collect();
-    assert!(!all_refs.is_empty());
-    ast_enums::scan_duplicate_enums_and_converters(&all_refs, &mut violations);
+    let violations = debt::duplicate_enum_tables(idx);
 
     assert_staged_ratchet(
         Stage::Post1B1D,
@@ -527,13 +513,9 @@ fn sync_repr_c_layout_and_cache_line_locks() {
 
 /// Enforces [INV:typed-domain-handles].
 #[test]
-fn bare_primitive_domain_fields_in_core_and_module_roots() {
+fn handles_are_typed_in_core_and_store() {
     let idx = repo_index();
-    let mut v_store = Vec::new();
-    let mut v_1b1d = Vec::new();
-
     let mut v_handle_hygiene = Vec::new();
-    let mut v_handle_params = Vec::new();
     let mut saw_abi_id_file = false;
     for root in ["packages", "hosts", "examples"] {
         for rel in idx.rs_files_under(root) {
@@ -559,76 +541,21 @@ fn bare_primitive_domain_fields_in_core_and_module_roots() {
         &v_handle_hygiene,
     );
 
-    let mut core_crates_scanned = 0usize;
-    let mut core_files_scanned = 0usize;
-    for pkg in idx.graph.workspace().iter() {
-        let Some(dir) = pkg.source().workspace_path().map(|p| p.as_str().replace('\\', "/")) else {
-            continue;
-        };
-        if dir.starts_with("packages/core/") {
-            core_crates_scanned += 1;
-            for rel in idx.rs_files_under(&format!("{dir}/src")) {
-                if idx.is_test_tooling(&rel) {
-                    continue;
-                }
-                if let Some(parsed) = idx.parse_rust(&rel) {
-                    core_files_scanned += 1;
-                    let target = if dir == "packages/core/store"
-                        && rel != "packages/core/store/src/events.rs"
-                    {
-                        &mut v_store
-                    } else {
-                        &mut v_1b1d
-                    };
-                    ast_layout::scan_bare_primitive_domain_fields(
-                        &rel,
-                        &parsed.raw,
-                        &parsed.ast,
-                        target,
-                    );
-                    ast_layout::scan_bare_handle_params(
-                        &rel,
-                        &parsed.raw,
-                        &parsed.ast,
-                        &mut v_handle_params,
-                    );
-                }
-            }
-        }
-    }
-    assert!(
-        core_crates_scanned > 0 && core_files_scanned > 0,
-        "bare handle parameter scan must visit and parse packages/core/* source files so it cannot pass vacuously"
-    );
+    let bare = debt::bare_primitives(idx);
     assert_no_violations(
         "Zero bare primitive surface_id/node_id/frame_id/interface_id parameters in core Rust APIs",
-        &v_handle_params,
+        &bare.handle_params,
     );
-    for pkg in idx.graph.workspace().iter() {
-        let Some(dir) = pkg.source().workspace_path().map(|p| p.as_str().replace('\\', "/")) else {
-            continue;
-        };
-        if dir.starts_with("packages/modules/") && dir.matches('/').count() == 2 {
-            for rel in idx.rs_files_under(&format!("{dir}/src")) {
-                if !idx.is_test_tooling(&rel)
-                    && let Some(parsed) = idx.parse_rust(&rel)
-                {
-                    ast_layout::scan_bare_primitive_domain_fields(
-                        &rel,
-                        &parsed.raw,
-                        &parsed.ast,
-                        &mut v_1b1d,
-                    );
-                }
-            }
-        }
-    }
+    assert_no_violations("Zero bare primitive domain fields in packages/core/store", &bare.store);
+}
 
-    assert_no_violations("Zero bare primitive domain fields in packages/core/store", &v_store);
+/// Enforces [INV:typed-domain-handles].
+#[test]
+fn bare_primitive_domain_fields_in_core_and_module_roots() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Zero bare primitive domain fields in core/{abi,engine,tables,codec} & modules/<cap>",
         58,
-        &v_1b1d,
+        &debt::bare_primitives(repo_index()).core_and_modules,
     );
 }

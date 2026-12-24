@@ -267,6 +267,12 @@ elif command -v cargo >/dev/null 2>&1; then
 else
   skip_suite "Arch invariants" "cargo not found"
 fi
+if unselected arch-debt; then :
+elif command -v cargo >/dev/null 2>&1; then
+  run_suite "Arch debt" suite_arch_debt "open findings of the known rules must not grow"
+else
+  skip_suite "Arch debt" "cargo not found"
+fi
 if unselected scaffold; then :
 elif command -v cargo >/dev/null 2>&1; then
   run_suite "Module scaffold roundtrip" suite_module_scaffold_roundtrip "[INV:module-scaffold-roundtrip] ignored build/lint/test"

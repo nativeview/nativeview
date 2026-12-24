@@ -7,6 +7,7 @@
 
 pub mod ast_enums;
 pub mod dag;
+pub mod debt;
 pub mod dup_functions;
 pub mod guards;
 pub mod host_runtimes;

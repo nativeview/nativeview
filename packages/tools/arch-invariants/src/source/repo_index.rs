@@ -85,8 +85,8 @@ pub struct RepoIndex {
 }
 
 impl RepoIndex {
-    fn build() -> Self {
-        let root = repo_root();
+    /// The index of the checkout at `root`.
+    pub fn at(root: PathBuf) -> Self {
         let tracked = git_tracked_files(&root);
         let graph = package_graph(&root, "--locked");
         Self::new(root.clone(), root, tracked, Arc::new(graph), BTreeMap::new(), Arc::default())
@@ -322,7 +322,7 @@ fn dir_prefix(dir: &str) -> String {
 static REPO_INDEX: OnceLock<RepoIndex> = OnceLock::new();
 
 pub fn repo_index() -> &'static RepoIndex {
-    REPO_INDEX.get_or_init(RepoIndex::build)
+    REPO_INDEX.get_or_init(|| RepoIndex::at(repo_root()))
 }
 
 fn package_graph(workspace: &Path, option: &str) -> PackageGraph {
