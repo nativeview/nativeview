@@ -41,7 +41,9 @@ jobs:
       - id: plan
         env:
           ONLY: ${{ inputs.jobs }}
-        run: node .github/ci/plan.mjs >> "$GITHUB_OUTPUT"
+        run: |
+          node --test .github/ci/*.test.mjs
+          node .github/ci/plan.mjs >> "$GITHUB_OUTPUT"
 
   suites:
     name: ${{ matrix.id }}
@@ -199,7 +201,13 @@ jobs:
         env:
           # Empty outside pull requests: the guard falls back to `git merge-base HEAD origin/main`.
           NV_PLACEMENT_BASE: ${{ github.event.pull_request.base.sha }}
-        run: ./scripts/check-all.sh --only "${{ matrix.suites }}"
+        run: ./scripts/check-all.sh --only "${{ matrix.suites }}" 2>&1 | tee "$RUNNER_TEMP/suites.log"
+
+      # A suite that stops running its tests would stay green.
+      - name: Count the tests that ran
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: node .github/ci/test-count.mjs "${{ matrix.id }}" "$RUNNER_TEMP/suites.log"
 
       - name: Flush and push kache remote cache
         if: always() && steps.kache.outputs.writable == 'true'

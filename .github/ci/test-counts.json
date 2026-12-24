@@ -1,0 +1,11 @@
+{
+  "clippy": 416,
+  "features": 11,
+  "guards": 547,
+  "host-runtimes": 183,
+  "native-linux": 99,
+  "rust-linux": 9117,
+  "rust-linux-e2e": 975,
+  "windows-host": 68,
+  "windows-mingw": 10
+}
