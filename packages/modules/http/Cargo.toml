@@ -47,13 +47,13 @@ nativeview-rpc = { workspace = true, optional = true }
 nativeview-style = { version = "=0.1.0", path = "../../core/style", default-features = false, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { version = "=0.1.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
-sha2 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 brotli-decompressor = { workspace = true }
 flate2 = { workspace = true }
 psl = { workspace = true }
 rustls = { workspace = true, optional = true }
+sha2 = { workspace = true }
 
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))'.dependencies]
 rustls-native-certs = { workspace = true, optional = true }
