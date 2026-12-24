@@ -52,6 +52,8 @@ final class _KeyFakeController extends ChangeNotifier implements NvCanvasControl
   @override
   ValueListenable<int> get closeRequestTarget => _close;
   @override
+  final ValueNotifier<bool> interceptsBack = ValueNotifier<bool>(false);
+  @override
   ValueListenable<int> get focusedNode => _focused;
   @override
   int get focusedNodeId => _focused.value;
@@ -98,7 +100,10 @@ final class _KeyFakeController extends ChangeNotifier implements NvCanvasControl
     return true;
   }
   @override
-  bool forwardCloseKeyPress(String key, {String code = ''}) => true;
+  bool forwardCloseKeyPress(String key, {String code = ''}) {
+    forwardCloseKey(key, code: code, down: true);
+    return consumeKeys;
+  }
   @override
   bool forwardKey(String key, String code,
       {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) {
@@ -561,6 +566,39 @@ void main() {
       final goBackEvents = controller.dispatched.where((e) => e.key == closeKeyGoBack).toList();
       expect(goBackEvents.length, 2, reason: 'GoBack sends DOWN + UP through forwardCloseKey');
       expect(goBackEvents.every((e) => e.code == 'BrowserBack'), isTrue);
+    });
+
+    testWidgets('system Back goes to an app that handles it, and pops the route when it does not', (tester) async {
+      final navigator = GlobalKey<NavigatorState>();
+      final b = SceneBuilder();
+      b.node(const Rect.fromLTWH(0, 0, 200, 200));
+      final controller = _KeyFakeController(b.build());
+      Iterable<RuntimeEvent> backs() => controller.dispatched.where((e) => e.key == closeKeyGoBack);
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: Navigator(
+          key: navigator,
+          onGenerateRoute: (_) => PageRouteBuilder<void>(pageBuilder: (_, __, ___) => const SizedBox()),
+        ),
+      ));
+      navigator.currentState!.push(
+          PageRouteBuilder<void>(pageBuilder: (_, __, ___) => NvCanvasView(controller: controller)));
+      await tester.pumpAndSettle();
+      Future<void> back() async {
+        await navigator.currentState!.maybePop();
+        await tester.pumpAndSettle();
+      }
+
+      controller.interceptsBack.value = true; // a router with somewhere to go back to
+      await tester.pump();
+      await back();
+      expect(backs(), hasLength(1));
+      expect(find.byType(NvCanvasView), findsOneWidget, reason: 'the app went back itself');
+
+      controller.consumeKeys = false;
+      await back();
+      expect(backs(), hasLength(2));
+      expect(find.byType(NvCanvasView), findsNothing, reason: 'the app had no use for it');
     });
 
     test('nvKeyFromFlutterEvent maps punctuation, numpad, CapsLock, and close keys without debugName', () {

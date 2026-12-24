@@ -88,6 +88,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## System Back reaches the app on Flutter
+
+- **System Back on Flutter (`packages/backends/flutter/`)** reaches an app that handles it, for example a router with an entry to go back to. Before, only open overlays got it: Back left the page although the router had one to go back to. When nobody wants it, the route pops as usual. `NvCanvasController.interceptsBack` is new.
+
+---
+
 ## Addresses that would not come back do not compile
 
 - **`Segment` (`packages/framework/router/`)** is the type for the text of a `:param`: never empty, `.`, or `..`. `define_routes!` refuses `String` and `Option` there. An empty first field made `/:org/:repo` the address of another site (`//repo`), and a browser resolves dots.
