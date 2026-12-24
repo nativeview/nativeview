@@ -239,11 +239,9 @@ pub(crate) fn slider_ticks_layer(
                                 && tf <= fill_end + 1e-4;
                             let theme = use_theme();
                             let bg = if on_active {
-                                ColorRgba::rgba(0xFF, 0xFF, 0xFF, 0xCC)
-                            } else if theme.is_dark() {
-                                ColorRgba::rgba(0x94, 0xA3, 0xB8, 0xB0)
+                                theme.text.on_accent.with_alpha(0xCC)
                             } else {
-                                ColorRgba::rgba(0x64, 0x74, 0x8B, 0xB0)
+                                theme.text.tertiary.with_alpha(0xB0)
                             };
 
                             let is_vertical = orientation.get() == Orientation::Vertical;
@@ -316,11 +314,7 @@ pub(crate) fn slider_neutral_marker_layer(
                 .style(move || {
                     let nf = neutral_frac().unwrap_or(0.5);
                     let theme = use_theme();
-                    let bg = if theme.is_dark() {
-                        ColorRgba::rgba(0xCB, 0xD5, 0xE1, 0xCC)
-                    } else {
-                        ColorRgba::rgba(0x47, 0x55, 0x69, 0xB0)
-                    };
+                    let bg = theme.text.secondary.with_alpha(0xC0);
                     let is_vertical = orientation.get() == Orientation::Vertical;
                     let is_rtl = use_is_rtl(direction.get());
                     let pct = Dimension::Percent(nf * 100.0);
