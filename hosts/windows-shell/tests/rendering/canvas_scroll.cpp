@@ -673,7 +673,12 @@ void test_window_manager() {
 
   mods.app_scene().setAppPresence(tok, nv::hybrid::AppPresence::Adaptive);
   NV_CHECK(!mods.app_scene().should_exit_on_last_window_closed());
-  NV_CHECK(!mods.app_scene().listDisplays(tok).empty());
+  const auto displays = mods.app_scene().listDisplays(tok);
+  NV_CHECK(!displays.empty());
+  // A tray icon in a 36 px task bar at the bottom of the display this machine has.
+  const auto& display = displays.front();
+  const float tray_y = display.boundsY + display.boundsHeight - 36.0f;
+  const float tray_x = display.boundsX + display.boundsWidth - 120.0f;
   mods.app_scene().set_clock_override_ns(1'000'000'000ull);
   nv::hybrid::SurfaceOpenSpec fspec{};
   fspec.surfaceKey = "popover";
@@ -682,7 +687,7 @@ void test_window_manager() {
   fspec.initialBounds = nv::hybrid::ScreenRect{0.0f, 0.0f, 300.0f, 400.0f};
   fspec.anchorKind = nv::hybrid::FlyoutAnchorKind::StatusItem;
   fspec.anchorId = 1u;
-  fspec.anchorRect = nv::hybrid::ScreenRect{1800.0f, 1044.0f, 24.0f, 36.0f};
+  fspec.anchorRect = nv::hybrid::ScreenRect{tray_x, tray_y, 24.0f, 36.0f};
   fspec.preferredEdge = nv::hybrid::FlyoutEdge::Top;
   fspec.chrome = nv::hybrid::FlyoutChrome::FloatingPanel;
   fspec.sizing = nv::hybrid::FlyoutSizing::Intrinsic;
@@ -696,10 +701,10 @@ void test_window_manager() {
   // M6: Intrinsic resize of bottom-anchored flyout grows UPWARD flush with anchor gap (no gap!).
   const auto grown = mods.app_scene().reposition_intrinsic_flyout(*opened, 320.0f, 500.0f);
   NV_CHECK(grown.has_value() && std::abs(grown->height - 500.0f) < 0.5f);
-  NV_CHECK(std::abs((grown->y + grown->height) - (1044.0f - 6.0f)) <= 10.0f);
+  NV_CHECK(std::abs((grown->y + grown->height) - (tray_y - 6.0f)) <= 10.0f);
 
   // M1: Re-opening already-visible singleton flyout with new anchor invokes `on_set_bounds`.
-  fspec.anchorRect = nv::hybrid::ScreenRect{1600.0f, 1044.0f, 24.0f, 36.0f};
+  fspec.anchorRect = nv::hybrid::ScreenRect{tray_x - 200.0f, tray_y, 24.0f, 36.0f};
   NV_CHECK(mods.app_scene().openSurface(tok, fspec) == *opened && set_bounds_calls >= 1);
 
   // Dismissing records ToggleDebounce: clicking tray 50 ms later is suppressed, 250 ms later reopens!

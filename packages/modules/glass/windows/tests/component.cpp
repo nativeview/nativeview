@@ -8,10 +8,18 @@
 #include <nv/host/testing/scripted_app.hpp>
 #include <nv/windows/host.hpp>
 
+#if defined(_WIN32)
+#include <d2d1.h>
+#include <d2d1helper.h>
+#include <wincodec.h>
+#include <windows.h>
+#endif
+
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,6 +35,39 @@ int g_failures = 0;
       ++g_failures;                                                        \
     }                                                                      \
   } while (false)
+
+#if defined(_WIN32)
+/// A WIC bitmap with a Direct2D target over it.
+struct OffscreenTarget {
+  IWICImagingFactory* wic = nullptr;
+  IWICBitmap* bitmap = nullptr;
+  ID2D1Factory* factory = nullptr;
+  ID2D1RenderTarget* rt = nullptr;
+  ID2D1SolidColorBrush* brush = nullptr;
+
+  OffscreenTarget(UINT width, UINT height) {
+    (void)::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool ok =
+        SUCCEEDED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
+        SUCCEEDED(wic->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)) &&
+        SUCCEEDED(::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory)) &&
+        SUCCEEDED(factory->CreateWicBitmapRenderTarget(bitmap, D2D1::RenderTargetProperties(), &rt)) &&
+        SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f), &brush));
+    if (!ok) {
+      std::fprintf(stderr, "no offscreen Direct2D target\n");
+      std::abort();
+    }
+  }
+  ~OffscreenTarget() {
+    for (IUnknown* u : {static_cast<IUnknown*>(brush), static_cast<IUnknown*>(rt), static_cast<IUnknown*>(factory),
+                        static_cast<IUnknown*>(bitmap), static_cast<IUnknown*>(wic)}) {
+      u->Release();
+    }
+  }
+  OffscreenTarget(const OffscreenTarget&) = delete;
+  OffscreenTarget& operator=(const OffscreenTarget&) = delete;
+};
+#endif
 
 void test_windows_glass_component_o1_pyramid_and_state() {
   using nv::host::testing::ScriptedApp;
@@ -69,6 +110,14 @@ void test_windows_glass_component_o1_pyramid_and_state() {
 
   // Frame 1: painting 3 distinct glass nodes must build the shared backdrop pyramid ONCE (`O(1)`).
   nv::win::WinPaintContext ctx{};
+#if defined(_WIN32)
+  // Direct2D draws only between BeginDraw and EndDraw of a real target.
+  OffscreenTarget target(400u, 200u);
+  ctx.rt = target.rt;
+  ctx.factory = target.factory;
+  ctx.brush = target.brush;
+  target.rt->BeginDraw();
+#endif
   const NvLayoutRect r1{10.0f, 10.0f, 80.0f, 40.0f};
   const NvLayoutRect r2{100.0f, 10.0f, 80.0f, 40.0f};
   const NvLayoutRect r3{190.0f, 10.0f, 80.0f, 40.0f};
@@ -82,6 +131,9 @@ void test_windows_glass_component_o1_pyramid_and_state() {
   CHECK(raw->paint(ctx, kG2, r2));
   CHECK(raw->paint(ctx, kG3, r3));
   CHECK(raw->pyramid_build_count() == 2u);
+#if defined(_WIN32)
+  CHECK(SUCCEEDED(target.rt->EndDraw()));
+#endif
 
   // Lens displacement normal map check.
   std::vector<uint8_t> map(size_t(NV_GLASS_DISPLACEMENT_MAP_DIM) * size_t(NV_GLASS_DISPLACEMENT_MAP_DIM) * 4u, 0u);
