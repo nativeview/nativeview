@@ -40,7 +40,7 @@ fn find_substring_cell(vt: &vt100::Parser, cols: u16, rows: u16, needle: &str) -
                     matched = false;
                     break;
                 };
-                if cell.contents().chars().next() != Some(*ch) {
+                if !cell.contents().starts_with(*ch) {
                     matched = false;
                     break;
                 }

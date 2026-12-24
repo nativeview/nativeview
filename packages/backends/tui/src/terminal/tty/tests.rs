@@ -444,7 +444,7 @@ mod unix_tests {
 
         let mut master_fd: RawFd = -1;
         let mut slave_fd: RawFd = -1;
-        let mut ws = libc::winsize {
+        let ws = libc::winsize {
             ws_row: 24,
             ws_col: 80,
             ws_xpixel: 640,
@@ -457,7 +457,8 @@ mod unix_tests {
                 &mut slave_fd,
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
-                &ws,
+                // `*mut` on macOS, `*const` on Linux.
+                std::ptr::from_ref(&ws).cast_mut(),
             )
         };
         assert_eq!(rc, 0, "openpty failed: {}", io::Error::last_os_error());

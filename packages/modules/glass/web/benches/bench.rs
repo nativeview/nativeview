@@ -1,4 +1,6 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use std::hint::black_box;
+
+use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_glass::GlassSpec;
 use nativeview_glass_web::GlassWebSystem;
 use nativeview_store::{ChangeSet, NodeStore};

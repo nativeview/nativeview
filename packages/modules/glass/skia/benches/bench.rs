@@ -1,6 +1,8 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use std::hint::black_box;
+
+use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_abi::{ColorRgba, SurfaceId};
-use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, SkiaBackend};
+use nativeview_backend_skia::{CpuSkiaSurface, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_glass::GlassSpec;
 use nativeview_glass_skia::GlassSkiaSystem;
