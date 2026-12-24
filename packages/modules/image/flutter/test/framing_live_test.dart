@@ -104,5 +104,7 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     c.dispose();
+    // The transport closes its callables one turn of the event loop later.
+    await tester.pump(Duration.zero);
   });
 }
