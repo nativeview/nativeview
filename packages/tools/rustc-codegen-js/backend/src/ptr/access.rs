@@ -64,6 +64,15 @@ pub(crate) fn deref_write<'tcx>(
     vec![jsast::assign_stmt(element, value)]
 }
 
+/// Whether a slot of `pointee` holds one JavaScript object that [`deref_write`] stores with
+/// `__rt._put`, as opposed to a scalar, an array, or a pointee whose pointer is the value itself.
+pub(crate) fn stores_object<'tcx>(tcx: TyCtxt<'tcx>, pointee: Ty<'tcx>) -> bool {
+    !is_zst(tcx, pointee)
+        && is_slot_pointee(tcx, pointee)
+        && is_indirect(tcx, pointee)
+        && !matches!(peel_pattern(peel_transparent(tcx, pointee)).kind(), ty::Array(..))
+}
+
 /// The statements that store `value` into `target`, where `target` is the pointee's own JS value.
 ///
 /// This is what a write through a *reference* to an aggregate is, and the half of [`deref_write`]

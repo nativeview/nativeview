@@ -438,6 +438,53 @@ fn rt_calls_use_the_shim_namespace() {
 }
 
 #[test]
+fn a_shallow_copy_of_a_fresh_value_is_the_value() {
+    let shallow = |value| p(rt_call("shallow_copy", vec![value]));
+    // The outermost object is new, whatever the entries are.
+    assert_eq!(shallow(array(vec![id("a"), id("b")])), "[a, b]");
+    assert_eq!(shallow(array(vec![])), "[]");
+    assert_eq!(shallow(object_of(vec![("x", id("a"))])), "{ x: a }");
+    assert_eq!(shallow(rt_call("shallow_copy", vec![id("a")])), "__rt.shallow_copy(a)");
+    assert_eq!(shallow(rt_call("clone_val", vec![id("a")])), "__rt.clone_val(a)");
+    // Anything else may be reachable from somewhere else.
+    for (value, printed) in [
+        (id("a"), "a"),
+        (member(id("a"), "x"), "a.x"),
+        (index(id("a"), num(0)), "a[0]"),
+        (call(id("f"), vec![]), "f()"),
+        (cond(id("c"), array(vec![]), id("a")), "c ? [] : a"),
+    ] {
+        assert_eq!(shallow(value), format!("__rt.shallow_copy({printed})"));
+    }
+}
+
+#[test]
+fn a_deep_copy_folds_only_when_every_level_is_fresh() {
+    let deep = |value| p(rt_call("clone_val", vec![value]));
+    assert_eq!(deep(array(vec![num(1), string("s"), undefined()])), "[1, \"s\", undefined]");
+    assert_eq!(
+        deep(object_of(vec![("x", array(vec![rt_call("clone_val", vec![id("a")])]))])),
+        "{ x: [__rt.clone_val(a)] }"
+    );
+    assert_eq!(deep(rt_call("clone_val", vec![id("a")])), "__rt.clone_val(a)");
+    // `a` may be an aggregate, and a shallow copy shares its children.
+    assert_eq!(deep(array(vec![id("a")])), "__rt.clone_val([a])");
+    assert_eq!(
+        deep(rt_call("shallow_copy", vec![id("a")])),
+        "__rt.clone_val(__rt.shallow_copy(a))"
+    );
+}
+
+#[test]
+fn only_the_copy_helpers_fold() {
+    assert_eq!(p(rt_call("box", vec![array(vec![])])), "__rt.box([])");
+    assert_eq!(
+        p(rt_call("shallow_copy", vec![array(vec![]), num(1)])),
+        "__rt.shallow_copy([], 1)"
+    );
+}
+
+#[test]
 fn statement_position_hazards_get_parentheses() {
     // An expression statement that starts with a brace reads as a block.
     assert_eq!(

@@ -164,6 +164,23 @@ globalThis.__rt._put = (buf, off, value) => {
   }
 };
 
+// swap(x, y, clone): exchanges the values of two places (`mem::swap`).
+//
+// A boxed place keeps its object and takes over the other one's contents (see
+// `_put`), so what moves *out* of it has to be a copy: the other place would
+// otherwise hold the very object that is about to be overwritten, and the two
+// would be one object from then on. Any other place gives its object away.
+globalThis.__rt.swap = (x, y, clone) => {
+  const out = (p) => {
+    const v = p.buf[p.off];
+    return clone !== undefined && globalThis.__rt._boxed.has(p.buf) ? clone(v) : v;
+  };
+  const vx = out(x);
+  const vy = out(y);
+  globalThis.__rt._put(x.buf, x.off, vy);
+  globalThis.__rt._put(y.buf, y.off, vx);
+};
+
 // copy_nonoverlapping(dst, src, count, clone, kind): the same move, without the
 // overlap, so the direction never matters. When `kind` names a multi-byte scalar
 // (`u16`, `i16`, `u32`, `i32`, `f32`, `u64`, `i64`, `f64`) and one side is in

@@ -117,7 +117,7 @@ pub(crate) fn read_stored_erased(
     f: &mut dyn FnMut(*const ()),
 ) -> Result<(), ReactiveError> {
     let guard = try_read_stored_raw(runtime_id, index, generation, expected_type)?;
-    f(guard.data_ptr().cast::<()>());
+    f(guard.data_ptr());
     Ok(())
 }
 

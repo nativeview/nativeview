@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Apps Run Again on the JavaScript Engine
+
+- **Signals no longer crash the app at start (`packages/core/reactive/src/local_slab/payload.rs`)**: since the slab rewrite, `LocalSignal` and `StoredValue` wrote values into 32 bytes of word storage. A `String` or an `Rc` is a JavaScript value on this engine and has no bytes. `--cfg nv_js_codegen`, set by `nativeview-web-pack`, now keeps each value in a box there; WASM and native targets still store small values inline. With no type forced into linear memory, `embed-card` is `2.12 MB` raw / `364 KiB` brotli instead of `3.27 MB` / `480 KiB`.
+- **Exported methods receive all their arguments (`packages/tools/rustc-codegen-js/runtime/wbg_bind.js`)**: the glue took the first described argument of a `#[wasm_bindgen]` method for `self`, which wasm-bindgen does not describe, so property updates and command names never arrived.
+- **`mem::swap` leaves two objects (`packages/tools/rustc-codegen-js/runtime/runs.js`)**: swapping a field with a value behind a reference stored one object in both places, which lost every event a component emitted after its first drain.
+- **Struct copies (`packages/tools/rustc-codegen-js/backend/src/`)**: a copy of an array or object literal is the literal, and the two copy helpers count as reads, so other reads can move past them.
+- **A real app in the test suite (`packages/tools/web-pack/tests/js_engine_app.rs`, `examples/embed-card/e2e/js_engine.mjs`)**: `check-all.sh --only web-e2e` builds `embed-card` for the JavaScript engine and drives props, presses, events and commands in Chrome without WebAssembly.
+
+---
+
 ## Hybrid `Vec<u8>` Parameters Accept Strings in Every Language
 
 - **Generated clients, batches, and services (`packages/core/{codegen,hybrid-spec}/`)**: every `Vec<u8>` parameter of a hybrid spec takes a string or bytes: `some WireBytes` in Swift, `ByteArray` / `String` overloads in Kotlin, `Object` (`String`, `Uint8List`, `List<int>`) in Dart, `nv::host::ByteView` in C++, `Uint8Array | string` in TypeScript, and `impl AsRef<[u8]>` in Rust. C++ provider interfaces receive `nv::host::ByteView` too.

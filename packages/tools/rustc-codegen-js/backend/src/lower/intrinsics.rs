@@ -245,12 +245,11 @@ pub(super) fn lower_ext_intrinsic(
                 )));
                 stmts.push(jsast::expr_stmt(jsast::rt_call("lin_copy", vec![b, tmp, sz])));
             } else {
-                let a_slot = jsast::index(jsast::member(a.clone(), "buf"), jsast::member(a.clone(), "off"));
-                let b_slot = jsast::index(jsast::member(b.clone(), "buf"), jsast::member(b.clone(), "off"));
-                let (bt, tmp) = cx.temp(a_slot.clone());
-                stmts.push(bt);
-                stmts.push(jsast::expr_stmt(jsast::assign(a_slot, b_slot.clone())));
-                stmts.push(jsast::expr_stmt(jsast::assign(b_slot, tmp)));
+                let mut args = vec![a, b];
+                if cx.types.get(ty).is_some_and(|i| i.is_indirect_js) {
+                    args.push(jsast::member(jsast::id("__rt"), "shallow_copy"));
+                }
+                stmts.push(jsast::expr_stmt(jsast::rt_call("swap", args)));
             }
             Some(stmts)
         }

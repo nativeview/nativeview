@@ -154,7 +154,7 @@ pub(crate) fn read_local_erased(
     f: &mut dyn FnMut(*const ()),
 ) -> Result<(), ReactiveError> {
     let guard = try_read_local_raw(runtime_id, index, generation, expected_type, track_caller)?;
-    f(guard.data_ptr().cast::<()>());
+    f(guard.data_ptr());
     Ok(())
 }
 

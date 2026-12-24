@@ -8,7 +8,8 @@
 //! - Values `<= 32` bytes with `align <= 8` (`String`, `Vec`, `Rc`, `Option<String>`, primitives,
 //!   handles) are stored inline inside the chunk slot with **0 per-signal heap allocations**;
 //!   larger or over-aligned values spill to a single `Box` on creation and incur **0 allocations**
-//!   on steady-state reads, writes, and `set()`.
+//!   on steady-state reads, writes, and `set()`. The JavaScript backend boxes every value
+//!   ([`payload`]).
 //! - Growing `chunks` never moves existing `ErasedChunk` allocations (stable slot addresses).
 //! - [`ReadGuard<T>`] wraps a non-generic [`ReadGuardRaw`] holding `Rc<ErasedChunk>`, so
 //!   `ReadGuard<T>::drop`, `WriteGuardRaw::drop`, and `DeferredSlotDrop::run` are 100%
@@ -18,7 +19,7 @@
 //!   on exit or unwind.
 
 use core::marker::PhantomData;
-use core::mem::{align_of, needs_drop, size_of, ManuallyDrop, MaybeUninit};
+use core::mem::ManuallyDrop;
 use core::ops::Deref;
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::rc::{Rc, Weak};
@@ -27,77 +28,36 @@ use crate::ids::ReactiveError;
 use crate::signal::{LocalSignal, Signal};
 use crate::state_slab::FlatState;
 
+mod payload;
+
+use payload::{DropFn, ErasedPayload};
+
 /// Fixed number of slots per refcounted chunk.
 pub const CHUNK: usize = 64;
-
-const INLINE_WORDS: usize = 4;
-const INLINE_BYTES: usize = INLINE_WORDS * size_of::<u64>();
-const INLINE_ALIGN: usize = align_of::<u64>();
-
-unsafe fn drop_inline<T>(ptr: *mut u8) {
-    // SAFETY: `ptr` points to a live, properly aligned `T` stored inline in `ErasedSlot`.
-    unsafe { core::ptr::drop_in_place(ptr.cast::<T>()) };
-}
-
-unsafe fn drop_boxed<T>(ptr: *mut u8) {
-    // SAFETY: `ptr` was allocated via `Box::into_raw(Box::new(value))` for type `T`.
-    drop(unsafe { Box::from_raw(ptr.cast::<T>()) });
-}
 
 /// Panic-safe type-erased initializer transferring a value `T` into [`LocalArenas::insert_raw`].
 ///
 /// If dropped before being moved into a slot (e.g. scope-alive assertion panic), `Drop` runs the
 /// matching inline or boxed destructor without leaking.
-#[repr(C, align(8))]
 pub(crate) struct RawSlotInit {
-    storage: [MaybeUninit<u64>; INLINE_WORDS],
+    payload: ErasedPayload,
     is_boxed: bool,
-    drop_fn: Option<unsafe fn(*mut u8)>,
+    drop_fn: Option<DropFn>,
 }
 
 impl RawSlotInit {
     #[inline]
     pub(crate) fn new<T: 'static>(value: T) -> Self {
-        let mut storage = [MaybeUninit::uninit(); INLINE_WORDS];
-        if size_of::<T>() <= INLINE_BYTES && align_of::<T>() <= INLINE_ALIGN {
-            // SAFETY: `storage` is 8-byte aligned (`>= align_of::<T>()`) and `INLINE_BYTES >= size_of::<T>()`.
-            unsafe {
-                storage.as_mut_ptr().cast::<T>().write(value);
-            }
-            let drop_fn = if needs_drop::<T>() {
-                Some(drop_inline::<T> as unsafe fn(*mut u8))
-            } else {
-                None
-            };
-            Self {
-                storage,
-                is_boxed: false,
-                drop_fn,
-            }
-        } else {
-            let raw = Box::into_raw(Box::new(value)).cast::<u8>();
-            // SAFETY: `storage` holds at least one pointer word and is 8-byte aligned.
-            unsafe {
-                storage.as_mut_ptr().cast::<*mut u8>().write(raw);
-            }
-            Self {
-                storage,
-                is_boxed: true,
-                drop_fn: Some(drop_boxed::<T>),
-            }
-        }
+        let (payload, is_boxed, drop_fn) = ErasedPayload::new(value);
+        Self { payload, is_boxed, drop_fn }
     }
 }
 
 impl Drop for RawSlotInit {
     fn drop(&mut self) {
         if let Some(drop_fn) = self.drop_fn.take() {
-            let ptr = if self.is_boxed {
-                // SAFETY: `is_boxed` means the first word of `storage` holds the `*mut u8` from `Box::into_raw`.
-                unsafe { *self.storage.as_ptr().cast::<*mut u8>() }
-            } else {
-                self.storage.as_mut_ptr().cast::<u8>()
-            };
+            // SAFETY: the value was never moved into a slot, so `payload` still holds it.
+            let ptr = unsafe { ErasedPayload::data_ptr(&raw mut self.payload, self.is_boxed) };
             // SAFETY: `ptr` points to the live initialized payload matching `drop_fn`.
             unsafe { drop_fn(ptr) };
         }
@@ -118,22 +78,20 @@ impl Drop for RecycleOnExit<'_> {
     }
 }
 
-#[repr(C, align(8))]
 struct ErasedSlot {
-    /// Inline payload storage (`<= 32` bytes, align 8) OR a single `*mut u8` pointer to a `Box<T>`.
-    storage: UnsafeCell<[MaybeUninit<u64>; INLINE_WORDS]>,
+    payload: UnsafeCell<ErasedPayload>,
     /// `0` = unborrowed; `> 0` = active shared read borrows (`<= i32::MAX`); `-1` = exclusive write.
     borrow_count: Cell<i32>,
     occupied: Cell<bool>,
     pending_drop: Cell<bool>,
     is_boxed: Cell<bool>,
-    drop_fn: Cell<Option<unsafe fn(*mut u8)>>,
+    drop_fn: Cell<Option<DropFn>>,
 }
 
 impl ErasedSlot {
     const fn empty() -> Self {
         Self {
-            storage: UnsafeCell::new([MaybeUninit::uninit(); INLINE_WORDS]),
+            payload: UnsafeCell::new(ErasedPayload::EMPTY),
             borrow_count: Cell::new(0),
             occupied: Cell::new(false),
             pending_drop: Cell::new(false),
@@ -142,14 +100,12 @@ impl ErasedSlot {
         }
     }
 
+    /// The address of the value in this occupied slot.
     #[inline(always)]
-    fn data_ptr(&self) -> *mut u8 {
-        if self.is_boxed.get() {
-            // SAFETY: When `is_boxed` is true and slot is occupied, the first word holds `*mut u8`.
-            unsafe { *self.storage.get().cast::<*mut u8>() }
-        } else {
-            self.storage.get().cast::<u8>()
-        }
+    fn data_ptr(&self) -> *mut () {
+        // SAFETY: callers only ask for occupied slots, and `insert_raw` set `is_boxed` with the
+        // payload.
+        unsafe { ErasedPayload::data_ptr(self.payload.get(), self.is_boxed.get()) }
     }
 }
 
@@ -244,7 +200,7 @@ pub(crate) struct ReadGuardRaw {
 
 impl ReadGuardRaw {
     #[inline(always)]
-    pub(crate) fn data_ptr(&self) -> *const u8 {
+    pub(crate) fn data_ptr(&self) -> *const () {
         self.chunk.slots[self.offset].data_ptr().cast_const()
     }
 }
@@ -299,7 +255,7 @@ pub(crate) struct WriteGuardRaw {
 
 impl WriteGuardRaw {
     #[inline(always)]
-    pub(crate) fn data_ptr_mut(&mut self) -> *mut u8 {
+    pub(crate) fn data_ptr_mut(&mut self) -> *mut () {
         self.chunk.slots[self.offset].data_ptr()
     }
 }
@@ -373,15 +329,9 @@ impl LocalArenas {
         debug_assert_eq!(slot.borrow_count.get(), 0);
 
         let init = ManuallyDrop::new(init);
-        // SAFETY: Slot is unoccupied with zero borrows; bitwise-moving `init.storage` transfers
-        // ownership into `slot.storage` while `ManuallyDrop` suppresses `RawSlotInit::drop`.
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                init.storage.as_ptr(),
-                (*slot.storage.get()).as_mut_ptr(),
-                INLINE_WORDS,
-            );
-        }
+        // SAFETY: Slot is unoccupied with zero borrows; copying `init.payload` transfers ownership
+        // into the slot while `ManuallyDrop` suppresses `RawSlotInit::drop`.
+        unsafe { *slot.payload.get() = init.payload };
         slot.is_boxed.set(init.is_boxed);
         slot.drop_fn.set(init.drop_fn);
         slot.pending_drop.set(false);

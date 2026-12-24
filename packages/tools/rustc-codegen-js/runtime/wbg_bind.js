@@ -343,7 +343,8 @@
 
   const wrapExportFn = (exp, isMethod) => {
     const fnDesc = exp.desc ? parseFnDesc(captureDesc(exp.desc)) : null;
-    const argDescs = fnDesc ? (isMethod ? fnDesc.args.slice(1) : fnDesc.args) : [];
+    // wasm-bindgen describes the declared arguments only: `self` is not among them.
+    const argDescs = fnDesc ? fnDesc.args : [];
     const retDesc = fnDesc ? fnDesc.ret : { tag: T.UNIT };
     return function (...jsArgs) {
       const flat = isMethod ? [this.__wbg_ptr >>> 0] : [];

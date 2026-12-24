@@ -70,6 +70,10 @@ name = "delivery"
 required-features = ["bundle"]
 
 [[test]]
+name = "js_engine_app"
+required-features = ["bundle"]
+
+[[test]]
 name = "pipeline"
 required-features = ["bundle"]
 

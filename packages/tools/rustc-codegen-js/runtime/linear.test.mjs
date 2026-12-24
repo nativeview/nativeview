@@ -818,3 +818,40 @@ test("_put rebinds real array elements without mutating shared &T objects in pla
   assert.equal(local.id, "new");
   assert.equal(local.val, 2);
 });
+
+test("swap leaves two places with two objects, whichever of them are boxed", () => {
+  const rt = loadRuntime();
+  const clone = (v) => ({ ...v });
+  const places = {
+    field: (v) => ({ buf: { data: v }, off: "data" }),
+    element: (v) => ({ buf: [null, v], off: 1 }),
+    boxed: (v) => rt.box(v),
+  };
+  for (const [xk, makeX] of Object.entries(places)) {
+    for (const [yk, makeY] of Object.entries(places)) {
+      const a = { n: 1 };
+      const b = { n: 2 };
+      const x = makeX(a);
+      const y = makeY(b);
+      const read = (p) => p.buf[p.off];
+      for (const [nx, ny] of [[2, 1], [1, 2], [2, 1]]) {
+        rt.swap(x, y, clone);
+        assert.deepEqual([read(x).n, read(y).n], [nx, ny], `${xk}/${yk}`);
+        assert.notEqual(read(x), read(y), `${xk}/${yk} share one object`);
+      }
+      // A write to one place does not reach the other, and a boxed local keeps its object.
+      read(x).n = 9;
+      assert.equal(read(y).n, 1);
+      if (xk === "boxed") assert.equal(read(x), a);
+      if (yk === "boxed") assert.equal(read(y), b);
+    }
+  }
+});
+
+test("swap exchanges scalars", () => {
+  const rt = loadRuntime();
+  const x = { buf: [1], off: 0 };
+  const y = { buf: [2], off: 0 };
+  rt.swap(x, y);
+  assert.deepEqual([x.buf[0], y.buf[0]], [2, 1]);
+});
