@@ -1,7 +1,7 @@
 //! Commands: the only way to change a document.
 
 
-use nativeview_crdt::CrdtValue;
+use nativeview_crdt::{CrdtValue, History};
 use nativeview_crdt::text::MarkKind;
 use nativeview_sync::{StateKey, SyncClient, SyncDoc, TextCommand};
 
@@ -13,10 +13,7 @@ use crate::steps::{
     find, hiding, join, new_block, part_at, place_behind, remove, slot_of, write_text,
 };
 use crate::structure::Structure;
-use crate::transaction::{StandsFor, Step, Transaction, Undo};
-
-/// Steps an editor can undo.
-const MAX_STEPS: usize = 1_000;
+use crate::transaction::{StandsFor, Transaction, Undo};
 
 /// A place in a block: a byte offset in its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -43,8 +40,7 @@ impl Position {
 pub struct Editor {
     key: StateKey,
     schema: Schema,
-    undo: Vec<Step>,
-    redo: Vec<Step>,
+    history: History<Undo>,
     stands_for: StandsFor,
 }
 
@@ -54,8 +50,7 @@ impl Editor {
         Self {
             key,
             schema,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            history: History::new(),
             stands_for: StandsFor::default(),
         }
     }
@@ -72,34 +67,11 @@ impl Editor {
         join: bool,
         command: impl FnOnce(&Schema, &mut Transaction<'_>) -> Result<R, EditorError>,
     ) -> Result<R, EditorError> {
+        self.forget_refused(client);
         let mut tx = Transaction::new(client, self.key, now_ms);
         let result = command(&self.schema, &mut tx);
-        let step = tx.step;
-        if !step.is_empty() {
-            self.redo.clear();
-            self.record(step, join);
-        }
+        self.history.record(tx.step, join);
         result
-    }
-
-    fn record(&mut self, step: Step, join: bool) {
-        if let (true, Some(last)) = (join, self.undo.last_mut()) {
-            for undo in step {
-                if let Undo::Text(key, next) = &undo
-                    && let Some(Undo::Text(k, text)) = last.last_mut()
-                    && k == key
-                    && text.try_append(next)
-                {
-                    continue;
-                }
-                last.push(undo);
-            }
-            return;
-        }
-        if self.undo.len() == MAX_STEPS {
-            self.undo.remove(0);
-        }
-        self.undo.push(step);
     }
 
     /// Inserts a block behind `after`, or at the start of the document.
@@ -390,7 +362,7 @@ impl Editor {
 
     /// Whether [`Self::undo`] and [`Self::redo`] have something to do.
     pub fn history(&self) -> (bool, bool) {
-        (!self.undo.is_empty(), !self.redo.is_empty())
+        (self.history.can_undo(), self.history.can_redo())
     }
 
     /// Reverts the last action of this editor, text and structure. What others did since stays: text
@@ -398,41 +370,25 @@ impl Editor {
     /// `false` when there is nothing to undo.
     pub fn undo(&mut self, client: &mut SyncClient, now_ms: u64) -> Result<bool, EditorError> {
         self.forget_refused(client);
-        let Some(step) = self.undo.pop() else {
-            return Ok(false);
-        };
         let mut tx = Transaction::new(client, self.key, now_ms);
-        let result = tx.revert(step, &mut self.stands_for);
-        self.redo.push(tx.step);
-        result?;
-        Ok(true)
+        let stands_for = &mut self.stands_for;
+        let undone = self.history.undo(|undo| tx.revert(undo, stands_for))?;
+        Ok(undone)
     }
 
     /// Reverts the last [`Self::undo`].
     pub fn redo(&mut self, client: &mut SyncClient, now_ms: u64) -> Result<bool, EditorError> {
         self.forget_refused(client);
-        let Some(step) = self.redo.pop() else {
-            return Ok(false);
-        };
         let mut tx = Transaction::new(client, self.key, now_ms);
-        let result = tx.revert(step, &mut self.stands_for);
-        self.undo.push(tx.step);
-        result?;
-        Ok(true)
+        let stands_for = &mut self.stands_for;
+        let redone = self.history.redo(|undo| tx.revert(undo, stands_for))?;
+        Ok(redone)
     }
 
-    /// Text edits the room refused are no steps any more.
+    /// Edits the room refused are no steps any more, and an undo it refused did not happen.
     fn forget_refused(&mut self, client: &mut SyncClient) {
-        for (key, ids) in client.take_refused_text() {
-            for stack in [&mut self.undo, &mut self.redo] {
-                stack.retain_mut(|step| {
-                    step.retain_mut(|undo| match undo {
-                        Undo::Text(k, text) if *k == key => text.forget(ids),
-                        _ => true,
-                    });
-                    !step.is_empty()
-                });
-            }
+        for ids in client.take_refused() {
+            self.history.forget(ids);
         }
     }
 }

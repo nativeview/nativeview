@@ -80,6 +80,9 @@ impl SyncClient {
             .into_iter()
             .partition(|rec| rec.op_ids().last().seq <= acked_seq);
         self.unacked_records = waiting;
+        for rec in &confirmed {
+            self.doc.settle_text(rec, acked_seq);
+        }
         self.settle(&confirmed);
     }
 
@@ -150,6 +153,10 @@ impl SyncClient {
             open.remove(from, to);
         }
         self.retracted_ops.insert(start, end);
+        for (from, to) in open.iter() {
+            let first = OpId::new(self.peer_id, from);
+            self.refused.push(IdSpan::new(first, (to - from) as u32));
+        }
 
         let refused = |rec: &CrdtRecord| {
             let ids = rec.op_ids();

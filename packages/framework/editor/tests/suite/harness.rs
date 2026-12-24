@@ -5,7 +5,8 @@ use nativeview_editor::{
     Block, BlockContent, Editor, EditorError, Position, Schema, SegmentId, Structure,
 };
 use nativeview_sync::{
-    AllowAllPolicy, MemorySyncHub, PeerId, RoomConfig, RoomId, SessionId, StateKey, SyncClient,
+    AllowAllPolicy, MemorySyncHub, PeerId, RoomConfig, RoomId, RoomPolicy, SessionId, StateKey,
+    SyncClient,
 };
 
 pub const ROOM: RoomId = RoomId::of("editor");
@@ -24,16 +25,35 @@ pub struct Person {
     pub editor: Editor,
 }
 
-pub struct Desk {
-    pub hub: MemorySyncHub<AllowAllPolicy>,
+pub struct Desk<P: RoomPolicy = AllowAllPolicy> {
+    pub hub: MemorySyncHub<P>,
     pub people: Vec<Person>,
     pub now: u64,
 }
 
 impl Desk {
     pub fn new(people: u64, seed: u64) -> Self {
+        Self::with_policy(people, seed, AllowAllPolicy)
+    }
+
+    /// A document with these blocks, known to all.
+    pub fn with(people: u64, texts: &[&str]) -> Self {
+        let mut desk = Self::new(people, 1);
+        let mut after = None;
+        for text in texts {
+            let id = desk.act(0, |e, c, now| e.insert_block(c, now, after, TEXT, text));
+            after = Some(id);
+        }
+        desk.sync();
+        desk.check();
+        desk
+    }
+}
+
+impl<P: RoomPolicy> Desk<P> {
+    pub fn with_policy(people: u64, seed: u64, policy: P) -> Self {
         let mut desk = Self {
-            hub: MemorySyncHub::with_policy(RoomConfig::new(ROOM), AllowAllPolicy, seed),
+            hub: MemorySyncHub::with_policy(RoomConfig::new(ROOM), policy, seed),
             people: Vec::new(),
             now: 1_000,
         };
@@ -108,19 +128,6 @@ impl Desk {
 
     pub fn id(&self, who: usize, text: &str) -> SegmentId {
         self.find(who, text).block
-    }
-
-    /// A document with these blocks, known to all.
-    pub fn with(people: u64, texts: &[&str]) -> Self {
-        let mut desk = Self::new(people, 1);
-        let mut after = None;
-        for text in texts {
-            let id = desk.act(0, |e, c, now| e.insert_block(c, now, after, TEXT, text));
-            after = Some(id);
-        }
-        desk.sync();
-        desk.check();
-        desk
     }
 
     /// Everybody sees the same blocks, and every segment is in one place.

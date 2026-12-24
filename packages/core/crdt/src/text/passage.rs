@@ -22,12 +22,27 @@ pub struct TextPassage {
     pub chars: Vec<IdSpan>,
     /// Effective formatting: kind, value, and the characters that have it.
     pub formats: Vec<(u16, CrdtValue, Vec<IdSpan>)>,
+    /// Characters right before and right behind it, as anchors.
+    pub neighbors: (TextAnchor, TextAnchor),
+}
+
+/// What became of a [`TextPassage`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PassageState {
+    /// It says the same, between the same neighbors.
+    Same,
+    /// It says the same, but what stands directly next to it is new or gone. That can change what
+    /// it means: "14" with a "0" typed behind it is no longer "14". Whoever replaces the passage
+    /// has to treat this like [`Self::Changed`].
+    EdgeChanged,
+    /// Its characters or their formatting are different.
+    Changed,
 }
 
 impl TextSeq {
     /// Describes the passage at a byte range as it is now.
     ///
-    /// Text typed directly outside does not belong to it. An empty range stands for the place
+    /// Text typed directly outside does not belong to it, but changes its neighbors. An empty range stands for the place
     /// between its neighbours: text typed exactly there does.
     pub fn passage(&self, range: Range<usize>) -> Result<TextPassage, TextError> {
         let (start, end) = if range.is_empty() {
@@ -48,10 +63,15 @@ impl TextSeq {
         Some(self.describe(start, end, range))
     }
 
-    /// Returns `true` when `passage` still says what it said: the same characters with the same
-    /// formatting, whatever happened in between.
-    pub fn is_current(&self, passage: &TextPassage) -> bool {
-        self.passage_between(passage.start, passage.end).as_ref() == Some(passage)
+    /// Whether `passage` still says what it said, whatever happened in between.
+    pub fn passage_state(&self, passage: &TextPassage) -> PassageState {
+        match self.passage_between(passage.start, passage.end) {
+            Some(now) if now == *passage => PassageState::Same,
+            Some(now) if now.chars == passage.chars && now.formats == passage.formats => {
+                PassageState::EdgeChanged
+            }
+            _ => PassageState::Changed,
+        }
     }
 
     fn describe(&self, start: TextAnchor, end: TextAnchor, range: Range<usize>) -> TextPassage {
@@ -63,9 +83,15 @@ impl TextSeq {
             }
         };
         let formats = self.mark_spans_in(range.clone()).into_iter();
+        let before = self.char_before(range.start);
+        let after = self.char_after(range.end);
         TextPassage {
             start,
             end,
+            neighbors: (
+                before.map_or(TextAnchor::START, TextAnchor::after),
+                after.map_or(TextAnchor::END, TextAnchor::before),
+            ),
             chars: chars_in(range),
             formats: formats
                 .map(|m| (m.kind, m.value, chars_in(m.start..m.end)))

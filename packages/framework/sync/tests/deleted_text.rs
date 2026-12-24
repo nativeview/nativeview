@@ -205,10 +205,10 @@ fn a_rule_against_writing_sees_text_that_follows_its_characters() {
     let end = OpId::new(PeerId::new(1), 8);
     desk.send_raw(reader, BODY, withheld(3, 1, 5, end)).unwrap();
     let own = span(3, 1, 5);
-    for (seq, targets) in [(6, vec![]), (7, vec![span(3, 5, 1)])] {
-        desk.send_raw(reader, BODY, filling(3, seq, targets, own, " void"))
-            .unwrap();
-    }
+    // A statement about nothing cannot carry it, and one about an operation shows it to the rule.
+    assert!(filling(3, 6, vec![], own, " void").validate().is_err());
+    let shown = filling(3, 7, vec![span(3, 5, 1)], own, " void");
+    desk.send_raw(reader, BODY, shown).unwrap();
     desk.pump();
     assert_eq!(desk.text(a), "contract");
     assert_eq!(desk.room_text(), "contract");

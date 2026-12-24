@@ -53,17 +53,35 @@ impl Votes {
             .collect()
     }
 
-    /// Records the statement `at` of `by` about `ids`, unless a later one is known.
-    pub(super) fn set(&mut self, by: PeerId, ids: IdSpan, at: u64, taken: bool) {
+    /// Whether `by` has said the same about exactly `ids` before, or something later: the result
+    /// stays as it is, and the number of the statement is noted.
+    pub(super) fn repeats(&mut self, by: PeerId, ids: IdSpan, says: Option<(u64, bool)>) -> bool {
+        match (says, self.0.get_mut(&(by.0, key(ids.id)))) {
+            (Some((at, taken)), Some(vote))
+                if vote.len == ids.len && (vote.taken == taken || vote.at > at) =>
+            {
+                vote.at = vote.at.max(at);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Records what `by` says about `ids`: the number of the statement and whether it takes them
+    /// back. A later statement stays. `None` forgets every statement of `by`.
+    pub(super) fn set(&mut self, by: PeerId, ids: IdSpan, says: Option<(u64, bool)>) {
         let mut open = SeqRanges::new();
         open.insert(ids.id.seq, ids.id.seq + u64::from(ids.len));
         for (seq, vote) in self.inside(by, ids) {
-            if vote.at < at {
+            if says.is_none_or(|(at, _)| vote.at < at) {
                 self.0.remove(&(by.0, (ids.id.peer.0, seq)));
             } else {
                 open.remove(seq, seq + u64::from(vote.len));
             }
         }
+        let Some((at, taken)) = says else {
+            return;
+        };
         for (from, to) in open.iter() {
             let len = (to - from) as u32;
             self.0
@@ -71,15 +89,13 @@ impl Votes {
         }
     }
 
-    /// Forgets what `by` said about `ids`.
-    pub(super) fn clear(&mut self, by: PeerId, ids: IdSpan) {
-        for (seq, _) in self.inside(by, ids) {
-            self.0.remove(&(by.0, (ids.id.peer.0, seq)));
-        }
-    }
-
     /// Parts of `ids` that somebody has taken back.
     pub(super) fn taken(&self, ids: IdSpan) -> SeqRanges {
+        self.taken_without(None, ids)
+    }
+
+    /// Parts of `ids` that somebody other than `one` has taken back.
+    pub(super) fn taken_without(&self, one: Option<PeerId>, ids: IdSpan) -> SeqRanges {
         let mut out = SeqRanges::new();
         let (start, end) = (ids.id.seq, ids.id.seq + u64::from(ids.len));
         let peer = ids.id.peer.0;
@@ -91,7 +107,7 @@ impl Votes {
                 .next_back()
                 .map_or(start, |(&(_, (_, seq)), _)| seq);
             for (&(_, (_, seq)), vote) in self.0.range((by, (peer, first))..(by, (peer, end))) {
-                if vote.taken {
+                if vote.taken && one != Some(PeerId(by)) {
                     out.insert(seq.max(start), (seq + u64::from(vote.len)).min(end));
                 }
             }

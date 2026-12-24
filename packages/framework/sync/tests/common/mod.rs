@@ -1,7 +1,7 @@
 //! A room with several editors at one text, driven frame by frame.
 #![allow(dead_code, reason = "every test binary uses its own part")]
 
-use nativeview_sync::text::{TextOp, TextSeq, TextUndo};
+use nativeview_sync::text::{TextEdit, TextOp, TextSeq, TextUndo};
 use nativeview_sync::{
     CrdtRecord, MemorySyncHub, NvCrdtDelta, PeerId, PeerRole, RoomConfig, RoomId, RoomPolicy,
     SessionId, StateKey, SyncBody, SyncClient, SyncError, SyncFrame, TextCommand, VersionVector,
@@ -44,13 +44,14 @@ impl<P: RoomPolicy> Desk<P> {
     }
 
     pub fn edit(&mut self, sid: SessionId, command: &TextCommand<'_>) -> Option<TextUndo> {
+        self.edit_op(sid, command).map(|e| e.undo)
+    }
+
+    pub fn edit_op(&mut self, sid: SessionId, command: &TextCommand<'_>) -> Option<TextEdit> {
         self.now += 1;
         let now = self.now;
-        let edit = self
-            .client(sid)
-            .edit_text(BODY, command, now)
-            .expect("edit");
-        edit.map(|e| e.undo)
+        let edit = self.client(sid).edit_text(BODY, command, now);
+        edit.expect("edit")
     }
 
     pub fn insert(&mut self, sid: SessionId, at: usize, text: &str) {

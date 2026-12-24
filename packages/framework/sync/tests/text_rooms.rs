@@ -5,7 +5,7 @@ use nativeview_sync::text::{
 };
 use nativeview_sync::{
     AuthorityMode, CrdtRecord, CrdtValue, MemorySyncHub, NetworkFaults, PeerId, PeerPrincipal,
-    PeerRole, RoomConfig, RoomId, RoomPolicy, SessionId, StateKey, SyncClient, SyncRejectReason,
+    PeerRole, RoomConfig, RoomPolicy, SessionId, StateKey, SyncClient, SyncError, SyncRejectReason,
     TextCommand, TextUpdate,
 };
 
@@ -438,9 +438,8 @@ fn undo_in_a_room_reverts_only_own_edits() {
     let (a, b) = (desk.join(1), desk.join(2));
     let mut history: TextHistory = TextHistory::new();
     let edit = |desk: &mut Desk<House>, history: &mut TextHistory, command: &TextCommand<'_>| {
-        for undo in desk.edit(a, command) {
-            history.record((), undo, false);
-        }
+        let edit = desk.edit_op(a, command);
+        history.record(edit.map(|e| e.entry(())), false);
         desk.pump();
     };
     edit(
@@ -456,11 +455,9 @@ fn undo_in_a_room_reverts_only_own_edits() {
     edit(&mut desk, &mut history, &TextCommand::Delete(0..14));
     assert_eq!(desk.room_text(), "");
     let undo = |desk: &mut Desk<House>, history: &mut TextHistory| {
-        let acted = history.undo(|(), undo| {
-            desk.now += 1;
-            let now = desk.now;
-            desk.client(a)
-                .edit_text(BODY, &TextCommand::Revert(undo), now)
+        let acted = history.undo(|((), undo)| {
+            let edit = desk.edit_op(a, &TextCommand::Revert(undo));
+            Ok::<_, SyncError>(edit.map(|e| e.entry(())))
         });
         assert_eq!(acted, Ok(true));
         desk.pump();

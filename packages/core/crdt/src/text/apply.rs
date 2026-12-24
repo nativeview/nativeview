@@ -93,6 +93,7 @@ impl TextSeq {
                 chars,
                 fill,
             } => {
+                let early = self.missing_targets(op.peer, targets)?;
                 for part in fill {
                     self.fill(part.span, &part.text, changes);
                 }
@@ -102,7 +103,7 @@ impl TextSeq {
                     chars: chars.clone(),
                     filled: fill.iter().map(|f| f.span).collect(),
                 };
-                self.apply_take_back(*op, entry, changes);
+                self.apply_take_back(*op, entry, early, changes);
                 Ok(TextApply::Applied)
             }
         }

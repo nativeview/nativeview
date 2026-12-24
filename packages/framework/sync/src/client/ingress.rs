@@ -84,6 +84,7 @@ impl SyncClient {
                 self.throttler.set_max_meta_bytes(max_presence_bytes);
                 self.throttler.reset_for_join();
                 self.status = RoomStatus::Connected;
+                self.join_refusal = None;
 
                 let server_seen_local = server_vv.get(self.peer_id);
                 if server_seen_local > self.sent_through {

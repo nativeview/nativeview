@@ -209,13 +209,19 @@ impl IdSet {
     }
 }
 
-impl<'a> FromIterator<&'a IdSpan> for IdSet {
-    fn from_iter<T: IntoIterator<Item = &'a IdSpan>>(spans: T) -> Self {
+impl FromIterator<IdSpan> for IdSet {
+    fn from_iter<T: IntoIterator<Item = IdSpan>>(spans: T) -> Self {
         let mut set = Self::default();
         for span in spans {
-            set.insert(*span);
+            set.insert(span);
         }
         set
+    }
+}
+
+impl<'a> FromIterator<&'a IdSpan> for IdSet {
+    fn from_iter<T: IntoIterator<Item = &'a IdSpan>>(spans: T) -> Self {
+        spans.into_iter().copied().collect()
     }
 }
 

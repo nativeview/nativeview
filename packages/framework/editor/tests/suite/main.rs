@@ -3,4 +3,5 @@
 mod commands;
 mod harness;
 mod random;
+mod refusals;
 mod together;

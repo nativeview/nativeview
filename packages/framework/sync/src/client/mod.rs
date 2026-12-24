@@ -71,7 +71,7 @@ pub struct SyncClient {
     /// what it had counted before.
     pub(crate) owed_counts: Vec<CrdtRecord>,
     /// Refused text operations nobody has asked for yet.
-    pub(crate) refused_text: Vec<(StateKey, IdSpan)>,
+    pub(crate) refused: Vec<IdSpan>,
     /// Highest own operation the room confirmed to have judged.
     pub(crate) judged_through: u64,
     /// Highest own operation that was ever handed to the transport.
@@ -130,7 +130,7 @@ impl SyncClient {
             missed_delta: false,
             renumbered: None,
             owed_counts: Vec::new(),
-            refused_text: Vec::new(),
+            refused: Vec::new(),
             judged_through: 0,
             sent_through: 0,
             retracted_ops: SeqRanges::new(),

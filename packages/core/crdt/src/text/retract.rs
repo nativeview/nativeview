@@ -39,7 +39,7 @@ impl TextSeq {
                     self.count_edges(start, end, false);
                     self.push_format(&start, &end, changes);
                 }
-                self.early.insert(IdSpan::new(*op, 1));
+                self.expect_again(IdSpan::new(*op, 1));
             }
             TextOp::TakeBack { op, .. } => self.retract_take_back(*op, changes),
         }

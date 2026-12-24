@@ -509,7 +509,12 @@ impl SyncDoc {
         let changed =
             apply_record_to_slot_inner(&mut self.meta[idx], &mut self.payloads[idx], record)?;
         if changed {
-            if let SyncSlotData::Text(text) = &self.payloads[idx].data {
+            if let SyncSlotData::Text(text) = &mut self.payloads[idx].data {
+                // The own statements wait for the verdict of the room.
+                let author = record.op_ids().id;
+                if author.peer != self.local_peer {
+                    text.seq.settle(author, u64::MAX);
+                }
                 let returned = text.seq.returned().iter();
                 self.returned_text.extend(returned.map(|&span| (key, span)));
             }

@@ -70,8 +70,8 @@ impl RoomHandle {
                     st.text_history.renumber(&shift);
                     st.renumbered = Some(shift);
                 }
-                for (key, ids) in c.take_refused_text() {
-                    st.text_history.forget(&key, ids);
+                for ids in c.take_refused() {
+                    st.text_history.forget(ids);
                 }
                 has_outbound = c.has_sync_outbound();
             }

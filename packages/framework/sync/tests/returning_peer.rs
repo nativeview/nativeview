@@ -96,7 +96,7 @@ fn every_kind_of_edit_made_before_joining_arrives_once() {
     let mut history: TextHistory = TextHistory::new();
     let mut edit = |client: &mut SyncClient, command: &TextCommand<'_>| {
         let edit = client.edit_text(BODY, command, 2_000).expect("edit");
-        history.record((), edit.expect("edit").undo, false);
+        history.record([edit.expect("edit").entry(())], false);
     };
     edit(
         &mut fresh,
@@ -142,9 +142,11 @@ fn every_kind_of_edit_made_before_joining_arrives_once() {
     assert!(desk.client(a).take_renumbered().is_none());
     for expected in ["one three", "one two three", ""] {
         let now = desk.now;
-        let acted: Result<bool, SyncError> = history.undo(|(), undo| {
-            desk.client(a)
-                .edit_text(BODY, &TextCommand::Revert(undo), now)
+        let acted: Result<bool, SyncError> = history.undo(|((), undo)| {
+            let edit = desk
+                .client(a)
+                .edit_text(BODY, &TextCommand::Revert(undo), now)?;
+            Ok(edit.map(|e| e.entry(())))
         });
         assert_eq!(acted, Ok(true));
         desk.pump();

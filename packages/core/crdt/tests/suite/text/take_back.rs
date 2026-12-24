@@ -1,8 +1,8 @@
 //! Taking operations back: what returns is what was there, whoever did what in between.
 
 use nativeview_crdt::text::{
-    AnchorBias, DeleteSteps, IdSpan, TextAnchor, TextApply, TextBody, TextError, TextFill, TextOp,
-    TextSeq,
+    AnchorBias, DeleteSteps, IdSpan, PassageState, TextAnchor, TextApply, TextBody, TextError,
+    TextFill, TextOp, TextSeq,
 };
 use nativeview_crdt::{CrdtValue, OpId, PeerId, VersionVector};
 
@@ -121,11 +121,11 @@ fn deleting_and_undoing_anything_anywhere_changes_nothing() {
             let mut log = Vec::new();
             peer.delete(range, &mut log);
             assert_ne!(seen(&peer.text, &all), before);
-            assert!(!peer.text.is_current(&all));
+            assert_eq!(peer.text.passage_state(&all), PassageState::Changed);
             peer.undo(false, &mut log);
             peer.text.check_invariants();
             assert_eq!(seen(&peer.text, &all), before);
-            assert!(peer.text.is_current(&all));
+            assert_eq!(peer.text.passage_state(&all), PassageState::Same);
             for (anchor, place) in &anchors {
                 assert_eq!(peer.text.resolve(anchor), *place);
             }

@@ -424,6 +424,9 @@ impl TextOp {
                 let ids = IdSpan::new(*op, 1);
                 ids.validate()?;
                 validate_spans(ids, targets)?;
+                if targets.is_empty() {
+                    return Err(TextError::InvalidOp("a statement about nothing"));
+                }
                 validate_spans(ids, chars)?;
                 for TextFill { span, text } in fill {
                     span.validate()?;

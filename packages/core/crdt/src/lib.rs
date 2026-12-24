@@ -75,6 +75,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+pub mod history;
 pub mod hlc;
 pub mod lww;
 pub mod orset;
@@ -84,6 +85,7 @@ pub mod rga;
 pub mod text;
 pub mod wire;
 
+pub use history::{History, Undoable};
 pub use hlc::{
     HLC_ENCODED_LEN, HlcClock, HlcTimestamp, OP_ID_ENCODED_LEN, OpId, PeerId, VersionVector,
 };

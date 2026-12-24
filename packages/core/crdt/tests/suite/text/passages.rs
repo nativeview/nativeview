@@ -1,6 +1,7 @@
 //! Whether a passage still says what someone saw.
 
-use nativeview_crdt::text::{AnchorBias, TextAnchor, TextPassage};
+use nativeview_crdt::OpId;
+use nativeview_crdt::text::{AnchorBias, PassageState, TextAnchor, TextPassage, TextSeq};
 
 use super::harness::{BOLD, Peer, World, for_seeds, seen};
 
@@ -32,7 +33,8 @@ fn only_what_happens_inside_counts() {
     b.delete(20..22, &mut log);
     log.iter().for_each(|op| a.receive(op));
     assert_eq!(a.text.as_str(), "* Payment now is due within 14 days!.");
-    assert!(a.text.is_current(&base));
+    assert_eq!(a.text.passage_state(&base), PassageState::EdgeChanged);
+    let base = a.text.passage(14..35).unwrap();
 
     for edit in 0..3 {
         let copy = |p: &Peer| Peer {
@@ -51,11 +53,19 @@ fn only_what_happens_inside_counts() {
             }
         }
         a.receive(&log[0]);
-        assert!(!a.text.is_current(&base), "edit {edit}");
+        assert_eq!(
+            a.text.passage_state(&base),
+            PassageState::Changed,
+            "edit {edit}"
+        );
         // Undone, the passage says the same again.
         b.undo(false, &mut log);
         a.receive(&log[1]);
-        assert!(a.text.is_current(&base), "edit {edit}");
+        assert_eq!(
+            a.text.passage_state(&base),
+            PassageState::Same,
+            "edit {edit}"
+        );
     }
 }
 
@@ -66,9 +76,9 @@ fn a_place_without_text_changes_when_something_is_typed_there() {
     let mut log = Vec::new();
     a.insert(0, "x", &mut log);
     a.insert(3, "y", &mut log);
-    assert!(a.text.is_current(&place));
+    assert_eq!(a.text.passage_state(&place), PassageState::Same);
     a.insert(2, "!", &mut log);
-    assert!(!a.text.is_current(&place));
+    assert_eq!(a.text.passage_state(&place), PassageState::Changed);
 }
 
 #[test]
@@ -81,9 +91,9 @@ fn a_second_delete_of_hidden_text_is_no_change() {
     b.delete(2..4, &mut from_b);
     b.delete(1..2, &mut from_b);
     a.receive(&from_b[0]);
-    assert!(a.text.is_current(&base));
+    assert_eq!(a.text.passage_state(&base), PassageState::Same);
     a.receive(&from_b[1]);
-    assert!(!a.text.is_current(&base));
+    assert_eq!(a.text.passage_state(&base), PassageState::Changed);
 }
 
 /// The word "not" was received before the reader looked, and only became visible afterwards: it
@@ -104,7 +114,7 @@ fn text_that_arrived_but_waited_is_a_change_once_it_shows() {
     let base = whole(&a);
     a.receive(&from_c[0]);
     assert_eq!(a.text.as_str(), "is not due");
-    assert!(!a.text.is_current(&base));
+    assert_eq!(a.text.passage_state(&base), PassageState::Changed);
 }
 
 #[test]
@@ -116,7 +126,7 @@ fn a_refused_operation_is_a_change() {
     let base = whole(&a);
     a.text.retract(&log[1], &mut Vec::new());
     assert_eq!(a.text.as_str(), "is due");
-    assert!(!a.text.is_current(&base));
+    assert_eq!(a.text.passage_state(&base), PassageState::Changed);
 }
 
 #[test]
@@ -129,7 +139,7 @@ fn a_gap_that_closes_elsewhere_is_no_change() {
     let base = a.text.passage(0..10).unwrap();
     a.receive(&log[0]);
     assert_eq!(a.text.as_str(), "is not due!");
-    assert!(a.text.is_current(&base));
+    assert_eq!(a.text.passage_state(&base), PassageState::EdgeChanged);
 }
 
 #[test]
@@ -138,11 +148,54 @@ fn an_unknown_anchor_has_no_passage() {
     let mut log = Vec::new();
     a.insert(3, "d", &mut log);
     let passage = a.text.passage(1..4).unwrap();
-    assert!(!b.text.is_current(&passage));
+    assert_eq!(b.text.passage_state(&passage), PassageState::Changed);
     assert_eq!(b.text.passage_between(passage.start, passage.end), None);
     assert!(a.text.passage(1..9).is_err());
     let emoji = Peer::new(1).text.anchor(1, AnchorBias::Left);
     assert!(emoji.is_err());
+}
+
+/// "14" with a zero behind it says something else, although nobody touched the "14".
+#[test]
+fn text_directly_next_to_a_passage_changes_its_edge() {
+    let (mut a, mut b) = pair("due in 14 days");
+    let base = a.text.passage(7..9).unwrap();
+    let mut log = Vec::new();
+    b.insert(14, " net", &mut log);
+    b.insert(6, " only", &mut log);
+    b.insert(14, "0", &mut log);
+    b.undo(false, &mut log);
+    b.delete(14..15, &mut log);
+    b.undo(false, &mut log);
+    let states = [
+        ("due in 14 days net", PassageState::Same),
+        ("due in only 14 days net", PassageState::Same),
+        ("due in only 140 days net", PassageState::EdgeChanged),
+        ("due in only 14 days net", PassageState::Same),
+        ("due in only 14days net", PassageState::EdgeChanged),
+        ("due in only 14 days net", PassageState::Same),
+    ];
+    for (op, (text, state)) in log.iter().zip(states) {
+        a.receive(op);
+        assert_eq!(a.text.as_str(), text);
+        assert_eq!(a.text.passage_state(&base), state, "{text}");
+    }
+    let all = whole(&a);
+    b.insert(0, "is ", &mut log);
+    a.receive(&log[6]);
+    assert_eq!(a.text.passage_state(&all), PassageState::Changed);
+}
+
+/// Characters next to a passage, one by one.
+fn around(text: &TextSeq, passage: &TextPassage) -> Option<(Option<OpId>, Option<OpId>)> {
+    let range = text.resolve_range(&passage.start, &passage.end)?;
+    let ids: Vec<OpId> = text
+        .visible_spans()
+        .flat_map(|s| (0..s.len).map(move |i| OpId::new(s.id.peer, s.id.seq + u64::from(i))))
+        .collect();
+    let chars = |to: usize| text.as_str()[..to].chars().count();
+    let before = chars(range.start).checked_sub(1).map(|ix| ids[ix]);
+    Some((before, ids.get(chars(range.end)).copied()))
 }
 
 /// Against the slow answer: compare two stored states character by character.
@@ -158,13 +211,19 @@ fn the_answer_is_the_comparison_of_two_stored_states() {
             let peer = &world.peers[who];
             let range = peer.range(&mut world.rng).unwrap_or(0..0);
             let passage = peer.text.passage(range).unwrap();
-            bases.push((seen(&peer.text, &passage), passage));
+            let edges = around(&peer.text, &passage);
+            bases.push((seen(&peer.text, &passage), edges, passage));
             world.run(2);
             world.deliver_some(who);
             let text = &world.peers[who].text;
-            for (before, passage) in &bases {
+            for (before, edges, passage) in &bases {
                 let is_same = seen(text, passage) == *before;
-                assert_eq!(text.is_current(passage), is_same, "{passage:?}");
+                let expected = match is_same {
+                    false => PassageState::Changed,
+                    true if around(text, passage) == *edges => PassageState::Same,
+                    true => PassageState::EdgeChanged,
+                };
+                assert_eq!(text.passage_state(passage), expected, "{passage:?}");
                 *(if is_same { &mut same } else { &mut changed }) += 1;
             }
         }

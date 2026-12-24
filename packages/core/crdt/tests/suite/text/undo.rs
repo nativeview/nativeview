@@ -235,12 +235,13 @@ fn joined_edits_are_undone_together() {
     for (i, c) in "word".chars().enumerate() {
         let id = OpId::new(PeerId(1), seq);
         let insert = text.insert(i, c.encode_utf8(&mut [0; 4]), id).unwrap();
-        history.record("body", insert.undo(), i > 0);
+        history.record([(("body", insert.undo()), insert.span)], i > 0);
         seq += 1;
     }
-    let acted = history.undo(|key, undo| {
+    let acted = history.undo(|(key, undo)| {
         assert_eq!(*key, "body");
-        text.revert(undo, OpId::new(PeerId(1), seq), &mut Vec::new())
+        let edit = text.revert(undo, OpId::new(PeerId(1), seq), &mut Vec::new())?;
+        Ok::<_, nativeview_crdt::text::TextError>(edit.map(|e| e.entry(*key)))
     });
     assert_eq!(acted, Ok(true));
     assert!(text.is_empty());
@@ -294,59 +295,16 @@ fn a_held_down_backspace_is_one_undo_operation() {
         let last = text.chars().next_back().map_or(0, char::len_utf8);
         let edit = p.text.delete(text.len() - last..text.len(), p.next_id());
         let edit = edit.unwrap();
-        history.record((), edit.undo, i > 0);
+        history.record([edit.entry(())], i > 0);
         p.seq += 1;
     }
     assert_eq!(p.text.as_str(), "type");
     let mut ops = 0;
-    let acted = history.undo(|(), undo| {
+    let acted = history.undo(|((), undo)| {
         ops += 1;
-        p.text.revert(undo, p.next_id(), &mut Vec::new())
+        let edit = p.text.revert(undo, p.next_id(), &mut Vec::new())?;
+        Ok::<_, nativeview_crdt::text::TextError>(edit.map(|e| e.entry(())))
     });
     assert_eq!((acted, ops), (Ok(true), 1));
     assert_eq!(p.text.as_str(), "typed 🚀e\u{301}");
-}
-
-#[test]
-fn refused_operations_leave_the_history() {
-    use nativeview_crdt::text::{IdSpan, TextHistory};
-    let mut p = Peer::new(1);
-    let mut log = Vec::new();
-    let mut history = TextHistory::<&str>::new();
-    p.insert(0, "mine", &mut log);
-    history.record(
-        "a",
-        nativeview_crdt::text::TextUndo::Remove(vec![log[0].op_ids()]),
-        false,
-    );
-    let edit = p.text.delete(0..2, p.next_id()).unwrap();
-    history.record("a", edit.undo, false);
-    p.text.retract(&edit.op, &mut Vec::new());
-    assert_eq!(p.text.as_str(), "mine");
-    // Another text with the same ids is not meant.
-    history.forget(&"b", edit.op.op_ids());
-    let mut left = history.clone();
-    left.forget(&"a", edit.op.op_ids());
-    let steps = |mut h: TextHistory<&str>| {
-        let mut n = 0;
-        while h.undo(|_, _| Ok::<_, ()>(None)) == Ok(true) {
-            n += 1;
-        }
-        n
-    };
-    assert_eq!((steps(history), steps(left.clone())), (2, 1));
-    // Half of a run of typing: the other half can still be undone.
-    left.forget(&"a", IdSpan::new(log[0].op_ids().id, 2));
-    let mut undone = Vec::new();
-    let acted = left.undo(|_, undo| {
-        undone.push(undo.clone());
-        Ok::<_, ()>(None)
-    });
-    assert_eq!(acted, Ok(true));
-    match undone.as_slice() {
-        [nativeview_crdt::text::TextUndo::Remove(spans)] => {
-            assert_eq!((spans[0].id.seq, spans[0].len), (3, 2));
-        }
-        other => panic!("{other:?}"),
-    }
 }

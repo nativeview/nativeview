@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Undo that survives refusals
+
+- **`History<E>` (`packages/core/crdt/src/history.rs`)** is the one undo history for texts (`TextHistory`) and for the block editor, which had its own with the same gaps.
+  - An undo the room refuses did not happen: the step can be undone again. Before, it was lost, and the next undo reverted an older edit.
+  - Typing on after a refusal, or after an undo, begins a step. Before, it joined the step in front, and one undo took both.
+  - Redoing a delete works after somebody else has brought the text back.
+  - `SyncClient::take_refused` reports the ids of all refused operations, not only those on texts.
+- **Undoing and redoing again and again no longer grows the room**: 5,000 rounds left 425 KB, now 231 bytes. Statements about operations that never arrived no longer keep a room busy for seconds.
+- **`PassageState`**: `passage_state` replaces `is_current` and reports text typed directly next to a passage (`EdgeChanged`). `RoomHandle::text_passage_state` also works on a text nobody has written to yet.
+- **Block editor**: undoing a new block removes all of it, also after a split that was undone.
+- A connected client no longer reports the refusal of an earlier join.
+
+---
+
 ## Deleted text stays in the room
 
 - **Whoever joins later no longer receives deleted text (`packages/core/crdt/src/text/delta.rs`)**: `delta_since` lists deleted characters without what they said. The room sends the text when the characters return. `full_delta_since` contains everything and is what a store or another server of the room needs.

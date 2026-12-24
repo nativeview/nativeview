@@ -9,11 +9,9 @@
 use super::op::push_span;
 use super::order::RunBody;
 use super::{IdSpan, TextChange, TextError, TextInsert, TextOp, TextReference, TextSeq};
+use crate::history::{History, Undoable};
 use crate::hlc::OpId;
 use crate::ranges::{IdSet, OpIdShift};
-
-/// Undo groups kept by a [`TextHistory`].
-const MAX_GROUPS: usize = 1_000;
 
 /// A local edit: what to send, and what reverts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,10 +45,8 @@ impl TextInsert {
     }
 }
 
-impl TextUndo {
-    /// Joins `next`, a later edit that is always undone together with this one. Returns `false`
-    /// and changes nothing when both are of different kinds.
-    pub fn try_append(&mut self, next: &Self) -> bool {
+impl Undoable for TextUndo {
+    fn try_append(&mut self, next: &Self) -> bool {
         match (self, next) {
             (Self::Remove(spans), Self::Remove(more)) => {
                 more.iter().for_each(|&span| push_span(spans, span));
@@ -82,14 +78,7 @@ impl TextUndo {
         }
     }
 
-    /// Drops everything about the refused operations `ids`. Returns `false` when nothing is left to
-    /// undo.
-    pub fn forget(&mut self, ids: IdSpan) -> bool {
-        self.forget_all(&[ids].iter().collect())
-    }
-
-    /// Follows operations that got other ids before anyone else saw them.
-    pub fn renumber(&mut self, shift: &OpIdShift) {
+    fn renumber(&mut self, shift: &OpIdShift) {
         match self {
             Self::Remove(spans) => shift.spans(spans),
             Self::TakeBack { targets, chars, .. } => {
@@ -99,7 +88,8 @@ impl TextUndo {
         }
     }
 
-    fn forget_all(&mut self, ids: &IdSet) -> bool {
+    fn forget(&mut self, ids: IdSpan) -> bool {
+        let ids: IdSet = [ids].iter().collect();
         let spans = match self {
             Self::Remove(spans) => spans,
             Self::TakeBack { targets, .. } => targets,
@@ -122,26 +112,16 @@ impl TextSeq {
     ) -> Result<Option<TextEdit>, TextError> {
         IdSpan::new(op, 1).validate()?;
         match undo {
-            TextUndo::Remove(spans) => {
-                // Also what someone else has deleted: if that returns, this insert is still undone.
-                let mut inserted = Vec::new();
-                for span in spans {
-                    self.for_each_piece(*span, |piece| {
-                        if piece.state.body != RunBody::Refused {
-                            push_span(&mut inserted, piece.span);
-                        }
-                    });
-                }
-                if inserted.is_empty() {
-                    return Ok(None);
-                }
-                self.delete_spans(inserted, op, changes).map(Some)
-            }
+            TextUndo::Remove(spans) => self.delete_known(spans, op, changes),
             TextUndo::TakeBack {
                 targets,
                 chars,
                 taken,
             } => {
+                if !taken && self.is_kept_by_others(op.peer, targets, chars) {
+                    // Withdrawing the own statement would not hide the text, so delete it anew.
+                    return self.delete_known(chars, op, changes);
+                }
                 let known = targets
                     .iter()
                     .flat_map(|&t| self.known_parts(TextReference::Ops(t)))
@@ -150,122 +130,50 @@ impl TextSeq {
             }
         }
     }
-}
 
-type Group<K> = Vec<(K, TextUndo)>;
-
-/// Undo and redo stacks over any number of texts, each addressed by a key `K`.
-#[derive(Debug, Clone)]
-pub struct TextHistory<K = ()> {
-    undo: Vec<Group<K>>,
-    redo: Vec<Group<K>>,
-}
-
-impl<K> Default for TextHistory<K> {
-    fn default() -> Self {
-        Self {
-            undo: Vec::new(),
-            redo: Vec::new(),
-        }
-    }
-}
-
-impl<K: Clone + PartialEq> TextHistory<K> {
-    /// Creates an empty history.
-    #[inline]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Records a local edit. With `join`, one undo reverts it together with the previous edit.
-    pub fn record(&mut self, key: K, undo: TextUndo, join: bool) {
-        self.redo.clear();
-        if let (true, Some(group)) = (join, self.undo.last_mut()) {
-            // Typing on: keep one entry per run instead of one per keystroke.
-            if let Some((k, last)) = group.last_mut()
-                && *k == key
-                && last.try_append(&undo)
-            {
-                return;
-            }
-            group.push((key, undo));
-            return;
-        }
-        if self.undo.len() == MAX_GROUPS {
-            self.undo.remove(0);
-        }
-        self.undo.push(vec![(key, undo)]);
-    }
-
-    /// Returns `true` when there is something to undo.
-    #[inline]
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-    }
-
-    /// Returns `true` when there is something to redo.
-    #[inline]
-    pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
-    }
-
-    /// Drops the operations `ids` of the text `key`: the room refused them, so there is nothing to
-    /// undo.
-    pub fn forget(&mut self, key: &K, ids: IdSpan) {
-        let ids: IdSet = [ids].iter().collect();
-        for stack in [&mut self.undo, &mut self.redo] {
-            stack.retain_mut(|group| {
-                group.retain_mut(|(k, entry)| k != key || entry.forget_all(&ids));
-                !group.is_empty()
+    /// Deletes `spans`, also what someone else has deleted: if that returns, it stays deleted.
+    fn delete_known(
+        &mut self,
+        spans: &[IdSpan],
+        op: OpId,
+        changes: &mut Vec<TextChange>,
+    ) -> Result<Option<TextEdit>, TextError> {
+        let mut known = Vec::new();
+        for span in spans {
+            self.for_each_piece(*span, |piece| {
+                if piece.state.body != RunBody::Refused {
+                    push_span(&mut known, piece.span);
+                }
             });
         }
-    }
-
-    /// Follows operations that got other ids before anyone else saw them.
-    pub fn renumber(&mut self, shift: &OpIdShift) {
-        for (_, entry) in self.undo.iter_mut().chain(&mut self.redo).flatten() {
-            entry.renumber(shift);
+        if known.is_empty() {
+            return Ok(None);
         }
-    }
-
-    /// Reverts the latest group. `revert` applies one entry to the text of its key, normally
-    /// through [`TextSeq::revert`].
-    ///
-    /// One call is one step, also when nothing visible comes of it (someone else may have deleted
-    /// the text as well): going on to an older edit would undo something the user did not mean.
-    /// Returns `false` when there was nothing to undo.
-    pub fn undo<E>(
-        &mut self,
-        revert: impl FnMut(&K, &TextUndo) -> Result<Option<TextEdit>, E>,
-    ) -> Result<bool, E> {
-        Self::shift(&mut self.undo, &mut self.redo, revert)
-    }
-
-    /// Reverts the latest undo. See [`Self::undo`].
-    pub fn redo<E>(
-        &mut self,
-        revert: impl FnMut(&K, &TextUndo) -> Result<Option<TextEdit>, E>,
-    ) -> Result<bool, E> {
-        Self::shift(&mut self.redo, &mut self.undo, revert)
-    }
-
-    fn shift<E>(
-        from: &mut Vec<Group<K>>,
-        to: &mut Vec<Group<K>>,
-        mut revert: impl FnMut(&K, &TextUndo) -> Result<Option<TextEdit>, E>,
-    ) -> Result<bool, E> {
-        let Some(group) = from.pop() else {
-            return Ok(false);
-        };
-        let mut inverse: Group<K> = Vec::with_capacity(group.len());
-        for (key, entry) in group.into_iter().rev() {
-            if let Some(edit) = revert(&key, &entry)? {
-                inverse.push((key, edit.undo));
-            }
-        }
-        if !inverse.is_empty() {
-            to.push(inverse);
-        }
-        Ok(true)
+        self.delete_spans(known, op, changes).map(Some)
     }
 }
+
+impl TextEdit {
+    /// This edit of the text `key`, for [`TextHistory::record`].
+    pub fn entry<K>(&self, key: K) -> ((K, TextUndo), IdSpan) {
+        ((key, self.undo.clone()), self.op.op_ids())
+    }
+}
+
+impl<K: PartialEq> Undoable for (K, TextUndo) {
+    fn try_append(&mut self, next: &Self) -> bool {
+        self.0 == next.0 && self.1.try_append(&next.1)
+    }
+
+    fn forget(&mut self, ids: IdSpan) -> bool {
+        self.1.forget(ids)
+    }
+
+    fn renumber(&mut self, shift: &OpIdShift) {
+        self.1.renumber(shift);
+    }
+}
+
+/// Undo and redo over any number of texts, each addressed by a key `K`. `revert` normally ends in
+/// [`TextSeq::revert`].
+pub type TextHistory<K = ()> = History<(K, TextUndo)>;

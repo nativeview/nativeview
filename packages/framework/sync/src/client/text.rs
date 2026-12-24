@@ -50,13 +50,12 @@ impl SyncClient {
     pub(super) fn retract_text(&mut self, record: &CrdtRecord) {
         if let (Some(key), CrdtRecord::Text { op, .. }) = (record_state_key(record), record) {
             self.doc.retract_text(key, op);
-            self.refused_text.push((key, op.op_ids()));
         }
     }
 
-    /// Takes the text operations that were refused since the last call. Whoever keeps an undo
-    /// history has to drop them from it ([`nativeview_crdt::text::TextHistory::forget`]).
-    pub fn take_refused_text(&mut self) -> Vec<(StateKey, IdSpan)> {
-        core::mem::take(&mut self.refused_text)
+    /// Takes the ids of the operations that were refused since the last call. Whoever keeps an undo
+    /// history has to drop them from it ([`nativeview_crdt::History::forget`]).
+    pub fn take_refused(&mut self) -> Vec<IdSpan> {
+        core::mem::take(&mut self.refused)
     }
 }

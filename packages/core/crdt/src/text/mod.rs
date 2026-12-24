@@ -78,11 +78,11 @@ pub use op::{
     DeleteSteps, IdSpan, TextBody, TextChange, TextFill, TextInsert, TextOp, TextReference,
     TextSide,
 };
-pub use passage::TextPassage;
+pub use passage::{PassageState, TextPassage};
 pub use take_back::TextDeletion;
 
 use crate::hlc::OpId;
-use crate::ranges::{IdSet, SeqRanges};
+use crate::ranges::SeqRanges;
 use hidden::HiddenText;
 use order::{IdKey, RunBody, RunIx, RunStore};
 use take_back::{DeleteEntry, MarkEntry, TakeBack};
@@ -90,6 +90,9 @@ use waiting::Waiting;
 
 /// Maximum operations that wait for something they refer to.
 pub const MAX_WAITING_OPS: usize = 4_096;
+/// Maximum statements of one peer about operations that have not arrived. An honest peer has none
+/// open unless its own frames overtook each other.
+pub const MAX_EARLY_STATEMENTS: usize = 64;
 /// Maximum bytes held by waiting operations: text, values, and id lists (8 MiB).
 pub const MAX_WAITING_BYTES: usize = 8 * 1024 * 1024;
 
@@ -147,8 +150,9 @@ pub struct TextSeq {
     marks: BTreeMap<IdKey, MarkEntry>,
     /// Every operation that takes deletes and marks back or lets them count again.
     taken_back: BTreeMap<IdKey, TakeBack>,
-    /// Operations somebody made a statement about before they arrived.
-    early: IdSet,
+    /// Statements about operations that have not arrived: by the peer whose operations they are and
+    /// the statement, what is missing.
+    early: BTreeMap<(u64, IdKey), Vec<IdSpan>>,
     /// Text of characters that are not visible.
     hidden: HiddenText,
     /// Characters the last operation made visible again.

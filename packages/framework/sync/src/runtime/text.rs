@@ -3,11 +3,11 @@
 use core::any::TypeId;
 use core::ops::Range;
 
-use nativeview_crdt::CrdtValue;
 use nativeview_crdt::text::{
-    AnchorBias, AnchorPosition, IdSpan, MarkKind, TextAnchor, TextDeletion, TextEdit, TextHistory,
-    TextMarkSpan, TextPassage, TextUndo,
+    AnchorBias, AnchorPosition, IdSpan, MarkKind, PassageState, TextAnchor, TextDeletion, TextEdit,
+    TextHistory, TextMarkSpan, TextPassage, TextUndo,
 };
+use nativeview_crdt::{CrdtValue, TextSeq};
 
 use super::{RoomHandle, RuntimeState, SyncRoomBackend};
 use crate::doc::{SyncedTextChange, TextCommand, TextRevision, TextUpdate, text_record};
@@ -27,6 +27,9 @@ impl SyncRoomBackend {
             Self::InProcess(ip) => {
                 let edit = ip.doc.edit_text(key, command, now_ms)?;
                 let record = edit.as_ref().map(|e| text_record(key, e.op.clone()));
+                if let Some(record) = &record {
+                    ip.doc.settle_text(record, u64::MAX);
+                }
                 ip.host_records.extend(record);
                 Ok(edit)
             }
@@ -92,12 +95,15 @@ impl TextEditor<'_> {
 
     fn apply(&mut self, command: &TextCommand<'_>) -> Result<(), SyncError> {
         if let Some(edit) = self.backend.edit_text(self.key, command, self.now_ms)? {
-            self.history.record(self.key, edit.undo, self.join);
+            self.history.record([edit.entry(self.key)], self.join);
             self.join = true;
         }
         Ok(())
     }
 }
+
+/// What reverts one edit, and the operations that made it.
+type Entry = ((StateKey, TextUndo), IdSpan);
 
 impl RoomHandle {
     /// Runs `edit` as one step of the undo history. With `join`, the step continues the previous
@@ -139,7 +145,7 @@ impl RoomHandle {
         &self,
         shift: impl FnOnce(
             &mut TextHistory<StateKey>,
-            &mut dyn FnMut(&StateKey, &TextUndo) -> Result<Option<TextEdit>, SyncError>,
+            &mut dyn FnMut(&(StateKey, TextUndo)) -> Result<Option<Entry>, SyncError>,
         ) -> Result<bool, SyncError>,
     ) -> Result<bool, SyncError> {
         self.commit(|st| {
@@ -149,8 +155,9 @@ impl RoomHandle {
                 text_history,
                 ..
             } = st;
-            shift(text_history, &mut |key, undo| {
-                backend.edit_text(*key, &TextCommand::Revert(undo), clock.now_ms())
+            shift(text_history, &mut |(key, undo)| {
+                let edit = backend.edit_text(*key, &TextCommand::Revert(undo), clock.now_ms())?;
+                Ok(edit.map(|edit| edit.entry(*key)))
             })
         })
     }
@@ -236,35 +243,34 @@ impl RoomHandle {
     }
 
     /// Describes the passage at a byte range as it is now, to find out later with
-    /// [`Self::is_text_current`] whether it still says the same.
+    /// [`Self::text_passage_state`] whether it still says the same.
     pub fn text_passage(
         &self,
         key: SyncTextKey,
         range: Range<usize>,
     ) -> Result<TextPassage, SyncError> {
-        self.0
-            .state
-            .with(|st| match st.backend.doc().read_text(key.state_key()) {
-                Some(text) => Ok(text.passage(range)?),
-                None => Ok(nativeview_crdt::TextSeq::new().passage(range)?),
-            })
+        self.with_text(key, |text| Ok(text.passage(range)?))
     }
 
-    /// Whether `passage` still has the same characters with the same formatting.
-    pub fn is_text_current(&self, key: SyncTextKey, passage: &TextPassage) -> bool {
-        self.0.state.with(|st| {
-            let text = st.backend.doc().read_text(key.state_key());
-            text.is_some_and(|t| t.is_current(passage))
-        })
+    /// Whether `passage` still says what it said.
+    pub fn text_passage_state(&self, key: SyncTextKey, passage: &TextPassage) -> PassageState {
+        self.with_text(key, |text| text.passage_state(passage))
     }
 
     /// Everything that is deleted in a text right now: who deleted it, and which characters.
     /// [`TextEditor::restore`] brings it back.
     pub fn text_deletions(&self, key: SyncTextKey) -> Vec<TextDeletion> {
-        self.0.state.with(|st| {
-            let text = st.backend.doc().read_text(key.state_key());
-            text.map_or_else(Vec::new, |t| t.deletions())
-        })
+        self.with_text(key, TextSeq::deletions)
+    }
+
+    /// Reads the text under `key`. One nobody has written to yet is empty.
+    fn with_text<R>(&self, key: SyncTextKey, read: impl FnOnce(&TextSeq) -> R) -> R {
+        self.0
+            .state
+            .with(|st| match st.backend.doc().read_text(key.state_key()) {
+                Some(text) => read(text),
+                None => read(&TextSeq::new()),
+            })
     }
 
     /// Describes a selection from `anchor` to `head` (equal for a caret) for presence metadata.

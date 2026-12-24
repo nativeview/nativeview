@@ -4,8 +4,9 @@
 mod common;
 
 use common::{BODY, Desk, ROOM};
+use nativeview_sync::text::IdSpan;
 use nativeview_sync::{
-    MemorySyncHub, PeerId, PeerRole, RoomConfig, RoomId, RoomPolicy, RoomStatus, SyncBody,
+    MemorySyncHub, OpId, PeerId, PeerRole, RoomConfig, RoomId, RoomPolicy, RoomStatus, SyncBody,
     SyncClient, SyncError, SyncFrame, SyncRejectReason, TextCommand, SYNC_FRAME_VERSION,
 };
 
@@ -54,6 +55,27 @@ fn a_refused_join_says_why_and_can_be_tried_again() {
     assert_eq!(client.status(), RoomStatus::Connected);
     assert!(client.join_refusal().is_none());
     assert_eq!(desk.room_text(), "draft");
+}
+
+/// A refusal of an earlier attempt can overtake the acknowledgement of the current one.
+#[test]
+fn a_connected_client_reports_no_refusal() {
+    let mut client = client(1, "key");
+    client.connect();
+    let late = SyncBody::SyncReject {
+        rejected: IdSpan::new(OpId::new(PeerId::new(1), 0), 1),
+        reason: SyncRejectReason::RoomFull,
+        detail: String::new(),
+    };
+    let handled = client.handle_sync_frame(SyncFrame::new(ROOM, late), 1);
+    handled.expect("handled");
+    assert_eq!(client.status(), RoomStatus::Refused);
+
+    let mut desk = Desk::with_policy(Key, 1);
+    let sid = desk.hub.add_client(client);
+    desk.pump();
+    assert_eq!(desk.client(sid).status(), RoomStatus::Connected);
+    assert!(desk.client(sid).join_refusal().is_none());
 }
 
 #[test]

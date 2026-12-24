@@ -161,8 +161,8 @@ impl Peer {
         (self.text.as_str().to_owned(), self.text.mark_spans())
     }
 
-    fn record(&mut self, undo: TextUndo) {
-        self.history.record((), undo, false);
+    fn record(&mut self, undo: TextUndo, ops: IdSpan) {
+        self.history.record([(((), undo), ops)], false);
         self.states.push(self.look());
     }
 
@@ -176,7 +176,7 @@ impl Peer {
 
     pub fn insert(&mut self, at: usize, text: &str, log: &mut Vec<TextOp>) {
         let insert = self.text.insert(at, text, self.next_id()).expect("insert");
-        self.record(insert.undo());
+        self.record(insert.undo(), insert.span);
         self.committed(insert.into_op(text), log);
     }
 
@@ -187,7 +187,7 @@ impl Peer {
             panic!("a delete is undone by taking it back");
         };
         assert_eq!(self.text.text_of(chars), expected);
-        self.record(delete.undo);
+        self.record(delete.undo, delete.op.op_ids());
         self.committed(delete.op, log);
     }
 
@@ -203,14 +203,14 @@ impl Peer {
             .text
             .mark(range, kind, value, self.next_id(), timestamp)
             .expect("mark");
-        self.record(edit.undo);
+        self.record(edit.undo, edit.op.op_ids());
         self.committed(edit.op, log);
     }
 
     pub fn undo(&mut self, redo: bool, log: &mut Vec<TextOp>) -> bool {
         let mut ops: Vec<TextOp> = Vec::new();
         let (text, mut next) = (&mut self.text, OpId::new(self.id, self.seq));
-        let revert = |_: &(), undo: &_| {
+        let revert = |((), undo): &((), TextUndo)| {
             let before = text.as_str().to_owned();
             let mut changes = Vec::new();
             let edit = text.revert(undo, next, &mut changes)?;
@@ -219,7 +219,7 @@ impl Peer {
                 next = OpId::new(next.peer, next.seq + u64::from(edit.op.op_ids().len));
                 ops.push(edit.op.clone());
             }
-            Ok::<_, nativeview_crdt::text::TextError>(edit)
+            Ok::<_, nativeview_crdt::text::TextError>(edit.map(|e| e.entry(())))
         };
         let acted = if redo {
             self.history.redo(revert)
@@ -240,7 +240,7 @@ impl Peer {
             .restore(chars, self.next_id(), &mut Vec::new())
             .expect("restore");
         if let Some(edit) = restored {
-            self.record(edit.undo);
+            self.record(edit.undo, edit.op.op_ids());
             self.committed(edit.op, log);
         }
     }

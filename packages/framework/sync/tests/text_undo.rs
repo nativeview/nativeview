@@ -5,11 +5,12 @@ mod common;
 
 use common::{BODY, Desk};
 use nativeview_sync::text::{
-    AnchorBias, DeleteSteps, IdSpan, MarkExpand, MarkKind, TextBody, TextHistory, TextOp, TextSide,
+    AnchorBias, DeleteSteps, IdSpan, MarkExpand, MarkKind, PassageState, TextBody, TextHistory,
+    TextOp, TextSide, TextUndo,
 };
 use nativeview_sync::{
-    CrdtRecord, CrdtValue, OpId, PeerId, PeerPrincipal, RoomPolicy, SessionId, StateKey, SyncDoc,
-    SyncRejectReason, TextCommand,
+    AllowAllPolicy, CrdtRecord, CrdtValue, OpId, PeerId, PeerPrincipal, RoomPolicy, SessionId,
+    StateKey, SyncDoc, SyncError, SyncRejectReason, TextCommand, VersionVector,
 };
 
 const COMMENT: MarkKind = MarkKind::new(5, MarkExpand::None);
@@ -47,19 +48,45 @@ fn insert(desk: &mut Desk<Owner>, sid: SessionId, at: usize, text: &str) {
     desk.pump();
 }
 
-/// Undoes the latest step the way a room handle does.
-fn undo(desk: &mut Desk<Owner>, sid: SessionId, history: &mut TextHistory) -> bool {
-    for (key, ids) in desk.client(sid).take_refused_text() {
-        assert_eq!(key, BODY);
-        history.forget(&(), ids);
+/// Records an edit the way a room handle does.
+fn record<P: RoomPolicy>(
+    desk: &mut Desk<P>,
+    sid: SessionId,
+    history: &mut TextHistory,
+    command: &TextCommand<'_>,
+) {
+    let edit = desk.edit_op(sid, command);
+    history.record(edit.map(|e| e.entry(())), false);
+}
+
+/// Undoes or redoes the latest step the way a room handle does.
+fn shift<P: RoomPolicy>(
+    desk: &mut Desk<P>,
+    sid: SessionId,
+    history: &mut TextHistory,
+    redo: bool,
+) -> bool {
+    for ids in desk.client(sid).take_refused() {
+        history.forget(ids);
     }
-    let now = desk.now;
-    let acted = history.undo(|(), undo| {
-        desk.client(sid)
-            .edit_text(BODY, &TextCommand::Revert(undo), now)
-    });
+    let revert = |((), undo): &((), TextUndo)| {
+        let edit = desk.edit_op(sid, &TextCommand::Revert(undo));
+        Ok::<_, SyncError>(edit.map(|e| e.entry(())))
+    };
+    let acted = if redo {
+        history.redo(revert)
+    } else {
+        history.undo(revert)
+    };
     desk.pump();
+    for ids in desk.client(sid).take_refused() {
+        history.forget(ids);
+    }
     acted.expect("undo")
+}
+
+fn undo<P: RoomPolicy>(desk: &mut Desk<P>, sid: SessionId, history: &mut TextHistory) -> bool {
+    shift(desk, sid, history, false)
 }
 
 #[test]
@@ -89,13 +116,9 @@ fn undo_after_a_refusal_does_not_reach_the_edit_before() {
         at: 10,
         text: " Mine.",
     };
-    history.record((), desk.edit(a, &mine).expect("undo"), false);
+    record(&mut desk, a, &mut history, &mine);
     desk.pump();
-    history.record(
-        (),
-        desk.edit(a, &TextCommand::Delete(0..10)).expect("undo"),
-        false,
-    );
+    record(&mut desk, a, &mut history, &TextCommand::Delete(0..10));
     // Undone before the answer is there: this step is the refused delete, and nothing else.
     let mut early = history.clone();
     assert!(undo(&mut desk, a, &mut early));
@@ -277,7 +300,7 @@ fn text_that_waited_and_then_shows_is_a_change_of_the_passage() {
         .expect("applied");
     assert_eq!(seen(&doc).0, "is not due");
     let seq = doc.read_text(BODY).expect("text");
-    assert!(!seq.is_current(&passage));
+    assert_eq!(seq.passage_state(&passage), PassageState::Changed);
 }
 
 /// An id the room has judged and that is no character never becomes one.
@@ -306,4 +329,203 @@ fn text_below_something_that_will_never_arrive_is_refused() {
     desk.send_raw(c, BODY, later).expect("handled");
     assert_eq!(desk.room_seq().waiting_ops(), 1);
     assert_eq!(desk.room_text(), "text");
+}
+
+/// Refuses whatever `rule` returns `true` for.
+struct Rule(fn(&TextOp) -> bool);
+
+impl RoomPolicy for Rule {
+    fn validate_record(
+        &self,
+        _: &PeerPrincipal,
+        record: &CrdtRecord,
+    ) -> Result<(), (SyncRejectReason, &'static str)> {
+        match record {
+            CrdtRecord::Text { op, .. } if self.0(op) => {
+                Err((SyncRejectReason::RateLimited, "not now"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+#[test]
+fn a_refused_undo_can_be_tried_again() {
+    let mut desk = Desk::with_policy(Rule(|op| matches!(op, TextOp::TakeBack { .. })), 1);
+    let a = desk.join(1);
+    let mut history = TextHistory::new();
+    let typed = TextCommand::Insert {
+        at: 0,
+        text: "word",
+    };
+    record(&mut desk, a, &mut history, &typed);
+    record(&mut desk, a, &mut history, &TextCommand::Delete(0..4));
+    desk.pump();
+    // The delete cannot be taken back here, so it stays the step to undo.
+    for _ in 0..3 {
+        assert!(undo(&mut desk, a, &mut history));
+        assert_eq!(
+            (desk.text(a), desk.room_text()),
+            (String::new(), String::new())
+        );
+        assert!(history.can_undo() && !history.can_redo());
+    }
+}
+
+#[test]
+fn undo_and_redo_decide_about_the_own_edit_whoever_brought_it_back() {
+    let mut desk = Desk::with_policy(AllowAllPolicy, 1);
+    let (a, b) = (desk.join(1), desk.join(2));
+    let mut history = TextHistory::new();
+    let typed = TextCommand::Insert {
+        at: 0,
+        text: "word",
+    };
+    record(&mut desk, a, &mut history, &typed);
+    desk.pump();
+    undo(&mut desk, a, &mut history);
+    let chars = desk.room_seq().deletions()[0].chars.clone();
+    desk.edit(b, &TextCommand::Restore(&chars));
+    desk.pump();
+    assert_eq!(desk.text(a), "word");
+    for expected in ["word", "", "word", ""] {
+        let redo = expected == "word";
+        assert!(shift(&mut desk, a, &mut history, redo));
+        assert_eq!(
+            (desk.text(a), desk.text(b)),
+            (expected.into(), expected.into())
+        );
+    }
+}
+
+#[test]
+fn redoing_a_delete_works_after_someone_else_restored_the_text() {
+    let mut desk = Desk::with_policy(AllowAllPolicy, 1);
+    let (a, b) = (desk.join(1), desk.join(2));
+    desk.insert(a, 0, "one two three");
+    desk.pump();
+    let mut history = TextHistory::new();
+    record(&mut desk, a, &mut history, &TextCommand::Delete(4..8));
+    desk.pump();
+    // Both at once: B restores half of it, A takes the delete back.
+    desk.edit(b, &TextCommand::Restore(&[span(1, 5, 2)]));
+    undo(&mut desk, a, &mut history);
+    assert_eq!(desk.text(a), "one two three");
+    for expected in ["one three", "one two three", "one three"] {
+        let redo = expected == "one three";
+        assert!(shift(&mut desk, a, &mut history, redo));
+        assert_eq!(
+            (desk.text(a), desk.text(b)),
+            (expected.into(), expected.into())
+        );
+    }
+}
+
+/// Undoing a restore withdraws it. Somebody else's restore of the same text still counts.
+#[test]
+fn undoing_a_restore_leaves_the_restore_of_others() {
+    let mut desk = Desk::with_policy(AllowAllPolicy, 1);
+    let (a, b, c) = (desk.join(1), desk.join(2), desk.join(3));
+    desk.insert(a, 0, "text");
+    desk.pump();
+    desk.edit(a, &TextCommand::Delete(0..4));
+    desk.pump();
+    let chars = [span(1, 1, 4)];
+    let mut history = TextHistory::new();
+    record(&mut desk, b, &mut history, &TextCommand::Restore(&chars));
+    let other = desk.edit(c, &TextCommand::Restore(&chars)).expect("undo");
+    desk.pump();
+    undo(&mut desk, b, &mut history);
+    assert_eq!(desk.room_text(), "text");
+    desk.edit(c, &TextCommand::Revert(&other));
+    desk.pump();
+    assert_eq!(desk.room_text(), "");
+}
+
+fn stored<P: RoomPolicy>(desk: &Desk<P>) -> usize {
+    let doc = desk.hub.room().doc();
+    let delta = doc.full_delta_since(&VersionVector::new());
+    delta.encode().expect("encode").len()
+}
+
+#[test]
+fn undoing_and_redoing_again_and_again_leaves_one_statement() {
+    let mut desk = Desk::with_policy(AllowAllPolicy, 1);
+    let (a, b) = (desk.join(1), desk.join(2));
+    desk.insert(a, 0, "a sentence");
+    let mut undo = desk.edit(a, &TextCommand::Delete(0..10)).expect("undo");
+    undo = desk.edit(a, &TextCommand::Revert(&undo)).expect("undo");
+    desk.pump();
+    let before = stored(&desk);
+    for i in 1..=501 {
+        undo = desk.edit(a, &TextCommand::Revert(&undo)).expect("undo");
+        if i % 50 == 1 {
+            desk.pump();
+        }
+    }
+    desk.pump();
+    assert!(stored(&desk) < before + 16, "{before} -> {}", stored(&desk));
+    let own = desk.client(a).doc().full_delta_since(&VersionVector::new());
+    assert!(own.records.len() < 8, "{}", own.records.len());
+    let late = desk.join(7);
+    for text in [
+        desk.text(a),
+        desk.text(b),
+        desk.text(late),
+        desk.room_text(),
+    ] {
+        assert_eq!(text, "");
+    }
+}
+
+/// The room accepts the undo and refuses the redo: what was said before counts again, so it must
+/// not have been dropped while the verdict was open.
+#[test]
+fn a_statement_stays_until_the_one_that_replaces_it_is_judged() {
+    let redo = |op: &TextOp| matches!(op, TextOp::TakeBack { taken: false, .. });
+    let mut desk = Desk::with_policy(Rule(redo), 1);
+    let (a, b) = (desk.join(1), desk.join(2));
+    desk.insert(a, 0, "stays");
+    desk.pump();
+    let undo = desk.edit(a, &TextCommand::Delete(0..5)).expect("undo");
+    let redo = desk.edit(a, &TextCommand::Revert(&undo)).expect("undo");
+    desk.edit(a, &TextCommand::Revert(&redo));
+    assert_eq!(desk.text(a), "");
+    desk.pump();
+    for text in [desk.text(a), desk.text(b), desk.room_text()] {
+        assert_eq!(text, "stays");
+    }
+}
+
+fn statement(seq: u64, target: IdSpan, chars: IdSpan) -> TextOp {
+    TextOp::TakeBack {
+        op: OpId::new(PeerId::new(1), seq),
+        taken: true,
+        targets: vec![target],
+        chars: vec![chars],
+        fill: Vec::new(),
+    }
+}
+
+#[test]
+fn a_peer_has_only_so_many_statements_open_about_what_never_came() {
+    let mut desk = Desk::with_policy(AllowAllPolicy, 1);
+    let (a, b) = (desk.join(1), desk.join(2));
+    desk.insert(a, 0, &"x".repeat(600));
+    desk.pump();
+    let limit = nativeview_sync::text::MAX_EARLY_STATEMENTS as u64;
+    for i in 0..limit + 5 {
+        let about = statement(2_000 + i, span(1, 601, 1), span(1, 1 + i, 1));
+        desk.send_raw(a, BODY, about).unwrap();
+    }
+    // Those the room took still count when the delete arrives.
+    let delete = TextOp::Delete {
+        op: OpId::new(PeerId::new(1), 601),
+        steps: DeleteSteps::Once,
+        spans: vec![span(1, 1, 600)],
+    };
+    desk.send_raw(a, BODY, delete).unwrap();
+    desk.pump();
+    assert_eq!(desk.room_text().len() as u64, limit);
+    assert_eq!(desk.text(b), desk.room_text());
 }

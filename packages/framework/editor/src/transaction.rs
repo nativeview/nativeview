@@ -2,10 +2,12 @@
 
 use std::collections::HashMap;
 
-use nativeview_crdt::text::TextUndo;
+use nativeview_crdt::text::{IdSpan, TextUndo};
+use nativeview_crdt::{OpIdShift, Undoable};
 use nativeview_sync::{CborSync, StateKey, SyncClient, SyncError, TextCommand};
 
 use crate::log::{Aspect, Behind, Change, Entry, Id, SegmentId, text_of_entry};
+use crate::steps::hiding;
 use crate::structure::{Block, Structure};
 
 /// What reverts one part of a user action.
@@ -34,8 +36,33 @@ impl StandsFor {
     }
 }
 
-/// The parts of one user action, first to last.
-pub(crate) type Step = Vec<Undo>;
+impl Undoable for Undo {
+    fn try_append(&mut self, next: &Self) -> bool {
+        match (self, next) {
+            (Self::Text(key, text), Self::Text(next_key, next)) => {
+                key == next_key && text.try_append(next)
+            }
+            _ => false,
+        }
+    }
+
+    fn forget(&mut self, ids: IdSpan) -> bool {
+        match self {
+            Self::Text(_, text) => text.forget(ids),
+            Self::Entry { entry, .. } => !ids.contains((*entry).into()),
+        }
+    }
+
+    fn renumber(&mut self, shift: &OpIdShift) {
+        match self {
+            Self::Text(_, text) => text.renumber(shift),
+            Self::Entry { .. } => {}
+        }
+    }
+}
+
+/// The parts of one user action, first to last, with the operations that made them.
+pub(crate) type Step = Vec<(Undo, IdSpan)>;
 
 pub(crate) struct Transaction<'a> {
     pub(crate) client: &'a mut SyncClient,
@@ -64,7 +91,8 @@ impl<'a> Transaction<'a> {
         command: &TextCommand<'_>,
     ) -> Result<(), SyncError> {
         if let Some(edit) = self.client.edit_text(key, command, self.now_ms)? {
-            self.step.push(Undo::Text(key, edit.undo));
+            let ids = edit.op.op_ids();
+            self.step.push((Undo::Text(key, edit.undo), ids));
         }
         Ok(())
     }
@@ -117,12 +145,13 @@ impl<'a> Transaction<'a> {
             (before, _) => before,
         };
         if let Some(restore) = restore {
-            self.step.push(Undo::Entry {
+            let undo = Undo::Entry {
                 aspect,
                 entry,
                 restore,
                 before: old_entry,
-            });
+            };
+            self.step.push((undo, IdSpan::new(entry.into(), 1)));
         }
         Ok(entry)
     }
@@ -134,12 +163,13 @@ impl<'a> Transaction<'a> {
         restore: Change,
     ) -> Result<(), SyncError> {
         let (entry, aspect) = self.write(change)?;
-        self.step.push(Undo::Entry {
+        let undo = Undo::Entry {
             aspect,
             entry,
             restore,
             before: None,
-        });
+        };
+        self.step.push((undo, IdSpan::new(entry.into(), 1)));
         Ok(())
     }
 
@@ -184,31 +214,42 @@ impl<'a> Transaction<'a> {
         self.structure = Structure::read(self.client.doc(), self.key);
     }
 
-    /// Reverts `step`. What reverts that again ends up in this transaction.
+    /// Reverts one part of a step. Returns what reverts that again.
     pub(crate) fn revert(
         &mut self,
-        step: Step,
+        undo: &Undo,
         stands_for: &mut StandsFor,
-    ) -> Result<(), SyncError> {
-        for undo in step.into_iter().rev() {
-            match undo {
-                Undo::Text(key, undo) => self.text(key, &TextCommand::Revert(&undo))?,
-                Undo::Entry {
-                    aspect,
-                    entry,
-                    restore,
-                    before,
-                } => {
-                    let latest = self.structure.latest.get(&aspect).map(|(id, _)| *id);
-                    if stands_for.resolve(latest) == stands_for.resolve(Some(entry)) {
-                        let back = self.push(restore)?;
-                        let before = stands_for.resolve(before);
-                        stands_for.0.insert(back, before);
+    ) -> Result<Step, SyncError> {
+        match undo {
+            Undo::Text(key, undo) => self.text(*key, &TextCommand::Revert(undo))?,
+            Undo::Entry {
+                aspect,
+                entry,
+                restore,
+                before,
+            } => {
+                let latest = self.structure.latest.get(aspect).map(|(id, _)| *id);
+                if stands_for.resolve(latest) == stands_for.resolve(Some(*entry)) {
+                    // Undoing a new block removes all of it, also what a split that was undone
+                    // since has left as a part of its own.
+                    let mut rest = Vec::new();
+                    if let (Change::Hide { segment, .. }, None) = (restore, before) {
                         self.refresh();
+                        if let Some(block) = self.block(*segment) {
+                            rest = hiding(self.client.doc(), core::slice::from_ref(block));
+                            rest.retain(|hide| hide.aspect(*segment) != *aspect);
+                        }
                     }
+                    let back = self.push(restore.clone())?;
+                    for hide in rest {
+                        self.push(hide)?;
+                    }
+                    let before = stands_for.resolve(*before);
+                    stands_for.0.insert(back, before);
+                    self.refresh();
                 }
             }
         }
-        Ok(())
+        Ok(core::mem::take(&mut self.step))
     }
 }

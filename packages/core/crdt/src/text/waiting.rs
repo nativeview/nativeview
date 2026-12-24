@@ -5,7 +5,7 @@ use super::order::key;
 use super::{
     MAX_WAITING_BYTES, MAX_WAITING_OPS, TextApply, TextChange, TextError, TextOp, TextSeq, id_add,
 };
-use crate::hlc::OpId;
+use crate::hlc::{OpId, PeerId};
 use crate::ranges::IdSet;
 
 /// How far the references of an operation are known: index of the reference and sequence number in
@@ -56,6 +56,22 @@ impl TextSeq {
     pub(super) fn known_parts(&self, reference: TextReference) -> Vec<IdSpan> {
         let ids = reference.ids();
         let end = ids.id.seq + u64::from(ids.len);
+        if let TextReference::Ops(_) = reference {
+            // One walk over the log: a statement can be about any number of operations.
+            let mut known: IdSet = self
+                .deletes_in(ids)
+                .map(|(first, skip, take, entry)| {
+                    IdSpan::new(id_add(first, skip), take.min(entry.ops() - skip))
+                })
+                .collect();
+            let single = key(ids.id)..(ids.id.peer.0, end);
+            let marks = self.marks.range(single.clone()).map(|(&at, _)| at);
+            let statements = self.taken_back.range(single).map(|(&at, _)| at);
+            for (peer, seq) in marks.chain(statements) {
+                known.insert(IdSpan::new(OpId::new(PeerId(peer), seq), 1));
+            }
+            return known.within(ids).collect();
+        }
         let mut out = Vec::new();
         let mut at = ids.id.seq;
         while at < end {

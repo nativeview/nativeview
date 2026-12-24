@@ -294,6 +294,17 @@ impl SyncDoc {
         version
     }
 
+    /// The room has judged the own text record `rec` and everything up to the number `through`
+    /// ([`TextSeq::settle`]).
+    pub(crate) fn settle_text(&mut self, rec: &CrdtRecord, through: u64) {
+        if let CrdtRecord::Text { op, .. } = rec
+            && let Some(key) = record_state_key(rec)
+            && let Some((_, text)) = self.text_slot_mut(key)
+        {
+            text.seq.settle(op.op_ids().id, through);
+        }
+    }
+
     /// Characters in `missing` that operations in some text wait for.
     pub(crate) fn awaited_text(&self, missing: IdSpan) -> Vec<(StateKey, Vec<IdSpan>)> {
         let texts = self.meta.iter().zip(&self.payloads);
