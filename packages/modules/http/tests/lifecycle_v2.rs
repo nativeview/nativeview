@@ -12,16 +12,15 @@ use std::time::{Duration, Instant};
 
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
-    CookieJar, DirectHttpEngine, DownloadRequest, HttpBodySource, HttpCacheConfig, HttpCachePolicy,
-    HttpClient, HttpClientConfig, HttpConflictPolicy, HttpCookieConfig, HttpCookieMode, HttpError,
-    HttpHeader, HttpHybrid, HttpMethod, HttpRequest, HttpTransferMode, HttpTransferState,
-    ResumeToken, ResumeTransferRequest, SsrfPolicy, UploadRequest, default_session_config,
-    parse_url,
+    CookieJar, DirectHttpEngine, HttpBodySource, HttpCacheConfig, HttpCachePolicy, HttpClient,
+    HttpClientConfig, HttpCookieConfig, HttpCookieMode, HttpError, HttpHeader, HttpHybrid,
+    HttpMethod, HttpRequest, HttpTransferMode, HttpTransferState, ResumeToken, SsrfPolicy,
+    UploadRequest, default_session_config, parse_url,
 };
 use nativeview_test_support::loader_common::TempDirGuard;
 
 mod support;
-use support::{EventSinkGuard, serve};
+use support::{EventSinkGuard, download_request, resume_request, serve};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -41,35 +40,6 @@ fn short_default_client() -> HttpClient {
         default_timeout: Duration::from_millis(250),
         ..HttpClientConfig::default()
     })
-}
-
-fn download_request(id: &str, url: String, dest: &std::path::Path) -> DownloadRequest {
-    DownloadRequest {
-        transfer_id: Some(id.into()),
-        url,
-        method: HttpMethod::Get,
-        headers: Vec::new(),
-        dest_path: dest.to_string_lossy().into_owned(),
-        conflict_policy: HttpConflictPolicy::Overwrite,
-        expected_sha256: None,
-        mode: HttpTransferMode::Foreground,
-        constraints: None,
-        timeout_ms: 0,
-    }
-}
-
-fn resume_request(id: &str, resume_token: Vec<u8>) -> ResumeTransferRequest {
-    ResumeTransferRequest {
-        transfer_id: Some(id.into()),
-        resume_token,
-        dest_path: None,
-        conflict_policy: HttpConflictPolicy::Overwrite,
-        expected_sha256: None,
-        headers: Vec::new(),
-        mode: HttpTransferMode::Foreground,
-        constraints: None,
-        timeout_ms: 0,
-    }
 }
 
 fn pause(engine: &mut DirectHttpEngine, id: &str) -> Option<Vec<u8>> {
@@ -292,44 +262,6 @@ fn a_partial_file_has_one_owner() {
 }
 
 #[test]
-fn resuming_a_changed_file_fails_and_weak_etags_are_not_used_as_validators() {
-    let sink = EventSinkGuard::install();
-    let base = serve(|head, s| {
-        assert!(!head.contains("W/"), "{head}");
-        let _ = s.write_all(
-            b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-19/20\r\nContent-Length: 15\r\nConnection: close\r\n\r\n",
-        );
-    });
-    let tmp = TempDirGuard::new("http-v2-changed");
-    let partial = tmp.path().join("changed.part");
-    std::fs::write(&partial, b"hello").unwrap();
-    let token = ResumeToken {
-        url: base,
-        etag: Some("W/\"weak\"".into()),
-        last_modified: None,
-        bytes_written: 5,
-        temp_path: partial.to_string_lossy().into_owned(),
-        dest_path: tmp
-            .path()
-            .join("changed.bin")
-            .to_string_lossy()
-            .into_owned(),
-        total_bytes: Some(15),
-    };
-    let mut engine =
-        DirectHttpEngine::with_client(HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback));
-    engine
-        .resume_transfer(0, resume_request("changed", token.encode_cbor().unwrap()))
-        .unwrap();
-    let failed = sink
-        .capture
-        .wait_state("changed", HttpTransferState::Failed, WAIT)
-        .unwrap();
-    assert!(failed.error_message.unwrap().contains("total 20"));
-    assert!(!partial.exists());
-}
-
-#[test]
 fn a_redirected_response_is_not_cached_under_the_original_url() {
     let hits = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&hits);
@@ -403,40 +335,6 @@ fn sessions_refuse_options_they_cannot_honour() {
         assert_eq!(engine.create_session(config), Err(NvModStatus::Unsupported));
     }
     assert!(engine.create_session(default_session_config()).is_ok());
-}
-
-#[test]
-fn a_range_response_that_stops_short_never_completes_the_file() {
-    let sink = EventSinkGuard::install();
-    let base = serve(|_, s| {
-        let _ = s.write_all(
-            b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-9/100\r\nContent-Length: 5\r\nConnection: close\r\n\r\n56789",
-        );
-    });
-    let tmp = TempDirGuard::new("http-v2-capped");
-    let partial = tmp.path().join("capped.part");
-    std::fs::write(&partial, b"01234").unwrap();
-    let dest = tmp.path().join("capped.bin");
-    let token = ResumeToken {
-        url: base,
-        etag: Some("\"v1\"".into()),
-        last_modified: None,
-        bytes_written: 5,
-        temp_path: partial.to_string_lossy().into_owned(),
-        dest_path: dest.to_string_lossy().into_owned(),
-        total_bytes: Some(100),
-    };
-    let mut engine =
-        DirectHttpEngine::with_client(HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback));
-    engine
-        .resume_transfer(0, resume_request("capped", token.encode_cbor().unwrap()))
-        .unwrap();
-    let failed = sink
-        .capture
-        .wait_state("capped", HttpTransferState::Failed, WAIT)
-        .unwrap();
-    assert!(failed.error_message.unwrap().contains("10 of 100"));
-    assert!(!dest.exists());
 }
 
 #[test]

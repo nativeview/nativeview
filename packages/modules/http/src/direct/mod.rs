@@ -26,9 +26,7 @@ use crate::policy::{DEFAULT_MAX_INFLIGHT, DEFAULT_WORKER_THREADS};
 use crate::session::SessionRegistry;
 use crate::spec::wire::WireHttpClient;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::spec::{
-    HttpCookie, HttpSessionConfig,
-};
+use crate::spec::{HttpCookie, HttpSessionConfig};
 use crate::spec::{HttpRequest, HttpResponse};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::streaming::StreamManager;
@@ -343,9 +341,11 @@ impl DirectHttpEngine {
     pub(super) fn close_session_impl(&self, session_id: u64) -> Result<(), NvModStatus> {
         // Validate and remove the session first so `session_id == 0` / unknown IDs fail with
         // zero side effects and no concurrent caller can enqueue new work on a closing session.
-        self.inner.sessions.close_session(session_id)?;
+        let session = self.inner.sessions.close_session(session_id)?;
         self.inner.streams.cancel_session(session_id);
-        self.inner.transfers.cancel_session(session_id);
+        self.inner
+            .transfers
+            .close_session(session_id, session.journal.as_deref());
         let mut drained = Vec::new();
         {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());

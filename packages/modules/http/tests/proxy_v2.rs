@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use nativeview_http::{
-    HttpClient, HttpClientConfig, HttpError, HttpProxyConfig, HttpRequest, SsrfPolicy,
+    HttpClient, HttpClientConfig, HttpError, HttpHeader, HttpProxyConfig, HttpRequest, SsrfPolicy,
 };
 
 mod support;
@@ -200,7 +200,8 @@ fn https_is_tunnelled_and_verified_against_the_target() {
                 .unwrap();
             return;
         }
-        s.write_all(b"HTTP/1.1 200 Connection established\r\nVia: test\r\n\r\n")
+        // Only an entirely empty line ends the head.
+        s.write_all(b"HTTP/1.1 200 Connection established\r\n  \r\nVia: test\r\n\r\n")
             .unwrap();
         let conn = rustls::ServerConnection::new(Arc::clone(&server_cfg)).unwrap();
         let mut tls = rustls::StreamOwned::new(conn, s);
@@ -236,4 +237,32 @@ fn https_is_tunnelled_and_verified_against_the_target() {
         .send(&HttpRequest::get("https://denied.example.test/"))
         .unwrap_err();
     assert!(err.to_string().contains("HTTP 407"), "{err}");
+}
+
+#[test]
+fn only_a_forwarding_proxy_sees_the_callers_proxy_credentials() {
+    let (addr, seen) = proxy(|s, report| {
+        report(read_http_req_head(s).unwrap());
+        s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+    });
+    let request = |url: String| {
+        let mut req = HttpRequest::get(url);
+        req.headers.push(HttpHeader {
+            name: "Proxy-Authorization".into(),
+            value: "Basic own".into(),
+        });
+        req
+    };
+    let sent = |proxy: HttpProxyConfig, url: &str| {
+        client(proxy).send(&request(url.to_owned())).unwrap();
+        let head = seen.recv().unwrap();
+        head.matches("Proxy-Authorization: ").count() + 10 * head.matches("Basic own").count()
+    };
+    let origin = format!("http://{addr}/");
+    let target = "http://api.example.test/";
+    let via = |user| manual(format!("http://{addr}"), user, &[]);
+    assert_eq!(sent(HttpProxyConfig::Direct, &origin), 0, "origin server");
+    assert_eq!(sent(via(None), target), 11, "the caller's own");
+    assert_eq!(sent(via(Some("user")), target), 1, "the configured ones");
 }

@@ -135,6 +135,12 @@ pub(crate) fn encode_request_head(
     }
 
     for h in params.headers {
+        // Only a forwarding proxy may see this one, and configured credentials come first.
+        if h.name.eq_ignore_ascii_case("proxy-authorization")
+            && forwarded.is_none_or(|proxy| proxy.credentials.is_some())
+        {
+            continue;
+        }
         // Never allow callers to smuggle conflicting Host / Connection / Transfer-Encoding / Content-Length headers.
         if h.name.eq_ignore_ascii_case("host")
             || h.name.eq_ignore_ascii_case("connection")

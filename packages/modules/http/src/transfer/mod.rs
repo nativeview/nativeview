@@ -4,6 +4,7 @@
 
 mod active;
 mod journal;
+mod restore;
 pub mod resume;
 mod worker;
 
@@ -24,7 +25,7 @@ use crate::spec::{
     UploadRequest, push_http_transfer_state,
 };
 
-use active::{ActiveTransfer, JournalSlot};
+use active::{ActiveTransfer, JournalSlot, is_finished};
 use journal::{Job, Record};
 pub(crate) use journal::{Journal, default_state_root};
 pub use resume::ResumeToken;
@@ -50,6 +51,17 @@ impl Owner {
             HttpTransferMode::Background(_) => self.journal.clone(),
         }
     }
+}
+
+/// How a download came about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    New,
+    Resumed,
+    /// Read from the journal. `received`: only the move to the destination may be missing.
+    Restored {
+        received: bool,
+    },
 }
 
 /// Validates scheduling options and returns how long to wait before starting. Restrictions this
@@ -146,7 +158,7 @@ impl TransferManager {
             dest_path: req.dest_path.clone(),
             total_bytes: None,
         };
-        self.run_download(owner, id, req, token, false)
+        self.run_download(owner, id, req, token, Origin::New)
     }
 
     pub(crate) fn resume_transfer(
@@ -160,15 +172,11 @@ impl TransferManager {
             token.dest_path = dest;
         }
         let id = self.alloc_transfer_id(req.transfer_id, "dl");
-        let mut headers = req.headers;
-        headers.retain(|h| {
-            !h.name.eq_ignore_ascii_case("range") && !h.name.eq_ignore_ascii_case("if-range")
-        });
         let request = DownloadRequest {
             transfer_id: Some(id.clone()),
             url: token.url.clone(),
             method: HttpMethod::Get,
-            headers,
+            headers: req.headers,
             dest_path: token.dest_path.clone(),
             conflict_policy: req.conflict_policy,
             expected_sha256: req.expected_sha256,
@@ -176,17 +184,21 @@ impl TransferManager {
             constraints: req.constraints,
             timeout_ms: req.timeout_ms,
         };
-        self.run_download(owner, id, request, token, true)
+        self.run_download(owner, id, request, token, Origin::Resumed)
     }
 
     fn run_download(
         &self,
         owner: Owner,
         transfer_id: String,
-        req: DownloadRequest,
+        mut req: DownloadRequest,
         mut token: ResumeToken,
-        resumed: bool,
+        origin: Origin,
     ) -> Result<String, NvModStatus> {
+        // The engine decides where to continue.
+        req.headers.retain(|h| {
+            !h.name.eq_ignore_ascii_case("range") && !h.name.eq_ignore_ascii_case("if-range")
+        });
         if req
             .expected_sha256
             .as_ref()
@@ -194,7 +206,9 @@ impl TransferManager {
         {
             return Err(NvModStatus::InvalidArg);
         }
-        if req.conflict_policy == HttpConflictPolicy::FailIfExists
+        let received = matches!(origin, Origin::Restored { received: true });
+        if !received
+            && req.conflict_policy == HttpConflictPolicy::FailIfExists
             && Path::new(&token.dest_path).exists()
         {
             return Err(NvModStatus::InvalidArg);
@@ -220,6 +234,7 @@ impl TransferManager {
             conflict_policy: req.conflict_policy,
             expected_sha256: req.expected_sha256.clone(),
             timeout_ms: req.timeout_ms,
+            received,
         };
         let entry = self.new_entry(
             info,
@@ -227,11 +242,15 @@ impl TransferManager {
             owner.journal_for(&req.mode),
             || Job::Download(req),
         )?;
-        if entry.is_background() {
+        if let Some(slot) = &entry.journal {
+            slot.record
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .received = received;
             *entry.resume_token.lock().unwrap_or_else(|e| e.into_inner()) =
                 token.encode_cbor().ok();
         }
-        self.register_transfer(&entry, resumed)?;
+        self.register_transfer(&entry, origin != Origin::New)?;
         let client = owner.client;
         self.spawn(transfer_id, entry, begin, move |entry, report| {
             download(&client, entry, &plan, token, report)
@@ -268,120 +287,6 @@ impl TransferManager {
         self.spawn(transfer_id, entry, begin, move |entry, report| {
             upload(&client, entry, req, report)
         })
-    }
-
-    /// Continues the transfers recorded by an earlier run of the application.
-    pub(crate) fn restore(&self, owner: &Owner) {
-        let Some(journal) = &owner.journal else {
-            return;
-        };
-        for record in journal.load() {
-            let Some(job) = record.job() else {
-                // Written by an incompatible version; nothing can continue it.
-                journal.remove(&record.transfer_id);
-                continue;
-            };
-            let id = record.transfer_id.clone();
-            let token = record
-                .resume_token
-                .as_deref()
-                .and_then(|t| ResumeToken::decode_cbor(t).ok());
-            let queued = record.state() == HttpTransferState::Queued;
-            match (job, token) {
-                (Job::Download(req), Some(token)) if queued => {
-                    let failed = self.restored_info(owner, &record, &Job::Download(req.clone()));
-                    if let Err(status) = self.run_download(owner.clone(), id, req, token, true) {
-                        self.restore_settled(journal, record, failed, Some(status));
-                    }
-                }
-                (Job::Upload(req), _) if queued && is_repeatable(req.method) => {
-                    let failed = self.restored_info(owner, &record, &Job::Upload(req.clone()));
-                    let req = UploadRequest {
-                        transfer_id: Some(id),
-                        ..req
-                    };
-                    if let Err(status) = self.start_upload(owner.clone(), req) {
-                        self.restore_settled(journal, record, failed, Some(status));
-                    }
-                }
-                (job, _) => {
-                    let info = self.restored_info(owner, &record, &job);
-                    self.restore_settled(journal, record, info, None);
-                }
-            }
-        }
-    }
-
-    fn restored_info(&self, owner: &Owner, record: &Record, job: &Job) -> TransferInfo {
-        let (url, dest_path) = match job {
-            Job::Download(req) => (req.url.clone(), Some(req.dest_path.clone())),
-            Job::Upload(req) => (req.url.clone(), None),
-        };
-        TransferInfo {
-            transfer_id: record.transfer_id.clone(),
-            session_id: owner.session_id,
-            url,
-            is_upload: matches!(job, Job::Upload(_)),
-            state: record.state(),
-            bytes_transferred: record.bytes_transferred,
-            total_bytes: record.total_bytes,
-            dest_path,
-            status_code: record.status_code,
-            error_message: record.error_message.clone(),
-        }
-    }
-
-    /// Lists a transfer that needs no worker: finished, paused, or impossible to continue.
-    fn restore_settled(
-        &self,
-        journal: &Arc<Journal>,
-        record: Record,
-        mut info: TransferInfo,
-        failure: Option<NvModStatus>,
-    ) {
-        if info.state == HttpTransferState::Queued {
-            info.state = HttpTransferState::Failed;
-            info.error_message = Some(match failure {
-                Some(status) => format!("could not continue after a restart: {status:?}"),
-                None => "interrupted; repeating the request could apply it twice".to_owned(),
-            });
-        }
-        let temp_path = record
-            .resume_token
-            .as_deref()
-            .filter(|_| info.state == HttpTransferState::Paused)
-            .and_then(|t| ResumeToken::decode_cbor(t).ok())
-            .map(|t| PathBuf::from(t.temp_path));
-        let token = record.resume_token.clone();
-        let entry = self.build_entry(
-            info,
-            temp_path,
-            Some(JournalSlot {
-                journal: Arc::clone(journal),
-                record: Mutex::new(record),
-            }),
-        );
-        *entry.resume_token.lock().unwrap_or_else(|e| e.into_inner()) = token;
-        *entry.settled.lock().unwrap_or_else(|e| e.into_inner()) = true;
-        entry.record();
-        let id = entry.info().transfer_id.clone();
-        self.lock_transfers().entry(id).or_insert(entry);
-    }
-
-    /// Forgets the finished transfers of a background session once the app has taken note of them.
-    pub(crate) fn acknowledge(&self, session_id: u64) {
-        self.lock_transfers().retain(|id, entry| {
-            let info = entry.info();
-            let finished = matches!(
-                info.state,
-                HttpTransferState::Completed | HttpTransferState::Failed
-            );
-            let forget = info.session_id == session_id && finished;
-            if forget && let Some(slot) = &entry.journal {
-                slot.journal.remove(id);
-            }
-            !forget
-        });
     }
 
     fn new_entry(
@@ -437,6 +342,7 @@ impl TransferManager {
         if spawned.is_err() {
             // The partial file, if any, stays on disk: the caller still holds its token.
             self.lock_transfers().remove(&transfer_id);
+            forget(&transfer_id, &entry);
             return Err(NvModStatus::InternalError);
         }
         Ok(transfer_id)
@@ -501,11 +407,11 @@ impl TransferManager {
                 owner.and_then(|(id, _)| Some((id.clone(), map.remove(&id)?)))
             {
                 previous.take_temp_path();
-                if let Some(slot) = &previous.journal {
-                    slot.journal.remove(&id);
-                }
+                forget(&id, &previous);
             }
-            map.insert(transfer_id.clone(), Arc::clone(entry));
+            if let Some(finished) = map.insert(transfer_id.clone(), Arc::clone(entry)) {
+                forget(&transfer_id, &finished);
+            }
         }
 
         let _ = push_http_transfer_state(TransferStateEvent {
@@ -555,12 +461,30 @@ impl TransferManager {
             .collect()
     }
 
-    pub(crate) fn cancel_session(&self, session_id: u64) {
-        for entry in self.snapshot() {
-            let owned = entry.info().session_id == session_id;
-            if owned {
-                entry.cancel_now();
+    /// Cancels what a session was transferring. Results of a background session that nobody has
+    /// acknowledged stay in its journal, which can be opened again at once.
+    pub(crate) fn close_session(&self, session_id: u64, journal: Option<&Journal>) {
+        let mut owned = Vec::new();
+        self.lock_transfers().retain(|_, entry| {
+            let keep = entry.info().session_id != session_id;
+            if !keep {
+                owned.push(Arc::clone(entry));
             }
+            keep
+        });
+        let mut unfinished = Vec::new();
+        for entry in owned {
+            let (id, finished) = {
+                let info = entry.info();
+                (info.transfer_id.clone(), is_finished(info.state))
+            };
+            if !finished {
+                entry.cancel_now();
+                unfinished.push(id);
+            }
+        }
+        if let Some(journal) = journal {
+            journal.close(unfinished.iter().map(String::as_str));
         }
     }
 
@@ -579,29 +503,33 @@ impl TransferManager {
         let deadline = Instant::now() + Duration::from_secs(2);
         for entry in entries.iter().filter(|e| e.is_background()) {
             entry.wait_settled(deadline);
+            if let Some(slot) = &entry.journal {
+                slot.journal.close(std::iter::empty());
+            }
         }
+    }
+}
+
+/// Removes the persistent record of a transfer that is no longer tracked.
+fn forget(transfer_id: &str, entry: &ActiveTransfer) {
+    if let Some(slot) = &entry.journal {
+        slot.journal.remove(transfer_id);
     }
 }
 
 fn prune_finished_transfers(map: &mut HashMap<String, Arc<ActiveTransfer>>, target_len: usize) {
     let mut finished: Vec<(String, u64)> = map
         .iter()
-        .filter_map(|(k, v)| {
-            let st = v.info().state;
-            matches!(
-                st,
-                HttpTransferState::Completed
-                    | HttpTransferState::Failed
-                    | HttpTransferState::Cancelled
-            )
-            .then(|| (k.clone(), v.created_seq))
-        })
+        .filter(|(_, entry)| is_finished(entry.info().state))
+        .map(|(id, entry)| (id.clone(), entry.created_seq))
         .collect();
     finished.sort_by_key(|(_, seq)| *seq);
     for (k, _) in finished {
         if map.len() <= target_len {
             break;
         }
-        map.remove(&k);
+        if let Some(entry) = map.remove(&k) {
+            forget(&k, &entry);
+        }
     }
 }

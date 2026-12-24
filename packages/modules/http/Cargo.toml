@@ -50,6 +50,7 @@ sha2 = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 brotli-decompressor = { workspace = true }
 flate2 = { workspace = true }
+psl = { workspace = true }
 rustls = { workspace = true, optional = true }
 
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))'.dependencies]

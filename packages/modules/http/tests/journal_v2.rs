@@ -13,9 +13,9 @@ use std::time::Duration;
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
     BackgroundTransferOptions, DirectHttpEngine, DownloadRequest, HttpBodySource, HttpClient,
-    HttpConflictPolicy, HttpHybrid, HttpMethod, HttpNetworkConstraints, HttpSessionConfig,
-    HttpSsrfPolicy, HttpTransferMode, HttpTransferState, ResumeTransferRequest, SsrfPolicy,
-    TransferInfo, UploadRequest, default_session_config,
+    HttpConflictPolicy, HttpHeader, HttpHybrid, HttpMethod, HttpNetworkConstraints,
+    HttpSessionConfig, HttpSsrfPolicy, HttpTransferMode, HttpTransferState, ResumeTransferRequest,
+    SsrfPolicy, TransferInfo, UploadRequest, default_session_config,
 };
 use nativeview_test_support::loader_common::TempDirGuard;
 
@@ -434,4 +434,110 @@ fn journals_are_private_exclusive_and_refuse_what_they_cannot_keep() {
 
     engine.close_session(session).unwrap();
     assert!(engine.create_session(config()).is_ok());
+}
+
+#[test]
+fn a_closed_session_releases_its_journal_and_keeps_only_finished_results() {
+    let sink = EventSinkGuard::install();
+    let url = serve(slow_then_fast(Arc::default()));
+    let quick = serve(|_, s| {
+        let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    });
+    let tmp = TempDirGuard::new("http-v2-journal-close");
+    let (state, out) = (tmp.path().join("state"), tmp.path().join("out"));
+    let (mut engine, session) = launch(&state);
+    let mut secret = download(&quick, &out.join("done"));
+    secret.headers.push(HttpHeader {
+        name: "Authorization".into(),
+        value: "Bearer secret-token".into(),
+    });
+    let done = engine.start_download(session, secret).unwrap();
+    assert!(
+        sink.capture
+            .wait_state(&done, HttpTransferState::Completed, WAIT)
+            .is_some()
+    );
+    let running = engine
+        .start_download(session, download(&url, &out.join("running")))
+        .unwrap();
+    received(&sink, &running, 1);
+    engine.close_session(session).unwrap();
+
+    let session = engine.create_session(config()).unwrap();
+    let listed = only(&mut engine, session);
+    assert_eq!(
+        (listed.transfer_id, listed.state),
+        (done, HttpTransferState::Completed)
+    );
+    assert!(
+        sink.capture
+            .wait_state(&running, HttpTransferState::Cancelled, WAIT)
+            .is_some()
+    );
+    let journal = std::fs::read_dir(&state).unwrap().next().unwrap().unwrap();
+    for file in std::fs::read_dir(journal.path()).unwrap().flatten() {
+        let content = std::fs::read(file.path()).unwrap();
+        assert!(
+            !content.windows(12).any(|w| w == b"secret-token"),
+            "a finished transfer keeps no credentials"
+        );
+        #[cfg(unix)]
+        if file.path().extension().is_some_and(|x| x == "transfer") {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+    engine.ack_background_session("com.example/sync").unwrap();
+    assert_eq!(
+        std::fs::read_dir(journal.path())
+            .unwrap()
+            .flatten()
+            .filter(|f| f.path().extension().is_some_and(|x| x == "transfer"))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn a_repeatable_background_upload_outlasts_a_lost_connection() {
+    let sink = EventSinkGuard::install();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&attempts);
+    let url = serve(move |head, s| {
+        // The first connection of each kind breaks before an answer.
+        let first = seen.fetch_add(1, Ordering::SeqCst) == 0;
+        if !first && head.starts_with("PUT") {
+            let mut body = [0u8; 4];
+            let _ = std::io::Read::read_exact(s, &mut body);
+            assert_eq!(&body, b"data");
+            let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+        }
+    });
+    let tmp = TempDirGuard::new("http-v2-upload-outage");
+    let (mut engine, session) = launch(tmp.path());
+    let start = |engine: &mut DirectHttpEngine, method| {
+        let mut req = upload(&url, method);
+        req.body = HttpBodySource::Bytes(b"data".to_vec());
+        engine.start_upload(session, req).unwrap()
+    };
+    let put = start(&mut engine, HttpMethod::Put);
+    assert!(
+        sink.capture
+            .wait_state(&put, HttpTransferState::WaitingForConnectivity, WAIT)
+            .is_some()
+    );
+    assert!(
+        sink.capture
+            .wait_state(&put, HttpTransferState::Completed, WAIT)
+            .is_some()
+    );
+    // A POST may have been applied before the connection broke, so it is not repeated.
+    attempts.store(0, Ordering::SeqCst);
+    let post = start(&mut engine, HttpMethod::Post);
+    assert!(
+        sink.capture
+            .wait_state(&post, HttpTransferState::Failed, WAIT)
+            .is_some()
+    );
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }

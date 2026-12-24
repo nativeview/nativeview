@@ -14,6 +14,13 @@ use super::journal::{Journal, Record};
 use super::resume::ResumeToken;
 use super::worker::{Report, Stop};
 
+pub(super) fn is_finished(state: HttpTransferState) -> bool {
+    matches!(
+        state,
+        HttpTransferState::Completed | HttpTransferState::Failed | HttpTransferState::Cancelled
+    )
+}
+
 /// One tracked transfer, shared by its worker and the callers controlling it.
 pub(super) struct ActiveTransfer {
     pub(super) info: Mutex<TransferInfo>,
@@ -70,8 +77,10 @@ impl ActiveTransfer {
     /// Publishes how the worker ended and releases anyone waiting for it.
     pub(super) fn conclude(&self, result: Result<(), Stop>, report: Report) {
         let cancelled = self.cancel_requested.load(Ordering::Acquire);
-        let suspended =
-            self.is_background() && self.suspend_requested.load(Ordering::Acquire) && !cancelled;
+        let suspended = self.is_background()
+            && self.suspend_requested.load(Ordering::Acquire)
+            && !self.pause_requested.load(Ordering::Acquire)
+            && !cancelled;
         match result {
             Err(Stop::Interrupted(token)) if suspended => {
                 if let Some(token) = token {
@@ -104,9 +113,10 @@ impl ActiveTransfer {
         }
         *self.settled.lock().unwrap_or_else(|e| e.into_inner()) = true;
         self.cv.notify_all();
-        // A cancel that arrived while the pause was being published left the cleanup to us.
+        // A cancel that arrived while a pause or suspension was being published left the cleanup
+        // to us.
         if self.cancel_requested.load(Ordering::Acquire) {
-            self.discard_paused();
+            self.discard_unfinished();
         }
     }
 
@@ -137,6 +147,19 @@ impl ActiveTransfer {
         {
             *self.resume_token.lock().unwrap_or_else(|e| e.into_inner()) = Some(encoded);
             self.record();
+        }
+    }
+
+    /// Records that only the move to the destination is left, so that a run interrupted there does
+    /// not mistake its own finished file for somebody else's.
+    pub(super) fn mark_received(&self, token: &ResumeToken) {
+        if let Some(slot) = &self.journal {
+            slot.record
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .received = true;
+            self.checkpoint(token);
+            slot.journal.sync();
         }
     }
 
@@ -174,11 +197,12 @@ impl ActiveTransfer {
         }
     }
 
-    /// Turns a paused transfer into a cancelled one, deleting its partial file.
-    pub(super) fn discard_paused(&self) {
+    /// Turns a settled transfer that could still continue, because it was paused or suspended, into a
+    /// cancelled one, deleting its partial file.
+    pub(super) fn discard_unfinished(&self) {
         {
             let mut info = self.info();
-            if info.state != HttpTransferState::Paused {
+            if is_finished(info.state) {
                 return;
             }
             info.state = HttpTransferState::Cancelled;
@@ -219,7 +243,7 @@ impl ActiveTransfer {
         self.cancel_requested.store(true, Ordering::Release);
         self.stop_io.store(true, Ordering::Release);
         if *self.settled.lock().unwrap_or_else(|e| e.into_inner()) {
-            self.discard_paused();
+            self.discard_unfinished();
         }
     }
 }

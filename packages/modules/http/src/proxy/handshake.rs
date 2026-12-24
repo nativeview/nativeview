@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::net::IpAddr;
 
 use crate::error::HttpError;
-use crate::framing::{GuardedWriter, IoGuard, into_http_err};
+use crate::framing::{GuardedWriter, IoGuard, into_http_err, trim_crlf};
 use crate::policy::{MAX_HEADER_LINE_BYTES, MAX_RESPONSE_HEADERS};
 use crate::url::ParsedUrl;
 
@@ -106,13 +106,14 @@ fn connect_http<S: Read + Write>(
                 return Err(refused("oversized response"));
             }
         }
-        let text = String::from_utf8_lossy(&line);
-        let text = text.trim_end();
+        // Only an entirely empty line ends the head; anything after it belongs to the target.
+        let text = String::from_utf8_lossy(trim_crlf(&line));
         match status {
             None => {
                 let code = text
                     .strip_prefix("HTTP/1.")
                     .and_then(|rest| rest.split_whitespace().nth(1))
+                    .filter(|code| code.len() == 3)
                     .and_then(|code| code.parse::<u16>().ok())
                     .ok_or_else(|| refused("malformed response"))?;
                 status = Some(code);

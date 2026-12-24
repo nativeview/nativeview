@@ -149,7 +149,7 @@ impl HttpClient {
             let mut hop_headers = headers.clone();
             self.attach_cookies_for_hop(&current, &mut hop_headers);
 
-            let proxy = self.select_proxy(&current)?;
+            let proxy = self.select_proxy(&current, guard)?;
             metrics.set_proxy_used(proxy.is_some());
             let is_head = method_str.eq_ignore_ascii_case("HEAD");
             let params = ExchangeParams {
@@ -329,7 +329,7 @@ impl HttpClient {
             let mut hop_headers = headers.clone();
             self.attach_cookies_for_hop(&current, &mut hop_headers);
 
-            let proxy = self.select_proxy(&current)?;
+            let proxy = self.select_proxy(&current, guard)?;
             metrics.set_proxy_used(proxy.is_some());
             let is_head = method_str.eq_ignore_ascii_case("HEAD");
             let params = ExchangeParams {

@@ -4,9 +4,15 @@ import io.github.nativeview.host.WireCodec.ModStatus
 import io.github.nativeview.http.RawServer.Companion.send
 import io.github.nativeview.hybrid.HttpBodySource
 import io.github.nativeview.hybrid.HttpCachePolicy
+import io.github.nativeview.hybrid.HttpClient
 import io.github.nativeview.hybrid.HttpMethod
 import io.github.nativeview.hybrid.HttpRequest
 import io.github.nativeview.hybrid.HttpStreamChunkEvent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
@@ -59,6 +65,30 @@ class StreamsTest {
         assertEquals(body.size.toLong(), closed.metrics!!.responseDecodedBytes)
         assertEquals(listOf(true), events.chunks.filter { it.eof }.map { it.chunk.isEmpty() })
         assertStatus(ModStatus.NOT_FOUND) { fixture.engine.grantReadCredits(stream, 1) }
+    }
+
+    @Test
+    fun aSlowCollectorOfTheClientsFlowReceivesEveryChunk() = runBlocking {
+        val body = payload(200_000)
+        fixture.route = { MockResponse().setBody(Buffer().write(body)) }
+        val received = java.io.ByteArrayOutputStream()
+        val streamEnded = CompletableDeferred<Unit>()
+        val collector = launch(Dispatchers.Unconfined) {
+            HttpClient(fixture.engine).streamChunk.takeWhile { !it.eof }.collect {
+                streamEnded.await()
+                received.write(it.chunk)
+            }
+        }
+        val stream = open(0)
+        repeat(200) {
+            fixture.engine.grantReadCredits(stream, 1000)
+            eventually { events.received(stream) == (it + 1) * 1000 }
+        }
+        fixture.engine.grantReadCredits(stream, 1)
+        events.awaitClosed(stream)
+        streamEnded.complete(Unit)
+        collector.join()
+        assertArrayEquals(body, received.toByteArray())
     }
 
     @Test

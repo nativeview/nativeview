@@ -184,7 +184,7 @@ impl SessionRegistry {
             || config.tls.min_version != HttpTlsVersion::Tls12
             || config.tls.max_version != HttpTlsVersion::Tls13
             || (config.proxy == HttpProxyConfig::System && !cfg!(target_os = "linux"))
-            || (matches!(config.proxy, HttpProxyConfig::Manual { .. })
+            || (config.proxy != HttpProxyConfig::Direct
                 && config.ssrf_policy != HttpSsrfPolicy::AllowAll)
             || config.constraints.restricts()
             || config.cookies.mode == HttpCookieMode::SharedWithWebView
@@ -247,7 +247,7 @@ impl SessionRegistry {
         Ok(id)
     }
 
-    pub(crate) fn close_session(&self, session_id: u64) -> Result<(), NvModStatus> {
+    pub(crate) fn close_session(&self, session_id: u64) -> Result<Arc<HttpSession>, NvModStatus> {
         if session_id == 0 {
             return Err(NvModStatus::InvalidArg);
         }
@@ -260,7 +260,7 @@ impl SessionRegistry {
             return Err(NvModStatus::NotFound);
         };
         sess.client.clear_pool();
-        Ok(())
+        Ok(sess)
     }
 }
 

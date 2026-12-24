@@ -46,8 +46,8 @@ HttpSessionConfig _config({HttpProxyConfig proxy = const HttpProxyConfigDirect()
 Matcher _throwsStatus(ModStatus status) =>
     throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', status.code));
 
-/// Slow for a plain download, immediate once a range is asked for.
-Future<void> _serveFile(io.HttpRequest req) async {
+/// Sends half of a plain download and then waits for [release]; a range is served in full.
+Future<void> _serveFile(io.HttpRequest req, Future<void> release) async {
   final res = req.response;
   final range = req.headers.value('range');
   final start = range == null ? 0 : int.parse(range.substring(6, range.length - 1));
@@ -59,11 +59,11 @@ Future<void> _serveFile(io.HttpRequest req) async {
       ..headers.set('Content-Range', 'bytes $start-${_file.length - 1}/${_file.length}')
       ..add(Uint8List.sublistView(_file, start));
   } else {
-    for (var at = 0; at < _file.length; at += 500) {
-      res.add(Uint8List.sublistView(_file, at, at + 500));
-      await res.flush();
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    final half = _file.length ~/ 2;
+    res.add(Uint8List.sublistView(_file, 0, half));
+    await res.flush();
+    await release;
+    res.add(Uint8List.sublistView(_file, half));
   }
   await res.close();
 }
@@ -75,9 +75,13 @@ void main() {
     late HttpClient client;
     late String base;
     var cacheableHits = 0;
+    late Completer<void> release;
+    late Completer<String> beacon;
 
     setUp(() async {
       cacheableHits = 0;
+      release = Completer();
+      beacon = Completer();
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       base = 'http://127.0.0.1:${server.port}';
       server.listen((req) async {
@@ -85,13 +89,15 @@ void main() {
         try {
           switch (req.uri.path) {
             case '/file':
-              return await _serveFile(req);
+              return await _serveFile(req, release.future);
             case '/cacheable':
               cacheableHits += 1;
               res.headers.set('Cache-Control', 'max-age=60');
               res.write('cached');
             case '/upload':
               res.write('got:${await utf8.decoder.bind(req).join()}');
+            case '/beacon':
+              beacon.complete(await utf8.decoder.bind(req).join());
             case '/login':
               res.headers.add('Set-Cookie', 'sid=YWJj==; Path=/');
             default:
@@ -107,6 +113,7 @@ void main() {
     });
 
     tearDown(() async {
+      if (!release.isCompleted) release.complete();
       live.close();
       await server.close(force: true);
     });
@@ -165,22 +172,25 @@ void main() {
       final chunks = BytesBuilder();
       final heads = <int, int>{};
       final closed = Completer<int>();
+      final firstCredits = Completer<void>();
       late final int stream;
       final subscriptions = [
         client.responseHead.listen((e) => heads[e.streamId] = e.head.status),
-        client.streamChunk.listen((e) => chunks.add(e.chunk)),
+        client.streamChunk.listen((e) {
+          chunks.add(e.chunk);
+          if (chunks.length >= 1000 && !firstCredits.isCompleted) firstCredits.complete();
+        }),
         client.streamClosed.listen((e) {
           if (e.streamId == stream) closed.complete(e.status);
         }),
       ];
       stream = client.openStream(0, request('$base/file'), 1000);
-      while (chunks.length < 1000) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await firstCredits.future.timeout(_timeout);
       // Far more has arrived on the socket by now.
       await Future<void>.delayed(const Duration(milliseconds: 300));
       expect(heads[stream], 200);
       expect(chunks.length, 1000);
+      release.complete();
       client.grantReadCredits(stream, _file.length);
       expect(await closed.future.timeout(_timeout), ModStatus.ok.code);
       expect(chunks.takeBytes(), _file);
@@ -271,11 +281,12 @@ void main() {
       await dir.delete(recursive: true);
     });
 
-    test('beacons are limited in size', () {
+    test('beacons are delivered and limited in size', () async {
       expect(
-        client.sendBeacon(0, request('$base/upload', method: HttpMethod.post, body: [1])),
+        client.sendBeacon(0, request('$base/beacon', method: HttpMethod.post, body: [65])),
         isTrue,
       );
+      expect(await beacon.future.timeout(_timeout), 'A');
       expect(
         () => client.sendBeacon(0, request(base, method: HttpMethod.post, body: Uint8List(70000))),
         _throwsStatus(ModStatus.invalidArg),

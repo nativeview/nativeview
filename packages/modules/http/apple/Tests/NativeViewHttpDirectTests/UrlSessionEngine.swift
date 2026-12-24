@@ -81,11 +81,13 @@ final class AppleUrlSessionEngineTests: XCTestCase {
             XCTAssertEqual(err as? DirectError, .status(ModStatus.notFound.rawValue))
         }
 
-        // Platform + BlockNonGlobal is rejected as unsupported
-        var badSsrf = makeTestSessionConfig()
-        badSsrf.ssrfPolicy = .blockNonGlobal
-        XCTAssertThrowsError(try client.createSession(badSsrf)) { err in
-            XCTAssertEqual(err as? DirectError, .status(ModStatus.unsupported.rawValue))
+        // The platform engine refuses every address policy it cannot enforce.
+        for policy in [HttpSsrfPolicy.blockNonGlobal, .blockPrivate, .allowLoopback] {
+            var badSsrf = makeTestSessionConfig()
+            badSsrf.ssrfPolicy = policy
+            XCTAssertThrowsError(try client.createSession(badSsrf)) { err in
+                XCTAssertEqual(err as? DirectError, .status(ModStatus.unsupported.rawValue))
+            }
         }
 
         // Inverted TLS version bounds rejected

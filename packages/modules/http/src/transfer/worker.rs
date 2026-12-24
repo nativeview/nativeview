@@ -30,6 +30,8 @@ pub(super) struct DownloadPlan {
     pub conflict_policy: HttpConflictPolicy,
     pub expected_sha256: Option<Vec<u8>>,
     pub timeout_ms: u32,
+    /// A previous run received the whole file and stopped before or while moving it.
+    pub received: bool,
 }
 
 pub(super) fn default_temp_path(dest_path: &str, transfer_id: &str, nonce: u64) -> PathBuf {
@@ -131,42 +133,76 @@ pub(super) fn download(
     mut token: ResumeToken,
     report: &mut Report,
 ) -> Result<(), Stop> {
-    let mut offline_since: Option<Instant> = None;
-    let mut delay = Duration::from_millis(500);
+    if plan.received
+        && let Some(moved) = finish_interrupted_move(plan, &token)
+    {
+        return moved.map_err(Stop::Failed);
+    }
+    let mut outage = Outage::new(entry);
     loop {
         let before = token.bytes_written;
-        let message = match download_once(client, entry, plan, &mut token, report) {
-            Ok(()) => return finalize_file(plan, &token).map_err(Stop::Failed),
+        match download_once(client, entry, plan, &mut token, report) {
+            Ok(()) => {
+                entry.mark_received(&token);
+                return finalize_file(plan, &token).map_err(Stop::Failed);
+            }
             Err(DownloadError::Http(HttpError::Cancelled)) => {
                 return Err(Stop::Interrupted(Some(Box::new(token))));
             }
             Err(DownloadError::File(message)) => return Err(Stop::Failed(message)),
             Err(DownloadError::Http(err)) => {
-                let lost_connection = matches!(err, HttpError::Io(_) | HttpError::Timeout(_));
-                if !lost_connection || !entry.is_background() {
-                    return Err(Stop::failed(err));
+                if token.bytes_written > before {
+                    outage = Outage::new(entry);
                 }
-                err.to_string()
+                entry.checkpoint(&token);
+                match outage.wait_out(&err) {
+                    Err(Stop::Interrupted(_)) => {
+                        return Err(Stop::Interrupted(Some(Box::new(token))));
+                    }
+                    other => other?,
+                }
             }
-        };
-        if token.bytes_written > before {
-            offline_since = None;
-            delay = Duration::from_millis(500);
         }
-        if offline_since.get_or_insert_with(Instant::now).elapsed() >= MAX_OFFLINE {
-            return Err(Stop::Failed(message));
+    }
+}
+
+/// Lets a background transfer outlast lost connections, trying again at growing intervals.
+struct Outage<'a> {
+    entry: &'a ActiveTransfer,
+    since: Option<Instant>,
+    delay: Duration,
+}
+
+impl<'a> Outage<'a> {
+    fn new(entry: &'a ActiveTransfer) -> Self {
+        Self {
+            entry,
+            since: None,
+            delay: Duration::from_millis(500),
         }
-        entry.checkpoint(&token);
-        entry.set_state(
+    }
+
+    /// Returns once the next attempt is due, or why there is none.
+    fn wait_out(&mut self, err: &HttpError) -> Result<(), Stop> {
+        let lost_connection = matches!(err, HttpError::Io(_) | HttpError::Timeout(_));
+        if !lost_connection
+            || !self.entry.is_background()
+            || self.since.get_or_insert_with(Instant::now).elapsed() >= MAX_OFFLINE
+        {
+            return Err(Stop::failed(err));
+        }
+        self.entry.set_state(
             HttpTransferState::WaitingForConnectivity,
             Report::default(),
             None,
         );
-        if !entry.sleep(delay) {
-            return Err(Stop::Interrupted(Some(Box::new(token))));
+        if !self.entry.sleep(self.delay) {
+            return Err(Stop::Interrupted(None));
         }
-        delay = (delay * 2).min(MAX_RETRY_DELAY);
-        entry.set_state(HttpTransferState::Running, Report::default(), None);
+        self.delay = (self.delay * 2).min(MAX_RETRY_DELAY);
+        self.entry
+            .set_state(HttpTransferState::Running, Report::default(), None);
+        Ok(())
     }
 }
 
@@ -181,6 +217,10 @@ fn download_once(
         && Path::new(&token.dest_path).exists()
     {
         return Err(DownloadError::File(DEST_EXISTS.to_owned()));
+    }
+    if token.if_range_validator().is_none() {
+        // Nothing proves that the rest would belong to the same version of the file.
+        token.bytes_written = 0;
     }
     let mut stream = client.open_exchange(
         &download_request(plan, token),
@@ -272,6 +312,13 @@ fn download_body(
                 token.bytes_written
             )));
         }
+        if let (Some(prior), Some(etag)) = (&token.etag, head.header("etag"))
+            && prior != etag
+        {
+            return Err(DownloadError::File(
+                "HTTP 206 continues a different version of the file".into(),
+            ));
+        }
         if let (Some(total), Some(prior)) = (total, token.total_bytes)
             && total != prior
         {
@@ -279,7 +326,9 @@ fn download_body(
                 "HTTP 206 Content-Range total {total} does not match the {prior} bytes expected"
             )));
         }
-        total.or_else(|| content_length.map(|len| len.saturating_add(start)))
+        total
+            .or(token.total_bytes)
+            .or_else(|| content_length.map(|len| len.saturating_add(start)))
     } else {
         // The server ignored the range, so the representation starts over.
         token.bytes_written = 0;
@@ -395,6 +444,44 @@ fn finalize_file(plan: &DownloadPlan, token: &ResumeToken) -> Result<(), String>
     })
 }
 
+/// Completes the move a previous run was interrupted in; `None` when the file has to be downloaded
+/// again.
+fn finish_interrupted_move(plan: &DownloadPlan, token: &ResumeToken) -> Option<Result<(), String>> {
+    let (temp, dest) = (Path::new(&token.temp_path), Path::new(&token.dest_path));
+    match (temp.exists(), dest.exists()) {
+        (false, moved) => moved.then_some(Ok(())),
+        // Linked under both names, or replaced by an equal file.
+        (true, true) if same_contents(temp, dest).unwrap_or(false) => {
+            let _ = std::fs::remove_file(temp);
+            Some(Ok(()))
+        }
+        // Our own claim on the name, made where hard links are missing.
+        (true, true) if std::fs::metadata(dest).is_ok_and(|m| m.is_file() && m.len() == 0) => {
+            Some(std::fs::rename(temp, dest).map_err(|err| err.to_string()))
+        }
+        (true, _) => Some(finalize_file(plan, token)),
+    }
+}
+
+fn same_contents(a: &Path, b: &Path) -> io::Result<bool> {
+    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let mut left = [0u8; TRANSFER_BUF_BYTES];
+    let mut right = [0u8; TRANSFER_BUF_BYTES];
+    loop {
+        let n = a.read(&mut left)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        b.read_exact(&mut right[..n])?;
+        if left[..n] != right[..n] {
+            return Ok(false);
+        }
+    }
+}
+
 /// Opens the partial file positioned at `offset`, discarding anything beyond it.
 fn open_download_temp_file(path: &Path, offset: u64) -> io::Result<File> {
     let mut file = OpenOptions::new()
@@ -461,23 +548,28 @@ pub(super) fn upload(
     http_req.timeout_ms = req.timeout_ms;
     http_req.follow_redirects = false;
 
-    let mut throttle = ProgressThrottle::new(0);
-    let mut sent = 0u64;
-    let mut on_progress = |now_sent: u64, total: Option<u64>| {
-        sent = now_sent;
-        let emit = throttle.should_emit(now_sent, false);
-        entry.update_progress(now_sent, total, emit);
-    };
-    let result = client.execute_buffered(
-        &http_req,
-        &entry.stop_io,
-        ExchangeKind::Transfer,
-        Some(&mut on_progress),
-    );
-    let resp = match result {
-        Ok(resp) => resp,
-        Err(HttpError::Cancelled) => return Err(Stop::Interrupted(None)),
-        Err(err) => return Err(Stop::failed(err)),
+    let mut outage = Outage::new(entry);
+    let (resp, sent) = loop {
+        let mut throttle = ProgressThrottle::new(0);
+        let mut sent = 0u64;
+        let mut on_progress = |now_sent: u64, total: Option<u64>| {
+            sent = now_sent;
+            let emit = throttle.should_emit(now_sent, false);
+            entry.update_progress(now_sent, total, emit);
+        };
+        let result = client.execute_buffered(
+            &http_req,
+            &entry.stop_io,
+            ExchangeKind::Transfer,
+            Some(&mut on_progress),
+        );
+        match result {
+            Ok(resp) => break (resp, sent),
+            Err(HttpError::Cancelled) => return Err(Stop::Interrupted(None)),
+            // The server may have applied the request before the connection broke.
+            Err(err) if !super::is_repeatable(req.method) => return Err(Stop::failed(err)),
+            Err(err) => outage.wait_out(&err)?,
+        }
     };
     report.status = Some(resp.status);
     report.metrics = resp.metrics;

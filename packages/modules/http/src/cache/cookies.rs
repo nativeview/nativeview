@@ -174,13 +174,10 @@ impl CookieJar {
         let now_ms = now_unix_ms();
         let req_host = parsed.host.to_ascii_lowercase();
         let (domain, host_only) = match cookie.domain.as_deref() {
-            Some(d) if !d.trim().is_empty() => {
-                let norm = d.trim().trim_start_matches('.').to_ascii_lowercase();
-                if !domain_matches(&req_host, &norm, false) {
-                    return false;
-                }
-                (norm, false)
-            }
+            Some(d) if !d.trim().is_empty() => match cookie_scope(&req_host, d) {
+                Some(scope) => scope,
+                None => return false,
+            },
             _ => (req_host, true),
         };
         let path = match cookie.path.as_deref() {
@@ -393,13 +390,8 @@ fn parse_set_cookie(raw: &str, parsed: &ParsedUrl, now_ms: i64) -> Option<Stored
         let k = k.trim();
         let v = v.trim();
         if k.eq_ignore_ascii_case("domain") {
-            let norm = v.trim_start_matches('.').to_ascii_lowercase();
-            if !norm.is_empty() {
-                if !domain_matches(&req_host, &norm, false) {
-                    return None;
-                }
-                domain = norm;
-                host_only = false;
+            if !v.trim_start_matches('.').is_empty() {
+                (domain, host_only) = cookie_scope(&req_host, v)?;
             }
         } else if k.eq_ignore_ascii_case("path") {
             if v.starts_with('/') {
@@ -449,6 +441,33 @@ fn parse_set_cookie(raw: &str, parsed: &ParsedUrl, now_ms: i64) -> Option<Stored
         same_site,
         creation_seq: 0,
     })
+}
+
+/// Resolves a `Domain` attribute to the stored domain and whether only that host receives the
+/// cookie; `None` rejects the cookie (RFC 6265 §5.3 steps 5 and 6).
+fn cookie_scope(request_host_lower: &str, attribute: &str) -> Option<(String, bool)> {
+    let domain = attribute
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    if !domain_matches(request_host_lower, &domain, false) {
+        return None;
+    }
+    // A cookie for `com` or `co.uk` would reach every site below it.
+    let shared = domain.parse::<IpAddr>().is_err() && is_public_suffix(&domain);
+    match shared {
+        true if domain != request_host_lower => None,
+        host_only => Some((domain, host_only)),
+    }
+}
+
+fn is_public_suffix(domain: &str) -> bool {
+    // Browsers store the cookies of WASM apps, so only the fallback rule is compiled in there.
+    #[cfg(not(target_arch = "wasm32"))]
+    let suffix = psl::suffix_str(domain);
+    #[cfg(target_arch = "wasm32")]
+    let suffix = domain.rsplit('.').next();
+    suffix.is_none_or(|suffix| suffix == domain)
 }
 
 /// RFC 6265 §5.1.3 domain matching.

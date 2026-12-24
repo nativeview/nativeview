@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use crate::cache::{CookieJar, HttpCacheStore};
 use crate::error::HttpError;
-use crate::framing::validate_method_token;
+use crate::framing::{IoGuard, validate_method_token};
 use crate::policy::{
     DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, MAX_REDIRECTS, MAX_RESPONSE_BYTES,
     MAX_URL_BYTES,
@@ -304,10 +304,11 @@ impl HttpClient {
     pub(super) fn select_proxy(
         &self,
         target: &ParsedUrl,
+        guard: IoGuard<'_>,
     ) -> Result<Option<ProxyEndpoint>, HttpError> {
         let proxy = match &self.config.proxy {
             HttpProxyConfig::Direct => None,
-            config => ProxySelector::from_config(config)?.select(target)?,
+            config => ProxySelector::from_config(config)?.select(target, guard)?,
         };
         if proxy.is_some() && self.config.ssrf_policy != SsrfPolicy::AllowAll {
             return Err(HttpError::InvalidRequest(

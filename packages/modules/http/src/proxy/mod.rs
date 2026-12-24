@@ -8,7 +8,9 @@ mod portal;
 use std::net::IpAddr;
 
 use crate::error::HttpError;
+use crate::framing::IoGuard;
 use crate::spec::HttpProxyConfig;
+use crate::ssrf::is_loopback_ip;
 use crate::url::{ParsedUrl, parse_url, validate_header_value};
 
 pub(crate) use handshake::{basic_credentials, open_tunnel};
@@ -137,7 +139,13 @@ impl ProxySelector {
 
     /// Returns the proxy for `target`, or `None` to connect directly. Loopback targets are never
     /// proxied.
-    pub(crate) fn select(&self, target: &ParsedUrl) -> Result<Option<ProxyEndpoint>, HttpError> {
+    ///
+    /// `guard` limits how long the desktop may take to answer.
+    pub(crate) fn select(
+        &self,
+        target: &ParsedUrl,
+        guard: IoGuard<'_>,
+    ) -> Result<Option<ProxyEndpoint>, HttpError> {
         if is_loopback_name(&target.host) {
             return Ok(None);
         }
@@ -148,14 +156,17 @@ impl ProxySelector {
             }
             Self::System => match from_environment(target, |name| std::env::var(name).ok()) {
                 Some(choice) => choice,
-                None => from_desktop(target),
+                None => from_desktop(target, guard),
             },
         }
     }
 }
 
 #[cfg(target_os = "linux")]
-fn from_desktop(target: &ParsedUrl) -> Result<Option<ProxyEndpoint>, HttpError> {
+fn from_desktop(
+    target: &ParsedUrl,
+    guard: IoGuard<'_>,
+) -> Result<Option<ProxyEndpoint>, HttpError> {
     use std::collections::HashMap;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -178,22 +189,29 @@ fn from_desktop(target: &ParsedUrl) -> Result<Option<ProxyEndpoint>, HttpError> 
         .and_then(|answers| answers.get(&origin))
         .filter(|(at, _)| at.elapsed() < TTL)
         .map(|(_, uris)| uris.clone());
-    let uris = known.unwrap_or_else(|| {
-        let uris = portal::lookup(&origin);
-        let mut guard = lock();
-        let answers = guard.get_or_insert_default();
-        if answers.len() >= MAX_ORIGINS {
-            answers.clear();
+    let uris = match known {
+        Some(uris) => uris,
+        None => {
+            // A failure is not an answer: connecting directly could bypass a mandatory proxy.
+            let uris = portal::lookup(&origin, guard)?;
+            let mut answers = lock();
+            let answers = answers.get_or_insert_default();
+            if answers.len() >= MAX_ORIGINS {
+                answers.clear();
+            }
+            answers.insert(origin, (Instant::now(), uris.clone()));
+            uris
         }
-        answers.insert(origin, (Instant::now(), uris.clone()));
-        uris
-    });
+    };
     // Without a portal there are no desktop settings to follow.
     uris.map_or(Ok(None), |uris| first_supported(&uris))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn from_desktop(_target: &ParsedUrl) -> Result<Option<ProxyEndpoint>, HttpError> {
+fn from_desktop(
+    _target: &ParsedUrl,
+    _guard: IoGuard<'_>,
+) -> Result<Option<ProxyEndpoint>, HttpError> {
     Ok(None)
 }
 
@@ -249,7 +267,7 @@ pub(crate) struct BypassList(Vec<BypassRule>);
 #[derive(Debug, Clone)]
 enum BypassRule {
     All,
-    Network(IpAddr, u8),
+    Network(IpAddr, u8, Option<u16>),
     /// A domain and everything below it, optionally for one port.
     Domain(String, Option<u16>),
 }
@@ -263,8 +281,9 @@ impl BypassList {
         let ip = target.host.parse::<IpAddr>().ok();
         self.0.iter().any(|rule| match rule {
             BypassRule::All => true,
-            BypassRule::Network(network, prefix) => {
-                ip.is_some_and(|ip| in_network(ip, *network, *prefix))
+            BypassRule::Network(network, prefix, port) => {
+                port.is_none_or(|p| p == target.port)
+                    && ip.is_some_and(|ip| in_network(ip, *network, *prefix))
             }
             BypassRule::Domain(domain, port) => {
                 port.is_none_or(|p| p == target.port) && is_within(&target.host, domain)
@@ -282,15 +301,18 @@ impl BypassRule {
         if let Some((addr, prefix)) = entry.split_once('/')
             && let (Ok(addr), Ok(prefix)) = (addr.parse::<IpAddr>(), prefix.parse::<u8>())
         {
-            return Some(Self::Network(addr, prefix));
+            return Some(Self::Network(addr, prefix, None));
         }
         if let Ok(addr) = entry.trim_matches(['[', ']']).parse::<IpAddr>() {
-            return Some(Self::Network(addr, u8::MAX));
+            return Some(Self::Network(addr, u8::MAX, None));
         }
         let (name, port) = match entry.rsplit_once(':') {
             Some((name, port)) => (name, Some(port.parse::<u16>().ok()?)),
             None => (entry, None),
         };
+        if let Ok(addr) = name.trim_matches(['[', ']']).parse::<IpAddr>() {
+            return Some(Self::Network(addr, u8::MAX, port));
+        }
         let domain = name.trim_start_matches('*').trim_matches('.');
         (!domain.is_empty()).then(|| Self::Domain(domain.to_owned(), port))
     }
@@ -307,7 +329,7 @@ fn is_within(host: &str, domain: &str) -> bool {
 
 /// Prefixes longer than the address stand for the address itself.
 fn in_network(ip: IpAddr, network: IpAddr, prefix: u8) -> bool {
-    let (ip, network, width) = match (ip, network) {
+    let (ip, network, width) = match (ip.to_canonical(), network.to_canonical()) {
         (IpAddr::V4(a), IpAddr::V4(b)) => (u128::from(a.to_bits()), u128::from(b.to_bits()), 32),
         (IpAddr::V6(a), IpAddr::V6(b)) => (a.to_bits(), b.to_bits(), 128),
         _ => return false,
@@ -318,7 +340,7 @@ fn in_network(ip: IpAddr, network: IpAddr, prefix: u8) -> bool {
 
 fn is_loopback_name(host: &str) -> bool {
     host.parse::<IpAddr>()
-        .map_or_else(|_| is_within(host, "localhost"), |ip| ip.is_loopback())
+        .map_or_else(|_| is_within(host, "localhost"), is_loopback_ip)
 }
 
 fn percent_decode(raw: &str) -> Option<String> {
@@ -420,6 +442,12 @@ mod tests {
             ("10.0.0.0/8", "http://11.0.0.1/", false),
             ("192.168.1.7", "http://192.168.1.7/", true),
             ("192.168.1.7", "http://192.168.1.8/", false),
+            ("192.168.1.7:81", "http://192.168.1.7:81/", true),
+            ("192.168.1.7:81", "http://192.168.1.7/", false),
+            ("10.0.0.0/8", "http://[::ffff:10.1.1.1]/", true),
+            ("[fd00::1]:8443", "https://[fd00::1]:8443/", true),
+            ("[fd00::1]:8443", "https://[fd00::1]/", false),
+            ("[fd00::1]", "https://[fd00::1]/", true),
             ("fd00::/8", "http://[fd12::1]/", true),
             ("0.0.0.0/0", "http://8.8.8.8/", true),
             ("0.0.0.0/0", "http://[2001:db8::1]/", false),
@@ -440,20 +468,23 @@ mod tests {
             endpoint: ProxyEndpoint::parse("p:1").expect("valid"),
             bypass: BypassList::default(),
         };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let guard = IoGuard {
+            cancel: &cancel,
+            deadline: std::time::Instant::now(),
+            idle_timeout: None,
+        };
+        let select = |target: &str| selector.select(&url(target), guard).expect("ok");
         for target in [
             "http://localhost/",
             "http://a.localhost/",
             "http://127.9.9.9/",
             "http://[::1]/",
+            "http://[::ffff:127.0.0.1]/",
         ] {
-            assert_eq!(selector.select(&url(target)).expect("ok"), None, "{target}");
+            assert_eq!(select(target), None, "{target}");
         }
-        assert!(
-            selector
-                .select(&url("http://localhost.test/"))
-                .expect("ok")
-                .is_some()
-        );
+        assert!(select("http://localhost.test/").is_some());
     }
 
     #[test]

@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nativeview-http` v2 Proxies & Background Transfers on Linux
+
+- **Proxies (`packages/modules/http/src/proxy/`)**: sessions of the Rust engine reach servers through HTTP and SOCKS5 proxies, configured explicitly or, on Linux, taken from `https_proxy`/`no_proxy` and the desktop portal (GNOME, KDE, PAC). Loopback targets are never proxied. A request that would be proxied is refused when the session restricts target addresses, because the client cannot see the address behind a proxy.
+- **Background transfers that outlive the app (`packages/modules/http/src/transfer/journal.rs`)**: transfers of a session with a `background_session_id` are recorded on disk. They continue with a range request when the app runs again, wait out lost connections, and stay listed until `ack_background_session`. Interrupted uploads are repeated only for idempotent methods. Available on Linux and unpackaged Windows.
+- **C++ and Dart client tests (`packages/modules/http/{cxx/tests,dart/test}/`)**: sessions, credit-gated streams, pushed uploads, pause and resume, cookies, cache, and beacons run against the native module.
+- **Fixes from the second review**: a background session can be reopened after it was closed; a process that ends while moving a finished file completes the move on the next start; finished records keep no headers or bodies; repeatable background uploads wait out lost connections. A partial file is only continued when a strong validator proves the rest belongs to it. The end of a stream is reported without further read credits. A desktop proxy lookup that fails is an error instead of a direct connection.
+- **Cookies**: `Domain` attributes that name a public suffix (`com`, `co.uk`, `github.io`) are rejected, using the public suffix list.
+- **Apple**: `createSession` refuses every `ssrfPolicy` other than `allowAll`, which `URLSession` cannot enforce.
+- **Kotlin event flows (all modules)**: generated `Flow`s no longer drop events when a collector falls more than 64 behind.
+
+---
+
 ## Docs Pages in the Companion App
 
 - **The docs site as a WASM guest of a native host (`examples/nativeview-docs-site/`)**: every docs page, `/progress` and `/benchmarks` were empty, because the build expected a browser to fetch their content. The guest now carries the pages pre-compiled and decodes each one when it is opened. The browser build still fetches them.
@@ -170,14 +182,6 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Selectable text on macOS (`packages/backends/apple/`)**:
   - Selecting text no longer moves it, drops its decorations, presses the card around it, or takes app shortcuts such as `Cmd+Z`. VoiceOver reads exact line and word positions before a selection starts, and `Tab` leaves the selection.
   - Overlined labels are drawn once, at the font's ascent. Solid underline, overline and strikethrough rules snap to device pixels.
-
----
-
-## `nativeview-http` v2 Proxies & Background Transfers on Linux
-
-- **Proxies (`packages/modules/http/src/proxy/`)**: sessions of the Rust engine reach servers through HTTP and SOCKS5 proxies, configured explicitly or, on Linux, taken from `https_proxy`/`no_proxy` and the desktop portal (GNOME, KDE, PAC). Loopback targets are never proxied. A request that would be proxied is refused when the session restricts target addresses, because the client cannot see the address behind a proxy.
-- **Background transfers that outlive the app (`packages/modules/http/src/transfer/journal.rs`)**: transfers of a session with a `background_session_id` are recorded on disk. They continue with a range request when the app runs again, wait out lost connections, and stay listed until `ack_background_session`. Interrupted uploads are repeated only for idempotent methods. Available on Linux and unpackaged Windows.
-- **C++ and Dart client tests (`packages/modules/http/{cxx/tests,dart/test}/`)**: sessions, credit-gated streams, pushed uploads, pause and resume, cookies, cache, and beacons run against the native module.
 
 ---
 

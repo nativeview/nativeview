@@ -16,6 +16,7 @@ use nativeview_abi::NvModStatus;
 
 use crate::client::{ExchangeKind, HttpClient};
 use crate::error::http_error_to_status;
+use crate::framing::clamp_len;
 use crate::policy::DEFAULT_MAX_INFLIGHT;
 use crate::spec::{
     HttpBodySource, HttpRequest, HttpTransactionMetrics, push_http_response_head,
@@ -57,17 +58,21 @@ impl StreamControl {
         self.cv.notify_all();
     }
 
-    /// Blocks until `credits > 0`, `cancel` is triggered, or `deadline` expires, returning how many
-    /// bytes may be read in the next chunk (clamped to `MAX_CHUNK_EMIT_BYTES`).
-    fn wait_for_credit(&self, deadline: Instant) -> Result<usize, NvModStatus> {
+    /// Bytes the next chunk may carry.
+    fn available_credit(&self) -> usize {
+        let credits = *self.credits.lock().unwrap_or_else(|e| e.into_inner());
+        clamp_len(credits, MAX_CHUNK_EMIT_BYTES)
+    }
+
+    /// Blocks until `credits > 0`, `cancel` is triggered, or `deadline` expires.
+    fn wait_for_credit(&self, deadline: Instant) -> Result<(), NvModStatus> {
         let mut guard = self.credits.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if self.cancel.load(Ordering::Acquire) {
                 return Err(NvModStatus::Cancelled);
             }
             if *guard > 0 {
-                let avail = usize::try_from(*guard).unwrap_or(MAX_CHUNK_EMIT_BYTES);
-                return Ok(avail.min(MAX_CHUNK_EMIT_BYTES));
+                return Ok(());
             }
             let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
                 return Err(NvModStatus::IoError);
@@ -271,16 +276,18 @@ fn run_stream_worker(
     let deadline = stream.deadline();
     let mut scratch = vec![0u8; MAX_CHUNK_EMIT_BYTES];
     let status = loop {
-        let allowed = match control.wait_for_credit(deadline) {
-            Ok(n) => n,
-            Err(status) => break status,
-        };
+        // Without credits one byte is read ahead and held back, so that the end of the body is
+        // reported without asking the consumer for credits it has no use for.
+        let allowed = control.available_credit().max(1);
         match stream.read_chunk(&mut scratch[..allowed]) {
             Ok(0) => {
                 let _ = push_http_stream_chunk(stream_id, &[], true);
                 break NvModStatus::Ok;
             }
             Ok(n) => {
+                if let Err(status) = control.wait_for_credit(deadline) {
+                    break status;
+                }
                 control.consume_credit(n);
                 let _ = push_http_stream_chunk(stream_id, &scratch[..n], false);
             }

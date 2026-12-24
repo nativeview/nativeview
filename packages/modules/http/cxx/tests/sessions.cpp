@@ -22,13 +22,15 @@ std::string file_bytes() {
 }
 
 std::atomic<int> cacheable_hits{0};
+std::atomic<int> beacons_received{0};
 
 void reply(int fd, const std::string& headers, const std::string& body) {
   write_all(fd, "HTTP/1.1 200 OK\r\nConnection: close\r\n" + headers + "Content-Length: " +
                     std::to_string(body.size()) + "\r\n\r\n" + body);
 }
 
-/// Slow for a plain download, immediate once a range is asked for.
+/// Sends half of a plain download and then waits for the client to go away or, for `/file?all`,
+/// everything. A range is served in full.
 void serve_file(int fd, const std::string& request) {
   const std::string data = file_bytes();
   const auto range = request.find("Range: bytes=");
@@ -44,9 +46,10 @@ void serve_file(int fd, const std::string& request) {
                          std::to_string(data.size()) + "\r\n\r\n")) {
     return;
   }
-  for (size_t at = 0; at < data.size(); at += 500) {
-    if (!write_all(fd, std::string_view(data).substr(at, 500))) return;
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  const bool all = request.find("/file?all ") != std::string::npos;
+  write_all(fd, std::string_view(data).substr(0, all ? data.size() : data.size() / 2));
+  char byte = 0;
+  while (!all && ::read(fd, &byte, 1) > 0) {
   }
 }
 
@@ -55,14 +58,17 @@ void handle(int fd) {
   const auto has_path = [&](std::string_view path) {
     return request.find(" " + std::string(path) + " HTTP/1.1") != std::string::npos;
   };
-  if (has_path("/file")) {
+  if (has_path("/file") || has_path("/file?all")) {
     serve_file(fd, request);
   } else if (has_path("/cacheable")) {
     ++cacheable_hits;
     reply(fd, "Cache-Control: max-age=60\r\n", "cached");
   } else if (has_path("/login")) {
     reply(fd, "Set-Cookie: sid=YWJj==; Path=/\r\n", "");
+  } else if (has_path("/upload")) {
+    reply(fd, "", request.substr(request.find("\r\n\r\n") + 4));
   } else {
+    if (has_path("/beacon")) ++beacons_received;
     reply(fd, "", request);
   }
 }
@@ -158,9 +164,9 @@ void sessions_are_isolated(const HttpClient& client, const LocalHttpServer& serv
 }
 
 void streams_follow_credits(const HttpClient& client, const LocalHttpServer& server, Events& ev) {
-  const uint64_t id = client.open_stream(0, get(server.url("/file")), 1000).value();
-  std::this_thread::sleep_for(std::chrono::milliseconds(400));
+  const uint64_t id = client.open_stream(0, get(server.url("/file?all")), 1000).value();
   require(ev.wait([&] { return ev.body[id].size() >= 1000; }), "first credits");
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
   ev.update([&] { require(ev.body[id].size() == 1000, "no more than the credits"); });
   require(client.grant_read_credits(id, kFileSize).has_value(), "grant_read_credits");
   require(ev.wait([&] { return ev.closed.count(id) == 1; }), "stream ends");
@@ -174,8 +180,10 @@ void streams_follow_credits(const HttpClient& client, const LocalHttpServer& ser
   upload.bodySource.emplace();
   upload.bodySource->value = HttpBodySource::Stream{};
   const uint64_t push = client.open_stream(0, upload, 1u << 20).value();
+  std::string expected;
   for (int i = 0; i < 20; ++i) {
     const std::string part = std::to_string(i) + ",";
+    expected += part;
     const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(part.data()), part.size());
     auto sent = wait_for<void>([&](auto done) {
       return client.write_stream_chunk(push, bytes, i == 19, std::move(done));
@@ -183,6 +191,10 @@ void streams_follow_credits(const HttpClient& client, const LocalHttpServer& ser
     require(sent.has_value(), "write_stream_chunk");
   }
   require(ev.wait([&] { return ev.closed.count(push) == 1; }), "upload ends");
+  ev.update([&] {
+    require(ev.closed[push] == NV_MOD_OK, "upload accepted");
+    require(ev.body[push] == expected, "parts arrive in order");
+  });
 
   const uint64_t slow = client.open_stream(0, get(server.url("/file")), 1).value();
   require(client.cancel_stream(slow).has_value(), "cancel_stream");
@@ -223,6 +235,11 @@ void beacons_are_limited(const HttpClient& client, const LocalHttpServer& server
   beacon.method = HttpMethod::Post;
   beacon.body.assign(16, 1);
   require(client.send_beacon(0, beacon).value(), "send_beacon");
+  const auto deadline = std::chrono::steady_clock::now() + kTimeout;
+  while (beacons_received.load() == 0 && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  require(beacons_received.load() == 1, "beacon delivered");
   beacon.body.assign(70000, 1);
   require(client.send_beacon(0, beacon).error().code() == NV_MOD_INVALID_ARG, "beacon too large");
 }

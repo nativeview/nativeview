@@ -6,30 +6,79 @@
 
 use std::io::{self, BufRead, Read, Write};
 
+#[cfg(target_os = "linux")]
+use crate::error::HttpError;
+#[cfg(target_os = "linux")]
+use crate::framing::{GuardedWriter, IoGuard, into_http_err, wrap_http_io_err};
+
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 const METHOD_CALL: u8 = 1;
 const METHOD_RETURN: u8 = 2;
 const ERROR: u8 = 3;
+const ERROR_NAME: u8 = 4;
+const REPLY_SERIAL: u8 = 5;
 
-/// Asks the desktop which proxies to use for `url`; `None` when there is nobody to ask.
+/// Asks the desktop which proxies to use for `url`; `None` when there is nobody to ask. A resolver
+/// that fails or stays silent is an error.
 #[cfg(target_os = "linux")]
-pub(super) fn lookup(url: &str) -> Option<Vec<String>> {
-    use std::os::unix::net::UnixStream;
-    use std::time::Duration;
+pub(super) fn lookup(url: &str, guard: IoGuard<'_>) -> Result<Option<Vec<String>>, HttpError> {
+    use std::time::{Duration, Instant};
 
     // A resolver may have to download a PAC script first.
     const TIMEOUT: Duration = Duration::from_secs(5);
-    let stream = connect(&std::env::var("DBUS_SESSION_BUS_ADDRESS").ok()?)?;
-    let configure = |s: &UnixStream| {
-        s.set_read_timeout(Some(TIMEOUT))?;
-        s.set_write_timeout(Some(TIMEOUT))
+    /// How often a blocked call looks at the limits of `guard`.
+    const SLICE: Duration = Duration::from_millis(50);
+    let Ok(address) = std::env::var("DBUS_SESSION_BUS_ADDRESS") else {
+        return Ok(None);
     };
-    configure(&stream).ok()?;
-    let mut reader = io::BufReader::new(stream.try_clone().ok()?);
-    let mut writer = stream;
+    let Some(stream) = connect(&address) else {
+        return Ok(None);
+    };
+    let guard = IoGuard {
+        deadline: guard.deadline.min(Instant::now() + TIMEOUT),
+        ..guard
+    };
+    let open = || {
+        stream.set_read_timeout(Some(SLICE))?;
+        stream.set_write_timeout(Some(SLICE))?;
+        stream.try_clone()
+    };
+    let mut reader = io::BufReader::new(GuardedReader {
+        inner: open().map_err(into_http_err)?,
+        guard,
+    });
+    let mut writer = GuardedWriter {
+        inner: stream,
+        guard,
+    };
     // SAFETY: `getuid` has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
-    call_lookup(&mut reader, &mut writer, uid, url).ok()
+    match call_lookup(&mut reader, &mut writer, uid, url) {
+        Ok(uris) => Ok(Some(uris)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(match into_http_err(err) {
+            HttpError::Io(why) => {
+                HttpError::Io(format!("reading the desktop proxy settings: {why}"))
+            }
+            other => other,
+        }),
+    }
+}
+
+/// [`Read`] adapter applying an [`IoGuard`] to every read.
+#[cfg(target_os = "linux")]
+struct GuardedReader<'a, R> {
+    inner: R,
+    guard: IoGuard<'a>,
+}
+
+#[cfg(target_os = "linux")]
+impl<R: Read> Read for GuardedReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.guard
+            .read(&mut self.inner, buf)
+            .map_err(wrap_http_io_err)
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -158,23 +207,50 @@ fn await_reply(reader: &mut impl Read, serial: u32) -> io::Result<Vec<u8>> {
         }
         let length = |at: usize| u32_at(&head, at).unwrap_or(0) as usize;
         let (body_len, fields_len) = (length(4), length(12));
-        let fields_padded = fields_len.next_multiple_of(8);
-        if fields_padded.saturating_add(body_len) > MAX_MESSAGE_BYTES {
+        if fields_len > MAX_MESSAGE_BYTES || body_len > MAX_MESSAGE_BYTES {
             return Err(io::Error::other("oversized D-Bus message"));
         }
+        let fields_padded = fields_len.next_multiple_of(8);
         let mut fields = vec![0u8; fields_padded];
         reader.read_exact(&mut fields)?;
         let mut body = vec![0u8; body_len];
         reader.read_exact(&mut body)?;
-        if reply_serial(&fields[..fields_len]) != Some(serial) {
+        let fields = &fields[..fields_len];
+        if header_field(fields, REPLY_SERIAL).and_then(|raw| u32_at(raw, 0)) != Some(serial) {
             continue;
         }
         match head[1] {
             METHOD_RETURN => return Ok(body),
-            ERROR => return Err(io::Error::other("D-Bus call failed")),
+            ERROR => {
+                let name = header_field(fields, ERROR_NAME).unwrap_or_default();
+                let name = String::from_utf8_lossy(name);
+                let kind = if is_absence(&name) {
+                    io::ErrorKind::NotFound
+                } else {
+                    io::ErrorKind::Other
+                };
+                return Err(io::Error::new(kind, name.into_owned()));
+            }
             _ => {}
         }
     }
+}
+
+/// Whether a D-Bus error means that this desktop has no proxy resolver at all.
+fn is_absence(error: &str) -> bool {
+    error
+        .strip_prefix("org.freedesktop.DBus.Error.")
+        .is_some_and(|name| {
+            matches!(
+                name,
+                "ServiceUnknown"
+                    | "NameHasNoOwner"
+                    | "UnknownObject"
+                    | "UnknownInterface"
+                    | "UnknownMethod"
+                    | "Spawn.ServiceNotFound"
+            )
+        })
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
@@ -182,28 +258,26 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     raw.try_into().ok().map(u32::from_le_bytes)
 }
 
-fn reply_serial(fields: &[u8]) -> Option<u32> {
+/// Finds the value of one header field.
+fn header_field(fields: &[u8], wanted: u8) -> Option<&[u8]> {
     let mut at = 0usize;
     while at < fields.len() {
         at = at.next_multiple_of(8);
         let code = *fields.get(at)?;
         let signature = *fields.get(at + 2)?;
         at += 4;
-        match signature {
-            b'u' => {
-                if code == 5 {
-                    return u32_at(fields, at);
-                }
-                at += 4;
-            }
-            b's' | b'o' => {
-                at = at
-                    .checked_add(u32_at(fields, at)? as usize)?
-                    .checked_add(5)?
-            }
-            b'g' => at += usize::from(*fields.get(at)?) + 2,
+        let (start, len, terminator) = match signature {
+            b'u' => (at, 4, 0),
+            b's' | b'o' => (at + 4, u32_at(fields, at)? as usize, 1),
+            b'g' => (at + 1, usize::from(*fields.get(at)?), 1),
             _ => return None,
+        };
+        let end = start.checked_add(len)?;
+        let value = fields.get(start..end)?;
+        if code == wanted {
+            return Some(value);
         }
+        at = end + terminator;
     }
     None
 }
@@ -228,12 +302,19 @@ mod tests {
     use super::*;
 
     fn message(kind: u8, reply_to: u32, body: &[u8]) -> Vec<u8> {
+        named_message(kind, reply_to, "a.b", body)
+    }
+
+    fn named_message(kind: u8, reply_to: u32, error: &str, body: &[u8]) -> Vec<u8> {
         let mut out = vec![b'l', kind, 0, 1];
         out.extend_from_slice(&(body.len() as u32).to_le_bytes());
         out.extend_from_slice(&7u32.to_le_bytes());
         // Sender before the reply serial, as the bus daemon sends them.
         let mut fields = vec![7, 1, b's', 0];
         put_string(&mut fields, "org.freedesktop.DBus");
+        pad(&mut fields, 8);
+        fields.extend_from_slice(&[4, 1, b's', 0]);
+        put_string(&mut fields, error);
         pad(&mut fields, 8);
         fields.extend_from_slice(&[5, 1, b'u', 0]);
         fields.extend_from_slice(&reply_to.to_le_bytes());
@@ -277,6 +358,11 @@ mod tests {
     fn failures_and_malformed_replies_are_errors() {
         assert!(run(&message(ERROR, 2, &[])).0.is_err());
         assert!(run(&[]).0.is_err());
+        for lengths in [4..8, 12..16] {
+            let mut huge = message(METHOD_RETURN, 2, &[]);
+            huge[lengths].fill(0xFF);
+            assert!(run(&huge).0.is_err());
+        }
         assert!(
             run(&message(METHOD_RETURN, 2, &[255, 255, 255, 255]))
                 .0
@@ -285,5 +371,26 @@ mod tests {
         let mut truncated = string_array(&["http://proxy.test"]);
         truncated[4] = 200;
         assert!(run(&message(METHOD_RETURN, 2, &truncated)).0.is_err());
+    }
+
+    #[test]
+    fn a_missing_resolver_is_told_apart_from_a_failing_one() {
+        for (error, kind) in [
+            (
+                "org.freedesktop.DBus.Error.ServiceUnknown",
+                io::ErrorKind::NotFound,
+            ),
+            (
+                "org.freedesktop.DBus.Error.UnknownInterface",
+                io::ErrorKind::NotFound,
+            ),
+            ("org.freedesktop.portal.Error.Failed", io::ErrorKind::Other),
+            ("org.freedesktop.DBus.Error.NoReply", io::ErrorKind::Other),
+        ] {
+            let failed = run(&named_message(ERROR, 2, error, &[]))
+                .0
+                .expect_err(error);
+            assert_eq!(failed.kind(), kind, "{error}");
+        }
     }
 }

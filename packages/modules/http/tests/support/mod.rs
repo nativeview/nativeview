@@ -14,10 +14,11 @@ use nativeview_abi::{
     HostServiceId, NvDirectEventSink, NvModStatus, SurfaceToken, set_rust_module_event_sink,
 };
 use nativeview_http::{
-    HttpResponseHead, HttpTransactionMetrics, HttpTransferState, NV_MOD_HTTP_EVENT_RESPONSE_HEAD,
+    DownloadRequest, HttpConflictPolicy, HttpMethod, HttpResponseHead, HttpTransactionMetrics,
+    HttpTransferMode, HttpTransferState, NV_MOD_HTTP_EVENT_RESPONSE_HEAD,
     NV_MOD_HTTP_EVENT_STREAM_CHUNK, NV_MOD_HTTP_EVENT_STREAM_CLOSED,
     NV_MOD_HTTP_EVENT_TRANSFER_PROGRESS, NV_MOD_HTTP_EVENT_TRANSFER_STATE, NV_MOD_HTTP_SERVICE_ID,
-    TransferProgress, TransferStateEvent,
+    ResumeTransferRequest, TransferProgress, TransferStateEvent,
 };
 
 /// Reads one request head, or `None` when the peer closes first.
@@ -65,6 +66,12 @@ pub struct EventCapture {
 }
 
 impl EventCapture {
+    pub fn body_of(&self, stream_id: u64) -> Vec<u8> {
+        let chunks = self.chunks.lock().unwrap();
+        let own = chunks.iter().filter(|(id, _, _)| *id == stream_id);
+        own.flat_map(|(_, chunk, _)| chunk.clone()).collect()
+    }
+
     pub fn wait_map<T>(
         &self,
         timeout: Duration,
@@ -201,5 +208,34 @@ impl EventSinkGuard {
 impl Drop for EventSinkGuard {
     fn drop(&mut self) {
         set_rust_module_event_sink(NvDirectEventSink::EMPTY);
+    }
+}
+
+pub fn resume_request(id: &str, resume_token: Vec<u8>) -> ResumeTransferRequest {
+    ResumeTransferRequest {
+        transfer_id: Some(id.into()),
+        resume_token,
+        dest_path: None,
+        conflict_policy: HttpConflictPolicy::Overwrite,
+        expected_sha256: None,
+        headers: Vec::new(),
+        mode: HttpTransferMode::Foreground,
+        constraints: None,
+        timeout_ms: 0,
+    }
+}
+
+pub fn download_request(id: &str, url: String, dest: &std::path::Path) -> DownloadRequest {
+    DownloadRequest {
+        transfer_id: Some(id.into()),
+        url,
+        method: HttpMethod::Get,
+        headers: Vec::new(),
+        dest_path: dest.to_string_lossy().into_owned(),
+        conflict_policy: HttpConflictPolicy::Overwrite,
+        expected_sha256: None,
+        mode: HttpTransferMode::Foreground,
+        constraints: None,
+        timeout_ms: 0,
     }
 }

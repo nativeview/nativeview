@@ -7,6 +7,7 @@
 
 #include <arpa/inet.h>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <csignal>
 #include <cstdint>
@@ -101,9 +102,16 @@ class LocalHttpServer {
 
   ~LocalHttpServer() {
     stop_.store(true);
-    ::shutdown(fd_, SHUT_RDWR);
-    ::close(fd_);
+    // A last connection wakes `accept` on every platform; closing its socket would race with it.
+    const int wake = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port_);
+    addr.sin_addr.s_addr = ::inet_addr("127.0.0.1");
+    ::connect(wake, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
     if (thread_.joinable()) thread_.join();
+    ::close(wake);
+    ::close(fd_);
     for (auto& worker : workers_) worker.join();
   }
 
@@ -118,6 +126,10 @@ class LocalHttpServer {
       socklen_t len = sizeof(client);
       int cfd = ::accept(fd_, reinterpret_cast<sockaddr*>(&client), &len);
       if (cfd < 0) break;
+      if (stop_.load()) {
+        ::close(cfd);
+        break;
+      }
       workers_.emplace_back([this, cfd]() {
         handle_(cfd);
         ::close(cfd);
@@ -133,21 +145,48 @@ class LocalHttpServer {
   std::thread thread_;
 };
 
-/// Reads a request head and the body announced by its `Content-Length`.
+/// Reads a request head and its body, which is returned without its chunked framing.
 inline std::string read_request(int fd) {
   std::string raw;
-  char buf[4096];
-  size_t want = std::string::npos;
-  while (raw.size() < want) {
+  size_t at = 0;
+  const auto more = [&]() {
+    char buf[4096];
     const ssize_t n = ::read(fd, buf, sizeof(buf));
-    if (n <= 0) break;
-    raw.append(buf, static_cast<size_t>(n));
-    const auto head = raw.find("\r\n\r\n");
-    if (want != std::string::npos || head == std::string::npos) continue;
-    const auto length = raw.find("Content-Length: ");
-    want = head + 4 + (length < head ? std::stoul(raw.substr(length + 16)) : 0);
+    if (n > 0) raw.append(buf, static_cast<size_t>(n));
+    return n > 0;
+  };
+  const auto line = [&]() -> std::optional<std::string> {
+    size_t end = 0;
+    while ((end = raw.find("\r\n", at)) == std::string::npos) {
+      if (!more()) return std::nullopt;
+    }
+    auto text = raw.substr(at, end - at);
+    at = end + 2;
+    return text;
+  };
+  const auto take = [&](size_t size) {
+    while (raw.size() < at + size && more()) {
+    }
+    auto bytes = raw.substr(at, size);
+    at += size;
+    return bytes;
+  };
+
+  std::string request;
+  size_t length = 0;
+  bool chunked = false;
+  for (auto text = line(); text.has_value(); text = line()) {
+    request += *text + "\r\n";
+    if (text->empty()) break;
+    if (text->rfind("Content-Length: ", 0) == 0) length = std::stoul(text->substr(16));
+    if (*text == "Transfer-Encoding: chunked") chunked = true;
   }
-  return raw;
+  if (!chunked) return request + take(length);
+  for (auto size = line(); size.has_value() && *size != "0"; size = line()) {
+    request += take(std::stoul(*size, nullptr, 16));
+    line();
+  }
+  return request;
 }
 
 /// Sends everything; returns false once the client went away.
@@ -223,7 +262,8 @@ nv::host::Expected<T, nv::host::DirectError> wait_for(Start start) {
     cv.notify_one();
   });
   std::unique_lock<std::mutex> lock(mu);
-  cv.wait(lock, [&]() { return result.has_value(); });
+  require(cv.wait_for(lock, std::chrono::seconds(30), [&]() { return result.has_value(); }),
+          "asynchronous call completes");
   return std::move(*result);
 }
 

@@ -9,12 +9,13 @@ use std::thread;
 use nativeview_abi::NvModStatus;
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::transfer::TransferManager;
 use crate::session::rust_engine_capabilities;
 use crate::spec::{
     AuthChallengeDecision, DownloadRequest, HttpCapabilities, HttpCookie, HttpHybrid, HttpRequest,
     HttpResponse, HttpSessionConfig, ResumeTransferRequest, TransferInfo, UploadRequest,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::transfer::TransferManager;
 
 use super::DirectHttpEngine;
 

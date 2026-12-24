@@ -49,8 +49,8 @@ internal enum SessionConfigBuilder {
     }
 
     static func validateSessionConfig(_ config: HttpSessionConfig) throws {
-        if config.engine == .platform,
-           config.ssrfPolicy == .blockNonGlobal || config.ssrfPolicy == .blockPrivate {
+        // `URLSession` resolves names itself, so no address policy can be enforced.
+        if config.engine == .platform, config.ssrfPolicy != .allowAll {
             throw DirectError.status(ModStatus.unsupported.rawValue)
         }
         if config.tls.minVersion == .tls13 && config.tls.maxVersion == .tls12 {
