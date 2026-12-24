@@ -220,12 +220,11 @@ echo "Starting Wave 1 pub.dev pipeline (68 packages across 5 layers, version=${V
 publish_layer 0 \
   "nativeview_host:packages/core/host-dart"
 
-# Layer 1 (37 packages: Flutter backend + 36 pure-Dart modules)
+# Layer 1 (34 packages: Flutter backend + 33 pure-Dart modules)
 publish_layer 1 \
   "nativeview_flutter:packages/backends/flutter" \
   "nativeview_glass_dart:packages/modules/glass/dart" \
   "nativeview_button_dart:packages/modules/button/dart" \
-  "nativeview_camera_dart:packages/modules/camera/dart" \
   "nativeview_canvas_dart:packages/modules/canvas/dart" \
   "nativeview_charts_dart:packages/modules/charts/dart" \
   "nativeview_checkbox_dart:packages/modules/checkbox/dart" \
@@ -236,7 +235,6 @@ publish_layer 1 \
   "nativeview_filesystem_dart:packages/modules/filesystem/dart" \
   "nativeview_gauge_dart:packages/modules/gauge/dart" \
   "nativeview_haptics_dart:packages/modules/haptics/dart" \
-  "nativeview_image_dart:packages/modules/image/dart" \
   "nativeview_linking_dart:packages/modules/linking/dart" \
   "nativeview_lottie_dart:packages/modules/lottie/dart" \
   "nativeview_media_fit_dart:packages/modules/media-fit/dart" \
@@ -257,11 +255,13 @@ publish_layer 1 \
   "nativeview_text_input_dart:packages/modules/text-input/dart" \
   "nativeview_time_picker_dart:packages/modules/time-picker/dart" \
   "nativeview_toggle_dart:packages/modules/toggle/dart" \
-  "nativeview_video_dart:packages/modules/video/dart" \
   "nativeview_webview_dart:packages/modules/webview/dart"
 
-# Layer 2 (1 shared Flutter test-support package depended on by Flutter module dev_dependencies)
+# Layer 2 (the pure-Dart modules on top of media-fit, and the test support the Flutter modules' dev_dependencies name)
 publish_layer 2 \
+  "nativeview_camera_dart:packages/modules/camera/dart" \
+  "nativeview_image_dart:packages/modules/image/dart" \
+  "nativeview_video_dart:packages/modules/video/dart" \
   "nativeview_flutter_test_support:packages/tools/test-support/flutter"
 
 # Layer 3 (28 Flutter module leaves)
