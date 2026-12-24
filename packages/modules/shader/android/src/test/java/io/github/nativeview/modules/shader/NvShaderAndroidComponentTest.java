@@ -82,6 +82,36 @@ public class NvShaderAndroidComponentTest {
     }
 
     @Test
+    public void standaloneViewPaintsUniformsClipsCornersAndIgnoresMalformedBytes() {
+        final NvShaderView view = new NvShaderView(
+                RuntimeEnvironment.getApplication(), new ShaderRuntimeCache(8, 4, 256, 60f, false));
+        view.setPreset(ShaderPreset.MESH_GRADIENT);
+        view.setUniformsBytes(new ShaderUniforms.Builder()
+                .setColor("uColorA", 255, 0, 0, 255)
+                .setColor("uColorB", 255, 0, 0, 255)
+                .setColor("uColorC", 255, 0, 0, 255)
+                .setColor("uColorD", 255, 0, 0, 255)
+                .encode());
+        view.setClipToBounds(true);
+        view.setCornerRadiusDp(12f, false);
+        final Bitmap red = renderView(view, 32, 32);
+        assertEquals("center painted from the uniforms", Color.RED, red.getPixel(16, 16));
+        assertEquals("corner clipped by the radius", 0, Color.alpha(red.getPixel(0, 0)));
+
+        view.setClipToBounds(false);
+        assertEquals("no clip, no cut corner", Color.RED, renderView(view, 32, 32).getPixel(0, 0));
+
+        view.setUniformsBytes(new byte[] {1, 2, 3});
+        view.setSourceBytes(new byte[] {1, 2, 3});
+        assertNotEquals("malformed uniforms fall back to the preset's colors",
+                Color.RED, renderView(view, 32, 32).getPixel(16, 16));
+
+        view.setPreset(ShaderPreset.CUSTOM);
+        assertEquals("a custom shader without RuntimeShader paints the fallback color",
+                ShaderPresetEvaluator.CUSTOM_FALLBACK_ARGB, renderView(view, 32, 32).getPixel(16, 16));
+    }
+
+    @Test
     public void rendersPresetsRebindsDirtyUniformsHonorsClipAndTrimsMemoryPressure() {
         final Context context = RuntimeEnvironment.getApplication();
         final FrameLayout root = new FrameLayout(context);

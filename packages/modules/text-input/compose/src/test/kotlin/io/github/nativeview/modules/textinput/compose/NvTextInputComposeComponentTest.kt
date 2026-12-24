@@ -319,7 +319,7 @@ class NvTextInputComposeComponentTest {
             multiline: Boolean = false,
             autofill: Int? = null,
         ) = NvTextInputComposeHints.keyboardOptions(
-            NvTextInputSnapshot("", "", secure, multiline, false, kind, mode, autofill, 0),
+            NvTextInputSnapshot("", secure = secure, multiline = multiline, inputKind = kind, inputMode = mode, autofill = autofill),
         )
         assertEquals(KeyboardType.Email, opts(mode = InputMode.EMAIL).keyboardType)
         assertEquals(KeyboardType.Phone, opts(mode = InputMode.TEL).keyboardType)

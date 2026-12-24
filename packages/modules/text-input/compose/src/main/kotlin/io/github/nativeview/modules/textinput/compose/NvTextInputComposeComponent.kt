@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
@@ -31,6 +32,7 @@ import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.compose.toCompose
 import io.github.nativeview.host.Key64
+import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.TableReader
@@ -454,7 +456,7 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                 Box(contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
                     if (fieldValue.text.isEmpty() && input.placeholder.isNotEmpty()) {
                         val phColor = input.placeholderColorRgba?.let { rgba ->
-                            Color((rgba and 0xFF000000.toInt()) or ((rgba and 0xFF) shl 16) or (rgba and 0xFF00) or ((rgba ushr 16) and 0xFF))
+                            Color(Rgba.toArgb(rgba))
                         } ?: style.color.copy(alpha = 0.5f)
                         BasicText(input.placeholder, style = style.copy(color = phColor))
                     }

@@ -2,10 +2,6 @@ package io.github.nativeview.modules.shader;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Handler;
 import android.os.Looper;
@@ -13,7 +9,6 @@ import android.os.SystemClock;
 import io.github.nativeview.android.NvAndroidPaintComponent;
 import io.github.nativeview.android.NvPaintLayer;
 import io.github.nativeview.android.ResourcePaintTableCache;
-import io.github.nativeview.host.ClipGeometry;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.SceneReader;
@@ -62,19 +57,7 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
     private final Map<Integer, List<Integer>> byUniformsResource = new HashMap<>();
     private final HashSet<Integer> liveNodes = new HashSet<>();
     private final ResourcePaintTableCache<Entry> cache = new ResourcePaintTableCache<>(Entry::new, this::bindRow);
-    private final Paint shaderPaint = NvAndroidPaintComponent.newFillPaint();
-    private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final Rect srcRect = new Rect();
-    private final RectF dstRect = new RectF();
-    private final Path clipPath = new Path();
-    private final ClipGeometry.PathSink clipPathSink = new ClipGeometry.PathSink() {
-        @Override public void moveTo(float px, float py) { clipPath.moveTo(px, py); }
-        @Override public void lineTo(float px, float py) { clipPath.lineTo(px, py); }
-        @Override public void cubicTo(float c1x, float c1y, float c2x, float c2y, float px, float py) {
-            clipPath.cubicTo(c1x, c1y, c2x, c2y, px, py);
-        }
-        @Override public void close() { clipPath.close(); }
-    };
+    private final ShaderPainter painter = new ShaderPainter();
     private final Runnable frameTickRunnable = this::onFrameTick;
 
     private TableReader activeVisualTable;
@@ -380,54 +363,9 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
     public void paint(int nodeId, Canvas canvas, int widthPx, int heightPx, float density) {
         final Entry entry = cache.get(nodeId);
         if (entry == null || widthPx <= 0 || heightPx <= 0) return;
-        final float d = Float.isFinite(density) && density > 0f ? density : 1f;
-        final float resolvedTimeS = entry.animClock.resolveTimeS(entry.shaderFlags, nowUptimeMillis.getAsLong());
-        final boolean clip = ShaderFlags.isClipToBounds(entry.shaderFlags);
-        final float radiusPx = clip && entry.borderRadiusDp > 0f
-                ? Math.min(entry.borderRadiusDp * d, Math.min(widthPx, heightPx) * 0.5f)
-                : 0f;
-
-        dstRect.set(0f, 0f, widthPx, heightPx);
-        final int saveCount = clip ? canvas.save() : -1;
-        if (clip) {
-            if (radiusPx > 0f) {
-                clipPath.rewind();
-                if (entry.continuousCorners) {
-                    ClipGeometry.emitContinuousRRect(0f, 0f, widthPx, heightPx, radiusPx, clipPathSink);
-                } else {
-                    clipPath.addRoundRect(dstRect, radiusPx, radiusPx, Path.Direction.CW);
-                }
-                canvas.clipPath(clipPath);
-            } else {
-                canvas.clipRect(dstRect);
-            }
-        }
-        try {
-            if (canvas.isHardwareAccelerated()) {
-                final Shader runtime = runtimeCache.prepareRuntimeShader(
-                        entry.preset, entry.source, widthPx, heightPx, resolvedTimeS, d, entry.uniforms);
-                if (runtime != null) {
-                    shaderPaint.setShader(runtime);
-                    try {
-                        canvas.drawRect(dstRect, shaderPaint);
-                        return;
-                    } catch (IllegalArgumentException | UnsupportedOperationException ignored) {
-                        // Fall back to CPU preset bitmap if the Canvas rejects hardware RuntimeShader.
-                    } finally {
-                        shaderPaint.setShader(null);
-                    }
-                }
-            }
-            final Bitmap fallback = runtimeCache.getOrRenderFallbackBitmap(
-                    entry.preset, widthPx, heightPx, resolvedTimeS, entry.uniforms);
-            if (fallback != null) {
-                srcRect.set(0, 0, fallback.getWidth(), fallback.getHeight());
-                canvas.drawBitmap(fallback, srcRect, dstRect, bitmapPaint);
-            }
-        } finally {
-            if (clip) {
-                canvas.restoreToCount(saveCount);
-            }
-        }
+        painter.paint(
+                canvas, runtimeCache, entry.preset, entry.source, entry.uniforms,
+                entry.animClock.resolveTimeS(entry.shaderFlags, nowUptimeMillis.getAsLong()), entry.shaderFlags,
+                entry.borderRadiusDp, entry.continuousCorners, widthPx, heightPx, density);
     }
 }

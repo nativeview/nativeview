@@ -74,10 +74,10 @@ class NvFontVariationsAndWideColorComposeTest {
         assertTrue("identical variable FontFamily hits cache", f1 === f2)
 
         val runs = listOf(
-            NvTextRun("Base ", 0xFF000000.toInt(), 0, 16f, 400, false, 0f, 0, false, "", fvA, 10),
-            NvTextRun("Bold ", 0xFF000000.toInt(), 0, 16f, 700, true, 0f, 0, false, "", fvA, 10),
-            NvTextRun("Heavy ", 0xFF000000.toInt(), 0, 16f, 400, false, 0f, 0, false, "", fvB, 11),
-            NvTextRun("Reset", 0xFF000000.toInt(), 0, 16f, 400, false, 0f, 0, false, "", null, 0),
+            NvTextRun("Base ", 0xFF000000.toInt(), 0, 16f, 400, false, 0f, 0, false, fontVariations = fvA, fontVariationsResId = 10),
+            NvTextRun("Bold ", 0xFF000000.toInt(), 0, 16f, 700, true, 0f, 0, false, fontVariations = fvA, fontVariationsResId = 10),
+            NvTextRun("Heavy ", 0xFF000000.toInt(), 0, 16f, 400, false, 0f, 0, false, fontVariations = fvB, fontVariationsResId = 11),
+            NvTextRun("Reset", 0xFF000000.toInt(), 0, 16f, 400, false, 0f, 0, false, fontVariations = null, fontVariationsResId = 0),
         )
         val annotated = runs.toAnnotatedString(androidx.compose.ui.unit.Density(1f), 1f, "sans-serif", fvA)
         assertEquals(4, annotated.spanStyles.size)

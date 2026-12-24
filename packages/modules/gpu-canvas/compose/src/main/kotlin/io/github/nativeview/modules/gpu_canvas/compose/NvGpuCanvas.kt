@@ -41,7 +41,7 @@ fun NvGpuCanvas(
             val mainHandler = mainLooper?.let { Handler(it) }
             val observer = IntConsumer { updatedSurfaceId ->
                 if (updatedSurfaceId != surfaceId) return@IntConsumer
-                val bump = {
+                val bump: () -> Unit = {
                     val next = frameTick.longValue + 1L
                     frameTick.longValue = next
                     onFrameRevision?.invoke(next)
