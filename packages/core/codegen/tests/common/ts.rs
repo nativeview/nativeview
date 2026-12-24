@@ -40,7 +40,7 @@ pub const STRICT_TSCONFIG: &str = r#"{
 /// hook (`dir/resolve_host.mjs`) mapping `'@nativeview/host'` to `dir/host_ts_pkg/src/index.ts`.
 pub fn prepare_offline_host_ts_pkg(dir: &Path) -> PathBuf {
     let src = super::workspace_root().join("packages/core/host-ts");
-    let abi_files = generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS)
+    let abi_files = generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS, nativeview_tables::tables::CORE_FLAT_RECORDS)
         .expect("generate host ABI files");
 
     for dst in [

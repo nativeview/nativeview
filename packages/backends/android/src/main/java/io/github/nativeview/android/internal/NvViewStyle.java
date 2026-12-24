@@ -20,7 +20,6 @@ import android.widget.TextView;
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.BackgroundFill;
 import io.github.nativeview.host.BoxBorders;
-import io.github.nativeview.host.BoxShadows;
 import io.github.nativeview.host.BoxShapeNative;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Rgba;
@@ -30,10 +29,10 @@ import io.github.nativeview.host.SceneSemantics.Tables;
 import io.github.nativeview.host.ScrollSnap;
 import io.github.nativeview.host.SceneSemantics.TextStyle;
 import io.github.nativeview.host.TableReader;
+import io.github.nativeview.host.generated.NvBoxShadowsView;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
-import java.nio.ByteBuffer;
 import java.util.Map;
 
 /**
@@ -56,7 +55,7 @@ public final class NvViewStyle {
         public byte[] clipPathBytes;
         public BackgroundFill bgFill;
         public byte[] borderShapeBytes;
-        public BoxShadows boxShadows;
+        public NvBoxShadowsView boxShadows;
         public BoxBorders boxBorders;
         public final BoxBorders.Resolved resolvedBorders = new BoxBorders.Resolved();
         final NvViewFilters.State filters = new NvViewFilters.State();
@@ -134,9 +133,7 @@ public final class NvViewStyle {
         if (bgFillRes == 0) {
             st.bgFill = null; st.lastBgFillRes = 0;
         } else if (surface != null && (bgFillRes != st.lastBgFillRes || s.isResourceDirty(bgFillRes))) {
-            final ByteBuffer bytes = surface.resource(bgFillRes);
-            st.bgFill = bytes != null && BackgroundFill.KIND.equals(surface.resourceKind())
-                    ? BackgroundFill.decode(bytes) : null;
+            st.bgFill = surface.resource(bgFillRes, BackgroundFill.KIND, BackgroundFill::decode);
             st.lastBgFillRes = bgFillRes;
         }
         final int borderShapeRes = v.u32(row, NvTables.Visual.BORDER_SHAPE);
@@ -150,18 +147,14 @@ public final class NvViewStyle {
         if (boxShadowsRes == 0) {
             st.boxShadows = null; st.lastBoxShadowsRes = 0;
         } else if (surface != null && (boxShadowsRes != st.lastBoxShadowsRes || s.isResourceDirty(boxShadowsRes))) {
-            final ByteBuffer bytes = surface.resource(boxShadowsRes);
-            st.boxShadows = bytes != null && BoxShadows.KIND.equals(surface.resourceKind())
-                    ? BoxShadows.decode(bytes) : null;
+            st.boxShadows = surface.resource(boxShadowsRes, NvBoxShadowsView.KIND, NvBoxShadowsView::decode);
             st.lastBoxShadowsRes = boxShadowsRes;
         }
         final int boxBordersRes = v.u32(row, NvTables.Visual.BOX_BORDERS);
         if (boxBordersRes == 0) {
             st.boxBorders = null; st.lastBoxBordersRes = 0;
         } else if (surface != null && (boxBordersRes != st.lastBoxBordersRes || s.isResourceDirty(boxBordersRes))) {
-            final ByteBuffer bytes = surface.resource(boxBordersRes);
-            st.boxBorders = bytes != null && BoxBorders.KIND.equals(surface.resourceKind())
-                    ? BoxBorders.decode(bytes) : null;
+            st.boxBorders = surface.resource(boxBordersRes, BoxBorders.KIND, BoxBorders::decode);
             st.lastBoxBordersRes = boxBordersRes;
         }
         final boolean isRtl = s.facts().layoutDirectionAt(index) == NvRuntimeAbi.LAYOUT_DIR_RTL;
@@ -395,9 +388,7 @@ public final class NvViewStyle {
 
     /** Active {@code nv.res.box_shape} bytes of resource {@code res} ({@code clip_path} or {@code border_shape}). */
     private static byte[] boxShapeBytes(FrameHost surface, int res) {
-        final ByteBuffer bytes = surface.resource(res);
-        return bytes != null && BoxShapeNative.RESOURCE_KIND.equals(surface.resourceKind())
-                ? BoxShapeNative.copyActiveBytes(bytes) : null;
+        return surface.resource(res, BoxShapeNative.RESOURCE_KIND, BoxShapeNative::copyActiveBytes);
     }
 
     public static void clearBoxOutline(View view, ViewState st) {

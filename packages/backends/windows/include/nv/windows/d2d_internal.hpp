@@ -2,7 +2,7 @@
 #pragma once
 
 #include <nv/host/box_shape.hpp>
-#include <nv/host/mask_image.hpp>
+#include <nv/generated/nv_mask_image.generated.hpp>
 #include <nv/host/utf16.hpp>
 #include <nv/windows/d2d_clip_guard.hpp>
 #include <nv/windows/host_window.hpp>

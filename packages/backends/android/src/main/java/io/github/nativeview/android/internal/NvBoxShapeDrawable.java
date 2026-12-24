@@ -11,9 +11,9 @@ import android.graphics.drawable.Drawable;
 
 import io.github.nativeview.host.BackgroundFill;
 import io.github.nativeview.host.BoxBorders;
-import io.github.nativeview.host.BoxShadows;
 import io.github.nativeview.host.BoxShapeNative;
 import io.github.nativeview.host.Rgba;
+import io.github.nativeview.host.generated.NvBoxShadowsView;
 import io.github.nativeview.host.generated.NvTables;
 
 import java.util.Arrays;
@@ -96,7 +96,7 @@ public final class NvBoxShapeDrawable extends Drawable {
     private final float[] sideWidthsPx = new float[4];
     private final int[] sideColorsArgb = new int[4];
     private final int[] sideStyles = new int[4];
-    private BoxShadows shadows;
+    private NvBoxShadowsView shadows;
     private float density = 1f;
 
     private float builtW = -1f, builtH = -1f;
@@ -120,7 +120,7 @@ public final class NvBoxShapeDrawable extends Drawable {
             boolean hasWideFill,
             int borderArgb,
             float borderPx,
-            BoxShadows shadows,
+            NvBoxShadowsView shadows,
             float density) {
         update(shapeBytes, fill, bgArgb, bgWideColor, hasWideFill, borderArgb, borderPx,
                 NvTables.Values.BorderStyle.SOLID, null, false, shadows, density);
@@ -137,7 +137,7 @@ public final class NvBoxShapeDrawable extends Drawable {
             int borderStyle,
             BoxBorders.Resolved rb,
             boolean drawBorders,
-            BoxShadows shadows,
+            NvBoxShadowsView shadows,
             float density) {
         final float d = Float.isFinite(density) && density > 0f ? density : 1f;
         final float bw = Float.isFinite(borderPx) && borderPx > 0f ? borderPx : 0f;
@@ -218,7 +218,7 @@ public final class NvBoxShapeDrawable extends Drawable {
         if (!hasOuterPath) return;
         shadowPainter.paintOuter(canvas, shadows, shapeBytes, outerPath, b.left, b.top, w, h, borderPx, density);
         fillPainter.paint(canvas, outerPath, b, w, h);
-        if (shadows != null && shadows.hasInset && ensureInnerPath(b, w, h)) {
+        if (NvShapeShadowPainter.hasInset(shadows) && ensureInnerPath(b, w, h)) {
             shadowPainter.paintInset(canvas, shadows, shapeBytes, activeInnerPath(), b.left, b.top, w, h, borderPx, density);
         }
         if (hasPerSideBorders) {

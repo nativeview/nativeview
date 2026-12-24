@@ -59,7 +59,7 @@ pub fn write_generated_c_abi_headers(dir: &Path) {
         &workspace_root().join("packages/core/host-cxx/include/nv/host"),
         &dir.join("nv/host"),
     );
-    let files = nativeview_codegen::generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS)
+    let files = nativeview_codegen::generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS, nativeview_tables::tables::CORE_FLAT_RECORDS)
         .expect("generate host ABI files");
     for file in files {
         let rel = file.relative_path.as_str();
@@ -83,7 +83,7 @@ pub fn prepare_offline_nv_host_pkg(temp_dir: &Path) -> PathBuf {
     copy_tree(&src.join("lib"), &pkg_root.join("lib"));
     std::fs::copy(src.join("pubspec.yaml"), pkg_root.join("pubspec.yaml"))
         .expect("copy nativeview_host pubspec");
-    let files = nativeview_codegen::generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS)
+    let files = nativeview_codegen::generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS, nativeview_tables::tables::CORE_FLAT_RECORDS)
         .expect("generate host ABI files");
     for file in files {
         if let Some(rel) = file

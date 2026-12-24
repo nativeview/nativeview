@@ -380,7 +380,7 @@ public enum NvLiveActivityLockScreenStyle {
         if rootBg.cornerRadius > 0 || rootBg.containerRelativeShape { return true }
         if let fill = rootBg.backgroundFill {
             switch fill {
-            case .linear, .radial:
+            case .linear, .radial, .conic:
                 return true
             case .solid, .wideSolid:
                 break
@@ -417,7 +417,7 @@ public enum NvLiveActivityLockScreenStyle {
                 if rgba.a > 0 { return true }
             case let .wideSolid(wc):
                 if wc.isVisible { return true }
-            case let .linear(_, stops), let .radial(_, _, _, stops):
+            case let .linear(_, stops), let .radial(_, _, _, stops), let .conic(_, _, _, stops):
                 if !stops.isEmpty { return true }
             }
         }

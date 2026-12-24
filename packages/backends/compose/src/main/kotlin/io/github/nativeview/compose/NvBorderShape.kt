@@ -156,7 +156,7 @@ internal fun Modifier.nvBorderShapeBox(
         val uniform = resolvedBorders.isUniformBorder()
         val borderPx = if (uniform && resolvedBorders.widths[0] > 0f) resolvedBorders.widths[0] * density else 0f
         val hasStroke = resolvedBorders.hasVisibleBorder()
-        val needInner = box.clipsOverflow || (box.boxShadows?.hasInset == true)
+        val needInner = box.clipsOverflow || NvShapeShadowPainter.hasInset(box.boxShadows)
 
         if (builtW != w || builtH != h) {
             hasOuter = nvBuildBoxShapePath(outerPath, shapeBytes, 0f, 0f, w, h, 0f, density)

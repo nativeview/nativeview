@@ -429,18 +429,15 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   // Resources are re-read when their id changed or the frame republished them (same id, new bytes).
   if (tree->reread(v, v.shadows_res, node.visual.box_shadows)) {
     v.shadows_res = node.visual.box_shadows;
-    auto decoded = host::decode_box_shadows(tree->resource(node.visual.box_shadows, host::kBoxShadowsKind));
-    v.shadows = decoded ? std::move(*decoded) : std::vector<host::BoxShadow>{};
+    host::assign_box_shadows(v.shadows, tree->resource(node.visual.box_shadows, host::kBoxShadowsKind));
   }
   // `filter` / `backdrop_filter`: the stage chains lowered in core (`nv.res.filter_list`).
   const auto reread_filter = [&](uint32_t& applied, uint32_t res_id, std::vector<host::FilterStage>& out) {
     if (!tree->reread(v, applied, res_id)) return false;
     applied = res_id;
-    out.clear();
-    if (const auto st = res_id != 0u ? host::decode_filter_stages(tree->resource(res_id, host::kFilterListKind))
-                                     : std::nullopt) {
-      out.assign(st->begin(), st->end());
-    }
+    const host::FilterStages stages =
+        res_id != 0u ? host::read_filter_stages(tree->resource(res_id, host::kFilterListKind)) : host::FilterStages{};
+    out.assign(stages.begin(), stages.end());
     return true;
   };
   if (reread_filter(v.filter_res, node.visual.filter, v.filter)) {

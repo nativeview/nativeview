@@ -2,7 +2,7 @@
 // (O(changed)) into owned `WinNodeVisual`s that the Direct2D painter, hit testing, and the native
 // `EDIT` overlays read after the scene guard is released. Platform independent (built and tested on
 // every OS); only painting and overlays are Win32. Floats arrive sealed by `read_node` /
-// `decode_box_shadows`; nothing here re-validates them.
+// `assign_box_shadows`; nothing here re-validates them.
 #pragma once
 
 #include <nv/windows/component.hpp>
@@ -10,7 +10,7 @@
 #include <nv/host/box_shape.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/filter_stages.hpp>
-#include <nv/host/mask_image.hpp>
+#include <nv/generated/nv_mask_image.generated.hpp>
 #include <nv/host/retained_tree.hpp>
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>

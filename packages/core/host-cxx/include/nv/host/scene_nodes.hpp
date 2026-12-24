@@ -21,15 +21,21 @@
 #include <string_view>
 
 #include "../generated/nv_abi.generated.h"
+#include "../generated/nv_mask_image.generated.hpp"
+#include "../generated/nv_runtime_abi.generated.h"
 #include "../generated/nv_tables.generated.h"
 #include "bound_table.hpp"
 #include "box_borders.hpp"
-#include "mask_image.hpp"
 #include "runtime_session.hpp"
 #include "text_style.hpp"
 #include "transform.hpp"
 
 namespace nv::host {
+
+/// Whether `raw` is a `BlendMode` (`NV_BLEND_MODE_*`).
+[[nodiscard]] constexpr bool is_valid_blend_mode(uint32_t raw) noexcept {
+  return raw <= NV_OVERRIDE_MIX_BLEND_MODE_MAX;
+}
 
 /// Realized view kind: the node's `primary_slot` table (`RealizationOrder`), else `View`.
 /// Inline descendants inside a `Text` paragraph root have `NV_NODE_ROW_FLAG_INLINE` set and are

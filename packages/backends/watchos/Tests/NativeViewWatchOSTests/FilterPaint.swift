@@ -27,7 +27,7 @@ final class NvFilterPaintTests: XCTestCase {
 
     /// An `nv.res.filter_list` payload holding only lowered stages (no typed functions).
     private func stagesPayload(_ stages: [(kind: UInt32, f: [Float])]) -> [UInt8] {
-        var words: [UInt32] = [0, UInt32(stages.count), nvFilterHeaderWords, 0]
+        var words: [UInt32] = [0, UInt32(stages.count), 4, 0]
         for s in stages {
             words.append(s.kind)
             for k in 0..<20 { words.append((k < s.f.count ? s.f[k] : 0).bitPattern) }
@@ -54,10 +54,10 @@ final class NvFilterPaintTests: XCTestCase {
         }
         let mock = MockRuntime.shared
         mock.resources[40] = stagesPayload([(nvFilterStageBlur, [6])])
-        mock.resourceKinds[40] = NvFilterStagesView.resourceKind.value
+        mock.resourceKinds[40] = NvFilterListView.resourceKind.value
         let invert: [Float] = [-1, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0, 0, -1, 0, 1, 0, 0, 0, 1, 0]
         mock.resources[41] = stagesPayload([(nvFilterStageMatrix, invert)])
-        mock.resourceKinds[41] = NvFilterStagesView.resourceKind.value
+        mock.resourceKinds[41] = NvFilterListView.resourceKind.value
         mock.scenesBySurface[71] = s
         let c = try NvSurfaceController(surfaceId: 71, getInterface: noApp, runtimeApi: MockRuntime.api)
         c.store.sync()

@@ -149,6 +149,7 @@ public struct NvWidgetActionDescriptor: Hashable, Sendable {
 public struct NvWidgetNodeStyle: Hashable, Sendable {
     public var background: NvWidgetColor?
     public var backgroundFill: NvBackgroundFillView?
+    /// Painted as they are: finite lengths and a blur of at least 0, as `NvBoxShadowsView.decode` yields.
     public var boxShadows: [NvBoxShadow]
     public var transform: NvTransform2D?
     public var glassSurface: NvGlassProps?

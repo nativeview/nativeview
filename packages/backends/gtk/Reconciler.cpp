@@ -2,7 +2,7 @@
 
 #include <nv/host/box_shape.hpp>
 #include <nv/host/drag_events.hpp>
-#include <nv/host/mask_image.hpp>
+#include <nv/generated/nv_mask_image.generated.hpp>
 #include <nv/host/scrollbar.hpp>
 
 #include <algorithm>
@@ -299,9 +299,9 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   // `filter`: lowered `nv.res.filter_list` stages.
   if (!resource_unchanged(v, node.visual.filter, v.applied_filter_res)) {
     v.applied_filter_res = node.visual.filter;
-    const host::FilterStages next_filter = node.visual.filter == 0u ? host::FilterStages{}
-        : host::decode_filter_stages(scene_resource(node.visual.filter, host::kFilterListKind))
-              .value_or(host::FilterStages{});
+    const host::FilterStages next_filter =
+        node.visual.filter == 0u ? host::FilterStages{}
+                                 : host::read_filter_stages(scene_resource(node.visual.filter, host::kFilterListKind));
     if (!(next_filter == v.filter)) {
       v.filter = next_filter;
       if (GtkWidget* parent = w != nullptr ? gtk_widget_get_parent(w) : nullptr) gtk_widget_queue_draw(parent);

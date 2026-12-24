@@ -44,7 +44,7 @@ NvMaskImageView? nvDecodeNodeMaskImage(NvSceneResources? res, TableReader v, int
   final id = v.resource(row, VisualTable.maskImage);
   if (id == 0) return null;
   final bytes = res.payload(id, expectedKind: VisualTable.maskImageResourceKind);
-  return bytes == null ? null : NvMaskImageView.decode(bytes);
+  return bytes == null ? null : NvMaskImageView.tryDecode(bytes);
 }
 
 /// Converts packed RGBA8888 stop color into a `DstIn` alpha-channel mask color.
@@ -72,7 +72,7 @@ ui.Shader? nvBuildMaskShader(
   final ox = localCoords ? 0.0 : rect.left;
   final oy = localCoords ? 0.0 : rect.top;
   final w = rect.width, h = rect.height;
-  final lum = mask.isLuminance;
+  final lum = mask.mode == nvMaskModeLuminance;
 
   if (mask.tag == nvMaskImageTagImage) {
     final uri = mask.uri;
@@ -92,7 +92,7 @@ ui.Shader? nvBuildMaskShader(
   final n = mask.stopCount;
   if (n < 2) return null;
   final colors = List<Color>.generate(n, (i) => nvMaskStopColor(mask.stopColor(i), luminance: lum), growable: false);
-  final offsets = List<double>.generate(n, (i) => mask.stopOffset(i).clamp(0.0, 1.0), growable: false);
+  final offsets = List<double>.generate(n, mask.stopOffset, growable: false);
 
   switch (mask.tag) {
     case nvMaskImageTagLinear:

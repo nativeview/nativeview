@@ -82,25 +82,6 @@ final class BoxShapeTests: XCTestCase {
         XCTAssertTrue(NvBoxShape.isActive(encodeCheckBadge180Cutout()))
     }
 
-    func testBoxShadowsRoundTripAndValidation() {
-        let shadows = [
-            NvBoxShadow(offsetX: 0, offsetY: 6, blurRadius: 16, spreadRadius: 2, color: Rgba(r: 0, g: 0, b: 0, a: 80), inset: false),
-            NvBoxShadow(offsetX: -2, offsetY: 1, blurRadius: 4, spreadRadius: -1, color: Rgba(r: 255, g: 255, b: 255, a: 120), inset: true),
-        ]
-        let encoded = NvBoxShadowsView.encode(shadows)
-        XCTAssertEqual(NvBoxShadowsView.decode(encoded), shadows)
-
-        // Reject negative blur, invalid inset (> 1), and truncated payloads.
-        var badBlur = NvBoxShadowsView.encode([NvBoxShadow(offsetX: 0, offsetY: 0, blurRadius: -1, spreadRadius: 0, color: Rgba(packed: 0xFF00_0000))])
-        XCTAssertNil(NvBoxShadowsView.decode(badBlur))
-        badBlur.removeLast()
-        XCTAssertNil(NvBoxShadowsView.decode(badBlur))
-
-        var badInset = NvBoxShadowsView.encode([NvBoxShadow(offsetX: 0, offsetY: 0, blurRadius: 2, spreadRadius: 0, color: Rgba(packed: 0xFF00_0000), inset: true)])
-        badInset[badInset.count - 4] = 2
-        XCTAssertNil(NvBoxShadowsView.decode(badInset))
-    }
-
     func testResolveHeapFallbackAndScratchReuseOnTruncation() {
         // Stub emitting 150 verbs (> 128 stack cap) to exercise status == 2 retry and scratch reuse.
         let stubResolve: NvBoxShapeResolveFn = { _, _, x, y, w, h, _, outV, vCap, outC, cCap, outVN, outCN in

@@ -6,11 +6,14 @@
 use std::hint::black_box;
 
 use nativeview_abi::ColorRgba;
-use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, Rgba, RowPatch, RowPatchView};
+use nativeview_store::{
+    ChangeSet, FlatResource, NodeId, NodeStore, Rgba, RowPatch, RowPatchView, ValidatedWords,
+};
+use nativeview_tables::filter::{Filter, FilterList, FilterListRes};
 use nativeview_tables::layout_ext::GridTrack;
 use nativeview_tables::tables::{
     register_core_tables, BackgroundFillRes, BackgroundFillView, BoxShadow, BoxShadows, GridLayout,
-    GridTracks, Layout as LayoutTable, Typography, Visual,
+    GridTracks, Layout as LayoutTable, MaskImage, MaskImageRes, MaskImageView, Typography, Visual,
 };
 use nativeview_tables::{
     affine_concat, affine_inverse_map_point, affine_map_point, effective_text_color,
@@ -191,4 +194,41 @@ fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
         allocs, 0,
         "steady-state nativeview-tables hot paths (transforms, gradients, patch views, flat resources, typed RowPatch tx) must allocate 0 bytes"
     );
+}
+
+#[test]
+fn descriptor_validated_resources_validate_and_read_without_allocating() {
+    fn words<R: FlatResource>(resource: &R) -> Vec<u32> {
+        let mut out = Vec::new();
+        assert!(resource.write_words(&mut out));
+        out
+    }
+    let stops: Vec<GradientStop> = (0..64)
+        .map(|i| GradientStop::new(i as f32 / 63.0, ColorRgba::rgb(i, 0, 0)))
+        .collect();
+    let gradient = words(&MaskImageRes(MaskImage::radial(0.5, 0.5, 1.0, 1.0, stops)));
+    let image = words(&MaskImageRes(MaskImage::image("/masks/\u{fc}ml\u{e4}ut.png")));
+    let shadows = words(&BoxShadows::new(vec![BoxShadow::new(1.0, 2.0, 1e6, Rgba(7)); 64]));
+    let filters = words(&FilterListRes(FilterList::from_slice(&[Filter::Blur(4.0), Filter::Sepia(1.0)])));
+    let truncated = &gradient[..gradient.len() - 1];
+
+    let (read, allocs) = count_allocs(|| {
+        let mut read = 0u64;
+        for mask in [&gradient, &image] {
+            match ValidatedWords::<MaskImageRes>::try_new(mask).map(MaskImageRes::view) {
+                Some(MaskImageView::Radial { stops, .. }) => {
+                    read += stops.iter().map(|s| u64::from(s.color.to_u32())).sum::<u64>();
+                }
+                Some(MaskImageView::Image { uri, .. }) => read += uri.len() as u64,
+                _ => return None,
+            }
+        }
+        let shadows = ValidatedWords::<BoxShadows>::try_new(&shadows).map(BoxShadows::view)?;
+        read += shadows.iter().filter(|s| s.blur_radius == 256.0).count() as u64;
+        let filters = ValidatedWords::<FilterListRes>::try_new(&filters).map(FilterListRes::view)?;
+        read += filters.stages().len() as u64;
+        (!MaskImageRes::validate(truncated)).then_some(read)
+    });
+    assert!(read.is_some_and(|r| black_box(r) > 64), "every record is read");
+    assert_eq!(allocs, 0);
 }

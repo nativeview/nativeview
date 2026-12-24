@@ -182,9 +182,10 @@ ID2D1Image* D2DPaintCache::filter_output(ID2D1DeviceContext* dc, uint32_t node, 
           const ComPtr<ID2D1Effect> shadow = make(CLSID_D2D1Shadow);
           const ComPtr<ID2D1Effect> offset = make(CLSID_D2D12DAffineTransform);
           next = make(CLSID_D2D1Composite);
+          const D2D1_COLOR_F color = to_d2d(s.color);
           if (!ok || !shadow || !offset || !next) break;
           ok = SUCCEEDED(shadow->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, std::min(s.f[2], kMaxSigma))) &&
-               SUCCEEDED(shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(s.r(), s.g(), s.b(), s.a()))) &&
+               SUCCEEDED(shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(color.r, color.g, color.b, color.a))) &&
                SUCCEEDED(offset->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
                                           D2D1::Matrix3x2F::Translation(s.f[0], s.f[1])));
           feed(shadow.Get(), 0u, silhouette ? silhouette.Get() : last.Get());

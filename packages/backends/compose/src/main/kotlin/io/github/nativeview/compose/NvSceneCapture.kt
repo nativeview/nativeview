@@ -3,16 +3,16 @@ package io.github.nativeview.compose
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxBorders
-import io.github.nativeview.host.BoxShadows
-import io.github.nativeview.host.FilterStages
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.FontSettings
-import io.github.nativeview.host.MaskImage
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.SharedTransitions
 import io.github.nativeview.host.TextRes
 import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvBoxShadowsView
+import io.github.nativeview.host.generated.NvFilterListView
+import io.github.nativeview.host.generated.NvMaskImageView
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 
@@ -506,18 +506,18 @@ object NvSceneCapture {
         val boxShadowsResId = v.u32(r, NvTables.Visual.BOX_SHADOWS)
         val boxShadows = if (boxShadowsResId == 0) null
             else if (prevBox != null && prevBox.boxShadowsResId == boxShadowsResId && reusable(boxShadowsResId)) prevBox.boxShadows
-            else resources.resource(boxShadowsResId)?.takeIf { it.kind == BoxShadows.KIND }?.let { BoxShadows.decode(it.bytes) }
+            else resources.resource(boxShadowsResId)?.takeIf { it.kind == NvBoxShadowsView.KIND }?.let { NvBoxShadowsView.decode(it.bytes) }
         val filterResId = v.u32(r, NvTables.Visual.FILTER)
         val filter = if (filterResId == 0) null
             else if (prevBox != null && prevBox.filterResId == filterResId && reusable(filterResId)) prevBox.filter
-            else resources.resource(filterResId)?.takeIf { it.kind == FilterStages.KIND }?.let { FilterStages.decode(it.bytes) }
+            else resources.resource(filterResId)?.takeIf { it.kind == NvFilterListView.KIND }?.let { NvFilterListView.decode(it.bytes) }
         val boxBordersResId = v.u32(r, NvTables.Visual.BOX_BORDERS)
         val boxBorders = if (boxBordersResId == 0) null
             else if (prevBox != null && prevBox.boxBordersResId == boxBordersResId && reusable(boxBordersResId)) prevBox.boxBorders
             else resources.resource(boxBordersResId)?.takeIf { it.kind == BoxBorders.KIND }?.let { BoxBorders.decode(it.bytes) }
         val maskImageResId = v.u32(r, NvTables.Visual.MASK_IMAGE)
-        val maskImage = if (maskImageResId == 0) null else if (prevBox != null && prevBox.maskImageResId == maskImageResId && reusable(maskImageResId)) prevBox.maskImage else resources.resource(maskImageResId)?.takeIf { it.kind == MaskImage.KIND }?.let { MaskImage.decode(it.bytes) }
-        val mixBlendMode = v.u32(r, NvTables.Visual.MIX_BLEND_MODE).let { if (MaskImage.isValidBlendMode(it)) it else NvTables.Values.BlendMode.NORMAL }
+        val maskImage = if (maskImageResId == 0) null else if (prevBox != null && prevBox.maskImageResId == maskImageResId && reusable(maskImageResId)) prevBox.maskImage else resources.resource(maskImageResId)?.takeIf { it.kind == NvMaskImageView.KIND }?.let { NvMaskImageView.decode(it.bytes) }
+        val mixBlendMode = v.u32(r, NvTables.Visual.MIX_BLEND_MODE).let { if (SceneSemantics.isValidBlendMode(it)) it else NvTables.Values.BlendMode.NORMAL }
         val clipsOverflow = v.u32(r, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
             || v.u32(r, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE
         return NvBox(

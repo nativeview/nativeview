@@ -26,22 +26,22 @@ void place(h::Nv02Writer& w, uint32_t id, float x, float y, float width, float h
   sized(w, id, width, height);
 }
 
-h::FilterStage stage(uint32_t kind, std::initializer_list<float> f, uint32_t rgba = 0u) {
+h::FilterStage stage(uint32_t kind, std::initializer_list<float> f, uint32_t color = 0u) {
   h::FilterStage s;
   s.kind = kind;
   size_t i = 0u;
   for (const float v : f) s.f[i++] = v;
-  s.rgba = rgba;
+  s.color = color;
   return s;
 }
 
 /// An `nv.res.filter_list` payload carrying only lowered stages (native hosts read nothing else).
 std::vector<uint8_t> filter_list(std::initializer_list<h::FilterStage> stages) {
-  std::vector<uint32_t> words{0u, static_cast<uint32_t>(stages.size()), NV_FILTER_HEADER_WORDS, NV_BLUR_MATERIAL_NONE};
+  std::vector<uint32_t> words{0u, static_cast<uint32_t>(stages.size()), 4u, NV_BLUR_MATERIAL_NONE};
   for (const h::FilterStage& s : stages) {
     words.push_back(s.kind);
     for (const float v : s.f) words.push_back(std::bit_cast<uint32_t>(v));
-    words.push_back(s.rgba);
+    words.push_back(s.color);
   }
   std::vector<uint8_t> out(words.size() * 4u);
   for (size_t i = 0; i < words.size(); ++i) {

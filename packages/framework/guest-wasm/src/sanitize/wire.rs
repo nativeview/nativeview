@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use nativeview_abi::{Key64, NV_MASK_IMAGE_MAX_STOPS, NV_MASK_IMAGE_RADIAL_HDR_WORDS};
+use nativeview_abi::Key64;
 use nativeview_store::wire::{Op, WireDecoder, WireError, HEADER_WORDS};
 use nativeview_store::{FlatResource, NvTable, TextRes, ValidatedWords};
 use nativeview_tables::tables::{MaskImage, MaskImageKind, MaskImageRes, MaskImageView, Typography};
@@ -18,8 +18,6 @@ use super::{
 };
 
 const TABLE_FLAG_HAS_EVENTS: u16 = 1 << 4;
-const MAX_MASK_IMAGE_WORDS: usize =
-    NV_MASK_IMAGE_RADIAL_HDR_WORDS as usize + (NV_MASK_IMAGE_MAX_STOPS as usize) * 2;
 const MASK_IMAGE_STACK_WORDS: usize = 64;
 
 impl Nv02Sanitizer {
@@ -379,7 +377,7 @@ impl Nv02Sanitizer {
         blob: &[u8],
     ) -> Result<Option<Vec<u8>>, SanitizeError> {
         let word_count = blob.len() / 4;
-        if word_count == 0 || word_count > MAX_MASK_IMAGE_WORDS {
+        if word_count == 0 || word_count > MaskImageRes::MAX_WORDS {
             return Err(SanitizeError::MalformedResource {
                 kind: kind.0,
                 reason: "nv.res.mask_image blob out of bounds",

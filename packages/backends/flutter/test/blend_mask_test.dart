@@ -9,45 +9,45 @@ import 'package:nativeview_flutter/src/scene_blend_mask.dart';
 import 'src/support.dart';
 
 Uint8List _encodeLinearMask(int mode, double angleDeg, List<(double, int)> stops) {
-  final words = nvMaskImageLinearHdrWords + stops.length * 2;
+  final words = 3 + stops.length * 2;
   final bd = ByteData(words * 4);
-  bd.setUint32(0, nvMaskImageTagLinear | (mode << nvMaskImageModeShift), Endian.little);
+  bd.setUint32(0, nvMaskImageTagLinear | (mode << 8), Endian.little);
   bd.setFloat32(4, angleDeg, Endian.little);
   bd.setUint32(8, stops.length, Endian.little);
   for (var i = 0; i < stops.length; i++) {
-    bd.setFloat32((nvMaskImageLinearHdrWords + i * 2) * 4, stops[i].$1, Endian.little);
-    bd.setUint32((nvMaskImageLinearHdrWords + i * 2 + 1) * 4, stops[i].$2, Endian.little);
+    bd.setFloat32((3 + i * 2) * 4, stops[i].$1, Endian.little);
+    bd.setUint32((3 + i * 2 + 1) * 4, stops[i].$2, Endian.little);
   }
   return bd.buffer.asUint8List();
 }
 
 Uint8List _encodeRadialMask(int mode, double cx, double cy, double rx, double ry, List<(double, int)> stops) {
-  final words = nvMaskImageRadialHdrWords + stops.length * 2;
+  final words = 6 + stops.length * 2;
   final bd = ByteData(words * 4);
-  bd.setUint32(0, nvMaskImageTagRadial | (mode << nvMaskImageModeShift), Endian.little);
+  bd.setUint32(0, nvMaskImageTagRadial | (mode << 8), Endian.little);
   bd.setFloat32(4, cx, Endian.little);
   bd.setFloat32(8, cy, Endian.little);
   bd.setFloat32(12, rx, Endian.little);
   bd.setFloat32(16, ry, Endian.little);
   bd.setUint32(20, stops.length, Endian.little);
   for (var i = 0; i < stops.length; i++) {
-    bd.setFloat32((nvMaskImageRadialHdrWords + i * 2) * 4, stops[i].$1, Endian.little);
-    bd.setUint32((nvMaskImageRadialHdrWords + i * 2 + 1) * 4, stops[i].$2, Endian.little);
+    bd.setFloat32((6 + i * 2) * 4, stops[i].$1, Endian.little);
+    bd.setUint32((6 + i * 2 + 1) * 4, stops[i].$2, Endian.little);
   }
   return bd.buffer.asUint8List();
 }
 
 Uint8List _encodeConicMask(int mode, double cx, double cy, double startRad, List<(double, int)> stops) {
-  final words = nvMaskImageConicHdrWords + stops.length * 2;
+  final words = 5 + stops.length * 2;
   final bd = ByteData(words * 4);
-  bd.setUint32(0, nvMaskImageTagConic | (mode << nvMaskImageModeShift), Endian.little);
+  bd.setUint32(0, nvMaskImageTagConic | (mode << 8), Endian.little);
   bd.setFloat32(4, cx, Endian.little);
   bd.setFloat32(8, cy, Endian.little);
   bd.setFloat32(12, startRad, Endian.little);
   bd.setUint32(16, stops.length, Endian.little);
   for (var i = 0; i < stops.length; i++) {
-    bd.setFloat32((nvMaskImageConicHdrWords + i * 2) * 4, stops[i].$1, Endian.little);
-    bd.setUint32((nvMaskImageConicHdrWords + i * 2 + 1) * 4, stops[i].$2, Endian.little);
+    bd.setFloat32((5 + i * 2) * 4, stops[i].$1, Endian.little);
+    bd.setUint32((5 + i * 2 + 1) * 4, stops[i].$2, Endian.little);
   }
   return bd.buffer.asUint8List();
 }
@@ -55,9 +55,9 @@ Uint8List _encodeConicMask(int mode, double cx, double cy, double startRad, List
 Uint8List _encodeImageMask(int mode, String uri) {
   final utf8 = encodeUtf8Strict(uri);
   final uriWords = (utf8.length + 3) >>> 2;
-  final out = Uint8List((nvMaskImageImageHdrWords + uriWords) * 4);
+  final out = Uint8List((2 + uriWords) * 4);
   final bd = ByteData.sublistView(out);
-  bd.setUint32(0, nvMaskImageTagImage | (mode << nvMaskImageModeShift), Endian.little);
+  bd.setUint32(0, nvMaskImageTagImage | (mode << 8), Endian.little);
   bd.setUint32(4, utf8.length, Endian.little);
   out.setRange(8, 8 + utf8.length, utf8);
   return out;

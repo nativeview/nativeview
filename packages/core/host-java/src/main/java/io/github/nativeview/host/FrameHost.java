@@ -1,6 +1,7 @@
 package io.github.nativeview.host;
 
 import java.nio.ByteBuffer;
+import java.util.function.Function;
 
 /**
  * What a frame consumer (a retained renderer) calls on its runtime surface: the acquired frame's
@@ -74,6 +75,15 @@ public interface FrameHost extends EventSink {
      */
     ByteBuffer resource(int id);
 
-    /** Kind of the resource last returned by {@link #resource}. */
+    /** Kind of the resource last returned by {@link #resource(int)}. */
     Key64 resourceKind();
+
+    /**
+     * Resource {@code id} read by {@code decode}, or {@code null} when it is missing or not of
+     * {@code kind}. The bytes are gone after the frame, so the result of {@code decode} must own its values.
+     */
+    default <T> T resource(int id, Key64 kind, Function<ByteBuffer, T> decode) {
+        final ByteBuffer bytes = resource(id);
+        return bytes != null && kind.equals(resourceKind()) ? decode.apply(bytes) : null;
+    }
 }

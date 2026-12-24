@@ -47,7 +47,7 @@ pub use overlay::{
 };
 pub use resources::{
     calc_field, AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView,
-    BOX_BORDERS_MAX_WORDS, BoxBorders, BoxBordersView, BoxShadows, BoxShadowsIter, BoxShadowsView,
+    BOX_BORDERS_MAX_WORDS, BOX_SHADOWS_RECORD, MASK_IMAGE_RECORD, BoxBorders, BoxBordersView, BoxShadows, BoxShadowsIter, BoxShadowsView,
     CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcOpsIter, CalcTable, CalcTableIter,
     CalcTableView, GradientStopsIter, GradientStopsView, GridRepeatView, GridSingleTracksIter,
     GridTrackView, GridTracks, GridTracksIter, GridTracksView, GRID_TRACKS_FLAG_SUBGRID,
@@ -150,6 +150,10 @@ define_core_tables!(
     Overlay,
     SharedTransition,
 );
+
+/// Every core resource whose host readers are generated from its descriptor.
+pub const CORE_FLAT_RECORDS: &[&nativeview_codec::FlatRecordDesc] =
+    &[&MASK_IMAGE_RECORD, &BOX_SHADOWS_RECORD, &crate::filter::FILTER_LIST_RECORD];
 
 /// Deterministic 64-bit XXH64 schema digest over [`CORE_TABLE_DESCS`].
 ///

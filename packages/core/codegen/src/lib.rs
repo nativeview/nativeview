@@ -105,10 +105,11 @@ const _: () = {
 
 use std::path::Path;
 
-pub use nativeview_codec::FlatOpStreamDesc;
+pub use nativeview_codec::{FlatOpStreamDesc, FlatRecordDesc};
 pub use abi::{
     generate_abi_files, generate_all_abi_files, generate_c_abi_header,
     FlatOpModule, generate_dart_module_table_file, generate_flat_op_codec_files,
+    generate_flat_record_files,
     generate_hash_vector_files,
     generate_java_module_table_file, generate_module_c_abi_header, generate_module_java_abi_file,
     generate_module_table_header,
@@ -116,6 +117,9 @@ pub use abi::{
     generate_shared_value_sets_swift, generate_shared_value_sets_ts,
     generate_swift_module_table_file, generate_table_files, generate_ts_module_table_file,
     validate_merged_shared_value_sets,
+};
+pub use abi::flat_record::vectors::{
+    FlatRecordLiteral, FlatRecordSamples, FlatRecordVector, flat_record_vectors, generate_flat_record_vector_files,
 };
 pub use abi::java_host::generate_java_host_files;
 pub use abi::policy::{PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols};

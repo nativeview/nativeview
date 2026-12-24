@@ -37,7 +37,7 @@ extension NvWidgetSceneLowerer {
                     resourceId: shadowRes,
                     expectedKind: NvBoxShadowsView.resourceKind
                 ) { _, raw in
-                    NvBoxShadowsView.decode(Array(raw))
+                    NvBoxShadowsView.decode(raw)?.shadows
                 } ?? []
             }
         }
@@ -231,14 +231,14 @@ internal func nvWidgetPrimaryColor(for fill: NvBackgroundFillView) -> Color? {
         return rgba.a > 0 ? rgba.swiftUIColor : nil
     case let .wideSolid(wc):
         return nvWidgetWideColor(wc)
-    case let .linear(_, stops), let .radial(_, _, _, stops):
+    case let .linear(_, stops), let .radial(_, _, _, stops), let .conic(_, _, _, stops):
         guard let first = stops.first, first.color.a > 0 else { return nil }
         return first.color.swiftUIColor
     }
 }
 
 /// Unified surface background layer supporting `nv.blur_surface` (`Material` + optional tint),
-/// `Visual::backgroundFill` (`LinearGradient`, `RadialGradient`, `WideSolid`, `Solid`), and
+/// `Visual::backgroundFill` (`LinearGradient`, `RadialGradient`, `AngularGradient`, `WideSolid`, `Solid`), and
 /// adaptive solid `NvWidgetColor` fallback. Shared by both root container and child surfaces.
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal struct NvWidgetBackgroundFillView: View {
@@ -260,6 +260,10 @@ internal struct NvWidgetBackgroundFillView: View {
         }
     }
 
+    private func gradient(_ stops: [NvGradientStop]) -> Gradient {
+        Gradient(stops: stops.map { Gradient.Stop(color: $0.color.swiftUIColor, location: CGFloat(min(max($0.offset, 0), 1))) })
+    }
+
     @ViewBuilder
     private var fillLayer: some View {
         if let fill = backgroundFill {
@@ -274,27 +278,15 @@ internal struct NvWidgetBackgroundFillView: View {
                 }
             case let .linear(angleDeg, stops):
                 if !stops.isEmpty {
-                    let gradStops = stops.map { stop in
-                        Gradient.Stop(
-                            color: stop.color.swiftUIColor,
-                            location: CGFloat(min(max(stop.offset, 0), 1))
-                        )
-                    }
                     GeometryReader { proxy in
                         let pts = nvWidgetLinearGradientUnitPoints(angleDeg: angleDeg, size: proxy.size)
-                        LinearGradient(stops: gradStops, startPoint: pts.start, endPoint: pts.end)
+                        LinearGradient(gradient: gradient(stops), startPoint: pts.start, endPoint: pts.end)
                     }
                 } else if let fallback = background {
                     Rectangle().fill(fallback)
                 }
             case let .radial(centerX, centerY, radius, stops):
                 if !stops.isEmpty {
-                    let gradStops = stops.map { stop in
-                        Gradient.Stop(
-                            color: stop.color.swiftUIColor,
-                            location: CGFloat(min(max(stop.offset, 0), 1))
-                        )
-                    }
                     GeometryReader { proxy in
                         let geom = nvWidgetRadialGradientGeometry(
                             centerX: centerX,
@@ -304,7 +296,7 @@ internal struct NvWidgetBackgroundFillView: View {
                         )
                         if geom.squareSide > 0 {
                             RadialGradient(
-                                stops: gradStops,
+                                gradient: gradient(stops),
                                 center: geom.unitCenter,
                                 startRadius: 0,
                                 endRadius: geom.squareEndRadius
@@ -314,6 +306,16 @@ internal struct NvWidgetBackgroundFillView: View {
                             .frame(width: proxy.size.width, height: proxy.size.height)
                         }
                     }
+                } else if let fallback = background {
+                    Rectangle().fill(fallback)
+                }
+            case let .conic(centerX, centerY, startAngleRad, stops):
+                if !stops.isEmpty {
+                    AngularGradient(
+                        gradient: gradient(stops), center: UnitPoint(x: CGFloat(centerX), y: CGFloat(centerY)),
+                        // SwiftUI measures from 3 o'clock, CSS from 12 o'clock.
+                        angle: .radians(Double(startAngleRad)) - .degrees(90)
+                    )
                 } else if let fallback = background {
                     Rectangle().fill(fallback)
                 }
@@ -353,14 +355,11 @@ internal struct NvWidgetBoxShadowsModifier: ViewModifier {
 
     @ViewBuilder
     private func shadowLayer(_ s: NvBoxShadow) -> some View {
-        let spread = s.spreadRadius.isFinite ? CGFloat(s.spreadRadius) : 0
-        let sigma = s.blurRadius.isFinite ? CGFloat(max(0, s.blurRadius * NvBoxShadowsView.sigmaPerBlur)) : 0
-        let dx = s.offsetX.isFinite ? CGFloat(s.offsetX) : 0
-        let dy = s.offsetY.isFinite ? CGFloat(s.offsetY) : 0
+        let spread = CGFloat(s.spreadRadius)
         shadowShape(color: s.color.swiftUIColor, spread: spread)
             .padding(-spread)
-            .blur(radius: sigma)
-            .offset(x: dx, y: dy)
+            .blur(radius: CGFloat(s.blurRadius * NvBoxShadowsView.sigmaPerBlur))
+            .offset(x: CGFloat(s.offsetX), y: CGFloat(s.offsetY))
     }
 
     @ViewBuilder

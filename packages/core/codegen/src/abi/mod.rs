@@ -7,6 +7,7 @@
 //! this crate never depends on a table crate. Templates are checked by `rustc` at compile time.
 
 pub mod flat_op;
+pub mod flat_record;
 pub mod host_conformance;
 pub mod java_host;
 pub mod jni_frame;
@@ -23,6 +24,7 @@ pub mod wire_protocol;
 mod validate;
 
 pub use flat_op::{FlatOpModule, generate_flat_op_codec_files};
+pub use flat_record::generate_flat_record_files;
 pub use shared_values::{
     generate_shared_value_sets_c, generate_shared_value_sets_dart, generate_shared_value_sets_java,
     generate_shared_value_sets_swift, generate_shared_value_sets_ts,
@@ -32,6 +34,7 @@ pub use shared_values::{
 use askama::Template;
 use nativeview_abi::schema::{AbiFileDescriptor, core_abi_descriptor, runtime_abi_descriptor};
 use nativeview_abi::table::{TableDesc, ValueSetDesc};
+use nativeview_codec::FlatRecordDesc;
 
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
@@ -605,10 +608,14 @@ pub fn generate_hash_vector_files() -> Result<Vec<GeneratedFile>, CodegenError> 
     ])
 }
 
-/// Every generated core host file: ABI, `tables`, the golden XXH64 vectors, and the core-homed `nv_policy!` families.
-pub fn generate_all_abi_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>, CodegenError> {
+/// Every generated core host file: ABI, `tables`, the readers of `records`, the golden XXH64 vectors, and the core-homed `nv_policy!` families.
+pub fn generate_all_abi_files(
+    tables: &[&TableDesc],
+    records: &[&'static FlatRecordDesc],
+) -> Result<Vec<GeneratedFile>, CodegenError> {
     let mut files = generate_abi_files()?;
     files.extend(generate_table_files(tables)?);
+    files.extend(generate_flat_record_files(records)?);
     files.extend(generate_hash_vector_files()?);
     files.push(wire_protocol::generate_hot_patch_vector_file()?);
     files.extend(policy::generate_policy_files(nativeview_abi::runtime::CORE_POLICIES, &[])?);

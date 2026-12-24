@@ -26,7 +26,10 @@ keys, and field specs.
 | `nv/host/session.hpp` | C++20 | `HostSession`: runtime surface + in-process / runtime-loaded `cdylib` (hot reload, `ModuleError` status mapping) / paired app, UI-thread wake poster, `EventFactory` (press / pointer / text / focus / scroll), emitted-event sink, props, app-state files |
 | `nv/host/app_state.hpp` | C++20 | App-state path policy only: per-app cache path, `NV_STATE_DISABLE` / `NV_STATE_PATH`, `reset_requested()` (`NV_RESET_STATE`); the file itself is the runtime's |
 | `nv/host/nv02_writer.hpp` | C++20 | `Nv02Writer`: `NV02` frames from generated `NV_TABLE_<T>_DESC`s (C++ apps, demos, fixtures) |
-| `nv/host/core_resources.hpp` | C++20 | `BoxShadows` / `AriaRelations` resource codecs |
+| `nv/host/core_resources.hpp` | C++20 | `AriaRelations` codec, box-shadow geometry and the shadow list a host keeps across frames |
+| `nv/host/filter_stages.hpp` | C++20 | Filter stage chain a host keeps across frames |
+| `nv/host/resource_uri.hpp` | C++20 | Which URI and asset strings a host may load |
+| `nv/generated/nv_{mask_image,box_shadows,filter_list}.generated.hpp` | C++20 | Generated readers of those resources |
 | `nv/host/demo_counter_app.hpp` | C++20 | Built-in counter demo app (`nv_get_interface`) shared by every native shell and fixture |
 | `tests/support/include/nv/host/testing/scripted_app.hpp` | C++20 (tests) | `ScriptedApp`: a C ABI app whose frames a test writes, recording dispatched events (shared by every host suite) |
 | `tests/support/include/nv/host/testing/loopback_pair_server.hpp` | C++20 (tests) | `LoopbackPairServer`: in-process `ws://` pairing server (handshake, HelloAck, queued `NV02` keyframes) for live paired round trips (POSIX + Winsock) |

@@ -6,41 +6,6 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'check.dart';
 
 void runCoreResources(Check c) {
-  // BoxShadows round-trip & validation.
-  final shadowsBytes = encodeBoxShadows(const <NvBoxShadow>[
-    NvBoxShadow(offsetX: 2, offsetY: 4, blurRadius: 8, spreadRadius: 1, color: 0x80112233),
-    NvBoxShadow(offsetX: -1, offsetY: 0, blurRadius: 6, spreadRadius: -2, color: 0xFF445566, inset: true),
-  ]);
-  final shadows = NvBoxShadowsView.tryDecode(shadowsBytes);
-  c.that(shadows != null, 'box_shadows decodes valid payload');
-  if (shadows != null) {
-    c.eq(shadows.length, 2, 'box_shadows length');
-    c.eq(shadows.offsetX(0), 2.0, 'shadow 0 offsetX');
-    c.eq(shadows.offsetY(0), 4.0, 'shadow 0 offsetY');
-    c.eq(shadows.blurRadius(0), 8.0, 'shadow 0 blur');
-    c.eq(shadows.spreadRadius(0), 1.0, 'shadow 0 spread');
-    c.eq(shadows.color(0), 0x80112233, 'shadow 0 color');
-    c.that(!shadows.inset(0), 'shadow 0 outer');
-    c.eq(shadows.offsetX(1), -1.0, 'shadow 1 offsetX');
-    c.eq(shadows.spreadRadius(1), -2.0, 'shadow 1 spread');
-    c.eq(shadows.color(1), 0xFF445566, 'shadow 1 color');
-    c.that(shadows.inset(1), 'shadow 1 inset');
-  }
-  c.that(NvBoxShadowsView.tryDecode(Uint8List(0)) == null, 'box_shadows rejects empty');
-  c.that(NvBoxShadowsView.tryDecode(Uint8List(3)) == null, 'box_shadows rejects unaligned');
-  c.that(NvBoxShadowsView.tryDecode(Uint8List.fromList([...shadowsBytes, 0, 0, 0, 0])) == null,
-      'box_shadows rejects trailing words');
-  // Negative blur rejected.
-  final negBlur = encodeBoxShadows(const [NvBoxShadow(blurRadius: -1, color: 0xFF000000)]);
-  c.that(NvBoxShadowsView.tryDecode(negBlur) == null, 'box_shadows rejects negative blur');
-  // NaN offset rejected.
-  final nanOff = encodeBoxShadows(const [NvBoxShadow(offsetX: double.nan, color: 0xFF000000)]);
-  c.that(NvBoxShadowsView.tryDecode(nanOff) == null, 'box_shadows rejects NaN');
-  // Invalid inset flag (>1) rejected.
-  final badInset = Uint8List.fromList(shadowsBytes);
-  ByteData.sublistView(badInset).setUint32(24, 2, Endian.little);
-  c.that(NvBoxShadowsView.tryDecode(badInset) == null, 'box_shadows rejects inset > 1');
-
   // CSS Backgrounds 3 §7.2 shape: sharp corners stay sharp under positive spread.
   final sharp = nvBoxShadowShape(
       offsetX: 0, offsetY: 0, spreadRadius: 6, inset: false, width: 100, height: 50, radius: 0);

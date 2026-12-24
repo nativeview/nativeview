@@ -9,7 +9,8 @@
 #import <objc/runtime.h>
 
 #include <nv/host/box_shape.hpp>
-#include <nv/host/mask_image.hpp>
+#include <nv/generated/nv_mask_image.generated.hpp>
+#include <nv/host/ascii.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -116,31 +117,11 @@ struct MaskCGImageCacheEntry {
 
 constexpr size_t kMaxMaskCGImageCache = 32u;
 
-bool nv_starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
-  if (s.size() < prefix.size()) return false;
-  for (size_t i = 0u; i < prefix.size(); ++i) {
-    const unsigned char a = static_cast<unsigned char>(s[i]);
-    const unsigned char b = static_cast<unsigned char>(prefix[i]);
-    const unsigned char la = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a + ('a' - 'A')) : a;
-    const unsigned char lb = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b + ('a' - 'A')) : b;
-    if (la != lb) return false;
-  }
-  return true;
-}
-
-bool nv_contains_ascii_ci(std::string_view s, std::string_view needle) noexcept {
-  if (needle.empty() || s.size() < needle.size()) return false;
-  for (size_t i = 0u; i + needle.size() <= s.size(); ++i) {
-    if (nv_starts_with_ascii_ci(s.substr(i), needle)) return true;
-  }
-  return false;
-}
-
 CGImageRef nv_decode_mask_cgimage_uncached(std::string_view uri, bool luminance) {
   CGImageSourceRef src = nullptr;
-  if (uri.size() > 5u && nv_starts_with_ascii_ci(uri, "data:")) {
+  if (uri.size() > 5u && nv::host::ascii_starts_with_ci(uri, "data:")) {
     const size_t comma = uri.find(',');
-    if (comma != std::string_view::npos && nv_contains_ascii_ci(uri.substr(0u, comma), ";base64")) {
+    if (comma != std::string_view::npos && nv::host::ascii_contains_ci(uri.substr(0u, comma), ";base64")) {
       NSString *b64 = [[NSString alloc] initWithBytes:uri.data() + comma + 1u
                                                length:uri.size() - comma - 1u
                                              encoding:NSUTF8StringEncoding];
@@ -151,7 +132,7 @@ CGImageRef nv_decode_mask_cgimage_uncached(std::string_view uri, bool luminance)
         src = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
       }
     }
-  } else if (uri.size() > 7u && nv_starts_with_ascii_ci(uri, "file://")) {
+  } else if (uri.size() > 7u && nv::host::ascii_starts_with_ci(uri, "file://")) {
     NSString *s = [[NSString alloc] initWithBytes:uri.data() length:uri.size() encoding:NSUTF8StringEncoding];
     NSURL *url = s != nil ? [NSURL URLWithString:s] : nil;
     if (url != nil && url.isFileURL) {
@@ -213,7 +194,7 @@ CALayer *nv_build_mask_image_layer(const nv::host::MaskImageView &m, CGSize box,
   const CGFloat w = std::max<CGFloat>(box.width, 1e-3), h = std::max<CGFloat>(box.height, 1e-3);
   const CGRect bounds = CGRectMake(0.0, 0.0, box.width, box.height);
   if (m.tag == NV_MASK_IMAGE_TAG_IMAGE) {
-    CGImageRef cg = nv_create_mask_cgimage(m.uri, m.is_luminance());
+    CGImageRef cg = nv_create_mask_cgimage(m.uri, m.mode == NV_MASK_MODE_LUMINANCE);
     if (cg == nullptr) return nil;
     CALayer *imgLayer = [CALayer layer];
     imgLayer.name = kNvMaskImageMaskName;
@@ -228,8 +209,8 @@ CALayer *nv_build_mask_image_layer(const nv::host::MaskImageView &m, CGSize box,
   NSMutableArray<NSNumber *> *locs = [NSMutableArray arrayWithCapacity:m.stop_count];
   for (uint32_t i = 0u; i < m.stop_count; ++i) {
     const auto st = m.stop(i);
-    [colors addObject:(__bridge id)nv_mask_stop_cgcolor(st.rgba, m.is_luminance())];
-    [locs addObject:@(std::clamp(st.offset, 0.0f, 1.0f))];
+    [colors addObject:(__bridge id)nv_mask_stop_cgcolor(st.color, m.mode == NV_MASK_MODE_LUMINANCE)];
+    [locs addObject:@(st.offset)];
   }
   if (m.tag == NV_MASK_IMAGE_TAG_CONIC) {
     CALayer *container = [CALayer layer];

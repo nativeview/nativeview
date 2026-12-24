@@ -1,6 +1,5 @@
 import 'bin_codec_suite.dart';
 import 'box_borders_suite.dart';
-import 'mask_image_suite.dart';
 import 'check.dart';
 import 'clip_geometry_suite.dart';
 import 'close_key_press_suite.dart';
@@ -8,6 +7,7 @@ import 'resources_suite.dart';
 import 'direct_batch_suite.dart';
 import 'dynamic_value_suite.dart';
 import 'event_batch_suite.dart';
+import 'flat_record_suite.dart';
 import 'generated_suite.dart';
 import 'environment_suite.dart';
 import 'leaf_measure_suite.dart';
@@ -40,7 +40,7 @@ Check runAll() {
   runText(c);
   runCoreResources(c);
   runBoxBorders(c);
-  runMaskImage(c);
+  runFlatRecords(c);
   runDirectBatch(c);
   runHostEnvironment(c);
   return c;

@@ -1,6 +1,6 @@
 // Direct2D painting of the retained `NvWinVisualTree` (shadows, backgrounds, DirectWrite text,
 // rounded clips, borders, opacity groups, filters, registered `WinPaintComponent` plugins, and
-// per-target `D2DPaintCache`). Values arrive sealed (`read_node`, `decode_box_shadows`): nothing
+// per-target `D2DPaintCache`). Values arrive sealed (`read_node`, `assign_box_shadows`): nothing
 // here re-validates them.
 //
 // Filters: a `filter` node records itself and its subtree into a command list in its untransformed

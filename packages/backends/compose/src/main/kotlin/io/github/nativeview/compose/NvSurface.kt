@@ -462,7 +462,7 @@ internal fun argb(rgba: Int): Color = Color(Rgba.toArgb(rgba))
  *  `mix-blend-mode` (outermost) -> `opacity` -> `mask-image` -> `filter` (innermost). */
 private fun Modifier.nvLayer(box: NvBox): Modifier {
     val alpha = if (box.visible) box.opacity else 0f
-    val filter = box.filter?.takeIf { !it.isEmpty && android.os.Build.VERSION.SDK_INT >= 31 }
+    val filter = box.filter?.takeIf { it.stageCount != 0 && android.os.Build.VERSION.SDK_INT >= 31 }
     var m = this
     if (box.mixBlendMode != NvTables.Values.BlendMode.NORMAL) m = m.nvMixBlendMode(box.mixBlendMode)
     if (box.maskImage != null) {

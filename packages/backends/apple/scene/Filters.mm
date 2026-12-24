@@ -165,14 +165,11 @@ static void apply_shadow(CALayer *layer, const FilterStages &stages) {
     return;
   }
   layer.shadowPath = nil;
-  layer.shadowOpacity = shadow->a();
+  nv::host::apple::PlatformColor *const color = nv::host::apple::color_from_rgba(shadow->color);
+  layer.shadowOpacity = static_cast<float>(CGColorGetAlpha(color.CGColor));
   layer.shadowRadius = static_cast<CGFloat>(shadow->f[2]);
   layer.shadowOffset = CGSizeMake(shadow->f[0], layer.geometryFlipped ? -shadow->f[1] : shadow->f[1]);
-#if TARGET_OS_OSX
-  layer.shadowColor = [NSColor colorWithSRGBRed:shadow->r() green:shadow->g() blue:shadow->b() alpha:1.0].CGColor;
-#else
-  layer.shadowColor = [UIColor colorWithRed:shadow->r() green:shadow->g() blue:shadow->b() alpha:1.0].CGColor;
-#endif
+  layer.shadowColor = [color colorWithAlphaComponent:1.0].CGColor;
 }
 
 static CALayer *backdrop_layer(NvAppliedFilters *applied) {

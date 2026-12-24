@@ -5,9 +5,9 @@
 pub mod controls;
 
 use nativeview_canvas::Canvas;
-use nativeview_store::Rgba;
+use nativeview_store::{FlatResource, Rgba, ValidatedWords};
 use nativeview_svg::Svg;
-use nativeview_tables::tables::Visual;
+use nativeview_tables::tables::{BoxShadows, Visual};
 
 use crate::display_list::{
     ColorHdr, DlContent, DlItem, DlPaint, DlPath, GradientStop, RbPathBuilder, RbStrokeStyle,
@@ -107,33 +107,24 @@ pub fn decode_background_fill(
     }
 }
 
-/// Decodes `Visual::BOX_SHADOWS` (`nv.res.box_shadows`) into [`ShadowStyle`] entries.
+/// The visible shadows of `Visual::BOX_SHADOWS` (`nv.res.box_shadows`); none when it is malformed.
 pub fn decode_box_shadows(scene: &SceneCursor<'_>, visual_row: &[u32]) -> Vec<ShadowStyle> {
     let Some(words) = scene.read_resource_words(visual_row, Visual::BOX_SHADOWS) else {
         return Vec::new();
     };
-    let count = words.first().copied().unwrap_or(0) as usize;
-    let mut out = Vec::with_capacity(count);
-    for i in 0..count {
-        let base = 1 + i * 6;
-        if base + 5 >= words.len() {
-            break;
-        }
-        let ox = f32::from_bits(words[base]);
-        let oy = f32::from_bits(words[base + 1]);
-        let blur = f32::from_bits(words[base + 2]).max(0.0);
-        let rgba = Rgba(words[base + 4]);
-        let inset = words[base + 5] != 0;
-        if rgba.a() > 0 {
-            out.push(ShadowStyle {
-                color: ColorHdr::from_rgba(rgba),
-                radius: blur * 0.5,
-                offset: Vec2::new(ox, oy),
-                inset,
-            });
-        }
-    }
-    out
+    let Some(shadows) = ValidatedWords::try_new(&words).map(BoxShadows::view) else {
+        return Vec::new();
+    };
+    shadows
+        .iter()
+        .filter(|s| s.color.a() > 0)
+        .map(|s| ShadowStyle {
+            color: ColorHdr::from_rgba(s.color),
+            radius: s.blur_radius * 0.5,
+            offset: Vec2::new(s.offset_x, s.offset_y),
+            inset: s.inset,
+        })
+        .collect()
 }
 
 /// Decodes a `BoxShapeRes` word stream into a [`DlPath`] resolved against `(w, h)`.
@@ -518,4 +509,77 @@ fn css_linear_unit_points(angle_deg: f32, w: f32, h: f32) -> (Vec2, Vec2) {
         Vec2::new((cx - dx * half) / bw, (cy - dy * half) / bh),
         Vec2::new((cx + dx * half) / bw, (cy + dy * half) / bh),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_abi::{Key64, NV_RUNTIME_SCHEMA_HASH, NvLayoutRect, NvNodeRow, NvSceneView};
+    use nativeview_store::{ResourceId, words_as_le_bytes};
+    use nativeview_tables::tables::BoxShadow;
+
+    use super::*;
+    use crate::scene_tables::ResourceLookup;
+
+    struct One(Vec<u32>);
+
+    impl ResourceLookup for One {
+        fn resource_payload(&self, _id: ResourceId) -> Option<(Key64, &[u8])> {
+            Some((BoxShadows::KIND, words_as_le_bytes(&self.0)))
+        }
+    }
+
+    /// The styles a `Visual` row reads from `words`, as `(radius, offset, inset)`.
+    fn styles(words: Vec<u32>) -> Vec<(f32, Vec2, bool)> {
+        let (rows, rects) = ([NvNodeRow::default()], [NvLayoutRect::default()]);
+        let view = NvSceneView {
+            schema_hash: NV_RUNTIME_SCHEMA_HASH,
+            node_capacity: 1,
+            rows: rows.as_ptr(),
+            rects: rects.as_ptr(),
+            ..NvSceneView::default()
+        };
+        let resources = One(words);
+        // SAFETY: `rows` and `rects` hold `node_capacity` elements; every other slab is absent.
+        let scene = unsafe { SceneCursor::open(&view, &resources) }.expect("scene");
+        let mut row = vec![0; usize::from(Visual::BOX_SHADOWS.word())];
+        row.push(1); // the resource id
+        decode_box_shadows(&scene, &row).into_iter().map(|s| (s.radius, s.offset, s.inset)).collect()
+    }
+
+    fn encoded(shadows: &[BoxShadow]) -> Vec<u32> {
+        let mut out = Vec::new();
+        assert!(BoxShadows::new(shadows.to_vec()).write_words(&mut out));
+        out
+    }
+
+    #[test]
+    fn visible_shadows_are_read_within_their_bounds() {
+        let words = encoded(&[
+            BoxShadow::new(1.0, -2.0, 8.0, Rgba(0x8000_0000)),
+            BoxShadow::new(0.0, 0.0, 8.0, Rgba(0x00FF_FFFF)),
+            BoxShadow::new(1e9, -1e9, 1e9, Rgba(0xFF00_0000)).inset(),
+        ]);
+        assert_eq!(styles(words), [(4.0, Vec2::new(1.0, -2.0), false), (128.0, Vec2::new(4096.0, -4096.0), true)]);
+        assert_eq!(styles(encoded(&[])), []);
+    }
+
+    #[test]
+    fn malformed_shadows_are_none() {
+        let valid = encoded(&[BoxShadow::new(1.0, 2.0, 8.0, Rgba(0xFF00_0000))]);
+        assert_eq!(styles(valid.clone()).len(), 1);
+        for (at, word) in [
+            (0, u32::MAX),
+            (0, 2),
+            (1, f32::NAN.to_bits()),
+            (3, (-1.0f32).to_bits()),
+            (4, f32::INFINITY.to_bits()),
+            (6, 2),
+        ] {
+            let mut words = valid.clone();
+            words[at] = word;
+            assert_eq!(styles(words), [], "word {at} = {word:#x}");
+        }
+        assert_eq!(styles(vec![]), []);
+        assert_eq!(styles(valid[..6].to_vec()), []);
+    }
 }

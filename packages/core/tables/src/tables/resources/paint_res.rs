@@ -4,7 +4,11 @@
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, Key64};
-use nativeview_store::{FlatResource, FlatStrideList, Rgba, ValidatedWords};
+use nativeview_codec::{
+    FlatRecordDesc, FlatRecordField, FlatRecordList, FlatRecordRules, FlatRecordShape, FlatRecordTail,
+    FloatConstraint, flat_record_words,
+};
+use nativeview_store::{FlatResource, FlatStrideList, Rgba, ValidatedWords, words_as_le_bytes};
 
 use crate::paint::{
     stops_are_normalized, BackgroundFill, ConicGradient, GradientStop, LinearGradient,
@@ -19,7 +23,47 @@ use super::MAX_ITEMS;
 // BoxShadows (6 words/shadow)
 // ---------------------------------------------------------------------------------------------
 
-const SHADOW_STRIDE: usize = 6;
+/// Offsets and spread are read within this distance, blur radii up to [`MAX_BLUR`]: an authored
+/// `blur(1e6)` stays a small finite raster on every host.
+const MAX_REACH: f64 = 4096.0;
+const MAX_BLUR: f64 = 256.0;
+
+const fn reach(name: &'static str) -> FlatRecordField {
+    FlatRecordField::f32(name, FloatConstraint::Finite).clamped(-MAX_REACH, MAX_REACH)
+}
+
+/// Words of one shadow, in [`BoxShadow`] order.
+const SHADOW: [FlatRecordField; 6] = [
+    reach("offset_x"),
+    reach("offset_y"),
+    FlatRecordField::f32("blur_radius", FloatConstraint::NonNegative).clamped(0.0, MAX_BLUR),
+    reach("spread_radius"),
+    FlatRecordField::color("color"),
+    FlatRecordField::flag("inset"),
+];
+const SHADOW_STRIDE: usize = flat_record_words(&SHADOW);
+
+/// Layout and rules of `nv.res.box_shadows`: the source of [`BoxShadows::validate`], of
+/// [`BoxShadowsView::get`]'s bounds and of every host's generated reader.
+pub const BOX_SHADOWS_RECORD: FlatRecordDesc = FlatRecordDesc {
+    name: "BoxShadows",
+    kind_name: "nv.res.box_shadows",
+    header: None,
+    shapes: &[FlatRecordShape {
+        name: "Shadows",
+        tag: 0,
+        fields: &[FlatRecordField::u32_in("shadow_count", 0, MAX_ITEMS as u32)],
+        tail: FlatRecordTail::List(FlatRecordList {
+            name: "shadow",
+            item: "BoxShadow",
+            count: "shadow_count",
+            offset: None,
+            fields: &SHADOW,
+        }),
+    }],
+    host_encoder: true,
+};
+static BOX_SHADOWS_RULES: FlatRecordRules = BOX_SHADOWS_RECORD.rules();
 
 /// Owned ordered list of [`BoxShadow`]s stored as a flat `FlatResource`.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,15 +93,16 @@ impl<'a> BoxShadowsView<'a> {
         self.len() == 0
     }
 
-    /// Decodes the [`BoxShadow`] at `index`, or `None` if out of bounds.
+    /// Decodes the [`BoxShadow`] at `index` with every length within the bounds of
+    /// [`BOX_SHADOWS_RECORD`], or `None` if out of bounds.
     #[inline]
     pub fn get(self, index: usize) -> Option<BoxShadow> {
         let w = FlatStrideList::<SHADOW_STRIDE>::get(self.0, index)?;
         Some(BoxShadow {
-            offset_x: f32::from_bits(w[0]),
-            offset_y: f32::from_bits(w[1]),
-            blur_radius: f32::from_bits(w[2]),
-            spread_radius: f32::from_bits(w[3]),
+            offset_x: SHADOW[0].read_f32(w[0]),
+            offset_y: SHADOW[1].read_f32(w[1]),
+            blur_radius: SHADOW[2].read_f32(w[2]),
+            spread_radius: SHADOW[3].read_f32(w[3]),
             color: Rgba(w[4]),
             inset: w[5] != 0,
         })
@@ -82,25 +127,21 @@ impl super::IndexedView for BoxShadowsView<'_> {
 pub type BoxShadowsIter<'a> = super::IndexedViewIter<BoxShadowsView<'a>>;
 
 impl FlatResource for BoxShadows {
-    const KIND: Key64 = Key64::of("nv.res.box_shadows");
+    const KIND: Key64 = Key64::of(BOX_SHADOWS_RECORD.kind_name);
     type View<'a> = BoxShadowsView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
         let start = out.len();
         let ok = FlatStrideList::<SHADOW_STRIDE>::write(out, &self.0, MAX_ITEMS, |s| {
-            let valid = s.offset_x.is_finite()
-                && s.offset_y.is_finite()
-                && s.blur_radius.is_finite()
-                && s.blur_radius >= 0.0
-                && s.spread_radius.is_finite();
-            valid.then_some([
+            let words = [
                 s.offset_x.to_bits(),
                 s.offset_y.to_bits(),
                 s.blur_radius.to_bits(),
                 s.spread_radius.to_bits(),
                 s.color.0,
                 u32::from(s.inset),
-            ])
+            ];
+            SHADOW.iter().zip(words).all(|(f, w)| f.accepts(w)).then_some(words)
         });
         if ok {
             debug_assert!(Self::validate(&out[start..]));
@@ -109,10 +150,7 @@ impl FlatResource for BoxShadows {
     }
 
     fn validate(words: &[u32]) -> bool {
-        FlatStrideList::<SHADOW_STRIDE>::validate(words, MAX_ITEMS, |w| {
-            let f = |i: usize| f32::from_bits(w[i]);
-            (0..4).all(|i| f(i).is_finite()) && f(2) >= 0.0 && w[5] <= 1
-        })
+        BOX_SHADOWS_RULES.accept(words, words_as_le_bytes)
     }
 
     #[inline(always)]

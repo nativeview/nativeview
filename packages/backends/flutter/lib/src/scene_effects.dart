@@ -254,17 +254,17 @@ final class NvSceneEffectsPainter {
     NvBoxShapeResolver? boxShapes,
   }) {
     if (shapePath != null && shapeBytes != null && boxShapes != null) {
-      for (var i = shadows.length - 1; i >= 0; i--) {
-        if (shadows.inset(i)) continue;
-        final rgba = shadows.color(i);
+      for (var i = shadows.shadowCount - 1; i >= 0; i--) {
+        if (shadows.shadowInset(i)) continue;
+        final rgba = shadows.shadowColor(i);
         if ((rgba >>> 24) == 0) continue;
-        final blur = shadows.blurRadius(i);
+        final blur = shadows.shadowBlurRadius(i);
         final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
         final shadowPath = shapes.resolve(
           boxShapes,
           shapeBytes,
-          rect.shift(Offset(shadows.offsetX(i), shadows.offsetY(i))),
-          insetPx: -shadows.spreadRadius(i),
+          rect.shift(Offset(shadows.shadowOffsetX(i), shadows.shadowOffsetY(i))),
+          insetPx: -shadows.shadowSpreadRadius(i),
         );
         if (shadowPath == null) continue;
         final reach = sigma * 3.0 + 2.0;
@@ -280,21 +280,21 @@ final class NvSceneEffectsPainter {
       }
       return;
     }
-    for (var i = shadows.length - 1; i >= 0; i--) {
-      if (shadows.inset(i)) continue;
-      final rgba = shadows.color(i);
+    for (var i = shadows.shadowCount - 1; i >= 0; i--) {
+      if (shadows.shadowInset(i)) continue;
+      final rgba = shadows.shadowColor(i);
       if ((rgba >>> 24) == 0) continue;
       final sh = nvBoxShadowShape(
-        offsetX: shadows.offsetX(i),
-        offsetY: shadows.offsetY(i),
-        spreadRadius: shadows.spreadRadius(i),
+        offsetX: shadows.shadowOffsetX(i),
+        offsetY: shadows.shadowOffsetY(i),
+        spreadRadius: shadows.shadowSpreadRadius(i),
         inset: false,
         width: rect.width,
         height: rect.height,
         radius: radius,
       );
       if (sh.width <= 0 || sh.height <= 0) continue;
-      final blur = shadows.blurRadius(i);
+      final blur = shadows.shadowBlurRadius(i);
       final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
       final shapeRect = Rect.fromLTWH(rect.left + sh.x, rect.top + sh.y, sh.width, sh.height);
       final sr = math.min(sh.radius, math.min(sh.width, sh.height) * 0.5);
@@ -427,17 +427,17 @@ final class NvSceneEffectsPainter {
   }) {
     final bw = borderWidth.isFinite ? math.max(0.0, borderWidth) : 0.0;
     if (innerShapePath != null && shapeBytes != null && boxShapes != null) {
-      for (var i = shadows.length - 1; i >= 0; i--) {
-        if (!shadows.inset(i)) continue;
-        final rgba = shadows.color(i);
+      for (var i = shadows.shadowCount - 1; i >= 0; i--) {
+        if (!shadows.shadowInset(i)) continue;
+        final rgba = shadows.shadowColor(i);
         if ((rgba >>> 24) == 0) continue;
-        final blur = shadows.blurRadius(i);
+        final blur = shadows.shadowBlurRadius(i);
         final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
         final holePath = shapes.resolve(
           boxShapes,
           shapeBytes,
-          rect.shift(Offset(shadows.offsetX(i), shadows.offsetY(i))),
-          insetPx: bw + shadows.spreadRadius(i),
+          rect.shift(Offset(shadows.shadowOffsetX(i), shadows.shadowOffsetY(i))),
+          insetPx: bw + shadows.shadowSpreadRadius(i),
         );
         canvas.save();
         canvas.clipPath(innerShapePath);
@@ -466,17 +466,17 @@ final class NvSceneEffectsPainter {
     final innerR = math.max(0.0, safeR - bw).clamp(0.0, math.min(innerW, innerH) * 0.5).toDouble();
     final paddingRRect = RRect.fromRectAndRadius(innerRect, Radius.circular(innerR));
 
-    for (var i = shadows.length - 1; i >= 0; i--) {
-      if (!shadows.inset(i)) continue;
-      final rgba = shadows.color(i);
+    for (var i = shadows.shadowCount - 1; i >= 0; i--) {
+      if (!shadows.shadowInset(i)) continue;
+      final rgba = shadows.shadowColor(i);
       if ((rgba >>> 24) == 0) continue;
-      final blur = shadows.blurRadius(i);
+      final blur = shadows.shadowBlurRadius(i);
       final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
       final margin = sigma > 0 ? sigma * 4.0 + 2.0 : 1.0;
       final sh = nvBoxShadowShape(
-        offsetX: shadows.offsetX(i),
-        offsetY: shadows.offsetY(i),
-        spreadRadius: shadows.spreadRadius(i),
+        offsetX: shadows.shadowOffsetX(i),
+        offsetY: shadows.shadowOffsetY(i),
+        spreadRadius: shadows.shadowSpreadRadius(i),
         inset: true,
         width: innerW,
         height: innerH,
@@ -610,19 +610,20 @@ ui.ImageFilter? nvVisualImageFilter(NvSceneResources? res, TableReader v, int ro
   final id = v.resource(row, col);
   if (id == 0) return null;
   final bytes = res.payload(id, expectedKind: VisualTable.filterResourceKind);
-  final stages = bytes == null ? null : NvFilterStagesView.tryDecode(bytes);
-  if (stages == null || stages.isEmpty) return null;
+  final stages = bytes == null ? null : NvFilterListView.tryDecode(bytes);
+  if (stages == null || stages.stageCount == 0) return null;
   final tile = col == VisualTable.backdropFilter ? ui.TileMode.clamp : ui.TileMode.decal;
   ui.ImageFilter? chain;
-  for (var i = 0; i < stages.length; i++) {
-    final ui.ImageFilter? stage = switch (stages.kind(i)) {
-      nvFilterStageBlur when stages.f(i, 0) > 0 =>
-        ui.ImageFilter.blur(sigmaX: stages.f(i, 0), sigmaY: stages.f(i, 0), tileMode: tile),
-      nvFilterStageMatrix => ui.ColorFilter.matrix(stages.colorMatrix255(i)),
-      nvFilterStageMorphology => stages.f(i, 0) == 0
-          ? ui.ImageFilter.dilate(radiusX: stages.f(i, 1), radiusY: stages.f(i, 2))
-          : ui.ImageFilter.erode(radiusX: stages.f(i, 1), radiusY: stages.f(i, 2)),
-      nvFilterStageDirectionalBlur => _directionalBlur(stages.f(i, 0), stages.f(i, 1), tile),
+  for (var i = 0; i < stages.stageCount; i++) {
+    final ui.ImageFilter? stage = switch (stages.stageKind(i)) {
+      nvFilterStageBlur when stages.stageF(i, 0) > 0 =>
+        ui.ImageFilter.blur(sigmaX: stages.stageF(i, 0), sigmaY: stages.stageF(i, 0), tileMode: tile),
+      // Flutter's bias column is in 0..255.
+      nvFilterStageMatrix => ui.ColorFilter.matrix(List<double>.generate(20, (k) => stages.stageF(i, k) * (k % 5 == 4 ? 255.0 : 1.0))),
+      nvFilterStageMorphology => stages.stageF(i, 0) == 0
+          ? ui.ImageFilter.dilate(radiusX: stages.stageF(i, 1), radiusY: stages.stageF(i, 2))
+          : ui.ImageFilter.erode(radiusX: stages.stageF(i, 1), radiusY: stages.stageF(i, 2)),
+      nvFilterStageDirectionalBlur => _directionalBlur(stages.stageF(i, 0), stages.stageF(i, 1), tile),
       _ => null,
     };
     if (stage == null) continue;

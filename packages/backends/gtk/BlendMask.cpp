@@ -3,7 +3,8 @@
 #include <nv/gtk/internal.hpp>
 
 #include <nv/host/box_shape.hpp>
-#include <nv/host/mask_image.hpp>
+#include <nv/generated/nv_mask_image.generated.hpp>
+#include <nv/host/ascii.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -38,15 +39,6 @@ GskBlendMode to_gsk_blend_mode(uint8_t mode) noexcept {
 }
 
 #if GTK_CHECK_VERSION(4, 10, 0)
-GdkRGBA gdk_rgba(uint32_t rgba) noexcept {
-  return GdkRGBA{
-      static_cast<float>((rgba >> 0u) & 0xFFu) / 255.0f,
-      static_cast<float>((rgba >> 8u) & 0xFFu) / 255.0f,
-      static_cast<float>((rgba >> 16u) & 0xFFu) / 255.0f,
-      static_cast<float>((rgba >> 24u) & 0xFFu) / 255.0f,
-  };
-}
-
 constexpr size_t kMaxMaskTextureCache = 32u;
 
 struct RootBlendBackdrop {
@@ -56,28 +48,10 @@ struct RootBlendBackdrop {
 
 constexpr const char* kRootBlendBgKey = "nv-gtk-root-bg";
 
-bool starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
-  if (s.size() < prefix.size()) return false;
-  for (size_t i = 0u; i < prefix.size(); ++i) {
-    const unsigned char a = static_cast<unsigned char>(s[i]);
-    const unsigned char b = static_cast<unsigned char>(prefix[i]);
-    if (((a >= 'A' && a <= 'Z') ? (a + 32u) : a) != ((b >= 'A' && b <= 'Z') ? (b + 32u) : b)) return false;
-  }
-  return true;
-}
-
-bool contains_ascii_ci(std::string_view s, std::string_view needle) noexcept {
-  if (needle.empty() || s.size() < needle.size()) return false;
-  for (size_t i = 0u; i + needle.size() <= s.size(); ++i) {
-    if (starts_with_ascii_ci(s.substr(i), needle)) return true;
-  }
-  return false;
-}
-
 GdkTexture* decode_mask_texture_uncached(std::string_view uri) {
-  if (starts_with_ascii_ci(uri, "data:")) {
+  if (host::ascii_starts_with_ci(uri, "data:")) {
     const size_t comma = uri.find(',');
-    if (comma != std::string_view::npos && contains_ascii_ci(uri.substr(0u, comma), ";base64")) {
+    if (comma != std::string_view::npos && host::ascii_contains_ci(uri.substr(0u, comma), ";base64")) {
       std::string b64(uri.substr(comma + 1u));
       gsize out_len = 0;
       guchar* raw = g_base64_decode(b64.c_str(), &out_len);
@@ -89,7 +63,7 @@ GdkTexture* decode_mask_texture_uncached(std::string_view uri) {
       }
       g_free(raw);
     }
-  } else if (starts_with_ascii_ci(uri, "file://")) {
+  } else if (host::ascii_starts_with_ci(uri, "file://")) {
     std::string path(uri.substr(7u));
     return gdk_texture_new_from_filename(path.c_str(), nullptr);
   }
@@ -204,7 +178,7 @@ bool push_mask_image(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, cons
   if (bytes.empty() || !(bounds.size.width > 0.0f) || !(bounds.size.height > 0.0f)) return false;
   const auto m = host::decode_mask_image(bytes);
   if (!m.has_value()) return false;
-  const GskMaskMode mode = m->is_luminance() ? GSK_MASK_MODE_LUMINANCE : GSK_MASK_MODE_ALPHA;
+  const GskMaskMode mode = m->mode == NV_MASK_MODE_LUMINANCE ? GSK_MASK_MODE_LUMINANCE : GSK_MASK_MODE_ALPHA;
   if (m->tag == NV_MASK_IMAGE_TAG_IMAGE) {
     GdkTexture* tex = load_mask_texture(m->uri);
     if (tex == nullptr) return false;
@@ -218,7 +192,7 @@ bool push_mask_image(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, cons
   stops.reserve(m->stop_count);
   for (uint32_t i = 0u; i < m->stop_count; ++i) {
     const auto st = m->stop(i);
-    stops.push_back(GskColorStop{std::clamp(st.offset, 0.0f, 1.0f), gdk_rgba(st.rgba)});
+    stops.push_back(GskColorStop{st.offset, gdk_rgba(st.color)});
   }
   if (stops.size() < 2u) return false;
   const float ox = bounds.origin.x, oy = bounds.origin.y;

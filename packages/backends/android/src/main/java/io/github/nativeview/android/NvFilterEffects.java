@@ -8,16 +8,29 @@ import android.graphics.PorterDuffColorFilter;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 
-import io.github.nativeview.host.FilterStages;
 import io.github.nativeview.host.Rgba;
+import io.github.nativeview.host.generated.NvFilterListView;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 
 /**
- * Android graphics for lowered filter stages ({@link FilterStages}), shared by Android Views and
+ * Android graphics for lowered filter stages ({@link NvFilterListView}), shared by Android Views and
  * Jetpack Compose: a {@link RenderEffect} chain (API 31+) and the composed color matrix used
  * below API 31.
  */
 public final class NvFilterEffects {
     private NvFilterEffects() {}
+
+    /** Android blur radius of a deviation: the inverse of Skia's {@code sigma = 0.57735 r + 0.5}. */
+    static float blurRadius(float sigma) {
+        return sigma <= 0.5f ? 0f : (sigma - 0.5f) / 0.57735f;
+    }
+
+    /** The 4x5 matrix of matrix stage {@code i} for {@link ColorMatrix}, whose bias is in 0..255. */
+    static float[] colorMatrix(NvFilterListView stages, int i) {
+        final float[] m = new float[20];
+        for (int k = 0; k < 20; k++) m[k] = stages.stageF(i, k) * (k % 5 == 4 ? 255f : 1f);
+        return m;
+    }
 
     /**
      * The {@link RenderEffect} of {@code stages} at {@code density} px per dp: blurs with
@@ -25,54 +38,54 @@ public final class NvFilterEffects {
      * tinted copy of the input blended under it. {@code null} for a chain with no effect.
      */
     @android.annotation.TargetApi(31)
-    public static RenderEffect renderEffect(FilterStages stages, float density) {
+    public static RenderEffect renderEffect(NvFilterListView stages, float density) {
         return renderEffect(stages, density, Shader.TileMode.DECAL);
     }
 
     /**
-     * {@link #renderEffect(FilterStages, float)} with blurs sampling outside the input through
+     * {@link #renderEffect(NvFilterListView, float)} with blurs sampling outside the input through
      * {@code tile}: {@link Shader.TileMode#DECAL} (transparent) for content, {@link
      * Shader.TileMode#CLAMP} for a backdrop, whose edges continue the pixels behind them.
      */
     @android.annotation.TargetApi(31)
-    public static RenderEffect renderEffect(FilterStages stages, float density, Shader.TileMode tile) {
+    public static RenderEffect renderEffect(NvFilterListView stages, float density, Shader.TileMode tile) {
         RenderEffect chain = null;
-        for (int i = 0; i < stages.count(); i++) {
-            switch (stages.kind(i)) {
-                case FilterStages.BLUR: {
-                    final float r = FilterStages.androidBlurRadius(stages.f(i, 0) * density);
+        for (int i = 0; i < stages.stageCount; i++) {
+            switch (stages.stageKind(i)) {
+                case NvRuntimeAbi.FILTER_STAGE_BLUR: {
+                    final float r = blurRadius(stages.stageF(i, 0) * density);
                     if (r <= 0f) break;
                     chain = chain == null
                             ? RenderEffect.createBlurEffect(r, r, tile)
                             : RenderEffect.createBlurEffect(r, r, chain, tile);
                     break;
                 }
-                case FilterStages.MATRIX: {
-                    final ColorMatrixColorFilter cf = new ColorMatrixColorFilter(stages.androidColorMatrix(i));
+                case NvRuntimeAbi.FILTER_STAGE_MATRIX: {
+                    final ColorMatrixColorFilter cf = new ColorMatrixColorFilter(colorMatrix(stages, i));
                     chain = chain == null ? RenderEffect.createColorFilterEffect(cf) : RenderEffect.createColorFilterEffect(cf, chain);
                     break;
                 }
-                case FilterStages.MORPHOLOGY: {
+                case NvRuntimeAbi.FILTER_STAGE_MORPHOLOGY: {
                     if (android.os.Build.VERSION.SDK_INT < 33) break;  // no shader effects before API 33
-                    chain = morphology(chain, stages.f(i, 0) != 0f, stages.f(i, 1) * density, stages.f(i, 2) * density);
+                    chain = morphology(chain, stages.stageF(i, 0) != 0f, stages.stageF(i, 1) * density, stages.stageF(i, 2) * density);
                     break;
                 }
-                case FilterStages.DIRECTIONAL_BLUR: {
+                case NvRuntimeAbi.FILTER_STAGE_DIRECTIONAL_BLUR: {
                     if (android.os.Build.VERSION.SDK_INT < 33) break;
-                    chain = directionalBlur(chain, stages.f(i, 0) * density, stages.f(i, 1));
+                    chain = directionalBlur(chain, stages.stageF(i, 0) * density, stages.stageF(i, 1));
                     break;
                 }
-                case FilterStages.DROP_SHADOW: {
+                case NvRuntimeAbi.FILTER_STAGE_DROP_SHADOW: {
                     final RenderEffect input = chain != null ? chain : RenderEffect.createOffsetEffect(0f, 0f);
-                    final int argb = Rgba.toArgb(stages.rgba(i));
-                    final float spread = stages.f(i, 3) * density;
+                    final int argb = Rgba.toArgb(stages.stageColor(i));
+                    final float spread = stages.stageF(i, 3) * density;
                     final RenderEffect silhouette = spread != 0f && android.os.Build.VERSION.SDK_INT >= 33
                             ? morphology(input, spread < 0f, Math.abs(spread), Math.abs(spread)) : input;
                     RenderEffect shadow = RenderEffect.createColorFilterEffect(
                             new PorterDuffColorFilter(argb, PorterDuff.Mode.SRC_IN), silhouette);
-                    final float r = FilterStages.androidBlurRadius(stages.f(i, 2) * density);
+                    final float r = blurRadius(stages.stageF(i, 2) * density);
                     if (r > 0f) shadow = RenderEffect.createBlurEffect(r, r, shadow, Shader.TileMode.DECAL);
-                    shadow = RenderEffect.createOffsetEffect(stages.f(i, 0) * density, stages.f(i, 1) * density, shadow);
+                    shadow = RenderEffect.createOffsetEffect(stages.stageF(i, 0) * density, stages.stageF(i, 1) * density, shadow);
                     chain = RenderEffect.createBlendModeEffect(shadow, input, BlendMode.SRC_OVER);
                     break;
                 }
@@ -146,11 +159,11 @@ public final class NvFilterEffects {
             + "  return acc / sum; }\n";
 
     /** The product of the matrix stages (applied in order), or {@code null} without any. */
-    public static float[] composedMatrix(FilterStages stages) {
+    public static float[] composedMatrix(NvFilterListView stages) {
         ColorMatrix acc = null;
-        for (int i = 0; i < stages.count(); i++) {
-            if (stages.kind(i) != FilterStages.MATRIX) continue;
-            final ColorMatrix m = new ColorMatrix(stages.androidColorMatrix(i));
+        for (int i = 0; i < stages.stageCount; i++) {
+            if (stages.stageKind(i) != NvRuntimeAbi.FILTER_STAGE_MATRIX) continue;
+            final ColorMatrix m = new ColorMatrix(colorMatrix(stages, i));
             if (acc == null) acc = m;
             else acc.postConcat(m);
         }

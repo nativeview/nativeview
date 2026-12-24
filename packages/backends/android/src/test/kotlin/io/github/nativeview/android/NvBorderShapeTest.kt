@@ -8,8 +8,8 @@ import android.view.MotionEvent
 import io.github.nativeview.android.internal.NvBoxShapeDrawable
 import io.github.nativeview.android.internal.NvBoxViews
 import io.github.nativeview.host.BackgroundFill
-import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.BoxShapeNative
+import io.github.nativeview.host.generated.NvBoxShadowsView
 import io.github.nativeview.host.generated.NvTables
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -87,9 +87,9 @@ class NvBorderShapeTest : RendererTestBase() {
         host.resources[40] = ByteBuffer.wrap(sampleShapeBytes)
         host.resourceKinds[40] = BoxShapeNative.RESOURCE_KIND
         host.resources[41] = ByteBuffer.wrap(
-            BoxShadows.encode(BoxShadows.Entry(0f, 4f, 6f, 0f, 0x000000AA, false)),
+            NvBoxShadowsView.encode(NvBoxShadowsView.BoxShadow(0f, 4f, 6f, 0f, 0x000000AA, false)),
         )
-        host.resourceKinds[41] = BoxShadows.KIND
+        host.resourceKinds[41] = NvBoxShadowsView.KIND
         apply(s)
 
         val box = view(s, 2) as NvBoxViews.BoxFrameLayout

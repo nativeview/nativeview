@@ -25,7 +25,7 @@ mod native {
     }
 
     fn bench_codegen_emit(c: &mut Criterion) {
-        let all = generate_all_abi_files(CORE_TABLE_DESCS).expect("generate_all_abi_files");
+        let all = generate_all_abi_files(CORE_TABLE_DESCS, nativeview_tables::tables::CORE_FLAT_RECORDS).expect("generate_all_abi_files");
         println!(
             "codegen_all_abi_files_5_langs: {} files, {} bytes",
             all.len(),
@@ -51,7 +51,7 @@ mod native {
 
         c.bench_function("codegen_all_abi_files_5_langs", |b| {
             b.iter(|| {
-                bytes(&generate_all_abi_files(black_box(CORE_TABLE_DESCS)).expect("abi files"))
+                bytes(&generate_all_abi_files(black_box(CORE_TABLE_DESCS), nativeview_tables::tables::CORE_FLAT_RECORDS).expect("abi files"))
             });
         });
         c.bench_function("codegen_c_abi_header", |b| {

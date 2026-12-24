@@ -5,6 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use nativeview_codec::{FlatOpFieldType, FlatOpStreamDesc};
 use nativeview_hash::Key64;
 
+use super::names::{
+    MAX_SAFE_COUNT, is_pascal_ident, is_reserved_name, is_screaming_ident, is_snake_ident,
+    screaming_to_pascal,
+};
 use super::{
     FlatOpArg, FlatOpArgKind, FlatOpFlagBitConst, FlatOpFlagFieldCheck, FlatOpFlagMaskConst,
     FlatOpFlagRequires, FlatOpFlagZeroCheck, FlatOpModel, FlatOpPointSliceField,
@@ -14,27 +18,6 @@ use super::{
 use crate::abi::model::U64Split;
 use crate::abi::spell;
 use crate::error::CodegenError;
-
-/// Upper bound on wire element/op/depth/string byte counts so `count * 8` and `(bytes + 3) & ~3`
-/// always fit signed 32-bit `int` across Java, Dart, Swift (`arm64_32`), C++, and TypeScript
-/// without overflow.
-const MAX_SAFE_COUNT: u32 = 0x0FFF_FFFF;
-
-/// Reserved words across C++, Swift, Java, Dart, and TypeScript that cannot be op or field names.
-const RESERVED_NAMES: &[&str] = &[
-    "abstract", "as", "assert", "async", "auto", "await", "bool", "boolean", "break", "byte",
-    "case", "catch", "char", "class", "const", "continue", "debugger", "default", "defer",
-    "deinit", "delete", "do", "double", "else", "enum", "export", "extends", "extension",
-    "extern", "fallthrough", "false", "final", "finally", "float", "for", "func", "function",
-    "goto", "guard", "if", "implements", "import", "in", "init", "inline", "inout", "instanceof",
-    "int", "interface", "internal", "is", "let", "long", "mutating", "namespace", "native", "new",
-    "nil", "noexcept", "none", "null", "nullptr", "operator", "override", "package", "private",
-    "protected", "protocol", "public", "register", "repeat", "rethrow", "rethrows", "return",
-    "self", "short", "signed", "sizeof", "static", "struct", "subscript", "super", "switch",
-    "synchronized", "template", "this", "throw", "throws", "transient", "true", "try",
-    "typealias", "typedef", "typename", "typeof", "union", "unsigned", "using", "var", "virtual",
-    "void", "volatile", "where", "while", "with", "yield",
-];
 
 impl<'a> FlatOpStreamModel<'a> {
     /// Validates `desc` up-front so every target language compiles cleanly without runtime escapes.
@@ -74,8 +57,8 @@ impl<'a> FlatOpStreamModel<'a> {
         for (idx, field) in desc.header.iter().enumerate() {
             let camel = spell::camel(field.name);
             if !is_snake_ident(field.name)
-                || RESERVED_NAMES.contains(&field.name)
-                || RESERVED_NAMES.contains(&camel.as_str())
+                || is_reserved_name(field.name)
+                || is_reserved_name(&camel)
                 || field.name == "op_count"
             {
                 return Err(err(format!(
@@ -123,7 +106,7 @@ impl<'a> FlatOpStreamModel<'a> {
         let mut has_tinted_color = false;
 
         let stream_snake = spell::snake(desc.name);
-        if RESERVED_NAMES.contains(&stream_snake.as_str()) {
+        if is_reserved_name(&stream_snake) {
             return Err(err(format!(
                 "stream name `{}` collides with a reserved keyword",
                 desc.name
@@ -136,8 +119,8 @@ impl<'a> FlatOpStreamModel<'a> {
             }
             let op_snake = spell::snake(op.name);
             let op_camel = spell::camel(op.name);
-            if RESERVED_NAMES.contains(&op_snake.as_str())
-                || RESERVED_NAMES.contains(&op_camel.as_str())
+            if is_reserved_name(&op_snake)
+                || is_reserved_name(&op_camel)
             {
                 return Err(err(format!(
                     "op `{}` collides with a reserved keyword",
@@ -174,8 +157,8 @@ impl<'a> FlatOpStreamModel<'a> {
                     )));
                 }
                 let camel = spell::camel(field.name);
-                if RESERVED_NAMES.contains(&field.name)
-                    || RESERVED_NAMES.contains(&camel.as_str())
+                if is_reserved_name(field.name)
+                    || is_reserved_name(&camel)
                 {
                     return Err(err(format!(
                         "op `{}` field `{}` collides with a reserved keyword",
@@ -335,7 +318,7 @@ impl<'a> FlatOpStreamModel<'a> {
                         )));
                     }
                     let bit_camel = spell::camel(b.name);
-                    if RESERVED_NAMES.contains(&bit_camel.as_str())
+                    if is_reserved_name(&bit_camel)
                         || b.name == desc.max_ops_const_name
                         || slice_limit_map.contains_key(b.name)
                     {
@@ -381,7 +364,7 @@ impl<'a> FlatOpStreamModel<'a> {
                         )));
                     }
                     let all_camel = spell::camel(all_name);
-                    if RESERVED_NAMES.contains(&all_camel.as_str())
+                    if is_reserved_name(&all_camel)
                         || all_name == desc.max_ops_const_name
                         || slice_limit_map.contains_key(all_name)
                     {
@@ -583,30 +566,4 @@ impl<'a> FlatOpStreamModel<'a> {
             ops,
         })
     }
-}
-
-fn screaming_to_pascal(s: &str) -> String {
-    let mut out = spell::camel(s);
-    if let Some(first) = out.get_mut(..1) {
-        first.make_ascii_uppercase();
-    }
-    out
-}
-
-fn is_pascal_ident(s: &str) -> bool {
-    let mut chars = s.chars();
-    chars.next().is_some_and(|c| c.is_ascii_uppercase())
-        && chars.all(|c| c.is_ascii_alphanumeric())
-}
-
-fn is_snake_ident(s: &str) -> bool {
-    let mut chars = s.chars();
-    chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-}
-
-fn is_screaming_ident(s: &str) -> bool {
-    let mut chars = s.chars();
-    chars.next().is_some_and(|c| c.is_ascii_uppercase())
-        && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }

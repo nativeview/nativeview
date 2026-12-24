@@ -19,20 +19,21 @@ import android.os.Build;
 import android.util.Base64;
 import android.view.View;
 
-import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 import io.github.nativeview.host.FrameHost;
-import io.github.nativeview.host.MaskImage;
 import io.github.nativeview.host.SceneReader;
+import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
+import io.github.nativeview.host.generated.NvMaskImageView;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
 /**
- * {@code Visual::mix_blend_mode} and {@code Visual::mask_image} ({@link MaskImage}) on Android
+ * {@code Visual::mix_blend_mode} and {@code Visual::mask_image} ({@link NvMaskImageView}) on Android
  * Views: hardware-layer isolated blend compositing across all 17 CSS modes (API 29+ {@link
  * BlendMode}, {@link PorterDuff.Mode} fallback below 29) and {@code DST_IN} linear / elliptical
  * radial / conic / image masking with exact Rec.709 premultiplied luminance-to-alpha conversion.
@@ -53,7 +54,7 @@ public final class NvViewBlendMask {
     static final class State {
         int blendMode = NvTables.Values.BlendMode.NORMAL;
         int lastMaskRes;
-        MaskImage mask;
+        NvMaskImageView mask;
         Paint layerPaint;
         ColorFilter appliedColorFilter;
         int appliedLayerBlend = NvTables.Values.BlendMode.NORMAL;
@@ -61,7 +62,7 @@ public final class NvViewBlendMask {
 
     /** Per-view cached {@code Visual::mask_image} shader & {@code DST_IN} draw helper (zero draw-loop allocs). */
     public static final class MaskHelper {
-        private MaskImage mask;
+        private NvMaskImageView mask;
         private Paint dstInPaint;
         private Shader cachedShader;
         private float cachedW = -1f, cachedH = -1f;
@@ -69,8 +70,8 @@ public final class NvViewBlendMask {
 
         public boolean isActive() { return mask != null; }
 
-        public void set(View view, MaskImage next) {
-            if (mask == next) return;
+        public void set(View view, NvMaskImageView next) {
+            if (Objects.equals(mask, next)) return;
             mask = next;
             shaderValid = false;
             cachedShader = null;
@@ -154,19 +155,19 @@ public final class NvViewBlendMask {
     static void apply(
             View view, State st, NvViewFilters.State filters, TableReader v, int row, SceneReader s, FrameHost surface) {
         final int rawMode = v.u32(row, NvTables.Visual.MIX_BLEND_MODE);
-        final int mode = MaskImage.isValidBlendMode(rawMode) ? rawMode : NvTables.Values.BlendMode.NORMAL;
+        final int mode = SceneSemantics.isValidBlendMode(rawMode) ? rawMode : NvTables.Values.BlendMode.NORMAL;
         st.blendMode = mode;
         syncLayerPaint(view, st, filters);
         final int maskRes = v.u32(row, NvTables.Visual.MASK_IMAGE);
-        MaskImage nextMask = st.mask;
+        NvMaskImageView nextMask = st.mask;
         if (maskRes == 0) {
             nextMask = null;
         } else if (surface != null && (maskRes != st.lastMaskRes || s.isResourceDirty(maskRes))) {
-            final ByteBuffer bytes = surface.resource(maskRes);
-            nextMask = bytes != null && MaskImage.KIND.equals(surface.resourceKind()) ? MaskImage.decode(bytes) : null;
+            // The shader is built when the view draws, after the frame; the view owns its values.
+            nextMask = surface.resource(maskRes, NvMaskImageView.KIND, NvMaskImageView::decode);
         }
         st.lastMaskRes = maskRes;
-        if (nextMask != st.mask) {
+        if (!Objects.equals(nextMask, st.mask)) {
             st.mask = nextMask;
             if (view instanceof NvBoxViews.MaskImageTarget) {
                 ((NvBoxViews.MaskImageTarget) view).setMaskImage(nextMask);
@@ -223,9 +224,9 @@ public final class NvViewBlendMask {
         return luma << 24;
     }
 
-    static Shader buildMaskShader(MaskImage mask, float w, float h) {
+    static Shader buildMaskShader(NvMaskImageView mask, float w, float h) {
         if (mask == null || !(w > 0f) || !(h > 0f)) return null;
-        final boolean lum = mask.isLuminance();
+        final boolean lum = mask.mode == NvRuntimeAbi.MASK_MODE_LUMINANCE;
         if (mask.tag == NvRuntimeAbi.MASK_IMAGE_TAG_IMAGE) {
             final Bitmap bmp = decodeMaskBitmap(mask.uri, lum);
             if (bmp == null || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) return null;
@@ -241,7 +242,7 @@ public final class NvViewBlendMask {
         final float[] offsets = new float[n];
         for (int i = 0; i < n; i++) {
             colors[i] = maskStopArgb(mask.stopColor(i), lum);
-            offsets[i] = Math.max(0f, Math.min(1f, mask.stopOffset(i)));
+            offsets[i] = mask.stopOffset(i);
         }
         if (mask.tag == NvRuntimeAbi.MASK_IMAGE_TAG_LINEAR) {
             final double rad = Math.toRadians(mask.angleDeg);

@@ -57,7 +57,7 @@ final class NvBoxScrollViews {
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
         @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
-        @Override public void setMaskImage(io.github.nativeview.host.MaskImage mask) { maskHelper.set(this, mask); }
+        @Override public void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask) { maskHelper.set(this, mask); }
         @Override public void setBorderShape(byte[] shapeBytes, float density, float insetPx) {
             if (shapeClip.set(shapeBytes, density) | shapeInsetPx != insetPx) invalidate();
             shapeInsetPx = insetPx;
@@ -122,7 +122,7 @@ final class NvBoxScrollViews {
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
         @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
-        @Override public void setMaskImage(io.github.nativeview.host.MaskImage mask) { maskHelper.set(this, mask); }
+        @Override public void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask) { maskHelper.set(this, mask); }
         @Override public void setBorderShape(byte[] shapeBytes, float density, float insetPx) {
             if (shapeClip.set(shapeBytes, density) | shapeInsetPx != insetPx) invalidate();
             shapeInsetPx = insetPx;

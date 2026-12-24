@@ -214,6 +214,11 @@ public final class SceneSemantics {
     /** Subscribed to presses ({@code InteractionEventSet.PRESS}) and not in a disabled subtree. */
     public static boolean pressable(SceneReader s, Tables t, int index) { return hasPressEvent(s, t, index) && !disabled(s, t, index); }
 
+    /** Whether {@code raw} is a {@code BlendMode}. */
+    public static boolean isValidBlendMode(int raw) {
+        return raw >= 0 && raw <= NvRuntimeAbi.OVERRIDE_MIX_BLEND_MODE_MAX;
+    }
+
     /** True when CSS-inherited {@code Visual.VISIBILITY} resolves to {@code Visibility.HIDDEN}. */
     public static boolean effectiveVisibilityHidden(SceneReader s, Tables t, int index) {
         if (s == null || t == null || t.visual == null || index <= 0) return false;

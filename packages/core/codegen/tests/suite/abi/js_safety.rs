@@ -90,7 +90,7 @@ const SAMPLE_FLAT_OP_STREAM: FlatOpStreamDesc = FlatOpStreamDesc {
 
 fn all_files() -> Vec<GeneratedFile> {
     let mut files =
-        generate_all_abi_files(CORE_TABLE_DESCS).expect("generate every host ABI file");
+        generate_all_abi_files(CORE_TABLE_DESCS, nativeview_tables::tables::CORE_FLAT_RECORDS).expect("generate every host ABI file");
     files.extend(
         generate_flat_op_codec_files(&SAMPLE_FLAT_OP_STREAM, common::FLAT_OP_MODULE)
             .expect("generate flat-op codec files"),
@@ -321,5 +321,24 @@ fn dart_and_typescript_output_is_53_bit_safe() {
         );
         scanned.push(f.relative_path.clone());
     }
-    assert_eq!(scanned.len(), 13, "8 Dart + 5 TypeScript files: {scanned:#?}");
+    // Every family that has Dart or TypeScript output was scanned, whatever its module is called.
+    let scanned: Vec<&str> = scanned.iter().filter_map(|f| f.rsplit('/').next()).collect();
+    for file in [
+        "nv_abi_const.generated.dart",
+        "nv_abi_ffi.generated.dart",
+        "nv_box_shadows.generated.dart",
+        "nv_filter_list.generated.dart",
+        "nv_mask_image.generated.dart",
+        "nv_runtime_abi.generated.dart",
+        "nv_tables.generated.dart",
+        "nv_abi.generated.ts",
+        "nv_box_shadows.generated.ts",
+        "nv_filter_list.generated.ts",
+        "nv_mask_image.generated.ts",
+        "nv_tables.generated.ts",
+        "nv_sample_stream.generated.dart",
+        "nv_sample_stream.generated.ts",
+    ] {
+        assert!(scanned.contains(&file), "{file} is not scanned: {scanned:#?}");
+    }
 }

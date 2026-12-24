@@ -467,9 +467,7 @@ class QtWidgetPressableComponent final : public QtWidgetNativeViewComponent {
 
       std::vector<host::BoxShadow> shadows;
       if (node.visual.box_shadows != 0u) {
-        if (auto dec = host::decode_box_shadows(res.get(node.visual.box_shadows, host::kBoxShadowsKind))) {
-          shadows = std::move(*dec);
-        }
+        host::assign_box_shadows(shadows, res.get(node.visual.box_shadows, host::kBoxShadowsKind));
       }
       std::vector<uint8_t> clip_path;
       if (node.visual.clip_path != 0u) {

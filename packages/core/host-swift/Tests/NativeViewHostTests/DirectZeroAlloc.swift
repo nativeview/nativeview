@@ -183,11 +183,6 @@ final class DirectZeroAllocTests: XCTestCase {
         solidBytes.withUnsafeBytes { raw in
             XCTAssertEqual(NvBackgroundFillView.decode(raw), .solid(Rgba(r: 10, g: 20, b: 30, a: 255)))
         }
-        let shadows = [NvBoxShadow(offsetX: 2, offsetY: 4, blurRadius: 8, spreadRadius: 1, color: Rgba(r: 0, g: 0, b: 0, a: 128))]
-        let shadowBytes = NvBoxShadowsView.encode(shadows)
-        shadowBytes.withUnsafeBytes { raw in
-            XCTAssertEqual(NvBoxShadowsView.decode(raw), shadows)
-        }
         let fontSettings = [NvOpenTypeSetting(tag: "wght", value: 650)!]
         let fontBytes = NvFontSettingsView.encode(fontSettings)
         fontBytes.withUnsafeBytes { raw in

@@ -2,7 +2,7 @@
 // (`T(origin) * T(translate) * S(scale) * R(rotate) * T(-origin)`) over its box, children follow
 // their parent's matrix, picking inverse-maps through it, and an identity row restores the box.
 #include <nv/qt/quick_internal.hpp>
-#include <nv/host/mask_image.hpp>
+#include <nv/generated/nv_mask_image.generated.hpp>
 #include "helpers.hpp"
 
 #include <bit>

@@ -8,7 +8,7 @@ use nativeview_tables::tables::CORE_TABLE_DESCS;
 
 #[test]
 fn hot_patch_cxx_header_and_vectors_emit_all_seven_variants() {
-    let all = generate_all_abi_files(CORE_TABLE_DESCS).expect("generate_all_abi_files");
+    let all = generate_all_abi_files(CORE_TABLE_DESCS, nativeview_tables::tables::CORE_FLAT_RECORDS).expect("generate_all_abi_files");
     let hdr = all
         .iter()
         .find(|f| f.relative_path == "packages/core/host-cxx/include/nv/generated/nv_hot_patch.generated.hpp")

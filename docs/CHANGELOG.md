@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Generated Readers for Masks, Box Shadows and Filters
+
+- **One declaration (`packages/core/codec/src/flat/record.rs`)**: `FlatRecordDesc` describes a resource that is read by field: a tagged header, fixed fields with their bounds, and a trailing list or string. `nv.res.mask_image`, `nv.res.box_shadows` and `nv.res.filter_list` are declared with it in `nativeview-tables`, which validates with it too: its rules are resolved at compile time and checked in one pass.
+- **Generated readers (`packages/core/codegen/src/abi/flat_record/`)**: the C++, Java, Dart, Swift and TypeScript readers are generated and replace the hand-written ones. They read the scene's bytes in place, except in Java: Android and Compose keep a view across frames, so a Java view owns its values and compares by them.
+- **Shared vectors**: Rust derives test inputs from each declaration (every bound, one step past it, every truncation, each at the first, inner and last item) and writes them with its verdict and values. All five host suites read them, along with literals written by hand.
+- **URI rule**: which mask URIs a host may load is implemented once per language (`resource_uri`) instead of inside each reader.
+- **Android and Compose**: a gradient mask was built when the view was drawn, from scene memory that is only valid during the frame. Masks now keep their own values, as shadows and filters do. A filter list without stages is no filter.
+- **Box shadows**: offsets and spread are read within ±4096 and blur up to 256 on every platform, now also in Skia, SVG, Web and TUI. The C++ hosts drop a list with a non-finite or negative-blur shadow, as all others do, instead of painting it at 0.
+- **Filters**: Rust requires all 20 parameters of a stage to be finite, as the hosts did, not only the ones its kind uses.
+- **Widget archives (`packages/modules/widgets/chrono-archive/`)**: shadows go through the shared reader, so a malformed list is no longer half read and a huge count no longer reserves memory.
+- **Apple widgets (`packages/modules/widgets/apple/`)**: the Swift package builds again and paints conic background fills.
+- **Removed**: the `NV_MASK_IMAGE_*` and `NV_FILTER_*` constants that described the layout. Tags, modes and stage kinds stay.
+
+---
+
 ## The address as state
 
 - **The path is the view, query and fragment are its state (`packages/framework/router/`)**: a view is built again only when its path changes. Before, every change of the address built the whole screen again, so an app could not keep a selection in it.

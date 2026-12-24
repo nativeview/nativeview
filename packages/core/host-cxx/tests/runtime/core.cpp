@@ -339,15 +339,6 @@ void test_read_node_seals_floats() {
   CHECK(four.text_style.word_break == NV_WORD_BREAK_BREAK_ALL &&
         four.text_style.overflow_wrap == NV_OVERFLOW_WRAP_ANYWHERE && four.text_style.wrap() == TextWrap::BreakAll);
 
-  // Box-shadow resources are sealed the same way.
-  const BoxShadow bad[] = {{nan, inf, -inf, -2.0f, 7u, false}};
-  const auto shadows = decode_box_shadows(encode_box_shadows(bad));
-  CHECK(shadows && shadows->size() == 1u);
-  CHECK((*shadows)[0] == (BoxShadow{0.0f, 0.0f, 0.0f, -2.0f, 7u, false}));
-  const BoxShadow huge[] = {{1e9f, -1e9f, 1e6f, -1e30f, 7u, true}};
-  CHECK((*decode_box_shadows(encode_box_shadows(huge)))[0] ==
-        (BoxShadow{kMaxBoxShadowReach, -kMaxBoxShadowReach, kMaxBoxShadowBlur, -kMaxBoxShadowReach, 7u, true}));
-
   // Shadow shapes (CSS Backgrounds 3 § 7.2): offset + spread; corner radii grow with the spread,
   // scaled by 1 + (r / spread - 1)^3 below it (sharp stays sharp); inset shrinks the hole.
   const auto shape = [](float x, float y, float blur, float spread, bool inset, float w, float h, float r) {
@@ -467,18 +458,6 @@ void test_resource_codecs() {
   std::vector<uint8_t> bad_utf8 = encode_aria_relations(AriaRelations{"abcd", {}, {}, {}});
   bad_utf8.back() = 0xFFu;
   CHECK(!decode_aria_relations(bad_utf8));
-
-  const BoxShadow shadows[] = {{1.0f, 2.0f, 3.0f, 4.0f, rgba(1, 2, 3, 4), false}, {-1.0f, 0.0f, 8.0f, 0.0f, 7u, true}};
-  const std::vector<uint8_t> enc = encode_box_shadows(shadows);
-  CHECK(enc.size() == 4u + 2u * 24u);
-  const auto dec = decode_box_shadows(enc);
-  CHECK(dec && dec->size() == 2u && (*dec)[0] == shadows[0] && (*dec)[1] == shadows[1]);
-  for (size_t cut = 0; cut < enc.size(); ++cut) CHECK(!decode_box_shadows(std::span<const uint8_t>(enc.data(), cut)));
-  std::vector<uint8_t> bad_inset = enc;
-  bad_inset[enc.size() - 4u] = 2u;
-  CHECK(!decode_box_shadows(bad_inset));
-  const uint8_t bomb[] = {0x01, 0x10, 0x00, 0x00};  // 4097 shadows
-  CHECK(!decode_box_shadows(bomb));
 }
 
 }  // namespace

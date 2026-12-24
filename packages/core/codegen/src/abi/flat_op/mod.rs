@@ -7,6 +7,7 @@
 //! `nativeview-cli`) pass `&nativeview_canvas::DRAW_LIST_CODEC_DESC` or any other stream descriptor.
 
 mod model;
+pub(super) mod names;
 
 use askama::Template;
 use nativeview_codec::{FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
@@ -18,32 +19,32 @@ use crate::schema::export::GeneratedFile;
 
 /// Validated scalar wire kind inside a [`FlatOpScalarField`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ScalarKind {
+pub(in crate::abi) enum ScalarKind {
     U32,
     ColorRgba,
     F32(FloatConstraint),
 }
 
 impl ScalarKind {
-    pub(super) const fn is_float(self) -> bool {
+    pub(in crate::abi) const fn is_float(self) -> bool {
         matches!(self, Self::F32(_))
     }
 
     /// `FloatConstraint::NonNegative`: readers reject `< 0` with `NegativeFloat`.
-    pub(super) const fn rejects_negative(self) -> bool {
+    pub(in crate::abi) const fn rejects_negative(self) -> bool {
         matches!(self, Self::F32(FloatConstraint::NonNegative))
     }
 
     /// `FloatConstraint::Positive`: readers reject `<= 0` with `NonPositiveFloat`.
-    pub(super) const fn rejects_non_positive(self) -> bool {
+    pub(in crate::abi) const fn rejects_non_positive(self) -> bool {
         matches!(self, Self::F32(FloatConstraint::Positive))
     }
 
-    pub(super) const fn is_color(self) -> bool {
+    pub(in crate::abi) const fn is_color(self) -> bool {
         matches!(self, Self::ColorRgba)
     }
 
-    pub(super) const fn cxx_type(self) -> &'static str {
+    pub(in crate::abi) const fn cxx_type(self) -> &'static str {
         match self {
             Self::U32 => "uint32_t",
             Self::ColorRgba => "ColorRgba",
@@ -51,7 +52,7 @@ impl ScalarKind {
         }
     }
 
-    pub(super) const fn cxx_default(self) -> &'static str {
+    pub(in crate::abi) const fn cxx_default(self) -> &'static str {
         match self {
             Self::U32 => "0u",
             Self::ColorRgba => "",
@@ -59,33 +60,33 @@ impl ScalarKind {
         }
     }
 
-    pub(super) const fn java_type(self) -> &'static str {
+    pub(in crate::abi) const fn java_type(self) -> &'static str {
         match self {
             Self::U32 | Self::ColorRgba => "int",
             Self::F32(_) => "float",
         }
     }
 
-    pub(super) const fn swift_type(self) -> &'static str {
+    pub(in crate::abi) const fn swift_type(self) -> &'static str {
         match self {
             Self::U32 | Self::ColorRgba => "UInt32",
             Self::F32(_) => "Float",
         }
     }
 
-    pub(super) const fn dart_type(self) -> &'static str {
+    pub(in crate::abi) const fn dart_type(self) -> &'static str {
         match self {
             Self::U32 | Self::ColorRgba => "int",
             Self::F32(_) => "double",
         }
     }
 
-    pub(super) const fn ts_type(self) -> &'static str {
+    pub(in crate::abi) const fn ts_type(self) -> &'static str {
         "number"
     }
 
     /// Scalar kind of a fixed one-word field (`None` for variable-length slices).
-    pub(super) const fn of(ty: FlatOpFieldType) -> Option<Self> {
+    pub(in crate::abi) const fn of(ty: FlatOpFieldType) -> Option<Self> {
         match ty {
             FlatOpFieldType::U32 | FlatOpFieldType::BitFlags { .. } => Some(Self::U32),
             FlatOpFieldType::ColorRgba => Some(Self::ColorRgba),

@@ -1,22 +1,67 @@
 //! [`FilterListRes`] (`nv.res.filter_list`): the typed functions of a filter list followed by its
 //! lowered stages, so the Web emits CSS from the functions and every other host reads the stages.
 //!
-//! Words: `[function count, stage count, stage offset]`, functions (tag + params: `1` value for
+//! Words: `[function count, stage count, stage offset, material hint]`, functions (tag + params: `1` value for
 //! `blur`..`sepia`, `x, y, blur, spread, rgba` for `drop-shadow`, `20` values for a matrix, `x, y`
-//! for dilate / erode, `angle, blur` for a directional blur), then stage records of
-//! `NV_FILTER_STAGE_WORDS` words (`[kind, f0..f19, rgba]`).
+//! for dilate / erode, `angle, blur` for a directional blur), then the stages. [`FILTER_LIST_RECORD`]
+//! describes everything but the functions, which only Rust reads.
 
 use nativeview_abi::{
-    Key64, NV_BLUR_MATERIAL_MAX, NV_FILTER_HEADER_WORDS, NV_FILTER_STAGE_BLUR,
-    NV_FILTER_STAGE_DIRECTIONAL_BLUR, NV_FILTER_STAGE_DROP_SHADOW, NV_FILTER_STAGE_MATRIX,
-    NV_FILTER_STAGE_MORPHOLOGY, NV_FILTER_STAGE_WORDS,
+    Key64, NV_BLUR_MATERIAL_MAX, NV_FILTER_STAGE_BLUR, NV_FILTER_STAGE_DIRECTIONAL_BLUR,
+    NV_FILTER_STAGE_DROP_SHADOW, NV_FILTER_STAGE_MATRIX, NV_FILTER_STAGE_MORPHOLOGY,
 };
-use nativeview_store::{FlatResource, Rgba, ValidatedWords};
+use nativeview_codec::{
+    FlatRecordDesc, FlatRecordField, FlatRecordList, FlatRecordRules, FlatRecordShape, FlatRecordTail,
+    FloatConstraint, flat_record_words,
+};
+use nativeview_store::{FlatResource, Rgba, ValidatedWords, words_as_le_bytes};
 
 use super::{ColorMatrix, Filter, FilterKind, FilterList, FilterStage, FilterStages};
 
-const HEADER: usize = NV_FILTER_HEADER_WORDS as usize;
-const STAGE: usize = NV_FILTER_STAGE_WORDS as usize;
+const MAX: u32 = FilterList::CAPACITY as u32;
+
+const FIXED: [FlatRecordField; 4] = [
+    FlatRecordField::u32_in("function_count", 0, MAX).rust_only(),
+    FlatRecordField::u32_in("stage_count", 0, MAX),
+    FlatRecordField::u32("stage_offset"),
+    FlatRecordField::u32_in("material_hint", 0, NV_BLUR_MATERIAL_MAX),
+];
+/// One stage: its `NV_FILTER_STAGE_*` kind, 20 parameters (unused ones are `0`), a color.
+const STAGE_FIELDS: [FlatRecordField; 3] = [
+    FlatRecordField::u32_in("kind", NV_FILTER_STAGE_BLUR, NV_FILTER_STAGE_DIRECTIONAL_BLUR),
+    FlatRecordField::f32("f", FloatConstraint::Finite).array(20),
+    FlatRecordField::color("color"),
+];
+const HEADER: usize = flat_record_words(&FIXED);
+const STAGE: usize = flat_record_words(&STAGE_FIELDS);
+
+/// Layout and rules of `nv.res.filter_list` without its functions: the source of
+/// [`FilterListRes::validate`]'s stage checks and of every host's generated reader.
+///
+/// - `material_hint`: `NV_BLUR_MATERIAL_*`, so a host may show its own material for a backdrop.
+/// - Stage parameters: blur `f0` = standard deviation; matrix `f0..f19` = row-major 4×5 on
+///   unpremultiplied sRGB, bias in `0..=1`, output clamped; drop shadow `f0`, `f1` = offset, `f2` =
+///   standard deviation, `f3` = spread, `color`; morphology `f0` = `0` dilate / `1` erode, `f1`,
+///   `f2` = radii; directional blur `f0` = standard deviation, `f1` = degrees (`90`: vertical).
+pub const FILTER_LIST_RECORD: FlatRecordDesc = FlatRecordDesc {
+    name: "FilterList",
+    kind_name: "nv.res.filter_list",
+    header: None,
+    shapes: &[FlatRecordShape {
+        name: "Filters",
+        tag: 0,
+        fields: &FIXED,
+        tail: FlatRecordTail::List(FlatRecordList {
+            name: "stage",
+            item: "FilterStage",
+            count: "stage_count",
+            offset: Some("stage_offset"),
+            fields: &STAGE_FIELDS,
+        }),
+    }],
+    host_encoder: false,
+};
+static RULES: FlatRecordRules = FILTER_LIST_RECORD.rules();
 
 /// A filter list as a flat resource (`Visual::filter`, `Visual::backdrop_filter`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -124,7 +169,7 @@ fn functions_end(words: &[u32], count: usize) -> Option<usize> {
 }
 
 impl FlatResource for FilterListRes {
-    const KIND: Key64 = Key64::of("nv.res.filter_list");
+    const KIND: Key64 = Key64::of(FILTER_LIST_RECORD.kind_name);
     type View<'a> = FilterListView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -133,27 +178,9 @@ impl FlatResource for FilterListRes {
     }
 
     fn validate(words: &[u32]) -> bool {
-        let [count, stages, offset, hint, ..] = *words else { return false };
-        if hint > NV_BLUR_MATERIAL_MAX {
-            return false;
-        }
-        let (count, stages, offset) = (count as usize, stages as usize, offset as usize);
-        if count > FilterList::CAPACITY || stages > FilterList::CAPACITY {
-            return false;
-        }
-        if functions_end(words, count) != Some(offset) || words.len() != offset + stages * STAGE {
-            return false;
-        }
-        words[offset..].as_chunks::<STAGE>().0.iter().all(|rec| {
-            let finite = |r: core::ops::Range<usize>| rec[r].iter().all(|w| f32::from_bits(*w).is_finite());
-            match rec[0] {
-                NV_FILTER_STAGE_BLUR => finite(1..2),
-                NV_FILTER_STAGE_MATRIX => finite(1..21),
-                NV_FILTER_STAGE_DROP_SHADOW => finite(1..5),
-                NV_FILTER_STAGE_MORPHOLOGY | NV_FILTER_STAGE_DIRECTIONAL_BLUR => finite(1..4),
-                _ => false,
-            }
-        })
+        let [functions, _, offset, ..] = *words else { return false };
+        RULES.accept(words, words_as_le_bytes)
+            && functions_end(words, functions as usize) == Some(offset as usize)
     }
 
     #[inline]

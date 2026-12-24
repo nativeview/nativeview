@@ -51,6 +51,9 @@
 //! - [`transport`] — Framework-agnostic [`ByteTransport`] trait and [`TransportError`].
 //! - [`FlatOpStreamDesc`] & `flat_op_str` helpers — Schema descriptors and 4-byte-aligned word
 //!   string codecs for flat `u32` operation streams.
+//! - [`FlatRecordDesc`] — Schema descriptor of flat `u32` records that are read by field,
+//!   [`FlatRecordRules`], its validator resolved at compile time, and [`resource_uri_allowed`], the
+//!   rule for URI strings in them.
 //! - [`json`] — Strict, bounded RFC 8259 JSON pull scanner ([`json::JsonScanner`]) and string
 //!   escaper ([`json::push_string`]) for the small JSON text formats the engine reads and writes
 //!   (Connect error bodies, manifests).
@@ -62,8 +65,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::let_underscore_must_use)]
 
-mod flat_op;
-mod flat_op_str;
+mod flat;
 pub mod base64;
 pub mod json;
 pub mod media_type;
@@ -83,18 +85,24 @@ mod tests_words;
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
-pub use flat_op::{
+pub use flat::op::{
     flat_op_bit_flags_mask, validate_flat_op_bit_flags, FlatOpDesc, FlatOpFieldDesc,
     FlatOpFieldType, FlatOpFlagBitDesc, FlatOpScopeDesc, FlatOpStreamDesc, FlatOpZeroMask,
     FloatConstraint,
 };
-pub use flat_op_str::{
+pub use flat::op_str::{
     check_flat_op_bytes_words, flat_op_str_pad_mask, flat_op_str_padded_bytes,
     flat_op_str_word_len, for_each_padded_le_word, read_flat_op_padded_bytes,
     read_flat_op_str_bytes, read_flat_op_str_words, read_flat_op_str_words_into,
     validate_flat_op_str_bytes, validate_flat_op_str_words, write_flat_op_bytes_words,
     write_flat_op_str_bytes, write_flat_op_str_words, FlatOpStrError,
 };
+pub use flat::record::{
+    flat_record_words, FlatHeaderField, FlatRange, FlatRecordDesc, FlatRecordField, FlatRecordHeader,
+    FlatRecordList, FlatRecordShape, FlatRecordStr, FlatRecordTail, FlatStrPolicy, OutOfRange,
+};
+pub use flat::resource_uri::resource_uri_allowed;
+pub use flat::rules::{FlatRecordRules, FLAT_RECORD_MAX_SLOTS};
 /// Derives [`NvEncode`] and [`NvDecode`] for Tier-2 little-endian structs and enums.
 ///
 /// # Compile-Time Guards

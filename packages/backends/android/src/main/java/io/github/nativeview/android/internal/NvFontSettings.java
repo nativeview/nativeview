@@ -5,7 +5,6 @@ import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.TextRes;
 
-import java.nio.ByteBuffer;
 import java.util.Objects;
 
 /**
@@ -18,19 +17,15 @@ final class NvFontSettings {
     /** Resource {@code resId} of {@code nv.res.text} as a String ({@code ""} when unset/invalid). */
     static String textRes(FrameHost surface, int resId) {
         if (resId == 0 || surface == null) return "";
-        final ByteBuffer raw = surface.resource(resId);
-        if (raw == null || !TextRes.KIND.equals(surface.resourceKind())) return "";
-        final String decoded = TextRes.decode(raw);
+        final String decoded = surface.resource(resId, TextRes.KIND, TextRes::decode);
         return decoded != null ? decoded : "";
     }
 
     /** Resource {@code resId} of the given kind as an Android setting string ({@code null} = normal). */
     static String settings(FrameHost surface, int resId, boolean features) {
         if (resId == 0 || surface == null) return null;
-        final ByteBuffer raw = surface.resource(resId);
-        final boolean kindOk = raw != null && (features ? FontSettings.FEATURES_KIND : FontSettings.VARIATIONS_KIND)
-                .equals(surface.resourceKind());
-        final FontSettings decoded = kindOk ? FontSettings.decode(raw, features) : null;
+        final FontSettings decoded = surface.resource(
+                resId, features ? FontSettings.FEATURES_KIND : FontSettings.VARIATIONS_KIND, raw -> FontSettings.decode(raw, features));
         return decoded != null ? decoded.toAndroidSettings() : null;
     }
 

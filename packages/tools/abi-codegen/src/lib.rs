@@ -5,6 +5,7 @@
 //! never depend on `nativeview-cli`, Skia, Web, or async networking crates.
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod flat_record;
 mod host_conformance;
 mod linking_contract;
 mod module_build;
@@ -262,8 +263,8 @@ fn discovered_catalog(out_root: &Path) -> Result<nativeview_codegen::ModuleCatal
 pub fn abi_generated_files(
     out_root: &Path,
 ) -> Result<Vec<nativeview_codegen::GeneratedFile>, String> {
-    use nativeview_tables::tables::CORE_TABLE_DESCS;
-    let mut files = nativeview_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
+    use nativeview_tables::tables::{CORE_FLAT_RECORDS, CORE_TABLE_DESCS};
+    let mut files = nativeview_codegen::generate_all_abi_files(CORE_TABLE_DESCS, CORE_FLAT_RECORDS)
         .map_err(|e| format!("ABI codegen failed: {e}"))?;
     files.extend(module::module_generated_files()?);
     files.extend(
@@ -273,6 +274,10 @@ pub fn abi_generated_files(
     files.extend(
         nativeview_codegen::generate_top_layer_vector_files(&top_layer::top_layer_vectors())
             .map_err(|e| format!("top-layer vector codegen failed: {e}"))?,
+    );
+    files.extend(
+        nativeview_codegen::generate_flat_record_vector_files(&flat_record::flat_record_samples())
+            .map_err(|e| format!("flat record vector codegen failed: {e}"))?,
     );
     let conformance_vectors = host_conformance::host_conformance_vectors()?;
     files.extend(

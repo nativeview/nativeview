@@ -10,15 +10,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxBorders
-import io.github.nativeview.host.BoxShadows
-import io.github.nativeview.host.FilterStages
 import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.Key64
-import io.github.nativeview.host.MaskImage
 import io.github.nativeview.host.OverlaySlab
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.SharedTransitions
+import io.github.nativeview.host.generated.NvBoxShadowsView
+import io.github.nativeview.host.generated.NvFilterListView
+import io.github.nativeview.host.generated.NvMaskImageView
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import java.nio.ByteBuffer
@@ -51,12 +51,12 @@ data class NvBox(
     val clipPathResId: Int = 0,
     val borderShape: NvBoxShape? = null,
     val borderShapeResId: Int = 0,
-    val boxShadows: BoxShadows? = null,
+    val boxShadows: NvBoxShadowsView? = null,
     val boxShadowsResId: Int = 0,
-    val filter: FilterStages? = null,
+    val filter: NvFilterListView? = null,
     val filterResId: Int = 0,
     val mixBlendMode: Int = NvTables.Values.BlendMode.NORMAL,
-    val maskImage: MaskImage? = null,
+    val maskImage: NvMaskImageView? = null,
     val maskImageResId: Int = 0,
     val outlineColor: Int = 0,
     val outlineWidth: Float = 0f,

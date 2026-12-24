@@ -55,20 +55,6 @@ final class VisualAndMotionTests: XCTestCase {
         return bytes
     }
 
-    private static func makeBoxShadowBytes(_ shadows: [NvBoxShadow]) -> [UInt8] {
-        var bytes: [UInt8] = []
-        appendU32(&bytes, UInt32(shadows.count))
-        for s in shadows {
-            appendU32(&bytes, s.offsetX.bitPattern)
-            appendU32(&bytes, s.offsetY.bitPattern)
-            appendU32(&bytes, s.blurRadius.bitPattern)
-            appendU32(&bytes, s.spreadRadius.bitPattern)
-            appendU32(&bytes, s.color.packed)
-            appendU32(&bytes, s.inset ? 1 : 0)
-        }
-        return bytes
-    }
-
     private static func setText(_ b: TestWidgetSceneBuilder, node: Int, _ text: String) {
         let span = b.internText(text)
         b.setRow(
@@ -174,7 +160,7 @@ final class VisualAndMotionTests: XCTestCase {
         )
         let shadowId = b.addResource(
             kind: NvBoxShadowsView.resourceKind,
-            bytes: Self.makeBoxShadowBytes([shadow])
+            bytes: NvBoxShadowsView.encode([shadow])
         )
 
         // Root has linear gradient + blur surface -> both hoist into rootBackground.
@@ -510,7 +496,7 @@ final class VisualAndMotionTests: XCTestCase {
 
         // Root card hoisting strips boxShadows so stripped container never shadows child text.
         let b = TestWidgetSceneBuilder()
-        let shadowId = b.addResource(kind: NvBoxShadowsView.resourceKind, bytes: Self.makeBoxShadowBytes([five[0]]))
+        let shadowId = b.addResource(kind: NvBoxShadowsView.resourceKind, bytes: NvBoxShadowsView.encode([five[0]]))
         b.setRow(node: b.rootNode, key: NvTables.Visual.key, words: NvTables.Visual.words, defaults: NvTables.Visual.defaults) { r in
             TestWidgetSceneBuilder.setField(&r, NvTables.Visual.background, raw: Rgba(r: 20, g: 30, b: 40, a: 255).packed)
             TestWidgetSceneBuilder.setField(&r, NvTables.Visual.borderRadius, raw: Float(12).bitPattern)

@@ -249,8 +249,8 @@ impl core::fmt::Debug for FilterList {
 }
 
 impl FilterList {
-    /// Maximum functions in one list (`NV_FILTER_MAX_STAGES`).
-    pub const CAPACITY: usize = nativeview_abi::NV_FILTER_MAX_STAGES as usize;
+    /// Maximum functions in one list, and so stages in one chain.
+    pub const CAPACITY: usize = 8;
 
     /// The empty list (`none`).
     pub const NONE: Self = Self { len: 0, material_hint: 0, items: [Filter::Blur(0.0); Self::CAPACITY] };

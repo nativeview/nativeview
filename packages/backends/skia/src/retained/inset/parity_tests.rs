@@ -46,40 +46,43 @@ fn inset_shadow_huge_negative_spread_casts_zero_shadow_and_huge_blur_stays_finit
         }
     }
 
-    // 2. Huge blur `1e38` (both outer and inset) @ 2x HiDPI: sigma clamps to `MAX_BLUR_SIGMA`
-    //    (512 phys px == logical blur 512.0 at 2x), GPU `outset` never overflows to non-finite
-    //    `outer_*`, and CPU never panics on `pad as i32`. Must match exact capped-sigma render!
-    let make_huge_blur = |blur: f32| {
-        build_single_box(BoxSpec {
-            canvas: (120, 120),
-            scale: 2.0,
-            rect: (20.0, 20.0, 80.0, 80.0),
-            bg: Rgba::WHITE,
-            radius: 8.0,
-            border: (0.0, Rgba::TRANSPARENT),
-            shadows: vec![
-                BoxShadow::new(0.0, 0.0, blur, Rgba::new(220, 38, 38, 200)),
-                BoxShadow::new(0.0, 0.0, blur, Rgba::new(0, 0, 0, 220)).inset(),
-            ],
-        })
-    };
-    let (store, mut backend, _) = make_huge_blur(1e38);
-    let (store_cap, mut backend_cap, _) = make_huge_blur(512.0);
+    // 2. Huge blur `1e38` (outer and inset): stays finite and still paints.
+    let (store, mut backend) = blurred_box(1e38, 2.0);
     assert_scene_matches_fresh_display_list(&mut backend, &store, 120, 120, "huge blur 1e38");
-    let cpu = render_skia(&mut backend, &store, 120, 120);
-    let cpu_cap = render_skia(&mut backend_cap, &store_cap, 120, 120);
-    assert_eq!(
-        cpu.pixels(),
-        cpu_cap.pixels(),
-        "CPU blur=1e38 must match exact MAX_BLUR_SIGMA=512px capped output"
-    );
-    for (side, buf) in std::iter::once(("skia", &cpu)) {
-        let center_luma = luma(buf.get_rgb(120, 120).unwrap());
-        assert!(
-            center_luma < 245.0,
-            "{side}: huge blur 1e38 must still render clamped 512px inset shadow (got luma {center_luma})"
-        );
-    }
+    let center = luma(render_skia(&mut backend, &store, 120, 120).get_rgb(120, 120).unwrap());
+    assert!(center < 245.0, "huge blur 1e38 must still render its inset shadow (got luma {center})");
+}
+
+/// A white box with an outer and an inset shadow of `blur` logical px.
+fn blurred_box(blur: f32, scale: f32) -> (NodeStore, SkiaBackend) {
+    let (store, backend, _) = build_single_box(BoxSpec {
+        canvas: (120, 120),
+        scale,
+        rect: (20.0, 20.0, 80.0, 80.0),
+        bg: Rgba::WHITE,
+        radius: 8.0,
+        border: (0.0, Rgba::TRANSPARENT),
+        shadows: vec![
+            BoxShadow::new(0.0, 0.0, blur, Rgba::new(220, 38, 38, 200)),
+            BoxShadow::new(0.0, 0.0, blur, Rgba::new(0, 0, 0, 220)).inset(),
+        ],
+    });
+    (store, backend)
+}
+
+/// The logical cap of `BOX_SHADOWS_RECORD`, at half scale: there 256 px is a sigma of 64 physical
+/// px, so neither the renderer's cap ([`nativeview_engine::MAX_BLUR_SIGMA`], tested next to
+/// `physical_blur_sigma`) nor Skia's own limit is near. Skia's CPU blur stops growing below 512 px
+/// (at 5x, blurs of 160 and 204.8 px paint the same), so pixels cannot show the renderer's cap.
+#[test]
+fn shadow_blur_reads_as_at_most_256_logical_px() {
+    let pixels = |blur: f32| {
+        let (store, mut backend) = blurred_box(blur, 0.5);
+        render_skia(&mut backend, &store, 120, 120).pixels().to_vec()
+    };
+    let largest = pixels(256.0);
+    assert!(pixels(512.0) == largest && pixels(1e38) == largest, "larger blurs paint like 256");
+    assert!(pixels(128.0) != largest, "smaller blurs differ");
 }
 
 #[test]
@@ -521,28 +524,14 @@ fn singular_transform_and_2x_hidpi_rotated_non_uniform_scale_shadow_parity() {
 
 #[test]
 fn extreme_blur_and_spread_2e38_at_2x_and_extreme_offset_negative_spread_solid_fill_parity() {
-    // 1. `blur_radius = 2e38 @ 2x` (`2e38 * 2.0` would overflow `f32` to `+Inf` if pre-scaled!):
-    //    both axis-aligned and transformed paths MUST clamp cleanly to `MAX_BLUR_SIGMA = 512px`.
-    let make_blur_2x = |blur: f32| {
-        build_single_box(BoxSpec {
-            canvas: (120, 120),
-            scale: 2.0,
-            rect: (20.0, 20.0, 80.0, 80.0),
-            bg: Rgba::WHITE,
-            radius: 8.0,
-            border: (0.0, Rgba::TRANSPARENT),
-            shadows: vec![
-                BoxShadow::new(0.0, 0.0, blur, Rgba::new(220, 38, 38, 200)),
-                BoxShadow::new(0.0, 0.0, blur, Rgba::new(0, 0, 0, 220)).inset(),
-            ],
-        })
-    };
-    let (s_2e38, mut b_2e38, _) = make_blur_2x(2e38);
-    let (s_cap, mut b_cap, _) = make_blur_2x(512.0);
-    let cpu_2e38 = render_skia(&mut b_2e38, &s_2e38, 120, 120);
-    let cpu_cap = render_skia(&mut b_cap, &s_cap, 120, 120);
-    assert_eq!(cpu_2e38.pixels(), cpu_cap.pixels(), "CPU blur=2e38 @ 2x must match 512px cap");
-    assert!(luma(cpu_2e38.get_rgb(120, 120).unwrap()) < 245.0, "blur=2e38 @ 2x must not drop");
+    // 1. `blur_radius = 2e38 @ 2x` (`2e38 * 2.0` overflows `f32`) paints like the largest blur a
+    //    shadow can have.
+    let (store, mut backend) = blurred_box(2e38, 2.0);
+    let huge = render_skia(&mut backend, &store, 120, 120);
+    let (store, mut backend) = blurred_box(256.0, 2.0);
+    let largest = render_skia(&mut backend, &store, 120, 120);
+    assert!(huge.pixels() == largest.pixels(), "blur=2e38 @ 2x must paint like 256");
+    assert!(luma(huge.get_rgb(120, 120).unwrap()) < 245.0, "blur=2e38 @ 2x must not drop");
 
     // 2. Finite extreme positive inset `spread_radius = 2e38 @ 2x`: must render `SolidFill`
     //    (NOT `Empty` from `spread * scale` overflow!) identically on CPU & GPU.
@@ -561,13 +550,13 @@ fn extreme_blur_and_spread_2e38_at_2x_and_extreme_offset_negative_spread_solid_f
         assert_eq!(buf.get_rgb(10, 100), Some((BG_CLEAR.r, BG_CLEAR.g, BG_CLEAR.b)), "{side}: no bleed");
     }
 
-    // 3. Extreme `offset_x = ±f32::MAX` with finite negative spread (`-4.0`, `-1e38`) @ 1x & 2x:
-    //    the finite hole is shifted infinitely away -> padding box is outside hole -> `SolidFill`!
+    // 3. Extreme `offset_x = ±f32::MAX` with a smaller negative spread (`-4.0`, `-4000.0`) @ 1x & 2x:
+    //    the hole is shifted out of reach -> padding box is outside hole -> `SolidFill`!
     for (tag, scale, offset_x, spread) in [
         ("pos_max_neg4_1x", 1.0_f32, f32::MAX, -4.0_f32),
         ("pos_max_neg4_2x", 2.0_f32, f32::MAX, -4.0_f32),
-        ("neg_max_neg1e38_1x", 1.0_f32, -f32::MAX, -1e38_f32),
-        ("neg_max_neg1e38_2x", 2.0_f32, -f32::MAX, -1e38_f32),
+        ("neg_max_neg4000_1x", 1.0_f32, -f32::MAX, -4000.0_f32),
+        ("neg_max_neg4000_2x", 2.0_f32, -f32::MAX, -4000.0_f32),
     ] {
         let (store, mut backend, _) = build_single_box(BoxSpec {
             canvas: (100, 100),
@@ -595,5 +584,27 @@ fn extreme_blur_and_spread_2e38_at_2x_and_extreme_offset_negative_spread_solid_f
                 "{side} ({tag}): must not bleed outside box"
             );
         }
+    }
+
+    // 4. Beyond `BOX_SHADOWS_RECORD`'s bounds every platform paints the bound itself.
+    let render = |offset_x: f32, blur: f32, spread: f32| {
+        let (store, mut backend, _) = build_single_box(BoxSpec {
+            canvas: (100, 100),
+            scale: 1.0,
+            rect: (10.0, 10.0, 80.0, 80.0),
+            bg: Rgba::WHITE,
+            radius: 8.0,
+            border: (2.0, Rgba::rgb(30, 64, 175)),
+            shadows: vec![
+                BoxShadow::new(offset_x, 0.0, blur, Rgba::rgb(220, 38, 38)).spread(spread).inset(),
+                BoxShadow::new(offset_x, 0.0, blur, Rgba::rgb(220, 38, 38)).spread(-spread),
+            ],
+        });
+        render_skia(&mut backend, &store, 100, 100)
+    };
+    for sign in [1.0, -1.0] {
+        let extreme = render(sign * f32::MAX, 1e30, -1e38);
+        let bound = render(sign * 4096.0, 256.0, -4096.0);
+        assert_eq!(extreme.pixels(), bound.pixels(), "sign {sign}");
     }
 }

@@ -2,6 +2,7 @@
 // `Visual::mask_image` (Linear/Radial `ID2D1Brush` opacity layers + Conic/Image command-list
 // `CLSID_D2D1Composite(DESTINATION_IN)` with `CLSID_D2D1LuminanceToAlpha` for `MaskMode::Luminance`).
 #include <nv/windows/d2d_internal.hpp>
+#include <nv/host/ascii.hpp>
 
 #include <d2d1effects.h>
 #include <wincodec.h>
@@ -32,23 +33,23 @@ namespace {
 
 [[nodiscard]] D2D1_COLOR_F sample_conic_mask_stop(const host::MaskImageView& m, float t) noexcept {
   if (m.stop_count == 0u) return D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
-  const bool lum = m.is_luminance();
+  const bool lum = m.mode == NV_MASK_MODE_LUMINANCE;
   const auto first = m.stop(0u);
-  if (t <= first.offset) return mask_stop_d2d_color(first.rgba, lum);
+  if (t <= first.offset) return mask_stop_d2d_color(first.color, lum);
   const auto last = m.stop(m.stop_count - 1u);
-  if (t >= last.offset) return mask_stop_d2d_color(last.rgba, lum);
+  if (t >= last.offset) return mask_stop_d2d_color(last.color, lum);
   for (uint32_t i = 1u; i < m.stop_count; ++i) {
     const auto a = m.stop(i - 1u);
     const auto b = m.stop(i);
     if (t <= b.offset) {
       const float span = b.offset - a.offset;
       const float u = span > 1e-6f ? std::clamp((t - a.offset) / span, 0.0f, 1.0f) : 1.0f;
-      const float aa = mask_stop_d2d_color(a.rgba, lum).a;
-      const float ba = mask_stop_d2d_color(b.rgba, lum).a;
+      const float aa = mask_stop_d2d_color(a.color, lum).a;
+      const float ba = mask_stop_d2d_color(b.color, lum).a;
       return D2D1::ColorF(0.0f, 0.0f, 0.0f, std::clamp(aa + (ba - aa) * u, 0.0f, 1.0f));
     }
   }
-  return mask_stop_d2d_color(last.rgba, lum);
+  return mask_stop_d2d_color(last.color, lum);
 }
 
 [[nodiscard]] bool decode_base64(std::string_view in, std::vector<uint8_t>& out) {
@@ -79,26 +80,6 @@ namespace {
   return !out.empty();
 }
 
-[[nodiscard]] bool starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
-  if (s.size() < prefix.size()) return false;
-  for (size_t i = 0u; i < prefix.size(); ++i) {
-    const unsigned char a = static_cast<unsigned char>(s[i]);
-    const unsigned char b = static_cast<unsigned char>(prefix[i]);
-    const unsigned char la = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a + ('a' - 'A')) : a;
-    const unsigned char lb = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b + ('a' - 'A')) : b;
-    if (la != lb) return false;
-  }
-  return true;
-}
-
-[[nodiscard]] bool contains_ascii_ci(std::string_view s, std::string_view needle) noexcept {
-  if (needle.empty() || s.size() < needle.size()) return false;
-  for (size_t i = 0u; i + needle.size() <= s.size(); ++i) {
-    if (starts_with_ascii_ci(s.substr(i), needle)) return true;
-  }
-  return false;
-}
-
 [[nodiscard]] ComPtr<ID2D1Bitmap> decode_wic_mask_bitmap(ID2D1DeviceContext* dc, std::string_view uri) {
   if (dc == nullptr || uri.empty()) return nullptr;
   ComPtr<IWICImagingFactory> wic;
@@ -107,9 +88,9 @@ namespace {
   }
   ComPtr<IWICBitmapDecoder> decoder;
   std::vector<uint8_t> decoded_bytes;
-  if (uri.size() > 5u && starts_with_ascii_ci(uri, "data:")) {
+  if (uri.size() > 5u && host::ascii_starts_with_ci(uri, "data:")) {
     const size_t comma = uri.find(',');
-    if (comma == std::string_view::npos || !contains_ascii_ci(uri.substr(0u, comma), ";base64")) {
+    if (comma == std::string_view::npos || !host::ascii_contains_ci(uri.substr(0u, comma), ";base64")) {
       return nullptr;
     }
     if (!decode_base64(uri.substr(comma + 1u), decoded_bytes)) return nullptr;
@@ -121,7 +102,7 @@ namespace {
     if (FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder))) {
       return nullptr;
     }
-  } else if (uri.size() > 7u && starts_with_ascii_ci(uri, "file://")) {
+  } else if (uri.size() > 7u && host::ascii_starts_with_ci(uri, "file://")) {
     std::string_view path = uri.substr(7u);
     // RFC 8089 Windows drive URI (`file:///C:/dir/mask.png`) carries a leading `/` before `<drive>:`.
     if (path.size() >= 3u && path[0] == '/' &&
@@ -175,12 +156,12 @@ std::optional<D2D1_BLEND_MODE> to_d2d_blend_mode(uint8_t mode) noexcept {
 ComPtr<ID2D1Brush> build_mask_opacity_brush(ID2D1RenderTarget* rt, const host::MaskImageView& m, const Rect& r) {
   if (rt == nullptr || r.empty() || m.stop_count < 2u) return nullptr;
   if (m.tag != NV_MASK_IMAGE_TAG_LINEAR && m.tag != NV_MASK_IMAGE_TAG_RADIAL) return nullptr;
-  const bool lum = m.is_luminance();
+  const bool lum = m.mode == NV_MASK_MODE_LUMINANCE;
   std::vector<D2D1_GRADIENT_STOP> stops;
   stops.reserve(m.stop_count);
   for (uint32_t i = 0u; i < m.stop_count; ++i) {
     const auto st = m.stop(i);
-    stops.push_back(D2D1::GradientStop(std::clamp(st.offset, 0.0f, 1.0f), mask_stop_d2d_color(st.rgba, lum)));
+    stops.push_back(D2D1::GradientStop(st.offset, mask_stop_d2d_color(st.color, lum)));
   }
   ComPtr<ID2D1GradientStopCollection> col;
   if (FAILED(rt->CreateGradientStopCollection(stops.data(), static_cast<UINT32>(stops.size()), &col))) {
@@ -275,7 +256,7 @@ ComPtr<ID2D1Image> apply_complex_mask_effect(ID2D1DeviceContext* dc, ID2D1Factor
   if (!drew_mask || !mask_list) return nullptr;
 
   ComPtr<ID2D1Image> mask_source = mask_list;
-  if (m.tag == NV_MASK_IMAGE_TAG_IMAGE && m.is_luminance()) {
+  if (m.tag == NV_MASK_IMAGE_TAG_IMAGE && m.mode == NV_MASK_MODE_LUMINANCE) {
     ComPtr<ID2D1Effect> luma;
     if (SUCCEEDED(dc->CreateEffect(CLSID_D2D1LuminanceToAlpha, &luma))) {
       luma->SetInput(0u, mask_list.Get());

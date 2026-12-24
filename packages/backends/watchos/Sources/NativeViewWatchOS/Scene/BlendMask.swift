@@ -55,15 +55,41 @@ public enum NvBlendMask {
         }
     }
 
-    /// Borrows and decodes `Visual::mask_image` (`nv.res.mask_image`) for node slot `i`.
-    static func resolveMaskImage(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> NvMaskImage? {
+    /// A mask ready to paint: SwiftUI gradients own their stops, so nothing keeps the scene's bytes.
+    enum Mask {
+        case linear(angleDeg: Float, Gradient)
+        case radial(cx: Float, cy: Float, rx: Float, ry: Float, Gradient)
+        case conic(cx: Float, cy: Float, startAngleRad: Float, Gradient)
+        /// `nil` when the image cannot be loaded.
+        case image(CGImage?)
+
+        init(_ m: NvMaskImageView) {
+            let luminance = m.mode == nvMaskModeLuminance
+            if m.tag == nvMaskImageTagImage {
+                self = .image(NvBlendMask.loadMaskCGImage(uri: m.uri, luminance: luminance))
+                return
+            }
+            let gradient = Gradient(stops: (0..<Int(m.stopCount)).map { i in
+                let stop = m.stop(i)
+                return Gradient.Stop(color: NvBlendMask.maskStopColor(stop.color, luminance: luminance), location: CGFloat(stop.offset))
+            })
+            switch m.tag {
+            case nvMaskImageTagRadial: self = .radial(cx: m.cx, cy: m.cy, rx: m.rx, ry: m.ry, gradient)
+            case nvMaskImageTagConic: self = .conic(cx: m.cx, cy: m.cy, startAngleRad: m.startAngleRad, gradient)
+            default: self = .linear(angleDeg: m.angleDeg, gradient)
+            }
+        }
+    }
+
+    /// `Visual::mask_image` (`nv.res.mask_image`) of node slot `i`.
+    static func resolveMaskImage(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> Mask? {
         let resId = t.maskImageResourceId(i)
         guard resId != 0 else { return nil }
-        return (store.withFlatResource(resId, kind: NvTables.Visual.maskImageResourceKind, in: t.scene) {
-            nvDecodeMaskImage($0)
+        return (store.withFlatResource(resId, kind: NvMaskImageView.resourceKind, in: t.scene) {
+            NvMaskImageView.decode($0).map(Mask.init)
         } ?? nil)
-            ?? t.flatResource(resId, kind: NvTables.Visual.maskImageResourceKind).flatMap {
-                $0.withUnsafeBytes { nvDecodeMaskImage($0) }
+            ?? t.flatResource(resId, kind: NvMaskImageView.resourceKind).flatMap {
+                $0.withUnsafeBytes { NvMaskImageView.decode($0).map(Mask.init) }
             }
     }
 
@@ -116,7 +142,7 @@ public enum NvBlendMask {
 
     /// Applies `mask` onto an isolated `GraphicsContext` layer via `destinationIn`, enforcing CSS
     /// `mask-clip: border-box` by clearing any overflowing descendants or filter outsets outside `rect`.
-    static func drawMask(_ mask: NvMaskImage, in rect: CGRect, into layer: inout GraphicsContext) {
+    static func drawMask(_ mask: Mask, in rect: CGRect, into layer: inout GraphicsContext) {
         guard rect.width > 0, rect.height > 0,
               rect.origin.x.isFinite, rect.origin.y.isFinite,
               rect.width.isFinite, rect.height.isFinite
@@ -126,12 +152,8 @@ public enum NvBlendMask {
         layer.blendMode = .clear
         layer.fill(outside, with: .color(.black), style: FillStyle(eoFill: true))
         layer.blendMode = .destinationIn
-        let lum = mask.isLuminance
-        switch mask.kind {
-        case let .linear(angleDeg, stops):
-            let gradStops = stops.map {
-                Gradient.Stop(color: maskStopColor($0.color, luminance: lum), location: CGFloat(min(max($0.offset, 0), 1)))
-            }
+        switch mask {
+        case let .linear(angleDeg, gradient):
             let rad = Double(angleDeg) * .pi / 180.0
             let dx = CGFloat(sin(rad))
             let dy = CGFloat(-cos(rad))
@@ -139,20 +161,17 @@ public enum NvBlendMask {
             let cx = rect.midX, cy = rect.midY
             let start = CGPoint(x: cx - dx * halfLen, y: cy - dy * halfLen)
             let end = CGPoint(x: cx + dx * halfLen, y: cy + dy * halfLen)
-            layer.fill(Path(rect), with: .linearGradient(Gradient(stops: gradStops), startPoint: start, endPoint: end))
+            layer.fill(Path(rect), with: .linearGradient(gradient, startPoint: start, endPoint: end))
 
-        case let .radial(cx, cy, rx, ry, stops):
-            let gradStops = stops.map {
-                Gradient.Stop(color: maskStopColor($0.color, luminance: lum), location: CGFloat(min(max($0.offset, 0), 1)))
-            }
+        case let .radial(cx, cy, rx, ry, gradient):
             let cxPx = rect.minX + CGFloat(cx) * rect.width
             let cyPx = rect.minY + CGFloat(cy) * rect.height
             let rxPx = CGFloat(rx) * rect.width * 0.5
             let ryPx = CGFloat(ry) * rect.height * 0.5
             let r = max(rxPx, ryPx)
             if rxPx <= 1e-6 || ryPx <= 1e-6 || r <= 1e-6 {
-                if let last = stops.last {
-                    layer.fill(Path(rect), with: .color(maskStopColor(last.color, luminance: lum)))
+                if let last = gradient.stops.last {
+                    layer.fill(Path(rect), with: .color(last.color))
                 }
                 return
             }
@@ -171,19 +190,16 @@ public enum NvBlendMask {
                 )
                 mCtx.fill(
                     Path(invRect),
-                    with: .radialGradient(Gradient(stops: gradStops), center: CGPoint(x: cxPx, y: cyPx), startRadius: 0, endRadius: r)
+                    with: .radialGradient(gradient, center: CGPoint(x: cxPx, y: cyPx), startRadius: 0, endRadius: r)
                 )
             } else {
                 layer.fill(
                     Path(rect),
-                    with: .radialGradient(Gradient(stops: gradStops), center: CGPoint(x: cxPx, y: cyPx), startRadius: 0, endRadius: r)
+                    with: .radialGradient(gradient, center: CGPoint(x: cxPx, y: cyPx), startRadius: 0, endRadius: r)
                 )
             }
 
-        case let .conic(cx, cy, startAngleRad, stops):
-            let gradStops = stops.map {
-                Gradient.Stop(color: maskStopColor($0.color, luminance: lum), location: CGFloat(min(max($0.offset, 0), 1)))
-            }
+        case let .conic(cx, cy, startAngleRad, gradient):
             let center = CGPoint(
                 x: rect.minX + CGFloat(cx) * rect.width,
                 y: rect.minY + CGFloat(cy) * rect.height
@@ -191,14 +207,14 @@ public enum NvBlendMask {
             layer.fill(
                 Path(rect),
                 with: .conicGradient(
-                    Gradient(stops: gradStops),
+                    gradient,
                     center: center,
                     angle: Angle(radians: Double(startAngleRad)) - .degrees(90)
                 )
             )
 
-        case let .image(uri):
-            guard let cg = loadMaskCGImage(uri: uri, luminance: lum) else { return }
+        case let .image(image):
+            guard let cg = image else { return }
             layer.draw(Image(decorative: cg, scale: 1.0), in: rect)
         }
     }

@@ -8,7 +8,7 @@
 
 #include <nv/host/box_shape.hpp>
 #include <nv/host/core_resources.hpp>
-#include <nv/host/mask_image.hpp>
+#include <nv/generated/nv_mask_image.generated.hpp>
 #include <nv/host/scene_nodes.hpp>
 
 #include <QColor>

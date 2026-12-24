@@ -519,7 +519,7 @@ void run_basic_scene_tests(RCTNvMacComponentView *view) {
       append_f32(shape_a, 0.f);   append_f32(shape_a, 8.f); append_f32(shape_a, 0.f);
     }
     std::vector<uint8_t> shape_b = shape_a; shape_b[24] ^= 1u;
-    append_u32(filter_buf, 0u); append_u32(filter_buf, 1u); append_u32(filter_buf, NV_FILTER_HEADER_WORDS);
+    append_u32(filter_buf, 0u); append_u32(filter_buf, 1u); append_u32(filter_buf, 4u);
     append_u32(filter_buf, 0u); append_u32(filter_buf, NV_FILTER_STAGE_BLUR); append_f32(filter_buf, 4.0f);
     for (int k = 1; k < 20; ++k) append_f32(filter_buf, 0.0f);
     append_u32(filter_buf, 0u);

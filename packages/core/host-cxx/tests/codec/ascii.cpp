@@ -37,6 +37,8 @@ static_assert(ascii_iequals("Hello", "hELLo") && !ascii_iequals("Hello", "Hell")
 static_assert(!ascii_iequals("\xC3\x89", "\xC3\xA9"));  // non-ASCII bytes compare verbatim
 static_assert(ascii_starts_with_ci("HTTPS://example.com", "https://"));
 static_assert(ascii_starts_with_ci("abc", "") && !ascii_starts_with_ci("ab", "abc"));
+static_assert(ascii_contains_ci("data:image/png;BASE64", ";base64") && ascii_contains_ci("ab", "B"));
+static_assert(!ascii_contains_ci("abc", "") && !ascii_contains_ci("ab", "abc") && !ascii_contains_ci("", "a"));
 static_assert(ascii_hex('0') == 0 && ascii_hex('9') == 9 && ascii_hex('a') == 10 && ascii_hex('f') == 15 &&
               ascii_hex('A') == 10 && ascii_hex('F') == 15);
 static_assert(ascii_hex('/') == -1 && ascii_hex(':') == -1 && ascii_hex('g') == -1 && ascii_hex('G') == -1);

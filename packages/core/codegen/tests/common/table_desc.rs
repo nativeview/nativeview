@@ -43,7 +43,7 @@ pub fn compile_java_table_sources(tag: &str, sources: &[(&str, &str)]) {
     let host_src = super::workspace_root().join("packages/core/host-java/src/main/java/io/github/nativeview/host");
     let host_dst = dir.join("io/github/nativeview/host");
     super::copy_tree(&host_src, &host_dst);
-    for file in nativeview_codegen::generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS)
+    for file in nativeview_codegen::generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS, nativeview_tables::tables::CORE_FLAT_RECORDS)
         .expect("generate host-java ABI files")
     {
         if let Some(rel) = file.relative_path.strip_prefix("packages/core/host-java/src/main/java/") {

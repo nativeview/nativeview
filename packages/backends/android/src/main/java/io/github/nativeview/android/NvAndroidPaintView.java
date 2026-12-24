@@ -12,7 +12,7 @@ import io.github.nativeview.android.internal.NvBoxShapeDrawable;
 import io.github.nativeview.android.internal.NvBoxViews;
 import io.github.nativeview.android.internal.NvViewBlendMask;
 import io.github.nativeview.host.BoxShapeNative;
-import io.github.nativeview.host.MaskImage;
+import io.github.nativeview.host.generated.NvMaskImageView;
 
 import java.util.Arrays;
 
@@ -67,7 +67,7 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
     @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
     @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
     @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
-    @Override public void setMaskImage(MaskImage mask) { maskHelper.set(this, mask); }
+    @Override public void setMaskImage(NvMaskImageView mask) { maskHelper.set(this, mask); }
     /**
      * Children never clip to this view (overflow stays visible), so like {@code BoxFrameLayout} with
      * visible overflow a down goes to children first, also to one tucked into a concave

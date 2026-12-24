@@ -6,7 +6,6 @@ pub const NEAR_DUP_C_FAMILY_ALLOWLIST: &[super::Pair] = &[
     ("cxx/include/nv/os_modules/gtk_direct_modules_bundle.hpp::GtkDirectModulesBundle::register_all", "cxx/include/nv/os_modules/win_direct_modules_bundle.hpp::WinDirectModulesBundle::register_all"),
     ("cxx/include/nv/os_modules/gtk_direct_modules_bundle.hpp::GtkDirectModulesBundle::unregister_all", "cxx/include/nv/os_modules/win_direct_modules_bundle.hpp::WinDirectModulesBundle::unregister_all"),
     ("cxx/include/nv/paint_helpers.hpp::scale_rgba_alpha", "packages/modules/button/cxx/include/nv/button/state.hpp::scale_alpha"),
-    ("packages/backends/apple/scene/MaskSupport.mm::nv_contains_ascii_ci", "packages/backends/gtk/BlendMask.cpp::contains_ascii_ci"),
     ("packages/backends/gtk/Bindings.cpp::NvGtkHost::set_surface_size", "packages/backends/windows/Host.cpp::NvWinHost::set_surface_size"),
     ("packages/backends/gtk/Input.cpp::NvGtkHost::dispatch_external_drag", "packages/backends/qt/Host.cpp::QtHost::dispatch_external_drag"),
     ("packages/backends/gtk/Input.cpp::NvGtkHost::dispatch_scroll", "packages/backends/qt/Host.cpp::QtHost::dispatch_scroll"),

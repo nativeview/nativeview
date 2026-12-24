@@ -24,9 +24,9 @@ pub use grid_tracks::{
     GridRepeatView, GridSingleTracksIter, GridTrackView, GridTracks, GridTracksIter,
     GridTracksView, GRID_TRACKS_FLAG_SUBGRID, MAX_REPEAT_TRACKS,
 };
-pub use mask_image::{MaskImage, MaskImageKind, MaskImageRes, MaskImageView, MaskMode};
+pub use mask_image::{MASK_IMAGE_RECORD, MaskImage, MaskImageKind, MaskImageRes, MaskImageView, MaskMode};
 pub use paint_res::{
-    BackgroundFillRes, BackgroundFillView, BoxShadows, BoxShadowsIter, BoxShadowsView,
+    BOX_SHADOWS_RECORD, BackgroundFillRes, BackgroundFillView, BoxShadows, BoxShadowsIter, BoxShadowsView,
     GradientStopsIter, GradientStopsView,
 };
 pub use rules::{

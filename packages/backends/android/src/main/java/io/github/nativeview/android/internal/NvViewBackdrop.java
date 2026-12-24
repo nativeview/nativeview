@@ -13,7 +13,9 @@ import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 
 import io.github.nativeview.android.NvFilterEffects;
-import io.github.nativeview.host.FilterStages;
+import io.github.nativeview.host.generated.NvFilterListView;
+
+import java.util.Objects;
 
 /**
  * {@code Visual::backdrop_filter} on Android Views (API 31+): what is painted behind the view
@@ -30,7 +32,7 @@ final class NvViewBackdrop {
 
     /** Per-view backdrop state reused across frames. */
     static final class State {
-        FilterStages applied = FilterStages.NONE;
+        NvFilterListView applied;
         float density, radiusPx;
         RenderNode node;
         ViewTreeObserver.OnPreDrawListener preDraw;
@@ -40,15 +42,15 @@ final class NvViewBackdrop {
         final int[] from = new int[2];
     }
 
-    /** Applies the decoded backdrop chain {@code next} and the box radius to {@code view}. */
-    static void apply(View view, State st, FilterStages next, float density, float radiusPx) {
+    /** Applies the decoded backdrop chain {@code next} ({@code null}: none) and the box radius to {@code view}. */
+    static void apply(View view, State st, NvFilterListView next, float density, float radiusPx) {
         if (Build.VERSION.SDK_INT < 31) return;
-        final boolean changed = !next.equals(st.applied) || st.density != density || st.radiusPx != radiusPx;
+        final boolean changed = !Objects.equals(next, st.applied) || st.density != density || st.radiusPx != radiusPx;
         if (!changed) return;
         st.applied = next;
         st.density = density;
         st.radiusPx = radiusPx;
-        if (next.isEmpty()) {
+        if (next == null) {
             detach(st);
             st.node = null;
         } else {

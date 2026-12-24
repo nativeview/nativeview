@@ -2,20 +2,10 @@ import CNvAbi
 import CNvWidgetsScene
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 #if canImport(Darwin)
 import Darwin
 #endif
-
-// Retroactive conformances binding generated C ABI scene structs to `NativeViewHost`'s generic `SceneReader`.
-extension CNvAbi.NvNodeRow: @retroactive NodeRowABI {}
-extension CNvAbi.NvLayoutRect: @retroactive LayoutRectABI {}
-extension CNvAbi.NvScrollOffset: @retroactive ScrollOffsetABI {}
-extension CNvAbi.NvTextRun: @retroactive TextRunABI {}
-extension CNvAbi.NvParagraphSpan: @retroactive ParagraphSpanABI {}
-extension CNvAbi.NvOverlayItem: @retroactive OverlayItemABI {}
-extension CNvAbi.NvSceneFact: @retroactive SceneFactABI {}
-extension CNvAbi.NvTableView: @retroactive TableViewABI {}
-extension CNvAbi.NvSceneView: @retroactive SceneViewABI {}
 
 /// Errors raised by `NvWidgetCBridge` when crossing `include/nv/widgets/scene.h`.
 public enum NvWidgetBridgeError: Error, Equatable, Sendable {

@@ -1,12 +1,12 @@
 // NV host runtime: decoders (and encoders, for C++ apps / fixtures) of the core `FlatResource`
 // kinds a native view host renders, word-identical to `nativeview_tables::tables::resources`:
 //
-//   nv.res.box_shadows     u32 count (<= 4096); per shadow 6 u32 words:
-//                           f32 offset_x, offset_y, blur, spread, u32 RGBA, u32 inset (0 | 1)
 //   nv.res.aria_relations  4 u32 byte lengths (controls, labelled_by, described_by, active_descendant)
 //                           followed by concatenated UTF-8 bytes, zero-padded to 4 B
 //
-// Decoders return views into the given bytes (no allocation except the shadow list) and reject
+// (`nv.res.box_shadows` is read by the generated `nv_box_shadows.generated.hpp`.)
+//
+// Decoders return views into the given bytes and reject
 // unaligned lengths, trailing bytes, over-limit counts, and invalid UTF-8 exactly like Rust.
 #pragma once
 
@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "../generated/nv_box_shadows.generated.hpp"
 #include "api.h"
 #include "le_bytes.hpp"
 #include "detail/background_fill.hpp"
@@ -31,7 +32,6 @@
 
 namespace nv::host {
 
-inline constexpr Key64 kBoxShadowsKind = Key64::of("nv.res.box_shadows");
 inline constexpr Key64 kAriaRelationsKind = Key64::of("nv.res.aria_relations");
 inline constexpr Key64 kBoxShapeKind = Key64::of("nv.res.box_shape");
 
@@ -69,27 +69,12 @@ inline void pad4(std::vector<uint8_t>& out) {
 }
 }  // namespace detail
 
-struct BoxShadow {
-  float offset_x = 0.0f;
-  float offset_y = 0.0f;
-  float blur_radius = 0.0f;
-  float spread_radius = 0.0f;
-  uint32_t color = 0u;  // packed RGBA8888
-  bool inset = false;
-  friend bool operator==(const BoxShadow&, const BoxShadow&) noexcept = default;
-};
-
 /// CSS Backgrounds 3 `box-shadow`: the blur radius is twice the standard deviation of the
 /// Gaussian that blurs the shadow's edge (`sigma = blur * kBoxShadowSigmaPerBlur`).
 inline constexpr float kBoxShadowSigmaPerBlur = 0.5f;
 /// How far a blur spreads a shadow's edge outwards: 3 sigma (the coverage left beyond is
 /// below 0.14 %), the bound every host paints and damages.
 inline constexpr float kBoxShadowExtentPerBlur = 3.0f * kBoxShadowSigmaPerBlur;
-/// Bounds `decode_box_shadows` seals: an authored `blur(1e6)` or a huge offset / spread stays a
-/// small finite raster and effect (Chromium caps too; sigma 128 is within Direct2D's 250).
-inline constexpr float kMaxBoxShadowBlur = 256.0f;
-inline constexpr float kMaxBoxShadowReach = 4096.0f;  // |offset|, |spread|
-
 /// The shape a shadow casts, relative to its box's origin: the box (for `inset`: the padding box,
 /// the hole) moved by the offset and grown by the spread (shrunk, for `inset`). Corner radii follow
 /// CSS Backgrounds 3 (§ 7.2): grown by the spread, floored at 0, and when the radius is below the
@@ -113,41 +98,18 @@ struct BoxShadowShape {
           std::max(0.0f, r + corner_grow)};
 }
 
-[[nodiscard]] inline std::optional<std::vector<BoxShadow>> decode_box_shadows(std::span<const uint8_t> bytes) {
-  if ((bytes.size() & 3u) != 0u) return std::nullopt;
-  detail::ResourceCursor r(bytes);
-  const auto n = r.count(4096u);
-  if (!n) return std::nullopt;
-  std::vector<BoxShadow> out;
-  out.reserve(std::min<uint32_t>(*n, 16u));
-  for (uint32_t i = 0u; i < *n; ++i) {
-    const auto x = r.f32(), y = r.f32(), blur = r.f32(), spread = r.f32();
-    const auto color = r.u32();
-    const auto inset = r.u32();
-    if (!x || !y || !blur || !spread || !color || !inset || *inset > 1u) return std::nullopt;
-    // Sealed like `read_node` floats: NaN / Inf never reach a painter (an infinite D2D geometry
-    // fails the whole frame); blur is a bounded non-negative extent, offset / spread bounded.
-    const auto reach = [](float v) {
-      return std::isfinite(v) ? std::clamp(v, -kMaxBoxShadowReach, kMaxBoxShadowReach) : 0.0f;
-    };
-    const float b = std::isfinite(*blur) ? std::clamp(*blur, 0.0f, kMaxBoxShadowBlur) : 0.0f;
-    out.push_back(BoxShadow{reach(*x), reach(*y), b, reach(*spread), *color, *inset == 1u});
+/// Makes `shadows` the list in `bytes` (empty when there is none or it is malformed) and returns
+/// whether it changed. For hosts that keep a node's shadows across frames.
+inline bool assign_box_shadows(std::vector<BoxShadow>& shadows, std::span<const uint8_t> bytes) {
+  const BoxShadowsView next = decode_box_shadows(bytes).value_or(BoxShadowsView{});
+  bool changed = shadows.size() != next.shadow_count;
+  shadows.resize(next.shadow_count);
+  for (uint32_t i = 0u; i < next.shadow_count; ++i) {
+    const BoxShadow shadow = next.shadow(i);
+    changed |= !(shadows[i] == shadow);
+    shadows[i] = shadow;
   }
-  if (!r.done()) return std::nullopt;
-  return out;
-}
-
-[[nodiscard]] inline std::vector<uint8_t> encode_box_shadows(std::span<const BoxShadow> shadows) {
-  std::vector<uint8_t> out;
-  append_u32_le(out, static_cast<uint32_t>(shadows.size()));
-  for (const BoxShadow& s : shadows) {
-    for (const float f : {s.offset_x, s.offset_y, s.blur_radius, s.spread_radius}) {
-      append_u32_le(out, std::bit_cast<uint32_t>(f));
-    }
-    append_u32_le(out, s.color);
-    append_u32_le(out, s.inset ? 1u : 0u);
-  }
-  return out;
+  return changed;
 }
 
 /// Decoded `AriaRelations` (`nv.res.aria_relations`): views into the resource payload bytes.

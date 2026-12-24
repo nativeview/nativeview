@@ -6,7 +6,12 @@
 
 use crate::LayoutRect;
 
-/// Maximum physical-pixel Gaussian blur sigma used by shadow blur filters.
+/// Largest Gaussian sigma a shadow is rasterized with, in physical pixels: the renderer's cap, which
+/// bounds the size of a blur filter at any scale.
+///
+/// What a shadow may *ask for* is a different, logical cap: `BOX_SHADOWS_RECORD` in
+/// `nativeview-tables` reads `blur_radius` as at most 256 px on every host. That is a sigma of
+/// `128 * scale` physical pixels, so for box shadows this cap only matters above a scale of 4.
 pub const MAX_BLUR_SIGMA: f32 = 512.0;
 
 /// Crisp/blurred cutoff in physical device pixels (`phys_blur <= 0.5` renders crisp).
@@ -294,6 +299,15 @@ mod tests {
         assert_eq!(physical_blur_sigma(10.0, 1.0), Some(5.0));
         assert_eq!(physical_blur_sigma(10.0, 2.0), Some(10.0));
         assert_eq!(physical_blur_sigma(2e38, 2.0), Some(MAX_BLUR_SIGMA));
+    }
+
+    /// 256 px is the largest blur of a box shadow: it reaches the physical cap at a scale of 4.
+    #[test]
+    fn largest_box_shadow_blur_meets_the_physical_cap_at_4x() {
+        assert_eq!(physical_blur_sigma(256.0, 2.0), Some(256.0));
+        assert_eq!(physical_blur_sigma(256.0, 4.0), Some(MAX_BLUR_SIGMA));
+        assert_eq!(physical_blur_sigma(256.0, 5.0), Some(MAX_BLUR_SIGMA));
+        assert_eq!(physical_blur_sigma(160.0, 5.0), Some(400.0));
     }
 
     #[test]

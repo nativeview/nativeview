@@ -3,7 +3,8 @@
 // Rec.709 premultiplied luminance-to-alpha conversion for `MaskMode::Luminance`).
 #include <nv/qt/paint.hpp>
 
-#include <nv/host/mask_image.hpp>
+#include <nv/generated/nv_mask_image.generated.hpp>
+#include <nv/host/ascii.hpp>
 
 #include <QByteArray>
 #include <QConicalGradient>
@@ -40,9 +41,8 @@ void apply_mask_stops(QGradient& grad, const host::MaskImageView& m, bool revers
   QGradientStops stops;
   stops.reserve(static_cast<qsizetype>(m.stop_count));
   qreal prev = -1.0;
-  const bool lum = m.is_luminance();
+  const bool lum = m.mode == NV_MASK_MODE_LUMINANCE;
   const auto push = [&](qreal pos, uint32_t rgba) {
-    pos = std::clamp<qreal>(pos, 0.0, 1.0);
     // Preserve hard stops: `QGradient` deduplicates identical offsets.
     if (prev >= 0.0 && pos <= prev) pos = std::min<qreal>(1.0, prev + 1e-5);
     if (prev >= 1.0 - 1e-6 && !stops.isEmpty()) stops.back().first = std::max<qreal>(0.0, 1.0 - 1e-5);
@@ -52,12 +52,12 @@ void apply_mask_stops(QGradient& grad, const host::MaskImageView& m, bool revers
   if (reverse) {
     for (uint32_t i = m.stop_count; i-- > 0u;) {
       const auto st = m.stop(i);
-      push(1.0 - static_cast<qreal>(st.offset), st.rgba);
+      push(1.0 - static_cast<qreal>(st.offset), st.color);
     }
   } else {
     for (uint32_t i = 0u; i < m.stop_count; ++i) {
       const auto st = m.stop(i);
-      push(static_cast<qreal>(st.offset), st.rgba);
+      push(static_cast<qreal>(st.offset), st.color);
     }
   }
   grad.setStops(stops);
@@ -71,34 +71,16 @@ struct MaskQImageCacheEntry {
 
 constexpr size_t kMaxMaskQImageCache = 32u;
 
-bool starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
-  if (s.size() < prefix.size()) return false;
-  for (size_t i = 0u; i < prefix.size(); ++i) {
-    const unsigned char a = static_cast<unsigned char>(s[i]);
-    const unsigned char b = static_cast<unsigned char>(prefix[i]);
-    if (((a >= 'A' && a <= 'Z') ? (a + 32u) : a) != ((b >= 'A' && b <= 'Z') ? (b + 32u) : b)) return false;
-  }
-  return true;
-}
-
-bool contains_ascii_ci(std::string_view s, std::string_view needle) noexcept {
-  if (needle.empty() || s.size() < needle.size()) return false;
-  for (size_t i = 0u; i + needle.size() <= s.size(); ++i) {
-    if (starts_with_ascii_ci(s.substr(i), needle)) return true;
-  }
-  return false;
-}
-
 QImage decode_mask_qimage_uncached(std::string_view uri, bool luminance) {
   QImage img;
-  if (starts_with_ascii_ci(uri, "data:")) {
+  if (host::ascii_starts_with_ci(uri, "data:")) {
     const size_t comma = uri.find(',');
-    if (comma != std::string_view::npos && contains_ascii_ci(uri.substr(0u, comma), ";base64")) {
+    if (comma != std::string_view::npos && host::ascii_contains_ci(uri.substr(0u, comma), ";base64")) {
       const QByteArray raw = QByteArray::fromBase64(
           QByteArray(uri.data() + comma + 1u, static_cast<qsizetype>(uri.size() - comma - 1u)));
       img.loadFromData(raw);
     }
-  } else if (starts_with_ascii_ci(uri, "file://")) {
+  } else if (host::ascii_starts_with_ci(uri, "file://")) {
     const QString local = QUrl(QString::fromUtf8(uri.data(), static_cast<qsizetype>(uri.size()))).toLocalFile();
     if (!local.isEmpty()) img.load(local);
   }
@@ -213,7 +195,7 @@ void apply_qt_mask_image(QPainter& p, const QRectF& rect, std::span<const uint8_
   p.save();
   p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
   if (m->tag == NV_MASK_IMAGE_TAG_IMAGE) {
-    const QImage img = load_mask_qimage(m->uri, m->is_luminance());
+    const QImage img = load_mask_qimage(m->uri, m->mode == NV_MASK_MODE_LUMINANCE);
     if (!img.isNull()) p.drawImage(rect, img);
     p.restore();
     return;
@@ -234,7 +216,7 @@ void apply_qt_mask_image(QPainter& p, const QRectF& rect, std::span<const uint8_
     const qreal rx = static_cast<qreal>(m->rx) * rect.width() * 0.5;
     const qreal ry = static_cast<qreal>(m->ry) * rect.height() * 0.5;
     if (rx <= 1e-6 || ry <= 1e-6) {
-      if (m->stop_count > 0u) p.fillRect(rect, mask_stop_color(m->stop(m->stop_count - 1u).rgba, m->is_luminance()));
+      if (m->stop_count > 0u) p.fillRect(rect, mask_stop_color(m->stop(m->stop_count - 1u).color, m->mode == NV_MASK_MODE_LUMINANCE));
     } else {
       const qreal r = std::max(rx, ry);
       QRadialGradient grad(c, r);

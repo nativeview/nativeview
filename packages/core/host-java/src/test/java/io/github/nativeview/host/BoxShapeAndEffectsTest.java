@@ -1,44 +1,19 @@
 package io.github.nativeview.host;
 
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 
-/** Pure-JVM suite for {@link BoxShapeNative}, {@link BoxShadows}, and gradient {@link BackgroundFill}. */
+/** Pure-JVM suite for {@link BoxShapeNative} and gradient {@link BackgroundFill}. */
 final class BoxShapeAndEffectsTest {
     private BoxShapeAndEffectsTest() {}
 
     static void run(Check c) {
         resourceKinds(c);
-        boxShadowsCodec(c);
         gradientBackgroundFillCodec(c);
         boxShapeScratchAndCopy(c);
     }
 
     private static void resourceKinds(Check c) {
         c.that(BoxShapeNative.RESOURCE_KIND.equals(Key64.of("nv.res.box_shape")), "BoxShapeNative.RESOURCE_KIND");
-        c.that(BoxShadows.KIND.equals(Key64.of("nv.res.box_shadows")), "BoxShadows.KIND");
-    }
-
-    private static void boxShadowsCodec(Check c) {
-        final byte[] encoded = BoxShadows.encode(
-                new BoxShadows.Entry(2f, 6f, 12f, 1f, 0x80000000, false),
-                new BoxShadows.Entry(0f, 1f, 4f, -1f, 0x40112233, true));
-        final BoxShadows dec = BoxShadows.decode(ByteBuffer.wrap(encoded));
-        c.that(dec != null, "BoxShadows.decode succeeds");
-        c.eq(dec.count(), 2, "BoxShadows count");
-        c.that(dec.hasOuter && dec.hasInset, "BoxShadows tracks outer and inset flags");
-        c.that(dec.get(0).offsetY == 6f, "outer offsetY");
-        c.that(!dec.get(0).inset, "first entry outer");
-        c.that(dec.get(1).inset, "second entry inset");
-        c.that(dec.equals(BoxShadows.decode(ByteBuffer.wrap(encoded))), "BoxShadows structural equality");
-
-        // Malformed payloads rejected.
-        c.that(BoxShadows.decode(null) == null, "null rejected");
-        c.that(BoxShadows.decode(ByteBuffer.wrap(new byte[] { 1, 0, 0, 0 })) == null, "truncated rejected");
-        final ByteBuffer negBlur = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(1).putFloat(0f).putFloat(0f).putFloat(-1f).putFloat(0f).putInt(0xFF000000).putInt(0);
-        negBlur.flip();
-        c.that(BoxShadows.decode(negBlur) == null, "negative blur rejected");
     }
 
     private static void gradientBackgroundFillCodec(Check c) {

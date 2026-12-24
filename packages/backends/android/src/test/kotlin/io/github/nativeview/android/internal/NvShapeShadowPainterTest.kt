@@ -3,8 +3,8 @@ package io.github.nativeview.android.internal
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.BoxShapeNative
+import io.github.nativeview.host.generated.NvBoxShadowsView
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,9 +52,9 @@ class NvShapeShadowPainterTest {
         val d = NvBoxShapeDrawable()
         d.update(
             byteArrayOf(3, 0, 0, 0), null, 0, 0L, false, 0, 4f,
-            BoxShadows.decode(java.nio.ByteBuffer.wrap(BoxShadows.encode(
-                BoxShadows.Entry(10f, 10f, 8f, 0f, 0xFF000000.toInt(), false), // packed alpha-high: opaque black
-                BoxShadows.Entry(0f, 0f, 6f, 2f, 0xFF0000FF.toInt(), true),
+            NvBoxShadowsView.decode(java.nio.ByteBuffer.wrap(NvBoxShadowsView.encode(
+                NvBoxShadowsView.BoxShadow(10f, 10f, 8f, 0f, 0xFF000000.toInt(), false), // packed alpha-high: opaque black
+                NvBoxShadowsView.BoxShadow(0f, 0f, 6f, 2f, 0xFF0000FF.toInt(), true),
             ))),
             1f,
         )

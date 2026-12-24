@@ -447,7 +447,7 @@ void NvQtWidget::Impl::update_geometry(QtNodeView& v, const host::NodeData& node
   v.opacity = node.visual.opacity;  // sealed to [0, 1] by `read_node`
   if (const uint32_t fid = node.visual.filter; !resource_unchanged(fid, v.applied.filter)) {
     v.filter = fid == 0u ? host::FilterStages{}
-                         : host::decode_filter_stages(scene_resource(fid, host::kFilterListKind)).value_or(host::FilterStages{});
+                         : host::read_filter_stages(scene_resource(fid, host::kFilterListKind));
     v.applied.filter = fid;
   }
   sync_layer_effect(v);  // the transform's origin follows the box

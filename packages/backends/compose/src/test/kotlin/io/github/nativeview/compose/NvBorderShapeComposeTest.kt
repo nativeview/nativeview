@@ -7,8 +7,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.host.BackgroundFill
-import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.BoxShapeNative
+import io.github.nativeview.host.generated.NvBoxShadowsView
 import io.github.nativeview.host.generated.NvTables
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -68,9 +68,9 @@ class NvBorderShapeComposeTest {
     @Test
     fun capturesBorderShapeAndBoxShadowsAndRendersInNvSurface() {
         BoxShapeNative.setTestBackend(concaveBackend)
-        val shadows = BoxShadows.encode(
-            BoxShadows.Entry(0f, 6f, 8f, 0f, 0x00000080, false),
-            BoxShadows.Entry(0f, 1f, 3f, 0f, 0x00000040, true),
+        val shadows = NvBoxShadowsView.encode(
+            NvBoxShadowsView.BoxShadow(0f, 6f, 8f, 0f, 0x00000080, false),
+            NvBoxShadowsView.BoxShadow(0f, 1f, 3f, 0f, 0x00000040, true),
         )
         val grad = BackgroundFill.linear(90f, floatArrayOf(0f, 1f), intArrayOf(0xFF0000FF.toInt(), 0x0000FFFF))
         val s = TestScene()
@@ -92,7 +92,7 @@ class NvBorderShapeComposeTest {
         val host = FakeRuntimeHost(s)
         host.resources[201] = NvResource(BoxShapeNative.RESOURCE_KIND, ByteBuffer.wrap(shapeBytes))
         host.resources[202] = NvResource(BackgroundFill.KIND, ByteBuffer.wrap(grad.encode()))
-        host.resources[203] = NvResource(BoxShadows.KIND, ByteBuffer.wrap(shadows))
+        host.resources[203] = NvResource(NvBoxShadowsView.KIND, ByteBuffer.wrap(shadows))
 
         val controller = NvSurfaceController(host)
         controller.start(NvSource.App("/libnv_app.so"))
@@ -105,7 +105,7 @@ class NvBorderShapeComposeTest {
         assertArrayEquals(shapeBytes, node.box.borderShape!!.bytes)
         assertEquals(201, node.box.borderShapeResId)
         assertNotNull(node.box.boxShadows)
-        assertEquals(2, node.box.boxShadows!!.count())
+        assertEquals(2, node.box.boxShadows!!.shadowCount)
 
         // Path helper builds a valid non-empty Compose Path scaled by density.
         val path = Path()

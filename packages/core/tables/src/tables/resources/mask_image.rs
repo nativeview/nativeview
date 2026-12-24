@@ -4,14 +4,15 @@
 use std::sync::Arc;
 
 use nativeview_abi::{
-    Key64, NV_MASK_IMAGE_CONIC_HDR_WORDS, NV_MASK_IMAGE_IMAGE_HDR_WORDS,
-    NV_MASK_IMAGE_LINEAR_HDR_WORDS, NV_MASK_IMAGE_MAX_STOPS, NV_MASK_IMAGE_MAX_URI_BYTES,
-    NV_MASK_IMAGE_MIN_STOPS, NV_MASK_IMAGE_MODE_MASK, NV_MASK_IMAGE_MODE_SHIFT,
-    NV_MASK_IMAGE_RADIAL_HDR_WORDS, NV_MASK_IMAGE_RESERVED_MASK, NV_MASK_IMAGE_TAG_CONIC,
-    NV_MASK_IMAGE_TAG_IMAGE, NV_MASK_IMAGE_TAG_LINEAR, NV_MASK_IMAGE_TAG_MASK,
-    NV_MASK_IMAGE_TAG_RADIAL, NV_MASK_MODE_ALPHA, NV_MASK_MODE_LUMINANCE, NV_MASK_MODE_MAX,
+    Key64, NV_MASK_IMAGE_TAG_CONIC, NV_MASK_IMAGE_TAG_IMAGE, NV_MASK_IMAGE_TAG_LINEAR,
+    NV_MASK_IMAGE_TAG_RADIAL, NV_MASK_MODE_LUMINANCE,
 };
-use nativeview_store::{FlatResource, ValidatedWords};
+use nativeview_codec::{
+    FlatHeaderField, FlatRecordDesc, FlatRecordField, FlatRecordHeader, FlatRecordList,
+    FlatRecordRules, FlatRecordShape, FlatRecordStr, FlatRecordTail, FlatStrPolicy, FloatConstraint,
+    flat_record_words, resource_uri_allowed, write_flat_op_str_words,
+};
+use nativeview_store::{FlatResource, ValidatedWords, words_as_le_bytes};
 
 use crate::paint::{stops_are_normalized, GradientStop};
 
@@ -147,72 +148,12 @@ impl MaskImage {
         self
     }
 
-    /// Returns `true` when `uri` is a valid self-contained mask URI/asset path:
-    /// - `1..=4096` UTF-8 bytes
-    /// - zero ASCII control characters (`< 0x20` or `0x7F`, including NUL/CR/LF)
-    /// - zero CSS string/url/tag breakout characters (`)`, `"`, `'`, `\`, `</`)
-    /// - rejects leading UTF-8 BOM (`U+FEFF`), leading non-ASCII Unicode whitespace, and
-    ///   whitespace-only values
-    /// - rejects active script/HTML schemes (`javascript:`, `vbscript:`, `data:text/html`,
-    ///   `data:application/xhtml`)
+    /// Whether `uri` can be a mask source: at most 4096 UTF-8 bytes and
+    /// [allowed](resource_uri_allowed) (no blank strings, CSS or markup breakouts, script or HTML
+    /// schemes).
     pub fn is_valid_uri(uri: &str) -> bool {
-        let bytes = uri.as_bytes();
-        if bytes.is_empty() || bytes.len() > NV_MASK_IMAGE_MAX_URI_BYTES as usize {
-            return false;
-        }
-        if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-            return false;
-        }
-        for (i, &b) in bytes.iter().enumerate() {
-            if b < 0x20 || b == 0x7F || matches!(b, b')' | b'"' | b'\'' | b'\\') {
-                return false;
-            }
-            if b == b'<' && bytes.get(i + 1) == Some(&b'/') {
-                return false;
-            }
-        }
-        let mut trim = 0;
-        while trim < bytes.len() && bytes[trim] == b' ' {
-            trim += 1;
-        }
-        let rem = &bytes[trim..];
-        if rem.is_empty() || starts_with_utf8_bom_or_ws(rem) {
-            return false;
-        }
-        if starts_with_ascii_ci(rem, b"javascript:") || starts_with_ascii_ci(rem, b"vbscript:") {
-            return false;
-        }
-        if starts_with_ascii_ci(rem, b"data:") {
-            let mut mime = &rem[5..];
-            while let Some(&b' ') = mime.first() {
-                mime = &mime[1..];
-            }
-            if starts_with_ascii_ci(mime, b"text/html")
-                || starts_with_ascii_ci(mime, b"application/xhtml")
-            {
-                return false;
-            }
-        }
-        true
+        uri.len() <= MAX_URI_BYTES as usize && resource_uri_allowed(uri.as_bytes())
     }
-}
-
-#[inline]
-fn starts_with_ascii_ci(bytes: &[u8], prefix: &[u8]) -> bool {
-    bytes.len() >= prefix.len() && bytes[..prefix.len()].eq_ignore_ascii_case(prefix)
-}
-
-#[inline]
-fn starts_with_utf8_bom_or_ws(bytes: &[u8]) -> bool {
-    matches!(
-        bytes,
-        [0xEF, 0xBB, 0xBF, ..]
-            | [0xC2, 0x85 | 0xA0, ..]
-            | [0xE1, 0x9A, 0x80, ..]
-            | [0xE2, 0x80, 0x80..=0x8A | 0xA8 | 0xA9 | 0xAF, ..]
-            | [0xE2, 0x81, 0x9F, ..]
-            | [0xE3, 0x80, 0x80, ..]
-    )
 }
 
 /// Owned [`MaskImage`] wrapper stored as a flat `FlatResource` (`nv.res.mask_image`).
@@ -334,270 +275,177 @@ impl MaskImageView<'_> {
     }
 }
 
-#[inline]
-fn validate_stops_words(stop_words: &[u32], expected_stops: usize) -> bool {
-    if expected_stops < NV_MASK_IMAGE_MIN_STOPS as usize
-        || expected_stops > NV_MASK_IMAGE_MAX_STOPS as usize
+/// Bounds of a gradient mask's stop count.
+const MIN_STOPS: u32 = 2;
+const MAX_STOPS: u32 = 4096;
+/// Largest accepted URI in UTF-8 bytes.
+const MAX_URI_BYTES: u32 = 4096;
+
+const STOP_COUNT: FlatRecordField = FlatRecordField::u32_in("stop_count", MIN_STOPS, MAX_STOPS);
+const STOPS: FlatRecordTail = FlatRecordTail::List(FlatRecordList {
+    name: "stop",
+    item: "MaskStop",
+    count: "stop_count",
+    offset: None,
+    fields: &[
+        FlatRecordField::f32("offset", FloatConstraint::Finite).within(0.0, 1.0).non_decreasing(),
+        FlatRecordField::color("color"),
+    ],
+});
+/// Normalized center; it may lie outside the box.
+const CX: FlatRecordField = FlatRecordField::f32("cx", FloatConstraint::Finite);
+const CY: FlatRecordField = FlatRecordField::f32("cy", FloatConstraint::Finite);
+
+const LINEAR: FlatRecordShape = FlatRecordShape {
+    name: "Linear",
+    tag: NV_MASK_IMAGE_TAG_LINEAR,
+    fields: &[FlatRecordField::f32("angle_deg", FloatConstraint::Finite), STOP_COUNT],
+    tail: STOPS,
+};
+const RADIAL: FlatRecordShape = FlatRecordShape {
+    name: "Radial",
+    tag: NV_MASK_IMAGE_TAG_RADIAL,
+    fields: &[
+        CX,
+        CY,
+        FlatRecordField::f32("rx", FloatConstraint::NonNegative),
+        FlatRecordField::f32("ry", FloatConstraint::NonNegative),
+        STOP_COUNT,
+    ],
+    tail: STOPS,
+};
+const CONIC: FlatRecordShape = FlatRecordShape {
+    name: "Conic",
+    tag: NV_MASK_IMAGE_TAG_CONIC,
+    fields: &[CX, CY, FlatRecordField::f32("start_angle_rad", FloatConstraint::Finite), STOP_COUNT],
+    tail: STOPS,
+};
+const IMAGE: FlatRecordShape = FlatRecordShape {
+    name: "Image",
+    tag: NV_MASK_IMAGE_TAG_IMAGE,
+    fields: &[],
+    tail: FlatRecordTail::Str(FlatRecordStr {
+        name: "uri",
+        max_bytes: MAX_URI_BYTES,
+        policy: Some(FlatStrPolicy::ResourceUri),
+    }),
+};
+
+const MODE_SHIFT: u32 = 8;
+
+/// Layout and rules of `nv.res.mask_image`: the source of [`MaskImageRes::validate`] and of every
+/// host's generated reader.
+///
+/// - Header: tag in bits `0..8`, [`MaskMode`] in bits `8..16`, the rest `0`.
+/// - `Linear`: `angle_deg`, clockwise (`180.0`: top to bottom).
+/// - `Radial`: `cx`, `cy` relative to the box (`0.5`: center); `rx`, `ry` relative to half its size.
+/// - `Conic`: `cx`, `cy`; `start_angle_rad`, clockwise from 12 o'clock.
+/// - `Image`: `uri` ([`MaskImage::is_valid_uri`]).
+pub const MASK_IMAGE_RECORD: FlatRecordDesc = FlatRecordDesc {
+    name: "MaskImage",
+    kind_name: "nv.res.mask_image",
+    header: Some(FlatRecordHeader {
+        tag_bits: 8,
+        fields: &[FlatHeaderField { name: "mode", shift: MODE_SHIFT, bits: 8, max: NV_MASK_MODE_LUMINANCE }],
+    }),
+    shapes: &[LINEAR, RADIAL, CONIC, IMAGE],
+    host_encoder: false,
+};
+static RULES: FlatRecordRules = MASK_IMAGE_RECORD.rules();
+
+fn header_word(shape: &FlatRecordShape, mode: MaskMode) -> u32 {
+    shape.tag | u32::from(mode as u8) << MODE_SHIFT
+}
+
+/// Appends a gradient `shape`; nothing is reserved or written when a value is not acceptable.
+fn write_gradient(
+    out: &mut Vec<u32>,
+    shape: &FlatRecordShape,
+    mode: MaskMode,
+    params: &[f32],
+    stops: &[GradientStop],
+) -> bool {
+    let count = u32::try_from(stops.len()).unwrap_or(u32::MAX);
+    if !params.iter().zip(shape.fields).all(|(v, f)| f.accepts(v.to_bits()))
+        || !STOP_COUNT.accepts(count)
+        || !stops_are_normalized(stops)
     {
         return false;
     }
-    if stop_words.len() != expected_stops.saturating_mul(2) {
-        return false;
-    }
-    let mut prev = 0.0f32;
-    for stop in stop_words.as_chunks::<2>().0 {
-        let off = f32::from_bits(stop[0]);
-        if !off.is_finite() || !(prev..=1.0).contains(&off) {
-            return false;
-        }
-        prev = off;
-    }
+    out.reserve(2 + params.len() + stops.len() * 2);
+    out.push(header_word(shape, mode));
+    out.extend(params.iter().map(|v| v.to_bits()));
+    out.push(count);
+    out.extend(stops.iter().flat_map(|s| [s.offset.to_bits(), s.color.to_u32()]));
     true
 }
 
-#[inline]
-fn encode_header(tag: u32, mode: MaskMode) -> u32 {
-    (tag & NV_MASK_IMAGE_TAG_MASK) | ((u32::from(mode as u8)) << NV_MASK_IMAGE_MODE_SHIFT)
-}
-
-#[inline]
-fn decode_mode(hdr: u32) -> MaskMode {
-    let raw = (hdr & NV_MASK_IMAGE_MODE_MASK) >> NV_MASK_IMAGE_MODE_SHIFT;
-    if raw == NV_MASK_MODE_LUMINANCE {
-        MaskMode::Luminance
-    } else {
-        MaskMode::Alpha
-    }
+impl MaskImageRes {
+    /// Words of the largest valid payload.
+    pub const MAX_WORDS: usize = 1 + flat_record_words(RADIAL.fields) + MAX_STOPS as usize * 2;
 }
 
 impl FlatResource for MaskImageRes {
-    const KIND: Key64 = Key64::of("nv.res.mask_image");
+    const KIND: Key64 = Key64::of(MASK_IMAGE_RECORD.kind_name);
     type View<'a> = MaskImageView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
         let start = out.len();
         let mode = self.0.mode;
-        match &self.0.kind {
-            MaskImageKind::Linear { angle_deg, stops } => {
-                if !angle_deg.is_finite()
-                    || stops.len() < NV_MASK_IMAGE_MIN_STOPS as usize
-                    || stops.len() > NV_MASK_IMAGE_MAX_STOPS as usize
-                    || !stops_are_normalized(stops)
-                {
-                    return false;
-                }
-                let hdr = encode_header(NV_MASK_IMAGE_TAG_LINEAR, mode);
-                out.reserve(NV_MASK_IMAGE_LINEAR_HDR_WORDS as usize + stops.len() * 2);
-                out.push(hdr);
-                out.push(angle_deg.to_bits());
-                out.push(stops.len() as u32);
-                for s in stops.iter() {
-                    out.push(s.offset.to_bits());
-                    out.push(s.color.to_u32());
-                }
+        let written = match &self.0.kind {
+            MaskImageKind::Linear { angle_deg, stops } => write_gradient(out, &LINEAR, mode, &[*angle_deg], stops),
+            MaskImageKind::Radial { cx, cy, rx, ry, stops } => {
+                write_gradient(out, &RADIAL, mode, &[*cx, *cy, *rx, *ry], stops)
             }
-            MaskImageKind::Radial {
-                cx,
-                cy,
-                rx,
-                ry,
-                stops,
-            } => {
-                if !cx.is_finite()
-                    || !cy.is_finite()
-                    || !rx.is_finite()
-                    || !ry.is_finite()
-                    || *rx < 0.0
-                    || *ry < 0.0
-                    || stops.len() < NV_MASK_IMAGE_MIN_STOPS as usize
-                    || stops.len() > NV_MASK_IMAGE_MAX_STOPS as usize
-                    || !stops_are_normalized(stops)
-                {
-                    return false;
-                }
-                let hdr = encode_header(NV_MASK_IMAGE_TAG_RADIAL, mode);
-                out.reserve(NV_MASK_IMAGE_RADIAL_HDR_WORDS as usize + stops.len() * 2);
-                out.push(hdr);
-                out.push(cx.to_bits());
-                out.push(cy.to_bits());
-                out.push(rx.to_bits());
-                out.push(ry.to_bits());
-                out.push(stops.len() as u32);
-                for s in stops.iter() {
-                    out.push(s.offset.to_bits());
-                    out.push(s.color.to_u32());
-                }
-            }
-            MaskImageKind::Conic {
-                cx,
-                cy,
-                start_angle_rad,
-                stops,
-            } => {
-                if !cx.is_finite()
-                    || !cy.is_finite()
-                    || !start_angle_rad.is_finite()
-                    || stops.len() < NV_MASK_IMAGE_MIN_STOPS as usize
-                    || stops.len() > NV_MASK_IMAGE_MAX_STOPS as usize
-                    || !stops_are_normalized(stops)
-                {
-                    return false;
-                }
-                let hdr = encode_header(NV_MASK_IMAGE_TAG_CONIC, mode);
-                out.reserve(NV_MASK_IMAGE_CONIC_HDR_WORDS as usize + stops.len() * 2);
-                out.push(hdr);
-                out.push(cx.to_bits());
-                out.push(cy.to_bits());
-                out.push(start_angle_rad.to_bits());
-                out.push(stops.len() as u32);
-                for s in stops.iter() {
-                    out.push(s.offset.to_bits());
-                    out.push(s.color.to_u32());
-                }
+            MaskImageKind::Conic { cx, cy, start_angle_rad, stops } => {
+                write_gradient(out, &CONIC, mode, &[*cx, *cy, *start_angle_rad], stops)
             }
             MaskImageKind::Image { uri } => {
-                if !MaskImage::is_valid_uri(uri) {
-                    return false;
-                }
-                let bytes = uri.as_bytes();
-                let word_len = bytes.len().div_ceil(4);
-                let hdr = encode_header(NV_MASK_IMAGE_TAG_IMAGE, mode);
-                out.reserve(NV_MASK_IMAGE_IMAGE_HDR_WORDS as usize + word_len);
-                out.push(hdr);
-                out.push(bytes.len() as u32);
-                for chunk in bytes.chunks(4) {
-                    let mut arr = [0u8; 4];
-                    arr[..chunk.len()].copy_from_slice(chunk);
-                    out.push(u32::from_le_bytes(arr));
+                MaskImage::is_valid_uri(uri) && {
+                    out.push(header_word(&IMAGE, mode));
+                    write_flat_op_str_words(out, uri, MAX_URI_BYTES)
                 }
             }
-        }
-        debug_assert!(Self::validate(&out[start..]));
-        true
+        };
+        debug_assert!(!written || Self::validate(&out[start..]));
+        written
     }
 
     fn validate(words: &[u32]) -> bool {
-        let Some(&hdr) = words.first() else {
-            return false;
-        };
-        if (hdr & NV_MASK_IMAGE_RESERVED_MASK) != 0 {
-            return false;
-        }
-        let mode_raw = (hdr & NV_MASK_IMAGE_MODE_MASK) >> NV_MASK_IMAGE_MODE_SHIFT;
-        if mode_raw > NV_MASK_MODE_MAX {
-            return false;
-        }
-        debug_assert!(mode_raw == NV_MASK_MODE_ALPHA || mode_raw == NV_MASK_MODE_LUMINANCE);
-        let tag = hdr & NV_MASK_IMAGE_TAG_MASK;
-        match tag {
-            NV_MASK_IMAGE_TAG_LINEAR => {
-                let hdr_w = NV_MASK_IMAGE_LINEAR_HDR_WORDS as usize;
-                let Some(&count_u32) = words.get(2) else {
-                    return false;
-                };
-                let count = count_u32 as usize;
-                if !f32::from_bits(words[1]).is_finite() {
-                    return false;
-                }
-                words.len() >= hdr_w && validate_stops_words(&words[hdr_w..], count)
-            }
-            NV_MASK_IMAGE_TAG_RADIAL => {
-                let hdr_w = NV_MASK_IMAGE_RADIAL_HDR_WORDS as usize;
-                let Some(&count_u32) = words.get(5) else {
-                    return false;
-                };
-                let count = count_u32 as usize;
-                let cx = f32::from_bits(words[1]);
-                let cy = f32::from_bits(words[2]);
-                let rx = f32::from_bits(words[3]);
-                let ry = f32::from_bits(words[4]);
-                if !cx.is_finite()
-                    || !cy.is_finite()
-                    || !rx.is_finite()
-                    || !ry.is_finite()
-                    || rx < 0.0
-                    || ry < 0.0
-                {
-                    return false;
-                }
-                words.len() >= hdr_w && validate_stops_words(&words[hdr_w..], count)
-            }
-            NV_MASK_IMAGE_TAG_CONIC => {
-                let hdr_w = NV_MASK_IMAGE_CONIC_HDR_WORDS as usize;
-                let Some(&count_u32) = words.get(4) else {
-                    return false;
-                };
-                let count = count_u32 as usize;
-                let cx = f32::from_bits(words[1]);
-                let cy = f32::from_bits(words[2]);
-                let start_angle_rad = f32::from_bits(words[3]);
-                if !cx.is_finite() || !cy.is_finite() || !start_angle_rad.is_finite() {
-                    return false;
-                }
-                words.len() >= hdr_w && validate_stops_words(&words[hdr_w..], count)
-            }
-            NV_MASK_IMAGE_TAG_IMAGE => {
-                let hdr_w = NV_MASK_IMAGE_IMAGE_HDR_WORDS as usize;
-                let Some(&byte_len_u32) = words.get(1) else {
-                    return false;
-                };
-                let byte_len = byte_len_u32 as usize;
-                if byte_len == 0 || byte_len > NV_MASK_IMAGE_MAX_URI_BYTES as usize {
-                    return false;
-                }
-                let word_len = byte_len.div_ceil(4);
-                if words.len() != hdr_w + word_len {
-                    return false;
-                }
-                let data_words = &words[hdr_w..];
-                let raw_bytes = nativeview_store::words_as_le_bytes(data_words);
-                // Trailing padding bytes in the final word must be strictly zero.
-                if raw_bytes[byte_len..].iter().any(|&b| b != 0) {
-                    return false;
-                }
-                let Ok(uri) = core::str::from_utf8(&raw_bytes[..byte_len]) else {
-                    return false;
-                };
-                MaskImage::is_valid_uri(uri)
-            }
-            _ => false,
-        }
+        RULES.accept(words, words_as_le_bytes)
     }
 
     #[inline]
     fn view(words: ValidatedWords<'_, Self>) -> MaskImageView<'_> {
-        let slice = words.as_slice();
-        let hdr = slice.first().copied().unwrap_or(0);
-        let mode = decode_mode(hdr);
-        match hdr & NV_MASK_IMAGE_TAG_MASK {
-            NV_MASK_IMAGE_TAG_LINEAR => MaskImageView::Linear {
+        let [header, body @ ..] = words.as_slice() else {
+            return MaskImageView::Image { mode: MaskMode::Alpha, uri: "" };
+        };
+        let mode = if header >> MODE_SHIFT == NV_MASK_MODE_LUMINANCE { MaskMode::Luminance } else { MaskMode::Alpha };
+        let f = |w: &u32| f32::from_bits(*w);
+        match (header & 0xFF, body) {
+            (NV_MASK_IMAGE_TAG_LINEAR, [angle_deg, _, stops @ ..]) => {
+                MaskImageView::Linear { mode, angle_deg: f(angle_deg), stops: GradientStopsView(stops) }
+            }
+            (NV_MASK_IMAGE_TAG_RADIAL, [cx, cy, rx, ry, _, stops @ ..]) => MaskImageView::Radial {
                 mode,
-                angle_deg: f32::from_bits(slice[1]),
-                stops: GradientStopsView(&slice[NV_MASK_IMAGE_LINEAR_HDR_WORDS as usize..]),
+                cx: f(cx),
+                cy: f(cy),
+                rx: f(rx),
+                ry: f(ry),
+                stops: GradientStopsView(stops),
             },
-            NV_MASK_IMAGE_TAG_RADIAL => MaskImageView::Radial {
+            (NV_MASK_IMAGE_TAG_CONIC, [cx, cy, start_angle_rad, _, stops @ ..]) => MaskImageView::Conic {
                 mode,
-                cx: f32::from_bits(slice[1]),
-                cy: f32::from_bits(slice[2]),
-                rx: f32::from_bits(slice[3]),
-                ry: f32::from_bits(slice[4]),
-                stops: GradientStopsView(&slice[NV_MASK_IMAGE_RADIAL_HDR_WORDS as usize..]),
+                cx: f(cx),
+                cy: f(cy),
+                start_angle_rad: f(start_angle_rad),
+                stops: GradientStopsView(stops),
             },
-            NV_MASK_IMAGE_TAG_CONIC => MaskImageView::Conic {
-                mode,
-                cx: f32::from_bits(slice[1]),
-                cy: f32::from_bits(slice[2]),
-                start_angle_rad: f32::from_bits(slice[3]),
-                stops: GradientStopsView(&slice[NV_MASK_IMAGE_CONIC_HDR_WORDS as usize..]),
-            },
-            NV_MASK_IMAGE_TAG_IMAGE => {
-                let byte_len = slice[1] as usize;
-                let raw_bytes = nativeview_store::words_as_le_bytes(
-                    &slice[NV_MASK_IMAGE_IMAGE_HDR_WORDS as usize..],
-                );
-                // SAFETY: `MaskImageView` is only constructed from `ValidatedWords<MaskImageRes>`,
-                // whose `validate` verified UTF-8 over `raw_bytes[..byte_len]`.
-                let uri = unsafe { core::str::from_utf8_unchecked(&raw_bytes[..byte_len]) };
+            (NV_MASK_IMAGE_TAG_IMAGE, [byte_len, text @ ..]) => {
+                let utf8 = &nativeview_store::words_as_le_bytes(text)[..*byte_len as usize];
+                // SAFETY: `ValidatedWords<MaskImageRes>` proves `validate` accepted these words,
+                // which checks that the `byte_len` bytes after the length are UTF-8.
+                let uri = unsafe { core::str::from_utf8_unchecked(utf8) };
                 MaskImageView::Image { mode, uri }
             }
             _ => MaskImageView::Image { mode, uri: "" },

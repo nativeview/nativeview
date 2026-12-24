@@ -172,10 +172,7 @@ void append_conic_gradient(GtkSnapshot* snapshot, const host::BackgroundFill& fi
   for (const auto& s : fill.stops) {
     stops.push_back(GskColorStop{
         std::clamp(s.offset, 0.0f, 1.0f),
-        GdkRGBA{static_cast<float>((s.color >> 0u) & 0xFFu) / 255.0f,
-                static_cast<float>((s.color >> 8u) & 0xFFu) / 255.0f,
-                static_cast<float>((s.color >> 16u) & 0xFFu) / 255.0f,
-                static_cast<float>((s.color >> 24u) & 0xFFu) / 255.0f},
+        gtk_internal::gdk_rgba(s.color),
     });
   }
   const graphene_point_t center = GRAPHENE_POINT_INIT(
@@ -322,7 +319,7 @@ void paint_box_shape_shadows(GtkSnapshot* snapshot, const GtkNodeView& v, const 
   for (auto it = v.box_shadows.rbegin(); it != v.box_shadows.rend(); ++it) {  // first paints on top
     const host::BoxShadow& s = *it;
     if (s.inset != inset || (s.color >> 24u) == 0u) continue;
-    const float reach = std::max(0.0f, s.blur_radius) * host::kBoxShadowExtentPerBlur + std::fabs(s.spread_radius) +
+    const float reach = s.blur_radius * host::kBoxShadowExtentPerBlur + std::fabs(s.spread_radius) +
                         std::fabs(s.offset_x) + std::fabs(s.offset_y) + 2.0f;
     const graphene_rect_t area = GRAPHENE_RECT_INIT(ox - reach, oy - reach, fw + 2.0f * reach, fh + 2.0f * reach);
     const float shift = area.size.width + 16.0f;
@@ -336,10 +333,8 @@ void paint_box_shape_shadows(GtkSnapshot* snapshot, const GtkNodeView& v, const 
     cairo_destroy(mask);
     gtk_snapshot_pop(snapshot);
     const GskShadow shadow{
-        GdkRGBA{static_cast<float>((s.color >> 0u) & 0xFFu) / 255.0f, static_cast<float>((s.color >> 8u) & 0xFFu) / 255.0f,
-                static_cast<float>((s.color >> 16u) & 0xFFu) / 255.0f,
-                static_cast<float>((s.color >> 24u) & 0xFFu) / 255.0f},
-        s.offset_x + shift, s.offset_y, std::max(0.0f, s.blur_radius)};
+        gtk_internal::gdk_rgba(s.color),
+        s.offset_x + shift, s.offset_y, s.blur_radius};
     gtk_snapshot_push_shadow(snapshot, &shadow, 1u);
     const graphene_rect_t cast_area =
         GRAPHENE_RECT_INIT(area.origin.x - shift, area.origin.y, area.size.width, area.size.height);
@@ -547,7 +542,7 @@ static int push_filter_stages(GtkSnapshot* snapshot, const host::FilterStages& s
       graphene_vec4_init(&offset, s.f[4], s.f[9], s.f[14], s.f[19]);
       gtk_snapshot_push_color_matrix(snapshot, &m, &offset);
     } else if (s.kind == NV_FILTER_STAGE_DROP_SHADOW) {
-      const GskShadow shadow{GdkRGBA{s.r(), s.g(), s.b(), s.a()}, s.f[0], s.f[1], 2.0f * s.f[2]};
+      const GskShadow shadow{gdk_rgba(s.color), s.f[0], s.f[1], 2.0f * s.f[2]};
       gtk_snapshot_push_shadow(snapshot, &shadow, 1);
     } else {
       continue;  // GSK has no morphology or directional blur node

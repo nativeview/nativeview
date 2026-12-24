@@ -134,6 +134,12 @@ struct GtkNodeView {
 
 namespace gtk_internal {
 
+/// Packed RGBA8888 (`r | g << 8 | b << 16 | a << 24`) as straight float channels.
+[[nodiscard]] inline GdkRGBA gdk_rgba(uint32_t rgba) noexcept {
+  const auto channel = [rgba](uint32_t shift) { return static_cast<float>((rgba >> shift) & 0xFFu) / 255.0f; };
+  return GdkRGBA{channel(0u), channel(8u), channel(16u), channel(24u)};
+}
+
 using host::positive_or;
 
 struct MappedKey {

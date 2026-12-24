@@ -26,4 +26,4 @@ mod tests;
 pub use list::{Filter, FilterKind, FilterList};
 pub use lower::{FilterStage, FilterStages};
 pub use matrix::ColorMatrix;
-pub use resource::{FilterListRes, FilterListView};
+pub use resource::{FILTER_LIST_RECORD, FilterListRes, FilterListView};

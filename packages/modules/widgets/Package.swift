@@ -77,6 +77,7 @@ let package = Package(
                 "CNvWidgetsScene",
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "NativeViewAdaptivePaintApple", package: "adaptive-paint"),
                 .product(name: "NativeViewGlassApple", package: "glass"),
                 .product(name: "NativeViewLinkingTables", package: "linking"),

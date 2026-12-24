@@ -54,7 +54,7 @@ public final class NvBoxViews {
     public interface ClipShapeTarget { void setClipShape(byte[] shapeBytes, float density); }
     /** {@code insetPx}: border width that insets the inner (padding-box) child clip. */
     public interface BorderShapeTarget { void setBorderShape(byte[] shapeBytes, float density, float insetPx); }
-    public interface MaskImageTarget { void setMaskImage(io.github.nativeview.host.MaskImage mask); }
+    public interface MaskImageTarget { void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask); }
     public interface BorderStrokeTarget {
         void setBoxBorder(int borderArgb, float borderWidthPx, float borderRadiusPx, boolean continuous);
         default void setBoxBorderShape(byte[] shapeBytes, float density) {}
@@ -445,7 +445,7 @@ public final class NvBoxViews {
         }
 
         @Override
-        public void setMaskImage(io.github.nativeview.host.MaskImage mask) { maskHelper.set(this, mask); }
+        public void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask) { maskHelper.set(this, mask); }
 
         @Override
         public void draw(Canvas c) {

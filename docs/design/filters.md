@@ -116,17 +116,17 @@ Two new `Visual` fields (core table; `filter` is a box property like `opacity` a
 `FilterListRes` (`nv.res.filter_list`) words:
 
 ```
-[0] function count     [1] stage count     [2] word offset of the first stage
+[0] function count     [1] stage count     [2] word offset of the first stage     [3] material hint
 functions: tag word + params (Blur..Sepia, HueRotate: 1 f32; DropShadow: x, y, blur, rgba; Matrix: 20 f32)
-stages:    fixed stride NV_FILTER_STAGE_WORDS = 22: [kind, f0..f19, rgba]
+stages:    fixed stride of 22 words: [kind, f0..f19, rgba]
 ```
 
 The typed functions are the single source (the Web emits them as CSS so browsers animate them).
 The stages are the lowered form, computed in Rust when the resource is written (store intern or
-per-frame override), so hosts read data, never re-derive matrices. Stage kinds, stride, header
-size and capacity come from `abi_consts!` (`NV_FILTER_*`), generated into C, Swift, Kotlin/Java
-and Dart. Each host package carries one small fixed-stride stage reader next to its
-`BoxShadows` decoder.
+per-frame override), so hosts read data, never re-derive matrices. Stage kinds and material hints
+come from `abi_consts!` (`NV_FILTER_STAGE_*`, `NV_BLUR_MATERIAL_*`). The layout, bounds and rules are
+`FILTER_LIST_RECORD`, from which every host's reader is generated. Hosts skip the functions, so only
+Rust checks them. All 20 parameters of a stage are finite; the ones its kind does not use are `0`.
 
 ## Interpolation (Filter Effects §14.1)
 

@@ -25,7 +25,7 @@ internal enum NvShapePaint {
         let resId = t.boxShadowsResourceId(i)
         guard resId != 0 else { return [] }
         return (store.withFlatResource(resId, kind: NvBoxShadowsView.resourceKind, in: t.scene) {
-            NvBoxShadowsView.decode($0)
+            NvBoxShadowsView.decode($0)?.shadows
         } ?? nil) ?? []
     }
 
@@ -34,29 +34,29 @@ internal enum NvShapePaint {
     /// each later drawing operation of the node and its subtree.
     static func addFilters(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore, into ctx: inout GraphicsContext) {
         let resId = t.filterResourceId(i)
-        guard resId != 0,
-              let stages = (store.withFlatResource(resId, kind: NvFilterStagesView.resourceKind, in: t.scene) {
-                  NvFilterStagesView.decode($0)
-              } ?? nil)
-        else { return }
-        for s in stages {
-            switch s.kind {
-            case nvFilterStageBlur:
-                ctx.addFilter(.blur(radius: CGFloat(s.f[0])))
-            case nvFilterStageMatrix:
-                var m = ColorMatrix()
-                (m.r1, m.r2, m.r3, m.r4, m.r5) = (s.f[0], s.f[1], s.f[2], s.f[3], s.f[4])
-                (m.g1, m.g2, m.g3, m.g4, m.g5) = (s.f[5], s.f[6], s.f[7], s.f[8], s.f[9])
-                (m.b1, m.b2, m.b3, m.b4, m.b5) = (s.f[10], s.f[11], s.f[12], s.f[13], s.f[14])
-                (m.a1, m.a2, m.a3, m.a4, m.a5) = (s.f[15], s.f[16], s.f[17], s.f[18], s.f[19])
-                ctx.addFilter(.colorMatrix(m))
-            case nvFilterStageDropShadow:
-                let c = s.color
-                let color = Color(.sRGB, red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255, opacity: Double(c.a) / 255)
-                ctx.addFilter(.shadow(color: color, radius: CGFloat(s.f[2]), x: CGFloat(s.f[0]), y: CGFloat(s.f[1])))
-            default:
-                // GraphicsContext has no morphology or directional blur filter.
-                continue
+        guard resId != 0 else { return }
+        _ = store.withFlatResource(resId, kind: NvFilterListView.resourceKind, in: t.scene) { raw in
+            guard let list = NvFilterListView.decode(raw) else { return }
+            for i in 0..<Int(list.stageCount) {
+                let f = { list.stageF(i, $0) }
+                switch list.stage(i).kind {
+                case nvFilterStageBlur:
+                    ctx.addFilter(.blur(radius: CGFloat(f(0))))
+                case nvFilterStageMatrix:
+                    var m = ColorMatrix()
+                    (m.r1, m.r2, m.r3, m.r4, m.r5) = (f(0), f(1), f(2), f(3), f(4))
+                    (m.g1, m.g2, m.g3, m.g4, m.g5) = (f(5), f(6), f(7), f(8), f(9))
+                    (m.b1, m.b2, m.b3, m.b4, m.b5) = (f(10), f(11), f(12), f(13), f(14))
+                    (m.a1, m.a2, m.a3, m.a4, m.a5) = (f(15), f(16), f(17), f(18), f(19))
+                    ctx.addFilter(.colorMatrix(m))
+                case nvFilterStageDropShadow:
+                    let c = list.stage(i).color
+                    let color = Color(.sRGB, red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255, opacity: Double(c.a) / 255)
+                    ctx.addFilter(.shadow(color: color, radius: CGFloat(f(2)), x: CGFloat(f(0)), y: CGFloat(f(1))))
+                default:
+                    // GraphicsContext has no morphology or directional blur filter.
+                    continue
+                }
             }
         }
     }

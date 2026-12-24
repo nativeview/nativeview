@@ -36,7 +36,7 @@ static inline CGRect nv_content_rect(CGRect bounds, CGRect content_box, bool has
 #include <nv/host/platform/apple_objc.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/filter_stages.hpp>
-#include <nv/host/mask_image.hpp>
+#include <nv/generated/nv_mask_image.generated.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/host/transform.hpp>
 

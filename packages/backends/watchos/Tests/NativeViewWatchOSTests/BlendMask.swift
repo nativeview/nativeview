@@ -38,9 +38,9 @@ final class NvBlendMaskPaintTests: XCTestCase {
         encodeU32(v.bitPattern, into: &out)
     }
 
-    private func encodeLinearMask(mode: NvMaskMode, angleDeg: Float, stops: [(Float, Rgba)]) -> [UInt8] {
+    private func encodeLinearMask(mode: UInt32, angleDeg: Float, stops: [(Float, Rgba)]) -> [UInt8] {
         var out: [UInt8] = []
-        encodeU32(nvMaskImageTagLinear | (mode.rawValue << nvMaskImageModeShift), into: &out)
+        encodeU32(nvMaskImageTagLinear | (mode << 8), into: &out)
         encodeF32(angleDeg, into: &out)
         encodeU32(UInt32(stops.count), into: &out)
         for (off, c) in stops {
@@ -50,9 +50,9 @@ final class NvBlendMaskPaintTests: XCTestCase {
         return out
     }
 
-    private func encodeRadialMask(mode: NvMaskMode, cx: Float, cy: Float, rx: Float, ry: Float, stops: [(Float, Rgba)]) -> [UInt8] {
+    private func encodeRadialMask(mode: UInt32, cx: Float, cy: Float, rx: Float, ry: Float, stops: [(Float, Rgba)]) -> [UInt8] {
         var out: [UInt8] = []
-        encodeU32(nvMaskImageTagRadial | (mode.rawValue << nvMaskImageModeShift), into: &out)
+        encodeU32(nvMaskImageTagRadial | (mode << 8), into: &out)
         encodeF32(cx, into: &out); encodeF32(cy, into: &out)
         encodeF32(rx, into: &out); encodeF32(ry, into: &out)
         encodeU32(UInt32(stops.count), into: &out)
@@ -63,9 +63,9 @@ final class NvBlendMaskPaintTests: XCTestCase {
         return out
     }
 
-    private func encodeConicMask(mode: NvMaskMode, cx: Float, cy: Float, startRad: Float, stops: [(Float, Rgba)]) -> [UInt8] {
+    private func encodeConicMask(mode: UInt32, cx: Float, cy: Float, startRad: Float, stops: [(Float, Rgba)]) -> [UInt8] {
         var out: [UInt8] = []
-        encodeU32(nvMaskImageTagConic | (mode.rawValue << nvMaskImageModeShift), into: &out)
+        encodeU32(nvMaskImageTagConic | (mode << 8), into: &out)
         encodeF32(cx, into: &out); encodeF32(cy, into: &out)
         encodeF32(startRad, into: &out)
         encodeU32(UInt32(stops.count), into: &out)
@@ -131,7 +131,7 @@ final class NvBlendMaskPaintTests: XCTestCase {
         s.setChildren(root, [box])
         s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
         let linRes: UInt32 = 950
-        MockRuntime.shared.resources[linRes] = encodeLinearMask(mode: .alpha, angleDeg: 90, stops: [
+        MockRuntime.shared.resources[linRes] = encodeLinearMask(mode: nvMaskModeAlpha, angleDeg: 90, stops: [
             (0.0, Rgba(r: 0, g: 0, b: 0, a: 255)),
             (1.0, Rgba(r: 0, g: 0, b: 0, a: 0)),
         ])
@@ -149,7 +149,7 @@ final class NvBlendMaskPaintTests: XCTestCase {
         // 2. Linear Luminance mask: white (opaque) -> opaque black -> transparent white
         // Both opaque black AND transparent white MUST produce 0 mask alpha!
         let lumRes: UInt32 = 951
-        MockRuntime.shared.resources[lumRes] = encodeLinearMask(mode: .luminance, angleDeg: 90, stops: [
+        MockRuntime.shared.resources[lumRes] = encodeLinearMask(mode: nvMaskModeLuminance, angleDeg: 90, stops: [
             (0.0, Rgba(r: 255, g: 255, b: 255, a: 255)),
             (0.5, Rgba(r: 0, g: 0, b: 0, a: 255)),
             (1.0, Rgba(r: 255, g: 255, b: 255, a: 0)),
@@ -169,7 +169,7 @@ final class NvBlendMaskPaintTests: XCTestCase {
 
         // 3. Radial Alpha mask: opaque center -> transparent edge
         let radRes: UInt32 = 952
-        MockRuntime.shared.resources[radRes] = encodeRadialMask(mode: .alpha, cx: 0.5, cy: 0.5, rx: 0.6, ry: 0.6, stops: [
+        MockRuntime.shared.resources[radRes] = encodeRadialMask(mode: nvMaskModeAlpha, cx: 0.5, cy: 0.5, rx: 0.6, ry: 0.6, stops: [
             (0.0, Rgba(r: 0, g: 0, b: 0, a: 255)),
             (1.0, Rgba(r: 0, g: 0, b: 0, a: 0)),
         ])
@@ -186,7 +186,7 @@ final class NvBlendMaskPaintTests: XCTestCase {
 
         // 4. Conic Alpha mask: first half opaque, second half transparent (hard stop at 0.5)
         let conicRes: UInt32 = 953
-        MockRuntime.shared.resources[conicRes] = encodeConicMask(mode: .alpha, cx: 0.5, cy: 0.5, startRad: 0, stops: [
+        MockRuntime.shared.resources[conicRes] = encodeConicMask(mode: nvMaskModeAlpha, cx: 0.5, cy: 0.5, startRad: 0, stops: [
             (0.0, Rgba(r: 0, g: 0, b: 0, a: 255)),
             (0.5, Rgba(r: 0, g: 0, b: 0, a: 255)),
             (0.5, Rgba(r: 0, g: 0, b: 0, a: 0)),
@@ -215,7 +215,7 @@ final class NvBlendMaskPaintTests: XCTestCase {
         s.setChildren(parent, [overflowChild])
         s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
         let solidMaskRes: UInt32 = 954
-        MockRuntime.shared.resources[solidMaskRes] = encodeLinearMask(mode: .alpha, angleDeg: 90, stops: [
+        MockRuntime.shared.resources[solidMaskRes] = encodeLinearMask(mode: nvMaskModeAlpha, angleDeg: 90, stops: [
             (0.0, Rgba(r: 0, g: 0, b: 0, a: 255)),
             (1.0, Rgba(r: 0, g: 0, b: 0, a: 255)),
         ])

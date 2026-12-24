@@ -1,6 +1,7 @@
 mod core;
 mod data_model;
 mod flat_op_codec;
+mod flat_record;
 mod flat_op_positive;
 mod flat_op_str_slice;
 mod js_safety;

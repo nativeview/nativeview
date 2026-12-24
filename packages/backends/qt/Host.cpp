@@ -526,12 +526,8 @@ bool QtHost::resource_unchanged(uint32_t id, uint32_t applied) const noexcept {
 bool QtHost::resolve_visual(BoxVisual& target, const host::NodeData& node, AppliedResources& applied) const {
   bool changed = false;
   if (const uint32_t id = node.visual.box_shadows; !resource_unchanged(id, applied.box_shadows)) {
-    auto decoded = id != 0u ? host::decode_box_shadows(scene_resource(id, host::kBoxShadowsKind)) : std::nullopt;
-    if (decoded) {
-      if (target.shadows != *decoded) { target.shadows = std::move(*decoded); changed = true; }
-    } else if (!target.shadows.empty()) {
-      target.shadows.clear(); changed = true;
-    }
+    changed |= host::assign_box_shadows(
+        target.shadows, id != 0u ? scene_resource(id, host::kBoxShadowsKind) : std::span<const uint8_t>{});
     applied.box_shadows = id;
   }
   const auto update_bytes = [&](uint32_t res_id, host::Key64 kind, uint32_t& applied_id, std::vector<uint8_t>& bytes) {

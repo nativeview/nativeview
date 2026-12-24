@@ -63,7 +63,7 @@ fn table_files_allocation_ceiling() {
 #[test]
 fn every_host_file_allocation_ceiling() {
     let (files, AllocStats { allocs, bytes, .. }) =
-        measure_allocs(|| generate_all_abi_files(CORE_TABLE_DESCS));
+        measure_allocs(|| generate_all_abi_files(CORE_TABLE_DESCS, nativeview_tables::tables::CORE_FLAT_RECORDS));
     let out: usize = files
         .expect("all files")
         .iter()

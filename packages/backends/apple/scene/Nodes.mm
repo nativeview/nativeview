@@ -274,23 +274,13 @@ void resolve_node_style_resources_impl(NodeView &v,
     }
   }
   if (v.style.box_shadows_res != 0u) {
-    const auto bytes = fetch_span(v.style.box_shadows_res, nv::host::kBoxShadowsKind.value);
-    if (!bytes.empty()) {
-      if (auto decoded = nv::host::decode_box_shadows(bytes)) {
-        v.style.box_shadows = std::move(*decoded);
-      }
-    }
+    nv::host::assign_box_shadows(v.style.box_shadows, fetch_span(v.style.box_shadows_res, nv::host::kBoxShadowsKind.value));
   }
-  const auto read_filter = [&](uint32_t res_id, nv::host::FilterStages &out) {
-    if (res_id == 0u) return;
-    const auto bytes = fetch_span(res_id, nv::host::kFilterListKind.value);
-    if (bytes.empty()) return;
-    if (auto stages = nv::host::decode_filter_stages(bytes)) {
-      out = *stages;
-    }
+  const auto read_filter = [&](uint32_t res_id) {
+    return nv::host::read_filter_stages(fetch_span(res_id, nv::host::kFilterListKind.value));
   };
-  read_filter(v.style.filter_res, v.style.filter);
-  read_filter(v.style.backdrop_filter_res, v.style.backdrop_filter);
+  v.style.filter = read_filter(v.style.filter_res);
+  v.style.backdrop_filter = read_filter(v.style.backdrop_filter_res);
   if (v.style.background_fill_res != 0u) {
     const auto bytes = fetch_span(v.style.background_fill_res, nv::host::kBackgroundFillKind.value);
     if (!bytes.empty()) {

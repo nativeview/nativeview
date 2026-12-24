@@ -78,6 +78,15 @@ namespace nv::host {
   return s.size() >= prefix.size() && ascii_iequals(s.substr(0u, prefix.size()), prefix);
 }
 
+/// ASCII case-insensitive substring test (bytes >= 0x80 compare exactly); false for an empty needle.
+[[nodiscard]] constexpr bool ascii_contains_ci(std::string_view s, std::string_view needle) noexcept {
+  if (needle.empty()) return false;
+  for (; s.size() >= needle.size(); s.remove_prefix(1u)) {
+    if (ascii_starts_with_ci(s, needle)) return true;
+  }
+  return false;
+}
+
 /// Value of hex digit `c`, or -1.
 [[nodiscard]] constexpr int ascii_hex(char c) noexcept { return nv_ascii_hex(static_cast<uint8_t>(c)); }
 

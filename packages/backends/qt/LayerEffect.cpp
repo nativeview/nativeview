@@ -140,7 +140,7 @@ void apply_stages(QImage& img, const host::FilterStages& stages, float dpr) {
       QPainter sp(&shadow);
       sp.drawImage(QPointF(s.f[0] * dpr, s.f[1] * dpr), silhouette);
       sp.setCompositionMode(QPainter::CompositionMode_SourceIn);
-      sp.fillRect(shadow.rect(), QColor::fromRgbF(s.r(), s.g(), s.b(), s.a()));
+      sp.fillRect(shadow.rect(), qcolor(s.color));
       sp.end();
       box_blur(shadow, s.f[2] * dpr);
       QPainter p(&shadow);
@@ -172,7 +172,7 @@ class NvQtLayerEffect final : public QGraphicsOpacityEffect {
   /// own origin is its top-left corner.
   [[nodiscard]] QRectF boundingRectFor(const QRectF& rect) const override {
     const QPointF o = rect.topLeft();
-    const qreal out = filter_.paint_outset();
+    const qreal out = host::filter_paint_outset(filter_);
     const QRectF grown = rect.adjusted(-out, -out, out, out);
     return (QTransform::fromTranslate(-o.x(), -o.y()) * transform_ * QTransform::fromTranslate(o.x(), o.y())).mapRect(grown);
   }

@@ -1,5 +1,5 @@
-/// Zero-copy decoders, encoders, and CSS geometry helpers for core flat resources
-/// (`nv.res.box_shadows`, `nv.res.background_fill`), bit-identical to `nativeview_tables`.
+/// `nv.res.background_fill` reader and encoders, bit-identical to `nativeview_tables`, and the CSS
+/// geometry of fills, box shadows and corners.
 library;
 
 import 'dart:math' as math;
@@ -12,80 +12,9 @@ export 'font_settings.dart';
 export 'scroll_geometry.dart';
 
 const int _maxItems = 4096;
-const int _shadowStrideWords = 6;
+
+/// CSS Backgrounds 3: a shadow's blur radius is twice the standard deviation of its Gaussian.
 const double nvBoxShadowSigmaPerBlur = 0.5;
-const double nvMaxBoxShadowBlur = 256.0;
-const double nvMaxBoxShadowReach = 4096.0;
-
-double _clampReach(double v) => v.isFinite ? v.clamp(-nvMaxBoxShadowReach, nvMaxBoxShadowReach).toDouble() : 0.0;
-double _clampBlur(double v) => v.isFinite ? v.clamp(0.0, nvMaxBoxShadowBlur).toDouble() : 0.0;
-
-/// Immutable box shadow entry for encoding / test construction.
-final class NvBoxShadow {
-  const NvBoxShadow({
-    this.offsetX = 0,
-    this.offsetY = 0,
-    this.blurRadius = 0,
-    this.spreadRadius = 0,
-    required this.color,
-    this.inset = false,
-  });
-
-  final double offsetX, offsetY, blurRadius, spreadRadius;
-  final int color;
-  final bool inset;
-}
-
-/// Zero-copy view over validated `nv.res.box_shadows` payload bytes.
-final class NvBoxShadowsView {
-  NvBoxShadowsView._(this._data, this.length);
-
-  final ByteData _data;
-  final int length;
-  bool get isEmpty => length == 0;
-
-  static NvBoxShadowsView? tryDecode(Uint8List bytes) {
-    if ((bytes.length & 3) != 0 || bytes.length < 4) return null;
-    final data = ByteData.sublistView(bytes);
-    final count = data.getUint32(0, Endian.little);
-    if (count > _maxItems || bytes.length != (1 + count * _shadowStrideWords) * 4) return null;
-    for (var i = 0; i < count; i++) {
-      final b = (1 + i * _shadowStrideWords) * 4;
-      final ox = data.getFloat32(b, Endian.little);
-      final oy = data.getFloat32(b + 4, Endian.little);
-      final blur = data.getFloat32(b + 8, Endian.little);
-      final spread = data.getFloat32(b + 12, Endian.little);
-      final inset = data.getUint32(b + 20, Endian.little);
-      if (!ox.isFinite || !oy.isFinite || !blur.isFinite || blur < 0 || !spread.isFinite || inset > 1) return null;
-    }
-    return NvBoxShadowsView._(data, count);
-  }
-
-  int _off(int i) => (1 + i * _shadowStrideWords) * 4;
-  double offsetX(int i) => _clampReach(_data.getFloat32(_off(i), Endian.little));
-  double offsetY(int i) => _clampReach(_data.getFloat32(_off(i) + 4, Endian.little));
-  double blurRadius(int i) => _clampBlur(_data.getFloat32(_off(i) + 8, Endian.little));
-  double spreadRadius(int i) => _clampReach(_data.getFloat32(_off(i) + 12, Endian.little));
-  int color(int i) => _data.getUint32(_off(i) + 16, Endian.little);
-  bool inset(int i) => _data.getUint32(_off(i) + 20, Endian.little) != 0;
-}
-
-/// Encodes [shadows] into the canonical `nv.res.box_shadows` flat slab.
-Uint8List encodeBoxShadows(List<NvBoxShadow> shadows) {
-  final out = Uint8List((1 + shadows.length * _shadowStrideWords) * 4);
-  final d = ByteData.sublistView(out)..setUint32(0, shadows.length, Endian.little);
-  for (var i = 0; i < shadows.length; i++) {
-    final s = shadows[i], b = (1 + i * _shadowStrideWords) * 4;
-    d
-      ..setFloat32(b, s.offsetX, Endian.little)
-      ..setFloat32(b + 4, s.offsetY, Endian.little)
-      ..setFloat32(b + 8, s.blurRadius, Endian.little)
-      ..setFloat32(b + 12, s.spreadRadius, Endian.little)
-      ..setUint32(b + 16, s.color & 0xFFFFFFFF, Endian.little)
-      ..setUint32(b + 20, s.inset ? 1 : 0, Endian.little);
-  }
-  return out;
-}
 
 /// CSS Backgrounds 3 §7.2 outer/inset shadow shape relative to `(0, 0, width, height)`.
 ({double x, double y, double width, double height, double radius}) nvBoxShadowShape({

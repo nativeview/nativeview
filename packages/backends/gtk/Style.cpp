@@ -465,14 +465,9 @@ void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
   bool shadows_changed = false;
   if (!resource_unchanged(view, node.visual.box_shadows, view.applied_box_shadows_res)) {
     view.applied_box_shadows_res = node.visual.box_shadows;
-    auto decoded = node.visual.box_shadows != 0u
-                       ? host::decode_box_shadows(scene_resource(node.visual.box_shadows, host::kBoxShadowsKind))
-                       : std::nullopt;
-    if (decoded) {
-      if (view.box_shadows != *decoded) { view.box_shadows = std::move(*decoded); shadows_changed = true; }
-    } else if (!view.box_shadows.empty()) {
-      view.box_shadows.clear(); shadows_changed = true;
-    }
+    shadows_changed = host::assign_box_shadows(
+        view.box_shadows, node.visual.box_shadows != 0u ? scene_resource(node.visual.box_shadows, host::kBoxShadowsKind)
+                                                        : std::span<const uint8_t>{});
   }
   const bool needs_font_settings = view.kind == WidgetKind::Label || view.kind == WidgetKind::NativeComponent;
   if (needs_font_settings) {

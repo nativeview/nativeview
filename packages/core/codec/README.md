@@ -67,6 +67,9 @@ r.finish().unwrap();
 - [`transport`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=transport) — Framework-agnostic [`ByteTransport`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=ByteTransport) trait and [`TransportError`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=TransportError).
 - [`FlatOpStreamDesc`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=FlatOpStreamDesc) & `flat_op_str` helpers — Schema descriptors and 4-byte-aligned word
   string codecs for flat `u32` operation streams.
+- [`FlatRecordDesc`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=FlatRecordDesc) — Schema descriptor of flat `u32` records that are read by field,
+  [`FlatRecordRules`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=FlatRecordRules), its validator resolved at compile time, and [`resource_uri_allowed`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=resource_uri_allowed), the
+  rule for URI strings in them.
 - [`json`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json) — Strict, bounded RFC 8259 JSON pull scanner ([`json::JsonScanner`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json%3A%3AJsonScanner)) and string
   escaper ([`json::push_string`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json%3A%3Apush_string)) for the small JSON text formats the engine reads and writes
   (Connect error bodies, manifests).

@@ -74,7 +74,7 @@ CGPathRef nv_create_surround_path(CGRect rect, CGFloat margin, CGPathRef _Nullab
 }
 
 CGFloat nv_shadow_margin(const nv::host::BoxShadow &s) {
-  const float sigma = std::max(0.0f, s.blur_radius) * nv::host::kBoxShadowSigmaPerBlur;
+  const float sigma = s.blur_radius * nv::host::kBoxShadowSigmaPerBlur;
   return static_cast<CGFloat>(3.0f * sigma + std::fabs(s.spread_radius) + std::fabs(s.offset_x) +
                               std::fabs(s.offset_y) + 2.0f);
 }
@@ -82,7 +82,7 @@ CGFloat nv_shadow_margin(const nv::host::BoxShadow &s) {
 void nv_apply_shadow_props(CALayer *l, const nv::host::BoxShadow &s, bool opaque_color) {
   l.shadowColor = color_from_rgba(opaque_color ? (s.color | 0xFF000000u) : s.color).CGColor;
   l.shadowOpacity = 1.0f;
-  l.shadowRadius = static_cast<CGFloat>(std::max(0.0f, s.blur_radius) * nv::host::kBoxShadowSigmaPerBlur);
+  l.shadowRadius = static_cast<CGFloat>(s.blur_radius * nv::host::kBoxShadowSigmaPerBlur);
   l.shadowOffset = CGSizeMake(static_cast<CGFloat>(s.offset_x), static_cast<CGFloat>(s.offset_y));
 }
 
