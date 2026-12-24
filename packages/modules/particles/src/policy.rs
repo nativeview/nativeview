@@ -28,7 +28,7 @@ nativeview_abi::nv_policy! {
         },
         PolicyConsumer {
             lang: PolicyLang::TypeScript,
-            path: "packages/modules/particles/ts/",
+            path: "packages/modules/particles/js/",
         },
     ];
     /// Flag bit enabling gentle stationary sparkle fade for reduced motion.
