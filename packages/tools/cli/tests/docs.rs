@@ -209,14 +209,25 @@ fn docs_build_skip_wasm_emits_one_page_per_sitemap_route_plus_search_index() {
     assert_eq!(emitted, sitemap_routes, "emitted index.html routes differ from sitemap routes");
     assert_eq!(count_files_with_ext(&out_dir, "html"), sitemap_routes.len() + 1);
 
-    // Routes: every custom route, and one `/docs/**` route per MDX source file.
+    // Routes: every custom route, one `/docs/**` route per MDX source file (of the site and next to
+    // the crates), and the generated API reference.
     for route in CUSTOM_ROUTES {
         assert!(sitemap_routes.contains(route), "missing custom route `/{route}`");
     }
     let docs_routes: Vec<_> =
         sitemap_routes.iter().filter(|r| !CUSTOM_ROUTES.contains(&r.as_str())).collect();
     assert!(docs_routes.iter().all(|r| *r == "docs" || r.starts_with("docs/")), "{docs_routes:?}");
-    assert_eq!(docs_routes.len(), count_files_with_ext(&repo_root().join("docs/content"), "mdx"));
+    let mut sources = count_files_with_ext(&repo_root().join("docs/content"), "mdx");
+    for crates in nativeview_mdx::COLOCATED_DOCS_ROOTS {
+        for entry in fs::read_dir(repo_root().join(crates)).expect("read crate root").flatten() {
+            let docs = entry.path().join("docs");
+            if docs.is_dir() {
+                sources += count_files_with_ext(&docs, "mdx");
+            }
+        }
+    }
+    assert!(sitemap_routes.contains("docs/api"), "missing the API reference");
+    assert_eq!(docs_routes.len(), sources + 1, "one route per MDX file, and the API reference");
 
     // `--skip-wasm` ships no WASM: no islands, no hydration bundle, no bootstrap script, and the
     // pre-redesign `examples/_runtime/` portal is gone.

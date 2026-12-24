@@ -154,7 +154,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
 
 async function main(): Promise<void> {
   const fsMod = (await import('node:fs' as string)) as {
-    readFileSync(path: string): Uint8Array;
+    readFileSync(path: URL): Uint8Array;
   };
   const wasmBytes = fsMod.readFileSync(new URL('./phase5_ext.wasm', import.meta.url));
   const host = new _nv.DirectWasmHost();

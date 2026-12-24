@@ -370,7 +370,10 @@ fn wasmtime_cwasm_disk_cache_roundtrips_and_recovers_from_corruption() {
     assert!(!app_hit.is_trapped());
 
     // Corrupt the cached .cwasm and verify automatic deletion + clean Tier-1 recovery + async repair.
+    // As a new file: `m_disk` still runs from a mapping of the old one, and truncating that in place
+    // is a bus error on Linux.
     clear_module_cache_for_test();
+    fs::remove_file(&cwasm_path).expect("remove cwasm");
     fs::write(&cwasm_path, b"corrupt-cwasm-payload").expect("write corrupt cwasm");
     let cfg2 = wasmtime_config(Some(cache_dir));
     let app2 = WasmGuestApp::load(&wasm, cfg2)

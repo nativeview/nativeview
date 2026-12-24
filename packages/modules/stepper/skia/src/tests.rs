@@ -110,6 +110,8 @@ fn stepper_skia_paints_ltr_rtl_boundary_dimming_zero_alloc_and_hit_tests() {
     assert_eq!(stepper_event_value(&val.get(0).unwrap()), Some((StepperEvent::Change, 6.0)));
     assert_eq!(stepper_event_value(&val.get(1).unwrap()), Some((StepperEvent::Commit, 6.0)));
 
+    // The first read of a table registers it, which grows a list of the process once.
+    nativeview_tables::tables::register_core_tables();
     let mut surf = CpuSkiaSurface::new_with_scale(94, 32, 1.0).expect("cpu surface");
     let mut buf = PixelBuffer::new(94, 32);
 
@@ -122,11 +124,11 @@ fn stepper_skia_paints_ltr_rtl_boundary_dimming_zero_alloc_and_hit_tests() {
     assert_eq!(allocs, 0);
 
     // Display::None child still paints (0 alloc).
-    let (drew_hid, traces) = nativeview_test_support::trace_allocs(|| {
+    let (drew_hid, allocs) = nativeview_test_support::count_allocs(|| {
         StepperSkiaSystem.paint(&store, with_hidden, &target)
     });
     assert!(drew_hid);
-    assert!(traces.is_empty(), "the first paint allocates: {}", traces[0]);
+    assert_eq!(allocs, 0);
 
     // Paint LTR & RTL with 0 alloc, verifying vertical plus stroke swaps sides.
     let has_green_vertical = |buf: &PixelBuffer, cx: u32| {
