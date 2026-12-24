@@ -7,13 +7,14 @@ use nativeview_reactive::devtools::MAX_FLUSH_TRACE_ENTRIES;
 use nativeview_reactive::{create_effect, flush, FlushMode, Memo, ReactiveRuntime, Signal};
 use nativeview_test_support::count_allocs;
 
-#[test]
-fn recorded_updates_allocate_nothing_from_the_second_flush_until_after_the_timeline_wrapped() {
+/// `effects` effects on one memo: from the second flush on nothing allocates, until after the
+/// timeline wrapped.
+fn recorded_updates_allocate_nothing(effects: usize) {
     let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
     rt.run(|| {
         let signal = Signal::new(0u64);
         let doubled = Memo::new(move || signal.get() * 2);
-        for _ in 0..4 {
+        for _ in 0..effects {
             create_effect(move || {
                 let _ = doubled.get();
             });
@@ -27,9 +28,19 @@ fn recorded_updates_allocate_nothing_from_the_second_flush_until_after_the_timel
                 flush();
             }
         });
-        assert_eq!(allocs, 0, "recording a flush must reuse the lists of the oldest entry");
+        assert_eq!(allocs, 0, "{effects} effects: recording a flush must reuse the lists it has");
     });
     let flushes = rt.devtools_graph_snapshot().flushes;
     assert_eq!(flushes.len(), MAX_FLUSH_TRACE_ENTRIES);
-    assert!(flushes.iter().all(|f| f.ran_effects.len() == 4 && f.triggered_by.len() == 1));
+    assert!(flushes.iter().all(|f| f.ran_effects.len() == effects && f.triggered_by.len() == 1));
+}
+
+#[test]
+fn a_few_effects() {
+    recorded_updates_allocate_nothing(4);
+}
+
+#[test]
+fn a_thousand_effects() {
+    recorded_updates_allocate_nothing(1_000);
 }
