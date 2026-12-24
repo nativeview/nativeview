@@ -37,7 +37,7 @@ pub unsafe fn borrow_rust_service_state<'a, T>(
     {
         return Err(NvModStatus::SchemaMismatch);
     }
-    // SAFETY: `host_ctx` is a live `Arc::into_raw::<T>` pointer kept alive by the caller's lease.
+    // SAFETY: `host_ctx` points into an `Arc<T>` kept alive by the caller's lease.
     Ok(unsafe { &*table.host_ctx.cast::<T>() })
 }
 

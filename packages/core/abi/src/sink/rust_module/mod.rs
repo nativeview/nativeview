@@ -14,6 +14,7 @@ mod tests;
 
 use core::ffi::c_void;
 use core::mem::size_of;
+use std::any::Any;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi_macros::NvAbi;
@@ -34,7 +35,7 @@ pub use dispatch::{
 pub use event::{rust_module_event_sink, set_rust_module_event_sink};
 
 /// Minimal C-ABI host ops table shared by every `impl = "rust"` runtime service:
-/// [`DirectOpsHeader`] at offset 0 followed by an opaque `Arc<T>` raw pointer (`host_ctx`) at
+/// [`DirectOpsHeader`] at offset 0 followed by an opaque pointer into an `Arc<T>` (`host_ctx`) at
 /// offset 24. Rust on both sides, so no binding is generated for it.
 #[repr(C)]
 #[derive(NvAbi)]
@@ -43,23 +44,16 @@ pub struct RustServiceOps {
     /// Standard Direct-FFI ops header (`abi_version`, `struct_size`, `interface_id`, `schema_hash`).
     #[nativeview_abi(offset = 0)]
     pub header: DirectOpsHeader,
-    /// Opaque `Arc::into_raw` pointer to the module's thread-safe `T: Send + Sync + 'static` state.
+    /// Opaque `Arc::as_ptr` pointer to the module's thread-safe `T: Send + Sync + 'static` state.
     #[nativeview_abi(offset = 24)]
     pub host_ctx: *mut c_void,
 }
 
-// SAFETY: `RustServiceOps` stores an immutable `DirectOpsHeader` and an `Arc::into_raw` pointer
+// SAFETY: `RustServiceOps` stores an immutable `DirectOpsHeader` and an `Arc::as_ptr` pointer
 // created exclusively from `Arc<T>` where `T: Send + Sync + 'static`.
 unsafe impl Send for RustServiceOps {}
 // SAFETY: Shared references never mutate `RustServiceOps`.
 unsafe impl Sync for RustServiceOps {}
-
-unsafe fn drop_arc_ctx<T: Send + Sync + 'static>(ctx: *mut c_void) {
-    if !ctx.is_null() {
-        // SAFETY: `ctx` was produced by `Arc::into_raw::<T>` inside `RustServiceHandle::new`.
-        unsafe { drop(Arc::from_raw(ctx.cast::<T>())) };
-    }
-}
 
 /// Owned handle pinning a [`RustServiceOps`] table for registration with `libnv_runtime` via
 /// `nv_runtime_register_host_ops` + `nv_runtime_register_wire_bridge`.
@@ -67,13 +61,14 @@ unsafe fn drop_arc_ctx<T: Send + Sync + 'static>(ctx: *mut c_void) {
 /// The caller must unregister the handle (draining all active host-ops leases) before dropping it.
 pub struct RustServiceHandle {
     ops: Box<RustServiceOps>,
-    drop_ctx: unsafe fn(*mut c_void),
+    /// Keeps what `ops.host_ctx` points to alive.
+    _state: Arc<dyn Any + Send + Sync>,
     interface_id: InterfaceId,
     schema_hash: u64,
     wire_bridge: NvDirectWireBridgeFn,
 }
 
-// SAFETY: `ops` is uniquely owned and `host_ctx` holds an `Arc<T>` with `T: Send + Sync`.
+// SAFETY: `ops` is uniquely owned and `host_ctx` points into `_state`, which is `Send + Sync`.
 unsafe impl Send for RustServiceHandle {}
 
 impl RustServiceHandle {
@@ -85,7 +80,7 @@ impl RustServiceHandle {
         state: Arc<T>,
         wire_bridge: NvDirectWireBridgeFn,
     ) -> Self {
-        let host_ctx = Arc::into_raw(state).cast_mut().cast::<c_void>();
+        let host_ctx = Arc::as_ptr(&state).cast_mut().cast::<c_void>();
         let ops = Box::new(RustServiceOps {
             header: DirectOpsHeader {
                 abi_version: NV_DIRECT_ABI_VERSION,
@@ -98,7 +93,7 @@ impl RustServiceHandle {
         });
         Self {
             ops,
-            drop_ctx: drop_arc_ctx::<T>,
+            _state: state,
             interface_id,
             schema_hash,
             wire_bridge,
@@ -224,16 +219,6 @@ impl RustServiceHandle {
             self.schema_hash,
             self.ops_ptr(),
         )
-    }
-}
-
-impl Drop for RustServiceHandle {
-    fn drop(&mut self) {
-        let ctx = self.ops.host_ctx;
-        self.ops.host_ctx = core::ptr::null_mut();
-        // SAFETY: `ctx` came from `Arc::into_raw::<T>` in `Self::new`, and callers drain leases
-        // via unregister before dropping `self`.
-        unsafe { (self.drop_ctx)(ctx) };
     }
 }
 
