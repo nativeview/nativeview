@@ -551,10 +551,14 @@ pub mod kind {
         NAMES[k as usize]
     }
 
+    /// The C spelling.
     pub fn c(k: &FieldKind) -> &'static str { row(*k).1 }
+    /// The Swift spelling.
     pub fn swift(k: &FieldKind) -> &'static str { row(*k).2 }
+    /// The Java spelling.
     pub fn java(k: &FieldKind) -> &'static str { row(*k).4 }
 
+    /// The Dart spelling.
     pub fn dart(k: &FieldKind) -> &'static str {
         match k {
             FieldKind::Bool => "boolean",
@@ -562,6 +566,7 @@ pub mod kind {
         }
     }
 
+    /// The TypeScript spelling.
     pub fn ts(k: &FieldKind) -> &'static str { row(*k).3 }
 
     #[cfg(test)]
@@ -595,9 +600,13 @@ pub mod opt {
         NAMES[o as usize]
     }
 
+    /// The C spelling.
     pub fn c(o: &OptEncoding) -> &'static str { row(*o).1 }
+    /// The Swift spelling.
     pub fn swift(o: &OptEncoding) -> &'static str { row(*o).2 }
+    /// The Java spelling.
     pub fn java(o: &OptEncoding) -> &'static str { row(*o).4 }
+    /// The TypeScript spelling.
     pub fn ts(o: &OptEncoding) -> &'static str { row(*o).3 }
 
     #[cfg(test)]

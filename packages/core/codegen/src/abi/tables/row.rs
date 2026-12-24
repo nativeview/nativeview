@@ -73,6 +73,7 @@ pub fn c_ident(name: &str) -> String {
 // Swift
 // ---------------------------------------------------------------------------
 
+/// The Swift type of a field in the table's row type.
 pub fn swift_type(f: &FieldModel<'_>) -> &'static str {
     match (f.desc.kind, f.is_optional()) {
         (FieldKind::U32 | FieldKind::Enum | FieldKind::Resource | FieldKind::Node, false) => "UInt32",
@@ -96,6 +97,7 @@ pub fn swift_type(f: &FieldModel<'_>) -> &'static str {
     }
 }
 
+/// The Swift reader method that decodes a field.
 pub fn swift_method(f: &FieldModel<'_>) -> &'static str {
     match f.desc.kind {
         FieldKind::U32 => "u32",
@@ -115,6 +117,7 @@ pub fn swift_method(f: &FieldModel<'_>) -> &'static str {
     }
 }
 
+/// Displays a field's default value as a Swift literal.
 #[derive(Clone, Copy)]
 pub struct SwiftDefault(DefaultVal);
 
@@ -137,6 +140,7 @@ impl fmt::Display for SwiftDefault {
     }
 }
 
+/// The Swift literal of a field's default value.
 pub fn swift_default(f: &FieldModel<'_>) -> SwiftDefault {
     SwiftDefault(f.default)
 }
@@ -169,6 +173,7 @@ fn write_f64_swift(f: &mut fmt::Formatter<'_>, v: f64) -> fmt::Result {
 // Java
 // ---------------------------------------------------------------------------
 
+/// The Java type of a field in the table's row type.
 pub fn java_type(f: &FieldModel<'_>) -> &'static str {
     match (f.desc.kind, f.is_optional()) {
         (
@@ -203,6 +208,7 @@ pub fn java_type(f: &FieldModel<'_>) -> &'static str {
     }
 }
 
+/// The Java reader method that decodes a field.
 pub fn java_method(f: &FieldModel<'_>) -> &'static str {
     match f.desc.kind {
         FieldKind::U32 | FieldKind::Enum | FieldKind::Resource | FieldKind::Node => "u32",
@@ -219,6 +225,7 @@ pub fn java_method(f: &FieldModel<'_>) -> &'static str {
     }
 }
 
+/// Displays a field's default value as a Java literal.
 #[derive(Clone, Copy)]
 pub struct JavaDefault(DefaultVal);
 
@@ -263,6 +270,7 @@ impl fmt::Display for JavaDefault {
     }
 }
 
+/// The Java literal of a field's default value.
 pub fn java_default(f: &FieldModel<'_>) -> JavaDefault {
     JavaDefault(f.default)
 }
@@ -271,6 +279,7 @@ pub fn java_default(f: &FieldModel<'_>) -> JavaDefault {
 // Dart
 // ---------------------------------------------------------------------------
 
+/// The Dart type of a field in the table's row type.
 pub fn dart_type(f: &FieldModel<'_>) -> &'static str {
     match (f.desc.kind, f.is_optional()) {
         (
@@ -298,6 +307,7 @@ pub fn dart_type(f: &FieldModel<'_>) -> &'static str {
     }
 }
 
+/// The Dart reader method that decodes a field.
 pub fn dart_method(f: &FieldModel<'_>) -> &'static str {
     match (f.desc.kind, f.is_optional()) {
         (FieldKind::U32, false) => "u32",
@@ -368,6 +378,7 @@ fn write_f32_dart(f: &mut fmt::Formatter<'_>, v: f32) -> fmt::Result {
     }
 }
 
+/// Displays a field's default value as a Dart literal.
 #[derive(Clone, Copy)]
 pub struct DartDefault(DefaultVal);
 
@@ -427,6 +438,7 @@ impl fmt::Display for DartDefault {
     }
 }
 
+/// The Dart literal of a field's default value.
 pub fn dart_default(f: &FieldModel<'_>) -> DartDefault {
     DartDefault(f.default)
 }
@@ -435,6 +447,7 @@ pub fn dart_default(f: &FieldModel<'_>) -> DartDefault {
 // TypeScript
 // ---------------------------------------------------------------------------
 
+/// The TypeScript type of a field in the table's row type.
 pub fn ts_type(f: &FieldModel<'_>) -> &'static str {
     match (f.desc.kind, f.is_optional()) {
         (
@@ -470,6 +483,7 @@ pub fn ts_type(f: &FieldModel<'_>) -> &'static str {
     }
 }
 
+/// The TypeScript reader method that decodes a field.
 pub fn ts_method(f: &FieldModel<'_>) -> &'static str {
     match (f.desc.kind, f.is_optional()) {
         (FieldKind::U32, false) => "u32",
@@ -503,6 +517,7 @@ pub fn ts_method(f: &FieldModel<'_>) -> &'static str {
 // C / C++
 // ---------------------------------------------------------------------------
 
+/// The C type of a field in the table's row type.
 pub fn c_type(f: &FieldModel<'_>) -> &'static str {
     match f.desc.kind {
         FieldKind::U32
@@ -522,6 +537,7 @@ pub fn c_type(f: &FieldModel<'_>) -> &'static str {
     }
 }
 
+/// The C++ reader method that decodes a field.
 pub fn cpp_method(f: &FieldModel<'_>) -> &'static str {
     match f.desc.kind {
         FieldKind::U32
@@ -541,6 +557,7 @@ pub fn cpp_method(f: &FieldModel<'_>) -> &'static str {
     }
 }
 
+/// Displays a field's default value as a C literal.
 #[derive(Clone, Copy)]
 pub struct CDefault {
     kind: FieldKind,
@@ -606,14 +623,17 @@ impl fmt::Display for CDefault {
     }
 }
 
+/// The C literal of a field's default value.
 pub fn c_default(f: &FieldModel<'_>) -> CDefault {
     CDefault { kind: f.desc.kind, val: f.default }
 }
 
+/// Whether a field has a default value, as a C literal.
 pub fn c_has_default(f: &FieldModel<'_>) -> &'static str {
     if matches!(f.default, DefaultVal::None) { "false" } else { "true" }
 }
 
+/// The byte offset of a string default in the table's default text.
 pub fn c_str_offset(f: &FieldModel<'_>) -> u32 {
     match f.default {
         DefaultVal::Str(off, _) => off,
@@ -621,6 +641,7 @@ pub fn c_str_offset(f: &FieldModel<'_>) -> u32 {
     }
 }
 
+/// The byte length of a string default.
 pub fn c_str_len(f: &FieldModel<'_>) -> u32 {
     match f.default {
         DefaultVal::Str(_, len) => len,
