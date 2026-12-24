@@ -66,6 +66,10 @@ const fn assert_field(f: &FlatRecordField) {
         return;
     };
     assert!(min <= max, "a range is not empty");
+    assert!(
+        matches!(f.ty, FlatOpFieldType::U32 | FlatOpFieldType::F32(_)),
+        "only U32 and F32 fields have a range"
+    );
     match f.ty {
         FlatOpFieldType::U32 => {
             assert!(matches!(outside, OutOfRange::Reject), "only F32 fields can be clamped");
@@ -83,7 +87,7 @@ const fn assert_field(f: &FlatRecordField) {
                 "a range keeps to its constraint"
             );
         }
-        _ => panic!("only U32 and F32 fields have a range"),
+        _ => {}
     }
 }
 
@@ -110,8 +114,9 @@ impl Checks {
                 out.ordered = match rule {
                     Rule::Float { lo, hi } => Some((at, lo, hi)),
                     Rule::Finite => Some((at, f32::MIN, f32::MAX)),
-                    Rule::Any | Rule::Word { .. } => panic!("an ordered field is an F32"),
+                    Rule::Any | Rule::Word { .. } => None,
                 };
+                assert!(out.ordered.is_some(), "an ordered field is an F32");
             } else if !matches!(rule, Rule::Any) {
                 assert!(used < FLAT_RECORD_MAX_SLOTS, "too many checked fields");
                 out.slots[used] = Check { at, words, rule };

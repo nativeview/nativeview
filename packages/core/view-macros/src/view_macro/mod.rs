@@ -361,13 +361,12 @@ fn lower_text_element(
         && lowered_pos.iter().all(|(a, _)| a.is_empty());
 
     if can_witness {
-        if lowered_pos.is_empty() {
+        let Some((_, val)) = lowered_pos.into_iter().next() else {
             let applied = apply_named_args(quote! { #view::Text("") }, named_args)?;
             return Ok(quote! {
                 #view::__macro_support::tag_static(#applied, #view::__macro_support::StaticTrue)
             });
-        }
-        let (_, val) = lowered_pos.into_iter().next().unwrap();
+        };
         let applied = apply_named_args(quote! { __nv_el }, named_args)?;
         return Ok(quote! {
             {

@@ -610,11 +610,7 @@ fn stream_has_reactive_ident(ts: TokenStream) -> bool {
                     return true;
                 }
             }
-            proc_macro2::TokenTree::Group(g) => {
-                if stream_has_reactive_ident(g.stream()) {
-                    return true;
-                }
-            }
+            proc_macro2::TokenTree::Group(g) if stream_has_reactive_ident(g.stream()) => return true,
             _ => {}
         }
     }

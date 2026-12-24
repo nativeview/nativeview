@@ -317,8 +317,8 @@ pub(crate) fn try_lower_block_template(
 
     // No static ops at all:
     // - 1 child: return that child expression directly (zero extra ViewFn wrapper).
-    if is_single {
-        return Ok(Some(builder.slots.into_iter().next().unwrap()));
+    if is_single && builder.slots.len() == 1 && let Some(only) = builder.slots.pop() {
+        return Ok(Some(only));
     }
 
     // - 2+ dynamic children: emit direct ViewFn mounting each child without Vec<AnyView> boxing!
@@ -380,8 +380,8 @@ pub(crate) fn lower_children_direct(
     if builder.has_static_op {
         return Ok(builder.finish());
     }
-    if builder.slots.len() == 1 {
-        return Ok(builder.slots.into_iter().next().unwrap());
+    if builder.slots.len() == 1 && let Some(only) = builder.slots.pop() {
+        return Ok(only);
     }
     let view = &flat.view_root;
     let mut bindings = Vec::with_capacity(builder.slots.len());
