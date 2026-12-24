@@ -29,6 +29,7 @@ if(NOT TARGET nv_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Transform.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/DockedSheet.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/ZoomTransition.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/component/Frame0Cache.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+Dispatch.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+MemoryPressure.mm"

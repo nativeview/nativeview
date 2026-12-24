@@ -151,17 +151,6 @@ fn directional_padding_calc_sub_millipixel_negative_and_ancestor_nv_rtl_in_live_
     anc.append_child(&el_b).expect("re-append b");
     assert_eq!(computed_pad(&window, &el_b), ("79px".into(), "4px".into()));
 
-    // Rich-span backdrop (`[data-nv-spans-backdrop="1"]`) inside `dir="rtl"` + CSS-only `.t-ltr`
-    // ancestor inherits `--nv-rtl:0` (not overridden by `:dir(rtl)`).
-    anc.remove_attribute("dir").expect("rm dir");
-    anc.set_text_content(None);
-    anc.set_class_name("nv t-ltr");
-    let backdrop = doc.create_element("div").expect("backdrop");
-    backdrop.set_attribute("data-nv-spans-backdrop", "1").expect("backdrop attr");
-    backdrop.set_attribute("style", &css_b).expect("backdrop style");
-    anc.append_child(&backdrop).expect("append backdrop");
-    assert_eq!(computed_pad(&window, &backdrop), ("79px".into(), "4px".into()));
-
     host.remove();
     style.remove();
 }

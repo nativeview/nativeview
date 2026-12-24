@@ -12,17 +12,18 @@ mod window;
 use std::path::PathBuf;
 
 use services::SkiaHostServices;
-use nativeview_abi::{ColorRgba, ColorScheme};
+use nativeview_abi::{ColorRgba, ColorScheme, NvValue, NvValueRef};
 use nativeview_backend_skia::gpu::GpuBackendKind;
 use nativeview_backend_skia_desktop::{
-    detect_macos_bundle, fast_launch_now_ns, parse_presence_str, prestart_fast_launch,
+    detect_macos_bundle, detect_os_color_scheme, fast_launch_now_ns, launch_display_scale, parse_presence_str, prestart_fast_launch,
     render_headless_screenshot_with_bridge, render_paired_headless_screenshot_with_bridge,
     run_desktop_preview_with_bridge, run_paired_desktop_preview_with_bridge, BundleDefaults,
     DesktopPreviewOptions, LayoutEngineChoice, PairConnectConfig, DEFAULT_WS_URL,
 };
-use nativeview_engine::LaunchProps;
+use nativeview_engine::{launch_props_hash, AppBuildId, Frame0Cache, Frame0Environment, LaunchProps, Viewport};
 use nativeview_inspector_skia::InspectorFlags;
 use nativeview_linking::NativeLinking;
+use nativeview_system_env::{NativeSystemEnv, SystemEnvService, TextDirection};
 use nativeview_wire::NvWireTransportKind;
 
 #[derive(Debug, PartialEq)]
@@ -35,6 +36,7 @@ enum LaunchTarget {
 struct CliConfig {
     target: LaunchTarget,
     options: DesktopPreviewOptions,
+    frame0_path: Option<PathBuf>,
     screenshot_path: Option<PathBuf>,
     launch_urls: Vec<String>,
 }
@@ -118,6 +120,7 @@ where
         ws_url: Some(DEFAULT_WS_URL.to_string()),
         ..Default::default()
     };
+    let mut frame0_path: Option<PathBuf> = None;
     let mut screenshot_path: Option<PathBuf> = None;
     let mut launch_urls: Vec<String> = Vec::new();
     let mut launch = LaunchProps::default();
@@ -143,7 +146,7 @@ where
                 explicit_ws = true;
             }
             "--no-ws" => { options.ws_url = None; explicit_ws = true; }
-            "--frame0" => options.frame0_path = Some(PathBuf::from(iter.next().ok_or("--frame0 requires a file path argument")?)),
+            "--frame0" => frame0_path = Some(PathBuf::from(iter.next().ok_or("--frame0 requires a file path argument")?)),
             "--screenshot" => screenshot_path = Some(PathBuf::from(iter.next().ok_or("--screenshot requires an output PNG or PPM path")?)),
             "--width" => { options.width = parse_pos_f32(&mut iter, "--width")?; explicit_w = true; }
             "--height" => { options.height = parse_pos_f32(&mut iter, "--height")?; explicit_h = true; }
@@ -202,7 +205,30 @@ where
         return Err("missing <dylib_path> or --pair-connect <host:port> argument".to_string());
     };
 
-    Ok(Some(CliConfig { target, options, screenshot_path, launch_urls }))
+    Ok(Some(CliConfig { target, options, frame0_path, screenshot_path, launch_urls }))
+}
+
+/// The `--frame0` cache of `dylib` in the environment this process starts in, on a display of
+/// `scale` (`None` when the build cannot be identified).
+fn frame0_cache(path: PathBuf, dylib: &std::path::Path, options: &DesktopPreviewOptions, scale: f32) -> Option<Frame0Cache> {
+    let env = SystemEnvService::new(std::sync::Arc::new(NativeSystemEnv::new()));
+    let theme = env.theme_snapshot().unwrap_or_default();
+    let locale = env.get_locale().unwrap_or_default();
+    let props: Vec<_> = options.initial_props.iter().map(|(k, v)| (k.as_str(), NvValue::from_str(v))).collect();
+    // SAFETY: every value borrows a string of `options`, which outlives the call.
+    let props = launch_props_hash(props.iter().map(|(k, v)| (*k, unsafe { NvValueRef::from_raw(v) }))).ok()?;
+    Some(Frame0Cache {
+        path,
+        environment: Frame0Environment {
+            app_build_id: AppBuildId::of_binary(dylib, "").ok()?,
+            viewport: Viewport { width: options.width, height: options.height, scale_factor: scale },
+            text_scale: theme.font_scale(),
+            color_scheme: Some(options.initial_color_scheme.unwrap_or_else(detect_os_color_scheme)),
+            right_to_left: locale.text_direction == TextDirection::Rtl,
+            locale: locale.tag,
+            launch_props_hash: props,
+        },
+    })
 }
 
 fn target_linking_channel(target: &LaunchTarget) -> String {
@@ -236,6 +262,16 @@ fn main() {
         config.options.initial_color_scheme = Some(scheme);
         config.options.clear_color = clear_color_for(scheme);
     }
+    if let (Some(path), LaunchTarget::LocalDylib(dylib)) = (config.frame0_path, &config.target) {
+        // A screenshot renders at `--scale`; a window at the scale of its display.
+        let scale = config
+            .screenshot_path
+            .is_none()
+            .then(launch_display_scale)
+            .flatten()
+            .unwrap_or(config.options.scale_factor);
+        config.options.frame0_cache = frame0_cache(path, dylib, &config.options, scale);
+    }
     let channel = target_linking_channel(&config.target);
     if config.screenshot_path.is_none() && NativeLinking::try_forward_all_to_running_instance(Some(&channel), &config.launch_urls) { return; }
     let _fast_launch_guard = config
@@ -267,6 +303,28 @@ mod tests {
     }
 
     #[test]
+    fn frame0_cache_follows_launch_options_and_build() {
+        let dylib = std::env::temp_dir().join(format!("nv_skia_frame0_{}.dylib", std::process::id()));
+        std::fs::write(&dylib, b"app").unwrap();
+        let meta = |options: &DesktopPreviewOptions| {
+            frame0_cache(PathBuf::from("f0"), &dylib, options, 2.0).expect("a readable build").environment.meta()
+        };
+        let base = DesktopPreviewOptions { initial_color_scheme: Some(ColorScheme::Light), ..Default::default() };
+        assert_eq!(meta(&base), meta(&base.clone()));
+        for other in [
+            DesktopPreviewOptions { width: 900.0, ..base.clone() },
+            DesktopPreviewOptions { initial_color_scheme: Some(ColorScheme::Dark), ..base.clone() },
+            DesktopPreviewOptions { initial_props: vec![("demo".into(), "x".into())], ..base.clone() },
+        ] {
+            assert_ne!(meta(&other), meta(&base));
+        }
+        let at = |scale| frame0_cache(PathBuf::from("f0"), &dylib, &base, scale).unwrap().environment.meta();
+        assert_ne!(at(1.0), at(2.0), "another display");
+        std::fs::remove_file(&dylib).unwrap();
+        assert!(frame0_cache(PathBuf::from("f0"), &dylib, &base, 2.0).is_none(), "no build, no cache");
+    }
+
+    #[test]
     fn parses_positional_dylib_and_all_flags() {
         let cfg = parse_args(s(&[
             "target/debug/libapp.dylib",
@@ -285,7 +343,7 @@ mod tests {
 
         assert_eq!(cfg.target, LaunchTarget::LocalDylib(PathBuf::from("target/debug/libapp.dylib")));
         assert_eq!(cfg.options.ws_url.as_deref(), Some("ws://127.0.0.1:9000"));
-        assert_eq!(cfg.options.frame0_path, Some(PathBuf::from("/tmp/frame0.nv02")));
+        assert_eq!(cfg.frame0_path, Some(PathBuf::from("/tmp/frame0.nv02")));
         assert_eq!(cfg.screenshot_path, Some(PathBuf::from("/tmp/out.ppm")));
         assert_eq!(cfg.options.width, 960.0);
         assert_eq!(cfg.options.height, 640.0);

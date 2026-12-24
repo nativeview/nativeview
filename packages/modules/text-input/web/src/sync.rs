@@ -378,12 +378,13 @@ pub fn web_composition_update(
     );
 }
 
-/// Ends a composition on `compositionend`: emits `CompositionEnd` and, unless a deferred
-/// application value reset takes effect on cancellation, one `Change` carrying the
-/// post-composition value and selection atomically (so the runtime runs `on_selection_change`,
-/// gated by its listener bit, before `on_change`).
+/// Ends a composition on `compositionend`: emits `CompositionEnd` and, when the text is another
+/// one than before, one `Change` carrying the post-composition value and selection atomically (so
+/// the runtime runs `on_selection_change`, gated by its listener bit, before `on_change`).
 ///
-/// A composition that left the value unchanged was cancelled: any controlled value and selection
+/// A composition that left the value unchanged was cancelled, or never wrote anything: keyboards
+/// on Android begin one as soon as the caret stands in a word. It reports at most that the caret
+/// moved, and any controlled value and selection
 /// deferred while composing are returned in [`CompositionEndReplay`] for the caller to write into
 /// the DOM control. One that committed text records the user edit and consumes the deferred
 /// selection request instead.
@@ -410,14 +411,20 @@ pub fn web_composition_end(
         TextInputEvent::CompositionEnd,
         committed,
     );
-    if replay_value.is_none() {
-        match replay_selection.or(live_selection) {
-            Some(sel) => {
-                tracker.record_selection(node_id, sel);
-                out.push_text_change_with_selection(surface_id, node_id, timestamp, full_value, sel);
-            }
-            None => out.push_text_change(surface_id, node_id, timestamp, full_value),
+    match live_selection {
+        Some(sel) if committed_text => {
+            tracker.record_selection(node_id, sel);
+            out.push_text_change_with_selection(surface_id, node_id, timestamp, full_value, sel);
         }
+        None if committed_text => out.push_text_change(surface_id, node_id, timestamp, full_value),
+        // The app asked for this value or selection itself.
+        _ if replay_value.is_some() || replay_selection.is_some() => {}
+        Some(sel) => {
+            if let Some(sel) = tracker.on_selection_event(node_id, sel, false) {
+                out.push_selection_change(surface_id, node_id, timestamp, sel);
+            }
+        }
+        None => {}
     }
     CompositionEndReplay {
         value: replay_value,

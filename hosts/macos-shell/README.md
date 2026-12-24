@@ -16,7 +16,7 @@ shared `packages/backends/apple` backend (`nv::backend_apple`) realizes its zero
    close vetoes, cascading close (wired to `AppleAppSceneHost` via `<nv/os_modules/apple_app_scene_wiring.hpp>`).
 3. **Runnable desktop host (`main.mm`)**: `--dylib <path>` (Tier-2 reload keeps state), the built-in
    demo app (`packages/backends/apple/include/nv/apple/demo_app.hpp`), and `--pair-connect <nv://pair?...> [--pair-token]`.
-   Persisted instant boot waits on runtime-owned `Frame0File` / `StateFile` slots (BACKLOG).
+   An `.app` bundle, or `--frame0 <path>`, shows the first frame cached by the last run before the app is loaded.
 
 ## Build & Test
 

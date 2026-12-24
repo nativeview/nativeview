@@ -358,15 +358,15 @@ final class RuntimeSession {
   }
 
   /// Atomically persists the active scene as a Frame-0 `frame0.nv02` file (`false` when empty).
-  bool saveFrame0File(String path, {int appBuildId = 0, int envHash = 0}) =>
+  bool saveFrame0File(String path, {required int appBuildId, required int envHash}) =>
       _found(api.saveFrame0File(_live, _utf8Args(path).$1, appBuildId, envHash), 'save_frame0_file');
 
   /// Validates and boots a persisted `frame0.nv02` file (`false` on missing, corrupt, or mismatch).
-  bool bootFrame0File(String path, {int appBuildId = 0, int envHash = 0}) =>
+  bool bootFrame0File(String path, {required int appBuildId, required int envHash}) =>
       _found(api.bootFrame0File(_live, _utf8Args(path).$1, appBuildId, envHash), 'boot_frame0_file');
 
   /// Validates and boots an in-memory `frame0.nv02` envelope buffer (`false` on corrupt/mismatch).
-  bool bootFrame0Bytes(Uint8List envelope, {int appBuildId = 0, int envHash = 0}) =>
+  bool bootFrame0Bytes(Uint8List envelope, {required int appBuildId, required int envHash}) =>
       _found(api.bootFrame0Bytes(_live, _borrow(envelope), appBuildId, envHash), 'boot_frame0_bytes');
 
   bool _found(int status, String what) {

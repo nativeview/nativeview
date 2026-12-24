@@ -4,13 +4,11 @@
 #import <nv/apple/value_bridge.h>
 
 #include <nv/host/runtime_session.hpp>
-#include <nv/host/xxh64.hpp>
+#include <nv/system_env/apple/host.h>
 
-#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstring>
-#include <sys/stat.h>
 
 extern "C" int32_t nv_runtime_register_wire_bridge(
     NvInterfaceId interface_id, uint64_t schema_hash, NvDirectWireBridgeFn bridge_fn);
@@ -128,9 +126,7 @@ void apply_bundle_defaults(nv::host::LaunchOptions &opts, NSDictionary<NSString 
 #endif
       ;
   if (opts.frame0_path.empty() && opts.pair_uri.empty() && opts.screenshot_path.empty() && hasBundledApp) {
-    if (NSString *f0 = default_bundle_frame0_path(info, hasBundledApp)) {
-      opts.frame0_path = f0.UTF8String ?: "";
-    }
+    if (NSString *f0 = nv::apple::default_frame0_path(dict_str(@"CFBundleIdentifier"))) opts.frame0_path = f0.UTF8String ?: "";
   }
 }
 
@@ -141,78 +137,6 @@ void apply_main_bundle_defaults(nv::host::LaunchOptions &opts, NSString * __stro
   apply_bundle_defaults(opts, bundle.infoDictionary, bundle.privateFrameworksPath, isAppBundle, out_title);
 }
 
-NSString *default_bundle_frame0_path(NSDictionary<NSString *, id> *bundle_info,
-                                     bool has_bundled_app) noexcept {
-  if (!has_bundled_app || ![bundle_info isKindOfClass:[NSDictionary class]]) return nil;
-  id rawId = bundle_info[@"CFBundleIdentifier"];
-  if (![rawId isKindOfClass:[NSString class]] || ((NSString *)rawId).length == 0u) return nil;
-  @autoreleasepool {
-    NSString *cachesDir =
-        NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
-    if (cachesDir.length == 0u) return nil;
-    NSString *appDir = [cachesDir stringByAppendingPathComponent:(NSString *)rawId];
-    return [appDir stringByAppendingPathComponent:@"frame0.nv02"];
-  }
-}
-
-uint64_t compute_frame0_build_id(NSString *dylib_path,
-                                 NSDictionary<NSString *, id> *bundle_info,
-                                 NSString *executable_path) noexcept {
-  @autoreleasepool {
-    nv::host::Xxh64Hasher h(0x4E5646304255494CULL);
-    NSString *binPath = dylib_path.length > 0u ? dylib_path : executable_path;
-    if (binPath.length > 0u) {
-      if (const char *utf8 = binPath.UTF8String; utf8 != nullptr) {
-        h.update(utf8);
-        struct stat st{};
-        if (::stat(utf8, &st) == 0) {
-          h.update_u64(static_cast<uint64_t>(st.st_size));
-          h.update_u64(static_cast<uint64_t>(st.st_mtimespec.tv_sec));
-          h.update_u64(static_cast<uint64_t>(st.st_mtimespec.tv_nsec));
-        }
-      }
-    }
-    if ([bundle_info isKindOfClass:[NSDictionary class]]) {
-      for (NSString *key in @[ @"CFBundleIdentifier", @"CFBundleShortVersionString", @"CFBundleVersion" ]) {
-        id val = bundle_info[key];
-        if ([val isKindOfClass:[NSString class]]) {
-          if (const char *u = ((NSString *)val).UTF8String; u != nullptr) h.update(u);
-        }
-        h.update_u32(0x1Fu);
-      }
-    }
-    return h.digest();
-  }
-}
-
-uint64_t compute_frame0_env_hash(BOOL dark_mode,
-                                 CGFloat display_scale,
-                                 NSDictionary<NSString *, id> *launch_props) noexcept {
-  @autoreleasepool {
-    nv::host::Xxh64Hasher h(0x4E564630454E5631ULL);
-    h.update_u32(dark_mode ? 2u : 1u);
-    const double raw = static_cast<double>(display_scale);
-    const double clamped = std::isfinite(raw) ? std::clamp(raw, 0.25, 8.0) : 2.0;
-    h.update_u32(static_cast<uint32_t>(std::lround(clamped * 100.0)));
-    if (launch_props.count > 0u) {
-      NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:launch_props.count];
-      for (id k in launch_props) {
-        if ([k isKindOfClass:[NSString class]]) [keys addObject:(NSString *)k];
-      }
-      [keys sortUsingSelector:@selector(compare:)];
-      for (NSString *k in keys) {
-        if (const char *ku = k.UTF8String; ku != nullptr) h.update(ku);
-        h.update_u32(0x1Eu);
-        id v = launch_props[k];
-        NSString *vs = [v isKindOfClass:[NSString class]] ? (NSString *)v : [v description];
-        if (const char *vu = vs.UTF8String; vu != nullptr) h.update(vu);
-        h.update_u32(0x1Fu);
-      }
-    }
-    return h.digest();
-  }
-}
-
 BOOL appearance_is_dark(NSAppearance *appearance) noexcept {
   NSAppearance *eff = appearance ?: NSApp.effectiveAppearance;
   if (eff == nil) return NO;
@@ -221,16 +145,22 @@ BOOL appearance_is_dark(NSAppearance *appearance) noexcept {
   return [best isEqualToString:NSAppearanceNameDarkAqua];
 }
 
-BOOL ensure_parent_directory(NSString *file_path) noexcept {
-  if (file_path.length == 0u) return NO;
-  @autoreleasepool {
-    NSString *dir = [file_path stringByDeletingLastPathComponent];
-    if (dir.length == 0u) return YES;
-    return [[NSFileManager defaultManager] createDirectoryAtPath:dir
-                                     withIntermediateDirectories:YES
-                                                      attributes:nil
-                                                           error:nil];
+nv::apple::Frame0Look first_window_look(CGSize size, CGFloat scale, bool dark) noexcept {
+  bool rtl = false;
+  if (NSApp != nil) {
+    rtl = NSApp.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft;
+  } else {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *localization = NSBundle.mainBundle.preferredLocalizations.firstObject ?: @"en";
+    rtl = ([defaults boolForKey:@"AppleTextDirection"] &&
+           [defaults boolForKey:@"NSForceRightToLeftWritingDirection"]) ||
+          [NSLocale characterDirectionForLanguage:localization] == NSLocaleLanguageDirectionRightToLeft;
   }
+  return {.size = size,
+          .scale = scale,
+          .text_scale = nv::system_env::apple::text_scale_x1000() / 1000.0,
+          .dark = dark,
+          .right_to_left = rtl};
 }
 
 static NSError *make_runtime_attach_error(const NvRuntimeApi *api, NSString *what, NvRuntimeStatus status) {

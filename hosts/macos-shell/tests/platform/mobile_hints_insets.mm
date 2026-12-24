@@ -1,123 +1,85 @@
+// The pure half of the UIKit keyboard observer, on macOS: which keyboards are docked, how much of a
+// view one covers, and that a window record is delivered once.
 #import <nv/apple/keyboard_observer.h>
-#import <nv/macos_shell/component_view.h>
+#import <nv/macos_shell/testing/harness.hpp>
 
-#include <nv/generated/nv_abi.generated.h>
-#include <nv/generated/nv_tables.generated.h>
-
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <limits>
 
 namespace {
 
-int g_failures = 0;
+using nv::apple::keyboard_insets;
+using nv::apple::keyboard_is_docked;
 
-void expect_true(bool cond, const char *expr, int line) {
-  if (!cond) {
-    std::fprintf(stderr, "FAIL line %d: %s\n", line, expr);
-    ++g_failures;
+constexpr uint16_t kShown = NV_KEYBOARD_INSET_FLAG_VISIBLE | NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS;
+constexpr uint16_t kHidden = NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS;
+const CGRect kPhone = CGRectMake(0, 0, 390, 844);
+const CGRect kPad = CGRectMake(0, 0, 1024, 768);
+
+void test_docked_keyboards() {
+  CHECK(keyboard_is_docked(CGRectMake(0, 508, 390, 336), kPhone));
+  // Rotated phone, and iPad next to another app: the frame is the screen's, not the app's.
+  CHECK(keyboard_is_docked(CGRectMake(0, 200, 844, 190), CGRectMake(0, 0, 844, 390)));
+  CHECK(keyboard_is_docked(CGRectMake(0, 424, 1024, 344), kPad));
+  // The shortcut bar an external keyboard leaves on screen.
+  CHECK(keyboard_is_docked(CGRectMake(0, 713, 1024, 55), kPad));
+  // Floating, also when dragged to the bottom edge; split; undocked at full width.
+  CHECK(!keyboard_is_docked(CGRectMake(600, 320, 320, 260), kPad));
+  CHECK(!keyboard_is_docked(CGRectMake(680, 508, 320, 260), kPad));
+  CHECK(!keyboard_is_docked(CGRectMake(0, 300, 1024, 260), kPad));
+  // Sliding out: the end frame lies below the screen, so it is docked and covers nothing.
+  CHECK(keyboard_is_docked(CGRectMake(0, 844, 390, 336), kPhone));
+}
+
+void check_insets(const NvKeyboardInsets &got, float height, uint16_t ms, uint16_t flags, int line) {
+  if (std::fabs(got.height - height) < 0.001f && got.animation_duration_ms == ms && got.flags == flags) return;
+  std::fprintf(stderr, "line %d: got %.3f pt, %u ms, flags %u\n", line, static_cast<double>(got.height),
+               got.animation_duration_ms, got.flags);
+  ++g_failures;
+}
+#define CHECK_INSETS(got, height, ms, flags) check_insets((got), (height), (ms), (flags), __LINE__)
+
+void test_covered_height() {
+  CHECK_INSETS(keyboard_insets(kPhone, CGRectMake(0, 508, 390, 336), 0.25), 336.0f, 250, kShown);
+  CHECK_INSETS(keyboard_insets(CGRectMake(0, 0, 844, 390), CGRectMake(0, 200, 844, 190), 0.25), 190.0f, 250, kShown);
+  // Hidden, and slid out below the view.
+  CHECK_INSETS(keyboard_insets(kPhone, CGRectNull, 0.25), 0.0f, 250, kHidden);
+  CHECK_INSETS(keyboard_insets(kPhone, CGRectMake(0, 844, 390, 336), 0.25), 0.0f, 250, kHidden);
+  // A narrow Split View column under a keyboard as wide as the screen.
+  CHECK_INSETS(keyboard_insets(CGRectMake(0, 0, 375, 1024), CGRectMake(-649, 680, 1024, 344), 0.0), 344.0f, 0, kShown);
+  // A view that ends 100 pt above the window's bottom, and one entirely above the keyboard.
+  CHECK_INSETS(keyboard_insets(CGRectMake(0, 0, 390, 744), CGRectMake(0, 508, 390, 336), 0.0), 236.0f, 0, kShown);
+  CHECK_INSETS(keyboard_insets(CGRectMake(0, 0, 390, 400), CGRectMake(0, 408, 390, 336), 0.0), 0.0f, 0, kHidden);
+  // A finger drag, interrupted and reversed, is followed point by point.
+  for (const CGFloat top : {508.0, 508.4, 640.25, 809.0, 640.25, 508.0}) {
+    CHECK_INSETS(keyboard_insets(kPhone, CGRectMake(0, top, 390, 336), 0.0), static_cast<float>(844.0 - top), 0, kShown);
+  }
+  // Durations no u16 holds.
+  CHECK(keyboard_insets(kPhone, CGRectNull, 1e9).animation_duration_ms == 65535u);
+  for (const double bad : {-1.0, 0.0, std::numeric_limits<double>::quiet_NaN()}) {
+    CHECK(keyboard_insets(kPhone, CGRectNull, bad).animation_duration_ms == 0u);
   }
 }
 
-#define EXPECT(cond) expect_true((cond), #cond, __LINE__)
-
-float read_f32_le(const uint8_t *p) {
-  const uint32_t bits = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8u) |
-                        (static_cast<uint32_t>(p[2]) << 16u) | (static_cast<uint32_t>(p[3]) << 24u);
-  float out = 0.0f;
-  std::memcpy(&out, &bits, sizeof(out));
-  return out;
-}
-
-uint16_t read_u16_le(const uint8_t *p) {
-  return static_cast<uint16_t>(p[0]) | static_cast<uint16_t>(static_cast<uint16_t>(p[1]) << 8u);
-}
-
-void test_keyboard_geometry_and_le_encoding() {
-  using namespace nv::apple;
-  // 1. Full-screen iPhone docked keyboard.
-  {
-    KeyboardGeometryInput in{};
-    in.view_bounds = CGRectMake(0, 0, 390, 844);
-    in.kb_frame_in_view = CGRectMake(0, 508, 390, 336);
-    in.animation_duration_s = 0.25;
-    const auto res = compute_keyboard_geometry(in);
-    EXPECT(std::fabs(res.height - 336.0f) < 0.01f);
-    EXPECT(res.animation_duration_ms == 250u);
-    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u);
-    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS) != 0u);
-    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) == 0u);
-
-    uint8_t buf[NV_WINDOW_KEYBOARD_INSETS_BYTES];
-    encode_keyboard_insets_le(res.height, res.animation_duration_ms, res.flags, buf);
-    EXPECT(std::fabs(read_f32_le(buf) - 336.0f) < 0.01f);
-    EXPECT(read_u16_le(buf + 4) == 250u);
-    EXPECT(read_u16_le(buf + 6) == res.flags);
-  }
-
-  // 2. iPad Split View docked keyboard (narrow app column, full-width docked overlap).
-  {
-    KeyboardGeometryInput in{};
-    in.view_bounds = CGRectMake(0, 0, 375, 1024);
-    in.kb_frame_in_view = CGRectMake(-649, 680, 1024, 344);
-    in.animation_duration_s = 0.25;
-    const auto res = compute_keyboard_geometry(in);
-    EXPECT(std::fabs(res.height - 344.0f) < 0.01f);
-    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u);
-  }
-
-  // 3. Floating / undocked iPad keyboard (lifted off bottom) -> 0.
-  {
-    KeyboardGeometryInput in{};
-    in.view_bounds = CGRectMake(0, 0, 1024, 768);
-    in.kb_frame_in_view = CGRectMake(600, 320, 320, 260);
-    in.animation_duration_s = 0.25;
-    const auto res = compute_keyboard_geometry(in);
-    EXPECT(res.height == 0.0f);
-    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) == 0u);
-  }
-
-  // 4. Floating iPad keyboard dragged down to bottom edge (narrow width on wide iPad) -> 0.
-  {
-    KeyboardGeometryInput in{};
-    in.view_bounds = CGRectMake(0, 0, 1024, 768);
-    in.kb_frame_in_view = CGRectMake(680, 508, 320, 260);
-    in.animation_duration_s = 0.25;
-    const auto res = compute_keyboard_geometry(in);
-    EXPECT(res.height == 0.0f);
-    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) == 0u);
-  }
-
-  // 5. Hide notification -> 0 even if rect overlaps.
-  {
-    KeyboardGeometryInput in{};
-    in.view_bounds = CGRectMake(0, 0, 390, 844);
-    in.kb_frame_in_view = CGRectMake(0, 508, 390, 336);
-    in.is_hide = true;
-    in.animation_duration_s = 0.25;
-    const auto res = compute_keyboard_geometry(in);
-    EXPECT(res.height == 0.0f);
-    EXPECT(res.animation_duration_ms == 250u);
-    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) == 0u);
-  }
-
-  // 6. Safe-area 16-byte LE wire encoding + negative/NaN sanitization.
-  {
-    uint8_t buf[NV_WINDOW_SAFE_AREA_INSETS_BYTES];
-    encode_safe_area_insets_le(59.0f, -4.0f, 34.0f, NAN, buf);
-    EXPECT(std::fabs(read_f32_le(buf + 0) - 59.0f) < 0.01f);
-    EXPECT(read_f32_le(buf + 4) == 0.0f);
-    EXPECT(std::fabs(read_f32_le(buf + 8) - 34.0f) < 0.01f);
-    EXPECT(read_f32_le(buf + 12) == 0.0f);
-  }
+void test_a_record_is_delivered_once() {
+  RCTNvMacComponentView *view = macos_test::make_view();
+  CHECK([view attachNvInterface:&DemoApp::get_interface surfaceId:1u]);
+  nv::apple::WindowRecordSlot<NvSafeAreaInsets> slot;
+  const NvSafeAreaInsets notch{59.0f, 0.0f, 34.0f, 0.0f};
+  CHECK(!slot.push(nil, NV_EVENT_WINDOW_SAFE_AREA_INSETS, notch));  // not delivered, so still news
+  CHECK(slot.push(view.nvHost, NV_EVENT_WINDOW_SAFE_AREA_INSETS, notch));
+  CHECK(!slot.push(view.nvHost, NV_EVENT_WINDOW_SAFE_AREA_INSETS, notch));
+  CHECK(slot.push(view.nvHost, NV_EVENT_WINDOW_SAFE_AREA_INSETS, NvSafeAreaInsets{}));
+  CHECK(slot.push(view.nvHost, NV_EVENT_WINDOW_SAFE_AREA_INSETS, notch));
+  [view teardownNvSession];
 }
 
 }  // namespace
 
 int main() {
   @autoreleasepool {
-    test_keyboard_geometry_and_le_encoding();
+    test_docked_keyboards();
+    test_covered_height();
+    test_a_record_is_delivered_once();
   }
   if (g_failures != 0) {
     std::fprintf(stderr, "apple_mobile_hints_insets_test: %d failure(s)\n", g_failures);

@@ -3,7 +3,6 @@
 #import "SurfaceViewInternal.h"
 #import "../component/HostInternal.h"
 #import <nv/apple/component_host.h>
-#import <nv/apple/keyboard_observer.h>
 #import <nv/apple/node_press.h>
 #import <nv/apple/mac_label_field.h>
 
@@ -248,32 +247,34 @@ using nv::apple::NodeView;
 }
 
 - (BOOL)_pushMacDisplayCutout {
-  NvAppleComponentHost *host = self.nvHost;
   NSWindow *win = self.window;
-  if (host == nil || win == nil) return NO;
+  if (win == nil) return NO;
+  NvDisplayCutoutReport report{};
   NSScreen *screen = win.screen;
-  CGRect auxLeft = CGRectZero, auxRight = CGRectZero;
-  CGFloat safeTop = 0.0;
   if (@available(macOS 12.0, *)) {
-    if (screen != nil) {
-      auxLeft = screen.auxiliaryTopLeftArea;
-      auxRight = screen.auxiliaryTopRightArea;
-      safeTop = screen.safeAreaInsets.top;
+    // The camera housing is what the two menu bar halves beside it leave free.
+    const NSRect left = screen.auxiliaryTopLeftArea, right = screen.auxiliaryTopRightArea;
+    const NSRect housing = NSMakeRect(NSMaxX(left), NSMinY(left), NSMinX(right) - NSMaxX(left), NSHeight(left));
+    const NSRect view = [win convertRectToScreen:[self convertRect:self.bounds toView:nil]];
+    if (!NSIsEmptyRect(left) && !NSIsEmptyRect(right) && NSIntersectsRect(housing, view)) {
+      // AppKit's screen origin is at the bottom, the report's at the top left.
+      const NSRect frame = screen.frame;
+      report.safe_top = static_cast<float>(screen.safeAreaInsets.top);
+      report.window_width = static_cast<float>(NSWidth(frame));
+      report.window_height = static_cast<float>(NSHeight(frame));
+      report.surface_x = static_cast<float>(NSMinX(view) - NSMinX(frame));
+      report.surface_y = static_cast<float>(NSMaxY(frame) - NSMaxY(view));
+      report.surface_width = static_cast<float>(NSWidth(view));
+      report.surface_height = static_cast<float>(NSHeight(view));
+      report.source = NV_DISPLAY_CUTOUT_SOURCE_MACBOOK;
+      report.rect_count = 1u;
+      report.rects[0].x = static_cast<float>(NSMinX(housing) - NSMinX(frame));
+      report.rects[0].y = static_cast<float>(NSMaxY(frame) - NSMaxY(housing));
+      report.rects[0].width = static_cast<float>(NSWidth(housing));
+      report.rects[0].height = static_cast<float>(NSHeight(housing));
     }
   }
-  const NSRect inWin = [self convertRect:self.bounds toView:nil];
-  const NSRect inScreen = [win convertRectToScreen:inWin];
-  uint8_t buf[NV_DISPLAY_CUTOUT_MAX_BYTES];
-  const size_t len = nv::apple::encode_macos_notch_cutout_le(
-      screen != nil ? screen.frame : CGRectZero, auxLeft, auxRight, safeTop, inScreen, buf);
-  if (_hasLastCutout && _lastCutoutLen == len && std::memcmp(_lastCutout, buf, len) == 0) return NO;
-  if (![host pushHostEvent:NV_EVENT_WINDOW_DISPLAY_CUTOUT serviceId:NV_SERVICE_WINDOW bytes:buf length:len]) {
-    return NO;
-  }
-  std::memcpy(_lastCutout, buf, len);
-  _lastCutoutLen = len;
-  _hasLastCutout = YES;
-  return YES;
+  return _cutout.push(self.nvHost, NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, report);
 }
 
 #pragma mark - NvAppleComponentViewAdapter (AppKit)

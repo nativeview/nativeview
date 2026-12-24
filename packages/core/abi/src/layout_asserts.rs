@@ -448,6 +448,12 @@ const _: () = {
     assert!(align_of::<NvVideoFrame>() == 8);
     assert!(size_of::<crate::runtime::NvLeafMeasureInput>() == 96);
     assert!(align_of::<crate::runtime::NvLeafMeasureInput>() == 8);
-    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 63 * 8);
+    assert!(size_of::<crate::runtime::NvFrame0Environment>() == 80);
+    assert!(align_of::<crate::runtime::NvFrame0Environment>() == 8);
+    assert!(offset_of!(crate::runtime::NvFrame0Environment, launch_props) == 48);
+    assert!(offset_of!(crate::runtime::NvFrame0Environment, viewport_width) == 60);
+    assert!(offset_of!(crate::runtime::NvFrame0Environment, color_scheme) == 76);
+    assert!(offset_of!(crate::runtime::NvFrame0Environment, reserved) == 78);
+    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 64 * 8);
     assert!(align_of::<crate::runtime::NvRuntimeApi>() == 8);
 };

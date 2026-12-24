@@ -7,7 +7,7 @@ use core::ffi::c_void;
 use nativeview_abi_macros::NvAbi;
 
 use super::{
-    NvGestureSettings, NvModuleHandle,
+    NvFrame0Environment, NvFrame0Key, NvGestureSettings, NvModuleHandle,
     NvRuntimeConfig, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
     NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureLeafFn, NvRuntimeMeasureParagraphFn,
     NvRuntimeMetrics, NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure, NvTickHookVtable,
@@ -424,6 +424,12 @@ pub struct NvRuntimeApi {
         handle: NvRuntimeHandle,
         cb: Option<NvHostEventCallbackFn>,
         ctx: *mut c_void,
+    ) -> i32,
+    /// Any thread, no surface needed; writes the cache key of a first frame rendered in `env`.
+    /// `NOT_FOUND` when `binary_path` cannot be read: use no cache then.
+    pub frame0_key: unsafe extern "C" fn(
+        env: *const NvFrame0Environment,
+        out_key: *mut NvFrame0Key,
     ) -> i32,
 }
 

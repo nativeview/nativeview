@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/appkit_surface_view.h>
+#import <nv/apple/keyboard_observer.h>
 
 #include <cstdint>
 #include <unordered_map>
@@ -30,9 +31,7 @@ struct MacDropTargetInfo {
   NSInteger _cachedDragSeq;
   NSArray<NSString *> *_cachedDragFiles;
   NSString *_cachedDragText;
-  BOOL _hasLastCutout;
-  size_t _lastCutoutLen;
-  uint8_t _lastCutout[NV_DISPLAY_CUTOUT_MAX_BYTES];
+  nv::apple::WindowRecordSlot<NvDisplayCutoutReport> _cutout;
   BOOL _viewportRenderedInPass;
 }
 @end

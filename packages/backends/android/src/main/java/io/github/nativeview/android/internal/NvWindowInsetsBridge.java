@@ -21,7 +21,9 @@ import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 
 import io.github.nativeview.host.WindowEvents;
+import io.github.nativeview.host.generated.NvAbi;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -39,11 +41,9 @@ public final class NvWindowInsetsBridge {
     private final boolean osAdjustsResize;
     private final int[] locInWindow = new int[2];
     private final Rect visibleFrame = new Rect();
-    private final float[] cutoutRectsF = new float[20];
-    private final int[] cutoutKindEdge = new int[8];
-    private final int[] tmpKindEdge = new int[2];
-    private final float[] tmpRadius = new float[1];
-    private final RectF tmpPathBounds = new RectF();
+    private final CutoutReader cutoutReader = new CutoutReader();
+    private final ViewTreeObserver.OnPreDrawListener followPosition = this::onPreDraw;
+    private ViewTreeObserver observedTree;
     private boolean imeAnimating;
     private int activeImeDurationMs;
     private ViewTreeObserver.OnGlobalLayoutListener legacyListener;
@@ -92,12 +92,26 @@ public final class NvWindowInsetsBridge {
         } else {
             attachLegacy();
         }
+        observedTree = target.getViewTreeObserver();
+        observedTree.addOnPreDrawListener(followPosition);
         target.requestApplyInsets();
+    }
+
+    /** Layout, moves and scrolling of an ancestor end in a frame, but in no new insets. */
+    private boolean onPreDraw() {
+        cutoutReader.follow(target, density, publisher);
+        return true;
     }
 
     public void detach() {
         if (!attached) return;
         attached = false;
+        if (observedTree != null) {
+            // The observer a view was attached with may have been merged into its window's.
+            (observedTree.isAlive() ? observedTree : target.getViewTreeObserver()).removeOnPreDrawListener(followPosition);
+            observedTree = null;
+        }
+        cutoutReader.forget();
         target.setOnApplyWindowInsetsListener(null);
         if (Build.VERSION.SDK_INT >= 30) {
             target.setWindowInsetsAnimationCallback(null);
@@ -184,7 +198,7 @@ public final class NvWindowInsetsBridge {
         if (Build.VERSION.SDK_INT < 30 || insets == null) return;
         final Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         publisher.safeArea(safe.top / density, safe.right / density, safe.bottom / density, safe.left / density);
-        publishDisplayCutout(v, insets, density, publisher, locInWindow, cutoutRectsF, cutoutKindEdge, tmpKindEdge, tmpRadius, tmpPathBounds);
+        cutoutReader.publish(v, insets.getDisplayCutout(), density, publisher);
         if (!imeAnimating) {
             applyImeApi30(v, insets, durationMs);
         }
@@ -217,94 +231,117 @@ public final class NvWindowInsetsBridge {
             }
         }
         publisher.safeArea(top / density, right / density, bottom / density, left / density);
-        publishDisplayCutout(target, insets, density, publisher, locInWindow, cutoutRectsF, cutoutKindEdge, tmpKindEdge, tmpRadius, tmpPathBounds);
+        cutoutReader.publish(target, Build.VERSION.SDK_INT >= 28 ? insets.getDisplayCutout() : null, density, publisher);
     }
 
     /**
-     * Reads {@link DisplayCutout} (API 28+: bounding rects & safe insets, API 30+: waterfall insets,
-     * API 31+: {@code getCutoutPath} bounds refinement) and pushes a deduplicated
-     * {@code NV_EVENT_WINDOW_DISPLAY_CUTOUT} payload through {@code publisher}.
+     * Copies {@link DisplayCutout} (API 28+: bounding rects and safe insets, API 30+: waterfall
+     * insets, API 31+: the bounds of {@code getCutoutPath}) and the place of a surface in its window
+     * into a {@link WindowEvents.InsetsPublisher}. What kind of cutout a rectangle is, and how much
+     * of it the surface sees, the runtime decides.
+     *
+     * <p>Insets come once, often before the first layout, while the place changes with every layout,
+     * move and scroll: the reader keeps the last cutout and reports it again for each new place.
+     * A surface without a size or a window has no place, so nothing is reported for it; "no cutout"
+     * is reported only when the window has none.
      */
-    public static void publishDisplayCutout(
-            View view, WindowInsets insets, float density, WindowEvents.InsetsPublisher publisher) {
-        publishDisplayCutout(view, insets, density, publisher,
-                new int[2], new float[20], new int[8], new int[2], new float[1], new RectF());
-    }
+    public static final class CutoutReader {
+        private final int[] location = new int[2];
+        private final int[] place = new int[PLACE_FIELDS];
+        private final int[] reportedPlace = new int[PLACE_FIELDS];
+        private final float[] window = new float[WindowEvents.WINDOW_FIELDS];
+        private final float[] rects = new float[NvAbi.DISPLAY_CUTOUT_MAX_RECTS * 4];
+        private final RectF pathBounds = new RectF();
+        /** The cutout of the last insets; meaningful once {@link #known}. */
+        private DisplayCutout cutout;
+        private boolean known;
 
-    private static void publishDisplayCutout(
-            View view, WindowInsets insets, float density, WindowEvents.InsetsPublisher publisher,
-            int[] loc, float[] rectsF, int[] rectsKindEdge, int[] tmpKE, float[] tmpRad, RectF tmpPathBounds) {
-        final float d = density > 0f && Float.isFinite(density) ? density : 1f;
-        if (Build.VERSION.SDK_INT < 28 || insets == null) {
-            publisher.displayCutout(0f, 0f, 0f, 0f, io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_NONE, 0, 0, rectsF, rectsKindEdge);
-            return;
+        private static final int PLACE_FIELDS = 6;
+
+        /** New insets arrived for {@code view} (their cutout, or null). */
+        public void publish(View view, DisplayCutout next, float density, WindowEvents.InsetsPublisher publisher) {
+            placeOf(view);
+            publish(next, density, publisher);
         }
-        final DisplayCutout cutout = insets.getDisplayCutout();
-        if (cutout == null) {
-            publisher.displayCutout(0f, 0f, 0f, 0f, io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_NONE, 0, 0, rectsF, rectsKindEdge);
-            return;
+
+        /** Like {@link #publish(View, DisplayCutout, float, WindowEvents.InsetsPublisher)} for a surface that is a part of {@code view}. */
+        public void publish(View view, int left, int top, int width, int height, DisplayCutout next,
+                float density, WindowEvents.InsetsPublisher publisher) {
+            placeIn(view, left, top, width, height);
+            publish(next, density, publisher);
         }
-        final float safeTop = cutout.getSafeInsetTop() / d;
-        final float safeRight = cutout.getSafeInsetRight() / d;
-        final float safeBottom = cutout.getSafeInsetBottom() / d;
-        final float safeLeft = cutout.getSafeInsetLeft() / d;
-        int flags = 0;
-        if (Build.VERSION.SDK_INT >= 30) {
-            final Insets wf = cutout.getWaterfallInsets();
-            if (wf.left > 0 || wf.top > 0 || wf.right > 0 || wf.bottom > 0) {
-                flags |= io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_FLAG_WATERFALL;
-            }
+
+        private void publish(DisplayCutout next, float density, WindowEvents.InsetsPublisher publisher) {
+            cutout = next;
+            known = true;
+            report(density, publisher);
         }
-        int viewOffX = 0, viewOffY = 0;
-        float vwDp = 0f, vhDp = 0f;
-        if (view != null) {
-            view.getLocationInWindow(loc);
-            viewOffX = loc[0];
-            viewOffY = loc[1];
-            vwDp = view.getWidth() / d;
-            vhDp = view.getHeight() / d;
+
+        /** Reports the last cutout again when {@code view} is somewhere else than at the last report. */
+        public void follow(View view, float density, WindowEvents.InsetsPublisher publisher) {
+            if (!known) return;
+            placeOf(view);
+            if (!Arrays.equals(place, reportedPlace)) report(density, publisher);
         }
-        final List<Rect> bounding = cutout.getBoundingRects();
-        int count = 0;
-        int primaryKind = io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_NONE;
-        for (int i = 0; i < bounding.size() && count < io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_MAX_RECTS; i++) {
-            final Rect r = bounding.get(i);
-            if (r == null || r.isEmpty()) continue;
-            float rx = (r.left - viewOffX) / d;
-            float ry = (r.top - viewOffY) / d;
-            float rw = r.width() / d;
-            float rh = r.height() / d;
-            // Refine single-cutout tight bounds via API 31+ getCutoutPath() when available.
-            if (Build.VERSION.SDK_INT >= 31 && bounding.size() == 1) {
-                final Path p = cutout.getCutoutPath();
-                if (p != null && !p.isEmpty()) {
-                    p.computeBounds(tmpPathBounds, true);
-                    if (!tmpPathBounds.isEmpty()) {
-                        rx = (tmpPathBounds.left - viewOffX) / d;
-                        ry = (tmpPathBounds.top - viewOffY) / d;
-                        rw = tmpPathBounds.width() / d;
-                        rh = tmpPathBounds.height() / d;
+
+        /** The view left its window: its insets and its place there say nothing any more. */
+        public void forget() {
+            known = false;
+            cutout = null;
+            Arrays.fill(reportedPlace, 0);
+        }
+
+        private void placeOf(View view) {
+            if (view.isAttachedToWindow()) view.getLocationInWindow(location);
+            else Arrays.fill(location, 0);
+            placeIn(view, location[0], location[1], view.getWidth(), view.getHeight());
+        }
+
+        private void placeIn(View view, int left, int top, int width, int height) {
+            final View root = view.getRootView();
+            place[0] = root.getWidth();
+            place[1] = root.getHeight();
+            place[2] = left;
+            place[3] = top;
+            place[4] = view.isAttachedToWindow() ? width : 0;
+            place[5] = height;
+        }
+
+        private void report(float density, WindowEvents.InsetsPublisher publisher) {
+            if (place[4] <= 0 || place[5] <= 0) return;
+            System.arraycopy(place, 0, reportedPlace, 0, place.length);
+            Arrays.fill(window, 0f);
+            int flags = 0, count = 0;
+            if (Build.VERSION.SDK_INT >= 28 && cutout != null) {
+                final float d = density > 0f && Float.isFinite(density) ? density : 1f;
+                window[0] = cutout.getSafeInsetTop() / d;
+                window[1] = cutout.getSafeInsetRight() / d;
+                window[2] = cutout.getSafeInsetBottom() / d;
+                window[3] = cutout.getSafeInsetLeft() / d;
+                for (int i = 0; i < place.length; i++) window[4 + i] = place[i] / d;
+                if (Build.VERSION.SDK_INT >= 30 && !Insets.NONE.equals(cutout.getWaterfallInsets())) {
+                    flags = NvAbi.DISPLAY_CUTOUT_FLAG_WATERFALL;
+                }
+                final List<Rect> bounding = cutout.getBoundingRects();
+                for (int i = 0; i < bounding.size() && count < NvAbi.DISPLAY_CUTOUT_MAX_RECTS; i++) {
+                    final Rect r = bounding.get(i);
+                    if (r == null || r.isEmpty()) continue;
+                    pathBounds.set(r);
+                    // The path of a single cutout fits tighter than its bounding rect.
+                    if (Build.VERSION.SDK_INT >= 31 && bounding.size() == 1) {
+                        final Path path = cutout.getCutoutPath();
+                        if (path != null && !path.isEmpty()) path.computeBounds(pathBounds, true);
+                        if (pathBounds.isEmpty()) pathBounds.set(r);
                     }
+                    rects[count * 4] = pathBounds.left / d;
+                    rects[count * 4 + 1] = pathBounds.top / d;
+                    rects[count * 4 + 2] = pathBounds.width() / d;
+                    rects[count * 4 + 3] = pathBounds.height() / d;
+                    count++;
                 }
             }
-            WindowEvents.classifyCutoutRect(rx, ry, rw, rh, vwDp, vhDp, tmpKE, tmpRad);
-            rectsF[count * 5] = rx;
-            rectsF[count * 5 + 1] = ry;
-            rectsF[count * 5 + 2] = rw;
-            rectsF[count * 5 + 3] = rh;
-            rectsF[count * 5 + 4] = tmpRad[0];
-            rectsKindEdge[count * 2] = tmpKE[0];
-            rectsKindEdge[count * 2 + 1] = tmpKE[1];
-            if (primaryKind == io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_NONE) {
-                primaryKind = tmpKE[0];
-            }
-            count++;
+            publisher.displayCutout(window, flags, count, rects);
         }
-        if (primaryKind == io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_NONE
-                && (flags & io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_FLAG_WATERFALL) != 0) {
-            primaryKind = io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_WATERFALL;
-        }
-        publisher.displayCutout(safeTop, safeRight, safeBottom, safeLeft, primaryKind, flags, count, rectsF, rectsKindEdge);
     }
 
     @SuppressWarnings("deprecation")

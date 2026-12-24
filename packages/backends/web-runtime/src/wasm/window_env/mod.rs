@@ -17,7 +17,7 @@ mod reveal;
 mod tests;
 
 use nativeview_abi::{
-    ColorScheme, DisplayCutout, NvHostEventBatchBuilder, NV_EVENT_WINDOW_DISPLAY_CUTOUT,
+    ColorScheme, DisplayCutout, DisplayCutoutEdge, NvHostEventBatchBuilder, NV_EVENT_WINDOW_DISPLAY_CUTOUT,
     NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
     SERVICE_WINDOW,
 };
@@ -35,6 +35,17 @@ pub const fn color_scheme_from_dark_match(matches_dark: bool) -> ColorScheme {
         ColorScheme::Dark
     } else {
         ColorScheme::Light
+    }
+}
+
+/// The side the device's top points to, from `screen.orientation.angle` (degrees the content is
+/// turned clockwise against the device).
+#[inline]
+pub const fn landscape_cutout_edge(angle: Option<u16>) -> DisplayCutoutEdge {
+    match angle {
+        Some(90) => DisplayCutoutEdge::Left,
+        Some(270) => DisplayCutoutEdge::Right,
+        _ => DisplayCutoutEdge::None,
     }
 }
 

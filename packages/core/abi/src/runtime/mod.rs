@@ -7,8 +7,8 @@ mod filter;
 mod focus;
 mod gesture;
 mod input;
+mod launch;
 mod leaf_measure;
-mod macos_launch;
 mod overlay;
 mod paragraph;
 mod scene_facts;
@@ -90,7 +90,9 @@ pub use scene_facts::{
     is_close_request_key, NvSceneFact, SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec,
     CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK, CLOSE_REQUEST_KEYS,
 };
-pub use macos_launch::{NvMacosFastLaunchConfig, NvMacosFastLaunchRect};
+pub use launch::{
+    NvFrame0Environment, NvFrame0Key, NvMacosFastLaunchConfig, NvMacosFastLaunchRect,
+};
 pub use scene_view::NvSceneView;
 pub use paragraph::{
     NvFontSetting, NvParagraphSpan, NvTextParagraphView, NvTextRun, ParagraphRunCount,
@@ -114,7 +116,7 @@ nativeview_abi_macros::abi_consts! {
     const RUNTIME_BASE_CONSTS;
 
     /// Current C ABI version expected by `nv_runtime_get_interface(uint32_t abi_version)`.
-    pub const NV_RUNTIME_ABI_VERSION: u32 = 23;
+    pub const NV_RUNTIME_ABI_VERSION: u32 = 24;
     /// Exact byte size of one `NvLayoutRect` record (16 bytes).
     pub const NV_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NvNodeRow` record (32 bytes, matching `nativeview_store::NodeRow`).
@@ -609,6 +611,8 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvWmOpenDesc as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmEvent as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmToggleDebounce as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvFrame0Environment as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvFrame0Key as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvMacosFastLaunchRect as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvMacosFastLaunchConfig as NvStructSchema>::SCHEMA),
 ];

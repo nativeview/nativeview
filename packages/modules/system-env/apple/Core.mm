@@ -10,6 +10,10 @@
 
 namespace nv::system_env::apple {
 
+#if TARGET_OS_OSX
+uint16_t text_scale_x1000() noexcept { return nv_system_env_apple_text_scale_x1000(); }
+#endif
+
 namespace {
 
 nv::hybrid::RawThemeSnapshot sample_theme_live(

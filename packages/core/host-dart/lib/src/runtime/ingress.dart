@@ -86,9 +86,9 @@ extension RuntimeSessionHost on RuntimeSession {
   void pushSafeAreaInsets(double top, double right, double bottom, double left) =>
       pushHostEvent(nvServiceWindow, nvEventWindowSafeAreaInsets, encodeSafeAreaInsets(top, right, bottom, left));
 
-  /// Pushes `NV_EVENT_WINDOW_DISPLAY_CUTOUT` (`20 + n * 24` bytes LE).
-  void pushDisplayCutout(Uint8List payload) =>
-      pushHostEvent(nvServiceWindow, nvEventWindowDisplayCutout, payload);
+  /// Pushes an `NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT` ([encodeDisplayCutoutReport]).
+  void pushDisplayCutoutReport(Uint8List payload) =>
+      pushHostEvent(nvServiceWindow, nvEventWindowDisplayCutoutReport, payload);
 
   /// Enqueues an inbound host channel message and triggers the runtime wake callback.
   void publishHostChannel(int channelId, {int flags = 0, Uint8List? payload}) => api.check(

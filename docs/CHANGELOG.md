@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## One place for window insets and for the key of a cached first frame
+
+- **Insets**: hosts copy what the OS reports into the generated records `NvKeyboardInsets`, `NvSafeAreaInsets` and the new `NvDisplayCutoutReport`. `WindowStateLatch` in `nativeview-abi`, which every push already passed, cleans the values and derives the display cutout. The encoders and cutout rules written by hand in C++, Swift, Java and Dart are gone.
+  - An iPhone's notch has the same shape in landscape as in portrait. iOS and the web say on which side it is; before, it was always drawn on the left.
+  - A surface that covers only part of its window sees the part of the cutout that covers it. Before, iOS centered a cutout in the surface's own width.
+  - A floating or undocked iPad keyboard no longer lifts a narrow surface, and the home indicator is no longer reported as a visible keyboard while the keyboard moves.
+  - Flutter on an iPhone reports the cutout in landscape too.
+- **First-frame cache**: `Frame0Environment` in `nativeview-engine` builds the key from the build, window size, display scale, text size, light or dark, language and region, direction and launch props. C hosts reach it through `NvRuntimeApi::frame0_key` (runtime ABI 24), iOS and macOS share `nv::apple::Frame0Cache`. iOS ignored launch props, macOS ignored the text size, neither looked at window size or language, and the Skia desktop shell checked nothing, so a frame of another build could be shown.
+- **Removed**: `push_display_cutout` of the GTK, Qt and Windows hosts, which only ever reported "no cutout", and `NvDisplayCutout` in Swift, which had no caller.
+- **macOS popovers**: a click on the trigger half a second after the popover was dismissed opens it again. It was ignored, as if it were the click that had dismissed it.
+- **Kept frames**: a macOS or Skia desktop window that was resized, or moved to a display of another scale, no longer replaces the cached first frame with one the next launch cannot show.
+- **Tests**: the macOS popover and context-menu tests wait for the event instead of a fixed time. The Dart suites throw when a check failed; the live suite no longer takes what a container that scrolls sideways hides for overflow, and still finds overflow everywhere else, also inside a page that scrolls up and down, and `box_shape_test.dart` runs with the others.
+
+---
+
 ## Two texts side by side
 
 - **`use_passage_links` (`packages/framework/ui/`)** connects passages of two texts that scroll on their own: a text and its translation, a comment and its line. Passages that belong together have the same key.
@@ -104,6 +119,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Security**: `HttpsOrLoopbackHttp` no longer accepts names such as `127.attacker.com`. URLs with credentials are refused. Redirects to another origin lose `Range` and conditional headers as well.
 - **Streams**: `writeStreamChunk` waits while 256 KiB are queued. Received data is taken from its buffer without moving the rest, and large buffered responses are no longer copied with every packet. No chunk follows the end of a stream when its session closes.
 - **For apps**: the cookie mode of a session with background transfers has to be `Disabled` or `SharedWithWebView`, because the system would send isolated cookies along to other origins.
+
+---
+
+## Web fields with formatted text are edited in place
+
+- **`TextInput::rich`** says that a field may carry spans. On Web such a field is a `<div contenteditable>` showing the real bold, italic, and monospace letters. `NativeTextInput` sets it when `spans` is given.
+- Before, an invisible `<textarea>` lay over the formatted text. It cannot draw bold letters and measured plain ones: the caret stood up to 96 px beside the text in bold, up to 208 px in monospace, and lines broke elsewhere. The layer behind the field and `render_spans_backdrop_html`, `write_backdrop_node_css`, `SPANS_STYLESHEET_RULES` are gone.
+- **The model writes, the browser does not**: every input event that can be canceled becomes an edit of the text. Composed text belongs to the browser until the composition ends. What spell checkers, translators, or dictation change is taken over as typing; anything else they leave behind is put right.
+- Passwords, numbers, addresses, and fields with an autofill hint stay `<input>`s, plain text without spans stays `<input>` / `<textarea>`.
 
 ---
 

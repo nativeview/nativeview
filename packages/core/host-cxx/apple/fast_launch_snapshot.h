@@ -115,8 +115,7 @@ static bool nv_load_snapshot(const char* frame0_path, const NvMacosFastLaunchCon
       hdr.px_h > 0u && hdr.px_h <= kNvSnapMaxDim &&
       (uint64_t)hdr.bytes_per_row >= (uint64_t)hdr.px_w * 4ULL &&
       hdr.dark_mode == (dark ? 1u : 0u) && fabs((double)hdr.scale - scale) < 0.05 &&
-      (cfg->app_build_id == 0u || hdr.app_build_id == cfg->app_build_id) &&
-      (cfg->env_hash == 0u || hdr.env_hash == cfg->env_hash) &&
+      hdr.app_build_id == cfg->app_build_id && hdr.env_hash == cfg->env_hash &&
       expected_px <= kNvSnapMaxPixelsBytes &&
       file_size == sizeof(NvSnapshotHeader) + (size_t)expected_px;
   if (!ok) {

@@ -126,11 +126,11 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
 
     fun clearStateFile(path: String): Int
 
-    fun saveFrame0File(path: String, appBuildId: Long = 0L, envHash: Long = 0L): Int
+    fun saveFrame0File(path: String, appBuildId: Long, envHash: Long): Int
 
-    fun bootFrame0File(path: String, appBuildId: Long = 0L, envHash: Long = 0L): Int
+    fun bootFrame0File(path: String, appBuildId: Long, envHash: Long): Int
 
-    fun bootFrame0Bytes(envelope: ByteArray, appBuildId: Long = 0L, envHash: Long = 0L): Int
+    fun bootFrame0Bytes(envelope: ByteArray, appBuildId: Long, envHash: Long): Int
 
     /**
      * Applies a Tier-1 binary hot patch. When [outChanged] is non-null (length >= 1),

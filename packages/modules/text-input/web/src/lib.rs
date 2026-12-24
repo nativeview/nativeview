@@ -5,6 +5,8 @@
 //! SSR attributes & `<textarea>` value text, live `wasm32` DOM sync with echo suppression, lazy
 //! `input`/`composition*`/`submit`/`Enter` listeners, and 3-way SSR hydration reconciliation.
 //!
+//! - **Formatted text** ([`rich`]): a field that may carry spans is an element edited in place, with
+//!   its real bold, italic, and monospace letters.
 //! - **Tag & SSR emission**: resolves `<input>` / `<textarea>` tags, emits HTML attributes (`type`,
 //!   `placeholder`, `value`, `inputmode`, `autocomplete`, `readonly`, `disabled`), and writes escaped
 //!   `<textarea>` content during SSR.
@@ -21,7 +23,7 @@
 
 #[cfg(target_arch = "wasm32")]
 mod events;
-pub mod spans;
+pub mod rich;
 pub mod sync;
 
 use core::fmt::Write as _;
@@ -34,17 +36,13 @@ use nativeview_backend_web::{
     ResolvedNodeStyle, WebEventState, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
 };
 use nativeview_store::{NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::paint_watched_slots;
+use nativeview_tables::tables::{Interaction, paint_watched_slots};
 use nativeview_text_input::{
     effective_multiline, is_password_input, InputKind, InputMode, TextInput, TextInputEvent,
-    TextInputEventBufExt, TextSelection,
+    TextInputEventBufExt, TextInputRef, TextSelection,
 };
 
-pub use spans::{
-    active_spans, has_monospace_span, needs_shared_monospace_metrics, render_spans_backdrop_html,
-    resolve_inherited_text_color, resolve_spans_style, write_backdrop_node_css,
-    write_spans_inline_css, SPANS_MONOSPACE_STACK, SPANS_STYLESHEET_RULES, SPANS_STYLE_RULE_KEY,
-};
+pub use rich::{RICH_STYLE_KEY, RICH_STYLE_RULES, is_rich, write_rich_html};
 pub use sync::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
     web_composition_update, CompositionEndReplay, ImeCompositionGuard, InputSyncTracker,
@@ -63,7 +61,7 @@ pub struct TextInputWebSystem {
     mounted_nodes: Arc<Mutex<HashSet<NodeId>>>,
     ime: Arc<ImeCompositionGuard>,
     #[cfg(target_arch = "wasm32")]
-    backdrops: Arc<Mutex<spans::SpanBackdropStore>>,
+    rich_fields: Arc<Mutex<rich::dom::RichFields>>,
 }
 
 impl TextInputWebSystem {
@@ -130,10 +128,10 @@ impl TextInputWebSystem {
     ) {
         let restore = || retagged.then(|| self.lock_sync_tracker().last_selection(node)).flatten();
         if let Some(sel) = apply.or_else(restore).map(|s| s.clamp(val)) {
-            events::write_dom_control_selection(el, val, sel);
+            rich::events::select(&self.rich_fields, node, el, val, sel);
             self.lock_sync_tracker().record_selection(node, sel);
         } else if value_written
-            && let Some(actual) = events::read_dom_control_selection(el, val)
+            && let Some(actual) = rich::events::live_selection(&self.rich_fields, node, el, val)
         {
             self.lock_sync_tracker().record_selection(node, actual);
         }
@@ -154,6 +152,58 @@ fn sync_bool_attr(ctx: &mut WebSystemCommitCtx<'_>, node: NodeId, name: &str, pr
     } else {
         ctx.remove_attr(node, name);
     }
+}
+
+fn is_disabled(store: &NodeStore, node: NodeId) -> bool {
+    store.try_row::<Interaction>(node).is_some_and(|i| i.disabled())
+}
+
+/// Attributes of `<input>` and `<textarea>`, removed from an element that is neither.
+fn sync_control_attrs(
+    ctx: &mut WebSystemCommitCtx<'_>,
+    node: NodeId,
+    ti: TextInputRef<'_>,
+    is_rich: bool,
+) {
+    let im = match ti.input_mode() {
+        InputMode::Text => "",
+        mode => mode.whatwg_token(),
+    };
+    sync_attr(ctx, node, "inputmode", im);
+    if is_rich {
+        for name in [
+            "type", "pattern", "placeholder", "autocomplete", "minlength", "maxlength", "required", "readonly",
+        ] {
+            ctx.remove_attr(node, name);
+        }
+        return;
+    }
+    if !effective_multiline(ti) {
+        if is_password_input(ti) {
+            ctx.set_attr(node, "type", "password");
+        } else if ti.input_kind() == InputKind::Text {
+            ctx.remove_attr(node, "type");
+        } else {
+            ctx.set_attr(node, "type", ti.input_kind().keyword());
+        }
+        sync_attr(ctx, node, "pattern", ti.pattern());
+    } else {
+        ctx.remove_attr(node, "type");
+        ctx.remove_attr(node, "pattern");
+    }
+    sync_attr(ctx, node, "placeholder", ti.placeholder());
+    sync_attr(
+        ctx,
+        node,
+        "autocomplete",
+        ti.autofill().map_or("", |a| a.whatwg_token()),
+    );
+    sync_bool_attr(ctx, node, "required", ti.required());
+    sync_bool_attr(ctx, node, "readonly", ti.read_only());
+    let min_str = ti.min_length().map(|ml| ml.to_string());
+    sync_attr(ctx, node, "minlength", min_str.as_deref().unwrap_or(""));
+    let ml_str = ti.max_length().map(|ml| ml.to_string());
+    sync_attr(ctx, node, "maxlength", ml_str.as_deref().unwrap_or(""));
 }
 
 impl WebTableSystem for TextInputWebSystem {
@@ -197,7 +247,13 @@ impl WebTableSystem for TextInputWebSystem {
     #[inline]
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
         let ti = store.try_row::<TextInput>(node)?;
-        Some(if effective_multiline(ti) { "textarea" } else { "input" })
+        Some(if rich::is_rich(ti) {
+            "div"
+        } else if effective_multiline(ti) {
+            "textarea"
+        } else {
+            "input"
+        })
     }
 
     fn write_ssr_attrs(
@@ -210,6 +266,17 @@ impl WebTableSystem for TextInputWebSystem {
         let Some(ti) = store.try_row::<TextInput>(node) else {
             return;
         };
+        if rich::is_rich(ti) {
+            for (name, value) in rich::rich_attrs(ti) {
+                if let Some(value) = value {
+                    write_attr(name, value, out);
+                }
+            }
+            if ti.value().is_empty() {
+                write_attr("data-nv-empty", "1", out);
+            }
+            return;
+        }
         let multiline = effective_multiline(ti);
         if !multiline {
             if is_password_input(ti) {
@@ -251,9 +318,6 @@ impl WebTableSystem for TextInputWebSystem {
         if let Some(ml) = ti.max_length() {
             let _ = write!(out, " maxlength=\"{ml}\"");
         }
-        if spans::active_spans(store, ti).is_some() {
-            write_attr("data-nv-spans", "1", out);
-        }
     }
 
     fn resolve_style(
@@ -270,7 +334,7 @@ impl WebTableSystem for TextInputWebSystem {
                     "input[style*=\"--nv-placeholder-color\"]::placeholder,textarea[style*=\"--nv-placeholder-color\"]::placeholder{color:var(--nv-placeholder-color);opacity:1}",
                 );
             }
-            spans::resolve_spans_style(store, ti, out);
+            rich::resolve_rich_style(ti, out);
         }
     }
 
@@ -286,7 +350,6 @@ impl WebTableSystem for TextInputWebSystem {
                     f32::from(c.a()) / 255.0
                 );
             }
-            spans::write_spans_inline_css(store, node, ti, out);
         }
     }
 
@@ -294,6 +357,10 @@ impl WebTableSystem for TextInputWebSystem {
         let Some(ti) = store.try_row::<TextInput>(node) else {
             return false;
         };
+        if rich::is_rich(ti) {
+            write_rich_html(ti.value(), &rich::spans_of(store, ti), out);
+            return true;
+        }
         if !effective_multiline(ti) {
             return false;
         }
@@ -364,12 +431,11 @@ impl WebTableSystem for TextInputWebSystem {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            self.backdrops
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set_composing(node, Some(el), false);
             // Some browsers commit the preedit into `.value` on blur: then the user's text wins.
-            let live = read_dom_control_value(el).unwrap_or_default();
+            let live = rich::events::live_value(&self.rich_fields, node, el);
+            if let Some(field) = rich::events::lock(&self.rich_fields).get_mut(node) {
+                field.adopt(&live);
+            }
             let mut tracker = self.lock_sync_tracker();
             let committed = tracker.value_differs(node, &live);
             let replay_val = tracker.settle_pending_value(node, &live, committed);
@@ -378,11 +444,11 @@ impl WebTableSystem for TextInputWebSystem {
             let effective = replay_val.as_deref().unwrap_or(&live);
             let value_written = replay_val
                 .as_deref()
-                .is_some_and(|v| write_dom_control_value(el, v));
+                .is_some_and(|v| events::write_value(&self.rich_fields, node, el, v));
             if let Some(sel) = replay_sel {
-                events::write_dom_control_selection(el, effective, sel);
+                rich::events::select(&self.rich_fields, node, el, effective, sel);
             } else if value_written
-                && let Some(actual) = events::read_dom_control_selection(el, effective)
+                && let Some(actual) = rich::events::live_selection(&self.rich_fields, node, el, effective)
             {
                 self.lock_sync_tracker().record_selection(node, actual);
             }
@@ -407,60 +473,35 @@ impl WebTableSystem for TextInputWebSystem {
             return;
         };
         self.lock_mounted().insert(node);
+        let is_rich = rich::is_rich(ti);
+        if is_rich {
+            for (name, value) in rich::rich_attrs(ti) {
+                sync_attr(ctx, node, name, value.unwrap_or(""));
+            }
+            let disabled = is_disabled(store, node);
+            ctx.set_attr(node, "contenteditable", if disabled { "false" } else { "true" });
+        } else if ctx.is_retagged() {
+            for (name, _) in rich::rich_attrs(ti) {
+                ctx.remove_attr(node, name);
+            }
+            ctx.remove_attr(node, "contenteditable");
+        }
         // Attributes first: changing `type` re-sanitizes `.value` and can reset the DOM
         // selection, so value and selection are written onto the final control type.
-        if !effective_multiline(ti) {
-            if is_password_input(ti) {
-                ctx.set_attr(node, "type", "password");
-            } else if ti.input_kind() == InputKind::Text {
-                ctx.remove_attr(node, "type");
-            } else {
-                ctx.set_attr(node, "type", ti.input_kind().keyword());
-            }
-            sync_attr(ctx, node, "pattern", ti.pattern());
-        } else {
-            ctx.remove_attr(node, "type");
-            ctx.remove_attr(node, "pattern");
-        }
-        sync_attr(ctx, node, "placeholder", ti.placeholder());
-        sync_attr(
-            ctx,
-            node,
-            "autocomplete",
-            ti.autofill().map_or("", |a| a.whatwg_token()),
-        );
-        let im = if ti.input_mode() != InputMode::Text {
-            ti.input_mode().whatwg_token()
-        } else {
-            ""
-        };
-        sync_attr(ctx, node, "inputmode", im);
-        sync_bool_attr(ctx, node, "required", ti.required());
-        sync_bool_attr(ctx, node, "readonly", ti.read_only());
-        let min_str = ti.min_length().map(|ml| ml.to_string());
-        sync_attr(ctx, node, "minlength", min_str.as_deref().unwrap_or(""));
-        let ml_str = ti.max_length().map(|ml| ml.to_string());
-        sync_attr(ctx, node, "maxlength", ml_str.as_deref().unwrap_or(""));
-
-        if spans::active_spans(store, ti).is_some() {
-            ctx.set_attr(node, "data-nv-spans", "1");
-            ctx.request_connected_sync(node);
-        } else {
-            ctx.remove_attr(node, "data-nv-spans");
-            #[cfg(target_arch = "wasm32")]
-            self.backdrops
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove_with_element(node, ctx.live_element);
-        }
+        sync_control_attrs(ctx, node, ti, is_rich);
 
         let val = ti.value();
         let value_gen = ti.value_gen();
         let deferred = ctx.is_hydration_deferred();
-        let composing = self.ime.is_composing_node(node);
+        let composing = self.ime.is_composing_node(node) && rich::owns_text(self, node);
         let retagged = ctx.is_retagged();
         #[cfg(target_arch = "wasm32")]
-        let live_shown = ctx.live_element.and_then(read_dom_control_value);
+        let fresh = is_rich && ctx.live_element.is_some_and(|el| self.mount_rich(store, node, ti, el));
+        #[cfg(target_arch = "wasm32")]
+        let live_shown = match rich::events::lock(&self.rich_fields).get(node) {
+            Some(field) if !fresh => Some(field.shown().to_owned()),
+            _ => ctx.live_element.and_then(read_dom_control_value),
+        };
         #[cfg(not(target_arch = "wasm32"))]
         let live_shown: Option<String> = None;
         let write_value = self.lock_sync_tracker().on_backend_value_commit(
@@ -473,8 +514,11 @@ impl WebTableSystem for TextInputWebSystem {
             retagged,
         );
         #[cfg(target_arch = "wasm32")]
-        let value_written =
-            write_value && ctx.live_element.is_some_and(|el| write_dom_control_value(el, val));
+        let value_written = if is_rich {
+            self.show_rich(store, node, ti, write_value || fresh, composing)
+        } else {
+            write_value && ctx.live_element.is_some_and(|el| write_dom_control_value(el, val))
+        };
         #[cfg(not(target_arch = "wasm32"))]
         let _ = write_value;
 
@@ -496,28 +540,9 @@ impl WebTableSystem for TextInputWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        if let Some(ti) = store.try_row::<TextInput>(node) {
-            self.backdrops
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .sync_node(store, node, el, ti, self.ime.is_composing_node(node));
-        } else {
-            self.backdrops
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove_with_element(node, Some(el));
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, _tag: &str, el: &web_sys::Element) {
         use wasm_bindgen::JsCast;
         let Some(ti) = store.try_row::<TextInput>(node) else {
-            self.backdrops
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove_with_element(node, Some(el));
             return;
         };
         if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
@@ -531,19 +556,21 @@ impl WebTableSystem for TextInputWebSystem {
         }
         let val = ti.value();
         self.lock_sync_tracker().on_backend_value_sync(node, val);
-        let value_written = write_dom_control_value(el, val);
+        let value_written = if rich::is_rich(ti) {
+            self.mount_rich(store, node, ti, el);
+            self.show_rich(store, node, ti, true, false)
+        } else {
+            rich::events::lock(&self.rich_fields).remove(node);
+            write_dom_control_value(el, val)
+        };
         self.sync_dom_selection(node, el, val, None, true, value_written);
-        self.backdrops
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sync_node(store, node, el, ti, self.ime.is_composing_node(node));
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
         self.lock_mounted().remove(&node);
         self.lock_sync_tracker().remove(node);
         #[cfg(target_arch = "wasm32")]
-        self.backdrops.lock().unwrap_or_else(|e| e.into_inner()).remove(node);
+        rich::events::lock(&self.rich_fields).remove(node);
     }
 
     fn reset(&self) {
@@ -551,7 +578,7 @@ impl WebTableSystem for TextInputWebSystem {
         self.lock_sync_tracker().clear();
         self.ime.clear();
         #[cfg(target_arch = "wasm32")]
-        self.backdrops.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        rich::events::lock(&self.rich_fields).clear();
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -568,12 +595,12 @@ impl WebTableSystem for TextInputWebSystem {
             &self.sync_tracker,
             &self.mounted_nodes,
             &self.ime,
-            &self.backdrops,
+            &self.rich_fields,
         );
     }
 
     #[cfg(target_arch = "wasm32")]
     fn handle_key_before_app(&self, ctx: &mut nativeview_backend_web::WebKeyBeforeAppCtx<'_>) -> bool {
-        events::handle_key_before_app(ctx)
+        events::handle_key_before_app(ctx, &self.rich_fields)
     }
 }

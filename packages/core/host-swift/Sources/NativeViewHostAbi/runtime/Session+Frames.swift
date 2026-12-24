@@ -90,17 +90,17 @@ extension NvRuntimeSession {
     }
 
     @discardableResult
-    public func saveFrame0File(path: String, appBuildId: UInt64 = 0, envHash: UInt64 = 0) throws -> Bool {
+    public func saveFrame0File(path: String, appBuildId: UInt64, envHash: UInt64) throws -> Bool {
         try withStrSlice(path) { try checkFound(api.pointee.save_frame0_file(handle, $0, appBuildId, envHash)) }
     }
 
     @discardableResult
-    public func bootFrame0File(path: String, appBuildId: UInt64 = 0, envHash: UInt64 = 0) throws -> Bool {
+    public func bootFrame0File(path: String, appBuildId: UInt64, envHash: UInt64) throws -> Bool {
         try withStrSlice(path) { try checkFound(api.pointee.boot_frame0_file(handle, $0, appBuildId, envHash)) }
     }
 
     @discardableResult
-    public func bootFrame0Bytes(_ envelope: Data, appBuildId: UInt64 = 0, envHash: UInt64 = 0) throws -> Bool {
+    public func bootFrame0Bytes(_ envelope: Data, appBuildId: UInt64, envHash: UInt64) throws -> Bool {
         try withBufferSlice(envelope) { try checkFound(api.pointee.boot_frame0_bytes(handle, $0, appBuildId, envHash)) }
     }
 

@@ -1,15 +1,21 @@
 package io.github.nativeview.android
 
 import io.github.nativeview.android.internal.*
+import android.app.Activity
 import android.graphics.Insets as AndroidInsets
+import android.graphics.Rect
 import android.view.DisplayCutout
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.widget.FrameLayout
+import io.github.nativeview.host.WindowEvents
 import io.github.nativeview.host.generated.NvAbi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.Robolectric
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -36,7 +42,7 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
             .setVisible(WindowInsets.Type.ime(), true)
             .build()
         bridge.applyInsetsApi30(root, shown, 250)
-        assertEquals(3, pushes.size)
+        assertEquals("safe area and keyboard; a view without a window has no place under a cutout", 2, pushes.size)
 
         val safePush = pushes[0]
         assertEquals(NvAbi.SERVICE_WINDOW, safePush.first)
@@ -48,14 +54,7 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
         assertEquals(34f, safeBb.getFloat(8), 0.01f)
         assertEquals(0f, safeBb.getFloat(12), 0.01f)
 
-        val cutoutPush = pushes[1]
-        assertEquals(NvAbi.SERVICE_WINDOW, cutoutPush.first)
-        assertEquals(NvAbi.EVENT_WINDOW_DISPLAY_CUTOUT, cutoutPush.second)
-        assertEquals(NvAbi.DISPLAY_CUTOUT_HEADER_BYTES, cutoutPush.third.size)
-        assertEquals(NvAbi.DISPLAY_CUTOUT_KIND_NONE, cutoutPush.third[16].toInt() and 0xFF)
-        assertEquals(0, cutoutPush.third[17].toInt() and 0xFF)
-
-        val kbPush = pushes[2]
+        val kbPush = pushes[1]
         assertEquals(NvAbi.SERVICE_WINDOW, kbPush.first)
         assertEquals(NvAbi.EVENT_WINDOW_KEYBOARD_INSETS, kbPush.second)
         assertEquals(NvAbi.WINDOW_KEYBOARD_INSETS_BYTES, kbPush.third.size)
@@ -66,7 +65,7 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
 
         // Identical insets deduplicate cleanly (0 extra pushes).
         bridge.applyInsetsApi30(root, shown, 250)
-        assertEquals("deduplicated steady-state insets", 3, pushes.size)
+        assertEquals("deduplicated steady-state insets", 2, pushes.size)
 
         // Keyboard hide pushes height=0, flags=0 (safe area & cutout unchanged -> deduped).
         val hidden = WindowInsets.Builder()
@@ -76,8 +75,8 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
             .setVisible(WindowInsets.Type.ime(), false)
             .build()
         bridge.applyInsetsApi30(root, hidden, 0)
-        assertEquals(4, pushes.size)
-        val hideBb = ByteBuffer.wrap(pushes[3].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(3, pushes.size)
+        val hideBb = ByteBuffer.wrap(pushes[2].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(0f, hideBb.getFloat(0), 0.01f)
         assertEquals(0, hideBb.getShort(6).toInt() and 0xFFFF)
 
@@ -85,20 +84,20 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
         // must NOT jump to final IME height on frame 0; only `onProgress` and `onEnd` advance IME.
         bridge.onImeAnimationPrepared()
         bridge.applyInsetsApi30(root, shown, 250)
-        assertEquals("imeAnimating suppresses frame-0 IME jump in onApplyWindowInsets", 4, pushes.size)
+        assertEquals("imeAnimating suppresses frame-0 IME jump in onApplyWindowInsets", 3, pushes.size)
 
         val midAnim = WindowInsets.Builder()
             .setInsets(WindowInsets.Type.ime(), AndroidInsets.of(0, 0, 0, 320))
             .setVisible(WindowInsets.Type.ime(), true)
             .build()
         bridge.onImeAnimationProgress(root, midAnim)
-        assertEquals(5, pushes.size)
-        val midBb = ByteBuffer.wrap(pushes[4].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(4, pushes.size)
+        val midBb = ByteBuffer.wrap(pushes[3].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(160f, midBb.getFloat(0), 0.01f)
 
         bridge.onImeAnimationEnded(shown)
-        assertEquals(6, pushes.size)
-        val endBb = ByteBuffer.wrap(pushes[5].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(5, pushes.size)
+        val endBb = ByteBuffer.wrap(pushes[4].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(320f, endBb.getFloat(0), 0.01f)
 
         // Empty-frame keyboard show (`isVisible(IME) == true`, `Insets.NONE`) must transition open
@@ -110,8 +109,8 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
             .setVisible(WindowInsets.Type.ime(), true)
             .build()
         bridge.applyInsetsApi30(root, emptyShow, 200)
-        assertEquals(7, pushes.size)
-        val emptyShowBb = ByteBuffer.wrap(pushes[6].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(6, pushes.size)
+        val emptyShowBb = ByteBuffer.wrap(pushes[5].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(0f, emptyShowBb.getFloat(0), 0.01f)
         assertEquals(0, emptyShowBb.getShort(6).toInt() and NvAbi.KEYBOARD_INSET_FLAG_VISIBLE)
 
@@ -127,12 +126,110 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
             .setDisplayCutout(cutout)
             .build()
         legacyBridge.applySafeAreaLegacy(legacyInsets)
-        assertEquals(2, legacyPushes.size)
+        assertEquals(1, legacyPushes.size)
         val legacyBb = ByteBuffer.wrap(legacyPushes[0].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals("DisplayCutout top (120px / 2 = 60dp) merges over 48px system bar", 60f, legacyBb.getFloat(0), 0.01f)
         assertEquals(30f, legacyBb.getFloat(8), 0.01f)
-        assertEquals(NvAbi.EVENT_WINDOW_DISPLAY_CUTOUT, legacyPushes[1].second)
-        val legacyCutoutBb = ByteBuffer.wrap(legacyPushes[1].third).order(ByteOrder.LITTLE_ENDIAN)
-        assertEquals(60f, legacyCutoutBb.getFloat(0), 0.01f)
+    }
+
+    /** What the runtime would read from a cutout report. */
+    private class Report(bytes: ByteArray) {
+        private val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val safeTop = b.getFloat(NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_SAFE_TOP)
+        val surface = List(4) { b.getFloat(NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_SURFACE_X + it * 4) }
+        val rects = b.getInt(NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_RECT_COUNT)
+    }
+
+    /** Insets come before the first layout and never again, while the view is laid out, moved and resized. */
+    @Test
+    fun aCutoutIsReportedForEveryPlaceTheViewTakesAndForNoOther() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val window = FrameLayout(activity)
+        activity.setContentView(window)
+        val surface = View(activity)
+        val reports = ArrayList<Report>()
+        val bridge = NvWindowInsetsBridge(surface, 2f, false) { _, event, bytes ->
+            if (event == NvAbi.EVENT_WINDOW_DISPLAY_CUTOUT_REPORT) reports.add(Report(bytes))
+        }
+        val hole = Rect(100, 0, 160, 60)
+        val insets = WindowInsets.Builder()
+            .setDisplayCutout(DisplayCutout(AndroidInsets.of(0, 60, 0, 0), null, hole, null, null))
+            .build()
+        val place = IntArray(2)
+        fun frame() = surface.viewTreeObserver.dispatchOnPreDraw()
+        fun layoutAt(l: Int, t: Int, r: Int, b: Int) {
+            surface.layout(l, t, r, b)
+            frame()
+        }
+        fun expected(): List<Float> {
+            surface.getLocationInWindow(place)
+            return listOf(place[0] / 2f, place[1] / 2f, surface.width / 2f, surface.height / 2f)
+        }
+
+        window.addView(surface, FrameLayout.LayoutParams(0, 0))
+        bridge.attach()
+        bridge.applyInsetsApi30(surface, insets, 0)
+        frame()
+        assertEquals("0x0 is no place, and not the same as no cutout", 0, reports.size)
+
+        layoutAt(0, 0, 200, 300)
+        assertEquals("the insets that came before the first layout", 1, reports.size)
+        assertEquals(30f, reports[0].safeTop, 0.01f)
+        assertEquals(1, reports[0].rects)
+        assertEquals(expected(), reports[0].surface)
+
+        frame()
+        assertEquals("a frame at the same place", 1, reports.size)
+        layoutAt(40, 20, 240, 320)
+        assertEquals("moved by a layout", 2, reports.size)
+        assertEquals(expected(), reports[1].surface)
+        surface.translationY = 50f
+        frame()
+        assertEquals("moved without a layout", 3, reports.size)
+        assertEquals(expected(), reports[2].surface)
+        layoutAt(40, 20, 340, 320)
+        assertEquals("resized", 4, reports.size)
+        assertEquals(expected(), reports[3].surface)
+
+        bridge.applyInsetsApi30(surface, WindowInsets.Builder().build(), 0)
+        assertEquals("the window has no cutout any more", 5, reports.size)
+        assertEquals(0, reports[4].rects)
+        bridge.applyInsetsApi30(surface, insets, 0)
+        assertEquals(6, reports.size)
+
+        // Out of the window and back: nothing from outside, one report for the new place.
+        bridge.detach()
+        window.removeView(surface)
+        surface.layout(0, 0, 100, 100)
+        window.viewTreeObserver.dispatchOnPreDraw()
+        bridge.applyInsetsApi30(surface, insets, 0)
+        assertEquals("a detached view has no place", 6, reports.size)
+        window.addView(surface, FrameLayout.LayoutParams(100, 100))
+        bridge.attach()
+        surface.layout(0, 0, 100, 100)
+        bridge.applyInsetsApi30(surface, insets, 0)
+        frame()
+        assertEquals(7, reports.size)
+        assertEquals(expected(), reports[6].surface)
+        bridge.detach()
+    }
+
+    /** Compose draws a surface into a part of its one Android view. */
+    @Test
+    fun aSurfaceInsideAViewReportsItsOwnPlace() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val view = View(activity)
+        activity.setContentView(view)
+        layout(view, 400, 800)
+        val reports = ArrayList<Report>()
+        val publisher = WindowEvents.InsetsPublisher { _, _, bytes -> reports.add(Report(bytes)) }
+        val reader = NvWindowInsetsBridge.CutoutReader()
+        val cutout = DisplayCutout(AndroidInsets.of(0, 60, 0, 0), null, Rect(100, 0, 160, 60), null, null)
+        reader.publish(view, 0, 0, 0, 0, cutout, 2f, publisher)
+        assertEquals("before the first layout", 0, reports.size)
+        reader.publish(view, 20, 40, 200, 300, cutout, 2f, publisher)
+        assertEquals(listOf(10f, 20f, 100f, 150f), reports.single().surface)
+        reader.publish(view, 20, 40, 200, 300, cutout, 2f, publisher)
+        assertEquals("the same record is not pushed twice", 1, reports.size)
     }
 }

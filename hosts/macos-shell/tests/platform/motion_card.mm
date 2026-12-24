@@ -3,7 +3,7 @@
 // `CADisplayLink` it arms; nothing here calls `renderFrame`). "Hide card" fades the `Presence` card
 // out and unmounts its native view, "Show card" brings it back, the tab pill (an in-place shared
 // element) flies there on its layer transform, the `animate-spin` keyframes rotate the spinner's
-// layer, and "Play timeline" / "Spring puck" animate the bars' `scaleY` and the puck's
+// layer on screen, and "Play timeline" / "Spring puck" animate the bars' `scaleY` and the puck's
 // `translateX` motion values with no store commit. Every transform check compares the real
 // `CALayer` geometry (corners mapped through `layer.transform`) with the published `nv.transform`
 // matrix, at rest, mid-flight and settled. Runs against `NV_TEST_KITCHEN_SINK_DYLIB` (skips
@@ -16,6 +16,7 @@
 #import <nv/apple/node_press.h>
 #import <nv/image/apple/plugin.h>
 #import <nv/macos_shell/component_view.h>
+#import <nv/macos_shell/testing/views.hpp>
 #import <nv/svg/apple/plugin.h>
 #import <nv/text_input/apple/plugin.h>
 
@@ -28,6 +29,9 @@
 #include <functional>
 #include <optional>
 #include <string_view>
+
+using macos_test::find_view;
+using macos_test::label_view;
 
 namespace {
 
@@ -77,14 +81,6 @@ bool window_gets_display_frames(NSView *view) {
   return false;
 }
 
-NSView *find_view(NSView *root, const std::function<bool(NSView *)> &pred) {
-  if (pred(root)) return root;
-  for (NSView *sub in root.subviews) {
-    if (NSView *hit = find_view(sub, pred)) return hit;
-  }
-  return nil;
-}
-
 /// Polls the runloop for up to `secs` until `cond` holds.
 bool await(const std::function<bool()> &cond, double secs = 4.0) {
   for (int i = 0; i < static_cast<int>(secs * 100.0); ++i) {
@@ -92,12 +88,6 @@ bool await(const std::function<bool()> &cond, double secs = 4.0) {
     pump(0.01);
   }
   return cond();
-}
-
-NSView *label_view(NSView *root, NSString *text) {
-  return find_view(root, [text](NSView *v) {
-    return [v isKindOfClass:[NSTextField class]] && [((NSTextField *)v).stringValue isEqualToString:text];
-  });
 }
 
 /// Pressable node whose label subtree reads `label`.
@@ -139,22 +129,13 @@ struct Tagged {
 
 Tagged tagged(RCTNvMacComponentView *view, std::string_view test_id) {
   __block Tagged out;
-  __block uint32_t node = 0u;
-  NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:view];
-  [host withSceneReader:^(const nv::host::SceneReader &scene) {
-    nv::host::BoundTable debug_id, transform;
-    debug_id.bind(scene, NV_TABLE_DEBUG_ID_DESC);
+  [[NvAppleComponentHost hostForRootView:view] withSceneReader:^(const nv::host::SceneReader &scene) {
+    nv::host::BoundTable transform;
     transform.bind(scene, NV_TABLE_TRANSFORM_DESC);
-    for (uint32_t i = 1; i < scene.node_capacity(); ++i) {
-      if (!scene.is_live(i)) continue;
-      const nv::host::RowRef id = debug_id.at(i);
-      if (!id.present() || id.str(NV_TABLE_DEBUG_ID_TEST_ID, scene) != test_id) continue;
-      out.transform = nv::host::Transform2D::read(transform.at(i));
-      node = nv::host::make_node_id(i, scene.row(i)->generation);
-      return;
-    }
+    const uint32_t slot = macos_test::tagged_slot(scene, test_id);
+    if (slot != 0u) out.transform = nv::host::Transform2D::read(transform.at(slot));
   }];
-  if (node != 0u) out.view = [host nativeViewForNodeId:node];
+  out.view = macos_test::tagged_view(view, test_id);
   return out;
 }
 
@@ -249,14 +230,17 @@ int main() {
       CHECK(paints_published(view, "ks-anim-tab-pill"));
     }
 
-    // Keyframes: `animate-spin` keeps rotating the spinner's layer by the published angle.
-    const float spin0 = published(view, "ks-anim-spin", &nv::host::Transform2D::rotate_deg);
+    // Keyframes: Core Animation plays `animate-spin` by itself. The published transform stays at
+    // rest (no frame of ours is needed), while the layer on screen keeps turning.
+    CALayer *spinner = tagged(view, "ks-anim-spin").view.layer;
+    CHECK(spinner != nil && spinner.animationKeys.count > 0);
     CHECK(paints_published(view, "ks-anim-spin"));
-    CHECK(await([&] {
-      return std::fabs(published(view, "ks-anim-spin", &nv::host::Transform2D::rotate_deg) - spin0) > 20.0f &&
-             paints_published(view, "ks-anim-spin", false);
-    }, 2.0));
-    CHECK(!CATransform3DIsIdentity(tagged(view, "ks-anim-spin").view.layer.transform));
+    const auto shown_angle = [&] {
+      const CATransform3D t = spinner.presentationLayer.transform;
+      return std::atan2(t.m12, t.m11);
+    };
+    const double spin0 = shown_angle();
+    CHECK(await([&] { return std::fabs(std::remainder(shown_angle() - spin0, 2.0 * M_PI)) > 0.35; }, 2.0));
 
     // 3. Motion values: "Play timeline" springs the bars' scale away from rest and back, and
     // "Spring puck" springs the puck's translate_x to 192, driven by the host's frame loop alone;

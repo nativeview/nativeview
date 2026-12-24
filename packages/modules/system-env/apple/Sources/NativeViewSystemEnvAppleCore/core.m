@@ -28,6 +28,20 @@
 
 static const uint32_t kNvAppleDefaultAccentRgba = 0x007AFFFFu;
 
+#if TARGET_OS_OSX
+uint16_t nv_system_env_apple_text_scale_x1000(void) {
+  @autoreleasepool {
+    if (@available(macOS 11.0, *)) {
+      NSFont* body = [NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}];
+      if (body != nil && body.pointSize > 0.0) {
+        return nv_sysenv_c_clamp_font_scale_x1000((double)body.pointSize / 13.0);
+      }
+    }
+    return 1000u;
+  }
+}
+#endif
+
 static void nv_read_live_theme_impl(NvSystemEnvAppleTheme* out) {
   out->color_scheme = 1u; /* Light */
   out->contrast = 0u;     /* Standard */
@@ -121,12 +135,7 @@ static void nv_read_live_theme_impl(NvSystemEnvAppleTheme* out) {
           accent.redComponent, accent.greenComponent, accent.blueComponent, accent.alphaComponent);
     }
 
-    if (@available(macOS 11.0, *)) {
-      NSFont* body = [NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}];
-      if (body != nil && body.pointSize > 0.0) {
-        out->font_scale_x1000 = nv_sysenv_c_clamp_font_scale_x1000((double)body.pointSize / 13.0);
-      }
-    }
+    out->font_scale_x1000 = nv_system_env_apple_text_scale_x1000();
 
     NSScreen* screen = [NSScreen mainScreen];
     double scale = (screen != nil && screen.backingScaleFactor > 0.0)

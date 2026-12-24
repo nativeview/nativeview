@@ -107,6 +107,7 @@ pub mod reveal;
 pub mod runtime;
 pub mod schema;
 pub mod semantic_color;
+pub mod safe_area;
 pub mod sink;
 pub mod style_types;
 pub mod table;
@@ -115,12 +116,14 @@ pub mod value;
 pub use a11y_action::{char_index_to_byte_offset, A11yAction, ResolvedA11yAction};
 pub use appearance::{ColorScheme, ContrastLevel, CssPropertySyntax, DeviceTier, Polarity};
 pub use display_cutout::{
-    DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, NvDisplayCutoutRect,
+    DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, DisplayCutoutSource,
+    NvDisplayCutoutRect, NvDisplayCutoutReport,
 };
 pub use keyboard::{
     effective_bottom_inset, AnimationDurationMs, KeyboardInsetFlags, KeyboardInsets, KeyboardMode,
 };
 pub use reveal::reveal_delta;
+pub use safe_area::{SafeAreaEdges, SafeAreaInsets};
 pub use semantic_color::{SemanticColor, TokenId, SEMANTIC_COLOR_COUNT};
 pub use event::{
     drag_event_forbids_payload_bytes, DragDropEvent, DragEventInput, DragEventMeta, DragFileEntry,
@@ -204,7 +207,8 @@ pub use host::{
     NvHostEventRecordHeader, NvHostInvokeFn, NvHostStatus, METHOD_WINDOW_REQUEST_FRAME,
     METHOD_WINDOW_SET_INSPECTOR,
     encode_host_environment, host_environment_batch, HostEnvironmentRef, NV_CHANNEL_FLAG_RETAIN,
-    NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
+    NV_DISPLAY_CUTOUT_REPORT_BYTES, NV_EVENT_WINDOW_DISPLAY_CUTOUT,
+    NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
     NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_REDUCED_MOTION,
     NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_DISPLAY_CUTOUT_FLAG_SIMULATED,
     NV_DISPLAY_CUTOUT_FLAG_WATERFALL, NV_DISPLAY_CUTOUT_HEADER_BYTES, NV_DISPLAY_CUTOUT_MAX_BYTES,

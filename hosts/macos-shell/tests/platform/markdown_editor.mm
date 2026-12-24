@@ -10,12 +10,17 @@
 #import <nv/apple/node_press.h>
 #import <nv/image/apple/plugin.h>
 #import <nv/macos_shell/component_view.h>
+#import <nv/macos_shell/testing/views.hpp>
 #import <nv/svg/apple/plugin.h>
 #import <nv/text_input/apple/plugin.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+
+using macos_test::find_view;
+using macos_test::label_view;
+using macos_test::text_view_string;
 
 namespace {
 
@@ -30,15 +35,6 @@ int g_failures = 0;
 
 void pump(NSTimeInterval secs) {
   [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:secs]];
-}
-
-/// First view under `root` (depth first, document order) matching `pred`.
-NSView *find_view(NSView *root, const std::function<bool(NSView *)> &pred) {
-  if (pred(root)) return root;
-  for (NSView *sub in root.subviews) {
-    if (NSView *hit = find_view(sub, pred)) return hit;
-  }
-  return nil;
 }
 
 /// Polls the runloop until `pred` finds a view (or 4 s pass).
@@ -72,16 +68,14 @@ NvAppleContainerView *pressable(NSView *root, NSString *label) {
   return (NvAppleContainerView *)await_view(root, [label](NSView *v) {
     if (![v isKindOfClass:[NvAppleContainerView class]] || !nv::apple::takes_node_presses(v)) return false;
     if ([v.accessibilityLabel isEqualToString:label]) return true;
-    return find_view(v, [label](NSView *t) {
-             return [t isKindOfClass:[NSTextField class]] && [((NSTextField *)t).stringValue isEqualToString:label];
-           }) != nil;
+    return label_view(v, label) != nil;
   });
 }
 
 bool has_label(NSView *root, NSString *text) {
   return find_view(root, [text](NSView *v) {
-           return [v isKindOfClass:[NSTextField class]] && !((NSTextField *)v).isEditable &&
-                  [((NSTextField *)v).stringValue containsString:text];
+           const bool editable = [v isKindOfClass:[NSTextField class]] && ((NSTextField *)v).isEditable;
+           return !editable && [text_view_string(v) containsString:text];
          }) != nil;
 }
 
@@ -119,16 +113,16 @@ int main() {
     CHECK([view loadNvDylibAtPath:@(dylib) surfaceId:1u error:&err]);
     CHECK([view applyPropsDictionary:@{@"section" : @"markdown"}]);
 
-    // 1. Mounted: rendered document (table cell, code title, task item) and the split editor.
+    // 1. Mounted: rendered document (table cell, named code block, task item) and the split editor.
     NSTextField *editor = editor_field(view);
     CHECK(editor != nil);
     if (editor == nil) return 1;
-    CHECK(await([&] { return has_label(view, @"Cmd/Ctrl+Enter") && has_label(view, @"editor.rs"); }));
+    CHECK(await([&] { return has_label(view, @"Cmd/Ctrl+Enter"); }));
+    // The title of a code block is its accessible name; there is no title bar.
+    CHECK(await_view(view, [](NSView *v) { return [v.accessibilityLabel containsString:@"editor.rs"]; }) != nil);
     CHECK(has_label(view, @"Toolbar formatting") && has_label(view, @"21 words"));
     // GFM tables scroll horizontally in a native `NSScrollView` (not only a clipping box).
-    NSView *headerCell = find_view(view, [](NSView *v) {
-      return [v isKindOfClass:[NSTextField class]] && [((NSTextField *)v).stringValue isEqualToString:@"Shortcut"];
-    });
+    NSView *headerCell = label_view(view, @"Shortcut");
     NSScrollView *tableScroll = headerCell.enclosingScrollView;
     // Its own scroller, not a page-level one (those also hold the editor below the table).
     CHECK(tableScroll != nil && ![editor isDescendantOf:tableScroll]);

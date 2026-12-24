@@ -6,7 +6,7 @@ library;
 
 import 'dart:ui' show DisplayFeatureType;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -63,6 +63,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   bool _listening = false;
   bool _inBackground = false;
   bool _tabHandled = false;
+  Rect? _reportedSurface;
 
   bool get _hasOverlays => widget.overlays != null && widget.overlays!.isNotEmpty;
 
@@ -74,6 +75,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     _syncOverlayListener(null);
     widget.controller.focusedNode.addListener(_onFocusedNodeChanged);
     _captureOverlays();
+    _trackPosition();
   }
 
   @override
@@ -88,47 +90,45 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     if (mounted) _syncMediaQueryMetrics();
   }
 
+  /// Follows this view through the window: an ancestor can move it without rebuilding, laying out or
+  /// repainting it. A post-frame callback runs with frames that happen anyway and asks for none.
+  void _trackPosition() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_surfaceInWindow() case final rect? when rect != _reportedSurface) _syncMediaQueryMetrics();
+        _trackPosition();
+      });
+
+  /// Where the canvas is in the window; null before its first layout.
+  Rect? _surfaceInWindow() {
+    final ro = _surfaceKey.currentContext?.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize || ro.size.isEmpty) return null;
+    return ro.localToGlobal(Offset.zero) & ro.size;
+  }
+
   void _syncMediaQueryMetrics() {
     final mq = MediaQuery.maybeOf(context);
     if (mq == null || widget.controller.isDisposed) return;
     final vp = mq.viewPadding;
-    final w = mq.size.width, h = mq.size.height;
-    final rects = <NvDisplayCutoutRectData>[];
-    var primaryKind = NvDisplayCutoutKind.none;
-    for (final df in mq.displayFeatures) {
-      if (df.type != DisplayFeatureType.cutout) continue;
-      final b = df.bounds;
-      if (b.isEmpty) continue;
-      final (k, e, r) = classifyDisplayCutoutRect(b.left, b.top, b.width, b.height, w, h);
-      rects.add(NvDisplayCutoutRectData(x: b.left, y: b.top, width: b.width, height: b.height, cornerRadius: r, kind: k, edge: e));
-      if (primaryKind == NvDisplayCutoutKind.none) primaryKind = k;
-    }
-    // iOS Flutter leaves `displayFeatures` empty; infer Dynamic Island / Notch from `viewPadding`.
-    if (rects.isEmpty && vp.top >= 54 && w > 0 && w <= 460) {
-      final py = vp.top >= 61 ? 14.0 : 11.0;
-      rects.add(NvDisplayCutoutRectData(
-        x: (w - 126) * 0.5, y: py, width: 126, height: 37, cornerRadius: 18.5,
-        kind: NvDisplayCutoutKind.dynamicIsland, edge: NvDisplayCutoutEdge.top,
-      ));
-      primaryKind = NvDisplayCutoutKind.dynamicIsland;
-    } else if (rects.isEmpty && vp.top >= 40 && w > 0 && w <= 460) {
-      rects.add(NvDisplayCutoutRectData(
-        x: (w - 162) * 0.5, y: 0, width: 162, height: 34, cornerRadius: 18,
-        kind: NvDisplayCutoutKind.notch, edge: NvDisplayCutoutEdge.top,
-      ));
-      primaryKind = NvDisplayCutoutKind.notch;
-    }
-    final payload = encodeDisplayCutout(
-      safeTop: rects.isEmpty ? 0 : vp.top,
-      safeRight: rects.isEmpty ? 0 : vp.right,
-      safeBottom: rects.isEmpty ? 0 : vp.bottom,
-      safeLeft: rects.isEmpty ? 0 : vp.left,
-      kind: primaryKind,
-      rects: rects,
-    );
+    final surface = _reportedSurface = _surfaceInWindow();
+    final cutouts = <NvWindowRect>[
+      for (final f in mq.displayFeatures)
+        if (f.type == DisplayFeatureType.cutout && !f.bounds.isEmpty)
+          (x: f.bounds.left, y: f.bounds.top, width: f.bounds.width, height: f.bounds.height),
+    ];
     widget.controller.reportWindowMetrics(
       safeTop: vp.top, safeRight: vp.right, safeBottom: vp.bottom, safeLeft: vp.left,
-      displayCutoutPayload: payload,
+      // Which part of a cutout covers this view is unknown until it has a place.
+      displayCutoutReport: surface == null ? null : encodeDisplayCutoutReport(
+        safeArea: (top: vp.top, right: vp.right, bottom: vp.bottom, left: vp.left),
+        windowWidth: mq.size.width,
+        windowHeight: mq.size.height,
+        surface: (x: surface.left, y: surface.top, width: surface.width, height: surface.height),
+        // iOS leaves `displayFeatures` empty; an iPad's insets are too small to mean a cutout.
+        source: defaultTargetPlatform == TargetPlatform.iOS
+            ? NvDisplayCutoutSource.iphone
+            : NvDisplayCutoutSource.rects,
+        rects: cutouts,
+      ),
     );
   }
 
@@ -163,6 +163,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   void didUpdateWidget(covariant NvCanvasView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
+      _reportedSurface = null; // the new session has no report yet
       oldWidget.controller.focusedNode.removeListener(_onFocusedNodeChanged);
       widget.controller.focusedNode.addListener(_onFocusedNodeChanged);
     }

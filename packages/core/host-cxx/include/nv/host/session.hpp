@@ -531,17 +531,17 @@ class HostSession {
   }
 
   /// Atomically persists the active scene as a Frame-0 `frame0.nv02` file on disk.
-  bool save_frame0_file(std::string_view path, uint64_t app_build_id = 0u, uint64_t env_hash = 0u) {
+  bool save_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
     return runtime_.save_frame0_file(path, app_build_id, env_hash) == NV_RUNTIME_OK;
   }
 
   /// Boots a persisted `frame0.nv02` file immediately (`false` on miss/corrupt/mismatch).
-  bool boot_frame0_file(std::string_view path, uint64_t app_build_id = 0u, uint64_t env_hash = 0u) {
+  bool boot_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
     return runtime_.boot_frame0_file(path, app_build_id, env_hash) == NV_RUNTIME_OK;
   }
 
   /// Boots an in-memory `frame0.nv02` envelope immediately (`false` on corrupt/mismatch).
-  bool boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id = 0u, uint64_t env_hash = 0u) {
+  bool boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id, uint64_t env_hash) {
     return runtime_.boot_frame0_bytes(envelope, app_build_id, env_hash) == NV_RUNTIME_OK;
   }
 

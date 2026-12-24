@@ -2,10 +2,19 @@
 
 #include <nv/system_env/SystemEnvHybridSpec.generated.hpp>
 
+#include <TargetConditionals.h>
+
+#include <cstdint>
 #include <memory>
 #include <optional>
 
 namespace nv::system_env::apple {
+
+#if TARGET_OS_OSX
+/// The user's macOS text size (`font_scale_x1000` of the theme) alone, for a host that needs it
+/// before there is an `NSApp`.
+uint16_t text_scale_x1000() noexcept;
+#endif
 
 /// Apple (macOS AppKit/Foundation & iOS UIKit/Foundation) Direct-FFI SystemEnv host leaf backed by
 /// canonical `NativeViewSystemEnvAppleCore` (`nv_system_env_apple_core.{h,m}`).

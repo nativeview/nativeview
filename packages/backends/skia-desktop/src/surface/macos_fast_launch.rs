@@ -6,6 +6,7 @@ use std::path::Path;
 #[cfg(target_os = "macos")]
 use nativeview_abi::ColorScheme;
 use nativeview_backend_skia::PixelBuffer;
+use nativeview_engine::{Frame0Meta, Viewport};
 #[cfg(target_os = "macos")]
 use nativeview_interop::AppPresence;
 use winit::window::{Window, WindowAttributes};
@@ -25,6 +26,19 @@ pub fn now_ns() -> u64 {
     0
 }
 
+/// Scale of the display the first window opens on (`None`: unknown before a window exists).
+pub fn launch_display_scale() -> Option<f32> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: pure CoreGraphics query in `fast_launch.m`.
+        Some(unsafe { ffi::nv_macos_fast_launch_primary_scale() } as f32)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod ffi {
     use core::ffi::{c_char, c_void};
@@ -39,6 +53,7 @@ mod ffi {
 
     unsafe extern "C" {
         pub fn nv_macos_fast_launch_now_ns() -> u64;
+        pub fn nv_macos_fast_launch_primary_scale() -> f64;
         pub fn nv_macos_fast_launch_begin(config: *const NvMacosFastLaunchConfig) -> *mut c_void;
         pub fn nv_macos_fast_launch_is_enabled(handle: *mut c_void) -> bool;
         pub fn nv_macos_fast_launch_planned_rect(handle: *mut c_void) -> NvMacosFastLaunchRect;
@@ -125,10 +140,11 @@ impl MacosFastLaunch {
         {
             use std::ffi::CString;
 
+            let key = options.frame0_cache.as_ref().map(|c| c.environment.meta());
             let c_frame0 = options
-                .frame0_path
+                .frame0_cache
                 .as_ref()
-                .and_then(|p| p.to_str())
+                .and_then(|c| c.path.to_str())
                 .and_then(|s| CString::new(s).ok());
             let rgba_owned = prewarmed
                 .filter(|b| b.width() > 0 && b.height() > 0)
@@ -150,8 +166,8 @@ impl MacosFastLaunch {
                 theme,
                 initial_pixel_format: pix_fmt,
                 frame0_path: c_frame0.as_ref().map_or(core::ptr::null(), |s| s.as_ptr().cast()),
-                app_build_id: 0,
-                env_hash: 0,
+                app_build_id: key.map_or(0, |k| k.app_build_id.0),
+                env_hash: key.map_or(0, |k| k.env_hash),
                 initial_pixels: pix_ptr,
                 initial_pixels_w: pix_w,
                 initial_pixels_h: pix_h,
@@ -291,10 +307,9 @@ impl Drop for MacosFastLaunch {
 /// Atomically persists `<frame0_path>.snap` alongside `frame0.nv02` on macOS.
 pub(crate) fn save_frame0_snapshot(
     frame0_path: &Path,
+    key: Frame0Meta,
     buf: &PixelBuffer,
-    content_w_dips: f32,
-    content_h_dips: f32,
-    scale: f32,
+    viewport: Viewport,
     dark_mode: bool,
     window: Option<&Window>,
 ) {
@@ -320,12 +335,12 @@ pub(crate) fn save_frame0_snapshot(
                 px_h,
                 px_w * 4,
                 ffi::PIXELS_RGBA8_PREMUL,
-                content_w_dips.round().max(1.0) as i32,
-                content_h_dips.round().max(1.0) as i32,
-                scale,
+                viewport.width.round().max(1.0) as i32,
+                viewport.height.round().max(1.0) as i32,
+                viewport.scale_factor,
                 0.0,
-                0,
-                0,
+                key.app_build_id.0,
+                key.env_hash,
                 dark_mode,
                 ns_win,
             );
@@ -333,6 +348,6 @@ pub(crate) fn save_frame0_snapshot(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (frame0_path, buf, content_w_dips, content_h_dips, scale, dark_mode, window);
+        let _ = (frame0_path, key, buf, viewport, dark_mode, window);
     }
 }

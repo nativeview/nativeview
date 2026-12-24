@@ -355,21 +355,21 @@ final class RuntimeSessionTests: XCTestCase {
         log.failNext = status(NV_RUNTIME_NOT_FOUND)
         XCTAssertFalse(try session.saveFrame0File(path: "/tmp/empty.nv02", appBuildId: 11, envHash: 22))
         log.failNext = status(NV_RUNTIME_IO)
-        XCTAssertThrowsError(try session.saveFrame0File(path: "/tmp/io.nv02"))
+        XCTAssertThrowsError(try session.saveFrame0File(path: "/tmp/io.nv02", appBuildId: 11, envHash: 22))
         XCTAssertFalse(try session.bootFrame0File(path: "/tmp/miss.nv02", appBuildId: 11, envHash: 22))
         XCTAssertFalse(try session.bootFrame0Bytes(Data([1, 2, 3]), appBuildId: 11, envHash: 22))
         log.frame0Status = RecordingRuntime.ok
         XCTAssertTrue(try session.bootFrame0File(path: "/tmp/hit.nv02", appBuildId: 11, envHash: 22))
         XCTAssertTrue(try session.bootFrame0Bytes(Data([4, 5, 6, 7]), appBuildId: 11, envHash: 22))
         log.failNext = status(NV_RUNTIME_INVALID_ARG)
-        XCTAssertThrowsError(try session.bootFrame0File(path: "/tmp/attached.nv02"))
+        XCTAssertThrowsError(try session.bootFrame0File(path: "/tmp/attached.nv02", appBuildId: 11, envHash: 22))
         log.failNext = status(NV_RUNTIME_INVALID_ARG)
-        XCTAssertThrowsError(try session.bootFrame0Bytes(Data([4, 5])))
+        XCTAssertThrowsError(try session.bootFrame0Bytes(Data([4, 5]), appBuildId: 11, envHash: 22))
         XCTAssertEqual(log.frame0.map(\.path), [
             "/tmp/f0.nv02", "/tmp/empty.nv02", "/tmp/io.nv02", "/tmp/miss.nv02", "3 bytes", "/tmp/hit.nv02", "4 bytes",
             "/tmp/attached.nv02", "2 bytes",
         ])
-        XCTAssertEqual(log.frame0.map(\.build), [11, 11, 0, 11, 11, 11, 11, 0, 0])
+        XCTAssertEqual(log.frame0.map(\.build), [11, 11, 11, 11, 11, 11, 11, 11, 11])
 
         try session.setHostCallbacks(NvHostCallbacks())
         try session.setHostCallbacks(nil)

@@ -1,10 +1,57 @@
-//! macOS Hyper-Fast Launch C ABI (`nv/host/platform/macos_fast_launch.h`): the boot
+//! What a host hands over before the first frame: the inputs of the first-frame cache key
+//! ([`NvFrame0Environment`]) and the macOS Hyper-Fast Launch C ABI (`nv/host/platform/macos_fast_launch.h`): the boot
 //! configuration a backend hands `nv_macos_fast_launch_begin` and the window geometry it plans.
 //!
 //! Implemented once in C11 (`packages/core/host-cxx/apple/fast_launch.m`) and called from both
 //! the AppKit host (`hosts/macos-shell`) and the Skia desktop backend.
 
 use nativeview_abi_macros::NvAbi;
+
+use crate::value::{NvMapEntry, NvStrSlice};
+
+/// What a cached first frame depends on, as the OS reports it. `NvRuntimeApi::frame0_key` turns it
+/// into the key of `save_frame0_file`, `boot_frame0_file` and `boot_frame0_bytes`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+pub struct NvFrame0Environment {
+    /// Path of the app's executable or `cdylib`.
+    pub binary_path: NvStrSlice,
+    /// The app's version, build number included.
+    pub app_version: NvStrSlice,
+    /// Language and region as the OS names them.
+    pub locale: NvStrSlice,
+    /// Props the app starts with (null when there are none).
+    pub launch_props: *const NvMapEntry,
+    /// Number of `launch_props`.
+    pub launch_prop_count: u32,
+    /// Width of the surface in points.
+    pub viewport_width: f32,
+    /// Height of the surface in points.
+    pub viewport_height: f32,
+    /// Scale of the display.
+    pub scale_factor: f32,
+    /// The user's text size (`1.0` = default).
+    pub text_scale: f32,
+    /// `NV_COLOR_SCHEME_*`.
+    pub color_scheme: u8,
+    /// `NV_LAYOUT_DIR_*` the user interface runs in, which may differ from that of the language.
+    pub layout_direction: u8,
+    /// Reserved (`0`).
+    pub reserved: u16,
+}
+
+/// Key of a cached first frame (see [`NvFrame0Environment`]).
+#[repr(C, align(8))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NvAbi)]
+#[nativeview_abi(size = 16)]
+pub struct NvFrame0Key {
+    /// Identity of the app build.
+    #[nativeview_abi(offset = 0)]
+    pub app_build_id: u64,
+    /// Hash of the environment.
+    #[nativeview_abi(offset = 8)]
+    pub env_hash: u64,
+}
 
 /// Window geometry planned by `nv_macos_fast_launch_planned_rect` (Cocoa points, bottom-left
 /// origin), identical on every data model (`align(8)`).

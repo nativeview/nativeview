@@ -1,12 +1,5 @@
 #import "OsModules.h"
 #import <UIKit/UIKit.h>
-#import <nv/apple/component_host.h>
-
-#include <nv/host/xxh64.hpp>
-
-#include <algorithm>
-#include <cmath>
-#include <sys/stat.h>
 
 namespace nv::ios {
 
@@ -21,101 +14,6 @@ NSString *resolve_app_dylib_path() noexcept {
     }
     return [[NSBundle mainBundle] pathForResource:@"libnv_app" ofType:@"dylib"];
   }
-}
-
-NSString *default_frame0_path() noexcept {
-  @autoreleasepool {
-    NSString *cachesDir =
-        NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
-    if (cachesDir.length == 0u) return nil;
-    NSString *bundleId = NSBundle.mainBundle.bundleIdentifier;
-    NSString *dir = bundleId.length > 0u
-                        ? [cachesDir stringByAppendingPathComponent:bundleId]
-                        : cachesDir;
-    return [dir stringByAppendingPathComponent:@"frame0.nv02"];
-  }
-}
-
-uint64_t compute_frame0_build_id(NSString *dylib_path) noexcept {
-  @autoreleasepool {
-    nv::host::Xxh64Hasher h(0x4E5646304255494CULL);
-    NSBundle *bundle = NSBundle.mainBundle;
-    NSString *binPath = dylib_path.length > 0u ? dylib_path : bundle.executablePath;
-    if (binPath.length > 0u) {
-      if (const char *utf8 = binPath.UTF8String; utf8 != nullptr) {
-        h.update(utf8);
-        struct stat st{};
-        if (::stat(utf8, &st) == 0) {
-          h.update_u64(static_cast<uint64_t>(st.st_size));
-          h.update_u64(static_cast<uint64_t>(st.st_mtimespec.tv_sec));
-          h.update_u64(static_cast<uint64_t>(st.st_mtimespec.tv_nsec));
-        }
-      }
-    }
-    NSDictionary<NSString *, id> *info = bundle.infoDictionary;
-    for (NSString *key in @[ @"CFBundleIdentifier", @"CFBundleShortVersionString", @"CFBundleVersion" ]) {
-      id val = info[key];
-      if ([val isKindOfClass:[NSString class]]) {
-        if (const char *u = ((NSString *)val).UTF8String; u != nullptr) h.update(u);
-      }
-      h.update_u32(0x1Fu);
-    }
-    return h.digest();
-  }
-}
-
-uint64_t compute_frame0_env_hash(BOOL dark_mode,
-                                 CGFloat display_scale,
-                                 NSString *content_size_category) noexcept {
-  nv::host::Xxh64Hasher h(0x4E564630454E5631ULL);
-  h.update_u32(dark_mode ? 2u : 1u);
-  const double raw = static_cast<double>(display_scale);
-  const double clamped = std::isfinite(raw) ? std::clamp(raw, 0.25, 8.0) : 2.0;
-  h.update_u32(static_cast<uint32_t>(std::lround(clamped * 100.0)));
-  if (content_size_category.length > 0u) {
-    if (const char *u = content_size_category.UTF8String; u != nullptr) h.update(u);
-  }
-  return h.digest();
-}
-
-BOOL ensure_parent_directory(NSString *file_path) noexcept {
-  if (file_path.length == 0u) return NO;
-  @autoreleasepool {
-    NSString *dir = [file_path stringByDeletingLastPathComponent];
-    if (dir.length == 0u) return YES;
-    return [[NSFileManager defaultManager] createDirectoryAtPath:dir
-                                     withIntermediateDirectories:YES
-                                                      attributes:nil
-                                                           error:nil];
-  }
-}
-
-void boot_frame0_if_available(NvAppleComponentHost *host,
-                              NSString *dylib_path,
-                              BOOL dark_mode,
-                              CGFloat display_scale,
-                              NSString *content_size_category) noexcept {
-  if (host == nil) return;
-  NSString *f0Path = default_frame0_path();
-  if (f0Path.length == 0u) return;
-  (void)[host bootFrame0FromPath:f0Path
-                      appBuildId:compute_frame0_build_id(dylib_path)
-                         envHash:compute_frame0_env_hash(dark_mode, display_scale, content_size_category)
-                           error:nil];
-}
-
-void save_frame0_if_applicable(NvAppleComponentHost *host,
-                               NSString *dylib_path,
-                               BOOL dark_mode,
-                               CGFloat display_scale,
-                               NSString *content_size_category) noexcept {
-  if (host == nil || !host.isAppAttached || host.isPaired || host.nodeCount == 0u) return;
-  NSString *f0Path = default_frame0_path();
-  if (f0Path.length == 0u || !ensure_parent_directory(f0Path)) return;
-  (void)[host saveFrame0ToPath:f0Path
-                    appBuildId:compute_frame0_build_id(dylib_path)
-                       envHash:compute_frame0_env_hash(dark_mode, display_scale, content_size_category)
-                         error:nil];
 }
 
 UIStackView *install_error_overlay(UIView *host_view, UITextView * __strong *out_text_view) {

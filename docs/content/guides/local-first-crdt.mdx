@@ -17,11 +17,13 @@ Native View Engine includes built-in cold-start persistence (`Frame0File`, `Stat
 | `-40..-36` | 4 B | `node_count` | Exact live `NodeStore` node count used to pre-size arenas in O(1) allocations |
 | `-36..-32` | 4 B | `flags` | Format flags (`0`) |
 | `-32..-24` | 8 B | `table_schema_hash` | Deterministic `XXH64` over `CORE_TABLE_DESCS` (`core_tables_schema_hash()`) |
-| `-24..-16` | 8 B | `app_build_id` | Caller build/schema tag (`0` default for `nv prerender` & `nativeview-skia-shell`) |
-| `-16..-8` | 8 B | `env_hash` | Optional environment/theme tag |
+| `-24..-16` | 8 B | `app_build_id` | Identity of the app build: path, size and modification time of its binary, and its version |
+| `-16..-8` | 8 B | `env_hash` | Hash of what the first frame depends on: window size, display scale, text size, light or dark, language and direction, launch props |
 | `-8..0` | 8 B | `payload_xxh64` | `XXH64` over the entire `NV02` payload + first 32 footer bytes |
 
 Booting `frame0.nv02` decodes directly into a pre-sized `StoreWireReplica` and computes fresh live Taffy layout at the actual launch viewport and DPI — eliminating stale baked rects with zero `mmap` and zero `unsafe` (`< 2 ms` for 1,000 nested nodes).
+
+The macOS, iOS and Skia desktop shells build both ids with `Frame0Environment`, C hosts through `NvRuntimeApi::frame0_key`. A frame saved by another build or in another environment is not shown; the app then renders its first frame as usual.
 
 ## Crash-Atomic State Persistence (`StateFile` / `state.nv`)
 

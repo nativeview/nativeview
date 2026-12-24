@@ -37,6 +37,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 #if TARGET_OS_OSX
 @property (nonatomic, readonly) NSPopover *popover;
+/// When the OS began to close it (`steady_now_us`; `0`: it did not). `popoverDidClose:` comes only
+/// after the fade, about half a second later.
+@property (nonatomic, readonly) uint64_t osCloseBeganUs;
 - (nullable NSWindow *)popoverWindow;
 #else
 @property (nonatomic, readonly) UIViewController *viewController;

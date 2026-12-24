@@ -17,6 +17,8 @@ or [`WebBackend`](https://docs.rs/nativeview-backend-web/latest/nativeview_backe
 SSR attributes & `<textarea>` value text, live `wasm32` DOM sync with echo suppression, lazy
 `input`/`composition*`/`submit`/`Enter` listeners, and 3-way SSR hydration reconciliation.
 
+- **Formatted text** ([`rich`](https://docs.rs/nativeview-text-input-web/latest/nativeview_text_input_web/?search=rich)): a field that may carry spans is an element edited in place, with
+  its real bold, italic, and monospace letters.
 - **Tag & SSR emission**: resolves `<input>` / `<textarea>` tags, emits HTML attributes (`type`,
   `placeholder`, `value`, `inputmode`, `autocomplete`, `readonly`, `disabled`), and writes escaped
   `<textarea>` content during SSR.

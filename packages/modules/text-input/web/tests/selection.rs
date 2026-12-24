@@ -174,7 +174,7 @@ fn request_during_composition_is_deferred_then_replayed_on_cancel() {
         Some((TextSelection::new(2, 4), 5))
     );
 
-    // `compositionend` with an unchanged value = cancelled preedit: replay + atomic Change.
+    // `compositionend` with an unchanged value = cancelled preedit: replay, and no `Change`.
     let mut out = EventBatchBuf::new();
     let replay = {
         let mut t = h.sys.lock_sync_tracker();
@@ -202,10 +202,7 @@ fn request_during_composition_is_deferred_then_replayed_on_cancel() {
     assert_eq!(h.sys.lock_sync_tracker().pending_selection(h.inp), None);
     assert_eq!(
         events_of(&out),
-        vec![
-            (TextInputEvent::CompositionEnd, String::new(), None),
-            (TextInputEvent::Change, "hello".into(), Some(TextSelection::new(2, 4))),
-        ]
+        vec![(TextInputEvent::CompositionEnd, String::new(), None)]
     );
     // The replayed selection is the echo baseline; re-committing gen 5 is a no-op.
     assert_eq!(h.user_selects(TextSelection::new(2, 4)), None);

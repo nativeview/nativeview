@@ -366,8 +366,8 @@ Pre-bakes a Frame-0 `frame0.nv02` keyframe (`NV02` keyframe + 40-byte `XXH64`-ve
 | `--width <PX>` | `1280.0` | Target logical viewport width in points |
 | `--height <PX>` | `800.0` | Target logical viewport height in points |
 | `--scale <FACTOR>` | `1.0` | Target HiDPI scale factor |
-| `--app-build-id <U64>` | `0` | Optional `app_build_id` tag stored in the `frame0.nv02` footer |
-| `--env-hash <U64>` | `0` | Optional `env_hash` tag stored in the `frame0.nv02` footer |
+| `--app-build-id <U64>` | `0` | `app_build_id` stored in the footer; the host that boots the file must pass the same value |
+| `--env-hash <U64>` | `0` | `env_hash` stored in the footer; the host that boots the file must pass the same value |
 
 ```bash title="Prerender a workspace package, external Cargo project, or prebuilt cdylib"
 cargo nv prerender --package nativeview-example-kitchen-sink --out /tmp/kitchen-sink.frame0.nv02

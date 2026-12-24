@@ -2,11 +2,10 @@
 
 mod env;
 mod orchestrator;
-mod safe_area;
 mod types;
 
 pub use orchestrator::SurfaceOrchestrator;
-pub use safe_area::{SafeAreaEdges, SafeAreaInsets};
+pub use nativeview_abi::{SafeAreaEdges, SafeAreaInsets};
 pub use types::{
     ColorScheme, ContrastLevel, EnvironmentOverrides, FrameworkKind, LifecycleState,
     SurfaceDescriptor, SurfaceEnvironment, SurfaceEvent, SurfaceRecord,

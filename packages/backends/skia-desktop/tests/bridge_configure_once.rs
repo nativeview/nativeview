@@ -11,7 +11,7 @@ use nativeview_backend_skia_desktop::{
     CoreHostServices, DesktopApp, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
     DesktopSession, DesktopWindowHost, LayoutEngineChoice, ShellSkiaBackend,
 };
-use nativeview_engine::{Frame0Meta, Viewport};
+use nativeview_engine::{Frame0Cache, Frame0Environment, Viewport};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{register_core_tables, Layout, Visual};
@@ -162,7 +162,6 @@ fn desktop_window_host_new_with_bridge_configures_backend_once_cold_and_prewarme
         width: 200.0,
         height: 120.0,
         ws_url: None,
-        frame0_path: None,
         ..DesktopPreviewOptions::default()
     };
     let _cold_host = DesktopWindowHost::new_with_bridge(
@@ -178,7 +177,6 @@ fn desktop_window_host_new_with_bridge_configures_backend_once_cold_and_prewarme
     );
 
     // 2. Frame-0 prewarmed path.
-    let frame0_path = dir.path().join("frame0.nv02");
     let mut seed = DesktopSession::new(
         StubApp::new(),
         SurfaceId::ROOT,
@@ -191,7 +189,11 @@ fn desktop_window_host_new_with_bridge_configures_backend_once_cold_and_prewarme
         false,
     );
     seed.ingest_frame().expect("seed frame");
-    seed.save_frame0(&frame0_path, Frame0Meta::default_core())
+    let cache = Frame0Cache {
+        path: dir.path().join("frame0.nv02"),
+        environment: Frame0Environment { locale: "en-US".into(), ..Frame0Environment::default() },
+    };
+    seed.save_frame0(&cache.path, cache.environment.meta())
         .expect("save frame0.nv02");
 
     let (warm_bridge, warm_count) = CountingBridge::new();
@@ -199,7 +201,7 @@ fn desktop_window_host_new_with_bridge_configures_backend_once_cold_and_prewarme
         width: 200.0,
         height: 120.0,
         ws_url: None,
-        frame0_path: Some(frame0_path),
+        frame0_cache: Some(cache),
         ..DesktopPreviewOptions::default()
     };
     let _warm_host = DesktopWindowHost::new_with_bridge(

@@ -277,7 +277,7 @@ pub const MODULE_FOREIGN_LEAF_LOC_CEILINGS: &[ModuleForeignLeafCeiling] = &[
     ("svg", "js", 874),
     ("svg", "qt", 308),
     ("svg", "windows", 1221),
-    ("system-env", "apple", 1053),
+    ("system-env", "apple", 1074),
     ("system-env", "cxx", 277),
     ("system-env", "gtk", 339),
     ("system-env", "linux", 829),

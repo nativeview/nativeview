@@ -10,26 +10,31 @@
 //! `cdylib` hot reload) so tick 0 sees current insets and the host environment (toolkit and
 //! realized tables); a paired thin client re-arms it when a pairing session starts, and the
 //! paired server when it reloads its app.
+//!
+//! Every inset a host pushes passes here, so this is also the only place that cleans one (NaN,
+//! infinite and negative edges, a visible keyboard of height zero, unknown flags) and the only one
+//! that turns an `NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT` into the `DisplayCutout` apps read.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use crate::display_cutout::DisplayCutout;
+use crate::display_cutout::{DisplayCutout, NvDisplayCutoutReport};
+use crate::keyboard::KeyboardInsets;
+use crate::safe_area::SafeAreaInsets;
 use super::batch::{NvHostEventBatchBuilder, NvHostEventBatchRef, NvHostEventKind};
 use super::{
-    HostEnvironmentRef, NV_DISPLAY_CUTOUT_MAX_BYTES, NV_EVENT_WINDOW_DISPLAY_CUTOUT,
+    HostEnvironmentRef, NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT,
     NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
     NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
     NV_HOST_ENVIRONMENT_HEADER_BYTES, NV_HOST_ENVIRONMENT_MAX_TABLES,
-    NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_WINDOW_KEYBOARD_INSETS_BYTES,
-    NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+    NV_WINDOW_KEYBOARD_INSETS_BYTES, NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES,
+    NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
 const KEYBOARD_LEN: usize = NV_WINDOW_KEYBOARD_INSETS_BYTES as usize;
 const SAFE_AREA_LEN: usize = NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize;
 const REDUCED_MOTION_LEN: usize = NV_WINDOW_REDUCED_MOTION_BYTES as usize;
 const POINTER_KIND_LEN: usize = NV_WINDOW_POINTER_KIND_BYTES as usize;
-const CUTOUT_MAX_LEN: usize = NV_DISPLAY_CUTOUT_MAX_BYTES as usize;
 const HOST_ENV_MAX_LEN: usize =
     NV_HOST_ENVIRONMENT_HEADER_BYTES as usize + NV_HOST_ENVIRONMENT_MAX_TABLES as usize * 8;
 
@@ -47,17 +52,17 @@ impl HostEnvPayload {
     }
 }
 
-/// Normalizes an 8-byte LE `NV_EVENT_WINDOW_KEYBOARD_INSETS` payload so empty / zero / non-finite
-/// heights are always treated as hide events (`height = 0.0`, `VISIBLE` bit cleared, RN #59559).
-#[inline]
-fn sanitize_keyboard_payload(mut bytes: [u8; KEYBOARD_LEN]) -> [u8; KEYBOARD_LEN] {
-    let h = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    if !h.is_finite() || h <= 0.0 {
-        bytes[0..4].copy_from_slice(&0.0f32.to_le_bytes());
-        let flags = u16::from_le_bytes([bytes[6], bytes[7]]) & !(NV_KEYBOARD_INSET_FLAG_VISIBLE as u16);
-        bytes[6..8].copy_from_slice(&flags.to_le_bytes());
-    }
-    bytes
+fn write_safe_area(builder: &mut NvHostEventBatchBuilder, v: SafeAreaInsets) -> bool {
+    builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &v.to_le_bytes()).is_ok()
+}
+
+fn write_keyboard(builder: &mut NvHostEventBatchBuilder, v: KeyboardInsets) -> bool {
+    builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &v.to_le_bytes()).is_ok()
+}
+
+fn write_display_cutout(builder: &mut NvHostEventBatchBuilder, v: DisplayCutout) -> bool {
+    let (bytes, len) = v.to_le_bytes();
+    builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CUTOUT, &bytes[..len]).is_ok()
 }
 
 /// Result of offering a host push event to [`WindowStateLatch::try_intercept`].
@@ -74,9 +79,9 @@ pub enum LatchIntercept {
 }
 
 struct LatchState {
-    keyboard: Option<[u8; KEYBOARD_LEN]>,
+    keyboard: Option<KeyboardInsets>,
     keyboard_dirty: bool,
-    safe_area: Option<[u8; SAFE_AREA_LEN]>,
+    safe_area: Option<SafeAreaInsets>,
     safe_area_dirty: bool,
     host_env: Option<Box<HostEnvPayload>>,
     host_env_dirty: bool,
@@ -84,7 +89,7 @@ struct LatchState {
     reduced_motion_dirty: bool,
     pointer_kind: Option<[u8; POINTER_KIND_LEN]>,
     pointer_kind_dirty: bool,
-    display_cutout: Option<([u8; CUTOUT_MAX_LEN], u8)>,
+    display_cutout: Option<DisplayCutout>,
     display_cutout_dirty: bool,
 }
 
@@ -143,17 +148,12 @@ impl WindowStateLatch {
                 let Ok(raw) = <[u8; KEYBOARD_LEN]>::try_from(payload) else {
                     return LatchIntercept::IgnoredInvalid;
                 };
-                let bytes = sanitize_keyboard_payload(raw);
+                let next = KeyboardInsets::from_le_bytes(raw);
                 let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(prev) = g.keyboard
-                    && (prev == bytes
-                        || (bytes[4..6] == [0, 0]
-                            && prev[0..4] == bytes[0..4]
-                            && prev[6..8] == bytes[6..8]))
-                {
+                if g.keyboard.is_some_and(|prev| prev.settles_into(next)) {
                     return LatchIntercept::Unchanged;
                 }
-                g.keyboard = Some(bytes);
+                g.keyboard = Some(next);
                 g.keyboard_dirty = true;
                 self.has_dirty.store(true, Ordering::Release);
                 LatchIntercept::Updated
@@ -162,11 +162,12 @@ impl WindowStateLatch {
                 let Ok(bytes) = <[u8; SAFE_AREA_LEN]>::try_from(payload) else {
                     return LatchIntercept::IgnoredInvalid;
                 };
+                let next = SafeAreaInsets::from_le_bytes(bytes);
                 let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if g.safe_area == Some(bytes) {
+                if g.safe_area == Some(next) {
                     return LatchIntercept::Unchanged;
                 }
-                g.safe_area = Some(bytes);
+                g.safe_area = Some(next);
                 g.safe_area_dirty = true;
                 self.has_dirty.store(true, Ordering::Release);
                 LatchIntercept::Updated
@@ -215,19 +216,20 @@ impl WindowStateLatch {
                 self.has_dirty.store(true, Ordering::Release);
                 LatchIntercept::Updated
             }
-            NV_EVENT_WINDOW_DISPLAY_CUTOUT => {
-                if !DisplayCutout::is_valid_payload_len(payload) {
+            NV_EVENT_WINDOW_DISPLAY_CUTOUT | NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT => {
+                let next = if event_id == NV_EVENT_WINDOW_DISPLAY_CUTOUT {
+                    DisplayCutout::decode_le(payload)
+                } else {
+                    NvDisplayCutoutReport::decode_le(payload).map(|r| DisplayCutout::from_report(&r))
+                };
+                let Some(next) = next else {
                     return LatchIntercept::IgnoredInvalid;
-                }
+                };
                 let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some((ref prev, prev_len)) = g.display_cutout
-                    && &prev[..prev_len as usize] == payload
-                {
+                if g.display_cutout == Some(next) {
                     return LatchIntercept::Unchanged;
                 }
-                let mut buf = [0u8; CUTOUT_MAX_LEN];
-                buf[..payload.len()].copy_from_slice(payload);
-                g.display_cutout = Some((buf, payload.len() as u8));
+                g.display_cutout = Some(next);
                 g.display_cutout_dirty = true;
                 self.has_dirty.store(true, Ordering::Release);
                 LatchIntercept::Updated
@@ -359,27 +361,9 @@ impl WindowStateLatch {
         {
             written += 1;
         }
-        if let Some(bytes) = sa
-            && builder
-                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &bytes)
-                .is_ok()
-        {
-            written += 1;
-        }
-        if let Some((bytes, len)) = dc
-            && builder
-                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CUTOUT, &bytes[..len as usize])
-                .is_ok()
-        {
-            written += 1;
-        }
-        if let Some(bytes) = kb
-            && builder
-                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &bytes)
-                .is_ok()
-        {
-            written += 1;
-        }
+        written += usize::from(sa.is_some_and(|v| write_safe_area(builder, v)));
+        written += usize::from(dc.is_some_and(|v| write_display_cutout(builder, v)));
+        written += usize::from(kb.is_some_and(|v| write_keyboard(builder, v)));
         written
     }
 
@@ -390,19 +374,9 @@ impl WindowStateLatch {
         if let Some(env) = g.host_env.as_ref() {
             let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_HOST_ENVIRONMENT, env.as_slice());
         }
-        if let Some(bytes) = g.safe_area {
-            let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &bytes);
-        }
-        if let Some((bytes, len)) = g.display_cutout {
-            let _ = builder.push_push(
-                SERVICE_WINDOW,
-                NV_EVENT_WINDOW_DISPLAY_CUTOUT,
-                &bytes[..len as usize],
-            );
-        }
-        if let Some(bytes) = g.keyboard {
-            let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &bytes);
-        }
+        let _ = g.safe_area.is_some_and(|v| write_safe_area(builder, v));
+        let _ = g.display_cutout.is_some_and(|v| write_display_cutout(builder, v));
+        let _ = g.keyboard.is_some_and(|v| write_keyboard(builder, v));
         if let Some(bytes) = g.reduced_motion {
             let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_REDUCED_MOTION, &bytes);
         }

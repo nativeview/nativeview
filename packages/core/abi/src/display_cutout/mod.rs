@@ -21,8 +21,11 @@ use crate::{
 };
 
 mod presets;
+mod report;
 #[cfg(test)]
 mod tests;
+
+pub use report::{DisplayCutoutSource, NvDisplayCutoutReport};
 
 /// Hardware display cutout shape classification (`#[repr(u8)]`, single-sourced via `#[derive(NvAbi)]`).
 #[repr(u8)]
@@ -189,7 +192,7 @@ impl BitAndAssign for DisplayCutoutFlags {
 
 /// One hardware display cutout bounding rectangle in window-local logical points (`24` bytes).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Default, NvAbi)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, nativeview_codec::NvCodec, NvAbi)]
 #[nativeview_abi(size = 24)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NvDisplayCutoutRect {

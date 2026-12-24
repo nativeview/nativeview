@@ -5,6 +5,7 @@
 #ifndef NV_SYSTEM_ENV_APPLE_CORE_H
 #define NV_SYSTEM_ENV_APPLE_CORE_H
 
+#include <TargetConditionals.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -15,6 +16,7 @@ extern "C" {
 /* Cargo builds rename symbols so static Rust + Swift/ObjC host linkage can never collide. */
 #ifdef NV_SYSTEM_ENV_APPLE_RUST_BUILD
 #define nv_system_env_apple_get_theme nv_system_env_apple_rs_get_theme
+#define nv_system_env_apple_text_scale_x1000 nv_system_env_apple_rs_text_scale_x1000
 #define nv_system_env_apple_get_locale nv_system_env_apple_rs_get_locale
 #define nv_system_env_apple_observer_create nv_system_env_apple_rs_observer_create
 #define nv_system_env_apple_observer_start nv_system_env_apple_rs_observer_start
@@ -53,6 +55,11 @@ typedef void (*nv_system_env_apple_locale_cb)(
 /* Samples the current Apple system theme & accessibility snapshot. Safe from main or background
  * threads (avoids main-queue `dispatch_sync` when `NSApp == nil` in headless CLI/test processes). */
 void nv_system_env_apple_get_theme(NvSystemEnvAppleTheme* out_theme);
+
+#if TARGET_OS_OSX
+/* The user's macOS text size (`font_scale_x1000` of the theme) alone: cheap, and needs no `NSApp`. */
+uint16_t nv_system_env_apple_text_scale_x1000(void);
+#endif
 
 /* Samples the current Apple system locale & timezone snapshot and delivers it to `cb`. */
 void nv_system_env_apple_get_locale(nv_system_env_apple_locale_cb cb, void* ctx);

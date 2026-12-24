@@ -103,14 +103,14 @@ void run_basic_runtime_a11y_tests() {
     };
     check_fit("initial");
     if (std::strcmp(env, "NV_TEST_KITCHEN_SINK_DYLIB") == 0) {
-      // Vector Graphics section: 36 `nv.svg` nodes (10 icons, 5 tones, 3 mixed, 2 tint,
+      // Vector Graphics section (the shell around it draws icons of its own): 36 `nv.svg` nodes (10 icons, 5 tones, 3 mixed, 2 tint,
       // 4 fill-rule, 3 curves, 6 sizes, 3 meet boxes), each a CoreGraphics view holding its
       // picture bytes.
       CHECK([real applyPropsDictionary:@{@"section" : @"vector"}]);
       NSArray *svgs = @[];
       for (int i = 0; i < 200 && svgs.count < 36u; ++i) {
         [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-        svgs = views_of_class(real, [NvApplePaintHostView class]);
+        svgs = views_of_class(tagged_view(real, "section-vector"), [NvApplePaintHostView class]);
       }
       CHECK(svgs.count == 36u);
       NSUInteger icons = 0, meetWide = 0;
@@ -132,10 +132,8 @@ void run_basic_runtime_a11y_tests() {
       // Edge-to-edge hosts (iOS) report the system bars as safe-area insets; the shell keeps its
       // text out of them (its toolbar's background still bleeds under the status bar).
       const NSEdgeInsets unsafe = NSEdgeInsetsMake(59.0, 44.0, 34.0, 44.0);
-      uint8_t insets[NV_WINDOW_SAFE_AREA_INSETS_BYTES];
-      nv::apple::encode_safe_area_insets_le(59.0f, 44.0f, 34.0f, 44.0f, insets);
-      CHECK([real.nvHost pushHostEvent:NV_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NV_SERVICE_WINDOW bytes:insets
-                                 length:sizeof insets]);
+      nv::apple::WindowRecordSlot<NvSafeAreaInsets> safeArea;
+      CHECK(safeArea.push(real.nvHost, NV_EVENT_WINDOW_SAFE_AREA_INSETS, {59.0f, 44.0f, 34.0f, 44.0f}));
       NSArray<NSString *> *unsafeLabels = labels_in_unsafe_area(real, unsafe);
       for (int i = 0; i < 200 && unsafeLabels.count > 0u; ++i) {
         [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
@@ -144,9 +142,7 @@ void run_basic_runtime_a11y_tests() {
       }
       for (NSString *l in unsafeLabels) std::fprintf(stderr, "  label under a system bar: %s\n", l.UTF8String);
       CHECK(unsafeLabels.count == 0u);
-      nv::apple::encode_safe_area_insets_le(0.0f, 0.0f, 0.0f, 0.0f, insets);
-      CHECK([real.nvHost pushHostEvent:NV_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NV_SERVICE_WINDOW bytes:insets
-                                 length:sizeof insets]);
+      CHECK(safeArea.push(real.nvHost, NV_EVENT_WINDOW_SAFE_AREA_INSETS, {0.0f, 0.0f, 0.0f, 0.0f}));
     }
     const uint32_t before = real.nvNodeCount;
     CHECK([real reloadNvDylibAtPath:@(dylib) error:&err]);

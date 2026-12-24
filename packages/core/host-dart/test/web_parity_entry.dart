@@ -5,11 +5,8 @@ import 'src/suites.dart';
 void main() {
   final c = runAll();
   final web = identical(0, 0.0);
-  print('nativeview_host (${web ? 'js' : 'vm'}): ${c.passed} checks passed, ${c.failed} failed');
   if (!web) {
     throw StateError('web_parity_entry must run compiled to JavaScript');
   }
-  if (c.failed != 0) {
-    throw StateError('failures:\n${c.failures.join('\n')}');
-  }
+  c.finish('nativeview_host (js)');
 }

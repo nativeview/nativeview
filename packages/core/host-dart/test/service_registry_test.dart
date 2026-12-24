@@ -1,5 +1,4 @@
 // Dart VM entry: `dart run --enable-asserts test/service_registry_test.dart` (zero `package:test` dep).
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
@@ -95,9 +94,5 @@ Future<void> main() async {
     c.listEq(seen[1], <int>[3], 'live payload delivered before cancel');
   }
 
-  c.failures.forEach(stderr.writeln);
-  stdout.writeln('nativeview_host service registry: ${c.passed} checks passed, ${c.failed} failed');
-  if (c.failed != 0) {
-    exitCode = 1;
-  }
+  c.finish('nativeview_host service registry');
 }

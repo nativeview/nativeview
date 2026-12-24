@@ -122,7 +122,7 @@ use nativeview_abi::{
 use nativeview_backend_skia::gpu::GpuBackendKind;
 use nativeview_backend_skia::PixelBuffer;
 use nativeview_engine::loader::LoaderError;
-use nativeview_engine::{BackendError, Frame0Miss, PersistenceError};
+use nativeview_engine::{BackendError, Frame0Cache, Frame0Miss, PersistenceError};
 use nativeview_interop::AppPresence;
 use nativeview_layout::{DynLayoutEngine, TaffyStoreLayout};
 
@@ -156,7 +156,7 @@ pub use session::{
     new_shell_skia_replica_with_layout, DesktopSession, OffscreenMode, ShellSkiaBackend,
 };
 pub use surface::macos_fast_launch::{
-    now_ns as fast_launch_now_ns, prestart_fast_launch, FastLaunchGuard,
+    launch_display_scale, now_ns as fast_launch_now_ns, prestart_fast_launch, FastLaunchGuard,
 };
 pub use surface::vsync::VsyncPacerFactory;
 pub use nativeview_engine::{default_text_exchange, InMemoryTextExchange, TextExchange};
@@ -298,8 +298,9 @@ pub struct DesktopPreviewOptions {
     pub layout_engine: LayoutEngineChoice,
     /// Whether hardware swapchains synchronize presentation to display VSync.
     pub vsync: bool,
-    /// Optional disk path to load/save a Frame-0 `frame0.nv02` warm-boot snapshot.
-    pub frame0_path: Option<PathBuf>,
+    /// Optional Frame-0 `frame0.nv02` warm-boot snapshot to load and save, with the environment
+    /// this process starts in (`None`: no cache).
+    pub frame0_cache: Option<Frame0Cache>,
     /// OS dock/taskbar presence policy (standard, accessory, adaptive).
     pub presence: AppPresence,
     /// Optional explicit initial OS [`ColorScheme`] (`None` = detect live OS Light/Dark appearance
@@ -331,7 +332,7 @@ impl Default for DesktopPreviewOptions {
             preferred_backend: GpuBackendKind::platform_preferred(),
             layout_engine: LayoutEngineChoice::Taffy,
             vsync: true,
-            frame0_path: None,
+            frame0_cache: None,
             presence: AppPresence::Standard,
             initial_color_scheme: None,
             initial_props: Vec::new(),

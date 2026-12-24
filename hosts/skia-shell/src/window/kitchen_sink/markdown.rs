@@ -72,9 +72,9 @@ fn value(session: &Session) -> String {
     raw_text_input_value(store, store.find_by_test_id(TEXTAREA).expect("textarea")).to_owned()
 }
 
-/// Moves the textarea caret to byte `at` (`Cmd/Ctrl+Left` to the start, then `ArrowRight`).
+/// Moves the textarea caret to byte `at` (`Cmd+Up` to the start, then `ArrowRight`).
 fn caret_to(session: &mut Session, at: usize) {
-    named(session, NamedKey::ArrowLeft, ModifiersState::SUPER);
+    named(session, NamedKey::ArrowUp, ModifiersState::SUPER);
     let text = value(session);
     for _ in text[..at].chars() {
         named(session, NamedKey::ArrowRight, ModifiersState::empty());

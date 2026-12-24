@@ -20,7 +20,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -92,9 +91,11 @@ import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.zIndex
 import io.github.nativeview.host.AndroidKeys
 import io.github.nativeview.host.Rgba
@@ -103,7 +104,6 @@ import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvSceneFacts
 import io.github.nativeview.host.generated.NvTables
-import kotlin.math.roundToInt
 
 /**
  * Renders a runtime surface: every node of [NvSurfaceController.scene] as a positioned
@@ -174,8 +174,8 @@ fun NvSurface(
         }
     }
     // Updated inside `onGloballyPositioned` and read strictly inside `snapshotFlow` -> 0 recompositions.
-    val surfaceBottomInWindowPx = remember { mutableIntStateOf(0) }
-    NvWindowInsetsObserver(controller, surfaceBottomInWindowPx)
+    val surfaceInWindowPx = remember { mutableStateOf(IntRect.Zero) }
+    NvWindowInsetsObserver(controller, surfaceInWindowPx)
     val scene = controller.scene
     NvSystemBarAppearance(scene.colorScheme)
     val root = scene.rootBox
@@ -197,7 +197,7 @@ fun NvSurface(
                 }
             }
             .onGloballyPositioned { coords ->
-                surfaceBottomInWindowPx.intValue = (coords.positionInWindow().y + coords.size.height).roundToInt()
+                surfaceInWindowPx.value = IntRect(coords.positionInWindow().round(), coords.size)
             }
             // Forward raw pointer samples (or top-layer press fallback for fake-host tests) before
             // child composables see them; consume when core returns MODAL_BARRIER | CLAIMED | CONSUMED.

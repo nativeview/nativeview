@@ -3,9 +3,9 @@ package io.github.nativeview.host;
 import io.github.nativeview.host.generated.NvAbi;
 
 /**
- * Little-endian payloads of the {@code NV_SERVICE_WINDOW} push events every Java / Kotlin host
- * sends (keyboard insets, safe-area insets, host environment), and the host-environment report
- * that follows a component registry.
+ * The {@code NV_SERVICE_WINDOW} push events every Java / Kotlin host sends (keyboard insets,
+ * safe-area insets, display cutout, host environment), and the host-environment report that follows
+ * a component registry.
  */
 public final class WindowEvents {
     private WindowEvents() {}
@@ -14,100 +14,6 @@ public final class WindowEvents {
     @FunctionalInterface
     public interface Sink {
         void push(int serviceId, int eventId, byte[] payload);
-    }
-
-    /** Encodes the {@code NvAbi.WINDOW_KEYBOARD_INSETS_BYTES} payload into {@code out}; a zero height clears the visible flag. */
-    public static void encodeKeyboardInsets(float heightDp, int durationMs, int flags, byte[] out) {
-        final float h = nonNegative(heightDp);
-        writeF32(out, 0, h);
-        writeU16(out, 4, Math.max(0, Math.min(0xFFFF, durationMs)));
-        writeU16(out, 6, h > 0f ? flags : (flags & ~NvAbi.KEYBOARD_INSET_FLAG_VISIBLE));
-    }
-
-    /** Encodes the {@code NvAbi.WINDOW_SAFE_AREA_INSETS_BYTES} payload into {@code out} (negative / non-finite edges become 0). */
-    public static void encodeSafeAreaInsets(float topDp, float rightDp, float bottomDp, float leftDp, byte[] out) {
-        writeF32(out, 0, nonNegative(topDp));
-        writeF32(out, 4, nonNegative(rightDp));
-        writeF32(out, 8, nonNegative(bottomDp));
-        writeF32(out, 12, nonNegative(leftDp));
-    }
-
-    /** Classifies an Android cutout bounding rect (in dp) into {@code [kind, edge, cornerRadiusBits]}. */
-    public static void classifyCutoutRect(
-            float x, float y, float w, float h, float vw, float vh, int[] outKindEdge, float[] outRadius) {
-        final float sw = nonNegative(w), sh = nonNegative(h);
-        if (sw <= 0f || sh <= 0f) {
-            outKindEdge[0] = NvAbi.DISPLAY_CUTOUT_KIND_NONE;
-            outKindEdge[1] = NvAbi.DISPLAY_CUTOUT_EDGE_NONE;
-            outRadius[0] = 0f;
-            return;
-        }
-        final float sx = nonNegative(x), sy = nonNegative(y);
-        final float dTop = sy, dLeft = sx;
-        final float dRight = Math.max(0f, vw - (sx + sw));
-        final float dBottom = Math.max(0f, vh - (sy + sh));
-        final int edge;
-        final float major, minor, gap;
-        if (dTop <= dLeft && dTop <= dRight && dTop <= dBottom) {
-            edge = NvAbi.DISPLAY_CUTOUT_EDGE_TOP; major = sw; minor = sh; gap = dTop;
-        } else if (dLeft <= dRight && dLeft <= dBottom) {
-            edge = NvAbi.DISPLAY_CUTOUT_EDGE_LEFT; major = sh; minor = sw; gap = dLeft;
-        } else if (dRight <= dBottom) {
-            edge = NvAbi.DISPLAY_CUTOUT_EDGE_RIGHT; major = sh; minor = sw; gap = dRight;
-        } else {
-            edge = NvAbi.DISPLAY_CUTOUT_EDGE_BOTTOM; major = sw; minor = sh; gap = dBottom;
-        }
-        final float aspect = minor > 0f ? major / minor : 1f;
-        outKindEdge[1] = edge;
-        if (major <= 56f && minor <= 56f && aspect <= 1.65f) {
-            outKindEdge[0] = NvAbi.DISPLAY_CUTOUT_KIND_PUNCH_HOLE;
-            outRadius[0] = minor * 0.5f;
-        } else if (gap >= 4f && aspect >= 1.65f && major <= 180f) {
-            outKindEdge[0] = NvAbi.DISPLAY_CUTOUT_KIND_DYNAMIC_ISLAND;
-            outRadius[0] = minor * 0.5f;
-        } else {
-            outKindEdge[0] = NvAbi.DISPLAY_CUTOUT_KIND_NOTCH;
-            outRadius[0] = Math.min(16f, minor * 0.4f);
-        }
-    }
-
-    /**
-     * Encodes an {@code NV_EVENT_WINDOW_DISPLAY_CUTOUT} payload into {@code out} (must be
-     * {@code >= NvAbi.DISPLAY_CUTOUT_MAX_BYTES}). Each rect occupies 5 floats in {@code rectsF}
-     * ({@code x, y, w, h, cornerRadius}) and 2 bytes in {@code rectsKindEdge} ({@code kind, edge}).
-     * Returns the exact byte length written ({@code 20 + count * 24}).
-     */
-    public static int encodeDisplayCutout(
-            float safeTop, float safeRight, float safeBottom, float safeLeft,
-            int primaryKind, int flags, int rectCount, float[] rectsF, int[] rectsKindEdge, byte[] out) {
-        final int clamped = Math.max(0, Math.min(NvAbi.DISPLAY_CUTOUT_MAX_RECTS, rectCount));
-        int count = 0;
-        for (int i = 0; i < clamped; i++) {
-            final float w = nonNegative(rectsF[i * 5 + 2]);
-            final float h = nonNegative(rectsF[i * 5 + 3]);
-            if (w <= 0f || h <= 0f) continue;
-            final int off = NvAbi.DISPLAY_CUTOUT_HEADER_BYTES + count * NvAbi.DISPLAY_CUTOUT_RECT_BYTES;
-            writeF32(out, off, nonNegative(rectsF[i * 5]));
-            writeF32(out, off + 4, nonNegative(rectsF[i * 5 + 1]));
-            writeF32(out, off + 8, w);
-            writeF32(out, off + 12, h);
-            writeF32(out, off + 16, nonNegative(rectsF[i * 5 + 4]));
-            out[off + 20] = (byte) rectsKindEdge[i * 2];
-            out[off + 21] = (byte) rectsKindEdge[i * 2 + 1];
-            out[off + 22] = 0;
-            out[off + 23] = 0;
-            count++;
-        }
-        final int effKind = (primaryKind == NvAbi.DISPLAY_CUTOUT_KIND_NONE && count > 0)
-                ? (out[NvAbi.DISPLAY_CUTOUT_HEADER_BYTES + 20] & 0xFF) : primaryKind;
-        writeF32(out, 0, nonNegative(safeTop));
-        writeF32(out, 4, nonNegative(safeRight));
-        writeF32(out, 8, nonNegative(safeBottom));
-        writeF32(out, 12, nonNegative(safeLeft));
-        out[16] = (byte) effKind;
-        out[17] = (byte) count;
-        writeU16(out, 18, flags);
-        return NvAbi.DISPLAY_CUTOUT_HEADER_BYTES + count * NvAbi.DISPLAY_CUTOUT_RECT_BYTES;
     }
 
     /**
@@ -162,20 +68,16 @@ public final class WindowEvents {
     }
 
     /**
-     * Keyboard and safe-area inset pushes to one {@link Sink}, each sent only when its encoded
-     * payload changed. Reuses its buffers: no allocation per IME animation frame.
+     * Inset pushes to one {@link Sink}. Each writes what the OS reported into its generated ABI
+     * record and is skipped when the bytes did not change; the runtime cleans the values and
+     * derives the display cutout. Reuses its buffers: no allocation per IME animation frame.
      */
     public static final class InsetsPublisher {
         private final Sink sink;
-        private final byte[] keyboard = new byte[NvAbi.WINDOW_KEYBOARD_INSETS_BYTES];
-        private final byte[] lastKeyboard = new byte[NvAbi.WINDOW_KEYBOARD_INSETS_BYTES];
-        private final byte[] safeArea = new byte[NvAbi.WINDOW_SAFE_AREA_INSETS_BYTES];
-        private final byte[] lastSafeArea = new byte[NvAbi.WINDOW_SAFE_AREA_INSETS_BYTES];
-        private final byte[] cutout = new byte[NvAbi.DISPLAY_CUTOUT_MAX_BYTES];
-        private final byte[] lastCutout = new byte[NvAbi.DISPLAY_CUTOUT_MAX_BYTES];
-        private int lastCutoutLen = -1;
-        private boolean hasKeyboard;
-        private boolean hasSafeArea;
+        private final Record keyboard = new Record(NvAbi.EVENT_WINDOW_KEYBOARD_INSETS, NvAbi.SIZEOF_KEYBOARD_INSETS);
+        private final Record safeArea = new Record(NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS, NvAbi.SIZEOF_SAFE_AREA_INSETS);
+        private final Record cutout =
+                new Record(NvAbi.EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, NvAbi.SIZEOF_DISPLAY_CUTOUT_REPORT);
 
         public InsetsPublisher(Sink sink) {
             this.sink = sink;
@@ -186,51 +88,75 @@ public final class WindowEvents {
          * {@code visible} is false), with the window's {@code SOFT_INPUT_ADJUST_RESIZE} mode.
          */
         public void keyboard(float heightDp, boolean visible, int durationMs, boolean osAdjustsResize) {
-            final int flags = (visible ? NvAbi.KEYBOARD_INSET_FLAG_VISIBLE : 0)
-                    | (osAdjustsResize ? NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE : 0);
-            encodeKeyboardInsets(visible ? heightDp : 0f, durationMs, flags, keyboard);
-            if (hasKeyboard && java.util.Arrays.equals(lastKeyboard, keyboard)) return;
-            System.arraycopy(keyboard, 0, lastKeyboard, 0, keyboard.length);
-            hasKeyboard = true;
-            sink.push(NvAbi.SERVICE_WINDOW, NvAbi.EVENT_WINDOW_KEYBOARD_INSETS, keyboard);
+            final byte[] out = keyboard.next;
+            writeF32(out, NvAbi.KEYBOARD_INSETS_OFFSET_HEIGHT, visible ? heightDp : 0f);
+            writeU16(out, NvAbi.KEYBOARD_INSETS_OFFSET_ANIMATION_DURATION_MS, Math.max(0, Math.min(0xFFFF, durationMs)));
+            writeU16(out, NvAbi.KEYBOARD_INSETS_OFFSET_FLAGS, (visible ? NvAbi.KEYBOARD_INSET_FLAG_VISIBLE : 0)
+                    | (osAdjustsResize ? NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE : 0));
+            keyboard.push(sink);
         }
 
         public void safeArea(float topDp, float rightDp, float bottomDp, float leftDp) {
-            encodeSafeAreaInsets(topDp, rightDp, bottomDp, leftDp, safeArea);
-            if (hasSafeArea && java.util.Arrays.equals(lastSafeArea, safeArea)) return;
-            System.arraycopy(safeArea, 0, lastSafeArea, 0, safeArea.length);
-            hasSafeArea = true;
-            sink.push(NvAbi.SERVICE_WINDOW, NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS, safeArea);
+            final byte[] out = safeArea.next;
+            writeF32(out, NvAbi.SAFE_AREA_INSETS_OFFSET_TOP, topDp);
+            writeF32(out, NvAbi.SAFE_AREA_INSETS_OFFSET_RIGHT, rightDp);
+            writeF32(out, NvAbi.SAFE_AREA_INSETS_OFFSET_BOTTOM, bottomDp);
+            writeF32(out, NvAbi.SAFE_AREA_INSETS_OFFSET_LEFT, leftDp);
+            safeArea.push(sink);
         }
 
-        /** Pushes a deduplicated {@code NV_EVENT_WINDOW_DISPLAY_CUTOUT} payload. */
-        public void displayCutout(
-                float safeTop, float safeRight, float safeBottom, float safeLeft,
-                int primaryKind, int flags, int rectCount, float[] rectsF, int[] rectsKindEdge) {
-            final int len = encodeDisplayCutout(
-                    safeTop, safeRight, safeBottom, safeLeft, primaryKind, flags, rectCount, rectsF, rectsKindEdge, cutout);
-            if (lastCutoutLen == len) {
-                boolean same = true;
-                for (int i = 0; i < len; i++) {
-                    if (lastCutout[i] != cutout[i]) { same = false; break; }
-                }
-                if (same) return;
+        /**
+         * Pushes the cutout rectangles of a window, in dp. {@code window} holds the insets
+         * {@code top, right, bottom, left}, then {@code width, height} of the window, then
+         * {@code x, y, width, height} of the surface in it; {@code rects} holds {@code x, y, width,
+         * height} of each of the {@code rectCount} rectangles.
+         */
+        public void displayCutout(float[] window, int flags, int rectCount, float[] rects) {
+            final byte[] out = cutout.next;
+            java.util.Arrays.fill(out, (byte) 0);
+            for (int i = 0; i < WINDOW_FIELDS; i++) writeF32(out, NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_SAFE_TOP + i * 4, window[i]);
+            writeU16(out, NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_FLAGS, flags);
+            out[NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_SOURCE] = (byte) NvAbi.DISPLAY_CUTOUT_SOURCE_RECTS;
+            final int count = Math.max(0, Math.min(rectCount, NvAbi.DISPLAY_CUTOUT_MAX_RECTS));
+            writeLe(out, NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_RECT_COUNT, count, 4);
+            for (int i = 0; i < count; i++) {
+                final int at = NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_RECTS + i * NvAbi.SIZEOF_DISPLAY_CUTOUT_RECT;
+                for (int f = 0; f < 4; f++) writeF32(out, at + NvAbi.DISPLAY_CUTOUT_RECT_OFFSET_X + f * 4, rects[i * 4 + f]);
             }
-            System.arraycopy(cutout, 0, lastCutout, 0, len);
-            lastCutoutLen = len;
-            sink.push(NvAbi.SERVICE_WINDOW, NvAbi.EVENT_WINDOW_DISPLAY_CUTOUT, java.util.Arrays.copyOf(cutout, len));
+            cutout.push(sink);
         }
 
         /** Forgets the last payloads, so the next of each is pushed (e.g. after a density change). */
         public void reset() {
-            hasKeyboard = false;
-            hasSafeArea = false;
-            lastCutoutLen = -1;
+            keyboard.sent = false;
+            safeArea.sent = false;
+            cutout.sent = false;
         }
     }
 
-    private static float nonNegative(float v) {
-        return Float.isFinite(v) && v > 0f ? v : 0f;
+    /** Length of the {@code window} argument of {@link InsetsPublisher#displayCutout}. */
+    public static final int WINDOW_FIELDS =
+            (NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_FLAGS - NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_SAFE_TOP) / 4;
+
+    /** One window record: the bytes being written and the last ones pushed. */
+    private static final class Record {
+        final int event;
+        final byte[] next;
+        final byte[] last;
+        boolean sent;
+
+        Record(int event, int size) {
+            this.event = event;
+            next = new byte[size];
+            last = new byte[size];
+        }
+
+        void push(Sink sink) {
+            if (sent && java.util.Arrays.equals(last, next)) return;
+            System.arraycopy(next, 0, last, 0, next.length);
+            sent = true;
+            sink.push(NvAbi.SERVICE_WINDOW, event, next);
+        }
     }
 
     private static void writeU16(byte[] dst, int off, int v) {

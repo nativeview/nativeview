@@ -11,15 +11,13 @@
 #import <nv/apple/component_host.h>
 #import <nv/image/apple/plugin.h>
 #import <nv/macos_shell/component_view.h>
+#import <nv/macos_shell/testing/views.hpp>
 #import <nv/svg/apple/plugin.h>
 #import <nv/text_input/apple/plugin.h>
-
-#include <nv/host/bound_table.hpp>
 
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
-#include <string_view>
 
 namespace {
 
@@ -44,25 +42,6 @@ bool await(const std::function<bool()> &cond, double secs = 6.0) {
     pump(0.01);
   }
   return cond();
-}
-
-/// Native view of the node tagged `test_id` (nil when missing).
-NSView *tagged(RCTNvMacComponentView *view, std::string_view test_id) {
-  __block uint32_t node = 0u;
-  [g_host withSceneReader:^(const nv::host::SceneReader &scene) {
-    nv::host::BoundTable debug_id;
-    debug_id.bind(scene, NV_TABLE_DEBUG_ID_DESC);
-    for (uint32_t i = 1; i < scene.node_capacity(); ++i) {
-      if (!scene.is_live(i)) continue;
-      const nv::host::RowRef id = debug_id.at(i);
-      if (id.present() && id.str(NV_TABLE_DEBUG_ID_TEST_ID, scene) == test_id) {
-        node = nv::host::make_node_id(i, scene.row(i)->generation);
-        return;
-      }
-    }
-  }];
-  (void)view;
-  return node != 0u ? [g_host nativeViewForNodeId:node] : nil;
 }
 
 /// Running Core Animation animations on `root` and every layer below it.
@@ -133,7 +112,7 @@ int main() {
     g_host = [NvAppleComponentHost hostForRootView:view];
 
     NSView *balance = nil;
-    CHECK(await([&] { return (balance = tagged(view, "ks-type-balance-tabular")) != nil; }));
+    CHECK(await([&] { return (balance = macos_test::tagged_view(view, "ks-type-balance-tabular")) != nil; }));
     if (balance == nil) return 1;
     CHECK([balance.accessibilityLabel isEqualToString:@"£32.50"]);
     pump(0.5);
@@ -141,7 +120,7 @@ int main() {
     CHECK(animations(balance.layer) == 0u);
     shot(window, "0-rest");
 
-    NSView *add = tagged(view, "ks-type-add");
+    NSView *add = macos_test::tagged_view(view, "ks-type-add");
     CHECK(add != nil && [add respondsToSelector:@selector(nvNodeId)]);
     if (add == nil) return 1;
     [view simulatePressOnNodeId:((NvAppleContainerView *)add).nvNodeId atPoint:CGPointMake(2, 2)];

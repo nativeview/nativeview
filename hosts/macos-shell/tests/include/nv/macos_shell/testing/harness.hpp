@@ -6,6 +6,8 @@
 #import <nv/apple/component_host.h>
 #import <nv/apple/mac_label_field.h>
 #import <nv/macos_shell/component_view.h>
+#import <nv/macos_shell/testing/run_loop.hpp>
+#import <nv/macos_shell/testing/views.hpp>
 
 #include <nv/apple/demo_app.hpp>
 #include <nv/apple/value_bridge.h>
@@ -44,38 +46,6 @@ namespace macos_test {
 
 inline RCTNvMacComponentView *make_view() {
   return [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
-}
-
-/// Every view under `root` (inclusive) of class `cls`, depth first.
-inline NSArray *views_of_class(NSView *root, Class cls) {
-  NSMutableArray *found = [NSMutableArray array];
-  NSMutableArray<NSView *> *stack = [NSMutableArray arrayWithObject:root];
-  while (stack.count > 0) {
-    NSView *v = stack.lastObject;
-    [stack removeLastObject];
-    if ([v isKindOfClass:cls]) [found addObject:v];
-    [stack addObjectsFromArray:v.subviews];
-  }
-  return found;
-}
-
-inline NSString *text_view_string(NSView *v) {
-  if ([v isKindOfClass:[NvAppleStaticTextView class]]) return ((NvAppleStaticTextView *)v).stringValue;
-  if ([v isKindOfClass:[NSTextField class]]) return ((NSTextField *)v).stringValue;
-  return nil;
-}
-
-inline NSAttributedString *text_view_attributed(NSView *v) {
-  if ([v isKindOfClass:[NvAppleStaticTextView class]]) return ((NvAppleStaticTextView *)v).attributedStringValue;
-  if ([v isKindOfClass:[NSTextField class]]) return ((NSTextField *)v).attributedStringValue;
-  return nil;
-}
-
-inline NSArray<NSView *> *label_views(NSView *root) {
-  NSMutableArray<NSView *> *out = [NSMutableArray array];
-  [out addObjectsFromArray:views_of_class(root, [NvAppleStaticTextView class])];
-  [out addObjectsFromArray:views_of_class(root, [NSTextField class])];
-  return out;
 }
 
 inline NSString *label_text(NvAppKitSurfaceView *view, uint32_t node) {

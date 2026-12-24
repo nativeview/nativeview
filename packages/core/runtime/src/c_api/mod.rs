@@ -89,18 +89,22 @@ fn with_runtime(
     handle: NvRuntimeHandle,
     f: impl FnOnce(&SurfaceRuntime) -> Result<(), RuntimeError>,
 ) -> i32 {
-    runtime_catch_unwind(op, NvRuntimeStatus::Panic.as_i32(), || {
+    status_of(op, || {
         // SAFETY: Caller passes a live `rt_create` handle or null (rejected here).
-        let res = match unsafe { borrow_runtime(handle) } {
+        match unsafe { borrow_runtime(handle) } {
             Some(rt) => f(rt),
             None => Err(RuntimeError::InvalidArg("null NvRuntimeHandle")),
-        };
-        match res {
-            Ok(()) => NvRuntimeStatus::Ok.as_i32(),
-            Err(e) => {
-                set_last_error(e.to_string());
-                e.status().as_i32()
-            }
+        }
+    })
+}
+
+/// Runs `f`, recording an error or panic as the thread's last error, and returns its status code.
+fn status_of(op: &'static str, f: impl FnOnce() -> Result<(), RuntimeError>) -> i32 {
+    runtime_catch_unwind(op, NvRuntimeStatus::Panic.as_i32(), || match f() {
+        Ok(()) => NvRuntimeStatus::Ok.as_i32(),
+        Err(e) => {
+            set_last_error(e.to_string());
+            e.status().as_i32()
         }
     })
 }
@@ -605,6 +609,7 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     set_compositor_anim_caps: tick_hook::rt_set_compositor_anim_caps,
     invoke_host_service: host::rt_invoke_host_service,
     cancel_host_request: host::rt_cancel_host_request,
+    frame0_key: app_files::rt_frame0_key,
     set_host_event_callback: host::rt_set_host_event_callback,
 };
 
