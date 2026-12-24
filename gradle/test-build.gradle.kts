@@ -41,6 +41,23 @@ subprojects {
     }
 }
 
+// The Android jars Robolectric 4.14.1 runs `@Config(sdk = …)` on: 24, 27, 29, 34 and, without one, 35.
+// Every test JVM would download its own from Maven Central, which answers some of the parallel
+// requests with an error; Gradle fetches each once, retries, and caches it. A missing SDK fails the test.
+val robolectricSdks by tasks.registering(Sync::class) {
+    listOf(
+        "7.0.0_r1-robolectric-r1-i7",
+        "8.1.0-robolectric-4611349-i7",
+        "10-robolectric-5803371-i7",
+        "14-robolectric-10818077-i7",
+        "15-robolectric-12650502-i7",
+    ).forEach { version ->
+        val jar = dependencies.create("org.robolectric:android-all-instrumented:$version")
+        from(configurations.detachedConfiguration(jar).apply { isTransitive = false })
+    }
+    into(layout.buildDirectory.dir("robolectric-sdks"))
+}
+
 // A test that does not run must not look like a test that passed ([INV:no-silent-tests]).
 val liveTestsRequired = providers.environmentVariable("NV_REQUIRE_LIVE_TESTS").orNull == "1"
 
@@ -62,6 +79,10 @@ subprojects {
         // JUnit ignores a `@Test` method that returns a value (`fun x() = runBlocking { … }`), is
         // private, or is static, and only warns about it. As a critical issue it fails the task.
         systemProperty("junit.platform.discovery.issue.severity.critical", "WARNING")
+
+        dependsOn(robolectricSdks)
+        systemProperty("robolectric.offline", "true")
+        systemProperty("robolectric.dependency.dir", robolectricSdks.get().destinationDir.path)
 
         if (liveTestsRequired) {
             // The native libraries are no task inputs: a cached result says nothing about them.

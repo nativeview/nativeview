@@ -18,7 +18,7 @@ suite_android_compose_kit() {
   NV_REQUIRE_LIVE_TESTS=1 \
     JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$REPO_ROOT/scripts/test-android.sh" --no-daemon --console=plain
+    "$REPO_ROOT/scripts/test-android.sh" --no-daemon --console=plain --continue
 }
 
 # Live runtime widget tests need libnv_runtime + the kitchen sink; the export fixture's generated
