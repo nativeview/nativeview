@@ -109,7 +109,7 @@ fn emit_kotlin_spec(spec: &HybridFileSpec, api: &mut GeneratedApi) -> String {
             writeln!(out, "import kotlinx.coroutines.suspendCancellableCoroutine");
         }
         if any_direct_events {
-            writeln!(out, "import kotlinx.coroutines.channels.BufferOverflow");
+            writeln!(out, "import kotlinx.coroutines.channels.Channel");
             writeln!(out, "import kotlinx.coroutines.channels.awaitClose");
             writeln!(out, "import kotlinx.coroutines.flow.Flow");
             writeln!(out, "import kotlinx.coroutines.flow.buffer");

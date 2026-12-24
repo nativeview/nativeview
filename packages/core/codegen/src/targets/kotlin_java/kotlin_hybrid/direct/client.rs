@@ -631,7 +631,7 @@ fn emit_kotlin_client_event(
     writeln!(out, "                    }}");
     writeln!(out, "                }}");
     writeln!(out, "                awaitClose {{ _nvSub.close() }}");
-    writeln!(out, "            }}.buffer(capacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)");
+    writeln!(out, "            }}.buffer(Channel.UNLIMITED)");
     writeln!(out, "        }}");
     writeln!(out);
 
