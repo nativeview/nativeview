@@ -9,6 +9,7 @@
 //!   the text of the field ([`events`]).
 //! - **Text being composed belongs to the browser** until the composition ends; then it is read.
 //!   Keyboards on Android compose nearly every word.
+//! - **What is canceled stays canceled**, also where a browser goes on regardless ([`guard`]).
 //! - **Others write too**: spell checkers, translators, dictation. What they change in the text is
 //!   taken over as typing, whatever else they change is put back ([`dom::RichFields::settle`]).
 //!
@@ -23,7 +24,11 @@ pub(crate) mod dom;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod events;
 #[cfg(target_arch = "wasm32")]
+mod guard;
+#[cfg(target_arch = "wasm32")]
 mod live;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod region;
 mod runs;
 
 use nativeview_backend_web::ResolvedNodeStyle;
@@ -46,6 +51,7 @@ pub const RICH_STYLE_RULES: &str = concat!(
     "[data-nv-rich=\"line\"]{white-space:pre;overflow:hidden;align-content:center}",
     "[data-nv-rich][data-nv-empty]::before{content:attr(data-placeholder);",
     "color:var(--nv-placeholder-color,GrayText);float:inline-start;height:0;pointer-events:none}",
+    "[data-nv-no-text]{-webkit-user-select:none;user-select:none}",
 );
 
 /// Whether the field is an element edited in place instead of an `<input>` or `<textarea>`.
@@ -72,9 +78,13 @@ pub(crate) fn spans_of(store: &NodeStore, ti: TextInputRef<'_>) -> Vec<TextInput
     painted_spans(store, ti, false).map_or_else(Vec::new, |view| view.iter().collect())
 }
 
-/// Attributes of a rich field; `None` where the field does not have one.
-pub(crate) fn rich_attrs(ti: TextInputRef<'_>) -> [(&'static str, Option<&str>); 5] {
-    let yes = |on: bool| on.then_some("true");
+/// Attributes of a rich field; `None` where the field does not have one. In a region, the region is
+/// what a screen reader takes for the text box.
+pub(crate) fn rich_attrs(
+    ti: TextInputRef<'_>,
+    in_region: bool,
+) -> [(&'static str, Option<&str>); 5] {
+    let yes = |on: bool| (on && !in_region).then_some("true");
     [
         ("data-nv-rich", Some(rich_kind(ti))),
         (
@@ -88,7 +98,8 @@ pub(crate) fn rich_attrs(ti: TextInputRef<'_>) -> [(&'static str, Option<&str>);
                 "true"
             } else {
                 "false"
-            }),
+            })
+            .filter(|_| !in_region),
         ),
         ("aria-readonly", yes(ti.read_only())),
         ("aria-required", yes(ti.required())),
@@ -96,6 +107,7 @@ pub(crate) fn rich_attrs(ti: TextInputRef<'_>) -> [(&'static str, Option<&str>);
 }
 
 /// What the user may do in a field.
+#[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Rules {
     pub(crate) editable: bool,
@@ -103,6 +115,7 @@ pub(crate) struct Rules {
     pub(crate) max_units: Option<usize>,
 }
 
+#[cfg(target_arch = "wasm32")]
 impl Rules {
     pub(crate) fn of(ti: TextInputRef<'_>, disabled: bool) -> Self {
         Self {

@@ -94,6 +94,9 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Table slot handled by this plugin (e.g. `Svg::slot()`, `WebHtml::slot()`).
     fn slot(&self) -> TableSlot;
 
+    /// Registers the systems of tables that only work together with this one.
+    fn register_companions(&self, _registry: &mut WebTableRegistry) {}
+
     /// Realization priority (higher wins when a node attaches multiple plugin tables).
     fn priority(&self) -> u8 { 100 }
 
@@ -366,6 +369,7 @@ impl WebTableRegistry {
 
     /// Registers a plugin system (replaces any existing plugin for the same `TableSlot`, sorted by priority descending).
     pub fn register<S: WebTableSystem>(&mut self, system: S) -> &mut Self {
+        system.register_companions(self);
         let slot = system.slot();
         let prio = system.priority();
         let watched = system.watched_slots();

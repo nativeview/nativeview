@@ -153,6 +153,71 @@ fn main() {
 While a field is between `CompositionStart` and `CompositionEnd`, avoid mutating `value` or bumping `value_gen` in response to `CompositionUpdate`. Rewriting the buffer mid-composition cancels the OS candidate window on Web, Apple, Android, Windows, and GTK.
 </Callout>
 
+## Several Fields as One Text (`TextRegion`)
+
+A document of blocks has a field for each paragraph, yet the user reads it as one text. Attach `TextRegion` to the container of the fields: a selection then goes from a place in one field to a place in another, and arrow keys cross from field to field.
+
+Typing and deleting inside one field stays a `Change` of that field. What no field can do alone arrives at the container as a `RegionCommand`:
+
+| `TextCommand` | Sent when | What an editor does |
+| --- | --- | --- |
+| `Insert` | Enter, or text over a selection of several fields | Replace the range; a line break starts a new block |
+| `Delete` | A selection of several fields, or Backspace and Delete at the edge of a field | Delete the range, so that its first and last block join |
+| `Undo`, `Redo` | Always: a document has one history | One step |
+| `Copy`, `Cut` | Always. The plain text is on the clipboard already | Delete the range for `Cut` |
+| `Paste` | Always, with plain text and `html` | Insert blocks. The HTML comes from anywhere: never show it as it is |
+
+Backspace at the very start sends `Delete` with an empty range, so an app can turn a list item into a paragraph. Shift+Enter stays in the field as a line break. After a command, set the fields and ask for the new caret with `selection_gen`, in one commit.
+
+<LangOnly lang="rust">
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_text_input::{
+    RegionCommand, RegionSelection, TextCommand, TextInput, TextPlace, TextRegion,
+    TextRegionEvent, TextRegionEventBufExt,
+};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let (page, first, second) = (tx.create(), tx.create(), tx.create());
+    tx.set_children(NodeId::ROOT, &[page]);
+    tx.set_children(page, &[first, second]);
+    tx.edit::<TextRegion>(page)
+        .listen(TextRegionEvent::Command)
+        .listen(TextRegionEvent::SelectionChange);
+    tx.edit::<TextInput>(first).rich(true).multiline(true).value("One");
+    tx.edit::<TextInput>(second).rich(true).multiline(true).value("Two");
+    tx.commit_into(&mut ChangeSet::default());
+
+    // What a host sends for Backspace at the start of the second field.
+    let mut events = EventBatchBuf::new();
+    let backspace = RegionCommand {
+        command: TextCommand::Delete,
+        range: RegionSelection {
+            anchor: TextPlace::new(first, 3),
+            focus: TextPlace::new(second, 0),
+        },
+        text: "",
+        html: "",
+    };
+    events.push_text_command(SurfaceId::ROOT, page, TimestampUs(1), backspace);
+    let events = events.as_validated();
+    let event = events.get(0).expect("event");
+    assert_eq!(RegionCommand::of(&event), Some(backspace));
+}
+```
+
+</LangOnly>
+
+The fields need `rich(true)`. Nodes between them, such as bullets and buttons, are no text: the caret passes over them.
+
+<Callout kind="info" title="Web only for now">
+On the other hosts the fields of a region still work one by one.
+</Callout>
+
 ## Inline Styled Spans (`TextInputSpans`)
 
 `TextInputSpans` attaches inline syntax highlighting, `@mention` chips, or search-match highlights to a `TextInput` without switching to a rich-text document editor.

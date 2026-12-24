@@ -74,6 +74,7 @@ pub mod conversation;
 #[cfg(feature = "editing")]
 pub mod editing;
 pub mod hints;
+pub mod region;
 pub mod selection;
 pub mod spans;
 
@@ -98,6 +99,10 @@ pub use conversation::{
     TEXT_INPUT_CONVERSATION_POLICY,
 };
 pub use hints::{AutofillHint, InputKind, InputMode};
+pub use region::{
+    RegionCommand, RegionSelection, TextCommand, TextPlace, TextRegion, TextRegionEvent,
+    TextRegionEventBufExt, TextRegionRef, TextRegionValue,
+};
 pub use selection::{
     decode_selection_payload, encode_selection_payload, utf16_offset_to_utf8_byte,
     utf8_byte_to_utf16_offset, TextSelection, TEXT_INPUT_EVENT_SELECTION_PRESENT,
