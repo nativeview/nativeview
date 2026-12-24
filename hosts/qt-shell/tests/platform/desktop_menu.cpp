@@ -272,9 +272,12 @@ void nv_test_qt_desktop_menu() {
   NV_CHECK(!actLight->isChecked() && actDark->isChecked());
 
   (void)qt_host.pump();
+  // The host also reports whether there is a system tray, whenever the desktop's tray comes or goes.
+  std::erase_if(app->events, [](const CapturedEvent& ev) {
+    return ev.event_id != NV_MOD_DESKTOP_MENU_EVENT_MENU_ACTION;
+  });
   NV_CHECK(app->events.size() == 3u);
   NV_CHECK(app->events[0].service_id == NV_MOD_DESKTOP_MENU_SERVICE_ID);
-  NV_CHECK(app->events[0].event_id == NV_MOD_DESKTOP_MENU_EVENT_MENU_ACTION);
   {
     nv::host::WireReader r(app->events[0].payload);
     const uint8_t src = r.read_u8();

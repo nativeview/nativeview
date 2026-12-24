@@ -14,6 +14,7 @@
 
 #include <cctype>
 #include <chrono>
+#include <cstdio>
 #include <thread>
 
 namespace {
@@ -135,8 +136,14 @@ void test_pointer_hover_links_and_picking() {
   q.move(hover.center());
   QEvent leave(QEvent::Leave);
   QCoreApplication::sendEvent(&q.window, &leave);
-  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_ENTER, kHover) == 2u &&
-            app.count(NV_INTERACTION_EVENT_POINTER_LEAVE, kHover) == 2u);
+  if (app.count(NV_INTERACTION_EVENT_POINTER_ENTER, kHover) != 2u ||
+      app.count(NV_INTERACTION_EVENT_POINTER_LEAVE, kHover) != 2u) {
+    for (const auto& e : app.events) {
+      std::fprintf(stderr, "event %u of node %u\n", unsigned(e.ev.event), unsigned(e.ev.node));
+    }
+  }
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_ENTER, kHover) == 2u);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_LEAVE, kHover) == 2u);
 
   // Pressable links dispatch Press to the app.
   q.click(q.center(kLink));

@@ -119,11 +119,18 @@ void test_top_layer_contract() {
   app.events.clear();
   if (host.press_top_layer(10.0f, 10.0f) || app.close_count() != 0u) {  // the trigger's box: its anchor
     GtkWidget* const picked = gtk_widget_pick(host.host_widget(), 10.0, 10.0, GTK_PICK_DEFAULT);
-    graphene_rect_t box = GRAPHENE_RECT_INIT_ZERO;
-    const bool placed = gtk_widget_compute_bounds(host.widget_for_node_id(S::kTrigger), host.host_widget(), &box);
-    std::fprintf(stderr, "picked %s, trigger %s at %g,%g %gx%g\n", picked != nullptr ? G_OBJECT_TYPE_NAME(picked) : "nothing",
-                 placed ? "placed" : "unplaced",
-                 double(box.origin.x), double(box.origin.y), double(box.size.width), double(box.size.height));
+    for (GtkWidget* at : {picked, host.widget_for_node_id(S::kTrigger)}) {
+      std::fprintf(stderr, "%s:\n", at == picked ? "picked at 10,10" : "trigger");
+      for (; at != nullptr; at = gtk_widget_get_parent(at)) {
+        graphene_point_t in = GRAPHENE_POINT_INIT_ZERO;
+        const graphene_point_t press = GRAPHENE_POINT_INIT(10.0f, 10.0f);
+        const bool mapped = gtk_widget_compute_point(host.host_widget(), at, &press, &in);
+        std::fprintf(stderr, "  %s %p %dx%d target=%d visible=%d mapped=%d press=%s%g,%g contains=%d\n",
+                     G_OBJECT_TYPE_NAME(at), static_cast<void*>(at), gtk_widget_get_width(at), gtk_widget_get_height(at),
+                     gtk_widget_get_can_target(at), gtk_widget_get_visible(at), gtk_widget_get_mapped(at),
+                     mapped ? "" : "unmapped ", double(in.x), double(in.y), gtk_widget_contains(at, in.x, in.y));
+      }
+    }
   }
   NV_CHECK(app.close_count() == 0u);
   NV_CHECK(!host.press_top_layer(95.0f, 55.0f));  // inside the clip, off the trigger

@@ -393,8 +393,10 @@ mod unix_pty {
             let saw = self.pump_until(Duration::from_secs(2), |_, raw| raw.len() > before);
             assert!(
                 saw,
-                "expected PTY output after sending {:?}:\n{}",
+                "expected PTY output after sending {:?} (child: {:?}, last output: {}):\n{}",
                 String::from_utf8_lossy(bytes),
+                self.child.0.try_wait(),
+                self.raw_log[before.saturating_sub(400)..].escape_ascii(),
                 self.parser.screen().contents()
             );
         }

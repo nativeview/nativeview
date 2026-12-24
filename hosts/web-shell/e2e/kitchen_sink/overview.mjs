@@ -66,7 +66,8 @@ export async function runOverviewSection({
     throw new Error("Mouse click on button must NOT trigger :focus-visible");
   }
 
-  // Keyboard Tab -> next focusable control MUST match :focus-visible with 2px solid focus outline!
+  // Keyboard Tab -> the next button matches :focus-visible and shows one ring: its own, in place of
+  // the outline of the browser.
   await pressKey(cdp, { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   await new Promise((r) => setTimeout(r, 80));
   const tabFocusInfo = await evalJs(
@@ -78,18 +79,18 @@ export async function runOverviewSection({
       return {
         tag: ae.tagName,
         focusVisible: ae.matches(':focus-visible'),
-        outlineWidth: cs.outlineWidth,
         outlineStyle: cs.outlineStyle,
+        boxShadow: cs.boxShadow,
       };
     })()`
   );
   if (
     !tabFocusInfo ||
     !tabFocusInfo.focusVisible ||
-    tabFocusInfo.outlineWidth !== "2px" ||
-    tabFocusInfo.outlineStyle !== "solid"
+    tabFocusInfo.outlineStyle !== "none" ||
+    !/\b0px 0px 0px [1-9][\d.]*px/.test(tabFocusInfo.boxShadow)
   ) {
-    throw new Error(`Expected Tab key to activate :focus-visible with 2px solid outline, got ${JSON.stringify(tabFocusInfo)}`);
+    throw new Error(`Expected Tab key to activate :focus-visible with a focus ring and no outline, got ${JSON.stringify(tabFocusInfo)}`);
   }
 
   // =========================================================================
