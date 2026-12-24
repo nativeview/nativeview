@@ -32,6 +32,10 @@
       "match": ["packages/core/abi/**", "packages/core/codegen/**", "packages/modules/*/src/spec.rs", "packages/framework/*/src/spec.rs", "packages/tools/xtask/**", "packages/core/tables/**"],
       "run": ["cargo xtask codegen abi", "cargo xtask codegen abi --check", "cargo xtask codegen specs", "cargo xtask codegen specs --check", "scripts/check-all.sh --only host-cxx,host-ts"]
     },
+    {
+      "match": ["packages/**/android/**", "packages/**/compose/**", "packages/packs/standard-android/**", "packages/modules/notifications/android-*/**", "packages/core/host-java/**", "gradle/**", "gradle.properties"],
+      "run": ["scripts/test-android.sh --no-daemon --console=plain --continue"]
+    },
     { "match": ["packages/core/abi/**"], "run": ["scripts/check-all.sh --only abi"] },
     {
       "match": ["packages/tools/scaffold/**", "packages/tools/arch-invariants/**", "packages/tools/xtask/src/new/**", "packages/tools/xtask/src/new.rs", "packages/core/codegen/**", "gradle/test-settings.gradle.kts"],

@@ -13,14 +13,13 @@ import io.github.nativeview.hybrid.SyncDirectConstants
 import io.github.nativeview.hybrid.SyncDocChangedEvent
 import io.github.nativeview.hybrid.SyncOpId
 import io.github.nativeview.hybrid.SyncValue
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -145,17 +144,20 @@ private class LoopbackSyncTransport : NvTransport {
     }
 }
 
+/** Collectors on `runBlocking`'s loop take turns with their caller: after a few turns each has subscribed and seen what was sent. */
+private suspend fun letCollectorsRun() = repeat(8) { yield() }
+
 class SyncClientTest {
     @Test
     fun syncClientWireCodecAndEventFlowRoundTrip(): Unit = runBlocking {
         SyncClient(LoopbackSyncTransport()).use { client ->
-            val ev1 = async(Dispatchers.Default) {
+            val ev1 = async {
                 withTimeout(5_000) { client.docChanged.take(2).toList() }
             }
-            val ev2 = async(Dispatchers.Default) {
+            val ev2 = async {
                 withTimeout(5_000) { client.docChanged.first() }
             }
-            delay(40)
+            letCollectorsRun()
 
             client.createRoom("design-review", 1L).use { room ->
                 assertEquals(1, client.liveRoomCount())
@@ -211,13 +213,13 @@ class SyncClientTest {
         try {
             JniNvTransport(handle).use { tx ->
                 SyncClient(tx).use { client ->
-                    val docEv = async(Dispatchers.Default) {
+                    val docEv = async {
                         withTimeout(5_000) { client.docChanged.first() }
                     }
-                    val presEv = async(Dispatchers.Default) {
+                    val presEv = async {
                         withTimeout(5_000) { client.presenceChanged.first() }
                     }
-                    delay(50)
+                    letCollectorsRun()
 
                     val alice = client.createRoom("design-review", 1L)
                     val bob = client.createRoom("design-review", 2L)

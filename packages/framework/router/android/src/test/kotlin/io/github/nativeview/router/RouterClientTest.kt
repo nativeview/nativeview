@@ -17,14 +17,13 @@ import io.github.nativeview.hybrid.RouteSnapshot
 import io.github.nativeview.hybrid.RouterClient
 import io.github.nativeview.hybrid.RouterDirectConstants
 import io.github.nativeview.hybrid.RouterRouteChangedEvent
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -145,17 +144,20 @@ private class LoopbackRouterTransport : NvTransport {
     }
 }
 
+/** Collectors on `runBlocking`'s loop take turns with their caller: after a few turns each has subscribed and seen what was sent. */
+private suspend fun letCollectorsRun() = repeat(8) { yield() }
+
 class RouterClientTest {
     @Test
     fun routerClientWireCodecAndFlowRoundTrip() = runBlocking {
         RouterClient(LoopbackRouterTransport()).use { client ->
-            val ev1 = async(Dispatchers.Default) {
+            val ev1 = async {
                 withTimeout(5_000) { client.routeChanged.take(2).toList() }
             }
-            val ev2 = async(Dispatchers.Default) {
+            val ev2 = async {
                 withTimeout(5_000) { client.routeChanged.first() }
             }
-            delay(40)
+            letCollectorsRun()
 
             client.createRouter(testPatterns, "/").use { r ->
                 assertEquals(1, client.liveRouterCount())
@@ -192,10 +194,10 @@ class RouterClientTest {
         try {
             JniNvTransport(handle).use { tx ->
                 RouterClient(tx).use { client ->
-                    val evDeferred = async(Dispatchers.Default) {
+                    val evDeferred = async {
                         withTimeout(5_000) { client.routeChanged.take(2).toList() }
                     }
-                    delay(50)
+                    letCollectorsRun()
 
                     client.createRouter(testPatterns, "/").use { r ->
                         assertFalse(client.canGoBack(r))
