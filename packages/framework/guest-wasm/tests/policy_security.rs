@@ -202,6 +202,10 @@ fn p0_4_notifications_poll_events_is_per_origin_local_and_filter_fails_closed() 
     }
 }
 
+fn file_uri(path: &std::path::Path) -> String {
+    nativeview_resources::file_uri_for_path(path.to_str().expect("UTF-8 path"), cfg!(windows))
+}
+
 #[test]
 fn p0_5_media_camera_file_uri_symlinks_and_notification_asset_rewrite() {
     let tmp = tempfile::tempdir().unwrap();
@@ -236,12 +240,23 @@ fn p0_5_media_camera_file_uri_symlinks_and_notification_asset_rewrite() {
         proxy.evaluate_call(SVC_VIDEO, 2, &encode_video_player_config("file:///etc/passwd")),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
-    let trav_uri = format!("file://{}/%2e%2e/storage/secret.wal", origin_tmp.display());
+    let trav_uri = format!("{}/%2e%2e/storage/secret.wal", file_uri(&origin_tmp));
     assert!(matches!(
         proxy.evaluate_call(SVC_VIDEO, 2, &encode_video_player_config(&trav_uri)),
         ProxyAction::Deny(NvModStatus::PermissionDenied)
     ));
-    let ok_uri = format!("file://{}", ok_file.display());
+    // Encoded twice: `%2e%2e` is a plain file name here and must not become `..` in the host, which
+    // decodes the URI again. What is forwarded still names the file inside the sandbox.
+    let twice = format!("{}/%252e%252e/storage/secret.wal", file_uri(&origin_tmp));
+    match proxy.evaluate_call(SVC_VIDEO, 2, &encode_video_player_config(&twice)) {
+        ProxyAction::Forward { req, .. } => {
+            let req = String::from_utf8_lossy(&req);
+            assert!(req.contains("/%252e%252e/storage/secret.wal"), "{req}");
+        }
+        ProxyAction::Deny(status) => assert_eq!(status, NvModStatus::PermissionDenied),
+        _ => panic!("a call of the host for a file"),
+    }
+    let ok_uri = file_uri(&ok_file);
     assert!(matches!(
         proxy.evaluate_call(SVC_VIDEO, 2, &encode_video_player_config(&ok_uri)),
         ProxyAction::Forward { .. }

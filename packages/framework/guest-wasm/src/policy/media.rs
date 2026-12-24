@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use nativeview_abi::NvModStatus;
 use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
+use nativeview_resources::file_uri_for_path;
 
 use crate::sanitize::{
     percent_decode_strict, starts_with_ascii_ci, validate_asset_rel, validate_http_or_https,
@@ -330,18 +331,31 @@ impl OriginPolicyProxy {
             return Err(NvModStatus::PermissionDenied);
         }
         let decoded = percent_decode_strict(after_scheme).ok_or(NvModStatus::PermissionDenied)?;
-        let canon = self.validate_origin_sandbox_path(&decoded)?;
-        Ok(format!("file://{canon}"))
+        // `/C:/dir/a.mp4` of a Windows URI is the path `C:/dir/a.mp4`.
+        let path = match decoded.as_bytes() {
+            [b'/', drive, b':', b'/', ..] if cfg!(windows) && drive.is_ascii_alphabetic() => &decoded[1..],
+            _ => &decoded[..],
+        };
+        let canon = self.validate_origin_sandbox_path(path)?;
+        // Encoded again: the host decodes it, and a file may be named `%2e%2e`.
+        Ok(file_uri_for_path(&canon, cfg!(windows)))
     }
 
     /// Validates and canonicalizes a filesystem path strictly inside `<data_root>/origins/<id>/tmp/`,
-    /// rejecting `..`, NUL, backslashes, and symlinks escaping the origin's `tmp/` directory.
+    /// rejecting `..`, NUL, backslashes (separators on Windows), and symlinks escaping the origin's
+    /// `tmp/` directory.
     pub(crate) fn validate_origin_sandbox_path(&self, raw_path: &str) -> Result<String, NvModStatus> {
-        if raw_path.is_empty() || raw_path.contains('\0') || raw_path.contains('\\') {
+        if raw_path.is_empty()
+            || raw_path.contains('\0')
+            || (raw_path.contains('\\') && !cfg!(windows))
+        {
             return Err(NvModStatus::PermissionDenied);
         }
         let p = Path::new(raw_path);
+        // On Windows a colon after the drive names a stream of the file.
         if !p.is_absolute()
+            || (cfg!(windows) && raw_path.get(2..).is_none_or(|rest| rest.contains(':')))
+            || raw_path.split(['/', '\\']).any(|part| part == "..")
             || p.components()
                 .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
         {
@@ -357,7 +371,10 @@ impl OriginPolicyProxy {
             canonicalize_possibly_missing(p)?
         };
         if canon_target.starts_with(&canon_root) && canon_target != canon_root {
-            return Ok(canon_target.to_string_lossy().into_owned());
+            let target = canon_target.to_string_lossy();
+            // `canonicalize` answers with an extended-length path, which many Windows APIs refuse.
+            let plain = target.strip_prefix(r"\\?\").filter(|rest| cfg!(windows) && !rest.starts_with("UNC\\"));
+            return Ok(plain.unwrap_or(&target).to_owned());
         }
         Err(NvModStatus::PermissionDenied)
     }
