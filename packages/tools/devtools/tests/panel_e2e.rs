@@ -15,7 +15,7 @@ use nativeview_devtools::{
 };
 use nativeview_engine::devtools::{
     DevToolsAgent, DevToolsContext, DevToolsRequest, DevToolsResponse, DevToolsStore, NodeHeatInfo,
-    PSEUDO_HOVER,
+    SourcePlace, PSEUDO_HOVER,
 };
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_layout::compute_node_diagnostics;
@@ -23,6 +23,7 @@ use nativeview_store::{ChangeSet, NodeStore, Transaction};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{TextContent, Visual};
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{test_id_text, TextScope};
 use nativeview_view::{component, view, ReactiveSurface, View};
 
 #[component]
@@ -126,7 +127,6 @@ impl InspectedFixture {
                 .handle(req, &mut sm, &DevToolsContext::noop(vp))
         } else {
             let backend = &self.backend;
-            let trace = self.surface.component_trace();
             let ctx = DevToolsContext {
                 viewport: vp,
                 overlay_flags,
@@ -141,12 +141,7 @@ impl InspectedFixture {
                 },
                 hit_test: &|s, x, y| backend.scene().hit_test_painted(s, x, y),
                 heat_of: &|_| NodeHeatInfo::default(),
-                anchor_of: &|_| 0,
-                component_stack_of: &|id| {
-                    trace
-                        .map(|t| t.component_stack(id).into_iter().map(str::to_owned).collect())
-                        .unwrap_or_default()
-                },
+                origins_of: &|nodes, fields| self.surface.origins_of(nodes, fields),
                 reactivity_graph: &|| self.surface.reactivity_graph_wire(),
                 animations: &Vec::new,
             };
@@ -234,7 +229,8 @@ fn devtools_ui_isolates_store_picks_edits_switches_dock_modes_and_resets() {
             .node_id;
         dt_state.select_node(card_id);
         let detail = dt_state.detail.get().expect("detail loaded");
-        assert_eq!(detail.component_stack, vec!["DemoCard".to_owned()]);
+        assert_eq!(detail.components.len(), 1);
+        assert_eq!(detail.components[0].name, "DemoCard");
         let edges = detail.box_edges.expect("box edges computed");
         assert!((edges.margin[0] - 12.0).abs() < 0.5);
         assert!((edges.padding[0] - 10.0).abs() < 0.5);
@@ -364,4 +360,101 @@ fn devtools_ui_isolates_store_picks_edits_switches_dock_modes_and_resets() {
         .store()
         .live_nodes()
         .any(|id| dt_app.surface().store().try_row::<TextContent>(id).is_some_and(|t| t.text() == "Clicks: 1")));
+}
+
+/// Presses `test_id` in the DevTools panel.
+fn press(dt_app: &mut nativeview_app::ReactiveRuntimeApp, test_id: &str, frame: u64) {
+    let target = dt_app
+        .surface()
+        .store()
+        .find_by_test_id(test_id)
+        .unwrap_or_else(|| panic!("no `{test_id}` in the panel"));
+    let mut batch = nativeview_abi::EventBatchBuf::new();
+    batch.push_press(
+        SurfaceId::from_raw_or_null(99),
+        target,
+        nativeview_abi::TimestampUs(frame),
+        1.0,
+        1.0,
+    );
+    dt_app.surface_mut().dispatch_events(batch.as_validated());
+    let _ = dt_app.surface_mut().reconcile_frame(FrameId(frame));
+}
+
+/// Adds places to `response`, like an app that records them.
+fn with_places(mut response: DevToolsResponse) -> DevToolsResponse {
+    let place = |line| Some(SourcePlace { file: "app/src/card.rs".into(), line, col: 9, code: None });
+    match &mut response {
+        DevToolsResponse::Tree(tree) => {
+            for node in &mut tree.nodes {
+                node.place = place(node.node_id);
+            }
+        }
+        DevToolsResponse::NodeDetail(detail) => {
+            detail.place = place(detail.node_id);
+            for (i, component) in detail.components.iter_mut().enumerate() {
+                component.used = place(100 + i as u32);
+            }
+            for field in detail.tables.iter_mut().flat_map(|t| &mut t.fields) {
+                field.places = place(200).into_iter().collect();
+            }
+        }
+        _ => {}
+    }
+    response
+}
+
+#[test]
+fn the_inspector_shows_and_opens_the_places_in_the_source() {
+    let fixture = Rc::new(RefCell::new(InspectedFixture::new()));
+    let fx = Rc::clone(&fixture);
+    let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| {
+        with_places(fx.borrow_mut().handle(req))
+    })));
+    let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+    let log = Rc::clone(&opened);
+    let callbacks = DevToolsCallbacks {
+        on_open_source: Some(Rc::new(move |place| {
+            log.borrow_mut().push(place.to_string());
+            if log.borrow().len() > 3 { Err("no editor".to_owned()) } else { Ok(()) }
+        })),
+        ..DevToolsCallbacks::default()
+    };
+    let (mut dt_app, dt_state) = build_devtools_app(
+        SurfaceId::from_raw_or_null(99),
+        transport,
+        DevToolsDockMode::Right,
+        callbacks,
+    );
+    let _ = dt_app.surface_mut().reconcile_frame(FrameId(1));
+    let detail = dt_app.surface().run_in_runtime(|| {
+        let tree = dt_state.tree.get().unwrap();
+        let card = tree.nodes.iter().find(|n| n.test_id.as_deref() == Some("demo-card")).unwrap();
+        assert_eq!(card.place.as_ref().unwrap().line, card.node_id);
+        dt_state.select_node(card.node_id);
+        dt_state.detail.get().unwrap()
+    });
+    let _ = dt_app.surface_mut().reconcile_frame(FrameId(2));
+
+    let background = detail
+        .tables
+        .iter()
+        .flat_map(|t| &t.fields)
+        .find(|f| f.name == "background")
+        .expect("the card has a background");
+    let used = detail.components[0].used.clone().unwrap();
+    press(&mut dt_app, "nv-dt-place-element", 3);
+    press(&mut dt_app, "nv-dt-place-used", 4);
+    let row = test_id_text(dt_app.surface().store(), "nv-dt-place-nv.visual.background", TextScope::All);
+    assert!(row.starts_with("card.rs:200"), "{row}");
+    assert_eq!(*opened.borrow(), [detail.place.unwrap().to_string(), used.to_string()]);
+
+    dt_app.surface().run_in_runtime(|| dt_state.open_source(&background.places[0]));
+    assert_eq!(dt_app.surface().run_in_runtime(|| dt_state.status_error.get()), None);
+    dt_app.surface().run_in_runtime(|| dt_state.open_source(&background.places[0]));
+    let _ = dt_app.surface_mut().reconcile_frame(FrameId(5));
+    assert!(
+        dt_app.surface().store().find_by_test_id("nv-dt-error").is_some(),
+        "an editor that does not open says why"
+    );
 }

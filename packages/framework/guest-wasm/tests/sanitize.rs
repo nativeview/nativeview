@@ -311,9 +311,21 @@ fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
         "https://192.168.1.1/router.png",
         "https://[::1]/local.png",
         "https://localhost/local.png",
+        // Other spellings of the same hosts.
+        "https://localhost./local.png",
+        "https://127.0.0.1./local.png",
+        "https://127.1/local.png",
+        "https://0177.0.0.1/local.png",
+        "https://2130706433/local.png",
+        "https://0x7f000001/local.png",
+        "https://0X7F.0x1/local.png",
     ] {
         let w = encode_frame_with_image_src(TestImageSrc::url(bad_ssrf));
         assert!(san.sanitize_frame(&w).is_err(), "expected SSRF rejection for {bad_ssrf}");
+    }
+    for name in ["https://example.com/a.png", "https://1.example.com./a.png", "https://xn--bcher-kva.example/a.png"] {
+        let w = encode_frame_with_image_src(TestImageSrc::url(name));
+        assert!(san.sanitize_frame(&w).is_ok(), "{name} is a public name");
     }
 
     // 3. Hardened font_family across comma-separated CSS fallback lists & relative paths.

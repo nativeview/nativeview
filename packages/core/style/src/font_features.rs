@@ -3,6 +3,7 @@
 //! `Option<FontFeatures>` slot, so base styles and state / responsive patches spell features the
 //! same way.
 
+use crate::origins;
 use nativeview_tables::font_settings::{FontFeature, FontFeatures, FontNumeric, FontTag};
 
 use crate::{PendingStylePatch, TypedStyle};
@@ -15,6 +16,7 @@ fn edit(slot: &mut Option<FontFeatures>, f: impl FnOnce(&FontFeatures) -> FontFe
 
 macro_rules! font_feature_builders {
     ($ty:ty) => {
+        #[origins(writes)]
         impl $ty {
             /// Replaces the OpenType feature list (`font-feature-settings`). The list is
             /// inherited as a whole: a descendant that sets features replaces it, so an empty

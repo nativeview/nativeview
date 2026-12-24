@@ -3,6 +3,7 @@
 use nativeview_engine::HotPatchMsg;
 
 use super::ReactiveSurface;
+use crate::origins::WrittenBy;
 use nativeview_hot_reload::HotPatchIndex;
 
 impl ReactiveSurface {
@@ -18,6 +19,7 @@ impl ReactiveSurface {
 
     /// Immediately applies a Tier-1 [`HotPatchMsg`] directly into `NodeStore` and updates `last_changes`.
     pub fn apply_hot_patch_now(&mut self, patch: &HotPatchMsg) -> bool {
+        let _writer = WrittenBy::TOOL.enter();
         let mut tx = self.store.tx();
         let applied = self.hot_patches.apply_hot_patch_now(&mut tx, patch);
         tx.commit_into(&mut self.last_changes);

@@ -254,6 +254,10 @@ impl NvApp for DocsSiteModule {
         self.app.apply_hot_patch(msg).unwrap_or(false)
     }
 
+    fn inspect(&self, query: &[u8]) -> Vec<u8> {
+        self.app.inspect(query)
+    }
+
     fn snapshot_state(&mut self) -> &[u8] {
         // Binary route snapshot: magic "NVDS" + UTF-8 route bytes.
         let current = self

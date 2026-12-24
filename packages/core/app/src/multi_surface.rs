@@ -588,6 +588,10 @@ impl<A: ReactiveMultiSurfaceApp> NvApp for ReactiveMultiSurfaceNvApp<A> {
         let _ = self.inner.restore_state(state);
     }
 
+    fn inspect(&self, query: &[u8]) -> Vec<u8> {
+        self.inner.inspect(query)
+    }
+
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         self.inner.bind_host(callbacks);
     }

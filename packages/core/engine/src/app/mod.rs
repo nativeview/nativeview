@@ -145,12 +145,12 @@ macro_rules! export_nv_app {
             use ::std::ffi::c_void;
             use $crate::abi::{
                 DispatchResult, FrameId, HostServiceId, InterfaceId, NvAppHandle, NvBufferSlice,
-                NvComponentApi, NvDevApi, NvDirectHostApi, NvFrameApi, NvDirectHostEnv, NvEventBatch,
-                NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize,
+                NvBytesSink, NvComponentApi, NvDevApi, NvDirectHostApi, NvFrameApi, NvDirectHostEnv,
+                NvEventBatch, NvGestureDisposition, NvHostApi, NvHostCallbacks, NvInspectApi, NvIntrinsicSize,
                 NvLayoutApi, NvMapEntry, NvPointerApi, NvPointerCaptureRequest, NvPropsRef,
                 NvSizeConstraints, NvSurfaceApi, NvSurfaceWakeFn, SurfaceId, ValidatedEvents,
                 NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST,
-                NV_IFACE_FRAME, NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE,
+                NV_IFACE_FRAME, NV_IFACE_INSPECT, NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE,
                 NV_IFACE_TICK_HOOKS, NvTickHookRegistrar, NvTickHooksApi,
             };
             use $crate::app::exported::ExportedApp;
@@ -375,6 +375,7 @@ macro_rules! export_nv_app {
                 });
             }
 
+
             unsafe extern "C" fn __nv_bind_host(
                 handle: NvAppHandle,
                 callbacks: *const NvHostCallbacks,
@@ -551,6 +552,25 @@ macro_rules! export_nv_app {
                 install: __nv_install_tick_hooks,
             };
 
+            unsafe extern "C" fn __nv_inspect(
+                handle: NvAppHandle, query: NvBufferSlice, sink: NvBytesSink, ctx: *mut c_void,
+            ) {
+                if handle.is_null() {
+                    return;
+                }
+                let reply = $crate::app::ffi_catch_unwind("NvInspectApi::inspect", Vec::new(), || {
+                    // SAFETY: Non-null `handle` is a live `$app_ty` created by `__nv_create`, which
+                    // no call into the module changes during this one.
+                    let app = unsafe { &*(handle as *const ExportedApp<$app_ty>) }.app();
+                    // SAFETY: Host guarantees `query` is readable for the duration of this call.
+                    app.inspect(unsafe { query.as_slice() })
+                });
+                // SAFETY: The host passes a `sink` and `ctx` that are valid for this call.
+                unsafe { $crate::abi::invoke_bytes_sink(Some(sink), ctx, &reply) };
+            }
+
+            static __NV_INSPECT_API: NvInspectApi = NvInspectApi { inspect: __nv_inspect };
+
             static __NV_SURFACE_API: NvSurfaceApi = NvSurfaceApi {
                 create: __nv_create,
                 destroy: __nv_destroy,
@@ -605,6 +625,7 @@ macro_rules! export_nv_app {
                     NV_IFACE_TICK_HOOKS => {
                         &__NV_TICK_HOOKS_API as *const NvTickHooksApi as *const c_void
                     }
+                    NV_IFACE_INSPECT => &__NV_INSPECT_API as *const NvInspectApi as *const c_void,
                     _ => ::std::ptr::null(),
                 }
             }

@@ -4,9 +4,11 @@
 use core::any::Any;
 
 use nativeview_engine::LayoutRect;
-use nativeview_reactive::{ScopeId, WriteSignal};
+use nativeview_reactive::{current_scope_id, ScopeId, WriteSignal};
 use nativeview_store::{NodeId, NodeSlotTable, Transaction};
 use smallvec::SmallVec;
+
+use crate::origins::WrittenBy;
 
 /// Deferred one-shot backend extension callback queued via
 /// `MountCx::register_backend_extension_once` and drained via `StoreBackend::apply_extension`
@@ -19,6 +21,19 @@ pub(crate) struct PostMountEntry {
     pub(crate) owner_scope: ScopeId,
     pub(crate) node: Option<NodeId>,
     pub(crate) hook: Box<dyn FnOnce(&mut Transaction<'_>)>,
+    pub(crate) written_by: WrittenBy,
+}
+
+impl PostMountEntry {
+    /// `hook` of the current scope and writer.
+    pub(crate) fn new(node: Option<NodeId>, hook: impl FnOnce(&mut Transaction<'_>) + 'static) -> Self {
+        Self {
+            owner_scope: current_scope_id(),
+            node,
+            hook: Box::new(hook),
+            written_by: WrittenBy::now(),
+        }
+    }
 }
 
 /// Per-node [`LayoutRect`] observer registry backing [`crate::use_node_rect`].

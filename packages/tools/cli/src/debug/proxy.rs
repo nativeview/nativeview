@@ -1,8 +1,8 @@
 //! Mode A detached DevTools transport proxy (`nv debug proxy`) and window launcher (`nv debug ui`).
 //!
 //! `nv debug proxy` reads length-prefixed `[u32_le len][NV_DEVTOOLS request bytes]` frames from
-//! stdin, forwards each request through `nv dev`'s control socket (preserving `SourceOriginIndex`
-//! enrichment), and writes `[u32_le len][NV_DEVTOOLS response bytes]` frames to stdout.
+//! stdin, forwards each request through `nv dev`'s control socket (which adds the source text to
+//! places), and writes `[u32_le len][NV_DEVTOOLS response bytes]` frames to stdout.
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};

@@ -7,13 +7,17 @@ publish = false
 description = "Shared test tooling: the thread-local counting global allocator, NodeStore text readers and cross-backend fixtures"
 
 [dependencies]
+nativeview-abi = { workspace = true, optional = true }
 nativeview-cargo = { workspace = true }
+nativeview-engine = { workspace = true, optional = true, features = ["devtools"] }
 nativeview-store = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 
 [features]
 # The `NodeStore` text reader (`text::{subtree_text, test_id_text, live_texts, TextScope}`, …).
 text = ["dep:nativeview-store", "dep:nativeview-tables"]
+# Checks that everything on screen leads to its place in the source (`origins::check_origins`).
+origins = ["dep:nativeview-abi", "dep:nativeview-engine", "dep:nativeview-store", "nativeview-store/devtools"]
 
 [dev-dependencies]
 nativeview-abi = { workspace = true }

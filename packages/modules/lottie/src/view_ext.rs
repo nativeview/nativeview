@@ -68,6 +68,7 @@ pub trait NodeLottieExt: Sized {
     fn on_lottie_complete(self, handler: impl Fn() + 'static) -> Self;
 }
 
+#[nativeview_view::origins(callers)]
 impl NodeLottieExt for Node {
     #[inline]
     fn lottie<M>(self, spec: impl IntoProp<Option<LottieSpec>, M>) -> Self {

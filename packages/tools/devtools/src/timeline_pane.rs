@@ -8,8 +8,8 @@ use nativeview_view::{IntoAnyView, Match, Node, Show, Text, View};
 
 use crate::palette::DevToolsPalette;
 use crate::state::DevToolsState;
+use crate::MONO_FONT;
 
-const MONO_FONT: &str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 const SPEED_PRESETS: [(&str, f32); 5] = [
     ("0.1×", 0.1),
     ("0.25×", 0.25),

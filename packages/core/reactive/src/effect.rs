@@ -195,6 +195,8 @@ pub fn create_effect_with_payload_in_scope(scope: ScopeId, f: impl FnMut(&mut dy
 
 #[inline(never)]
 fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
+    #[cfg(feature = "origins")]
+    let run_fn = crate::origins::keep_writer(run_fn);
     with_pinned_runtime(|rt| {
         let id = {
             let mut core = rt.core.borrow_mut();

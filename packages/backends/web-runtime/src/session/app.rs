@@ -54,16 +54,10 @@ pub trait WebSessionApp: 'static {
         false
     }
 
-    /// Returns the source-derived `AnchorKey` hash for `node` (`0` if unanchored).
+    /// Returns where each of `nodes` comes from, with the places of its fields when `fields` is set.
     #[cfg(feature = "dev")]
-    fn anchor_of(&self, _node: nativeview_abi::NodeId) -> u64 {
-        0
-    }
-
-    /// Returns the ancestor `#[component]` stack for `node` (outermost to innermost).
-    #[cfg(feature = "dev")]
-    fn component_stack_of(&self, _node: nativeview_abi::NodeId) -> Vec<String> {
-        Vec::new()
+    fn origins_of(&self, nodes: &[nativeview_abi::NodeId], _fields: bool) -> Vec<nativeview_engine::devtools::NodeOrigin> {
+        vec![nativeview_engine::devtools::NodeOrigin::default(); nodes.len()]
     }
 
     /// Returns the live `Signal -> Memo -> Effect -> Node` reactivity graph and flush timeline.
@@ -253,15 +247,8 @@ impl WebSessionApp for ReactiveWebApp {
     fn store(&self) -> &NodeStore { self.app.surface().store() }
     fn store_mut(&mut self) -> Option<&mut NodeStore> { Some(self.app.surface_mut().store_mut()) }
     #[cfg(feature = "dev")] fn apply_hot_patch(&mut self, patch: &nativeview_engine::HotPatchMsg) -> bool { self.app.apply_hot_patch(patch).unwrap_or(false) }
-    #[cfg(feature = "dev")] fn anchor_of(&self, node: nativeview_abi::NodeId) -> u64 {
-        self.app.surface().hot_patch_index().anchor_of(node).map_or(0, |k| k.raw())
-    }
-    #[cfg(feature = "dev")] fn component_stack_of(&self, node: nativeview_abi::NodeId) -> Vec<String> {
-        self.app
-            .surface()
-            .component_trace()
-            .map(|t| t.component_stack(node).into_iter().map(str::to_owned).collect())
-            .unwrap_or_default()
+    #[cfg(feature = "dev")] fn origins_of(&self, nodes: &[nativeview_abi::NodeId], fields: bool) -> Vec<nativeview_engine::devtools::NodeOrigin> {
+        self.app.surface().origins_of(nodes, fields)
     }
     #[cfg(feature = "dev")] fn reactivity_graph(&self) -> nativeview_engine::devtools::ReactiveGraphWire {
         self.app.surface().reactivity_graph_wire()

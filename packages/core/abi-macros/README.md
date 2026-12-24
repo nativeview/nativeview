@@ -59,6 +59,8 @@ assert_eq!(Contrast::from_u8(99), Contrast::Standard);
 | [`NvCodec`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=NvCodec) | Derive | Generates bounds-checked little-endian `NvEncode` and `NvDecode` implementations |
 | [`ReprEnum`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=ReprEnum) | Derive | Emits `COUNT`, `ALL`, `as_<repr>`, `try_from_<repr>`, and optional `from_<repr>` on integer enums |
 | [`WordEnum`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=WordEnum) | Derive | Packs contiguous `0..N` `#[repr(u8)]` enums into `NvTable` bitfields (`WordValue` + `OptWord`) |
+| [`macro@origins`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=origins) | Attribute | Lets builders and writers record their caller |
+| [`macro@without_origins`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=without_origins) | Attribute | Stands in for `origins` in builds that record nothing |
 | [`EventEnum`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=EventEnum) | Derive | Derives `EventEnum`, `EventSet` bitmask helpers, and `BitOr` combinators for `0..N` (`<= 32`) event enums |
 
 ## License

@@ -286,7 +286,6 @@ impl SandboxEngine {
             self.agent.handle(req, &mut sm, &DevToolsContext::noop(vp))
         } else {
             let backend = &self.backend;
-            let trace = self.surface.component_trace();
             let ctx = DevToolsContext {
                 viewport: vp,
                 overlay_flags,
@@ -305,12 +304,7 @@ impl SandboxEngine {
                 },
                 hit_test: &|s, x, y| backend.hit_test_painted(s, x, y),
                 heat_of: &|_| NodeHeatInfo::default(),
-                anchor_of: &|_| 0,
-                component_stack_of: &|id| {
-                    trace
-                        .map(|t| t.component_stack(id).into_iter().map(str::to_owned).collect())
-                        .unwrap_or_default()
-                },
+                origins_of: &|nodes, fields| self.surface.origins_of(nodes, fields),
                 reactivity_graph: &|| self.surface.reactivity_graph_wire(),
                 animations: &Vec::new,
             };

@@ -18,6 +18,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = []
 # Opt-in runtime table reflection and ephemeral field overrides for DevTools (excluded from release builds).
 devtools = []
+# Records which place in the source wrote each value. Development builds only.
+origins = ["devtools"]
 serde = ["nativeview-abi/serde"]
 wire = ["nativeview-abi/wire"]
 

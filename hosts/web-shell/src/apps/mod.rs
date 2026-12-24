@@ -42,9 +42,7 @@ macro_rules! impl_module_web_app {
             #[cfg(feature = "dev")]
             fn apply_hot_patch(&mut self, p: &nativeview_engine::HotPatchMsg) -> bool { self.0.apply_hot_patch(p) }
             #[cfg(feature = "dev")]
-            fn anchor_of(&self, n: nativeview_abi::NodeId) -> u64 { self.0.surface().hot_patch_index().anchor_of(n).map_or(0, |k| k.raw()) }
-            #[cfg(feature = "dev")]
-            fn component_stack_of(&self, n: nativeview_abi::NodeId) -> Vec<String> { self.0.surface().component_trace().map(|t| t.component_stack(n).into_iter().map(str::to_owned).collect()).unwrap_or_default() }
+            fn origins_of(&self, n: &[nativeview_abi::NodeId], fields: bool) -> Vec<nativeview_engine::devtools::NodeOrigin> { self.0.surface().origins_of(n, fields) }
             fn poll_work(&mut self, w: &core::task::Waker) -> bool { self.0.poll_work(w) }
             fn dispatch_events(&mut self, e: nativeview_abi::ValidatedEvents<'_>) -> bool { self.0.dispatch_events(e) }
             fn tick(&mut self, now_ms: u64) -> bool { nativeview_engine::NvApp::tick(&mut self.0, now_ms) }

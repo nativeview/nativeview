@@ -118,6 +118,8 @@ impl PackedStyle {
     pub fn apply_to_tx(&self, tx: &mut Transaction<'_>, node: NodeId) {
         if self.can_use_fast_patch(tx, node) {
             if !self.patch_view().is_empty() {
+                #[cfg(feature = "origins")]
+                let _style = self.style.shown_on(tx, node);
                 tx.apply_row_patch(node, self.patch_view());
             }
         } else {
@@ -156,6 +158,8 @@ impl PackedStyle {
             && self.can_use_fast_patch(tx, node)
         {
             if !self.patch_view().is_empty() {
+                #[cfg(feature = "origins")]
+                let _style = self.style.shown_on(tx, node);
                 tx.apply_row_patch(node, self.patch_view());
             }
             return;

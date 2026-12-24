@@ -105,7 +105,6 @@ impl WebAppFixture {
             };
             self.agent.handle(req, &mut wm, &DevToolsContext::noop(vp))
         } else {
-            let trace = self.surface.component_trace();
             let ctx = DevToolsContext {
                 viewport: vp,
                 overlay_flags: 0,
@@ -116,12 +115,7 @@ impl WebAppFixture {
                 diagnostics_of: &|_, _, _| Default::default(),
                 hit_test: &|_, _, _| None,
                 heat_of: &|_| NodeHeatInfo::default(),
-                anchor_of: &|_| 0,
-                component_stack_of: &|id| {
-                    trace
-                        .map(|t| t.component_stack(id).into_iter().map(str::to_owned).collect())
-                        .unwrap_or_default()
-                },
+                origins_of: &|nodes, fields| self.surface.origins_of(nodes, fields),
                 reactivity_graph: &|| self.surface.reactivity_graph_wire(),
                 animations: &Vec::new,
             };

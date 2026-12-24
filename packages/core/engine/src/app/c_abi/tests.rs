@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use nativeview_abi::{InterfaceId, NvDirectHostEnv, NvEventBatch, NvHostCallbacks};
+use nativeview_abi::{InterfaceId, NvBytesSink, NvDirectHostEnv, NvEventBatch, NvHostCallbacks};
 
 use super::*;
 
@@ -138,6 +138,27 @@ static LOG_COMPONENT: NvComponentApi = NvComponentApi {
     set_props: log_set_props,
     drain_emitted_events: log_drain_emitted,
 };
+/// Replies with the query reversed; to an empty query with two replies, against the contract.
+unsafe extern "C" fn reverse(_: NvAppHandle, query: NvBufferSlice, sink: NvBytesSink, ctx: *mut c_void) {
+    // SAFETY: The host passes a readable query and a sink that is valid for this call.
+    unsafe {
+        let reply: Vec<u8> = query.as_slice().iter().rev().copied().collect();
+        nativeview_abi::invoke_bytes_sink(Some(sink), ctx, &reply);
+        if query.len == 0 {
+            nativeview_abi::invoke_bytes_sink(Some(sink), ctx, b"again");
+        }
+    }
+}
+static INSPECT: NvInspectApi = NvInspectApi { inspect: reverse };
+
+unsafe extern "C" fn inspect_get_iface(id: InterfaceId) -> *const c_void {
+    match id {
+        NV_IFACE_INSPECT => (&raw const INSPECT).cast(),
+        // SAFETY: Same contract as this function.
+        _ => unsafe { log_get_iface(id) },
+    }
+}
+
 static LOG_DEV: NvDevApi = NvDevApi {
     apply_hot_patch: log_apply_patch,
     snapshot_state: log_snapshot,
@@ -170,6 +191,22 @@ fn errors_on_missing_surface_and_null_handle() {
             Err(CAbiAppError::NullHandle)
         ));
     }
+}
+
+#[test]
+fn a_module_answers_developer_tools_when_it_exports_the_interface() {
+    let app = |get_iface| {
+        CAbiAppInstance::from_module_with_state(
+            NvAppModule::from_get_interface(get_iface),
+            SurfaceId::ROOT,
+            None,
+        )
+        .expect("instantiate app")
+    };
+    assert_eq!(app(inspect_get_iface).inspect(b"abc"), b"cba");
+    assert_eq!(app(inspect_get_iface).inspect(b""), b"", "a second reply is no reply");
+    assert_eq!(app(log_get_iface).inspect(b"abc"), b"", "a module without the interface");
+    let _ = take_log();
 }
 
 #[test]

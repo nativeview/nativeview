@@ -141,7 +141,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .enums
         .iter()
         .any(|e| e.name == "NvGestureTouchPhase" && e.repr == "u8" && e.variants.len() == 5));
-    assert_eq!(core.vtables.len(), 8);
+    assert_eq!(core.vtables.len(), 9);
     assert!(core.records.iter().any(|r| matches!(
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NvPointerCaptureRequest" && s.size == 12

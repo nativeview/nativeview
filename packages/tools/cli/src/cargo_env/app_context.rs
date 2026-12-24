@@ -79,6 +79,8 @@ pub struct AppContext {
     pub has_web_feature: bool,
     /// Whether the app package declares a `wasm-guest` Cargo feature.
     pub has_wasm_guest_feature: bool,
+    /// Features `nv dev` builds the app with, besides its own ([`CargoPackageInfo::dev_features`]).
+    pub dev_features: Vec<String>,
     /// Whether the workspace root contains a `Cargo.lock`.
     pub has_lockfile: bool,
     /// Transitive `[package.metadata.nativeview].host_module` names required by this app.
@@ -507,6 +509,7 @@ pub fn resolve_app_and_optional_sdk_with_features(
         has_rlib: pkg.has_rlib,
         has_web_feature: pkg.has_feature("web"),
         has_wasm_guest_feature: pkg.has_feature("wasm-guest"),
+        dev_features: pkg.dev_features(),
         has_lockfile,
         host_modules,
         module_permissions,

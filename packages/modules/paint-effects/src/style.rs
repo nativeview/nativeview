@@ -116,6 +116,7 @@ pub trait TypedStylePaintExt: Sized {
     fn mask_fade(self, angle_deg: f32, start: f32, end: f32) -> Self;
 }
 
+#[nativeview_style::origins(writes)]
 impl TypedStylePaintExt for TypedStyle {
     #[inline]
     fn pattern_dots(mut self, spacing: f32, dot_radius: f32, color: ColorRgba) -> Self {

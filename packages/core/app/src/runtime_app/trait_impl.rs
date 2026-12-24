@@ -241,27 +241,8 @@ impl RuntimeApp for ReactiveRuntimeApp {
     }
 
     #[cfg(feature = "devtools")]
-    fn anchor_of(&self, node: nativeview_abi::NodeId) -> u64 {
-        #[cfg(feature = "hot-reload")]
-        {
-            self.surface
-                .hot_patch_index()
-                .anchor_of(node)
-                .map_or(0, |k| k.raw())
-        }
-        #[cfg(not(feature = "hot-reload"))]
-        {
-            let _ = node;
-            0
-        }
-    }
-
-    #[cfg(feature = "devtools")]
-    fn component_stack_of(&self, node: nativeview_abi::NodeId) -> Vec<String> {
-        self.surface
-            .component_trace()
-            .map(|t| t.component_stack(node).into_iter().map(str::to_owned).collect())
-            .unwrap_or_default()
+    fn origins_of(&self, nodes: &[nativeview_abi::NodeId], fields: bool) -> Vec<nativeview_engine::devtools::NodeOrigin> {
+        self.surface.origins_of(nodes, fields)
     }
 
     #[cfg(feature = "devtools")]

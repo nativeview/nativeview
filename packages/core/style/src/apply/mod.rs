@@ -271,6 +271,8 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        #[cfg(feature = "origins")]
+        let _style = self.shown_on(tx, node);
         self.debug_assert_lazy_hooks();
         self.apply_style_layers_initial(
             tx,
@@ -331,6 +333,13 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        #[cfg(feature = "origins")]
+        let _style = {
+            if let Some(prev) = prev {
+                drop(prev.gone_from(tx, node));
+            }
+            self.shown_on(tx, node)
+        };
         self.debug_assert_lazy_hooks();
         self.apply_style_layers_with_prev(
             prev,

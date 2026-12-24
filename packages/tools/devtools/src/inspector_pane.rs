@@ -14,10 +14,10 @@ use nativeview_view::{view, IntoAnyView, Match, Node, Show, Text, View};
 
 use crate::box_model::box_model_view;
 use crate::palette::DevToolsPalette;
+use crate::source::link::{component_path, place_row};
 use crate::state::DevToolsState;
 use crate::tables_view::table_card_view;
-
-const MONO_FONT: &str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+use crate::MONO_FONT;
 
 const PSEUDO_ITEMS: [(&str, &str, u8); 5] = [
     ("nv-dt-pseudo-hover", ":hover", PSEUDO_HOVER),
@@ -247,25 +247,53 @@ fn inline_editor_bar(
     )
 }
 
+/// Where the node comes from: the components around it, its element, and the use of the component
+/// it belongs to with the inputs given there.
+fn places_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
+    state: &DevToolsState,
+    pal: P,
+    detail: &NodeDetailInfo,
+) -> impl View + use<P> {
+    let mut places = Node::new().style(TypedStyle::new().flex_col().gap(3.0));
+    if detail.parent_id != 0 && detail.place.is_none() && detail.components.is_empty() {
+        return places.child(
+            Node::new()
+                .test_id("nv-dt-place-unknown")
+                .style(move || TypedStyle::new().font_size(10.5).text_color(pal().text_muted))
+                .child(Text("This build does not record where elements were written.")),
+        );
+    }
+    if !detail.components.is_empty() {
+        places = places.child(component_path(state, pal, &detail.components));
+    }
+    if let Some(place) = &detail.place {
+        places = places.child(place_row(state, pal, "nv-dt-place-element".into(), "element".into(), place));
+    }
+    let Some(component) = detail.components.last() else {
+        return places;
+    };
+    if let Some(place) = &component.used {
+        let label = format!("{} used", component.name);
+        places = places.child(place_row(state, pal, "nv-dt-place-used".into(), label, place));
+    }
+    for (name, place) in &component.inputs {
+        // An input inside the use itself adds nothing.
+        if component.used.as_ref().is_some_and(|used| (&used.file, used.line, used.col) == (&place.file, place.line, place.col)) {
+            continue;
+        }
+        let test_id = format!("nv-dt-place-input-{name}");
+        places = places.child(place_row(state, pal, test_id, format!("  {name}"), place));
+    }
+    places
+}
+
 fn detail_body_view(
     state: DevToolsState,
     pal: impl Fn() -> DevToolsPalette + Copy + 'static,
     detail: NodeDetailInfo,
 ) -> impl View {
     let title = format!("#{} <{}>", detail.node_id, detail.primary_table);
-    let comp_line = detail.component_stack.join(" > ");
-    let source_text = detail
-        .source
-        .as_ref()
-        .map(|s| format!("{}:{}:{} (<{}>)", s.file, s.line, s.col, s.tag));
-    let source_coords = detail
-        .source
-        .as_ref()
-        .map(|s| (s.file.clone(), s.line, s.col));
-    let authored_class = detail
-        .source
-        .as_ref()
-        .and_then(|s| s.authored_class.clone());
+    let places = places_view(&state, pal, &detail);
     let heat_line = if detail.dirty_commits > 0 || detail.paint_reemits > 0 || detail.layout_commits > 0 {
         Some(format!(
             "heat: dirty={}  paint={}  layout={}",
@@ -279,7 +307,6 @@ fn detail_body_view(
     let forced_pseudo = detail.forced_pseudo;
     let tables = detail.tables.clone();
 
-    let s_src = state.clone();
     let s_reset_one = state.clone();
     let s_reset_all = state.clone();
     let s_defaults = state.clone();
@@ -365,53 +392,7 @@ fn detail_body_view(
                                 ),
                         ),
                 )
-                .child(Show::new(!comp_line.is_empty(), move || {
-                    let c = comp_line.clone();
-                    Node::new()
-                        .style(move || {
-                            let p = pal();
-                            TypedStyle::new()
-                                .font_family(MONO_FONT)
-                                .font_size(10.5)
-                                .text_color(p.component)
-                        })
-                        .child(Text(c))
-                }))
-                .child(Show::new(source_text.is_some(), move || {
-                    let txt = source_text.clone().unwrap_or_default();
-                    let coords = source_coords.clone();
-                    let s_open = s_src.clone();
-                    Node::new()
-                        .style(move || {
-                            let p = pal();
-                            TypedStyle::new()
-                                .cursor(CursorKind::Pointer)
-                                .font_family(MONO_FONT)
-                                .font_size(10.5)
-                                .text_color(p.accent)
-                        })
-                        .on_press(move |_| {
-                            if let Some((ref f, l, c)) = coords {
-                                s_open.open_source(f, l, c);
-                            }
-                        })
-                        .child(Text(txt))
-                }))
-                .child(Show::new(authored_class.is_some(), move || {
-                    let cls = format!("class: {:?}", authored_class.clone().unwrap_or_default());
-                    Node::new()
-                        .style(move || {
-                            let p = pal();
-                            TypedStyle::new()
-                                .padding_xy(6.0, 2.0)
-                                .border_radius(4.0)
-                                .bg(p.bg_elevated)
-                                .font_family(MONO_FONT)
-                                .font_size(10.0)
-                                .text_color(p.attr)
-                        })
-                        .child(Text(cls))
-                }))
+                .child(places)
                 .child(Show::new(heat_line.is_some(), move || {
                     let h = heat_line.clone().unwrap_or_default();
                     Node::new()

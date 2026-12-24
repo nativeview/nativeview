@@ -21,6 +21,7 @@ default = []
 skia = [
     "dep:nativeview-backend-skia",
     "dep:nativeview-backend-skia-desktop",
+    "dep:nativeview-cargo",
     "dep:nativeview-text-input-skia",
 ]
 
@@ -29,6 +30,7 @@ nativeview-abi = { workspace = true }
 nativeview-app = { workspace = true }
 nativeview-backend-skia = { workspace = true, optional = true }
 nativeview-backend-skia-desktop = { version = "=0.1.0", path = "../../backends/skia-desktop", features = ["devtools"], optional = true }
+nativeview-cargo = { workspace = true, optional = true }
 nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, features = ["devtools"] }
 nativeview-reactive = { workspace = true }
 nativeview-store = { version = "=0.1.0", path = "../../core/store", features = ["devtools"] }
@@ -44,7 +46,7 @@ nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
 nativeview-interop = { workspace = true, features = ["reactive"] }
 nativeview-layout = { version = "=0.1.0", path = "../../core/layout", features = ["devtools"] }
 nativeview-motion = { version = "=0.1.0", path = "../../modules/motion", features = ["devtools", "compositor"] }
-nativeview-view = { workspace = true, features = ["macros", "devtools"] }
+nativeview-test-support = { workspace = true, features = ["text"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }

@@ -69,8 +69,8 @@ The tools never search for the origin of a value. Whatever writes a value record
 | a component | the `fn` under `#[component]` |
 | a style value | each `TypedStyle` builder, each class literal, each layer of a `recipe!` |
 | a standalone modifier (`.width(..)`) | the modifier |
-| a prop passed down (`Text(title)`) | the value: `Prop` and `TextProp` carry the use and the name of the prop (not built in the prototype) |
-| a token | the class or `use_theme()` read that names it, and the theme entry it resolved to |
+| a prop passed down (`Text(title)`) | each use of a component records where every input was given. `title` in the body names the input, the record names its place |
+| a token | the class or builder that names it. The theme entry behind it follows with editing themes |
 
 A record is a `&'static core::panic::Location`: file, line, column, put there by the compiler. No registry, no hashes, nothing in release builds.
 
@@ -100,31 +100,24 @@ Finding the place always works. Changing it by dragging needs a value that is wr
 | an item of a list | edit the item, or the row for all items |
 | a calculation (`progress * 100.0`) | shows the expression, does not pretend it can be dragged; a developer or an agent changes it |
 
-### 3.5 Measured (prototype A)
+### 3.5 Measured
 
-Every view of `studio-workspace` (8, at 1280 × 800 and 390 × 844) and every section of the kitchen sink (9, before layout). Checked is each field of each core style table that differs from its default, on each live node.
+Every view of `studio-workspace` (8, at 1280 × 800 and 390 × 844) and every section of the kitchen sink. Checked is each field of each table, those of modules included, that differs from its default, on each live node (`suite::origins` of both apps).
 
 | | `studio-workspace` | kitchen sink |
 | :-- | --: | --: |
 | elements with their place | 3,536 of 3,536 | 4,427 of 4,427 |
-| values with their place | **25,854 of 25,854** | **28,150 of 28,150** |
-| … the write at that place, applied alone, gives the same value | 23,802 | 26,421 |
-| … a theme color, by name | 534 | 14 |
-| … put together from several writes (hover rules, filters) | 396 | 506 |
-| … a modifier on the element, seen by the store | 1,122 | 1,209 |
+| values with their place, outside the engine | **31,292 of 31,292** | **35,297 of 35,297** |
 
-The third row is the proof that a place is the right one, not just some place: the check takes only the piece of style recorded there, applies it to an empty node of another store, and compares.
+That a place is the right one, not just some place, was measured with the prototype on the nine core style tables: applied alone to an empty node of another store, the write at that place gives the value on screen for 50,223 of 54,004 values. The others are theme colors by name, values put together from several writes, and modifiers. The finished resolver compares the same way, in the theme of the node, for every value it is asked about.
 
-What this does not show:
+**What recording costs in a development build:** opening a view of `studio-workspace` takes 9.5 ms instead of 8.0 (Board), 16.0 instead of 12.2 (Docs), and 10.3 instead of 7.6 (Workbench), and the process needs 1.6 MB more. A `TypedStyle` is larger than 256 bytes, equal class texts in two places have two cache entries, and applying a style allocates; the tests of these limits are skipped with the feature.
 
-- **A component passed as a function** (`.map(Separator::new)`) has no caller; its use is reported inside the standard library (1 element of the kitchen sink). Studio then leads to the component around it.
-- **Values put together from several writes** need an origin per rule, not per field: `hover:` from the recipe and `focus:` from the app are one field in the store.
-- Rows that modules add (charts, icons, motion) were not checked, nor were props that travel through a component (`Text(title)`, the row “a prop passed down” in § 3.1).
-- The price in development builds was not measured.
+**Limits:**
 
-**Without the feature** nothing is recorded, and 652 tests of the six changed packages pass; one compile-fail snapshot test (`macro_compile_fail_diagnostics`) fails on untouched code as well, because rustc orders its messages differently from run to run. The 13 benchmarks of `nativeview-style` show no difference beyond their noise, which was up to about 20 % on the busy machine. WebAssembly size was not compared.
-
-**With the feature** four tests of `nativeview-style` fail by design: a `TypedStyle` is larger than 256 bytes, and three paths that allocate nothing otherwise do.
+- **A component passed as a function** (`.map(Separator::new)`) has no caller in the app. DevTools shows no use for it; its definition and the component around it are known.
+- **A value put together from several writes** names the place of its last write first and the others behind it. `hover:` from a recipe and `focus:` from the app are one field in the store.
+- **A place is the one of the build.** Its line is wrong after an edit above it until the next build. § 4.1 solves this.
 
 ## 4. Edits
 
@@ -306,7 +299,7 @@ Content that comes from a store was written in the store. The same selection and
 | :-- | :-- |
 | `SetFieldOverride` (changes that vanish) | an edit, previewed and written |
 | `view_diff` and `hot_diff` lowering | `nativeview-edit`, one lowering for both |
-| `AnchorKey` as address of an element | the recorded location, looked up in the source of the build |
+| `AnchorKey` as address of an element | the recorded place, looked up in the source of the build. DevTools already uses it |
 | `PlaygroundMeta`, workbench samples | examples |
 | `ThemeStudio` export as text to paste | edits of the theme |
 | `nv add` templates beside `nativeview-ui` | one source for both |
@@ -317,7 +310,7 @@ Each one is a complete path from a click to the source, with an agent able to do
 
 | # | Slice | Done when |
 | --: | :-- | :-- |
-| 1 | **Origins.** § 3 for elements, components, styles, props | in every example app, each value that differs from its default has a place, checked by a test; release builds contain nothing of it; its price in development builds is known |
+| 1 | **Origins.** § 3 for elements, components, styles, props. Shipped | in the two example apps that use most of the engine, each value that differs from its default has a place, checked by a test; release builds contain nothing of it; its price in development builds is known |
 | 2 | **Change a component.** Edit engine for values, class patches, identity, undo, component tree in DevTools, MCP tools | random edits keep all other bytes; undo restores the file; a change shows in all uses before the pointer is released |
 | 3 | **Variants.** Derive the first and further variants, component page, copy from the library | a derived variant changes no pixel elsewhere, on every example |
 | 4 | **Structure.** Live templates, stable state, insert, move, wrap, extract | no compiler for any of them; state survives all of them |

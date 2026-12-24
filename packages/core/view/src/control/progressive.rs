@@ -18,6 +18,7 @@ use nativeview_style::TypedStyle;
 use crate::context::{ChildTarget, MountCx};
 use crate::events::{register_frame_job, FrameJob, FrameJobHandle, FrameRank, FrameShare, FrameStep};
 use crate::node::Node;
+use crate::origins::WrittenBy;
 use crate::region::RegionId;
 use crate::view::View;
 
@@ -265,12 +266,13 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
                 );
                 in_scope(spacer_scope, || {
                     let mut sub = ChildTarget::region(parent, spacer_group, palette);
-                    Node::new()
+                    let by = WrittenBy::now();
+                    Node::added(by)
                         .style(move || {
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .height_px(height_sig.get())
-                                .flex_shrink(0.0)
+                            let height = height_sig.get();
+                            by.style(TypedStyle::new(), |s| {
+                                s.width_pct(100.0).height_px(height).flex_shrink(0.0)
+                            })
                         })
                         .mount(cx, &mut sub);
                 });

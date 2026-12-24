@@ -5,6 +5,7 @@
 //! `tw!("transition-* duration-* delay-* ease-* starting:* animate-*")` and direct `TypedStyle`
 //! builders to lower onto `NodeStore`'s `nv.motion` table via [`register_motion_style_hook`].
 
+use crate::origins;
 use std::any::Any;
 use std::sync::{Arc, OnceLock};
 
@@ -305,6 +306,7 @@ fn normalize_f32_zero(v: f32) -> f32 {
 
 macro_rules! impl_motion_builders {
     ($ty:ident) => {
+        #[origins(writes)]
         impl $ty {
             /// Read-only view of the attached [`MotionStyleSpec`], if any.
             #[inline]
@@ -492,6 +494,7 @@ macro_rules! impl_motion_builders {
 impl_motion_builders!(TypedStyle);
 impl_motion_builders!(PendingStylePatch);
 
+#[origins(writes)]
 impl TypedStyle {
     /// Sets the entry/mount starting opacity (`starting:opacity-*`, clamped to `0.0..=1.0`).
     #[inline]

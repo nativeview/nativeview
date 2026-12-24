@@ -197,11 +197,122 @@ impl TypedStyleExtra {
     }
 }
 
+impl crate::TypedStyle {
+    /// Read-only view of `font_family` when set.
+    #[inline]
+    pub fn font_family_value(&self) -> Option<&str> {
+        self.extra.as_deref().and_then(|e| e.font_family.as_deref())
+    }
+
+    /// Read-only view of `box_shadows` when set.
+    #[inline]
+    pub fn box_shadows_value(&self) -> Option<&[BoxShadow]> {
+        self.extra.as_deref().and_then(|e| e.box_shadows.as_deref())
+    }
+
+    /// Read-only view of `filter` when set.
+    #[inline]
+    pub fn filter_value(&self) -> Option<&FilterList> {
+        self.extra.as_deref().and_then(|e| e.filter.as_deref())
+    }
+
+    /// Read-only view of `backdrop_filter` when set.
+    #[inline]
+    pub fn backdrop_filter_value(&self) -> Option<&FilterList> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.backdrop_filter.as_deref())
+    }
+
+    /// Read-only view of `transform` when set.
+    #[inline]
+    pub fn transform_value(&self) -> Option<Transform2D> {
+        self.extra.as_deref().and_then(|e| e.transform)
+    }
+
+    /// Read-only view of `border_shape` when set.
+    #[inline]
+    pub fn border_shape_value(&self) -> Option<&BoxShape> {
+        self.extra.as_deref().and_then(|e| e.border_shape.as_ref())
+    }
+
+    /// Read-only view of `box_borders` when set.
+    #[inline]
+    pub fn box_borders_value(&self) -> Option<BoxBorders> {
+        self.extra.as_deref().and_then(|e| e.box_borders)
+    }
+
+    /// Read-only view of `clip_path` when set.
+    #[inline]
+    pub fn clip_path_value(&self) -> Option<&BoxShape> {
+        self.extra.as_deref().and_then(|e| e.clip_path.as_ref())
+    }
+
+    /// Read-only view of `container_name` when set.
+    #[inline]
+    pub fn container_name_value(&self) -> Option<&str> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.container_name.as_deref())
+    }
+
+    /// Read-only view of `text_ext` when set.
+    #[inline]
+    pub fn text_ext_value(&self) -> Option<&TextExt> {
+        self.extra.as_deref().and_then(|e| e.text_ext.as_deref())
+    }
+
+    /// Read-only view of `anchor` when set.
+    #[inline]
+    pub fn anchor_value(&self) -> Option<&AnchorStyle> {
+        self.extra.as_deref().and_then(|e| e.anchor.as_deref())
+    }
+
+    /// Read-only view of `is_group` when set.
+    #[inline]
+    pub fn is_group_value(&self) -> Option<bool> {
+        self.extra.as_deref().and_then(|e| e.is_group)
+    }
+
+    /// Read-only view of `hit_outset` when set.
+    #[inline]
+    pub fn hit_outset_value(&self) -> Option<HitOutset> {
+        self.extra.as_deref().and_then(|e| e.hit_outset)
+    }
+
+    /// Read-only view of `touch_action` when set.
+    #[inline]
+    pub fn touch_action_value(&self) -> Option<TouchAction> {
+        self.extra.as_deref().and_then(|e| e.touch_action)
+    }
+
+    /// Read-only view of `isolation` when set.
+    #[inline]
+    pub fn isolation_value(&self) -> Option<Isolation> {
+        self.extra.as_deref().and_then(|e| e.isolation)
+    }
+
+    /// Read-only view of `mix_blend_mode` when set.
+    #[inline]
+    pub fn mix_blend_mode_value(&self) -> Option<nativeview_tables::tables::BlendMode> {
+        self.extra.as_deref().and_then(|e| e.mix_blend_mode)
+    }
+
+    /// Read-only view of `mask_image` when set (`Some(None)` = explicit `mask-none`).
+    #[inline]
+    pub fn mask_image_value(&self) -> Option<Option<&nativeview_tables::tables::MaskImage>> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.mask_image.as_ref().map(|o| o.as_ref()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::TypedStyle;
 
     #[test]
+    #[cfg_attr(feature = "origins", ignore = "a style also holds its places")]
     fn typed_style_stays_compact_on_stack() {
         let size = core::mem::size_of::<TypedStyle>();
         assert!(

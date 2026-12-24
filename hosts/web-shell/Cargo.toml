@@ -122,6 +122,8 @@ dev = [
     "dep:nativeview-toggle-web",
     "web-host-services",
 ]
+# Records where everything on screen was written (`nv dev`).
+origins = ["dev", "nativeview-backend-web-runtime/origins"]
 # Popup windows + `BroadcastChannel` window sync (`nativeview-interop` WindowManager).
 multi-window = ["nativeview-backend-web-runtime/multi-window"]
 

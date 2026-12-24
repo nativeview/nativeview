@@ -111,8 +111,18 @@ use proc_macro::TokenStream;
 /// ```
 #[proc_macro]
 pub fn view(input: TokenStream) -> TokenStream {
-    let call_span = proc_macro::Span::call_site();
-    view_macro::expand_view(input.into(), call_span).into()
+    view_macro::expand_view(input.into(), proc_macro::Span::call_site(), false).into()
+}
+
+/// [`view!`] for builds that lead from the screen to the source: everything it makes keeps its
+/// place.
+///
+/// `nativeview-view` exports it as `view!` with its `origins` feature. This crate has no feature of
+/// its own for that: Cargo builds a proc macro once for the whole build, whatever the libraries that
+/// use it are built with.
+#[proc_macro]
+pub fn view_with_origins(input: TokenStream) -> TokenStream {
+    view_macro::expand_view(input.into(), proc_macro::Span::call_site(), true).into()
 }
 
 /// Transforms a component function into a lazy concrete `View` struct executing its single
@@ -168,7 +178,14 @@ pub fn view(input: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro_attribute]
 pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
-    component::expand_component(attr.into(), item.into()).into()
+    component::expand_component(attr.into(), item.into(), false).into()
+}
+
+/// [`macro@component`] for builds that lead from the screen to the source: every use of a component
+/// keeps where it stands and where its inputs were given. See [`view_with_origins!`].
+#[proc_macro_attribute]
+pub fn component_with_origins(attr: TokenStream, item: TokenStream) -> TokenStream {
+    component::expand_component(attr.into(), item.into(), true).into()
 }
 
 /// Derives `nativeview_reactive::FlatState` (and `FlatStateOwned`) for structs and enums stored
@@ -323,11 +340,13 @@ mod tests {
         ];
 
         for (item, expected_substr) in cases {
-            let out = expand_component(quote! {}, item).to_string();
-            assert!(
-                out.contains("compile_error") && out.contains(expected_substr),
-                "expected compile_error containing `{expected_substr}`, got: {out}"
-            );
+            for records in [false, true] {
+                let out = expand_component(quote! {}, item.clone(), records).to_string();
+                assert!(
+                    out.contains("compile_error") && out.contains(expected_substr),
+                    "expected compile_error containing `{expected_substr}`, got: {out}"
+                );
+            }
         }
     }
 
@@ -355,7 +374,7 @@ mod tests {
                 LeafNode(test_id: "leaf")
             }
         };
-        let flat = FlatTokens::from_stream(ts);
+        let flat = FlatTokens::new(ts, false);
         let text_pos = flat.src.find("Text").expect("Text");
         let hello_end = flat.src.find("\"hello\"").expect("hello") + "\"hello\"".len() + 1;
         let sliced = flat

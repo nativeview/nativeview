@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Everything on Screen Leads to Its Place in the Source
+
+- **Origins (`origins` feature of `nativeview-view`, `-style`, `-store`, `-app`)**: development builds record where each element, style value, modifier, and component input was written, as the compiler's own file, line, and column. The place is the code that ran, so a branch that was not taken is not in the way. In both example apps each of the 66,589 values that differ from their default leads to its place, checked by a test. `cargo nv dev` turns the feature on by itself; without it nothing is recorded.
+- **One attribute instead of code in every builder (`nativeview-abi-macros`)**: `#[origins(writes)]` on the `impl` of a style and `#[origins(callers)]` on that of an element. A library exports it, `view!`, `#[component]`, `tw!` and `recipe!` in a version that records or one that does not, by its own feature: Cargo builds a proc macro once for the whole build, so a feature of the macro crate could be on for a library that has it off. `nativeview-arch-invariants` reports a builder trait without it [INV:origins-reach-the-app].
+- **DevTools**: the inspector shows the components around a node, the use of the innermost one with the inputs given there, and below each field the class, builder, recipe layer, or modifier that set it. Pressing a place opens it in the editor (`NV_EDITOR`, `VISUAL`, `EDITOR`, or the first one installed); this link did nothing before. `nv debug inspect` and `nv mcp` report the same with the source text.
+- **Theme colors in DevTools**: a color bound to the theme showed the value of the theme that was active when the node mounted, and an override of it did nothing, because the theme won. Both now follow the active theme.
+- **Unmounted components leave no record**: `ComponentTrace` kept a frame for every component that was ever mounted.
+- **Apps loaded as a library answer DevTools (`NV_IFACE_INSPECT`, `NvInspectApi`)**: the desktop preview answers from its own copy of the scene, which has neither component names nor signals, so both were always empty with `nv dev --skia`. An app that implements `NvApp` by hand forwards `inspect` like `apply_hot_patch`.
+- **Removed**: the index of `AnchorKey`s that `nv dev` built from all sources to guess the element of a node. `NV_DEVTOOLS` is at version 2.
+- **CLI reference**: `nv debug` listed four commands that do not exist (`node`, `layout`, `style`, `edit`).
+
+---
+
 ## Several text fields as one text on the web
 
 - **`TextRegion` (`packages/modules/text-input/`)** on a container reads the fields inside as one text. A selection goes over several of them, by mouse, touch, and keys, and arrows cross from one to the next. Typing in one field stays a `Change` of it; Enter, a deletion over fields, undo, copy, cut, and paste arrive at the container as a `RegionCommand`.

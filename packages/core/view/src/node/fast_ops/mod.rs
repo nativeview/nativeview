@@ -24,6 +24,7 @@ use smallvec::SmallVec;
 
 use crate::context::{with_mount_cx, MountCx};
 use crate::modifier::AnyModifier;
+use crate::origins::WrittenBy;
 use crate::prop::{OptProp, OptTextProp, Prop, TextProp};
 
 use self::payloads::*;
@@ -104,6 +105,8 @@ pub struct FastOp {
     /// Prevent `FastOp` from auto-implementing `Send` or `Sync`: type-erased payloads may
     /// contain `!Send`/`!Sync` state (`Rc`, `Cell`, `OnceCell`, `LocalSignal`, closures).
     _not_send_sync: PhantomData<*const ()>,
+    /// Modifier this write belongs to.
+    written_by: WrittenBy,
 }
 
 /// Type-erased fast-lane `NodeStore` property operation on `wasm32`: stores a boxed trait object
@@ -114,6 +117,8 @@ pub struct FastOp {
 pub struct FastOp {
     payload: Box<dyn DynFastPayload>,
     is_reactive: bool,
+    /// Modifier this write belongs to.
+    written_by: WrittenBy,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -152,6 +157,7 @@ impl FastOp {
                 storage,
                 vtable,
                 _not_send_sync: PhantomData,
+                written_by: WrittenBy::CALLER,
             }
         } else {
             const {
@@ -178,6 +184,7 @@ impl FastOp {
                 storage,
                 vtable,
                 _not_send_sync: PhantomData,
+                written_by: WrittenBy::CALLER,
             }
         }
     }
@@ -188,6 +195,7 @@ impl FastOp {
         Self {
             payload: Box::new(payload),
             is_reactive: P::IS_REACTIVE,
+            written_by: WrittenBy::CALLER,
         }
     }
 
@@ -403,10 +411,11 @@ impl FastOp {
     /// Applies immediately onto `tx` when static (returning `None`), or returns `Some(self)` when
     /// reactive so the caller can batch it into a single per-node effect.
     pub(crate) fn apply_if_static(
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))] mut self,
+        mut self,
         tx: &mut Transaction<'_>,
         node: NodeId,
     ) -> Option<Self> {
+        self.written_by = WrittenBy::now();
         #[cfg(not(target_arch = "wasm32"))]
         {
             if self.vtable.is_reactive {
@@ -431,6 +440,7 @@ impl FastOp {
     /// Evaluates a reactive fast-lane op (subscribing the active effect) and writes to `tx`.
     #[inline]
     pub(crate) fn apply_reactive(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        let _writer = self.written_by.enter();
         #[cfg(not(target_arch = "wasm32"))]
         // SAFETY: `self.storage` holds the initialized payload matching `self.vtable`.
         unsafe {

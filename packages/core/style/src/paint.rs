@@ -1,6 +1,7 @@
 //! Typed zero-serialization background gradient, corner-curve, clip-path, overflow-clip, and
 //! scroll fading-edge builders on [`TypedStyle`].
 
+use crate::origins;
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, SemanticColorBindings, SemanticColorSlot, Transaction};
 use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
@@ -22,6 +23,7 @@ use crate::mask::overrides::StyleOverrideMask;
 use crate::pending_patch::RuleBase;
 use crate::TypedStyle;
 
+#[origins(writes)]
 impl TypedStyle {
     /// Sets a typed [`BackgroundFill`] (`Solid`, `WideSolid`, `Linear`, or `Radial`) with zero CSS
     /// string serialization.

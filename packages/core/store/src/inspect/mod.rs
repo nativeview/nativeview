@@ -325,6 +325,23 @@ fn decode_scalar_bits(raw: u32, bits: u8, kind: FieldKind, vs: Option<&'static V
     }
 }
 
+/// The value of `field` that `id` shows, and whether it comes from the theme. The row `words` keeps
+/// the color of the theme it was written in.
+pub(crate) fn shown_value(
+    store: &NodeStore,
+    id: NodeId,
+    table: &TableDesc,
+    words: &[Word],
+    field: &FieldDesc,
+) -> (InspectValue, bool) {
+    if field.kind == FieldKind::Color
+        && let Some(color) = store.bound_color(id, table, field.word)
+    {
+        return (InspectValue::Color(color), true);
+    }
+    (decode_field(store, words, field), false)
+}
+
 /// Decodes a single [`FieldDesc`] from raw table `words` against `store`.
 pub fn decode_field(store: &NodeStore, words: &[Word], field: &FieldDesc) -> InspectValue {
     let w = field.word as usize;
@@ -536,11 +553,11 @@ pub fn read_table(
             continue;
         }
         let is_explicit = desc.inherited && idx < 32 && ((explicit_word >> idx) & 1) != 0;
-        let is_default = field_equals_default(store, desc, words, field);
+        let (value, from_theme) = shown_value(store, id, desc, words, field);
+        let is_default = !from_theme && field_equals_default(store, desc, words, field);
         if !include_defaults && is_default && !is_explicit {
             continue;
         }
-        let value = decode_field(store, words, field);
         fields.push(FieldSnapshot {
             name: field.name,
             kind: field.kind,

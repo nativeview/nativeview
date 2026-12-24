@@ -46,6 +46,7 @@ pub trait NodeShaderExt: Sized {
     }
 }
 
+#[nativeview_view::origins(callers)]
 impl NodeShaderExt for Node {
     #[inline]
     fn shader<M>(self, spec: impl IntoProp<ShaderView, M>) -> Self {
@@ -53,6 +54,7 @@ impl NodeShaderExt for Node {
     }
 }
 
+#[nativeview_view::origins(callers)]
 impl NodeShaderExt for LeafNode {
     #[inline]
     fn shader<M>(self, spec: impl IntoProp<ShaderView, M>) -> Self {

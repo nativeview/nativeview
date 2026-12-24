@@ -4,6 +4,7 @@
 //! (`vertical-align`) and OpenType features (`font-feature-settings`, `font-variant-numeric`). All
 //! are inherited `Typography` fields, so setting them on a container styles every text inside it.
 
+use crate::origins;
 use std::borrow::Cow;
 use std::num::NonZeroU16;
 
@@ -84,6 +85,7 @@ impl TextExt {
     }
 }
 
+#[origins(writes)]
 impl TypedStyle {
     fn text_ext_mut(&mut self) -> &mut TextExt {
         self.extra_mut().text_ext.get_or_insert_with(Box::default)

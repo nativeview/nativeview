@@ -1,6 +1,7 @@
 //! Fluent `calc()` / `min()` / `max()` / `clamp()` builders for [`TypedStyle`] and
 //! [`PendingStylePatch`], storing compact RPN programs in `Layout::calc_exprs` (`nv.res.calc_table`).
 
+use crate::origins;
 use nativeview_abi::Dimension;
 use nativeview_store::Length;
 use nativeview_tables::tables::{calc_field, CalcExpr, CalcTable, Layout};
@@ -24,6 +25,7 @@ pub(crate) const MAR_ALL_CALC: &[u16] = &[
     calc_field::MARGIN_LEFT,
 ];
 
+#[origins(writes)]
 impl TypedStyle {
     /// Removes a superseded `calc()` slot when a scalar setter overwrites the same property.
     #[inline]

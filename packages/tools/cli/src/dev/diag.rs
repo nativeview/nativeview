@@ -173,7 +173,7 @@ pub(crate) fn build_package_cdylib_detailed(
     let spec = app_cdylib_spec(
         app,
         BuildProfile::Debug,
-        AppFeatureSelection::default(),
+        AppFeatureSelection { features: &app.dev_features, ..AppFeatureSelection::default() },
         std::env::consts::DLL_SUFFIX,
     );
     let mut cmd = ProcessCommand::new("cargo");

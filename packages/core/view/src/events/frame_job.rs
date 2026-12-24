@@ -17,6 +17,7 @@ use nativeview_reactive::{
 };
 
 use crate::context::MountCx;
+use crate::origins::WrittenBy;
 
 /// Runs of the queue closer together than this belong to one frame and share its budget: a frame's
 /// events and its frame callback each reconcile once. Below a 144 Hz frame, so every frame up to
@@ -91,6 +92,7 @@ enum Place {
 
 struct JobCell {
     scope: ScopeId,
+    written_by: WrittenBy,
     place: Cell<Place>,
     rank: Cell<FrameRank>,
     /// Queue order within a rank.
@@ -190,6 +192,7 @@ pub fn register_frame_job(job: impl FrameJob + 'static) -> Option<FrameJobHandle
     let jobs = try_use_context::<FrameJobs>()?;
     let cell = Rc::new(JobCell {
         scope: current_scope_id(),
+        written_by: WrittenBy::now(),
         place: Cell::new(Place::Idle),
         rank: Cell::new(FrameRank::Background),
         seq: Cell::new(0),
@@ -396,6 +399,7 @@ impl FrameJobs {
                 cell.place.set(Place::Running);
                 cell.requeue.set(Place::Idle);
                 let step = catch_boundary_panic(|| {
+                    let _writer = cell.written_by.enter();
                     in_scope(cell.scope, || untrack(|| cell.job.step(cx)))
                 });
                 steps += 1;

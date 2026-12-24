@@ -6,6 +6,7 @@
 //!   [`artifact::parse_bin_artifact`] read the stdout of a Cargo build run with
 //!   `--message-format=json-render-diagnostics` and return the exact files Cargo reported, so
 //!   callers never guess `target/<profile>/lib<name>.<ext>` paths.
+//! - [`SourceRoots`] finds the source files a running app reports, and only those.
 //!
 //! ```rust,no_run
 //! use std::path::Path;
@@ -23,6 +24,9 @@
 //! ```
 
 pub mod artifact;
+mod source;
+
+pub use source::SourceRoots;
 
 use std::path::{Path, PathBuf};
 

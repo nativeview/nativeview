@@ -8,6 +8,7 @@
 pub(crate) mod borders;
 mod state;
 
+use crate::origins;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -31,6 +32,7 @@ use crate::pending_patch::PendingStylePatch;
 use nativeview_tables::rules::RulePredicate;
 use crate::TypedStyle;
 
+#[origins(writes)]
 impl TypedStyle {
     // --- Visual style ---
 

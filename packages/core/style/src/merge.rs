@@ -77,6 +77,8 @@ impl TypedStyle {
     /// Rule vectors (`responsive`, `container_rules`, `state_rules`) share via `Arc::clone` when
     /// `self` has none, and append copy-on-write via `Arc::make_mut` when both sides carry rules.
     pub fn merge(&mut self, other: &TypedStyle) -> &mut Self {
+        #[cfg(feature = "origins")]
+        self.origins.merge(&other.origins);
         let eff_dir = other.direction_value().or_else(|| self.direction_value());
         let lm = other.layout_mask.bits();
         if lm != 0 {

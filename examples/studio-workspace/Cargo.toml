@@ -20,6 +20,8 @@ camera = ["dep:nativeview-camera"]
 web = ["dep:nativeview-accessibility-web", "dep:nativeview-backend-web", "dep:nativeview-canvas-web", "dep:nativeview-image-web", "dep:nativeview-linking-web", "dep:nativeview-text-input-web", "dep:nativeview-web-html-web"]
 web-blur = ["web", "blur"]
 web-camera = ["web", "camera", "dep:nativeview-camera-web"]
+# Records where everything on screen was written, and enables the test that checks it.
+origins = ["nativeview-app/origins"]
 
 [dependencies]
 nativeview-accessibility-web = { workspace = true, optional = true }
@@ -67,7 +69,7 @@ web-sys = { workspace = true, features = ["Window", "Location", "Crypto"] }
 [dev-dependencies]
 nativeview-cargo = { workspace = true }
 nativeview-accessibility-web = { workspace = true }
-nativeview-test-support = { workspace = true, features = ["text"] }
+nativeview-test-support = { workspace = true, features = ["origins", "text"] }
 nativeview-backend-headless = { workspace = true }
 nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-backend-skia = { workspace = true }

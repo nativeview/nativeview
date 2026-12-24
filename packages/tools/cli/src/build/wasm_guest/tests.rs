@@ -43,6 +43,7 @@ pub(super) fn sample_app(has_wasm_guest_feature: bool) -> AppContext {
         has_rlib: false,
         has_web_feature: true,
         has_wasm_guest_feature,
+        dev_features: Vec::new(),
         has_lockfile: true,
         host_modules: vec!["camera".into(), "haptics".into()],
         module_permissions: Vec::new(),

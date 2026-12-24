@@ -319,7 +319,7 @@ impl<V: View + 'static, F: FnMut() -> BranchUpdate<V> + 'static> View for MatchS
             target,
             Box::new(move || match (eval)() {
                 BranchUpdate::Keep => BranchUpdate::Keep,
-                BranchUpdate::Replace(v) => BranchUpdate::Replace(AnyView::new(v)),
+                BranchUpdate::Replace(v) => BranchUpdate::Replace(AnyView::passed_on(v)),
             }),
         );
     }
@@ -514,8 +514,8 @@ impl ErrorBoundary {
         FV: View + 'static,
     {
         Self {
-            children: Box::new(move || AnyView::new(children())),
-            fallback: Box::new(move |report, reset| AnyView::new(fallback(report, reset))),
+            children: Box::new(move || AnyView::passed_on(children())),
+            fallback: Box::new(move |report, reset| AnyView::passed_on(fallback(report, reset))),
             on_error: None,
             on_reset: None,
         }

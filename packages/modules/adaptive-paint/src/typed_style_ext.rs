@@ -229,6 +229,7 @@ pub trait TypedStyleAdaptiveExt: Sized {
     fn border_color_adaptive(self, color: impl Into<AdaptiveColor>) -> Self;
 }
 
+#[nativeview_style::origins(writes)]
 impl TypedStyleAdaptiveExt for TypedStyle {
     #[inline]
     fn adaptive_paint(&self) -> Option<&AdaptivePaintSpec> {
@@ -237,7 +238,8 @@ impl TypedStyleAdaptiveExt for TypedStyle {
 
     #[inline]
     fn bg_adaptive(mut self, color: impl Into<AdaptiveColor>) -> Self {
-        let (light, adaptive) = color.into().split();
+        let color: AdaptiveColor = color.into();
+        let (light, adaptive) = color.split();
         self = self.bg(light);
         if let Some((sys, tone, dark)) = adaptive {
             let ap = self.extension_mut::<AdaptivePaintSpec>();
@@ -250,7 +252,8 @@ impl TypedStyleAdaptiveExt for TypedStyle {
 
     #[inline]
     fn color_adaptive(mut self, color: impl Into<AdaptiveColor>) -> Self {
-        let (light, adaptive) = color.into().split();
+        let color: AdaptiveColor = color.into();
+        let (light, adaptive) = color.split();
         self = self.color(light);
         if let Some((sys, tone, dark)) = adaptive {
             let ap = self.extension_mut::<AdaptivePaintSpec>();
@@ -268,7 +271,8 @@ impl TypedStyleAdaptiveExt for TypedStyle {
 
     #[inline]
     fn border_color_adaptive(mut self, color: impl Into<AdaptiveColor>) -> Self {
-        let (light, adaptive) = color.into().split();
+        let color: AdaptiveColor = color.into();
+        let (light, adaptive) = color.split();
         self = self.border_color(light);
         if let Some((sys, _tone, dark)) = adaptive {
             let ap = self.extension_mut::<AdaptivePaintSpec>();

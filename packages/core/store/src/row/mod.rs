@@ -147,9 +147,18 @@ pub struct RowWriter<'a> {
     pub(crate) desc: &'a TableMeta,
     pub(crate) text: &'a mut StrArena,
     pub(crate) resources: &'a mut ResourceStore,
+    #[cfg(feature = "origins")]
+    pub(crate) origin: crate::origins::RowOrigin<'a>,
 }
 
 impl<'a> RowWriter<'a> {
+    /// Records who writes the bits `mask` of `word`.
+    #[inline(always)]
+    fn note(&mut self, _word: usize, _mask: u32) {
+        #[cfg(feature = "origins")]
+        self.origin.note(_word, _mask);
+    }
+
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn mark_with_effects(&mut self, word: usize, changed: u32, effect_bits: u8) {
@@ -259,6 +268,7 @@ impl<'a> RowWriter<'a> {
         let old = *w;
         let new = (old & !mask) | ((bits << shift) & mask);
         *w = new;
+        self.note(word, mask);
         self.mark(word, (old != new) as u32);
     }
 
@@ -285,6 +295,7 @@ impl<'a> RowWriter<'a> {
             "RowWriter::put_str: word {word} is not a declared string word on `{}`",
             self.desc.name()
         );
+        self.note(word, u32::MAX);
         let old = StrSpan::new(self.row[word], self.row[word + 1]);
         if self.text.str_unchecked(old) == text {
             return;
@@ -313,6 +324,7 @@ impl<'a> RowWriter<'a> {
     fn swap_resource(&mut self, word: usize, id: ResourceId) {
         let old = ResourceId(self.row[word]);
         self.row[word] = id.0;
+        self.note(word, u32::MAX);
         self.mark(word, (old != id) as u32);
         self.resources.release(old);
     }
@@ -365,6 +377,7 @@ impl<'a> RowWriter<'a> {
         let old = ResourceId(self.row[word]);
         let id = self.resources.set_ephemeral(old, value);
         if id == old && !id.is_none() {
+            self.note(word, u32::MAX);
             self.mark(word, 1);
         } else {
             self.swap_resource(word, id);
@@ -390,6 +403,7 @@ impl<'a> RowWriter<'a> {
             .try_set_ephemeral_with::<R>(old, write)
             .unwrap_or(ResourceId::NONE);
         if id == old && !id.is_none() {
+            self.note(word, u32::MAX);
             self.mark(word, 1);
         } else {
             self.swap_resource(word, id);
@@ -415,6 +429,7 @@ impl<'a> RowWriter<'a> {
             return false;
         }
         if ResourceId(self.row[word]) == id {
+            self.note(word, u32::MAX);
             return true;
         }
         self.resources.retain(id);
@@ -433,6 +448,7 @@ impl<'a> RowWriter<'a> {
             return;
         }
         if ResourceId(self.row[word]) == id {
+            self.note(word, u32::MAX);
             return;
         }
         self.resources.retain(id);

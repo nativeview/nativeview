@@ -8,9 +8,9 @@ use nativeview_tables::tables::{CursorKind, FlexWrap};
 use nativeview_view::{AnyView, IntoAnyView, Node, Show, Text, View};
 
 use crate::palette::DevToolsPalette;
+use crate::source::link::place_link;
 use crate::state::DevToolsState;
-
-const MONO_FONT: &str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+use crate::MONO_FONT;
 
 /// Renders one `WireTableSnapshot` card (`nv.layout`, `nv.visual`, `nv.text`, etc.) with all of
 /// its interactive field rows.
@@ -128,6 +128,25 @@ fn field_row_view(
     let t_click = table_name.clone();
     let f_click = fname.clone();
 
+    let mut name = Node::new().style(TypedStyle::new().flex_col().gap(1.0)).child(
+        Node::new()
+            .style(move || {
+                let p = pal();
+                TypedStyle::new()
+                    .font_family(MONO_FONT)
+                    .font_size(10.5)
+                    .text_color(if is_overridden { p.edited } else { p.text_muted })
+            })
+            .child(Text(name_display)),
+    );
+    if let Some((place, others)) = field.places.split_first() {
+        name = name.child(
+            Node::new()
+                .test_id(format!("nv-dt-place-{table_name}.{fname}"))
+                .child(place_link(&state, pal, place, others.len())),
+        );
+    }
+
     let mut row = Node::new()
         .test_id(format!("nv-dt-field-{table_name}.{fname}"))
         .style(move || {
@@ -146,17 +165,7 @@ fn field_row_view(
                     ColorRgba::TRANSPARENT
                 })
         })
-        .child(
-            Node::new()
-                .style(move || {
-                    let p = pal();
-                    TypedStyle::new()
-                        .font_family(MONO_FONT)
-                        .font_size(10.5)
-                        .text_color(if is_overridden { p.edited } else { p.text_muted })
-                })
-                .child(Text(name_display)),
-        );
+        .child(name);
 
     if let Some(b) = bool_val {
         let s_b = state.clone();

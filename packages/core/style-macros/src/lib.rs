@@ -64,7 +64,18 @@ use proc_macro::TokenStream;
 /// ```
 #[proc_macro]
 pub fn tw(input: TokenStream) -> TokenStream {
-    crate_root::qualify_style_crate(tw::expand_tw(input.into())).into()
+    crate_root::qualify_style_crate(tw::expand_tw(input.into(), false)).into()
+}
+
+/// [`tw!`] for builds that lead from the screen to the source: the style keeps the place of the
+/// literal.
+///
+/// `nativeview-style` exports it as `tw!` with its `origins` feature. This crate has no feature of
+/// its own for that: Cargo builds a proc macro once for the whole build, whatever the libraries that
+/// use it are built with.
+#[proc_macro]
+pub fn tw_with_origins(input: TokenStream) -> TokenStream {
+    crate_root::qualify_style_crate(tw::expand_tw(input.into(), true)).into()
 }
 
 /// Defines a typed custom token contract module containing `TokenId`s, `ColorRef` / `LengthExpr`
@@ -187,7 +198,14 @@ pub fn include_css_theme(input: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro]
 pub fn recipe(input: TokenStream) -> TokenStream {
-    crate_root::qualify_style_crate(recipe::expand_recipe(input.into())).into()
+    crate_root::qualify_style_crate(recipe::expand_recipe(input.into(), false)).into()
+}
+
+/// [`recipe!`] for builds that lead from the screen to the source: every class literal in it keeps
+/// its place. See [`tw_with_origins!`].
+#[proc_macro]
+pub fn recipe_with_origins(input: TokenStream) -> TokenStream {
+    crate_root::qualify_style_crate(recipe::expand_recipe(input.into(), true)).into()
 }
 
 #[cfg(test)]
@@ -206,7 +224,7 @@ mod diagnostic_tests {
             (quote! { "w-[unclosed" }, "unclosed `[`"),
         ];
         for (input, expected) in cases {
-            let out = tw::expand_tw(input).to_string();
+            let out = tw::expand_tw(input, false).to_string();
             assert!(
                 out.contains("compile_error") && out.contains(expected),
                 "expected compile_error containing `{expected}`, got: {out}"
@@ -221,7 +239,7 @@ mod diagnostic_tests {
                 slots: { root, label },
                 base: { labl: "text-sm" },
             }
-        })
+        }, false)
         .to_string();
         assert!(
             bad_slot.contains("compile_error") && bad_slot.contains("unknown slot `labl`"),
@@ -233,7 +251,7 @@ mod diagnostic_tests {
                 slots: { root },
                 base: { root: "item-center" },
             }
-        })
+        }, false)
         .to_string();
         assert!(
             bad_util.contains("compile_error") && bad_util.contains("items-center"),
@@ -245,7 +263,7 @@ mod diagnostic_tests {
                 slots: { root },
                 default_variants: { missing: Foo },
             }
-        })
+        }, false)
         .to_string();
         assert!(
             bad_axis.contains("compile_error") && bad_axis.contains("unknown variant axis"),
@@ -283,7 +301,7 @@ mod diagnostic_tests {
             quote! { "@md/card:group-hover/row:text-primary" },
         ];
         for input in valid_cases {
-            let out = tw::expand_tw(input).to_string();
+            let out = tw::expand_tw(input, false).to_string();
             assert!(
                 !out.contains("compile_error") && out.contains("when_with"),
                 "expected compound rule to lower cleanly via `when_with`, got: {out}"
@@ -292,14 +310,14 @@ mod diagnostic_tests {
 
         // More than 4 distinct container atoms or conflicting group scopes still error clearly.
         let overflow_containers =
-            tw::expand_tw(quote! { "@sm/a:@md/b:@lg/c:@xl/d:@2xl/e:p-4" }).to_string();
+            tw::expand_tw(quote! { "@sm/a:@md/b:@lg/c:@xl/d:@2xl/e:p-4" }, false).to_string();
         assert!(
             overflow_containers.contains("compile_error")
                 && overflow_containers.contains("maximum is 4"),
             "got: {overflow_containers}"
         );
         let conflicting_groups =
-            tw::expand_tw(quote! { "group-hover/a:group-focus/b:p-4" }).to_string();
+            tw::expand_tw(quote! { "group-hover/a:group-focus/b:p-4" }, false).to_string();
         assert!(
             conflicting_groups.contains("compile_error")
                 && conflicting_groups.contains("conflicting `group` scopes"),
@@ -307,7 +325,7 @@ mod diagnostic_tests {
         );
 
         // Important 6: stacked `has-[...]:has-[...]` is rejected instead of silently merging.
-        let stacked_has = tw::expand_tw(quote! { "has-[:checked]:has-[:focus]:bg-primary" }).to_string();
+        let stacked_has = tw::expand_tw(quote! { "has-[:checked]:has-[:focus]:bg-primary" }, false).to_string();
         assert!(
             stacked_has.contains("compile_error") && stacked_has.contains("at most one `has-[...]`"),
             "got: {stacked_has}"
@@ -315,7 +333,7 @@ mod diagnostic_tests {
 
         // Important 10a: `max-[0px]` and `@max-[0px]` are impossible (never emit a `[0, 1)` rule).
         for zero_max in [quote! { "max-[0px]:hidden" }, quote! { "@max-[0px]:hidden" }] {
-            let out = tw::expand_tw(zero_max).to_string();
+            let out = tw::expand_tw(zero_max, false).to_string();
             assert!(
                 !out.contains("compile_error") && !out.contains("when_with"),
                 "max-[0px] must be treated as impossible and emit no rule, got: {out}"
@@ -410,7 +428,7 @@ mod diagnostic_tests {
             pub struct Ext extends Base {
                 extra_slots: { badge },
             }
-        })
+        }, false)
         .to_string();
         assert!(
             missing_slots.contains("compile_error") && missing_slots.contains("`extra_slots` requires"),
@@ -421,7 +439,7 @@ mod diagnostic_tests {
             pub struct DupSlot {
                 slots: { root, root },
             }
-        })
+        }, false)
         .to_string();
         assert!(
             dup_slot.contains("compile_error") && dup_slot.contains("duplicate slot"),
@@ -438,7 +456,7 @@ mod diagnostic_tests {
                     },
                 },
             }
-        })
+        }, false)
         .to_string();
         assert!(
             dup_arm.contains("compile_error") && dup_arm.contains("duplicate arm"),
@@ -453,7 +471,7 @@ mod diagnostic_tests {
                 },
                 default_variants: { tone: Ghost },
             }
-        })
+        }, false)
         .to_string();
         assert!(
             bad_default.contains("compile_error") && bad_default.contains("unknown variant `Ghost`"),
@@ -470,7 +488,7 @@ mod diagnostic_tests {
                     { when: { tone: Ghost }, styles: { root: "p-4" } },
                 ],
             }
-        })
+        }, false)
         .to_string();
         assert!(
             bad_when.contains("compile_error") && bad_when.contains("unknown variant `Ghost`"),

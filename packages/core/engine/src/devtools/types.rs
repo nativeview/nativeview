@@ -5,6 +5,7 @@ use nativeview_store::{GridLine, Length, NodeId, Rgba, WordValue};
 use serde::{Deserialize, Serialize};
 
 use super::diagnostics::{A11yAuditSnapshot, ReactiveGraphWire, TimelineSnapshot};
+use super::origin::{ComponentUse, SourcePlace};
 use super::plugin::{DevToolsPluginMeta, PluginSurfaceFrame, PluginUiEvent, PluginValue};
 use crate::LayoutRect;
 
@@ -18,21 +19,6 @@ pub const PSEUDO_FOCUS: u8 = 1 << 2;
 pub const PSEUDO_FOCUS_VISIBLE: u8 = 1 << 3;
 /// Forced `:disabled` pseudo-state bit.
 pub const PSEUDO_DISABLED: u8 = 1 << 4;
-
-/// Source location metadata joined out-of-band by `nv dev` from `AnchorKey` (zero binary bloat).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SourceOrigin {
-    /// Workspace-relative source file path.
-    pub file: String,
-    /// 1-based line number of the `view!` element.
-    pub line: u32,
-    /// 1-based column number.
-    pub col: u32,
-    /// Authored `view!` element or component tag name.
-    pub tag: String,
-    /// Static `class:` literal string if authored on this element.
-    pub authored_class: Option<String>,
-}
 
 /// Wire-portable value mirroring [`InspectValue`] / [`OverrideValue`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -221,6 +207,8 @@ pub struct WireFieldSnapshot {
     pub is_flags: bool,
     /// Available `(name, value)` pairs for enum/flag pickers in DevTools UI.
     pub variants: Vec<(String, u32)>,
+    /// Places that set the field. The first set the value shown ([`super::FieldPlaces::places`]).
+    pub places: Vec<SourcePlace>,
 }
 
 impl From<&FieldSnapshot> for WireFieldSnapshot {
@@ -245,6 +233,7 @@ impl From<&FieldSnapshot> for WireFieldSnapshot {
             value: WireValue::from(&f.value),
             is_flags,
             variants,
+            places: Vec::new(),
         }
     }
 }
@@ -310,10 +299,8 @@ pub struct TreeNodeInfo {
     pub test_id: Option<String>,
     /// Short truncated preview of `TextContent::text`, if present.
     pub text_preview: Option<String>,
-    /// `AnchorKey` raw hash (`0` if unanchored).
-    pub anchor_key: u64,
-    /// Source location joined out-of-band by `nv dev`.
-    pub source: Option<SourceOrigin>,
+    /// The element that created the node.
+    pub place: Option<SourcePlace>,
     /// Laid-out border box in logical coordinates.
     pub rect: Option<LayoutRect>,
     /// `LayoutWarningFlags` raw bitmask.
@@ -358,12 +345,10 @@ pub struct NodeDetailInfo {
     pub primary_table: String,
     /// `test_id`, if set.
     pub test_id: Option<String>,
-    /// `AnchorKey` raw hash (`0` if unanchored).
-    pub anchor_key: u64,
-    /// Ancestor component stack from outermost to innermost.
-    pub component_stack: Vec<String>,
-    /// Source location joined out-of-band by `nv dev`.
-    pub source: Option<SourceOrigin>,
+    /// Components around the node, outermost first.
+    pub components: Vec<ComponentUse>,
+    /// The element that created the node.
+    pub place: Option<SourcePlace>,
     /// Laid-out border box in logical coordinates.
     pub rect: Option<LayoutRect>,
     /// Resolved box-model edges, if available.
@@ -395,8 +380,10 @@ pub struct HitTestResult {
     pub hit_node: Option<u32>,
     /// Ancestor chain from root to `hit_node`.
     pub ancestors: Vec<u32>,
-    /// Component stack for `hit_node`.
-    pub component_stack: Vec<String>,
+    /// Components around `hit_node`, outermost first.
+    pub components: Vec<ComponentUse>,
+    /// The element that created `hit_node`.
+    pub place: Option<SourcePlace>,
     /// Laid-out border box of `hit_node`.
     pub rect: Option<LayoutRect>,
 }
@@ -412,10 +399,8 @@ pub struct WarningEntry {
     pub component: Option<String>,
     /// `test_id`, if set.
     pub test_id: Option<String>,
-    /// `AnchorKey` raw hash (`0` if unanchored).
-    pub anchor_key: u64,
-    /// Source location joined by `nv dev`.
-    pub source: Option<SourceOrigin>,
+    /// The element that created the node.
+    pub place: Option<SourcePlace>,
     /// `LayoutWarningFlags` bitmask.
     pub warnings: u8,
     /// Laid-out border box, if present.

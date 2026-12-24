@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use nativeview_engine::devtools::{
     A11yAuditSnapshot, DevToolsPluginMeta, DevToolsRequest, DevToolsResponse, DevToolsTransport,
-    NodeDetailInfo, PluginSurfaceFrame, ReactiveGraphWire, TimelineSnapshot, TreeNodeInfo,
-    TreeSnapshot, WarningEntry, WireValue,
+    NodeDetailInfo, PluginSurfaceFrame, ReactiveGraphWire, SourcePlace, TimelineSnapshot,
+    TreeNodeInfo, TreeSnapshot, WarningEntry, WireValue,
 };
 use nativeview_reactive::{untrack, LocalSignal};
 
@@ -61,8 +61,8 @@ pub enum DevToolsTab {
     Plugin(String),
 }
 
-/// Opens a resolved `SourceOrigin` (`file`, `line`, `col`) in the developer's editor.
-pub type OpenSourceFn = Rc<dyn Fn(&str, u32, u32)>;
+/// Opens a place in the developer's editor, or says why it cannot.
+pub type OpenSourceFn = Rc<dyn Fn(&SourcePlace) -> Result<(), String>>;
 
 /// Optional host-level UI callbacks wired by the shell hosting [`crate::devtools_view`].
 #[derive(Clone, Default)]
@@ -71,7 +71,7 @@ pub struct DevToolsCallbacks {
     pub on_dock_change: Option<Rc<dyn Fn(DevToolsDockMode)>>,
     /// Invoked when the user clicks the DevTools close (`×`) button.
     pub on_close: Option<Rc<dyn Fn()>>,
-    /// Invoked when the user clicks a resolved `SourceOrigin` (`file`, `line`, `col`).
+    /// Invoked when the user clicks a place in the source. Without it places are plain text.
     pub on_open_source: Option<OpenSourceFn>,
 }
 
@@ -541,10 +541,15 @@ impl DevToolsState {
         }
     }
 
-    /// Requests opening a source location in the host editor (when wired).
-    pub fn open_source(&self, file: &str, line: u32, col: u32) {
-        if let Some(cb) = self.callbacks.on_open_source.as_ref() {
-            cb(file, line, col);
+    /// Whether the host can open a place in the source.
+    pub fn can_open_source(&self) -> bool {
+        self.callbacks.on_open_source.is_some()
+    }
+
+    /// Opens `place` in the developer's editor.
+    pub fn open_source(&self, place: &SourcePlace) {
+        if let Some(open) = self.callbacks.on_open_source.as_ref() {
+            self.status_error.set(open(place).err());
         }
     }
 
@@ -612,7 +617,7 @@ fn matches_query(n: &TreeNodeInfo, needle: &str) -> bool {
         n.component.as_deref(),
         n.test_id.as_deref(),
         n.text_preview.as_deref(),
-        n.source.as_ref().map(|s| s.file.as_str()),
+        n.place.as_ref().map(|p| p.file.as_str()),
     ];
     fields
         .into_iter()

@@ -271,6 +271,7 @@ fn synthetic_app(
         has_rlib: false,
         has_web_feature,
         has_wasm_guest_feature: false,
+        dev_features: Vec::new(),
         has_lockfile: false,
         host_modules: Vec::new(),
         module_permissions: Vec::new(),
@@ -288,9 +289,9 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
     // 1. Workspace hosts/web-shell apps keep the fast `web_shell.rs` path even though they also
     //    declare a `[features] web` feature.
     for (pkg, expected_features) in [
-        ("nativeview-studio-workspace", Vec::<String>::new()),
-        ("nativeview-example-kitchen-sink", Vec::<String>::new()),
-        ("nativeview-example-issues-client", vec!["app-issues".to_owned()]),
+        ("nativeview-studio-workspace", vec!["origins".to_owned()]),
+        ("nativeview-example-kitchen-sink", vec!["origins".to_owned()]),
+        ("nativeview-example-issues-client", vec!["app-issues".to_owned(), "origins".to_owned()]),
     ] {
         let app = synthetic_app(
             pkg,

@@ -350,6 +350,7 @@ pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
     ((down, mov), (up, cancel, lost))
 }
 
+#[nativeview_view::origins(callers)]
 impl PanNodeExt for Node {
     #[inline]
     fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self {
@@ -357,6 +358,7 @@ impl PanNodeExt for Node {
     }
 }
 
+#[nativeview_view::origins(callers)]
 impl PanNodeExt for LeafNode {
     #[inline]
     fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self {

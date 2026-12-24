@@ -10,6 +10,8 @@ use proc_macro2::{Delimiter, Ident, Spacing, Span, TokenStream, TokenTree};
 pub(crate) struct FlatTokens {
     pub(crate) src: String,
     pub(crate) view_root: TokenStream,
+    /// Everything the macro makes keeps its place in the source.
+    pub(crate) records: bool,
     entries: Vec<FlatEntry>,
 }
 
@@ -22,10 +24,11 @@ struct FlatEntry {
 }
 
 impl FlatTokens {
-    pub(crate) fn from_stream(stream: TokenStream) -> Self {
+    pub(crate) fn new(stream: TokenStream, records: bool) -> Self {
         let mut flat = Self {
             src: String::new(),
             view_root: crate::crate_root::view_crate(),
+            records,
             entries: Vec::new(),
         };
         flat.push_stream(stream);

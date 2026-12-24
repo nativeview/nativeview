@@ -56,6 +56,8 @@ pub struct NodeStore {
     pub(crate) stacking_context_tables_epoch: u64,
     pub(crate) ephemeral_resource_epoch: u64,
     pub(crate) suppress_transitions: bool,
+    #[cfg(feature = "origins")]
+    pub(crate) origins: crate::origins::Origins,
     /// Process-unique identity of this store (and its [`ResourceStore`], which never leaves it).
     instance: u64,
 }
@@ -107,6 +109,8 @@ impl NodeStore {
             stacking_context_tables_epoch: 0,
             ephemeral_resource_epoch: 0,
             suppress_transitions: false,
+            #[cfg(feature = "origins")]
+            origins: Default::default(),
             instance: NEXT_STORE_INSTANCE.fetch_add(1, Ordering::Relaxed),
         }
     }

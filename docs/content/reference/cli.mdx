@@ -396,8 +396,9 @@ Validates, builds static SSR + WASM documentation sites, and serves them locally
 Connects to a running NativeView app over the `NV_DEVTOOLS` control channel (auto-discovering the active `nv dev` session or using `--addr` / `--ws`) to inspect trees, styles, reactivity, accessibility, animations, and runtime plugins from the command line (see [DevTools & Runtime Plugins](/guides/devtools)):
 
 - `cargo nv debug tree` — Print the live node and `#[component]` hierarchy.
-- `cargo nv debug node <ID>` / `layout <ID>` / `style <ID>` — Inspect a node's resolved layout box, diagnostics, and style fields.
-- `cargo nv debug edit <ID> <TABLE> <FIELD> <VALUE>` / `reset [ID]` — Apply or clear live field overrides.
+- `cargo nv debug inspect <ID> [--all]` — Print a node's element, components, layout box, diagnostics, and fields, each with the file, line, and source text that wrote it (see [Where a value comes from](/guides/devtools#where-a-value-comes-from)).
+- `cargo nv debug pick <X> <Y> [--select]` — Find the node at a point of the window, with its element and components.
+- `cargo nv debug set <ID> <TABLE.FIELD> <VALUE>` / `reset [ID]` — Apply or clear live field overrides.
 - `cargo nv debug warnings` / `reactivity` / `a11y` / `timeline` — Dump layout anomalies, signal-to-effect causality graphs, WCAG audit findings, and active animations.
 - `cargo nv debug plugin list` — List all runtime-registered DevTools plugins and their actions.
 - `cargo nv debug plugin snapshot <PLUGIN_ID>` — Fetch a plugin's structured JSON state snapshot.

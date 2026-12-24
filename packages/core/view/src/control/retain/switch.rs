@@ -16,9 +16,10 @@ use super::{KeepAlive, RetainPolicy, RetainSet, RetainSlot, SuspendedHideMode};
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::modifier::AriaProps;
 use crate::node::Node;
+use crate::origins::WrittenBy;
 use crate::prop::{IntoProp, Prop};
 use crate::region::{RegionChild, RegionId};
-use crate::view::View;
+use crate::view::{AnyView, View};
 
 type KeepAliveFn<K> = Rc<dyn Fn(&K) -> KeepAlive>;
 
@@ -198,18 +199,18 @@ where
         _marker: PhantomData,
     };
     in_scope(wrapper_scope, || {
-        let wrapper = Node::new()
-            .style(
-                TypedStyle::new()
-                    .display(Display::Flex)
+        let by = WrittenBy::now();
+        let wrapper = Node::added(by)
+            .style(by.style(TypedStyle::new(), |s| {
+                s.display(Display::Flex)
                     .flex_col()
                     .width_pct(100.0)
                     .flex_grow(1.0)
-                    .min_height_px(0.0),
-            )
+                    .min_height_px(0.0)
+            }))
             .with(SwitchVisibilityModifier { active, hide_mode })
             .aria(AriaProps::new().hidden(move || !active.get()))
-            .child(content);
+            .child_any(AnyView::passed_on(content));
         wrapper.mount(cx, &mut ChildTarget::region(parent, region, palette));
     });
     Some(SwitchSlot {

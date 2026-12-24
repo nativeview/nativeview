@@ -11,8 +11,7 @@ use nativeview_view::{Node, Text, View};
 
 use crate::palette::DevToolsPalette;
 use crate::state::DevToolsState;
-
-const MONO_FONT: &str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+use crate::MONO_FONT;
 
 fn fmt_edge(v: f32) -> String {
     if !v.is_finite() || v.abs() < 0.05 {

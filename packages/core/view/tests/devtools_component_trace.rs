@@ -44,7 +44,7 @@ fn component_trace_tracks_nested_stacks_and_unmounts() {
     let trace = surface.component_trace().expect("trace active");
     assert_eq!(trace.owner_name(text_node), Some("InnerBadge"));
     assert_eq!(trace.component_stack(text_node), vec!["OuterCard", "InnerBadge"]);
-    assert_eq!(trace.live_frames().count(), 2);
+    assert_eq!(trace.live_frames().len(), 2);
 
     // Hide InnerBadge via reactive signal and verify scope disposal + node eviction.
     surface.run_in_runtime(|| flag_slot.get().unwrap().set(false));
@@ -52,6 +52,6 @@ fn component_trace_tracks_nested_stacks_and_unmounts() {
 
     let trace = surface.component_trace().expect("trace active");
     assert_eq!(trace.owner_of(text_node), None);
-    let live_names: Vec<&'static str> = trace.live_frames().map(|f| f.name).collect();
+    let live_names: Vec<&'static str> = trace.live_frames().iter().map(|f| f.name).collect();
     assert_eq!(live_names, vec!["OuterCard"]);
 }

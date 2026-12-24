@@ -31,12 +31,12 @@ struct Page<F> {
 
 impl<F: FnOnce() -> AnyView> View for Page<F> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let scope = create_child_scope(current_scope_id()).unwrap();
+        let scope = create_child_scope(current_scope_id()).expect("a live scope");
         self.scope.borrow_mut().replace(scope);
         let build = self.build;
         let mount = || build().mount(cx, target);
         match self.snapshot {
-            Some(bytes) => with_scope_snapshot(scope, &bytes, mount).unwrap(),
+            Some(bytes) => with_scope_snapshot(scope, &bytes, mount).expect("a snapshot this test took"),
             None => in_scope(scope, mount),
         }
     }

@@ -21,6 +21,8 @@ use smallvec::SmallVec;
 
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::modifier::{AnyModifier, Modifier};
+use crate::origins;
+use crate::origins::WrittenBy;
 use crate::prop::{IntoTextProp, OptProp, Prop};
 use crate::region::RegionId;
 use crate::view::{AnyView, View};
@@ -115,6 +117,11 @@ pub(crate) fn apply_reactive_style_cx(
     }
     let overrides = cx.style_overrides(node).copied();
     if overrides == *prev_overrides && prev.as_ref() == next {
+        #[cfg(feature = "origins")]
+        if let (Some(old), Some(next)) = (prev.as_mut(), next) {
+            next.takes_over(old, &mut cx.tx, node);
+            old.clone_from(next);
+        }
         return;
     }
     let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
@@ -234,25 +241,57 @@ pub(crate) struct ElementCore {
     pub(crate) style: ElementStyle,
     pub(crate) override_mask: StyleOverrideMask,
     pub(crate) ops: SmallVec<[ElementOp; 2]>,
+    #[cfg(feature = "origins")]
+    pub(crate) origin: crate::origins::ElementOrigin,
 }
 
 impl ElementCore {
+    /// Element written at the caller's source location.
+    #[inline]
+    #[origins(callers)]
+    pub(crate) fn here() -> Self {
+        Self {
+            #[cfg(feature = "origins")]
+            origin: crate::origins::ElementOrigin::here(),
+            ..Self::default()
+        }
+    }
+
+    /// Element that was not written as one. Everything on it leads to `by`.
+    #[cfg_attr(not(feature = "origins"), expect(unused_variables, reason = "nothing is recorded"))]
+    pub(crate) fn added(by: WrittenBy) -> Self {
+        Self {
+            #[cfg(feature = "origins")]
+            origin: crate::origins::ElementOrigin::added(by),
+            ..Self::default()
+        }
+    }
+
     /// Appends an unboxed static or reactive fast-lane property operation.
     #[inline]
+    #[origins(callers)]
     pub(crate) fn push_fast(&mut self, op: FastOp) {
+        #[cfg(feature = "origins")]
+        self.origin.op();
         self.ops.push(ElementOp::Fast(op));
     }
 
     /// Appends a known effect-free modifier (event listener, `NodeRef`) that never splits a
     /// pending reactive fast-lane batch.
     #[inline]
+    #[origins(callers)]
     pub(crate) fn push_static_mod<M: Modifier + 'static>(&mut self, modifier: M) {
+        #[cfg(feature = "origins")]
+        self.origin.op();
         self.ops.push(ElementOp::StaticMod(AnyModifier::new(modifier)));
     }
 
     /// Appends an arbitrary modifier that may register reactive effects.
     #[inline]
+    #[origins(callers)]
     pub(crate) fn push_mod<M: Modifier + 'static>(&mut self, modifier: M) {
+        #[cfg(feature = "origins")]
+        self.origin.op();
         self.ops.push(ElementOp::Mod(AnyModifier::new(modifier)));
     }
 
@@ -266,7 +305,11 @@ impl ElementCore {
         cx: &mut MountCx<'_>,
         target: &mut ChildTarget<'_>,
     ) -> NodeId {
-        let node = cx.tx.create();
+        let node = {
+            #[cfg(feature = "origins")]
+            let _element = self.origin.enter();
+            cx.tx.create()
+        };
         #[cfg(any(test, feature = "probe"))]
         {
             cx.probe.nodes_mounted += 1;
@@ -290,10 +333,14 @@ impl ElementCore {
         }
 
         let mut reactive_batch = ReactiveFastBatch::new();
+        #[cfg(feature = "origins")]
+        let mut places = self.origin.op_places();
         for op in self.ops {
             if cx.scope_is_faulted() {
                 return node;
             }
+            #[cfg(feature = "origins")]
+            let _op = places.next().map(crate::origins::enter_at);
             match op {
                 ElementOp::Fast(fast) => {
                     if let Some(reactive) = fast.apply_if_static(&mut cx.tx, node) {
@@ -337,11 +384,22 @@ pub struct Node {
 impl Node {
     /// Creates a new empty container [`Node`].
     #[inline]
+    #[origins(callers)]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            core: ElementCore::here(),
+            children: SmallVec::new(),
+        }
+    }
+
+    /// Box that a control needs around what the app wrote. Everything on it leads to `by`, the
+    /// control in the source.
+    pub(crate) fn added(by: WrittenBy) -> Self {
+        Self { core: ElementCore::added(by), children: SmallVec::new() }
     }
 
     /// Appends one child [`View`] to this container.
+    #[origins(callers)]
     pub fn child<V: View + 'static>(mut self, child: V) -> Self {
         self.children.push(AnyView::new(child));
         self
@@ -354,6 +412,7 @@ impl Node {
     }
 
     /// Appends a [`View`] (tuple, `Vec`, `Option`, control flow, etc.) as children.
+    #[origins(callers)]
     pub fn children<V: View + 'static>(mut self, children: V) -> Self {
         self.children.push(AnyView::new(children));
         self
@@ -395,8 +454,11 @@ pub struct LeafNode {
 impl LeafNode {
     /// Creates a new child-free [`LeafNode`].
     #[inline]
+    #[origins(callers)]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            core: ElementCore::here(),
+        }
     }
 }
 
@@ -418,7 +480,9 @@ pub struct TextView {
 
 impl View for TextView {
     fn mount(mut self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        self.core.push_fast(self.content);
+        #[cfg(feature = "origins")]
+        self.core.origin.op_of_element();
+        self.core.ops.push(ElementOp::Fast(self.content));
         let _ = self.core.mount_node(cx, target);
     }
 }
@@ -428,11 +492,17 @@ impl View for TextView {
 /// zero wrapper!).
 #[allow(non_snake_case)]
 #[inline]
+#[origins(callers)]
 pub fn Text<M>(content: impl IntoTextProp<M>) -> TextView {
     TextView {
         content: content.into_text_fast_op(|tx, n, s| {
             tx.edit::<TextContent>(n).text(s);
         }),
-        core: ElementCore::default(),
+        core: ElementCore::here(),
     }
+}
+
+/// A string among the children of an element. It leads to where it was given.
+pub(crate) fn text_child<M>(content: impl IntoTextProp<M>) -> TextView {
+    TextView { core: ElementCore::added(WrittenBy::now()), ..Text(content) }
 }

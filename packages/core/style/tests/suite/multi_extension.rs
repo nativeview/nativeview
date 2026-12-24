@@ -305,6 +305,7 @@ fn multi_extension_coexistence_order_independent_eq_merge_and_diff_clear() {
 }
 
 #[test]
+#[cfg_attr(feature = "origins", ignore = "recording places allocates")]
 fn multi_extension_clone_lookup_and_steady_apply_are_zero_alloc() {
     register_core_tables();
     let mut store = NodeStore::new();

@@ -1,6 +1,6 @@
-//! Compact binary framing (`NV_DEVTOOLS` v1) over [`nativeview_codec`] for [`super`].
+//! Compact binary framing (`NV_DEVTOOLS`) over [`nativeview_codec`] for [`super`].
 
-mod diagnostics;
+pub(super) mod diagnostics;
 mod plugin;
 mod response;
 
@@ -9,17 +9,22 @@ use core::fmt;
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
 
 use super::types::{
-    DevToolsRequest, SourceOrigin, WireFieldSnapshot, WireTableSnapshot, WireValue,
+    DevToolsRequest, WireFieldSnapshot, WireTableSnapshot, WireValue,
 };
+use super::origin::{ComponentUse, SourcePlace};
 use crate::LayoutRect;
 
 /// 16-byte wire magic identifying a binary `NV_DEVTOOLS` frame.
 pub const DEVTOOLS_WIRE_MAGIC: [u8; 16] = *b"NV_DEVTOOLS\0\0\0\0\0";
 
 /// Binary protocol version immediately following [`DEVTOOLS_WIRE_MAGIC`].
-pub const DEVTOOLS_WIRE_VERSION: u8 = 1;
+pub const DEVTOOLS_WIRE_VERSION: u8 = 2;
 
 pub(super) const MAX_LIST: usize = 65_536;
+/// Least size of an encoded [`SourcePlace`]: file length, line, column, no code.
+pub(super) const MIN_PLACE_BYTES: usize = 13;
+/// Least size of an encoded [`ComponentUse`]: name length, two missing places, no inputs.
+const MIN_COMPONENT_BYTES: usize = 10;
 const KIND_REQUEST: u8 = 1;
 pub(super) const KIND_RESPONSE: u8 = 2;
 
@@ -75,23 +80,47 @@ pub(super) fn read_rect(r: &mut ByteReader<'_>) -> Result<LayoutRect, DevToolsDe
     })
 }
 
-pub(super) fn write_source(w: &mut ByteWriter, s: &SourceOrigin) -> Result<(), CodecError> {
-    w.write_str_max(&s.file, DEFAULT_MAX_BYTES)?;
-    w.write_u32(s.line);
-    w.write_u32(s.col);
-    w.write_str_max(&s.tag, DEFAULT_MAX_BYTES)?;
-    w.write_opt(s.authored_class.as_deref(), |w, c| {
-        w.write_str_max(c, DEFAULT_MAX_BYTES)
-    })
+pub(super) fn write_place(w: &mut ByteWriter, p: &SourcePlace) -> Result<(), CodecError> {
+    w.write_str_max(&p.file, DEFAULT_MAX_BYTES)?;
+    w.write_u32(p.line);
+    w.write_u32(p.col);
+    w.write_opt(p.code.as_deref(), |w, c| w.write_str_max(c, DEFAULT_MAX_BYTES))
 }
 
-pub(super) fn read_source(r: &mut ByteReader<'_>) -> Result<SourceOrigin, DevToolsDecodeError> {
-    Ok(SourceOrigin {
+pub(super) fn read_place(r: &mut ByteReader<'_>) -> Result<SourcePlace, CodecError> {
+    Ok(SourcePlace {
         file: r.read_string(DEFAULT_MAX_BYTES)?,
         line: r.read_u32()?,
         col: r.read_u32()?,
-        tag: r.read_string(DEFAULT_MAX_BYTES)?,
-        authored_class: r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?,
+        code: r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?,
+    })
+}
+
+pub(super) fn write_components(w: &mut ByteWriter, list: &[ComponentUse]) -> Result<(), CodecError> {
+    w.write_len_max(list.len(), MAX_LIST)?;
+    for c in list {
+        w.write_str_max(&c.name, DEFAULT_MAX_BYTES)?;
+        w.write_opt(c.defined.as_ref(), write_place)?;
+        w.write_opt(c.used.as_ref(), write_place)?;
+        w.write_len_max(c.inputs.len(), MAX_LIST)?;
+        for (name, place) in &c.inputs {
+            w.write_str_max(name, DEFAULT_MAX_BYTES)?;
+            write_place(w, place)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn read_components(r: &mut ByteReader<'_>) -> Result<Vec<ComponentUse>, CodecError> {
+    r.read_vec(MAX_LIST, MIN_COMPONENT_BYTES, |r| {
+        Ok(ComponentUse {
+            name: r.read_string(DEFAULT_MAX_BYTES)?,
+            defined: r.read_opt(read_place)?,
+            used: r.read_opt(read_place)?,
+            inputs: r.read_vec(MAX_LIST, 4 + MIN_PLACE_BYTES, |r| {
+                Ok((r.read_string(DEFAULT_MAX_BYTES)?, read_place(r)?))
+            })?,
+        })
     })
 }
 
@@ -184,6 +213,10 @@ pub(super) fn write_table(w: &mut ByteWriter, t: &WireTableSnapshot) -> Result<(
             w.write_str_max(vname, DEFAULT_MAX_BYTES)?;
             w.write_u32(*vval);
         }
+        w.write_len_max(f.places.len(), MAX_LIST)?;
+        for place in &f.places {
+            write_place(w, place)?;
+        }
     }
     Ok(())
 }
@@ -212,6 +245,7 @@ pub(super) fn read_table(r: &mut ByteReader<'_>) -> Result<WireTableSnapshot, De
             let vv = r.read_u32()?;
             Ok((vn, vv))
         })?;
+        let places = r.read_vec(MAX_LIST, MIN_PLACE_BYTES, read_place)?;
         fields.push(WireFieldSnapshot {
             name: fname,
             kind,
@@ -222,6 +256,7 @@ pub(super) fn read_table(r: &mut ByteReader<'_>) -> Result<WireTableSnapshot, De
             value,
             is_flags,
             variants,
+            places,
         });
     }
     Ok(WireTableSnapshot {
@@ -234,7 +269,7 @@ pub(super) fn read_table(r: &mut ByteReader<'_>) -> Result<WireTableSnapshot, De
 }
 
 impl DevToolsRequest {
-    /// Encodes this request into compact `NV_DEVTOOLS` v1 binary bytes.
+    /// Encodes this request into compact `NV_DEVTOOLS` binary bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>, CodecError> {
         let mut w = ByteWriter::with_capacity(64);
         w.write_raw(&DEVTOOLS_WIRE_MAGIC);
@@ -371,7 +406,7 @@ impl DevToolsRequest {
         Ok(w.into_bytes())
     }
 
-    /// Decodes a `NV_DEVTOOLS` v1 binary request frame.
+    /// Decodes a `NV_DEVTOOLS` binary request frame.
     pub fn from_bytes(raw: &[u8]) -> Result<Self, DevToolsDecodeError> {
         let mut r = ByteReader::new(raw);
         r.expect_magic(&DEVTOOLS_WIRE_MAGIC)?;

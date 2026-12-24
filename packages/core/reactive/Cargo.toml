@@ -17,6 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 devtools = []
+# An effect writes in the name of the place it was created for. Development builds only.
+origins = ["nativeview-store/origins"]
 
 [dependencies]
 nativeview-abi = { version = "=0.1.0", path = "../abi", default-features = false }

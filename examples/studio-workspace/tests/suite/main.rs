@@ -14,6 +14,8 @@ mod app;
 mod docs_markdown;
 mod host_env;
 mod layout;
+#[cfg(feature = "origins")]
+mod origins;
 mod palette_input;
 mod persistence_docs;
 mod render_scope;

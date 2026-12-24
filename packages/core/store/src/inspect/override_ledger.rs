@@ -15,6 +15,7 @@ use crate::id::NodeId;
 use crate::span_pool::StrSpan;
 use crate::store::NodeStore;
 use crate::table::{desc, slot_of, TableSlot};
+use crate::tokens::SemanticColorSlot;
 use crate::tx::{writer_at, Transaction};
 use crate::value::{GridLine, Length};
 
@@ -25,6 +26,8 @@ struct SavedRow {
     scalar_words: Vec<(usize, Word)>,
     str_words: Vec<(usize, String)>,
     explicit_word: Option<Word>,
+    /// Color fields that the theme set, by word. An override takes them from the theme.
+    bound_colors: Vec<(u8, SemanticColorSlot)>,
     overridden_fields: Vec<String>,
 }
 
@@ -134,6 +137,11 @@ impl OverrideLedger {
             .entry((id, slot))
             .or_insert_with(|| capture_original_row(tx.store(), id, slot, table_desc));
 
+        #[cfg(feature = "origins")]
+        let _tool = crate::origins::enter(crate::origins::Writer::Tool);
+        if let Some(bound) = tx.bind_color(id, table_desc, field.word, SemanticColorSlot::NONE) {
+            entry.bound_colors.push((field.word, bound));
+        }
         let mut writer = writer_at(tx.store_mut(), id.node_index(), slot);
         apply_prepared_write(&mut writer, table_desc, field_idx, field, prepared);
 
@@ -375,6 +383,7 @@ fn capture_original_row(
             scalar_words: Vec::new(),
             str_words: Vec::new(),
             explicit_word: None,
+            bound_colors: Vec::new(),
             overridden_fields: Vec::new(),
         };
     };
@@ -413,15 +422,21 @@ fn capture_original_row(
         scalar_words,
         str_words,
         explicit_word,
+        bound_colors: Vec::new(),
         overridden_fields: Vec::new(),
     }
 }
 
 fn restore_saved_row(tx: &mut Transaction<'_>, id: NodeId, slot: TableSlot, saved: &SavedRow) {
+    for &(word, bound) in &saved.bound_colors {
+        tx.bind_color(id, desc(slot), word, bound);
+    }
     if !saved.was_attached {
         tx.detach_slot(id, slot);
         return;
     }
+    #[cfg(feature = "origins")]
+    let _tool = crate::origins::enter(crate::origins::Writer::Tool);
     let mut writer = writer_at(tx.store_mut(), id.node_index(), slot);
     for &(wi, word) in &saved.scalar_words {
         writer.put(wi, 0, u32::MAX, word);

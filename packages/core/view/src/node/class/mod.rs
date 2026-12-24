@@ -5,6 +5,7 @@ mod dynamic;
 
 use std::sync::Arc;
 
+use crate::origins;
 use nativeview_reactive::{create_effect_with_payload_in_scope, try_use_context, untrack, ScopeId};
 use nativeview_store::NodeId;
 use nativeview_style::{ConstPackedStyle, PackedStyle, StyleOverrideMask, StyleSpec, TypedStyle};
@@ -25,6 +26,7 @@ use super::{
     Node, TextView,
 };
 
+#[origins(callers)]
 impl ElementCore {
     /// Attaches or merges a static or reactive [`StyleSpec`] onto this node's `.class(...)` slot.
     ///
@@ -388,6 +390,7 @@ fn resolve_spec_typed(spec: &StyleSpec, theme_scope: Option<&ThemeScope>) -> Typ
 
 macro_rules! impl_class_builders {
     ($Ty:ty) => {
+        #[origins(callers)]
         impl $Ty {
             /// Applies a static, composed, themed, or reactive [`StyleSpec`] to this node.
             ///
@@ -415,6 +418,7 @@ impl_class_builders!(Node);
 impl_class_builders!(LeafNode);
 impl_class_builders!(TextView);
 
+#[origins(callers)]
 impl Node {
     /// Marks this container as a `group` ancestor (`Interaction::is_group = true`) so descendants
     /// with `group-hover:`, `group-focus:`, `group-active:`, `group-open:`, or `group-disabled:`

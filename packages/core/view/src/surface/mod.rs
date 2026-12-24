@@ -46,6 +46,7 @@ use crate::context::{
 #[cfg(feature = "devtools")]
 use crate::devtools::ComponentTrace;
 use crate::events::EventRegistry;
+use crate::origins::WrittenBy;
 use crate::region::{ChildGroupTree, RegionId};
 use crate::view::{AnyView, View};
 
@@ -198,7 +199,7 @@ impl ReactiveSurface {
             wire_buf: Vec::new(),
             active_cx_ptr,
             root_mounted: false,
-            root_factory: Some(Box::new(move || AnyView::new(root()))),
+            root_factory: Some(Box::new(move || AnyView::passed_on(root()))),
             ever_polled_work: false,
             warned_unpolled_work: false,
             #[cfg(test)]
@@ -438,6 +439,7 @@ impl ReactiveSurface {
     /// connected `on_post_mount` hooks inside a single `NodeStore` `Transaction`.
     pub fn reconcile(&mut self, _frame_id: FrameId) -> &ChangeSet {
         let _enter = self.runtime.enter();
+        let _writer = WrittenBy::CALLER.enter();
         self.events.frame_jobs.begin();
         self.runtime.flush_drain_hooks();
         let _ = self.shared_bridge.sync_dirty();
@@ -511,6 +513,7 @@ impl ReactiveSurface {
 
         #[cfg(feature = "hot-reload")]
         {
+            let _writer = WrittenBy::TOOL.enter();
             let _ = self
                 .pending_hot_patches
                 .apply_all(mount_cx.hot_patches, &mut mount_cx.tx);
@@ -605,6 +608,7 @@ impl Drop for ReactiveSurface {
         // surface's triggers (never an outer active surface's runtime!) and all dropped closures,
         // tasks, `on_cleanup`, and `on_node_cleanup` callbacks see this runtime.
         let _enter = self.runtime.enter();
+        let _writer = WrittenBy::CALLER.enter();
         self.runtime.set_end_of_wave_hook(None);
         self.shared_bridge.clear_for_drop();
         self.root_factory = None;

@@ -314,6 +314,7 @@ impl ScopedTheme {
     /// Sets the child view mounted inside this theme scope.
     #[must_use]
     #[inline]
+    #[crate::origins(callers)]
     pub fn children(mut self, children: impl IntoAnyView) -> Self {
         self.children = children.into_any_view();
         self
@@ -322,6 +323,7 @@ impl ScopedTheme {
     /// Ergonomic alias for [`Self::children`] accepting any single [`View`].
     #[must_use]
     #[inline]
+    #[crate::origins(callers)]
     pub fn child<V: View + 'static>(self, child: V) -> Self {
         self.children(AnyView::new(child))
     }

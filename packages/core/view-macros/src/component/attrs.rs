@@ -3,7 +3,7 @@
 use proc_macro2::Span;
 use syn::{Attribute, Expr, Token};
 
-use super::PropKind;
+use super::props::PropKind;
 
 /// Parsed `#[prop(...)]` options with spans for targeted diagnostics.
 #[derive(Default)]

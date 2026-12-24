@@ -15,6 +15,7 @@ use super::a11y::compute_a11y_audit;
 use super::diagnostics::{
     ActiveAnimationInfo, ReactiveGraphWire, TimeControlState, TimelineSnapshot,
 };
+use super::origin::NodeOrigin;
 use super::overrides::{apply_field_override, reset_overrides};
 use super::plugin::PluginRegistry;
 use super::types::{
@@ -93,14 +94,19 @@ pub struct DevToolsContext<'a> {
     pub hit_test: &'a dyn Fn(&NodeStore, f32, f32) -> Option<NodeId>,
     /// Returns dirty/recomposition heat stats for a node, if tracked.
     pub heat_of: &'a dyn Fn(NodeId) -> NodeHeatInfo,
-    /// Returns the source-derived `AnchorKey` raw hash for a node (`0` if unanchored).
-    pub anchor_of: &'a dyn Fn(NodeId) -> u64,
-    /// Returns the ancestor `#[component]` name stack for a node (outermost to innermost).
-    pub component_stack_of: &'a dyn Fn(NodeId) -> Vec<String>,
+    /// Returns where each node comes from, with the places of its fields when the flag is set. An app
+    /// in a library of its own is asked once per call.
+    pub origins_of: &'a dyn Fn(&[NodeId], bool) -> Vec<NodeOrigin>,
     /// Returns the live reactivity causality graph (`Signal -> Memo -> Effect -> Node`) and flushes.
     pub reactivity_graph: &'a dyn Fn() -> ReactiveGraphWire,
     /// Returns active animations/transitions reported by the host motion clock.
     pub animations: &'a dyn Fn() -> Vec<ActiveAnimationInfo>,
+}
+
+impl DevToolsContext<'_> {
+    fn origin_of(&self, node: NodeId, fields: bool) -> NodeOrigin {
+        (self.origins_of)(&[node], fields).pop().unwrap_or_default()
+    }
 }
 
 /// Read-only [`DevToolsStore`] wrapper for hosts serving non-mutating queries (`GetTree`,
@@ -133,8 +139,7 @@ impl DevToolsContext<'static> {
             diagnostics_of: &|_, _, _| NodeDiagnostics::default(),
             hit_test: &|_, _, _| None,
             heat_of: &|_| NodeHeatInfo::default(),
-            anchor_of: &|_| 0,
-            component_stack_of: &|_| Vec::new(),
+            origins_of: &|nodes, _| vec![NodeOrigin::default(); nodes.len()],
             reactivity_graph: &ReactiveGraphWire::default,
             animations: &Vec::new,
         }
@@ -433,12 +438,7 @@ impl DevToolsAgent {
             let parent_id = store.parent(id).map_or(0, NodeId::raw);
             let children = store.children(id);
             let primary_table = primary_table_name(store, id);
-            let comp_stack = (ctx.component_stack_of)(id);
-            let component = comp_stack.last().cloned();
-            let test_id = store
-                .try_row::<DebugId>(id)
-                .map(|r| r.test_id().to_owned())
-                .filter(|s| !s.is_empty());
+            let test_id = test_id_of(store, id);
             let text_preview = store
                 .try_row::<TextContent>(id)
                 .map(|r| truncate_preview(r.text()))
@@ -453,11 +453,10 @@ impl DevToolsAgent {
                 depth,
                 child_count: children.len() as u32,
                 primary_table,
-                component,
+                component: None,
                 test_id,
                 text_preview,
-                anchor_key: (ctx.anchor_of)(id),
-                source: None,
+                place: None,
                 rect,
                 warnings: diag.warnings,
                 dirty_commits: heat.dirty_commits,
@@ -469,6 +468,11 @@ impl DevToolsAgent {
                     stack.push((child, depth.saturating_add(1)));
                 }
             }
+        }
+        let ids: Vec<NodeId> = nodes.iter().filter_map(|n| NodeId::from_raw(n.node_id)).collect();
+        for (node, origin) in nodes.iter_mut().zip((ctx.origins_of)(&ids, false)) {
+            node.component = origin.component().map(str::to_owned);
+            node.place = origin.place;
         }
 
         DevToolsResponse::Tree(TreeSnapshot {
@@ -506,17 +510,20 @@ impl DevToolsAgent {
         let parent_id = store.parent(id).map_or(0, NodeId::raw);
         let children = store.children(id).iter().map(|c| c.raw()).collect();
         let primary_table = primary_table_name(store, id);
-        let test_id = store
-            .try_row::<DebugId>(id)
-            .map(|r| r.test_id().to_owned())
-            .filter(|s| !s.is_empty());
+        let test_id = test_id_of(store, id);
         let rect = (ctx.layout_of)(id);
         let diag = (ctx.diagnostics_of)(store, id, rect);
         let heat = (ctx.heat_of)(id);
-        let tables = read_node_tables(store, id, include_defaults)
+        let mut origin = ctx.origin_of(id, true);
+        let mut tables: Vec<WireTableSnapshot> = read_node_tables(store, id, include_defaults)
             .iter()
             .map(WireTableSnapshot::from)
             .collect();
+        for table in &mut tables {
+            for field in &mut table.fields {
+                field.places = origin.take_places(table.key, &field.name);
+            }
+        }
         let overridden_fields = self
             .overrides
             .overridden_fields(id)
@@ -530,9 +537,8 @@ impl DevToolsAgent {
             children,
             primary_table,
             test_id,
-            anchor_key: (ctx.anchor_of)(id),
-            component_stack: (ctx.component_stack_of)(id),
-            source: None,
+            components: origin.components,
+            place: origin.place,
             rect,
             box_edges: diag.box_edges,
             warnings: diag.warnings,
@@ -571,12 +577,13 @@ impl DevToolsAgent {
             }
             ancestors.reverse();
         }
-        let component_stack = hit.map_or_else(Vec::new, |id| (ctx.component_stack_of)(id));
+        let origin = hit.map_or_else(NodeOrigin::default, |id| ctx.origin_of(id, false));
         let rect = hit.and_then(|id| (ctx.layout_of)(id));
         DevToolsResponse::HitTest(HitTestResult {
             hit_node: hit.map(NodeId::raw),
             ancestors,
-            component_stack,
+            components: origin.components,
+            place: origin.place,
             rect,
         })
     }
@@ -587,25 +594,30 @@ impl DevToolsAgent {
             let rect = (ctx.layout_of)(id);
             let diag = (ctx.diagnostics_of)(store, id, rect);
             if diag.warnings != 0 {
-                let comp_stack = (ctx.component_stack_of)(id);
-                let test_id = store
-                    .try_row::<DebugId>(id)
-                    .map(|r| r.test_id().to_owned())
-                    .filter(|s| !s.is_empty());
+                let test_id = test_id_of(store, id);
                 list.push(WarningEntry {
                     node_id: id.raw(),
                     primary_table: primary_table_name(store, id),
-                    component: comp_stack.last().cloned(),
+                    component: None,
                     test_id,
-                    anchor_key: (ctx.anchor_of)(id),
-                    source: None,
+                    place: None,
                     warnings: diag.warnings,
                     rect,
                 });
             }
         }
+        let ids: Vec<NodeId> = list.iter().filter_map(|w| NodeId::from_raw(w.node_id)).collect();
+        for (entry, origin) in list.iter_mut().zip((ctx.origins_of)(&ids, false)) {
+            entry.component = origin.component().map(str::to_owned);
+            entry.place = origin.place;
+        }
         DevToolsResponse::Warnings(list)
     }
+}
+
+fn test_id_of(store: &NodeStore, id: NodeId) -> Option<String> {
+    let row = store.try_row::<DebugId>(id)?;
+    Some(row.test_id().to_owned()).filter(|s| !s.is_empty())
 }
 
 fn primary_table_name(store: &NodeStore, id: NodeId) -> String {

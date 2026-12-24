@@ -20,12 +20,15 @@ macros = ["dep:nativeview-view-macros"]
 hot-reload = ["dep:nativeview-hot-reload"]
 devtools = ["nativeview-store/devtools", "nativeview-reactive/devtools", "nativeview-engine/devtools"]
 probe = []
+# Records where every element and style value was written. Development builds only.
+origins = ["devtools", "nativeview-reactive/origins", "nativeview-store/origins", "nativeview-style/origins"]
 
 [dependencies]
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-style = { workspace = true }
+nativeview-abi-macros = { workspace = true }
 nativeview-abi = { version = "=0.1.0", path = "../abi", default-features = false }
 nativeview-engine = { version = "=0.1.0", path = "../engine", default-features = false }
 nativeview-interop = { version = "=0.1.0", path = "../interop", default-features = false, features = ["reactive"] }

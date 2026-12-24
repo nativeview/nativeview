@@ -19,7 +19,7 @@ mod values;
 
 use nativeview_style_syntax::{hash_style_key, iter_whitespace_tokens, parse_classes, ParsedClass};
 use proc_macro2::{Span, TokenStream};
-use quote::quote;
+use quote::{quote, quote_spanned};
 
 use analyze::ClassifiedVariants;
 use borders_lower::{is_divide_utility, lower_group_divide};
@@ -29,13 +29,14 @@ use mask_lower::lower_group_mask;
 use static_check::{is_pure_semantic_classes, is_static_classes};
 use transition_lower::lower_starting_utility;
 
-/// Entrypoint for the `tw!("...")` proc-macro.
-pub(crate) fn expand_tw(input: TokenStream) -> TokenStream {
+/// Entrypoint for the `tw!("...")` proc-macro. With `records` the style keeps the place of the
+/// literal in the source.
+pub(crate) fn expand_tw(input: TokenStream, records: bool) -> TokenStream {
     let lit: syn::LitStr = match syn::parse2(input) {
         Ok(l) => l,
         Err(err) => return err.to_compile_error(),
     };
-    match compile_tw_lit(&lit) {
+    match compile_tw_lit(&lit, records) {
         Ok(ts) => ts,
         Err(err) => err.to_compile_error(),
     }
@@ -43,156 +44,118 @@ pub(crate) fn expand_tw(input: TokenStream) -> TokenStream {
 
 /// Compiles a string literal containing Tailwind CSS v4 / Uniwind utility classes into a
 /// `::nativeview_style::StyleSpec` expression.
-pub(crate) fn compile_tw_lit(lit: &syn::LitStr) -> syn::Result<TokenStream> {
-    compile_tw_str(&lit.value(), lit.span())
+pub(crate) fn compile_tw_lit(lit: &syn::LitStr, records: bool) -> syn::Result<TokenStream> {
+    compile_tw_layers(&[lit], records)
 }
 
-/// Compiles a utility class string `raw` at `span` into a `::nativeview_style::StyleSpec`
-/// expression (AOT `.rodata` `StyleSpec::ConstPacked` for pure scalar/semantic classes,
-/// `OnceLock<Arc<PackedStyle>>` for static styles with rules/heap resources, or an `xxh64`-keyed
-/// `themed`/`semantic` resolver).
-pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> {
-    let parsed = parse_classes(raw).map_err(|err| syn::Error::new(span, err.to_string()))?;
-    if parsed.is_empty() {
+#[cfg(test)]
+fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> {
+    compile_tw_lit(&syn::LitStr::new(raw, span), false)
+}
+
+/// One class literal, parsed.
+struct Layer {
+    classes: Vec<ParsedClass>,
+    classified: Vec<ClassifiedVariants>,
+    normalized: String,
+    span: Span,
+}
+
+/// Compiles an ordered slice of utility class string literals (one `tw!` literal, or a `recipe!`
+/// slot's active base + variant + compound layers) into a single `StyleSpec` expression:
+///
+/// - `.rodata` `StyleSpec::ConstPacked` for pure scalar/semantic classes,
+/// - `OnceLock<Arc<PackedStyle>>` for static styles with rules/heap resources,
+/// - an `xxh64`-keyed `StyleSpec::themed`/`StyleSpec::semantic` resolver otherwise.
+///
+/// With `records` each literal is one write at its place in the source. The kind of the expression
+/// stays the same, so a build that records mounts styles the way a release build does, and
+/// `const STYLE: StyleSpec = tw!("...")` stays a constant.
+pub(crate) fn compile_tw_layers(lits: &[&syn::LitStr], records: bool) -> syn::Result<TokenStream> {
+    let mut layers: Vec<Layer> = Vec::with_capacity(lits.len());
+    for lit in lits {
+        let (raw, span) = (lit.value(), lit.span());
+        let classes = parse_classes(&raw).map_err(|err| syn::Error::new(span, err.to_string()))?.classes;
+        if !classes.is_empty() {
+            let classified = classify_all(&classes, span)?;
+            layers.push(Layer { classes, classified, normalized: normalize_class_string(&raw), span });
+        }
+    }
+    let all = |check: fn(&[ParsedClass], &[ClassifiedVariants]) -> bool| {
+        layers.iter().all(|l| check(&l.classes, &l.classified))
+    };
+    if layers.is_empty() {
         return Ok(quote! { ::nativeview_style::StyleSpec::Empty });
     }
-
-    let classified = classify_all(&parsed.classes, span)?;
-    if const_pack::can_const_pack_classes(&parsed.classes, &classified) {
-        return const_pack::emit_const_packed_spec(&[(&parsed.classes, &classified)], span);
+    if all(const_pack::can_const_pack_classes) {
+        return const_pack::emit_const_packed_spec(&layers, records);
     }
 
-    let is_static = is_static_classes(&parsed.classes, &classified);
-    let is_pure_semantic = !is_static && is_pure_semantic_classes(&parsed.classes, &classified);
-    let body = emit_class_statements(&parsed.classes, &classified, !is_static, span)?;
-
+    let is_static = all(is_static_classes);
+    let mut bodies = Vec::with_capacity(layers.len());
+    for layer in &layers {
+        let body = emit_class_statements(&layer.classes, &layer.classified, !is_static, layer.span)?;
+        bodies.push(if records {
+            let place = quote_spanned! { layer.span => ::core::panic::Location::caller() };
+            quote! {
+                __nv_style = __nv_style.write_at(#place, |mut __nv_style| { #body __nv_style });
+            }
+        } else {
+            body
+        });
+    }
+    let style = quote! {
+        #[allow(unused_imports, unused_mut, unused_variables)]
+        use ::nativeview_style::__macro_support::StylePatchExt as _;
+        let mut __nv_style = ::nativeview_style::TypedStyle::new();
+        #(#bodies)*
+    };
     if is_static {
-        Ok(quote! {
+        return Ok(quote! {
             {
                 static __NV_STATIC_STYLE: ::std::sync::OnceLock<
                     ::std::sync::Arc<::nativeview_style::PackedStyle>,
                 > = ::std::sync::OnceLock::new();
                 ::nativeview_style::StyleSpec::Packed(::core::clone::Clone::clone(
                     __NV_STATIC_STYLE.get_or_init(|| {
-                        #[allow(unused_imports, unused_mut, unused_variables)]
-                        use ::nativeview_style::__macro_support::StylePatchExt as _;
-                        let mut __nv_style = ::nativeview_style::TypedStyle::new();
-                        #body
+                        #style
                         ::nativeview_style::PackedStyle::new_arc(__nv_style)
                     }),
                 ))
             }
-        })
-    } else {
-        let normalized = normalize_class_string(raw);
-        let id = hash_style_key(&normalized);
-        let ctor = if is_pure_semantic {
-            quote! { ::nativeview_style::StyleSpec::semantic }
-        } else {
-            quote! { ::nativeview_style::StyleSpec::themed }
-        };
-        Ok(quote! {
-            #ctor(#id, |__nv_theme, __nv_env| {
-                #[allow(unused_imports, unused_mut, unused_variables)]
-                use ::nativeview_style::__macro_support::StylePatchExt as _;
-                let mut __nv_style = ::nativeview_style::TypedStyle::new();
-                #body
-                __nv_style
-            })
-        })
+        });
     }
+    let ctor = if all(|c, v| is_static_classes(c, v) || is_pure_semantic_classes(c, v)) {
+        quote! { ::nativeview_style::StyleSpec::semantic }
+    } else {
+        quote! { ::nativeview_style::StyleSpec::themed }
+    };
+    let id = style_key(&layers, records);
+    Ok(quote! {
+        #ctor(#id, |__nv_theme, __nv_env| {
+            #style
+            __nv_style
+        })
+    })
 }
 
-/// Compiles an ordered slice of utility class string literals (for example a `recipe!` slot's
-/// active base + variant + compound layers) into a single `.rodata` `StyleSpec::ConstPacked`,
-/// `OnceLock<Arc<PackedStyle>>`, or `xxh64`-keyed `StyleSpec::themed`/`StyleSpec::semantic` with
-/// zero intermediate `StyleSpec::Dynamic` closures.
-pub(crate) fn compile_tw_layers(layers: &[&syn::LitStr]) -> syn::Result<TokenStream> {
-    let mut parsed_layers: Vec<(Span, Vec<ParsedClass>, Vec<ClassifiedVariants>, String)> =
-        Vec::with_capacity(layers.len());
-    let mut all_const_packable = true;
-    let mut all_static = true;
-    let mut all_static_or_semantic = true;
-    let mut any_class = false;
-
-    for lit in layers {
-        let raw = lit.value();
-        let span = lit.span();
-        let parsed = parse_classes(&raw).map_err(|err| syn::Error::new(span, err.to_string()))?;
-        if parsed.is_empty() {
-            continue;
+/// Cache key of a resolver. Equal class text shares one cache entry, except where every literal
+/// keeps its own place.
+fn style_key(layers: &[Layer], records: bool) -> u64 {
+    let mut key = String::new();
+    for (i, layer) in layers.iter().enumerate() {
+        if i > 0 {
+            key.push('\x1f');
         }
-        any_class = true;
-        let classified = classify_all(&parsed.classes, span)?;
-        if !const_pack::can_const_pack_classes(&parsed.classes, &classified) {
-            all_const_packable = false;
+        key.push_str(&layer.normalized);
+        if records {
+            key.push_str(&format!("\x1e{:?}", layer.span));
         }
-        let layer_static = is_static_classes(&parsed.classes, &classified);
-        if !layer_static {
-            all_static = false;
-            if !is_pure_semantic_classes(&parsed.classes, &classified) {
-                all_static_or_semantic = false;
-            }
-        }
-        let norm = normalize_class_string(&raw);
-        parsed_layers.push((span, parsed.classes, classified, norm));
     }
-
-    if !any_class {
-        return Ok(quote! { ::nativeview_style::StyleSpec::Empty });
+    if records {
+        key.push_str(&format!("\x1e{}", std::env::var("CARGO_CRATE_NAME").unwrap_or_default()));
     }
-
-    if all_const_packable {
-        let first_span = parsed_layers[0].0;
-        let layer_refs: Vec<(&[ParsedClass], &[ClassifiedVariants])> = parsed_layers
-            .iter()
-            .map(|(_, classes, classified, _)| (classes.as_slice(), classified.as_slice()))
-            .collect();
-        return const_pack::emit_const_packed_spec(&layer_refs, first_span);
-    }
-
-    let mut bodies = Vec::with_capacity(parsed_layers.len());
-    let mut key_buf = String::from("recipe");
-    for (span, classes, classified, norm) in &parsed_layers {
-        bodies.push(emit_class_statements(classes, classified, !all_static, *span)?);
-        key_buf.push('\x1f');
-        key_buf.push_str(norm);
-    }
-
-    if all_static {
-        Ok(quote! {
-            {
-                static __NV_STATIC_STYLE: ::std::sync::OnceLock<
-                    ::std::sync::Arc<::nativeview_style::PackedStyle>,
-                > = ::std::sync::OnceLock::new();
-                ::nativeview_style::StyleSpec::Packed(::core::clone::Clone::clone(
-                    __NV_STATIC_STYLE.get_or_init(|| {
-                        #[allow(unused_imports, unused_mut, unused_variables)]
-                        use ::nativeview_style::__macro_support::StylePatchExt as _;
-                        let mut __nv_style = ::nativeview_style::TypedStyle::new();
-                        #(#bodies)*
-                        ::nativeview_style::PackedStyle::new_arc(__nv_style)
-                    }),
-                ))
-            }
-        })
-    } else {
-        let id = hash_style_key(&key_buf);
-        let ctor = if all_static_or_semantic {
-            quote! { ::nativeview_style::StyleSpec::semantic }
-        } else {
-            quote! { ::nativeview_style::StyleSpec::themed }
-        };
-        Ok(quote! {
-            #ctor(#id, |__nv_theme, __nv_env| {
-                #[allow(unused_imports, unused_mut, unused_variables)]
-                use ::nativeview_style::__macro_support::StylePatchExt as _;
-                let mut __nv_style = ::nativeview_style::TypedStyle::new();
-                #(#bodies)*
-                __nv_style
-            })
-        })
-    }
+    hash_style_key(&key)
 }
 
 fn classify_all(classes: &[ParsedClass], span: Span) -> syn::Result<Vec<ClassifiedVariants>> {

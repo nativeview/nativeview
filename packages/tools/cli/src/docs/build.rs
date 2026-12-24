@@ -211,6 +211,7 @@ mod tests {
             bin_names: bins.iter().map(|s| (*s).to_owned()).collect(),
             features: features.iter().map(|s| (*s).to_owned()).collect(),
             path_deps: Vec::new(),
+            deps: Vec::new(),
             host_module: None,
             spec_rel: None,
             permissions: Vec::new(),

@@ -269,7 +269,7 @@ impl LazyView {
     #[inline]
     pub fn sync<V: View + 'static>(build: impl FnOnce() -> V + 'static) -> Self {
         Self {
-            source: LazySource::Sync(Box::new(move || AnyView::new(build()))),
+            source: LazySource::Sync(Box::new(move || AnyView::passed_on(build()))),
             fallback: None,
             error_fallback: None,
             suspend_enclosing: None,
@@ -296,7 +296,7 @@ impl LazyView {
     /// Attaches a local fallback view rendered while the async loader is pending.
     #[inline]
     pub fn fallback<FV: View + 'static>(mut self, fallback: impl Fn() -> FV + 'static) -> Self {
-        self.fallback = Some(Box::new(move || AnyView::new(fallback())));
+        self.fallback = Some(Box::new(move || AnyView::passed_on(fallback())));
         self
     }
 
@@ -309,7 +309,7 @@ impl LazyView {
         mut self,
         error_fallback: impl Fn(&str) -> EV + 'static,
     ) -> Self {
-        self.error_fallback = Some(Box::new(move |msg| AnyView::new(error_fallback(msg))));
+        self.error_fallback = Some(Box::new(move |msg| AnyView::passed_on(error_fallback(msg))));
         self
     }
 

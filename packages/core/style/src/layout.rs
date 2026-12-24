@@ -1,6 +1,7 @@
 //! Core flexbox, sizing, and box-spacing (`width`, `height`, `padding`, `margin`, `gap`)
 //! builders on [`TypedStyle`].
 
+use crate::origins;
 use nativeview_abi::{Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
 use nativeview_tables::layout_ext::{LayoutDirection, LogicalInlineEdges};
 use nativeview_tables::tables::FlexWrap;
@@ -15,6 +16,7 @@ use crate::mask::{
 };
 use crate::TypedStyle;
 
+#[origins(writes)]
 impl TypedStyle {
     // --- Layout dimensions ---
 

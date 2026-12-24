@@ -14,11 +14,12 @@ use nativeview_style_syntax::{
     ParsedClass, RadiusValue, ShadowKind, SizeValue, SpacingValue, StrokeWidth,
     TextOverflowValue, TrackingValue, UtilityDecl,
 };
-use proc_macro2::{Span, TokenStream};
-use quote::quote;
+use proc_macro2::TokenStream;
+use quote::{quote, quote_spanned};
 
 use super::analyze::ClassifiedVariants;
 use super::borders_lower::is_divide_utility;
+use super::Layer;
 
 use lower::lower_const_utility;
 
@@ -44,42 +45,69 @@ pub(crate) fn can_const_pack_classes(
 
 /// Emits a zero-`OnceLock`, zero-`Arc` `StyleSpec::ConstPacked(&__NV_PACKED)` block from one or
 /// more ordered class layers (e.g. a single `tw!` string or a `recipe!` variant arm).
-pub(crate) fn emit_const_packed_spec(
-    layers: &[(&[ParsedClass], &[ClassifiedVariants])],
-    span: Span,
-) -> syn::Result<TokenStream> {
+pub(super) fn emit_const_packed_spec(layers: &[Layer], records: bool) -> syn::Result<TokenStream> {
+    let Some(mut packed) = const_packed_style(layers)? else {
+        return Ok(quote! { ::nativeview_style::StyleSpec::Empty });
+    };
+    let style = quote! { ::nativeview_style::__macro_support::ConstPackedStyle };
+    if records && layers.len() > 1 {
+        let mut parts = Vec::with_capacity(layers.len());
+        for layer in layers {
+            parts.extend(const_packed_style(core::slice::from_ref(layer))?);
+        }
+        let count = parts.len();
+        packed = quote! {
+            #packed.made_of({
+                static __NV_LAYERS: [#style; #count] = [#(#parts),*];
+                &__NV_LAYERS
+            })
+        };
+    }
+    Ok(quote! {
+        {
+            static __NV_PACKED: #style = #packed;
+            ::nativeview_style::StyleSpec::ConstPacked(&__NV_PACKED)
+        }
+    })
+}
+
+/// The `ConstPackedStyle` that `layers` make together, or `None` when no class of them can apply.
+fn const_packed_style(layers: &[Layer]) -> syn::Result<Option<TokenStream>> {
     let ms = quote! { ::nativeview_style::__macro_support };
     let mut builder = quote! { #ms::ConstStyleBuilder::new() };
     let mut emitted_any = false;
-    for (classes, classified) in layers {
-        for (cls, cv) in classes.iter().zip(classified.iter()) {
+    for layer in layers {
+        for (cls, cv) in layer.classes.iter().zip(&layer.classified) {
             if cv.impossible {
                 continue;
             }
             emitted_any = true;
-            builder = lower_const_utility(builder, &cls.utility, span)?;
+            builder = lower_const_utility(builder, &cls.utility, layer.span)?;
         }
     }
     if !emitted_any {
-        return Ok(quote! { ::nativeview_style::StyleSpec::Empty });
+        return Ok(None);
     }
-    Ok(quote! {
+    // The constant records the location of this call, so the call stands where the literal does.
+    let args = quote! {
+        &__NV_WORDS,
+        __NV_BUILDER.layout_mask(),
+        __NV_BUILDER.style_mask(),
+        __NV_BUILDER.layout_ext_mask(),
+        __NV_BUILDER.extra_mask(),
+    };
+    let packed = quote_spanned! { layers[0].span =>
+        ::nativeview_style::__macro_support::ConstPackedStyle::from_validated(#args)
+    };
+    Ok(Some(quote! {
         {
             const __NV_BUILDER: #ms::ConstStyleBuilder = #builder;
             const __NV_LEN: ::core::primitive::usize = __NV_BUILDER.word_len();
             static __NV_WORDS: [::core::primitive::u32; __NV_LEN] =
                 __NV_BUILDER.write_into::<__NV_LEN>();
-            static __NV_PACKED: #ms::ConstPackedStyle =
-                #ms::ConstPackedStyle::from_validated(
-                    &__NV_WORDS,
-                    __NV_BUILDER.layout_mask(),
-                    __NV_BUILDER.style_mask(),
-                    __NV_BUILDER.layout_ext_mask(),
-                    __NV_BUILDER.extra_mask(),
-                );
-            ::nativeview_style::StyleSpec::ConstPacked(&__NV_PACKED)
+            #packed
         }
-    })
+    }))
 }
 
 fn utility_is_const_packable(u: &UtilityDecl) -> bool {

@@ -5,9 +5,12 @@ use std::ops::{Deref, DerefMut};
 
 mod children;
 mod patch;
+#[cfg(feature = "devtools")]
+pub(crate) use patch::semantic_channel_for;
 mod patch_const;
 
 use nativeview_abi::table::effect;
+use crate::origins;
 
 use crate::id::{NodeId, NodeIndex, ResourceId};
 use crate::node::edit::{NodeMut, TempResources};
@@ -75,6 +78,7 @@ pub(crate) fn touch(node: &mut NodeRow, touched: &mut DirtyList, index: NodeInde
 }
 
 /// Typed writer resolving `T::slot()` and ensuring its column once before mutating words.
+#[origins(callers)]
 #[inline]
 pub(crate) fn writer_at_typed<T: NvTable>(
     store: &mut NodeStore,
@@ -88,6 +92,7 @@ pub(crate) fn writer_at_typed<T: NvTable>(
 
 /// Typed writer that does not mark `T::WRITE_WITNESS`, used strictly inside guarded diff/clear
 /// paths that only execute when `T::was_written()` is already `true`.
+#[origins(callers)]
 #[inline]
 pub(crate) fn writer_at_typed_unmarked<T: NvTable>(
     store: &mut NodeStore,
@@ -99,12 +104,14 @@ pub(crate) fn writer_at_typed_unmarked<T: NvTable>(
 }
 
 /// Internal writer taking an already-validated `NodeIndex` (zero redundant liveness checks).
+#[origins(callers)]
 #[inline]
 pub(crate) fn writer_at(store: &mut NodeStore, index: NodeIndex, slot: TableSlot) -> RowWriter<'_> {
     store.column_mut(slot);
     writer_at_existing(store, index, slot)
 }
 
+#[origins(callers)]
 #[inline]
 fn writer_at_existing(store: &mut NodeStore, index: NodeIndex, slot: TableSlot) -> RowWriter<'_> {
     let NodeStore {
@@ -114,14 +121,16 @@ fn writer_at_existing(store: &mut NodeStore, index: NodeIndex, slot: TableSlot) 
         resources,
         touched,
         realization_mask,
+        #[cfg(feature = "origins")]
+        origins,
         ..
     } = store;
     let node = &mut nodes[index];
     let col = columns[slot.0 as usize]
         .as_mut()
         .expect("column created above");
+    let id = NodeId::from_index(index, node.generation);
     if !node.tables.contains(slot) {
-        let id = NodeId::from_index(index, node.generation);
         col.attach(id, index);
         node.tables.insert(slot);
         let realize = if realization_mask.contains(slot) {
@@ -144,12 +153,15 @@ fn writer_at_existing(store: &mut NodeStore, index: NodeIndex, slot: TableSlot) 
         desc: &col.desc,
         text,
         resources,
+        #[cfg(feature = "origins")]
+        origin: crate::origins::RowOrigin::open(origins, id, slot),
     }
 }
 
 /// Fallible internal row writer for wire decoding: uses `try_reserve` + `Column::try_attach`
 /// against `SessionBudget`, returning `WireError::Budget` on slot-budget overrun or
 /// `WireError::Alloc` on transient OOM instead of aborting.
+#[origins(callers)]
 #[inline]
 fn try_writer_at_existing<'a>(
     store: &'a mut NodeStore,
@@ -164,6 +176,8 @@ fn try_writer_at_existing<'a>(
         resources,
         touched,
         realization_mask,
+        #[cfg(feature = "origins")]
+        origins,
         ..
     } = store;
     let node = &mut nodes[index];
@@ -171,8 +185,8 @@ fn try_writer_at_existing<'a>(
         .as_mut()
         .ok_or(crate::wire::WireError::UndeclaredTable(slot.0))?;
     touched.try_reserve(usize::from(node.effects == 0))?;
+    let id = NodeId::from_index(index, node.generation);
     let row = if !node.tables.contains(slot) {
-        let id = NodeId::from_index(index, node.generation);
         let r = col.try_attach(id, index, budget)?;
         node.tables.insert(slot);
         let realize = if realization_mask.contains(slot) {
@@ -199,9 +213,12 @@ fn try_writer_at_existing<'a>(
         desc: &col.desc,
         text,
         resources,
+        #[cfg(feature = "origins")]
+        origin: crate::origins::RowOrigin::open(origins, id, slot),
     })
 }
 
+#[origins(callers)]
 impl TxCore<'_> {
     /// Read access to the store mid-transaction.
     #[inline]
@@ -259,6 +276,8 @@ impl TxCore<'_> {
         row.primary_slot = TableSlot::NONE;
         let id = NodeId::from_index(index, row.generation);
         s.created.push(id);
+        #[cfg(feature = "origins")]
+        self.note_created(id);
         index
     }
 
@@ -312,6 +331,8 @@ impl TxCore<'_> {
         }
         let s = &mut *self.store;
         s.tokens.remove_node(id);
+        #[cfg(feature = "origins")]
+        s.origins.remove(id);
         let row = s.nodes[index];
         s.children.free(row.children);
         if row.flags & CREATED == 0 {
@@ -415,6 +436,12 @@ impl TxCore<'_> {
             "NodeStore: write to dead node {id:?}"
         );
         writer_at_typed::<T>(self.store, id.node_index());
+    }
+
+    /// Attaches table `slot` with its defaults (no-op if attached).
+    #[cfg(feature = "origins")]
+    pub(crate) fn attach_slot(&mut self, id: NodeId, slot: TableSlot) {
+        writer_at(self.store, id.node_index(), slot);
     }
 
     /// Sets one scalar or wide-optional property.
@@ -576,6 +603,8 @@ impl TxCore<'_> {
     fn detach_live_slot(&mut self, id: NodeId, slot: TableSlot) {
         let index = id.node_index();
         self.release_row(index, slot);
+        #[cfg(feature = "origins")]
+        self.forget_origins(id, slot);
         let s = &mut *self.store;
         let fx = s.columns[slot.0 as usize]
             .as_ref()

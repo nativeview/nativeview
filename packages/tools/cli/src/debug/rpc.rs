@@ -1,5 +1,5 @@
 //! Multiplexed DevTools RPC dispatch from `DevControlServer` to connected `DevWsHub` hosts,
-//! with automatic `SourceOriginIndex` enrichment.
+//! and adds the source text to the places they report.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use crossbeam_channel::{bounded, Sender};
 use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse};
 use nativeview_engine::HotPatchMsg;
 
-use super::source_map::SourceOriginIndex;
+use super::source_text::SourceText;
 use crate::dev::control::CoordinatorState;
 use crate::dev::settle::{collect_hosts, make_error_resp, ControlResponse};
 use crate::dev::ws::DevWsHub;
@@ -20,28 +20,21 @@ pub(crate) struct DebugRpcState {
     ws_hub: Mutex<Option<Arc<DevWsHub>>>,
     next_req_id: AtomicU64,
     pending: Mutex<HashMap<u64, Sender<Vec<u8>>>>,
-    source_map: Mutex<SourceOriginIndex>,
+    source_text: SourceText,
 }
 
 impl DebugRpcState {
-    pub(crate) fn new(watched_roots: Vec<PathBuf>) -> Self {
+    pub(crate) fn new(watched_roots: &[PathBuf]) -> Self {
         Self {
             ws_hub: Mutex::new(None),
             next_req_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
-            source_map: Mutex::new(SourceOriginIndex::new(watched_roots)),
+            source_text: SourceText::new(watched_roots),
         }
     }
 
     pub(crate) fn attach_ws_hub(&self, hub: Arc<DevWsHub>) {
         *self.ws_hub.lock().unwrap_or_else(|e| e.into_inner()) = Some(hub);
-    }
-
-    pub(crate) fn refresh_source_paths(&self, paths: &[PathBuf]) {
-        self.source_map
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .refresh_paths(paths);
     }
 
     pub(crate) fn deliver_response(&self, req_id: u64, payload: Vec<u8>) {
@@ -202,10 +195,7 @@ impl DebugRpcState {
             }
         };
 
-        self.source_map
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .enrich_response(&mut decoded);
+        self.source_text.fill(&mut decoded);
 
         let ok = !matches!(decoded, DevToolsResponse::Error { .. });
         let err = match &decoded {

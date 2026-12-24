@@ -154,8 +154,7 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                         dirty_commits: d, paint_reemits: p, layout_commits: l,
                     })
                 },
-                anchor_of: &|id| self.app.anchor_of(id),
-                component_stack_of: &|id| self.app.component_stack_of(id),
+                origins_of: &|nodes, fields| self.app.origins_of(nodes, fields),
                 reactivity_graph: &|| self.app.reactivity_graph(),
                 animations: &|| {
                     let mut out = self.tick_hooks.collect_active_animations();

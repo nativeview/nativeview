@@ -15,6 +15,10 @@ crate-type = ["cdylib", "rlib"]
 test = false
 doctest = false
 
+[features]
+# Records where everything on screen was written (`nv dev`).
+origins = ["nativeview-studio-workspace-app/origins"]
+
 [dependencies]
 nativeview-studio-workspace-app = { workspace = true, default-features = true }
 nativeview-engine = { workspace = true }

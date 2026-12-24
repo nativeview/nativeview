@@ -2,6 +2,7 @@
 //! for [`crate::devtools_view`].
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, SurfaceId};
@@ -17,6 +18,7 @@ use nativeview_engine::Viewport;
 use crate::dock::{
     DevToolsDockMode, DockSplitRects, DEFAULT_DOCK_BOTTOM_HEIGHT, DEFAULT_DOCK_RIGHT_WIDTH,
 };
+use crate::source::editor::opener;
 use crate::state::{DevToolsCallbacks, DevToolsState, FnTransport, SharedTransport, OVERLAY_PICKER};
 use crate::build_devtools_app;
 
@@ -87,7 +89,7 @@ impl<A: DesktopApp + 'static> DockedSkiaSession<A> {
         let callbacks = DevToolsCallbacks {
             on_dock_change: Some(Rc::new(move |mode| dock_cb_cell.set(mode))),
             on_close: Some(Rc::new(move || close_cb_cell.set(true))),
-            on_open_source: None,
+            on_open_source: Some(opener(std::env::current_dir().unwrap_or_default())),
         };
 
         let (dt_app, state) = build_devtools_app(
@@ -284,9 +286,10 @@ impl<A: DesktopApp + 'static> DockedSkiaSession<A> {
 }
 
 /// Launches a standalone Mode A detached native OS window hosting [`crate::devtools_view`] bound
-/// to `transport`.
+/// to `transport`. `app` is a folder of the app, whose source files can be opened.
 pub fn run_detached_devtools_window(
     transport: SharedTransport,
+    app: PathBuf,
     title: impl Into<String>,
     width: f32,
     height: f32,
@@ -295,7 +298,10 @@ pub fn run_detached_devtools_window(
         SurfaceId::ROOT,
         transport,
         DevToolsDockMode::Detached,
-        DevToolsCallbacks::default(),
+        DevToolsCallbacks {
+            on_open_source: Some(opener(app)),
+            ..DevToolsCallbacks::default()
+        },
     );
     let options = DesktopPreviewOptions {
         title: title.into(),

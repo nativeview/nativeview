@@ -18,6 +18,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = []
 hot-reload = ["dep:nativeview-hot-reload", "nativeview-view/hot-reload"]
 devtools = ["nativeview-engine/devtools", "nativeview-view/devtools"]
+# Records where everything on screen was written. Development builds only.
+origins = ["devtools", "nativeview-view/origins"]
 
 [dependencies]
 nativeview-reactive = { workspace = true }

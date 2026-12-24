@@ -67,6 +67,7 @@ pub trait NodeParticlesExt: Sized {
     fn particles<M>(self, spec: impl IntoProp<Option<ParticleSpec>, M>) -> Self;
 }
 
+#[nativeview_view::origins(callers)]
 impl NodeParticlesExt for Node {
     #[inline]
     fn particles<M>(self, spec: impl IntoProp<Option<ParticleSpec>, M>) -> Self {

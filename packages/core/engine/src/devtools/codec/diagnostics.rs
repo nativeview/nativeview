@@ -1,4 +1,4 @@
-//! Binary `NV_DEVTOOLS` v1 framing helpers for Slice 3 responses (`ReactivityGraph`, `A11yAudit`,
+//! Binary `NV_DEVTOOLS` framing helpers for Slice 3 responses (`ReactivityGraph`, `A11yAudit`,
 //! and `Timeline`) plus roundtrip tests.
 
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
@@ -52,7 +52,7 @@ pub(super) fn read_flush_trace(r: &mut ByteReader<'_>) -> Result<FlushTraceWire,
     })
 }
 
-pub(super) fn write_reactivity_graph(
+pub(in crate::devtools) fn write_reactivity_graph(
     w: &mut ByteWriter,
     g: &ReactiveGraphWire,
 ) -> Result<(), CodecError> {
@@ -110,7 +110,7 @@ pub(super) fn write_reactivity_graph(
     Ok(())
 }
 
-pub(super) fn read_reactivity_graph(
+pub(in crate::devtools) fn read_reactivity_graph(
     r: &mut ByteReader<'_>,
 ) -> Result<ReactiveGraphWire, DevToolsDecodeError> {
     let signals = r.read_vec(MAX_LIST, 17, |r| {

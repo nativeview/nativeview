@@ -338,6 +338,7 @@ fn launch_companion_for_session_fails_cleanly_when_pairing_is_inactive() {
             has_rlib: false,
             has_web_feature: false,
             has_wasm_guest_feature: false,
+            dev_features: Vec::new(),
             has_lockfile: false,
             host_modules: Vec::new(),
             module_permissions: Vec::new(),
