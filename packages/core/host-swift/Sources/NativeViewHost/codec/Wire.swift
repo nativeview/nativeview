@@ -127,7 +127,7 @@ public struct WireWriter: Sendable {
 
     public mutating func putStr(_ s: String) throws(WireCodecError) {
         var text = s
-        try text.withUTF8 { (utf8) throws(WireCodecError) in
+        try text.withTypedUTF8 { (utf8) throws(WireCodecError) in
             guard utf8.count <= wireDefaultMaxBytes else { throw .lenOverflow }
             try putLen(utf8.count)
             bytes.append(contentsOf: utf8)

@@ -307,9 +307,11 @@ NS_ASSUME_NONNULL_BEGIN
       } else {
         gv.tintColor = nil;
       }
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
       if (@available(macOS 27.0, *)) {
         gv.effectIsInteractive = interactive;
       }
+#endif
     }
   } else if (_fallbackTintAndRim != nil) {
     NSColor *bg = nil;

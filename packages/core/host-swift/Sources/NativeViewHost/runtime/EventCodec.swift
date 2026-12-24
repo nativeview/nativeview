@@ -575,7 +575,7 @@ public struct EventBatchBuilder: Sendable {
         try checkRoom()
         var nameCopy = name
         var nlen: UInt32 = 0
-        let (off, len) = try nameCopy.withUTF8 { (nameUtf8) throws(EventValidationError) -> (UInt32, UInt32) in
+        let (off, len) = try nameCopy.withTypedUTF8 { (nameUtf8) throws(EventValidationError) -> (UInt32, UInt32) in
             guard let nl = UInt32(exactly: nameUtf8.count) else { throw .bytesLengthOverflow }
             nlen = nl
             return try appendArenaPair(UnsafeRawBufferPointer(nameUtf8), data)
