@@ -11,7 +11,6 @@ use nativeview_abi::{
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_docs::{DocsLanguage, DocsRoute, DocsViewport};
 use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp, TickHookRegistrar};
-use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
     decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
     NV_MOD_SYSTEM_ENV_SERVICE_ID,

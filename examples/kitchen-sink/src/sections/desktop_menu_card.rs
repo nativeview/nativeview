@@ -4,7 +4,6 @@
 //! and degrades gracefully on Web / mobile hosts where `capabilities()` honestly reports all `false`.
 
 use nativeview_app::use_direct_host;
-use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nativeview_desktop_menu::{
     ContextMenuRequest, DirectDesktopMenuClient, MenuBuilder, PredefinedMenuRole, TrayIconFrame,
     TrayIconSpec,

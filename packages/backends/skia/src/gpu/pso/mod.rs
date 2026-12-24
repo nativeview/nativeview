@@ -1,7 +1,8 @@
 //! Shared Skia Ganesh GPU `ContextOptions` tuning, persistent on-disk shader caching, and
 //! two-phase (Frame-1 critical + post-Frame-1 deferred) PSO/shader warmup.
 
-#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+// The Vulkan context does not attach the cache yet (docs/BACKLOG.md); its tests run there.
+#[cfg(all(any(feature = "skia-metal", all(feature = "skia-vulkan", test)), unix))]
 pub(crate) mod disk_cache;
 
 use skia_safe::{
@@ -33,7 +34,7 @@ pub(crate) fn tuned_context_options() -> ContextOptions {
 
 /// Builds tuned [`ContextOptions`] with the on-disk [`disk_cache`] persistent shader cache
 /// attached for `(backend, device_name)` unless disabled via `NV_DISABLE_PSO_CACHE=1`.
-#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+#[cfg(all(feature = "skia-metal", unix))]
 pub(crate) fn tuned_context_options_for_device(backend: &str, device_name: &str) -> ContextOptions {
     let mut opts = tuned_context_options();
     disk_cache::attach_persistent_cache(&mut opts, backend, device_name);
@@ -41,7 +42,7 @@ pub(crate) fn tuned_context_options_for_device(backend: &str, device_name: &str)
 }
 
 /// Flushes any newly stored Skia shaders atomically to disk.
-#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+#[cfg(all(feature = "skia-metal", unix))]
 pub(crate) fn flush_persistent_cache() {
     disk_cache::flush_persistent_cache();
 }

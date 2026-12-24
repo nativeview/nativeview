@@ -10,7 +10,7 @@
 
 use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use nativeview_progress::Progress;
-use nativeview_store::{Length, NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Layout, Visual, has_visual_children, paint_watched_slots};
 use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
 

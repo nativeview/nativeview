@@ -30,7 +30,7 @@ use nativeview_tables::tables::{
     Interaction, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
-use skia_safe::{Color, Paint, PaintCap, PaintStyle, RRect, Rect};
+use skia_safe::{Paint, PaintCap, PaintStyle, RRect, Rect};
 
 pub use nativeview_stepper::StepperPart;
 

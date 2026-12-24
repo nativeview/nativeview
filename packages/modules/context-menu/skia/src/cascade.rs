@@ -32,7 +32,7 @@ impl CascadePanel {
     /// Builds a cascading submenu panel for `submenu_id` aligned to `trigger_y` beside
     /// `(parent_x, parent_w)` and clamped inside `(view_w, view_h)`.
     #[allow(clippy::too_many_arguments)]
-    pub fn build(
+    pub(crate) fn build(
         submenu_id: u32,
         children: &[MenuNode],
         element_size: MenuElementSize,

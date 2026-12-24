@@ -245,12 +245,14 @@ impl Drop for WebAsyncWakeGuard {
     }
 }
 
+/// Watches the size of a mount element until it is dropped.
 pub struct WindowResizeListener {
     on_resize: Option<Closure<dyn FnMut(web_sys::Event)>>,
     resize_observer: Option<web_sys::ResizeObserver>,
     _on_observe: Option<Closure<dyn FnMut(JsValue)>>,
 }
 
+/// Calls `on_viewport` whenever the window or `container` changes size.
 pub fn install_resize_listener<F>(
     window: &web_sys::Window,
     container: web_sys::Element,
@@ -311,6 +313,7 @@ impl Drop for WindowResizeListener {
     }
 }
 
+/// The size of `container` in CSS pixels and the display's scale factor.
 pub fn browser_viewport(container: &web_sys::Element) -> Viewport {
     let window = web_sys::window();
     let scale = window

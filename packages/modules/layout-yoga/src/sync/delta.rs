@@ -4,7 +4,7 @@ use nativeview_engine::InteractionTracker;
 use nativeview_layout::{InheritedText, MAX_TREE_DEPTH};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{
-    DebugId, Interaction, Layout, Overlay, Responsive, Scroll, Typography, Visual,
+    DebugId, Layout, Overlay, Responsive, Scroll, Typography, Visual,
 };
 
 use crate::measure::{node_depth_within_limit, preserve_scroll_child_intrinsic_size};

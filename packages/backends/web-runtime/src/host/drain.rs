@@ -73,6 +73,7 @@ impl WebDirectDispatcher for SessionSyncDispatcher {
     }
 }
 
+/// Pending Rust microtasks, live wake trampolines and pending JS microtasks, for leak tests.
 #[cfg(feature = "dev")]
 pub fn debug_drain_counts() -> (usize, usize, usize) {
     let (rust_tasks, js_tasks) = debug_microtask_counts();
@@ -165,6 +166,7 @@ pub struct WebHostDrainGuard<B: WebHostDrainBackend> {
 }
 
 impl<B: WebHostDrainBackend> WebHostDrainGuard<B> {
+    /// Starts draining `backend`'s queues into `session` until the guard is dropped.
     pub fn install(backend: Rc<B>, session: Weak<RefCell<WebAppSession>>) -> Self {
         let active = Rc::new(Cell::new(true));
         let scheduled = Rc::new(Cell::new(false));
@@ -261,10 +263,12 @@ impl<B: WebHostDrainBackend> WebHostDrainGuard<B> {
         Self { backend, active }
     }
 
+    /// The backend it drains.
     pub fn backend(&self) -> &B {
         &self.backend
     }
 
+    /// Pauses (`false`) or resumes the drain without dropping what is queued.
     pub fn set_active(&self, enabled: bool) {
         self.active.set(enabled);
     }

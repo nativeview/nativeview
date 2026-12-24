@@ -29,7 +29,7 @@ use nativeview_tables::tables::{
     Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
-use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
+use skia_safe::{ClipOp, Paint, PaintCap, PaintStyle, RRect, Rect};
 
 /// Paints a crisp vector calendar glyph centered at `(cx, cy)` with size `sz`.
 fn draw_calendar_glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, sz: f32, color: Rgba) {

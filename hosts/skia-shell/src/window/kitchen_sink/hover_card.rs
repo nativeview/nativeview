@@ -12,7 +12,7 @@ use nativeview_engine::Viewport;
 use nativeview_tables::tables::{OverlayFlags, OverlayLayer};
 use nativeview_tables::TestIdExt;
 
-use super::super::{write_pixel_buffer_png, DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge};
+use super::super::{write_pixel_buffer_png, DesktopSession, RuntimeAppDesktopBridge};
 use super::e2e::{click_test_id, ensure_visible_in_viewport, pump_async_until};
 
 type Session = DesktopSession<RuntimeAppDesktopBridge<ReactiveRuntimeApp>>;

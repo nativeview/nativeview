@@ -26,10 +26,12 @@ const SNAPSHOT_DEBOUNCE_MS: i32 = 200;
 #[cfg(any(feature = "ssr", feature = "hydrate"))]
 type DebounceCallbackSlot = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 
+/// The query string of the page's address, with its `?`.
 pub fn window_search(window: &web_sys::Window) -> String {
     window.location().search().unwrap_or_default()
 }
 
+/// Whether the address asks to drop the stored state (`reset=1`).
 pub fn query_has_reset(window: &web_sys::Window) -> bool {
     #[cfg(any(feature = "ssr", feature = "hydrate"))]
     {
@@ -46,6 +48,7 @@ pub fn query_has_reset(window: &web_sys::Window) -> bool {
     }
 }
 
+/// Whether the address asks for the server-rendering demo (`ssr=1`).
 pub fn query_has_ssr_demo(window: &web_sys::Window) -> bool {
     let search = window_search(window);
     let trimmed = search.trim_start_matches('?');
@@ -55,6 +58,7 @@ pub fn query_has_ssr_demo(window: &web_sys::Window) -> bool {
     })
 }
 
+/// Whether the address names a sync server (`sync=` or `wt=`).
 pub fn query_has_sync(window: &web_sys::Window) -> bool {
     let search = window_search(window);
     let trimmed = search.trim_start_matches('?');
@@ -64,6 +68,7 @@ pub fn query_has_sync(window: &web_sys::Window) -> bool {
     })
 }
 
+/// The stored state of `app_slug`; `is_reset` deletes it instead.
 #[cfg(any(feature = "ssr", feature = "hydrate"))]
 pub fn load_persisted_state(
     app_slug: &str,
@@ -88,6 +93,7 @@ pub fn load_persisted_state(
     None
 }
 
+/// Deletes the stored state of `app_slug`.
 #[cfg(any(feature = "ssr", feature = "hydrate"))]
 pub fn clear_persisted_snapshot(app_slug: &str, schema_version: u32) {
     if let Some(mut store) = WebSnapshotStore::browser(app_slug, schema_version) {
@@ -99,6 +105,7 @@ pub fn clear_persisted_snapshot(app_slug: &str, schema_version: u32) {
 #[cfg(not(any(feature = "ssr", feature = "hydrate")))]
 pub fn clear_persisted_snapshot(_app_slug: &str, _schema_version: u32) {}
 
+/// The scrolled containers below `container`: their index in document order and vertical offset.
 #[cfg(any(feature = "ssr", feature = "hydrate"))]
 pub fn collect_scroll_offsets(container: &web_sys::Element) -> Vec<(u32, u32)> {
     let mut offsets = Vec::new();

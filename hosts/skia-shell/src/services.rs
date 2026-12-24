@@ -215,11 +215,7 @@ fn env_color_scheme_override() -> Option<ColorScheme> {
 
 impl SkiaHostServices {
     #[cfg(test)]
-    pub fn new() -> Arc<Self> { Self::with_launch_linking(None, Vec::new()) }
-
-    pub fn with_launch_linking(linking_channel: Option<String>, launch_urls: Vec<String>) -> Arc<Self> {
-        Self::with_launch_options(linking_channel, launch_urls, None)
-    }
+    pub fn new() -> Arc<Self> { Self::with_launch_options(None, Vec::new(), None) }
 
     pub fn with_launch_options(
         linking_channel: Option<String>,

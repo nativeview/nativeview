@@ -68,7 +68,6 @@ use nativeview_abi::{
     NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
 use nativeview_app::{DirectEventBus, ReactiveRuntimeApp};
-use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nativeview_desktop_menu::{
     DesktopMenuCapabilities, DesktopMenuEvent, DirectDesktopMenuClient,
     NV_MOD_DESKTOP_MENU_SERVICE_ID,
@@ -76,7 +75,6 @@ use nativeview_desktop_menu::{
 use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp, TickHookRegistrar};
 use nativeview_host_services::{FfiHostServices, HostChannelEvent, HostPushEvent};
 use nativeview_reactive::{try_use_context, LocalSignal};
-use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
     decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
     NV_MOD_SYSTEM_ENV_SERVICE_ID,

@@ -115,6 +115,7 @@ pub fn Slider(
     let snap_to_ticks_copy = snap_to_ticks.into_copy();
     let stretch_sig = LocalSignal::new(0.0f32);
     let dragging_sig = LocalSignal::new(false);
+    #[cfg(feature = "slider")]
     let has_flanking = leading.is_some() || trailing.is_some();
 
     let reset_fluid_interaction = move || {

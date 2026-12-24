@@ -29,7 +29,7 @@ use nativeview_compositor::CompositorTableSystem;
 use nativeview_date_text::{DateText, DateTextMode, StackTextBuf};
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{paint_watched_slots, FontStyle, Layout, TextAlign, TextDecoration, Typography, Visual};
+use nativeview_tables::tables::{paint_watched_slots, FontStyle, TextAlign, TextDecoration, Typography};
 
 const DEFAULT_FG_DARK: ColorRgba = ColorRgba::rgb(241, 245, 249);
 const DEFAULT_FG_LIGHT: ColorRgba = ColorRgba::rgb(15, 23, 42);

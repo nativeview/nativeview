@@ -28,7 +28,7 @@ use nativeview_tables::tables::{
     Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
-use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
+use skia_safe::{ClipOp, Paint, PaintCap, PaintStyle, RRect, Rect};
 
 /// [`SkiaTableSystem`] plugin painting standalone [`Select`] (`nv.select`) controls via Skia.
 #[derive(Debug, Default, Clone, Copy)]

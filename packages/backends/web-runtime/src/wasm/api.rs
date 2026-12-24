@@ -53,18 +53,22 @@ pub struct MountedSurface<'a> {
 }
 
 impl MountedSurface<'_> {
+    /// The surface's session.
     pub fn session(&self) -> &Rc<RefCell<WebAppSession>> {
         self.session
     }
 
+    /// The element the surface is mounted in.
     pub fn container(&self) -> &web_sys::Element {
         self.container
     }
 
+    /// The window that holds the container (a popup's own window).
     pub fn window(&self) -> &web_sys::Window {
         self.window
     }
 
+    /// Whether Frame 0 adopts server-rendered HTML.
     pub fn should_hydrate(&self) -> bool {
         self.should_hydrate
     }
@@ -94,9 +98,13 @@ pub type PreBootSessionHook = Box<dyn FnOnce(&mut WebAppSession, bool)>;
 /// Optional host-supplied lifecycle hooks injected into [`start_surface_app_with_mode`].
 #[derive(Default)]
 pub struct SurfaceRuntimeHooks {
+    /// Runs on the new session before anything holds a reference to it.
     pub on_pre_boot_session: Option<PreBootSessionHook>,
+    /// Runs before the Frame 0 boot pump.
     pub on_mounted: Option<MountHook>,
+    /// Runs after Frame 0, inside the initial session borrow.
     pub on_boot_ready: Option<BootReadyHook>,
+    /// Attaches listeners that live until the surface is unmounted.
     pub on_attach_guards: Option<AttachGuardsHook>,
 }
 
@@ -110,6 +118,7 @@ pub(crate) fn run_initial_frame_and_events(guard: &mut WebAppSession) -> Result<
         .map(|f| f.is_some())
 }
 
+/// Writes the connection state into the page's `#nv-status` element, if it has one.
 pub fn set_hud_status(state: &str, text: &str) {
     if let Some(el) = web_sys::window()
         .and_then(|w| w.document())
@@ -145,13 +154,21 @@ fn find_mount_container(
 /// Mount mode: standalone page (reads `window.location` flags) vs embedded/scoped surface
 /// (isolated from host `window.location`, keyed by caller-supplied `snapshot_key`).
 pub enum MountMode {
+    /// The app is the page.
     Standalone,
+    /// The app is one surface of a host page.
     Embedded {
+        /// Where the state is stored; `None` stores nothing.
         snapshot_key: Option<String>,
+        /// Drops a stored state before the app starts.
         reset: bool,
     },
 }
 
+/// Mounts an app in the element `mount_id` and renders its first frame.
+///
+/// # Errors
+/// A null `surface_id`, a missing mount element, or a failed first frame.
 #[allow(clippy::too_many_arguments)]
 pub fn start_surface_app_with_mode<F>(
     app_name: &'static str,

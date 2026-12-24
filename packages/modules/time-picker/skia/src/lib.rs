@@ -33,7 +33,7 @@ use nativeview_time_picker::{
     TimePicker, TimePickerEventBufExt, clamp_time, format_display_time,
     normalize_step_seconds, shows_seconds, step_time_seconds,
 };
-use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
+use skia_safe::{ClipOp, Paint, PaintCap, PaintStyle, RRect, Rect};
 
 /// Paints a crisp vector clock glyph centered at `(cx, cy)` with diameter `sz`.
 fn draw_clock_glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, sz: f32, color: Rgba) {

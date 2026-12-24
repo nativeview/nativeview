@@ -34,6 +34,7 @@ pub struct WebSurfaceController {
 }
 
 impl WebSurfaceController {
+    /// The surface's session.
     pub fn session(&self) -> &Rc<RefCell<WebAppSession>> { &self.session }
 
     /// Pumps queued DOM events synchronously on this surface; returns `true` if a frame committed.
@@ -82,15 +83,23 @@ impl WebSurfaceController {
         changed
     }
 
+    /// Saves the state when it changes; `None` when nothing is stored.
     pub fn snapshot_trigger(&self) -> Option<&SnapshotTrigger> { self.snapshot_trigger.as_ref() }
+    /// The name the app was started with.
     pub fn app_name(&self) -> String { self.app_name.to_string() }
+    /// The id of the mount element.
     pub fn mount_id(&self) -> String { self.mount_id.clone() }
+    /// The raw surface id.
     pub fn surface_id(&self) -> u32 { self.surface_id.raw() }
+    /// Live nodes in the tree.
     pub fn node_count(&self) -> usize { self.session.borrow().node_count() }
+    /// The current tree as HTML.
     #[cfg(feature = "ssr")]
     pub fn render_html(&self) -> String { self.session.borrow().render_html() }
+    /// The current tree as server-rendered HTML with its styles.
     #[cfg(feature = "ssr")]
     pub fn render_ssr_bundle(&self) -> SsrRenderResult { SsrRenderResult::from_output(self.session.borrow().render_ssr()) }
+    /// Whether Frame 0 adopted server-rendered HTML.
     pub fn is_hydrated(&self) -> bool {
         #[cfg(feature = "hydrate")]
         { self.session.borrow().backend().hydration_report().hydrated }
@@ -98,6 +107,7 @@ impl WebSurfaceController {
         { false }
     }
 
+    /// Elements whose tag differed from the tree during hydration.
     pub fn hydration_mismatch_count(&self) -> usize {
         #[cfg(feature = "hydrate")]
         {
@@ -112,6 +122,7 @@ impl WebSurfaceController {
         { 0 }
     }
 
+    /// Those elements as `node:expected->actual`, separated by spaces.
     pub fn hydration_mismatch_details(&self) -> String {
         #[cfg(feature = "hydrate")]
         {
@@ -129,6 +140,7 @@ impl WebSurfaceController {
         { String::new() }
     }
 
+    /// Server-rendered elements hydration kept.
     pub fn hydration_adopted_count(&self) -> usize {
         #[cfg(feature = "hydrate")]
         {
@@ -142,6 +154,7 @@ impl WebSurfaceController {
         { 0 }
     }
 
+    /// Server-rendered elements hydration replaced.
     pub fn hydration_replaced_count(&self) -> usize {
         #[cfg(feature = "hydrate")]
         {
@@ -155,6 +168,7 @@ impl WebSurfaceController {
         { 0 }
     }
 
+    /// CSS rules hydration took over from the page.
     pub fn hydration_seeded_rules(&self) -> usize {
         #[cfg(feature = "hydrate")]
         {
@@ -168,10 +182,12 @@ impl WebSurfaceController {
         { 0 }
     }
 
+    /// CSS rules the surface holds.
     pub fn stylesheet_rule_count(&self) -> usize {
         self.session.borrow().backend().stylesheet_rule_count()
     }
 
+    /// Events from before hydration that were delivered after it.
     pub fn hydration_replayed_events(&self) -> usize {
         #[cfg(feature = "hydrate")]
         {
@@ -185,6 +201,7 @@ impl WebSurfaceController {
         { 0 }
     }
 
+    /// Form controls the user had changed before hydration, whose value was kept.
     pub fn hydration_reconciled_dirty_controls(&self) -> usize {
         #[cfg(feature = "hydrate")]
         {
@@ -198,16 +215,19 @@ impl WebSurfaceController {
         { 0 }
     }
 
+    /// Whether the app started from a stored state.
     pub fn restored_from_snapshot(&self) -> bool {
         self.restored_from_snapshot
     }
 
+    /// Stores the state at once; `false` when nothing is stored for this surface.
     pub fn save_snapshot_now(&self) -> bool {
         self.snapshot_trigger
             .as_ref()
             .is_some_and(|t| t.flush_now(true))
     }
 
+    /// Deletes the stored state.
     pub fn clear_snapshot(&self) {
         if let Some(t) = self.snapshot_trigger.as_ref() {
             t.clear();
@@ -251,6 +271,7 @@ impl WebSurfaceController {
         self.session.borrow().backend().layout_observer_count()
     }
 
+    /// Lays out for a new size in CSS pixels; returns whether a frame was rendered.
     pub fn dispatch_viewport_resize(&self, width: f32, height: f32) -> Result<bool, JsValue> {
         let scale_factor = web_sys::window()
             .map(|w| w.device_pixel_ratio() as f32)
@@ -267,6 +288,7 @@ impl WebSurfaceController {
             .map_err(|e| JsValue::from_str(&format!("viewport resize failed: {e}")))
     }
 
+    /// Delivers a key press; returns whether a frame was rendered.
     pub fn dispatch_keydown(&self, key: &str, meta: bool, ctrl: bool) -> Result<bool, JsValue> {
         let changed = self
             .session
@@ -280,6 +302,7 @@ impl WebSurfaceController {
         Ok(changed)
     }
 
+    /// Stops frames and events, or resumes them and samples the environment again.
     pub fn set_suspended(&self, paused: bool) {
         let was = self.suspended.replace(paused);
         if let Ok(mut guard) = self.session.try_borrow_mut() {
@@ -298,6 +321,7 @@ impl WebSurfaceController {
         }
     }
 
+    /// Ends the app and empties its mount element.
     pub fn unmount(&self) {
         if let Some(shell) = remove_active_shell_if_generation(self.surface_id, self.generation) {
             teardown_active_shell(shell, true);

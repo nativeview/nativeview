@@ -7,7 +7,7 @@ use std::fmt;
 use nativeview_abi::NvModStatus;
 
 use crate::contract::validate_share_payload_if_unchecked;
-use crate::spec::{ShareAsyncBackend, ShareBackend, ShareOutcome, SharePayload, ShareResult};
+use crate::spec::{ShareAsyncBackend, ShareBackend, SharePayload, ShareResult};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;

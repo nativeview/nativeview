@@ -165,6 +165,7 @@ pub(crate) fn slider_ticks_layer(
     tick_count: CopyProp<u16>,
     range: CopyProp<SliderRange>,
     current: CopyProp<f64>,
+    #[cfg_attr(not(feature = "slider"), expect(unused_variables, reason = "the fill span is a `slider` policy"))]
     neutral: CopyProp<Option<f64>>,
     orientation: CopyProp<Orientation>,
     direction: CopyProp<Option<LayoutDirection>>,

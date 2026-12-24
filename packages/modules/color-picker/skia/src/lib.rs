@@ -31,7 +31,7 @@ use nativeview_tables::tables::{
     Interaction, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
-use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
+use skia_safe::{ClipOp, Paint, PaintStyle, RRect, Rect};
 
 /// Minimum node width in logical px required to paint the inline hex readout alongside the swatch.
 pub const HEX_LABEL_MIN_WIDTH_PX: f32 = 100.0;

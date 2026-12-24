@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::SurfaceId;
-use nativeview_backend_web::WebBackend;
 use nativeview_backend_web_runtime::{
     start_surface_app_with_mode, MountMode, ReactiveWebApp, SurfaceRuntimeHooks, WebAppSession,
     WebSurfaceController,
@@ -16,7 +15,6 @@ use nativeview_devtools::{
     SharedTransport,
 };
 use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse};
-use nativeview_engine::Viewport;
 use nativeview_inspector_web::InspectorFlags;
 use wasm_bindgen::prelude::*;
 

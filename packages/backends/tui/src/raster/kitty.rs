@@ -165,7 +165,7 @@ pub(crate) fn write_kitty_upload(
     id: RasterId,
     cols: u16,
     rows: u16,
-    transport: KittyTransport,
+    #[cfg_attr(not(unix), expect(unused_variables, reason = "shared memory is a Unix transport"))] transport: KittyTransport,
     tmux_passthrough: bool,
     scratch: &mut KittyScratch,
     #[cfg(unix)] pending_shm: &mut Vec<ShmName>,

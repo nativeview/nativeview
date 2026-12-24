@@ -13,24 +13,23 @@ use nativeview_abi::{
 use nativeview_tables::tables::register_core_tables;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
 use nativeview_clipboard::{ClipboardService, DirectClipboardClient, MemoryClipboard};
 use nativeview_desktop_menu::{
-    DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuService, DirectDesktopMenuClient,
+    DesktopMenuCapabilities, DesktopMenuService, DirectDesktopMenuClient,
     MemoryDesktopMenu, MenuBuilder, MenuItemPatch,
 };
 use nativeview_engine::{Viewport, WakeBridge};
 use nativeview_filesystem::{
-    DirectFilesystemClient, FilesystemBackend, FilesystemService, MemoryFilesystem,
+    DirectFilesystemClient, FilesystemService, MemoryFilesystem,
     StandardPathKind,
 };
 use nativeview_haptics::{
-    DirectHapticsClient, HapticsBackend, HapticsService, ImpactStyle, MemoryHaptics,
+    DirectHapticsClient, HapticsService, ImpactStyle, MemoryHaptics,
     NotificationHaptic,
 };
 use nativeview_notifications::{
     DirectNotificationsClient, MemoryNotifications, NotificationAction, NotificationEventKind,
-    NotificationPermission, NotificationRequest, NotificationUrgency, NotificationsBackend,
+    NotificationPermission, NotificationRequest, NotificationUrgency,
     NotificationsService,
 };
 use nativeview_host_services::{
@@ -40,13 +39,11 @@ use nativeview_interop::{
     NvChannelBus, SurfacePresentation, WindowCommand, WindowDescriptor, WindowError,
     WindowLifecycleEvent, WindowLifecycleState, WindowRect,
 };
-use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
 use nativeview_linking::{DirectLinkingClient, LinkingService, MemoryLinking};
 use nv_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
 use nativeview_secure_store::{
-    DirectSecureStoreClient, MemorySecureStore, SecureStoreBackend, SecureStoreService,
+    DirectSecureStoreClient, MemorySecureStore, SecureStoreService,
 };
-use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
     ColorScheme, ContrastLevel, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv,
     SystemEnvBridge, SystemEnvService, TextDirection, ThemeSnapshot,

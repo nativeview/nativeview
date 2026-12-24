@@ -10,7 +10,6 @@
 use std::sync::Arc;
 
 use nativeview_abi::{LocalAsyncTable, SurfaceId, SurfaceToken};
-use nativeview_app_scene::spec::AppSceneBackend as DirectAppSceneOps;
 use nativeview_app_scene::{
     AppPresence, AppSceneCommand, DirectAppSceneClient, FlyoutAnchorKind, FlyoutChrome,
     FlyoutEdge, FlyoutSizing, ScreenRect, Size2f, SurfaceMaterial, SurfaceOpenSpec, SurfaceRole,

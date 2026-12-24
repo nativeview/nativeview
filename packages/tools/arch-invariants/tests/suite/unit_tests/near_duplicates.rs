@@ -3,7 +3,7 @@
 
 use nativeview_arch_invariants::dup_functions::{
     evaluate_near_duplicates, find_near_duplicate_pairs, find_near_duplicates, near::{NearDupTable, NEAR_DUP_TABLES},
-    near_records, Family, NearDuplicatePair, NEAR_DUP_MIN_TOKENS,
+    near_records, Family, NearDuplicatePair,
 };
 use nativeview_arch_invariants::source_lexer::Lang;
 

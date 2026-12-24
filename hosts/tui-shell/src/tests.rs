@@ -12,14 +12,14 @@ use nativeview_backend_tui::{
 };
 use nativeview_clipboard::osc52::{extract_query_target, target_matches};
 use nativeview_clipboard::{
-    ClipboardBackend, ClipboardService, DirectClipboardClient, Osc52Clipboard, Osc52Passthrough,
+    ClipboardService, DirectClipboardClient, Osc52Clipboard, Osc52Passthrough,
     Osc52Target, Osc52Transport,
 };
 use nativeview_engine::{LayoutRect, TextExchange};
 use nativeview_layout::TextMeasurer;
 use nativeview_store::{NodeStore, NvTable, TableSlot};
 use nativeview_system_env::{
-    decode_system_env_theme_changed, DirectSystemEnvClient, SystemEnvBackend, ThemeSnapshot,
+    decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot,
     EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 use nativeview_tables::tables::Interaction;

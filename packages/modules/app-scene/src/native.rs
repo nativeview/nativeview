@@ -5,7 +5,7 @@
 //!   `NV_APP_SCENE_APPLE_RUST_BUILD=1`).
 //! - **Other targets**: honest portable fallback until their Slice 3/4/5 OS cores land.
 
-use nativeview_abi::{NvDirectEventSink, SurfaceToken};
+use nativeview_abi::NvDirectEventSink;
 
 use crate::AppSceneCapabilities;
 

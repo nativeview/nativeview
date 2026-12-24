@@ -9,7 +9,6 @@ use nativeview_abi::NvModStatus;
     target_os = "linux",
     target_os = "windows"
 ))]
-use crate::spec::NotificationPermission;
 use crate::spec::{
     ForegroundPresentation, NotificationsCapabilities, PendingNotificationInfo, PushRegisterConfig,
     PushRegistration,

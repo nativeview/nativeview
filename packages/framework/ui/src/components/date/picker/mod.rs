@@ -30,7 +30,9 @@ pub use crate::components::date_picker_state::{
     DateSegment, DateSegmentInput, DateSegmentOrder, DisabledDatePredicate, HourCycle,
     RangeEndpoint, SegmentKeyOutcome, TimeOfDay,
 };
-use crate::components::inputs::field_text::{field_base_id, field_root, FieldText};
+use crate::components::inputs::field_text::{field_base_id, FieldText};
+#[cfg(feature = "date-picker")]
+use crate::components::inputs::field_text::field_root;
 use crate::components::interactive::InteractionProps;
 use crate::positioning::{PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{merge_slot_and_class, DatePickerSlots};
@@ -84,6 +86,7 @@ pub fn DatePicker(
     let presentation = presentation.into_copy();
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
+    #[cfg(feature = "date-picker")]
     let has_disabled_dates = disabled_dates.is_some();
 
     let no_a11y_label = CopyProp::from_static(None);

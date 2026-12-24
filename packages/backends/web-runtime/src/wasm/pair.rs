@@ -16,7 +16,9 @@ use crate::wasm_api::{nv_extract_binary_message, set_hud_status};
 use crate::wasm_hotreload::close_socket_quiet;
 use crate::wasm_wake::{browser_viewport, install_resize_listener, WindowResizeListener};
 
+/// Registers the table systems of the modules a paired app uses.
 pub type PairSystemsRegistrar = fn(&mut WebBackend);
+/// Registers the tables of the modules a paired app uses.
 pub type PairTablesRegistrar = fn();
 
 thread_local! {
@@ -84,6 +86,7 @@ pub struct PairedWebHost {
 }
 
 impl PairedWebHost {
+    /// Mounts a paired surface without a socket; the caller carries the messages.
     pub fn create_paired(
         mount_id: &str,
         token: &str,
@@ -93,6 +96,7 @@ impl PairedWebHost {
         Self::mount_internal(mount_id, token, None, register_systems, register_tables)
     }
 
+    /// Mounts a paired surface and connects it to the WebSocket at `url`.
     pub fn connect_pair_ws(
         mount_id: &str,
         url: &str,
@@ -103,15 +107,18 @@ impl PairedWebHost {
         Self::mount_internal(mount_id, token, Some(url), register_systems, register_tables)
     }
 
+    /// Sends through `socket` from now on.
     pub fn attach_pair_socket(&self, socket: web_sys::WebSocket) {
         socket.set_binary_type(web_sys::BinaryType::Arraybuffer);
         *self.socket.borrow_mut() = Some(socket);
     }
 
+    /// The message that opens a session.
     pub fn build_pair_hello(&self) -> Vec<u8> {
         self.session.borrow_mut().build_hello()
     }
 
+    /// Applies a message from the app and returns the reply.
     pub fn on_pair_binary_message(&self, raw: &[u8]) -> Result<Vec<u8>, JsValue> {
         let mut guard = self.session.borrow_mut();
         let reply = guard
@@ -121,10 +128,12 @@ impl PairedWebHost {
         Ok(reply)
     }
 
+    /// The next queued message to the app.
     pub fn take_outbound_message(&self) -> Option<Vec<u8>> {
         self.session.borrow_mut().take_outbound_message()
     }
 
+    /// The DOM events since the last call as one message.
     pub fn flush_dom_events(&self) -> Result<Option<Vec<u8>>, JsValue> {
         self.session
             .borrow_mut()
@@ -132,6 +141,7 @@ impl PairedWebHost {
             .map_err(|e| JsValue::from_str(&e))
     }
 
+    /// Reports a new size in CSS pixels to the app; returns the message it sent.
     pub fn dispatch_viewport_resize(
         &self,
         width: f32,
@@ -156,6 +166,7 @@ impl PairedWebHost {
         Ok(pkt)
     }
 
+    /// Reports a key press to the app; returns the message it sent.
     pub fn dispatch_keydown(
         &self,
         key: &str,
@@ -173,26 +184,32 @@ impl PairedWebHost {
         Ok(pkt)
     }
 
+    /// Whether the app has answered the opening message.
     pub fn is_connected(&self) -> bool {
         self.session.borrow().is_connected()
     }
 
+    /// The id the app gave the session.
     pub fn session_id(&self) -> u32 {
         self.session.borrow().session_id()
     }
 
+    /// Frames applied so far.
     pub fn frames_received(&self) -> u64 {
         self.session.borrow().frames_received()
     }
 
+    /// Live nodes in the tree.
     pub fn node_count(&self) -> usize {
         self.session.borrow().node_count()
     }
 
+    /// The current tree as HTML.
     pub fn render_html(&self) -> String {
         self.session.borrow().render_html()
     }
 
+    /// Says goodbye to the app and closes the socket.
     pub fn disconnect(&self) {
         if let (Some(bye), Some(ws)) = (
             self.session.borrow_mut().build_bye(),
