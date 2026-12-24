@@ -49,12 +49,38 @@ pub fn open_debt(idx: &RepoIndex, policies: &[&Policy]) -> Vec<Debt> {
     ]
 }
 
-/// The rules with more findings in `now` than in `base`, as `(rule, before, after)`.
-pub fn growth(base: &[Debt], now: &[Debt]) -> Vec<(&'static str, usize, usize)> {
-    let before: BTreeMap<_, _> = base.iter().map(|d| (d.rule, d.findings.len())).collect();
+/// A rule with more findings than the base checkout has.
+pub struct Growth<'a> {
+    pub rule: &'static str,
+    pub before: usize,
+    pub after: usize,
+    /// The findings the base does not have. The same code on another line of a file is not new.
+    pub new: Vec<&'a Violation>,
+}
+
+/// The rules with more findings in `now` than in `base`.
+pub fn growth<'a>(base: &[Debt], now: &'a [Debt]) -> Vec<Growth<'a>> {
     now.iter()
-        .map(|d| (d.rule, before.get(d.rule).copied().unwrap_or(0), d.findings.len()))
-        .filter(|(_, before, after)| after > before)
+        .filter_map(|debt| {
+            let known = base.iter().find(|b| b.rule == debt.rule).map_or(&[][..], |b| &b.findings);
+            if debt.findings.len() <= known.len() {
+                return None;
+            }
+            let mut left: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+            for finding in known {
+                *left.entry((&finding.path, &finding.snippet)).or_default() += 1;
+            }
+            let new = debt.findings.iter().filter(|finding| {
+                match left.get_mut(&(finding.path.as_str(), finding.snippet.as_str())) {
+                    Some(n) if *n > 0 => {
+                        *n -= 1;
+                        false
+                    }
+                    _ => true,
+                }
+            });
+            Some(Growth { rule: debt.rule, before: known.len(), after: debt.findings.len(), new: new.collect() })
+        })
         .collect()
 }
 
@@ -139,8 +165,22 @@ mod tests {
     fn only_growth_is_reported() {
         let base = [debt("a", &["x", "y"]), debt("b", &["x"]), debt("c", &["x"])];
         let now = [debt("a", &["x"]), debt("b", &["z"]), debt("c", &["x", "y"]), debt("new", &["x"])];
-        assert_eq!(growth(&base, &now), [("c", 1, 2), ("new", 0, 1)]);
+        let grown: Vec<_> = growth(&base, &now).iter().map(|g| (g.rule, g.before, g.after)).collect();
+        assert_eq!(grown, [("c", 1, 2), ("new", 0, 1)]);
         assert!(growth(&base, &base).is_empty());
+    }
+
+    #[test]
+    fn growth_names_the_findings_the_base_does_not_have() {
+        let findings = |list: &[(&str, usize, &str)]| {
+            let findings = list.iter().map(|&(path, line, code)| Violation::new(path, line, code, "")).collect();
+            [Debt { rule: "a", test: "", findings }]
+        };
+        let base = findings(&[("x", 1, "one"), ("x", 2, "gone")]);
+        let now = findings(&[("x", 7, "one"), ("x", 8, "one"), ("y", 1, "one")]);
+        let grown = growth(&base, &now);
+        let new: Vec<_> = grown[0].new.iter().map(|v| (v.path.as_str(), v.line)).collect();
+        assert_eq!(new, [("x", 8), ("y", 1)]);
     }
 
     #[test]

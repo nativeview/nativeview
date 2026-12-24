@@ -19,9 +19,12 @@ fn main() -> ExitCode {
             top_files(&debt.findings, 3).iter().map(|(file, n)| format!("`{file}` ({n})")).collect();
         println!("| `{}` | {before} | {} | {} |", debt.rule, debt.findings.len(), files.join(", "));
     }
-    let grown = base.map(|base| growth(&base, &now)).unwrap_or_default();
-    for (rule, before, after) in &grown {
-        println!("\nerror: [INV:{rule}] grew from {before} to {after} findings");
+    let grown = base.as_ref().map(|base| growth(base, &now)).unwrap_or_default();
+    for g in &grown {
+        println!("\nerror: [INV:{}] grew from {} to {} findings. Not in the base:\n", g.rule, g.before, g.after);
+        for v in &g.new {
+            println!("- `{}:{}`: {}", v.path, v.line, v.reason);
+        }
     }
     if grown.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
