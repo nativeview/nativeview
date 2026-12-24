@@ -438,14 +438,23 @@ module_sdk_run_java() {
         for f in "$kt_dir"/*.generated.kt; do
           [ -f "$f" ] && kt_srcs+=("$f")
         done
+        # Generated policy constants the example may import: plain Java, without Android types.
+        local policy_out="$BUILD_ROOT/module-kotlin-ex/$cap-policy" policies=()
+        mkdir -p "$policy_out"
+        while IFS= read -r -d '' f; do policies+=("$f"); done \
+          < <(find "$MODULE_SDK_ROOT/$cap_rel/android/src/main/java" -path '*/generated/*Policy.java' -print0 2>/dev/null)
+        if [ "${#policies[@]}" -gt 0 ]; then
+          javac --release 11 -Xlint:all -Werror -cp "$host_out" -d "$policy_out" "${policies[@]}" || return 1
+        fi
+        local cp="$host_out:$coroutines_jar:$policy_out"
         local jar="$BUILD_ROOT/module-kotlin-ex/$cap.jar"
         mkdir -p "$(dirname "$jar")"
         local pkg main_cls
         pkg="$(sed -nE 's/^package[[:space:]]+([A-Za-z0-9_.]+).*/\1/p' "$ex" | head -n 1)"
         main_cls="${pkg:+${pkg}.}MainKt"
         echo "[module-sdk:java] example $cap ($main_cls)"
-        kotlinc -cp "$host_out:$coroutines_jar" -include-runtime -d "$jar" "${kt_srcs[@]}" || return 1
-        java -cp "$host_out:$coroutines_jar:$jar" "$main_cls" || return 1
+        kotlinc -cp "$cp" -include-runtime -d "$jar" "${kt_srcs[@]}" || return 1
+        java -cp "$cp:$jar" "$main_cls" || return 1
       done
     fi
   fi
