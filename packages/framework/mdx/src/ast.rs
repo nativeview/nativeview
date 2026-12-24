@@ -2,8 +2,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use nativeview_abi::ReprEnum;
-
 use crate::highlight::HighlightedCode;
 use crate::nav::{NavTree, PrevNext};
 use crate::search::SearchIndex;
@@ -137,7 +135,7 @@ pub struct TocHeading {
 
 /// Column alignment in a GFM table.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum MdxTableAlign {
     /// No explicit alignment marker.
     None = 0,
@@ -200,7 +198,7 @@ pub struct ListItem {
 
 /// Semantic kind of a `:::callout` directive.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum CalloutKind {
     /// Helpful tip or best practice.
     Tip = 0,

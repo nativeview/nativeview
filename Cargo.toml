@@ -484,6 +484,10 @@ nativeview-island-web = { path = "packages/modules/island/web" }
 nativeview-layout-yoga = { path = "packages/modules/layout-yoga" }
 nativeview-linking = { version = "=0.1.0", path = "packages/modules/linking" }
 nativeview-linking-web = { version = "=0.1.0", path = "packages/modules/linking/web" }
+nativeview-lottie = { path = "packages/modules/lottie" }
+nativeview-lottie-skia = { path = "packages/modules/lottie/skia" }
+nativeview-lottie-tui = { path = "packages/modules/lottie/tui" }
+nativeview-lottie-web = { path = "packages/modules/lottie/web" }
 nativeview-media-fit = { version = "=0.1.0", path = "packages/modules/media-fit" }
 nativeview-media-picker = { version = "=0.1.0", path = "packages/modules/media-picker" }
 nativeview-motion = { version = "=0.1.0", path = "packages/modules/motion" }
@@ -493,10 +497,6 @@ nativeview-native-component-web = { version = "=0.1.0", path = "packages/modules
 nativeview-notifications = { version = "=0.1.0", path = "packages/modules/notifications" }
 nativeview-paint-effects = { version = "=0.1.0", path = "packages/modules/paint-effects" }
 nativeview-paint-effects-web = { version = "=0.1.0", path = "packages/modules/paint-effects/web" }
-nativeview-lottie = { path = "packages/modules/lottie" }
-nativeview-lottie-skia = { path = "packages/modules/lottie/skia" }
-nativeview-lottie-tui = { path = "packages/modules/lottie/tui" }
-nativeview-lottie-web = { path = "packages/modules/lottie/web" }
 nativeview-particles = { path = "packages/modules/particles" }
 nativeview-particles-skia = { path = "packages/modules/particles/skia" }
 nativeview-particles-tui = { path = "packages/modules/particles/tui" }

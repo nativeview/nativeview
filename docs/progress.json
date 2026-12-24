@@ -349,21 +349,21 @@
         ]
       },
       {
-        "id": "watchos",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Module-free SwiftUI backend for watchOS 9+: Swift paints the zero-copy NvSceneView that libnv_runtime owns (layout, scroll, hit testing, pairing) through NativeViewHost.SceneReader into a Canvas, with opt-in NvSwiftUIPaintComponent leaves, NvSurfaceRepresentable, and NvSurfaceController on top of packages/core/host-swift. iOS, iPadOS, macOS, tvOS, and visionOS use packages/backends/apple.",
-        "gaps": [
-          "No benchmark suite and no automated live watchOS UI rendering harness."
-        ]
-      },
-      {
         "id": "tui",
         "level": "L1",
         "disposition": "keep-and-harden",
         "summary": "Terminal cell-grid rendering backend (TuiBackend) over LaidOutScene and CompositorScene with Copy double-buffered CellBuffer, CellReplaySink, CellTextMeasurer, TuiTableRegistry/TuiPainter extension point, PixelPresenter (Kitty U=1 placeholders, iTerm2 OSC 1337, feature-gated Sixel, Unicode blocks), ANSI truecolor/256/16 AnsiFlusher, OSC 11 + DEC mode 2031 theme detection, Host::Tui conformance runner, and terminal input/lifecycle support across all 23 TUI module leaves (locked by [INV:tui-leaf-parity]).",
         "gaps": [
           "Full interactive Windows ConPTY verification, live Kitty/WezTerm visual screenshots, and user-facing TUI docs remain in progress (M6)."
+        ]
+      },
+      {
+        "id": "watchos",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Module-free SwiftUI backend for watchOS 9+: Swift paints the zero-copy NvSceneView that libnv_runtime owns (layout, scroll, hit testing, pairing) through NativeViewHost.SceneReader into a Canvas, with opt-in NvSwiftUIPaintComponent leaves, NvSurfaceRepresentable, and NvSurfaceController on top of packages/core/host-swift. iOS, iPadOS, macOS, tvOS, and visionOS use packages/backends/apple.",
+        "gaps": [
+          "No benchmark suite and no automated live watchOS UI rendering harness."
         ]
       },
       {

@@ -133,10 +133,7 @@ int32_t nv_linking_win_can_open_url(
     return NV_LINKING_WIN_INVALID_ARG;
   }
   const uint8_t* valid = url + start;
-  if (!nv_linking_win_is_safe_open_url(valid, len)) {
-    *out_can = 0u;
-    return NV_LINKING_WIN_OK;
-  }
+  if (!nv_linking_win_is_safe_open_url(valid, len)) return NV_LINKING_WIN_OK;
 #if defined(_WIN32)
   wchar_t* wscheme = nv_win_utf8_to_wide_nul(valid, colon);
   if (wscheme == NULL) return NV_LINKING_WIN_OK;

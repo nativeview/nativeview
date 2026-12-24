@@ -506,16 +506,14 @@ pub enum ConditionalTier {
 /// sizes a query depends on exist, so such a switch could not be honored natively; Web drops the
 /// same declarations (one static rule, identical on every backend).
 pub fn container_display_allowed(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> bool {
-    use crate::tables::{Display, Layout, Responsive, StyleRules};
+    use crate::tables::{Display, Layout};
     if store
         .try_row::<Layout>(id)
         .is_some_and(|l| l.display() == Display::Contents)
     {
         return false;
     }
-    !store
-        .try_row::<Responsive>(id)
-        .and_then(|r| store.resource::<StyleRules>(r.style_rules()))
+    !crate::interaction::style_rules_of(store, id)
         .is_some_and(|rules| {
             rules.iter().any(|rv| {
                 !rv.predicate.has_containers()
