@@ -24,6 +24,9 @@ struct State {
     host: Option<Element>,
     /// Where the selection belongs.
     selection: Option<(Node, u32, Node, u32)>,
+    /// Whether anything was taken back. The browser then puts the caret where it belongs after its
+    /// own change, as the last thing it does.
+    undone: bool,
     observer: Option<MutationObserver>,
     task_end: Option<js_sys::Function>,
 }
@@ -96,6 +99,9 @@ impl Guard {
     pub(crate) fn disarm(&self) {
         self.take_back();
         let mut state = self.state();
+        if std::mem::take(&mut state.undone) {
+            state.select();
+        }
         state.host = None;
         state.selection = None;
         if let Some(observer) = &state.observer {
@@ -112,9 +118,16 @@ impl Guard {
         }
         // Not to be undone in turn.
         let _ = self.records();
-        let state = self.state();
-        let selection = state.host.as_ref().and_then(selection_of);
-        if let Some((s, (anchor, at, focus, to))) = selection.zip(state.selection.as_ref()) {
+        let mut state = self.state();
+        state.undone = true;
+        state.select();
+    }
+}
+
+impl State {
+    fn select(&self) {
+        let selection = self.host.as_ref().and_then(selection_of);
+        if let Some((s, (anchor, at, focus, to))) = selection.zip(self.selection.as_ref()) {
             let _ = s.set_base_and_extent(anchor, *at, focus, *to);
         }
     }

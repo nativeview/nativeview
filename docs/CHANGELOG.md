@@ -21,7 +21,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **`TextRegion` (`packages/modules/text-input/`)** on a container reads the fields inside as one text. A selection goes over several of them, by mouse, touch, and keys, and arrows cross from one to the next. Typing in one field stays a `Change` of it; Enter, a deletion over fields, undo, copy, cut, and paste arrive at the container as a `RegionCommand`.
 - **An input method over several fields** starts in the first: the app deletes the selection before the browser composes, which would otherwise merge elements of the renderer.
-- **What a browser does after an event was canceled is taken back (`web/src/rich/guard.rs`)**: Chrome on Android calls the deletion a keyboard asks for cancelable and makes it anyway. Backspace in the middle of a word took two letters.
+- **What a browser does after an event was canceled is taken back (`web/src/rich/guard.rs`)**: Chrome on Android calls the deletion a keyboard asks for cancelable and makes it anyway. Backspace in the middle of a word took two letters. The caret is put back as well.
 - **Enter in a formatted field of one line** wrote a space when the app listened for no `Submit`.
 - **A web system can bring others along** (`WebTableSystem::register_companions`), for tables that only work together.
 - **Closing a surface** no longer leaves an observer behind that called into freed code.

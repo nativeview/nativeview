@@ -150,6 +150,8 @@ async fn a_canceled_deletion_the_browser_makes_anyway_is_taken_back() {
     init.set_bubbles(true);
     init.set_input_type("deleteContentBackward");
     page.fire(&InputEvent::new_with_event_init_dict("input", &init).expect("event"));
+    // At last it puts the caret where its own deletion would have left it.
+    page.select(2, 2);
     tick().await;
     assert_eq!((page.text(), page.bold()), ("ab c ef".into(), "c".into()));
     assert_eq!(page.changes(), [("ab c ef".to_owned(), Some((4, 4)))]);
