@@ -310,6 +310,8 @@ homepage = "https://nativeview.github.io/nativeview"
 unsafe_op_in_unsafe_fn = "deny"
 # Set by `nativeview_web_pack::js_codegen` when `rustc_codegen_js` compiles the crate to JavaScript.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(nv_js_codegen)"] }
+# The linker of MSVC reports each library it creates; what goes wrong is an error, not a message.
+linker_messages = "allow"
 
 [workspace.lints.cargo]
 # The table lists every crate of the workspace, also one no other crate uses yet.
