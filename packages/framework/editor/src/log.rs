@@ -4,6 +4,7 @@
 //! same entries have the same blocks, whatever the order of arrival.
 
 use minicbor::{Decode, Encode};
+use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{OpId, PeerId};
 use nativeview_sync::{CborSync, StateKey, SyncDoc, SyncValue};
 
@@ -41,27 +42,105 @@ pub struct SegmentId {
     /// Key of the text.
     #[n(0)]
     pub text: u64,
-    /// The separator, or `None` for the start of the text.
+    /// The separator, or `None` for the start of the text. With `cut`, the entry that replaced a
+    /// passage.
     #[n(1)]
     pub separator: Option<Id>,
+    /// 0, or for the stretch `n` of a replaced passage: `2n + 1` is the stretch, `2n + 2` what
+    /// follows it.
+    #[n(2)]
+    pub cut: u32,
 }
 
 impl SegmentId {
+    /// The segment at the start of a text.
+    pub const fn start(text: u64) -> Self {
+        Self {
+            text,
+            separator: None,
+            cut: 0,
+        }
+    }
+
     /// Key of the text this segment is in.
     pub const fn text_key(&self) -> StateKey {
         StateKey(self.text)
     }
 }
 
-/// A place behind a character, or at the start of a text.
+/// A place behind a character, or at the start of a segment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Encode, Decode)]
 pub struct Behind {
+    /// The segment. A character in its text finds its way without it.
+    #[n(0)]
+    pub segment: SegmentId,
+    /// The character, or `None` for the start of the segment.
+    #[n(1)]
+    pub char: Option<Id>,
+}
+
+/// Characters or operations of one author with consecutive numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Encode, Decode)]
+pub struct Ids {
+    /// The first one.
+    #[n(0)]
+    pub first: Id,
+    /// How many.
+    #[n(1)]
+    pub len: u32,
+}
+
+impl From<IdSpan> for Ids {
+    fn from(span: IdSpan) -> Self {
+        Self {
+            first: span.id.into(),
+            len: span.len,
+        }
+    }
+}
+
+impl From<Ids> for IdSpan {
+    fn from(ids: Ids) -> Self {
+        Self::new(ids.first.into(), ids.len)
+    }
+}
+
+/// Where a stretch of a passage begins or ends. What somebody types there without knowing that the
+/// passage is replaced belongs to the passage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Encode, Decode)]
+pub enum Edge {
+    /// Right next to a character outside.
+    #[n(0)]
+    Char(#[n(0)] Id),
+    /// Where a segment begins.
+    #[n(1)]
+    Segment(#[n(0)] SegmentId),
+    /// The end of the text.
+    #[n(2)]
+    End,
+}
+
+/// Part of a passage that lies in one text.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct Stretch {
     /// Key of the text.
     #[n(0)]
     pub text: u64,
-    /// The character.
+    /// Where it begins.
     #[n(1)]
-    pub char: Option<Id>,
+    pub from: Edge,
+    /// Where it ends.
+    #[n(2)]
+    pub to: Edge,
+    /// The characters that were visible when somebody read it.
+    #[n(3)]
+    pub chars: Vec<Ids>,
+}
+
+impl Stretch {
+    pub(crate) fn chars(&self) -> Vec<IdSpan> {
+        self.chars.iter().map(|&ids| ids.into()).collect()
+    }
 }
 
 /// A place between blocks: behind what stands at a slot.
@@ -171,6 +250,36 @@ pub enum Change {
         #[n(2)]
         value: Option<String>,
     },
+    /// A passage is replaced by a text of its own, which the entry's id names. If somebody changed
+    /// or replaced the passage without knowing this, all versions stand side by side.
+    #[n(9)]
+    Replace {
+        /// The passage, in the order it is read.
+        #[n(0)]
+        stretches: Vec<Stretch>,
+        /// The operations that delete it. Any other delete in it is somebody else's change.
+        #[n(1)]
+        deletes: Vec<Ids>,
+    },
+    /// Puts a [`Self::Replace`] into effect, again or as somebody else's decision. It is in effect
+    /// while one entry that says so has not been withdrawn, so two people who do the same get it
+    /// once.
+    #[n(10)]
+    Accept {
+        /// The entry.
+        #[n(0)]
+        entry: Id,
+        /// The delete operations on the passage its author knew.
+        #[n(1)]
+        deletes: Vec<Ids>,
+    },
+    /// Withdraws entries that put a replacement into effect.
+    #[n(11)]
+    Withdraw {
+        /// [`Self::Replace`] and [`Self::Accept`] entries.
+        #[n(0)]
+        voices: Vec<Id>,
+    },
 }
 
 /// What a later entry about the same thing replaces.
@@ -187,7 +296,10 @@ impl Change {
     /// The segment it is about, unless it creates one.
     pub(crate) fn segment(&self) -> Option<SegmentId> {
         match self {
-            Self::New { .. } => None,
+            Self::New { .. }
+            | Self::Replace { .. }
+            | Self::Accept { .. }
+            | Self::Withdraw { .. } => None,
             Self::Put { segment, .. }
             | Self::Return { segment, .. }
             | Self::Join { segment, .. }
@@ -199,16 +311,17 @@ impl Change {
         }
     }
 
-    /// What this entry decides. `own` is the segment a [`Self::New`] creates.
-    pub(crate) fn aspect(&self, own: SegmentId) -> Aspect {
-        match self {
+    /// What this entry decides about a block. `own` is the segment a [`Self::New`] creates.
+    pub(crate) fn aspect(&self, own: SegmentId) -> Option<Aspect> {
+        Some(match self {
+            Self::Replace { .. } | Self::Accept { .. } | Self::Withdraw { .. } => return None,
             Self::New { .. } => Aspect::Hidden(own),
             Self::Put { segment, .. } | Self::Return { segment, .. } => Aspect::Slot(*segment),
             Self::Join { segment, .. } | Self::Part { segment } => Aspect::Joined(*segment),
             Self::Hide { segment, .. } | Self::Show { segment } => Aspect::Hidden(*segment),
             Self::Kind { segment, .. } => Aspect::Kind(*segment),
             Self::Attribute { segment, name, .. } => Aspect::Attribute(*segment, *name),
-        }
+        })
     }
 }
 

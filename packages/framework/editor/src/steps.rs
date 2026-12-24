@@ -29,11 +29,13 @@ pub(crate) fn snap(text: &str, offset: usize) -> usize {
 }
 
 pub(crate) fn end_of(doc: &SyncDoc, segment: SegmentId, range: &Range<usize>) -> Behind {
-    let text = doc.read_text(segment.text_key());
-    let before = text.and_then(|t| t.anchor(range.end, AnchorBias::Left).ok());
+    let text = doc
+        .read_text(segment.text_key())
+        .filter(|_| !range.is_empty());
+    let last = text.and_then(|t| t.anchor(range.end, AnchorBias::Left).ok());
     Behind {
-        text: segment.text,
-        char: before.filter(|a| !a.is_edge()).map(|a| a.id.into()),
+        segment,
+        char: last.filter(|a| !a.is_edge()).map(|a| a.id.into()),
     }
 }
 
@@ -76,6 +78,18 @@ pub(crate) fn checked(doc: &SyncDoc, block: &Block, offset: usize) -> Result<usi
     })
 }
 
+/// Refuses a range with an open passage in it: deleting it would decide for one of the versions.
+pub(crate) fn settled(block: &Block, range: &Range<usize>) -> Result<(), EditorError> {
+    if block
+        .open_at()
+        .any(|at| range.contains(&at) || at == range.end)
+        && !range.is_empty()
+    {
+        return Err(EditorError::OpenPassage);
+    }
+    Ok(())
+}
+
 /// The entry a segment stands at. One whose own entry was refused gets a new one in place.
 pub(crate) fn slot_of(tx: &mut Transaction<'_>, segment: SegmentId) -> Result<Id, EditorError> {
     if let Some(slot) = tx.structure.slots.get(&segment) {
@@ -108,10 +122,7 @@ pub(crate) fn new_block(
         place,
         kind: kind.to_owned(),
     })?;
-    let id = SegmentId {
-        text: text_of_entry(tx.key, entry),
-        separator: None,
-    };
+    let id = SegmentId::start(text_of_entry(tx.key, entry));
     insert_raw(tx, id.text_key(), 0, text)?;
     Ok(id)
 }
@@ -143,6 +154,9 @@ pub(crate) fn write_text(
     offset: usize,
     text: &str,
 ) -> Result<(), EditorError> {
+    if block.open_at().any(|at| at == offset) {
+        return Err(EditorError::OpenPassage);
+    }
     let (segment, at) = block.locate(offset).ok_or(EditorError::UnknownBlock)?;
     insert_raw(tx, block.segments[segment].id.text_key(), at, text)
 }
@@ -152,6 +166,7 @@ pub(crate) fn delete_text(
     block: &Block,
     range: Range<usize>,
 ) -> Result<(), EditorError> {
+    settled(block, &range)?;
     delete_cuts(tx, block.cut(range))
 }
 
@@ -226,6 +241,9 @@ pub(crate) fn part_at(
     offset: usize,
     place: Place,
 ) -> Result<SegmentId, EditorError> {
+    if block.open_at().any(|at| at == offset) {
+        return Err(EditorError::OpenPassage);
+    }
     let (index, at) = block.locate(offset).ok_or(EditorError::UnknownBlock)?;
     let front = &block.segments[index];
     let mut rest: Vec<SegmentId> = block.segments[index + 1..].iter().map(|s| s.id).collect();
@@ -254,8 +272,8 @@ pub(crate) fn part_at(
             .edit_text(front.id.text_key(), &insert, tx.now_ms)?;
         let separator = edit.map(|e| e.op.op_ids().id.into());
         let rear = SegmentId {
-            text: front.id.text,
             separator,
+            ..SegmentId::start(front.id.text)
         };
         tx.push(Change::Put {
             segment: rear,

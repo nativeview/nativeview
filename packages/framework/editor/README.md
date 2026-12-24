@@ -31,6 +31,12 @@ All of that is written to a log ([`Entry`](https://docs.rs/nativeview-editor/lat
 log and the texts, so everybody who has the same entries sees the same blocks, and every segment
 is in exactly one of them.
 
+# Typing merges, rewriting does not
+
+Replacing a passage as a whole ([`Editor::rewrite`](https://docs.rs/nativeview-editor/latest/nativeview_editor/?search=Editor%3A%3Arewrite)) names the passage as its author saw it
+([`Editor::passage`](https://docs.rs/nativeview-editor/latest/nativeview_editor/?search=Editor%3A%3Apassage)). If somebody changed it in the meantime, the block has an
+[`OpenPassage`](https://docs.rs/nativeview-editor/latest/nativeview_editor/?search=OpenPassage) with all versions, and a person chooses ([`Editor::choose`](https://docs.rs/nativeview-editor/latest/nativeview_editor/?search=Editor%3A%3Achoose)).
+
 # Example
 
 ```rust

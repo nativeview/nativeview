@@ -4,4 +4,5 @@ mod commands;
 mod harness;
 mod random;
 mod refusals;
+mod rewrites;
 mod together;

@@ -1,76 +1,11 @@
 //! Evaluation of the log: which segment continues which, and where every block stands.
 
-use core::ops::Range;
 use std::collections::HashMap;
 
-use nativeview_crdt::text::{TextPosition, TextSeq};
-use nativeview_sync::{StateKey, SyncDoc};
+use nativeview_sync::SyncDoc;
 
-use crate::SEPARATOR;
 use crate::log::{Aspect, Behind, Change, Id, Order, Place, SegmentId};
-
-pub(crate) struct Part {
-    pub(crate) id: SegmentId,
-    pub(crate) range: Range<usize>,
-    /// Segment before it in the same text.
-    pub(crate) before: Option<usize>,
-}
-
-/// All segments, and which one has a given character.
-#[derive(Default)]
-pub(crate) struct Parts {
-    pub(crate) all: Vec<Part>,
-    by_id: HashMap<SegmentId, usize>,
-    /// First segment and separators of each text.
-    texts: HashMap<u64, (usize, Vec<TextPosition>)>,
-}
-
-impl Parts {
-    /// Divides a text at its separators: the visible ones, and those an entry names. A deleted one
-    /// still separates, and what it was is not known to everybody any more.
-    fn add_text(&mut self, text: u64, seq: Option<&TextSeq>, named: &[Id]) {
-        if self.texts.contains_key(&text) {
-            return;
-        }
-        let first = self.all.len();
-        let mut found = seq.map_or_else(Vec::new, |t| t.occurrences(SEPARATOR));
-        let named = named.iter().filter_map(|&id| seq?.occurrence(id.into()));
-        found.extend(named.filter(|o| o.bytes.is_empty()));
-        found.sort_unstable_by_key(|o| o.position);
-        found.dedup_by_key(|o| o.id);
-        let len = seq.map_or(0, TextSeq::len);
-        let mut start = 0;
-        let mut separator = None;
-        for occurrence in &found {
-            self.push(text, separator, start..occurrence.bytes.start, first);
-            start = occurrence.bytes.end;
-            separator = Some(occurrence.id.into());
-        }
-        self.push(text, separator, start..len, first);
-        let separators = found.iter().map(|o| o.position).collect();
-        self.texts.insert(text, (first, separators));
-    }
-
-    fn push(&mut self, text: u64, separator: Option<Id>, range: Range<usize>, first: usize) {
-        let ix = self.all.len();
-        let id = SegmentId { text, separator };
-        self.by_id.insert(id, ix);
-        self.all.push(Part {
-            id,
-            range,
-            before: (ix > first).then(|| ix - 1),
-        });
-    }
-
-    fn holding(&self, doc: &SyncDoc, at: Behind) -> Option<usize> {
-        let (first, separators) = self.texts.get(&at.text)?;
-        let Some(char) = at.char else {
-            return Some(*first);
-        };
-        let position = doc.read_text(StateKey(at.text))?.position(char.into())?;
-        Some(first + separators.partition_point(|s| *s <= position))
-    }
-}
+use crate::parts::Parts;
 
 /// A place where a block stands or stood. It stays when the block moves away, so what follows it
 /// does not move along.
@@ -101,25 +36,11 @@ const NO_ENTRY: Id = Id { peer: 0, seq: 0 };
 impl<'a> Builder<'a> {
     pub(crate) fn new(
         doc: &'a SyncDoc,
+        parts: Parts,
         entries: &[(Order, Change)],
         latest: &HashMap<Aspect, (Id, Change)>,
         own: impl Fn(&Order) -> SegmentId,
     ) -> Self {
-        let mut parts = Parts::default();
-        let mut named: HashMap<u64, Vec<Id>> = HashMap::new();
-        for segment in entries.iter().filter_map(|(_, change)| change.segment()) {
-            named
-                .entry(segment.text)
-                .or_default()
-                .extend(segment.separator);
-        }
-        for (order, change) in entries {
-            if let Change::New { .. } = change {
-                let text = own(order).text;
-                let named = named.get(&text).map_or(&[][..], Vec::as_slice);
-                parts.add_text(text, doc.read_text(StateKey(text)), named);
-            }
-        }
         let count = parts.all.len();
         let mut builder = Self {
             doc,
@@ -190,6 +111,13 @@ impl<'a> Builder<'a> {
     }
 
     fn join(&mut self, entries: &[(Order, Change)], latest: &HashMap<Aspect, (Id, Change)>) {
+        // Around a replaced passage, everything goes on as if it were one text.
+        for (ix, part) in self.parts.all.iter().enumerate() {
+            if part.continues() && !part.dropped && !latest.contains_key(&Aspect::Joined(part.id)) {
+                self.continues[ix] = part.before;
+                self.joined.extend(part.before.map(|_| ix));
+            }
+        }
         for (order, change) in entries {
             let Change::Join { segment, onto } = change else {
                 continue;
@@ -203,6 +131,9 @@ impl<'a> Builder<'a> {
             let Some(&segment) = self.parts.by_id.get(segment) else {
                 continue;
             };
+            if self.parts.all[segment].dropped {
+                continue;
+            }
             let onto = match onto {
                 Some(behind) => self.parts.holding(self.doc, *behind),
                 None => self.parts.all[segment].before,
@@ -353,7 +284,7 @@ impl<'a> Builder<'a> {
         for list in followers.iter_mut().chain([&mut roots]) {
             list.sort_unstable_by_key(|&slot| self.slots[slot].order);
         }
-        let is_head = |s: usize| self.continues[s].is_none();
+        let is_head = |s: usize| self.continues[s].is_none() && !self.parts.all[s].dropped;
         let along: Vec<Vec<usize>> = (0..count)
             .map(|s| {
                 if is_head(s) {

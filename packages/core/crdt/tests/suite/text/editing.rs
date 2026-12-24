@@ -368,6 +368,50 @@ fn occurrences_are_visible_and_positions_include_deleted_characters() {
             }
             all.extend(found);
         }
+        let whole = text.chars_between(&TextAnchor::START, &TextAnchor::END);
+        let count = whole.iter().map(|s| s.len as usize).sum::<usize>();
+        assert!(count >= all.len());
+        for nothing in [TextAnchor::START, TextAnchor::END] {
+            assert_eq!(text.chars_between(&nothing, &nothing), []);
+        }
+        assert_eq!(text.chars_between(&TextAnchor::END, &TextAnchor::START), []);
+        // Any stretch holds the characters between its ends, deleted or not.
+        all.sort_by_key(|o| o.position);
+        let (from, to) = (
+            world.rng.below(all.len().max(1)),
+            world.rng.below(all.len().max(1)),
+        );
+        if let Some(inside) = all.get(from..to) {
+            let end = TextAnchor::before(all[to].id);
+            let spans = text.chars_between(&TextAnchor::after(all[from].id), &end);
+            let known = inside.iter().skip(1).map(|o| o.id);
+            let listed: Vec<_> = spans
+                .iter()
+                .flat_map(|s| {
+                    (0..s.len).map(move |i| OpId::new(s.id.peer, s.id.seq + u64::from(i)))
+                })
+                .filter(|&id| all.iter().any(|o| o.id == id))
+                .collect();
+            assert_eq!(listed, known.collect::<Vec<_>>());
+            let mut expected: Vec<_> = text.deletions();
+            expected.retain_mut(|d| {
+                d.chars
+                    .retain(|c| spans.iter().any(|s| s.contains(c.id)) && c.len == 1);
+                !d.chars.is_empty()
+            });
+            let found = text.deletes_on(&spans);
+            for deletion in expected {
+                let hit = |f: &nativeview_crdt::text::TextDeletion| {
+                    f.ops.contains(deletion.ops.id) && f.chars[0].contains(deletion.chars[0].id)
+                };
+                assert!(found.iter().any(hit), "{deletion:?}");
+            }
+            assert!(found.iter().all(|f| {
+                f.chars
+                    .iter()
+                    .all(|c| spans.iter().any(|s| s.contains(c.id)))
+            }));
+        }
         let ever: usize = world
             .log
             .iter()

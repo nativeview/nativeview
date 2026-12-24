@@ -6,7 +6,7 @@ use nativeview_crdt::text::{IdSpan, TextUndo};
 use nativeview_crdt::{OpIdShift, Undoable};
 use nativeview_sync::{CborSync, StateKey, SyncClient, SyncError, TextCommand};
 
-use crate::log::{Aspect, Behind, Change, Entry, Id, SegmentId, text_of_entry};
+use crate::log::{Aspect, Behind, Change, Entry, Id, Ids, SegmentId, text_of_entry};
 use crate::steps::hiding;
 use crate::structure::{Block, Structure};
 
@@ -21,6 +21,17 @@ pub(crate) enum Undo {
         restore: Change,
         /// The entry that was in effect before, which `restore` brings back.
         before: Option<Id>,
+    },
+    /// Withdraws an entry that put a replacement into effect.
+    Withdraw {
+        replacement: Id,
+        voice: Id,
+    },
+    /// Puts a replacement into effect again, with the deletes on its passage that were known.
+    Accept {
+        replacement: Id,
+        by: Id,
+        known: Vec<Ids>,
     },
 }
 
@@ -49,14 +60,17 @@ impl Undoable for Undo {
     fn forget(&mut self, ids: IdSpan) -> bool {
         match self {
             Self::Text(_, text) => text.forget(ids),
-            Self::Entry { entry, .. } => !ids.contains((*entry).into()),
+            Self::Entry { entry, .. } | Self::Withdraw { voice: entry, .. } => {
+                !ids.contains((*entry).into())
+            }
+            Self::Accept { by, .. } => !ids.contains((*by).into()),
         }
     }
 
     fn renumber(&mut self, shift: &OpIdShift) {
         match self {
             Self::Text(_, text) => text.renumber(shift),
-            Self::Entry { .. } => {}
+            _ => {}
         }
     }
 }
@@ -71,6 +85,8 @@ pub(crate) struct Transaction<'a> {
     /// The blocks as they were when the action began, with the entries made since.
     pub(crate) structure: Structure,
     pub(crate) step: Step,
+    /// Operations on texts made in this transaction.
+    made: Vec<IdSpan>,
 }
 
 impl<'a> Transaction<'a> {
@@ -82,6 +98,7 @@ impl<'a> Transaction<'a> {
             now_ms,
             structure,
             step: Step::new(),
+            made: Vec::new(),
         }
     }
 
@@ -92,23 +109,91 @@ impl<'a> Transaction<'a> {
     ) -> Result<(), SyncError> {
         if let Some(edit) = self.client.edit_text(key, command, self.now_ms)? {
             let ids = edit.op.op_ids();
+            self.made.push(ids);
             self.step.push((Undo::Text(key, edit.undo), ids));
         }
         Ok(())
     }
 
-    fn write(&mut self, change: Change) -> Result<(Id, Aspect), SyncError> {
+    fn append(&mut self, change: Change) -> Result<Id, SyncError> {
         let entry = Entry {
             rank: self.structure.next_rank,
-            change: change.clone(),
+            change,
         };
-        let id: Id = self.client.rga_push(self.key, &CborSync(entry))?.into();
-        let own = SegmentId {
-            text: text_of_entry(self.key, id),
-            separator: None,
-        };
-        let aspect = change.aspect(own);
         self.structure.next_rank += 1;
+        Ok(self.client.rga_push(self.key, &CborSync(entry))?.into())
+    }
+
+    /// Replaces a passage, or puts a replacement into effect again. Returns the entry.
+    pub(crate) fn replace(
+        &mut self,
+        change: Change,
+        replacement: Option<Id>,
+    ) -> Result<Id, SyncError> {
+        let voice = self.append(change)?;
+        let undo = Undo::Withdraw {
+            replacement: replacement.unwrap_or(voice),
+            voice,
+        };
+        self.step.push((undo, IdSpan::new(voice.into(), 1)));
+        Ok(voice)
+    }
+
+    /// Withdraws everything that puts `replacement` into effect.
+    pub(crate) fn withdraw(&mut self, replacement: Id, voices: Vec<Id>) -> Result<(), SyncError> {
+        let known = self.structure.replacements.iter();
+        let known = known.filter(|r| r.id == replacement);
+        let known = known.flat_map(|r| &r.voices);
+        let known = known.filter(|(voice, _)| voices.contains(voice));
+        let known = known.flat_map(|(_, ops)| ops.iter().map(|&op| op.into()));
+        let known = known.collect();
+        let by = self.append(Change::Withdraw { voices })?;
+        let undo = Undo::Accept {
+            replacement,
+            by,
+            known,
+        };
+        self.step.push((undo, IdSpan::new(by.into(), 1)));
+        Ok(())
+    }
+
+    /// Every delete there is now on the passage of `replacement`.
+    pub(crate) fn deletes_on_passage(&self, replacement: Id) -> Vec<Ids> {
+        let mut deletes: Vec<Ids> = Vec::new();
+        let own = self.structure.replacements.iter();
+        for stretch in own
+            .filter(|r| r.id == replacement)
+            .flat_map(|r| &r.stretches)
+        {
+            if let Some(text) = self.client.doc().read_text(StateKey(stretch.text)) {
+                let on = text.deletes_on(&stretch.chars());
+                deletes.extend(on.into_iter().map(|d| Ids::from(d.ops)));
+            }
+        }
+        deletes.dedup();
+        deletes
+    }
+
+    /// Puts `replacement` into effect, knowing `deletes` and what this transaction deleted.
+    pub(crate) fn accept(
+        &mut self,
+        replacement: Id,
+        mut deletes: Vec<Ids>,
+    ) -> Result<(), SyncError> {
+        for ops in self.deletes_on_passage(replacement) {
+            if self.made.contains(&ops.into()) && !deletes.contains(&ops) {
+                deletes.push(ops);
+            }
+        }
+        let entry = replacement;
+        self.replace(Change::Accept { entry, deletes }, Some(replacement))?;
+        Ok(())
+    }
+
+    fn write(&mut self, change: Change) -> Result<(Id, Option<Aspect>), SyncError> {
+        let id = self.append(change.clone())?;
+        let own = SegmentId::start(text_of_entry(self.key, id));
+        let aspect = change.aspect(own);
         if let Change::New { .. } | Change::Put { .. } = change {
             let segment = match &change {
                 Change::Put { segment, .. } => *segment,
@@ -116,30 +201,31 @@ impl<'a> Transaction<'a> {
             };
             self.structure.slots.insert(segment, id);
         }
-        self.structure.latest.insert(aspect, (id, change));
+        if let Some(aspect) = aspect {
+            self.structure.latest.insert(aspect, (id, change));
+        }
         Ok((id, aspect))
     }
 
     /// Adds an entry, and to the undo step what restores the state before it.
     pub(crate) fn push(&mut self, change: Change) -> Result<Id, SyncError> {
-        let nobody = SegmentId {
-            text: 0,
-            separator: None,
-        };
-        let old = change.aspect(nobody);
-        let old_entry = self.structure.latest.get(&old).map(|(id, _)| *id);
+        let old = change.aspect(SegmentId::start(0));
+        let old_entry = old.and_then(|old| self.structure.latest.get(&old).map(|(id, _)| *id));
         let before = match &change {
             Change::New { .. } => None,
-            _ => self.before(old),
+            _ => old.and_then(|old| self.before(old)),
         };
         let (entry, aspect) = self.write(change)?;
+        let Some(aspect) = aspect else {
+            return Ok(entry);
+        };
         let restore = match (before, aspect) {
             // Undoing a new block removes it. Text somebody typed into it keeps it.
             (None, Aspect::Hidden(segment)) => Some(Change::Hide {
                 segment,
                 through: Behind {
-                    text: segment.text,
-                    char: segment.separator,
+                    segment,
+                    char: None,
                 },
             }),
             (before, _) => before,
@@ -162,7 +248,9 @@ impl<'a> Transaction<'a> {
         change: Change,
         restore: Change,
     ) -> Result<(), SyncError> {
-        let (entry, aspect) = self.write(change)?;
+        let (entry, Some(aspect)) = self.write(change)? else {
+            return Ok(());
+        };
         let undo = Undo::Entry {
             aspect,
             entry,
@@ -184,6 +272,11 @@ impl<'a> Transaction<'a> {
             },
             Aspect::Joined(segment) => match latest {
                 Some(join @ Change::Join { .. }) => join.clone(),
+                // Around a replaced passage, a segment continues the one before it by itself.
+                None if segment.cut != 0 => Change::Join {
+                    segment,
+                    onto: None,
+                },
                 _ => Change::Part { segment },
             },
             Aspect::Hidden(segment) => match latest {
@@ -222,6 +315,12 @@ impl<'a> Transaction<'a> {
     ) -> Result<Step, SyncError> {
         match undo {
             Undo::Text(key, undo) => self.text(*key, &TextCommand::Revert(undo))?,
+            Undo::Withdraw { replacement, voice } => {
+                self.withdraw(*replacement, vec![*voice])?;
+            }
+            Undo::Accept {
+                replacement, known, ..
+            } => self.accept(*replacement, known.clone())?,
             Undo::Entry {
                 aspect,
                 entry,
@@ -237,7 +336,7 @@ impl<'a> Transaction<'a> {
                         self.refresh();
                         if let Some(block) = self.block(*segment) {
                             rest = hiding(self.client.doc(), core::slice::from_ref(block));
-                            rest.retain(|hide| hide.aspect(*segment) != *aspect);
+                            rest.retain(|hide| hide.aspect(*segment) != Some(*aspect));
                         }
                     }
                     let back = self.push(restore.clone())?;

@@ -160,6 +160,23 @@ So text never moves. A document has a **log** of structure entries that only gro
 
 **Rejected:** copying text (see the table); forwarding old ids to the new text, because every operation, anchor, and undo step would have to ask for the current address, and an operation that arrives late would have to be cut into two.
 
+**Replacing a passage** (`Editor::passage`, `rewrite`; the rule of § 2.3). The new text is a text of its own, and one log entry says which passage it replaces: the characters that were visible when somebody read it, and where the passage began and ended. The old characters are deleted, so nobody has to receive them later. The block reads front, new text, rear, by the same joining as everywhere else. What is typed at either end of the new text belongs to it; so anything that shows up in the old place was put there by somebody who did not know of the rewrite.
+
+That is the test for a conflict, and it needs no clock: another rewrite in effect that shares characters with this one, visible text or a split in the old place, or a delete of its characters that no rewrite accounts for. The place is then an **open passage** (`Block::open`) with every version: each rewrite, and the old passage with what others did to it. None of them is part of the text of the block, so nobody reads "307 working days", and editing across the place is refused until somebody chooses (`Editor::choose`). Choosing and undo work on whole versions. If a rewrite is undone after somebody else has typed into it, their words are a version as well.
+
+| At the same time | Result |
+| :-- | :-- |
+| A: "14" → "30", B: "14" → "7 working" | within {30 \| 7 working} days |
+| A: "14" → "30", B: "14 days" → "a week" | within {30 days \| a week} |
+| A: "14" → "30", B types "0" behind "14" | within {30 \| 140} days |
+| A: "14" → "30", B deletes "14" | within {30 \| } days |
+| A and B write the same | once |
+| A and B replace neighboring words | both |
+
+Formatting that somebody puts on the old passage at the same time goes with it.
+
+Rejected: writing the new text into the same sequence. Both versions then stand next to each other as one string until somebody notices, and everything that reads the text without knowing about rewrites shows a sentence nobody wrote.
+
 - **Commands are the only way to change a document**: keyboard, toolbar, assistant, and remote control call the same ones. A transaction reports what it touches, so an app can refuse or review it.
 - **Suggestion**: a transaction that is stored and shown but not applied, with author and base version. Accept, reject, or keep both.
 - **Origin**: every run knows its author, so “written by the assistant, not reviewed” can be rendered and cleared.

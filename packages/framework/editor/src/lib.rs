@@ -19,6 +19,12 @@
 //! log and the texts, so everybody who has the same entries sees the same blocks, and every segment
 //! is in exactly one of them.
 //!
+//! # Typing merges, rewriting does not
+//!
+//! Replacing a passage as a whole ([`Editor::rewrite`]) names the passage as its author saw it
+//! ([`Editor::passage`]). If somebody changed it in the meantime, the block has an
+//! [`OpenPassage`] with all versions, and a person chooses ([`Editor::choose`]).
+//!
 //! # Example
 //!
 //! ```rust
@@ -49,6 +55,9 @@ mod build;
 mod editor;
 mod error;
 mod log;
+mod parts;
+mod replace;
+mod rewrite;
 mod schema;
 mod steps;
 mod structure;
@@ -56,7 +65,9 @@ mod transaction;
 
 pub use editor::{Editor, Position};
 pub use error::EditorError;
-pub use log::{Behind, Change, Entry, Id, Place, SegmentId};
+pub use log::{Behind, Change, Edge, Entry, Id, Ids, Place, SegmentId, Stretch};
+pub use replace::{OpenPassage, Version};
+pub use rewrite::Passage;
 pub use schema::{BlockContent, Schema};
 pub use structure::{Block, Segment, Structure};
 

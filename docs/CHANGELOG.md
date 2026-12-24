@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Rewriting a passage without losing anybody's change
+
+- **`Editor::passage`, `Editor::rewrite` (`packages/framework/editor/src/rewrite.rs`)**: replace a passage as it was when somebody read it. "14" replaced by "30" and by "7 working" at the same time gives two versions side by side, not "307 working".
+- **`Block::open`, `Editor::choose`**: every version stays until a person decides, also what somebody typed into the old passage, deleted from it, or split in it meanwhile. Undo brings back exactly the old passage, whatever others wrote around it.
+- **`Block::text_with_versions`** shows them all: `within {30|7 working} days`.
+- **`TextSeq::chars_between`, `TextSeq::deletes_on`**: which characters stand between two anchors, and which deletes are in effect on characters.
+
+---
+
 ## `nativeview-http` WinHTTP Transport (opt-in, not yet run on Windows)
 
 - **WinHTTP behind the Rust client (`packages/modules/http/{src/platform,windows}/`)**: with the `native` feature, sessions with `HttpEngine::Platform` send each request through WinHTTP. Redirects, cookies, caching, time limits, streams, and transfers stay those of the Rust client. New for such sessions: HTTP/2 and HTTP/3, the system's proxy settings including PAC, TLS version bounds, SPKI pins, extra certificate authorities, client certificates (certificate store, PKCS#12, PEM), and `401`/`407` challenges. Without the feature nothing changes.

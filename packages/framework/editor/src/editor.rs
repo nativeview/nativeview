@@ -10,7 +10,7 @@ use crate::log::{Change, SegmentId};
 use crate::schema::Schema;
 use crate::steps::{
     check_text, checked, clean, copy_attributes, delete_cuts, delete_text, editable, end_of_block,
-    find, hiding, join, new_block, part_at, place_behind, remove, slot_of, write_text,
+    find, hiding, join, new_block, part_at, place_behind, remove, settled, slot_of, write_text,
 };
 use crate::structure::Structure;
 use crate::transaction::{StandsFor, Transaction, Undo};
@@ -55,12 +55,16 @@ impl Editor {
         }
     }
 
+    pub(crate) fn schema(&self) -> &Schema {
+        &self.schema
+    }
+
     /// The blocks as they are now.
     pub fn structure(&self, doc: &SyncDoc) -> Structure {
         Structure::read(doc, self.key)
     }
 
-    fn run<R>(
+    pub(crate) fn run<R>(
         &mut self,
         client: &mut SyncClient,
         now_ms: u64,
@@ -142,6 +146,11 @@ impl Editor {
                 return Err(EditorError::Locked(locked.kind.clone()));
             }
             let (middle, last) = (&blocks[1..blocks.len() - 1], &blocks[blocks.len() - 1]);
+            settled(&blocks[0], &(start..blocks[0].len() + 1))?;
+            settled(last, &(0..end.max(1)))?;
+            for block in middle {
+                settled(block, &(0..block.len() + 1))?;
+            }
             let mut cuts = blocks[0].cut(start..blocks[0].len());
             cuts.extend(last.cut(0..end));
             cuts.extend(middle.iter().flat_map(|b| b.cut(0..b.len())));

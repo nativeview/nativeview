@@ -206,4 +206,56 @@ impl TextSeq {
             bytes: found?,
         })
     }
+
+    /// Every character between two anchors in document order, deleted ones included. Characters
+    /// whose insert was refused are left out. Empty when an anchor is unknown or `end` is not behind
+    /// `start`.
+    pub fn chars_between(&self, start: &TextAnchor, end: &TextAnchor) -> Vec<IdSpan> {
+        // First and last run with the number of characters in front of the anchor.
+        let place = |anchor: &TextAnchor| match (anchor.is_edge(), anchor.side) {
+            (true, AnchorSide::Before) => Some(((0, 0), 0)),
+            (true, AnchorSide::After) => Some(((u32::MAX, u32::MAX), 0)),
+            (false, side) => {
+                let (ix, off) = self.store.find(anchor.id)?;
+                Some((
+                    self.store.rank(ix),
+                    off + u32::from(side == AnchorSide::After),
+                ))
+            }
+        };
+        let (Some(from), Some(to)) = (place(start), place(end)) else {
+            return Vec::new();
+        };
+        let mut out: Vec<IdSpan> = Vec::new();
+        let mut started = *start == TextAnchor::START;
+        for (ix, run) in self.store.iter() {
+            let rank = self.store.rank(ix);
+            let first = if rank == from.0 && !start.is_edge() {
+                started = true;
+                from.1
+            } else if started {
+                0
+            } else {
+                continue;
+            };
+            let last = if rank == to.0 { to.1 } else { run.len };
+            if first < last && run.state.body != RunBody::Refused {
+                let span = IdSpan::new(id_add(run.id, first), last - first);
+                // Joined only forwards: the order of the list is the order in the text.
+                match out.last_mut() {
+                    Some(prev)
+                        if id_add(prev.last(), 1) == span.id
+                            && prev.len.checked_add(span.len).is_some() =>
+                    {
+                        prev.len += span.len;
+                    }
+                    _ => out.push(span),
+                }
+            }
+            if rank == to.0 {
+                break;
+            }
+        }
+        out
+    }
 }

@@ -395,6 +395,24 @@ impl TextSeq {
         out
     }
 
+    /// The deletes in effect on `chars`, also on characters whose text is unknown here.
+    pub fn deletes_on(&self, chars: &[IdSpan]) -> Vec<TextDeletion> {
+        let scope: IdSet = chars.iter().collect();
+        let mut out = Vec::new();
+        for (&(peer, seq), entry) in &self.deletes {
+            let first = OpId::new(PeerId(peer), seq);
+            let effective = entry.effective();
+            for span in effective.iter().flat_map(|&span| scope.within(span)) {
+                let ops = entry.ops_on(first, span);
+                out.push(TextDeletion {
+                    ops,
+                    chars: vec![span],
+                });
+            }
+        }
+        out
+    }
+
     /// Whether some character of `span` has a text that could return.
     fn is_deleted(&self, span: IdSpan) -> bool {
         let mut found = false;

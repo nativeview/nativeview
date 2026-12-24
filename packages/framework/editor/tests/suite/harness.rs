@@ -146,6 +146,7 @@ impl<P: RoomPolicy> Desk<P> {
             let structure = self.structure(who);
             assert_eq!(structure.blocks, first.blocks);
             assert_eq!(structure.removed, first.removed);
+            assert_eq!(structure.replaced, first.replaced);
             check_partition(self.client(who), &structure);
         }
         for who in 0..self.people.len() {
@@ -159,6 +160,7 @@ pub fn check_partition(client: &SyncClient, structure: &Structure) {
     let shown = structure.blocks.iter().flat_map(|b| &b.segments);
     let mut seen: Vec<SegmentId> = shown.clone().map(|s| s.id).collect();
     seen.extend(&structure.removed);
+    seen.extend(&structure.replaced);
     let count = seen.len();
     seen.sort_unstable();
     seen.dedup();
@@ -174,17 +176,22 @@ pub fn check_partition(client: &SyncClient, structure: &Structure) {
         let named = seen.iter().filter(|s| s.text == text);
         let named = named.filter_map(|s| seq?.occurrence(s.separator?.into()));
         separators.extend(named.filter(|o| o.bytes.is_empty()));
-        expected += 1 + separators.len();
+        let cuts = seen.iter().filter(|s| s.text == text && s.cut > 0).count();
+        expected += 1 + separators.len() + cuts;
         let standing: usize = separators.iter().map(|o| o.bytes.len()).sum();
         visible += seq.map_or(0, |t| t.len()) - standing;
     }
     assert_eq!(count, expected, "a segment is missing");
-    assert_eq!(
-        shown.map(|s| s.range.len()).sum::<usize>(),
-        visible,
+    let shown: usize = shown.map(|s| s.range.len()).sum();
+    // The versions of an open passage are text as well, but not text of the block.
+    assert!(
+        shown == visible || !structure.replaced.is_empty(),
         "hidden text"
     );
+    assert!(shown <= visible);
     for block in &structure.blocks {
+        let decided = block.open.iter().find(|open| open.versions.len() < 2);
+        assert_eq!(decided, None, "there is nothing to decide");
         let at = structure.block_of(block.id).expect("found");
         assert_eq!(structure.blocks[at].id, block.id);
     }
