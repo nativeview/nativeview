@@ -5,6 +5,7 @@
 //! local transport session and without re-broadcasting back upstream.
 
 use bytes::Bytes;
+use nativeview_crdt::NvCrdtDelta;
 
 use super::{OutboundChannel, Room, RoomPolicy};
 use crate::error::SyncError;
@@ -34,6 +35,7 @@ impl<P: RoomPolicy> Room<P> {
         }
         let flags = frame.flags;
         let is_catchup = frame.completes(self.doc.version_vector());
+        let since = frame.since.clone();
         let SyncBody::SyncDelta { room_epoch, delta } = frame.body else {
             return Ok(false);
         };
@@ -51,13 +53,28 @@ impl<P: RoomPolicy> Room<P> {
         if applied == 0 {
             return Ok(false);
         }
+        // Between servers, deleted text travels along. Participants get it when it returns.
+        let mut bytes = raw_bytes;
+        let returned = self.doc.take_returned_text();
+        if let Some(records) = self.outgoing(&delta.records, returned) {
+            let outgoing = SyncFrame {
+                flags,
+                room_id: self.config.room_id,
+                since,
+                body: SyncBody::SyncDelta {
+                    room_epoch,
+                    delta: NvCrdtDelta { records, ..delta },
+                },
+            };
+            bytes = outgoing.encode_bytes()?;
+        }
         let is_override = (flags & SYNC_FLAG_AUTHORITATIVE_OVERRIDE) != 0;
         let cap = self.config.per_peer_outbox_cap;
         for session in self.peers.values_mut() {
             if is_override {
-                session.push_reliable_control(OutboundChannel::ReliableSync, raw_bytes.clone());
+                session.push_reliable_control(OutboundChannel::ReliableSync, bytes.clone());
             } else {
-                session.push_reliable_delta(raw_bytes.clone(), cap);
+                session.push_reliable_delta(bytes.clone(), cap);
             }
         }
         Ok(true)

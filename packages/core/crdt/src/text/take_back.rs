@@ -1,15 +1,96 @@
 //! Undo, redo, and restoring: operations that switch deletes and marks off and on again.
 
 use super::anchor::AnchorSide;
-use super::op::{DeleteEntry, IdSpan, TextFill};
+use super::op::{IdSpan, TextFill, push_span};
 use super::order::{IdKey, RunBody, RunState, key};
 use super::votes::Votes;
 use super::{
-    TextAnchor, TextChange, TextEdit, TextError, TextMark, TextOp, TextReference, TextSeq,
-    TextUndo, id_add,
+    DeleteSteps, TextAnchor, TextChange, TextEdit, TextError, TextMark, TextOp, TextReference,
+    TextSeq, TextUndo, id_add,
 };
 use crate::hlc::{OpId, PeerId};
 use crate::ranges::{IdSet, SeqRanges};
+
+/// Log entry for the deletes of one peer: consecutive single-character deletes share an entry.
+#[derive(Debug, Clone)]
+pub(super) struct DeleteEntry {
+    pub(super) steps: DeleteSteps,
+    pub(super) spans: Vec<IdSpan>,
+    /// Who has taken it back, by deleted character: within one entry, a character belongs to one
+    /// operation.
+    pub(super) votes: Votes,
+}
+
+impl DeleteEntry {
+    pub(super) fn new(steps: DeleteSteps, spans: Vec<IdSpan>) -> Self {
+        Self {
+            steps,
+            spans,
+            votes: Votes::default(),
+        }
+    }
+
+    pub(super) fn ops(&self) -> u32 {
+        match self.steps {
+            DeleteSteps::Once => 1,
+            DeleteSteps::Forward | DeleteSteps::Backward => self.spans.first().map_or(1, |s| s.len),
+        }
+    }
+
+    /// Characters deleted by the operations `skip..skip + take`.
+    pub(super) fn chars_of(&self, skip: u32, take: u32) -> Vec<IdSpan> {
+        match (self.steps, self.spans.as_slice()) {
+            (DeleteSteps::Forward | DeleteSteps::Backward, [span]) => {
+                let len = (span.len - skip).min(take);
+                let first = match self.steps {
+                    DeleteSteps::Backward => span.len - skip - len,
+                    _ => skip,
+                };
+                vec![IdSpan::new(id_add(span.id, first), len)]
+            }
+            _ => self.spans.clone(),
+        }
+    }
+
+    /// Entry without its first `skip` operations and at most `take` of the rest.
+    pub(super) fn slice(&self, skip: u32, take: u32) -> Self {
+        let spans = self.chars_of(skip, take);
+        Self {
+            steps: self.steps,
+            votes: self.votes.part(&spans),
+            spans,
+        }
+    }
+
+    /// Appends the entry `next`, whose operations directly follow, when both form one key-repeat.
+    pub(super) fn try_append(&mut self, next: &Self) -> bool {
+        let ([a], [b]) = (self.spans.as_mut_slice(), next.spans.as_slice()) else {
+            return false;
+        };
+        let single = |steps, len| steps == DeleteSteps::Once && len == 1;
+        let runs = |e: DeleteSteps, len, want| e == want || single(e, len);
+        if a.id.peer != b.id.peer || a.len.checked_add(b.len).is_none() {
+            return false;
+        }
+        if runs(self.steps, a.len, DeleteSteps::Forward)
+            && runs(next.steps, b.len, DeleteSteps::Forward)
+            && a.id.seq + u64::from(a.len) == b.id.seq
+        {
+            self.steps = DeleteSteps::Forward;
+        } else if runs(self.steps, a.len, DeleteSteps::Backward)
+            && runs(next.steps, b.len, DeleteSteps::Backward)
+            && b.id.seq + u64::from(b.len) == a.id.seq
+        {
+            self.steps = DeleteSteps::Backward;
+            a.id = b.id;
+        } else {
+            return false;
+        }
+        a.len += b.len;
+        self.votes.append(&next.votes);
+        true
+    }
+}
 
 /// Log entry of a [`TextOp::TakeBack`].
 #[derive(Debug, Clone)]
@@ -74,10 +155,8 @@ impl DeleteEntry {
     fn ops_on(&self, first: OpId, chars: IdSpan) -> IdSpan {
         let at = |span: &IdSpan| (chars.id.seq - span.id.seq) as u32;
         match (self.steps, self.spans.first()) {
-            (super::DeleteSteps::Forward, Some(span)) => {
-                IdSpan::new(id_add(first, at(span)), chars.len)
-            }
-            (super::DeleteSteps::Backward, Some(span)) => {
+            (DeleteSteps::Forward, Some(span)) => IdSpan::new(id_add(first, at(span)), chars.len),
+            (DeleteSteps::Backward, Some(span)) => {
                 IdSpan::new(id_add(first, span.len - at(span) - chars.len), chars.len)
             }
             _ => IdSpan::new(first, 1),
@@ -278,7 +357,7 @@ impl TextSeq {
             let first = OpId::new(PeerId(peer), seq);
             let mut chars = entry.effective();
             chars.retain(|span| self.is_deleted(*span));
-            if entry.steps == super::DeleteSteps::Once {
+            if entry.steps == DeleteSteps::Once {
                 if !chars.is_empty() {
                     let ops = IdSpan::new(first, 1);
                     out.push(TextDeletion { ops, chars });
@@ -348,20 +427,96 @@ impl TextSeq {
         )
     }
 
-    /// Hides the text of deleted own characters from everyone else: [`Self::delta_since`] then
-    /// lists them as [`super::TextBody::Withheld`]. For text that was deleted before it was ever
-    /// sent. Visible characters are left alone.
-    pub fn withhold(&mut self, span: IdSpan) {
-        self.update_state(span, &mut Vec::new(), |s| {
-            if s.body == RunBody::Text && s.covers > 0 {
-                RunState {
+    /// The own operation `op`, which has not been sent yet, as it leaves its author, or `None` when
+    /// it goes as it is. Characters that are deleted by now keep their text here: they travel as
+    /// [`super::TextBody::Withheld`], also in every later delta.
+    pub fn seal(&mut self, op: &TextOp) -> Option<Vec<TextOp>> {
+        match op {
+            TextOp::Insert { .. } => {
+                let ids = op.op_ids();
+                self.withhold(ids).then(|| self.full_inserts(ids))
+            }
+            TextOp::TakeBack {
+                op: id,
+                taken,
+                targets,
+                chars,
+                fill,
+            } => {
+                let mut hidden = false;
+                for part in fill {
+                    hidden |= self.withhold(part.span);
+                }
+                if !hidden {
+                    return None;
+                }
+                let mut left = Vec::new();
+                for part in fill {
+                    self.for_each_piece(part.span, |piece| {
+                        if piece.state.body == RunBody::Text {
+                            push_span(&mut left, piece.span);
+                        }
+                    });
+                }
+                if let Some(entry) = self.taken_back.get_mut(&key(*id)) {
+                    entry.filled.clone_from(&left);
+                }
+                let fill = left.into_iter().map(|span| TextFill {
+                    text: self.text_of(&[span]),
+                    span,
+                });
+                Some(vec![TextOp::TakeBack {
+                    op: *id,
+                    taken: *taken,
+                    targets: targets.clone(),
+                    chars: chars.clone(),
+                    fill: fill.collect(),
+                }])
+            }
+            _ => None,
+        }
+    }
+
+    /// Removes text from a [`TextOp::TakeBack`] for characters whose text is known here already: a
+    /// room takes no one's word for what it knows itself.
+    pub fn drop_known_fill(&self, op: &mut TextOp) {
+        let TextOp::TakeBack { fill, .. } = op else {
+            return;
+        };
+        for TextFill { span, text } in core::mem::take(fill) {
+            let mut known = IdSet::default();
+            self.for_each_piece(span, |piece| {
+                if piece.state.body != RunBody::Withheld {
+                    known.insert(piece.span);
+                }
+            });
+            for open in known.outside(span) {
+                let skip = (open.id.seq - span.id.seq) as usize;
+                fill.push(TextFill {
+                    span: open,
+                    text: text.chars().skip(skip).take(open.len as usize).collect(),
+                });
+            }
+        }
+    }
+
+    /// Marks the deleted characters in `span` as not known to anyone else. Returns whether there
+    /// were any.
+    fn withhold(&mut self, span: IdSpan) -> bool {
+        let mut hidden = false;
+        self.for_each_piece(span, |piece| {
+            hidden |= piece.state.body == RunBody::Text && !piece.state.visible();
+        });
+        if hidden {
+            self.update_state(span, &mut Vec::new(), |s| match s.body {
+                RunBody::Text if !s.visible() => RunState {
                     body: RunBody::Withheld,
                     ..s
-                }
-            } else {
-                s
-            }
-        });
+                },
+                _ => s,
+            });
+        }
+        hidden
     }
 
     /// Forgets everything, to receive it again. Withheld text stays: nobody else has it.

@@ -28,6 +28,24 @@ impl SyncClient {
         Ok(edit)
     }
 
+    /// Takes the records to send now. What was typed and deleted again before anyone saw it stays
+    /// here ([`nativeview_crdt::TextSeq::seal`]).
+    pub(super) fn seal_pending(&mut self) -> Vec<CrdtRecord> {
+        let mut out = Vec::with_capacity(self.pending_records.len());
+        for rec in core::mem::take(&mut self.pending_records) {
+            let Some(sealed) = self.doc.seal_text(&rec) else {
+                out.push(rec);
+                continue;
+            };
+            let ids = rec.op_ids();
+            if let Some(at) = self.unacked_records.iter().rposition(|r| r.op_ids() == ids) {
+                self.unacked_records.splice(at..=at, sealed.iter().cloned());
+            }
+            out.extend(sealed);
+        }
+        out
+    }
+
     /// Takes a refused text record back.
     pub(super) fn retract_text(&mut self, record: &CrdtRecord) {
         if let (Some(key), CrdtRecord::Text { op, .. }) = (record_state_key(record), record) {

@@ -2,8 +2,9 @@
 
 use core::ops::Range;
 
-use super::op::{DeleteEntry, IdSpan};
+use super::op::IdSpan;
 use super::order::{RunBody, RunIx, RunState, key};
+use super::take_back::DeleteEntry;
 use super::{
     DeleteSteps, MarkExpand, MarkKind, TextAnchor, TextApply, TextChange, TextEdit, TextError,
     TextInsert, TextMark, TextOp, TextSeq, TextSide, TextUndo, id_add,

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_hash::Xxh64Hasher;
-use nativeview_crdt::text::IdSpan;
+use nativeview_crdt::text::{IdSpan, TextOp, TextSeq};
 use nativeview_crdt::{CrdtRecord, CrdtValue, NvCrdtDelta, OpId, PeerId, VersionVector};
 
 use super::{SyncDoc, SyncSlotData, SyncSlotKind, SLOT_FLAG_HAS_VALUE};
@@ -67,8 +67,23 @@ pub(crate) fn record_state_key(rec: &CrdtRecord) -> Option<StateKey> {
 
 impl SyncDoc {
     /// Extracts a minimal causal [`NvCrdtDelta`] containing all slot state not yet observed
-    /// by `remote_vv`.
+    /// by `remote_vv`, for a participant: deleted text comes without what it said
+    /// ([`TextSeq::delta_since`]). To store a document, use [`Self::full_delta_since`].
     pub fn delta_since(&self, remote_vv: &VersionVector) -> NvCrdtDelta {
+        self.delta_with(remote_vv, TextSeq::delta_since)
+    }
+
+    /// [`Self::delta_since`] with the text of deleted characters, so that they can be brought back:
+    /// for a store or another server of the same room, never for participants.
+    pub fn full_delta_since(&self, remote_vv: &VersionVector) -> NvCrdtDelta {
+        self.delta_with(remote_vv, TextSeq::full_delta_since)
+    }
+
+    fn delta_with(
+        &self,
+        remote_vv: &VersionVector,
+        text_delta: impl Fn(&TextSeq, &VersionVector) -> Vec<TextOp>,
+    ) -> NvCrdtDelta {
         let mut records = Vec::new();
         for (idx, meta) in self.meta.iter().enumerate() {
             let payload = &self.payloads[idx];
@@ -169,7 +184,7 @@ impl SyncDoc {
                     }
                 }
                 SyncSlotData::Text(text) => {
-                    records.extend(text.seq.delta_since(remote_vv).into_iter().map(|op| {
+                    records.extend(text_delta(&text.seq, remote_vv).into_iter().map(|op| {
                         CrdtRecord::Text {
                             namespace: meta.namespace,
                             text_id: payload.wire_entity_id,
@@ -182,10 +197,10 @@ impl SyncDoc {
         NvCrdtDelta::new(self.local_peer, self.version_vector.clone(), records)
     }
 
-    /// Extracts a causal catch-up [`NvCrdtDelta`] restricted strictly to records authored by
+    /// Extracts a full causal catch-up [`NvCrdtDelta`] restricted strictly to records authored by
     /// `author` that are not yet observed by `remote_vv`, with a single-peer `VersionVector`.
     pub fn delta_since_for_peer(&self, author: PeerId, remote_vv: &VersionVector) -> NvCrdtDelta {
-        let full = self.delta_since(remote_vv);
+        let full = self.full_delta_since(remote_vv);
         let records = full
             .records
             .into_iter()
@@ -337,6 +352,7 @@ impl SyncDoc {
         now_ms: u64,
         is_causal_catchup: bool,
     ) -> Result<usize, SyncError> {
+        self.returned_text.clear();
         let causal_cover = is_causal_catchup.then_some(&delta.version_vector);
         if delta.records.is_empty() {
             if let Some(cover) = causal_cover {

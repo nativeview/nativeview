@@ -7,9 +7,9 @@ use nativeview_crdt::text::{
     AnchorBias, AnchorPosition, IdSpan, MarkKind, TextAnchor, TextApply, TextChange, TextEdit,
     TextInsert, TextOp, TextSeq, TextUndo,
 };
-use nativeview_crdt::{CrdtRecord, CrdtValue, OpId};
+use nativeview_crdt::{CrdtRecord, CrdtValue, OpId, VersionVector};
 
-use super::{SyncDoc, SyncSlotData, SyncSlotKind};
+use super::{SyncDoc, SyncSlotData, SyncSlotKind, record_state_key};
 use crate::error::SyncError;
 use crate::handles::{StateKey, SyncSlotId};
 
@@ -245,20 +245,53 @@ impl SyncDoc {
         }
     }
 
-    /// Withholds the text of deleted own characters behind `sent`
-    /// ([`nativeview_crdt::text::TextBody::Withheld`]).
-    pub(crate) fn withhold_deleted_text(&mut self, sent: u64) {
-        let mut from = sent + 1;
-        while from < self.next_seq {
-            let len = u32::try_from(self.next_seq - from).unwrap_or(u32::MAX);
-            let unsent = IdSpan::new(OpId::new(self.local_peer, from), len);
-            for payload in &mut self.payloads {
-                if let SyncSlotData::Text(text) = &mut payload.data {
-                    text.seq.withhold(unsent);
+    /// The own text record `rec`, which has not been sent yet, as it leaves this client, or `None`
+    /// when it goes as it is ([`TextSeq::seal`]).
+    pub(crate) fn seal_text(&mut self, rec: &CrdtRecord) -> Option<Vec<CrdtRecord>> {
+        let CrdtRecord::Text { op, .. } = rec else {
+            return None;
+        };
+        let (_, text) = self.text_slot_mut(record_state_key(rec)?)?;
+        Some(like(rec, text.seq.seal(op)?))
+    }
+
+    /// The applied text record `rec` as participants get it, or `None` when it travels as it is
+    /// ([`TextSeq::outgoing`]).
+    pub(crate) fn outgoing_text(&self, rec: &CrdtRecord) -> Option<Vec<CrdtRecord>> {
+        let CrdtRecord::Text { op, .. } = rec else {
+            return None;
+        };
+        let text = self.read_text(record_state_key(rec)?)?;
+        Some(like(rec, text.outgoing(op)?))
+    }
+
+    /// Text that became visible again since the last call and still is, for participants who have
+    /// its characters without it.
+    pub(crate) fn take_returned_text(&mut self) -> Vec<CrdtRecord> {
+        let mut out = Vec::new();
+        for (key, span) in core::mem::take(&mut self.returned_text) {
+            let mut ops = Vec::new();
+            if let Some(text) = self.read_text(key) {
+                text.visible_text(span, &mut ops);
+            }
+            out.extend(ops.into_iter().map(|op| text_record(key, op)));
+        }
+        out.dedup();
+        out
+    }
+
+    /// The version to report to a room: without characters whose text is missing here
+    /// ([`TextSeq::missing_text`]).
+    pub(crate) fn reported_version(&self) -> VersionVector {
+        let mut version = self.version_vector.clone();
+        for payload in &self.payloads {
+            if let SyncSlotData::Text(text) = &payload.data {
+                for span in text.seq.missing_text() {
+                    version.lower(span.id.peer, span.id.seq - 1);
                 }
             }
-            from += u64::from(len);
         }
+        version
     }
 
     /// Characters in `missing` that operations in some text wait for.
@@ -294,6 +327,31 @@ impl SyncDoc {
     ) -> Option<AnchorPosition> {
         self.read_text(key)?.resolve(anchor)
     }
+}
+
+/// Records of `ops` for the text `rec` belongs to.
+fn like(rec: &CrdtRecord, ops: Vec<TextOp>) -> Vec<CrdtRecord> {
+    let CrdtRecord::Text {
+        namespace, text_id, ..
+    } = rec
+    else {
+        return Vec::new();
+    };
+    let record = |op| CrdtRecord::Text {
+        namespace: *namespace,
+        text_id: *text_id,
+        op,
+    };
+    ops.into_iter().map(record).collect()
+}
+
+/// The part of a text record that takes the ids `skip..skip + take`. Others have no parts.
+pub(crate) fn text_part(rec: &CrdtRecord, skip: u32, take: u32) -> CrdtRecord {
+    let mut part = rec.clone();
+    if let CrdtRecord::Text { op, .. } = &mut part {
+        *op = op.slice(skip, take);
+    }
+    part
 }
 
 /// Wraps the operation of a local edit into the record that is sent.

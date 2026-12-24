@@ -8,7 +8,7 @@ fn delta(world: &World) -> NvCrdtDelta {
         .log
         .iter()
         .cloned()
-        .chain(world.peers[0].text.delta_since(&VersionVector::new()))
+        .chain(world.peers[0].text.full_delta_since(&VersionVector::new()))
         .map(|op| CrdtRecord::Text {
             namespace: 3,
             text_id: 77,
@@ -94,7 +94,7 @@ fn corrupted_frames_with_a_valid_checksum_never_panic_or_corrupt() {
                 apply_all(&mut text, &decoded);
                 // Whatever got in can be passed on.
                 let mut copy = TextSeq::new();
-                for op in text.delta_since(&VersionVector::new()) {
+                for op in text.full_delta_since(&VersionVector::new()) {
                     copy.apply(&op, &mut Vec::new()).expect("relayed");
                 }
                 assert_eq!(copy.as_str(), text.as_str());

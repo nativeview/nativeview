@@ -6,14 +6,23 @@ use nativeview_crdt::{CrdtRecord, NvCrdtDelta, PeerId, VersionVector};
 
 use super::handlers::{Refused, slot_refusal};
 use super::{Room, RoomPolicy};
-use crate::doc::{record_state_key, text_record};
+use crate::doc::{record_state_key, text_part, text_record};
 use crate::error::SyncError;
 use crate::handles::StateKey;
 use crate::wire::{SyncBody, SyncFrame, SyncRejectReason};
 
 impl<P: RoomPolicy> Room<P> {
     /// Splits off what the room judged before. Only text records can be partly known.
-    pub(super) fn unjudged_parts(&self, rec: CrdtRecord) -> Vec<CrdtRecord> {
+    ///
+    /// Text for characters the room has the text of is dropped as well: it is not looked at, so no
+    /// rule could judge it.
+    pub(super) fn unjudged_parts(&self, mut rec: CrdtRecord) -> Vec<CrdtRecord> {
+        let key = record_state_key(&rec);
+        if let CrdtRecord::Text { op, .. } = &mut rec
+            && let Some(text) = key.and_then(|key| self.doc.read_text(key))
+        {
+            text.drop_known_fill(op);
+        }
         let ids = rec.op_ids();
         let parts = if ids.id.seq == 0 {
             return vec![rec];
@@ -23,22 +32,48 @@ impl<P: RoomPolicy> Room<P> {
         if parts == [ids] {
             return vec![rec];
         }
-        let CrdtRecord::Text {
-            namespace,
-            text_id,
-            op,
-        } = rec
-        else {
+        if !matches!(rec, CrdtRecord::Text { .. }) {
             return Vec::new();
-        };
+        }
         parts
             .into_iter()
-            .map(|part| CrdtRecord::Text {
-                namespace,
-                text_id,
-                op: op.slice((part.id.seq - ids.id.seq) as u32, part.len),
-            })
+            .map(|part| text_part(&rec, (part.id.seq - ids.id.seq) as u32, part.len))
             .collect()
+    }
+
+    /// Applied records as participants get them, with text that `returned` through them, or `None`
+    /// when they travel as they are.
+    pub(super) fn outgoing(
+        &self,
+        records: &[CrdtRecord],
+        returned: Vec<CrdtRecord>,
+    ) -> Option<Vec<CrdtRecord>> {
+        let forms: Vec<Option<Vec<CrdtRecord>>> = records
+            .iter()
+            .map(|rec| self.doc.outgoing_text(rec))
+            .collect();
+        if returned.is_empty() && forms.iter().all(Option::is_none) {
+            return None;
+        }
+        let pairs = records.iter().zip(forms);
+        Some(
+            pairs
+                .flat_map(|(rec, form)| form.unwrap_or_else(|| vec![rec.clone()]))
+                .chain(returned)
+                .collect(),
+        )
+    }
+
+    /// Encodes records that tell nothing about versions: what they carry was counted before.
+    pub(super) fn supplement(&self, records: Vec<CrdtRecord>) -> Result<Bytes, SyncError> {
+        SyncFrame::new(
+            self.config.room_id,
+            SyncBody::SyncDelta {
+                room_epoch: self.room_epoch,
+                delta: NvCrdtDelta::new(self.doc.local_peer(), VersionVector::new(), records),
+            },
+        )
+        .encode_bytes()
     }
 
     fn missing_in(&self, key: StateKey, op: &TextOp) -> Vec<TextReference> {
@@ -210,6 +245,7 @@ impl<P: RoomPolicy> Room<P> {
         for record in &records {
             self.doc.apply_record_data(record, now_ms)?;
         }
+        records.extend(self.doc.take_returned_text());
         self.refusals.take_skipped(peer, &mut records);
         if records.is_empty() {
             return Ok(());
@@ -233,16 +269,11 @@ impl<P: RoomPolicy> Room<P> {
         Ok(())
     }
 
-    /// Encodes the refusals `author` has to know about: those of operations it still counts as its
-    /// own, up to `seen`.
-    pub(super) fn repeated_refusals(
-        &self,
-        author: PeerId,
-        seen: u64,
-    ) -> Result<Vec<Bytes>, SyncError> {
+    /// Encodes the refusals of `author`'s operations. It ignores those it handled before and those
+    /// from before it lost its local state.
+    pub(super) fn repeated_refusals(&self, author: PeerId) -> Result<Vec<Bytes>, SyncError> {
         self.refusals
             .of(author)
-            .filter(|refusal| refusal.ids.id.seq <= seen)
             .map(|refusal| {
                 SyncFrame::new(
                     self.config.room_id,

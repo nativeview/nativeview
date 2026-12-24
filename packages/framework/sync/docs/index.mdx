@@ -98,7 +98,8 @@ assert_eq!(room.resolve_text_anchor(BODY, &world).unwrap().offset, 6);
 
 - **Formatting** is a set of ranges with application-defined kinds. `MarkExpand` decides whether text typed at an edge joins the range: bold grows at its end, a link does not.
 - **Undo** reverts only edits made through this room handle, across all its texts. Text and formatting of others stay.
-- **Permissions**: `RoomPolicy::validate_record` receives every insert, delete, and formatting change as a `CrdtRecord::Text`. A refused one disappears from its author's text; what was typed after it stays. Characters typed in one go arrive as one record, so a policy decides about who writes where, not about single words.
+- **Permissions**: `RoomPolicy::validate_record` receives every insert, delete, formatting change, and undo as a `CrdtRecord::Text`. Ask the operation what it does instead of matching its variants: `added_text` is what it writes (an undo can bring text along that was never sent), `hides_text` whether text can disappear, and `concerns_others` whether it touches what other people made. A refused one disappears from its author's text; what was typed after it stays. Characters typed in one go arrive as one record, so a policy decides about who writes where, not about single words.
+- **Deleted text** stays in the room, so it can be brought back, and with everyone who saw it. Whoever joins later gets it only when it returns. Store a room with `SyncDoc::full_delta_since`; `delta_since` leaves the deleted text out.
 - **Selections**: `RoomHandle::text_selection` describes a caret or selection with anchors. Send the `SyncedSelection` as presence metadata, or as a field of it, and resolve it on the other side.
 
 In a view, `use_synced_text` from `nativeview-sync-view` reports what changed as ranges, so an editor keeps its caret and an open IME composition.

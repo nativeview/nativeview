@@ -528,7 +528,7 @@ impl SyncHybrid for DirectSyncEngine {
     fn export_snapshot(&mut self, room: SyncRoomHandle) -> Result<Vec<u8>, NvModStatus> {
         let st = self.lock_inner();
         let entry = st.rooms.get(&room.raw()).ok_or(NvModStatus::NullHandle)?;
-        let delta = entry.client.doc().delta_since(&VersionVector::new());
+        let delta = entry.client.doc().full_delta_since(&VersionVector::new());
         let frame = SyncFrame::new(
             entry.client.room_id(),
             SyncBody::SyncDelta {

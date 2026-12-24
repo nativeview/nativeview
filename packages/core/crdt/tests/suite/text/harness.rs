@@ -377,7 +377,9 @@ impl World {
         if from == to {
             return;
         }
-        let mut delta = self.peers[from].text.delta_since(&self.peers[to].version());
+        let mut delta = self.peers[from]
+            .text
+            .full_delta_since(&self.peers[to].version());
         self.rng.shuffle(&mut delta);
         let peer = &mut self.peers[to];
         for op in &delta {

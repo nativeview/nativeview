@@ -128,7 +128,7 @@ impl<P: RoomPolicy> Room<P> {
         );
         // Refusals go first: the acknowledgement would tell the author that everything the room
         // has seen was accepted.
-        for frame in self.repeated_refusals(peer_id, client_vv.get(peer_id))? {
+        for frame in self.repeated_refusals(peer_id)? {
             session.push_reliable_control(OutboundChannel::ReliableSync, frame);
         }
         session.push_reliable_control(OutboundChannel::ReliableSync, ack.encode_bytes()?);

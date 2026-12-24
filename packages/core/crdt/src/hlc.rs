@@ -310,6 +310,15 @@ impl VersionVector {
             .all(|(&peer, &seq)| self.get(peer) >= seq)
     }
 
+    /// Counts the operations of `peer` only up to `seq`, to get the later ones again.
+    pub fn lower(&mut self, peer: PeerId, seq: u64) {
+        if seq == 0 {
+            self.forget(peer);
+        } else if let Some(entry) = self.entries.get_mut(&peer) {
+            *entry = (*entry).min(seq);
+        }
+    }
+
     /// Drops what is known about `peer`.
     #[inline]
     pub fn forget(&mut self, peer: PeerId) {

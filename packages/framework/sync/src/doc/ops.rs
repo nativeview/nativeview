@@ -509,6 +509,10 @@ impl SyncDoc {
         let changed =
             apply_record_to_slot_inner(&mut self.meta[idx], &mut self.payloads[idx], record)?;
         if changed {
+            if let SyncSlotData::Text(text) = &self.payloads[idx].data {
+                let returned = text.seq.returned().iter();
+                self.returned_text.extend(returned.map(|&span| (key, span)));
+            }
             self.mark_slot_dirty(slot);
         }
         Ok(changed)

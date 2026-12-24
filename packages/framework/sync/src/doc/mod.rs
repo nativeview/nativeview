@@ -24,7 +24,7 @@ pub use text::{
 pub(crate) use delta::record_state_key;
 pub(crate) use snapshot::SlotSnapshot;
 pub(crate) use ops::record_timestamp;
-pub(crate) use text::text_record;
+pub(crate) use text::{text_part, text_record};
 
 use crate::error::SyncError;
 use crate::handles::{
@@ -243,6 +243,8 @@ pub struct SyncDoc {
     pub(crate) key_index: HashMap<StateKey, SyncSlotId, SeededKeyBuildHasher>,
     pub(crate) dirty_slots: Vec<SyncSlotId>,
     pub(crate) dirty_bitset: Vec<u64>,
+    /// Characters the latest records made visible again, see `take_returned_text`.
+    pub(crate) returned_text: Vec<(StateKey, IdSpan)>,
 }
 
 impl SyncDoc {
@@ -276,6 +278,7 @@ impl SyncDoc {
             key_index: HashMap::with_hasher(SeededKeyBuildHasher::new_random()),
             dirty_slots: Vec::new(),
             dirty_bitset: Vec::new(),
+            returned_text: Vec::new(),
         }
     }
 

@@ -21,7 +21,7 @@ fn a_fresh_replica_is_equal_after_one_delta() {
         world.deliver_all();
         let source = &world.peers[0].text;
         let mut fresh = TextSeq::new();
-        for op in source.delta_since(&VersionVector::new()) {
+        for op in source.full_delta_since(&VersionVector::new()) {
             assert_ne!(
                 fresh.apply(&op, &mut Vec::new()),
                 Ok(nativeview_crdt::text::TextApply::Waiting),
@@ -31,7 +31,11 @@ fn a_fresh_replica_is_equal_after_one_delta() {
         fresh.check_invariants();
         assert_eq!(&fresh, source);
         assert_eq!(fresh.run_count(), source.run_count());
-        assert!(source.delta_since(&world.peers[0].version()).is_empty());
+        assert!(
+            source
+                .full_delta_since(&world.peers[0].version())
+                .is_empty()
+        );
     });
 }
 
@@ -88,7 +92,7 @@ fn typing_is_one_run_and_one_operation_for_late_joiners() {
     let mut peer = Peer::new(1);
     type_at(&mut peer, 0, &"typed one by one. ".repeat(50), false);
     assert_eq!(peer.text.run_count(), 1);
-    assert_eq!(peer.text.delta_since(&VersionVector::new()).len(), 1);
+    assert_eq!(peer.text.full_delta_since(&VersionVector::new()).len(), 1);
 
     // Holding Backspace is one operation as well.
     let mut log = Vec::new();
@@ -97,11 +101,11 @@ fn typing_is_one_run_and_one_operation_for_late_joiners() {
         peer.delete(end - 1..end, &mut log);
     }
     assert_eq!(peer.text.run_count(), 2);
-    assert_eq!(peer.text.delta_since(&VersionVector::new()).len(), 3);
+    assert_eq!(peer.text.full_delta_since(&VersionVector::new()).len(), 3);
     // Half of it is known: only the other half travels.
     let mut half = VersionVector::new();
     half.set_max(PeerId(1), 900 + 150);
-    match peer.text.delta_since(&half).as_slice() {
+    match peer.text.full_delta_since(&half).as_slice() {
         [TextOp::Delete { op, spans, .. }] => {
             assert_eq!(*op, OpId::new(PeerId(1), 1051));
             assert_eq!(spans[0].len, 150);

@@ -15,6 +15,7 @@ impl TextSeq {
     /// ids stay as an invisible placeholder, which is also what the room keeps
     /// ([`super::TextBody::Refused`]).
     pub fn retract(&mut self, op: &TextOp, changes: &mut Vec<TextChange>) {
+        self.returned.clear();
         self.forget_waiting(op.op_ids(), changes);
         match op {
             TextOp::Insert { .. } => {

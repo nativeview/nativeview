@@ -99,7 +99,7 @@ fn pull(peers: &mut [Peer], from: usize, to: usize) {
     if from == to {
         return;
     }
-    let delta: Vec<TextOp> = peers[from].ours.delta_since(&peers[to].seen);
+    let delta: Vec<TextOp> = peers[from].ours.full_delta_since(&peers[to].seen);
     let seen = peers[from].seen.clone();
     let updates = peers[from]
         .theirs

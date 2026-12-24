@@ -3,10 +3,10 @@
 use nativeview_codec::NvCodec;
 
 use super::anchor::{AnchorBias, TextAnchor};
-use super::votes::Votes;
+use super::take_back::DeleteEntry;
 use super::{TextError, id_add};
 use crate::hlc::{HlcTimestamp, OpId};
-use crate::ranges::OpIdShift;
+use crate::ranges::{IdSet, OpIdShift};
 use crate::records::CrdtValue;
 
 /// Side on which a run hangs below its Fugue parent character.
@@ -317,6 +317,43 @@ impl TextOp {
         }
     }
 
+    /// Text this operation brings into the document, whatever form it takes. A rule about what
+    /// may be written asks for this instead of looking at inserts: text of characters that were
+    /// sent without it arrives in a [`Self::TakeBack`].
+    pub fn added_text(&self) -> impl Iterator<Item = &str> {
+        let (insert, fill): (Option<&str>, &[TextFill]) = match self {
+            Self::Insert {
+                body: TextBody::Text(text),
+                ..
+            } => (Some(text), &[]),
+            Self::TakeBack { fill, .. } => (None, fill),
+            _ => (None, &[]),
+        };
+        let texts = insert.into_iter().chain(fill.iter().map(|f| &*f.text));
+        texts.filter(|text| !text.is_empty())
+    }
+
+    /// Whether this operation can make text disappear.
+    pub fn hides_text(&self) -> bool {
+        matches!(
+            self,
+            Self::Delete { .. } | Self::TakeBack { taken: false, .. }
+        )
+    }
+
+    /// Whether this operation changes something other people made: their characters, or what they
+    /// deleted or formatted. Formatting always may, because a range names only its ends.
+    pub fn concerns_others(&self) -> bool {
+        let author = self.op_ids().id.peer;
+        let other = |spans: &[IdSpan]| spans.iter().any(|s| s.id.peer != author);
+        match self {
+            Self::Insert { .. } => false,
+            Self::Delete { spans, .. } => other(spans),
+            Self::Mark { .. } => true,
+            Self::TakeBack { targets, chars, .. } => other(targets) || other(chars),
+        }
+    }
+
     /// Every id this operation refers to but does not create. It waits for the characters among
     /// them; a statement about a delete that has not arrived counts once it does.
     pub fn references(&self) -> impl Iterator<Item = TextReference> + '_ {
@@ -396,6 +433,10 @@ impl TextOp {
                         || text.chars().count() != span.len as usize
                     {
                         return Err(TextError::InvalidOp("returning text is not the author's"));
+                    }
+                    // Text comes along only for what the statement is about.
+                    if !chars.iter().collect::<IdSet>().outside(*span).is_empty() {
+                        return Err(TextError::InvalidOp("text for characters it is not about"));
                     }
                 }
                 Ok(())
@@ -534,85 +575,4 @@ pub(super) fn push_splice(out: &mut Vec<TextChange>, at: usize, removed: usize, 
         removed,
         inserted,
     });
-}
-
-/// Log entry for the deletes of one peer: consecutive single-character deletes share an entry.
-#[derive(Debug, Clone)]
-pub(super) struct DeleteEntry {
-    pub(super) steps: DeleteSteps,
-    pub(super) spans: Vec<IdSpan>,
-    /// Who has taken it back, by deleted character: within one entry, a character belongs to one
-    /// operation.
-    pub(super) votes: Votes,
-}
-
-impl DeleteEntry {
-    pub(super) fn new(steps: DeleteSteps, spans: Vec<IdSpan>) -> Self {
-        Self {
-            steps,
-            spans,
-            votes: Votes::default(),
-        }
-    }
-
-    pub(super) fn ops(&self) -> u32 {
-        match self.steps {
-            DeleteSteps::Once => 1,
-            DeleteSteps::Forward | DeleteSteps::Backward => self.spans.first().map_or(1, |s| s.len),
-        }
-    }
-
-    /// Characters deleted by the operations `skip..skip + take`.
-    pub(super) fn chars_of(&self, skip: u32, take: u32) -> Vec<IdSpan> {
-        match (self.steps, self.spans.as_slice()) {
-            (DeleteSteps::Forward | DeleteSteps::Backward, [span]) => {
-                let len = (span.len - skip).min(take);
-                let first = match self.steps {
-                    DeleteSteps::Backward => span.len - skip - len,
-                    _ => skip,
-                };
-                vec![IdSpan::new(id_add(span.id, first), len)]
-            }
-            _ => self.spans.clone(),
-        }
-    }
-
-    /// Entry without its first `skip` operations and at most `take` of the rest.
-    pub(super) fn slice(&self, skip: u32, take: u32) -> Self {
-        let spans = self.chars_of(skip, take);
-        Self {
-            steps: self.steps,
-            votes: self.votes.part(&spans),
-            spans,
-        }
-    }
-
-    /// Appends the entry `next`, whose operations directly follow, when both form one key-repeat.
-    pub(super) fn try_append(&mut self, next: &Self) -> bool {
-        let ([a], [b]) = (self.spans.as_mut_slice(), next.spans.as_slice()) else {
-            return false;
-        };
-        let single = |steps, len| steps == DeleteSteps::Once && len == 1;
-        let runs = |e: DeleteSteps, len, want| e == want || single(e, len);
-        if a.id.peer != b.id.peer || a.len.checked_add(b.len).is_none() {
-            return false;
-        }
-        if runs(self.steps, a.len, DeleteSteps::Forward)
-            && runs(next.steps, b.len, DeleteSteps::Forward)
-            && a.id.seq + u64::from(a.len) == b.id.seq
-        {
-            self.steps = DeleteSteps::Forward;
-        } else if runs(self.steps, a.len, DeleteSteps::Backward)
-            && runs(next.steps, b.len, DeleteSteps::Backward)
-            && b.id.seq + u64::from(b.len) == a.id.seq
-        {
-            self.steps = DeleteSteps::Backward;
-            a.id = b.id;
-        } else {
-            return false;
-        }
-        a.len += b.len;
-        self.votes.append(&next.votes);
-        true
-    }
 }

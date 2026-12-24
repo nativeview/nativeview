@@ -11,7 +11,7 @@ use nativeview_crdt::text::{IdSpan, TextBody, TextOp};
 use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, OpIdShift, SeqRanges, VersionVector};
 
 use super::{RoomStatus, SyncClient};
-use crate::doc::{SlotSnapshot, record_state_key};
+use crate::doc::{SlotSnapshot, record_state_key, text_part};
 use crate::error::SyncError;
 use crate::handles::StateKey;
 use crate::value::SyncValue;
@@ -90,7 +90,13 @@ impl SyncClient {
     pub(crate) fn catch_up_for(&mut self, room_vv: &VersionVector) -> NvCrdtDelta {
         self.pending_records.clear();
         // What was typed and deleted before anyone saw it stays with its author.
-        self.doc.withhold_deleted_text(self.sent_through);
+        for rec in &self.unacked_records {
+            let ids = rec.op_ids();
+            let sent = (self.sent_through + 1).saturating_sub(ids.id.seq);
+            if sent < u64::from(ids.len) {
+                let _ = self.doc.seal_text(&text_part(rec, sent as u32, u32::MAX));
+            }
+        }
         let delta = self.doc.delta_since_for_peer(self.peer_id, room_vv);
         // Everything there is goes along. The own version may lag behind that after a reset.
         self.sent_through = self.doc.last_local_seq();
@@ -157,30 +163,20 @@ impl SyncClient {
                 kept.push(rec);
                 continue;
             }
-            let CrdtRecord::Text {
-                namespace,
-                text_id,
-                op,
-            } = &rec
-            else {
+            if !matches!(rec, CrdtRecord::Text { .. }) {
                 taken.push(rec);
                 continue;
-            };
+            }
             // The room judges only the part of a text record it has not seen before.
             let own = rec.op_ids();
             let lo = start.saturating_sub(own.id.seq) as u32;
             let hi = (end - own.id.seq).min(u64::from(own.len)) as u32;
-            let part = |skip: u32, take: u32| CrdtRecord::Text {
-                namespace: *namespace,
-                text_id: *text_id,
-                op: op.slice(skip, take),
-            };
             if lo > 0 {
-                kept.push(part(0, lo));
+                kept.push(text_part(&rec, 0, lo));
             }
-            taken.push(part(lo, hi - lo));
+            taken.push(text_part(&rec, lo, hi - lo));
             if hi < own.len {
-                kept.push(part(hi, own.len - hi));
+                kept.push(text_part(&rec, hi, own.len - hi));
             }
         }
         self.unacked_records = kept;
@@ -323,7 +319,7 @@ impl SyncClient {
             SyncBody::SyncDigest {
                 sender: self.peer_id,
                 room_epoch: self.room_epoch,
-                version_vector: self.doc.version_vector().clone(),
+                version_vector: self.doc.reported_version(),
             },
         ));
     }

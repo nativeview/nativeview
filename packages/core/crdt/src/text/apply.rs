@@ -1,8 +1,8 @@
 //! Applying operations of any replica, in any order, any number of times.
 
-use super::op::{DeleteEntry, IdSpan, push_splice};
+use super::op::{IdSpan, push_span, push_splice};
 use super::order::{Run, RunBody, RunIx, RunState, key};
-use super::take_back::TakeBack;
+use super::take_back::{DeleteEntry, TakeBack};
 use super::waiting::Progress;
 use super::{TextBody, TextChange, TextError, TextMark, TextOp, TextSeq, TextSide, id_add};
 use crate::hlc::OpId;
@@ -29,6 +29,7 @@ impl TextSeq {
         changes: &mut Vec<TextChange>,
     ) -> Result<TextApply, TextError> {
         op.validate()?;
+        self.returned.clear();
         let outcome = self.apply_one(op, Progress::default(), changes)?;
         if outcome == TextApply::Applied {
             self.wake(op.op_ids(), changes);
@@ -371,6 +372,7 @@ impl TextSeq {
                 self.text.insert_str(start, &text);
                 bytes = text.len();
                 push_splice(changes, start, 0, bytes);
+                push_span(&mut self.returned, piece);
             }
             if state.body == RunBody::Refused {
                 self.hidden.remove(piece);

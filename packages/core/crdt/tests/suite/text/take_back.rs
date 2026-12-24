@@ -232,10 +232,10 @@ fn text_deleted_before_it_was_sent_stays_private_until_its_author_wants_it_back(
     let mut log = Vec::new();
     a.insert(5, " secret", &mut log);
     a.delete(5..12, &mut log);
-    a.text.withhold(log[0].op_ids());
-    a.text.withhold(IdSpan::new(OpId::new(PeerId(1), 1), 5));
+    let sealed = a.text.seal(&log[0]).expect("something to keep back");
+    assert!(!format!("{sealed:?}").contains("secret"), "{sealed:?}");
     a.text.check_invariants();
-    let delta = a.text.delta_since(&b.version());
+    let delta = a.text.full_delta_since(&b.version());
     assert!(!format!("{delta:?}").contains("secret"), "{delta:?}");
     send(&delta, &mut b);
     assert_eq!(a.text, b.text);
@@ -282,7 +282,7 @@ fn text_deleted_before_it_was_sent_stays_private_until_its_author_wants_it_back(
     a.text.retract(&log[2], &mut Vec::new());
     a.text.check_invariants();
     assert_eq!(a.text.as_str(), "sent.");
-    let delta = a.text.delta_since(&VersionVector::new());
+    let delta = a.text.full_delta_since(&VersionVector::new());
     assert!(!format!("{delta:?}").contains("secret"), "{delta:?}");
 
     // Starting over from what the others have keeps it, and nothing else.

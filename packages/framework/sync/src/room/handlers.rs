@@ -78,7 +78,7 @@ impl<P: RoomPolicy> Room<P> {
             )
         };
 
-        let refusals = self.repeated_refusals(sender, remote_vv.get(sender))?;
+        let refusals = self.repeated_refusals(sender)?;
         if let Some(session) = self.peers.get_mut(&session_id) {
             for frame in refusals {
                 session.push_reliable_control(OutboundChannel::ReliableSync, frame);
@@ -256,21 +256,11 @@ impl<P: RoomPolicy> Room<P> {
             session.note_ack(acked);
         }
 
-        // The author may have dropped the refused characters already.
-        if !placeholders.is_empty() {
-            let known = NvCrdtDelta::new(
-                self.doc.local_peer(),
-                VersionVector::new(),
-                placeholders.clone(),
-            );
-            let frame = SyncFrame::new(
-                self.config.room_id,
-                SyncBody::SyncDelta {
-                    room_epoch: self.room_epoch,
-                    delta: known,
-                },
-            )
-            .encode_bytes()?;
+        // The author may have dropped the refused characters already, and may have got returning
+        // ones without their text.
+        let returned = self.doc.take_returned_text();
+        if !placeholders.is_empty() || !returned.is_empty() {
+            let frame = self.supplement(placeholders.iter().chain(&returned).cloned().collect())?;
             if let Some(session) = self.peers.get_mut(&session_id) {
                 session.push_reliable_delta(frame, self.config.per_peer_outbox_cap);
             }
@@ -291,20 +281,27 @@ impl<P: RoomPolicy> Room<P> {
             self.refusals
                 .take_skipped(session_peer, &mut accepted_records);
             if self.peers.len() > 1 || applied_out.is_some() {
+                let outgoing = self.outgoing(&accepted_records, returned);
                 let mut fanout_vv = VersionVector::new();
                 for rec in &accepted_records {
                     fanout_vv.observe(rec.op_ids().last());
                 }
-                let fanout = SyncFrame::new(
+                let mut fanout = SyncFrame::new(
                     self.config.room_id,
                     SyncBody::SyncDelta {
                         room_epoch: self.room_epoch,
                         delta: NvCrdtDelta::new(session_peer, fanout_vv, accepted_records),
                     },
                 );
-                let bytes = fanout.encode_bytes()?;
+                let mut bytes = fanout.encode_bytes()?;
                 if let Some(out) = applied_out.as_deref_mut() {
                     out.push(bytes.clone());
+                }
+                if let (Some(records), SyncBody::SyncDelta { delta, .. }) =
+                    (outgoing, &mut fanout.body)
+                {
+                    delta.records = records;
+                    bytes = fanout.encode_bytes()?;
                 }
                 for (&sid, session) in &mut self.peers {
                     if sid != session_id {

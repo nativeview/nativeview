@@ -195,7 +195,7 @@ fn typing_on_and_starting_again_end_up_at_the_same_place() {
             on.insert(offset, piece, id).unwrap();
             // A copy made from the operations has typed nothing itself.
             let mut fresh = nativeview_crdt::TextSeq::new();
-            for op in again.delta_since(&nativeview_crdt::VersionVector::new()) {
+            for op in again.full_delta_since(&nativeview_crdt::VersionVector::new()) {
                 fresh.apply(&op, &mut Vec::new()).unwrap();
             }
             fresh.insert(offset, piece, id).unwrap();

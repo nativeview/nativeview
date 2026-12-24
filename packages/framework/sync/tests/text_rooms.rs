@@ -560,7 +560,11 @@ fn random_room(seed: u64) {
                 desk.edit(sid, &TextCommand::Revert(&undo))
             }
             11 => {
-                let doc = desk.hub.client(sid).expect("client").doc();
+                // The room knows more than a client that joined after the delete.
+                let doc = match rng.below(2) {
+                    0 => desk.hub.room().doc(),
+                    _ => desk.hub.client(sid).expect("client").doc(),
+                };
                 let deletions = doc.read_text(BODY).map(|t| t.deletions());
                 let deletions = deletions.unwrap_or_default();
                 match deletions.get(rng.below(deletions.len())) {

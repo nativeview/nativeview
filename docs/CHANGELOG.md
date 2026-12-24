@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Deleted text stays in the room
+
+- **Whoever joins later no longer receives deleted text (`packages/core/crdt/src/text/delta.rs`)**: `delta_since` lists deleted characters without what they said. The room sends the text when the characters return. `full_delta_since` contains everything and is what a store or another server of the room needs.
+- **Text typed and deleted before it was sent stays with its author while online, too.** Before, only offline edits were held back.
+- **Room policies can ask what an operation does**: `TextOp::added_text`, `hides_text`, `concerns_others`. An undo that brought never sent text along passed a policy that looked at inserts only. It now carries text only for characters it is about, and none the room already knows.
+
+---
+
 ## HTTP guide with tested examples
 
 - **Docs (`packages/modules/http/docs/`)**: new pages for streams, file transfers, and sessions, and rewritten overview and getting started pages, in all six languages. Every example is a region of a test that runs against the real engine. `packages/modules/http/examples/`, whose Dart and Kotlin clients never used the module, is gone.

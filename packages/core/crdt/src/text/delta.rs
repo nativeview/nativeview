@@ -1,22 +1,47 @@
-//! Everything a replica at some version is missing.
+//! Everything a replica at some version is missing, and the form in which it travels.
+//!
+//! A replica that keeps deleted text is not a reason to hand it out: whoever catches up gets the
+//! places of deleted characters, not what they said. Their text follows when they become visible
+//! again. Only a store and another server of the same room get everything.
 
 use super::op::{IdSpan, TextBody, TextFill};
-use super::order::{Run, RunBody, RunIx};
+use super::order::{Run, RunBody, RunIx, key};
 use super::{TextOp, TextSeq, TextSide, id_add};
 use crate::hlc::{OpId, PeerId, VersionVector};
+use crate::ranges::IdSet;
 
 /// Longest text of one insert in a delta, well below the wire's field limit.
 const MAX_DELTA_TEXT_BYTES: usize = 1024 * 1024;
 
+/// Whether deleted characters travel with their text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Deleted {
+    WithText,
+    Withheld,
+}
+
 impl TextSeq {
-    /// Operations not covered by `since`, parents before children.
+    /// Operations not covered by `since`, parents before children, for another participant.
     ///
-    /// Runs travel as one operation however many keystrokes produced them. Deleted characters travel
-    /// with their text, because their delete may be taken back. Refused characters are always listed: a version
-    /// vector counts them as seen whether or not their place is known.
+    /// Runs travel as one operation however many keystrokes produced them. Deleted characters
+    /// travel without their text. Characters `since` covers that are visible again come with their
+    /// text, because the receiver may have got them without. Refused characters are always listed:
+    /// a version vector counts them as seen whether or not their place is known.
+    ///
+    /// What this produces cannot replace the replica: use [`Self::full_delta_since`] to store it.
     pub fn delta_since(&self, since: &VersionVector) -> Vec<TextOp> {
+        self.delta(since, Deleted::Withheld)
+    }
+
+    /// [`Self::delta_since`] with the text of deleted characters, for a store or another server of
+    /// the same room. Do not send it to participants.
+    pub fn full_delta_since(&self, since: &VersionVector) -> Vec<TextOp> {
+        self.delta(since, Deleted::WithText)
+    }
+
+    fn delta(&self, since: &VersionVector, deleted: Deleted) -> Vec<TextOp> {
         let mut out = Vec::new();
-        self.inserts_since(since, &mut out);
+        self.inserts_since(since, deleted, &mut out);
         for (&(peer, seq), entry) in &self.deletes {
             let known = since.get(PeerId(peer)).saturating_sub(seq - 1);
             if known < u64::from(entry.ops()) {
@@ -42,25 +67,39 @@ impl TextSeq {
                 end: mark.end,
             });
         }
+        let mut returned = IdSet::default();
         for (&(peer, seq), entry) in &self.taken_back {
             let op = OpId::new(PeerId(peer), seq);
             if since.contains(op) {
                 continue;
             }
-            let fill = entry.filled.iter().map(|&span| TextFill {
-                text: self.text_of(&[span]),
-                span,
-            });
+            let mut fill = Vec::new();
+            if deleted == Deleted::WithText {
+                let filled = entry.filled.iter().map(|&span| TextFill {
+                    text: self.text_of(&[span]),
+                    span,
+                });
+                // Characters that were refused since then have no text left.
+                fill.extend(filled.filter(|f| f.text.chars().count() == f.span.len as usize));
+            } else {
+                for &span in &entry.chars {
+                    let known = since.get(span.id.peer);
+                    if span.id.seq <= known {
+                        let len = (known - span.id.seq + 1).min(u64::from(span.len)) as u32;
+                        returned.insert(IdSpan::new(span.id, len));
+                    }
+                }
+            }
             out.push(TextOp::TakeBack {
                 op,
                 taken: entry.taken,
                 targets: entry.targets.clone(),
                 chars: entry.chars.clone(),
-                // Characters that were refused since then have no text left.
-                fill: fill
-                    .filter(|f| f.text.chars().count() == f.span.len as usize)
-                    .collect(),
+                fill,
             });
+        }
+        for span in returned.iter() {
+            self.visible_text(span, &mut out);
         }
         for op in self.waiting() {
             let ids = op.op_ids();
@@ -71,7 +110,84 @@ impl TextSeq {
         out
     }
 
-    fn inserts_since(&self, since: &VersionVector, out: &mut Vec<TextOp>) {
+    /// The applied operation `op` as other participants get it now, or `None` when it travels as
+    /// it is: characters that are deleted in the meantime lose their text, and text that a
+    /// [`TextOp::TakeBack`] brings along follows separately ([`Self::returned`]).
+    pub fn outgoing(&self, op: &TextOp) -> Option<Vec<TextOp>> {
+        match op {
+            TextOp::Insert {
+                body: TextBody::Text(_),
+                ..
+            } => {
+                let ids = op.op_ids();
+                let (mut known, mut hidden) = (0, false);
+                self.for_each_piece(ids, |piece| {
+                    known += piece.span.len;
+                    hidden |= !piece.state.visible();
+                });
+                if known < ids.len || !hidden {
+                    return None;
+                }
+                let mut out = Vec::new();
+                self.push_span(ids, Deleted::Withheld, &mut out);
+                Some(out)
+            }
+            TextOp::TakeBack {
+                op: id,
+                taken,
+                targets,
+                chars,
+                fill,
+            } if !fill.is_empty() && self.taken_back.contains_key(&key(*id)) => {
+                Some(vec![TextOp::TakeBack {
+                    op: *id,
+                    taken: *taken,
+                    targets: targets.clone(),
+                    chars: chars.clone(),
+                    fill: Vec::new(),
+                }])
+            }
+            _ => None,
+        }
+    }
+
+    /// Characters the last [`Self::apply`] made visible again. Someone who has them without their
+    /// text needs it now ([`Self::visible_text`]).
+    #[inline]
+    pub fn returned(&self) -> &[IdSpan] {
+        &self.returned
+    }
+
+    /// Characters nobody deletes any more whose text has not arrived. Whoever reports a version has
+    /// to leave them out of it ([`VersionVector::lower`]), or a lost delivery is never made up for.
+    pub fn missing_text(&self) -> impl Iterator<Item = IdSpan> + '_ {
+        let runs = self.store.iter().map(|(_, run)| run);
+        let open = runs.filter(|r| r.state.body == RunBody::Withheld && r.state.covers == 0);
+        open.map(|run| IdSpan::new(run.id, run.len))
+            .filter(|&span| self.hidden.parts(span).next().is_none())
+    }
+
+    /// Appends inserts of the characters in `span` that are visible, with their text.
+    pub fn visible_text(&self, span: IdSpan, out: &mut Vec<TextOp>) {
+        let mut visible = Vec::new();
+        self.for_each_piece(span, |piece| {
+            if piece.state.visible() {
+                visible.push(piece.span);
+            }
+        });
+        for span in visible {
+            self.push_span(span, Deleted::Withheld, out);
+        }
+    }
+
+    /// Inserts of the known characters in `span` with all their text.
+    pub(super) fn full_inserts(&self, span: IdSpan) -> Vec<TextOp> {
+        let mut out = Vec::new();
+        self.push_span(span, Deleted::WithText, &mut out);
+        out
+    }
+
+    fn inserts_since(&self, since: &VersionVector, deleted: Deleted, out: &mut Vec<TextOp>) {
         // Document order puts left children in front of their parent, so walk up to the first
         // ancestor that is already sent before sending a run.
         let mut sent = vec![false; self.store.slab_len()];
@@ -86,25 +202,35 @@ impl TextSeq {
                 cur = self.store.find(self.store.run(ix).parent).map(|(p, _)| p);
             }
             while let Some(ix) = path.pop() {
-                self.push_run(ix, since, out);
+                let run = self.store.run(ix);
+                // The version vector of a peer covers refused ids whether or not it ever saw their
+                // structure, so that part is always sent.
+                let known = match run.state.body {
+                    RunBody::Refused => 0,
+                    _ => since.get(run.id.peer).saturating_sub(run.id.seq - 1),
+                };
+                if known < u64::from(run.len) {
+                    let known = known as u32;
+                    self.push_part(ix, known, run.len - known, deleted, out);
+                }
             }
         }
     }
 
-    fn push_run(&self, ix: RunIx, since: &VersionVector, out: &mut Vec<TextOp>) {
-        let run: &Run = self.store.run(ix);
-        let known = since.get(run.id.peer).saturating_sub(run.id.seq - 1);
-        // The version vector of a peer covers refused ids whether or not it ever saw their
-        // structure, so that part is always sent.
-        let known = if run.state.body == RunBody::Refused {
-            0
-        } else {
-            known
-        };
-        if known >= u64::from(run.len) {
-            return;
+    /// Appends inserts of the known characters in `span`.
+    fn push_span(&self, span: IdSpan, deleted: Deleted, out: &mut Vec<TextOp>) {
+        let mut parts = Vec::new();
+        self.for_each_piece(span, |piece| parts.push(piece.span));
+        for part in parts {
+            if let Some((ix, at)) = self.store.find(part.id) {
+                self.push_part(ix, at, part.len, deleted, out);
+            }
         }
-        let mut off = known as u32;
+    }
+
+    /// Appends the characters `off..off + len` of one run.
+    fn push_part(&self, ix: RunIx, off: u32, len: u32, deleted: Deleted, out: &mut Vec<TextOp>) {
+        let run: &Run = self.store.run(ix);
         let mut push = |off: u32, body: TextBody| {
             let (parent, side) = if off == 0 {
                 ((run.parent != OpId::ZERO).then_some(run.parent), run.side)
@@ -118,19 +244,14 @@ impl TextSeq {
                 body,
             });
         };
+        let hidden = !run.visible() && deleted == Deleted::Withheld;
         match run.state.body {
-            RunBody::Withheld => push(off, TextBody::Withheld(run.len - off)),
-            RunBody::Refused => push(off, TextBody::Refused(run.len - off)),
+            RunBody::Refused => push(off, TextBody::Refused(len)),
+            RunBody::Withheld => push(off, TextBody::Withheld(len)),
+            RunBody::Text if hidden => push(off, TextBody::Withheld(len)),
             RunBody::Text => {
-                let mut hidden = String::new();
-                let mut rest = if run.visible() {
-                    let start = self.store.start_byte(ix);
-                    &self.text[start + self.char_bytes(ix, start, off)..start + run.bytes as usize]
-                } else {
-                    let left = IdSpan::new(id_add(run.id, off), run.len - off);
-                    self.hidden.read(left, &mut hidden);
-                    hidden.as_str()
-                };
+                let text = self.text_of(&[IdSpan::new(id_add(run.id, off), len)]);
+                let (mut off, mut rest) = (off, text.as_str());
                 while !rest.is_empty() {
                     let mut cut = rest.len().min(MAX_DELTA_TEXT_BYTES);
                     while !rest.is_char_boundary(cut) {

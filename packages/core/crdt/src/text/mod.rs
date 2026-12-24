@@ -83,10 +83,9 @@ pub use take_back::TextDeletion;
 
 use crate::hlc::OpId;
 use crate::ranges::{IdSet, SeqRanges};
-use op::DeleteEntry;
 use hidden::HiddenText;
 use order::{IdKey, RunBody, RunIx, RunStore};
-use take_back::{MarkEntry, TakeBack};
+use take_back::{DeleteEntry, MarkEntry, TakeBack};
 use waiting::Waiting;
 
 /// Maximum operations that wait for something they refer to.
@@ -152,6 +151,8 @@ pub struct TextSeq {
     early: IdSet,
     /// Text of characters that are not visible.
     hidden: HiddenText,
+    /// Characters the last operation made visible again.
+    returned: Vec<IdSpan>,
     /// Characters some mark sticks to from behind, with the number of such anchors.
     after_anchors: BTreeMap<IdKey, u32>,
     /// Last character typed here, while nothing has changed where text goes behind it.

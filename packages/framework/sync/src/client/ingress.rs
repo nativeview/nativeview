@@ -144,7 +144,7 @@ impl SyncClient {
                         .as_catch_up(remote_vv.clone()),
                     );
                 }
-                if !self.doc.version_vector().dominates(&remote_vv) {
+                if !self.doc.reported_version().dominates(&remote_vv) {
                     self.enqueue_digest_frame();
                 }
             }

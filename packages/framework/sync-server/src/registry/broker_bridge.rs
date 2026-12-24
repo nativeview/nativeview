@@ -380,7 +380,7 @@ fn build_room_snapshot_bytes<P: RoomPolicy>(
     now_ms: u64,
 ) -> (Option<Bytes>, Vec<Bytes>) {
     let sync_snap = if !room.doc().version_vector().is_empty() {
-        let delta = room.doc().delta_since(&VersionVector::new());
+        let delta = room.doc().full_delta_since(&VersionVector::new());
         SyncFrame::new(
             room_id,
             SyncBody::SyncDelta {

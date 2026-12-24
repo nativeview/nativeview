@@ -235,7 +235,7 @@ impl SyncClient {
                 peer_id: self.peer_id,
                 role: self.role,
                 token: self.token.clone(),
-                version_vector: self.doc.version_vector().clone(),
+                version_vector: self.doc.reported_version(),
                 last_seq: self.sent_through,
             },
         ));
@@ -422,7 +422,7 @@ impl SyncClient {
         {
             return;
         }
-        let records = core::mem::take(&mut self.pending_records);
+        let records = self.seal_pending();
         let mut vv = VersionVector::new();
         for rec in &records {
             vv.observe(rec.op_ids().last());
