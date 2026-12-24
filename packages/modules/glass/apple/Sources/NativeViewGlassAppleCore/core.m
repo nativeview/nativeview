@@ -273,7 +273,6 @@ NS_ASSUME_NONNULL_BEGIN
                      visible:(BOOL)visible
                 cornerRadius:(CGFloat)cornerRadius
            continuousCorners:(BOOL)continuousCorners {
-  const BOOL interactive = (flags & kNvGlassFlagInteractive) != 0u;
   const CGFloat spacing = nv_glass_sanitize_spacing(mergeSpacing);
   const float op = nv_glass_clamp01(baseOpacity, 1.0f);
   const float spec = nv_glass_clamp01(specular, variantRaw == NV_APPLE_GLASS_VARIANT_CLEAR ? 0.90f : 0.85f);
@@ -309,7 +308,7 @@ NS_ASSUME_NONNULL_BEGIN
       }
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
       if (@available(macOS 27.0, *)) {
-        gv.effectIsInteractive = interactive;
+        gv.effectIsInteractive = (flags & kNvGlassFlagInteractive) != 0u;
       }
 #endif
     }
@@ -343,7 +342,7 @@ NS_ASSUME_NONNULL_BEGIN
           ? UIGlassEffectStyleClear
           : UIGlassEffectStyleRegular;
       UIGlassEffect *ge = [UIGlassEffect effectWithStyle:style];
-      ge.interactive = interactive;
+      ge.interactive = (flags & kNvGlassFlagInteractive) != 0u;
       if (hasTint && ((tintRgba >> 24u) & 0xFFu) > 0u) {
         ge.tintColor = nv_glass_uicolor(tintRgba);
       } else if (variantRaw == NV_APPLE_GLASS_VARIANT_TINTED) {
