@@ -177,7 +177,7 @@ pub fn build_os_files_payload(paths: &[PathBuf]) -> (DragPayload, Vec<u8>) {
         #[cfg(target_arch = "wasm32")]
         let size_bytes = 0u64;
         let mime = infer_mime_from_path(path).to_owned();
-        uris.push(nativeview_resources::file_uri_for_path(&path_str, cfg!(windows)));
+        uris.push(nativeview_codec::percent::file_uri_for_path(&path_str, cfg!(windows)));
         files.push(DragFileEntry {
             handle_id: DragFileHandle::NONE,
             name,

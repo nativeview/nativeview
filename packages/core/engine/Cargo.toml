@@ -30,7 +30,6 @@ devtools = ["nativeview-store/devtools", "serde"]
 nativeview-abi = { version = "=0.1.0", path = "../abi", default-features = false, features = ["wire"] }
 nativeview-codec = { workspace = true }
 nativeview-physics = { workspace = true, optional = true }
-nativeview-resources = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
 serde = { workspace = true, optional = true }

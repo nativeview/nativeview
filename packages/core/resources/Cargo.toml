@@ -16,6 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
 nativeview-store = { workspace = true }
 
 # `O_NONBLOCK | O_NOFOLLOW` asset opens (a FIFO swapped in after a check must not block).
