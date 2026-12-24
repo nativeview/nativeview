@@ -8,7 +8,6 @@ use crate::ir::{TypeId, TypeKind, TypeTable};
 use crate::item::{ItemKind, JsName, LinkItem};
 
 use super::interproc::PurePtrHelpers;
-use super::refs::reachable_blocks;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum AliasState {
@@ -231,33 +230,7 @@ pub(super) fn compute_fn_static_aliases(
                 let derived =
                     derive_static_alias(&ir_fn.locals, types, rvalue, &aliases, candidates);
                 let l = place.local;
-                match (aliases.get(&l).cloned(), derived) {
-                    (_, DeriveOutcome::Pending) => {}
-                    (None, DeriveOutcome::Static(s)) => {
-                        aliases.insert(l, AliasState::Static(s));
-                        changed = true;
-                    }
-                    (Some(AliasState::Static(prev)), DeriveOutcome::Static(s)) if prev == s => {}
-                    (Some(AliasState::Static(prev)), DeriveOutcome::Static(s)) => {
-                        escaped.insert(prev);
-                        escaped.insert(s);
-                        aliases.insert(l, AliasState::NonAlias);
-                        changed = true;
-                    }
-                    (Some(AliasState::Static(prev)), DeriveOutcome::NonAlias) => {
-                        escaped.insert(prev);
-                        aliases.insert(l, AliasState::NonAlias);
-                        changed = true;
-                    }
-                    (Some(AliasState::NonAlias), DeriveOutcome::Static(s)) => {
-                        escaped.insert(s);
-                    }
-                    (None, DeriveOutcome::NonAlias) => {
-                        aliases.insert(l, AliasState::NonAlias);
-                        changed = true;
-                    }
-                    (Some(AliasState::NonAlias), DeriveOutcome::NonAlias) => {}
-                }
+                changed |= record_alias(&mut aliases, escaped, l, derived);
             }
             if let IrTerm::Call { callee, args, dest, .. } = &block.term
                 && dest.projections.is_empty()
@@ -285,37 +258,43 @@ pub(super) fn compute_fn_static_aliases(
                 } else {
                     DeriveOutcome::NonAlias
                 };
-                match (aliases.get(&l).cloned(), pass_outcome) {
-                    (_, DeriveOutcome::Pending) => {}
-                    (None, DeriveOutcome::Static(s)) => {
-                        aliases.insert(l, AliasState::Static(s));
-                        changed = true;
-                    }
-                    (Some(AliasState::Static(prev)), DeriveOutcome::Static(s)) if prev == s => {}
-                    (Some(AliasState::Static(prev)), DeriveOutcome::Static(s)) => {
-                        escaped.insert(prev);
-                        escaped.insert(s);
-                        aliases.insert(l, AliasState::NonAlias);
-                        changed = true;
-                    }
-                    (Some(AliasState::NonAlias), DeriveOutcome::Static(s)) => {
-                        escaped.insert(s);
-                    }
-                    (Some(AliasState::Static(prev)), DeriveOutcome::NonAlias) => {
-                        escaped.insert(prev);
-                        aliases.insert(l, AliasState::NonAlias);
-                        changed = true;
-                    }
-                    (None, DeriveOutcome::NonAlias) => {
-                        aliases.insert(l, AliasState::NonAlias);
-                        changed = true;
-                    }
-                    (Some(AliasState::NonAlias), DeriveOutcome::NonAlias) => {}
-                }
+                changed |= record_alias(&mut aliases, escaped, l, pass_outcome);
             }
         }
     }
     aliases
+}
+
+/// Merges what one assignment says about local `l`. A static that a local holds only sometimes
+/// escapes. Returns whether the state of `l` changed.
+fn record_alias(
+    aliases: &mut HashMap<u32, AliasState>,
+    escaped: &mut HashSet<JsName>,
+    l: u32,
+    derived: DeriveOutcome,
+) -> bool {
+    let next = match (aliases.get(&l), derived) {
+        (_, DeriveOutcome::Pending) | (Some(AliasState::NonAlias), DeriveOutcome::NonAlias) => return false,
+        (Some(AliasState::NonAlias), DeriveOutcome::Static(s)) => {
+            escaped.insert(s);
+            return false;
+        }
+        (Some(AliasState::Static(prev)), DeriveOutcome::Static(s)) => {
+            if *prev == s {
+                return false;
+            }
+            escaped.extend([prev.clone(), s]);
+            AliasState::NonAlias
+        }
+        (Some(AliasState::Static(prev)), DeriveOutcome::NonAlias) => {
+            escaped.insert(prev.clone());
+            AliasState::NonAlias
+        }
+        (None, DeriveOutcome::Static(s)) => AliasState::Static(s),
+        (None, DeriveOutcome::NonAlias) => AliasState::NonAlias,
+    };
+    aliases.insert(l, next);
+    true
 }
 
 fn derive_static_alias(

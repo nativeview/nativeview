@@ -309,26 +309,7 @@ pub(crate) fn encode_payload(
         (kind, _) => Err(InspectError::TypeMismatch {
             table,
             field: field.name,
-            expected: kind_label(kind),
+            expected: kind.name(),
         }),
-    }
-}
-
-pub(crate) fn kind_label(kind: FieldKind) -> &'static str {
-    match kind {
-        FieldKind::Bool => "bool",
-        FieldKind::U32 => "u32",
-        FieldKind::I32 => "i32",
-        FieldKind::F32 => "f32",
-        FieldKind::U64 => "u64",
-        FieldKind::I64 => "i64",
-        FieldKind::F64 => "f64",
-        FieldKind::Color => "color",
-        FieldKind::Length => "length",
-        FieldKind::GridLine => "grid_line",
-        FieldKind::Enum => "enum",
-        FieldKind::Str => "string",
-        FieldKind::Node => "node_id",
-        FieldKind::Resource => "resource",
     }
 }

@@ -97,24 +97,21 @@ pub fn swift_type(f: &FieldModel<'_>) -> &'static str {
     }
 }
 
+/// The reader method for a required field of `kind`. Every host names it like this unless its
+/// `*_method` says otherwise.
+fn reader_method(kind: FieldKind) -> &'static str {
+    match kind {
+        FieldKind::Enum => "enumValue",
+        FieldKind::GridLine => "gridLine",
+        FieldKind::Str => "str",
+        FieldKind::Node => "node",
+        kind => kind.name(),
+    }
+}
+
 /// The Swift reader method that decodes a field.
 pub fn swift_method(f: &FieldModel<'_>) -> &'static str {
-    match f.desc.kind {
-        FieldKind::U32 => "u32",
-        FieldKind::I32 => "i32",
-        FieldKind::F32 => "f32",
-        FieldKind::Bool => "bool",
-        FieldKind::Enum => "enumValue",
-        FieldKind::Color => "color",
-        FieldKind::Length => "length",
-        FieldKind::Str => "str",
-        FieldKind::Resource => "resource",
-        FieldKind::Node => "node",
-        FieldKind::U64 => "u64",
-        FieldKind::I64 => "i64",
-        FieldKind::F64 => "f64",
-        FieldKind::GridLine => "gridLine",
-    }
+    reader_method(f.desc.kind)
 }
 
 /// Displays a field's default value as a Swift literal.
@@ -211,17 +208,9 @@ pub fn java_type(f: &FieldModel<'_>) -> &'static str {
 /// The Java reader method that decodes a field.
 pub fn java_method(f: &FieldModel<'_>) -> &'static str {
     match f.desc.kind {
-        FieldKind::U32 | FieldKind::Enum | FieldKind::Resource | FieldKind::Node => "u32",
-        FieldKind::I32 => "i32",
-        FieldKind::F32 => "f32",
-        FieldKind::Bool => "bool",
-        FieldKind::Color => "color",
-        FieldKind::Length => "length",
-        FieldKind::GridLine => "gridLine",
-        FieldKind::U64 => "u64",
-        FieldKind::I64 => "i64",
-        FieldKind::F64 => "f64",
+        FieldKind::Enum | FieldKind::Resource | FieldKind::Node => "u32",
         FieldKind::Str => "strOffset",
+        kind => reader_method(kind),
     }
 }
 
@@ -307,33 +296,13 @@ pub fn dart_type(f: &FieldModel<'_>) -> &'static str {
     }
 }
 
-/// The Dart reader method that decodes a field.
+/// The Dart reader method that decodes a field; `bool` is a type name there.
 pub fn dart_method(f: &FieldModel<'_>) -> &'static str {
     match (f.desc.kind, f.is_optional()) {
-        (FieldKind::U32, false) => "u32",
-        (FieldKind::U32, true) => "optU32",
-        (FieldKind::I32, false) => "i32",
-        (FieldKind::I32, true) => "optI32",
-        (FieldKind::F32, false) => "f32",
-        (FieldKind::F32, true) => "optF32",
         (FieldKind::Bool, false) => "boolean",
         (FieldKind::Bool, true) => "optBoolean",
-        (FieldKind::Enum, false) => "enumValue",
         (FieldKind::Enum, true) => "optEnumValue",
-        (FieldKind::Color, false) => "color",
-        (FieldKind::Color, true) => "optColor",
-        (FieldKind::Length, false) => "length",
-        (FieldKind::Length, true) => "optLength",
-        (FieldKind::GridLine, false) => "gridLine",
-        (FieldKind::GridLine, true) => "optGridLine",
-        (FieldKind::Str, _) => "str",
-        (FieldKind::Resource, false) => "resource",
-        (FieldKind::Resource, true) => "optU32",
-        (FieldKind::Node, false) => "node",
-        (FieldKind::Node, true) => "optNode",
-        (FieldKind::U64, _) => "u64",
-        (FieldKind::I64, _) => "i64",
-        (FieldKind::F64, _) => "f64",
+        _ => ts_method(f),
     }
 }
 
@@ -485,31 +454,22 @@ pub fn ts_type(f: &FieldModel<'_>) -> &'static str {
 
 /// The TypeScript reader method that decodes a field.
 pub fn ts_method(f: &FieldModel<'_>) -> &'static str {
-    match (f.desc.kind, f.is_optional()) {
-        (FieldKind::U32, false) => "u32",
-        (FieldKind::U32, true) => "optU32",
-        (FieldKind::I32, false) => "i32",
-        (FieldKind::I32, true) => "optI32",
-        (FieldKind::F32, false) => "f32",
-        (FieldKind::F32, true) => "optF32",
-        (FieldKind::Bool, false) => "bool",
-        (FieldKind::Bool, true) => "optBool",
-        (FieldKind::Enum, false) => "enumValue",
-        (FieldKind::Enum, true) => "optEnum",
-        (FieldKind::Color, false) => "color",
-        (FieldKind::Color, true) => "optColor",
-        (FieldKind::Length, false) => "length",
-        (FieldKind::Length, true) => "optLength",
-        (FieldKind::GridLine, false) => "gridLine",
-        (FieldKind::GridLine, true) => "optGridLine",
-        (FieldKind::Str, _) => "str",
-        (FieldKind::Resource, false) => "resource",
-        (FieldKind::Resource, true) => "optU32",
-        (FieldKind::Node, false) => "node",
-        (FieldKind::Node, true) => "optNode",
-        (FieldKind::U64, _) => "u64",
-        (FieldKind::I64, _) => "i64",
-        (FieldKind::F64, _) => "f64",
+    let kind = f.desc.kind;
+    if !f.is_optional() {
+        return reader_method(kind);
+    }
+    match kind {
+        FieldKind::U32 | FieldKind::Resource => "optU32",
+        FieldKind::I32 => "optI32",
+        FieldKind::F32 => "optF32",
+        FieldKind::Bool => "optBool",
+        FieldKind::Enum => "optEnum",
+        FieldKind::Color => "optColor",
+        FieldKind::Length => "optLength",
+        FieldKind::GridLine => "optGridLine",
+        FieldKind::Node => "optNode",
+        // Two words have no spare value for "absent".
+        FieldKind::Str | FieldKind::U64 | FieldKind::I64 | FieldKind::F64 => reader_method(kind),
     }
 }
 

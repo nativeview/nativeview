@@ -1,7 +1,7 @@
 //! Structured control-flow lowering, shared expression-queue simplification, and exact `$sp`
 //! stack-frame liveness for the link-time hybrid lowerer.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use nativeview_structurizer::{
     Block, BlockId, Cfg, Flow, Options as StructureOptions, Scrut, Term,
@@ -81,40 +81,6 @@ pub(super) fn lower_body(cx: &LowerCx<'_>) -> (Vec<Stmt>, Vec<String>, bool) {
         body.truncate(last);
     }
     (body, struct_temps, has_sp_frame)
-}
-
-fn reachable_blocks(blocks: &[IrBlock]) -> Vec<bool> {
-    let n = blocks.len();
-    let mut seen = vec![false; n];
-    if n == 0 {
-        return seen;
-    }
-    let mut queue = VecDeque::new();
-    seen[0] = true;
-    queue.push_back(0usize);
-    let visit = |target: u32, seen: &mut [bool], queue: &mut VecDeque<usize>| {
-        let idx = target as usize;
-        if idx < n && !seen[idx] {
-            seen[idx] = true;
-            queue.push_back(idx);
-        }
-    };
-    while let Some(idx) = queue.pop_front() {
-        match &blocks[idx].term {
-            IrTerm::Goto(t) | IrTerm::Drop { target: t, .. } | IrTerm::Assert { target: t, .. } => {
-                visit(*t, &mut seen, &mut queue);
-            }
-            IrTerm::Call { target: Some(t), .. } => visit(*t, &mut seen, &mut queue),
-            IrTerm::SwitchInt { targets, otherwise, .. } => {
-                for &(_, t) in targets {
-                    visit(t, &mut seen, &mut queue);
-                }
-                visit(*otherwise, &mut seen, &mut queue);
-            }
-            IrTerm::Return | IrTerm::Unreachable | IrTerm::Call { target: None, .. } => {}
-        }
-    }
-    seen
 }
 
 fn build_cfg(cx: &LowerCx<'_>, reachable: &[bool]) -> Cfg<Vec<Stmt>, IrScrutinee> {

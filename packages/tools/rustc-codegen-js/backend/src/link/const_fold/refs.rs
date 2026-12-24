@@ -1,45 +1,11 @@
 //! CFG reachability, dead alias pruning, unsupported-IR checks, and exact reference extraction.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ir::body::*;
 use crate::item::JsName;
 
 use super::super::SHIM_NAMESPACE;
-
-pub(super) fn reachable_blocks(blocks: &[IrBlock]) -> Vec<bool> {
-    let n = blocks.len();
-    let mut seen = vec![false; n];
-    if n == 0 {
-        return seen;
-    }
-    let mut queue = VecDeque::new();
-    seen[0] = true;
-    queue.push_back(0usize);
-    let visit = |t: u32, seen: &mut [bool], q: &mut VecDeque<usize>| {
-        let idx = t as usize;
-        if idx < n && !seen[idx] {
-            seen[idx] = true;
-            q.push_back(idx);
-        }
-    };
-    while let Some(idx) = queue.pop_front() {
-        match &blocks[idx].term {
-            IrTerm::Goto(t) | IrTerm::Drop { target: t, .. } | IrTerm::Assert { target: t, .. } => {
-                visit(*t, &mut seen, &mut queue);
-            }
-            IrTerm::Call { target: Some(t), .. } => visit(*t, &mut seen, &mut queue),
-            IrTerm::SwitchInt { targets, otherwise, .. } => {
-                for &(_, t) in targets {
-                    visit(t, &mut seen, &mut queue);
-                }
-                visit(*otherwise, &mut seen, &mut queue);
-            }
-            IrTerm::Return | IrTerm::Unreachable | IrTerm::Call { target: None, .. } => {}
-        }
-    }
-    seen
-}
 
 pub(super) fn prune_unused_static_aliases(ir_fn: &mut IrFn, bool_statics: &HashMap<JsName, bool>) {
     if bool_statics.is_empty() {

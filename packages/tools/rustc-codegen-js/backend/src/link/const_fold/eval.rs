@@ -452,31 +452,20 @@ fn sign_extend(v: u128, bits: u16) -> i128 {
 }
 
 fn cmp_int(op: IrBinOp, x: u128, y: u128, bits: u16, signed: bool) -> Option<bool> {
-    if signed {
-        let sx = sign_extend(x, bits);
-        let sy = sign_extend(y, bits);
-        Some(match op {
-            IrBinOp::Eq => sx == sy,
-            IrBinOp::Ne => sx != sy,
-            IrBinOp::Lt => sx < sy,
-            IrBinOp::Le => sx <= sy,
-            IrBinOp::Gt => sx > sy,
-            IrBinOp::Ge => sx >= sy,
-            _ => return None,
-        })
+    let order = if signed {
+        sign_extend(x, bits).cmp(&sign_extend(y, bits))
     } else {
-        let ux = mask_bits(x, bits);
-        let uy = mask_bits(y, bits);
-        Some(match op {
-            IrBinOp::Eq => ux == uy,
-            IrBinOp::Ne => ux != uy,
-            IrBinOp::Lt => ux < uy,
-            IrBinOp::Le => ux <= uy,
-            IrBinOp::Gt => ux > uy,
-            IrBinOp::Ge => ux >= uy,
-            _ => return None,
-        })
-    }
+        mask_bits(x, bits).cmp(&mask_bits(y, bits))
+    };
+    Some(match op {
+        IrBinOp::Eq => order.is_eq(),
+        IrBinOp::Ne => order.is_ne(),
+        IrBinOp::Lt => order.is_lt(),
+        IrBinOp::Le => order.is_le(),
+        IrBinOp::Gt => order.is_gt(),
+        IrBinOp::Ge => order.is_ge(),
+        _ => return None,
+    })
 }
 
 fn arith_int(op: IrBinOp, x: u128, y: u128, bits: u16, signed: bool) -> Option<u128> {

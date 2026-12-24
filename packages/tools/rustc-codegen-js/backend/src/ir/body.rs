@@ -305,3 +305,38 @@ pub(crate) enum IrTerm {
         target: u32,
     },
 }
+
+/// Which blocks execution can reach from the entry block.
+pub fn reachable_blocks(blocks: &[IrBlock]) -> Vec<bool> {
+    let n = blocks.len();
+    let mut seen = vec![false; n];
+    if n == 0 {
+        return seen;
+    }
+    let mut queue = std::collections::VecDeque::new();
+    seen[0] = true;
+    queue.push_back(0usize);
+    let visit = |t: u32, seen: &mut [bool], q: &mut std::collections::VecDeque<usize>| {
+        let idx = t as usize;
+        if idx < n && !seen[idx] {
+            seen[idx] = true;
+            q.push_back(idx);
+        }
+    };
+    while let Some(idx) = queue.pop_front() {
+        match &blocks[idx].term {
+            IrTerm::Goto(t) | IrTerm::Drop { target: t, .. } | IrTerm::Assert { target: t, .. } => {
+                visit(*t, &mut seen, &mut queue);
+            }
+            IrTerm::Call { target: Some(t), .. } => visit(*t, &mut seen, &mut queue),
+            IrTerm::SwitchInt { targets, otherwise, .. } => {
+                for &(_, t) in targets {
+                    visit(t, &mut seen, &mut queue);
+                }
+                visit(*otherwise, &mut seen, &mut queue);
+            }
+            IrTerm::Return | IrTerm::Unreachable | IrTerm::Call { target: None, .. } => {}
+        }
+    }
+    seen
+}

@@ -9,7 +9,7 @@ use nativeview_abi::table::{
 };
 use rustc_hash::FxHashMap;
 
-use super::override_value::{encode_payload, kind_label, OverrideValue};
+use super::override_value::{encode_payload, OverrideValue};
 use super::{bit_mask, InspectError};
 use crate::id::NodeId;
 use crate::span_pool::StrSpan;
@@ -271,7 +271,7 @@ fn prepare_field_write<'a>(
                     return Err(InspectError::TypeMismatch {
                         table,
                         field: field.name,
-                        expected: kind_label(field.kind),
+                        expected: field.kind.name(),
                     });
                 }
                 let bits = encode_payload(table, field, value)?;
@@ -318,7 +318,7 @@ fn prepare_field_write<'a>(
                             return Err(InspectError::TypeMismatch {
                                 table,
                                 field: field.name,
-                                expected: kind_label(field.kind),
+                                expected: field.kind.name(),
                             });
                         }
                     };

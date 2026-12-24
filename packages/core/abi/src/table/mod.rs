@@ -205,6 +205,29 @@ pub enum FieldKind {
     GridLine = 13,
 }
 
+impl FieldKind {
+    /// The kind in words, for messages and as the base of the names of generated readers.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Bool => "bool",
+            Self::U32 => "u32",
+            Self::I32 => "i32",
+            Self::F32 => "f32",
+            Self::U64 => "u64",
+            Self::I64 => "i64",
+            Self::F64 => "f64",
+            Self::Color => "color",
+            Self::Length => "length",
+            Self::GridLine => "grid_line",
+            Self::Enum => "enum",
+            Self::Str => "string",
+            Self::Node => "node_id",
+            Self::Resource => "resource",
+        }
+    }
+}
+
 /// Optionality and wire-bit encoding strategy for a [`FieldDesc`].
 ///
 /// Included in [`compute_table_schema_hash`] so `T` and `Option<T>` never collide even when

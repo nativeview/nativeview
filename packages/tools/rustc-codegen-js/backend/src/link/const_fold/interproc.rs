@@ -9,7 +9,6 @@ use crate::item::{ItemKind, JsName, LinkItem};
 
 use super::escape::{is_valid_bool_deref, is_zero_offset_projs};
 use super::eval::{ConstVal, Lattice, eval_const_simple, eval_rvalue_simple};
-use super::refs::reachable_blocks;
 
 /// Pure single-argument helper classification for non-inlined pointer projections (such as
 /// `UnsafeCell::get`) and bool-deref readers (such as `ptr::read` / `UsageWitness::is_used`).

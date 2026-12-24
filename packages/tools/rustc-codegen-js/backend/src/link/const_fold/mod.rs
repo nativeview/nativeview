@@ -38,7 +38,7 @@ use interproc::{
     find_pure_ptr_helpers,
 };
 use refs::{
-    collect_ir_fn_refs, ir_has_unsupported_live, prune_unused_static_aliases, reachable_blocks,
+    collect_ir_fn_refs, ir_has_unsupported_live, prune_unused_static_aliases,
 };
 
 const MAX_ROUNDS: usize = 6;
