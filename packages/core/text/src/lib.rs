@@ -232,6 +232,18 @@ impl CosmicTextEngine {
         self.hub_registered.load(Ordering::Acquire)
     }
 
+    /// The system fonts a further engine starts from, and whether they are all of them.
+    ///
+    /// Only the shared engine learns of the fonts its background scan finds, so a copy taken before
+    /// that would miss them for good: outside macOS, which resolves missing fonts on demand, this
+    /// waits for the scan.
+    fn system_fonts(&self) -> (cosmic_text::fontdb::Database, bool) {
+        #[cfg(not(target_os = "macos"))]
+        self.ensure_full_system_fonts_loaded();
+        let guard = self.lock_font_system();
+        (guard.db().clone(), self.full_scan_complete.load(Ordering::Acquire))
+    }
+
     /// Creates a new `CosmicTextEngine` reusing the single process-wide system `fontdb` scan
     /// and OS locale with BCP-47 CJK Han unification and cross-OS script fallback.
     pub fn new() -> Self {
@@ -240,13 +252,7 @@ impl CosmicTextEngine {
             .get()
             .cloned()
             .unwrap_or_else(|| String::from("en-US"));
-        let (db, full) = {
-            let guard = shared.lock_font_system();
-            (
-                guard.db().clone(),
-                shared.full_scan_complete.load(Ordering::Acquire),
-            )
-        };
+        let (db, full) = shared.system_fonts();
         Self::from_font_system_inner(fallback::make_font_system(locale, db), true, full)
     }
 
@@ -254,13 +260,7 @@ impl CosmicTextEngine {
     /// `"zh-TW"`, `"ja-JP"`, `"ko-KR"`) sharing the single process-wide system `fontdb` scan.
     pub fn new_with_locale(locale: impl Into<String>) -> Self {
         let shared = Self::shared();
-        let (db, full) = {
-            let guard = shared.lock_font_system();
-            (
-                guard.db().clone(),
-                shared.full_scan_complete.load(Ordering::Acquire),
-            )
-        };
+        let (db, full) = shared.system_fonts();
         Self::from_font_system_inner(fallback::make_font_system(locale.into(), db), true, full)
     }
 

@@ -352,6 +352,16 @@ fn engine_generic_override_selects_mapped_family_and_distinguishes_bold_weight()
     );
 }
 
+/// The shared engine starts with a few fonts and finds the others in the background; an engine made
+/// in between has all of them too, or its CJK, Arabic, and emoji text would stay empty boxes.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn an_engine_made_during_the_font_scan_has_every_system_font() {
+    let early = CosmicTextEngine::new_with_locale("ja-JP");
+    let full = CosmicTextEngine::new_with_full_system_fonts();
+    assert_eq!(early.loaded_font_count(), full.loaded_font_count());
+}
+
 #[test]
 fn synchronous_full_system_fonts_loads_complete_db_without_async_race() {
     let engine = CosmicTextEngine::new_with_full_system_fonts();

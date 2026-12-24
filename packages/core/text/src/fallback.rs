@@ -282,7 +282,8 @@ pub(crate) fn scan_system_locale_and_db() -> (String, fontdb::Database, bool) {
     #[cfg(not(target_os = "macos"))]
     let (db, needs_async_full_scan) = {
         let mut db = fontdb::Database::new();
-        let seeded = seed_non_macos_core_fonts(&mut db);
+        // A scan that finishes in the middle of a test changes what it measures.
+        let seeded = !cfg!(any(test, feature = "test-hooks")) && seed_non_macos_core_fonts(&mut db);
         if !seeded {
             db.load_system_fonts();
         }
@@ -325,7 +326,7 @@ pub(crate) fn load_full_system_font_db() -> fontdb::Database {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn seed_non_macos_core_fonts(db: &mut fontdb::Database) -> bool {
+pub(crate) fn seed_non_macos_core_fonts(db: &mut fontdb::Database) -> bool {
     #[cfg(target_os = "windows")]
     const CANDIDATES: &[&str] = &[
         "C:\\Windows\\Fonts\\segoeui.ttf",
