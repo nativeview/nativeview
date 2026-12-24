@@ -111,6 +111,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
 - [ ] **WYSIWYG / Block Rich-Text Editor Primitive & Sanitized Markdown HTML Subset** (design and slices: [design/block-editor.md](design/block-editor.md)):
   - Build an editable rich-text / block editor primitive in `nativeview-ui` supporting paragraphs, headings, inline styled marks (`bold`/`italic`/`underline`/`strike`/`code`/`highlight`/`kbd`), links with inline edit popovers, editable GFM tables (add/delete rows & cols), callouts, collapsible toggles, code blocks with language picker, checklists, inline uploadable images with captions, custom inline entity chips (mentions/linked records), caret-anchored `/` slash and `@`/`#` trigger popovers, floating selection toolbar, left hover block gutter, IME composition across formatted runs, HTML/Markdown clipboard paste, undo/redo, and bidirectional Rich ↔ Markdown round-trip (complementary to source-mode `MarkdownInput`).
   - Expose collaborative texts (`RoomHandle::edit_text`, changes as ranges, anchors, undo) through the generated `SyncClient` for Swift, Kotlin, Dart, C++, and TypeScript; today the API is Rust-only.
+  - Give the generated clients the reason of a refused join: they report `RoomStatus.refused` but not `join_refusal`.
   - Compact the tombstones and delete log of long-lived texts once every peer of a room has seen them and nobody can undo them any more. `TextSeq` keeps ids and text of all deleted characters. A character that is typed and deleted on its own costs about 113 bytes in a snapshot for good (1.1 MB after 10,000 of them). Typing directly behind 10,000 such leftovers takes 19 µs per key.
   - Add a sanitized inline/block HTML subset (`<u>`, `<mark>`, `<kbd>`, `<sub>`, `<sup>`, `<details>`, `<img width=...>`) to `nativeview-mdx` and `nativeview-markdown`.
 - [ ] **In-App Cross-Container Drag & Drop / Sortable Coordinator**:
@@ -182,6 +183,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
 
 ## P1 — OS Capabilities, Hosts, Packaging & Hardware QA
 
+- [ ] **Kotlin tests that never run**: JUnit 5 ignores a test method that returns a value, without a message. `@Test fun x() = runBlocking { … }` returns its last expression, for example what `assertThrows` returns, and the build is green with no test executed. `git grep -A1 '@Test' -- '*.kt' | grep '= runBlocking'` lists 32 candidates in 22 files. Declare them `: Unit = runBlocking`, repair what turns red, and add a guard to `nativeview-arch-invariants`.
 - [ ] **Native View Companion Shell — 5-OS Live Release QA** ([docs/design/companion-shell.md](./design/companion-shell.md)):
   - Phases 0, 1, 2 (macOS/iOS/Windows/Linux/Android Compose shells + `nativeview.org` `.well-known` + `nv dev --companion` mDNS), and 3 (`nv build --companion` 5-OS packagers + `.github/workflows/companion-release.yml`) are shipped. Remaining: live 5-OS release artifact install, deep-link, and end-to-end runtime verification across physical/CI hosts.
 - [ ] **TUI Render Target — M6b Verification** ([docs/design/tui/README.md](./design/tui/README.md), [ADR-020](./architecture.md#adr-020-tui-render-target)):

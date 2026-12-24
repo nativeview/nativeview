@@ -147,7 +147,7 @@ private class LoopbackSyncTransport : NvTransport {
 
 class SyncClientTest {
     @Test
-    fun syncClientWireCodecAndEventFlowRoundTrip() = runBlocking {
+    fun syncClientWireCodecAndEventFlowRoundTrip(): Unit = runBlocking {
         SyncClient(LoopbackSyncTransport()).use { client ->
             val ev1 = async(Dispatchers.Default) {
                 withTimeout(5_000) { client.docChanged.take(2).toList() }
@@ -178,7 +178,18 @@ class SyncClientTest {
     }
 
     @Test
-    fun syncClientOverLiveJniNvTransportCallsRustEngine() = runBlocking {
+    fun everyRoomStatusSurvivesTheWire() {
+        for (status in RoomStatus.entries) {
+            val written = WireCodec.Writer().apply {
+                RoomDirtyEvent(1L, listOf("key"), status).encodeWire(this)
+            }.toByteArray()
+            assertEquals(status, RoomDirtyEvent.decodeWire(WireCodec.Reader(written)).status)
+        }
+        assertEquals(RoomStatus.Refused, RoomStatus.fromRaw(4))
+    }
+
+    @Test
+    fun syncClientOverLiveJniNvTransportCallsRustEngine(): Unit = runBlocking {
         val repo = findRepoRoot()
         val rtPath = System.getenv("NV_RUNTIME_LIB")
             ?: repo?.let { File(it, "target/debug/${dylibName("nv_runtime")}").path }
@@ -244,6 +255,18 @@ class SyncClientTest {
                         assertEquals(1, gotPres.peers.size)
                         assertArrayEquals(meta, gotPres.peers[0].meta)
                     } finally {
+                        // A refused join is reported. Header and refusal keep their layout in
+                        // every version: the header of the join with operation 7, no operation id,
+                        // one id, reason, reserved, detail.
+                        client.connect(alice)
+                        assertEquals(RoomStatus.Connecting, client.status(alice))
+                        val refusal = client.popSyncOutbound(alice)!!.copyOf(12).copyOf(38)
+                        refusal[1] = 7
+                        refusal[28] = 1
+                        refusal[32] = 8
+                        client.ingestSyncFrame(alice, refusal, 3_020)
+                        assertEquals(RoomStatus.Refused, client.status(alice))
+
                         alice.close()
                         bob.close()
                     }

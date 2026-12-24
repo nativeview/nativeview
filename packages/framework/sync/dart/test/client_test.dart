@@ -141,6 +141,18 @@ void main() {
         expect(presEv.peers[0].meta, meta);
         expect(client.peers(bob).length, 1);
 
+        // A refused join is reported. Header and refusal keep their layout in every version: the
+        // header of the join with operation 7, no operation id, one id, reason, reserved, detail.
+        client.connect(alice);
+        expect(client.status(alice), RoomStatus.connecting);
+        final join = client.popSyncOutbound(alice)!;
+        final refusal = Uint8List(38)..setAll(0, join.sublist(0, 12));
+        refusal[1] = 7;
+        refusal[28] = 1;
+        refusal[32] = 8;
+        client.ingestSyncFrame(alice, refusal, 3020);
+        expect(client.status(alice), RoomStatus.refused);
+
         // 5. EXT-4 explicit close, double-close, use-after-close.
         alice.close();
         bob.close();
