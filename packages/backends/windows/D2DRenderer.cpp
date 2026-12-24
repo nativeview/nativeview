@@ -81,7 +81,8 @@ class Painter {
   /// The whole scene: the tree, then the open overlays over their scrims (stops once halted).
   void paint_scene(ID2D1SolidColorBrush* brush) {
     tree_.walk(*this);
-    for (const NvOverlayItem& ov : tree_.top_layer().overlays()) {
+    const auto top_layer = tree_.top_layer();
+    for (const NvOverlayItem& ov : top_layer.overlays()) {
       if (halted_) return;
       if (const host::ScrimColor scrim = host::ScrimColor::of(ov); scrim.painted()) {
         brush->SetColor(to_d2d(scrim.rgba()));
