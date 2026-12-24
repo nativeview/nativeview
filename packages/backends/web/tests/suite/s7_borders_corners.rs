@@ -7,12 +7,14 @@
 
 use nativeview_abi::{ColorRgba, SemanticColor};
 use nativeview_backend_web::WebBackend;
+use nativeview_engine::StoreBackend;
 use nativeview_store::{
     ChangeSet, NodeId, NodeStore, Rgba, RowPatch, SemanticColorBindings, SemanticColorSlot,
     SEMANTIC_COLOR_COUNT,
 };
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::rules::{RulePredicate, StructuralFlags, StyleRule, StyleRules};
+use nativeview_tables::StylePatchExt;
 use nativeview_tables::shape::{BoxShape, BoxShapeRes, CornerKind, CornerSpec};
 use nativeview_tables::tables::{
     register_core_tables, BorderStyle, BoxBorders, BoxShadow, BoxShadows, CornerShapeKind,
@@ -263,4 +265,49 @@ fn s7_squircle_with_per_side_box_borders_preserves_side_colors() {
         css.contains("clip-path:none;"),
         "squircle @supports upgrade should still clear fallback clip-path:\n{css}"
     );
+}
+
+/// The CSS of a node that draws `ring` in `state`, on top of an own outline of `outline` pixels.
+fn css_with_ring(state: InteractionState, ring: f32, outline: f32, patched_outline: Option<f32>) -> String {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let id = tx.create();
+    tx.set_children(NodeId::ROOT, &[id]);
+    if outline > 0.0 {
+        tx.edit::<Visual>(id).outline_width(outline).outline_style(BorderStyle::Solid).outline_color(Rgba::new(1, 2, 3, 255));
+    }
+    let mut borders = BoxBorders::EMPTY;
+    borders.set_ring_width(ring);
+    tx.with_temp_resources(|scope| {
+        let borders = scope.intern(&borders);
+        let mut patch = RowPatch::new().box_borders_id(borders);
+        if let Some(width) = patched_outline {
+            patch.set(Visual::OUTLINE_WIDTH, width);
+        }
+        let rules = StyleRules::new(vec![StyleRule::state(state, patch)]);
+        scope.tx().edit::<Responsive>(id).style_rules(Some(&rules));
+    });
+    tx.commit_into(&mut changes);
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    web.render_ssr(&store).style_css
+}
+
+#[test]
+fn a_focus_ring_replaces_the_outline_of_the_browser() {
+    let gone = |css: &str| css.contains("0 0 0 2px") && css.contains(";outline:none;}");
+    for state in [InteractionState::FOCUS_VISIBLE, InteractionState::FOCUS] {
+        let css = css_with_ring(state, 2.0, 0.0, None);
+        assert!(gone(&css), "{css}");
+    }
+    let hover = css_with_ring(InteractionState::HOVER, 2.0, 0.0, None);
+    assert!(!gone(&hover), "a ring on hover says nothing about focus: {hover}");
+    let removed = css_with_ring(InteractionState::FOCUS_VISIBLE, 0.0, 0.0, None);
+    assert!(!removed.contains(";outline:none;}"), "without a ring the browser's stays: {removed}");
+    let own = css_with_ring(InteractionState::FOCUS_VISIBLE, 2.0, 1.0, None);
+    assert!(!gone(&own), "an outline of the node itself stays: {own}");
+    let both = css_with_ring(InteractionState::FOCUS_VISIBLE, 2.0, 0.0, Some(3.0));
+    assert!(!gone(&both), "an outline in the same state stays: {both}");
 }

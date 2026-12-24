@@ -12,6 +12,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - `PassageGutter` draws a line between counterparts that follows while either side scrolls.
 - **`AutoResizeTextarea`** is as tall as its text, with styled spans and selection like `NativeTextInput`.
 - **`LayoutEvent::Layout` on the web** gives the position as if nothing were scrolled, like the other hosts do. Before, it depended on the scroll offset at that moment. It also fires when a node only moves, for example because one above it grew.
+- **One focus ring on the web**: a style that draws a `ring` on focus no longer gets the outline of the browser on top. A style without a ring, or with an outline of its own, keeps its outline.
 - **`Link::style` takes a reactive style**, so a link can follow the theme and show that it is the current page.
 
 ---

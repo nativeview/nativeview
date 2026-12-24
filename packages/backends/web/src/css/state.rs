@@ -598,7 +598,8 @@ pub(crate) fn compile_node_style_rules_view_opts(
         let pred = &rv.predicate;
         let omit_display = node_is_contents && pred.has_containers();
         let mut decls = String::new();
-        write_patch_decls_opts(rv.patch, store, omit_display, node, &mut decls);
+        let focused = pred.self_mask.intersects(InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE);
+        write_patch_decls_opts(rv.patch, store, omit_display, PatchNodeCtx { focused, ..node }, &mut decls);
         if decls.is_empty() {
             continue;
         }
