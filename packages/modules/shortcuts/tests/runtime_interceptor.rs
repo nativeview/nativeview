@@ -37,7 +37,11 @@ impl RuntimeApp for ShortcutApp {
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        self.key_count.fetch_add(events.len(), Ordering::Relaxed);
+        let keys = events
+            .iter()
+            .filter(|ev| ev.interaction() == Some(nativeview_abi::InteractionEvent::KeyDown))
+            .count();
+        self.key_count.fetch_add(keys, Ordering::Relaxed);
         self.key_outcome = if events.is_empty() { nativeview_abi::KeyOutcome::Consumed } else { nativeview_abi::KeyOutcome::Unconsumed };
         false
     }
