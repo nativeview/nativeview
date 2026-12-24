@@ -3,6 +3,7 @@
 
 # Runs a command that may open windows, on a virtual display when a Linux machine has none.
 with_display() {
+  local -x LSAN_OPTIONS="suppressions=$REPO_ROOT/cxx/lsan.supp:print_suppressions=0"
   if [ "$OS_NAME" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
     xvfb-run -a "$@"
   else
@@ -19,6 +20,7 @@ native_modules() {
     grep -qE '^ *(add_test|nv_add_module_test)\(' "$REPO_ROOT/$file" || continue
     dir="${file%/CMakeLists.txt}"
     case "$dir" in
+      packages/modules/http/cxx) case "$OS_NAME" in MINGW*|MSYS*|CYGWIN*) continue ;; esac ;; # a POSIX loopback server
       */cxx) [ -n "$(find "$REPO_ROOT/$dir" -path '*/tests/*.c*' ! -name 'client.cpp' -print -quit)" ] || continue ;;
       */apple) [ "$OS_NAME" = "Darwin" ] || continue ;;
       */linux/*) [ "$OS_NAME" = "Linux" ] || continue ;;

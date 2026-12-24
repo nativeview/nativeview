@@ -1,0 +1,5 @@
+# Leaks inside system libraries that no caller can free. GTK opens the display's EGL context and
+# Fontconfig its configuration once per process; the desktop suites run under LeakSanitizer.
+leak:libEGL_mesa
+leak:libgallium
+leak:libfontconfig
