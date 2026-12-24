@@ -185,7 +185,7 @@ This table says which suite covers which paths. Pick the smallest one that can f
 | `**/benches/**`, `benchmarks/**` | `check-all.sh --only bench` |
 | platform leaves (`*/apple`, `*/windows`, `hosts/qt-shell`, `packages/backends/compose`, …) | that platform suite (`--only swiftui,macos,ios`, `windows`, `qt`, `gtk`, `android`, `flutter`, `skia`, `tui`, `wasm`, `web-e2e`) |
 | `*.sh`, `scripts/**`, `.github/**` | `bash -n {files}`, the `nativeview-repo-tools` script tests |
-| `docs/content/**` | `cargo xtask docs-site check`; other docs: nothing |
+| `docs/content/**` | `cargo xtask docs-site check` (`check-all.sh --only docs-site` also builds the site and opens it in Chrome); other docs: nothing |
 | `.cargo/**`, `rust-toolchain.toml`, `clippy.toml`  | workspace Clippy; `Cargo.lock` / `deny.toml`: `cargo deny check`; `Cargo.lock` / `Cargo.toml`: `cargo hakari generate --diff` |
 
 A suite gaining an input outside these paths needs a new entry here.
@@ -194,6 +194,8 @@ A suite gaining an input outside these paths needs a new entry here.
 
 `./scripts/check-all.sh` runs every suite the machine has a toolchain for (30+ min); `--only <id,…>` runs a subset (ids: `SUITE_IDS` in `scripts/check-select.sh`; an unknown id exits 2 before anything builds). ABI codegen always runs first: later suites read its gitignored outputs. `NV_HOST_RUNTIMES_OPTIONAL=1` skips a host runtime whose toolchain is missing instead of failing it.
 
+- **On GitHub:** `ci.yml` runs the same suites in parallel jobs; `.github/ci/plan.mjs` says which suites share a runner (a suite in no job fails the plan). `gh workflow run ci.yml --ref <branch> -f jobs=web,android` runs single jobs. There, a suite whose toolchain is missing fails instead of being skipped.
+- **Every failure in one run:** a failing suite does not stop the next one, and inside a suite steps that do not depend on each other run through `attempt` (`scripts/check-select.sh`).
 - **Background lane:** suites that never build with cargo (ast-grep, cargo-deny, hakari, host-ts) run concurrently with the cargo lane; cargo stages stay sequential (they serialize on the target-dir lock, and one build at a time bounds memory).
 - **Persistent build dirs:** CMake / SwiftPM outputs live in `target/nv-check-build/` (Ninja + ccache); a second run in the same worktree builds in a temp dir (an `flock` on fd 9 of `target/nv-check-build.flock` via `nv-repo lock-fd`, which the kernel drops however the run ends). INT / TERM stop the running suite's whole process tree (cargo, rustc, ninja).
 - **Load-aware jobs:** `CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `NEXTEST_TEST_THREADS` default to the CPUs the 1-minute load average leaves idle, at least half of them. `CCACHE_BASEDIR` / `CCACHE_NOHASHDIR` make ccache hit across worktrees.

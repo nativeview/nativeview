@@ -322,6 +322,34 @@ fn kill_tree_stops_every_descendant() {
 }
 
 #[test]
+fn attempt_reports_every_failed_step_and_fails_the_suite() {
+    let out = select(
+        "steps() { attempt sh -c 'exit 3'; echo SECOND; V=set attempt sh -c 'echo $V'; attempt false; echo THIRD; }\n\
+         good() { attempt true; }\n\
+         strict() { attempt true; false; echo UNREACHED; }\n\
+         for suite in steps good strict; do set +e; suite_body $suite; echo \"$suite=$?\"; set -e; done\n",
+    );
+    assert_eq!(out.stdout, "SECOND\nset\nTHIRD\nsteps=1\ngood=0\nstrict=1\n", "{}", out.stderr);
+    assert!(out.stderr.contains("step failed: sh -c exit 3") && out.stderr.contains("step failed: false"), "{}", out.stderr);
+}
+
+/// `.github/ci/plan.mjs` exits non-zero when a suite of `SUITE_IDS` runs in no CI job.
+#[test]
+fn ci_runs_every_suite_and_selects_single_jobs() {
+    let plan = |only: &str| {
+        let mut cmd = Command::new("node");
+        cmd.arg(repo_root().join(".github/ci/plan.mjs")).env("ONLY", only);
+        run_cmd(cmd, None)
+    };
+    let all = plan("");
+    assert_eq!(all.code, 0, "{}", all.stderr);
+    assert!(all.stdout.starts_with("matrix={\"include\":[") && all.stdout.lines().count() == 1, "{}", all.stdout);
+    let one = plan(" web ");
+    assert!(one.stdout.contains("\"id\":\"web\"") && one.stdout.matches("\"id\"").count() == 1, "{}", one.all());
+    assert_eq!(plan("web,nope").code, 1);
+}
+
+#[test]
 fn background_lane_records_status_time_and_errexit() {
     let out = select(
         "ok() { echo fine; }; bad() { echo broken; false; echo not-reached; }\n\

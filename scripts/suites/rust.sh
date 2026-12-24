@@ -18,7 +18,7 @@ suite_arch_invariants() {
     echo "error: found no nativeview-arch-invariants test targets" >&2
     return 1
   fi
-  cargo test --locked -p nativeview-arch-invariants --lib "${targets[@]}"
+  cargo test --locked --no-fail-fast -p nativeview-arch-invariants --lib "${targets[@]}"
 }
 
 # [INV:module-scaffold-roundtrip]: the scaffold output laid over the tree passes every repository
@@ -28,13 +28,10 @@ suite_module_scaffold_roundtrip() {
   cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --include-ignored
 }
 
-# Both halves always run: a failing rule self-test must not hide scan findings.
 suite_ast_grep() {
   cd "$REPO_ROOT"
-  local status=0
-  ast-grep test || status=1
-  ast-grep scan || status=1
-  return "$status"
+  attempt ast-grep test
+  attempt ast-grep scan
 }
 
 suite_cargo_deny() {
@@ -54,8 +51,8 @@ suite_rust_clippy() {
   cd "$REPO_ROOT"
   local yoga_dir
   yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
-  RN_REACT_COMMON_DIR="$yoga_dir" cargo clippy --locked --workspace --all-targets -- -D warnings
-  cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
+  RN_REACT_COMMON_DIR="$yoga_dir" attempt cargo clippy --locked --keep-going --workspace --all-targets -- -D warnings
+  attempt cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
 }
 
 suite_rust_workspace() {
@@ -63,9 +60,17 @@ suite_rust_workspace() {
   local yoga_dir
   yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
   build_host_cdylibs  # the cdylib leaves have `test = false`: only a build links them
-  RN_REACT_COMMON_DIR="$yoga_dir" NV_REQUIRE_YOGA=1 cargo test --locked --workspace --exclude nativeview-arch-invariants
-  cargo test --locked -p nativeview-backend-web-runtime --all-features
-  cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
+  RN_REACT_COMMON_DIR="$yoga_dir" NV_REQUIRE_YOGA=1 \
+    attempt cargo test --locked --no-fail-fast --workspace --exclude nativeview-arch-invariants
+  attempt cargo test --locked --no-fail-fast -p nativeview-backend-web-runtime --all-features
+  attempt cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
+  case "$OS_NAME" in
+    MINGW*|MSYS*|CYGWIN*)
+      # The WinHTTP transport is opt-in: no other command builds it.
+      attempt cargo test --locked --no-fail-fast -p nativeview-http --features https,native
+      attempt cargo clippy --locked -p nativeview-http --features https,native --all-targets -- -D warnings
+      ;;
+  esac
 }
 
 suite_module_examples() {
@@ -88,9 +93,9 @@ suite_skia_desktop_shell() {
 
 suite_skia_gpu_check() {
   cd "$REPO_ROOT"
-  cargo clippy --locked -p nativeview-backend-skia --features "$SKIA_GPU_FEATURE" -- -D warnings
-  cargo clippy --locked -p nativeview-backend-skia-desktop --features "$SKIA_GPU_FEATURE" -- -D warnings
-  cargo clippy --locked -p nativeview-skia-shell --features "$SKIA_GPU_FEATURE" -- -D warnings
+  attempt cargo clippy --locked -p nativeview-backend-skia --features "$SKIA_GPU_FEATURE" -- -D warnings
+  attempt cargo clippy --locked -p nativeview-backend-skia-desktop --features "$SKIA_GPU_FEATURE" -- -D warnings
+  attempt cargo clippy --locked -p nativeview-skia-shell --features "$SKIA_GPU_FEATURE" -- -D warnings
 }
 
 suite_tui() {
@@ -102,21 +107,21 @@ suite_tui() {
     pkg="$(awk -F'"' '/^name = "/ { print $2; exit }' "$toml")"
     [ -n "$pkg" ] && tui_pkgs+=(-p "$pkg")
   done
-  cargo clippy --locked --no-deps "${tui_pkgs[@]}" --all-targets -- -D warnings
-  cargo clippy --locked --no-deps -p nativeview-backend-tui --features sixel --all-targets -- -D warnings
-  cargo clippy --locked --no-deps -p nativeview-gpu-canvas-tui --features wgpu --all-targets -- -D warnings
-  cargo clippy --locked --no-deps -p nativeview-shader-tui --features wgpu --all-targets -- -D warnings
-  cargo clippy --locked --no-deps -p nativeview --features tui --all-targets -- -D warnings
+  attempt cargo clippy --locked --no-deps "${tui_pkgs[@]}" --all-targets -- -D warnings
+  attempt cargo clippy --locked --no-deps -p nativeview-backend-tui --features sixel --all-targets -- -D warnings
+  attempt cargo clippy --locked --no-deps -p nativeview-gpu-canvas-tui --features wgpu --all-targets -- -D warnings
+  attempt cargo clippy --locked --no-deps -p nativeview-shader-tui --features wgpu --all-targets -- -D warnings
+  attempt cargo clippy --locked --no-deps -p nativeview --features tui --all-targets -- -D warnings
   if cargo nextest --version >/dev/null 2>&1; then
-    cargo nextest run --locked "${tui_pkgs[@]}" --no-fail-fast --no-tests=pass
-    cargo nextest run --locked -p nativeview-backend-tui --features sixel --no-fail-fast --no-tests=pass
-    cargo nextest run --locked -p nativeview-clipboard osc52 --no-fail-fast --no-tests=pass
-    cargo nextest run --locked -p nativeview --features tui --no-fail-fast --no-tests=pass
+    attempt cargo nextest run --locked "${tui_pkgs[@]}" --no-fail-fast --no-tests=pass
+    attempt cargo nextest run --locked -p nativeview-backend-tui --features sixel --no-fail-fast --no-tests=pass
+    attempt cargo nextest run --locked -p nativeview-clipboard osc52 --no-fail-fast --no-tests=pass
+    attempt cargo nextest run --locked -p nativeview --features tui --no-fail-fast --no-tests=pass
   else
-    cargo test --locked "${tui_pkgs[@]}"
-    cargo test --locked -p nativeview-backend-tui --features sixel
-    cargo test --locked -p nativeview-clipboard osc52
-    cargo test --locked -p nativeview --features tui
+    attempt cargo test --locked "${tui_pkgs[@]}"
+    attempt cargo test --locked -p nativeview-backend-tui --features sixel
+    attempt cargo test --locked -p nativeview-clipboard osc52
+    attempt cargo test --locked -p nativeview --features tui
   fi
   cargo build --locked -p nativeview-tui-shell --bin nativeview-tui-shell
   local tui_bin="$CARGO_TARGET_ROOT/debug/nativeview-tui-shell"
@@ -144,8 +149,8 @@ suite_rust_abi_release() {
 
 suite_rust_abi_32bit() {
   cd "$REPO_ROOT"
-  cargo check --locked -p nativeview-abi --target i686-linux-android
-  cargo check --locked -p nativeview-abi --target armv7-linux-androideabi
+  attempt cargo check --locked -p nativeview-abi --target i686-linux-android
+  attempt cargo check --locked -p nativeview-abi --target armv7-linux-androideabi
 }
 
 # Feature combinations that `cargo test --workspace` never builds on their own: Cargo unifies a
@@ -155,23 +160,23 @@ suite_rust_feature_matrix() {
   cd "$REPO_ROOT"
   # `nativeview-ui` `haptics` forwards to `nativeview-primitives/haptics`; the primitive's feature
   # alone (unified in from another package) must not change the UI crate's `haptic` prop types.
-  cargo check --locked -p nativeview-ui
-  cargo check --locked -p nativeview-ui --features haptics
-  cargo check --locked -p nativeview-ui --features nativeview-primitives/haptics
-  cargo check --locked -p nativeview-ui --no-default-features
-  cargo check --locked -p nativeview-ui --no-default-features --features haptics
-  cargo check --locked -p nativeview-primitives --no-default-features --features button
-  cargo check --locked -p nativeview-primitives --no-default-features --features button,haptics
-  cargo check --locked -p nativeview-http-hyper --no-default-features --all-targets
-  cargo check --locked -p nativeview-http-hyper --no-default-features --features server --all-targets
-  cargo check --locked -p nativeview-http-hyper --no-default-features --features client --all-targets
-  cargo test --locked -p nativeview-http-hyper --no-default-features --doc
-  cargo test --locked -p nativeview-http-hyper --no-default-features --features server --doc
-  cargo test --locked -p nativeview-http-hyper --no-default-features --features client --doc
+  attempt cargo check --locked -p nativeview-ui
+  attempt cargo check --locked -p nativeview-ui --features haptics
+  attempt cargo check --locked -p nativeview-ui --features nativeview-primitives/haptics
+  attempt cargo check --locked -p nativeview-ui --no-default-features
+  attempt cargo check --locked -p nativeview-ui --no-default-features --features haptics
+  attempt cargo check --locked -p nativeview-primitives --no-default-features --features button
+  attempt cargo check --locked -p nativeview-primitives --no-default-features --features button,haptics
+  attempt cargo check --locked -p nativeview-http-hyper --no-default-features --all-targets
+  attempt cargo check --locked -p nativeview-http-hyper --no-default-features --features server --all-targets
+  attempt cargo check --locked -p nativeview-http-hyper --no-default-features --features client --all-targets
+  attempt cargo test --locked -p nativeview-http-hyper --no-default-features --doc
+  attempt cargo test --locked -p nativeview-http-hyper --no-default-features --features server --doc
+  attempt cargo test --locked -p nativeview-http-hyper --no-default-features --features client --doc
   # Web backend feature-gate matrix: `ssr`-only (server) and `hydrate`-only (client) builds.
-  cargo check --locked -p nativeview-backend-web --no-default-features --features ssr --all-targets
-  cargo check --locked -p nativeview-backend-web --no-default-features --features hydrate --all-targets
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items \
+  attempt cargo check --locked -p nativeview-backend-web --no-default-features --features ssr --all-targets
+  attempt cargo check --locked -p nativeview-backend-web --no-default-features --features hydrate --all-targets
+  RUSTDOCFLAGS="-D warnings" attempt cargo doc --locked --no-deps --document-private-items \
     -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-http-hyper -p nativeview-http-wasip2 \
     -p nativeview-query -p nativeview-http-web -p nativeview-query-view \
     -p nativeview-example-issues-api -p nativeview-example-issues-client -p nativeview-example-issues-server \

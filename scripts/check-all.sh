@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# The full verification suite of native-view-engine (CI runs it on every push to main). After a
-# landing, `cargo xtask test-affected` runs only what the change affects, through `--only`.
+# The full verification suite of native-view-engine. `.github/workflows/ci.yml` splits it into jobs
+# through `--only`; every suite runs and reports even when an earlier one failed.
 # CMake / SwiftPM build dirs persist under the cargo target dir (incremental re-runs); the git
 # working tree stays clean.
 
@@ -16,6 +16,7 @@ Options:
   -h, --help         Show this help message
 
 Environment:
+  CI                  Set: a suite named in --only whose toolchain is missing fails instead of being skipped
   NV_CHROME_BIN       Optional Chrome/Chromium binary path for Web WASM E2E (CDP)
   NV_HOST_RUNTIMES_OPTIONAL=1  Skip (instead of fail) host runtimes whose toolchain is missing
 EOF
@@ -169,10 +170,7 @@ run_suite() {
   local rc=0
   set +e
   # A tracked job, so a signal to the gate reaches it (and its builds) through `on_gate_signal`.
-  (
-    set -euo pipefail
-    "$fn"
-  ) &
+  suite_body "$fn" &
   SUITE_PID=$!
   wait "$SUITE_PID"
   rc=$?
@@ -189,6 +187,13 @@ run_suite() {
 skip_suite() {
   local name="$1"
   local reason="$2"
+  if [ -n "${CI:-}" ] && [ -n "$ONLY_SUITES" ]; then
+    # A CI job names exactly the suites it sets up: a missing toolchain there is a broken job.
+    banner "$name [MISSING TOOLCHAIN]"
+    printf 'error: %s was selected but cannot run: %s\n' "$name" "$reason" >&2
+    record_result "$name" "FAIL" "-" "$reason"
+    return 0
+  fi
   banner "$name [SKIP]"
   printf 'Skipping %s: %s\n' "$name" "$reason"
   record_result "$name" "SKIP" "-" "$reason"
@@ -413,6 +418,17 @@ elif [ -f "$WEB_PKG_MANIFEST" ]; then
   run_suite "Web WASM E2E (CDP, existing pkg/)" suite_web_wasm_e2e "prebuilt hosts/web-shell/pkg/ + headless Chrome CDP"
 else
   skip_suite "Web WASM E2E (CDP)" "wasm-bindgen or wasm32-unknown-unknown target not installed"
+fi
+
+if unselected docs-site; then :
+elif ! has_node_websocket; then
+  skip_suite "Docs site" "Node 22+ (global WebSocket) required"
+elif ! DETECTED_CHROME_BIN="$(detect_chrome_bin)"; then
+  skip_suite "Docs site" "Chrome/Chromium binary not found"
+elif command -v cargo >/dev/null 2>&1 && has_wasm_target; then
+  run_suite "Docs site" suite_docs_site "docs check + static build + headless Chrome"
+else
+  skip_suite "Docs site" "cargo or wasm32-unknown-unknown target not installed"
 fi
 
 # Native hosts: every one is on `host-cxx` / `packages/core/host-*` + `libnv_runtime`.

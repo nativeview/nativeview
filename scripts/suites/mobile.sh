@@ -2,11 +2,14 @@
 # Android JNI, Android Compose, and Flutter plugin suite definitions for `scripts/check-all.sh`.
 
 suite_android_jni_host() {
-  local build_dir="$BUILD_ROOT/host-java-jni"
-  JAVA_HOME="$DETECTED_JAVA_HOME" cmake_build_host packages/core/host-java/jni host-java-jni
-  JAVA_HOME="$DETECTED_JAVA_HOME" ctest --test-dir "$build_dir" --output-on-failure
-  JAVA_HOME="$DETECTED_JAVA_HOME" cmake_build_host packages/modules/widgets/android/jni widgets-jni
-  JAVA_HOME="$DETECTED_JAVA_HOME" ctest --test-dir "$BUILD_ROOT/widgets-jni" --no-tests=error --output-on-failure
+  attempt jni_ctest packages/core/host-java/jni host-java-jni
+  attempt jni_ctest packages/modules/widgets/android/jni widgets-jni
+}
+
+# Builds the JNI project `$1` in `$BUILD_ROOT/$2` and runs its CTest.
+jni_ctest() {
+  JAVA_HOME="$DETECTED_JAVA_HOME" cmake_build_host "$1" "$2" &&
+    JAVA_HOME="$DETECTED_JAVA_HOME" ctest --test-dir "$BUILD_ROOT/$2" --no-tests=error --output-on-failure
 }
 
 suite_android_compose_kit() {
@@ -40,22 +43,18 @@ suite_flutter_plugin() {
   local status=0
   # `&&`, not `set -e`: errexit is ignored inside a subshell that is the left side of `||`.
   (cd "$REPO_ROOT/packages/backends/flutter" && flutter pub get && flutter analyze --fatal-infos && flutter test) || status=1
-  if [ "$status" -eq 0 ]; then
-    (cd "$REPO_ROOT/packages/packs/standard-flutter" && NV_OS_MODULES_LIB="$os_mod_lib" flutter pub get && flutter analyze --fatal-infos && NV_OS_MODULES_LIB="$os_mod_lib" flutter test) || status=1
-  fi
-  if [ "$status" -eq 0 ] && command -v dart >/dev/null 2>&1; then
+  (cd "$REPO_ROOT/packages/packs/standard-flutter" && NV_OS_MODULES_LIB="$os_mod_lib" flutter pub get && flutter analyze --fatal-infos && NV_OS_MODULES_LIB="$os_mod_lib" flutter test) || status=1
+  if command -v dart >/dev/null 2>&1; then
     local cap
     for cap in blur camera canvas charts clipboard date-text filesystem gauge haptics image linking media-fit progress secure-store svg system-env text-input toggle video webview; do
       (cd "$REPO_ROOT/packages/modules/$cap/dart" && (dart pub get --offline || dart pub get) && dart analyze --fatal-infos && dart test) || status=1
     done
   fi
-  if [ "$status" -eq 0 ]; then
-    local fcap
-    for fcap in blur camera canvas charts date-text gauge image progress svg text-input toggle video webview; do
-      (cd "$REPO_ROOT/packages/modules/$fcap/flutter" && (flutter pub get --offline || flutter pub get) && flutter analyze --fatal-infos && flutter test) || status=1
-    done
-  fi
-  if [ "$status" -eq 0 ] && [ "$OS_NAME" = "Darwin" ]; then
+  local fcap
+  for fcap in blur camera canvas charts date-text gauge image progress svg text-input toggle video webview; do
+    (cd "$REPO_ROOT/packages/modules/$fcap/flutter" && (flutter pub get --offline || flutter pub get) && flutter analyze --fatal-infos && flutter test) || status=1
+  done
+  if [ "$OS_NAME" = "Darwin" ]; then
     "$REPO_ROOT/scripts/test-flutter-darwin.sh" || status=1
   fi
   rm -rf "$generated"

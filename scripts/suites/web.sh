@@ -3,37 +3,37 @@
 
 check_web_shell_wasm_matrix() {
   cd "$REPO_ROOT"
-  cargo check --locked -p nativeview-web-shell --target wasm32-unknown-unknown
+  attempt cargo check --locked -p nativeview-web-shell --target wasm32-unknown-unknown
   # Test targets too: `wasm_dom` checks the wasm_bindgen entrypoints on wasm32.
-  cargo check --locked -p nativeview-web-shell -p nativeview-backend-web --tests --target wasm32-unknown-unknown
-  cargo check --locked -p nativeview-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
-  cargo check --locked -p nativeview-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
-  cargo check --locked -p nativeview-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown
-  cargo check --locked -p nativeview-backend-web-runtime --no-default-features --target wasm32-unknown-unknown
-  cargo check --locked -p nativeview-backend-web-runtime --features dev --target wasm32-unknown-unknown
-  cargo check --locked -p nativeview-backend-web-runtime --features multi-window --target wasm32-unknown-unknown
-  cargo check --locked -p nativeview-backend-web-runtime --all-features --target wasm32-unknown-unknown
+  attempt cargo check --locked -p nativeview-web-shell -p nativeview-backend-web --tests --target wasm32-unknown-unknown
+  attempt cargo check --locked -p nativeview-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
+  attempt cargo check --locked -p nativeview-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
+  attempt cargo check --locked -p nativeview-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown
+  attempt cargo check --locked -p nativeview-backend-web-runtime --no-default-features --target wasm32-unknown-unknown
+  attempt cargo check --locked -p nativeview-backend-web-runtime --features dev --target wasm32-unknown-unknown
+  attempt cargo check --locked -p nativeview-backend-web-runtime --features multi-window --target wasm32-unknown-unknown
+  attempt cargo check --locked -p nativeview-backend-web-runtime --all-features --target wasm32-unknown-unknown
 }
 
 suite_rust_wasm() {
   cd "$REPO_ROOT"
-  cargo clippy --locked -p nativeview-web-shell -p nativeview-docs-site --target wasm32-unknown-unknown -- -D warnings
+  attempt cargo clippy --locked -p nativeview-web-shell -p nativeview-docs-site --target wasm32-unknown-unknown -- -D warnings
   local features
   for features in --no-default-features "--features dev" "--features multi-window" --all-features; do
     # shellcheck disable=SC2086 # `features` is one or two words on purpose.
-    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime $features --lib -- -D warnings
+    attempt cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime $features --lib -- -D warnings
   done
-  cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
-  cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink-app --features tv-web --lib -- -D warnings
+  attempt cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
+  attempt cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink-app --features tv-web --lib -- -D warnings
   check_web_shell_wasm_matrix
-  cargo check --locked -p nativeview-docs-site --target wasm32-unknown-unknown
-  cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-web -p nativeview-query-view -p nativeview-example-issues-api -p nativeview-example-issues-client --target wasm32-unknown-unknown
+  attempt cargo check --locked -p nativeview-docs-site --target wasm32-unknown-unknown
+  attempt cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-web -p nativeview-query-view -p nativeview-example-issues-api -p nativeview-example-issues-client --target wasm32-unknown-unknown
 }
 
 suite_rust_wasip2() {
   cd "$REPO_ROOT"
-  cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-wasip2 -p nativeview-example-issues-api --target wasm32-wasip2
-  cargo clippy --locked -p nativeview-http-wasip2 -p nativeview-example-issues-wasip2 --target wasm32-wasip2 -- -D warnings
+  attempt cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-wasip2 -p nativeview-example-issues-api --target wasm32-wasip2
+  attempt cargo clippy --locked -p nativeview-http-wasip2 -p nativeview-example-issues-wasip2 --target wasm32-wasip2 -- -D warnings
   cargo build --locked -p nativeview-example-issues-wasip2 --target wasm32-wasip2
 
   local wasm_component="$CARGO_TARGET_ROOT/wasm32-wasip2/debug/nativeview_example_issues_wasip2.wasm"
@@ -70,15 +70,28 @@ suite_rust_wasip2() {
   fi
 }
 
+# Public docs: content rules and compiled snippets, then the static site in headless Chrome.
+suite_docs_site() {
+  cd "$REPO_ROOT"
+  local out="$BUILD_ROOT/docs-site"
+  attempt cargo run --locked -p nativeview-cli -- docs check
+  rm -rf "$out"
+  # The site embeds the example apps `web-e2e` also builds.
+  "$REPO_ROOT/hosts/web-shell/build.sh" --dev
+  cargo run --locked -p nativeview-cli -- docs build --content docs/content --out "$out" --base-path "" \
+    --site-url https://nativeview.org --web-shell-dist hosts/web-shell
+  NV_CHROME_BIN="$DETECTED_CHROME_BIN" attempt node "$REPO_ROOT/examples/nativeview-docs-site/e2e/run.mjs" "$out" --shots-dir "$BUILD_ROOT/docs-site-shots"
+}
+
 suite_web_wasm_e2e() {
   cd "$REPO_ROOT"
   if [ "$WEB_E2E_BUILD_BUNDLE" -eq 1 ]; then
     "$REPO_ROOT/hosts/web-shell/build.sh" --dev
     # Live DOM sync edge cases + every bench scenario checked against the SSR rendering.
-    NV_CHROME_BIN="$DETECTED_CHROME_BIN" node "$REPO_ROOT/packages/tools/web-dom-bench/run.mjs" --check
+    NV_CHROME_BIN="$DETECTED_CHROME_BIN" attempt node "$REPO_ROOT/packages/tools/web-dom-bench/run.mjs" --check
     # A real app on the JavaScript engine, in Chrome without WebAssembly.
-    NV_CHROME_BIN="$DETECTED_CHROME_BIN" cargo test --locked -p nativeview-web-pack --test js_engine_app -- --ignored --nocapture
+    NV_CHROME_BIN="$DETECTED_CHROME_BIN" attempt cargo test --locked -p nativeview-web-pack --test js_engine_app -- --ignored --nocapture
   fi
   NV_CHROME_BIN="$DETECTED_CHROME_BIN" \
-    node "$REPO_ROOT/hosts/web-shell/e2e/run.mjs" --no-screenshot
+    attempt node "$REPO_ROOT/hosts/web-shell/e2e/run.mjs" --no-screenshot
 }
