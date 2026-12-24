@@ -334,6 +334,44 @@ fn attempt_reports_every_failed_step_and_fails_the_suite() {
     assert!(out.stderr.contains("step failed: sh -c exit 3") && out.stderr.contains("step failed: false"), "{}", out.stderr);
 }
 
+/// The workspace suites with a fake `cargo` whose build fails for the packages in `broken`.
+fn run_all_tests(broken: &str, args: &str) -> Run {
+    let dir = tmp();
+    let script = format!(
+        "set -euo pipefail; REPO_ROOT='{root}'; BUILD_ROOT='{build}'; unset CI; source '{root}/scripts/suites/rust.sh'\n\
+         cargo() {{ [ \"$1 $2\" = 'nextest --version' ] && return 0; echo \"cargo $*\"; [ \"$1\" = build ] || return 0\n\
+           local p; for p in {broken}; do echo \"error: could not compile \\`$p\\` (lib) due to 1 previous error\"; done\n\
+           [ -z '{broken}' ]; }}\n\
+         run_all_tests {args}\n",
+        root = repo_root().display(),
+        build = dir.path().display(),
+    );
+    let mut cmd = Command::new("bash");
+    cmd.args(["-c", &script]);
+    run_cmd(cmd, None)
+}
+
+#[test]
+fn a_package_that_does_not_compile_leaves_the_others_tested() {
+    let all = run_all_tests("", "--workspace --exclude x");
+    assert_eq!(all.code, 0, "{}", all.all());
+    assert!(all.stdout.contains("cargo nextest run --locked --no-fail-fast --no-tests=pass --workspace --exclude x\n"), "{}", all.all());
+    assert!(all.stdout.contains("--doc --workspace --exclude x\n"), "{}", all.all());
+
+    let workspace = run_all_tests("b c", "--workspace --exclude x");
+    assert_eq!(workspace.code, 1);
+    assert!(workspace.stdout.contains("--no-tests=pass --workspace --exclude x --exclude b --exclude c\n"), "{}", workspace.all());
+
+    let named = run_all_tests("b", "-p a -p b");
+    assert_eq!(named.code, 1);
+    assert!(named.stdout.contains("--no-tests=pass -p a\n"), "{}", named.all());
+    assert!(named.stderr.contains("not compiled, so not tested: b"), "{}", named.all());
+
+    let none = run_all_tests("a b", "-p a -p b");
+    assert_eq!(none.code, 1);
+    assert!(!none.stdout.contains("nextest run"), "{}", none.all());
+}
+
 /// `.github/ci/plan.mjs` exits non-zero when a suite of `SUITE_IDS` runs in no CI job.
 #[test]
 fn ci_runs_every_suite_and_selects_single_jobs() {

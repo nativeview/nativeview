@@ -127,6 +127,13 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache/CodeQL
           df -h /
 
+      # Gives every test a time limit of its own (.config/nextest.toml).
+      - name: Install cargo-nextest
+        if: contains(matrix.suites, 'workspace') || contains(matrix.suites, 'tui')
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
       - name: Install lint tools
         if: contains(matrix.setup, 'lints')
         uses: taiki-e/install-action@v2

@@ -101,7 +101,7 @@ suite_rust_workspace_e2e() {
   local -a selected=()
   for pkg in $E2E_PACKAGES; do selected+=(-p "$pkg"); done
   build_host_cdylibs
-  cargo_test_all "${selected[@]}"
+  run_all_tests "${selected[@]}"
 }
 
 suite_rust_workspace() {
@@ -113,13 +113,13 @@ suite_rust_workspace() {
   yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
   build_host_cdylibs  # the cdylib leaves have `test = false`: only a build links them
   RN_REACT_COMMON_DIR="$yoga_dir" NV_REQUIRE_YOGA=1 \
-    attempt cargo_test_all --workspace --exclude nativeview-arch-invariants "${others[@]}"
-  attempt cargo test --locked --no-fail-fast -p nativeview-backend-web-runtime --all-features
+    attempt run_all_tests --workspace --exclude nativeview-arch-invariants "${others[@]}"
+  attempt run_tests -p nativeview-backend-web-runtime --all-features
   attempt cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
   case "$OS_NAME" in
     MINGW*|MSYS*|CYGWIN*)
       # The WinHTTP transport is opt-in: no other command builds it.
-      attempt cargo test --locked --no-fail-fast -p nativeview-http --features https,native
+      attempt run_tests -p nativeview-http --features https,native
       attempt cargo clippy --locked -p nativeview-http --features https,native --all-targets -- -D warnings
       ;;
   esac
@@ -133,20 +133,34 @@ uncompiled_packages() {
       -e 's/^error: failed to run custom build command for `([^ `]+) .*/\1/p' | sort -u
 }
 
-# Runs `cargo test` on the packages the arguments select (`--workspace --exclude a`, or `-p a -p b`).
-# Cargo runs no test at all while one target does not compile, so then every compile error is listed
-# and the remaining packages are tested.
-cargo_test_all() {
+# Builds and runs the tests of the packages the arguments select (`--workspace --exclude a`, or
+# `-p a -p b`), then their doctests. With nextest every test has a process and a time limit of its own
+# (.config/nextest.toml), so one that hangs fails alone; under `cargo test` it takes the whole run
+# with it.
+run_tests() {
+  local rc=0
+  if ! cargo nextest --version >/dev/null 2>&1; then
+    cargo test --locked --no-fail-fast "$@"
+    return
+  fi
+  cargo nextest run --locked --no-fail-fast --no-tests=pass ${CI:+--profile ci} "$@" || rc=1
+  cargo test --locked --no-fail-fast --doc "$@" || rc=1
+  return "$rc"
+}
+
+# `run_tests`, but Cargo runs no test at all while one target does not compile: then every compile
+# error is listed and the remaining packages are tested.
+run_all_tests() {
   local log="$BUILD_ROOT/workspace-test.log" failed pkg
   local -a rest=()
-  cargo test --locked --no-fail-fast "$@" 2>&1 | tee "$log"
-  [ "${PIPESTATUS[0]}" -ne 0 ] || return 0
-  [ -n "$(uncompiled_packages <"$log")" ] || return 1
-  cargo build --locked --keep-going --tests "$@" 2>&1 | tee "$log"
+  if cargo build --locked --keep-going --tests "$@" 2>&1 | tee "$log"; [ "${PIPESTATUS[0]}" -eq 0 ]; then
+    run_tests "$@"
+    return
+  fi
   failed="$(uncompiled_packages <"$log")"
   while IFS= read -r pkg; do rest+=("$pkg"); done < <(without_packages "$failed" "$@")
   echo "error: not compiled, so not tested:" $failed >&2
-  [ "${#rest[@]}" -eq 0 ] || cargo test --locked --no-fail-fast "${rest[@]}"
+  [ "${#rest[@]}" -eq 0 ] || run_tests "${rest[@]}"
   return 1
 }
 
