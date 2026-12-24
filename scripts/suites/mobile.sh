@@ -5,10 +5,15 @@ suite_android_jni_host() {
   local build_dir="$BUILD_ROOT/host-java-jni"
   JAVA_HOME="$DETECTED_JAVA_HOME" cmake_build_host packages/core/host-java/jni host-java-jni
   JAVA_HOME="$DETECTED_JAVA_HOME" ctest --test-dir "$build_dir" --output-on-failure
+  JAVA_HOME="$DETECTED_JAVA_HOME" cmake_build_host packages/modules/widgets/android/jni widgets-jni
+  JAVA_HOME="$DETECTED_JAVA_HOME" ctest --test-dir "$BUILD_ROOT/widgets-jni" --no-tests=error --output-on-failure
 }
 
 suite_android_compose_kit() {
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+  _msdk_ensure_live_libs || return 1
+  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" _msdk_ensure_android_shell_lib || return 1
+  NV_REQUIRE_LIVE_TESTS=1 \
+    JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
     "$REPO_ROOT/scripts/test-android.sh" --no-daemon --console=plain
 }

@@ -18,6 +18,8 @@
 MODULE_SDK_ROOT="${HOST_RT_ROOT:-${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}}"
 # shellcheck source=scripts/lib/repo-tool.sh
 source "$MODULE_SDK_ROOT/scripts/lib/repo-tool.sh"
+# shellcheck source=scripts/cmake-configure.sh
+source "$MODULE_SDK_ROOT/scripts/cmake-configure.sh"
 
 _MSDK_META_ROWS=""
 _MSDK_BUILT_SPEC_PKGS=" "
@@ -116,6 +118,60 @@ _msdk_ensure_runtime_lib() {
   fi
 }
 
+# Builds the libraries the clients' live tests load: `libnv_runtime` and the library of every
+# targeted Rust module (its crate has a `cdylib` feature). Exports `NV_RUNTIME_LIB`,
+# `NV_<CAP>_LIB`, and `NV_<CAP>_DYLIB`. Without them each live test skips itself, so a suite that
+# does not call this tests the wire codecs only ([INV:no-silent-tests]).
+_msdk_ensure_live_libs() {
+  _msdk_ensure_runtime_lib || return 1
+  local cap var caps=() pkgs=()
+  while IFS= read -r cap; do
+    [ -n "$cap" ] || continue
+    grep -qE '^cdylib *=' "$MODULE_SDK_ROOT/$(_msdk_cap_dir "$cap")/Cargo.toml" || continue
+    var="NV_$(printf '%s' "$cap" | tr 'a-z-' 'A-Z_')_DYLIB"
+    [ -z "${!var:-}" ] || continue
+    caps+=("$cap")
+    pkgs+=("$(_msdk_cap_pkg "$cap")")
+  done < <(_msdk_caps "$@")
+  [ "${#caps[@]}" -gt 0 ] || return 0
+  local paths path i=0
+  paths="$(cd "$MODULE_SDK_ROOT" && nv_cargo run --locked --quiet -p nativeview-xtask -- module build "${pkgs[@]}")" || return 1
+  while IFS= read -r path; do
+    case "$path" in
+      /*|[A-Za-z]:*) ;;
+      *) path="$MODULE_SDK_ROOT/$path" ;;
+    esac
+    var="NV_$(printf '%s' "${caps[$i]}" | tr 'a-z-' 'A-Z_')"
+    export "${var}_LIB=$path" "${var}_DYLIB=$path"
+    i=$((i + 1))
+  done <<< "$paths"
+}
+
+# Builds the desktop JVM's `libnv_android_shell`, which the Kotlin live tests reach the runtime
+# through, and exports `NV_ANDROID_SHELL_LIB`. Shares the build dir of the `android-jni` suite.
+_msdk_ensure_android_shell_lib() {
+  if [ -n "${NV_ANDROID_SHELL_LIB:-}" ] && [ -f "$NV_ANDROID_SHELL_LIB" ]; then
+    return 0
+  fi
+  local dir="$BUILD_ROOT/host-java-jni" gen=()
+  command -v ninja >/dev/null 2>&1 && gen=(-G Ninja)
+  cmake_configure "$MODULE_SDK_ROOT/packages/core/host-java/jni" "$dir" ${gen[@]+"${gen[@]}"} || return 1
+  cmake --build "$dir" --target nv_android_shell || return 1
+  export NV_ANDROID_SHELL_LIB="$dir/libnv_android_shell.$(_msdk_dylib_ext)"
+}
+
+# Runs a client test command and fails it when a live test skipped itself for want of a library
+# `_msdk_ensure_live_libs` builds: the tests of all languages name the library in the message.
+_msdk_run_live() {
+  local log="$BUILD_ROOT/live-client-test.log" rc=0
+  "$@" 2>&1 | tee "$log" || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  if grep -iE 'skip.*(cargo xtask module build|libnv_runtime|NV_RUNTIME_LIB)' "$log" >&2; then
+    echo "error: the live tests above did not run although their libraries were built" >&2
+    return 1
+  fi
+}
+
 # Lists SDK capability slugs from Cargo metadata (filtered by optional args, sorted).
 _msdk_caps() {
   _msdk_load_metadata || return 1
@@ -166,6 +222,11 @@ _msdk_compile_and_run_cpp() {
   local cap_rel
   cap_rel="$(_msdk_cap_dir "$cap")" || return 1
   mkdir -p "$(dirname "$out_bin")"
+  # A test that names the module's exports instead of opening its library at run time links it.
+  local lib_var="NV_$(printf '%s' "$cap" | tr 'a-z-' 'A-Z_')_DYLIB"
+  if [ -n "${!lib_var:-}" ] && ! grep -qE 'dlopen|LoadLibrary' "$src"; then
+    link_flags+=("${!lib_var}" "$NV_RUNTIME_LIB" "-Wl,-rpath,$(dirname "$NV_RUNTIME_LIB")")
+  fi
   "$cxx" "${flags[@]}" \
     -I"$MODULE_SDK_ROOT/packages/core/host-cxx/include" \
     -I"$MODULE_SDK_ROOT/packages/core/host-cxx/tests/support/include" \
@@ -203,7 +264,7 @@ module_sdk_run_cxx() {
   [ "$found" -eq 1 ] || return 0
 
   _msdk_ensure_spec_bindings ${caps[@]+"${caps[@]}"} || return 1
-  _msdk_ensure_runtime_lib || return 1
+  _msdk_ensure_live_libs ${caps[@]+"${caps[@]}"} || return 1
 
   local item stem
   for item in ${test_items[@]+"${test_items[@]}"}; do
@@ -212,7 +273,7 @@ module_sdk_run_cxx() {
     stem="$(basename "$src" .cpp)"
     bin="$BUILD_ROOT/module-cxx/$cap/$stem"
     echo "[module-sdk:cxx] test $cap ($stem)"
-    _msdk_compile_and_run_cpp "$cap" "$src" "$bin" || return 1
+    _msdk_run_live _msdk_compile_and_run_cpp "$cap" "$src" "$bin" || return 1
   done
 
   for item in ${ex_items[@]+"${ex_items[@]}"}; do
@@ -254,12 +315,12 @@ module_sdk_run_swift() {
   [ "$found" -eq 1 ] || return 0
 
   _msdk_ensure_spec_bindings ${caps[@]+"${caps[@]}"} || return 1
-  _msdk_ensure_runtime_lib || return 1
+  _msdk_ensure_live_libs ${caps[@]+"${caps[@]}"} || return 1
 
   for cap in ${test_caps[@]+"${test_caps[@]}"}; do
     cap_rel="$(_msdk_cap_dir "$cap")" || return 1
     echo "[module-sdk:swift] test $cap"
-    swift test \
+    _msdk_run_live swift test \
       --package-path "$MODULE_SDK_ROOT/$cap_rel" \
       --scratch-path "$BUILD_ROOT/module-swift/$cap" \
       -Xswiftc -warnings-as-errors || return 1
@@ -396,8 +457,10 @@ module_sdk_run_java() {
       for cap in "${test_caps[@]}"; do
         tasks+=(":nativeview-${cap}-android:testDebugUnitTest")
       done
+      _msdk_ensure_live_libs "${test_caps[@]}" || return 1
+      _msdk_ensure_android_shell_lib || return 1
       echo "[module-sdk:java] gradle tests: ${tasks[*]}"
-      "$MODULE_SDK_ROOT/scripts/test-android.sh" --no-daemon --console=plain "${tasks[@]}" || return 1
+      NV_REQUIRE_LIVE_TESTS=1 "$MODULE_SDK_ROOT/scripts/test-android.sh" --no-daemon --console=plain "${tasks[@]}" || return 1
     else
       echo "note: Android SDK unavailable; skipping Robolectric module client tests (${test_caps[*]})"
     fi
@@ -506,7 +569,7 @@ EOF
 
   # 2. Module Dart client tests + examples (resolved in one isolated workspace pub get).
   if [ "${#client_caps[@]}" -gt 0 ] || [ "${#ex_caps[@]}" -gt 0 ]; then
-    _msdk_ensure_runtime_lib || return 1
+    _msdk_ensure_live_libs ${client_caps[@]+"${client_caps[@]}"} ${ex_caps[@]+"${ex_caps[@]}"} || return 1
     local ws_caps=() seen=" " dep dep_cap
     _msdk_dart_add_ws_cap() {
       local c="$1" c_rel
@@ -552,7 +615,7 @@ EOF
       (
         cd "$mod_dir" &&
         dart analyze --fatal-infos &&
-        NV_REPO_ROOT="$MODULE_SDK_ROOT" dart test
+        NV_REPO_ROOT="$MODULE_SDK_ROOT" dart test --run-skipped
       ) || return 1
     done
 

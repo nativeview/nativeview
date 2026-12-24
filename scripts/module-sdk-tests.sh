@@ -172,6 +172,7 @@ if [ -n "$caps_java" ]; then
   run_stage "java" run_if_available java javac module_sdk_run_java $caps_java
 fi
 if [ -n "$caps_dart" ]; then
+  rm -rf "$BUILD_ROOT/dart-ws" # a reused build dir would test the copy of an earlier run
   # shellcheck disable=SC2086
   run_stage "dart" run_if_available dart dart module_sdk_run_dart "$BUILD_ROOT/dart-ws" $caps_dart
 fi

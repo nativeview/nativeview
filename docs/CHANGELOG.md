@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Tests that do not run no longer look like tests that pass
+
+- **Gradle (`gradle/test-build.gradle.kts`, JUnit 5.14.5)**: a test task fails when JUnit ignores a `@Test` method (it returns a value, is `private`, or is `static`) and when no engine ran anything. Skipped tests are listed after each task; with `NV_REQUIRE_LIVE_TESTS=1` they fail it.
+- **Live client tests (`scripts/lib/module-sdk-tests.sh`)**: the C++, Swift, Dart, and Kotlin clients of 19 Rust modules have a test against the real engine. They skipped themselves (the C++ one of `storage` did not link), because no script built the module libraries or `libnv_android_shell`. The suites build both now and fail when such a test still skips itself. `cargo xtask module build` takes several modules.
+- **Native tests ([INV:no-silent-tests])**: `nativeview-arch-invariants` fails for a C, C++, or Objective-C test file with a `main` that no build names; eleven existed. `native_modules` finds every module with a CTest instead of keeping a list that missed most of them. Test scenes use the generated `SceneFactsTable` instead of five hand-written copies that lacked the color scheme.
+- **What had gone unnoticed**:
+  - Android Views: the first tap on a focusable button only focused it, and its press was lost. A tap focuses and presses.
+  - Android: `shader`, `gpu-canvas/compose`, and `text-input/compose` did not compile. `NvShaderView` and the Compose `NvShader` paint through the same code as the scene components, including the fallback on a software canvas.
+  - `shader/qt` did not compile on its own.
+  - Tests of `button`, `slider`, `toggle`, `text-input`, `backends/compose`, `storage` (Dart), and the standard pack had fallen behind the code.
+
+---
+
 ## Generated Readers for Masks, Box Shadows and Filters
 
 - **One declaration (`packages/core/codec/src/flat/record.rs`)**: `FlatRecordDesc` describes a resource that is read by field: a tagged header, fixed fields with their bounds, and a trailing list or string. `nv.res.mask_image`, `nv.res.box_shadows` and `nv.res.filter_list` are declared with it in `nativeview-tables`, which validates with it too: its rules are resolved at compile time and checked in one pass.

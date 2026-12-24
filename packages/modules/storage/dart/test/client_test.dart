@@ -132,7 +132,7 @@ void main() {
         final autoKey = 'dart_autoload';
         final autoVal = 'ok';
         client.put('autoload_ns', autoKey, autoVal);
-        expect(client.getValue('autoload_ns', autoKey), autoVal);
+        expect(client.getValue('autoload_ns', autoKey), utf8.encode(autoVal));
 
         // 2. Point the auto-registered module at a fresh WAL directory and verify persistence.
         storageMod.setDataDir(walDir.path);
