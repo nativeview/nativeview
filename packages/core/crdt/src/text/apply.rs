@@ -3,8 +3,8 @@
 use super::op::{DeleteEntry, IdSpan, push_splice};
 use super::order::{Run, RunIx, RunState, key};
 use super::{
-    AnchorSide, DeleteSteps, MAX_WAITING_BYTES, MAX_WAITING_DELETES, MAX_WAITING_OPS, TextBody,
-    TextChange, TextError, TextMark, TextOp, TextSeq, TextSide, id_add,
+    AnchorSide, MAX_WAITING_BYTES, MAX_WAITING_DELETES, MAX_WAITING_OPS, TextBody, TextChange,
+    TextError, TextMark, TextOp, TextSeq, TextSide, id_add,
 };
 use crate::hlc::{OpId, PeerId};
 
@@ -124,6 +124,20 @@ impl TextSeq {
         self.waiting_ops += 1;
         self.waiting_bytes += bytes;
         Ok(TextApply::Waiting)
+    }
+
+    /// Returns `true` when a waiting operation refers to a character in `span`, whether or not
+    /// that is what it waits for right now.
+    pub fn waits_for(&self, span: IdSpan) -> bool {
+        self.waiting.values().flatten().any(|op| {
+            let mut refers = false;
+            op.for_each_reference(|r| {
+                refers |= r.id.peer == span.id.peer
+                    && r.id.seq <= span.last().seq
+                    && span.id.seq <= r.last().seq;
+            });
+            refers
+        })
     }
 
     /// Applies everything that waited for one of `arrived`, and whatever that unblocks.
@@ -397,7 +411,7 @@ impl TextSeq {
     }
 }
 
-fn waiting_bytes(op: &TextOp) -> usize {
+pub(super) fn waiting_bytes(op: &TextOp) -> usize {
     match op {
         TextOp::Insert {
             body: TextBody::Text(text),
@@ -422,14 +436,4 @@ fn skip_chars<'a>(text: &mut &'a str, n: u32) -> &'a str {
     let (head, tail) = text.split_at(at);
     *text = tail;
     head
-}
-
-impl DeleteSteps {
-    pub(super) const fn to_wire(self) -> u8 {
-        match self {
-            Self::Once => 0,
-            Self::Forward => 1,
-            Self::Backward => 2,
-        }
-    }
 }

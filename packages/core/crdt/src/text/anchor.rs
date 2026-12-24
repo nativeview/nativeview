@@ -2,6 +2,8 @@
 
 use core::cmp::Ordering;
 
+use nativeview_codec::NvCodec;
+
 use super::op::IdSpan;
 use super::order::{CharRank, RunIx};
 use super::{TextError, TextSeq, id_add};
@@ -9,16 +11,17 @@ use crate::hlc::{OpId, PeerId, VersionVector};
 use crate::ranges::SeqRanges;
 
 /// Edge of a character an anchor sticks to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, NvCodec)]
 pub enum AnchorSide {
     /// In front of the character.
-    Before,
+    Before = 0,
     /// Behind the character.
-    After,
+    After = 1,
 }
 
 /// Position tied to a character id. It stays valid on every replica and in every later version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub struct TextAnchor {
     /// Character the anchor sticks to ([`OpId::ZERO`] = edge of the whole text).
     pub id: OpId,

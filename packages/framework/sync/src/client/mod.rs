@@ -4,12 +4,14 @@
 
 mod ingress;
 mod rollback;
+mod text;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
-use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, VersionVector};
+use nativeview_crdt::text::{IdSpan, TextUndo};
+use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, SeqRanges, VersionVector};
 
-use crate::doc::{record_op_id, record_state_key, SlotSnapshot, SyncDoc};
+use crate::doc::{record_state_key, SlotSnapshot, SyncDoc};
 use crate::error::SyncError;
 use crate::handles::{RoomId, SeededKeyBuildHasher, StateKey};
 use crate::presence::{
@@ -35,8 +37,8 @@ pub enum RoomStatus {
 /// Recorded rejection reported by the server via `SyncReject`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RejectedOp {
-    /// Identifier of the rejected local operation.
-    pub op_id: OpId,
+    /// Rejected local operations: one record, or several with consecutive ids.
+    pub ops: IdSpan,
     /// Machine-readable rejection cause.
     pub reason: SyncRejectReason,
     /// Human-readable server diagnostic message.
@@ -54,10 +56,22 @@ pub struct SyncClient {
     pub(crate) presence: PresenceTable,
     pub(crate) throttler: PresenceThrottler,
     pub(crate) pending_records: Vec<CrdtRecord>,
-    pub(crate) unacked_records: Vec<(OpId, CrdtRecord)>,
+    /// Local records without a verdict from the room, oldest first.
+    pub(crate) unacked_records: Vec<CrdtRecord>,
+    /// Text removed by deletes without a verdict, by sequence number. Tombstones keep no text, so
+    /// a refused delete needs this copy.
+    pub(crate) deleted_text: BTreeMap<u64, TextUndo>,
+    /// Own characters that were typed and deleted before they were sent. The room never gets their
+    /// text.
+    pub(crate) unsent_text: SeqRanges,
+    /// Highest own operation the room confirmed to have judged.
+    pub(crate) judged_through: u64,
+    /// Highest own operation that was ever handed to the transport.
+    pub(crate) sent_through: u64,
+    /// Own operations that were refused and taken back.
+    pub(crate) retracted_ops: SeqRanges,
     pub(crate) optimistic_backups: HashMap<StateKey, Option<SlotSnapshot>, SeededKeyBuildHasher>,
     pub(crate) sync_outbox: VecDeque<SyncFrame>,
-    pub(crate) pending_ops: Vec<OpId>,
     pub(crate) rejections: Vec<RejectedOp>,
     pub(crate) key_rejections: HashMap<StateKey, SyncRejectReason, SeededKeyBuildHasher>,
     pub(crate) authority_mode: AuthorityMode,
@@ -101,9 +115,13 @@ impl SyncClient {
             ),
             pending_records: Vec::new(),
             unacked_records: Vec::new(),
+            deleted_text: BTreeMap::new(),
+            unsent_text: SeqRanges::new(),
+            judged_through: 0,
+            sent_through: 0,
+            retracted_ops: SeqRanges::new(),
             optimistic_backups: HashMap::with_hasher(SeededKeyBuildHasher::new_random()),
             sync_outbox: VecDeque::new(),
-            pending_ops: Vec::new(),
             rejections: Vec::new(),
             key_rejections: HashMap::with_hasher(SeededKeyBuildHasher::new_random()),
             authority_mode: AuthorityMode::CrdtPeer,
@@ -164,9 +182,9 @@ impl SyncClient {
     #[inline]
     pub fn throttler_mut(&mut self) -> &mut PresenceThrottler { &mut self.throttler }
 
-    /// Returns the number of local optimistic operations awaiting server `SyncAck`.
+    /// Returns the number of local optimistic records awaiting server `SyncAck`.
     #[inline]
-    pub fn pending_ack_count(&self) -> usize { self.pending_ops.len() }
+    pub fn pending_ack_count(&self) -> usize { self.unacked_records.len() }
 
     /// Returns all [`RejectedOp`] records received from the server since the last clear.
     #[inline]
@@ -273,7 +291,7 @@ impl SyncClient {
             self.optimistic_backups.remove(&key);
         }
         for rec in recs {
-            self.queue_local_record(record_op_id(&rec), rec);
+            self.queue_local_record(rec);
         }
         Ok(())
     }
@@ -286,15 +304,15 @@ impl SyncClient {
         now_ms: u64,
     ) -> Result<OpId, SyncError> {
         let rec = self.mutate_optimistic(key, |d| d.set_lww(key, value, now_ms))?;
-        let op = record_op_id(&rec);
-        self.queue_local_record(op, rec);
+        let op = rec.op_ids().id;
+        self.queue_local_record(rec);
         Ok(op)
     }
 
     /// Optimistic local RGA list append.
     pub fn rga_push<T: SyncValue>(&mut self, key: StateKey, value: &T) -> Result<OpId, SyncError> {
         let (op, rec) = self.mutate_optimistic(key, |d| d.rga_push(key, value))?;
-        self.queue_local_record(op, rec);
+        self.queue_local_record(rec);
         Ok(op)
     }
 
@@ -307,39 +325,39 @@ impl SyncClient {
     ) -> Result<OpId, SyncError> {
         let (op, rec) =
             self.mutate_optimistic(key, |d| d.rga_insert_after(key, after_id, value))?;
-        self.queue_local_record(op, rec);
+        self.queue_local_record(rec);
         Ok(op)
     }
 
     /// Optimistic local RGA delete.
     pub fn rga_delete(&mut self, key: StateKey, target_id: OpId) -> Result<OpId, SyncError> {
         let rec = self.mutate_optimistic(key, |d| d.rga_delete(key, target_id))?;
-        let op = record_op_id(&rec);
-        self.queue_local_record(op, rec);
+        let op = rec.op_ids().id;
+        self.queue_local_record(rec);
         Ok(op)
     }
 
     /// Optimistic local `PnCounter` increment.
     pub fn pn_increment(&mut self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
         let rec = self.mutate_optimistic(key, |d| d.pn_increment(key, delta))?;
-        let op = record_op_id(&rec);
-        self.queue_local_record(op, rec);
+        let op = rec.op_ids().id;
+        self.queue_local_record(rec);
         Ok(op)
     }
 
     /// Optimistic local `PnCounter` decrement.
     pub fn pn_decrement(&mut self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
         let rec = self.mutate_optimistic(key, |d| d.pn_decrement(key, delta))?;
-        let op = record_op_id(&rec);
-        self.queue_local_record(op, rec);
+        let op = rec.op_ids().id;
+        self.queue_local_record(rec);
         Ok(op)
     }
 
     /// Optimistic local `GCounter` increment.
     pub fn gcounter_increment(&mut self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
         let rec = self.mutate_optimistic(key, |d| d.gcounter_increment(key, delta))?;
-        let op = record_op_id(&rec);
-        self.queue_local_record(op, rec);
+        let op = rec.op_ids().id;
+        self.queue_local_record(rec);
         Ok(op)
     }
 
@@ -347,7 +365,7 @@ impl SyncClient {
     pub fn orset_add_u64(&mut self, namespace: u16, elem: u64) -> Result<OpId, SyncError> {
         let key = StateKey::orset(namespace);
         let (op, rec) = self.mutate_optimistic(key, |d| d.orset_add_u64(namespace, elem))?;
-        self.queue_local_record(op, rec);
+        self.queue_local_record(rec);
         Ok(op)
     }
 
@@ -362,7 +380,7 @@ impl SyncClient {
     pub fn orset_add_string(&mut self, namespace: u16, elem: String) -> Result<OpId, SyncError> {
         let key = StateKey::orset(namespace);
         let (op, rec) = self.mutate_optimistic(key, |d| d.orset_add_string(namespace, elem))?;
-        self.queue_local_record(op, rec);
+        self.queue_local_record(rec);
         Ok(op)
     }
 
@@ -383,8 +401,9 @@ impl SyncClient {
         let records = core::mem::take(&mut self.pending_records);
         let mut vv = VersionVector::new();
         for rec in &records {
-            vv.observe(record_op_id(rec));
+            vv.observe(rec.op_ids().last());
         }
+        self.sent_through = self.sent_through.max(vv.get(self.peer_id));
         let delta = NvCrdtDelta::new(self.peer_id, vv, records);
         self.sync_outbox.push_back(SyncFrame::new(
             self.room_id,
@@ -438,14 +457,48 @@ impl SyncClient {
             .poll_flush_into(self.room_id, self.peer_id, now_ms, dst)
     }
 
-    pub(crate) fn queue_local_record(&mut self, op: OpId, rec: CrdtRecord) {
-        self.key_rejections.remove(&record_state_key(&rec));
-        if op.seq > 0 {
-            self.pending_ops.push(op);
-            self.unacked_records.push((op, rec.clone()));
+    /// Queues a local record for the room. Text that continues the last unsent record joins it, so
+    /// a paragraph typed offline is one record instead of one per keystroke.
+    pub(crate) fn queue_local_record(&mut self, rec: CrdtRecord) {
+        if let Some(key) = record_state_key(&rec) {
+            self.key_rejections.remove(&key);
         }
-        if self.status == RoomStatus::Connected || self.status == RoomStatus::Syncing {
-            self.pending_records.push(rec);
+        let online = self.status == RoomStatus::Connected || self.status == RoomStatus::Syncing;
+        // Everything not sent yet is still open for more: the queue while online, all of it offline.
+        let open = !online || !self.pending_records.is_empty();
+        let joined = open
+            && self
+                .unacked_records
+                .last_mut()
+                .is_some_and(|last| join_text(last, &rec));
+        if joined {
+            if let Some(last) = self.pending_records.last_mut() {
+                join_text(last, &rec);
+            }
+            return;
         }
+        if online {
+            self.pending_records.push(rec.clone());
+        }
+        self.unacked_records.push(rec);
+    }
+}
+
+/// Appends the text operation `next` to `last` when both are one run of typing or deleting.
+fn join_text(last: &mut CrdtRecord, next: &CrdtRecord) -> bool {
+    match (last, next) {
+        (
+            CrdtRecord::Text {
+                namespace,
+                text_id,
+                op,
+            },
+            CrdtRecord::Text {
+                namespace: next_namespace,
+                text_id: next_id,
+                op: next,
+            },
+        ) => namespace == next_namespace && text_id == next_id && op.try_append(next),
+        _ => false,
     }
 }

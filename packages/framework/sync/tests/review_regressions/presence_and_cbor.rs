@@ -98,10 +98,10 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
         matches!(
             SyncFrame::decode(&p.payload, 1024 * 1024).unwrap().body,
             SyncBody::SyncReject {
-                rejected_op,
+                rejected,
                 reason: SyncRejectReason::InvalidSchema,
                 ..
-            } if rejected_op == OpId::new(p1, 2)
+            } if rejected.id == OpId::new(p1, 2)
         )
     }));
 

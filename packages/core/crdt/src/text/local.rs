@@ -5,8 +5,8 @@ use core::ops::Range;
 use super::op::{DeleteEntry, IdSpan};
 use super::order::{RunIx, RunState, key};
 use super::{
-    DeleteSteps, MarkExpand, MarkKind, TextAnchor, TextEdit, TextError, TextInsert, TextMark,
-    TextOp, TextSeq, TextSide, TextUndo, id_add,
+    DeleteSteps, MarkExpand, MarkKind, TextAnchor, TextChange, TextEdit, TextError, TextInsert,
+    TextMark, TextOp, TextSeq, TextSide, TextUndo, id_add,
 };
 use crate::hlc::{HlcTimestamp, OpId};
 use crate::records::CrdtValue;
@@ -106,7 +106,7 @@ impl TextSeq {
     /// Deletes the bytes in `range` with operation id `op`.
     pub fn delete(&mut self, range: Range<usize>, op: OpId) -> Result<TextEdit, TextError> {
         self.check_range(&range)?;
-        self.delete_spans(self.spans_in(range), op)
+        self.delete_spans(self.spans_in(range), op, &mut Vec::new())
     }
 
     /// Deletes visible characters by id.
@@ -114,6 +114,7 @@ impl TextSeq {
         &mut self,
         spans: Vec<IdSpan>,
         op: OpId,
+        changes: &mut Vec<TextChange>,
     ) -> Result<TextEdit, TextError> {
         IdSpan::new(op, 1).validate()?;
         let undo = TextUndo::Restore(self.save_text(&spans));
@@ -121,7 +122,7 @@ impl TextSeq {
             steps: DeleteSteps::Once,
             spans: spans.clone(),
         };
-        self.apply_delete(op, entry, &mut Vec::new())?;
+        self.apply_delete(op, entry, changes)?;
         Ok(TextEdit {
             op: TextOp::Delete {
                 op,

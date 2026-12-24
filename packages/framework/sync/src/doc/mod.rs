@@ -4,20 +4,27 @@
 
 mod delta;
 mod ops;
+mod gaps;
 mod snapshot;
+mod text;
 
 use core::mem::{align_of, offset_of, size_of};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use nativeview_codec::{canonical_f32_bits, canonical_f64_bits, NvCodec};
+use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{
     CrdtValue, GCounter, HlcClock, HlcTimestamp, LwwRegister, OpId, OrSet, PeerId, PnCounter,
-    RgaList, VersionVector,
+    RgaList, SeqRanges, VersionVector,
 };
 
-pub use delta::record_op_id;
+pub use text::{
+    SyncedTextChange, TextCommand, TextRevision, TextSlot, TextUpdate, MAX_TEXT_CHANGES,
+};
 pub(crate) use delta::record_state_key;
 pub(crate) use snapshot::SlotSnapshot;
+pub(crate) use ops::record_timestamp;
+pub(crate) use text::text_record;
 
 use crate::error::SyncError;
 use crate::handles::{
@@ -58,6 +65,8 @@ pub enum SyncSlotKind {
     PnCounter = 4,
     /// Grow-only unsigned counter (`GCounter`).
     GCounter = 5,
+    /// Collaborative text ([`nativeview_crdt::TextSeq`]).
+    Text = 6,
 }
 
 /// Hot per-slot metadata packed into exactly one 64-byte cache line with zero heap pointers.
@@ -181,6 +190,8 @@ pub enum SyncSlotData {
         /// Latest [`OpId`] recorded per peer for delta export.
         peer_ops: BTreeMap<PeerId, OpId>,
     },
+    /// Collaborative text with its recent changes.
+    Text(Box<TextSlot>),
 }
 
 impl Clone for SyncSlotData {
@@ -203,6 +214,7 @@ impl Clone for SyncSlotData {
                 counter: counter.clone(),
                 peer_ops: peer_ops.clone(),
             },
+            Self::Text(text) => Self::Text(text.clone()),
         }
     }
 }
@@ -222,7 +234,7 @@ pub struct SyncDoc {
     pub(crate) hlc: HlcClock,
     pub(crate) next_seq: u64,
     pub(crate) version_vector: VersionVector,
-    pub(crate) out_of_order_seqs: BTreeMap<PeerId, BTreeSet<u64>>,
+    pub(crate) out_of_order_seqs: BTreeMap<PeerId, SeqRanges>,
     pub(crate) max_slots: usize,
     pub(crate) max_out_of_order_gaps_per_peer: usize,
     pub(crate) room_epoch: u32,
@@ -298,11 +310,17 @@ impl SyncDoc {
     /// Allocates the next strictly monotonic local [`OpId`] and advances `version_vector`.
     #[inline]
     pub fn next_op_id(&mut self) -> OpId {
-        let seq = self.next_seq;
+        let op = OpId::new(self.local_peer, self.next_seq);
         self.next_seq = self.next_seq.saturating_add(1);
-        let op = OpId::new(self.local_peer, seq);
-        self.observe_op(op);
+        self.observe_ops(IdSpan::new(op, 1));
         op
+    }
+
+    /// Makes sure that no new local operation takes an id up to `seq`. A peer that lost its local
+    /// state and comes back learns this way which ids it used before.
+    #[inline]
+    pub(crate) fn reserve_local_seq(&mut self, seq: u64) {
+        self.next_seq = self.next_seq.max(seq.saturating_add(1));
     }
 
     /// Looks up the dense [`SyncSlotId`] assigned to `key`, if allocated.

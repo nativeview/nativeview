@@ -33,6 +33,7 @@ impl<P: RoomPolicy> Room<P> {
             });
         }
         let flags = frame.flags;
+        let is_catchup = frame.completes(self.doc.version_vector());
         let SyncBody::SyncDelta { room_epoch, delta } = frame.body else {
             return Ok(false);
         };
@@ -42,10 +43,11 @@ impl<P: RoomPolicy> Room<P> {
                 actual: room_epoch,
             });
         }
-        // Trusted sibling server deltas carry the authoritative origin node's validated causal
-        // cover for accepted records; advancing through `delta.version_vector` prevents permanent
-        // `out_of_order_seqs` gaps when the origin node skipped policy-rejected or tie-broken ops.
-        let applied = self.doc.apply_delta_with_frontier(&delta, now_ms, true)?;
+        // The origin node names operations it did not pass on (`CrdtRecord::Skipped`), so a gap here
+        // means that a packet between the nodes got lost, which the next resync has to repair.
+        let applied = self
+            .doc
+            .apply_delta_with_frontier(&delta, now_ms, is_catchup)?;
         if applied == 0 {
             return Ok(false);
         }

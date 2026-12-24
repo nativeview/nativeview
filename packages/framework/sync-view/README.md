@@ -84,6 +84,9 @@ surface.reconcile(FrameId(1));
   ([`UseSyncedState`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UseSyncedState)), [`use_synced_list`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_synced_list) ([`UseSyncedList`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UseSyncedList)), and
   [`use_synced_counter`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_synced_counter) ([`UseSyncedCounter`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UseSyncedCounter)) return `Copy` handles with
   optimistic writes and zero-allocation warm reads.
+- **Collaborative Text**: [`use_synced_text`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_synced_text) ([`UseSyncedText`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UseSyncedText)) edits a text
+  that merges by character, reports changes as ranges so an editor keeps its
+  caret, and turns selections into stable [`SyncedSelection`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=SyncedSelection)s for presence.
 - **Split-Trigger Presence**: [`use_presence`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_presence) ([`UsePresence`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UsePresence)) and
   [`use_presence_reader`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=use_presence_reader) ([`UsePresenceReader`](https://docs.rs/nativeview-sync-view/latest/nativeview_sync_view/?search=UsePresenceReader)) separate coarse
   membership/metadata updates from high-frequency cursor ticks.

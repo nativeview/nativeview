@@ -9,7 +9,6 @@ use nativeview_crdt::{CrdtRecord, PeerId, VersionVector};
 use nativeview_sync::{
     AllowAllPolicy, OutboundPacket, PresenceFrameView, PresenceTable, RoomHandle, RoomId,
     RoomPolicy, SessionId, SyncBody, SyncDoc, SyncFrame, RESERVED_SERVER_PEER_MIN,
-    SYNC_FLAG_FULL_SNAPSHOT,
 };
 use tokio::sync::mpsc;
 
@@ -231,7 +230,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
                             delta: catchup,
                         },
                     )
-                    .with_flags(SYNC_FLAG_FULL_SNAPSHOT),
+                    .as_catch_up(vv.clone()),
                 );
             }
         }

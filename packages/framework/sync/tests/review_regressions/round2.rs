@@ -265,7 +265,7 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
             SyncFrame::new(
                 room_id,
                 SyncBody::SyncReject {
-                    rejected_op: local_op,
+                    rejected: nativeview_sync::text::IdSpan::new(local_op, 1),
                     reason: SyncRejectReason::Unauthorized,
                     detail: "denied".into(),
                 },
@@ -432,7 +432,15 @@ fn r2_p0_2_server_validated_reject_rga_orset_wrong_slot_and_full_room() {
         admin_out.iter().any(|p| {
             matches!(
                 SyncFrame::decode(&p.payload, 1024 * 1024).unwrap().body,
-                SyncBody::SyncDelta { delta, .. } if delta.records.len() == 2
+                SyncBody::SyncDelta { delta, .. }
+                    if matches!(
+                        delta.records.as_slice(),
+                        [
+                            CrdtRecord::LwwSet { .. },
+                            CrdtRecord::LwwSet { .. },
+                            CrdtRecord::Skipped { ids },
+                        ] if ids.id == OpId::new(user, 2) && ids.len == 4
+                    )
             )
         }),
         "accepted sibling records must fan out cleanly to admin"

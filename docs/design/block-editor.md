@@ -1,6 +1,6 @@
 # Block Editor & Shared Rich Text
 
-> **Status:** Slice 1 built, the rest proposed
+> **Status:** Slices 1 and 2 built, the rest proposed
 > **Scope:** `packages/core/crdt` (text sequence), `packages/framework/sync*` (rooms), new `packages/framework/editor`, `packages/modules/text-input` (peer carets), `packages/framework/markdown` (shared editing state)
 > **Backlog:** WYSIWYG / Block Rich-Text Editor
 
@@ -84,7 +84,20 @@ Built in `packages/core/crdt/src/text/`.
 
 **Base version of a range** (for § 2.3): two anchors and a clone of the document's `VersionVector`, one entry per peer. `changed_since(start, end, base)` answers whether an operation outside that version touched text or formatting between them. Edits directly outside the anchors, text typed and deleted again, and a second delete of hidden text do not count.
 
-### 3.2 `nativeview-editor`
+### 3.2 Texts in rooms
+
+Built in `packages/framework/sync` (`doc/text.rs`, `client/text.rs`, `room/text.rs`, `room/refusals.rs`, `runtime/text.rs`) and `packages/framework/sync-view/src/text_hook.rs`.
+
+- **One id per character.** A text record takes a range of its author's sequence numbers, so gap tracking works on ranges. Typing that was not sent yet joins the last record.
+- **Refusal.** The author retracts exactly the refused operation. If accepted text hangs below refused text, the room keeps the refused ids as an invisible placeholder and sends it along; it creates one only when something accepted refers to it, so a peer without write permission leaves no trace.
+- **One verdict.** The room judges every operation once, even when it arrives again inside a larger catch-up record. It repeats its refusals whenever the author asks for a catch-up.
+- **Text typed and deleted before it was sent** never leaves the client; it travels as deleted ids.
+- **Granularity.** A policy judges records, and a paragraph typed offline is one record. Policies decide who may write where; they cannot censor words.
+- **Observers** hold a revision. `changes` returns splices and formatting ranges since then, flagged local or remote, or asks for a full read when more than 256 changes were missed.
+- **Undo** is one history per room over all its texts (`RoomHandle::edit_text`, `undo_text`), which is what a document of many blocks needs.
+- **Selections** are two anchors and a text key (`SyncedSelection`, 42 bytes) inside presence metadata.
+
+### 3.3 `nativeview-editor`
 
 ```text
 Doc     = ordered blocks (RgaList) + document attributes
@@ -128,7 +141,7 @@ Each lands on its own with tests, docs, and a live check.
 | # | Slice | Done when |
 | --: | :-- | :-- |
 | 1 (built) | `TextSeq`, anchors, marks, undo, records, wire | random concurrent histories converge under reordering and duplication; `loro` oracle agrees on surviving text; warm insert allocates nothing; benchmark against `RgaList<char>` |
-| 2 | Text slots in `SyncDoc`, rooms, `use_synced_text` | two clients over `MemorySyncHub` with loss and delay; a rejected record rolls back locally |
+| 2 (built) | Text slots in `SyncDoc`, rooms, `use_synced_text`, selections in presence | two clients over `MemorySyncHub` with loss and delay; a rejected record rolls back locally |
 | 3 | Shared editing state moved out of `markdown` | `MarkdownInput` behaves as before on top of it; no second copy |
 | 4 | `nativeview-editor` model: blocks, commands, undo, suggestions, rewrite rule | headless tests for every command at block edges, with emoji, combining marks, RTL |
 | 5 | `BlockEditor` on Web and Skia: structure keys, toolbar, clipboard | live check including IME (Japanese, German dead keys), VoiceOver, 300 blocks |

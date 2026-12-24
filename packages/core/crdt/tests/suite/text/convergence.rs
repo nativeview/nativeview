@@ -131,3 +131,39 @@ fn deletes_and_marks_may_arrive_before_their_text() {
     assert_eq!(b.text, a.text);
     assert_eq!(b.text.as_str(), "adef!");
 }
+
+#[test]
+fn slices_and_joined_operations_are_the_same_edit() {
+    for_seeds(150, |seed| {
+        let mut world = World::new(seed);
+        world.run(40);
+        world.deliver_all();
+        let mut joined: Vec<TextOp> = Vec::new();
+        for op in &world.log {
+            if !joined
+                .iter_mut()
+                .rev()
+                .take(3)
+                .any(|last| last.try_append(op))
+            {
+                joined.push(op.clone());
+            }
+        }
+        let mut whole = TextSeq::new();
+        let mut parts = TextSeq::new();
+        for op in &joined {
+            whole.apply(op, &mut Vec::new()).expect("apply");
+            let len = op.op_ids().len;
+            let cut = world.rng.below(len as usize) as u32;
+            if cut > 0 {
+                parts
+                    .apply(&op.slice(cut, len), &mut Vec::new())
+                    .expect("apply");
+            }
+            let first = op.slice(0, if cut > 0 { cut } else { len });
+            parts.apply(&first, &mut Vec::new()).expect("apply");
+        }
+        assert_eq!(whole, world.peers[0].text);
+        assert_eq!(parts, whole);
+    });
+}

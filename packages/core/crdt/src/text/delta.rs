@@ -12,11 +12,11 @@ impl TextSeq {
     /// Operations not covered by `since`, parents before children.
     ///
     /// Runs travel as one operation however many keystrokes produced them, and characters deleted
-    /// in the meantime travel without their text.
+    /// in the meantime travel without their text. Refused characters are always listed: a version
+    /// vector counts them as seen whether or not their place is known.
     pub fn delta_since(&self, since: &VersionVector) -> Vec<TextOp> {
         let mut out = Vec::new();
-        let known_only = !self.inserts_since(since, &mut out);
-        let inserts = out.len();
+        self.inserts_since(since, &mut out);
         for (&(peer, seq), entry) in &self.deletes {
             let known = since.get(PeerId(peer)).saturating_sub(seq - 1);
             if known < u64::from(entry.ops()) {
@@ -45,15 +45,10 @@ impl TextSeq {
                 out.push(op.clone());
             }
         }
-        if known_only && out.len() == inserts {
-            out.clear();
-        }
         out
     }
 
-    /// Returns `true` when at least one insert is not covered by `since`.
-    fn inserts_since(&self, since: &VersionVector, out: &mut Vec<TextOp>) -> bool {
-        let mut news = false;
+    fn inserts_since(&self, since: &VersionVector, out: &mut Vec<TextOp>) {
         // Document order puts left children in front of their parent, so walk up to the first
         // ancestor that is already sent before sending a run.
         let mut sent = vec![false; self.store.slab_len()];
@@ -68,16 +63,14 @@ impl TextSeq {
                 cur = self.store.find(self.store.run(ix).parent).map(|(p, _)| p);
             }
             while let Some(ix) = path.pop() {
-                news |= self.push_run(ix, since, out);
+                self.push_run(ix, since, out);
             }
         }
-        news
     }
 
-    fn push_run(&self, ix: RunIx, since: &VersionVector, out: &mut Vec<TextOp>) -> bool {
+    fn push_run(&self, ix: RunIx, since: &VersionVector, out: &mut Vec<TextOp>) {
         let run: &Run = self.store.run(ix);
         let known = since.get(run.id.peer).saturating_sub(run.id.seq - 1);
-        let news = known < u64::from(run.len);
         // The version vector of a peer covers refused ids whether or not it ever saw their
         // structure, so that part is always sent.
         let known = if run.state == RunState::Refused {
@@ -86,7 +79,7 @@ impl TextSeq {
             known
         };
         if known >= u64::from(run.len) {
-            return false;
+            return;
         }
         let mut off = known as u32;
         let mut push = |off: u32, body: TextBody| {
@@ -121,7 +114,6 @@ impl TextSeq {
                 }
             }
         }
-        news
     }
 
     /// Ids of all characters whose insert was refused but whose place is kept.

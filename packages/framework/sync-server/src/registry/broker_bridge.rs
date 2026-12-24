@@ -8,7 +8,7 @@ use bytes::Bytes;
 use nativeview_crdt::{PeerId, VersionVector, MAX_WIRE_BYTES};
 use nativeview_sync::{
     OutboundPacket, RoomId, RoomPolicy, SessionId, SyncBody, SyncError, SyncFrame,
-    PRESENCE_SINGLE_UPDATE_BUF_LEN, SYNC_FLAG_FULL_SNAPSHOT,
+    PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 
 use super::encode::{
@@ -388,7 +388,7 @@ fn build_room_snapshot_bytes<P: RoomPolicy>(
                 delta,
             },
         )
-        .with_flags(SYNC_FLAG_FULL_SNAPSHOT)
+        .as_catch_up(VersionVector::new())
         .encode_bytes()
         .ok()
     } else {

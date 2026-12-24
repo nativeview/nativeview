@@ -19,7 +19,7 @@ use crate::spec::{
     RoomDirtyEvent, RoomStatus, SyncHybrid, SyncListItem, SyncOpId, SyncRoomHandle, SyncValue,
 };
 use crate::wire::{
-    SyncBody, SyncFrame, MAX_PRESENCE_FRAME_BYTES, SYNC_FLAG_FULL_SNAPSHOT,
+    SyncBody, SyncFrame, MAX_PRESENCE_FRAME_BYTES,
 };
 
 /// Maximum sync frame payload bytes accepted when decoding inbound sync frames (`4 MiB`).
@@ -43,9 +43,9 @@ impl RoomEntry {
 
     fn record_key_name(&mut self, key_str: &str) -> StateKey {
         let sk = StateKey::of(key_str);
-        if !self.key_names.contains_key(&sk) {
-            self.key_names.insert(sk, key_str.to_owned());
-        }
+        self.key_names
+            .entry(sk)
+            .or_insert_with(|| key_str.to_owned());
         sk
     }
 
@@ -180,7 +180,6 @@ fn map_sync_error(err: SyncError) -> NvModStatus {
         | SyncError::RoomMismatch { .. }
         | SyncError::EpochMismatch { .. }
         | SyncError::PeerSpoofing { .. }
-        | SyncError::ClockDriftExceeded { .. }
         | SyncError::UnsupportedVersion(_)
         | SyncError::InvalidOp(_)
         | SyncError::InvalidRole(_)
@@ -536,7 +535,7 @@ impl SyncHybrid for DirectSyncEngine {
                 delta,
             },
         )
-        .with_flags(SYNC_FLAG_FULL_SNAPSHOT);
+        .as_catch_up(VersionVector::new());
         frame.encode().map_err(map_sync_error)
     }
 

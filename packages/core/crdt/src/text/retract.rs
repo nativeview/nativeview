@@ -4,10 +4,11 @@
 //! has. It touches only that operation, so text that arrived or was typed in the meantime stays,
 //! and it costs no copy of the text up front.
 
+use super::apply::waiting_bytes;
 use super::history::RestoredText;
 use super::op::push_splice;
 use super::order::{RunState, key};
-use super::{AnchorSide, IdSpan, TextChange, TextOp, TextSeq, TextUndo, id_add};
+use super::{AnchorSide, IdSpan, TextChange, TextOp, TextSeq, TextUndo};
 use crate::hlc::{OpId, PeerId};
 use crate::ranges::SeqRanges;
 
@@ -19,6 +20,7 @@ impl TextSeq {
     /// as an invisible placeholder, which is also what the room keeps
     /// ([`super::TextBody::Refused`]).
     pub fn retract(&mut self, op: &TextOp, undo: Option<&TextUndo>, changes: &mut Vec<TextChange>) {
+        self.forget_waiting(op.op_ids());
         match op {
             TextOp::Insert { .. } => {
                 let span = op.op_ids();
@@ -66,6 +68,42 @@ impl TextSeq {
             }
         }
         self.drop_unused_placeholders();
+    }
+
+    /// Drops the operations `ids` from those that wait for missing data.
+    fn forget_waiting(&mut self, ids: IdSpan) {
+        if self.waiting.is_empty() {
+            return;
+        }
+        let end = ids.last().seq + 1;
+        for (missing, ops) in core::mem::take(&mut self.waiting) {
+            let mut kept = Vec::with_capacity(ops.len());
+            for op in ops {
+                let own = op.op_ids();
+                if own.id.peer != ids.id.peer || own.id.seq >= end || own.last().seq < ids.id.seq {
+                    kept.push(op);
+                    continue;
+                }
+                let before = ids.id.seq.saturating_sub(own.id.seq) as u32;
+                if before > 0 {
+                    kept.push(op.slice(0, before));
+                }
+                // What follows the gap hangs below it and waits for the gap itself.
+                if own.last().seq >= end {
+                    let after = (end - own.id.seq) as u32;
+                    let key = key(OpId::new(own.id.peer, end - 1));
+                    self.waiting
+                        .entry(key)
+                        .or_default()
+                        .push(op.slice(after, u32::MAX));
+                }
+            }
+            if !kept.is_empty() {
+                self.waiting.entry(missing).or_default().append(&mut kept);
+            }
+        }
+        self.waiting_ops = self.waiting.values().map(Vec::len).sum();
+        self.waiting_bytes = self.waiting.values().flatten().map(waiting_bytes).sum();
     }
 
     fn for_each_known(&mut self, span: IdSpan, mut f: impl FnMut(&mut Self, IdSpan)) {
@@ -235,22 +273,30 @@ impl TextSeq {
         !self.retracted.is_empty()
     }
 
-    /// First character `op` refers to that is not here.
-    pub fn missing_reference(&self, op: &TextOp) -> Option<OpId> {
-        let mut missing = None;
+    /// Characters `op` refers to that are neither here nor part of an insert that waits itself.
+    pub fn missing_references(&self, op: &TextOp) -> Vec<IdSpan> {
+        let mut out = Vec::new();
         op.for_each_reference(|span| {
-            if missing.is_none() {
-                let mut at = span.id.seq;
-                self.for_each_piece(span, |piece| {
-                    if piece.span.id.seq == at {
-                        at += u64::from(piece.span.len);
-                    }
-                });
-                if at < span.id.seq + u64::from(span.len) {
-                    missing = Some(id_add(span.id, (at - span.id.seq) as u32));
+            let end = span.id.seq + u64::from(span.len);
+            let mut missing = SeqRanges::new();
+            missing.insert(span.id.seq, end);
+            self.for_each_piece(span, |piece| {
+                missing.remove(piece.span.id.seq, piece.span.last().seq + 1);
+            });
+            if missing.is_empty() {
+                return;
+            }
+            for waiting in self.waiting.values().flatten() {
+                let ids = waiting.op_ids();
+                if matches!(waiting, TextOp::Insert { .. }) && ids.id.peer == span.id.peer {
+                    missing.remove(ids.id.seq, ids.last().seq + 1);
                 }
             }
+            for (from, to) in missing.iter() {
+                let id = OpId::new(span.id.peer, from);
+                out.push(IdSpan::new(id, (to - from) as u32));
+            }
         });
-        missing
+        out
     }
 }

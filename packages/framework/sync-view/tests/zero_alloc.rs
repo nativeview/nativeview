@@ -17,7 +17,7 @@ use nativeview_abi::SurfaceId;
 use nativeview_reactive::try_use_context;
 use nativeview_sync::{
     encode_single_presence_into, PeerId, PresenceEntryRef, PresenceOp, RoomId, StateKey,
-    SyncCounterKey, SyncKey, SyncSlotKind, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    SyncCounterKey, SyncKey, SyncSlotKind, SyncTextKey, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 use nativeview_sync_view::{
     use_presence, use_presence_reader, use_synced_counter, use_synced_state, ManualSyncClock,
@@ -337,4 +337,25 @@ fn end_to_end_sync_delta_and_30hz_cursor_reconcile_are_true_zero_alloc() {
             "warm UseSyncedState::get + UseSyncedCounter::value must do 0 allocs (saw {read_allocs})"
         );
     });
+}
+
+#[test]
+fn warm_text_reads_and_polls_for_changes_are_zero_alloc() {
+    let room = RoomHandle::local_client(RoomId::of("zero_alloc.view.text"), PeerId::new(1));
+    let key = SyncTextKey::of("body");
+    let (slot, _) = room
+        .ensure_slot(key.state_key(), SyncSlotKind::Text)
+        .expect("slot");
+    room.edit_text(key, false, |text| text.insert(0, "some text"))
+        .expect("edit");
+    let mut seen = room.text_revision_slot(slot);
+    let mut changes = Vec::with_capacity(4);
+    black_box(room.read_text_slot(slot));
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..100 {
+            black_box(room.read_text_slot(slot).len());
+            black_box(room.text_changes_slot(slot, &mut seen, &mut changes));
+        }
+    });
+    assert_eq!(allocs, 0, "an editor that polls must not allocate (saw {allocs})");
 }

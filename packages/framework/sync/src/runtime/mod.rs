@@ -3,18 +3,23 @@
 //! UI wake callbacks and zero-allocation dirty draining.
 
 mod ops;
+mod text;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod service;
 
 use core::any::TypeId;
+
+use nativeview_crdt::text::TextHistory;
 
 use crate::clock::{default_sync_clock, SyncClock};
 use crate::handles::SharedAny;
 use crate::presence::state::{LocalPresenceState, PresenceSnapshotCaches};
 use crate::{
     CrdtRecord, OpId, PeerId, PresenceTable, RoomId, RoomStatus, Shared, StateKey, SyncBody,
-    SyncClient, SyncDoc, SyncError, SyncFrame, SyncSlotId, SyncSlotKind, SYNC_FLAG_FULL_SNAPSHOT,
+    SyncClient, SyncDoc, SyncError, SyncFrame, SyncSlotId, SyncSlotKind,
 };
+
+pub use text::TextEditor;
 
 /// Visible item in a synced RGA list (`use_synced_list`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +184,7 @@ pub(crate) struct RuntimeState {
     pub(crate) local_presence: LocalPresenceState,
     pub(crate) presence_caches: PresenceSnapshotCaches,
     pub(crate) list_caches: Vec<Option<(u32, TypeId, SharedAny)>>,
+    pub(crate) text_history: TextHistory<StateKey>,
     pub(crate) dirty_id_scratch: Vec<SyncSlotId>,
     pub(crate) next_cb_token: u64,
     pub(crate) ui_wake: Option<(u64, UiWakeCb)>,
@@ -202,6 +208,7 @@ impl RuntimeState {
             local_presence: LocalPresenceState::default(),
             presence_caches: PresenceSnapshotCaches::default(),
             list_caches: Vec::new(),
+            text_history: TextHistory::new(),
             dirty_id_scratch: Vec::with_capacity(32),
             next_cb_token: 1,
             ui_wake: None,
@@ -504,6 +511,7 @@ impl RoomHandle {
                 (res, wake, outbound)
             }
             SyncRoomBackend::InProcess(ip) => {
+                let completes = frame.completes(ip.doc.version_vector());
                 let res = if frame.room_id != ip.room_id {
                     Err(SyncError::RoomMismatch {
                         expected: ip.room_id,
@@ -523,7 +531,7 @@ impl RoomHandle {
                                     .apply_delta_with_frontier(
                                         &delta,
                                         now_ms,
-                                        (frame.flags & SYNC_FLAG_FULL_SNAPSHOT) != 0,
+                                        completes,
                                     )
                                     .map(|_| ())
                             }

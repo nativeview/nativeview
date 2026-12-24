@@ -1,8 +1,10 @@
 //! Local CRDT mutation builders and idempotent remote record/delta application for [`SyncDoc`].
 
+use nativeview_crdt::text::TextOp;
 use nativeview_crdt::{CrdtRecord, CrdtValue, HlcTimestamp, LwwRegister, OpId};
 
 use super::delta::record_slot_spec;
+use super::text::apply_text_op;
 use super::{
     SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload, SLOT_FLAG_HAS_VALUE,
 };
@@ -197,7 +199,33 @@ pub(crate) fn apply_record_to_slot_inner(
             }
             Ok(changed)
         }
-        CrdtRecord::Text { .. } => Err(SyncError::InvalidValue("documents have no text slots")),
+        CrdtRecord::Text { op, .. } => {
+            let SyncSlotData::Text(text) = &mut payload.data else {
+                return Err(SyncError::SlotKindMismatch {
+                    key,
+                    expected: SyncSlotKind::Text,
+                    actual: meta.kind,
+                });
+            };
+            let changed = apply_text_op(text, op)?;
+            if changed {
+                stamp_slot_op(meta, op.op_ids().last());
+            }
+            Ok(changed)
+        }
+        CrdtRecord::Skipped { .. } => Ok(false),
+    }
+}
+
+/// Wall-clock timestamp a record orders itself by, if it has one.
+pub(crate) fn record_timestamp(record: &CrdtRecord) -> Option<HlcTimestamp> {
+    match record {
+        CrdtRecord::LwwSet { timestamp, .. }
+        | CrdtRecord::Text {
+            op: TextOp::Mark { timestamp, .. },
+            ..
+        } => Some(*timestamp),
+        _ => None,
     }
 }
 
@@ -461,18 +489,20 @@ impl SyncDoc {
 
     /// Applies CRDT slot data and HLC clock update for `record` WITHOUT checking or mutating
     /// `version_vector` / `out_of_order_seqs`. Batch callers must preflight and commit causal
-    /// tracking via `validate_batch_gap_budget_multi` and `observe_ops_batch`.
+    /// tracking via `validate_gap_budget` and `observe_ops_batch`.
     pub(crate) fn apply_record_data(
         &mut self,
         record: &CrdtRecord,
         now_ms: u64,
     ) -> Result<bool, SyncError> {
-        let (key, kind, ns, wire_entity_id, field_id, _) = record_slot_spec(record);
+        let Some((key, kind, ns, wire_entity_id, field_id)) = record_slot_spec(record) else {
+            return Ok(false);
+        };
         self.validate_slot_access(key, kind)?;
-        if let CrdtRecord::LwwSet { timestamp, .. } = record
+        if let Some(timestamp) = record_timestamp(record)
             && timestamp.peer_id != self.local_peer
         {
-            let _ = self.hlc.receive(now_ms, *timestamp);
+            let _ = self.hlc.receive(now_ms, timestamp);
         }
         let slot = self.ensure_slot(key, kind, ns, wire_entity_id, field_id)?;
         let idx = slot.index();
@@ -488,11 +518,12 @@ impl SyncDoc {
     /// out-of-order gap budget atomically BEFORE mutating `version_vector`, HLC, or slab state.
     /// Returns `Ok(true)` if logical state changed.
     pub fn apply_record(&mut self, record: &CrdtRecord, now_ms: u64) -> Result<bool, SyncError> {
-        let (key, kind, _, _, _, op_id) = record_slot_spec(record);
-        self.validate_slot_access(key, kind)?;
-        self.can_observe_op(op_id)?;
+        if let Some((key, kind, ..)) = record_slot_spec(record) {
+            self.validate_slot_access(key, kind)?;
+        }
+        self.can_observe_ops(record.op_ids())?;
         let changed = self.apply_record_data(record, now_ms)?;
-        self.observe_op(op_id);
+        self.observe_ops(record.op_ids());
         Ok(changed)
     }
 

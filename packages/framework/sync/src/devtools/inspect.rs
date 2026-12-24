@@ -439,6 +439,11 @@ fn collect_doc_entries(doc: &SyncDoc, log: &SyncDevToolsLog) -> Vec<CrdtEntrySna
                 format!("{} ({} peers)", counter.value(), peer_ops.len()),
                 Some(peer_ops.len()),
             ),
+            Some(SyncSlotData::Text(text)) => {
+                let text = text.text();
+                let preview: String = text.as_str().chars().take(MAX_PREVIEW_CHARS).collect();
+                (format!("{} B {preview:?}", text.len()), Some(text.len()))
+            }
             None => ("(missing payload)".to_owned(), None),
         };
         entries.push(CrdtEntrySnapshot {
@@ -459,8 +464,8 @@ fn collect_doc_entries(doc: &SyncDoc, log: &SyncDevToolsLog) -> Vec<CrdtEntrySna
 
 fn rejection_snapshot(rej: &RejectedOp) -> RejectionSnapshot {
     RejectionSnapshot {
-        op_peer: rej.op_id.peer.as_u64(),
-        op_seq: rej.op_id.seq,
+        op_peer: rej.ops.id.peer.as_u64(),
+        op_seq: rej.ops.id.seq,
         reason: reject_reason_str(rej.reason),
         detail: rej.detail.clone(),
     }
@@ -489,6 +494,7 @@ fn slot_kind_str(kind: SyncSlotKind) -> &'static str {
         SyncSlotKind::OrSet => "or_set",
         SyncSlotKind::PnCounter => "pn_counter",
         SyncSlotKind::GCounter => "g_counter",
+        SyncSlotKind::Text => "text",
     }
 }
 

@@ -434,6 +434,31 @@ impl SyncCounterKey {
     }
 }
 
+/// Typed compile-time handle for a synced text ([`nativeview_crdt::TextSeq`]).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SyncTextKey(StateKey);
+
+impl SyncTextKey {
+    /// Derives a [`SyncTextKey`] from `name` at compile time via `XXH64`.
+    #[inline]
+    pub const fn of(name: &str) -> Self {
+        Self(StateKey::of(name))
+    }
+
+    /// Wraps an untyped [`StateKey`], for example one per block of a document.
+    #[inline]
+    pub const fn from_state_key(key: StateKey) -> Self {
+        Self(key)
+    }
+
+    /// Returns the underlying untyped [`StateKey`].
+    #[inline]
+    pub const fn state_key(self) -> StateKey {
+        self.0
+    }
+}
+
 #[inline]
 const fn mix64(mut x: u64) -> u64 {
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);

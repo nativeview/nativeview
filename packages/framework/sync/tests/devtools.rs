@@ -285,7 +285,7 @@ fn sync_plugin_ui_roundtrip_filter_flush_and_clear_log_on_connected_client() {
             SyncFrame::new(
                 room_id,
                 SyncBody::SyncReject {
-                    rejected_op: op_title,
+                    rejected: nativeview_sync::text::IdSpan::new(op_title, 1),
                     reason: SyncRejectReason::ConflictRejected,
                     detail: "locked field".to_owned(),
                 },

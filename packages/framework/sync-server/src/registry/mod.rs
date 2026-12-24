@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_crdt::{CrdtRecord, PeerId, VersionVector, MAX_WIRE_BYTES};
 use nativeview_sync::{
-    record_op_id, AllowAllPolicy, OutboundPacket, PresenceFrameView, PresenceOp, Room, RoomConfig,
+    AllowAllPolicy, OutboundPacket, PresenceFrameView, PresenceOp, Room, RoomConfig,
     RoomId, RoomPolicy, SessionId, SyncBody, SyncDoc, SyncError, SyncFrame,
 };
 use nativeview_wire_core::{
@@ -268,7 +268,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
 
             let mut vv = VersionVector::new();
             for rec in &records {
-                vv.observe(record_op_id(rec));
+                vv.observe(rec.op_ids().last());
             }
             let delta =
                 nativeview_crdt::NvCrdtDelta::new(host_peer, vv.clone(), records.clone());

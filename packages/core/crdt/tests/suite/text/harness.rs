@@ -62,20 +62,15 @@ impl Drop for SeedGuard {
     }
 }
 
-/// Runs `test` for `count` seeds (times `NV_TEXT_ROUNDS`), or only for `NV_TEXT_SEED` when set.
+/// Runs `test` for `count` seeds, or for `NV_TEXT_SEED`: one seed or a range such as `1000-1999`.
 pub fn for_seeds(count: u64, test: impl Fn(u64)) {
-    let seeds = match std::env::var("NV_TEXT_SEED") {
-        Ok(seed) => {
-            let seed: u64 = seed.parse().expect("NV_TEXT_SEED must be a number");
-            seed..seed + 1
-        }
-        Err(_) => {
-            let rounds = std::env::var("NV_TEXT_ROUNDS")
-                .ok()
-                .and_then(|r| r.parse().ok());
-            1..count * rounds.unwrap_or(1) + 1
-        }
+    let seeds = std::env::var("NV_TEXT_SEED").unwrap_or_else(|_| format!("1-{count}"));
+    let (first, last) = seeds.split_once('-').unwrap_or((&seeds, &seeds));
+    let number = |s: &str| {
+        s.parse::<u64>()
+            .expect("NV_TEXT_SEED is a number or a range")
     };
+    let seeds = number(first)..=number(last);
     for seed in seeds {
         let _guard = SeedGuard(seed);
         test(seed);
@@ -222,7 +217,10 @@ impl Peer {
         let mut ops = Vec::new();
         let (text, mut next) = (&mut self.text, OpId::new(self.id, self.seq));
         let revert = |_: &(), undo: &_| {
-            let steps = text.revert(undo, next, timestamp)?;
+            let before = text.as_str().to_owned();
+            let mut changes = Vec::new();
+            let steps = text.revert(undo, next, timestamp, &mut changes)?;
+            replay_changes(&before, text.as_str(), &changes);
             for step in &steps {
                 next = OpId::new(next.peer, next.seq + u64::from(step.op.op_ids().len));
                 ops.push(step.op.clone());

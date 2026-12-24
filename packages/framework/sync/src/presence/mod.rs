@@ -3,6 +3,7 @@
 //! [`PresenceThrottler`].
 
 mod meta_codec;
+mod selection;
 pub mod state;
 mod throttler;
 mod tick;
@@ -15,6 +16,7 @@ use nativeview_hash::xxh64;
 use nativeview_crdt::PeerId;
 
 pub use meta_codec::{decode_presence_meta, encode_presence_meta_into};
+pub use selection::SyncedSelection;
 pub use throttler::PresenceThrottler;
 pub use tick::PresenceTickScratch;
 

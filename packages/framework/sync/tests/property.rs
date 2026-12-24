@@ -1,6 +1,7 @@
 //! Comprehensive unit, security, backpressure, adversarial wire fuzzing, and randomized
 //! multi-peer convergence property tests for `nativeview-sync`.
 
+use nativeview_sync::text::IdSpan;
 use nativeview_sync::{
     decode_cbor_bounded, encode_presence_frame_into, encode_single_presence_into,
     impl_sync_value_cbor, seq_is_newer, validate_cbor_slice, AuthorityMode, CborSync, CrdtRecord,
@@ -389,10 +390,22 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
             ),
         },
     );
-    assert!(matches!(
-        room.handle_sync_frame(s1, too_far, 10_000),
-        Err(SyncError::ClockDriftExceeded { .. })
-    ));
+    let mut out = Vec::new();
+    room.drain_peer_outbound(s1, &mut out);
+    out.clear();
+    room.handle_sync_frame(s1, too_far, 10_000).unwrap();
+    room.drain_peer_outbound(s1, &mut out);
+    let refused = out.iter().any(|packet| {
+        matches!(
+            SyncFrame::decode(&packet.payload, 1024 * 1024).unwrap().body,
+            SyncBody::SyncReject {
+                rejected,
+                reason: SyncRejectReason::ClockDriftExceeded,
+                ..
+            } if rejected.id == OpId::new(p1, 5)
+        )
+    });
+    assert!(refused, "a clock too far ahead refuses the record");
     assert_eq!(room.doc().canonical_digest(), before_digest);
 
     let at_boundary = SyncFrame::new(
@@ -795,7 +808,7 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
         SyncFrame::new(
             room_id,
             SyncBody::SyncReject {
-                rejected_op: OpId::new(PeerId::new(1), 7),
+                rejected: IdSpan::new(OpId::new(PeerId::new(1), 7), 3),
                 reason: SyncRejectReason::ClockDriftExceeded,
                 detail: "skew".into(),
             },

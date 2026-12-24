@@ -317,3 +317,26 @@ fn changes_describe_the_edit_as_ranges() {
     assert_eq!(changes, [splice(0, 4, 0)]);
     assert_eq!(b.as_str(), "and two three");
 }
+
+#[test]
+fn offsets_move_with_a_change() {
+    let change = TextChange::Splice {
+        at: 4,
+        removed: 3,
+        inserted: 5,
+    };
+    let left = |offset| change.map_offset(offset, AnchorBias::Left);
+    let right = |offset| change.map_offset(offset, AnchorBias::Right);
+    assert_eq!(
+        [left(3), left(4), left(6), left(7), left(9)],
+        [3, 4, 4, 9, 11]
+    );
+    let insert = TextChange::Splice {
+        at: 4,
+        removed: 0,
+        inserted: 2,
+    };
+    assert_eq!(insert.map_offset(4, AnchorBias::Left), 4);
+    assert_eq!(insert.map_offset(4, AnchorBias::Right), 6);
+    assert_eq!(right(4), 4);
+}

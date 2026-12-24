@@ -11,6 +11,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - `apply` reports ranges instead of the whole text; `changed_since` tells whether a range changed since a version vector.
   - `CrdtRecord::Text` carries the operations in `NvCrdtDelta`. Decoding untrusted frames is bounded and fuzzed.
   - `packages/core/crdt/oracle` compares random histories with `loro` in a workspace of its own.
+- **Texts in rooms (`packages/framework/sync/`, `packages/framework/sync-view/`)**: `SyncDoc` has text slots, `RoomHandle::edit_text` edits them as undo steps, and `use_synced_text` reports changes as ranges, so an editor keeps its caret. `SyncedSelection` carries a peer's caret or selection in presence metadata.
+  - A refused text operation is taken back exactly; typing after it stays, on every replica. An author without write permission leaves no trace in the room.
+  - Text typed offline is one record instead of one per keystroke.
+- **Room sync repairs (`packages/framework/sync/`, wire version 2)**:
+  - Peers are told which operations a room does not pass on (`CrdtRecord::Skipped`). Before, more than 1,024 refused or overwritten operations of one author broke the connection of everyone else.
+  - A refusal that got lost with its connection is repeated; before, the author kept a value nobody else had. Values overwritten offline no longer come back when the last one is refused.
+  - A peer that returns without its local state no longer reuses operation ids. Before, its new writes were ignored.
+  - A catch-up names the version it is relative to, and an acknowledgement covers only the gapless part. Neither can hide a missing operation any more.
+  - A clock that runs ahead refuses the records that carry its time instead of the whole frame.
+  - Lists and sets remember the removal they passed on, so a catch-up after a lost frame no longer leaves out a removal.
 
 ---
 

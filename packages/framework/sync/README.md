@@ -38,6 +38,11 @@ Most applications interact with this layer via `nativeview-sync-view`
 (`BrowserSyncClient`), `nativeview-sync-server` (`SyncWireServer`,
 `RoomRegistry`), or the top-level `nativeview` umbrella crate.
 
+Texts that several people edit at once live in slots of their own
+([`SyncTextKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncTextKey), [`TextCommand`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=TextCommand)): typing merges by character, observers
+read changes as ranges, and a refused edit is taken back without touching
+what was typed around it.
+
 ## Quick Start
 
 ```rust
@@ -68,7 +73,7 @@ assert_eq!(bob_title, Some("Launch Plan"));
 
 - **Typed Handles & Values**: Compile-time `XXH64` keys ([`RoomId`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=RoomId),
   [`StateKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=StateKey), [`SyncKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncKey), [`SyncListKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncListKey), [`SyncCounterKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncCounterKey),
-  [`SyncKeyScope`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncKeyScope)) and direct primitive or bounded-CBOR [`SyncValue`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncValue)
+  [`SyncKeyScope`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncKeyScope)) and primitive or bounded-CBOR [`SyncValue`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncValue)
   encoding ([`CborSync`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=CborSync), [`impl_sync_value_cbor!`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=impl_sync_value_cbor)).
 - **CRDT Document**: [`SyncDoc`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncDoc) stores LWW registers, RGA ordered lists,
   OR-Sets, and PN/G-Counters with CSPRNG-seeded lookup maps and O(changed)

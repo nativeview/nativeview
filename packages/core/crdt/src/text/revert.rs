@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::history::{Ids, RestoredText};
 use super::marks::sweep;
+use super::op::push_splice;
 use super::order::{RunIx, RunState};
 use super::{
-    AnchorSide, IdSpan, MarkExpand, MarkKind, TextAnchor, TextError, TextInsert, TextMark, TextSeq,
-    TextStep, TextUndo, id_add,
+    AnchorSide, IdSpan, MarkExpand, MarkKind, TextAnchor, TextChange, TextError, TextInsert,
+    TextMark, TextSeq, TextStep, TextUndo, id_add,
 };
 use crate::hlc::{HlcTimestamp, OpId};
 use crate::records::CrdtValue;
@@ -145,6 +146,7 @@ impl TextSeq {
         ids: &mut Ids,
         timestamp: HlcTimestamp,
         steps: &mut Vec<TextStep>,
+        changes: &mut Vec<TextChange>,
     ) -> Result<(), TextError> {
         // Neighbouring tombstones come back as one insert. Anything in between splits it, other
         // tombstones too: their text may return as well and belongs there.
@@ -177,7 +179,8 @@ impl TextSeq {
             }
             let new = IdSpan::new(ids.take(old.len), old.len);
             let (parent, side) = self.origin_after(self.store.find(old.id));
-            self.integrate(new, parent, side, &text, RunState::Visible);
+            let at = self.integrate(new, parent, side, &text, RunState::Visible);
+            push_splice(changes, at, 0, text.len());
             steps.push(TextStep {
                 op: TextInsert {
                     span: new,
@@ -188,7 +191,7 @@ impl TextSeq {
                 undo: Some(TextUndo::Remove(vec![new])),
                 moved: Some((old, new.id)),
             });
-            self.restore_formats(saved, skip, old, new, ids, timestamp, steps)?;
+            self.restore_formats(saved, skip, old, new, ids, timestamp, steps, changes)?;
         }
         Ok(())
     }
@@ -204,6 +207,7 @@ impl TextSeq {
         ids: &mut Ids,
         timestamp: HlcTimestamp,
         steps: &mut Vec<TextStep>,
+        changes: &mut Vec<TextChange>,
     ) -> Result<(), TextError> {
         let kinds: BTreeSet<u16> = self.marks().map(|m| m.kind).collect();
         for kind in kinds {
@@ -250,6 +254,10 @@ impl TextSeq {
                 if let Some(range) =
                     self.resolve_range(&TextAnchor::before(first), &TextAnchor::after(last))
                 {
+                    changes.push(TextChange::Format {
+                        start: range.start,
+                        end: range.end,
+                    });
                     let kind = MarkKind::new(kind, expand);
                     let edit = self.mark(range, kind, value, ids.take(1), timestamp)?;
                     steps.push(TextStep {
@@ -265,6 +273,7 @@ impl TextSeq {
 
     /// Gives a range the values in `before`, except where a mark someone else made after `since`
     /// decides what it looks like now.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn reformat(
         &mut self,
         kind: u16,
@@ -273,6 +282,7 @@ impl TextSeq {
         before: &[(IdSpan, Option<CrdtValue>)],
         ids: &mut Ids,
         timestamp: HlcTimestamp,
+        changes: &mut Vec<TextChange>,
     ) -> Result<Vec<TextStep>, TextError> {
         let Some(range) = self.resolve_range(&start, &end).filter(|r| !r.is_empty()) else {
             return Ok(Vec::new());
@@ -320,6 +330,10 @@ impl TextSeq {
         let mut now = Some(self.save_kind(range.clone(), kind));
         let mut steps: Vec<TextStep> = Vec::with_capacity(todo.len());
         for (piece, value) in todo {
+            changes.push(TextChange::Format {
+                start: piece.start,
+                end: piece.end,
+            });
             // At its edges the range keeps the growth rule of the mark it reverts.
             let (mut from, mut to) = self.mark_anchors(piece.clone(), MarkExpand::None);
             if piece.start == range.start {

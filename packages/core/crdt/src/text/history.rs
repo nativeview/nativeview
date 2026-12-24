@@ -9,7 +9,9 @@
 //! or the one others gave the passage in the meantime.
 
 use super::order::RunState;
-use super::{IdSpan, SavedFormat, TextAnchor, TextError, TextInsert, TextOp, TextSeq, id_add};
+use super::{
+    IdSpan, SavedFormat, TextAnchor, TextChange, TextError, TextInsert, TextOp, TextSeq, id_add,
+};
 use crate::hlc::{HlcTimestamp, OpId, PeerId};
 use crate::records::CrdtValue;
 
@@ -146,12 +148,14 @@ impl TextSeq {
     /// Applies the inverse described by `undo`. The produced operations take the ids `first`,
     /// `first + 1`, … in order; `timestamp` must be later than every mark known here.
     ///
-    /// Returns nothing when the edit no longer has an effect to revert.
+    /// The visible effect is appended to `changes`. Returns nothing when the edit no longer has an
+    /// effect to revert.
     pub fn revert(
         &mut self,
         undo: &TextUndo,
         first: OpId,
         timestamp: HlcTimestamp,
+        changes: &mut Vec<TextChange>,
     ) -> Result<Vec<TextStep>, TextError> {
         IdSpan::new(first, 1).validate()?;
         let mut ids = Ids(first);
@@ -168,7 +172,7 @@ impl TextSeq {
                 if visible.is_empty() {
                     return Ok(Vec::new());
                 }
-                let edit = self.delete_spans(visible, ids.take(1))?;
+                let edit = self.delete_spans(visible, ids.take(1), changes)?;
                 Ok(vec![TextStep {
                     op: edit.op,
                     undo: Some(edit.undo),
@@ -178,7 +182,7 @@ impl TextSeq {
             TextUndo::Restore(texts) => {
                 let mut steps = Vec::new();
                 for text in texts {
-                    self.restore(text, &mut ids, timestamp, &mut steps)?;
+                    self.restore(text, &mut ids, timestamp, &mut steps, changes)?;
                 }
                 Ok(steps)
             }
@@ -188,7 +192,10 @@ impl TextSeq {
                 end,
                 since,
                 before,
-            } => self.reformat(*kind, (*start, *end), *since, before, &mut ids, timestamp),
+            } => {
+                let range = (*start, *end);
+                self.reformat(*kind, range, *since, before, &mut ids, timestamp, changes)
+            }
         }
     }
 }

@@ -1,17 +1,20 @@
 //! Operations of a [`super::TextSeq`] as they travel between replicas.
 
-use super::anchor::TextAnchor;
+use nativeview_codec::NvCodec;
+
+use super::anchor::{AnchorBias, TextAnchor};
 use super::{TextError, id_add};
 use crate::hlc::{HlcTimestamp, OpId};
 use crate::records::CrdtValue;
 
 /// Side on which a run hangs below its Fugue parent character.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, NvCodec)]
 pub enum TextSide {
     /// In front of the parent.
-    Left,
+    Left = 0,
     /// Behind the parent.
-    Right,
+    Right = 1,
 }
 
 /// `len` consecutive ids of one peer, starting at `id`.
@@ -30,6 +33,12 @@ impl IdSpan {
         Self { id, len }
     }
 
+    /// Last id.
+    #[inline]
+    pub const fn last(&self) -> OpId {
+        OpId::new(self.id.peer, self.id.seq + self.len as u64 - 1)
+    }
+
     /// Returns `true` when `id` lies inside this span.
     #[inline]
     pub const fn contains(&self, id: OpId) -> bool {
@@ -38,7 +47,7 @@ impl IdSpan {
             && id.seq - self.id.seq < self.len as u64
     }
 
-    pub(super) fn validate(&self) -> Result<(), TextError> {
+    pub(crate) fn validate(&self) -> Result<(), TextError> {
         if self.id.seq == 0
             || self.len == 0
             || self.id.seq.checked_add(u64::from(self.len)).is_none()
@@ -72,14 +81,15 @@ impl TextBody {
 }
 
 /// How a [`TextOp::Delete`] maps operation ids to deleted characters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, NvCodec)]
 pub enum DeleteSteps {
     /// One operation deletes all spans.
-    Once,
+    Once = 0,
     /// One operation per character, first to last (Delete key held down).
-    Forward,
+    Forward = 1,
     /// One operation per character, last to first (Backspace held down).
-    Backward,
+    Backward = 2,
 }
 
 /// One operation (or a run of consecutive operations) on a [`super::TextSeq`].
@@ -134,6 +144,106 @@ impl TextOp {
                 (_, [span, ..]) => IdSpan::new(*op, span.len),
             },
             Self::Mark { op, .. } => IdSpan::new(*op, 1),
+        }
+    }
+
+    /// The part of this operation that takes the ids `skip..skip + take` of [`Self::op_ids`].
+    ///
+    /// `skip` must be smaller than their number.
+    pub fn slice(&self, skip: u32, take: u32) -> Self {
+        match self {
+            Self::Insert {
+                id,
+                parent,
+                side,
+                body,
+            } => {
+                let (parent, side) = match skip {
+                    0 => (*parent, *side),
+                    _ => (Some(id_add(*id, skip - 1)), TextSide::Right),
+                };
+                let cut = |len: u32| len.saturating_sub(skip).min(take);
+                Self::Insert {
+                    id: id_add(*id, skip),
+                    parent,
+                    side,
+                    body: match body {
+                        TextBody::Text(text) => TextBody::Text(
+                            text.chars()
+                                .skip(skip as usize)
+                                .take(take as usize)
+                                .collect(),
+                        ),
+                        TextBody::Deleted(len) => TextBody::Deleted(cut(*len)),
+                        TextBody::Refused(len) => TextBody::Refused(cut(*len)),
+                    },
+                }
+            }
+            Self::Delete { op, steps, spans } => {
+                let entry = DeleteEntry {
+                    steps: *steps,
+                    spans: spans.clone(),
+                }
+                .slice(skip, take);
+                Self::Delete {
+                    op: id_add(*op, skip),
+                    steps: entry.steps,
+                    spans: entry.spans,
+                }
+            }
+            Self::Mark { .. } => self.clone(),
+        }
+    }
+
+    /// Joins `next` into this operation when it directly continues it: more characters typed at
+    /// the end, or another step of a held-down delete key. Returns `false` and changes nothing
+    /// otherwise.
+    pub fn try_append(&mut self, next: &Self) -> bool {
+        let ids = self.op_ids();
+        let more = next.op_ids();
+        if more.id.peer != ids.id.peer
+            || more.id.seq != ids.id.seq + u64::from(ids.len)
+            || ids.len.checked_add(more.len).is_none()
+        {
+            return false;
+        }
+        match (self, next) {
+            (
+                Self::Insert {
+                    body: TextBody::Text(text),
+                    ..
+                },
+                Self::Insert {
+                    parent: Some(parent),
+                    side: TextSide::Right,
+                    body: TextBody::Text(tail),
+                    ..
+                },
+            ) if *parent == ids.last() => {
+                text.push_str(tail);
+                true
+            }
+            (
+                Self::Delete { steps, spans, .. },
+                Self::Delete {
+                    steps: next_steps,
+                    spans: next_spans,
+                    ..
+                },
+            ) => {
+                let mut entry = DeleteEntry {
+                    steps: *steps,
+                    spans: core::mem::take(spans),
+                };
+                let joined = entry.try_append(&DeleteEntry {
+                    steps: *next_steps,
+                    spans: next_spans.clone(),
+                });
+                *steps = entry.steps;
+                *spans = entry.spans;
+                joined
+            }
+            _ => false,
         }
     }
 
@@ -243,6 +353,30 @@ pub enum TextChange {
         /// End byte offset.
         end: usize,
     },
+}
+
+impl TextChange {
+    /// Moves an offset of the text before this change to the text after it, for a caret or
+    /// selection an editor keeps itself. `bias` decides where it goes when text is inserted
+    /// exactly there; inside removed text it moves to the place of the change.
+    pub fn map_offset(&self, offset: usize, bias: AnchorBias) -> usize {
+        match *self {
+            Self::Splice {
+                at,
+                removed,
+                inserted,
+            } => {
+                if offset < at || (offset == at && bias == AnchorBias::Left) {
+                    offset
+                } else if offset >= at + removed {
+                    offset - removed + inserted
+                } else {
+                    at
+                }
+            }
+            Self::Format { .. } => offset,
+        }
+    }
 }
 
 /// Appends a splice, joining it with the previous one when both describe one replacement.

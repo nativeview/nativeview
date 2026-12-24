@@ -9,6 +9,7 @@ use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvDecode, NvEncode};
 
 use super::hlc::{HlcTimestamp, OpId, PeerId, VersionVector};
 pub use super::records::{CrdtRecord, CrdtValue, CrdtWireError};
+use super::text::IdSpan;
 use super::text::wire::{decode_text_op, encode_text_op};
 
 /// 8-byte self-documenting ASCII magic identifying `NvCrdtDelta` binary frames.
@@ -37,6 +38,7 @@ const TAG_RGA_INSERT: u8 = 6;
 const TAG_RGA_DELETE: u8 = 7;
 const TAG_ORSET_ADD_STR: u8 = 8;
 const TAG_TEXT: u8 = 9;
+const TAG_SKIPPED: u8 = 10;
 
 const VAL_UNIT: u8 = 0;
 const VAL_BOOL: u8 = 1;
@@ -366,6 +368,11 @@ fn encode_record(rec: &CrdtRecord, w: &mut ByteWriter) -> Result<(), CrdtWireErr
             w.write_u64(*text_id);
             encode_text_op(op, w)?;
         }
+        CrdtRecord::Skipped { ids } => {
+            w.write_u8(TAG_SKIPPED);
+            ids.id.encode(w)?;
+            w.write_u32(ids.len);
+        }
     }
     Ok(())
 }
@@ -441,6 +448,12 @@ fn decode_record(r: &mut ByteReader<'_>) -> Result<CrdtRecord, CrdtWireError> {
             text_id: r.read_u64()?,
             op: decode_text_op(r)?,
         }),
+        TAG_SKIPPED => {
+            let ids = IdSpan::new(OpId::decode(r)?, r.read_u32()?);
+            ids.validate()
+                .map_err(|_| CrdtWireError::InvalidPayload("skipped id span is invalid"))?;
+            Ok(CrdtRecord::Skipped { ids })
+        }
         other => Err(CrdtWireError::UnknownOpTag(other)),
     }
 }

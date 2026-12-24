@@ -1,5 +1,5 @@
-use nativeview_crdt::text::TextSeq;
-use nativeview_crdt::{CrdtRecord, NvCrdtDelta, PeerId, VersionVector, crdt_xxh64};
+use nativeview_crdt::text::{IdSpan, TextSeq};
+use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, VersionVector, crdt_xxh64};
 
 use super::harness::{World, for_seeds};
 
@@ -14,6 +14,9 @@ fn delta(world: &World) -> NvCrdtDelta {
             text_id: 77,
             op,
         })
+        .chain([CrdtRecord::Skipped {
+            ids: IdSpan::new(OpId::new(PeerId(9), 4), 70_000),
+        }])
         .collect();
     NvCrdtDelta::new(PeerId(1), world.peers[0].version(), records)
 }

@@ -121,10 +121,37 @@ fn missing_references_are_reported() {
     a.insert(0, "abc", &mut log);
     a.insert(3, "d", &mut log);
     a.delete(1..4, &mut log);
+    let missing = |text: &TextSeq, op: &TextOp| -> Vec<(u64, u32)> {
+        let spans = text.missing_references(op);
+        spans.iter().map(|s| (s.id.seq, s.len)).collect()
+    };
     let mut b = TextSeq::new();
-    assert_eq!(b.missing_reference(&log[0]), None);
-    assert_eq!(b.missing_reference(&log[1]).map(|id| id.seq), Some(3));
+    assert_eq!(missing(&b, &log[0]), []);
+    assert_eq!(missing(&b, &log[1]), [(3, 1)]);
+    assert_eq!(missing(&b, &log[2]), [(2, 3)]);
+    // An insert that waits itself is on its way in.
+    b.apply(&log[1], &mut Vec::new()).unwrap();
+    assert_eq!(missing(&b, &log[2]), [(2, 2)]);
     b.apply(&log[0], &mut Vec::new()).unwrap();
-    assert_eq!(b.missing_reference(&log[1]), None);
-    assert_eq!(b.missing_reference(&log[2]).map(|id| id.seq), Some(4));
+    assert_eq!(missing(&b, &log[2]), []);
+}
+
+#[test]
+fn an_operation_that_still_waits_is_retracted_as_well() {
+    let mut a = Peer::new(1);
+    let mut log = Vec::new();
+    a.insert(0, "base", &mut log);
+    a.insert(4, "waits", &mut log);
+    a.mark(4..6, BOLD, None, &mut log);
+    let mut b = TextSeq::new();
+    b.apply(&log[1], &mut Vec::new()).unwrap();
+    b.apply(&log[2], &mut Vec::new()).unwrap();
+    assert_eq!(b.waiting_ops(), 2);
+    b.retract(&log[2], None, &mut Vec::new());
+    b.retract(&log[1].slice(2, 2), None, &mut Vec::new());
+    b.check_invariants();
+    b.apply(&log[0], &mut Vec::new()).unwrap();
+    assert_eq!(b.as_str(), "basewa");
+    assert_eq!(b.marks().count(), 0);
+    b.check_invariants();
 }

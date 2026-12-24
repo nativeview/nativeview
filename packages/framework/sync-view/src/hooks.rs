@@ -14,16 +14,16 @@ use crate::bridge::{consume_bridge, SyncBridge};
 use crate::runtime::SyncListItem;
 
 #[derive(Clone)]
-struct SlotBinding {
-    bridge: SyncBridge,
+pub(crate) struct SlotBinding {
+    pub(crate) bridge: SyncBridge,
     state_key: StateKey,
-    slot: SyncSlotId,
+    pub(crate) slot: SyncSlotId,
     slot_trigger: Trigger,
-    rebind_trigger: Trigger,
+    pub(crate) rebind_trigger: Trigger,
 }
 
 impl SlotBinding {
-    fn acquire(bridge: &SyncBridge, state_key: StateKey, kind: SyncSlotKind) -> Self {
+    pub(crate) fn acquire(bridge: &SyncBridge, state_key: StateKey, kind: SyncSlotKind) -> Self {
         let (slot, initial_ver) = bridge
             .room()
             .ensure_slot(state_key, kind)
@@ -39,16 +39,16 @@ impl SlotBinding {
         }
     }
 
-    fn release_slot(bridge: &SyncBridge, slot: SyncSlotId) {
+    pub(crate) fn release_slot(bridge: &SyncBridge, slot: SyncSlotId) {
         bridge.room().release_slot(slot);
         bridge.release_slot_trigger(slot);
     }
 
-    fn release(&self) {
+    pub(crate) fn release(&self) {
         Self::release_slot(&self.bridge, self.slot);
     }
 
-    fn rebind(&mut self, new_key: StateKey, kind: SyncSlotKind) -> (SyncBridge, SyncSlotId) {
+    pub(crate) fn rebind(&mut self, new_key: StateKey, kind: SyncSlotKind) -> (SyncBridge, SyncSlotId) {
         let (new_slot, initial_ver) = self
             .bridge
             .room()
@@ -64,19 +64,19 @@ impl SlotBinding {
     }
 
     #[inline]
-    fn track(&self) {
+    pub(crate) fn track(&self) {
         self.rebind_trigger.track();
         self.slot_trigger.track();
     }
 
     #[inline]
-    fn is_pending_ack(&self) -> bool {
+    pub(crate) fn is_pending_ack(&self) -> bool {
         self.track();
         self.bridge.room().is_key_pending_ack(self.state_key)
     }
 
     #[inline]
-    fn last_rejected(&self) -> Option<SyncRejectReason> {
+    pub(crate) fn last_rejected(&self) -> Option<SyncRejectReason> {
         self.track();
         self.bridge.room().last_rejected_for_key(self.state_key)
     }

@@ -3,16 +3,24 @@
 //! `kind(u8)` then
 //! - insert `0`: `id`, `parent` (optional), `side(u8)`, `body kind(u8)`, text or `count(u32)`
 //! - delete `1`: `op`, `steps(u8)`, `count(u32)`, `(id, len: u32)*`
-//! - mark `2`: `op`, `timestamp`, `kind(u16)`, `value` (optional), two anchors `(side(u8), id)`
+//! - mark `2`: `op`, `timestamp`, `kind(u16)`, `value` (optional), two anchors `(id, side(u8))`
 
 use nativeview_codec::{ByteReader, ByteWriter, NvDecode, NvEncode};
 
-use super::{AnchorSide, DeleteSteps, IdSpan, TextAnchor, TextBody, TextError, TextOp, TextSide};
+use super::{DeleteSteps, IdSpan, TextAnchor, TextBody, TextError, TextOp, TextSide};
 use crate::hlc::{HlcTimestamp, OpId};
 use crate::records::CrdtWireError;
 use crate::wire::{
     MAX_FIELD_BYTES, check_limit, decode_value, encode_bytes, encode_value, read_bounded_string,
 };
+
+const OP_INSERT: u8 = 0;
+const OP_DELETE: u8 = 1;
+const OP_MARK: u8 = 2;
+
+const BODY_TEXT: u8 = 0;
+const BODY_DELETED: u8 = 1;
+const BODY_REFUSED: u8 = 2;
 
 const SPAN_BYTES: usize = crate::hlc::OP_ID_ENCODED_LEN + 4;
 
@@ -24,29 +32,29 @@ pub(crate) fn encode_text_op(op: &TextOp, w: &mut ByteWriter) -> Result<(), Crdt
             side,
             body,
         } => {
-            w.write_u8(0);
+            w.write_u8(OP_INSERT);
             id.encode(w)?;
             parent.encode(w)?;
-            w.write_u8(*side as u8);
+            side.encode(w)?;
             match body {
                 TextBody::Text(text) => {
-                    w.write_u8(0);
+                    w.write_u8(BODY_TEXT);
                     encode_bytes(text.as_bytes(), w)?;
                 }
                 TextBody::Deleted(len) => {
-                    w.write_u8(1);
+                    w.write_u8(BODY_DELETED);
                     w.write_u32(*len);
                 }
                 TextBody::Refused(len) => {
-                    w.write_u8(2);
+                    w.write_u8(BODY_REFUSED);
                     w.write_u32(*len);
                 }
             }
         }
         TextOp::Delete { op, steps, spans } => {
-            w.write_u8(1);
+            w.write_u8(OP_DELETE);
             op.encode(w)?;
-            w.write_u8(steps.to_wire());
+            steps.encode(w)?;
             check_limit("text_spans", spans.len(), MAX_FIELD_BYTES / SPAN_BYTES)?;
             w.write_u32(spans.len() as u32);
             for span in spans {
@@ -62,7 +70,7 @@ pub(crate) fn encode_text_op(op: &TextOp, w: &mut ByteWriter) -> Result<(), Crdt
             start,
             end,
         } => {
-            w.write_u8(2);
+            w.write_u8(OP_MARK);
             op.encode(w)?;
             timestamp.encode(w)?;
             w.write_u16(*kind);
@@ -70,10 +78,8 @@ pub(crate) fn encode_text_op(op: &TextOp, w: &mut ByteWriter) -> Result<(), Crdt
             if let Some(value) = value {
                 encode_value(value, w)?;
             }
-            for anchor in [start, end] {
-                w.write_u8(anchor.side as u8);
-                anchor.id.encode(w)?;
-            }
+            start.encode(w)?;
+            end.encode(w)?;
         }
     }
     Ok(())
@@ -81,29 +87,20 @@ pub(crate) fn encode_text_op(op: &TextOp, w: &mut ByteWriter) -> Result<(), Crdt
 
 pub(crate) fn decode_text_op(r: &mut ByteReader<'_>) -> Result<TextOp, CrdtWireError> {
     let op = match r.read_u8()? {
-        0 => TextOp::Insert {
+        OP_INSERT => TextOp::Insert {
             id: OpId::decode(r)?,
             parent: r.read_opt(OpId::decode)?,
-            side: match r.read_u8()? {
-                0 => TextSide::Left,
-                1 => TextSide::Right,
-                _ => return Err(CrdtWireError::InvalidPayload("unknown text side")),
-            },
+            side: TextSide::decode(r)?,
             body: match r.read_u8()? {
-                0 => TextBody::Text(read_bounded_string(r)?),
-                1 => TextBody::Deleted(r.read_u32()?),
-                2 => TextBody::Refused(r.read_u32()?),
+                BODY_TEXT => TextBody::Text(read_bounded_string(r)?),
+                BODY_DELETED => TextBody::Deleted(r.read_u32()?),
+                BODY_REFUSED => TextBody::Refused(r.read_u32()?),
                 _ => return Err(CrdtWireError::InvalidPayload("unknown text body")),
             },
         },
-        1 => {
+        OP_DELETE => {
             let op = OpId::decode(r)?;
-            let steps = match r.read_u8()? {
-                0 => DeleteSteps::Once,
-                1 => DeleteSteps::Forward,
-                2 => DeleteSteps::Backward,
-                _ => return Err(CrdtWireError::InvalidPayload("unknown text delete steps")),
-            };
+            let steps = DeleteSteps::decode(r)?;
             let count = r.read_u32()? as usize;
             check_limit("text_spans", count, MAX_FIELD_BYTES / SPAN_BYTES)?;
             r.ensure_remaining(count * SPAN_BYTES)?;
@@ -113,7 +110,7 @@ pub(crate) fn decode_text_op(r: &mut ByteReader<'_>) -> Result<TextOp, CrdtWireE
             }
             TextOp::Delete { op, steps, spans }
         }
-        2 => TextOp::Mark {
+        OP_MARK => TextOp::Mark {
             op: OpId::decode(r)?,
             timestamp: HlcTimestamp::decode(r)?,
             kind: r.read_u16()?,
@@ -122,8 +119,8 @@ pub(crate) fn decode_text_op(r: &mut ByteReader<'_>) -> Result<TextOp, CrdtWireE
             } else {
                 None
             },
-            start: decode_anchor(r)?,
-            end: decode_anchor(r)?,
+            start: TextAnchor::decode(r)?,
+            end: TextAnchor::decode(r)?,
         },
         _ => return Err(CrdtWireError::InvalidPayload("unknown text operation")),
     };
@@ -134,16 +131,4 @@ pub(crate) fn decode_text_op(r: &mut ByteReader<'_>) -> Result<TextOp, CrdtWireE
         })
     })?;
     Ok(op)
-}
-
-fn decode_anchor(r: &mut ByteReader<'_>) -> Result<TextAnchor, CrdtWireError> {
-    let side = match r.read_u8()? {
-        0 => AnchorSide::Before,
-        1 => AnchorSide::After,
-        _ => return Err(CrdtWireError::InvalidPayload("unknown text anchor side")),
-    };
-    Ok(TextAnchor {
-        id: OpId::decode(r)?,
-        side,
-    })
 }

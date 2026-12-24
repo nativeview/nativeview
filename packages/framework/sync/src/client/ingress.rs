@@ -1,9 +1,10 @@
 //! Incoming `SyncFrame` and `PresenceFrame` handlers for [`SyncClient`].
 
-use crate::doc::record_state_key;
+use nativeview_crdt::text::TextError;
+
 use crate::error::SyncError;
 use crate::wire::{
-    PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SYNC_FLAG_FULL_SNAPSHOT,
+    PresenceFrameView, PresenceOp, SyncBody, SyncFrame,
 };
 
 use super::{RejectedOp, RoomStatus, SyncClient};
@@ -17,7 +18,7 @@ impl SyncClient {
                 actual: frame.room_id,
             });
         }
-        let flags = frame.flags;
+        let is_catchup = frame.completes(self.doc.version_vector());
         match frame.body {
             SyncBody::JoinAck {
                 assigned_peer_id,
@@ -52,11 +53,11 @@ impl SyncClient {
                 let server_seen_local = server_vv.get(self.peer_id);
                 if server_seen_local > 0 {
                     self.confirm_ops_through(server_seen_local);
+                    self.doc.reserve_local_seq(server_seen_local);
                 }
 
                 // Push any local offline edits missing from the server's version vector.
-                self.pending_records.clear();
-                let offline_delta = self.doc.delta_since_for_peer(self.peer_id, &server_vv);
+                let offline_delta = self.catch_up_for(&server_vv);
                 if !offline_delta.records.is_empty()
                     || self.doc.version_vector().get(self.peer_id) > server_seen_local
                 {
@@ -68,7 +69,7 @@ impl SyncClient {
                                 delta: offline_delta,
                             },
                         )
-                        .with_flags(SYNC_FLAG_FULL_SNAPSHOT),
+                        .as_catch_up(server_vv),
                     );
                 }
             }
@@ -87,7 +88,7 @@ impl SyncClient {
                 if server_seen_local > 0 {
                     self.confirm_ops_through(server_seen_local);
                 }
-                let catchup = self.doc.delta_since_for_peer(self.peer_id, &remote_vv);
+                let catchup = self.catch_up_for(&remote_vv);
                 if !catchup.records.is_empty()
                     || self.doc.version_vector().get(self.peer_id) > server_seen_local
                 {
@@ -99,7 +100,7 @@ impl SyncClient {
                                 delta: catchup,
                             },
                         )
-                        .with_flags(SYNC_FLAG_FULL_SNAPSHOT),
+                        .as_catch_up(remote_vv.clone()),
                     );
                 }
                 if !self.doc.version_vector().dominates(&remote_vv) {
@@ -113,16 +114,34 @@ impl SyncClient {
                         actual: room_epoch,
                     });
                 }
-                let is_catchup = (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0;
-                let _ = self
+                match self
                     .doc
-                    .apply_delta_with_frontier(&delta, now_ms, is_catchup)?;
+                    .apply_delta_with_frontier(&delta, now_ms, is_catchup)
+                {
+                    // The room sent all it has, and that includes every own operation it judged.
+                    // Others that do not wait for a verdict were overwritten before anyone saw
+                    // them; after a reset nobody else could fill that gap.
+                    Ok(_)
+                        if is_catchup
+                            && delta.version_vector.get(self.peer_id) >= self.judged_through =>
+                    {
+                        self.doc.close_own_gaps();
+                    }
+                    Ok(_) => {}
+                    // Too much is missing to keep more: ask for a complete catch-up instead of
+                    // failing the connection.
+                    Err(
+                        SyncError::OutOfOrderGapLimitExceeded { .. }
+                        | SyncError::Text(TextError::TooManyWaiting),
+                    ) => {
+                        self.enqueue_digest_frame();
+                        return Ok(());
+                    }
+                    Err(err) => return Err(err),
+                }
                 if !self.optimistic_backups.is_empty() {
                     for rec in &delta.records {
-                        let key = record_state_key(rec);
-                        if self.optimistic_backups.contains_key(&key) {
-                            self.mirror_remote_record_to_backup(rec);
-                        }
+                        self.mirror_remote_record_to_backup(rec);
                     }
                 }
             }
@@ -132,18 +151,21 @@ impl SyncClient {
                 }
             }
             SyncBody::SyncReject {
-                rejected_op,
+                rejected,
                 reason,
                 detail,
             } => {
-                if let Some(key) = self.rollback_rejected_op(rejected_op, now_ms) {
+                if self.is_retracted(rejected) {
+                    return Ok(());
+                }
+                for key in self.rollback_rejected(rejected, now_ms) {
                     self.key_rejections.insert(key, reason);
                     if let Some(slot) = self.doc.slot_for_key(key) {
                         self.doc.mark_slot_dirty(slot);
                     }
                 }
                 self.rejections.push(RejectedOp {
-                    op_id: rejected_op,
+                    ops: rejected,
                     reason,
                     detail,
                 });

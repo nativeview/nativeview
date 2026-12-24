@@ -57,7 +57,7 @@ magic("NV_CRDT": 8B) | version(u16=2) | sender(u64)
   | checksum(u64 XXH64 over all preceding bytes)
 ```
 
-Supported record tags: `1 = LwwSet`, `2 = GCounterSet`, `3 = PnCounterSet`, `4 = OrSetAddU64`, `5 = OrSetRemove`, `6 = RgaInsert`, `7 = RgaDelete`, `8 = OrSetAddStr`, `9 = Text` (insert, delete, or mark).
+Supported record tags: `1 = LwwSet`, `2 = GCounterSet`, `3 = PnCounterSet`, `4 = OrSetAddU64`, `5 = OrSetRemove`, `6 = RgaInsert`, `7 = RgaDelete`, `8 = OrSetAddStr`, `9 = Text` (insert, delete, or mark), `10 = Skipped` (operations the sender does not pass on).
 
 <LangOnly lang="rust">
 

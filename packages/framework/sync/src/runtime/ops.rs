@@ -11,7 +11,7 @@ use crate::{
     MAX_PRESENCE_PAYLOAD_BYTES,
 };
 
-use super::{OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomBackend};
+use super::{OutboundWakeKind, RoomHandle, RuntimeState, SyncListItem, SyncRoomBackend};
 
 impl RoomHandle {
     /// Ingests raw `PresenceFrame` bytes (0 heap allocations in steady state) and wakes ONLY the
@@ -123,27 +123,16 @@ impl RoomHandle {
         self.set_lww(key, &next)
     }
 
-    /// Writes a typed LWW register value optimistically (or directly in `InProcess` mode).
-    pub fn set_lww<T: SyncValue>(&self, key: SyncKey<T>, value: &T) -> Result<OpId, SyncError> {
+    /// Runs a local write, then wakes the UI for changed slots and the transport for new records.
+    pub(super) fn commit<R>(
+        &self,
+        write: impl FnOnce(&mut RuntimeState) -> Result<R, SyncError>,
+    ) -> Result<R, SyncError> {
         let (res, wake, outbound) = self.0.state.with(|st| {
-            let now_ms = st.clock.now_ms();
-            let res = match &mut st.backend {
-                SyncRoomBackend::Client(c) => c.set_lww(key.state_key(), value, now_ms),
-                SyncRoomBackend::InProcess(ip) => {
-                    ip.doc.set_lww(key.state_key(), value, now_ms).map(|rec| {
-                        let op = match &rec {
-                            CrdtRecord::LwwSet { op_id, .. } => *op_id,
-                            _ => OpId::ZERO,
-                        };
-                        ip.host_records.push(rec);
-                        op
-                    })
-                }
-            };
-            let changed = res.is_ok();
+            let res = write(st);
             let dirty = st.backend.doc().has_dirty_slots();
             let wake = st.sync_versions_and_pick_wake(dirty);
-            let outbound = changed.then(|| st.outbound_cb()).flatten();
+            let outbound = res.is_ok().then(|| st.outbound_cb()).flatten();
             (res, wake, outbound)
         });
         if let Some(cb) = wake {
@@ -153,6 +142,34 @@ impl RoomHandle {
             cb(OutboundWakeKind::SyncDelta);
         }
         res
+    }
+
+    /// Commits one record through the client, or directly into an in-process document.
+    fn commit_record(
+        &self,
+        on_client: impl FnOnce(&mut SyncClient, u64) -> Result<OpId, SyncError>,
+        on_doc: impl FnOnce(&mut SyncDoc, u64) -> Result<CrdtRecord, SyncError>,
+    ) -> Result<OpId, SyncError> {
+        self.commit(|st| {
+            let now_ms = st.clock.now_ms();
+            match &mut st.backend {
+                SyncRoomBackend::Client(c) => on_client(c, now_ms),
+                SyncRoomBackend::InProcess(ip) => {
+                    let rec = on_doc(&mut ip.doc, now_ms)?;
+                    let op = rec.op_ids().id;
+                    ip.host_records.push(rec);
+                    Ok(op)
+                }
+            }
+        })
+    }
+
+    /// Writes a typed LWW register value optimistically (or directly in `InProcess` mode).
+    pub fn set_lww<T: SyncValue>(&self, key: SyncKey<T>, value: &T) -> Result<OpId, SyncError> {
+        self.commit_record(
+            |c, now_ms| c.set_lww(key.state_key(), value, now_ms),
+            |d, now_ms| d.set_lww(key.state_key(), value, now_ms),
+        )
     }
 
     /// Reads and caches a typed RGA list snapshot `Shared<[SyncListItem<T>]>` (0 allocs when warm).
@@ -208,9 +225,9 @@ impl RoomHandle {
 
     /// Appends `value` to the synced RGA list at `key`.
     pub fn rga_push<T: SyncValue>(&self, key: SyncListKey<T>, value: &T) -> Result<OpId, SyncError> {
-        self.mutate_list(
-            |c| c.rga_push(key.state_key(), value),
-            |d| d.rga_push(key.state_key(), value),
+        self.commit_record(
+            |c, _| c.rga_push(key.state_key(), value),
+            |d, _| Ok(d.rga_push(key.state_key(), value)?.1),
         )
     }
 
@@ -221,9 +238,9 @@ impl RoomHandle {
         index: usize,
         value: &T,
     ) -> Result<OpId, SyncError> {
-        self.mutate_list(
-            |c| c.rga_insert_at(key.state_key(), index, value),
-            |d| d.rga_insert_at(key.state_key(), index, value),
+        self.commit_record(
+            |c, _| c.rga_insert_at(key.state_key(), index, value),
+            |d, _| Ok(d.rga_insert_at(key.state_key(), index, value)?.1),
         )
     }
 
@@ -234,54 +251,18 @@ impl RoomHandle {
         after: Option<OpId>,
         value: &T,
     ) -> Result<OpId, SyncError> {
-        self.mutate_list(
-            |c| c.rga_insert_after(key.state_key(), after, value),
-            |d| d.rga_insert_after(key.state_key(), after, value),
+        self.commit_record(
+            |c, _| c.rga_insert_after(key.state_key(), after, value),
+            |d, _| Ok(d.rga_insert_after(key.state_key(), after, value)?.1),
         )
     }
 
     /// Tombstones the item identified by `target` in the synced RGA list at `key`.
     pub fn rga_remove<T>(&self, key: SyncListKey<T>, target: OpId) -> Result<OpId, SyncError> {
-        self.mutate_list(
-            |c| c.rga_delete(key.state_key(), target),
-            |d| {
-                d.rga_delete(key.state_key(), target).map(|rec| {
-                    let op = match &rec {
-                        CrdtRecord::RgaDelete { remove_op, .. } => *remove_op,
-                        _ => OpId::ZERO,
-                    };
-                    (op, rec)
-                })
-            },
+        self.commit_record(
+            |c, _| c.rga_delete(key.state_key(), target),
+            |d, _| d.rga_delete(key.state_key(), target),
         )
-    }
-
-    fn mutate_list(
-        &self,
-        on_client: impl FnOnce(&mut SyncClient) -> Result<OpId, SyncError>,
-        on_doc: impl FnOnce(&mut SyncDoc) -> Result<(OpId, CrdtRecord), SyncError>,
-    ) -> Result<OpId, SyncError> {
-        let (res, wake, outbound) = self.0.state.with(|st| {
-            let res = match &mut st.backend {
-                SyncRoomBackend::Client(c) => on_client(c),
-                SyncRoomBackend::InProcess(ip) => on_doc(&mut ip.doc).map(|(op, rec)| {
-                    ip.host_records.push(rec);
-                    op
-                }),
-            };
-            let changed = res.is_ok();
-            let dirty = st.backend.doc().has_dirty_slots();
-            let wake = st.sync_versions_and_pick_wake(dirty);
-            let outbound = changed.then(|| st.outbound_cb()).flatten();
-            (res, wake, outbound)
-        });
-        if let Some(cb) = wake {
-            cb();
-        }
-        if let Some(cb) = outbound {
-            cb(OutboundWakeKind::SyncDelta);
-        }
-        res
     }
 
     /// Reads the signed value of a `PnCounter` slot (defaults to `0` if empty).
@@ -294,50 +275,18 @@ impl RoomHandle {
 
     /// Increments the synced `PnCounter` at `key` by `delta`.
     pub fn pn_increment(&self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
-        self.mutate_counter(
-            |c| c.pn_increment(key, delta),
-            |d| d.pn_increment(key, delta),
+        self.commit_record(
+            |c, _| c.pn_increment(key, delta),
+            |d, _| d.pn_increment(key, delta),
         )
     }
 
     /// Decrements the synced `PnCounter` at `key` by `delta`.
     pub fn pn_decrement(&self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
-        self.mutate_counter(
-            |c| c.pn_decrement(key, delta),
-            |d| d.pn_decrement(key, delta),
+        self.commit_record(
+            |c, _| c.pn_decrement(key, delta),
+            |d, _| d.pn_decrement(key, delta),
         )
-    }
-
-    fn mutate_counter(
-        &self,
-        on_client: impl FnOnce(&mut SyncClient) -> Result<OpId, SyncError>,
-        on_doc: impl FnOnce(&mut SyncDoc) -> Result<CrdtRecord, SyncError>,
-    ) -> Result<OpId, SyncError> {
-        let (res, wake, outbound) = self.0.state.with(|st| {
-            let res = match &mut st.backend {
-                SyncRoomBackend::Client(c) => on_client(c),
-                SyncRoomBackend::InProcess(ip) => on_doc(&mut ip.doc).map(|rec| {
-                    let op = match &rec {
-                        CrdtRecord::PnCounterSet { op_id, .. } => *op_id,
-                        _ => OpId::ZERO,
-                    };
-                    ip.host_records.push(rec);
-                    op
-                }),
-            };
-            let changed = res.is_ok();
-            let dirty = st.backend.doc().has_dirty_slots();
-            let wake = st.sync_versions_and_pick_wake(dirty);
-            let outbound = changed.then(|| st.outbound_cb()).flatten();
-            (res, wake, outbound)
-        });
-        if let Some(cb) = wake {
-            cb();
-        }
-        if let Some(cb) = outbound {
-            cb(OutboundWakeKind::SyncDelta);
-        }
-        res
     }
 
     /// Returns `true` if `key` has unacknowledged optimistic mutations pending server `SyncAck`.

@@ -231,7 +231,8 @@ fn joined_edits_are_undone_together() {
     }
     let acted = history.undo(|key, undo| {
         assert_eq!(*key, "body");
-        text.revert(undo, OpId::new(PeerId(1), seq), HlcTimestamp::ZERO)
+        let first = OpId::new(PeerId(1), seq);
+        text.revert(undo, first, HlcTimestamp::ZERO, &mut Vec::new())
     });
     assert_eq!(acted, Ok(true));
     assert!(text.is_empty());

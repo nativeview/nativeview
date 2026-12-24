@@ -1,7 +1,7 @@
 //! `SyncFrame` binary protocol codec (`NvWireChannel::StateSync`, `NvWireKind::CrdtDelta`).
 //!
 //! Layout (little-endian, strictly bounded, verified with `ByteReader::finish()`):
-//! - offset 0 (1B): `version: u8` (`= 1`)
+//! - offset 0 (1B): `version: u8` (`= 2`)
 //! - offset 1 (1B): `op: SyncOp` (`1..=7`)
 //! - offset 2 (2B): `flags: u16` (`FULL_SNAPSHOT = 1<<0`, `AUTHORITATIVE_OVERRIDE = 1<<1`)
 //! - offset 4 (8B): `room_id: RoomId` (`XXH64`)
@@ -9,6 +9,7 @@
 
 use bytes::Bytes;
 use nativeview_codec::{ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode};
+use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{
     MAX_VV_ENTRIES, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId, VersionVector,
 };
@@ -18,12 +19,12 @@ use crate::error::SyncError;
 use crate::handles::RoomId;
 
 /// Current `SyncFrame` wire protocol version.
-pub const SYNC_FRAME_VERSION: u8 = 1;
+pub const SYNC_FRAME_VERSION: u8 = 2;
 
 /// Fixed 12-byte little-endian `SyncFrame` header length.
 pub const SYNC_FRAME_HEADER_LEN: usize = 12;
 
-/// Flag bit 0: delta carries a full room snapshot rather than an incremental diff.
+/// Flag bit 0: delta is complete relative to [`SyncFrame::since`] rather than an incremental diff.
 pub const SYNC_FLAG_FULL_SNAPSHOT: u16 = 1 << 0;
 
 /// Flag bit 1: delta carries an authoritative server override / compensating CRDT record.
@@ -162,10 +163,11 @@ pub enum SyncBody {
         /// Highest contiguous sequence number confirmed by the server.
         acked_seq: u64,
     },
-    /// Server rejection of a specific client operation triggering optimistic rollback.
+    /// Server rejection of client operations triggering optimistic rollback.
     SyncReject {
-        /// Identifier of the rejected operation.
-        rejected_op: OpId,
+        /// Rejected operations: one record, or several with consecutive ids. Sequence number `0`
+        /// stands for the whole frame.
+        rejected: IdSpan,
         /// Machine-readable [`SyncRejectReason`].
         reason: SyncRejectReason,
         /// Bounded human-readable diagnostic detail (`<= MAX_REJECT_DETAIL_BYTES`).
@@ -216,6 +218,9 @@ pub struct SyncFrame {
     pub flags: u16,
     /// Target [`RoomId`].
     pub room_id: RoomId,
+    /// Version the receiver of a [`SYNC_FLAG_FULL_SNAPSHOT`] delta asked from. The delta is
+    /// complete only relative to it.
+    pub since: VersionVector,
     /// Operation-specific decoded body.
     pub body: SyncBody,
 }
@@ -223,19 +228,37 @@ pub struct SyncFrame {
 impl SyncFrame {
     /// Creates a [`SyncFrame`] targeting `room_id` with zero flags.
     #[inline]
-    pub const fn new(room_id: RoomId, body: SyncBody) -> Self {
+    pub fn new(room_id: RoomId, body: SyncBody) -> Self {
         Self {
             flags: 0,
             room_id,
+            since: VersionVector::new(),
             body,
         }
     }
 
     /// Replaces this frame's `SYNC_FLAG_*` bitmask and returns `self`.
     #[inline]
-    pub const fn with_flags(mut self, flags: u16) -> Self {
+    pub fn with_flags(mut self, flags: u16) -> Self {
         self.flags = flags;
         self
+    }
+
+    /// Marks a delta as complete relative to `since`.
+    #[inline]
+    pub fn as_catch_up(mut self, since: VersionVector) -> Self {
+        self.flags |= SYNC_FLAG_FULL_SNAPSHOT;
+        self.since = since;
+        self
+    }
+
+    /// Returns `true` when this delta brings a document at `version` completely up to date.
+    ///
+    /// A document that dropped its state after it asked for the delta is not at `since` any more;
+    /// it must not count operations as seen that the delta left out.
+    #[inline]
+    pub fn completes(&self, version: &VersionVector) -> bool {
+        (self.flags & SYNC_FLAG_FULL_SNAPSHOT) != 0 && version.dominates(&self.since)
     }
 
     /// Parses only the 12-byte [`SyncFrameHeader`] with zero heap allocation (e.g. for room
@@ -322,6 +345,9 @@ impl SyncFrame {
                 }
                 SyncBody::SyncDelta { room_epoch, delta } => {
                     w.write_u32(*room_epoch);
+                    if (self.flags & SYNC_FLAG_FULL_SNAPSHOT) != 0 {
+                        encode_vv(w, &self.since, MAX_VV_ENTRIES)?;
+                    }
                     delta.encode_into_writer(w)?;
                     SyncOp::SyncDelta as u8
                 }
@@ -331,11 +357,12 @@ impl SyncFrame {
                     SyncOp::SyncAck as u8
                 }
                 SyncBody::SyncReject {
-                    rejected_op,
+                    rejected,
                     reason,
                     detail,
                 } => {
-                    rejected_op.encode(w)?;
+                    rejected.id.encode(w)?;
+                    w.write_u32(rejected.len);
                     w.write_u8(*reason as u8);
                     w.write_u8(0); // reserved
                     if detail.len() > MAX_REJECT_DETAIL_BYTES {
@@ -363,6 +390,7 @@ impl SyncFrame {
         let flags = header.flags;
         let room_id = header.room_id;
 
+        let mut since = VersionVector::new();
         let body = match op {
             SyncOp::JoinRoom => {
                 let peer_id = PeerId::decode(&mut r)?;
@@ -415,6 +443,9 @@ impl SyncFrame {
             }
             SyncOp::SyncDelta => {
                 let room_epoch = r.read_u32()?;
+                if (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0 {
+                    since = decode_vv(&mut r, MAX_VV_ENTRIES)?;
+                }
                 let cap = max_delta_bytes.min(MAX_WIRE_BYTES);
                 let rem = r.remaining();
                 if rem > cap {
@@ -434,7 +465,11 @@ impl SyncFrame {
                 SyncBody::SyncAck { peer_id, acked_seq }
             }
             SyncOp::SyncReject => {
-                let rejected_op = OpId::decode(&mut r)?;
+                let rejected = IdSpan::new(OpId::decode(&mut r)?, r.read_u32()?);
+                let end = rejected.id.seq.checked_add(u64::from(rejected.len));
+                if rejected.len == 0 || end.is_none() {
+                    return Err(SyncError::InvalidValue("rejected id span is invalid"));
+                }
                 let raw_reason = r.read_u8()?;
                 let reason = SyncRejectReason::from_repr(raw_reason)
                     .ok_or(SyncError::InvalidRejectReason(raw_reason))?;
@@ -444,7 +479,7 @@ impl SyncFrame {
                 }
                 let detail = r.read_string(MAX_REJECT_DETAIL_BYTES)?;
                 SyncBody::SyncReject {
-                    rejected_op,
+                    rejected,
                     reason,
                     detail,
                 }
@@ -455,6 +490,7 @@ impl SyncFrame {
         Ok(Self {
             flags,
             room_id,
+            since,
             body,
         })
     }
