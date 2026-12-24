@@ -203,6 +203,10 @@ pub struct TtyDriver {
     pub(super) queries: QueryTracker,
 }
 
+// SAFETY: the two console handles belong to the process, not to a thread; every console function may
+// be called on them from any thread. The driver is moved between threads, never shared unlocked.
+unsafe impl Send for TtyDriver {}
+
 impl TtyDriver {
     /// Enters raw VT console mode (disabling QuickEdit, enabling `ENABLE_WINDOW_INPUT` and VT
     /// input/output) + alternate screen, installing a ctrl handler and one-shot panic hook.
