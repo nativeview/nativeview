@@ -10,7 +10,7 @@ nv_define_os_module(
   NAME linking
   AUTOREGISTER
   WIN_SOURCES            windows/core.c windows/Core.cpp
-  WIN_LIBS               shell32 shlwapi ole32 user32
+  WIN_LIBS               advapi32 shell32 shlwapi ole32 user32
   LINUX_SOURCES          linux/core.c linux/Core.cpp
   LINUX_GIO_DEFINE       NV_LINKING_LINUX_HAS_GIO
   APPLE_SOURCES          apple/Sources/NativeViewLinkingAppleCore/core.m apple/Core.mm

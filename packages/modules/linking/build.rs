@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         extra_includes: &extra_inc,
         defines: &[("NV_LINKING_WIN_RUST_BUILD", "1")],
         lib_name: "nv_linking_win_core",
-        link_libs: &["shell32", "shlwapi", "ole32", "user32"],
+        link_libs: &["advapi32", "shell32", "shlwapi", "ole32", "user32"],
     });
     let compiled_gio = compile_linux_pkg_core(&LinuxPkgCoreConfig {
         pkg: "gio-2.0",

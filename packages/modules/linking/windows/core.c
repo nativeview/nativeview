@@ -148,8 +148,11 @@ int32_t nv_linking_win_can_open_url(
       L"open",
       NULL,
       &cch);
+  // The query answers for file types such as `txtfile` too; only a URL protocol has this value.
+  const LSTATUS protocol =
+      RegGetValueW(HKEY_CLASSES_ROOT, wscheme, L"URL Protocol", RRF_RT_ANY, NULL, NULL, NULL);
   free(wscheme);
-  *out_can = ((hr == S_OK || hr == S_FALSE) && cch > 1u) ? 1u : 0u;
+  *out_can = ((hr == S_OK || hr == S_FALSE) && cch > 1u && protocol == ERROR_SUCCESS) ? 1u : 0u;
   return NV_LINKING_WIN_OK;
 #else
   return NV_LINKING_WIN_UNSUPPORTED;
