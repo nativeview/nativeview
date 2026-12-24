@@ -347,25 +347,28 @@ pub(crate) fn handle_key_before_app(
 ) -> bool {
     let flags = ctx.down.flags();
     let command = flags.meta() || flags.ctrl() || flags.alt();
+    if ctx.down.key != "Enter" || command || ctx.down.is_composing {
+        return false;
+    }
+    let Some(target_el) = ctx.target else {
+        return false;
+    };
+    // The app answers inside `emit` and writes the field, so nothing may be locked by then.
+    let rich_line = lock(fields).line_of(target_el);
+    if rich_line.is_none() && target_el.dyn_ref::<web_sys::HtmlInputElement>().is_none() {
+        return false;
+    }
     let slot = TextInput::slot();
     let submit_ev = TextInputEvent::Submit.event_id();
-    if ctx.down.key == "Enter"
-        && !command
-        && !ctx.down.is_composing
-        && let Some(target_el) = ctx.target
-        && let rich_line = lock(fields).line_of(target_el)
-        && (rich_line.is_some() || target_el.dyn_ref::<web_sys::HtmlInputElement>().is_some())
-        && let Some(&(submit_id, _)) = ctx
-            .sinks
-            .find(ctx.chain, |st, id| st.listens_slot(slot, id, submit_ev))
-    {
-        ctx.ev.prevent_default();
-        let value = rich_line
-            .or_else(|| read_dom_control_value(target_el))
-            .unwrap_or_default();
-        ctx.sinks
-            .emit(|q, sid, ts| q.push_submit(sid, submit_id, ts, &value));
-        return true;
-    }
-    false
+    let listens = ctx.sinks.find(ctx.chain, |st, id| st.listens_slot(slot, id, submit_ev));
+    let Some(&(submit_id, _)) = listens else {
+        return false;
+    };
+    ctx.ev.prevent_default();
+    let value = rich_line
+        .or_else(|| read_dom_control_value(target_el))
+        .unwrap_or_default();
+    ctx.sinks
+        .emit(|q, sid, ts| q.push_submit(sid, submit_id, ts, &value));
+    true
 }

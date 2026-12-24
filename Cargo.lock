@@ -9096,6 +9096,7 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-backend-web-runtime",
  "nativeview-engine",
+ "nativeview-reactive",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-text-input",
