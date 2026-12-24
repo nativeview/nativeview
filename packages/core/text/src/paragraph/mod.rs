@@ -6,7 +6,7 @@ mod shape;
 #[cfg(test)]
 mod features_tests;
 
-use cosmic_text::{Align, Attrs, Buffer, Metrics, Shaping, Style, Weight, Wrap};
+use cosmic_text::{Align, Attrs, Buffer, Metrics, Shaping, Style, Wrap};
 use nativeview_abi::{
     ColorRgba, NodeId, NvTextParagraphView, NvTextRun, TextRunFlags, Xxh64Hasher, NV_BASE_DIR_LTR,
     NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO,
@@ -25,7 +25,7 @@ use nativeview_tables::tables::{
 
 use crate::cache::{
     canonical_f32, is_min_content_probe, line_align_offset_logical, line_height_for,
-    min_content_wrap, normalize_text_align, sanitize_font_size, sanitize_font_weight,
+    min_content_wrap, normalize_text_align, sanitize_font_size,
     sanitize_wrap_width, wrap_width_from_rect, MIN_CONTENT_PROBE_WIDTH,
 };
 use crate::fallback::FontSystemSlot;
@@ -227,10 +227,9 @@ fn run_attrs<'a>(
 ) -> Attrs<'a> {
     let fs = sanitize_font_size(run.font_size);
     let lh = run_line_height_points(run).unwrap_or_else(|| line_height_for(fs));
-    let mut attrs = Attrs::new()
-        .family(slot.resolve_css_family(run_font_family(view, run)))
-        .weight(Weight(sanitize_font_weight(run.font_weight)))
-        .style(map_font_style(run.font_style))
+    let family = slot.resolve_css_family(run_font_family(view, run));
+    let mut attrs = slot
+        .attrs(family, run.font_weight, map_font_style(run.font_style))
         .metrics(Metrics::new(fs, lh))
         .metadata(run_idx);
     if run.letter_spacing.is_finite() && run.letter_spacing != 0.0 && fs > 0.0 {

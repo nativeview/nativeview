@@ -489,7 +489,7 @@ fn ctrl_z_respects_prevent_default_editable_input_ignored_and_repeat() {
         fn cancel_composition(&self, _: NodeId, _: SurfaceId, _: nativeview_abi::TimestampUs, _: &mut EventBatchBuf) -> bool { false }
         fn ime_cursor_rect(&self, _: &NodeStore, _: NodeId, _: LayoutRect, _: f32, _: &dyn TextMeasurer) -> Option<LayoutRect> { None }
         fn handle_ime(&self, _: &mut EditCtx<'_>, _: NodeId, _: EditImeEvent<'_>) -> EditOutcome { EditOutcome::default() }
-        fn handle_key(&self, _: &mut EditCtx<'_>, _: NodeId, _: EditKeyInput<'_>, _: &mut dyn TextExchange) -> EditKeyOutcome {
+        fn handle_key(&self, _: &mut EditCtx<'_>, _: NodeId, _: LayoutRect, _: EditKeyInput<'_>, _: &mut dyn TextExchange) -> EditKeyOutcome {
             EditKeyOutcome::Ignored
         }
         fn handle_pointer_down(&self, _: &mut EditCtx<'_>, _: NodeId, _: f32, _: f32, _: LayoutRect, _: u32) -> bool { false }

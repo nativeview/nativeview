@@ -2,20 +2,24 @@
 
 use nativeview_abi::NodeId;
 use nativeview_engine::editing::{
-    clamp_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary,
+    clamp_grapheme_boundary, next_grapheme_boundary, next_word_end, prev_grapheme_boundary,
+    prev_word_start,
 };
-use nativeview_engine::TextExchange;
+use nativeview_engine::{LayoutRect, TextExchange};
 use nativeview_layout::{EditCtx, EditKeyInput, EditKeyOutcome};
 
 use crate::{TextInputEventBufExt, TextSelection};
 
+use super::field::FieldText;
 use super::geometry::{
     is_multiline_node, is_read_only_node, is_secure_node, max_length_of, resolved_typography,
+    single_line_text_style,
 };
 use super::ops::{
     apply_text_change, cancel_preedit_and_emit, clamp_to_max_length, classify_edit_key,
-    delete_backward, delete_forward, effective_value_str, insert_text_at, move_caret_visual,
-    sanitize_pasted_multiline, sanitize_pasted_single_line, FocusedKeyAction,
+    delete_backward, delete_forward, effective_value_str, insert_text_at,
+    sanitize_pasted_multiline, sanitize_pasted_single_line, CaretStep, DeleteStep,
+    FocusedKeyAction,
 };
 use super::TextInputEditState;
 
@@ -32,13 +36,26 @@ fn emit_selection(st: &TextInputEditState, ctx: &mut EditCtx<'_>, node: NodeId) 
     );
 }
 
+fn field_text<'a>(
+    st: &'a TextInputEditState,
+    ctx: &EditCtx<'a>,
+    node: NodeId,
+    visual_rect: LayoutRect,
+) -> FieldText<'a> {
+    let value = effective_value_str(st, ctx.store, node).unwrap_or("");
+    FieldText::new(ctx.store, ctx.text_measurer, node, visual_rect, value, Some(&st.focus))
+}
+
 pub(crate) fn handle_key_inner(
     st: &mut TextInputEditState,
     ctx: &mut EditCtx<'_>,
     node: NodeId,
+    visual_rect: LayoutRect,
     key: EditKeyInput<'_>,
     clipboard: &mut dyn TextExchange,
 ) -> EditKeyOutcome {
+    // Moving up and down keeps to the place where it began; any other key ends that.
+    let goal_x = st.goal_x.take();
     let caret = st.focus.caret_byte_index;
     let anchor = st.focus.selection_anchor;
     let selection = st.focus.selection_range();
@@ -68,18 +85,37 @@ pub(crate) fn handle_key_inner(
                 visual_changed: true,
             }
         }
-        FocusedKeyAction::Backspace => {
+        FocusedKeyAction::Delete(step) => {
             if read_only {
                 return EditKeyOutcome::Ignored;
             }
-            if cancel_preedit_and_emit(st, ctx.events, ctx.surface_id, node, ctx.timestamp) {
+            if step.backward()
+                && cancel_preedit_and_emit(st, ctx.events, ctx.surface_id, node, ctx.timestamp)
+            {
                 return EditKeyOutcome::Consumed {
                     visual_changed: true,
                 };
             }
             let change = {
                 let current = effective_value_str(st, ctx.store, node).unwrap_or("");
-                delete_backward(current, caret, selection)
+                // Words of a password are not shown, so none are deleted one by one either.
+                let range = selection.or_else(|| match step {
+                    DeleteStep::Backward | DeleteStep::Forward => None,
+                    DeleteStep::WordBackward if is_secure => Some((0, caret)),
+                    DeleteStep::WordBackward => Some((prev_word_start(current, caret), caret)),
+                    DeleteStep::WordForward if is_secure => Some((caret, current.len())),
+                    DeleteStep::WordForward => Some((caret, next_word_end(current, caret))),
+                    DeleteStep::LineBackward => {
+                        let start = field_text(st, ctx, node, visual_rect).line_bounds(caret).0;
+                        // At the start of a line, the break before it goes.
+                        (start < caret).then_some((start, caret))
+                    }
+                });
+                if step.backward() {
+                    delete_backward(current, caret, range)
+                } else {
+                    delete_forward(current, caret, range)
+                }
             };
             let Some((next_val, next_caret)) = change else {
                 return EditKeyOutcome::Ignored;
@@ -89,229 +125,60 @@ pub(crate) fn handle_key_inner(
                 visual_changed: true,
             }
         }
-        FocusedKeyAction::Delete => {
-            if read_only {
-                return EditKeyOutcome::Ignored;
-            }
-            let change = {
-                let current = effective_value_str(st, ctx.store, node).unwrap_or("");
-                delete_forward(current, caret, selection)
-            };
-            let Some((next_val, next_caret)) = change else {
-                return EditKeyOutcome::Ignored;
-            };
-            apply_text_change(st, ctx, node, next_val, next_caret, None);
-            EditKeyOutcome::Consumed {
-                visual_changed: true,
-            }
-        }
-        FocusedKeyAction::MoveLeft => {
+        FocusedKeyAction::Move { step, extend } => {
             if composing {
                 return EditKeyOutcome::Ignored;
             }
-            let (changed, clamped) = {
+            let (next_caret, next_anchor, next_goal) = {
                 let current = effective_value_str(st, ctx.store, node).unwrap_or("");
-                let next_caret = match selection {
-                    Some((s, _)) => s,
-                    None if is_secure => {
-                        prev_grapheme_boundary(current, clamp_grapheme_boundary(current, caret))
+                let field = field_text(st, ctx, node, visual_rect);
+                let mut next_goal = None;
+                let next = match (step, selection) {
+                    // Without Shift, an arrow first leaves the selection at its edge.
+                    (CaretStep::Left, Some((start, _))) if !extend => start,
+                    (CaretStep::Right, Some((_, end))) if !extend => end,
+                    (CaretStep::Left, _) if is_secure => prev_grapheme_boundary(current, caret),
+                    (CaretStep::Right, _) if is_secure => next_grapheme_boundary(current, caret),
+                    (CaretStep::Left | CaretStep::Right, _) => {
+                        let style = single_line_text_style(font_size, font_weight);
+                        let delta = if step == CaretStep::Left { -1 } else { 1 };
+                        ctx.text_measurer.move_caret_visual(current, &style, caret, delta)
                     }
-                    None => move_caret_visual(
-                        ctx.text_measurer,
-                        current,
-                        caret,
-                        -1,
-                        font_size,
-                        font_weight,
-                    ),
-                };
-                (
-                    next_caret != caret || selection.is_some(),
-                    clamp_grapheme_boundary(current, next_caret),
-                )
-            };
-            st.focus.caret_byte_index = clamped;
-            st.focus.selection_anchor = clamped;
-            if changed {
-                st.bump_focus_gen();
-                emit_selection(st, ctx, node);
-                EditKeyOutcome::Consumed {
-                    visual_changed: true,
-                }
-            } else {
-                EditKeyOutcome::Ignored
-            }
-        }
-        FocusedKeyAction::MoveRight => {
-            if composing {
-                return EditKeyOutcome::Ignored;
-            }
-            let (changed, clamped) = {
-                let current = effective_value_str(st, ctx.store, node).unwrap_or("");
-                let next_caret = match selection {
-                    Some((_, e)) => e,
-                    None if is_secure => {
-                        next_grapheme_boundary(current, clamp_grapheme_boundary(current, caret))
+                    (CaretStep::WordLeft | CaretStep::WordRight, _) => {
+                        let back = (step == CaretStep::WordLeft) != field.reads_from_right(caret);
+                        match (back, is_secure) {
+                            (true, true) => 0,
+                            (true, false) => prev_word_start(current, caret),
+                            (false, true) => current.len(),
+                            (false, false) => next_word_end(current, caret),
+                        }
                     }
-                    None => move_caret_visual(
-                        ctx.text_measurer,
-                        current,
-                        caret,
-                        1,
-                        font_size,
-                        font_weight,
-                    ),
+                    (CaretStep::LineStart, _) => field.line_bounds(caret).0,
+                    (CaretStep::LineEnd, _) => field.line_bounds(caret).1,
+                    (CaretStep::Up | CaretStep::Down, _) => {
+                        let down = step == CaretStep::Down;
+                        let from = match selection {
+                            Some((start, end)) if !extend => if down { end } else { start },
+                            _ => caret,
+                        };
+                        let x = goal_x.unwrap_or_else(|| field.caret(from).x);
+                        next_goal = Some(x);
+                        let edge = if down { current.len() } else { 0 };
+                        field.next_line(from, down, x).unwrap_or(edge)
+                    }
+                    (CaretStep::TextStart, _) => 0,
+                    (CaretStep::TextEnd, _) => current.len(),
                 };
-                (
-                    next_caret != caret || selection.is_some(),
-                    clamp_grapheme_boundary(current, next_caret),
-                )
+                let next = clamp_grapheme_boundary(current, next);
+                let anchor = clamp_grapheme_boundary(current, anchor);
+                (next, if extend { anchor } else { next }, next_goal)
             };
-            st.focus.caret_byte_index = clamped;
-            st.focus.selection_anchor = clamped;
-            if changed {
-                st.bump_focus_gen();
-                emit_selection(st, ctx, node);
-                EditKeyOutcome::Consumed {
-                    visual_changed: true,
-                }
-            } else {
-                EditKeyOutcome::Ignored
-            }
-        }
-        FocusedKeyAction::MoveHome => {
-            if composing {
+            if (next_anchor, next_caret) == (anchor, caret) {
                 return EditKeyOutcome::Ignored;
             }
-            let changed = caret != 0 || selection.is_some();
-            st.focus.caret_byte_index = 0;
-            st.focus.selection_anchor = 0;
-            if changed {
-                st.bump_focus_gen();
-                emit_selection(st, ctx, node);
-                EditKeyOutcome::Consumed {
-                    visual_changed: true,
-                }
-            } else {
-                EditKeyOutcome::Ignored
-            }
-        }
-        FocusedKeyAction::MoveEnd => {
-            if composing {
-                return EditKeyOutcome::Ignored;
-            }
-            let end = effective_value_str(st, ctx.store, node).map_or(0, str::len);
-            let changed = caret != end || selection.is_some();
-            st.focus.caret_byte_index = end;
-            st.focus.selection_anchor = end;
-            if changed {
-                st.bump_focus_gen();
-                emit_selection(st, ctx, node);
-                EditKeyOutcome::Consumed {
-                    visual_changed: true,
-                }
-            } else {
-                EditKeyOutcome::Ignored
-            }
-        }
-        FocusedKeyAction::SelectLeft => {
-            if composing {
-                return EditKeyOutcome::Ignored;
-            }
-            let next = {
-                let current = effective_value_str(st, ctx.store, node).unwrap_or("");
-                let next_caret = if is_secure {
-                    prev_grapheme_boundary(current, clamp_grapheme_boundary(current, caret))
-                } else {
-                    move_caret_visual(
-                        ctx.text_measurer,
-                        current,
-                        caret,
-                        -1,
-                        font_size,
-                        font_weight,
-                    )
-                };
-                (next_caret != caret).then(|| {
-                    (
-                        clamp_grapheme_boundary(current, next_caret),
-                        clamp_grapheme_boundary(current, anchor),
-                    )
-                })
-            };
-            let Some((next_caret, next_anchor)) = next else {
-                return EditKeyOutcome::Ignored;
-            };
             st.focus.caret_byte_index = next_caret;
             st.focus.selection_anchor = next_anchor;
-            st.bump_focus_gen();
-            emit_selection(st, ctx, node);
-            EditKeyOutcome::Consumed {
-                visual_changed: true,
-            }
-        }
-        FocusedKeyAction::SelectRight => {
-            if composing {
-                return EditKeyOutcome::Ignored;
-            }
-            let next = {
-                let current = effective_value_str(st, ctx.store, node).unwrap_or("");
-                let next_caret = if is_secure {
-                    next_grapheme_boundary(current, clamp_grapheme_boundary(current, caret))
-                } else {
-                    move_caret_visual(
-                        ctx.text_measurer,
-                        current,
-                        caret,
-                        1,
-                        font_size,
-                        font_weight,
-                    )
-                };
-                (next_caret != caret).then(|| {
-                    (
-                        clamp_grapheme_boundary(current, next_caret),
-                        clamp_grapheme_boundary(current, anchor),
-                    )
-                })
-            };
-            let Some((next_caret, next_anchor)) = next else {
-                return EditKeyOutcome::Ignored;
-            };
-            st.focus.caret_byte_index = next_caret;
-            st.focus.selection_anchor = next_anchor;
-            st.bump_focus_gen();
-            emit_selection(st, ctx, node);
-            EditKeyOutcome::Consumed {
-                visual_changed: true,
-            }
-        }
-        FocusedKeyAction::SelectHome => {
-            if composing || caret == 0 {
-                return EditKeyOutcome::Ignored;
-            }
-            let clamped_anchor = {
-                let current = effective_value_str(st, ctx.store, node).unwrap_or("");
-                clamp_grapheme_boundary(current, anchor)
-            };
-            st.focus.caret_byte_index = 0;
-            st.focus.selection_anchor = clamped_anchor;
-            st.bump_focus_gen();
-            emit_selection(st, ctx, node);
-            EditKeyOutcome::Consumed {
-                visual_changed: true,
-            }
-        }
-        FocusedKeyAction::SelectEnd => {
-            let (end, clamped_anchor) = {
-                let current = effective_value_str(st, ctx.store, node).unwrap_or("");
-                (current.len(), clamp_grapheme_boundary(current, anchor))
-            };
-            if composing || caret == end {
-                return EditKeyOutcome::Ignored;
-            }
-            st.focus.caret_byte_index = end;
-            st.focus.selection_anchor = clamped_anchor;
+            st.goal_x = next_goal;
             st.bump_focus_gen();
             emit_selection(st, ctx, node);
             EditKeyOutcome::Consumed {

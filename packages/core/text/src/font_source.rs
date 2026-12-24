@@ -5,9 +5,10 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use cosmic_text::fontdb::{Family as DbFamily, Query as DbQuery, Style as DbStyle, Weight as DbWeight};
-use cosmic_text::{Attrs, Buffer, Metrics, Shaping, Style, Weight, Wrap};
+use cosmic_text::{Buffer, Family, Metrics, Shaping, Style, Wrap};
 use nativeview_layout::{
-    fallback_line_metrics, HeuristicTextMeasurer, TextMeasurer, TextMetrics, TextStyle,
+    clamp_char_boundary, fallback_line_metrics, HeuristicTextMeasurer, StyledRange, TextMeasurer,
+    TextMetrics, TextStyle,
 };
 use nativeview_resources::{AssetBytes, AssetError, FontFaceData, FontQuery, FontSource, FontSourceChain};
 use nativeview_tables::tables::FontStyle;
@@ -223,7 +224,7 @@ impl CosmicTextEngine {
                 self.sync_loaded_font_count(&font_system);
             }
             let epoch = self.font_epoch();
-            let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w, wrap);
+            let buffer = shape_styled_buffer(&mut font_system, text, style, &[], fs, lh, wrap_w, wrap);
             let (mut max_w, mut total_h, mut first_b, mut last_b, mut lines) =
                 (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0u32);
             for run in buffer.layout_runs() {
@@ -352,6 +353,7 @@ pub(crate) fn shape_styled_buffer(
     font_system: &mut FontSystemSlot,
     text: &str,
     style: &TextStyle<&str>,
+    ranges: &[StyledRange],
     fs: f32,
     lh: f32,
     wrap_w: Option<f32>,
@@ -369,17 +371,59 @@ pub(crate) fn shape_styled_buffer(
     };
     {
         let family = font_system.resolve_css_family(style.font_family);
-        let mut attrs = Attrs::new()
-            .family(family)
-            .weight(Weight(sanitize_font_weight(style.font_weight)))
-            .style(font_style);
+        let mut attrs = font_system.attrs(family, style.font_weight, font_style);
         if style.letter_spacing.is_finite() && style.letter_spacing != 0.0 && fs > 0.0 {
             attrs = attrs.letter_spacing(style.letter_spacing / fs);
         }
-        buffer.set_text(visible_text, &attrs, Shaping::Advanced, None);
+        if ranges.is_empty() {
+            buffer.set_text(visible_text, &attrs, Shaping::Advanced, None);
+        } else {
+            let parts = styled_parts(visible_text, ranges);
+            let rich = parts.iter().map(|&(part, range)| {
+                let Some(range) = range else {
+                    return (part, attrs.clone());
+                };
+                let family = if range.monospace { Family::Monospace } else { family };
+                let weight = match range.font_weight {
+                    0 => style.font_weight,
+                    weight => weight,
+                };
+                let slant = if range.italic { Style::Italic } else { font_style };
+                let mut own = font_system.attrs(family, weight, slant);
+                own.letter_spacing_opt = attrs.letter_spacing_opt;
+                (part, own)
+            });
+            buffer.set_rich_text(rich, &attrs, Shaping::Advanced, None);
+        }
     }
     buffer.shape_until_scroll(&mut font_system.fs, false);
     buffer
+}
+
+/// Cuts `text` at the edges of `ranges`. Ranges that overlap an earlier one or reach past the text
+/// are cut to what is left.
+fn styled_parts<'t>(
+    text: &'t str,
+    ranges: &[StyledRange],
+) -> Vec<(&'t str, Option<StyledRange>)> {
+    let mut out = Vec::with_capacity(ranges.len() * 2 + 1);
+    let mut at = 0;
+    for range in ranges {
+        let start = clamp_char_boundary(text, range.start).max(at);
+        let end = clamp_char_boundary(text, range.end);
+        if start >= end {
+            continue;
+        }
+        if start > at {
+            out.push((&text[at..start], None));
+        }
+        out.push((&text[start..end], Some(*range)));
+        at = end;
+    }
+    if at < text.len() {
+        out.push((&text[at..], None));
+    }
+    out
 }
 
 #[cfg(test)]

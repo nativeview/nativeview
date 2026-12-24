@@ -1,11 +1,13 @@
 //! Single-line UAX #29 visual grapheme cluster shaping, [`TextMeasurer`] trait implementation,
 //! and [`MemoryTrimParticipant`] integration for [`CosmicTextEngine`].
 
-use cosmic_text::{Buffer, Metrics, Shaping, Wrap};
+use cosmic_text::{Buffer, Family, Metrics, Shaping, Style, Wrap};
 use nativeview_engine::editing::{
     clamp_grapheme_boundary, next_grapheme_boundary, ShapedLineLayout, VisualGraphemeCluster,
 };
-use nativeview_layout::{CaretRect, TextHitPosition, TextMeasurer, TextMetrics, TextStyle};
+use nativeview_layout::{
+    CaretRect, StyledRange, TextHitPosition, TextLayout, TextMeasurer, TextMetrics, TextStyle,
+};
 use nativeview_resources::{MemoryPressureLevel, MemoryTrimOutcome, MemoryTrimParticipant};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -38,7 +40,6 @@ impl CosmicTextEngine {
         }
 
         let lh = line_height_for(fs);
-        let attrs = Self::attrs_for_weight(weight);
 
         let (rtl, mut line_width, raw_clusters) = {
             let mut font_system = self.lock_font_system();
@@ -48,6 +49,7 @@ impl CosmicTextEngine {
             let mut buffer = Buffer::new_empty(Metrics::new(fs, lh));
             buffer.set_wrap(Wrap::None);
             buffer.set_size(None, None);
+            let attrs = font_system.attrs(Family::SansSerif, weight, Style::Normal);
             buffer.set_text(text, &attrs, Shaping::Advanced, None);
             buffer.shape_until_scroll(&mut font_system, false);
 
@@ -184,6 +186,16 @@ impl TextMeasurer for CosmicTextEngine {
         byte_offset: usize,
     ) -> CaretRect {
         self.caret_rect_styled(text, style, max_width, byte_offset)
+    }
+
+    fn text_layout(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        ranges: &[StyledRange],
+        max_width: Option<f32>,
+    ) -> TextLayout {
+        self.text_layout_styled(text, style, ranges, max_width)
     }
 
     fn hit_test_offset(

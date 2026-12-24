@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Multiline text fields edit by the lines on screen (Skia, terminal)
+
+- **`TextMeasurer::text_layout`** lays a text out once, with bold, italic, and monospace parts, and returns lines and character positions (`TextLayout`). Caret, pointer hits, selection boxes, and movement between lines are read from it.
+- **`FieldText` (`nativeview-text-input`)**: painting, pointer, keys, and input methods share it. Before, a multiline field on Skia drew caret and selection on its first line only, and measured them without the font family and without bold letters. `compute_ime_cursor_rect` and the other single-line helpers are gone.
+- **Keys**: Up and Down move between lines and keep to their place across shorter ones, Home and End stay on the line on screen, Option/Ctrl + arrows and Backspace/Delete work by words, Command + arrows by line and text. `FocusedKeyAction::Move` and `Delete` replace ten single actions.
+- **`EditHandler::handle_key`** receives the rectangle of the field.
+- **A weight the family does not have** (Georgia 800) takes the nearest face of that family, as in CSS. Before, `cosmic-text` drew such text, on Skia and in every measurement, in a foreign family that has exactly this weight.
+
+---
+
 ## Context Menu Presentation Follows the Input
 
 - **Web**: a menu opened by touch dims the page, lifts the pressed node (or its `Preview`) in place and uses 44 px rows (`CONTEXT_MENU_TOUCH_ITEM_HEIGHT_PX`); one opened with a mouse or keyboard is a compact panel without backdrop, preview, or (for the mouse) a preselected row. One highlight at a time follows the pointer or the keyboard. A clicked submenu opens beside its parent when there is room, and `ArrowLeft` / `ArrowRight` follow the reading direction.

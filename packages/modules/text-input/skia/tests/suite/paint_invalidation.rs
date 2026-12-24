@@ -110,13 +110,10 @@ fn inherited_ancestor_typography_aligns_hit_test_ime_and_paint() {
         vrect.x + expected_end_x
     );
     let hit_mid = ti
-        .cursor_index_at_x(
-            &store,
-            backend.text_engine(),
-            input,
-            vrect,
-            vrect.x + expected_end_x * 0.5,
-        )
+        .controller()
+        .with_field_text(&store, backend.text_engine(), input, vrect, |field| {
+            field.hit(vrect.x + expected_end_x * 0.5, vrect.y)
+        })
         .unwrap();
     assert_eq!(hit_mid, 3);
 

@@ -163,6 +163,7 @@ pub trait RetainedEditHost: EditHostBackend {
         events: &mut EventBatchBuf,
     ) -> Option<EditKeyOutcome> {
         let id = self.edit_focused_node()?;
+        let visual_rect = self.edit_visual_rect_of(store, id).unwrap_or_default();
         let (out, dirty) = {
             let mut ctx = EditCtx {
                 store,
@@ -172,8 +173,13 @@ pub trait RetainedEditHost: EditHostBackend {
                 scale_factor: self.edit_scale_factor(),
                 events,
             };
-            self.edit_table_registry()
-                .dispatch_edit_key(&mut ctx, id, key, clipboard)?
+            self.edit_table_registry().dispatch_edit_key(
+                &mut ctx,
+                id,
+                visual_rect,
+                key,
+                clipboard,
+            )?
         };
         if dirty {
             self.invalidate_edit_node_paint(store, id);

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use cosmic_text::{Buffer, Metrics, Shaping, Wrap};
+use cosmic_text::{Buffer, Family, Metrics, Shaping, Style, Wrap};
 use nativeview_abi::xxh64;
 use nativeview_tables::tables::{OverflowWrap, WordBreak};
 
@@ -221,14 +221,14 @@ pub(crate) fn layout_text_with_family(
     buffer.set_wrap(Wrap::WordOrGlyph);
     buffer.set_size(params.wrap_width, None);
     {
-        let attrs = if !font_family.trim().is_empty() {
-            let family = font_system.resolve_css_family(font_family);
-            cosmic_text::Attrs::new()
-                .family(family)
-                .weight(cosmic_text::Weight(sanitize_font_weight(params.font_weight)))
+        let family = if !font_family.trim().is_empty() {
+            font_system.resolve_css_family(font_family)
+        } else if params.monospace {
+            Family::Monospace
         } else {
-            CosmicTextEngine::attrs_for(params.font_weight, params.monospace)
+            Family::SansSerif
         };
+        let attrs = font_system.attrs(family, params.font_weight, Style::Normal);
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
     }
     buffer.shape_until_scroll(&mut font_system.fs, false);

@@ -74,22 +74,14 @@ fn bench_text_input_skia_direct_paint(c: &mut Criterion) {
     let vrect = backend.visual_rect_of(&store, children[0]).expect("visual rect");
     c.bench_function("text_input_skia_ime_cursor_and_selection_rects", |b| {
         b.iter(|| {
-            let caret = ti_sys.ime_cursor_rect(
+            let read = ti_sys.controller().with_field_text(
                 black_box(&store),
                 backend.text_engine(),
                 children[0],
                 vrect,
-                2.0,
+                |field| (field.caret(4), field.boxes(0..12).len()),
             );
-            let sel = ti_sys.selection_rects_for_range(
-                black_box(&store),
-                backend.text_engine(),
-                children[0],
-                vrect,
-                0,
-                12,
-            );
-            black_box((caret.is_some(), sel.len()))
+            black_box(read)
         });
     });
 }

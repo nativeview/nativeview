@@ -15,6 +15,7 @@ mod apple;
 pub mod bitmap_font;
 pub mod cache;
 mod caret;
+mod face_weight;
 pub mod fallback;
 pub mod family;
 pub mod font_source;
@@ -29,7 +30,7 @@ mod tests;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 
-use cosmic_text::{Attrs, Family, FontSystem, Weight};
+use cosmic_text::FontSystem;
 use nativeview_layout::TextStyle;
 use nativeview_resources::{
     MemoryPressureHub, MemoryPressureLevel, MemoryTrimOutcome, MemoryTrimParticipant,
@@ -518,20 +519,6 @@ impl CosmicTextEngine {
             bytes_freed: b1.saturating_add(b2).saturating_add(b3),
             entries_evicted: e1.saturating_add(e2).saturating_add(e3),
         }
-    }
-
-    pub(crate) fn attrs_for_weight(weight: u16) -> Attrs<'static> {
-        Self::attrs_for(weight, false)
-    }
-
-    pub(crate) fn attrs_for(weight: u16, monospace: bool) -> Attrs<'static> {
-        Attrs::new()
-            .family(if monospace {
-                Family::Monospace
-            } else {
-                Family::SansSerif
-            })
-            .weight(Weight(sanitize_font_weight(weight)))
     }
 
     pub(crate) fn lock_font_system(&self) -> std::sync::MutexGuard<'_, FontSystemSlot> {

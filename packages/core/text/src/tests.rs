@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use nativeview_layout::{StyledRange, TextMeasurer, TextStyle};
+
 use crate::cache::{
     layout_text_with_family, line_align_offset_logical, normalize_text_align, TextLayoutParams,
 };
@@ -295,6 +297,54 @@ fn custom_font_source_loading_and_harfbuzz_metrics_caret_hit_test() {
     assert_eq!(empty_engine.caret_rect("Hello\nWorld", &clamped, None, 11), empty_engine.caret_rect("Hello\nWorld", &clamped, None, 5));
     assert_eq!(empty_engine.hit_test_offset("Hello\nWorld", &clamped, None, 500.0, 200.0).byte_offset, 5);
 
+    // Lines tile the text, and every caret stands on its line.
+    for (sample, width) in [
+        (wrapped, Some(72.0)),
+        (crlf, None),
+        ("a\n\nb", None),
+        ("a\n", None),
+        ("", None),
+        ("one two three four five", Some(90.0)),
+        ("שלום one עולם two", Some(60.0)),
+    ] {
+        let layout = empty_engine.text_layout(sample, &style, &[], width);
+        let lines = &layout.lines;
+        assert_eq!(lines.first().map(|l| l.start), Some(0), "{sample:?}");
+        assert_eq!(lines.last().map(|l| l.end), Some(sample.len()), "{sample:?}");
+        for pair in lines.windows(2) {
+            let between = &sample[pair[0].end..pair[1].start];
+            assert!(["", "\n", "\r", "\r\n"].contains(&between), "{between:?}");
+            assert!(pair[1].y > pair[0].y);
+        }
+        for (ix, line) in lines.iter().enumerate() {
+            assert_eq!(layout.line_at(line.start), ix);
+            assert_eq!(layout.caret(sample, line.start).y, line.y);
+            // Going down to a line and asking for the same x again changes nothing.
+            for x in [0.0, 13.0, 40.0, 500.0] {
+                let hit = layout.hit_line(sample, ix, x).byte_offset;
+                assert!((line.start..=line.end).contains(&hit), "{sample:?} {hit}");
+            }
+        }
+        for at in nativeview_engine::editing::grapheme_boundaries(sample) {
+            let caret = layout.caret(sample, at);
+            assert_eq!(caret, empty_engine.caret_rect(sample, &style, width, at));
+        }
+    }
+    let layout = empty_engine.text_layout(wrapped, &style, &[], Some(72.0));
+    let boxes = layout.boxes(wrapped, 2..8);
+    assert_eq!(boxes.len(), 2);
+    assert_eq!(boxes[0].x, layout.caret(wrapped, 2).x);
+    assert_eq!((boxes[1].x, boxes[1].y), (0.0, c_w.y));
+    assert!((boxes[1].width - layout.caret(wrapped, 8).x).abs() < 0.01);
+    // A selected empty line can be seen, a caret selects nothing.
+    let blank = empty_engine.text_layout("a\n\nb", &style, &[], None);
+    assert_eq!(blank.boxes("a\n\nb", 0..4).len(), 3);
+    assert_eq!(blank.boxes("a\n\nb", 1..1), []);
+    // A selection across a change of direction is two boxes.
+    let mixed = "abc שלום def";
+    let layout = empty_engine.text_layout(mixed, &style, &[], None);
+    assert_eq!(layout.boxes(mixed, 2..8).len(), 2);
+    assert_eq!(layout.boxes(mixed, 0..mixed.len()).len(), 1);
     let rtl = "שלום";
     let rtl_start = empty_engine.caret_rect(rtl, &style, None, 0);
     let rtl_end = empty_engine.caret_rect(rtl, &style, None, rtl.len());
@@ -519,4 +569,94 @@ pub(crate) fn build_minimal_test_ttf(
     let adj = 0xB1B0_AFBAu32.wrapping_sub(checksum(&out));
     out[head_offset + 8..head_offset + 12].copy_from_slice(&adj.to_be_bytes());
     out
+}
+
+#[test]
+fn styled_ranges_move_everything_behind_them() {
+    let engine = CosmicTextEngine::shared();
+    if !engine.has_system_fonts() {
+        return;
+    }
+    let style = TextStyle::sized(16.0);
+    let text = "wwiiww iiii mm";
+    let end = |ranges: &[StyledRange]| {
+        let layout = engine.text_layout(text, &style, ranges, None);
+        layout.caret(text, text.len()).x
+    };
+    let bold = StyledRange {
+        start: 0,
+        end: 6,
+        font_weight: 700,
+        italic: false,
+        monospace: false,
+    };
+    let mono = StyledRange {
+        font_weight: 0,
+        monospace: true,
+        ..bold
+    };
+    assert!(end(&[bold]) > end(&[]) + 1.0);
+    assert!((end(&[mono]) - end(&[])).abs() > 1.0);
+    // Ranges that overlap or reach past the text are cut to what is left.
+    let far = StyledRange {
+        start: 3,
+        end: 900,
+        ..bold
+    };
+    assert!(end(&[bold, far]) > end(&[bold]));
+    // Wider letters wrap earlier, and every place in the text keeps its caret.
+    let long = "The full price is due within fourteen days of the invoice being received.";
+    let bold = StyledRange { end: 60, ..bold };
+    let lines = |ranges: &[StyledRange]| {
+        engine
+            .text_layout(long, &style, ranges, Some(180.0))
+            .lines
+            .iter()
+            .map(|l| l.start)
+            .collect::<Vec<_>>()
+    };
+    assert_ne!(lines(&[bold]), lines(&[]));
+    let layout = engine.text_layout(long, &style, &[bold], Some(180.0));
+    for at in 0..=long.len() {
+        let caret = layout.caret(long, at);
+        let line = layout.line_at(at);
+        let hit = layout.hit_line(long, line, caret.x).byte_offset;
+        assert_eq!(layout.caret(long, hit), caret, "{at}");
+    }
+}
+
+#[test]
+fn a_weight_the_family_lacks_takes_its_nearest_face_not_another_family() {
+    let engine = CosmicTextEngine::shared();
+    for family in ["Georgia", "Courier New"] {
+        let width = |font_family, font_weight, ranges: &[StyledRange]| {
+            let style = TextStyle {
+                font_family,
+                font_weight,
+                ..TextStyle::sized(20.0)
+            };
+            let text = "Hamburg mwww";
+            let layout = engine.text_layout(text, &style, ranges, None);
+            (layout.caret(text, text.len()).x * 10.0).round()
+        };
+        let (regular, bold) = (width(family, 400, &[]), width(family, 700, &[]));
+        if regular == width("sans-serif", 400, &[]) {
+            continue; // Not installed.
+        }
+        assert_ne!(bold, width("sans-serif", 700, &[]), "{family}");
+        // CSS: from 600 on, a heavier face is looked for first; below 400, a lighter one.
+        for (asked, face) in [(300, regular), (450, regular), (500, regular), (600, bold), (800, bold), (900, bold)] {
+            assert_eq!(width(family, asked, &[]), face, "{family} {asked}");
+        }
+        // A word that is bold in part stays in the family.
+        let part = StyledRange {
+            start: 0,
+            end: 9,
+            font_weight: 800,
+            italic: false,
+            monospace: false,
+        };
+        let mixed = width(family, 400, &[part]);
+        assert!(mixed >= regular && mixed <= bold, "{family}: {regular} {mixed} {bold}");
+    }
 }

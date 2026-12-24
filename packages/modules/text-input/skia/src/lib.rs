@@ -35,19 +35,15 @@ mod paint;
 mod spans_paint;
 
 use nativeview_backend_skia::{
-    CosmicTextEngine, DirectPaintCtx, EditHandler, PluginCanvas, SkiaPaintPhase, SkiaTableSystem,
+    DirectPaintCtx, EditHandler, PluginCanvas, SkiaPaintPhase, SkiaTableSystem,
 };
 use nativeview_engine::editing::TextFocusState;
-use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Layout, TextContent, Typography};
 use nativeview_text_input::editing::TextInputEditController;
 use nativeview_text_input::TextInput;
 
-use crate::geometry::{
-    compute_text_input_inner_rect, compute_text_input_scroll_x, is_multiline_node, is_secure_node,
-    is_text_input_node, resolved_typography, selection_rects_for_range,
-};
+use crate::geometry::{is_multiline_node, is_secure_node, is_text_input_node};
 
 /// Direct-paint [`SkiaTableSystem`] + [`EditHandler`] plugin for [`TextInput`] (`nv.text_input`).
 ///
@@ -99,71 +95,6 @@ impl TextInputSkiaSystem {
     /// Effective text value of `node` (including uncommitted uncontrolled edits while focused).
     pub fn value(&self, store: &NodeStore, node: NodeId) -> Option<String> {
         self.controller.value(store, node)
-    }
-
-    /// Caret byte index corresponding to viewport logical `logical_x` inside `node`.
-    pub fn cursor_index_at_x(
-        &self,
-        store: &NodeStore,
-        text_engine: &CosmicTextEngine,
-        node: NodeId,
-        visual_rect: LayoutRect,
-        logical_x: f32,
-    ) -> Option<usize> {
-        self.controller
-            .cursor_index_at_x(store, text_engine, node, visual_rect, logical_x)
-    }
-
-    /// BiDi-aware selection highlight rectangles for UTF-8 byte range `start..end` inside `node`.
-    pub fn selection_rects_for_range(
-        &self,
-        store: &NodeStore,
-        text_engine: &CosmicTextEngine,
-        node: NodeId,
-        visual_rect: LayoutRect,
-        start: usize,
-        end: usize,
-    ) -> Vec<LayoutRect> {
-        let focus = self.controller.focus_state();
-        let Some(committed) = self.controller.value(store, node) else {
-            return Vec::new();
-        };
-        let (font_size, font_weight) = resolved_typography(store, node);
-        let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
-        let is_secure = is_secure_node(store, node);
-        let scroll_x = compute_text_input_scroll_x(
-            text_engine,
-            &committed,
-            focus.caret_byte_index,
-            font_size,
-            font_weight,
-            is_secure,
-            text_rect.width,
-        );
-        selection_rects_for_range(
-            text_engine,
-            &committed,
-            start,
-            end,
-            font_size,
-            font_weight,
-            is_secure,
-            text_rect,
-            scroll_x,
-        )
-    }
-
-    /// Logical viewport rectangle of the live caret or active IME preedit span.
-    pub fn ime_cursor_rect(
-        &self,
-        store: &NodeStore,
-        text_engine: &CosmicTextEngine,
-        node: NodeId,
-        visual_rect: LayoutRect,
-        scale_factor: f32,
-    ) -> Option<LayoutRect> {
-        self.controller
-            .ime_cursor_rect_for(store, text_engine, node, visual_rect, scale_factor)
     }
 
     /// Programmatically updates caret and selection anchor (clamped to UAX #29 grapheme bounds).

@@ -133,6 +133,7 @@ impl EditHandler for MockEditor {
         &self,
         _: &mut EditCtx<'_>,
         _: NodeId,
+        _: LayoutRect,
         key: EditKeyInput<'_>,
         clipboard: &mut dyn TextExchange,
     ) -> EditKeyOutcome {

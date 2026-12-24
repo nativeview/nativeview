@@ -79,6 +79,7 @@ impl EditHandler for ZeroAllocEditor {
         &self,
         _: &mut EditCtx<'_>,
         _: NodeId,
+        _: LayoutRect,
         _: EditKeyInput<'_>,
         _: &mut dyn TextExchange,
     ) -> EditKeyOutcome {

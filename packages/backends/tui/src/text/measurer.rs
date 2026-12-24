@@ -2,8 +2,8 @@
 
 use nativeview_abi::{NodeId, NvTextParagraphView};
 use nativeview_layout::{
-    clamp_char_boundary, paragraph_runs, paragraph_text_str, CaretRect, TextHitPosition,
-    TextMeasurer, TextMetrics, TextStyle,
+    clamp_char_boundary, paragraph_runs, paragraph_text_str, CaretRect, StyledRange,
+    TextCluster, TextHitPosition, TextLayout, TextLine, TextMeasurer, TextMetrics, TextStyle,
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{TextAlign, WhiteSpace};
@@ -189,6 +189,49 @@ impl TextMeasurer for CellTextMeasurer {
             width: self.metrics.cell_width,
             height: row_h,
         }
+    }
+
+    fn text_layout(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        _ranges: &[StyledRange],
+        max_width: Option<f32>,
+    ) -> TextLayout {
+        let height = self.row_height_for_style(style);
+        let max_cols = self.max_cols_opt(max_width);
+        let opts = WrapOptions::from_style(style, max_cols, self.mode_2027);
+        let mut out = TextLayout {
+            cells: true,
+            ..TextLayout::default()
+        };
+        for_each_cell_line(text, opts, |line| {
+            let first = out.clusters.len();
+            let mut col = align_offset(style.text_align, max_cols.unwrap_or(0), line.cols);
+            for (at, g) in line.text.grapheme_indices(true) {
+                let cols = usize::from(grapheme_width(g, self.mode_2027));
+                out.clusters.push(TextCluster {
+                    start: line.byte_start + at,
+                    end: line.byte_start + at + g.len(),
+                    x: col as f32 * self.metrics.cell_width,
+                    width: cols as f32 * self.metrics.cell_width,
+                    rtl: false,
+                });
+                col += cols;
+            }
+            out.lines.push(TextLine {
+                start: line.byte_start,
+                end: line.byte_end,
+                y: out.lines.len() as f32 * height,
+                height,
+                rtl: false,
+                clusters: first..out.clusters.len(),
+            });
+        });
+        if out.lines.is_empty() {
+            return TextLayout::empty(height);
+        }
+        out
     }
 
     fn hit_test_offset(

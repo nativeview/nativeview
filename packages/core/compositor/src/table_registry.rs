@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use nativeview_engine::ext::slot_registry::{MaskedSlotsIter, SlotRegistry, SlotRegistryIter};
-use nativeview_engine::TextExchange;
+use nativeview_engine::{LayoutRect, TextExchange};
 use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
 };
@@ -417,6 +417,7 @@ impl<S> RetainedTableRegistry<S> {
         &self,
         ctx: &mut EditCtx<'_>,
         node: NodeId,
+        visual_rect: LayoutRect,
         key: EditKeyInput<'_>,
         clipboard: &mut dyn TextExchange,
     ) -> Option<(EditKeyOutcome, bool)>
@@ -424,7 +425,7 @@ impl<S> RetainedTableRegistry<S> {
         S: CompositorTableSystem,
     {
         let h = self.edit_handler_for(ctx.store, node)?;
-        let o = h.handle_key(ctx, node, key, clipboard);
+        let o = h.handle_key(ctx, node, visual_rect, key, clipboard);
         let dirty = matches!(
             o,
             EditKeyOutcome::Consumed { visual_changed: true }

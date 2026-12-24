@@ -87,6 +87,7 @@ pub mod scene;
 mod spatial;
 #[cfg(feature = "taffy")]
 mod taffy_store;
+mod text_layout;
 mod text_metrics;
 mod top;
 
@@ -117,6 +118,7 @@ pub use measure::{
     TextStyle,
 };
 pub use text_inherit::resolve_inherited_text;
+pub use text_layout::{StyledRange, TextCluster, TextLayout, TextLine};
 pub use text_metrics::{
     CaretRect, TextHitPosition, TextMetrics, clamp_char_boundary, count_explicit_lines,
     fallback_line_metrics, paragraph_start_byte,

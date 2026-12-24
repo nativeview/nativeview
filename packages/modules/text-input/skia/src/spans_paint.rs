@@ -1,19 +1,20 @@
 //! Multi-span styled text shaping and direct Skia painting for `nv.text_input` (`TextInputSpans`).
 //!
 //! Draws per-span background highlight rounded rects, colored/weighted/italic/monospace glyphs
-//! via `cosmic_text::Buffer::set_rich_text` + Skia `TextBlob`, and baseline underline /
-//! strikethrough decorations while preserving exact single-line and multiline geometry.
+//! as Skia `TextBlob`s, and underline / strikethrough decorations, from the same shaped text that
+//! caret and selection are measured with.
 
-use cosmic_text::{Align, Attrs, Buffer, Family, Metrics, Shaping, Style, Weight, Wrap};
+use cosmic_text::LayoutGlyph;
 use nativeview_abi::ColorRgba;
-use nativeview_backend_skia::text_paragraph::resolve_css_font_family;
 use nativeview_backend_skia::{
     line_height_for, sanitize_font_weight, to_skia_color, DirectPaintCtx, PluginTextStyle,
 };
 use nativeview_engine::LayoutRect;
+use nativeview_layout::paragraph_start_byte;
 use nativeview_store::Rgba;
 use nativeview_text_input::{clamp_span_to_text, TextInputSpan, TextInputSpansView};
 
+use crate::geometry::FieldText;
 use crate::paint::fill_rrect;
 use skia_safe::{Paint, PaintStyle, Point, TextBlobBuilder};
 
@@ -96,38 +97,34 @@ struct ShapedSpanGlyph {
     y: f32,
 }
 
-/// Shapes and paints `text` with rich `spans` (background rects, colored/weighted/italic/monospace
-/// glyphs, underlines, and strikethroughs) directly onto `ctx.target()`.
+/// Paints the text of `field` with its `spans`: backgrounds, colors, weights, slants, monospace
+/// glyphs, underlines, and strikethroughs.
 ///
-/// Returns `true` when at least one styled span applied to `text`; returns `false` if no valid
-/// clamped span overlapped `text` so the caller can fall back to the fast plain-text draw path.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_spanned_text(
+/// Returns `false`, having painted nothing, when no font is installed and no span styles the text:
+/// the caller then draws it with the built-in bitmap letters.
+pub(crate) fn draw_field_text(
     ctx: &mut DirectPaintCtx<'_>,
-    text: &str,
-    preedit_range: Option<(usize, usize)>,
-    spans: TextInputSpansView<'_>,
-    origin_x: f32,
-    origin_y: f32,
-    wrap_width: Option<f32>,
-    font_size: f32,
-    base_weight: u16,
-    font_family: &str,
+    field: &FieldText<'_>,
+    spans: Option<TextInputSpansView<'_>>,
     base_color: Rgba,
 ) -> bool {
-    if text.is_empty() || spans.is_empty() {
-        return false;
-    }
-    let runs = build_text_runs(text, spans, preedit_range);
-    if !runs.iter().any(|(_, sp)| sp.is_some_and(TextInputSpan::has_style)) {
-        return false;
-    }
-
+    let text = field.shown();
+    let (origin_x, origin_y) = field.origin();
+    let (style, ranges) = field.style();
+    let (font_size, font_family) = (style.font_size, style.font_family);
     let base_rgba = ColorRgba::from(base_color);
-    let base_w = sanitize_font_weight(base_weight);
+    let base_w = sanitize_font_weight(style.font_weight);
     let lh = line_height_for(font_size);
+    let preedit = field.preedit().map(|p| (p.start, p.end));
+    let runs = match spans {
+        Some(spans) => build_text_runs(text, spans, preedit),
+        None => vec![(text, None)],
+    };
 
     if !ctx.text_engine().has_system_fonts() {
+        if !runs.iter().any(|(_, sp)| sp.is_some_and(TextInputSpan::has_style)) {
+            return false;
+        }
         // Graceful fallback when no OS fonts are installed (e.g. minimal CI container):
         // paint background highlights + colored segments linearly with bitmap font metrics.
         let mut cursor_x = origin_x;
@@ -203,60 +200,29 @@ pub(crate) fn draw_spanned_text(
     let mut decor_rects: Vec<(LayoutRect, ColorRgba)> = Vec::new();
     let mut glyphs: Vec<ShapedSpanGlyph> = Vec::new();
 
-    // Shape rich runs under the shared CosmicTextEngine FontSystem, then assemble Skia TextBlobs
-    // while keeping the FontSystem lock only across shaping + typeface lookup.
-    ctx.text_engine().with_font_system(|font_system| {
-        let mut buffer = Buffer::new_empty(Metrics::new(font_size, lh));
-        if let Some(w) = wrap_width.filter(|w| w.is_finite() && *w > 0.0) {
-            buffer.set_wrap(Wrap::WordOrGlyph);
-            buffer.set_size(Some((w + 0.25).ceil()), None);
-        } else {
-            buffer.set_wrap(Wrap::None);
-            buffer.set_size(None, None);
-        }
-
-        {
-            let db = font_system.db();
-            let base_family = resolve_css_font_family(db, font_family);
-            let default_attrs = Attrs::new()
-                .family(base_family)
-                .weight(Weight(base_w))
-                .style(Style::Normal)
-                .metrics(Metrics::new(font_size, lh));
-            let rich = runs.iter().enumerate().map(|(idx, (slice, opt_span))| {
-                let mut attrs = default_attrs.clone().metadata(idx);
-                if let Some(sp) = opt_span {
-                    if sp.flags.monospace() {
-                        attrs = attrs.family(Family::Monospace);
-                    }
-                    if sp.font_weight > 0 {
-                        attrs = attrs.weight(Weight(sanitize_font_weight(sp.font_weight)));
-                    }
-                    if sp.flags.italic() {
-                        attrs = attrs.style(Style::Italic);
-                    }
-                }
-                (*slice, attrs)
-            });
-            buffer.set_rich_text(rich, &default_attrs, Shaping::Advanced, Some(Align::Left));
-        }
-
-        buffer.shape_until_scroll(font_system, false);
-
+    // End of every run in the text, to find the run of a glyph.
+    let mut ends = Vec::with_capacity(runs.len());
+    for (part, _) in &runs {
+        ends.push(ends.last().copied().unwrap_or(0) + part.len());
+    }
+    let engine = ctx.text_engine();
+    engine.with_shaped_text(text, style, ranges, field.wrap_width(), |buffer| {
         for layout_run in buffer.layout_runs() {
             let line_top = layout_run.line_top;
             let line_y = layout_run.line_y;
             let line_h = layout_run.line_height;
             let lg = layout_run.glyphs;
+            let base = paragraph_start_byte(text, layout_run.line_i);
+            let run_of = |g: &LayoutGlyph| ends.partition_point(|&end| end <= base + g.start);
 
             // Collect per-span background highlight and underline/strikethrough segments on this line.
             let mut i = 0usize;
             while i < lg.len() {
-                let run_idx = lg[i].metadata;
+                let run_idx = run_of(&lg[i]);
                 let mut x0 = lg[i].x;
                 let mut x1 = x0 + lg[i].w.max(0.0);
                 let mut j = i + 1;
-                while j < lg.len() && lg[j].metadata == run_idx {
+                while j < lg.len() && run_of(&lg[j]) == run_idx {
                     x0 = x0.min(lg[j].x);
                     x1 = x1.max(lg[j].x + lg[j].w.max(0.0));
                     j += 1;
@@ -311,7 +277,7 @@ pub(crate) fn draw_spanned_text(
 
             // Collect shaped glyphs with per-run color and weight.
             for g in lg {
-                let opt_span = runs.get(g.metadata).and_then(|(_, sp)| *sp);
+                let opt_span = runs.get(run_of(g)).and_then(|(_, sp)| *sp);
                 let fg = opt_span.and_then(TextInputSpan::color).unwrap_or(base_rgba);
                 if fg.a == 0 {
                     continue;

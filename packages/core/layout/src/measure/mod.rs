@@ -16,6 +16,7 @@ use crate::paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
     heuristic_paragraph_run_bounds,
 };
+use crate::text_layout::{StyledRange, TextLayout};
 use crate::text_metrics::{
     CaretRect, TextHitPosition, TextMetrics, default_measure_metrics, heuristic_caret_rect,
     heuristic_hit_test_offset,
@@ -267,6 +268,19 @@ pub trait TextMeasurer: Send + Sync {
         heuristic_hit_test_offset(text, style, max_width, local_x, local_y)
     }
 
+    /// Lays `text` out once, with `ranges` (in order, without overlaps) in their own weight,
+    /// slant, or family: caret, pointer hits, selection boxes, and lines are read from the result.
+    fn text_layout(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        ranges: &[StyledRange],
+        max_width: Option<f32>,
+    ) -> TextLayout {
+        let _ = ranges;
+        TextLayout::from_carets(self, text, style, max_width)
+    }
+
     /// Measures a compiled multi-run paragraph (`NvTextParagraphView`) under optional `max_width`.
     fn measure_paragraph(
         &self,
@@ -492,6 +506,16 @@ impl<T: TextMeasurer + ?Sized> TextMeasurer for Arc<T> {
         local_y: f32,
     ) -> TextHitPosition {
         (**self).hit_test_offset(text, style, max_width, local_x, local_y)
+    }
+
+    fn text_layout(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        ranges: &[StyledRange],
+        max_width: Option<f32>,
+    ) -> TextLayout {
+        (**self).text_layout(text, style, ranges, max_width)
     }
 
     fn measure_paragraph(

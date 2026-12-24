@@ -41,6 +41,29 @@ A document is an ordered list of blocks; each text block is one `TextInput`. The
 
 One input per block wins on every host except for cross-block selection, which § 4.3 covers. Font size belongs to the block type.
 
+**On Web, the input of a block is an element inside one shared editing region**, not a `<textarea>`. The model stays the same, one `TextInput` per block. A `<textarea>` cannot draw bold letters, so formatted text had to be drawn behind an invisible one, and bold letters are wider. Measured with a sentence of 161 characters, 58 of them formatted, at 16 px and 420 px width (Chrome 159 and WebKit):
+
+| Formatting | Caret off by up to | Characters on another line |
+| :-- | --: | --: |
+| bold | 92 to 96 px | 22 |
+| monospace | 205 to 208 px | 50 to 51 |
+| italic | 0 to 4 px, by font | 0 |
+
+| | `<textarea>`, bold imitated by an outline | an editing region per block | one editing region, blocks inside |
+| :-- | :-- | :-- | :-- |
+| Letters | not the real bold face, no monospace | real | real |
+| Dragging, Shift+Arrow across blocks | rebuilt | stops at the block's edge, rebuilt | the browser's own |
+| Backspace at the start, Enter, typing over several blocks | rebuilt | rebuilt | one cancelable event with the exact range |
+| Input method over several blocks | rebuilt | rebuilt | needs the selection resolved at `compositionstart`, else the browser merges the blocks |
+
+The last column is built, on these terms:
+
+- **The model writes, the browser does not.** Every event that can be canceled is canceled and becomes a command; what decides is `event.cancelable`, not the name of the input type.
+- **Composition is the usual case, not the exception**: keyboards on Android compose nearly every word. The text being composed belongs to the browser until `compositionend`; then the model holds again. This is the only exception to the rule that the backend owns the DOM.
+- **Others write too**: spell checkers, translators, dictation. A change to the text of a block is taken over as typing; anything else is restored from the model.
+- **The form of a field is fixed when it is mounted.** Fields that may carry spans take the new form, also single-line ones; `<input>` and `<textarea>` stay for plain text, passwords, and autofill. A first bold word must not replace the element that has the focus.
+- **All blocks stay mounted**, so that find in page, printing, "Select all", and screen readers work by themselves.
+
 ### 2.2 The text CRDT extends `nativeview-crdt`
 
 `loro` 1.21.2 was tested as the alternative. Its merge behavior is good: concurrent inserts both survive, overlapping marks compose, and undo reverts only the local user's edits. It is not adopted as a dependency:
@@ -224,6 +247,7 @@ Each lands on its own with tests, docs, and a live check.
 
 ## 7. Rejected
 
-- **`contenteditable` on Web:** the browser owns the DOM the backend must own (ADR-019), and no other host benefits.
+- **`contenteditable` as the document on Web**, with the DOM as the source of truth: the browser would decide what the document is. § 2.1 uses the attribute only for input and selection.
+- **`EditContext` on Web:** it separates input from the DOM, which is what § 2.1 has to arrange by hand, but only Chromium has it (December 2026).
 - **Markdown as the stored format:** loses author, anchors, and block identity. It stays an import and export format.
 - **Operational transformation:** needs a central order for every keystroke and does not work offline.

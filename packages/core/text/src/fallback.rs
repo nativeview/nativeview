@@ -2,11 +2,13 @@
 //! defaults, and single-scan process-wide system `fontdb` initialization for
 //! [`crate::CosmicTextEngine`].
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cosmic_text::{fontdb, Attrs, Buffer, Fallback, Family, FontSystem, Metrics, PlatformFallback, Shaping, Wrap};
 use unicode_script::Script;
 
+use crate::face_weight::FaceWeights;
 use crate::family::{resolve_css_font_family_with_overrides, GenericFamily, GenericFamilyOverrides};
 
 /// Ordered Linux/Unix candidate families for `sans-serif` (fontconfig-typical preference order).
@@ -424,6 +426,7 @@ pub(crate) fn make_font_system(locale: String, db: fontdb::Database) -> FontSyst
 pub(crate) struct FontSystemSlot {
     pub(crate) fs: FontSystem,
     pub(crate) generic_overrides: GenericFamilyOverrides,
+    pub(crate) face_weights: RefCell<FaceWeights>,
     #[cfg(target_os = "macos")]
     demand: crate::apple::DemandFontState,
 }
@@ -437,6 +440,7 @@ impl FontSystemSlot {
         Self {
             fs,
             generic_overrides: GenericFamilyOverrides::EMPTY,
+            face_weights: RefCell::default(),
             #[cfg(target_os = "macos")]
             demand,
         }

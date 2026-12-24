@@ -24,6 +24,7 @@ cosmic-text = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-engine = { workspace = true }
+nativeview-layout = { version = "=0.1.0", path = "../../../core/layout" }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true, features = ["editing"] }

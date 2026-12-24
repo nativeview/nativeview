@@ -12,8 +12,8 @@ use nativeview_engine::{is_focusable_self, is_text_entry_node, LayoutRect, Store
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{Interaction, Layout, Typography, Visual};
 use nativeview_test_support::count_allocs;
+use nativeview_text_input::editing::TextInputEditController;
 use nativeview_text_input::{InputKind, TextInput};
-use nativeview_text_input_skia::geometry::compute_ime_cursor_rect;
 use nativeview_text_input_skia::TextInputSkiaSystem;
 
 #[test]
@@ -102,20 +102,14 @@ fn text_input_bidi_caret_selection_and_ime_cursor_rect() {
     assert!(backend.is_editable_node(&store, input));
 
     let vrect = backend.visual_rect_of(&store, input).unwrap();
-    let caret_start = ti_sys
-        .cursor_index_at_x(&store, backend.text_engine(), input, vrect, 0.0)
+    let val = backend.editable_node_value(&store, input).unwrap();
+    let (caret_start, rects) = ti_sys
+        .controller()
+        .with_field_text(&store, backend.text_engine(), input, vrect, |field| {
+            (field.hit(0.0, 0.0), field.boxes(0..val.len()))
+        })
         .unwrap();
     assert_eq!(caret_start, 0);
-
-    let val = backend.editable_node_value(&store, input).unwrap();
-    let rects = ti_sys.selection_rects_for_range(
-        &store,
-        backend.text_engine(),
-        input,
-        vrect,
-        0,
-        val.len(),
-    );
     assert!(!rects.is_empty());
 
     ti_sys.set_ime_preedit(Some("かな".into()), Some((0, 6)));
@@ -262,24 +256,16 @@ fn caret_snapping_clamps_inside_text_clip_and_handles_nan() {
         );
     }
 
-    let fontless = Arc::new(CosmicTextEngine::new_without_system_fonts());
-    let all_nan_rect = LayoutRect {
+    // A rectangle without numbers gives no caret without numbers.
+    let nan = LayoutRect {
         x: f32::NAN,
         y: f32::NAN,
         width: f32::NAN,
         height: f32::NAN,
     };
-    let caret = compute_ime_cursor_rect(
-        &fontless,
-        "Hello",
-        2,
-        None,
-        14.0,
-        400,
-        false,
-        all_nan_rect,
-        f32::NAN,
-    );
+    let caret = TextInputEditController::new()
+        .with_field_text(&store, backend.text_engine(), input, nan, |field| field.caret(2))
+        .unwrap();
     assert!(
         caret.x.is_finite()
             && caret.y.is_finite()
