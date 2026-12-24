@@ -173,6 +173,10 @@ pub fn require_tool(tool: &str) -> bool {
 
 /// Whether `tool` answers its version probe (`kotlinc` only knows `-version`; `--version` exits 1).
 pub fn tool_available(tool: &str) -> bool {
+    // The Swift host runtime builds against Apple's Foundation; the Linux runners ship a `swiftc`.
+    if tool == "swiftc" && !cfg!(target_vendor = "apple") {
+        return false;
+    }
     let probe = if tool == "kotlinc" { "-version" } else { "--version" };
     Command::new(tool)
         .arg(probe)
