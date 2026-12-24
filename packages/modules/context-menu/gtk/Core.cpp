@@ -1,12 +1,15 @@
-// `nv.context_menu` GTK4 `NativeViewComponent` plugin (`GtkPopoverMenu` + `GMenu` + `GSimpleActionGroup`).
+// `nv.context_menu` GTK4 `NativeViewComponent` plugin (`GtkPopoverMenu` + `GMenu` +
+// `GSimpleActionGroup`, floating `GtkPopover` `MenuAccessory` overlays, and `dismiss_revision`).
 #include <nv/context_menu/gtk/component.hpp>
 
+#include <nv/context_menu/accessory_layout.hpp>
 #include <nv/context_menu/nv_context_menu_tables.generated.h>
 #include <nv/context_menu/state.hpp>
 #include <nv/gtk_component_helpers.hpp>
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -17,7 +20,14 @@ namespace nv::context_menu_gtk {
 
 namespace {
 
+using nv::context_menu::AccessoryAlignment;
+using nv::context_menu::AccessoryEdge;
+using nv::context_menu::AccessoryRect;
+using nv::context_menu::AccessorySize;
+using nv::context_menu::AccessoryTransition;
 using nv::context_menu::ContextMenuResolvedState;
+using nv::context_menu::MenuAccessory;
+using nv::context_menu::MenuElementSize;
 using nv::context_menu::MenuItem;
 using nv::context_menu::MenuItemState;
 using nv::gtk::GtkNativeSyncContext;
@@ -26,6 +36,56 @@ using nv::gtk::NvGtkHost;
 
 class GtkContextMenuComponent final : public GtkNativeViewComponent {
  public:
+  struct MountedAccessory {
+    GtkWidget* popover = nullptr;
+    GtkWidget* widget = nullptr;
+    GtkWidget* orig_parent = nullptr;
+    double orig_x = 0.0;
+    double orig_y = 0.0;
+    double orig_opacity = 1.0;
+    int orig_req_w = -1;
+    int orig_req_h = -1;
+    guint anim_tick_id = 0u;
+    bool orig_in_fixed = false;
+    bool orig_can_target = true;
+    bool orig_visible = true;
+  };
+
+  struct PopoverAnimState {
+    gint64 start_us = 0;
+    gint64 delay_us = 0;
+    gint64 duration_us = 180000;
+    int slide_dx = 0;
+    int slide_dy = 0;
+  };
+
+  static void destroy_popover_anim(gpointer data) noexcept {
+    delete static_cast<PopoverAnimState*>(data);
+  }
+
+  static gboolean on_popover_anim_tick(GtkWidget* widget, GdkFrameClock* clock, gpointer data) {
+    auto* st = static_cast<PopoverAnimState*>(data);
+    if (st == nullptr || widget == nullptr || clock == nullptr) return G_SOURCE_REMOVE;
+    const gint64 now_us = gdk_frame_clock_get_frame_time(clock);
+    if (st->start_us == 0) {
+      st->start_us = now_us + st->delay_us;
+    }
+    if (now_us < st->start_us) {
+      gtk_widget_set_opacity(widget, 0.0);
+      return G_SOURCE_CONTINUE;
+    }
+    const double t =
+        std::clamp(static_cast<double>(now_us - st->start_us) / static_cast<double>(st->duration_us), 0.0, 1.0);
+    const double inv = 1.0 - t;
+    const double eased = 1.0 - inv * inv * inv;
+    gtk_widget_set_opacity(widget, eased);
+    if (st->slide_dx != 0 || st->slide_dy != 0) {
+      gtk_popover_set_offset(GTK_POPOVER(widget), static_cast<int>(std::lround(st->slide_dx * (1.0 - eased))),
+                             static_cast<int>(std::lround(st->slide_dy * (1.0 - eased))));
+    }
+    return t >= 1.0 ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+  }
+
   struct Entry {
     GtkContextMenuComponent* owner = nullptr;
     std::shared_ptr<std::atomic<bool>> alive;
@@ -44,6 +104,7 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
     bool popover_open = false;
     bool synced = false;
     ContextMenuResolvedState state;
+    std::vector<std::unique_ptr<MountedAccessory>> active_accessories;
   };
 
   ~GtkContextMenuComponent() override {
@@ -122,11 +183,13 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
         continue;
       }
       const bool def_changed = !(e.state.deferred == next.deferred);
+      const bool dismiss_bumped = e.synced && e.state.dismiss_revision != next.dismiss_revision;
       e.state = std::move(next);
       e.synced = true;
 
       if (e.popover_open && e.popover != nullptr) {
-        if (e.state.effective_disabled()) {
+        if (e.state.effective_disabled() || dismiss_bumped) {
+          dismiss_accessories(e);
           gtk_popover_popdown(GTK_POPOVER(e.popover));
         } else if (def_changed) {
           rebuild_popover_model(e, false);
@@ -150,6 +213,194 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
     if (e.host == nullptr || !e.alive || !e.alive->load(std::memory_order_acquire)) return;
     const std::array<uint32_t, 6> words{w0, 0u, 0u, 0u, 0u, 0u};
     (void)e.host->dispatch_table_event(NV_TABLE_CONTEXT_MENU_KEY, e.id, event_id, words);
+  }
+
+  static void dismiss_accessories(Entry& e) noexcept {
+    for (auto rit = e.active_accessories.rbegin(); rit != e.active_accessories.rend(); ++rit) {
+      MountedAccessory& m = **rit;
+      GtkWidget* w = m.widget;
+      if (w != nullptr) {
+        g_object_ref(w);
+        g_object_remove_weak_pointer(G_OBJECT(w), reinterpret_cast<gpointer*>(&m.widget));
+      }
+      if (m.popover != nullptr) {
+        GtkWidget* pop = m.popover;
+        if (m.anim_tick_id != 0u) {
+          gtk_widget_remove_tick_callback(pop, m.anim_tick_id);
+          m.anim_tick_id = 0u;
+        }
+        g_object_remove_weak_pointer(G_OBJECT(pop), reinterpret_cast<gpointer*>(&m.popover));
+        gtk_popover_popdown(GTK_POPOVER(pop));
+        gtk_popover_set_child(GTK_POPOVER(pop), nullptr);
+        gtk_widget_unparent(pop);
+        m.popover = nullptr;
+      }
+      GtkWidget* orig_parent = m.orig_parent;
+      if (orig_parent != nullptr) {
+        g_object_remove_weak_pointer(G_OBJECT(orig_parent), reinterpret_cast<gpointer*>(&m.orig_parent));
+      }
+      if (w != nullptr) {
+        gtk_widget_set_size_request(w, m.orig_req_w, m.orig_req_h);
+        gtk_widget_set_opacity(w, m.orig_opacity);
+        gtk_widget_set_can_target(w, m.orig_can_target ? TRUE : FALSE);
+        gtk_widget_set_visible(w, m.orig_visible ? TRUE : FALSE);
+        if (orig_parent != nullptr && gtk_widget_get_parent(w) == nullptr) {
+          if (m.orig_in_fixed && GTK_IS_FIXED(orig_parent)) {
+            gtk_fixed_put(GTK_FIXED(orig_parent), w, m.orig_x, m.orig_y);
+          } else if (GTK_IS_BOX(orig_parent)) {
+            gtk_box_append(GTK_BOX(orig_parent), w);
+          } else {
+            gtk_widget_set_parent(w, orig_parent);
+          }
+        }
+        g_object_unref(w);
+      }
+    }
+    e.active_accessories.clear();
+  }
+
+  static void present_accessories(Entry& e, double menu_x, double menu_y) {
+    dismiss_accessories(e);
+    if (e.host == nullptr || e.widget == nullptr || e.state.spec.accessories.empty()) return;
+
+    std::vector<MenuAccessory> valid;
+    std::vector<GtkWidget*> widgets;
+    std::vector<AccessorySize> sizes;
+    std::unordered_set<GtkWidget*> seen;
+    for (const auto& acc : e.state.spec.accessories) {
+      GtkWidget* w = e.host->widget_for_node_id(acc.node_id);
+      if (w == nullptr || w == e.widget || gtk_widget_is_ancestor(e.widget, w) || !seen.insert(w).second) {
+        continue;
+      }
+      int nat_w = gtk_widget_get_width(w);
+      int nat_h = gtk_widget_get_height(w);
+      if (nat_w <= 0 || nat_h <= 0) {
+        int mw = 0, nw = 0, mh = 0, nh = 0;
+        gtk_widget_measure(w, GTK_ORIENTATION_HORIZONTAL, -1, &mw, &nw, nullptr, nullptr);
+        gtk_widget_measure(w, GTK_ORIENTATION_VERTICAL, -1, &mh, &nh, nullptr, nullptr);
+        nat_w = nw > 0 ? nw : mw;
+        nat_h = nh > 0 ? nh : mh;
+      }
+      valid.push_back(acc);
+      widgets.push_back(w);
+      sizes.push_back(AccessorySize{static_cast<float>(nat_w), static_cast<float>(nat_h)});
+    }
+    if (valid.empty()) return;
+
+    const float anchor_w = static_cast<float>(std::max(1, gtk_widget_get_width(e.widget)));
+    const float anchor_h = static_cast<float>(std::max(1, gtk_widget_get_height(e.widget)));
+    const AccessoryRect preview_rect{0.0f, 0.0f, anchor_w, anchor_h};
+    const float menu_w = nv::context_menu::policy_min_width_px();
+    const float menu_h = nv::context_menu::estimate_menu_height_px(e.state.spec.items, e.state.spec.title);
+    const AccessoryRect menu_rect{static_cast<float>(menu_x), static_cast<float>(menu_y), menu_w, menu_h};
+
+    AccessoryRect viewport{};
+    if (GtkWidget* root_w = e.host->host_widget()) {
+      const int rw = gtk_widget_get_width(root_w);
+      const int rh = gtk_widget_get_height(root_w);
+      if (rw > 0 && rh > 0) {
+        const graphene_point_t zero = GRAPHENE_POINT_INIT(0.0f, 0.0f);
+        graphene_point_t pt{};
+        if (gtk_widget_compute_point(root_w, e.widget, &zero, &pt)) {
+          viewport = AccessoryRect{pt.x, pt.y, static_cast<float>(rw), static_cast<float>(rh)};
+        }
+      }
+    }
+
+    const auto rects = nv::context_menu::compute_accessory_rects(
+        valid, sizes, preview_rect, menu_rect, viewport, nv::context_menu::policy_viewport_margin_px(), e.state.rtl);
+
+    for (size_t i = 0u; i < valid.size(); ++i) {
+      const auto& acc = valid[i];
+      GtkWidget* w = widgets[i];
+      const auto& r = rects[i];
+
+      auto m = std::make_unique<MountedAccessory>();
+      m->widget = w;
+      m->orig_parent = gtk_widget_get_parent(w);
+      m->orig_opacity = gtk_widget_get_opacity(w);
+      gtk_widget_get_size_request(w, &m->orig_req_w, &m->orig_req_h);
+      m->orig_can_target = gtk_widget_get_can_target(w) != FALSE;
+      m->orig_visible = gtk_widget_get_visible(w) != FALSE;
+      if (m->orig_parent != nullptr && GTK_IS_FIXED(m->orig_parent)) {
+        m->orig_in_fixed = true;
+        gtk_fixed_get_child_position(GTK_FIXED(m->orig_parent), w, &m->orig_x, &m->orig_y);
+      }
+
+      g_object_ref(w);
+      if (m->orig_parent != nullptr) {
+        if (m->orig_in_fixed) {
+          gtk_fixed_remove(GTK_FIXED(m->orig_parent), w);
+        } else if (GTK_IS_BOX(m->orig_parent)) {
+          gtk_box_remove(GTK_BOX(m->orig_parent), w);
+        } else {
+          gtk_widget_unparent(w);
+        }
+      }
+      gtk_widget_set_opacity(w, 1.0);
+      gtk_widget_set_can_target(w, acc.interactive ? TRUE : FALSE);
+      gtk_widget_set_visible(w, TRUE);
+
+      const int pw = std::max(1, static_cast<int>(std::lround(r.width)));
+      const int ph = std::max(1, static_cast<int>(std::lround(r.height)));
+      const bool stretched = acc.alignment == AccessoryAlignment::StretchTarget ||
+                             acc.alignment == AccessoryAlignment::StretchScreen;
+      if (stretched) {
+        gtk_widget_set_size_request(w, pw, ph);
+      }
+
+      GtkWidget* pop = gtk_popover_new();
+      gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
+      gtk_popover_set_autohide(GTK_POPOVER(pop), FALSE);
+      gtk_widget_set_can_target(pop, acc.interactive ? TRUE : FALSE);
+      if (stretched) {
+        gtk_widget_set_size_request(pop, pw, ph);
+      }
+      gtk_popover_set_child(GTK_POPOVER(pop), w);
+      g_object_unref(w);
+      gtk_widget_set_parent(pop, e.widget);
+
+      GdkRectangle pt{static_cast<int>(std::lround(r.x)), static_cast<int>(std::lround(r.y)), pw, 1};
+      gtk_popover_set_pointing_to(GTK_POPOVER(pop), &pt);
+      gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_BOTTOM);
+
+      if (acc.transition == AccessoryTransition::None) {
+        gtk_widget_set_opacity(pop, 1.0);
+        gtk_popover_popup(GTK_POPOVER(pop));
+      } else {
+        const AccessoryRect& target_rect =
+            (acc.location == nv::context_menu::AccessoryLocation::Preview && !preview_rect.empty()) ? preview_rect
+                                                                                                    : menu_rect;
+        const AccessoryEdge edge = nv::context_menu::resolve_accessory_edge(
+            acc.edge, target_rect, viewport, nv::context_menu::policy_viewport_margin_px());
+        auto* anim = new PopoverAnimState{};
+        const uint32_t clamped_delay = std::min<uint32_t>(acc.transition_delay_ms, nv::context_menu::kMaxTransitionDelayMs);
+        anim->delay_us = static_cast<gint64>(clamped_delay) * 1000;
+        anim->duration_us = (acc.transition == AccessoryTransition::Fade) ? 180000 : 200000;
+        if (acc.transition == AccessoryTransition::Slide) {
+          if (edge == AccessoryEdge::Bottom) anim->slide_dy = -10;
+          else if (edge == AccessoryEdge::Leading) anim->slide_dx = e.state.rtl ? -10 : 10;
+          else if (edge == AccessoryEdge::Trailing) anim->slide_dx = e.state.rtl ? 10 : -10;
+          else anim->slide_dy = 10;
+        } else if (acc.transition == AccessoryTransition::FadeScale) {
+          anim->slide_dy = 4;
+        }
+        gtk_widget_set_opacity(pop, 0.0);
+        if (anim->slide_dx != 0 || anim->slide_dy != 0) {
+          gtk_popover_set_offset(GTK_POPOVER(pop), anim->slide_dx, anim->slide_dy);
+        }
+        gtk_popover_popup(GTK_POPOVER(pop));
+        m->anim_tick_id = gtk_widget_add_tick_callback(pop, &on_popover_anim_tick, anim, &destroy_popover_anim);
+      }
+
+      m->popover = pop;
+      g_object_add_weak_pointer(G_OBJECT(m->popover), reinterpret_cast<gpointer*>(&m->popover));
+      g_object_add_weak_pointer(G_OBJECT(m->widget), reinterpret_cast<gpointer*>(&m->widget));
+      if (m->orig_parent != nullptr) {
+        g_object_add_weak_pointer(G_OBJECT(m->orig_parent), reinterpret_cast<gpointer*>(&m->orig_parent));
+      }
+      e.active_accessories.push_back(std::move(m));
+    }
   }
 
   static void on_action_activate(GSimpleAction* action, GVariant*, gpointer data) {
@@ -220,12 +471,29 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
           flush_section();
           GMenu* sec = g_menu_new();
           append_items_to_gmenu(e, sec, it.children, emit_deferred, depth + 1u, visited, action_seq);
-          g_menu_append_section(target, it.title.empty() ? nullptr : it.title.c_str(), G_MENU_MODEL(sec));
+          if (it.preferred_element_size == MenuElementSize::Small) {
+            GMenuItem* sec_item =
+                g_menu_item_new_section(it.title.empty() ? nullptr : it.title.c_str(), G_MENU_MODEL(sec));
+            g_menu_item_set_attribute(sec_item, "display-hint", "s", "horizontal-buttons");
+            g_menu_append_item(target, sec_item);
+            g_object_unref(sec_item);
+          } else {
+            g_menu_append_section(target, it.title.empty() ? nullptr : it.title.c_str(), G_MENU_MODEL(sec));
+          }
           g_object_unref(sec);
         } else {
           GMenu* sub = g_menu_new();
           append_items_to_gmenu(e, sub, it.children, emit_deferred, depth + 1u, visited, action_seq);
-          g_menu_append_submenu(current_section, it.title.c_str(), G_MENU_MODEL(sub));
+          if (!it.icon.empty()) {
+            GMenuItem* sub_item = g_menu_item_new_submenu(it.title.c_str(), G_MENU_MODEL(sub));
+            GIcon* gicon = g_themed_icon_new(it.icon.c_str());
+            g_menu_item_set_icon(sub_item, gicon);
+            g_object_unref(gicon);
+            g_menu_append_item(current_section, sub_item);
+            g_object_unref(sub_item);
+          } else {
+            g_menu_append_submenu(current_section, it.title.c_str(), G_MENU_MODEL(sub));
+          }
           g_object_unref(sub);
         }
       }
@@ -246,13 +514,15 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
     GMenu* root = g_menu_new();
     std::unordered_set<uint32_t> visited;
     uint32_t action_seq = 0u;
+    // A copy: the app may answer a deferred request synchronously, replacing the spec being read.
+    const std::vector<MenuItem> items = e.state.spec.items;
     if (!e.state.spec.title.empty()) {
       GMenu* titled = g_menu_new();
-      append_items_to_gmenu(e, titled, e.state.spec.items, emit_deferred, 0u, visited, action_seq);
+      append_items_to_gmenu(e, titled, items, emit_deferred, 0u, visited, action_seq);
       g_menu_append_section(root, e.state.spec.title.c_str(), G_MENU_MODEL(titled));
       g_object_unref(titled);
     } else {
-      append_items_to_gmenu(e, root, e.state.spec.items, emit_deferred, 0u, visited, action_seq);
+      append_items_to_gmenu(e, root, items, emit_deferred, 0u, visited, action_seq);
     }
     if (e.popover == nullptr) {
       e.popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(root));
@@ -274,6 +544,7 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
     gtk_popover_set_pointing_to(GTK_POPOVER(e.popover), &rect);
     e.popover_open = true;
     gtk_popover_popup(GTK_POPOVER(e.popover));
+    present_accessories(e, x, y);
     dispatch_event(e, NV_CONTEXT_MENU_EVENT_DID_OPEN);
   }
 
@@ -304,6 +575,7 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
     auto* e = static_cast<Entry*>(data);
     if (e == nullptr || !e->alive || !e->alive->load(std::memory_order_acquire) || !e->popover_open) return;
     e->popover_open = false;
+    dismiss_accessories(*e);
     dispatch_event(*e, NV_CONTEXT_MENU_EVENT_WILL_CLOSE);
     dispatch_event(*e, NV_CONTEXT_MENU_EVENT_DID_CLOSE);
   }
@@ -311,6 +583,7 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
   static void disconnect_entry(Entry& e) noexcept {
     e.owner = nullptr;
     e.host = nullptr;
+    dismiss_accessories(e);
     if (e.click_gesture != nullptr && e.click_handler != 0u) {
       g_signal_handler_disconnect(e.click_gesture, e.click_handler);
       e.click_handler = 0u;

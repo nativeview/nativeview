@@ -2,6 +2,7 @@
 //! `nv dev --web`, with lock-free sibling staging, atomic directory publish, reusable
 //! toolchain validation, and `nativeview-web-pack` release optimization.
 
+mod fallback;
 mod pack;
 
 use std::fs;
@@ -11,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_cli::manifest::{
     inject_apple_smart_app_banner_html, inject_web_manifest_link, inject_web_splash_html,
-    ManifestAppInfo, NvManifest, SplashSection, WebSection,
+    ManifestAppInfo, NvManifest, SplashSection, WebEngine, WebSection,
 };
 
 use super::artwork::{Artwork, Image};
@@ -276,11 +277,13 @@ pub(super) fn emit_web_info(log_sink: Option<&LogLineSink>, line: &str) {
 /// the glue (`nativeview_web_pack::bindgen`), runs `nativeview-web-pack` (release: full flatten/minify/wasm-opt/hashing/
 /// precompress/manifest/preload; debug: fast snippet flatten only), and populates unique sibling
 /// staging directories under `out_dir` without touching any existing live `pwa/` or `extension/`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn stage_web_app_with_toolchain_logged(
     app: &AppContext,
     manifest: &NvManifest,
     out_dir: &Path,
     profile: BuildProfile,
+    web_engine: WebEngine,
     extra_features: &[String],
     _prepared: &WebShellToolchain,
     log_sink: Option<&LogLineSink>,
@@ -292,13 +295,6 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
             app.manifest_path.display()
         ));
     }
-
-    emit_web_info(
-        log_sink,
-        &format!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name),
-    );
-    let wasm_path =
-        build_artifact_with_log_sink(&app_wasm_spec(app, profile, extra_features), log_sink)?;
 
     fs::create_dir_all(out_dir)
         .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
@@ -314,39 +310,53 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     let pwa_guard = TempDirGuard(Some(pwa_stage_path));
 
     let is_release = profile != BuildProfile::Debug;
-    let raw_bindgen_guard = if is_release {
-        let raw_dir = out_dir.join(format!(".bindgen.staging-{pid}-{seq}"));
-        if raw_dir.exists() {
-            fs::remove_dir_all(&raw_dir)
-                .map_err(|e| format!("failed to clean '{}': {e}", raw_dir.display()))?;
-        }
-        fs::create_dir_all(&raw_dir)
-            .map_err(|e| format!("failed to create '{}': {e}", raw_dir.display()))?;
-        Some(TempDirGuard(Some(raw_dir)))
-    } else {
-        fs::create_dir_all(pwa_guard.path().join("pkg"))
-            .map_err(|e| format!("failed to create '{}': {e}", pwa_guard.path().join("pkg").display()))?;
-        None
-    };
+    let mut raw_bindgen_guard = None;
+    let mut bindings_opt = None;
+    let mut bindgen_target_opt = None;
+    if web_engine != WebEngine::Js {
+        emit_web_info(
+            log_sink,
+            &format!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name),
+        );
+        let wasm_path =
+            build_artifact_with_log_sink(&app_wasm_spec(app, profile, extra_features), log_sink)?;
 
-    emit_web_info(log_sink, "==> Generating JS/WASM bindings...");
-    let bindgen_out = raw_bindgen_guard
-        .as_ref()
-        .map(TempDirGuard::path)
-        .unwrap_or_else(|| pwa_guard.path());
-    let bindgen_target = if is_release {
-        bindgen_out.to_path_buf()
-    } else {
-        bindgen_out.join("pkg")
-    };
-    let bindings = nativeview_web_pack::bindgen::bindgen_web(
-        &wasm_path,
-        &bindgen_target,
-        &nativeview_web_pack::bindgen::BindgenOptions {
-            remove_producers_section: is_release,
-            ..Default::default()
-        },
-    )?;
+        raw_bindgen_guard = if is_release {
+            let raw_dir = out_dir.join(format!(".bindgen.staging-{pid}-{seq}"));
+            if raw_dir.exists() {
+                fs::remove_dir_all(&raw_dir)
+                    .map_err(|e| format!("failed to clean '{}': {e}", raw_dir.display()))?;
+            }
+            fs::create_dir_all(&raw_dir)
+                .map_err(|e| format!("failed to create '{}': {e}", raw_dir.display()))?;
+            Some(TempDirGuard(Some(raw_dir)))
+        } else {
+            fs::create_dir_all(pwa_guard.path().join("pkg"))
+                .map_err(|e| format!("failed to create '{}': {e}", pwa_guard.path().join("pkg").display()))?;
+            None
+        };
+
+        emit_web_info(log_sink, "==> Generating JS/WASM bindings...");
+        let bindgen_out = raw_bindgen_guard
+            .as_ref()
+            .map(TempDirGuard::path)
+            .unwrap_or_else(|| pwa_guard.path());
+        let bindgen_target = if is_release {
+            bindgen_out.to_path_buf()
+        } else {
+            bindgen_out.join("pkg")
+        };
+        let bindings = nativeview_web_pack::bindgen::bindgen_web(
+            &wasm_path,
+            &bindgen_target,
+            &nativeview_web_pack::bindgen::BindgenOptions {
+                remove_producers_section: is_release,
+                ..Default::default()
+            },
+        )?;
+        bindgen_target_opt = Some(bindgen_target);
+        bindings_opt = Some(bindings);
+    }
 
     let web_src = app.manifest_dir.join(&manifest.web.root);
     copy_file_ensuring_parent(
@@ -373,19 +383,64 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     }
     stage_web_associations(pwa_guard.path(), &manifest.web.index, manifest, &info)?;
 
-    let release_manifest = if is_release {
-        let state_root = app.workspace_root.join("target");
-        Some(pack::pack_release_web_pwa(
-            &bindings,
+    let state_root = app.workspace_root.join("target");
+    let release_manifest = if web_engine == WebEngine::Js {
+        Some(fallback::pack_js_only_web_pwa(
+            app,
+            pwa_guard.path(),
+            &manifest.web,
+            profile,
+            extra_features,
+            Some(&state_root),
+            log_sink,
+        )?)
+    } else if is_release {
+        let bindings = bindings_opt.as_ref().ok_or_else(|| "missing web bindings".to_owned())?;
+        let mut packed_manifest = pack::pack_release_web_pwa(
+            bindings,
             pwa_guard.path(),
             &app.lib_name,
             &manifest.web,
             &[web_src.as_path(), app.manifest_dir.as_path()],
             Some(&state_root),
             log_sink,
-        )?)
+            web_engine == WebEngine::Wasm,
+        )?;
+        if web_engine == WebEngine::Dual {
+            let split_prefix = (!packed_manifest.wasm_chunks.is_empty())
+                .then_some(nativeview_web_pack::wasm_split::SPLIT_SYMBOL_PREFIX);
+            let fb = fallback::build_js_fallback_for_app(
+                app,
+                pwa_guard.path(),
+                profile,
+                extra_features,
+                true,
+                true,
+                split_prefix,
+                Some(&state_root),
+                log_sink,
+            )?;
+            packed_manifest = fallback::attach_dual_boot_to_release_manifest(
+                packed_manifest,
+                pwa_guard.path(),
+                &app.lib_name,
+                &manifest.web,
+                fb,
+            )?;
+        }
+        Some(packed_manifest)
     } else {
-        pack::flatten_dev_web_pkg(&bindings)?;
+        let bindings = bindings_opt.as_ref().ok_or_else(|| "missing web bindings".to_owned())?;
+        pack::flatten_dev_web_pkg(bindings)?;
+        if web_engine == WebEngine::Dual {
+            fallback::attach_dev_dual_boot(
+                app,
+                pwa_guard.path(),
+                &manifest.web,
+                extra_features,
+                log_sink,
+            )?;
+        }
         None
     };
 
@@ -421,8 +476,8 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
                 &app.lib_name,
                 ext,
             )?;
-        } else {
-            copy_dir_contents(&bindgen_target, &guard.path().join("pkg"))?;
+        } else if let Some(ref bindgen_target) = bindgen_target_opt {
+            copy_dir_contents(bindgen_target, &guard.path().join("pkg"))?;
         }
         Some(guard)
     } else {
@@ -507,6 +562,7 @@ pub(crate) fn build_web_app(
     manifest: &NvManifest,
     out_dir: &Path,
     profile: BuildProfile,
+    web_engine: WebEngine,
     extra_features: &[String],
 ) -> Result<BuiltWebBundle, String> {
     if !app.has_web_feature {
@@ -522,6 +578,7 @@ pub(crate) fn build_web_app(
         manifest,
         out_dir,
         profile,
+        web_engine,
         extra_features,
         &toolchain,
         None,
@@ -553,85 +610,4 @@ pub(crate) fn serve_web_bundle(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stages_well_known_associations_and_smart_app_banner() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let index_path = tmp.path().join("index.html");
-        fs::write(
-            &index_path,
-            "<!doctype html>\n<html>\n<head>\n<title>Demo</title>\n</head>\n<body></body>\n</html>\n",
-        )
-        .expect("write index.html");
-
-        let manifest = NvManifest::parse_toml(
-            r#"
-[app]
-name = "Demo App"
-id = "com.example.demo"
-
-[apple]
-team_id = "Y4P7CCCTTK"
-app_store_id = "6740012345"
-associated_domains = ["applinks:example.com"]
-
-[apple.app_clip]
-associated_domains = ["appclips:example.com"]
-
-[android]
-sha256_cert_fingerprints = ["aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99"]
-
-[[android.app_links]]
-host = "example.com"
-"#,
-        )
-        .expect("valid manifest");
-        let info = ManifestAppInfo::new("demo", "0.1.0", "demo");
-
-        stage_web_associations(tmp.path(), "index.html", &manifest, &info)
-            .expect("stage associations");
-
-        // Verify .well-known/apple-app-site-association
-        let aasa_raw = fs::read_to_string(tmp.path().join(".well-known/apple-app-site-association"))
-            .expect("read aasa");
-        let aasa: serde_json::Value = serde_json::from_str(&aasa_raw).expect("valid aasa json");
-        assert_eq!(
-            aasa["applinks"]["details"][0]["appIDs"][0].as_str(),
-            Some("Y4P7CCCTTK.com.example.demo")
-        );
-        assert_eq!(
-            aasa["appclips"]["apps"][0].as_str(),
-            Some("Y4P7CCCTTK.com.example.demo.Clip")
-        );
-
-        // Verify .well-known/assetlinks.json
-        let al_raw = fs::read_to_string(tmp.path().join(".well-known/assetlinks.json"))
-            .expect("read assetlinks");
-        let al: serde_json::Value = serde_json::from_str(&al_raw).expect("valid assetlinks json");
-        assert_eq!(
-            al[0]["relation"][0].as_str(),
-            Some("delegate_permission/common.handle_all_urls")
-        );
-        assert_eq!(al[0]["target"]["namespace"].as_str(), Some("android_app"));
-        assert_eq!(al[0]["target"]["package_name"].as_str(), Some("com.example.demo"));
-        assert_eq!(
-            al[0]["target"]["sha256_cert_fingerprints"][0].as_str(),
-            Some("AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99")
-        );
-
-        // Verify Smart App Banner injected into index.html
-        let html = fs::read_to_string(&index_path).expect("read index.html");
-        let expected_meta = "<meta name=\"apple-itunes-app\" content=\"app-id=6740012345, app-clip-bundle-id=com.example.demo.Clip, app-clip-display=card\">";
-        assert!(html.contains(expected_meta), "missing banner meta in:\n{html}");
-        assert!(html.find(expected_meta).expect("banner") < html.find("</head>").expect("head"));
-
-        // Verify idempotency on re-staging
-        stage_web_associations(tmp.path(), "index.html", &manifest, &info)
-            .expect("re-stage associations");
-        let html_again = fs::read_to_string(&index_path).expect("read index.html again");
-        assert_eq!(html_again, html);
-        assert_eq!(html_again.matches("apple-itunes-app").count(), 1);
-    }
-}
+mod tests;

@@ -363,7 +363,7 @@ pub fn InfiniteCanvas<K: Clone + Eq + Hash + 'static>(
                 let b = bounds_memo.get().unwrap_or_default();
                 CanvasItem::new(key, b)
             });
-            let body = render_item.call(initial_item);
+            let body = render_item.render(initial_item);
 
             Node::new()
                 .style(move || {

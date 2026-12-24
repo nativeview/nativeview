@@ -11,10 +11,12 @@
 //! - `chains`: hover / active / drag-over chain transitions and their dirty sets.
 //! - `focus`: focus and modality.
 //! - [`pointers`]: the fixed-capacity [`PointerTable`].
+//! - `scrubber`: the hold → drag → release state machine ([`TouchScrubber`]).
 
 mod chains;
 mod focus;
 pub mod pointers;
+mod scrubber;
 
 use nativeview_abi::hash::HashSet;
 use nativeview_abi::{NodeId, TimestampUs};
@@ -23,10 +25,12 @@ use nativeview_tables::interaction::{resolve_focus_visible, FocusModality, Inter
 use crate::focus::FocusAnchor;
 
 pub use chains::PointerEnd;
+pub use nativeview_abi::ScrubTarget;
 pub use pointers::{
     button_bit, CaptureError, CaptureTransition, PointerCaptureRequest, PointerCaptureRequests,
     PointerKey, PointerType, PointerOverflow, PointerSlot, PointerTable, MAX_ACTIVE_POINTERS,
 };
+pub use scrubber::{ScrubHaptic, ScrubStep, TouchScrubber};
 
 const MAX_CHAIN_DEPTH: usize = 256;
 
@@ -56,6 +60,8 @@ pub struct InteractionTracker {
     drag_over_chain: Vec<NodeId>,
     /// Active pointers and their capture.
     pointers: PointerTable,
+    /// The press-drag-release scrub; while it highlights a node it owns `active_chain`.
+    scrub: TouchScrubber<ScrubTarget>,
     /// Consecutive primary-press click-count state (drives `Press.click_count()` & text-input multi-click).
     click: ClickTracker,
     /// Leaf-to-root `:focus-within` ancestor chain (`[focused, parent, ..., root]`).
@@ -327,6 +333,11 @@ impl InteractionTracker {
             self.push_candidates_of(|t| &t.focus_chain);
         }
         if disabled {
+            if self.active_chain.contains(&id) {
+                self.push_candidates_of(|t| &t.active_chain);
+                self.push_candidates_of(|t| &t.hovered_chain);
+                let _ = self.drop_scrub_node_if(|_| true);
+            }
             self.disabled.insert(id);
             self.active_chain.retain(|&n| n != id);
             self.drag_over_chain.retain(|&n| n != id);
@@ -346,7 +357,7 @@ impl InteractionTracker {
     /// both `focused` and the entire `focus_chain` so surviving ancestors never keep stale
     /// `:focus-within`.
     pub fn prune_disconnected(&mut self, mut keep: impl FnMut(NodeId) -> bool) -> bool {
-        let mut changed = false;
+        let mut changed = self.drop_scrub_node_if(|n| !keep(n));
         if self.focused.is_some_and(|f| !keep(f)) {
             self.focused = None;
             if !self.focus_chain.is_empty() {
@@ -376,6 +387,11 @@ impl InteractionTracker {
         if self.focused == Some(id) || focus_pos.is_some() {
             self.push_candidates_of(|t| &t.focus_chain);
         }
+        if self.active_chain.contains(&id) {
+            self.push_candidates_of(|t| &t.active_chain);
+            self.push_candidates_of(|t| &t.hovered_chain);
+            let _ = self.drop_scrub_node_if(|_| true);
+        }
         self.hovered_chain.retain(|&n| n != id);
         self.active_chain.retain(|&n| n != id);
         self.drag_over_chain.retain(|&n| n != id);
@@ -397,6 +413,7 @@ impl InteractionTracker {
         self.active_key = None;
         self.drag_over_chain.clear();
         self.pointers.clear();
+        let _ = self.scrub.reset();
         self.focus_chain.clear();
         self.focused = None;
         self.focus_modality = FocusModality::Pointer;

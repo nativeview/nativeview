@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
@@ -123,6 +124,26 @@ void runCoreResources(Check c) {
     c.eq(g.ry, 50.0, 'radial ry');
   }
 
+  final conic = NvBackgroundFillView.tryDecode(encodeConicBackgroundFill(0.25, 0.75, math.pi / 2, const [
+    (0.0, 0xFF0000FF),
+    (1.0, 0xFFFF0000),
+  ]));
+  c.that(conic != null && conic.kind == NvBackgroundFillKind.conic, 'background_fill conic decodes');
+  if (conic != null) {
+    final g = conic.conicGeometry(10, 20, 200, 100);
+    c.eq(g.cx, 60.0, 'conic cx');
+    c.eq(g.cy, 95.0, 'conic cy');
+    c.that((g.startAngleRad - math.pi / 2).abs() < 1e-5, 'conic startAngleRad');
+  }
+  c.that(
+    NvBackgroundFillView.tryDecode(encodeConicBackgroundFill(0.5, 0.5, 0.0, const [(0.0, 0xFFFFFFFF)])) == null,
+    'conic rejects < 2 stops',
+  );
+  c.that(
+    NvBackgroundFillView.tryDecode(encodeConicBackgroundFill(0.5, 0.5, 0.0, const [(0.8, 0xFF0000FF), (0.2, 0xFFFF0000)])) == null,
+    'conic rejects unsorted stops',
+  );
+
   // Malformed background_fill payloads rejected.
   final badTag = Uint8List(8);
   ByteData.sublistView(badTag).setUint32(0, 99, Endian.little);
@@ -227,4 +248,29 @@ void runCoreResources(Check c) {
     ..setUint32(4, 0x77676874, Endian.little)
     ..setFloat32(8, double.nan, Endian.little);
   c.that(NvFontSettingsView.tryDecode(nanFv) == null, 'font_variations rejects NaN value');
+
+  // TextRes (`nv.res.text`) round-trip, zero-copy view, and strict validation.
+  for (final s in const ['', 'a', 'ab', 'abc', 'abcd', 'JetBrains Mono, monospace', '日本語🚀']) {
+    final enc = encodeTextRes(s);
+    c.eq(enc.length & 3, 0, 'text_res 4-byte aligned');
+    final slice = tryDecodeTextResBytes(enc);
+    c.that(slice != null && slice.offsetInBytes == enc.offsetInBytes + 4, 'text_res zero-copy slice offset');
+    c.eq(tryDecodeTextRes(enc), s, 'text_res round-trip');
+    if (slice != null && slice.isNotEmpty) {
+      final orig = enc[4];
+      enc[4] = orig ^ 1;
+      c.eq(slice[0], enc[4], 'text_res slice aliases input bytes zero-copy');
+      enc[4] = orig;
+    }
+  }
+  c.that(tryDecodeTextRes(Uint8List(0)) == null, 'text_res rejects empty');
+  c.that(tryDecodeTextRes(Uint8List.fromList([1, 0, 0, 0, 0x61])) == null, 'text_res rejects unaligned');
+  c.that(tryDecodeTextRes(Uint8List.fromList([8, 0, 0, 0, 0x61, 0x62, 0x63, 0x64])) == null, 'text_res rejects lying length');
+  c.that(tryDecodeTextRes(Uint8List.fromList([0, 0, 0, 0, 0, 0, 0, 0])) == null, 'text_res rejects trailing word');
+  c.that(tryDecodeTextRes(Uint8List.fromList([1, 0, 0, 0, 0x61, 0xFF, 0, 0])) == null, 'text_res rejects nonzero pad');
+  c.that(tryDecodeTextRes(Uint8List.fromList([1, 0, 0, 0, 0x80, 0, 0, 0])) == null, 'text_res rejects invalid utf8');
+  c.that(tryDecodeTextRes(Uint8List.fromList([2, 0, 0, 0, 0xC0, 0xAF, 0, 0])) == null, 'text_res rejects overlong utf8');
+  final hugeText = Uint8List(4 + nvResTextMaxBytes + 4);
+  ByteData.sublistView(hugeText, 0, 4).setUint32(0, nvResTextMaxBytes + 1, Endian.little);
+  c.that(tryDecodeTextRes(hugeText) == null, 'text_res rejects oversized');
 }

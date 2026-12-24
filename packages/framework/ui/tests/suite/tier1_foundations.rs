@@ -11,11 +11,13 @@ use crate::common;
 
 use std::cell::{Cell, RefCell};
 
+use nativeview_abi::ColorRgba;
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::Viewport;
 use nativeview_interop::traits::reactive::ReactiveTraitStore;
 use nativeview_interop::traits::{SafeAreaInsets, TraitStore};
 use nativeview_reactive::{LocalSignal, Signal};
+use nativeview_store::Rgba;
 use nativeview_text_input::TextInput as TextInputTable;
 use nativeview_text_input_web::{InputSyncTracker, TextInputWebSystem};
 use nativeview_ui::prelude::*;
@@ -543,4 +545,39 @@ fn keyboard_insets_and_avoiding_view_handle_visual_viewport_and_zero_double_padd
     assert_eq!(h.text_of("kb-readout"), "false:0:false:34");
     assert_eq!(h.padding(h.find("composer")).bottom, 34.0);
     assert_eq!(UNRELATED_RENDERS.with(Cell::get), 1);
+}
+
+const PLACEHOLDER_TINT: ColorRgba = ColorRgba::rgba(0x11, 0x22, 0x33, 0x80);
+
+#[component]
+fn PlaceholderColorApp() -> impl View {
+    let tinting = Signal::new(true);
+    let toggle = Node::new()
+        .test_id("toggle-tint")
+        .on_press(move |_| tinting.update(|t| *t = !*t))
+        .child(Text("Toggle"));
+    view! {
+        Col {
+            {toggle}
+            NativeTextInput(
+                test_id: "tinted",
+                placeholder: "Search",
+                placeholder_color: move || tinting.get().then_some(PLACEHOLDER_TINT),
+            )
+            NativeTextInput(test_id: "plain", placeholder: "Search")
+        }
+    }
+}
+
+#[test]
+fn native_text_input_writes_and_clears_placeholder_color() {
+    let mut h = dual_harness(|| PlaceholderColorApp::builder().build());
+    let color = |h: &UiHarness, tid: &str| {
+        let id = h.find(tid);
+        h.surface.store().try_row::<TextInputTable>(id).expect("row").placeholder_color()
+    };
+    assert_eq!(color(&h, "tinted"), Some(Rgba::from(PLACEHOLDER_TINT)));
+    assert_eq!(color(&h, "plain"), None, "unset keeps the platform's placeholder color");
+    h.press("toggle-tint");
+    assert_eq!(color(&h, "tinted"), None);
 }

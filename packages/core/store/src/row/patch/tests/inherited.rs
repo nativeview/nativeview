@@ -557,3 +557,132 @@ fn apply_row_patch_inherited_packed_sibling_and_partial_mask_reject_forged_expli
     assert_eq!(row_after.weight(), 300);
     assert_eq!(row_after.opt_tint(), Some(Rgba::WHITE));
 }
+
+#[test]
+fn semantic_color_word0_forged_and_none_palette_do_not_corrupt_inherited_explicit_bits() {
+    use crate::table::NvTable;
+    use crate::tokens::{SemanticColorSlot, SEMANTIC_COLOR_COUNT};
+    use nativeview_abi::table::MAX_TABLE_WORDS;
+    use nativeview_abi::ColorRgba;
+
+    let mut palette = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
+    palette[0] = ColorRgba::rgb(0xFF, 0xFF, 0xFF); // 0xFFFF_FFFF would forge all 32 explicit bits!
+    palette[1] = ColorRgba::rgb(0x11, 0x22, 0x33);
+
+    let slot0 = SemanticColorSlot::role(0);
+    let slot1 = SemanticColorSlot::role(1);
+
+    let build_wire_patch = |ops: &[(u8, u16, u32, u32)]| -> Vec<u32> {
+        let mut sorted = ops.to_vec();
+        sorted.sort_by_key(|o| o.0);
+        let mut w = vec![1u32, PatchTypo::KEY.lo(), PatchTypo::KEY.hi(), sorted.len() as u32];
+        for (word, flags, clear_mask, set_bits) in sorted {
+            w.push(u32::from(word) | (u32::from(flags) << 16));
+            w.push(clear_mask);
+            w.push(set_bits);
+        }
+        w
+    };
+
+    // 1. Hostile wire patch targeting word 0 of inherited `PatchTypo` with `WORD_OP_SEMANTIC_COLOR`
+    //    plus a valid scalar op on `font_size`:
+    //    - In `apply_table_with_palette`: MUST skip word 0 (never overwrite `out[0]` with Rgba bits!).
+    //    - In `TxCore::apply_row_patch`: MUST preserve child's pre-existing explicit bits on word 0!
+    let forged_w0_words = build_wire_patch(&[
+        (0, crate::WORD_OP_SEMANTIC_COLOR, u32::MAX, u32::from(slot0.raw())),
+        (PatchTypo::FONT_SIZE.word, crate::WORD_OP_SCALAR, u32::MAX, 24.0f32.to_bits()),
+    ]);
+    let forged_view = RowPatchView::from_words(&forged_w0_words).expect("wire-valid patch");
+
+    let n = PatchTypo::DESC.words();
+    let mut row = [0u32; MAX_TABLE_WORDS];
+    let mut mask = [0u32; MAX_TABLE_WORDS];
+    row[..n].copy_from_slice(PatchTypo::DESC.defaults);
+    let init_explicit = 1u32 << PatchTypo::COLOR.explicit_bit;
+    row[0] = init_explicit;
+    assert!(forged_view.apply_table_with_mask_and_palette::<PatchTypo>(
+        Some(&palette),
+        &mut row[..n],
+        &mut mask[..n],
+    ));
+    assert_eq!(
+        row[0], init_explicit,
+        "SemanticColor op at word 0 of inherited table must NEVER forge/clobber explicit bits"
+    );
+    assert_eq!(mask[0], 0, "skipped word-0 SemanticColor op must not mark word 0 written");
+    assert_eq!(PatchTypo::FONT_SIZE.get(&row[..n]), 24.0);
+
+    // Same hostile patch through `TxCore::apply_row_patch` on a child with pre-existing explicit color:
+    let mut store = NodeStore::new();
+    let child = {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(palette);
+        let child = tx.create();
+        tx.set_children(NodeId::ROOT, &[child]);
+        tx.edit::<PatchTypo>(child).color(Rgba::rgb(9, 8, 7));
+        commit_tx(tx);
+        child
+    };
+    {
+        let mut tx = store.tx();
+        tx.apply_row_patch(child, forged_view);
+        commit_tx(tx);
+    }
+    let after = store.row::<PatchTypo>(child);
+    assert!(
+        after.is_color_explicit(),
+        "forged word-0 SemanticColor op must NOT wipe pre-existing explicit bits on child row"
+    );
+    assert_eq!(after.color(), Rgba::rgb(9, 8, 7));
+    assert!(
+        !after.is_font_size_explicit(),
+        "forged word-0 SemanticColor op must not act as a scalar explicit mask"
+    );
+
+    // 2. Legitimate mixed inherited patch (`SemanticColor` on `color` + `Scalar` on `font_size`):
+    //    When replayed with `palette = None`, `font_size`'s explicit bit MUST be set, while
+    //    `color`'s explicit bit MUST stay unset (since its `SemanticColor` data word was skipped).
+    let mut mixed = RowPatch::new();
+    mixed
+        .set_semantic_color(PatchTypo::COLOR, slot1)
+        .set(PatchTypo::FONT_SIZE, 19.0);
+    let mut mixed_words = Vec::new();
+    assert!(mixed.write_words(&mut mixed_words));
+    let mixed_view = RowPatchView::from_words(&mixed_words).unwrap();
+
+    let mut row_no_pal = [0u32; MAX_TABLE_WORDS];
+    let mut mask_no_pal = [0u32; MAX_TABLE_WORDS];
+    row_no_pal[..n].copy_from_slice(PatchTypo::DESC.defaults);
+    assert!(mixed_view.apply_table_with_mask_and_palette::<PatchTypo>(
+        None,
+        &mut row_no_pal[..n],
+        &mut mask_no_pal[..n],
+    ));
+    let color_bit = 1u32 << PatchTypo::COLOR.explicit_bit;
+    let size_bit = 1u32 << PatchTypo::FONT_SIZE.explicit_bit;
+    assert_eq!(
+        row_no_pal[0] & color_bit,
+        0,
+        "skipped SemanticColor op (palette=None) must NOT set word-0 explicit bit"
+    );
+    assert_eq!(
+        mask_no_pal[0] & color_bit,
+        0,
+        "skipped SemanticColor op (palette=None) must NOT mark word-0 explicit bit written"
+    );
+    assert_ne!(
+        row_no_pal[0] & size_bit,
+        0,
+        "applied scalar op in mixed patch must still set its word-0 explicit bit"
+    );
+    assert_eq!(PatchTypo::FONT_SIZE.get(&row_no_pal[..n]), 19.0);
+
+    // Control: with `Some(&palette)`, BOTH `color` and `font_size` apply and set explicit bits.
+    let mut row_with_pal = [0u32; MAX_TABLE_WORDS];
+    row_with_pal[..n].copy_from_slice(PatchTypo::DESC.defaults);
+    assert!(mixed_view.apply_table_with_palette::<PatchTypo>(Some(&palette), &mut row_with_pal[..n]));
+    assert_ne!(row_with_pal[0] & color_bit, 0);
+    assert_ne!(row_with_pal[0] & size_bit, 0);
+    assert_eq!(PatchTypo::COLOR.get(&row_with_pal[..n]), Rgba::from(palette[1]));
+    assert_eq!(PatchTypo::FONT_SIZE.get(&row_with_pal[..n]), 19.0);
+}

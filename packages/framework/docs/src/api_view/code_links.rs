@@ -1,14 +1,14 @@
-//! Editor-style code intelligence for docs: Rust identifiers in code blocks and signatures
-//! resolved against the API index (`ApiIndex::resolve_code_refs`) with the page's [`ApiScope`],
-//! rendered as links with quick-doc cards ([`api_symbol_link`]), standard-library links, and
-//! crate links.
+//! Editor-style code intelligence for docs: identifiers in code blocks and signatures across
+//! all SDK languages (`Rust`, `Swift`, `Kotlin`, `Dart`, `C++`, `TypeScript`) resolved against
+//! the API index (`ApiIndex::resolve_code_refs`) with the page's [`ApiScope`], rendered as links
+//! with quick-doc cards ([`api_symbol_link`]), official standard-library links, and crate links.
 
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-use nativeview_mdx::{ApiIndex, ApiScope, CodeRefTarget, CompiledSite};
+use nativeview_mdx::{ApiIndex, ApiLanguage, ApiScope, CodeRef, CodeRefTarget, CompiledSite};
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{link_href_modifier, use_theme};
 use nativeview_view::{AnyView, AriaProps, Node};
@@ -42,25 +42,28 @@ pub(crate) struct CodeLink {
     pub target: CodeLinkTarget,
 }
 
-/// The last page's scope: `(content route, site, API index, scope)`.
-type PageScope = (String, Weak<CompiledSite>, Weak<ApiIndex>, Rc<ApiScope>);
+/// The last page's scope: `(content route, language, site, API index, scope)`.
+type PageScope = (String, ApiLanguage, Weak<CompiledSite>, Weak<ApiIndex>, Rc<ApiScope>);
 
 thread_local! {
-    /// Scope of the last page asked for: `(content route, site, API index, scope)`. Weak handles
-    /// keep both allocations alive so a later site or index can never reuse their addresses.
+    /// Scope of the last page asked for: `(content route, language, site, API index, scope)`.
+    /// Weak handles keep both allocations alive so a later site or index can never reuse their
+    /// addresses.
     static PAGE_SCOPE: RefCell<Option<PageScope>> = const { RefCell::new(None) };
 }
 
-/// Scope of the active page: its crate plus the API types it references (cached per page, site,
-/// and index), so unqualified members resolve to the types the page works with.
-pub(crate) fn page_scope(s: &DocsAppState) -> Rc<ApiScope> {
+/// Scope of the active page in `language`: its crate plus the API types it references (cached per
+/// page, language, site, and index), so unqualified members resolve to the types the page works
+/// with.
+pub(crate) fn page_scope(s: &DocsAppState, language: ApiLanguage) -> Rc<ApiScope> {
     let route = s
         .config
         .content_route_for(s.active_route.as_str())
         .unwrap_or_default();
     PAGE_SCOPE.with(|cell| {
-        if let Some((r, site, index, scope)) = cell.borrow().as_ref()
+        if let Some((r, lang, site, index, scope)) = cell.borrow().as_ref()
             && *r == route
+            && *lang == language
             && std::ptr::eq(site.as_ptr(), Arc::as_ptr(&s.site))
             && std::ptr::eq(index.as_ptr(), Arc::as_ptr(&s.api_index))
         {
@@ -68,12 +71,13 @@ pub(crate) fn page_scope(s: &DocsAppState) -> Rc<ApiScope> {
         }
         let scope = Rc::new(match s.current_page() {
             Some(page) if !is_api_content_route(&route) => {
-                s.api_index.scope_for_page(&route, &page.blocks)
+                s.api_index.scope_for_page_in(&route, &page.blocks, language)
             }
-            _ => s.api_index.scope_for_route(&route),
+            _ => s.api_index.scope_for_route_in(&route, language),
         });
         *cell.borrow_mut() = Some((
             route,
+            language,
             Arc::downgrade(&s.site),
             Arc::downgrade(&s.api_index),
             Rc::clone(&scope),
@@ -82,46 +86,85 @@ pub(crate) fn page_scope(s: &DocsAppState) -> Rc<ApiScope> {
     })
 }
 
-/// Resolves the Rust `source` against the API index in the active page's scope. References to
-/// the page itself (no member anchor) stay plain.
-pub(crate) fn resolve_code_links(state: DocsState, source: &str) -> Vec<CodeLink> {
+/// Links of the code block `source` on the active page, from the results stored with the page or
+/// else resolved in the page's scope.
+pub(crate) fn resolve_code_links(
+    state: DocsState,
+    language: ApiLanguage,
+    source: &str,
+) -> Vec<CodeLink> {
     state.with_untracked(|s| {
-        let scope = page_scope(s);
-        let active = s.config.content_route_for(s.active_route.as_str());
-        s.api_index
-            .resolve_code_refs(source, &scope)
-            .into_iter()
-            .filter_map(|r| {
-                let target = match r.target {
-                    CodeRefTarget::Api(link) => {
-                        if link.anchor.is_none() && active.as_deref() == Some(link.route.as_str()) {
-                            return None;
-                        }
-                        CodeLinkTarget::Api(ApiSymbol::from_link(s, &link))
-                    }
-                    CodeRefTarget::Crate(krate) => {
-                        let route = s.config.docs_route_for_content(&krate.route());
-                        if active.as_deref() == Some(krate.route().as_str()) {
-                            return None;
-                        }
-                        CodeLinkTarget::Crate {
-                            href: s.config.resolve_href(route.as_str()),
-                            route,
-                            label: format!("{} — crate", krate.lib_name),
-                        }
-                    }
-                    CodeRefTarget::Std(url) => CodeLinkTarget::External {
-                        url: url.to_owned(),
-                        label: format!("std::{} — Rust standard library", &source[r.range.clone()]),
-                    },
-                };
-                Some(CodeLink {
-                    range: r.range,
-                    target,
-                })
-            })
-            .collect()
+        let stored = s.current_page().and_then(|page| page.code_refs.as_ref());
+        match stored {
+            Some(stored) => {
+                code_links(s, language, source, stored.code_refs(&s.api_index, language, source))
+            }
+            None => signature_links(s, language, source),
+        }
     })
+}
+
+/// Links of an API signature, which never belongs to a page's own code.
+pub(crate) fn resolve_signature_links(
+    state: DocsState,
+    language: ApiLanguage,
+    source: &str,
+) -> Vec<CodeLink> {
+    state.with_untracked(|s| signature_links(s, language, source))
+}
+
+fn signature_links(s: &DocsAppState, language: ApiLanguage, source: &str) -> Vec<CodeLink> {
+    let refs = s.api_index.resolve_code_refs(source, &page_scope(s, language));
+    code_links(s, language, source, refs)
+}
+
+/// Link targets of `refs`. References to the page itself (no member anchor) stay plain.
+fn code_links(
+    s: &DocsAppState,
+    language: ApiLanguage,
+    source: &str,
+    refs: Vec<CodeRef<'_>>,
+) -> Vec<CodeLink> {
+    let active = s.config.content_route_for(s.active_route.as_str());
+    refs.into_iter()
+        .filter_map(|r| {
+            let target = match r.target {
+                CodeRefTarget::Api(link) => {
+                    if link.anchor.is_none() && active.as_deref() == Some(link.route.as_str()) {
+                        return None;
+                    }
+                    CodeLinkTarget::Api(ApiSymbol::from_link(s, &link))
+                }
+                CodeRefTarget::Crate(krate) => {
+                    let route = s.config.docs_route_for_content(&krate.route());
+                    if active.as_deref() == Some(krate.route().as_str()) {
+                        return None;
+                    }
+                    CodeLinkTarget::Crate {
+                        href: s.config.resolve_href(route.as_str()),
+                        route,
+                        label: format!("{} — crate", krate.lib_name),
+                    }
+                }
+                CodeRefTarget::Std(url) => {
+                    let ident = &source[r.range.clone()];
+                    let label = if language == ApiLanguage::Rust {
+                        format!("std::{ident} — Rust standard library")
+                    } else {
+                        format!("{ident} — {} standard library", language.label())
+                    };
+                    CodeLinkTarget::External {
+                        url: url.to_owned(),
+                        label,
+                    }
+                }
+            };
+            Some(CodeLink {
+                range: r.range,
+                target,
+            })
+        })
+        .collect()
 }
 
 /// Link view of `target` around a syntax-colored token `label`.
@@ -359,7 +402,8 @@ mod tests {
     }
 
     /// Every inline-code repository path in the docs autolinks, so each must exist; the
-    /// repository docs (`docs/*.md`) must also keep their relative Markdown links resolvable.
+    /// repository docs (`docs/*.md`) must also keep their relative Markdown links resolvable. The
+    /// changelog names files as they were when each entry shipped, so it is not checked.
     #[test]
     fn docs_repo_path_links_resolve_to_existing_files() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -367,11 +411,14 @@ mod tests {
             std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path())
         };
         let is_doc = |path: &std::path::Path| path.extension().is_some_and(|e| e == "mdx" || e == "md");
-        let repo_docs: Vec<_> = read_dir(&root.join("docs")).filter(|p| p.is_file() && is_doc(p)).collect();
+        let repo_docs: Vec<_> = read_dir(&root.join("docs"))
+            .filter(|p| p.is_file() && is_doc(p) && !p.ends_with("CHANGELOG.md"))
+            .collect();
         assert!(repo_docs.len() >= 5, "docs/*.md not found under {}", root.display());
         let mut docs = repo_docs.clone();
         let mut dirs = vec![root.join("docs/content")];
-        dirs.extend(read_dir(&root.join("packages/modules")).map(|module| module.join("docs")));
+        let crates = nativeview_mdx::colocated_crates(&root).expect("colocated docs crates");
+        dirs.extend(crates.iter().filter(|c| c.has_docs).map(|c| root.join(c.docs_rel())));
         while let Some(dir) = dirs.pop() {
             for path in read_dir(&dir) {
                 if path.is_dir() {

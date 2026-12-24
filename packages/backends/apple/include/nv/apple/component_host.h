@@ -71,12 +71,15 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 - (void)renderFrame;
 - (void)drainEmittedEvents;
 
-- (void)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor;
+/// Updates surface viewport & scale; returns `YES` when a synchronous `renderFrame` ran.
+- (BOOL)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor;
 /// Intrinsic size: the laid-out root.
 - (BOOL)getRootLayoutSize:(CGSize *)outSize;
 
 - (nullable NvPlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
 - (uint32_t)nodeIdForNativeView:(NvPlatformView *)view;
+/// Refcounted marker for plugins temporarily reparenting a live node view into an OS surface.
+- (void)setNodeId:(uint32_t)nodeId externallyHosted:(BOOL)hosted;
 /// Deterministically tears down the attached local/paired `RuntimeSession` and native views
 /// (idempotent; releases all runtime `HostOpsKeepAlive` leases before host OS modules unregister).
 - (void)teardownSession;
@@ -107,6 +110,17 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 /// Applies one `NV_HOT_PATCH` hot patch; `YES` when it changed the app (or was queued during reconcile).
 - (BOOL)applyHotPatch:(NSData *)patch;
 - (void)dispatchPressOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y;
+/// Feeds one sample of the pointer that opened a menu, and still holds it, to the core scrub state
+/// machine (`NV_EVENT_FLAG_SCRUB`): `POINTER_DOWN` starts where it rests, `POINTER_MOVE` highlights
+/// `nodeId` (0: over nothing), `POINTER_UP` activates it, `POINTER_CANCEL` ends. `point` may use any
+/// fixed coordinate space. Returns the `NV_POINTER_OUTCOME_*` bits (their haptics performed);
+/// 0 for a sample that arrives while a frame reconciles, which is delivered on the next turn.
+- (uint32_t)dispatchScrub:(NvInteractionEvent)kind
+                    nodeId:(uint32_t)nodeId
+                     point:(CGPoint)point
+                 pointerId:(uint32_t)pointerId
+               pointerType:(uint8_t)pointerType
+                 timestamp:(NSTimeInterval)timestamp;
 - (BOOL)consumeRawPointerRelease;
 - (void)dispatchFocusOnNodeId:(uint32_t)nodeId focused:(BOOL)focused;
 /// Dispatches a non-bubbling (`NV_EVENT_FLAG_NO_BUBBLE`) custom event (e.g. `"close"`).

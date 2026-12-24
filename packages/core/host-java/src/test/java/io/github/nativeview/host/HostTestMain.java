@@ -15,6 +15,7 @@ public final class HostTestMain {
         OverlayFocusRestoreTest.run(c);
         CloseKeyPressTest.run(c);
         EventRingTest.run(c);
+        PointerScrubTest.run(c);
         GeneratedTest.run(c);
         HostTextTest.run(c);
         DirectBatchTest.run(c);
@@ -23,6 +24,8 @@ public final class HostTestMain {
         ClipGeometryTest.run(c);
         FontSettingsAndFillTest.run(c);
         BoxShapeAndEffectsTest.run(c);
+        BoxBordersTest.run(c);
+        MaskImageTest.run(c);
         IdlePreallocPlannerTest.run(c);
         Transform2DTest.run(c);
         WindowEventsTest.run(c);

@@ -8,6 +8,7 @@
 //! Nothing here reports anything. A function returns what it found or an error describing what it
 //! could not read, and the caller turns that into whichever kind of diagnostic it deals in.
 
+use base64::Engine as _;
 use rustc_abi::{Size, TagEncoding, VariantIdx, Variants};
 use rustc_middle::mir::interpret::{
     AllocId, Allocation, CtfeProvenance, read_target_uint, write_target_uint,
@@ -105,6 +106,9 @@ pub(crate) fn variant_index<'tcx>(
                 // outside `niche_variants` was the untagged variant. The arithmetic is done at the
                 // tag's width, which is what `wrapping` means here.
                 TagEncoding::Niche { untagged_variant, niche_variants, niche_start } => {
+                    if alloc.provenance().ptrs().get(&tag_offset).is_some() {
+                        return Ok(*untagged_variant);
+                    }
                     let relative = tag_size.truncate(bits.wrapping_sub(*niche_start));
                     let count =
                         niche_variants.last.index() as u128 - niche_variants.start.index() as u128;
@@ -200,4 +204,52 @@ pub(crate) fn read_str(
 pub(crate) fn slice_fits(alloc: &Allocation, offset: Size, stride: u64, length: usize) -> bool {
     let end = offset.bytes().saturating_add(stride.saturating_mul(length as u64));
     end <= alloc.len() as u64
+}
+
+/// Base64-encodes a `u8` array/slice of length `> 64` for compact `__rt.b64a("...")` emission.
+pub(crate) fn encode_u8_slice_b64<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    alloc: &Allocation,
+    offset: Size,
+    element_ty: Ty<'tcx>,
+    count: usize,
+) -> Option<String> {
+    if count <= 64
+        || !matches!(
+            crate::value::peel_pattern(crate::value::peel_transparent(tcx, element_ty)).kind(),
+            ty::Uint(ty::UintTy::U8)
+        )
+        || !slice_fits(alloc, offset, 1, count)
+    {
+        return None;
+    }
+    let start = offset.bytes_usize();
+    let bytes = alloc.inspect_with_uninit_and_ptr_outside_interpreter(start..start + count);
+    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// Extracts the four little-endian `u32` words of a `core::any::TypeId` constant allocation.
+pub(crate) fn read_type_id_words<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    alloc: &Allocation,
+    offset: Size,
+) -> [u32; 4] {
+    let hash = if let Some(prov) = alloc.provenance().get_ptr(offset)
+        && let rustc_middle::mir::interpret::GlobalAlloc::TypeId { ty: tid_ty } = tcx.global_alloc(prov.alloc_id())
+    {
+        tcx.type_id_hash(tid_ty).as_u128()
+    } else {
+        let start = offset.bytes_usize();
+        let end = (start + 16).min(alloc.len());
+        let mut buf = [0u8; 16];
+        let raw = alloc.inspect_with_uninit_and_ptr_outside_interpreter(start..end);
+        buf[..raw.len()].copy_from_slice(raw);
+        u128::from_le_bytes(buf)
+    };
+    [
+        (hash & 0xffff_ffff) as u32,
+        ((hash >> 32) & 0xffff_ffff) as u32,
+        ((hash >> 64) & 0xffff_ffff) as u32,
+        ((hash >> 96) & 0xffff_ffff) as u32,
+    ]
 }

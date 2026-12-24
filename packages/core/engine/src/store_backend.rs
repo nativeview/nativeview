@@ -47,8 +47,26 @@ pub trait StoreBackend {
         None
     }
 
+    /// Applies an opaque, backend-specific extension callback (e.g. lazily registering
+    /// `WebTableSystem`s when a code-split chunk mounts) before [`Self::commit`] runs.
+    #[inline]
+    fn apply_extension(&mut self, _ext: &mut dyn FnMut(&mut dyn core::any::Any)) {}
+
     /// Resets backend-retained state (e.g. surface teardown or full keyframe resync).
     fn reset(&mut self);
+}
+
+/// Extension registrar implemented by mount contexts (such as `nativeview_view::MountCx`) so
+/// backends can expose typed lazy-registration helpers without depending on `nativeview-view`.
+pub trait BackendExtensionRegistrar {
+    /// Queues a one-shot backend extension keyed by `key` to run before the next
+    /// [`StoreBackend::commit`]. Returns `true` on first registration and `false` (allocating
+    /// nothing) on subsequent calls with the same `key`.
+    fn register_backend_extension_once(
+        &mut self,
+        key: &'static str,
+        f: impl FnOnce(&mut dyn core::any::Any) + 'static,
+    ) -> bool;
 }
 
 /// Cross-boundary `NV02` wire replica pairing a [`NodeStore::replica`], [`WireDecoder`], and
@@ -66,6 +84,7 @@ pub struct StoreWireReplica<B: StoreBackend> {
 impl<B: StoreBackend> StoreWireReplica<B> {
     /// Creates a new replica wrapping `backend` with the given `realization_order`.
     pub fn new(backend: B, realization_order: RealizationOrder) -> Self {
+        nativeview_tables::tables::register_core_tables();
         let mut store = NodeStore::replica();
         store.set_realization_order(realization_order.clone());
         Self {

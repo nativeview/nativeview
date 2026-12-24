@@ -20,26 +20,27 @@ nativeview-context-menu = { workspace = true }
 nativeview-engine = { version = "=0.1.0", path = "../../../core/engine", default-features = false }
 nativeview-layout = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-svg = { workspace = true }
 nativeview-tables = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
+    "Comment",
     "CssStyleDeclaration",
     "Document",
     "DomRect",
     "Element",
     "Event",
+    "FocusOptions",
     "HtmlElement",
     "HtmlHeadElement",
     "KeyboardEvent",
     "MouseEvent",
     "Node",
+    "NodeList",
     "PointerEvent",
-    "Touch",
-    "TouchEvent",
-    "TouchList",
     "Window",
 ] }
 

@@ -9,12 +9,14 @@ use crate::ffi::NvPointerCaptureRequest;
 use crate::id::NodeId;
 use crate::runtime::{
     NvPublishOverride, MAX_ACTIVE_POINTERS, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
-    NV_OVERRIDE_RES_FIELDS, NV_OVERRIDE_RES_MAX_WORDS, ResourceOverrideRecord,
     NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT,
-    NV_OVERRIDE_OPACITY, NV_OVERRIDE_PERSPECTIVE, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
+    NV_OVERRIDE_MIX_BLEND_MODE, NV_OVERRIDE_MIX_BLEND_MODE_MASK, NV_OVERRIDE_MIX_BLEND_MODE_MAX,
+    NV_OVERRIDE_MIX_BLEND_MODE_SHIFT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_PERSPECTIVE,
+    NV_OVERRIDE_RECT, NV_OVERRIDE_RES_FIELDS, NV_OVERRIDE_RES_MAX_WORDS, NV_OVERRIDE_ROTATE_DEG,
     NV_OVERRIDE_ROTATE_X, NV_OVERRIDE_ROTATE_Y, NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y,
-    NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSLATE_X,
-    NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_TRANSLATE_Z,
+    NV_OVERRIDE_SKEW_X, NV_OVERRIDE_SKEW_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
+    NV_OVERRIDE_TRANSLATE_X, NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_TRANSLATE_Z,
+    ResourceOverrideRecord,
 };
 
 use super::{MAX_HOST_RPC_PAYLOAD_BYTES, NV_SETTLED_ALL_MASK};
@@ -324,7 +326,9 @@ pub fn encode_publish_overrides(
                 w.write_f32(ov.perspective);
                 w.write_f32(ov.perspective_origin_x);
                 w.write_f32(ov.perspective_origin_y);
-                w.write_u32(ov.transform_flags);
+                w.write_u32(ov.transform_flags & !NV_OVERRIDE_MIX_BLEND_MODE_MASK);
+                w.write_f32(ov.skew_x);
+                w.write_f32(ov.skew_y);
             } else {
                 if (m & NV_OVERRIDE_TRANSLATE_X) != 0 {
                     w.write_f32(ov.translate_x);
@@ -353,6 +357,12 @@ pub fn encode_publish_overrides(
                 if (m & NV_OVERRIDE_PERSPECTIVE) != 0 {
                     w.write_f32(ov.perspective);
                 }
+                if (m & NV_OVERRIDE_SKEW_X) != 0 {
+                    w.write_f32(ov.skew_x);
+                }
+                if (m & NV_OVERRIDE_SKEW_Y) != 0 {
+                    w.write_f32(ov.skew_y);
+                }
             }
             if (m & NV_OVERRIDE_RECT) != 0 {
                 w.write_f32(ov.rect_x);
@@ -366,6 +376,17 @@ pub fn encode_publish_overrides(
                 w.write_f32(ov.clip_width);
                 w.write_f32(ov.clip_height);
                 w.write_f32(ov.clip_radius);
+            }
+            if (m & NV_OVERRIDE_MIX_BLEND_MODE) != 0 {
+                let mode = (ov.transform_flags & NV_OVERRIDE_MIX_BLEND_MODE_MASK)
+                    >> NV_OVERRIDE_MIX_BLEND_MODE_SHIFT;
+                if mode > NV_OVERRIDE_MIX_BLEND_MODE_MAX {
+                    return Err(CodecError::BadEnum {
+                        ty: "BlendMode",
+                        raw: i64::from(mode),
+                    });
+                }
+                w.write_u32(mode);
             }
         }
         for &(node_id, mask) in settled {
@@ -463,7 +484,9 @@ fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, Code
         ov.perspective = read_finite_f32(r)?;
         ov.perspective_origin_x = read_finite_f32(r)?;
         ov.perspective_origin_y = read_finite_f32(r)?;
-        ov.transform_flags = r.read_u32()?;
+        ov.transform_flags = r.read_u32()? & !NV_OVERRIDE_MIX_BLEND_MODE_MASK;
+        ov.skew_x = read_finite_f32(r)?;
+        ov.skew_y = read_finite_f32(r)?;
     } else {
         if (mask & NV_OVERRIDE_TRANSLATE_X) != 0 {
             ov.translate_x = read_finite_f32(r)?;
@@ -492,6 +515,12 @@ fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, Code
         if (mask & NV_OVERRIDE_PERSPECTIVE) != 0 {
             ov.perspective = read_finite_f32(r)?;
         }
+        if (mask & NV_OVERRIDE_SKEW_X) != 0 {
+            ov.skew_x = read_finite_f32(r)?;
+        }
+        if (mask & NV_OVERRIDE_SKEW_Y) != 0 {
+            ov.skew_y = read_finite_f32(r)?;
+        }
     }
     if (mask & NV_OVERRIDE_RECT) != 0 {
         ov.rect_x = read_finite_f32(r)?;
@@ -505,6 +534,17 @@ fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, Code
         ov.clip_width = read_finite_f32(r)?;
         ov.clip_height = read_finite_f32(r)?;
         ov.clip_radius = read_finite_f32(r)?;
+    }
+    if (mask & NV_OVERRIDE_MIX_BLEND_MODE) != 0 {
+        let mode = r.read_u32()?;
+        if mode > NV_OVERRIDE_MIX_BLEND_MODE_MAX {
+            return Err(CodecError::BadEnum {
+                ty: "BlendMode",
+                raw: i64::from(mode),
+            });
+        }
+        ov.transform_flags = (ov.transform_flags & !NV_OVERRIDE_MIX_BLEND_MODE_MASK)
+            | (mode << NV_OVERRIDE_MIX_BLEND_MODE_SHIFT);
     }
     Ok(ov)
 }
@@ -559,35 +599,22 @@ pub fn decode_publish_overrides_with(
 
     // Pass 1: validate every record & trailing bytes before emitting anything.
     let body_start = r.pos();
-    for _ in 0..ov_count {
-        let _ = decode_one_override(&mut r)?;
-    }
+    for _ in 0..ov_count { let _ = decode_one_override(&mut r)?; }
     for _ in 0..st_count {
-        let _node = r.read_u32()?;
-        let mask = r.read_u32()?;
+        let (_node, mask) = (r.read_u32()?, r.read_u32()?);
         let unknown_bits = mask & !NV_SETTLED_ALL_MASK;
-        if unknown_bits != 0 {
-            return Err(CodecError::NonZeroReserved(u64::from(unknown_bits)));
-        }
+        if unknown_bits != 0 { return Err(CodecError::NonZeroReserved(u64::from(unknown_bits))); }
     }
-    for _ in 0..res_count {
-        let _ = decode_one_resource(&mut r)?;
-    }
+    for _ in 0..res_count { let _ = decode_one_resource(&mut r)?; }
     r.finish()?;
 
     // Pass 2: emit validated records with zero allocation.
     let mut r2 = ByteReader::new(&bytes[body_start..]);
-    for _ in 0..ov_count {
-        on_override(decode_one_override(&mut r2)?);
-    }
+    for _ in 0..ov_count { on_override(decode_one_override(&mut r2)?); }
     for _ in 0..st_count {
-        let node = NodeId::from_raw_or_null(r2.read_u32()?);
-        let mask = r2.read_u32()?;
-        on_settled(node, mask);
+        on_settled(NodeId::from_raw_or_null(r2.read_u32()?), r2.read_u32()?);
     }
-    for _ in 0..res_count {
-        on_resource(decode_one_resource(&mut r2)?);
-    }
+    for _ in 0..res_count { on_resource(decode_one_resource(&mut r2)?); }
     r2.finish()
 }
 

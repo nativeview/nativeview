@@ -225,6 +225,20 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         Some(r)
     }
 
+    /// Resolves a press-drag-release scrub sample of a menu this backend paints outside the scene
+    /// ([`nativeview_layout::LaidOutScene::resolve_scrub_pointer`]; the caller hit-tested it),
+    /// appending the targeted events to `out` and syncing pseudo-state repaints.
+    pub fn resolve_scrub_pointer(
+        &mut self,
+        store: &NodeStore,
+        ev: &ValidatedEvent<'_>,
+        out: &mut EventBatchBuf,
+    ) -> PointerResolution {
+        let r = self.layout_tree.scene_mut().resolve_scrub_pointer(store, ev, EventSet::EMPTY, out);
+        self.settle_resolution(store, &r);
+        r
+    }
+
     /// Resolves raw trackpad sample `ev` (`Magnify` / `Rotate`) through the core trackpad stage
     /// ([`nativeview_layout::LaidOutScene::apply_trackpad`]) against this backend's paint-accurate
     /// hit test, appending the gesture and targeted events to `out`.

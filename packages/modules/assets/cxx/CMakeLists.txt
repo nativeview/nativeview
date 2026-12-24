@@ -42,7 +42,7 @@ if(PROJECT_IS_TOP_LEVEL)
   target_link_libraries(nv_asset_manifest_test PRIVATE nv::assets_cxx)
   add_test(NAME asset_manifest_test COMMAND nv_asset_manifest_test)
 
-  add_executable(nv_assets_client_test tests/client_test.cpp)
+  add_executable(nv_assets_client_test tests/client.cpp)
   if(MSVC)
     target_compile_options(nv_assets_client_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX)
   else()

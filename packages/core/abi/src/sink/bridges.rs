@@ -148,6 +148,8 @@ mod async_copy {
     // slot pointer, read only once before setting `BIT_TRAMPOLINE_DONE`, and cleared before
     // releasing `state` back to `0`.
     unsafe impl Sync for AsyncCopyBridge {}
+    // SAFETY: `listener_ctx` is only handed back to `listener`, which the caller of
+    // `direct_async_copy_create` allows to run on any thread; nothing else is tied to a thread.
     unsafe impl Send for AsyncCopyBridge {}
 
     impl AsyncCopyBridge {

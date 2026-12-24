@@ -6,7 +6,7 @@ order: 0
 
 # Icons (`nativeview-icons`)
 
-`nativeview-icons` provides typed vector icon definitions (`IconDef`), deterministic binary icon packs (`NVIP` v1), and a thread-safe runtime resolver (`IconRegistry`) built on `nativeview-svg` (`nv.svg`). Icons are pre-validated into flat `SvgPicture` word blobs ahead of time, so applications resolve and render them with no runtime XML or JSON parsing.
+`nativeview-icons` provides typed vector icon definitions (`IconDef`), deterministic binary icon packs (`NVIP` v1), and a thread-safe runtime resolver (`IconRegistry`) across Rust, Swift, Kotlin, Dart, C++, and TypeScript, built on `nativeview-svg` (`nv.svg`). Icons are pre-validated into flat `SvgPicture` word blobs ahead of time, so applications resolve and render them with no runtime XML or JSON parsing.
 
 ## When to Use `nativeview-icons`
 
@@ -16,7 +16,9 @@ order: 0
 
 ## Quickstart
 
-Build an `NVIP` v1 pack from validated `SvgPicture` geometry, verify and query it with `IconPack`, and mount it into an `IconRegistry`:
+Build an `NVIP` v1 pack from validated SVG geometry, mount it into an `IconRegistry`, resolve icons with RTL metadata, and query fuzzy typo suggestions:
+
+<LangTabs>
 
 ```rust
 use nativeview_icons::{IconFlags, IconPack, IconPackBuilder, IconRegistry, OwnedIconPack};
@@ -49,6 +51,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+```swift file=../examples/swift/Sources/IconsSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
 ## Capabilities
 
 - **Compile-time static icons (`IconDef` & `StaticIconPack`)**: bake individual icons (`icon!("lucide:search")`) or whole word-aligned packs (`icon_pack!(...)`) as `const` items.
@@ -59,7 +78,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Supported Platforms
 
-`nativeview-icons` is a pure-Rust crate with no platform-specific FFI shims. Every resolved icon produces an `SvgPicture` + `IconFlags` pair that renders through `nv.svg` on every host backend:
+Every resolved icon produces an `SvgPicture` + `IconFlags` payload that renders through `nv.svg` on every host backend, and the icon pack resolver is shared across all 6 SDK languages:
 
 | Platform / Host                          | Vector Rendering Path                    | Pack Loading & Notes                                                                    |
 | :--------------------------------------- | :--------------------------------------- | :-------------------------------------------------------------------------------------- |

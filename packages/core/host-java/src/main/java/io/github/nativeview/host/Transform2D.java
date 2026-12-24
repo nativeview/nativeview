@@ -18,6 +18,23 @@ public final class Transform2D {
     public float rotateX, rotateY, translateZ, perspective, perspectiveOriginX = 0.5f, perspectiveOriginY = 0.5f;
     public int transformStyle = NvTables.Values.TransformStyle.FLAT;
     public int backfaceVisibility = NvTables.Values.BackfaceVisibility.VISIBLE;
+    public float skewX, skewY;
+
+    /** Reduces {@code deg} modulo 180 into (-90, 90] and clamps to [-89.9, 89.9]. */
+    public static float safeSkewDeg(float deg) {
+        if (!Float.isFinite(deg) || Math.abs(deg) <= EPS) return 0f;
+        float r = deg % 180f;
+        if (r > 90f) r -= 180f;
+        else if (r < -90f) r += 180f;
+        final float c = Math.max(-89.9f, Math.min(89.9f, r));
+        return Math.abs(c) <= EPS ? 0f : c;
+    }
+
+    /** Evaluates {@code tan(safeSkewDeg(deg))} in radians, guaranteed finite. */
+    public static float safeSkewTan(float deg) {
+        final float d = safeSkewDeg(deg);
+        return d == 0f ? 0f : (float) Math.tan(Math.toRadians(d));
+    }
 
     /** Resets to identity (a node without a row). */
     public Transform2D clear() {
@@ -26,20 +43,29 @@ public final class Transform2D {
         perspectiveOriginX = 0.5f; perspectiveOriginY = 0.5f;
         transformStyle = NvTables.Values.TransformStyle.FLAT;
         backfaceVisibility = NvTables.Values.BackfaceVisibility.VISIBLE;
+        skewX = 0f; skewY = 0f;
         return this;
     }
 
     /** Sets 2D channels (resets 3D channels to identity), sealing non-finite values and clamping origins to {@code 0..1}. */
     public Transform2D set(float tx, float ty, float sx, float sy, float deg, float ox, float oy) {
         return set3D(tx, ty, sx, sy, deg, ox, oy, 0f, 0f, 0f, 0f, 0.5f, 0.5f,
-                NvTables.Values.TransformStyle.FLAT, NvTables.Values.BackfaceVisibility.VISIBLE);
+                NvTables.Values.TransformStyle.FLAT, NvTables.Values.BackfaceVisibility.VISIBLE, 0f, 0f);
     }
 
-    /** Sets all 2D and 3D channels, sealing non-finite values and clamping origins to {@code 0..1}. */
+    /** Sets 2D and 3D channels (zero skew), sealing non-finite values and clamping origins to {@code 0..1}. */
     public Transform2D set3D(
             float tx, float ty, float sx, float sy, float deg, float ox, float oy,
             float rx, float ry, float tz, float persp, float pox, float poy,
             int style, int backface) {
+        return set3D(tx, ty, sx, sy, deg, ox, oy, rx, ry, tz, persp, pox, poy, style, backface, 0f, 0f);
+    }
+
+    /** Sets all 2D, 3D, and skew channels, sealing non-finite values and clamping origins to {@code 0..1}. */
+    public Transform2D set3D(
+            float tx, float ty, float sx, float sy, float deg, float ox, float oy,
+            float rx, float ry, float tz, float persp, float pox, float poy,
+            int style, int backface, float kx, float ky) {
         translateX = fin(tx, 0f); translateY = fin(ty, 0f);
         scaleX = fin(sx, 1f); scaleY = fin(sy, 1f);
         rotateDeg = fin(deg, 0f);
@@ -55,6 +81,8 @@ public final class Transform2D {
                 ? NvTables.Values.TransformStyle.PRESERVE3D : NvTables.Values.TransformStyle.FLAT;
         backfaceVisibility = backface == NvTables.Values.BackfaceVisibility.HIDDEN
                 ? NvTables.Values.BackfaceVisibility.HIDDEN : NvTables.Values.BackfaceVisibility.VISIBLE;
+        skewX = fin(kx, 0f);
+        skewY = fin(ky, 0f);
         return this;
     }
 
@@ -72,7 +100,9 @@ public final class Transform2D {
                 table.f32Or(r, NvTables.Transform.PERSPECTIVE_ORIGIN_X, 0.5f),
                 table.f32Or(r, NvTables.Transform.PERSPECTIVE_ORIGIN_Y, 0.5f),
                 table.u32(r, NvTables.Transform.TRANSFORM_STYLE),
-                table.u32(r, NvTables.Transform.BACKFACE_VISIBILITY));
+                table.u32(r, NvTables.Transform.BACKFACE_VISIBILITY),
+                table.f32Or(r, NvTables.Transform.SKEW_X, 0f),
+                table.f32Or(r, NvTables.Transform.SKEW_Y, 0f));
     }
 
     public boolean hasPerspective() { return Float.isFinite(perspective) && perspective > EPS; }
@@ -82,7 +112,8 @@ public final class Transform2D {
     public boolean hasTransformOps() {
         return Math.abs(translateX) > EPS || Math.abs(translateY) > EPS || Math.abs(translateZ) > EPS
                 || Math.abs(scaleX - 1f) > EPS || Math.abs(scaleY - 1f) > EPS
-                || Math.abs(rotateDeg) > EPS || Math.abs(rotateX) > EPS || Math.abs(rotateY) > EPS;
+                || Math.abs(rotateDeg) > EPS || Math.abs(rotateX) > EPS || Math.abs(rotateY) > EPS
+                || Math.abs(safeSkewDeg(skewX)) > EPS || Math.abs(safeSkewDeg(skewY)) > EPS;
     }
 
     public boolean has3D() {
@@ -95,8 +126,9 @@ public final class Transform2D {
         return !hasTransformOps() && !hasPerspective() && !isPreserve3D() && !isBackfaceHidden();
     }
 
-    /** True when the 2D matrix is {@code T * R * S} about one pivot (no shear) and no 3D skew conflicts. */
+    /** True when the 2D matrix is {@code T * R * S} about one pivot (no shear / skew) and no 3D skew conflicts. */
     public boolean isRotateScaleSeparable() {
+        if (Math.abs(safeSkewDeg(skewX)) > EPS || Math.abs(safeSkewDeg(skewY)) > EPS) return false;
         return (Math.abs(rotateDeg) <= EPS && Math.abs(rotateX) <= EPS && Math.abs(rotateY) <= EPS)
                 || scaleX == scaleY;
     }
@@ -106,8 +138,9 @@ public final class Transform2D {
      * into {@code out[0..6]}.
      */
     public float[] matrix(float x, float y, float width, float height, float[] out) {
+        final float kx = safeSkewTan(skewX), ky = safeSkewTan(skewY);
         if (Math.abs(translateX) <= EPS && Math.abs(translateY) <= EPS && Math.abs(scaleX - 1f) <= EPS
-                && Math.abs(scaleY - 1f) <= EPS && Math.abs(rotateDeg) <= EPS) {
+                && Math.abs(scaleY - 1f) <= EPS && Math.abs(rotateDeg) <= EPS && kx == 0f && ky == 0f) {
             out[0] = 1f; out[1] = 0f; out[2] = 0f; out[3] = 1f; out[4] = 0f; out[5] = 0f;
             return out;
         }
@@ -118,7 +151,9 @@ public final class Transform2D {
             cos = (float) Math.cos(rad);
         }
         final float w = Float.isFinite(width) ? Math.max(width, 0f) : 0f, h = Float.isFinite(height) ? Math.max(height, 0f) : 0f;
-        final float a = scaleX * cos, b = scaleY * sin, c = -scaleX * sin, d = scaleY * cos;
+        final float a0 = scaleX * cos, b0 = scaleY * sin, c0 = -scaleX * sin, d0 = scaleY * cos;
+        final float s00 = 1f + kx * ky;
+        final float a = a0 * s00 + c0 * ky, b = b0 * s00 + d0 * ky, c = a0 * kx + c0, d = b0 * kx + d0;
         final float ox = fin(x, 0f) + originX * w, oy = fin(y, 0f) + originY * h;
         out[0] = a; out[1] = b; out[2] = c; out[3] = d;
         out[4] = ox + translateX - (a * ox + c * oy);
@@ -146,6 +181,8 @@ public final class Transform2D {
         if (Math.abs(rotateDeg) > EPS) { mat4RotateZ(rhs, rotateDeg); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16); }
         if (Math.abs(rotateX) > EPS) { mat4RotateX(rhs, rotateX); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16); }
         if (Math.abs(rotateY) > EPS) { mat4RotateY(rhs, rotateY); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16); }
+        if (Math.abs(safeSkewDeg(skewX)) > EPS) { mat4SkewX(rhs, skewX); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16); }
+        if (Math.abs(safeSkewDeg(skewY)) > EPS) { mat4SkewY(rhs, skewY); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16); }
         mat4Translate(rhs, -ox, -oy, 0f); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16);
         return out;
     }
@@ -289,6 +326,16 @@ public final class Transform2D {
         mat4Identity(m);
         final double r = Math.toRadians(deg); final float s = (float) Math.sin(r), c = (float) Math.cos(r);
         m[0] = c; m[1] = s; m[4] = -s; m[5] = c;
+    }
+
+    private static void mat4SkewX(float[] m, float deg) {
+        mat4Identity(m);
+        m[4] = safeSkewTan(deg);
+    }
+
+    private static void mat4SkewY(float[] m, float deg) {
+        mat4Identity(m);
+        m[1] = safeSkewTan(deg);
     }
 
     private static float fin(float v, float fallback) { return Float.isFinite(v) ? v : fallback; }

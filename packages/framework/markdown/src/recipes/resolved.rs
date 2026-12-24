@@ -153,6 +153,7 @@ impl ProseCx {
 
     /// Resolves the document's prose slots once (with consumer `overrides`) and provides them to
     /// every descendant renderer. Called by `MarkdownView` / `StreamingMarkdownView`.
+    #[cfg(feature = "compile")]
     pub(crate) fn provide(overrides: MarkdownProseRecipeSlots) -> Self {
         let cx = Self::new(try_use_markdown_recipe_theme(), Some(Rc::new(overrides)));
         provide_context(cx.clone());
@@ -168,6 +169,7 @@ impl ProseCx {
     }
 
     /// One prose slot with a consumer `class` prop layered on top.
+    #[cfg(feature = "compile")]
     pub(crate) fn class_with(
         &self,
         pick: impl Fn(&ProseStyles) -> &StyleSpec + 'static,

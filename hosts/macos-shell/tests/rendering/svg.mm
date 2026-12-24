@@ -166,6 +166,7 @@ void test_live_mount() {
   CHECK([mounted isKindOfClass:[NvAppleContainerView class]]);
   if (![mounted isKindOfClass:[NvApplePaintHostView class]]) return;
   NvApplePaintHostView *view = (NvApplePaintHostView *)mounted;
+  CHECK(!view.wantsUpdateLayer);
   CHECK(!view.hasForegroundOverlay);
   CHECK(view.hasPaintPayload && view.redrawCount == 1u && view.paintPayloadLength == bytes.size());
   CHECK(NSEqualSizes(view.bounds.size, NSMakeSize(100, 100)));

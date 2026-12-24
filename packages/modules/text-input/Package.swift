@@ -6,11 +6,11 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewTextInputApple", targets: ["NativeViewTextInputApple"]),
-        .library(name: "NativeViewTextInputSwiftUI", targets: ["NativeViewTextInputSwiftUI"]),
+        .library(name: "NativeViewTextInputWatchOS", targets: ["NativeViewTextInputWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -22,14 +22,14 @@ let package = Package(
             path: "apple/Sources/NativeViewTextInputApple"
         ),
         .target(
-            name: "NativeViewTextInputSwiftUI",
+            name: "NativeViewTextInputWatchOS",
             dependencies: [
                 "NativeViewTextInputApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewTextInputSwiftUI"
+            path: "watchos/Sources/NativeViewTextInputWatchOS"
         ),
         .testTarget(
             name: "NativeViewTextInputAppleTests",
@@ -40,16 +40,16 @@ let package = Package(
             path: "apple/Tests/NativeViewTextInputAppleTests"
         ),
         .testTarget(
-            name: "NativeViewTextInputSwiftUITests",
+            name: "NativeViewTextInputWatchOSTests",
             dependencies: [
-                "NativeViewTextInputSwiftUI",
+                "NativeViewTextInputWatchOS",
                 "NativeViewTextInputApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
             ],
-            path: "swiftui/Tests/NativeViewTextInputSwiftUITests"
+            path: "watchos/Tests/NativeViewTextInputWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

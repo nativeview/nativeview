@@ -62,7 +62,11 @@ target_link_libraries(my_app PRIVATE nv::icons_cxx nv::icons_lib nv::runtime_sha
 
 </LangTabs>
 
+<LangOnly lang="rust">
+
 If your Rust app already depends on the `nativeview` umbrella crate with `features = ["ui"]`, `nativeview_ui` re-exports `Icon`, `IconSource`, `IconSize`, `IconDef`, `IconFlags`, `IconPack`, `OwnedIconPack`, `StaticIconPack`, `IconRegistry`, and `provide_icon_registry`.
+
+</LangOnly>
 
 ## Multi-Language Quick Start
 
@@ -127,6 +131,8 @@ nv icons inspect assets/icons/lucide.nvpack
 nv icons search assets/icons/lucide.nvpack arrow
 nv icons licenses assets/icons
 ```
+
+<LangOnly lang="rust">
 
 ## Compile-Time Icons with `icon!()` and `icon_pack!()`
 
@@ -194,12 +200,16 @@ pub fn Toolbar() -> impl View {
 }
 ```
 
-### Sizing, Tinting, and Accessibility Rules
+</LangOnly>
+
+## Sizing, Tinting, and Accessibility Rules
 
 - **Sizes (`IconSize`)**: `Xs` (12px), `Sm` (16px), `Md` (20px, default), `Lg` (24px), `Xl` (32px), or `Px(f32)`. All sizes scale with the active theme's Dynamic Type setting.
 - **Tinting**: when `tint` is omitted, icons authored with `currentColor` inherit the active text color across light and dark themes. Icons without `currentColor` are flagged `IconFlags::MULTICOLOR` automatically by `IconPackBuilder::add_icon`.
 - **RTL mirroring**: `Icon` sets `mirror_directional` from `IconDef::mirror_rtl()` or `ResolvedIcon::mirror_rtl()`. Pass `mirror_rtl: true` or `mirror_rtl: false` to override per usage.
 - **Accessibility**: decorative by default (`aria-hidden` when `label` is omitted). Providing `label` exposes `role="img"` with that accessible label.
+
+<LangOnly lang="rust">
 
 ## Binding Directly to `nv.svg` (`NodeStore`)
 
@@ -235,9 +245,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+</LangOnly>
+
 ## Identifier Validation & Directional Heuristics
 
-Canonical identifiers follow `"<prefix>:<name>"` where each segment is 1–128 lowercase ASCII characters (`[a-z0-9_.-]`). Use `split_icon_id`, `is_valid_segment`, and `is_directional_icon_name` when validating user input or building custom icon pipelines:
+Canonical identifiers follow `"<prefix>:<name>"` where each segment is 1–128 lowercase ASCII characters (`[a-z0-9_.-]`).
+
+<LangOnly lang="rust">
+
+Use `split_icon_id`, `is_valid_segment`, and `is_directional_icon_name` when validating user input or building custom icon pipelines:
 
 ```rust
 use nativeview_icons::{
@@ -257,3 +273,5 @@ assert!(is_directional_icon_name("chevron-right"));
 assert!(is_directional_icon_name("align-left"));
 assert!(!is_directional_icon_name("search"));
 ```
+
+</LangOnly>

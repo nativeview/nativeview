@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use nativeview_mdx::{ComponentRegistry, ComponentSchema, MdxPropType, PropSchema, normalize_route};
+use nativeview_mdx::normalize_route;
+#[cfg(feature = "compile")]
+use nativeview_mdx::{ComponentRegistry, ComponentSchema, MdxPropType, PropSchema};
 use nativeview_view::{AnyView, View};
 
 /// Metadata describing an interactive live playground embedded inside docs pages.
@@ -22,9 +24,6 @@ pub struct PlaygroundMeta {
     pub language: String,
     /// Optional default preview height in logical points.
     pub default_height: Option<u32>,
-    /// Optional [`crate::DemoManifest`] identifier (e.g. `"camera"`, `"motion"`) for per-platform
-    /// OS screenshot switching.
-    pub demo_id: Option<String>,
 }
 
 impl PlaygroundMeta {
@@ -41,7 +40,6 @@ impl PlaygroundMeta {
             source_code: source_code.into(),
             language: "rust".to_string(),
             default_height: None,
-            demo_id: None,
         }
     }
 
@@ -60,13 +58,6 @@ impl PlaygroundMeta {
     /// Sets the default preview height in logical points.
     pub fn with_default_height(mut self, height: u32) -> Self {
         self.default_height = Some(height);
-        self
-    }
-
-    /// Associates this playground with a [`crate::DemoManifest`] id for per-platform screenshot
-    /// switching inside [`crate::InteractiveStage`] and [`crate::PlatformShowcase`].
-    pub fn with_demo_id(mut self, demo_id: impl Into<String>) -> Self {
-        self.demo_id = crate::non_blank(demo_id);
         self
     }
 }
@@ -144,6 +135,20 @@ impl PlaygroundRegistry {
         F: Fn() -> V + Send + Sync + 'static,
     {
         self.register(PlaygroundMeta::new(id, title, source_code), render)
+    }
+
+    /// Register a lazily code-split playground view (e.g. a function defined via
+    /// `nativeview_view::define_split_view!`) under `meta.id`.
+    ///
+    /// Keeps the split chunk entrypoint outside the Primary bundle's eager call graph while
+    /// preserving full metadata (`title`, `source_code`, `default_height`) for SSR, Markdown
+    /// twins, and the `Code` tab.
+    pub fn register_split<V, F>(&mut self, meta: PlaygroundMeta, chunk_fn: F) -> &mut Self
+    where
+        V: View + 'static,
+        F: Fn() -> V + Send + Sync + 'static,
+    {
+        self.register(meta, chunk_fn)
     }
 
     /// Look up a registered playground by `demo_id`.
@@ -240,7 +245,8 @@ impl CustomPageRegistry {
 ///
 /// Registered components:
 /// `Callout`, `Tabs`, `Tab`, `Steps`, `Step`, `Cards`, `Card`, `LiveDemo` (plus `Demo` alias),
-/// `Badge`, `Kbd`, `ApiTable`, `CodeGroup`, `ModuleBento`, `PlatformShowcase`, and `LangTabs`.
+/// `Badge`, `Kbd`, `ApiTable`, `CodeGroup`, `ModuleBento`, `LangTabs`, and `LangOnly`.
+#[cfg(feature = "compile")]
 pub fn default_component_registry() -> ComponentRegistry {
     let mut reg = ComponentRegistry::new();
 
@@ -346,13 +352,6 @@ pub fn default_component_registry() -> ComponentRegistry {
         ComponentSchema::new("ModuleBento")
             .with_prop(PropSchema::required("id", MdxPropType::String))
             .with_prop(PropSchema::optional("hydrate", MdxPropType::String))
-            .allow_children(false),
-    );
-
-    reg.register(
-        ComponentSchema::new(crate::primitives::PLATFORM_SHOWCASE_TAG)
-            .with_prop(PropSchema::required("demo", MdxPropType::String))
-            .with_prop(PropSchema::optional("title", MdxPropType::String))
             .allow_children(false),
     );
 

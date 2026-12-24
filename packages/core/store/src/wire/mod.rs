@@ -18,6 +18,7 @@ mod decode;
 mod encode;
 #[cfg(feature = "devtools")]
 mod graft;
+mod tokens;
 
 pub use decode::WireDecoder;
 pub use encode::{encode_declare_table_entry, DeclareTableWire, WireEncoder};
@@ -53,7 +54,22 @@ pub enum Op {
     SetStrings = 8,
     /// Replaces ordered child slices for modified parent nodes.
     SetChildren = 9,
+    /// Synchronizes store-native [`crate::TokenTable`] palettes, scoped anchor bindings,
+    /// per-node semantic color bindings, and single-frame transition suppression (`table` byte
+    /// selects the sub-op).
+    SyncTokens = 10,
 }
+
+/// `Op::SyncTokens` sub-op (`table` byte): root / scoped semantic color palettes.
+pub(crate) const TOKEN_SUB_PALETTES: u8 = 0;
+/// `Op::SyncTokens` sub-op (`table` byte): full live node -> scoped palette anchor map.
+pub(crate) const TOKEN_SUB_NODE_SCOPES: u8 = 1;
+/// `Op::SyncTokens` sub-op (`table` byte): per-node [`crate::SemanticColorBindings`] updates.
+pub(crate) const TOKEN_SUB_BINDINGS: u8 = 2;
+/// `Op::SyncTokens` sub-op (`table` byte): single-frame transition suppression flag.
+pub(crate) const TOKEN_SUB_SUPPRESS_TRANSITIONS: u8 = 3;
+/// Hard ceiling on replica scoped palette IDs accepted from `NV02` frames (DoS guard).
+pub(crate) const MAX_WIRE_PALETTE_ID: u32 = 4096;
 
 /// Decoding / apply failure. The replica must be discarded (or resynced) after an error.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +123,9 @@ pub enum WireError {
     Budget,
     /// Transient OS memory reservation failed while decoding or pre-sizing a frame.
     Alloc,
+    /// `Op::SyncTokens` payload failed validation (unknown sub-op, invalid palette ID, or invalid
+    /// semantic color slot).
+    InvalidTokens,
 }
 
 impl core::fmt::Display for WireError {
@@ -136,3 +155,5 @@ pub const fn pad4_checked(n: usize) -> Option<usize> {
 mod resource_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod token_tests;

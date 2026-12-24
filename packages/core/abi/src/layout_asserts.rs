@@ -284,7 +284,8 @@ const _: () = {
     assert!(offset_of!(NvTextRun, font_style) == 43);
     assert!(offset_of!(NvTextRun, text_decoration) == 44);
     assert!(offset_of!(NvTextRun, run_flags) == 45);
-    assert!(offset_of!(NvTextRun, _reserved) == 46);
+    assert!(offset_of!(NvTextRun, text_decoration_style) == 46);
+    assert!(offset_of!(NvTextRun, _reserved) == 47);
     assert!(offset_of!(NvTextRun, font_variations) == 48);
     assert!(offset_of!(NvTextRun, font_var_off) == 52);
     assert!(offset_of!(NvTextRun, font_var_len) == 54);
@@ -292,6 +293,7 @@ const _: () = {
     assert!(offset_of!(NvTextRun, font_feat_off) == 60);
     assert!(offset_of!(NvTextRun, font_feat_len) == 62);
     assert!(offset_of!(NvTextRun, baseline_shift) == 64);
+    assert!(offset_of!(NvTextRun, font_family) == 68);
 
     assert!(size_of::<NvParagraphSpan>() == NV_PARAGRAPH_SPAN_SIZE);
     assert!(align_of::<NvParagraphSpan>() == 4);

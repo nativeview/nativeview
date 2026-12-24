@@ -8,13 +8,13 @@ use nativeview_abi::{EventBatchBuf, InteractionEvent, NV_BASE_DIR_RTL};
 use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, SizeConstraints, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::{MediaEnv, MediaQuery};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     ContainerType, Direction, Interaction, Layout, Overflow, Position, Responsive,
-    ResponsiveRules, StateRules, TextAlign, TextContent, Transform, Typography, Visual,
-    core_realization_order,
+    TextAlign, TextContent, Transform, Typography, Visual, core_realization_order,
 };
 
 fn vp(width: f32, height: f32) -> Viewport {
@@ -64,22 +64,17 @@ fn partial_state_transform_merges_word_by_word_without_clobbering_base_or_media(
             .width(Length::points(200.0))
             .height(Length::points(200.0));
         tx.edit::<Transform>(parent).scale_x(2.0);
-        tx.edit::<Responsive>(parent).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(500),
-            patch: patch_prop(Transform::ROTATE_DEG, 15.0),
-        }])));
         tx.edit::<Interaction>(parent).listen(InteractionEvent::Press);
         let mut partial_hover = RowPatch::new();
         partial_hover.set(Transform::TRANSLATE_X, 0.0);
         partial_hover.set(Transform::ORIGIN_X, 0.25);
-        tx.set_resource(
-            parent,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
-                partial_hover,
-            )])),
-        );
+        tx.edit::<Responsive>(parent).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::media(MediaQuery::min_width(500)),
+                patch_prop(Transform::ROTATE_DEG, 15.0),
+            ),
+            StyleRule::new(RulePredicate::state(InteractionState::HOVER), partial_hover),
+        ])));
 
         let oof = tx.create();
         tx.edit::<Layout>(oof)
@@ -165,9 +160,9 @@ fn mutating_and_detaching_state_rules_on_active_node_updates_transform_cb_and_ta
         let mut tx = store.tx();
         tx.set_resource(
             parent,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 patch_prop(Transform::TRANSLATE_X, 12.0),
             )])),
         );
@@ -180,12 +175,12 @@ fn mutating_and_detaching_state_rules_on_active_node_updates_transform_cb_and_ta
         "attaching :hover transform on an already-hovered node must update Taffy CB"
     );
 
-    // Detach `Interaction` row completely while `parent` was hovered -> must reset `was_transformed`
+    // Detach `Responsive` row completely while `parent` was hovered -> must reset `was_transformed`
     // and move `oof` back to viewport CB `(5, 5)`!
     let mut changes = ChangeSet::default();
     {
         let mut tx = store.tx();
-        tx.detach::<Interaction>(parent);
+        tx.detach::<Responsive>(parent);
         tx.commit_into(&mut changes);
     }
     scene.commit_frame(&store, &changes);
@@ -207,9 +202,9 @@ fn ancestor_container_rtl_propagates_to_descendant_paragraph_and_dry_run_media_r
 
         // Ancestor (NOT `para` itself!) sets `direction: rtl` via `@container`.
         let anc = tx.create();
-        tx.edit::<Responsive>(anc).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
-                ContainerQuery::max_width(400),
+        tx.edit::<Responsive>(anc).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(400)),
                 patch_prop(Layout::DIRECTION, Direction::Rtl),
             ),
         ])));
@@ -265,10 +260,10 @@ fn ancestor_container_rtl_propagates_to_descendant_paragraph_and_dry_run_media_r
     let anc = {
         let mut tx = dry_store.tx();
         let anc = tx.create();
-        tx.edit::<Responsive>(anc).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(500),
-            patch: patch_prop(Layout::DIRECTION, Direction::Rtl),
-        }])));
+        tx.edit::<Responsive>(anc).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(500)),
+            patch_prop(Layout::DIRECTION, Direction::Rtl),
+        )])));
         let leaf = tx.create();
         tx.edit::<TextContent>(leaf).text("Probe");
         tx.set_children(anc, &[leaf]);

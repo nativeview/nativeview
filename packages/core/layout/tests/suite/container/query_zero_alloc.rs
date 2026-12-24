@@ -130,7 +130,8 @@ fn queries_really_flip_and_clean_frames_allocate_nothing() {
 fn inline_span_container_display_toggle_is_zero_alloc_steady_state() {
     use nativeview_store::{Length, NodeId, RowPatch};
     use nativeview_tables::StylePatchExt;
-    use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+    use nativeview_tables::container::ContainerQuery;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
     use nativeview_tables::tables::{ContainerType, Display, Layout, Responsive, TextContent};
 
     let build = |with_query: bool| -> (Harness, NodeId, NodeId) {
@@ -142,8 +143,11 @@ fn inline_span_container_display_toggle_is_zero_alloc_steady_state() {
             let span = tx.create();
             tx.edit::<TextContent>(span).text("conditional-inline-span");
             if with_query {
-                tx.edit::<Responsive>(span).container_rules(Some(&ContainerRules::new(vec![
-                    ContainerRule::new(ContainerQuery::max_width(300), RowPatch::new().display(Display::None)),
+                tx.edit::<Responsive>(span).style_rules(Some(&StyleRules::new(vec![
+                    StyleRule::new(
+                        RulePredicate::container(ContainerQuery::max_width(300)),
+                        RowPatch::new().display(Display::None),
+                    ),
                 ])));
             }
             tx.set_children(para, &[span]);

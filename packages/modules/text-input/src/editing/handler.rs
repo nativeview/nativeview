@@ -1,9 +1,6 @@
 //! [`EditHandler`] for [`TextInputEditController`]: focus and commit sync, IME composition,
 //! keys, pointer selection, and accessibility edits.
 
-use std::sync::{Arc, Mutex, MutexGuard};
-
-use nativeview_abi::hash::HashMap;
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_engine::editing::{
     clamp_grapheme_boundary, paragraph_bounds_at, word_bounds_at, TextFocusState,
@@ -19,13 +16,12 @@ use nativeview_abi::a11y_action::char_index_to_byte_offset;
 use crate::{TextInput, TextInputEvent, TextInputEventBufExt, TextSelection};
 
 use super::geometry::{
-    compute_ime_cursor_rect, compute_text_input_inner_rect_for_measurer, is_multiline_node,
-    is_read_only_node, is_secure_node, is_text_input_node, max_length_of, raw_text_input_value,
-    resolved_typography,
+    is_multiline_node, is_read_only_node, is_text_input_node, max_length_of, raw_text_input_value,
+    sanitize_scale, snap_caret_rect,
 };
 use super::ops::{
     apply_text_change, cancel_preedit_and_emit, clamp_to_max_length, cursor_index_at_point_inner,
-    cursor_index_at_x_inner, effective_value, effective_value_str, insert_text_at,
+    effective_value, effective_value_str, insert_text_at,
     sanitize_pasted_multiline, sanitize_pasted_single_line,
 };
 
@@ -73,6 +69,7 @@ impl EditHandler for TextInputEditController {
         st.last_value_gen = val_gen;
         st.pending_selection = None;
         st.dragging_node = None;
+        st.goal_x = None;
         st.bump_focus_gen();
     }
 
@@ -143,6 +140,7 @@ impl EditHandler for TextInputEditController {
             {
                 st.focus.caret_byte_index = next_caret;
                 st.focus.selection_anchor = next_anchor;
+                st.goal_x = None;
                 if value_gen_changed {
                     st.focus.ime_preedit = None;
                     st.focus.ime_preedit_cursor = None;
@@ -214,7 +212,14 @@ impl EditHandler for TextInputEditController {
         scale_factor: f32,
         text_measurer: &dyn TextMeasurer,
     ) -> Option<LayoutRect> {
-        self.ime_cursor_rect_for(store, text_measurer, node, visual_rect, scale_factor)
+        let caret = self.with_focus_state(|focus| {
+            (focus.focused_node == Some(node)).then_some((focus.caret_byte_index, focus.ime_preedit.is_some()))
+        });
+        let (caret, composing) = caret?;
+        self.with_field_text(store, text_measurer, node, visual_rect, |field| {
+            let rect = field.ime_rect(caret);
+            if composing { rect } else { snap_caret_rect(rect, field.rect(), sanitize_scale(scale_factor)) }
+        })
     }
 
     fn handle_ime(
@@ -307,11 +312,12 @@ impl EditHandler for TextInputEditController {
         &self,
         ctx: &mut EditCtx<'_>,
         node: NodeId,
+        visual_rect: LayoutRect,
         key: EditKeyInput<'_>,
         clipboard: &mut dyn TextExchange,
     ) -> EditKeyOutcome {
         let mut st = self.lock_state();
-        super::key::handle_key_inner(&mut st, ctx, node, key, clipboard)
+        super::key::handle_key_inner(&mut st, ctx, node, visual_rect, key, clipboard)
     }
 
     fn handle_pointer_down(
@@ -328,6 +334,7 @@ impl EditHandler for TextInputEditController {
             st.dragging_node = None;
             return false;
         }
+        st.goal_x = None;
         let phase = ((click_count.max(1) - 1) % 3) + 1;
         let hit_idx = cursor_index_at_point_inner(
             &st,

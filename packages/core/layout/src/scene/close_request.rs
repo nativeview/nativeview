@@ -17,8 +17,8 @@
 
 use std::convert::Infallible;
 
-use nativeview_abi::{DispatchResult, InteractionEvent, ROOT_NODE_ID};
-use nativeview_engine::ext::input::{has_ancestor_listener, DefaultAction, Disposition};
+use nativeview_abi::{DispatchResult, InteractionEvent, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_engine::ext::input::{local_norm, nearest_listener, DefaultAction, Disposition};
 use nativeview_store::{EventBatchBuf, EventFlags, NodeId, NodeStore, ValidatedEvent, ValidatedEvents};
 
 use super::{LaidOutScene, close_request_owner};
@@ -52,9 +52,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Synthesizes one `InteractionEvent::ContextMenu` into `out` (cleared first) for an
-    /// unconsumed `ContextMenu` / `Shift+F10` key down, targeting the focused node (or `ev.node()`
-    /// when it targets an explicit unfocused node) at the center of its layout box when an enabled
-    /// ancestor listens for `ContextMenu`. Zero allocations once `out` has capacity 1.
+    /// unconsumed `ContextMenu` / `Shift+F10` key down, sent to the nearest `ContextMenu` listener around
+    /// the focused node (or `ev.node()` when it targets an explicit unfocused node), at the center
+    /// of that node's visible box. Nothing without a listener or in a disabled subtree. Zero allocations once `out` has capacity 1.
     pub fn synthesize_context_menu_key(
         &self,
         store: &NodeStore,
@@ -77,22 +77,41 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             _ if !ev_node.is_null() && store.is_connected(ev_node) => ev_node,
             _ => ROOT_NODE_ID,
         };
-        if self.is_subtree_disabled(store, target)
-            || !has_ancestor_listener(store, target, InteractionEvent::ContextMenu)
-        {
+        if self.is_subtree_disabled(store, target) {
             return false;
         }
-        let (x, y) = self
-            .layout_of(target)
-            .map_or((0.0, 0.0), |r| (r.x + r.width * 0.5, r.y + r.height * 0.5));
-        out.push_context_menu(ev.surface(), target, ev.timestamp(), x, y);
+        let Some(listener) = nearest_listener(store, target, InteractionEvent::ContextMenu) else {
+            return false;
+        };
+        let at = self
+            .visual_rect_of(store, target)
+            .map_or([0.0, 0.0], |r| [r.x + r.width * 0.5, r.y + r.height * 0.5]);
+        self.push_context_menu(store, out, ev.surface(), listener, ev.timestamp(), at);
         true
     }
 
+    /// Pushes `ContextMenu` at `at` to `target`, the node that asked for it, with the position
+    /// inside its visible box: `Layout` rects do not follow scrolling, a menu that covers its
+    /// trigger has to.
+    pub(super) fn push_context_menu(
+        &self,
+        store: &NodeStore,
+        out: &mut EventBatchBuf,
+        surface: SurfaceId,
+        target: NodeId,
+        timestamp: TimestampUs,
+        at: [f32; 2],
+    ) {
+        out.push_context_menu(surface, target, timestamp, at[0], at[1]);
+        if let Some((nx, ny)) = local_norm(&self.pointer_geometry(store), target, at[0], at[1]) {
+            out.set_target_local_norm(out.len() - 1, nx, ny);
+        }
+    }
+
     /// Dispatches `events` through `dispatch`, cut after every close key (a batch without one is
-    /// one dispatch); when a part reports a close request, its close key is unconsumed. Then
-    /// runs [`CloseRequestAction`] on the last unconsumed close key and dispatches its `close`
-    /// through `dispatch` too (that dispatch's own close request is ignored: a `close` is no
+    /// one dispatch); when a part reports a close request, its close key is unconsumed, so
+    /// [`CloseRequestAction`] runs on it and its `close` goes through `dispatch` too, before the
+    /// events that follow the key (that dispatch's own close request is ignored: a `close` is no
     /// close key). One `close` per call: the scene is not laid out again in between, so a second
     /// would hit the same overlay. `batch` is the host's reused close batch. Returns whether any
     /// dispatch dirtied app state. Zero steady-state allocations.
@@ -117,27 +136,25 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         batch: &mut EventBatchBuf,
         mut dispatch: impl FnMut(ValidatedEvents<'_>) -> Result<DispatchResult, E>,
     ) -> Result<bool, E> {
-        let (mut dirty, mut trigger, mut rest) = (false, None, events);
+        let (mut dirty, mut closed, mut rest) = (false, false, events);
         loop {
             let end = rest.iter().position(|ev| ev.is_close_request_key_down()).map_or(rest.len(), |i| i + 1);
             let (part, tail) = rest.split_at(end);
             let result = dispatch(part)?;
             dirty |= result.is_dirty();
-            if result.is_close_request()
+            if !closed
+                && result.is_close_request()
                 && let Some(key) = end.checked_sub(1).and_then(|last| part.get(last))
                 && key.is_close_request_key_down()
+                && CloseRequestAction(self).run(&key, batch).is_consumed()
             {
-                trigger = Some(key);
+                closed = true;
+                dirty |= dispatch(batch.as_validated())?.is_dirty();
             }
             if tail.is_empty() {
                 break;
             }
             rest = tail;
-        }
-        if let Some(trigger) = trigger
-            && CloseRequestAction(self).run(&trigger, batch).is_consumed()
-        {
-            dirty |= dispatch(batch.as_validated())?.is_dirty();
         }
         Ok(dirty)
     }

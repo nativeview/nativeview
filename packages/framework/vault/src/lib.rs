@@ -65,4 +65,6 @@ pub(crate) fn fill_random(dest: &mut [u8]) -> VaultResult<()> {
 mod mdx_doctests {
     #[doc = include_str!("../docs/getting-started.mdx")]
     pub struct GettingStartedMdx;
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct IndexMdx;
 }

@@ -4,6 +4,9 @@
 {% if core %}
 import { Key64 } from '../codec/key64.ts';
 import { FieldKind, FieldSpec, OptEncoding } from '../scene/table_reader.ts';
+{%- if !tables.is_empty() %}
+import type { {% if self.uses_grid_line() %}GridLineValue, {% endif %}{% if self.uses_length() %}LengthValue, {% endif %}TableReader } from '../scene/table_reader.ts';
+{%- endif %}
 
 /** Key, row width, and field specs of one generated word table. */
 export interface NvTableInfo {
@@ -21,7 +24,7 @@ export interface NvTableInfo {
 }
 {%- else %}
 import { FieldKind, FieldSpec, Key64, OptEncoding } from '@nativeview/host';
-import type { NvTableInfo } from '@nativeview/host';
+import type { {% if self.uses_grid_line() %}GridLineValue, {% endif %}{% if self.uses_length() %}LengthValue, {% endif %}NvTableInfo{% if !tables.is_empty() %}, TableReader{% endif %} } from '@nativeview/host';
 {%- endif %}
 
 {%- for t in tables %}
@@ -63,6 +66,22 @@ export const {{ t.ident }}Table = {
   },
 {%- endif %}
 } as const;
+
+/** Typed decoded row of `{{ t.desc.name }}`. */
+export interface {{ t.ident }}Row {
+{%- for f in t.fields %}
+  readonly {{ spell::camel(f.name()) }}: {{ tables::row::ts_type(f) }};
+{%- endfor %}
+}
+
+/** Decodes row `row` of `{{ t.desc.name }}` from `table`. */
+export function decode{{ t.ident }}Row({% if t.fields.is_empty() %}_table: TableReader, _row: number{% else %}table: TableReader, row: number{% endif %}): {{ t.ident }}Row {
+  return {
+{%- for f in t.fields %}
+    {{ spell::camel(f.name()) }}: table.{{ tables::row::ts_method(f) }}(row, {{ t.ident }}Table.fields.{{ spell::camel(f.name()) }}),
+{%- endfor %}
+  };
+}
 {%- endfor %}
 {%- for s in value_sets %}
 

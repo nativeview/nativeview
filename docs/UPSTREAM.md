@@ -78,7 +78,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: Keep `endIndex` as a stored `let endIndex: Int` property (`packages/core/host-swift/Tests/NativeViewHostTests/BinCodec.swift`, `HugeBytes(endIndex: Int(UInt32.max) + 1)`), which drops peak `swift-frontend` RSS from ~32 GB to ~155 MB and compile time to ~1.2 s.
 - **Synthesized `Equatable` warns on a `Double` field named `nan`**
   - **Observed**: For `struct S: Equatable { var nan: Double }`, the compiler-synthesized `==` compares `lhs.nan == rhs.nan`, and the comparison lint misreads it as the static `.nan` (`<unknown>:0: warning: '.nan' == '.nan' is always false`), so `-warnings-as-errors` fails the build. Generated hybrid structs synthesize `Equatable`, so a spec field `nan: f64` hits it.
-  - **Mitigation**: Avoid a `Double` / `Float` field named `nan` (the Swift e2e fixture `packages/core/codegen/tests/fixtures/swift_edge_hybrid.rs` uses `not_a_number`).
+  - **Mitigation**: Avoid a `Double` / `Float` field named `nan` (the Swift e2e fixture uses `not_a_number`).
 - **Clang importer drops C arrays of more than 4,096 elements**
   - **Observed**: `lib/ClangImporter/ImportType.cpp` imports a C array `T a[N]` as an `N`-tuple and returns no type when `N > 4096` (SR-4548, swiftlang/swift#47125), so such a struct field silently vanishes from Swift; `T a[1]` imports as a plain `T` (a 1-tuple), and nested arrays as nested tuples that compile slowly well below the cap.
   - **Mitigation**: hybrid validation caps every `[T; N]` at 4,096 elements with all dimensions multiplied (`MAX_FIXED_ARRAY_ELEMENTS`, `packages/core/hybrid-spec/src/schema/validate/types.rs`); the generated Swift copies C arrays through `withUnsafe(Mutable)Bytes(of:)`, so the `N = 1` scalar import needs no special case.
@@ -247,11 +247,11 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: `nativeview-backend-web` (`dom_move.rs`) uses `moveBefore()` when available, else re-syncs every plugin node of the moved subtree in Step 6 (`queue_connected_sync_subtree`).
   - **Residual (per HTML, Chrome-verified)**: that re-sync must call `showModal()` again, which runs "hide all popovers" and light-dismisses OPEN AUTO popovers elsewhere (manual popovers survive); apps observe it through the bridged target-only `toggle` close, exactly like a user light dismiss.
 
-### Taffy (`taffy 0.16.1`)
+### Taffy (`taffy 0.17.0`)
 
 - **`SIMPLE_FLEX_1D` mirrors one exact Taffy release**
   - **Observed**: `packages/core/layout/src/taffy_store/flex1d` re-implements `compute/flexbox.rs` for non-wrapping 1D containers with exact parity. A semver-compatible lockfile bump (0.16.0 to 0.16.1, which made a content-based cross height indefinite for item percentages and stopped treating a fit-content cross width as definite only against definite available space) silently broke the seeded differential fuzzers.
-  - **Mitigation**: the workspace pins `taffy = "=0.16.1"`; a Taffy upgrade must re-diff `compute/flexbox.rs` against the kernel and keep `flex1d/tests` (`randomized`, `adversarial`, `definiteness`) green.
+  - **Mitigation**: the workspace pins `taffy = "=0.17.0"`; a Taffy upgrade must re-diff `compute/flexbox.rs` against the kernel and keep `flex1d/tests` (`randomized`, `adversarial`, `definiteness`) green.
 
 - **`compute_leaf_layout` drops `style.aspect_ratio` under `SizingMode::ContentSize`**
   - **Observed**: When Flexbox measures a leaf item's hypothetical cross size (`compute/flexbox.rs` passes `SizingMode::ContentSize` with `known_dimensions` populated from `flex-basis`), `compute/leaf.rs` resets `aspect_ratio` to `None`, so an empty leaf with `flex-basis` + `aspect-ratio` (and `width`/`height: auto`) collapses to `0` on the cross axis.

@@ -158,7 +158,7 @@ fn c_abi_paragraph_measurer_receives_the_resolved_inherited_typography() {
     let inherits = tx.create();
     let overrides = tx.create();
     tx.edit::<Typography>(column)
-        .font_family("Consolas, monospace")
+        .font_family(Some(&nativeview_store::TextRes::from("Consolas, monospace")))
         .font_size(13.0)
         .font_style(FontStyle::Italic)
         .letter_spacing(1.5)
@@ -238,7 +238,8 @@ fn ancestor_typography_edits_remeasure_descendants_and_color_does_not() {
         let mut changes = ChangeSet::default();
         let mut tx = store.tx();
         let [column, wrapper, leaf] = [(); 3].map(|_| tx.create());
-        tx.edit::<Typography>(column).font_family("Arial");
+        tx.edit::<Typography>(column)
+            .font_family(Some(&nativeview_store::TextRes::from("Arial")));
         tx.edit::<TextContent>(leaf).text("leaf");
         tx.set_children(NodeId::ROOT, &[column]);
         tx.set_children(column, &[wrapper]);
@@ -288,7 +289,8 @@ fn ancestor_typography_edits_remeasure_descendants_and_color_does_not() {
             tx.edit::<Typography>(c).overflow_wrap(OverflowWrap::Anywhere);
         }, |m| m.overflow_wrap == OverflowWrap::Anywhere as u8),
         ("same-length font_family", |tx, c| {
-            tx.edit::<Typography>(c).font_family("Inter");
+            tx.edit::<Typography>(c)
+                .font_family(Some(&nativeview_store::TextRes::from("Inter")));
         }, |m| m.family == "Inter"),
     ];
     for (what, edit, check) in edits {

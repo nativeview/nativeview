@@ -6,12 +6,24 @@ order: 1
 
 # TypedStyle & View Modifiers
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust UI authoring reference">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps consume `nv.adaptive_paint` colors automatically when embedding a Rust surface or `#[nv_hybrid_view]` export with the standard host packs or adaptive-paint module leaves—see [Quickstart](/modules/adaptive-paint#quickstart). Switch the language selector to **Rust** to inspect the `Cargo.toml`, `TypedStyle`, and `ReactiveSurface` code snippets below.
+</Callout>
+
+</LangOnly>
+
 When you enable the `style` or `view` Cargo features on `nativeview-adaptive-paint`, you can apply `SystemColor` roles and Light/Dark pairs directly through `TypedStyle` builders, `view` node methods, and standalone reactive modifiers.
+
+<LangOnly lang="rust">
 
 ```toml
 [dependencies]
 nativeview-adaptive-paint = { version = "0.1", features = ["view"] }
 ```
+
+</LangOnly>
 
 | Feature | Enables | Key Items |
 | :--- | :--- | :--- |
@@ -23,6 +35,8 @@ nativeview-adaptive-paint = { version = "0.1", features = ["view"] }
 `TypedStyleAdaptiveExt` adds `.bg_adaptive(...)`, `.color_adaptive(...)`, `.border_adaptive(width, color)`, `.border_color_adaptive(...)`, and `.adaptive_paint()` to `nativeview_style::TypedStyle`.
 
 Each method accepts anything implementing `Into<AdaptiveColor>` (`ColorRgba`, `SystemColor`, or `AdaptiveColor`). Passing a fixed `ColorRgba` writes only the core `Visual` / `Typography` color and allocates no `StyleExtension`. Overwriting an adaptive channel with a fixed `.bg(...)`, `.color(...)`, or `.border_color(...)` clears only that channel and prunes the extension once all channels are fixed.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -61,6 +75,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Node Builders & Reactive Modifiers (`feature = "view"`)
 
 `AdaptiveNodeExt` is implemented for `Node`, `LeafNode`, and `TextView`, exposing `.bg_adaptive(...)`, `.color_adaptive(...)`, and `.border_color_adaptive(...)`. For conditional or composable modifiers, use `adaptive_bg(...)`, `adaptive_color(...)`, `adaptive_border_color(...)`, or `AdaptivePaintModifier::new(AdaptiveChannel::..., ...)`.
@@ -77,6 +93,8 @@ Standalone adaptive modifiers mark the matching `STYLE_COLOR_BG`, `STYLE_COLOR_T
 ### Conditional Modifiers & Automatic Cleanup
 
 When an adaptive modifier runs inside `.when(condition, || adaptive_bg(...))`, flipping the condition to `false` clears only that modifier's channel and automatically detaches the sparse `AdaptivePaint` row if no other adaptive channels remain on the node.
+
+<LangOnly lang="rust">
 
 ## Headless Testing with `ReactiveSurface`
 
@@ -141,3 +159,5 @@ fn main() {
     assert_eq!(card_ap.fg_system(), SystemColor::LabelPrimary);
 }
 ```
+
+</LangOnly>

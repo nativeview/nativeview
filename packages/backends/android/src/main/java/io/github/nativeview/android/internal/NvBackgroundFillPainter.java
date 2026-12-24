@@ -9,6 +9,7 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.Shader;
+import android.graphics.SweepGradient;
 import android.os.Build;
 
 import io.github.nativeview.host.BackgroundFill;
@@ -132,6 +133,16 @@ final class NvBackgroundFillPainter {
             fill.linearEndpoints(x, y, w, h, gradGeom);
             return new LinearGradient(
                     gradGeom[0], gradGeom[1], gradGeom[2], gradGeom[3], colors, positions, Shader.TileMode.CLAMP);
+        }
+        if (fill.isConic()) {
+            fill.conicGeometry(x, y, w, h, gradGeom);
+            final float cx = gradGeom[0], cy = gradGeom[1], startRad = gradGeom[2];
+            final SweepGradient grad = new SweepGradient(cx, cy, colors, positions);
+            gradMatrix.reset();
+            // Android SweepGradient starts at 3 o'clock clockwise; CSS conic 0° is 12 o'clock clockwise.
+            gradMatrix.setRotate((float) Math.toDegrees(startRad) - 90f, cx, cy);
+            grad.setLocalMatrix(gradMatrix);
+            return grad;
         }
         fill.radialGeometry(x, y, w, h, gradGeom);
         final float cx = gradGeom[0], cy = gradGeom[1], rx = gradGeom[2], ry = gradGeom[3];

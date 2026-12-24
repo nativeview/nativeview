@@ -6,13 +6,15 @@ order: 0
 
 # WebView (`nativeview-webview`)
 
-`nativeview-webview` embeds OS-native web views inside a `view!` layout with a shared Rust control plane for navigation, inline HTML, bidirectional JavaScript messaging, URL allowlist enforcement, and deterministic headless testing.
+`nativeview-webview` embeds OS-native web views across Rust, Swift, Kotlin, Dart, C++, and TypeScript with a shared control plane for navigation, inline HTML, bidirectional JavaScript messaging, URL allowlist enforcement, and deterministic headless testing.
 
 Use `nativeview-webview` when your app needs to render live web content in-window — such as OAuth sign-in flows, payment checkouts, rich HTML previews, or documentation panels. If you only need raw HTTP requests without rendering a browser engine, use an HTTP client instead.
 
 ## Quickstart
 
 Create a WebView session, navigate to a validated URL, inspect navigation state, and close the session:
+
+<LangTabs>
 
 ```rust
 use std::sync::Arc;
@@ -55,6 +57,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/WebViewSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Standalone UI Component
+
+Each native host UI leaf exports a standalone `NvWebView` component (and `<nv-webview>` / `createNvWebViewComponent` on Web) that mounts directly with a session handle from `WebViewClient`—no `NvSurfaceController` or `NvSceneView` required:
+
+- **SwiftUI (`NativeViewWebViewApple`)**: `NvWebView(sessionId: sid, scrollable: true, cornerRadius: 8)`
+- **Android (`io.github.nativeview.webview`)**: `NvWebView(context, host).apply { present(sessionId = sid, scrollable = true) }`
+- **Flutter (`nativeview_webview_flutter`)**: `NvWebView(host: host, sessionId: sid, scrollable: true)`
+- **Web / TypeScript (`@nativeview/webview`)**: `<nv-webview session-id="1" scrollable="true"></nv-webview>` or `const NvWebView = createNvWebViewComponent(React.createElement)`
+- **C++ (GTK4 / Qt 6 / Windows)**: `nv::webview_gtk::NvWebView`, `nv::webview_qt::NvWebView`, `nv::webview_windows::NvWebView`
+
+When rendering inside a Native View scene, `NvWebViewAndroidComponent` (Android), `NvWebViewTableOverlay` (Flutter), and `make_webview_component` (C++) act as thin scene adapters delegating to the same standalone views.
 
 ## Capabilities
 

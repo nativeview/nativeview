@@ -2,29 +2,34 @@
 
 use nativeview_style_syntax::{
     AspectValue, Axis2D, ContainerKind, Corner, CornerCurveKind, FlexDir, FlexShorthand,
-    FontFamilyKind, InsetEdge, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
-    ScrollSnapStrictness, ShadowKind, SizeProperty, SpacingEdge, TextOverflowValue, UtilityDecl,
-    ZIndexValue,
+    FontFamilyKind, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
+    ShadowKind, SpacingEdge, SpacingValue, TextOverflowValue, UtilityDecl, ZIndexValue,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
+use super::borders_lower::{
+    border_style_tokens, lower_ring_color, lower_ring_offset_color, lower_side_border_color,
+    lower_side_border_radius, lower_side_border_style, lower_side_border_width,
+};
 use super::color_lower::{lower_color, semantic_color_tokens};
 use super::filter_lower::lower_filter;
+use super::grid_lower::{
+    lower_calc_expr, lower_grid_auto_flow, lower_grid_auto_track, lower_grid_template_call,
+};
+use super::size_lower::{lower_inset, lower_size};
 use super::spacing_lower::{lower_margin, lower_padding};
 use super::transition_lower::{
     lower_animation_preset, lower_duration_or_delay_ms, lower_easing, lower_transition_preset,
-    motion_variant_error,
 };
 use super::values::{
     align_items_tokens, align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens,
     grid_line_tokens, justify_tokens, lower_css_length_px, lower_font_size, lower_grid_span,
-    lower_grid_template, lower_line_height, lower_radius_px, lower_size_dim, lower_size_px,
-    lower_spacing_px, lower_stroke_px, lower_tracking_px, overflow_tokens, overscroll_tokens,
-    position_tokens, semantic_shadow_tokens, text_align_tokens, text_decoration_tokens,
-    text_transform_tokens, touch_action_tokens, transform_origin_coords, user_select_tokens,
-    visibility_tokens,
-    white_space_tokens, word_break_tokens,
+    lower_line_height, lower_radius_px, lower_size_px, lower_spacing_px, lower_stroke_px,
+    lower_tracking_px, overflow_tokens, overscroll_tokens, position_tokens, semantic_shadow_tokens,
+    text_align_tokens, text_decoration_tokens, text_transform_tokens, touch_action_tokens,
+    transform_origin_coords, user_select_tokens, visibility_tokens, white_space_tokens,
+    word_break_tokens,
 };
 
 /// Target builder kind for [`lower_utility`].
@@ -72,7 +77,30 @@ pub(crate) fn lower_utility(
     let is_patch = kind == LowerTarget::Patch;
     let ms = quote! { ::nativeview_style::__macro_support };
     let out = match decl {
-        UtilityDecl::Group(_) => quote! { #target.group() },
+        UtilityDecl::Group(name) => {
+            if is_patch {
+                return Err(syn::Error::new(
+                    span,
+                    "`group` / `group/<name>` marker classes cannot be placed inside conditional variant rules",
+                ));
+            }
+            match name {
+                Some(n) => quote! { #target.group_named(#n) },
+                None => quote! { #target.group() },
+            }
+        }
+        UtilityDecl::Peer(name) => {
+            if is_patch {
+                return Err(syn::Error::new(
+                    span,
+                    "`peer` / `peer/<name>` marker classes cannot be placed inside conditional variant rules",
+                ));
+            }
+            match name {
+                Some(n) => quote! { #target.peer_named(#n) },
+                None => quote! { #target.peer() },
+            }
+        }
         UtilityDecl::Container { kind, name } => {
             let t = match kind {
                 ContainerKind::InlineSize => quote! { #target.container_inline_size() },
@@ -96,43 +124,7 @@ pub(crate) fn lower_utility(
             quote! { #target.position(#p) }
         }
         UtilityDecl::Inset { edge, value, negative } => {
-            let dim = lower_size_dim(value, *negative, themed);
-            match edge {
-                InsetEdge::All => quote! {
-                    {
-                        let __nv_dim = #dim;
-                        #target.inset_top(__nv_dim).inset_right(__nv_dim).inset_bottom(__nv_dim).inset_left(__nv_dim)
-                    }
-                },
-                InsetEdge::X => quote! {
-                    {
-                        let __nv_dim = #dim;
-                        #target.inset_left(__nv_dim).inset_right(__nv_dim)
-                    }
-                },
-                InsetEdge::Y => quote! {
-                    {
-                        let __nv_dim = #dim;
-                        #target.inset_top(__nv_dim).inset_bottom(__nv_dim)
-                    }
-                },
-                InsetEdge::Top => quote! { #target.inset_top(#dim) },
-                InsetEdge::Right => quote! { #target.inset_right(#dim) },
-                InsetEdge::Bottom => quote! { #target.inset_bottom(#dim) },
-                InsetEdge::Left => quote! { #target.inset_left(#dim) },
-                InsetEdge::Start => quote! {
-                    {
-                        let __s = #target;
-                        if __nv_env.is_rtl { __s.inset_right(#dim) } else { __s.inset_left(#dim) }
-                    }
-                },
-                InsetEdge::End => quote! {
-                    {
-                        let __s = #target;
-                        if __nv_env.is_rtl { __s.inset_left(#dim) } else { __s.inset_right(#dim) }
-                    }
-                },
-            }
+            lower_inset(target, *edge, value, *negative, themed)
         }
         UtilityDecl::ZIndex(z) => match z {
             ZIndexValue::Auto => quote! { #target.z_index_auto() },
@@ -184,20 +176,35 @@ pub(crate) fn lower_utility(
             quote! { #target.justify_content(#jc) }
         }
         UtilityDecl::Gap { axis, value } => {
-            let px = lower_spacing_px(value, themed);
-            match axis {
-                Axis2D::Both => quote! { #target.gap(#px) },
-                Axis2D::X => quote! { #target.column_gap(#px) },
-                Axis2D::Y => quote! { #target.row_gap(#px) },
+            if let SpacingValue::Calc(ops) = value {
+                let expr = lower_calc_expr(ops);
+                match axis {
+                    Axis2D::Both => quote! { #target.gap_calc(#expr) },
+                    Axis2D::X => quote! { #target.column_gap_calc(#expr) },
+                    Axis2D::Y => quote! { #target.row_gap_calc(#expr) },
+                }
+            } else {
+                let px = lower_spacing_px(value, themed);
+                match axis {
+                    Axis2D::Both => quote! { #target.gap(#px) },
+                    Axis2D::X => quote! { #target.column_gap(#px) },
+                    Axis2D::Y => quote! { #target.row_gap(#px) },
+                }
             }
         }
-        UtilityDecl::GridCols(t) => {
-            let tracks = lower_grid_template(t);
-            quote! { #target.grid_cols(#tracks) }
+        UtilityDecl::GridCols(t) => lower_grid_template_call(target, t, true, span)?,
+        UtilityDecl::GridRows(t) => lower_grid_template_call(target, t, false, span)?,
+        UtilityDecl::GridAutoCols(t) => {
+            let tracks = lower_grid_auto_track(t, span)?;
+            quote! { #target.grid_auto_cols(#tracks) }
         }
-        UtilityDecl::GridRows(t) => {
-            let tracks = lower_grid_template(t);
-            quote! { #target.grid_rows(#tracks) }
+        UtilityDecl::GridAutoRows(t) => {
+            let tracks = lower_grid_auto_track(t, span)?;
+            quote! { #target.grid_auto_rows(#tracks) }
+        }
+        UtilityDecl::GridAutoFlow(f) => {
+            let flow = lower_grid_auto_flow(*f);
+            quote! { #target.grid_auto_flow(#flow) }
         }
         UtilityDecl::ColSpan(s) => lower_grid_span(target, *s, true),
         UtilityDecl::RowSpan(s) => lower_grid_span(target, *s, false),
@@ -217,24 +224,7 @@ pub(crate) fn lower_utility(
             let gl = grid_line_tokens(*l);
             quote! { #target.grid_row_end(#gl) }
         }
-        UtilityDecl::Size { property, value } => {
-            let dim = lower_size_dim(value, false, themed);
-            match property {
-                SizeProperty::Width => quote! { #target.width(#dim) },
-                SizeProperty::Height => quote! { #target.height(#dim) },
-                SizeProperty::Size => quote! {
-                    {
-                        let __nv_dim = #dim;
-                        #target.width(__nv_dim).height(__nv_dim)
-                    }
-                },
-                SizeProperty::MinWidth => quote! { #target.min_width(#dim) },
-                SizeProperty::MaxWidth => quote! { #target.max_width(#dim) },
-                SizeProperty::MinHeight => quote! { #target.min_height(#dim) },
-                SizeProperty::MaxHeight => quote! { #target.max_height(#dim) },
-                SizeProperty::FlexBasis => quote! { #target.flex_basis(#dim) },
-            }
-        }
+        UtilityDecl::Size { property, value } => lower_size(target, *property, value, themed),
         UtilityDecl::AspectRatio(ar) => match ar {
             AspectValue::Square => quote! { #target.aspect_ratio(1.0) },
             AspectValue::Video => quote! { #target.aspect_ratio(16.0 / 9.0) },
@@ -249,6 +239,9 @@ pub(crate) fn lower_utility(
         UtilityDecl::BgColor(c) => lower_semantic_color_setter(
             target, c, themed, span, is_patch, quote! { bg }, quote! { bind_bg_semantic },
         )?,
+        // Handled per variant group by `gradient_lower::lower_group_conic` so `bg-conic*` and
+        // companion `from-*` / `via-*` / `to-*` stops compose regardless of token order.
+        UtilityDecl::BgConic(_) | UtilityDecl::GradientStop { .. } => target,
         UtilityDecl::TextColor(c) => lower_semantic_color_setter(
             target, c, themed, span, is_patch, quote! { color }, quote! { bind_color_semantic },
         )?,
@@ -258,29 +251,41 @@ pub(crate) fn lower_utility(
         UtilityDecl::OutlineColor(c) => lower_semantic_color_setter(
             target, c, themed, span, is_patch, quote! { outline_color }, quote! { bind_outline_color_semantic },
         )?,
-        UtilityDecl::RingColor(c) => {
-            let col = lower_color(c, themed, span)?;
-            if is_patch {
-                quote! { #target.outline_color(#col) }
-            } else if let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color {
-                let role = semantic_color_tokens(sem);
-                let alpha = match c.alpha.map(|a| a.as_fraction()) {
-                    Some(f) => quote! { ::core::option::Option::Some(#f) },
-                    None => quote! { ::core::option::Option::None },
-                };
-                quote! { #target.ring_color(#col).bind_outline_color_semantic(#role, #alpha) }
-            } else {
-                quote! { #target.ring_color(#col) }
-            }
-        }
-        UtilityDecl::RingOffsetColor(_) => target,
+        UtilityDecl::RingColor(c) => lower_ring_color(target, c, themed, span)?,
+        UtilityDecl::RingOffsetColor(c) => lower_ring_offset_color(target, c, themed, span)?,
+        UtilityDecl::RingInset => quote! { #target.ring_inset(true) },
         UtilityDecl::BorderWidth(w) => {
             let px = lower_stroke_px(*w, themed);
             quote! { #target.border_width(#px) }
         }
+        UtilityDecl::BorderStyle(st) => {
+            let s = border_style_tokens(*st);
+            quote! { #target.border_style(#s) }
+        }
+        UtilityDecl::SideBorderWidth { side, width } => {
+            lower_side_border_width(target, *side, *width, themed)
+        }
+        UtilityDecl::SideBorderColor { side, color } => {
+            lower_side_border_color(target, *side, color, themed, span)?
+        }
+        UtilityDecl::SideBorderStyle { side, style } => {
+            lower_side_border_style(target, *side, *style)
+        }
+        UtilityDecl::OutlineStyle(st) => {
+            let s = border_style_tokens(*st);
+            quote! { #target.outline_style(#s) }
+        }
+        // Handled per variant group by `borders_lower::lower_group_divide`.
+        UtilityDecl::DivideWidth { .. }
+        | UtilityDecl::DivideReverse(_)
+        | UtilityDecl::DivideColor(_)
+        | UtilityDecl::DivideStyle(_) => target,
         UtilityDecl::BorderRadius(r) => {
             let px = lower_radius_px(*r, themed);
             quote! { #target.radius(#px) }
+        }
+        UtilityDecl::SideBorderRadius { target: side, value } => {
+            lower_side_border_radius(target, *side, *value, themed)
         }
         UtilityDecl::CornerBorderRadius { corner, value } => {
             let c = corner_tokens(*corner);
@@ -295,6 +300,7 @@ pub(crate) fn lower_utility(
             CornerCurveKind::Bevel => quote! { #target.corner_shape(#ms::CornerKind::Bevel) },
             CornerCurveKind::Scoop => quote! { #target.corner_shape(#ms::CornerKind::Scoop) },
             CornerCurveKind::Notch => quote! { #target.corner_shape(#ms::CornerKind::Notch) },
+            CornerCurveKind::Square => quote! { #target.corner_square() },
         },
         UtilityDecl::CornerShape { corner, kind } => {
             let c = corner_tokens(*corner);
@@ -302,8 +308,12 @@ pub(crate) fn lower_utility(
             quote! { #target.corner_kind(#c, #k) }
         }
         UtilityDecl::OutlineWidth(w) => {
-            let px = lower_stroke_px(*w, themed);
-            quote! { #target.outline_width(#px) }
+            if matches!(w, nativeview_style_syntax::StrokeWidth::None) {
+                quote! { #target.outline_width(0.0f32).outline_style(#ms::BorderStyle::None) }
+            } else {
+                let px = lower_stroke_px(*w, themed);
+                quote! { #target.outline_width(#px) }
+            }
         }
         UtilityDecl::OutlineOffset(len) => {
             let px = lower_css_length_px(*len, themed);
@@ -311,19 +321,11 @@ pub(crate) fn lower_utility(
         }
         UtilityDecl::RingWidth(w) => {
             let px = lower_stroke_px(*w, themed);
-            if is_patch {
-                quote! { #target.outline_width(#px) }
-            } else {
-                quote! { #target.ring_width(#px) }
-            }
+            quote! { #target.ring_width(#px) }
         }
         UtilityDecl::RingOffsetWidth(len) => {
             let px = lower_css_length_px(*len, themed);
-            if is_patch {
-                quote! { #target.outline_offset(#px) }
-            } else {
-                quote! { #target.ring_offset(#px) }
-            }
+            quote! { #target.ring_offset(#px) }
         }
         UtilityDecl::FontSize { size, line_height } => {
             let next = lower_font_size(target, *size, themed);
@@ -334,7 +336,6 @@ pub(crate) fn lower_utility(
             }
         }
         UtilityDecl::FontWeight(w) => quote! { #target.font_weight(#w) },
-        UtilityDecl::FontFamily(_) if is_patch => target,
         UtilityDecl::FontFamily(f) => match f {
             FontFamilyKind::Sans => {
                 quote! { #target.font_family(::core::clone::Clone::clone(&__nv_theme.font_sans)) }
@@ -366,6 +367,10 @@ pub(crate) fn lower_utility(
         UtilityDecl::TextDecoration(td) => {
             let d = text_decoration_tokens(*td);
             quote! { #target.text_decoration(#d) }
+        }
+        UtilityDecl::TextDecorationStyle(style) => {
+            let ident = syn::Ident::new(&format!("{style:?}"), span);
+            quote! { #target.text_decoration_style(#ms::TextDecorationStyle::#ident) }
         }
         UtilityDecl::ListStyleType(kind) => {
             let ms = quote! { ::nativeview_style::__macro_support::ListStyleType };
@@ -403,8 +408,6 @@ pub(crate) fn lower_utility(
         UtilityDecl::TextOverflow(TextOverflowValue::Clip) => {
             quote! { #target.text_overflow(#ms::TextOverflow::Clip) }
         }
-        // Strings never travel in state / responsive patches.
-        UtilityDecl::TextOverflow(TextOverflowValue::Token(_)) if is_patch => target,
         UtilityDecl::TextOverflow(TextOverflowValue::Token(token)) => {
             quote! { #target.text_overflow_token(#token) }
         }
@@ -431,7 +434,6 @@ pub(crate) fn lower_utility(
         }
         UtilityDecl::Opacity(o) => quote! { #target.opacity(#o) },
         UtilityDecl::Filter { backdrop, func } => lower_filter(target, *backdrop, func.as_ref()),
-        UtilityDecl::Shadow(_) if is_patch => target,
         UtilityDecl::Shadow(sk) => match sk {
             ShadowKind::None => quote! { #target.box_shadows([]) },
             other => {
@@ -517,6 +519,8 @@ pub(crate) fn lower_utility(
         UtilityDecl::Rotate(deg) => quote! { #target.rotate(#deg) },
         UtilityDecl::RotateX(deg) => quote! { #target.rotate_x(#deg) },
         UtilityDecl::RotateY(deg) => quote! { #target.rotate_y(#deg) },
+        UtilityDecl::SkewX(deg) => quote! { #target.skew_x(#deg) },
+        UtilityDecl::SkewY(deg) => quote! { #target.skew_y(#deg) },
         UtilityDecl::Translate { axis, value, negative } => {
             let px = lower_size_px(value, *negative, themed);
             match axis {
@@ -560,18 +564,21 @@ pub(crate) fn lower_utility(
             };
             quote! { #target.isolation(#iso) }
         }
+        UtilityDecl::MixBlendMode(mode) => {
+            let m = super::mask_lower::blend_mode_tokens(*mode);
+            quote! { #target.mix_blend_mode(#m) }
+        }
+        UtilityDecl::MaskNone
+        | UtilityDecl::MaskMode(_)
+        | UtilityDecl::MaskLinearAngle(_)
+        | UtilityDecl::MaskRadial { .. }
+        | UtilityDecl::MaskRadialAt { .. }
+        | UtilityDecl::MaskConicAngle(_)
+        | UtilityDecl::MaskEdgeStop { .. }
+        | UtilityDecl::MaskUrl(_) => target,
         UtilityDecl::Visibility(v) => {
             let vis = visibility_tokens(*v);
             quote! { #target.visibility(#vis) }
-        }
-        UtilityDecl::Transition(_)
-        | UtilityDecl::DurationMs(_)
-        | UtilityDecl::DelayMs(_)
-        | UtilityDecl::Ease(_)
-        | UtilityDecl::Animate(_)
-            if is_patch =>
-        {
-            return Err(motion_variant_error(span));
         }
         UtilityDecl::Transition(preset) => lower_transition_preset(target, *preset),
         UtilityDecl::DurationMs(ms) => {
@@ -597,19 +604,20 @@ fn lower_semantic_color_setter(
     setter: TokenStream,
     binder: TokenStream,
 ) -> Result<TokenStream, syn::Error> {
-    let col = lower_color(c, themed, span)?;
-    if !is_patch
-        && let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color
-    {
+    if let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color {
         let role = semantic_color_tokens(sem);
         let alpha = match c.alpha.map(|a| a.as_fraction()) {
             Some(f) => quote! { ::core::option::Option::Some(#f) },
             None => quote! { ::core::option::Option::None },
         };
-        Ok(quote! { #target.#setter(#col).#binder(#role, #alpha) })
-    } else {
-        Ok(quote! { #target.#setter(#col) })
+        if is_patch {
+            return Ok(quote! { #target.#binder(#role, #alpha) });
+        }
+        let col = lower_color(c, themed, span)?;
+        return Ok(quote! { #target.#setter(#col).#binder(#role, #alpha) });
     }
+    let col = lower_color(c, themed, span)?;
+    Ok(quote! { #target.#setter(#col) })
 }
 
 fn corner_tokens(corner: Corner) -> TokenStream {
@@ -630,5 +638,6 @@ fn corner_kind_tokens(kind: CornerCurveKind) -> TokenStream {
         CornerCurveKind::Bevel => quote! { #ms::Bevel },
         CornerCurveKind::Scoop => quote! { #ms::Scoop },
         CornerCurveKind::Notch => quote! { #ms::Notch },
+        CornerCurveKind::Square => quote! { #ms::Round },
     }
 }

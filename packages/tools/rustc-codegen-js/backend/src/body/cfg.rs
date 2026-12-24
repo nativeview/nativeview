@@ -61,6 +61,16 @@ pub(crate) struct Scrutinee<'tcx> {
     pub(crate) ty: ScrutTy<'tcx>,
 }
 
+impl crate::body::queue::ScrutExpr for Scrutinee<'_> {
+    fn expr(&self) -> &Expr {
+        &self.value
+    }
+
+    fn expr_mut(&mut self) -> &mut Expr {
+        &mut self.value
+    }
+}
+
 /// The graph of one function body.
 pub(crate) type BodyCfg<'tcx> = Cfg<Vec<Stmt>, Scrutinee<'tcx>>;
 

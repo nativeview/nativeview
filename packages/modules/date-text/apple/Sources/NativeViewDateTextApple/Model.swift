@@ -44,6 +44,45 @@ public struct NvDateTextModel: Hashable, Sendable {
         self.fallback = fallback
     }
 
+    /// Creates a model from Unix epoch milliseconds (floor-divided to whole seconds).
+    public init(
+        startEpochMs: Int64 = 0,
+        targetEpochMs: Int64,
+        mode: NvDateTextTables.Values.DateTextMode = .timer,
+        fallback: String = ""
+    ) {
+        self.startEpochS = Self.floorDiv1000(startEpochMs)
+        self.targetEpochS = Self.floorDiv1000(targetEpochMs)
+        self.mode = mode
+        self.fallback = fallback
+    }
+
+    /// Creates a model from a generated `NvDateTextTables.DateText.Row` and resolved fallback text.
+    public init(row: NvDateTextTables.DateText.Row, fallback: String = "") {
+        self.startEpochS = row.startEpochS
+        self.targetEpochS = row.targetEpochS
+        self.mode = NvDateTextTables.Values.DateTextMode(rawValue: row.mode) ?? .timer
+        self.fallback = fallback
+    }
+
+    /// `true` when formatting this model depends on the live wall clock rather than static output.
+    public var isTimeVarying: Bool {
+        switch mode {
+        case .timer, .boundedCountdown:
+            return targetEpochS != 0 || startEpochS != 0
+        case .relative, .offset:
+            return targetEpochS != 0 || fallback.isEmpty
+        case .time, .date:
+            return false
+        }
+    }
+
+    private static func floorDiv1000(_ ms: Int64) -> Int64 {
+        let q = ms / 1_000
+        let r = ms % 1_000
+        return r < 0 ? q - 1 : q
+    }
+
     /// `true` when `epochS` lies within the safe Foundation/ICU calendar range (`0001`..`9999`).
     public static func isRepresentableEpoch(_ epochS: Int64) -> Bool {
         epochS >= minRepresentableEpochS && epochS <= maxRepresentableEpochS
@@ -257,17 +296,11 @@ public struct NvDateTextModel: Hashable, Sendable {
     ) -> NvDateTextModel? {
         guard table.key == NvDateTextTables.DateText.key,
               table.words >= NvDateTextTables.DateText.words,
-              let startEpochS = table.i64(row, NvDateTextTables.DateText.startEpochS),
-              let targetEpochS = table.i64(row, NvDateTextTables.DateText.targetEpochS),
-              let rawMode = table.enumValue(row, NvDateTextTables.DateText.mode)
+              row >= 0,
+              row < table.rowCount
         else { return nil }
-        let mode = NvDateTextTables.Values.DateTextMode(rawValue: rawMode) ?? .timer
-        let fallback = table.str(row, NvDateTextTables.DateText.fallback).flatMap(resolveText) ?? ""
-        return NvDateTextModel(
-            startEpochS: startEpochS,
-            targetEpochS: targetEpochS,
-            mode: mode,
-            fallback: fallback
-        )
+        let decoded = NvDateTextTables.DateText.Row.decode(table: table, row: row)
+        let fallback = decoded.fallback.len > 0 ? (resolveText(decoded.fallback) ?? "") : ""
+        return NvDateTextModel(row: decoded, fallback: fallback)
     }
 }

@@ -7,17 +7,21 @@ use nativeview_layout::{
     ClipScrollIdx, ItemPaintPhase, ScopeIdx, ScopeKind, StackingBucket, intersect_rects,
     intersects_clip, visible_item_band,
 };
-use nativeview_tables::tables::{is_translucent_opacity, BackfaceVisibility, TransformStyle};
+use nativeview_tables::tables::{
+    is_translucent_opacity, BackfaceVisibility, BlendMode, TransformStyle,
+};
 use nativeview_tables::transform::Mat4;
 
 mod clips;
 pub mod display_list;
+mod scopes;
 pub mod sdf_batch;
 mod sink;
 
 pub use self::sdf_batch::{
     SDF_KIND_RECT, SDF_KIND_SHADOW, SdfBatchSink, SdfQuadInstance, UNCLIPPED_RECT,
 };
+pub use self::scopes::{DeferredScope, DeferredScopes, PoppedScope};
 pub use self::sink::{ReplaySink, snap_world_rect, translate_rect};
 
 use self::clips::ActiveClipStack;
@@ -43,9 +47,11 @@ struct ReplayFrame {
     own_hidden_backface: bool,
     in_clip: bool,
     needs_step7_fg: bool,
+    pushed_blend_mode: bool,
     pushed_opacity: bool,
     pushed_tf: bool,
     pushed_clip_path: bool,
+    pushed_mask_image: bool,
     pushed_filter: bool,
 }
 
@@ -57,8 +63,56 @@ impl Default for ReplayFrame {
             world_rect: LayoutRect::default(), child_mat: Mat4::IDENTITY,
             parent_any_tf: false, any_tf: false, has_3d: false, preserve_3d: false,
             own_hidden_backface: false, in_clip: false, needs_step7_fg: false,
-            pushed_opacity: false, pushed_tf: false, pushed_clip_path: false, pushed_filter: false,
+            pushed_blend_mode: false, pushed_opacity: false, pushed_tf: false,
+            pushed_clip_path: false, pushed_mask_image: false, pushed_filter: false,
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pop_scope_layers<S: ReplaySink>(
+    scene: &CompositorScene,
+    active_clips: &mut ActiveClipStack,
+    sink: &mut S,
+    scope_clip: ClipScrollIdx,
+    clip_before_scope: ClipScrollIdx,
+    any_tf: bool,
+    parent_any_tf: bool,
+    pushed_filter: bool,
+    pushed_mask_image: bool,
+    pushed_clip_path: bool,
+    pushed_tf: bool,
+    pushed_opacity: bool,
+    pushed_blend_mode: bool,
+) {
+    if pushed_filter {
+        active_clips.transition_to(scene, scope_clip, any_tf, sink);
+        sink.pop_filter();
+    }
+    if pushed_tf {
+        if pushed_mask_image {
+            active_clips.transition_to(scene, scope_clip, any_tf, sink);
+            sink.pop_mask_layer();
+        }
+        if pushed_clip_path {
+            active_clips.transition_to(scene, scope_clip, any_tf, sink);
+            sink.pop_clip_path();
+        }
+        active_clips.transition_to(scene, scope_clip, any_tf, sink);
+        sink.pop_transform();
+        if pushed_opacity || pushed_blend_mode {
+            active_clips.transition_to(scene, clip_before_scope, parent_any_tf, sink);
+        }
+        if pushed_opacity { sink.pop_opacity(); }
+        if pushed_blend_mode { sink.pop_blend_mode(); }
+    } else {
+        if pushed_mask_image || pushed_clip_path || pushed_opacity || pushed_blend_mode {
+            active_clips.transition_to(scene, clip_before_scope, parent_any_tf, sink);
+        }
+        if pushed_mask_image { sink.pop_mask_layer(); }
+        if pushed_clip_path { sink.pop_clip_path(); }
+        if pushed_opacity { sink.pop_opacity(); }
+        if pushed_blend_mode { sink.pop_blend_mode(); }
     }
 }
 
@@ -270,24 +324,28 @@ fn replay_scope_tree<S: ReplaySink>(
             let tf = &scene.props.transforms[cidx];
             let eff = &scene.props.effects[cidx];
             let meta = &scene.chunks[cidx];
-            let draw_outline =
-                !eff.effective_hidden && !done.own_hidden_backface && done.in_clip && meta.has_outline();
+            let draw_trailing = !eff.effective_hidden
+                && !done.own_hidden_backface
+                && done.in_clip
+                && meta.trailing_op_count() > 0;
             let draw_scrollbars = !eff.effective_hidden
                 && !done.own_hidden_backface
                 && done.in_clip
                 && (tf.flags & TF_SHOW_SCROLLBARS) != 0
                 && tf.scroll_idx.is_some();
-            if draw_outline || draw_scrollbars {
+            if draw_trailing || draw_scrollbars {
                 active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
-                if draw_outline && let Some(op) = scene.arenas.op_outline(meta) {
-                    sink.paint_local_op(
-                        scene,
-                        op,
-                        done.world_rect.x,
-                        done.world_rect.y,
-                        done.world_rect.width,
-                        done.world_rect.height,
-                    );
+                if draw_trailing {
+                    for &op in scene.arenas.op_trailing(meta) {
+                        sink.paint_local_op(
+                            scene,
+                            op,
+                            done.world_rect.x,
+                            done.world_rect.y,
+                            done.world_rect.width,
+                            done.world_rect.height,
+                        );
+                    }
                 }
                 if draw_scrollbars && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index()) {
                     for_each_scrollbar_thumb(
@@ -299,42 +357,11 @@ fn replay_scope_tree<S: ReplaySink>(
                     );
                 }
             }
-            if done.pushed_filter {
-                active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
-                sink.pop_filter();
-            }
-            if done.pushed_tf {
-                if done.pushed_clip_path {
-                    active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
-                    sink.pop_clip_path();
-                }
-                active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
-                sink.pop_transform();
-                if done.pushed_opacity {
-                    active_clips.transition_to(
-                        scene,
-                        done.clip_before_scope,
-                        done.parent_any_tf,
-                        sink,
-                    );
-                    sink.pop_opacity();
-                }
-            } else {
-                if done.pushed_clip_path || done.pushed_opacity {
-                    active_clips.transition_to(
-                        scene,
-                        done.clip_before_scope,
-                        done.parent_any_tf,
-                        sink,
-                    );
-                }
-                if done.pushed_clip_path {
-                    sink.pop_clip_path();
-                }
-                if done.pushed_opacity {
-                    sink.pop_opacity();
-                }
-            }
+            pop_scope_layers(
+                scene, active_clips, sink, done.scope_clip, done.clip_before_scope,
+                done.any_tf, done.parent_any_tf, done.pushed_filter, done.pushed_mask_image,
+                done.pushed_clip_path, done.pushed_tf, done.pushed_opacity, done.pushed_blend_mode,
+            );
         }
     }
 }
@@ -359,6 +386,8 @@ fn enter_scope<S: ReplaySink>(
         return;
     }
 
+    let pushed_blend_mode = scope.kind == ScopeKind::RealStackingContext
+        && eff.mix_blend_mode != BlendMode::Normal;
     let pushed_opacity =
         scope.kind == ScopeKind::RealStackingContext && is_translucent_opacity(eff.opacity);
     let tf = scene.props.transforms[ci];
@@ -374,8 +403,12 @@ fn enter_scope<S: ReplaySink>(
         .then(|| scene.props.clip_path(clip_node.clip_path_idx))
         .flatten();
     let pushed_clip_path = clip_path_shape.is_some();
+    let mask_image = (scope.kind == ScopeKind::RealStackingContext)
+        .then(|| scene.props.mask_image(&eff))
+        .flatten();
+    let pushed_mask_image = mask_image.is_some();
 
-    let clip_before_scope = if (pushed_opacity || pushed_clip_path)
+    let clip_before_scope = if (pushed_blend_mode || pushed_opacity || pushed_clip_path || pushed_mask_image)
         && scope.min_descendant_clip != scope.clip_scroll
     {
         scope.min_descendant_clip
@@ -429,8 +462,12 @@ fn enter_scope<S: ReplaySink>(
         .flatten();
     let pushed_tf = own_has_ops || child_persp.is_some();
 
+    if pushed_blend_mode { sink.push_blend_mode(eff.mix_blend_mode); }
     if pushed_opacity { sink.push_opacity(eff.opacity); }
-    if !pushed_tf && let Some(shape) = clip_path_shape { sink.push_clip_path(world_rect, shape); }
+    if !pushed_tf {
+        if let Some(shape) = clip_path_shape { sink.push_clip_path(world_rect, shape); }
+        if let Some(mask) = mask_image { sink.push_mask_layer(world_rect, mask); }
+    }
     if clip_before_scope != scope.clip_scroll {
         active_clips.transition_to(scene, scope.clip_scroll, parent_any_tf, sink);
     }
@@ -445,6 +482,7 @@ fn enter_scope<S: ReplaySink>(
             sink.push_transform(local_tf.to_surface_matrix_2d(wx, wy, tf.width, tf.height));
         }
         if let Some(shape) = clip_path_shape { sink.push_clip_path(world_rect, shape); }
+        if let Some(mask) = mask_image { sink.push_mask_layer(world_rect, mask); }
     } else if let Some(p) = child_persp {
         let p_push = if parent_has_3d && !scope_preserve_3d {
             Mat4::IDENTITY.flatten_z().mul(&p)
@@ -453,6 +491,7 @@ fn enter_scope<S: ReplaySink>(
         };
         sink.push_transform_3d(p_push.0);
         if let Some(shape) = clip_path_shape { sink.push_clip_path(world_rect, shape); }
+        if let Some(mask) = mask_image { sink.push_mask_layer(world_rect, mask); }
     }
 
     let mut child_mat = if scope_has_3d && !scope_preserve_3d { own_mat.flatten_z() } else { own_mat };
@@ -532,30 +571,11 @@ fn enter_scope<S: ReplaySink>(
                 |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
             );
         }
-        if pushed_filter {
-            active_clips.transition_to(scene, scope.clip_scroll, any_tf, sink);
-            sink.pop_filter();
-        }
-        if pushed_tf {
-            if pushed_clip_path {
-                sink.pop_clip_path();
-            }
-            sink.pop_transform();
-            if pushed_opacity {
-                active_clips.transition_to(scene, clip_before_scope, parent_any_tf, sink);
-                sink.pop_opacity();
-            }
-        } else {
-            if pushed_clip_path || pushed_opacity {
-                active_clips.transition_to(scene, clip_before_scope, parent_any_tf, sink);
-            }
-            if pushed_clip_path {
-                sink.pop_clip_path();
-            }
-            if pushed_opacity {
-                sink.pop_opacity();
-            }
-        }
+        pop_scope_layers(
+            scene, active_clips, sink, scope.clip_scroll, clip_before_scope,
+            any_tf, parent_any_tf, pushed_filter, pushed_mask_image,
+            pushed_clip_path, pushed_tf, pushed_opacity, pushed_blend_mode,
+        );
         return;
     }
 
@@ -616,9 +636,11 @@ fn enter_scope<S: ReplaySink>(
         own_hidden_backface,
         in_clip,
         needs_step7_fg: split_step7,
+        pushed_blend_mode,
         pushed_opacity,
         pushed_tf,
         pushed_clip_path,
+        pushed_mask_image,
         pushed_filter,
     });
 }

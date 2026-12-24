@@ -11,7 +11,13 @@ stage: module-toggle
 
 Use `nativeview-toggle` for settings and instant on/off controls that represent a two-state switch. For multi-select lists or indeterminate tri-state checkboxes, use `nativeview-checkbox`; for one-shot actions, use `nativeview-button`; for continuous numeric ranges, use `nativeview-slider`.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-toggle` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.toggle` with the standard host pack (or individual host leaf), or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
 ## Quickstart
+
+<LangOnly lang="rust">
 
 Add `nativeview-toggle` (and `nativeview-store`) to your `Cargo.toml`:
 
@@ -22,6 +28,16 @@ nativeview-toggle = { version = "0.1", features = ["layout"] }
 ```
 
 Write a `Toggle` row into a `NodeStore` and read it back via the typed row handle:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Mount a NativeView surface with the standard host pack or toggle leaf to render `nv.toggle` switches natively:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
@@ -50,6 +66,60 @@ fn main() {
 }
 ```
 
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewToggleSwiftUI and call registry.register(NvToggleOverlayComponent()).
+// NativeViewToggleApple also exports NvToggleDisplayView and NvToggleWidgetView (WidgetKit).
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-toggle-compose / nativeview-toggle-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.toggle.compose.NvToggleComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.toggle.NvToggleAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_toggle_flutter/nativeview_toggle_flutter.dart
+// provides NvToggleTablePainter() and const NvToggleFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/toggle/gtk/component.hpp>      // nv::toggle_gtk::make_toggle_component()
+// #include <nv/toggle/qt/component.hpp>    // nv::toggle_qt::make_toggle_component()
+// #include <nv/toggle/windows/component.hpp> // nv::toggle_windows::make_toggle_component()
+
+void register_toggle(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::toggle_gtk::make_toggle_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-toggle` has no standalone TS package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a typed wrapper with `cargo nv codegen export --target web,rn`.
+// Web renders `<input type="checkbox" role="switch">` via `nativeview-toggle-web`.
+export {};
+```
+
+</LangTabs>
+
 ## Table Schema & Incremental Updates
 
 `Toggle` is a published sparse table (`nv.toggle`) with four columns:
@@ -60,6 +130,8 @@ fn main() {
 | `disabled` | `bool` | `false` | `paint`, `semantics` | Disables user interaction and dims the control. |
 | `label` | `Str` | `""` | `paint`, `semantics` | Accessible label (and visible label in widget hosts). |
 | `tint` | `Option<Rgba>` | `None` | `paint` | Optional custom accent color for the active track. |
+
+<LangOnly lang="rust">
 
 Use `ToggleValue::write` to author a full row at once, or `tx.edit::<Toggle>(node)` to update individual columns without rewriting unchanged fields:
 
@@ -97,12 +169,16 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Standalone Native vs. Composite Switches
 
 Every platform leaf inspects whether a `Toggle` node has visual children (ignoring `Display::None` children):
 
 - **Standalone (no visual children)**: The host mounts or paints its native switch control (`NSSwitch`, `UISwitch`, `android.widget.Switch`, Material 3 `Switch`, `<input type="checkbox" role="switch">`, `GtkSwitch`, `QCheckBox`, Win32 `BUTTON`, Flutter `Switch.adaptive`, or Skia capsule). `Toggle::label` serves as the fallback accessibility label.
 - **Composite (has visual children)**: The host leaves the element tag and child tree untouched so custom track/thumb children render normally, while still syncing ARIA and platform accessibility state.
+
+<LangOnly lang="rust">
 
 In `nativeview-ui` apps using `view!`, `NativeSwitch` emits a standalone child-free `nv.toggle` node, while `Switch` emits a styled composite switch with track/thumb children:
 
@@ -136,6 +212,8 @@ fn settings_row() -> impl IntoAnyView {
 }
 ```
 
+</LangOnly>
+
 <Callout kind="info" title="Accessibility & Disabled Precedence">
 If a node also carries an explicit `Accessibility` row (for example `role`, `checked`, or a non-empty `label`), hosts respect those explicit core attributes and use `Toggle::label` as the fallback. Similarly, a toggle is treated as disabled whenever either `Toggle::disabled` or `Interaction::disabled` is `true`.
 </Callout>
@@ -150,6 +228,8 @@ Enable the `layout` Cargo feature and register `ToggleMeasureHook` on your `Laid
 - Honors explicit `Layout::width` and `Layout::height` dimensions when provided.
 - Subtracts explicit `Layout` padding and `Visual::border_width` from the default `44 × 24` floor so styled switch containers do not double-pad.
 - Ignores `Display::None` children and defers (`None`) when any visible child exists.
+
+<LangOnly lang="rust">
 
 ```rust
 use std::sync::Arc;
@@ -207,13 +287,16 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Supported Platforms
 
 | Platform / Host | Standalone Control | Composite Fallback | Notes & Host Leaf |
 | :--- | :--- | :--- | :--- |
 | **macOS (AppKit)** | `NSSwitch` (`NvMacSwitch`) | Child container | `packages/modules/toggle/apple` (`nv::toggle_apple`); first-click activation + focus forwarding. |
 | **iOS / visionOS (UIKit)** | `UISwitch` | Child container | `packages/modules/toggle/apple` (`nv::toggle_apple`); sets `UIAccessibilityTraitToggleButton`. |
-| **Apple SwiftUI / WidgetKit** | `NvToggleDisplayView` / `NvToggleWidgetView<Intent>` | Overlay deferral | `packages/modules/toggle/swiftui` (`NvToggleDescriptor`) + `apple` (`WidgetKit` requires iOS 17+ / macOS 14+). |
+| **Apple SwiftUI / WidgetKit** | `NvToggleDisplayView` / `NvToggleWidgetView<Intent>` | Overlay deferral | `packages/modules/toggle/apple` (`WidgetKit` requires iOS 17+ / macOS 14+). |
+| **watchOS** | SwiftUI `Toggle` (`NvToggleDescriptor`) | Overlay deferral | `packages/modules/toggle/watchos`. |
 | **Android (Views)** | `android.widget.Switch` | `FrameLayout` | `packages/modules/toggle/android` (`NvToggleAndroidComponent`); also provides `ToggleRemoteViews` (API 31+ `@RemoteView` `Switch`, API 24–30 compat) and `ToggleCanvasPainter`. |
 | **Android (Jetpack Compose)** | Material 3 `Switch` | Child container | `packages/modules/toggle/compose` (`NvToggleComposeComponent`); sets `Role.Switch` and `ToggleableState`. |
 | **Web** | `<input type="checkbox" role="switch">` | Preserves tag/children, syncs ARIA | `packages/modules/toggle/web` (`nativeview-toggle-web`); `@layer nv-base` styles below user `@layer nv-s`, controlled snapback on `wasm32`. |
@@ -231,6 +314,8 @@ Applications using the `nativeview` umbrella crate or standard host packs get `n
 <Tabs default="Web">
   <Tab label="Web">
 
+<LangOnly lang="rust">
+
 ```rust,ignore
 use nativeview_backend_web::WebTableRegistry;
 
@@ -238,8 +323,18 @@ let mut registry = WebTableRegistry::new();
 nativeview_toggle_web::register(&mut registry);
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Rust Web/SSR hosts, call `nativeview_toggle_web::register(&mut registry)` on `WebTableRegistry` (standard Web presets register it automatically).
+
+</LangOnly>
+
   </Tab>
   <Tab label="Skia">
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_backend_skia::SkiaTableRegistry;
@@ -247,6 +342,14 @@ use nativeview_backend_skia::SkiaTableRegistry;
 let mut registry = SkiaTableRegistry::new();
 nativeview_toggle_skia::register(&mut registry);
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Rust Skia hosts, call `nativeview_toggle_skia::register(&mut registry)` on `SkiaTableRegistry`.
+
+</LangOnly>
 
   </Tab>
   <Tab label="Apple / GTK / Qt / Windows">
@@ -267,6 +370,8 @@ Register the C++ / ObjC++ component factory exposed by the module metadata in `C
 
   </Tab>
 </Tabs>
+
+<LangOnly lang="rust">
 
 ## Headless Testing
 
@@ -315,6 +420,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Troubleshooting
 
 - **Standalone switch lays out at `0 × 0`**: Enable the `layout` feature on `nativeview-toggle` and call `scene.register_measure_hook(Toggle::slot(), Arc::new(ToggleMeasureHook))` before `commit_frame`.
@@ -322,79 +429,3 @@ fn main() {
 - **Native widget disappears when adding a child node**: Any visible child switches the node from standalone mode to composite deferral. Hidden children with `Display::None` are ignored and preserve standalone native rendering.
 - **Web checkbox snaps back immediately after clicking**: `ToggleWebSystem` enforces controlled state on `wasm32` via a post-dispatch microtask on `click` and synchronous `change` snapback. Make sure your press/change handler updates `Toggle::checked` in the `NodeStore`.
 - **Screen reader announces a different label than `Toggle::label`**: Explicit `Accessibility::label` takes precedence over `Toggle::label` across all hosts. Update `Accessibility::label` or leave it empty to fall back to `Toggle::label`.
-
-## Using from Other Languages
-
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-toggle` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.toggle` with the standard host pack (or individual host leaf), or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
-</Callout>
-
-<LangTabs>
-
-```rust title="Rust (view! component)"
-use nativeview_ui::prelude::*;
-
-pub fn AutoSyncRow(enabled: LocalSignal<bool>) -> impl View {
-    view! {
-        NativeSwitch(
-            checked: enabled,
-            label: "Auto-sync",
-            on_change: move |next| enabled.set(next),
-        )
-    }
-}
-```
-
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewToggleSwiftUI and call registry.register(NvToggleOverlayComponent()).
-// NativeViewToggleApple also exports NvToggleDisplayView and NvToggleWidgetView (WidgetKit).
-
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-toggle-compose / nativeview-toggle-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.toggle.compose.NvToggleComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.toggle.NvToggleAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_toggle_flutter/nativeview_toggle_flutter.dart
-// provides NvToggleTablePainter() and const NvToggleFlutterOverlay().
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-  overlays: standardFlutterOverlays(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/toggle/gtk/component.hpp>      // nv::toggle_gtk::make_toggle_component()
-// #include <nv/toggle/qt/component.hpp>    // nv::toggle_qt::make_toggle_component()
-// #include <nv/toggle/windows/component.hpp> // nv::toggle_windows::make_toggle_component()
-
-void register_toggle(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::toggle_gtk::make_toggle_component());
-}
-```
-
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-toggle` has no standalone TS package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or export a typed wrapper with `cargo nv codegen export --target web,rn`.
-// Web renders `<input type="checkbox" role="switch">` via `nativeview-toggle-web`.
-export {};
-```
-
-</LangTabs>

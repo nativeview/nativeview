@@ -11,7 +11,7 @@ mod helpers;
 mod rewrite;
 mod validate;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use oxc::allocator::{Allocator, ArenaVec, TakeIn};
@@ -51,8 +51,12 @@ pub struct JsBundleOptions {
     /// Optional `.wasm` filename -> hashed URL rewrite inside the bundled JS.
     pub wasm_rewrite: Option<WasmUrlRewrite>,
     /// Optional lazy WASM split chunk map (`chunk_id` -> sibling hashed `.wasm` filename).
-    /// When non-empty, injects `document.__nvHost.loadWasmChunk(chunkId)` into the entry bundle.
+    /// When non-empty, injects `document.__nvHost.loadChunk(chunkId)` into the entry bundle.
     pub wasm_split_chunks: BTreeMap<String, String>,
+    /// Optional Subresource Integrity map (`chunk_id` -> `sha384-...`) for split chunks.
+    pub wasm_split_chunk_sri: BTreeMap<String, String>,
+    /// Set of `chunk_id`s that depend on the lazy common chunk (`shared.wasm`).
+    pub wasm_split_shared_deps: BTreeSet<String>,
 }
 
 impl Default for JsBundleOptions {
@@ -61,6 +65,8 @@ impl Default for JsBundleOptions {
             minify: true,
             wasm_rewrite: None,
             wasm_split_chunks: BTreeMap::new(),
+            wasm_split_chunk_sri: BTreeMap::new(),
+            wasm_split_shared_deps: BTreeSet::new(),
         }
     }
 }
@@ -106,8 +112,10 @@ pub fn bundle_esm_entry(entry_path: &Path, opts: &JsBundleOptions) -> Result<Bun
 
     let mut combined = String::new();
     if !opts.wasm_split_chunks.is_empty() {
-        combined.push_str(&crate::wasm_split::render_chunk_loader_js(
+        combined.push_str(&crate::wasm_split::render_chunk_loader_js_full(
             &opts.wasm_split_chunks,
+            &opts.wasm_split_chunk_sri,
+            &opts.wasm_split_shared_deps,
         ));
     }
     for flat in &flattened {

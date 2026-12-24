@@ -4,13 +4,13 @@
 use std::cell::Ref;
 
 use nativeview_abi::define_bitflags;
-use nativeview_store::{ContainerUnit, Length, NodeId, NodeStore, NvTable, Word};
+use nativeview_store::{Length, NodeId, NodeStore, NvTable, ResourceId, Word};
 use nativeview_tables::tables::{
     AlignContent as NvAlignContent, AlignItems as NvAlignItems, AlignSelf as NvAlignSelf,
-    BoxSizing as NvBoxSizing, ContainerType, Display as NvDisplay,
-    FlexDirection as NvFlexDirection, FlexWrap as NvFlexWrap, GridLine as NvGridLine,
-    JustifyContent as NvJustifyContent, Layout as NvLayout, Overflow as NvOverflow,
-    Position as NvPosition, Scroll, Visual,
+    BoxBorders, BoxSizing as NvBoxSizing, CalcExprView, CalcTable, ContainerType,
+    Display as NvDisplay, FlexDirection as NvFlexDirection, FlexWrap as NvFlexWrap,
+    GridLine as NvGridLine, JustifyContent as NvJustifyContent, Layout as NvLayout,
+    Overflow as NvOverflow, Position as NvPosition, Scroll, Visual,
 };
 
 use taffy::geometry::{Line, Point, Rect, Size};
@@ -23,6 +23,7 @@ use taffy::style::{
 
 mod grid;
 
+use super::calc::CalcContext;
 use super::responsive::ResolvedResponsiveStyle;
 use crate::scene::EffectiveBox;
 
@@ -61,6 +62,8 @@ pub(crate) enum LayoutSource<'a> {
 pub(crate) struct StyleView<'a> {
     pub(crate) store: &'a NodeStore,
     pub(crate) source: LayoutSource<'a>,
+    /// Borrowed viewport/env + per-pass `CalcScratch` context (8 B; keeps `StyleView <= 64 B`).
+    pub(crate) calc_ctx: &'a CalcContext<'a>,
     /// Container-query length basis `(cq_w, cq_h)`: enclosing container's content-box axes,
     /// falling back to viewport `(vw, vh)` per CSS Containment 3 §6 (on root, equals viewport).
     pub(crate) cq_basis: (f32, f32),
@@ -123,10 +126,29 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
-    fn effective_border_width(&self) -> f32 {
+    fn effective_border_widths(&self) -> [f32; 4] {
         match self.responsive() {
-            Some(r) => r.border_width,
-            None => self.store.row::<Visual>(self.id).border_width(),
+            Some(r) => BoxBorders::resolve_layout_widths(
+                r.border_width,
+                r.border_style,
+                r.box_borders.as_ref(),
+                self.rtl(),
+            ),
+            None => {
+                let v = self.store.row::<Visual>(self.id);
+                let bb_id = v.box_borders();
+                if bb_id.is_none() {
+                    BoxBorders::resolve_layout_widths(v.border_width(), v.border_style(), None, self.rtl())
+                } else {
+                    let bb = self.store.resource::<BoxBorders>(bb_id).map(|b| b.to_owned());
+                    BoxBorders::resolve_layout_widths(
+                        v.border_width(),
+                        v.border_style(),
+                        bb.as_ref(),
+                        self.rtl(),
+                    )
+                }
+            }
         }
     }
 
@@ -147,53 +169,63 @@ impl<'a> StyleView<'a> {
         }
     }
 
+    #[inline]
+    fn lookup_calc(&self, slot: u16) -> Option<(ResourceId, CalcExprView<'a>)> {
+        if let Some(r) = self.responsive() {
+            let idx = usize::from(slot);
+            if idx < r.calc_slot_res.len() {
+                let rid = r.calc_slot_res[idx];
+                if rid.is_none() {
+                    return None;
+                }
+                return self
+                    .store
+                    .resource::<CalcTable>(rid)
+                    .and_then(|t| t.get(slot))
+                    .map(|e| (rid, e));
+            }
+            for &rid in r.calc_extra_layers[..usize::from(r.calc_extra_count)].iter().rev() {
+                if let Some(expr) = self.store.resource::<CalcTable>(rid).and_then(|t| t.get(slot)) {
+                    return Some((rid, expr));
+                }
+            }
+            return None;
+        }
+        let rid = self.layout().calc_exprs();
+        if rid.is_none() {
+            return None;
+        }
+        self.store
+            .resource::<CalcTable>(rid)
+            .and_then(|t| t.get(slot))
+            .map(|e| (rid, e))
+    }
+
     #[inline(always)]
-    fn resolve_cq(&self, l: Length) -> Option<f32> {
-        let unit = l.container_unit()?;
-        let basis = match unit {
-            ContainerUnit::Cqw | ContainerUnit::Cqi => self.cq_basis.0,
-            ContainerUnit::Cqh | ContainerUnit::Cqb => self.cq_basis.1,
-        };
-        Some(l.value() * basis / 100.0)
+    pub(crate) fn has_min_max_sizing_keyword(&self) -> bool {
+        let l = self.layout();
+        l.min_width().is_intrinsic_keyword()
+            || l.min_height().is_intrinsic_keyword()
+            || l.max_width().is_intrinsic_keyword()
+            || l.max_height().is_intrinsic_keyword()
     }
 
     #[inline(always)]
     pub(crate) fn dim(&self, l: Length) -> Dimension {
-        if l.is_points() {
-            Dimension::length(l.value())
-        } else if l.is_percent() {
-            Dimension::percent(l.value() / 100.0)
-        } else if let Some(px) = self.resolve_cq(l) {
-            Dimension::length(px)
-        } else {
-            Dimension::auto()
-        }
+        self.calc_ctx
+            .to_dimension(l, self.cq_basis, |slot| self.lookup_calc(slot))
     }
 
     #[inline(always)]
     pub(crate) fn lpa(&self, l: Length) -> LengthPercentageAuto {
-        if l.is_points() {
-            LengthPercentageAuto::length(l.value())
-        } else if l.is_percent() {
-            LengthPercentageAuto::percent(l.value() / 100.0)
-        } else if let Some(px) = self.resolve_cq(l) {
-            LengthPercentageAuto::length(px)
-        } else {
-            LengthPercentageAuto::auto()
-        }
+        self.calc_ctx
+            .to_lpa(l, self.cq_basis, |slot| self.lookup_calc(slot))
     }
 
     #[inline(always)]
     pub(crate) fn lp(&self, l: Length) -> LengthPercentage {
-        if l.is_percent() {
-            LengthPercentage::percent(l.value() / 100.0)
-        } else if l.is_points() {
-            LengthPercentage::length(l.value())
-        } else if let Some(px) = self.resolve_cq(l) {
-            LengthPercentage::length(px)
-        } else {
-            LengthPercentage::length(0.0)
-        }
+        self.calc_ctx
+            .to_lp(l, self.cq_basis, |slot| self.lookup_calc(slot))
     }
 
     #[inline(always)]
@@ -284,16 +316,16 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn is_containing_block(&self) -> ContainingBlockClaims {
-        let is_open_ov = self.is_hoisted_open_overlay();
         let is_contents = !self.is_root() && self.effective_display() == NvDisplay::Contents;
         let has_tf =
             !self.is_hidden() && !is_contents && self.flags.contains(StyleViewFlags::HAS_TRANSFORM);
         ContainingBlockClaims {
+            // An open overlay is `Fixed`, so it is one for `absolute` boxes; as in CSS, only a
+            // transform makes a box the containing block of `fixed` ones.
             absolute: has_tf
-                || is_open_ov
                 || self.position().is_positioned()
                 || self.flags.contains(StyleViewFlags::LIST_ITEM),
-            fixed: has_tf || is_open_ov,
+            fixed: has_tf,
         }
     }
 
@@ -416,11 +448,16 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn border(&self) -> Rect<LengthPercentage> {
-        let bw = self.effective_border_width();
-        if bw > 0.0 && bw.is_finite() {
-            Rect::length(bw)
-        } else {
+        let [top, right, bottom, left] = self.effective_border_widths();
+        if top == 0.0 && right == 0.0 && bottom == 0.0 && left == 0.0 {
             Rect::zero()
+        } else {
+            Rect {
+                top: LengthPercentage::length(top),
+                right: LengthPercentage::length(right),
+                bottom: LengthPercentage::length(bottom),
+                left: LengthPercentage::length(left),
+            }
         }
     }
 }

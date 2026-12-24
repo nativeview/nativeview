@@ -1,8 +1,12 @@
 # Shrinking allowlist for [INV:langtabs-complete].
 #
-# Every module with `packages/modules/<cap>/src/spec.rs` must ship a
-# `packages/modules/<cap>/docs/getting-started.mdx` page containing a `<LangTabs>`
-# block covering all 6 SDK languages (rust, swift, kotlin, dart, cpp, typescript).
+# Every non-Rust-only colocated crate under `packages/modules/` or `packages/framework/`
+# that ships `docs/` must include a `<LangTabs>` block covering all 6 SDK languages
+# (rust, swift, kotlin, dart, cpp, typescript) on `docs/index.mdx` and
+# `docs/getting-started.mdx` (required for every `[package.metadata.nativeview] spec` crate,
+# and checked whenever present for non-spec crates). Every `.mdx` page under `<crate>/docs/`
+# across all colocated crates (including `Rust-only` crates) must also have zero unwrapped
+# `rust`, `rs`, or `toml` fenced code blocks outside `<LangTabs>` / `<LangOnly>` (no allowlist).
 #
 # Rules enforced mechanically by `packages/tools/arch-invariants` and
 # `nativeview-docs-site check`:

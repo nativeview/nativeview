@@ -1,65 +1,15 @@
 //! Tier-2 `cdylib` hot-reload host-services re-binding tests verifying `NV_IFACE_HOST = 5`
 //! callbacks and direct `#[repr(C)]` `ThemeSnapshot` delivery stay non-dangling across reloads.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use nativeview_abi::{FrameId, NodeId, SurfaceId};
+use nativeview_test_support::loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
 use winit::window::Theme as WinitTheme;
 
 use super::services_tests::{make_memory_services, DIRECT_REGISTRY_TEST_LOCK};
 use super::{DesktopApp, DesktopHostBridge, HotAppSlot};
-
-static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
-
-struct TempDirGuard(PathBuf);
-
-impl TempDirGuard {
-    fn new(prefix: &str) -> Self {
-        let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "nv_skia_host_reload_{prefix}_{}_{seq}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).expect("create temp test dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn compile_test_cdylib(dir: &Path, name: &str, source: &str) -> PathBuf {
-    let src_path = dir.join(format!("{name}.rs"));
-    std::fs::write(&src_path, source).expect("write test cdylib source");
-    let ext = if cfg!(target_os = "macos") {
-        "dylib"
-    } else if cfg!(target_os = "windows") {
-        "dll"
-    } else {
-        "so"
-    };
-    let out_path = dir.join(format!("lib{name}.{ext}"));
-    let status = Command::new("rustc")
-        .arg("--crate-type=cdylib")
-        .arg("--edition=2024")
-        .arg(&src_path)
-        .arg("-o")
-        .arg(&out_path)
-        .status()
-        .expect("invoke rustc for test cdylib");
-    assert!(status.success(), "rustc failed compiling {name}");
-    out_path
-}
 
 #[test]
 fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling_pointers() {
@@ -71,90 +21,17 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
     let sys_env_hash = nativeview_system_env::NV_MOD_SYSTEM_ENV_SCHEMA_HASH;
     let cdylib_src = format!(
         r#"
-        use std::ffi::c_void;
+        {SHARED_ABI_DEFS}
 
         const SYS_ENV_SVC: u32 = {sys_env_svc};
         const SYS_ENV_HASH: u64 = {sys_env_hash};
 
         #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct NvBufferSlice {{ pub ptr: *const u8, pub len: usize }}
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct SurfaceToken {{ pub surface_id: u32, pub reload_gen: u32 }}
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct NvHostCallbacks {{
-            pub host_ctx: *mut c_void,
-            pub invoke: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, NvBufferSlice, *mut u8, usize, *mut usize) -> i32>,
-            pub channel_publish: Option<unsafe extern "C" fn(*mut c_void, u32, u32, NvBufferSlice) -> i32>,
-        }}
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct NvDirectHostEnv {{
-            pub abi_version: u32,
-            pub struct_size: u32,
-            pub surface: SurfaceToken,
-            pub env_ctx: *mut c_void,
-            pub get_host_ops: Option<unsafe extern "C" fn(*mut c_void, u32, u64, usize) -> *const c_void>,
-            pub alloc_async_slot: Option<unsafe extern "C" fn(*mut c_void, SurfaceToken, u64, Option<unsafe extern "C" fn(*mut c_void, u64)>, *mut c_void) -> u64>,
-            pub cancel_async_slot: Option<unsafe extern "C" fn(*mut c_void, u64) -> i32>,
-            pub async_done: Option<unsafe extern "C" fn(*mut c_void, u64, i32, *const u8, usize)>,
-            pub wake: Option<unsafe extern "C" fn(*mut c_void)>,
-        }}
-
-        #[repr(C)]
         pub struct NvModSystemEnvHostOps {{
-            pub abi_version: u32,
-            pub struct_size: u32,
-            pub interface_id: u32,
-            pub reserved: u32,
-            pub schema_hash: u64,
+            pub header: NvDirectOpsHeader,
             pub host_ctx: *mut c_void,
-            pub get_theme: Option<unsafe extern "C" fn(*mut c_void, SurfaceToken, *mut [u8; 12]) -> i32>,
-            pub get_locale: Option<unsafe extern "C" fn(*mut c_void, SurfaceToken, Option<unsafe extern "C" fn(*mut c_void, *const u8, usize)>, *mut c_void) -> i32>,
-        }}
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct NvEventBatch {{
-            pub events: *const c_void,
-            pub bytes: *const u8,
-            pub event_count: u32,
-            pub bytes_len: u32,
-        }}
-
-        #[repr(C)]
-        pub struct NvSurfaceApi {{
-            pub create: unsafe extern "C" fn(u32) -> *mut c_void,
-            pub destroy: unsafe extern "C" fn(*mut c_void),
-            pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
-            pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
-            pub poll_work: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
-            pub set_wake_callback: Option<unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void)>,
-        }}
-
-        #[repr(C)]
-        pub struct NvDevApi {{
-            pub apply_hot_patch: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
-            pub snapshot_state: unsafe extern "C" fn(*mut c_void) -> NvBufferSlice,
-            pub restore_state: unsafe extern "C" fn(*mut c_void, NvBufferSlice),
-        }}
-
-        #[repr(C)]
-        pub struct NvHostApi {{
-            pub bind_host: unsafe extern "C" fn(*mut c_void, *const NvHostCallbacks),
-            pub dispatch_host_events: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
-        }}
-
-        #[repr(C)]
-        pub struct NvDirectHostApi {{
-            pub bind_direct_host: unsafe extern "C" fn(*mut c_void, *const NvDirectHostEnv),
-            pub dispatch_direct_completion: unsafe extern "C" fn(*mut c_void, u64, i32, *const u8, usize) -> u32,
-            pub dispatch_direct_event: unsafe extern "C" fn(*mut c_void, u32, u32, u32, *const u8, usize) -> u32,
+            pub get_theme: Option<unsafe extern "C" fn(*mut c_void, NvSurfaceToken, *mut [u8; 12]) -> i32>,
+            pub get_locale: Option<unsafe extern "C" fn(*mut c_void, NvSurfaceToken, Option<NvBytesSink>, *mut c_void) -> i32>,
         }}
 
         struct LiveHostCdylib {{
@@ -291,10 +168,10 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
             match id {{
-                8 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
-                4 => &DEV_API as *const NvDevApi as *const c_void,
-                5 => &HOST_API as *const NvHostApi as *const c_void,
-                6 => &DIRECT_API as *const NvDirectHostApi as *const c_void,
+                NV_IFACE_SURFACE => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                NV_IFACE_DEV => &DEV_API as *const NvDevApi as *const c_void,
+                NV_IFACE_HOST => &HOST_API as *const NvHostApi as *const c_void,
+                NV_IFACE_DIRECT_HOST => &DIRECT_API as *const NvDirectHostApi as *const c_void,
                 _ => std::ptr::null(),
             }}
         }}
@@ -431,46 +308,9 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
     // `bind_host`, counts how many times `bind_host` was invoked per instance, and records every
     // delivered Response record `(req_id, status, payload)` from `dispatch_host_events`.
     let dir = TempDirGuard::new("skia-async-reload");
-    let cdylib_src = r#"
-        use std::ffi::c_void;
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct NvBufferSlice { pub ptr: *const u8, pub len: usize }
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct NvHostCallbacks {
-            pub host_ctx: *mut c_void,
-            pub invoke: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, NvBufferSlice, *mut u8, usize, *mut usize) -> i32>,
-            pub channel_publish: Option<unsafe extern "C" fn(*mut c_void, u32, u32, NvBufferSlice) -> i32>,
-        }
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct NvEventBatch {
-            pub events: *const c_void,
-            pub bytes: *const u8,
-            pub event_count: u32,
-            pub bytes_len: u32,
-        }
-
-        #[repr(C)]
-        pub struct NvSurfaceApi {
-            pub create: unsafe extern "C" fn(u32) -> *mut c_void,
-            pub destroy: unsafe extern "C" fn(*mut c_void),
-            pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
-            pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
-            pub poll_work: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
-            pub set_wake_callback: Option<unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void)>,
-        }
-
-        #[repr(C)]
-        pub struct NvHostApi {
-            pub bind_host: unsafe extern "C" fn(*mut c_void, *const NvHostCallbacks),
-            pub dispatch_host_events: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
-        }
-
+    let cdylib_src = format!(
+        "{SHARED_ABI_DEFS}\n{}",
+        r#"
         struct AsyncCdylib {
             bind_calls: u32,
             resp_count: u32,
@@ -572,13 +412,14 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             match id {
-                8 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
-                5 => &HOST_API as *const NvHostApi as *const c_void,
+                NV_IFACE_SURFACE => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                NV_IFACE_HOST => &HOST_API as *const NvHostApi as *const c_void,
                 _ => std::ptr::null(),
             }
         }
-    "#;
-    let dylib = compile_test_cdylib(dir.path(), "skia_async_reload_app", cdylib_src);
+    "#
+    );
+    let dylib = compile_test_cdylib(dir.path(), "skia_async_reload_app", &cdylib_src);
 
     struct CapturePendingHandler {
         ids: std::sync::Mutex<Vec<u64>>,
@@ -703,7 +544,7 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
     let marker_file = dir.path().join("lifecycle.log");
     let cdylib_src = format!(
         r#"
-        use std::ffi::c_void;
+        {SHARED_ABI_DEFS}
         use std::io::Write;
 
         const LOG_PATH: &str = {log_path:?};
@@ -712,50 +553,6 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) {{
                 let _ = writeln!(f, "{{line}}");
             }}
-        }}
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct NvBufferSlice {{ pub ptr: *const u8, pub len: usize }}
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct NvHostCallbacks {{
-            pub host_ctx: *mut c_void,
-            pub invoke: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, NvBufferSlice, *mut u8, usize, *mut usize) -> i32>,
-            pub channel_publish: Option<unsafe extern "C" fn(*mut c_void, u32, u32, NvBufferSlice) -> i32>,
-        }}
-
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct NvEventBatch {{
-            pub events: *const c_void,
-            pub bytes: *const u8,
-            pub event_count: u32,
-            pub bytes_len: u32,
-        }}
-
-        #[repr(C)]
-        pub struct NvSurfaceApi {{
-            pub create: unsafe extern "C" fn(u32) -> *mut c_void,
-            pub destroy: unsafe extern "C" fn(*mut c_void),
-            pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
-            pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
-            pub poll_work: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
-            pub set_wake_callback: Option<unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void)>,
-        }}
-
-        #[repr(C)]
-        pub struct NvDevApi {{
-            pub apply_hot_patch: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
-            pub snapshot_state: unsafe extern "C" fn(*mut c_void) -> NvBufferSlice,
-            pub restore_state: unsafe extern "C" fn(*mut c_void, NvBufferSlice),
-        }}
-
-        #[repr(C)]
-        pub struct NvHostApi {{
-            pub bind_host: unsafe extern "C" fn(*mut c_void, *const NvHostCallbacks),
-            pub dispatch_host_events: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
         }}
 
         struct ProbeCdylib {{
@@ -798,9 +595,9 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
             match id {{
-                8 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
-                4 => &DEV_API as *const NvDevApi as *const c_void,
-                5 => &HOST_API as *const NvHostApi as *const c_void,
+                NV_IFACE_SURFACE => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                NV_IFACE_DEV => &DEV_API as *const NvDevApi as *const c_void,
+                NV_IFACE_HOST => &HOST_API as *const NvHostApi as *const c_void,
                 _ => std::ptr::null(),
             }}
         }}

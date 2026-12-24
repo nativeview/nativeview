@@ -176,6 +176,18 @@ final class SyncClientTests: XCTestCase {
         try await pt.value
         XCTAssertEqual(presenceEvs.withLock { $0.first?.peers.first?.meta }, meta)
 
+        // A refused join is reported. Header and refusal keep their layout in every version: the
+        // header of the join with operation 7, no operation id, one id, reason, reserved, detail.
+        try client.connect(alice)
+        XCTAssertEqual(try client.status(alice), .connecting)
+        let join = [UInt8](try XCTUnwrap(client.popSyncOutbound(alice)))
+        var refusal = Array(join.prefix(12)) + [UInt8](repeating: 0, count: 26)
+        refusal[1] = 7
+        refusal[28] = 1
+        refusal[32] = 8
+        try client.ingestSyncFrame(room: alice, bytes: Data(refusal), nowMs: 3_020)
+        XCTAssertEqual(try client.status(alice), .refused)
+
         // 5. EXT-4 explicit close, double-close, use-after-close, ARC deinit auto-close.
         try alice.close()
         try bob.close()

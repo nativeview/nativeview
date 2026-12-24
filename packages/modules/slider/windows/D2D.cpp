@@ -34,19 +34,32 @@ bool render_slider_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, co
         brush);
   }
   if (geom->draw_fill) {
+    const float fill_r = entry.is_fluid()
+                             ? std::min({geom->rail_radius, geom->fill_w * 0.5f, geom->fill_h * 0.5f})
+                             : geom->rail_radius;
     brush->SetColor(to_d2d(geom->fill_color));
     rt->FillRoundedRectangle(
         D2D1::RoundedRect(D2D1::RectF(geom->fill_x, geom->fill_y, geom->fill_x + geom->fill_w,
                                       geom->fill_y + geom->fill_h),
-                          geom->rail_radius, geom->rail_radius),
+                          fill_r, fill_r),
         brush);
   }
-  brush->SetColor(to_d2d(geom->thumb_color));
-  rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(geom->thumb_cx, geom->thumb_cy), geom->thumb_r, geom->thumb_r), brush);
-  if (geom->draw_thumb_border) {
-    const float sr = std::max(0.5f, geom->thumb_r - 0.5f);
-    brush->SetColor(to_d2d(geom->thumb_border_color));
-    rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(geom->thumb_cx, geom->thumb_cy), sr, sr), brush, 1.0f);
+  if (entry.tick_count >= 2u && geom->tick_radius > 0.0f) {
+    brush->SetColor(to_d2d(geom->tick_color));
+    const uint16_t count = std::min(entry.tick_count, slider::policy_max_rendered_ticks());
+    for (uint16_t i = 0u; i < count; ++i) {
+      const auto [tx, ty] = slider::slider_tick_center(entry, *geom, i, count);
+      rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx, ty), geom->tick_radius, geom->tick_radius), brush);
+    }
+  }
+  if (geom->draw_thumb) {
+    brush->SetColor(to_d2d(geom->thumb_color));
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(geom->thumb_cx, geom->thumb_cy), geom->thumb_r, geom->thumb_r), brush);
+    if (geom->draw_thumb_border) {
+      const float sr = std::max(0.5f, geom->thumb_r - 0.5f);
+      brush->SetColor(to_d2d(geom->thumb_border_color));
+      rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(geom->thumb_cx, geom->thumb_cy), sr, sr), brush, 1.0f);
+    }
   }
 
   rt->SetTransform(prev);

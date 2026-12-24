@@ -90,7 +90,7 @@ pub(crate) fn write_list_style_css(store: &NodeStore, id: NodeId, t: &Typography
     if sets_content {
         // Content combines the nearest type and template: resolve both at this node.
         let style = resolve_inherited_list_style(store, id);
-        write_marker_content(&style, store.text(style.template), out);
+        write_marker_content(&style, store.text_res(style.template), out);
     }
     if t.is_list_style_position_explicit() {
         write_marker_position(t.list_style_position(), out);
@@ -100,13 +100,39 @@ pub(crate) fn write_list_style_css(store: &NodeStore, id: NodeId, t: &Typography
     }
 }
 
-/// The marker custom properties a state / `@media` / `@container` patch sets (templates do not
-/// travel in patches: a patched type uses its default marker).
-pub(crate) fn write_patch_list_css(tw: &[nativeview_store::Word], tm: &[u32], out: &mut String) {
-    if nativeview_store::prop_written(tm, Typography::LIST_STYLE_TYPE) {
-        let kind = Typography::LIST_STYLE_TYPE.get(tw);
-        let style = InheritedListStyle { kind, ..InheritedListStyle::default() };
-        write_marker_content(&style, "", out);
+/// The marker custom properties a state / `@media` / `@container` patch sets (including
+/// `Res<TextRes>` `list_marker` templates).
+pub(crate) fn write_patch_list_css(
+    tw: &[nativeview_store::Word],
+    tm: &[u32],
+    list_marker_id: Option<nativeview_store::ResourceId>,
+    node_id: Option<NodeId>,
+    store: Option<&NodeStore>,
+    out: &mut String,
+) {
+    let has_type = nativeview_store::prop_written(tm, Typography::LIST_STYLE_TYPE);
+    if has_type || list_marker_id.is_some() {
+        let base = match (store, node_id) {
+            (Some(s), Some(id)) => resolve_inherited_list_style(s, id),
+            _ => InheritedListStyle::default(),
+        };
+        let kind = if has_type {
+            Typography::LIST_STYLE_TYPE.get(tw)
+        } else {
+            base.kind
+        };
+        let template_id = list_marker_id.unwrap_or(base.template);
+        let template = store.map_or("", |s| s.text_res(template_id));
+        let style = InheritedListStyle {
+            kind,
+            template: if template.is_empty() {
+                nativeview_store::ResourceId::NONE
+            } else {
+                template_id
+            },
+            ..base
+        };
+        write_marker_content(&style, template, out);
     }
     if nativeview_store::prop_written(tm, Typography::LIST_STYLE_POSITION) {
         write_marker_position(Typography::LIST_STYLE_POSITION.get(tw), out);

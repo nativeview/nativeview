@@ -57,11 +57,13 @@ impl TaffyStoreLayout {
         self.style_flags
             .fill(super::responsive::sync::NodeStyleFlags::empty());
         self.responsive_node_count = 0;
+        self.container_env_consumer_count = 0;
         self.container_node_count = 0;
         self.boundary_candidate_count = 0;
         self.anchored_node_count = 0;
         self.has_anchor_fallbacks = false;
         self.responsive_changed_this_pass = true;
+        self.responsive_env_changed = true;
         self.counts_dirty = true;
         self.responsive_tree_dirty = true;
         self.cached_env_hash.fill(0);
@@ -286,11 +288,13 @@ impl TaffyStoreLayout {
         self.top_layer.clear();
         self.style_flags.clear();
         self.responsive_node_count = 0;
+        self.container_env_consumer_count = 0;
         self.container_node_count = 0;
         self.boundary_candidate_count = 0;
         self.anchored_node_count = 0;
         self.has_anchor_fallbacks = false;
         self.responsive_changed_this_pass = true;
+        self.responsive_env_changed = true;
         self.counts_dirty = true;
         self.responsive_tree_dirty = true;
         self.subtree_has_responsive.clear();
@@ -317,6 +321,8 @@ impl TaffyStoreLayout {
         self.box_children.reset();
         self.dry.reset();
         self.flex_scratch.reset();
+        self.subgrid_scratch.reset();
+        self.calc_scratch.get_mut().get_mut().reset();
         #[cfg(test)]
         {
             self.flex1d_hits = 0;
@@ -503,13 +509,37 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         TaffyStoreLayout::media_env(self)
     }
 
-    fn visit_responsive_patches<'a>(
+    fn visit_style_rules<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+        interaction: Option<&InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
-        TaffyStoreLayout::visit_responsive_patches(self, store, id, f);
+        TaffyStoreLayout::visit_style_rules(self, store, id, interaction, f);
+    }
+
+    fn visit_style_rules_scoped<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+        scope: crate::responsive::RuleVisitScope,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+    ) {
+        let env = self.media_env();
+        let cscope = self.resolved_container_scope.get(id).unwrap_or_default();
+        crate::responsive::visit_node_style_rules_scoped(
+            store,
+            id,
+            Some(&env),
+            cscope,
+            Some(&self.container_records),
+            interaction,
+            nativeview_tables::rules::RuleSummaryMask::NONE,
+            scope,
+            f,
+        );
     }
 
     fn responsive_epoch(&self) -> u64 {

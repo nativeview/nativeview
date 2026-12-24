@@ -242,3 +242,9 @@ pub fn drain_completions_into_module(
     }
     count
 }
+
+/// Delivers a picker completion, then the completion of the file I/O it started.
+pub fn drain_pick_then_io(host: &FullMockDirectEnv, module: &mut StudioWorkspaceModule) {
+    assert_eq!(drain_completions_into_module(host, module), 1, "picker completion");
+    assert_eq!(drain_completions_into_module(host, module), 1, "file I/O completion");
+}

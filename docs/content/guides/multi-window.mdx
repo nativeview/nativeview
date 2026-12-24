@@ -32,6 +32,195 @@ Every NV surface declares how it should be presented (`SurfacePresentation`):
 3. **Cancelable `CloseRequested` veto** — When a user clicks the OS close button, the host emits `WindowLifecycleEvent::CloseRequested { handle }`. The app can inspect unsaved documents and either confirm closure (`WindowCommand::Close`) or veto it (`WindowCommand::VetoClose`) to show a save-changes sheet.
 4. **Strict validation** — Non-finite coordinates, zero/negative dimensions, `min_size > max_size`, and titles exceeding `16,384` bytes are rejected before touching OS windowing APIs.
 
+## Opening Secondary Surfaces Across Languages
+
+`nativeview-app-scene` exposes multi-window and secondary surface creation (`AppSceneClient`) across all 6 SDK languages. Check host capabilities, open a secondary singleton surface, update its title, and close it cleanly. See the [AppScene module](/modules/app-scene) and [AppScene Getting Started](/modules/app-scene/getting-started) for installation and lifecycle push events.
+
+<LangTabs>
+
+```rust title="Rust (nativeview-app-scene)"
+use nativeview_app_scene::{AppSceneBackend, MemoryAppScene, SurfaceOpenSpec};
+
+let scene = MemoryAppScene::new();
+let caps = scene.capabilities()?;
+if caps.supports_multi_surface {
+    let sid = scene.open_surface(SurfaceOpenSpec::secondary_singleton(
+        "settings", "Settings", 640.0, 480.0,
+    ))?;
+    scene.set_surface_title(sid, "Preferences")?;
+    scene.close_surface(sid, true)?;
+}
+```
+
+```swift title="Swift (NativeViewAppSceneApple)"
+import NativeViewAppSceneApple
+
+let scene = AppSceneClient()
+
+let caps = try scene.capabilities()
+guard caps.supportsMultiSurface else { return }
+
+let spec = SurfaceOpenSpec(
+    surfaceKey: "settings",
+    singleton: true,
+    role: .secondary,
+    title: "Settings",
+    initialProps: [],
+    initialBounds: ScreenRect(x: 120, y: 80, width: 640, height: 480),
+    minSize: nil,
+    maxSize: nil,
+    flags: 0x3,
+    parentSurfaceId: 0,
+    anchorKind: .none,
+    anchorId: 0,
+    anchorRect: nil,
+    preferredEdge: .auto,
+    chrome: .floatingPanel,
+    sizing: .fixed,
+    dismiss: .manual,
+    material: .opaque,
+    hibernateOnDismiss: false,
+    followActiveSpace: false
+)
+let sid = try scene.openSurface(spec)
+try scene.setSurfaceTitle(surfaceId: sid, title: "Preferences")
+try scene.closeSurface(surfaceId: sid, force: true)
+```
+
+```kotlin title="Kotlin (io.github.nativeview.hybrid.AppSceneClient)"
+import io.github.nativeview.hybrid.AppSceneClient
+import io.github.nativeview.hybrid.ScreenRect
+import io.github.nativeview.hybrid.SurfaceOpenSpec
+import io.github.nativeview.hybrid.SurfaceRole
+
+val scene = AppSceneClient()
+
+val caps = scene.capabilities()
+if (!caps.supportsMultiSurface) return
+
+val spec = SurfaceOpenSpec(
+    surfaceKey = "settings",
+    singleton = true,
+    role = SurfaceRole.Secondary,
+    title = "Settings",
+    initialBounds = ScreenRect(120f, 80f, 640f, 480f),
+    flags = 0x3,
+)
+val sid = scene.openSurface(spec)
+scene.setSurfaceTitle(sid, "Preferences")
+scene.closeSurface(sid, force = true)
+```
+
+```dart title="Dart (package:nativeview_app_scene_dart/nativeview_app_scene_dart.dart)"
+import 'dart:typed_data';
+import 'package:nativeview_app_scene_dart/nativeview_app_scene_dart.dart';
+
+final scene = AppSceneClient();
+
+final caps = scene.capabilities();
+if (!caps.supportsMultiSurface) return;
+
+final spec = SurfaceOpenSpec(
+  surfaceKey: 'settings',
+  singleton: true,
+  role: SurfaceRole.secondary,
+  title: 'Settings',
+  initialProps: Uint8List(0),
+  initialBounds: const ScreenRect(x: 120, y: 80, width: 640, height: 480),
+  flags: 0x3,
+  parentSurfaceId: 0,
+  anchorKind: FlyoutAnchorKind.none,
+  anchorId: 0,
+  preferredEdge: FlyoutEdge.auto,
+  chrome: FlyoutChrome.floatingPanel,
+  sizing: FlyoutSizing.fixed,
+  dismiss: DismissPolicy.manual,
+  material: SurfaceMaterial.opaque,
+  hibernateOnDismiss: false,
+  followActiveSpace: false,
+);
+final sid = scene.openSurface(spec);
+scene.setSurfaceTitle(sid, 'Preferences');
+scene.closeSurface(sid, true);
+```
+
+```cpp title="C++20 (<nv/app_scene/AppSceneHybridSpec.generated.hpp>)"
+#include <nv/app_scene/AppSceneHybridSpec.generated.hpp>
+
+using namespace nv::hybrid;
+
+AppSceneClient scene;
+
+auto caps = scene.capabilities();
+if (!caps || !caps->supportsMultiSurface) return 1;
+
+SurfaceOpenSpec spec{};
+spec.surfaceKey = "settings";
+spec.singleton = true;
+spec.role = SurfaceRole::Secondary;
+spec.title = "Settings";
+spec.initialBounds = ScreenRect{120.0f, 80.0f, 640.0f, 480.0f};
+spec.flags = 0x3u;
+spec.anchorKind = FlyoutAnchorKind::None;
+spec.preferredEdge = FlyoutEdge::Auto;
+spec.chrome = FlyoutChrome::FloatingPanel;
+spec.sizing = FlyoutSizing::Fixed;
+spec.dismiss = DismissPolicy::Manual;
+spec.material = SurfaceMaterial::Opaque;
+
+auto sid = scene.open_surface(spec);
+if (!sid) return 1;
+(void)scene.set_surface_title(*sid, "Preferences");
+(void)scene.close_surface(*sid, true);
+```
+
+```typescript title="TypeScript (@nativeview/app-scene)"
+import {
+  AppSceneClient,
+  DismissPolicy,
+  FlyoutAnchorKind,
+  FlyoutChrome,
+  FlyoutEdge,
+  FlyoutSizing,
+  SurfaceMaterial,
+  SurfaceRole,
+} from '@nativeview/app-scene';
+
+const scene = new AppSceneClient();
+
+const caps = scene.capabilities();
+if (!caps.supportsMultiSurface) throw new Error('multi-surface unsupported');
+
+const sid = scene.openSurface({
+  surfaceKey: 'settings',
+  singleton: true,
+  role: SurfaceRole.Secondary,
+  title: 'Settings',
+  initialProps: new Uint8Array(0),
+  initialBounds: { x: 120, y: 80, width: 640, height: 480 },
+  minSize: null,
+  maxSize: null,
+  flags: 0x3,
+  parentSurfaceId: 0,
+  anchorKind: FlyoutAnchorKind.None,
+  anchorId: 0,
+  anchorRect: null,
+  preferredEdge: FlyoutEdge.Auto,
+  chrome: FlyoutChrome.FloatingPanel,
+  sizing: FlyoutSizing.Fixed,
+  dismiss: DismissPolicy.Manual,
+  material: SurfaceMaterial.Opaque,
+  hibernateOnDismiss: false,
+  followActiveSpace: false,
+});
+scene.setSurfaceTitle(sid, 'Preferences');
+scene.closeSurface(sid, true);
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
 ## Direct Typed `WindowCommand` & `WindowLifecycleEvent` Dispatch
 
 `WindowManager` applies typed `WindowCommand` slices and processes OS `WindowLifecycleEvent`s directly in FIFO order with zero intermediate wire serialization:
@@ -54,6 +243,8 @@ let (sheet_handle, cmds) = wm.open_window(
 assert!(wm.is_input_blocked(SurfaceId::from_raw(1)));
 wm.apply_commands(&cmds)?;
 ```
+
+</LangOnly>
 
 ## Native Host Window Managers Across All 7 Platforms
 

@@ -15,7 +15,7 @@ use crate::client::HttpClient;
 use crate::direct::{HttpAsyncBackend, HttpDoneFn};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::error::HttpError;
-use crate::spec::{HttpHeader, HttpRequest, HttpResponse};
+use crate::spec::{HttpHeader, HttpProtocol, HttpRequest, HttpResponse};
 
 use super::recorder::{HttpDevToolsRecorder, HttpTraceInput, MAX_PREVIEW_BYTES};
 
@@ -91,6 +91,7 @@ impl DevToolsHttpClient<HttpClient> {
                 body_preview: String::new(),
                 error: Some(err.to_string()),
                 timestamp_ms: 0,
+                metrics: None,
             });
             return Err(err);
         }
@@ -113,6 +114,7 @@ impl DevToolsHttpClient<HttpClient> {
                 error: (resp.status >= 400)
                     .then(|| format!("simulated HTTP {} (devtools)", resp.status)),
                 timestamp_ms: 0,
+                metrics: resp.metrics.clone(),
             });
             return Ok(resp);
         }
@@ -132,6 +134,7 @@ impl DevToolsHttpClient<HttpClient> {
                 body_preview: String::new(),
                 error: Some(err.to_string()),
                 timestamp_ms: 0,
+                metrics: None,
             });
             return Err(err);
         }
@@ -156,6 +159,7 @@ impl DevToolsHttpClient<HttpClient> {
                     body_preview: preview_body(&resp.body),
                     error: (resp.status >= 400).then(|| format!("HTTP {}", resp.status)),
                     timestamp_ms: 0,
+                    metrics: resp.metrics.clone(),
                 });
             }
             Err(err) => {
@@ -171,6 +175,7 @@ impl DevToolsHttpClient<HttpClient> {
                     body_preview: String::new(),
                     error: Some(err.to_string()),
                     timestamp_ms: 0,
+                    metrics: None,
                 });
             }
         }
@@ -207,6 +212,7 @@ impl<B: HttpAsyncBackend> HttpAsyncBackend for DevToolsHttpClient<B> {
                 body_preview: String::new(),
                 error: Some("simulated offline (devtools)".to_owned()),
                 timestamp_ms: 0,
+                metrics: None,
             });
             on_done(Err(NvModStatus::IoError));
             return None;
@@ -232,6 +238,7 @@ impl<B: HttpAsyncBackend> HttpAsyncBackend for DevToolsHttpClient<B> {
                 error: (resp.status >= 400)
                     .then(|| format!("simulated HTTP {} (devtools)", resp.status)),
                 timestamp_ms: 0,
+                metrics: resp.metrics.clone(),
             });
             on_done(Ok(resp));
             return None;
@@ -267,6 +274,7 @@ impl<B: HttpAsyncBackend> HttpAsyncBackend for DevToolsHttpClient<B> {
                             body_preview: preview_body(&resp.body),
                             error: (resp.status >= 400).then(|| format!("HTTP {}", resp.status)),
                             timestamp_ms: 0,
+                            metrics: resp.metrics.clone(),
                         });
                     }
                     Err(status) => {
@@ -282,6 +290,7 @@ impl<B: HttpAsyncBackend> HttpAsyncBackend for DevToolsHttpClient<B> {
                             body_preview: String::new(),
                             error: Some(format!("HTTP backend error ({status:?})")),
                             timestamp_ms: 0,
+                            metrics: None,
                         });
                     }
                 }
@@ -296,9 +305,13 @@ impl<B: HttpAsyncBackend> HttpAsyncBackend for DevToolsHttpClient<B> {
 }
 
 fn classify_request_kind(req: &HttpRequest) -> String {
+    const CBOR: &[u8] = b"application/cbor";
     let is_cbor = req.headers.iter().any(|h| {
         h.name.eq_ignore_ascii_case("content-type")
-            && h.value.to_ascii_lowercase().contains("application/cbor")
+            && h.value
+                .as_bytes()
+                .windows(CBOR.len())
+                .any(|part| part.eq_ignore_ascii_case(CBOR))
     });
     if is_cbor || req.url.contains("/rpc/") {
         "rpc".to_owned()
@@ -322,6 +335,8 @@ fn synthetic_response(status: u16, url: &str) -> HttpResponse {
         ],
         body: format!("simulated HTTP {status} (devtools)").into_bytes(),
         final_url: url.to_owned(),
+        protocol: HttpProtocol::Unknown,
+        metrics: None,
     }
 }
 

@@ -6,13 +6,15 @@ order: 1
 
 # TV & D-Pad Navigation
 
-`nativeview-tv` provides 10-foot living-room navigation for Native View Engine applications: a deterministic 2D spatial focus engine, focus-group memory, modal focus traps, per-action auto-repeat throttling, TV browser and gamepad input normalizers, and title-safe overscan geometry.
+`nativeview-tv` provides 10-foot living-room navigation across Rust, Swift, Kotlin, Dart, C++, and TypeScript: a deterministic 2D spatial focus engine, focus-group memory, modal focus traps, per-action auto-repeat throttling, TV browser and gamepad input normalizers, and title-safe overscan geometry.
 
 Use `nativeview-tv` when your UI is driven by a D-Pad, TV remote, or game controller rather than a pointer or sequential `Tab` order alone. For standard desktop keyboard `Tab`/`Shift+Tab` traversal without 2D directional navigation, `nativeview-layout`'s built-in `TabOrderPolicy` is sufficient. For browser-hosted Smart TV apps, pair `nativeview-tv` with the sibling `nativeview-tv-web` crate; for Android TV / Fire TV Kotlin hosts, pair it with `io.github.nativeview:nativeview-tv-android`.
 
 ## Quickstart
 
-Add `nativeview-tv` to `Cargo.toml`, register focusable rects, move focus with D-Pad directions, compute title-safe overscan bounds, and normalize a TV browser key event:
+Register focusable rects, move focus with D-Pad directions, compute title-safe overscan bounds, and normalize a TV browser key event:
+
+<LangTabs>
 
 ```rust
 use nativeview_store::NodeId;
@@ -51,6 +53,23 @@ fn main() {
     );
 }
 ```
+
+```swift file=../examples/swift/Sources/TvSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## Capabilities
 

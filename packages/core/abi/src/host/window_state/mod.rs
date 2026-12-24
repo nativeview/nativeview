@@ -1,6 +1,7 @@
 //! Zero-allocation coalescing latch for canonical `SERVICE_WINDOW` state push events
 //! (`NV_EVENT_WINDOW_KEYBOARD_INSETS`, `NV_EVENT_WINDOW_SAFE_AREA_INSETS`,
-//! `NV_EVENT_WINDOW_HOST_ENVIRONMENT`, `NV_EVENT_WINDOW_REDUCED_MOTION`).
+//! `NV_EVENT_WINDOW_HOST_ENVIRONMENT`, `NV_EVENT_WINDOW_REDUCED_MOTION`,
+//! `NV_EVENT_WINDOW_DISPLAY_CUTOUT`, `NV_EVENT_WINDOW_POINTER_KIND`).
 //!
 //! The window state a host reports is a latest-wins value, not a stream: the latch keeps the
 //! last valid record of each kind (bit-identical dedup, latest-wins coalescing under 120 Hz
@@ -18,15 +19,16 @@ use super::batch::{NvHostEventBatchBuilder, NvHostEventBatchRef, NvHostEventKind
 use super::{
     HostEnvironmentRef, NV_DISPLAY_CUTOUT_MAX_BYTES, NV_EVENT_WINDOW_DISPLAY_CUTOUT,
     NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-    NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
     NV_HOST_ENVIRONMENT_HEADER_BYTES, NV_HOST_ENVIRONMENT_MAX_TABLES,
     NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_WINDOW_KEYBOARD_INSETS_BYTES,
-    NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+    NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
 const KEYBOARD_LEN: usize = NV_WINDOW_KEYBOARD_INSETS_BYTES as usize;
 const SAFE_AREA_LEN: usize = NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize;
 const REDUCED_MOTION_LEN: usize = NV_WINDOW_REDUCED_MOTION_BYTES as usize;
+const POINTER_KIND_LEN: usize = NV_WINDOW_POINTER_KIND_BYTES as usize;
 const CUTOUT_MAX_LEN: usize = NV_DISPLAY_CUTOUT_MAX_BYTES as usize;
 const HOST_ENV_MAX_LEN: usize =
     NV_HOST_ENVIRONMENT_HEADER_BYTES as usize + NV_HOST_ENVIRONMENT_MAX_TABLES as usize * 8;
@@ -80,6 +82,8 @@ struct LatchState {
     host_env_dirty: bool,
     reduced_motion: Option<[u8; REDUCED_MOTION_LEN]>,
     reduced_motion_dirty: bool,
+    pointer_kind: Option<[u8; POINTER_KIND_LEN]>,
+    pointer_kind_dirty: bool,
     display_cutout: Option<([u8; CUTOUT_MAX_LEN], u8)>,
     display_cutout_dirty: bool,
 }
@@ -109,6 +113,8 @@ impl WindowStateLatch {
             host_env_dirty: false,
             reduced_motion: None,
             reduced_motion_dirty: false,
+            pointer_kind: None,
+            pointer_kind_dirty: false,
             display_cutout: None,
             display_cutout_dirty: false,
         });
@@ -121,7 +127,7 @@ impl WindowStateLatch {
     }
 
     /// Latches one `SERVICE_WINDOW` state record (`KEYBOARD_INSETS`, `SAFE_AREA_INSETS`,
-    /// `HOST_ENVIRONMENT`, `REDUCED_MOTION`) with 0 allocs after the first host environment;
+    /// `HOST_ENVIRONMENT`, `REDUCED_MOTION`, `DISPLAY_CUTOUT`, `POINTER_KIND`) with 0 allocs after the first host environment;
     /// [`LatchIntercept::PassThrough`] for every other record.
     pub fn try_intercept(
         &self,
@@ -196,6 +202,19 @@ impl WindowStateLatch {
                 self.has_dirty.store(true, Ordering::Release);
                 LatchIntercept::Updated
             }
+            NV_EVENT_WINDOW_POINTER_KIND => {
+                let Ok(bytes) = <[u8; POINTER_KIND_LEN]>::try_from(payload) else {
+                    return LatchIntercept::IgnoredInvalid;
+                };
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if g.pointer_kind == Some(bytes) {
+                    return LatchIntercept::Unchanged;
+                }
+                g.pointer_kind = Some(bytes);
+                g.pointer_kind_dirty = true;
+                self.has_dirty.store(true, Ordering::Release);
+                LatchIntercept::Updated
+            }
             NV_EVENT_WINDOW_DISPLAY_CUTOUT => {
                 if !DisplayCutout::is_valid_payload_len(payload) {
                     return LatchIntercept::IgnoredInvalid;
@@ -258,6 +277,10 @@ impl WindowStateLatch {
             g.reduced_motion_dirty = true;
             any = true;
         }
+        if g.pointer_kind.is_some() {
+            g.pointer_kind_dirty = true;
+            any = true;
+        }
         if g.display_cutout.is_some() {
             g.display_cutout_dirty = true;
             any = true;
@@ -275,7 +298,7 @@ impl WindowStateLatch {
             return 0;
         }
         let mut written = 0usize;
-        let (kb, sa, rm, dc) = {
+        let (kb, sa, rm, pk, dc) = {
             let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             // The environment goes first: controls mounted by the same batch's re-render must
             // already see the host's toolkit and tables.
@@ -307,6 +330,12 @@ impl WindowStateLatch {
             } else {
                 None
             };
+            let pk = if g.pointer_kind_dirty {
+                g.pointer_kind_dirty = false;
+                g.pointer_kind
+            } else {
+                None
+            };
             let dc = if g.display_cutout_dirty {
                 g.display_cutout_dirty = false;
                 g.display_cutout
@@ -314,11 +343,18 @@ impl WindowStateLatch {
                 None
             };
             self.has_dirty.store(false, Ordering::Release);
-            (kb, sa, rm, dc)
+            (kb, sa, rm, pk, dc)
         };
         if let Some(bytes) = rm
             && builder
                 .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_REDUCED_MOTION, &bytes)
+                .is_ok()
+        {
+            written += 1;
+        }
+        if let Some(bytes) = pk
+            && builder
+                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_POINTER_KIND, &bytes)
                 .is_ok()
         {
             written += 1;
@@ -370,6 +406,9 @@ impl WindowStateLatch {
         if let Some(bytes) = g.reduced_motion {
             let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_REDUCED_MOTION, &bytes);
         }
+        if let Some(bytes) = g.pointer_kind {
+            let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_POINTER_KIND, &bytes);
+        }
     }
 
     /// Forgets all latched state (runtime shutdown).
@@ -383,6 +422,8 @@ impl WindowStateLatch {
         g.host_env_dirty = false;
         g.reduced_motion = None;
         g.reduced_motion_dirty = false;
+        g.pointer_kind = None;
+        g.pointer_kind_dirty = false;
         g.display_cutout = None;
         g.display_cutout_dirty = false;
         self.has_dirty.store(false, Ordering::Release);

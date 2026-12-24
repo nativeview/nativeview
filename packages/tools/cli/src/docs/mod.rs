@@ -74,6 +74,9 @@ pub(crate) enum DocsAction {
         /// Skip compiling the wasm32 progressive hydration bundle (emit static SSR HTML/CSS only).
         #[arg(long, default_value_t = false)]
         skip_wasm: bool,
+        /// Web hydration engine (`wasm`, `dual` for Safari Lockdown Mode JS fallback, or `js`).
+        #[arg(long, value_name = "ENGINE", default_value = "wasm")]
+        web_engine: String,
         /// Optional path to a prebuilt `hosts/web-shell` bundle directory (supports both unified
         /// `index.html` + `pkg/` and per-app `studio/` + `kitchen-sink/` layouts).
         #[arg(long)]
@@ -135,6 +138,7 @@ pub(crate) fn cmd_docs(action: DocsAction) {
             base_path,
             site_url,
             skip_wasm,
+            web_engine,
             web_shell_dist,
             with_examples,
             site_package,
@@ -146,6 +150,7 @@ pub(crate) fn cmd_docs(action: DocsAction) {
                 base_path,
                 site_url,
                 skip_wasm,
+                web_engine,
                 web_shell_dist,
                 with_examples,
                 site_package,

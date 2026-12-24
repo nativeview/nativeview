@@ -229,7 +229,7 @@ fn every_inherited_measure_field_reopens_and_color_stays_skipped() {
                 .overflow_wrap(OverflowWrap::Anywhere);
         }),
         ("font_family", |tx, p| {
-            tx.edit::<Typography>(p).font_family("Arial");
+            tx.edit::<Typography>(p).font_family(Some(&nativeview_store::TextRes::from("Arial")));
         }),
     ];
     for (what, edit) in edits {
@@ -238,16 +238,16 @@ fn every_inherited_measure_field_reopens_and_color_stays_skipped() {
         f.assert_reopened(ran, label, before, what);
     }
 
-    // Same-length family replaced in place (the arena reuses the span): still re-measured.
-    let span = f.layout.resolved_text(label).font_family.span;
+    // Same-length family replaced (`"Arial"` -> `"Inter"`): different TextRes id, re-measured.
+    let prev_id = f.layout.resolved_text(label).font_family;
     let before = f.rect(label);
     let ran = f.commit(|tx| {
-        tx.edit::<Typography>(parent).font_family("Inter");
+        tx.edit::<Typography>(parent).font_family(Some(&nativeview_store::TextRes::from("Inter")));
     });
-    assert_eq!(
-        f.layout.resolved_text(label).font_family.span,
-        span,
-        "same-size family edits reuse the span"
+    assert_ne!(
+        f.layout.resolved_text(label).font_family,
+        prev_id,
+        "distinct TextRes family strings get distinct resource ids"
     );
     f.assert_reopened(ran, label, before, "same-length font_family");
 
@@ -543,8 +543,9 @@ fn invalidating_everything_disarms_an_unwound_pass() {
 #[test]
 fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
     use nativeview_store::RowPatch;
-    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-    use nativeview_tables::tables::{ContainerType, Display, Interaction, Position, StateRules, Visual};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::{ContainerType, Display, Position, Responsive, Visual};
 
     use super::responsive::sync::NodeStyleFlags;
     use super::style::StyleView;
@@ -566,9 +567,9 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
         p.set(Visual::OPACITY, 0.5);
         tx.set_resource(
             paint_only,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 p,
             )])),
         );
@@ -577,9 +578,9 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
         p.set(Layout::DISPLAY, Display::None);
         tx.set_resource(
             hover_disp,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 p,
             )])),
         );
@@ -588,9 +589,9 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
         p.set(Layout::POSITION, Position::Absolute);
         tx.set_resource(
             active_pos,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::ACTIVE,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::ACTIVE),
                 p,
             )])),
         );
@@ -599,9 +600,9 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
         p.set(Layout::CONTAINER_TYPE, ContainerType::Size);
         tx.set_resource(
             focus_ct,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::FOCUS,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::FOCUS),
                 p,
             )])),
         );
@@ -616,7 +617,7 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
     layout.sync_changes(&store, &changes);
     layout.compute_layout(&store, NodeId::ROOT, VP);
     let has = |l: &TaffyStoreLayout, id: NodeId| {
-        l.style_flags[id.index()].contains(NodeStyleFlags::HAS_STATE_BOX_PATCH)
+        l.style_flags[id.index()].contains(NodeStyleFlags::HAS_STATE_BOX)
     };
     assert!(!has(&layout, plain));
     assert!(!has(&layout, paint_only));
@@ -624,10 +625,10 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
     assert!(has(&layout, active_pos));
     assert!(has(&layout, focus_ct));
 
-    // Detaching `Interaction` clears the flag incrementally without a full recount.
+    // Detaching `Responsive` clears the flag incrementally without a full recount.
     {
         let mut tx = store.tx();
-        tx.detach::<Interaction>(hover_disp);
+        tx.detach::<Responsive>(hover_disp);
         tx.commit_into(&mut changes);
     }
     layout.sync_changes(&store, &changes);

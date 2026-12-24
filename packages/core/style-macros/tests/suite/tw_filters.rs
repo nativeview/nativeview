@@ -5,7 +5,8 @@
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nativeview_style::{tw, Filter, FilterList, StyleEnv, ThemeValues, TransitionTarget, TypedStyle};
 use nativeview_tables::filter::FilterListRes;
-use nativeview_tables::tables::{register_core_tables, Interaction, StateRules, Visual};
+use nativeview_tables::rules::StyleRules;
+use nativeview_tables::tables::{register_core_tables, Responsive, Visual};
 
 fn resolve(spec: nativeview_style::StyleSpec) -> TypedStyle {
     spec.resolve(&ThemeValues::light(), &StyleEnv::default())
@@ -96,8 +97,8 @@ fn variants_extend_the_base_list_and_write_the_store() {
     tx.commit_into(&mut ChangeSet::default());
     let base = store.resource::<FilterListRes>(store.row::<Visual>(n).filter()).unwrap().functions();
     assert_eq!(base.as_slice(), &[Filter::Blur(8.0)]);
-    let rules = store.resource::<StateRules>(store.row::<Interaction>(n).state_rules()).unwrap();
-    let (_, patch) = rules.iter().next().unwrap();
+    let rules = store.resource::<StyleRules>(store.row::<Responsive>(n).style_rules()).unwrap();
+    let patch = rules.iter().next().unwrap().patch;
     let hover = store.resource::<FilterListRes>(patch.get_res_id(Visual::FILTER).unwrap()).unwrap().functions();
     assert_eq!(hover.as_slice(), &[Filter::Blur(8.0), Filter::Grayscale(1.0)]);
 }

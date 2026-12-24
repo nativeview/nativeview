@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_web::WebBackend;
 use nativeview_docs::{
     DocsAppState, DocsHostServices, DocsLanguage, DocsNavSection, DocsRoute, DocsSiteConfig,
@@ -13,8 +13,21 @@ use nativeview_mdx::{
     ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
     CompileOptions, SiteSource, compile_site,
 };
+use nativeview_store::NodeStore;
 use nativeview_tables::TestIdExt;
+use nativeview_linking::Link as LinkTable;
 use nativeview_web_html_web::register_web_html_systems;
+
+fn has_link_href(store: &NodeStore, href: &str) -> bool {
+    let mut stack = vec![NodeId::ROOT];
+    while let Some(id) = stack.pop() {
+        if store.try_row::<LinkTable>(id).is_some_and(|l| l.href() == href) {
+            return true;
+        }
+        stack.extend_from_slice(store.children(id));
+    }
+    false
+}
 
 fn multilang_api_index() -> ApiIndex {
     ApiIndex::new(
@@ -374,4 +387,69 @@ fn lang_only_hides_blocks_and_toc_headings_for_other_languages() {
     assert!(!swift_html.contains("Rust-only Cargo features."));
     assert!(surface.store().find_by_test_id("docs-toc-feature-flags").is_none());
     assert!(surface.store().find_by_test_id("docs-toc-shared-section").is_some());
+}
+
+#[test]
+fn non_rust_code_blocks_and_signatures_link_api_and_stdlib_symbols() {
+    let mut src = SiteSource::new();
+    src.insert(
+        "modules/clipboard/index.mdx",
+        "---\ntitle: Clipboard\n---\n\n```swift\nlet c = ClipboardClient()\nlet text = try await c.readText()\n```\n\n```kotlin\nval c = ClipboardClient()\nval text = c.readText()\n```\n",
+    );
+    let site = Arc::new(compile_site(&src, &CompileOptions::default()));
+    let api = Arc::new(multilang_api_index());
+    let handle = DocsStateHandle::new();
+    let state = DocsAppState::new(
+        sample_config(handle.clone()),
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        DocsHostServices::new(),
+        DocsRoute::new("/docs/modules/clipboard"),
+        DocsViewport::desktop_default(),
+    )
+    .with_api_index(api);
+
+    let mut surface = create_docs_surface_with_state(SurfaceId::ROOT, state);
+    let mut backend = WebBackend::new();
+    register_web_html_systems(backend.table_registry_mut());
+
+    surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("commit clipboard page");
+    let html = backend.render_ssr(surface.store()).html;
+
+    // Both Swift and Kotlin code blocks link `ClipboardClient` and `readText` to their API pages.
+    assert!(
+        html.contains("data-api-symbol=\"ClipboardClient\""),
+        "expected ClipboardClient API link in non-Rust code blocks"
+    );
+    assert!(
+        html.contains("data-api-symbol=\"ClipboardClient.readText\""),
+        "expected dot-separated ClipboardClient.readText API link in non-Rust code blocks"
+    );
+    assert!(
+        has_link_href(
+            surface.store(),
+            "/docs/api/nativeview-clipboard/class.ClipboardClient#method.readText"
+        ),
+        "expected href to ClipboardClient#method.readText"
+    );
+
+    // Non-Rust API signature pages also link stdlib types (`Sendable`, `AutoCloseable`).
+    handle.write_with(|s| {
+        s.set_language(DocsLanguage::Swift);
+        s.navigate(DocsRoute::new(
+            "/docs/api/nativeview-clipboard/class.ClipboardClient",
+        ));
+    });
+    surface
+        .commit_to(FrameId(2), &mut backend)
+        .expect("commit Swift API item");
+    assert!(
+        has_link_href(
+            surface.store(),
+            "https://developer.apple.com/documentation/swift/sendable"
+        ),
+        "expected Swift signature to link Sendable to Apple Swift docs"
+    );
 }

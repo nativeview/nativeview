@@ -250,18 +250,6 @@ fn labels_get_their_own_namespace() {
 }
 
 #[test]
-fn a_raw_expression_stops_the_renaming_of_its_item() {
-    let mut decl = jsast::function(
-        "f$h0",
-        vec!["x".into()],
-        vec![jsast::ret(jsast::raw_expr("x"))],
-    );
-    let before = jsast::stmt_to_string(&decl);
-    shorten_locals_in(&mut decl);
-    assert_eq!(jsast::stmt_to_string(&decl), before);
-}
-
-#[test]
 fn the_hottest_name_gets_the_shortest() {
     // Three locals, used 1, 5 and 2 times. Parameters come first regardless.
     let body = vec![
@@ -282,4 +270,55 @@ fn the_hottest_name_gets_the_shortest() {
     let text = jsast::stmt_to_string(&decl);
     assert!(text.starts_with("function f$h0(a) {"), "{text}");
     assert!(text.contains("let d = 0;\n  let b = 0;\n  let c = 0;"), "{text}");
+}
+
+#[test]
+fn item_renames_never_collide_with_existing_dollar_locals() {
+    let item = |name: &str, js: &str| LinkItem {
+        name: crate::item::JsName::new(name.to_owned()),
+        kind: crate::item::ItemKind::Fn,
+        js: js.to_owned(),
+        refs: BTreeSet::new(),
+        zombies: Vec::new(),
+        seeds: Vec::new(),
+        ir: None,
+        linkage: crate::item::Linkage::internal(),
+        debug_path: String::new(),
+        map: crate::item::ItemMap::default(),
+        dts: None,
+    };
+    let mut items = vec![item(
+        "hybrid_fn$h0",
+        "function hybrid_fn$h0($caller) { let $sp = __rt.sp; let $bb = 0; let $t0 = $sp; return $t0 + $bb; }\n",
+    )];
+    // Generate enough items so the $a..$z..$__ sequence crosses `$sp`, `$bb`, and `$t0`.
+    for i in 0..2500 {
+        let name = format!("f_{i}$h0");
+        let js = format!("function {name}() {{ return {i}; }}\n");
+        items.push(item(&name, &js));
+    }
+    let refs: Vec<&LinkItem> = items.iter().collect();
+    let corpus: String = items.iter().map(|i| i.js.clone()).collect();
+    let renames = item_renames(&corpus, &refs);
+    for forbidden in ["$sp", "$bb", "$t0", "$caller"] {
+        assert!(
+            !renames.values().any(|v| v == forbidden),
+            "item_renames assigned colliding name `{forbidden}`"
+        );
+    }
+}
+
+#[test]
+fn shorten_locals_preserves_rest_spread_prefix() {
+    let mut decl = jsast::function(
+        "wrap$h0",
+        vec!["x".into()],
+        vec![jsast::ret(jsast::arrow(
+            vec!["...$a".into()],
+            jsast::call(jsast::id("target$h0"), vec![jsast::id("x"), jsast::id("...$a")]),
+        ))],
+    );
+    shorten_locals_in(&mut decl);
+    let compact = jsast::stmt_to_string_styled(&decl, jsast::Style::Compact);
+    assert_eq!(compact, "function wrap$h0(a){return(...b)=>target$h0(a,...b)}");
 }

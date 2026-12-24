@@ -1,4 +1,4 @@
-//! Wasmtime Cranelift JIT/AOT [`GuestBackend`] implementation isolated behind
+//! Thin Wasmtime Cranelift JIT/AOT [`StoreWasmEngine`] adapter isolated behind
 //! `feature = "engine-wasmtime"`.
 //!
 //! Security & performance properties:
@@ -17,30 +17,33 @@
 
 mod cache;
 mod epoch;
-mod imports;
 
 use std::path::Path;
 use std::sync::OnceLock;
 
 use wasmtime::{
-    Config, Engine, Linker, Memory, OptLevel, Store, StoreLimitsBuilder, Trap, TypedFunc,
+    Caller, Config, Engine, Instance, Linker, Memory, OptLevel, Store, StoreLimits,
+    StoreLimitsBuilder, Trap, TypedFunc,
 };
 
 use crate::error::{GuestLoadError, GuestTrapKind};
 
-use super::backend::{read_guest_mem, write_guest_mem, BackendTrap, GuestBackend};
+use super::backend::BackendTrap;
 use super::host_core::GuestHostCore;
 use super::sandbox::{
     validate_guest_artifact_with_limits, DEFAULT_CALL_FUEL, DEFAULT_CREATE_FUEL,
     DEFAULT_EPOCH_CALL_MS, DEFAULT_EPOCH_CREATE_MS,
 };
+use super::store_backend::{
+    classify_trap_message, impl_wasm_typed_call, register_store_host_imports, StoreBackend,
+    StoreHostState, StoreWasmEngine,
+};
 use super::WasmGuestLimits;
 
 use cache::compile_or_cached_module;
 use epoch::{EpochCallGuard, EpochWatchdog, EPOCH_TICK_MS};
-use imports::{register_nv_host_imports, WasmtimeHostState};
 
-type DirectMsgFn = TypedFunc<(u32, u32, u64, i32, u32, u32, u32), u32>;
+type WasmtimeHostState = StoreHostState<StoreLimits, Memory>;
 
 fn build_engine(opt_level: OptLevel) -> Engine {
     let mut cfg = Config::new();
@@ -73,35 +76,132 @@ fn all_engines() -> &'static [&'static Engine] {
     ENGINES.get_or_init(|| [fast_cold_engine(), optimized_engine()])
 }
 
-/// Resolved `nv_guest` v1 exports from an instantiated Wasmtime module.
-struct WasmtimeExports {
-    abi_info: TypedFunc<u32, u32>,
-    alloc: TypedFunc<u32, u32>,
-    free: TypedFunc<(u32, u32), ()>,
-    create: TypedFunc<(u32, u32, u32, u32, u32), u32>,
-    destroy: TypedFunc<u32, ()>,
-    render: TypedFunc<(u32, u64), u64>,
-    dispatch: TypedFunc<(u32, u32, u32), u32>,
-    drain_captures: TypedFunc<u32, u64>,
-    tick: TypedFunc<(u32, u64, u32), u64>,
-    collect_overrides: TypedFunc<(u32, u64), u64>,
-    set_props: TypedFunc<(u32, u32, u32, u32), u32>,
-    snapshot: TypedFunc<u32, u64>,
-    direct_msg: DirectMsgFn,
-    drain_emitted: Option<TypedFunc<u32, u64>>,
+fn compute_deadline_ticks(limits: WasmGuestLimits, fuel: u64) -> u64 {
+    let is_create_budget = fuel >= limits.create_fuel && limits.create_fuel > limits.call_fuel;
+    let (base_ms, default_ms, default_fuel) = if is_create_budget {
+        (
+            limits.epoch_create_ms,
+            DEFAULT_EPOCH_CREATE_MS,
+            DEFAULT_CREATE_FUEL,
+        )
+    } else {
+        (
+            limits.epoch_call_ms,
+            DEFAULT_EPOCH_CALL_MS,
+            DEFAULT_CALL_FUEL,
+        )
+    };
+    let effective_ms = if base_ms == default_ms && fuel < default_fuel {
+        let scaled = (u128::from(fuel) * u128::from(base_ms)) / u128::from(default_fuel);
+        (scaled as u64).max(EPOCH_TICK_MS * 2)
+    } else {
+        base_ms
+    };
+    effective_ms.div_ceil(EPOCH_TICK_MS).max(2)
 }
 
-/// Owned Wasmtime Cranelift sandbox backend driving one `nv_guest` instance.
-pub(crate) struct WasmtimeBackend {
+fn classify_wasmtime_trap(err: &wasmtime::Error) -> BackendTrap {
+    let message = err.to_string();
+    let kind = match err.downcast_ref::<Trap>() {
+        Some(Trap::Interrupt | Trap::OutOfFuel) => GuestTrapKind::FuelExhausted,
+        Some(_) => GuestTrapKind::WasmTrap,
+        None => classify_trap_message(&message, true),
+    };
+    BackendTrap { kind, message }
+}
+
+/// Thin Wasmtime Cranelift engine adapter with epoch preemption for [`StoreBackend`].
+pub(crate) struct WasmtimeEngine {
     watchdog: &'static EpochWatchdog,
-    store: Store<WasmtimeHostState>,
-    memory: Memory,
-    exports: WasmtimeExports,
     limits: WasmGuestLimits,
     current_fuel_budget: u64,
     last_fuel_remaining: u64,
     deadline_ticks: u64,
 }
+
+impl StoreWasmEngine for WasmtimeEngine {
+    type Store = Store<WasmtimeHostState>;
+    type Memory = Memory;
+    type Instance = Instance;
+    type Error = wasmtime::Error;
+    type TypedFunc<P, R> = TypedFunc<P, R>;
+
+    #[inline]
+    fn set_fuel(&mut self, _store: &mut Self::Store, fuel: u64) {
+        self.current_fuel_budget = fuel;
+        self.last_fuel_remaining = fuel;
+        self.deadline_ticks = compute_deadline_ticks(self.limits, fuel);
+    }
+
+    #[inline]
+    fn fuel_remaining(&self, _store: &Self::Store) -> u64 {
+        self.last_fuel_remaining
+    }
+
+    #[inline]
+    fn memory_data<'a>(memory: &Self::Memory, store: &'a Self::Store) -> &'a [u8] {
+        memory.data(store)
+    }
+
+    #[inline]
+    fn memory_data_mut<'a>(memory: &Self::Memory, store: &'a mut Self::Store) -> &'a mut [u8] {
+        memory.data_mut(store)
+    }
+
+    #[inline]
+    fn host_core(store: &Self::Store) -> &GuestHostCore {
+        &store.data().core
+    }
+
+    #[inline]
+    fn host_core_mut(store: &mut Self::Store) -> &mut GuestHostCore {
+        &mut store.data_mut().core
+    }
+
+    #[inline]
+    fn invoke<R>(
+        &mut self,
+        store: &mut Self::Store,
+        f: impl FnOnce(&mut Self::Store) -> Result<R, Self::Error>,
+    ) -> Result<R, BackendTrap> {
+        let guard = EpochCallGuard::enter(self.watchdog, store, self.deadline_ticks);
+        let res = f(store);
+        let elapsed = guard.elapsed_ticks();
+        drop(guard);
+        let scaled = if self.deadline_ticks == 0 {
+            0
+        } else {
+            ((u128::from(self.current_fuel_budget) * u128::from(elapsed))
+                / u128::from(self.deadline_ticks))
+            .min(u128::from(self.current_fuel_budget)) as u64
+        };
+        let consumed = if self.current_fuel_budget > 0 {
+            scaled.max(1)
+        } else {
+            0
+        };
+        match res {
+            Ok(val) => {
+                self.last_fuel_remaining = self.last_fuel_remaining.saturating_sub(consumed);
+                Ok(val)
+            }
+            Err(err) => {
+                let trap = classify_wasmtime_trap(&err);
+                if trap.kind == GuestTrapKind::FuelExhausted {
+                    self.last_fuel_remaining = 0;
+                } else {
+                    self.last_fuel_remaining = self.last_fuel_remaining.saturating_sub(consumed);
+                }
+                Err(trap)
+            }
+        }
+    }
+}
+
+impl_wasm_typed_call!(WasmtimeEngine, store => store);
+
+/// Owned Wasmtime Cranelift sandbox backend driving one `nv_guest` instance.
+pub(crate) type WasmtimeBackend = StoreBackend<WasmtimeEngine>;
 
 impl WasmtimeBackend {
     /// Validates `wasm_bytes` against `limits` + the `nv_host` import allowlist, compiles (or
@@ -136,7 +236,7 @@ impl WasmtimeBackend {
         store.limiter(|state| &mut state.limits);
 
         let mut linker = Linker::new(engine);
-        register_nv_host_imports(&mut linker)?;
+        register_store_host_imports!(&mut linker, Caller<'_, WasmtimeHostState>)?;
 
         let init_deadline = compute_deadline_ticks(limits, limits.create_fuel);
         let instance = {
@@ -151,299 +251,14 @@ impl WasmtimeBackend {
             .ok_or(GuestLoadError::MissingExport("memory"))?;
         store.data_mut().memory = Some(memory);
 
-        let exports = WasmtimeExports {
-            abi_info: instance
-                .get_typed_func(&mut store, "nv_guest_abi_info")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_abi_info"))?,
-            alloc: instance
-                .get_typed_func(&mut store, "nv_hybrid_alloc")
-                .map_err(|_| GuestLoadError::MissingExport("nv_hybrid_alloc"))?,
-            free: instance
-                .get_typed_func(&mut store, "nv_hybrid_free")
-                .map_err(|_| GuestLoadError::MissingExport("nv_hybrid_free"))?,
-            create: instance
-                .get_typed_func(&mut store, "nv_guest_create")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_create"))?,
-            destroy: instance
-                .get_typed_func(&mut store, "nv_guest_destroy")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_destroy"))?,
-            render: instance
-                .get_typed_func(&mut store, "nv_guest_render")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_render"))?,
-            dispatch: instance
-                .get_typed_func(&mut store, "nv_guest_dispatch")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_dispatch"))?,
-            drain_captures: instance
-                .get_typed_func(&mut store, "nv_guest_drain_captures")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_drain_captures"))?,
-            tick: instance
-                .get_typed_func(&mut store, "nv_guest_tick")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_tick"))?,
-            collect_overrides: instance
-                .get_typed_func(&mut store, "nv_guest_collect_overrides")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_collect_overrides"))?,
-            set_props: instance
-                .get_typed_func(&mut store, "nv_guest_set_props")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_set_props"))?,
-            snapshot: instance
-                .get_typed_func(&mut store, "nv_guest_snapshot")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_snapshot"))?,
-            direct_msg: instance
-                .get_typed_func(&mut store, "nv_guest_direct_msg")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_direct_msg"))?,
-            drain_emitted: instance
-                .get_typed_func(&mut store, "nv_guest_drain_emitted")
-                .ok(),
-        };
-
-        Ok(Self {
+        let adapter = WasmtimeEngine {
             watchdog,
-            store,
-            memory,
-            exports,
             limits,
             current_fuel_budget: limits.create_fuel,
             last_fuel_remaining: limits.create_fuel,
             deadline_ticks: init_deadline,
-        })
-    }
-
-    #[inline]
-    fn invoke<R>(
-        &mut self,
-        f: impl FnOnce(&mut Store<WasmtimeHostState>, &WasmtimeExports) -> wasmtime::Result<R>,
-    ) -> Result<R, BackendTrap> {
-        let guard = EpochCallGuard::enter(self.watchdog, &mut self.store, self.deadline_ticks);
-        let res = f(&mut self.store, &self.exports);
-        let elapsed = guard.elapsed_ticks();
-        drop(guard);
-        let scaled = if self.deadline_ticks == 0 {
-            0
-        } else {
-            ((u128::from(self.current_fuel_budget) * u128::from(elapsed))
-                / u128::from(self.deadline_ticks))
-            .min(u128::from(self.current_fuel_budget)) as u64
         };
-        let consumed = if self.current_fuel_budget > 0 {
-            scaled.max(1)
-        } else {
-            0
-        };
-        match res {
-            Ok(val) => {
-                self.last_fuel_remaining = self.last_fuel_remaining.saturating_sub(consumed);
-                Ok(val)
-            }
-            Err(err) => {
-                let trap = classify_wasmtime_trap(&err);
-                if trap.kind == GuestTrapKind::FuelExhausted {
-                    self.last_fuel_remaining = 0;
-                } else {
-                    self.last_fuel_remaining = self.last_fuel_remaining.saturating_sub(consumed);
-                }
-                Err(trap)
-            }
-        }
-    }
-}
-
-fn compute_deadline_ticks(limits: WasmGuestLimits, fuel: u64) -> u64 {
-    let is_create_budget = fuel >= limits.create_fuel && limits.create_fuel > limits.call_fuel;
-    let (base_ms, default_ms, default_fuel) = if is_create_budget {
-        (
-            limits.epoch_create_ms,
-            DEFAULT_EPOCH_CREATE_MS,
-            DEFAULT_CREATE_FUEL,
-        )
-    } else {
-        (
-            limits.epoch_call_ms,
-            DEFAULT_EPOCH_CALL_MS,
-            DEFAULT_CALL_FUEL,
-        )
-    };
-    let effective_ms = if base_ms == default_ms && fuel < default_fuel {
-        let scaled = (u128::from(fuel) * u128::from(base_ms)) / u128::from(default_fuel);
-        (scaled as u64).max(EPOCH_TICK_MS * 2)
-    } else {
-        base_ms
-    };
-    effective_ms.div_ceil(EPOCH_TICK_MS).max(2)
-}
-
-fn classify_wasmtime_trap(err: &wasmtime::Error) -> BackendTrap {
-    let message = err.to_string();
-    let kind = match err.downcast_ref::<Trap>() {
-        Some(Trap::Interrupt | Trap::OutOfFuel) => GuestTrapKind::FuelExhausted,
-        Some(_) => GuestTrapKind::WasmTrap,
-        None => {
-            if message.contains("interrupt") || message.contains("epoch") || message.contains("fuel")
-            {
-                GuestTrapKind::FuelExhausted
-            } else if message.contains("memory") || message.contains("grow") {
-                GuestTrapKind::MemoryLimit
-            } else {
-                GuestTrapKind::WasmTrap
-            }
-        }
-    };
-    BackendTrap { kind, message }
-}
-
-impl GuestBackend for WasmtimeBackend {
-    #[inline]
-    fn set_fuel(&mut self, fuel: u64) {
-        self.current_fuel_budget = fuel;
-        self.last_fuel_remaining = fuel;
-        self.deadline_ticks = compute_deadline_ticks(self.limits, fuel);
-    }
-
-    #[inline]
-    fn fuel_remaining(&self) -> u64 {
-        self.last_fuel_remaining
-    }
-
-    #[inline]
-    fn memory_bytes(&self) -> usize {
-        self.memory.data(&self.store).len()
-    }
-
-    #[inline]
-    fn host_core(&self) -> &GuestHostCore {
-        &self.store.data().core
-    }
-
-    #[inline]
-    fn host_core_mut(&mut self) -> &mut GuestHostCore {
-        &mut self.store.data_mut().core
-    }
-
-    #[inline]
-    fn read_linear_mem(&self, ptr: u32, len: u32) -> Option<&[u8]> {
-        read_guest_mem(self.memory.data(&self.store), ptr, len)
-    }
-
-    #[inline]
-    fn write_linear_mem(&mut self, ptr: u32, bytes: &[u8]) -> bool {
-        write_guest_mem(self.memory.data_mut(&mut self.store), ptr, bytes)
-    }
-
-    fn call_abi_info(&mut self, out_ptr: u32) -> Result<u32, BackendTrap> {
-        self.invoke(|store, exports| exports.abi_info.call(store, out_ptr))
-    }
-
-    fn call_alloc(&mut self, len: u32) -> Result<u32, BackendTrap> {
-        self.invoke(|store, exports| exports.alloc.call(store, len))
-    }
-
-    fn call_free(&mut self, ptr: u32, len: u32) -> Result<(), BackendTrap> {
-        self.invoke(|store, exports| exports.free.call(store, (ptr, len)))
-    }
-
-    fn call_create(
-        &mut self,
-        surface_id: u32,
-        platform_os: u32,
-        platform_kind: u32,
-        color_scheme: u32,
-        dpr_bits: u32,
-    ) -> Result<u32, BackendTrap> {
-        self.invoke(|store, exports| {
-            exports.create.call(
-                store,
-                (surface_id, platform_os, platform_kind, color_scheme, dpr_bits),
-            )
-        })
-    }
-
-    fn call_destroy(&mut self, handle: u32) -> Result<(), BackendTrap> {
-        self.invoke(|store, exports| exports.destroy.call(store, handle))
-    }
-
-    fn call_render(&mut self, handle: u32, frame_id: u64) -> Result<u64, BackendTrap> {
-        self.invoke(|store, exports| exports.render.call(store, (handle, frame_id)))
-    }
-
-    fn call_dispatch(&mut self, handle: u32, ptr: u32, len: u32) -> Result<u32, BackendTrap> {
-        self.invoke(|store, exports| exports.dispatch.call(store, (handle, ptr, len)))
-    }
-
-    fn call_drain_captures(&mut self, handle: u32) -> Result<u64, BackendTrap> {
-        self.invoke(|store, exports| exports.drain_captures.call(store, handle))
-    }
-
-    fn call_tick(
-        &mut self,
-        handle: u32,
-        now_ms: u64,
-        phase_flags: u32,
-    ) -> Result<u64, BackendTrap> {
-        self.invoke(|store, exports| exports.tick.call(store, (handle, now_ms, phase_flags)))
-    }
-
-    fn call_collect_overrides(&mut self, handle: u32, now_ms: u64) -> Result<u64, BackendTrap> {
-        self.invoke(|store, exports| exports.collect_overrides.call(store, (handle, now_ms)))
-    }
-
-    fn call_set_props(
-        &mut self,
-        handle: u32,
-        kind: u32,
-        ptr: u32,
-        len: u32,
-    ) -> Result<u32, BackendTrap> {
-        self.invoke(|store, exports| exports.set_props.call(store, (handle, kind, ptr, len)))
-    }
-
-    fn call_snapshot(&mut self, handle: u32) -> Result<u64, BackendTrap> {
-        self.invoke(|store, exports| exports.snapshot.call(store, handle))
-    }
-
-    fn call_direct_msg(
-        &mut self,
-        handle: u32,
-        msg_kind: u32,
-        id_or_service: u64,
-        status_or_event: i32,
-        flags: u32,
-        ptr: u32,
-        len: u32,
-    ) -> Result<u32, BackendTrap> {
-        self.invoke(|store, exports| {
-            exports.direct_msg.call(
-                store,
-                (
-                    handle,
-                    msg_kind,
-                    id_or_service,
-                    status_or_event,
-                    flags,
-                    ptr,
-                    len,
-                ),
-            )
-        })
-    }
-
-    #[inline]
-    fn has_drain_emitted(&self) -> bool {
-        self.exports.drain_emitted.is_some()
-    }
-
-    fn call_drain_emitted(&mut self, handle: u32) -> Result<u64, BackendTrap> {
-        if self.exports.drain_emitted.is_none() {
-            return Err(BackendTrap {
-                kind: GuestTrapKind::WasmTrap,
-                message: "nv_guest_drain_emitted export not present".into(),
-            });
-        }
-        self.invoke(|store, exports| {
-            exports
-                .drain_emitted
-                .as_ref()
-                .expect("checked above")
-                .call(store, handle)
-        })
+        Self::from_instance(adapter, store, memory, &instance)
     }
 }
 

@@ -188,7 +188,7 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
             if !entries.is_null() && count > 0 {
                 let first = unsafe { &*entries };
                 if first.value.tag == 2 {
-                    app.counter = first.value.payload[0] as u32;
+                    app.counter = unsafe { first.value.data.i64_val } as u32;
                     return 1;
                 }
             }

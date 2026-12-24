@@ -26,7 +26,7 @@ fn island_theme() -> Theme {
             tokens: BTreeMap::new(),
         },
         ColorScheme::Dark,
-        AppBrand::Default,
+        Skin::Precision,
     )
 }
 

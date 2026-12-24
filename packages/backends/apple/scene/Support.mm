@@ -48,6 +48,7 @@
 #endif
   [paintHostLayer removeFromSuperlayer];
   paintHostLayer = nil;
+  conicGradientLayer = nil;
 }
 - (BOOL)needsGradientLayer {
   return backgroundGradient && backgroundGradient->stops.size() > 1u &&
@@ -71,8 +72,8 @@ NvAppleTextSpec to_core_spec(const TextSpec &s, NvAppleFontSettings settings) no
   return NvAppleTextSpec{
       s.font_family.data(), s.font_family.size(), s.font_size, s.letter_spacing,
       s.font_weight, s.italic, s.line_height_unit, NV_BASE_DIR_AUTO, s.white_space,
-      s.word_break, s.overflow_wrap, s.line_height, s.max_lines, s.text_align, s.text_decoration,
-      settings, 0.0,
+      s.word_break, s.overflow_wrap, s.text_decoration_style, s.line_height, s.max_lines,
+      s.text_align, s.text_decoration, settings, 0.0,
   };
 }
 
@@ -128,8 +129,8 @@ NvPlatformFont *platform_font(float size, uint16_t weight, bool italic, std::str
 
 TextSpec text_spec_from_style(const NodeStyle &s) noexcept {
   return TextSpec{s.font_family, s.font_size, s.font_weight, s.italic, s.letter_spacing, s.line_height_unit,
-                  s.line_height, s.max_lines, s.text_align, s.text_decoration, s.white_space, s.word_break,
-                  s.overflow_wrap, s.text_rgba, s.font_variations, s.font_features};
+                  s.line_height, s.max_lines, s.text_align, s.text_decoration, s.text_decoration_style,
+                  s.white_space, s.word_break, s.overflow_wrap, s.text_rgba, s.font_variations, s.font_features};
 }
 
 NSLineBreakMode line_break_mode_for(const TextSpec &spec, bool for_min_content) noexcept {
@@ -244,13 +245,8 @@ bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view) {
     if (![view isMemberOfClass:[NvAppleContainerView class]]) return false;
   } else {
 #if TARGET_OS_OSX
-    const BOOL isSelectableText = [view isMemberOfClass:[NvLabelTextField class]];
-    if (![view isMemberOfClass:[NvAppleStaticTextView class]] && !isSelectableText) return false;
-    if (isSelectableText) {
-      NvLabelTextField *tf = (NvLabelTextField *)view;
-      if (tf.window != nil) [tf.window endEditingFor:tf];
-      [tf abortEditing];
-    }
+    if (![view isMemberOfClass:[NvAppleStaticTextView class]]) return false;
+    [(NvAppleStaticTextView *)view nvEndTextSelection];
 #else
     if ([view isKindOfClass:[UITextView class]] || ![view conformsToProtocol:@protocol(NvRecyclableTextView)]) {
       return false;
@@ -285,7 +281,8 @@ bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view) {
     if (layer.masksToBounds) layer.masksToBounds = NO;
     if (layer.opacity != 1.0f) layer.opacity = 1.0f;
     if (layer.zPosition != 0.0) layer.zPosition = 0.0;
-    if (layer.mask != nil) layer.mask = nil;
+    clear_layer_masks(layer);
+    reset_layer_filters_for_recycle(layer);
     if (layer.shadowOpacity != 0.0f) layer.shadowOpacity = 0.0f;
     if (layer.shadowPath != nil) layer.shadowPath = nil;
   }
@@ -332,6 +329,8 @@ CALayer *sibling_host(CALayer *layer) {
 void sync_outline_layer_host(CALayer *layer) {
   if (layer == nil) return;
   sync_box_paint_host(layer);
+  sync_custom_borders_layer_host(layer);
+  sync_focus_ring_layer_host(layer);
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline == nil) return;
   CALayer *host = sibling_host(layer);
@@ -351,23 +350,29 @@ void sync_outline_layer_host(CALayer *layer) {
       }
     }
     mirror_layer_geometry(outline, layer);
+    sync_y_down_geometry(outline, host);
   } else {
     if (outline.superlayer != layer) {
       [outline removeFromSuperlayer];
       [layer addSublayer:outline];
     }
-    if (!CGRectEqualToRect(outline.frame, CGRectZero)) outline.frame = CGRectZero;
+    if (!CGRectEqualToRect(outline.frame, CGRectMake(0.0, 0.0, layer.bounds.size.width, layer.bounds.size.height))) {
+      outline.frame = CGRectMake(0.0, 0.0, layer.bounds.size.width, layer.bounds.size.height);
+    }
     if (outline.opacity != 1.0f) outline.opacity = 1.0f;
     if (outline.hidden != NO) outline.hidden = NO;
     if (outline.zPosition != 10000.0) outline.zPosition = 10000.0;
     if (!CATransform3DEqualToTransform(outline.transform, CATransform3DIdentity)) {
       outline.transform = CATransform3DIdentity;
     }
+    sync_y_down_geometry(outline, layer);
   }
 }
 
 void remove_outline_layer(CALayer *layer) {
   if (layer == nil) return;
+  remove_focus_ring_layer(layer);
+  remove_custom_borders_layer(layer);
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline != nil) {
     [outline removeFromSuperlayer];
@@ -399,9 +404,12 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool gradientChanged = !init || cached->backgroundGradient != style.background_gradient;
   const bool bgChanged = gradientChanged || cached->backgroundRgba != style.background_rgba ||
                          cached->backgroundWideColor != style.background_wide_color;
-  const bool borderVisible = (style.border_rgba >> 24u) != 0u;
-  const float borderWidth = borderVisible ? style.border_width : 0.0f;
-  const bool borderChanged = !init || cached->borderWidth != borderWidth || cached->borderRgba != style.border_rgba;
+  const auto &rb = style.resolved_borders;
+  const bool simpleUniformSolidBorder = !hasShape && rb.is_uniform_border() &&
+                                        rb.sides[0].style == NV_BORDER_STYLE_SOLID && rb.sides[0].visible();
+  const float borderWidth = simpleUniformSolidBorder ? rb.sides[0].width : 0.0f;
+  const bool bordersChanged = !init || cached->resolvedBorders != rb || cached->borderStyle != style.border_style;
+  const bool borderChanged = bordersChanged || cached->borderWidth != borderWidth || cached->borderRgba != style.border_rgba;
   const bool clipsChanged = !init || cached->clipsChildren != style.clips_children;
 
   const bool clipResUnchanged = init && style.scene_epoch != 0u && cached->sceneEpoch == style.scene_epoch &&
@@ -409,6 +417,11 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool clipPathChanged = !clipResUnchanged &&
                                (!init || !std::ranges::equal(cached->clipPathBytes, style.clip_path_bytes));
   if (boxChanged || clipPathChanged) apply_clip_path_mask(layer, style.clip_path_bytes, box);
+  const bool maskResUnchanged = init && style.scene_epoch != 0u && cached->sceneEpoch == style.scene_epoch &&
+                                cached->maskImageRes == style.mask_image_res && !style.mask_image_dirty;
+  const bool maskImageChanged = !maskResUnchanged &&
+                                (!init || !std::ranges::equal(cached->maskImageBytes, style.mask_image_bytes));
+  if (boxChanged || maskImageChanged) apply_mask_image_mask(layer, style.mask_image_bytes, box);
   // Without a clip path the shaped background can sit outside the padding-box mask.
   const bool hasClipPath = !style.clip_path_bytes.empty();  // `Nodes.mm` keeps only active shapes
   if (boxChanged || shapeChanged || clipsChanged || borderChanged || clipPathChanged) {
@@ -432,19 +445,23 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     if (radiusChanged) apply_corner_radius(layer, style.border_radius, box);
     if (borderChanged || shapeChanged) {
       layer.borderWidth = static_cast<CGFloat>(borderWidth);
-      if (borderVisible) layer.borderColor = color_from_rgba(style.border_rgba).CGColor;
+      if (simpleUniformSolidBorder) layer.borderColor = color_from_rgba(rb.sides[0].color).CGColor;
     }
     if (clipsChanged || shapeChanged) layer.masksToBounds = style.clips_children;
   }
   if (clipPathChanged) cached->clipPathBytes.assign(style.clip_path_bytes.begin(), style.clip_path_bytes.end());
+  if (maskImageChanged) cached->maskImageBytes.assign(style.mask_image_bytes.begin(), style.mask_image_bytes.end());
   cached->sceneEpoch = style.scene_epoch;
   cached->clipPathRes = style.clip_path_res;
   cached->borderShapeRes = style.border_shape_res;
+  cached->maskImageRes = style.mask_image_res;
   cached->backgroundRgba = style.background_rgba;
   cached->backgroundWideColor = style.background_wide_color;
   if (gradientChanged) cached->backgroundGradient = style.background_gradient;
   cached->borderWidth = borderWidth;
+  cached->borderStyle = style.border_style;
   cached->borderRgba = style.border_rgba;
+  cached->resolvedBorders = rb;
   cached->clipsChildren = style.clips_children;
   cached->paintAsSibling = paintAsSibling;
   if (shapeChanged) cached->borderShapeBytes.assign(style.border_shape_bytes.begin(), style.border_shape_bytes.end());
@@ -457,10 +474,14 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     }
     cached->cornerCurve = style.corner_curve;
   }
+  if (boxChanged || bordersChanged || shapeChanged || radiusChanged || curveChanged) {
+    apply_custom_borders_layer(layer, style, box);
+  }
   const float nextOpacity = style.visible ? style.opacity : 0.0f;
   const bool opacityChanged = layer.opacity != nextOpacity;
   if (opacityChanged) layer.opacity = nextOpacity;
   apply_layer_filters(layer, style, box);
+  apply_layer_blend_mode(layer, style.mix_blend_mode);
   const CGFloat nextZ = static_cast<CGFloat>(style.z_index);
   const bool zChanged = layer.zPosition != nextZ;
   if (zChanged) layer.zPosition = nextZ;
@@ -472,11 +493,17 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     apply_box_paint(layer, cached, gradientChanged || shapeChanged);
   }
 
+  const bool ringDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || clipPathChanged || hostChanged
+      || cached->borderRadius != style.border_radius || bordersChanged;
+  if (ringDirty) {
+    apply_focus_ring_layer(layer, style, box);
+  }
   const bool outlineDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || clipPathChanged || hostChanged
       || cached->borderRadius != style.border_radius
       || cached->outlineRgba != style.outline_rgba
       || cached->outlineWidth != style.outline_width
-      || cached->outlineOffset != style.outline_offset;
+      || cached->outlineOffset != style.outline_offset
+      || cached->outlineStyle != style.outline_style;
   cached->borderRadius = style.border_radius;
 
   if (!outlineDirty) {
@@ -487,6 +514,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   cached->outlineRgba = style.outline_rgba;
   cached->outlineWidth = style.outline_width;
   cached->outlineOffset = style.outline_offset;
+  cached->outlineStyle = style.outline_style;
 
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline == nil) {
@@ -509,27 +537,88 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     const bool protrudes = (style.outline_offset + style.outline_width) > 0.0f;
     outline.name = ((style.clips_children || layer.mask != nil) && protrudes) ? kNvOutlineSiblingName : kNvOutlineSublayerName;
   };
-  if (hasShape && (style.outline_rgba >> 24u) != 0u && style.outline_width > 0.0f) {
+  const bool outlineEnabled = style.outline_style != NV_BORDER_STYLE_NONE && (style.outline_rgba >> 24u) != 0u && style.outline_width > 0.0f;
+  if (hasShape && outlineEnabled) {
     ensure_outline();
     if (configure_box_shape_outline_layer(outline, style, box)) sync_outline_layer_host(layer);
-    else remove_outline_layer(layer);
+    else {
+      [outline removeFromSuperlayer];
+      objc_setAssociatedObject(layer, &kNvOutlineLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     return;
   }
   const auto shape = nv::host::outline_stroke_shape(
       0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height),
       style.border_radius, style.outline_width, style.outline_offset);
-  if ((style.outline_rgba >> 24u) != 0u && !shape.empty()) {
+  if (outlineEnabled && !shape.empty()) {
     ensure_outline();
     outline.fillColor = nil;
-    CGPathRef p = create_rrect_path(CGRectMake(shape.x, shape.y, shape.width, shape.height), shape.radius, style.corner_curve);
-    outline.path = p;
-    CGPathRelease(p);
+    if (style.outline_style == NV_BORDER_STYLE_DOUBLE && shape.stroke_width >= nv::host::kBorderDoubleMinWidth) {
+      const float bw = shape.stroke_width / 3.0f;
+      CGMutablePathRef dp = CGPathCreateMutable();
+      for (float off : {style.outline_offset, style.outline_offset + style.outline_width - bw}) {
+        const auto s2 = nv::host::outline_stroke_shape(0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height), style.border_radius, bw, off);
+        if (!s2.empty()) {
+          CGPathRef sub = create_rrect_path(CGRectMake(s2.x, s2.y, s2.width, s2.height), s2.radius, style.corner_curve);
+          CGPathAddPath(dp, nullptr, sub);
+          CGPathRelease(sub);
+        }
+      }
+      outline.path = dp;
+      CGPathRelease(dp);
+      outline.lineWidth = static_cast<CGFloat>(bw);
+      outline.lineDashPattern = nil;
+    } else {
+      CGPathRef p = create_rrect_path(CGRectMake(shape.x, shape.y, shape.width, shape.height), shape.radius, style.corner_curve);
+      outline.path = p;
+      CGPathRelease(p);
+      outline.lineWidth = static_cast<CGFloat>(shape.stroke_width);
+      apply_border_dash_pattern(outline, style.outline_style, shape.stroke_width);
+    }
     outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
-    outline.lineWidth = static_cast<CGFloat>(shape.stroke_width);
     sync_outline_layer_host(layer);
   } else if (outline != nil) {
-    remove_outline_layer(layer);
+    [outline removeFromSuperlayer];
+    objc_setAssociatedObject(layer, &kNvOutlineLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
+}
+
+void draw_styled_text_rule(CGContextRef ctx, CGFloat x0, CGFloat x1, CGFloat y, uint8_t style, CGFloat thickness) {
+  if (x1 <= x0) return;
+  CGContextSaveGState(ctx);
+  CGContextSetLineWidth(ctx, thickness);
+  if (style == NV_TEXT_DECORATION_STYLE_DOUBLE) {
+    const CGFloat off = std::max<CGFloat>(1.5, thickness * 1.4) * 0.5;
+    CGContextMoveToPoint(ctx, x0, y - off); CGContextAddLineToPoint(ctx, x1, y - off);
+    CGContextMoveToPoint(ctx, x0, y + off); CGContextAddLineToPoint(ctx, x1, y + off);
+  } else if (style == NV_TEXT_DECORATION_STYLE_DOTTED || style == NV_TEXT_DECORATION_STYLE_DASHED) {
+    const CGFloat pat[2] = {style == NV_TEXT_DECORATION_STYLE_DOTTED ? thickness : thickness * 4.0,
+                            style == NV_TEXT_DECORATION_STYLE_DOTTED ? thickness * 1.6 : thickness * 2.0};
+    CGContextSetLineDash(ctx, 0.0, pat, 2);
+    CGContextMoveToPoint(ctx, x0, y); CGContextAddLineToPoint(ctx, x1, y);
+  } else if (style == NV_TEXT_DECORATION_STYLE_WAVY) {
+    const CGFloat amp = std::max<CGFloat>(1.5, thickness * 1.25), half = std::max<CGFloat>(3.0, thickness * 2.5);
+    CGContextMoveToPoint(ctx, x0, y);
+    for (CGFloat x = x0, sgn = 1.0; x < x1; sgn = -sgn) {
+      const CGFloat nx = std::min(x + half, x1);
+      CGContextAddQuadCurveToPoint(ctx, (x + nx) * 0.5, y + sgn * amp, nx, y);
+      x = nx;
+    }
+  } else {
+    // Snap a straight rule to whole device rows, so it stays crisp at every backing scale.
+    const CGAffineTransform ctm = CGContextGetUserSpaceToDeviceSpaceTransform(ctx);
+    if (ctm.b == 0.0 && ctm.c == 0.0 && ctm.d != 0.0) {
+      CGRect dev = CGContextConvertRectToDeviceSpace(ctx, CGRectMake(x0, y - thickness * 0.5, x1 - x0, thickness));
+      dev.origin.y = std::round(dev.origin.y);
+      dev.size.height = std::max<CGFloat>(1.0, std::round(dev.size.height));
+      const CGRect user = CGContextConvertRectToUserSpace(ctx, dev);
+      y = CGRectGetMidY(user);
+      CGContextSetLineWidth(ctx, CGRectGetHeight(user));
+    }
+    CGContextMoveToPoint(ctx, x0, y); CGContextAddLineToPoint(ctx, x1, y);
+  }
+  CGContextStrokePath(ctx);
+  CGContextRestoreGState(ctx);
 }
 
 }  // namespace nv::apple

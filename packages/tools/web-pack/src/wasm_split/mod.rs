@@ -12,10 +12,14 @@
 //!   the real split root into its table slot on instantiation.
 //! - Validates Primary and every Secondary chunk with `wasmparser::Validator`.
 
+mod data_emit;
 mod emit;
 mod graph;
+mod graph_helpers;
 mod ops;
 mod parse;
+mod reloc_parse;
+mod shared_emit;
 mod table_slots;
 pub mod runtime_js;
 
@@ -24,7 +28,9 @@ use std::fmt;
 
 use wasmparser::{Validator, WasmFeatures};
 
-pub use self::runtime_js::render_chunk_loader_js;
+pub use self::runtime_js::{
+    render_chunk_loader_js, render_chunk_loader_js_full, render_chunk_loader_js_with_sri,
+};
 
 /// Canonical WASM export prefix for split view root functions (matches `nativeview-view`).
 pub const SPLIT_SYMBOL_PREFIX: &str = "__nv_split_";
@@ -32,8 +38,19 @@ pub const SPLIT_SYMBOL_PREFIX: &str = "__nv_split_";
 /// Canonical filename prefix for emitted WASM split chunks (`chunk_<chunk_id>.<hash>.wasm`).
 pub const SPLIT_CHUNK_FILE_PREFIX: &str = "chunk_";
 
-/// Import module name used by secondary chunks to bind Primary's memory, table, and symbols.
+/// Reserved chunk key for the lazy common chunk (`shared.<hash>.wasm`) holding items reachable
+/// from `>= 2` lazy chunks and `0` Primary roots.
+pub const SPLIT_SHARED_CHUNK_ID: &str = "__shared";
+
+/// Canonical filename stem for the lazy common chunk (`shared.<hash>.wasm`).
+pub const SPLIT_SHARED_FILE_STEM: &str = "shared";
+
+/// Import module name used by secondary chunks and `shared.wasm` to bind Primary's memory, table,
+/// and symbols.
 pub const SPLIT_ENV_MODULE: &str = "__nv_split_env";
+
+/// Import module name used by secondary chunks to bind symbols exported by `shared.wasm`.
+pub const SPLIT_SHARED_MODULE: &str = "__nv_split_shared";
 
 /// Canonical export/import name for the shared indirect function table.
 pub const SPLIT_TABLE_EXPORT: &str = "__indirect_function_table";
@@ -41,10 +58,13 @@ pub const SPLIT_TABLE_EXPORT: &str = "__indirect_function_table";
 /// Canonical export/import name for the shared linear memory.
 pub const SPLIT_MEMORY_EXPORT: &str = "memory";
 
-/// Internal Primary export prefix for primary functions imported by secondary chunks.
+/// Internal Primary export prefix for primary functions imported by secondary/shared chunks.
 pub const SPLIT_FN_EXPORT_PREFIX: &str = "__nv_sp_fn_";
 
-/// Internal Primary export prefix for primary globals imported by secondary chunks.
+/// Internal `shared.wasm` export prefix for shared functions imported by secondary chunks.
+pub const SPLIT_SHARED_FN_EXPORT_PREFIX: &str = "__nv_sp_sh_";
+
+/// Internal Primary export prefix for primary globals imported by secondary/shared chunks.
 pub const SPLIT_GLOBAL_EXPORT_PREFIX: &str = "__nv_sp_g_";
 
 pub use nativeview_abi::{is_valid_chunk_id, MAX_CHUNK_ID_LEN};
@@ -95,12 +115,37 @@ pub struct SplitChunkOutput {
     pub wasm: Vec<u8>,
     /// Number of defined functions placed exclusively in this chunk (including the split root).
     pub exclusive_funcs: usize,
+    /// Total active linear-memory bytes partitioned out of Primary into this chunk's `DataSection`.
+    pub exclusive_data_bytes: usize,
     /// Number of Primary functions imported by this chunk from `"__nv_split_env"`.
     pub imported_primary_funcs: usize,
+    /// Number of shared functions imported by this chunk from `"__nv_split_shared"`.
+    pub imported_shared_funcs: usize,
     /// Number of Primary globals imported by this chunk from `"__nv_split_env"`.
     pub imported_primary_globals: usize,
     /// Assigned dispatch slot index in `__indirect_function_table`.
     pub table_slot: u32,
+    /// Whether this chunk requires `shared.wasm` to be instantiated before it runs (due to
+    /// shared function imports, shared `.rodata`, or shared `elem[0]` table slots).
+    pub depends_on_shared: bool,
+}
+
+/// Emitted lazy common WASM chunk (`shared.wasm`) holding items reachable from `>= 2` lazy chunks
+/// and unreachable from Primary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedChunkOutput {
+    /// Validated `shared.wasm` binary bytes.
+    pub wasm: Vec<u8>,
+    /// Number of defined functions placed in `shared.wasm`.
+    pub shared_funcs: usize,
+    /// Total active linear-memory bytes partitioned out of Primary into `shared.wasm`'s `DataSection`.
+    pub shared_data_bytes: usize,
+    /// Number of `elem[0]` table slots populated by `shared.wasm`.
+    pub shared_table_slots: usize,
+    /// Number of Primary functions imported by `shared.wasm` from `"__nv_split_env"`.
+    pub imported_primary_funcs: usize,
+    /// Number of Primary globals imported by `shared.wasm` from `"__nv_split_env"`.
+    pub imported_primary_globals: usize,
 }
 
 /// Output of splitting a WASM module containing one or more `__nv_split_<chunk_id>` exports.
@@ -108,6 +153,9 @@ pub struct SplitChunkOutput {
 pub struct SplitOutput {
     /// Validated rewritten Primary `.wasm` binary bytes.
     pub primary: Vec<u8>,
+    /// Optional validated lazy common chunk (`shared.wasm`) for items shared by `>= 2` lazy chunks
+    /// and unreachable from Primary. `None` when no such items exist.
+    pub shared: Option<SharedChunkOutput>,
     /// Validated lazy secondary chunks keyed by `chunk_id`.
     pub chunks: BTreeMap<String, SplitChunkOutput>,
     /// Total defined functions in the input module.
@@ -148,6 +196,9 @@ pub fn split_wasm_module(wasm: &[u8]) -> Result<SplitResult, SplitError> {
     let output = emit::emit_split_modules(&parsed, &plan)?;
 
     validate_wasm_bytes("primary", &output.primary)?;
+    if let Some(ref shared) = output.shared {
+        validate_wasm_bytes(SPLIT_SHARED_FILE_STEM, &shared.wasm)?;
+    }
     for (chunk_id, chunk) in &output.chunks {
         validate_wasm_bytes(&format!("{SPLIT_CHUNK_FILE_PREFIX}{chunk_id}"), &chunk.wasm)?;
     }

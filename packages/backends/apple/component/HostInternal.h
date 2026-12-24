@@ -26,6 +26,13 @@ struct PendingScrollEvent {
   uint32_t item_index_plus_one{0u};
 };
 
+/// A contact that ended while views were being reconciled.
+struct PendingPointerCancel {
+  CGPoint point;
+  uint32_t pointer_id;
+  uint8_t pointer_type;
+};
+
 }  // namespace nv::apple
 
 NS_ASSUME_NONNULL_BEGIN
@@ -59,6 +66,7 @@ NS_ASSUME_NONNULL_BEGIN
   nv::host::OwnedEvents _pressCloses;
   nv::host::OwnedEvents _rawPointerEvents;
   nv::host::OwnedEvents _emittedEvents;
+  std::vector<nv::apple::PendingPointerCancel> _pendingPointerCancels;
   BOOL _rawPointerHandledRelease;
   BOOL _suppressPopoverClickUp;
   uint64_t _rawReleaseGen;
@@ -183,6 +191,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NvAppleComponentHost (TopLayerInternal)
 /// YES when any top-layer overlay (modal or non-modal light-dismiss) is open.
 - (BOOL)hasOpenTopLayerOverlay;
+/// Installs zoom-transition and docked-sheet portal callbacks on `_reconciler`.
+- (void)_installTransitionCallbacks;
 /// Installs / removes the top-layer press and Tab-trap input hooks.
 - (void)_installTopLayerInput;
 - (void)_removeTopLayerInput;
@@ -194,6 +204,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_handleNativePopoverOsLightDismissForNodeId:(uint32_t)nodeId;
 /// Forwards the generated close-back key when an iOS 18+ zoom transition is interactively dismissed.
 - (void)_handleZoomTransitionOsDismissForNodeId:(uint32_t)nodeId;
+/// Emits a non-bubbling `"dock"` or `"close"` custom event when a native iOS docked sheet dismisses.
+- (void)_handleDockedSheetOsDismissForNodeId:(uint32_t)nodeId docked:(BOOL)docked;
 @end
 
 /// Raw pointer hooks, implemented by `NvAppleComponentHost (Pointer)`.
@@ -210,10 +222,13 @@ NS_ASSUME_NONNULL_BEGIN
                         timestampUs:(uint64_t)timestampUs;
 /// Dispatches `_rawPointerEvents` to the runtime; `NO` when the runtime refused the batch.
 - (BOOL)_dispatchRawEvents:(uint32_t *)outcome changed:(bool *)changed;
+- (void)_finishRawDispatch:(bool)changed outcome:(uint32_t)outcome;
 /// Mirrors a changed scene and drains the emitted events after `_dispatchRawEvents:changed:`.
 - (void)_finishRawDispatch:(bool)changed;
 /// Consumes and returns whether the immediately preceding raw pointer release already targeted a node.
 - (BOOL)_consumeRawPointerRelease;
+/// Ends the contacts that ended during a reconcile, before core sees any newer sample.
+- (void)_drainPendingPointerCancels;
 #if TARGET_OS_OSX
 /// Forwards one AppKit mouse or trackpad gesture event through the raw pointer pipeline.
 - (BOOL)_forwardMouseEvent:(NSEvent *)event;

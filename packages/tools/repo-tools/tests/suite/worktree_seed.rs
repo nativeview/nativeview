@@ -6,6 +6,9 @@ use std::process::Command;
 
 use crate::common::{put, run_cmd, tmp, Run, NV_REPO};
 
+// The layout of the pinned cargo: `build/<package>/<hash>/{fingerprint,out,run}`.
+const RUN: &str = "target/debug/build/x/1/run";
+const RLIB: &str = "target/debug/build/x/2/out/libx.rlib";
 const OLD_NS: i64 = 1_700_000_000_123_456_789;
 
 fn git(repo: &Path, args: &[&str]) {
@@ -54,11 +57,12 @@ impl Fixture {
         }
         git(&a, &["add", "-A"]);
         git(&a, &["commit", "-q", "-m", "init"]);
-        for part in [".fingerprint", "build", "deps"] {
-            std::fs::create_dir_all(a.join("target/debug").join(part)).expect("mkdir");
+        for name in ["stdout", "root-output"] {
+            put(&a, &format!("{RUN}/{name}"), format!("{}/target/debug/build/x/1/out\n", a.display()));
         }
-        put(&a, "target/debug/build/x-1/output", format!("cargo:rustc-link-search={}/target/debug/build/x-1/out\n", a.display()));
-        put(&a, "target/debug/deps/libx.rlib", "rlib");
+        put(&a, RLIB, "rlib");
+        put(&a, "target/debug/nv-tool", "bin");
+        put(&a, "target/debug/.cargo-build-lock", "");
         put(&a, ".git/info/exclude", "target/\n");
         git(&a, &["worktree", "add", "-q", "--detach", b.to_str().expect("utf8")]);
         put(&b, "changed.rs", "v2\n");
@@ -79,16 +83,19 @@ fn save_restore_syncs_only_identical_files_and_retargets_outputs() {
     assert_eq!(r.code, 0, "{}", r.all());
     let before = mtime(&f.b.join("changed.rs"));
     assert_ne!(mtime(&f.b.join("same.rs")), OLD_NS);
-    let out_mtime = mtime(&f.a.join("target/debug/build/x-1/output"));
+    let out_mtime = mtime(&f.a.join(RUN).join("stdout"));
     let r = f.run(&f.b, &["restore"]);
     assert_eq!(r.code, 0, "{}", r.all());
-    assert_eq!(mtime(&f.b.join("target/debug/build/x-1/output")), out_mtime);
+    assert_eq!(mtime(&f.b.join(RUN).join("stdout")), out_mtime);
     assert_eq!(mtime(&f.b.join("same.rs")), OLD_NS);
     assert_eq!(mtime(&f.b.join("changed.rs")), before);
-    let out = std::fs::read_to_string(f.b.join("target/debug/build/x-1/output")).expect("output");
-    assert!(out.contains(&format!("{}/target/debug/build/x-1/out", f.b.display())), "{out}");
-    assert!(!out.contains(f.a.to_str().expect("utf8")));
-    assert_eq!(std::fs::read_to_string(f.b.join("target/debug/deps/libx.rlib")).expect("rlib"), "rlib");
+    for name in ["stdout", "root-output"] {
+        let out = std::fs::read_to_string(f.b.join(RUN).join(name)).expect(name);
+        assert_eq!(out, format!("{}/target/debug/build/x/1/out\n", f.b.display()), "{name}");
+    }
+    assert_eq!(std::fs::read_to_string(f.b.join(RLIB)).expect("rlib"), "rlib");
+    assert!(f.b.join("target/debug/nv-tool").exists());
+    assert!(!f.b.join("target/debug/.cargo-build-lock").exists(), "a lock belongs to one target dir");
 }
 
 #[test]
@@ -113,16 +120,36 @@ fn directory_mtime_follows_its_whole_subtree() {
 fn restore_leaves_an_existing_build_alone() {
     let f = Fixture::new();
     assert_eq!(f.run(&f.a, &["save"]).code, 0);
-    std::fs::create_dir_all(f.b.join("target/debug/.fingerprint")).expect("mkdir");
+    std::fs::create_dir_all(f.b.join("target/debug/build")).expect("mkdir");
     put(&f.b, "target/debug/marker", "keep");
     let r = f.run(&f.b, &["restore"]);
     assert_eq!(r.code, 0, "{}", r.all());
     assert!(r.stdout.contains("already has a build"));
     assert!(f.b.join("target/debug/marker").exists());
-    assert!(!f.b.join("target/debug/deps").exists());
+    assert!(!f.b.join(RLIB).exists());
     // --force replaces it.
     assert_eq!(f.run(&f.b, &["restore", "--force"]).code, 0);
-    assert!(f.b.join("target/debug/deps/libx.rlib").exists());
+    assert!(f.b.join(RLIB).exists());
+}
+
+/// The seed copies cargo's own layout, so a toolchain bump that moves it must fail here and not
+/// leave every new worktree building cold (nightly-2026-12-17 did that unnoticed).
+#[test]
+fn the_pinned_cargo_still_uses_the_layout_the_seed_copies() {
+    let dir = tmp();
+    put(dir.path(), "Cargo.toml", "[package]\nname = \"probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n");
+    put(dir.path(), "src/lib.rs", "");
+    put(dir.path(), "build.rs", "fn main() {}\n");
+    let mut c = Command::new(std::env::var("CARGO").expect("cargo sets CARGO for tests"));
+    c.args(["build", "--offline"]).current_dir(dir.path()).env("CARGO_TARGET_DIR", dir.path().join("target"));
+    let r = run_cmd(c, None);
+    assert_eq!(r.code, 0, "{}", r.all());
+    let package = dir.path().join("target/debug/build/probe");
+    let units: Vec<PathBuf> = std::fs::read_dir(&package).expect("units").map(|e| e.expect("entry").path()).collect();
+    assert!(units.iter().any(|u| u.join("fingerprint").is_dir() && u.join("out").is_dir()), "{units:?}");
+    for name in ["stdout", "root-output", "stderr"] {
+        assert!(units.iter().any(|u| u.join("run").join(name).is_file()), "no run/{name} in {units:?}");
+    }
 }
 
 #[test]

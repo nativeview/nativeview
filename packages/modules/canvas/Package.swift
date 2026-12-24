@@ -7,11 +7,11 @@ let package = Package(
     products: [
         .library(name: "NativeViewCanvasAppleCore", targets: ["NativeViewCanvasAppleCore"]),
         .library(name: "NativeViewCanvasApple", targets: ["NativeViewCanvasApple"]),
-        .library(name: "NativeViewCanvasSwiftUI", targets: ["NativeViewCanvasSwiftUI"]),
+        .library(name: "NativeViewCanvasWatchOS", targets: ["NativeViewCanvasWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -28,19 +28,20 @@ let package = Package(
         .target(
             name: "NativeViewCanvasApple",
             dependencies: [
+                "NativeViewCanvasAppleCore",
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "apple/Sources/NativeViewCanvasApple"
         ),
         .target(
-            name: "NativeViewCanvasSwiftUI",
+            name: "NativeViewCanvasWatchOS",
             dependencies: [
                 "NativeViewCanvasAppleCore",
                 "NativeViewCanvasApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewCanvasSwiftUI"
+            path: "watchos/Sources/NativeViewCanvasWatchOS"
         ),
         .testTarget(
             name: "NativeViewCanvasAppleTests",
@@ -51,17 +52,17 @@ let package = Package(
             path: "apple/Tests/NativeViewCanvasAppleTests"
         ),
         .testTarget(
-            name: "NativeViewCanvasSwiftUITests",
+            name: "NativeViewCanvasWatchOSTests",
             dependencies: [
-                "NativeViewCanvasSwiftUI",
+                "NativeViewCanvasWatchOS",
                 "NativeViewCanvasApple",
                 "NativeViewCanvasAppleCore",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NativeViewCanvasSwiftUITests"
+            path: "watchos/Tests/NativeViewCanvasWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

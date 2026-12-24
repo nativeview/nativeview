@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'scene_blend_mask.dart';
+import 'scene_borders.dart';
 import 'scene_effects.dart';
 import 'scene_style.dart';
 import 'scene_text_keys.dart';
@@ -39,6 +41,10 @@ final class NvScenePainter {
   /// Reused for every layout-neutral CSS outline stroke (zero per-node `Paint` allocation).
   final Paint _outline = Paint()..style = PaintingStyle.stroke;
   final NvSceneEffectsPainter _effects = NvSceneEffectsPainter();
+  final NvMaskImageCache _maskImages = NvMaskImageCache();
+  final Paint _blendLayer = Paint();
+  final Paint _maskLayer = Paint()..blendMode = BlendMode.dstIn;
+  final Paint _filterLayer = Paint();
 
   final bool _ownsTablePainters;
   List<NvTablePainter> _tablePainters;
@@ -53,6 +59,8 @@ final class NvScenePainter {
 
   bool get isDisposed => _disposed;
   bool get hasLayerPainters => _layerPainters.isNotEmpty;
+  /// Fires when an async `MaskImageKind.image` decode completes so static scenes repaint.
+  Listenable get repaint => _maskImages.repaint;
 
   /// Replaces registered module painters in place while keeping cached text layouts intact.
   /// Duplicate `tableKey`s throw [ArgumentError] before mutating state. When `ownsTablePainters` is
@@ -88,6 +96,7 @@ final class NvScenePainter {
   NvBoxShapeResolver? _boxShapes;
   String? _defaultFontFamily;
   Set<int>? _suppressedNodes, _chromeOwnedNodes;
+  int _forceOpaqueNodeIndex = -1;
   TableReader? _typo, _textTable, _transform;
   late NvSlotDispatch<NvTablePainter> _painterDispatch;
   late NvSlotDispatch<NvTableLayerPainter> _layerDispatch;
@@ -211,7 +220,7 @@ final class NvScenePainter {
             NvVisibility.hidden => true,
             _ => parentHidden,
           };
-    final opacity = vr < 0 ? 1.0 : v!.f32(vr, VisualTable.opacity).clamp(0.0, 1.0);
+    final opacity = (vr < 0 || index == _forceOpaqueNodeIndex) ? 1.0 : v!.f32(vr, VisualTable.opacity).clamp(0.0, 1.0);
     if (opacity <= 0.001) return;
     final rect = t.rectOf(index).shift(_origin - shift);
     final tr = s.rowOf(_transform, index);
@@ -256,7 +265,7 @@ final class NvScenePainter {
     final clipShapeBytes = vr >= 0 ? _boxShapeBytes(v!, vr, VisualTable.clipPath) : null;
     final clipShapePath = (clipShapeBytes != null && _boxShapes != null && rect.width > 0 && rect.height > 0)
         ? (_effects.shapes.resolve(_boxShapes, clipShapeBytes, rect) ?? Path()) : null;
-    final style = inherited.resolve(s, _typo, index);
+    final style = inherited.resolve(s, _typo, index, resources: _resources);
 
     // Padding-box path. With a border_shape, `null` means the border (>= min(w, h) / 2) collapsed
     // it: there is no padding box, so inset shadows and clipped children paint nothing.
@@ -272,6 +281,8 @@ final class NvScenePainter {
           : borderShapePath;
     }
     final innerCollapsed = borderShapePath != null && resolveInnerShapePath() == null;
+
+    final rb = vr >= 0 ? nvResolveBoxBorders(s, s.findTable(LayoutTable.key), _resources, v!, vr, index) : null;
 
     void paintContent() {
       if (!ownHidden && rect.width > 0 && rect.height > 0) {
@@ -289,7 +300,13 @@ final class NvScenePainter {
               shapeBytes: borderShapeBytes, boxShapes: _boxShapes);
         }
         _leaf(index, rect, rrect, radius, style);
-        if (vr >= 0 && !skipBoxChrome) _boxBorder(v!, vr, rect, radius, continuous, borderShapePath);
+        if (rb != null && !skipBoxChrome) {
+          nvPaintResolvedBorders(
+            _canvas, rect, radius, continuous, _border, rb,
+            borderShapePath: borderShapePath, borderShapeBytes: borderShapeBytes,
+            boxShapes: _boxShapes, effects: _effects,
+          );
+        }
       }
       final kids = t.paintOrder(index);
       if (kids.isNotEmpty) {
@@ -385,44 +402,49 @@ final class NvScenePainter {
       }
       // Paint CSS outline after children (and outside child clip) so inset outlines remain
       // visible above opaque child cells and outward outlines are never clipped by `clipsChildren`.
-      if (!ownHidden && vr >= 0 && rect.width > 0 && rect.height > 0) {
-        _boxOutline(v!, vr, rect, radius, continuous, borderShapeBytes);
+      if (!ownHidden && rb != null && rect.width > 0 && rect.height > 0) {
+        nvPaintRingAndStyledOutline(
+          _canvas, _effects, rect, radius, continuous, _outline, rb.ring,
+          v!.f32(vr, VisualTable.outlineWidth), v.f32(vr, VisualTable.outlineOffset),
+          v.color(vr, VisualTable.outlineColor).packed, v.enumValue(vr, VisualTable.outlineStyle),
+          borderShapeBytes: borderShapeBytes, boxShapes: _boxShapes,
+        );
       }
     }
 
-    if (_paintingContext case final pc?) {
+    final blendMode = vr < 0 ? NvBlendMode.normal : v!.enumValue(vr, VisualTable.mixBlendMode);
+    final maskImage = vr < 0 ? null : nvDecodeNodeMaskImage(_resources, v!, vr);
+    final filter = vr < 0 ? null : nvVisualImageFilter(_resources, v!, vr, VisualTable.filter);
+    final hasBlend = blendMode != NvBlendMode.normal;
+
+    if (_paintingContext case final pc? when !hasBlend) {
+      // CSS effect order: opacity -> transform -> clip-path -> mask-image -> filter -> content.
+      final maskShader = maskImage == null ? null : nvBuildMaskShader(maskImage, rect, localCoords: true, imageCache: _maskImages);
+      void runFilter(PaintingContext c, Offset _) => filter == null
+          ? _withContext(c, paintContent)
+          : c.pushLayer(ImageFilterLayer(imageFilter: filter), (cc, _) => _withContext(cc, paintContent), Offset.zero);
+      void runMask(PaintingContext c, Offset _) => maskShader != null
+          ? c.pushLayer(ShaderMaskLayer(shader: maskShader, maskRect: rect, blendMode: BlendMode.dstIn),
+              runFilter, Offset.zero, childPaintBounds: rect)
+          : runFilter(c, Offset.zero);
       void runClip(PaintingContext c, Offset _) => clipShapePath != null
-          ? c.pushClipPath(true, Offset.zero, rect, clipShapePath, (cc, _) => _withContext(cc, paintContent))
-          : _withContext(c, paintContent);
+          ? c.pushClipPath(true, Offset.zero, rect, clipShapePath, runMask) : runMask(c, Offset.zero);
       void runTransform(PaintingContext c, Offset _) => pushMatrix != null
-          ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(pushMatrix), runClip)
-          : runClip(c, Offset.zero);
-      final filter = vr < 0 ? null : nvVisualImageFilter(_resources, v!, vr, VisualTable.filter);
-      void runFilter(PaintingContext c, Offset o) =>
-          filter == null ? runTransform(c, o) : c.pushLayer(ImageFilterLayer(imageFilter: filter), runTransform, Offset.zero);
-      opacity < 0.999 ? pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), runFilter) : runFilter(pc, Offset.zero);
+          ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(pushMatrix), runClip) : runClip(c, Offset.zero);
+      opacity < 0.999 ? pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), runTransform) : runTransform(pc, Offset.zero);
       return;
     }
 
-    var saves = 0;
-    if (opacity < 0.999) {
-      _canvas.saveLayer(null, _fill..color = Color.fromRGBO(0, 0, 0, opacity));
-      saves++;
-    }
-    if (pushMatrix != null) {
-      _canvas..save()..transform(pushMatrix);
-      saves++;
-    }
-    if (clipShapePath != null) {
-      _canvas..save()..clipPath(clipShapePath);
-      saves++;
-    }
-    if ((vr < 0 ? null : nvVisualImageFilter(_resources, v!, vr, VisualTable.filter)) case final f?) {
-      _canvas.saveLayer(null, Paint()..imageFilter = f);
-      saves++;
-    }
-    paintContent();
-    for (; saves > 0; saves--) { _canvas.restore(); }
+    // Blended nodes drop to `savedPc.canvas` so `saveLayer(blendMode)` composites against the
+    // active stacking context's backdrop (non-composited siblings share this same PictureLayer).
+    final savedPc = _paintingContext, savedRaw = _rawCanvas;
+    if (hasBlend && savedPc != null) { _rawCanvas = savedPc.canvas; _paintingContext = null; }
+    nvPaintCanvasEffects(_canvas, rect,
+        opacity: opacity, blendMode: blendMode, pushMatrix: pushMatrix, clipShapePath: clipShapePath,
+        filter: filter, maskImage: maskImage, imageCache: _maskImages,
+        blendPaint: _blendLayer, maskSavePaint: _fill, maskPaint: _maskLayer, filterPaint: _filterLayer,
+        paintContent: paintContent);
+    if (hasBlend && savedPc != null) { _paintingContext = savedPc; _rawCanvas = savedRaw; }
   }
 
   Float64List _matrix(TableReader tf, int row, Rect rect) =>
@@ -459,26 +481,6 @@ final class NvScenePainter {
       else { _canvas.drawRRect(rrect, _fill..color = nvColor(bg)); }
     }
   }
-
-  void _boxBorder(TableReader v, int row, Rect rect, double radius, bool continuous, Path? borderShapePath) {
-    final bw = v.f32(row, VisualTable.borderWidth), bc = v.color(row, VisualTable.borderColor).packed;
-    if (bw > 0 && (bc >>> 24) != 0) {
-      if (borderShapePath != null) { _effects.paintBorderShapeInnerBorder(_canvas, borderShapePath, _border, bw, bc); return; }
-      final inset = rect.width > bw && rect.height > bw ? bw / 2 : 0.0;
-      final r = math.max(0.0, radius - inset);
-      final paint = _border..strokeWidth = bw..strokeJoin = StrokeJoin.miter..strokeCap = StrokeCap.butt..color = nvColor(bc);
-      if (continuous && r > 0.0) { _canvas.drawPath(nvBoxPath(rect.deflate(inset), r, true), paint); }
-      else { _canvas.drawRRect(RRect.fromRectAndRadius(rect.deflate(inset), Radius.circular(r)), paint); }
-    }
-  }
-
-  void _boxOutline(TableReader v, int row, Rect rect, double radius, bool continuous, Uint8List? borderShapeBytes) =>
-      _effects.paintBoxOutline(
-        _canvas, rect, radius, continuous, _outline,
-        v.f32(row, VisualTable.outlineWidth), v.f32(row, VisualTable.outlineOffset),
-        v.color(row, VisualTable.outlineColor).packed,
-        borderShapeBytes: borderShapeBytes, boxShapes: _boxShapes,
-      );
 
   void _leaf(int index, Rect rect, RRect rrect, double radius, NvTextStyle style) {
     final s = _tree.s;
@@ -576,7 +578,7 @@ final class NvScenePainter {
       if (runText.isEmpty) {
         continue;
       }
-      runKeys.add(nvRunKey(runText, r, s.runFontFamily(r),
+      runKeys.add(nvRunKey(runText, r, nvResolveTextRes(r.fontFamily, _resources) ?? '',
           fallbackSize: style.fontSize, fallbackFamily: style.fontFamily,
           variations: nvDecodeFontSettings(r.fontVariations, _resources),
           features: nvDecodeFontSettings(r.fontFeatures, _resources, features: true)));
@@ -638,6 +640,7 @@ final class NvScenePainter {
     _text.clear();
     for (final p in _paragraphs.values) { p.dispose(); }
     _paragraphs.clear();
+    _maskImages.dispose();
     if (_ownsTablePainters) { for (final p in _tablePainters) { p.dispose(); } }
   }
 }

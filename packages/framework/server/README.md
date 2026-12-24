@@ -15,7 +15,7 @@ composable CSRF & CORS security layers, and Cookie/Bearer auth resolution.
 
 `nativeview-server` implements request dispatch for [`nativeview_rpc`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/) procedures and
 progressive zero-JS HTML `<form>` routes over standard `http::Request<Bytes>` /
-`http::Response<Bytes>` values with zero `tokio`, `hyper`, `axum`, or `serde_json` runtime
+`http::Response<Bytes>` values with zero `tokio`, `hyper`, or `axum` runtime
 dependencies. The same [`Server`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=Server) compiles and runs identically behind `nativeview-http-hyper`,
 Axum routers, `nativeview-http-wasip2` edge workers, `nativeview-rpc-wire`, and in-process SSR
 loaders via [`DirectTransport`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=DirectTransport).

@@ -16,6 +16,7 @@ public final class NvViewTransform {
     private NvViewTransform() {}
 
     private static final float[] SCRATCH = new float[6];
+    private static final float[] MAT16 = new float[16];
     private static final float[] VALUES = new float[9];
     private static final Matrix MATRIX = new Matrix();
 
@@ -51,14 +52,23 @@ public final class NvViewTransform {
             }
         }
         final boolean identity = !t.hasTransformOps();
-        final boolean viaMatrix =
-                !identity && !t.has3D() && !t.isRotateScaleSeparable() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+        final boolean hasSkew = Math.abs(Transform2D.safeSkewDeg(t.skewX)) > 1e-6f
+                || Math.abs(Transform2D.safeSkewDeg(t.skewY)) > 1e-6f;
+        final boolean viaMatrix = !identity && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                && ((!t.has3D() && !t.isRotateScaleSeparable()) || (t.has3D() && hasSkew));
         if (viaMatrix) {
             clearProperties(view, density);
-            t.matrix(0f, 0f, wPx / density, hPx / density, SCRATCH);
-            VALUES[0] = SCRATCH[0]; VALUES[1] = SCRATCH[2]; VALUES[2] = SCRATCH[4] * density;
-            VALUES[3] = SCRATCH[1]; VALUES[4] = SCRATCH[3]; VALUES[5] = SCRATCH[5] * density;
-            VALUES[6] = 0f; VALUES[7] = 0f; VALUES[8] = 1f;
+            if (t.has3D()) {
+                t.matrix3D(0f, 0f, wPx / density, hPx / density, MAT16);
+                VALUES[0] = MAT16[0];  VALUES[1] = MAT16[4];  VALUES[2] = MAT16[12] * density;
+                VALUES[3] = MAT16[1];  VALUES[4] = MAT16[5];  VALUES[5] = MAT16[13] * density;
+                VALUES[6] = MAT16[3] / density; VALUES[7] = MAT16[7] / density; VALUES[8] = MAT16[15];
+            } else {
+                t.matrix(0f, 0f, wPx / density, hPx / density, SCRATCH);
+                VALUES[0] = SCRATCH[0]; VALUES[1] = SCRATCH[2]; VALUES[2] = SCRATCH[4] * density;
+                VALUES[3] = SCRATCH[1]; VALUES[4] = SCRATCH[3]; VALUES[5] = SCRATCH[5] * density;
+                VALUES[6] = 0f; VALUES[7] = 0f; VALUES[8] = 1f;
+            }
             MATRIX.setValues(VALUES);
             view.setAnimationMatrix(MATRIX);
             return;

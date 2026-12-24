@@ -68,7 +68,28 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     }
                 }
                 (false, _) => {
-                    let init = boxed.then(|| jsast::array(Vec::new()));
+                    let init = if boxed {
+                        Some(jsast::array(Vec::new()))
+                    } else if self.uses.has_proj_defs(local) {
+                        let mut ty = self.monomorphize(self.mir.local_decls[local].ty);
+                        while let Some(inner) = crate::value::transparent_field(self.tcx, ty) {
+                            ty = inner;
+                        }
+                        if crate::value::is_indirect(self.tcx, ty) {
+                            match crate::value::peel_pattern(ty).kind() {
+                                ty::Tuple(_)
+                                | ty::Array(_, _)
+                                | ty::Closure(_, _)
+                                | ty::CoroutineClosure(_, _) => Some(jsast::array(Vec::new())),
+                                ty::Adt(_, _) => Some(jsast::object(Vec::new())),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
                     declarations.push((self.local_name(local), init));
                 }
             }

@@ -65,6 +65,7 @@
 //! [`StructureStats::dispatch_fallbacks`] counts those, so a backend can
 //! measure how often it happens.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 mod cfg;
 mod dom;
 mod dtree;

@@ -2,10 +2,10 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewCanvasApple
-import NativeViewCanvasSwiftUI
+import NativeViewCanvasWatchOS
 import NativeViewHost
 import NativeViewHostAbi
-import NativeViewSwiftUI
+import NativeViewWatchOS
 @testable import ShowcaseKit
 import SwiftUI
 import XCTest

@@ -612,11 +612,14 @@ macro_rules! export_nv_app {
     };
 }
 
+pub mod c_abi;
+pub mod c_abi_hook;
 mod contract;
 pub mod exported;
 pub mod frame;
 pub mod module;
 pub mod pointer;
+pub(crate) mod raw_tick_hook;
 pub mod tick_hooks;
 pub mod wasm_export;
 

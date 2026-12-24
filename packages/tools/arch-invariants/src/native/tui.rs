@@ -10,10 +10,14 @@
 use std::collections::BTreeSet;
 
 use crate::placement::MIN_WHY_CHARS;
+use crate::ratchet::Baseline;
 use crate::{RepoIndex, Violation};
 
 /// Relative path to this guard file (reported on stale or malformed exemption violations).
 pub const EXEMPTIONS_FILE: &str = "packages/tools/arch-invariants/src/native/tui.rs";
+
+const EXEMPTIONS: Baseline =
+    Baseline { file: EXEMPTIONS_FILE, constant: "TUI_LEAF_EXEMPTIONS", invariant: "[INV:tui-leaf-parity]" };
 
 /// A capability module with a `skia/` leaf that is intentionally exempt from shipping a `tui/`
 /// leaf.
@@ -85,32 +89,11 @@ pub fn check_tui_leaf_parity_with(
     exemptions: &[TuiLeafExemption],
 ) -> Vec<Violation> {
     let mut violations = Vec::new();
-    let mut exempt_set = BTreeSet::new();
-
-    for pair in exemptions.windows(2) {
-        if pair[0].module > pair[1].module {
-            violations.push(Violation::new(
-                EXEMPTIONS_FILE,
-                0,
-                format!("{} > {}", pair[0].module, pair[1].module),
-                "TUI_LEAF_EXEMPTIONS must stay sorted alphabetically by module name ([INV:tui-leaf-parity])",
-            ));
-        }
-    }
+    let modules: Vec<&str> = exemptions.iter().map(|ex| ex.module).collect();
+    let exempt_set: BTreeSet<&str> = modules.iter().copied().collect();
+    violations.extend(EXEMPTIONS.unsorted_or_duplicate(&modules));
 
     for ex in exemptions {
-        if !exempt_set.insert(ex.module) {
-            violations.push(Violation::new(
-                EXEMPTIONS_FILE,
-                0,
-                ex.module,
-                format!(
-                    "duplicate `TUI_LEAF_EXEMPTIONS` entry `{}` ([INV:tui-leaf-parity])",
-                    ex.module
-                ),
-            ));
-        }
-
         if ex.why.trim().chars().count() < MIN_WHY_CHARS {
             violations.push(Violation::new(
                 EXEMPTIONS_FILE,

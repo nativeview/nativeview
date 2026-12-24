@@ -11,9 +11,10 @@ use nativeview_abi::{
 use nativeview_engine::Viewport;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::media::{MediaEnv, MediaQuery};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    register_core_tables, FlexDirection, Layout, Responsive, ResponsiveRules, Scroll, ScrollAxes,
+    register_core_tables, FlexDirection, Layout, Responsive, Scroll, ScrollAxes,
 };
 use nativeview_test_support::count_allocs;
 use nv_runtime::{AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, SurfaceRuntime, TickDemand};
@@ -414,10 +415,10 @@ fn viewport_resize_and_media_env_deliver_layout_events_and_preserve_pass0_moved_
             .listeners(EventSet::one(LayoutEvent::Layout));
         let mut dark_patch = RowPatch::new();
         dark_patch.set(Layout::HEIGHT, Length::points(75.0));
-        tx.edit::<Responsive>(resp).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::dark(),
-            patch: dark_patch,
-        }])));
+        tx.edit::<Responsive>(resp).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::dark()),
+            dark_patch,
+        )])));
         tx.set_children(NodeId::ROOT, &[a, ind, resp]);
         tx.commit_into(&mut changes);
         (a, ind, resp)

@@ -13,6 +13,8 @@ import {
 import { createVideoHost } from '../web/js/host.js';
 
 export * from '../web/ts/video_hybrid.generated.ts';
+export * from './component.ts';
+export * from './react.ts';
 export {
   createVideoHost,
   validateMediaUri,

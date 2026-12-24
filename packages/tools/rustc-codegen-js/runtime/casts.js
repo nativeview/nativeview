@@ -9,7 +9,7 @@
 // `Box<dyn Trait>` be freed.
 globalThis.__rt.unref = (p) => {
   if (p === null || typeof p !== "object") return p;
-  if ("buf" in p || "ptr" in p) return p;
+  if (("buf" in p && "off" in p) || ("ptr" in p && "meta" in p)) return p;
   return globalThis.__rt.box(p);
 };
 
@@ -26,20 +26,94 @@ globalThis.__rt.unwindow_slice = (p, len) => {
 };
 
 // chunk_slice(p, len, width): `from_raw_parts` where the element of the slice
-// is itself an array -- `as_chunks::<width>()`, and the tail of `align_to`.
+// is itself an array -- `as_chunks::<width>()`, `as_chunks_mut::<width>()`,
+// `as_rchunks`, `array_chunks`, and the tail of `align_to`.
 //
-// Whether that is expressible is a property of the buffer, not of the type, so
-// it is asked here. A plain slot into a buffer whose elements really are those
-// arrays rebuilds into a slice over them, unchanged. A window slot spans `width`
-// consecutive elements of a flat buffer, and a plain slot over bare elements
-// holds no arrays at all: neither buffer has a place holding a chunk, so there
-// is nothing for the slice to name and throwing is the honest answer.
+// A plain slot into a buffer whose elements really are `[E; width]` arrays
+// rebuilds into a slice over them unchanged. A window slot or flat buffer
+// (Array or TypedArray) gets a cached Proxy chunk view whose `i`-th element is
+// an aliasing `_element_view` onto `flatBuf[baseOff + i * width .. + width]`,
+// so reads, writes, `overwrite`, `as_flattened`, and `ptr_eq` all stay in the
+// Object model without seeding `ByteSet`.
+globalThis.__rt._chunk_meta = new WeakMap();
+globalThis.__rt._chunk_views = new WeakMap();
+
+globalThis.__rt._chunk_view = (flatBuf, baseOff, width) => {
+  let byKey = globalThis.__rt._chunk_views.get(flatBuf);
+  if (byKey === undefined) {
+    byKey = new Map();
+    globalThis.__rt._chunk_views.set(flatBuf, byKey);
+  }
+  const key = baseOff + ":" + width;
+  let proxy = byKey.get(key);
+  if (proxy !== undefined) return proxy;
+  proxy = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === "length") {
+        return width > 0 ? Math.max(0, Math.floor((flatBuf.length - baseOff) / width)) : 0;
+      }
+      if (typeof prop === "string") {
+        const idx = prop >>> 0;
+        if (String(idx) === prop) {
+          return globalThis.__rt._element_view(flatBuf, baseOff + idx * width, width);
+        }
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+    set(target, prop, value, receiver) {
+      if (typeof prop === "string") {
+        const idx = prop >>> 0;
+        if (String(idx) === prop) {
+          const start = baseOff + idx * width;
+          for (let j = 0; j < width; j++) flatBuf[start + j] = value[j];
+          return true;
+        }
+      }
+      return Reflect.set(target, prop, value, receiver);
+    },
+  });
+  globalThis.__rt._chunk_meta.set(proxy, { buf: flatBuf, off: baseOff, w: width });
+  byKey.set(key, proxy);
+  return proxy;
+};
+
+globalThis.__rt.window = (p, width, kind) => {
+  if (typeof p === "number") {
+    if (p > 0 && p < 4096) {
+      const d = globalThis.__rt._dangling(p);
+      return { buf: d.buf, off: d.off, w: width };
+    }
+    const slot = kind ? globalThis.__rt.lin_slot(p >>> 0, kind) : { buf: globalThis.__rt.U8, off: p >>> 0 };
+    return { buf: slot.buf, off: slot.off, w: width };
+  }
+  if (p === null || typeof p !== "object" || p.buf === undefined) {
+    return p;
+  }
+  if (p.buf === globalThis.__rt.U8 && kind && kind !== "u8") {
+    const slot = globalThis.__rt.lin_slot(p.off >>> 0, kind);
+    return { buf: slot.buf, off: slot.off, w: width };
+  }
+  return { buf: p.buf, off: p.off | 0, w: width };
+};
+
 globalThis.__rt.chunk_slice = (p, len, width) => {
+  if (typeof p === "number") {
+    if (p > 0 && p < 4096 && len === 0) {
+      const d = globalThis.__rt._dangling(p);
+      return { buf: d.buf, off: 0, len: 0 };
+    }
+    if (globalThis.__rt.U8 !== undefined && width > 0) {
+      return { buf: globalThis.__rt._chunk_view(globalThis.__rt.U8, p >>> 0, width), off: 0, len };
+    }
+  }
   if (p === null || typeof p !== "object" || p.buf === undefined) {
     throw new Error("rustc_codegen_js: `as_chunks` through a pointer that names no buffer");
   }
   if (p.w === undefined && (len === 0 || Array.isArray(p.buf[p.off]))) {
     return { buf: p.buf, off: p.off, len };
+  }
+  if (width > 0) {
+    return { buf: globalThis.__rt._chunk_view(p.buf, p.off | 0, width), off: 0, len };
   }
   throw new Error(
     "rustc_codegen_js: this buffer holds no [E; " + width +
@@ -77,6 +151,13 @@ globalThis.__rt.erase = (p, size) => {
 globalThis.__rt.scale = (p, size) => {
   if (typeof p === "number") return p;
   if (p === null || p === undefined) return 0;
+  if (p.buf === globalThis.__rt.U8) return p.off >>> 0;
+  if (p.buf && globalThis.__rt.U8 && p.buf.buffer === globalThis.__rt.U8.buffer && p.buf.BYTES_PER_ELEMENT) {
+    return ((p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
+  }
+  if (typeof p.off === "string") {
+    return { buf: p.buf, off: p.off, sc: size, bo: 0 };
+  }
   return { buf: p.buf, off: p.off * size, sc: size };
 };
 
@@ -120,7 +201,27 @@ globalThis.__rt.unscale = (p, size, mk) => {
     );
   }
   if (p.sc !== undefined) {
+    if (typeof p.off === "string") {
+      if ((p.bo | 0) !== 0) {
+        throw new Error(
+          "rustc_codegen_js: byte offset " + p.bo + " inside field `" + p.off +
+            "` cannot be cast to " + size + "-byte elements",
+        );
+      }
+      if (p.sc === size || size < p.sc) {
+        return { buf: p.buf, off: p.off };
+      }
+      if (p.buf !== null && typeof p.buf === "object" && !Array.isArray(p.buf)) {
+        return globalThis.__rt.box(p.buf);
+      }
+    }
     if (p.sc !== size) {
+      if (
+        p.off === 0 && size < p.sc && p.buf !== undefined &&
+        p.buf[0] !== null && typeof p.buf[0] === "object" && !Array.isArray(p.buf[0])
+      ) {
+        return { buf: p.buf, off: 0 };
+      }
       throw new Error(
         "rustc_codegen_js: this pointer is a byte view of " + p.sc +
           "-byte elements, not of " + size + "-byte ones",
@@ -241,7 +342,7 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
 // slot that is already one, or the reference form of an aggregate, or an address.
 // Only the record knows which, so it is asked rather than guessed from the type,
 // the same way `unwindow` is.
-globalThis.__rt.thin = (p, size) => {
+globalThis.__rt.thin = (p, size, initObj) => {
   if (p === null || typeof p !== "object") return p;
   // A byte view: key it back, which throws unless the offset lands on an element.
   // No zero factory: a byte view is never a fresh block, so no retype can happen
@@ -249,7 +350,22 @@ globalThis.__rt.thin = (p, size) => {
   if (p.sc !== undefined) return globalThis.__rt.unscale(p, size, null);
   // Already a slot -- including the provenance-less record `_named` reports on,
   // which stays as it is so that the operation that cannot answer says so.
-  if ("buf" in p) return p;
+  // A fresh byte-granular heap block from `Global::allocate` + `with_metadata_of`
+  // (e.g. `Arc::allocate_for_layout`) is retyped here, and sized struct slots get
+  // `{}` so immediate field writes (`(*inner).strong = ...`) land in an object.
+  if ("buf" in p) {
+    const block = globalThis.__rt._heap_block(p.buf);
+    if (block !== undefined && block.fresh && size > 0) {
+      const q = globalThis.__rt._retype(p, block, size, null);
+      if (initObj && !block.zeroed) {
+        for (let i = 0; i < q.buf.length; i++) {
+          if (q.buf[i] === undefined) q.buf[i] = {};
+        }
+      }
+      return q;
+    }
+    return p;
+  }
   // A bare aggregate: the reference form, whose raw pointer is its box.
   return globalThis.__rt.box(p);
 };
@@ -263,6 +379,7 @@ globalThis.__rt.thin = (p, size) => {
 // element, so the pointer has to step into it. Both come back naming the same
 // first element, which is what the cast owes.
 globalThis.__rt.unwindow = (p) => {
+  if (typeof p === "number") return { buf: globalThis.__rt.U8, off: p >>> 0 };
   if (p === null || typeof p !== "object") {
     throw new Error("rustc_codegen_js: this pointer does not name an array");
   }
@@ -270,6 +387,23 @@ globalThis.__rt.unwindow = (p) => {
   // pointer (`Arguments::new`'s `&[u8; N] -> NonNull<u8>` transmute): the pointer to
   // its first element is the array itself with index zero.
   if (Array.isArray(p)) return { buf: p, off: 0 };
-  if (p.w === undefined) return { buf: p.buf[p.off], off: 0 };
+  if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: p.off };
+  const cmeta = globalThis.__rt._chunk_meta && globalThis.__rt._chunk_meta.get(p.buf);
+  if (cmeta !== undefined) {
+    return { buf: cmeta.buf, off: cmeta.off + (p.off | 0) * cmeta.w };
+  }
+  if (p.w === undefined) {
+    const inner = p.buf[p.off];
+    if (p.off === 0 && Array.isArray(inner) && globalThis.__rt._blocks.has(p.buf)) {
+      const blk = globalThis.__rt._blocks.get(p.buf);
+      if (!globalThis.__rt._blocks.has(inner)) {
+        globalThis.__rt._blocks.delete(p.buf);
+        blk.es = inner.length > 0 ? blk.bytes / inner.length : blk.bytes;
+        blk.fresh = false;
+        globalThis.__rt._blocks.set(inner, blk);
+      }
+    }
+    return { buf: inner, off: 0 };
+  }
   return { buf: p.buf, off: p.off };
 };

@@ -1,0 +1,77 @@
+---
+title: "Vault"
+description: "Cross-platform XChaCha20-Poly1305 authenticated encryption, OS keychain master-key management, Argon2id portable transfer bundles, and checksummed recovery keys."
+order: 0
+---
+
+# Vault (`nativeview-vault`)
+
+`nativeview-vault` provides domain-separated XChaCha20-Poly1305 authenticated encryption (`NVVT` v1 envelopes), OS keychain master-key storage backed by `nativeview-secure-store`, Argon2id passphrase-wrapped portable transfer bundles, and checksummed Crockford Base32 (`NVVK-...`) recovery keys across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+Use it to encrypt local user data, offline caches, credentials, or cross-device export files while keeping raw 256-bit master keys zeroized inside Rust and off managed language heaps.
+
+## Quickstart
+
+Generate a master key, round-trip its checksummed recovery key, seal and open a domain-separated envelope, and create a passphrase-wrapped portable bundle:
+
+<LangTabs>
+
+```rust
+use nativeview_vault::{
+    KdfParams, MasterKey, VaultError, open_portable, open_with_key, seal_portable, seal_with_key,
+};
+
+fn main() -> Result<(), VaultError> {
+    let key = MasterKey::generate()?;
+    let recovery = key.to_recovery_key();
+    let restored = MasterKey::from_recovery_key(&recovery)?;
+
+    let envelope = seal_with_key(&key, "notes", b"v1", b"secret-note")?;
+    let plaintext = open_with_key(&restored, "notes", b"v1", &envelope)?;
+    assert_eq!(plaintext.as_slice(), b"secret-note");
+
+    let bundle = seal_portable("correct-horse", b"backup", b"payload", KdfParams::fast_for_tests())?;
+    let opened = open_portable("correct-horse", b"backup", &bundle)?;
+    assert_eq!(opened.as_slice(), b"payload");
+    Ok(())
+}
+```
+
+```swift file=../examples/swift/Sources/VaultSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Capabilities
+
+- **Domain-separated AEAD envelopes (`seal_with_key`, `open_with_key`)**: derives per-domain subkeys with HKDF-SHA256 and encrypts payloads using XChaCha20-Poly1305 with random 24-byte nonces, versioned headers, and caller-supplied AAD.
+- **OS keychain master-key vaults (`KeychainVault`)**: generates a 256-bit `MasterKey` on first launch and stores it through any `SecureStoreBackend` (`NativeSecureStore` on macOS, iOS, Windows, Linux, and Android, or `MemorySecureStore` in tests) with rotation support.
+- **Portable passphrase transfer bundles (`seal_portable`, `open_portable`, `KdfParams`)**: wraps payloads with an Argon2id key derived from a user passphrase (`KdfParams::standard`, `KdfParams::interactive`, `KdfParams::fast_for_tests`) and bounds-checked header parameters for safe cross-OS import.
+- **Checksummed recovery keys (`MasterKey::to_recovery_key`, `MasterKey::from_recovery_key`)**: formats 256-bit master keys as Crockford Base32 (`NVVK-...`) strings with a 16-bit SHA-256 checksum for paper or password-manager backup.
+- **Zeroized key lifecycle & private atomic files (`write_private_atomic_file`)**: zeroes sensitive key and plaintext buffers on drop and supports atomic private-permission file writes on native platforms.
+
+## Languages
+
+`nativeview-vault` is callable from Rust, Swift, Kotlin, Dart, C++, and TypeScript via the generated `VaultClient`. See [Getting Started](/modules/vault/getting-started) for installation instructions, module loading, and per-language examples.
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/vault/getting-started"
+    description="Install NativeView Vault in Rust, Swift, Kotlin, Dart, C++, or TypeScript, manage keychain master keys, seal AEAD envelopes, and export recovery keys."
+  />
+</Cards>

@@ -1,9 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter/src/canvas_keys.dart';
+import 'package:nativeview_flutter/src/scene_transform_3d.dart';
 
 import 'src/support.dart';
 
@@ -262,6 +265,85 @@ void main() {
       expect(pixelAt(px, 100, 20, 80), _green, reason: 'corrupt fill payload falls back to Visual.background');
     });
 
+    test('conic gradient starts at 12 o clock and sweeps clockwise', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      _fill(b, root, packRgba(255, 255, 255));
+      b.bits(visualShape, root, VisualTable.backgroundFill, 23);
+
+      final payloads = <int, (Key64, Uint8List)>{
+        23: (
+          VisualTable.backgroundFillResourceKind,
+          encodeConicBackgroundFill(0.5, 0.5, 0.0, <(double, int)>[
+            (0.0, packRgba(255, 0, 0)),
+            (0.25, packRgba(255, 0, 0)),
+            (0.25, packRgba(0, 255, 0)),
+            (0.50, packRgba(0, 255, 0)),
+            (0.50, packRgba(0, 0, 255)),
+            (0.75, packRgba(0, 0, 255)),
+            (0.75, packRgba(255, 255, 0)),
+            (1.0, packRgba(255, 255, 0)),
+          ]),
+        ),
+      };
+      final px = await _paint(b, payloads: payloads);
+      final q1 = pixelAt(px, 100, 75, 25); // top-right (0..90 deg) -> red
+      final q2 = pixelAt(px, 100, 75, 75); // bottom-right (90..180 deg) -> green
+      final q3 = pixelAt(px, 100, 25, 75); // bottom-left (180..270 deg) -> blue
+      final q4 = pixelAt(px, 100, 25, 25); // top-left (270..360 deg) -> yellow
+      expect(q1.$1 > 240 && q1.$2 < 15 && q1.$3 < 15, isTrue, reason: 'top-right is red ($q1)');
+      expect(q2.$2 > 240 && q2.$1 < 15 && q2.$3 < 15, isTrue, reason: 'bottom-right is green ($q2)');
+      expect(q3.$3 > 240 && q3.$1 < 15 && q3.$2 < 15, isTrue, reason: 'bottom-left is blue ($q3)');
+      expect(q4.$1 > 240 && q4.$2 > 240 && q4.$3 < 15, isTrue, reason: 'top-left is yellow ($q4)');
+    });
+
+    test('conic gradient preserves true isotropic 45deg angle and hard stops on non-square 200x100 box', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 200, 100));
+      _fill(b, root, packRgba(255, 255, 255));
+      b.bits(visualShape, root, VisualTable.backgroundFill, 26);
+
+      final payloads = <int, (Key64, Uint8List)>{
+        26: (
+          VisualTable.backgroundFillResourceKind,
+          encodeConicBackgroundFill(0.5, 0.5, math.pi / 4.0, <(double, int)>[
+            (0.0, packRgba(255, 0, 0)),
+            (0.5, packRgba(255, 0, 0)),
+            (0.5, packRgba(0, 0, 255)),
+            (1.0, packRgba(0, 0, 255)),
+          ]),
+        ),
+      };
+      final px = await _paint(b, payloads: payloads, width: 200, height: 100);
+      // Center (100, 50). True 45deg ray goes through (100 + d, 50 - d).
+      // (140, 20) is dx=40, dy=-30 (~53deg CW from 12 o'clock) -> red half;
+      // (120, 10) is dx=20, dy=-40 (~26.6deg CW from 12 o'clock) -> blue half.
+      final past45 = pixelAt(px, 200, 140, 20);
+      final before45 = pixelAt(px, 200, 120, 10);
+      expect(past45.$1 > 240 && past45.$3 < 15, isTrue, reason: 'dx=40,dy=-30 (53deg) must be red ($past45)');
+      expect(before45.$3 > 240 && before45.$1 < 15, isTrue, reason: 'dx=20,dy=-40 (26.6deg) must be blue ($before45)');
+    });
+
+    test('nvSafeSkewDeg uses truncated remainder (-90, -270, 180) and guards nvTransformHasOps', () {
+      expect(nvSafeSkewDeg(-90.0), closeTo(-89.9, 1e-6));
+      expect(nvSafeSkewDeg(-270.0), closeTo(-89.9, 1e-6));
+      expect(nvSafeSkewDeg(90.0), closeTo(89.9, 1e-6));
+      expect(nvSafeSkewDeg(270.0), closeTo(89.9, 1e-6));
+      expect(nvSafeSkewDeg(180.0), equals(0.0));
+      expect(nvSafeSkewDeg(-180.0), equals(0.0));
+      expect(nvSafeSkewDeg(135.0), closeTo(-45.0, 1e-6));
+      expect(nvSafeSkewDeg(-135.0), closeTo(45.0, 1e-6));
+      expect(nvSafeSkewDeg(double.nan), equals(0.0));
+
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      b.f32(transformShape, root, TransformTable.skewX, 180.0);
+      final tree = b.tree();
+      final tf = tree.transform!;
+      final row = tree.s.rowOf(tf, root);
+      expect(nvTransformHasOps(tf, row), isFalse, reason: 'skewX=180deg reduces to 0 and must be identity');
+    });
+
     test('wide-gamut Display P3 solid background fill converts primaries vs sRGB', () async {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
@@ -288,6 +370,46 @@ void main() {
       expect(srgb.$1 == 255 && srgb.$2 >= 60 && srgb.$2 <= 68 && srgb.$3 == 0 && srgb.$4 == 255, isTrue,
           reason: 'sRGB (1.0, 0.25, 0.0) stays at g≈64 ($srgb)');
       expect(p3.$2 < srgb.$2 - 20, isTrue, reason: 'Display P3 must differ from sRGB ($p3 vs $srgb)');
+    });
+
+    test('BoxBorders paints per-side borders, decoupled ring+offset, and outline without collision', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final box = b.node(const Rect.fromLTWH(20, 20, 60, 60), parent: root);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, box, packRgba(240, 240, 240));
+      b
+        ..bits(visualShape, box, VisualTable.boxBorders, 77)
+        ..f32(visualShape, box, VisualTable.outlineWidth, 3)
+        ..f32(visualShape, box, VisualTable.outlineOffset, 10)
+        ..bits(visualShape, box, VisualTable.outlineColor, packRgba(255, 0, 255));
+      // flags: top+bottom widths (0x5) & colors (0x5<<4), plus ring width/color/offset_width/offset_color.
+      final flags = (0x5 << nvBoxBordersSideWidthShift) |
+          (0x5 << nvBoxBordersSideColorShift) |
+          nvBoxBordersFlagRingWidth |
+          nvBoxBordersFlagRingColor |
+          nvBoxBordersFlagRingOffsetWidth |
+          nvBoxBordersFlagRingOffsetColor;
+      final buf = ByteData(13 * 4);
+      buf.setUint32(0, flags, Endian.little);
+      buf.setFloat32(4, 6.0, Endian.little); // top width
+      buf.setFloat32(12, 6.0, Endian.little); // bottom width
+      buf.setUint32(20, packRgba(255, 0, 0), Endian.little); // top color = red
+      buf.setUint32(28, packRgba(0, 0, 255), Endian.little); // bottom color = blue
+      buf.setFloat32(36, 4.0, Endian.little); // ring width
+      buf.setUint32(40, packRgba(0, 255, 0), Endian.little); // ring color = green
+      buf.setFloat32(44, 3.0, Endian.little); // ring offset width
+      buf.setUint32(48, packRgba(255, 255, 0), Endian.little); // ring offset color = yellow
+      final payloads = <int, (Key64, Uint8List)>{
+        77: (VisualTable.boxBordersResourceKind, buf.buffer.asUint8List()),
+      };
+      final px = await _paint(b, payloads: payloads, width: 100, height: 100);
+      expect(pixelAt(px, 100, 50, 22), _red, reason: 'top per-side border must be red');
+      expect(pixelAt(px, 100, 50, 77), _blue, reason: 'bottom per-side border must be blue');
+      expect(pixelAt(px, 100, 22, 50), (240, 240, 240, 255), reason: 'unset left border stays box fill');
+      expect(pixelAt(px, 100, 50, 18), (255, 255, 0, 255), reason: 'ring offset band must be yellow');
+      expect(pixelAt(px, 100, 50, 14), _green, reason: 'focus ring band must be green');
+      expect(pixelAt(px, 100, 50, 8), (255, 0, 255, 255), reason: 'outline must coexist with focus ring');
     });
   });
 
@@ -339,6 +461,32 @@ void main() {
 
       // Singular transform never hits.
       expect(tree.deepestAt(const Offset(80, 80), (i) => i == singular), isNull);
+    });
+
+    test('skewX paints sheared pixels and deepestAt hit-tests match', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final skewed = b.node(const Rect.fromLTWH(30, 30, 40, 40), parent: root);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, skewed, packRgba(255, 0, 0));
+      b
+        ..f32(transformShape, skewed, TransformTable.skewX, 45)
+        ..f32(transformShape, skewed, TransformTable.originX, 0.5)
+        ..f32(transformShape, skewed, TransformTable.originY, 0.5);
+
+      final tree = b.tree();
+      final px = await _paint(b);
+      // At y=68 (dy=+18 from center 50), skewX(45°) shifts x by +18 -> [48..88], so (78, 68) is red and (34, 68) is white.
+      expect(pixelAt(px, 100, 78, 68), _red, reason: 'skewX(45°) shifts bottom edge right to x=78');
+      expect(pixelAt(px, 100, 34, 68), _white, reason: 'skewX(45°) vacates bottom-left (34, 68)');
+      expect(tree.deepestAt(const Offset(78, 68), (i) => i == skewed), skewed,
+          reason: 'hit test matches skewed bottom-right');
+      expect(tree.deepestAt(const Offset(34, 68), (i) => i == skewed), isNull,
+          reason: 'hit test misses vacated bottom-left');
+      expect(nvTextDecorationStyle(NvTextDecorationStyle.double), TextDecorationStyle.double);
+      expect(nvTextDecorationStyle(NvTextDecorationStyle.dotted), TextDecorationStyle.dotted);
+      expect(nvTextDecorationStyle(NvTextDecorationStyle.dashed), TextDecorationStyle.dashed);
+      expect(nvTextDecorationStyle(NvTextDecorationStyle.wavy), TextDecorationStyle.wavy);
     });
   });
 
@@ -439,34 +587,6 @@ void main() {
       }
     });
 
-    test('captureTableOverlays accumulates ancestor translate and scale/rotate transforms', () {
-      final b = SceneBuilder();
-      final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
-      final translatedGroup = b.node(const Rect.fromLTWH(0, 0, 200, 200), parent: root);
-      final child1 = b.node(const Rect.fromLTWH(10, 20, 80, 30), parent: translatedGroup);
-      final scaledGroup = b.node(const Rect.fromLTWH(0, 0, 100, 100), parent: root);
-      final child2 = b.node(const Rect.fromLTWH(10, 10, 40, 20), parent: scaledGroup);
-      b
-        ..f32(transformShape, translatedGroup, TransformTable.translateX, 40)
-        ..f32(transformShape, translatedGroup, TransformTable.translateY, 15)
-        ..f32(transformShape, scaledGroup, TransformTable.scaleX, 2)
-        ..f32(transformShape, scaledGroup, TransformTable.scaleY, 2)
-        ..f32(transformShape, scaledGroup, TransformTable.originX, 0)
-        ..f32(transformShape, scaledGroup, TransformTable.originY, 0)
-        ..bits(visualShape, child1, VisualTable.background, packRgba(255, 0, 0))
-        ..bits(visualShape, child2, VisualTable.background, packRgba(0, 255, 0));
-
-      final capture = captureTableOverlays(b.tree(), <NvTableOverlay<NvOverlayNodeSnapshot>>[_ProbeOverlay()]);
-      final s1 = capture.entries.firstWhere((e) => e.snapshot.nodeId == child1).snapshot;
-      expect(s1.rect, const Rect.fromLTWH(50, 35, 80, 30), reason: 'pure ancestor translation shifts snapshot rect');
-      expect(s1.transform, isNull);
-
-      final s2 = capture.entries.firstWhere((e) => e.snapshot.nodeId == child2).snapshot;
-      expect(s2.transform, isNotNull, reason: 'ancestor scale attaches affine transform to snapshot');
-      expect(s2.transform!.a, closeTo(2.0, 1e-5));
-      expect(s2.transform!.d, closeTo(2.0, 1e-5));
-    });
-
     test('3D card flip perspective foreshortening, backface culling, and projective hit-testing', () async {
       Future<(int red, int blue, int leftH, int rightH, int? hitId, int frontId, int backId)> runFlip(
           double angle) async {
@@ -518,52 +638,4 @@ void main() {
       expect(at180.$5, at180.$7, reason: '180deg hit-tests back face (front culled)');
     });
   });
-}
-
-final class _ProbeSnapshot extends NvOverlayNodeSnapshot {
-  const _ProbeSnapshot({
-    required super.nodeId,
-    required super.rect,
-    required super.textStyle,
-    required super.visible,
-    required super.disabled,
-    required super.zOrder,
-    super.clipRect,
-    super.transform,
-  });
-}
-
-final class _ProbeOverlay extends NvTableOverlay<_ProbeSnapshot> {
-  @override
-  Key64 get tableKey => VisualTable.key;
-
-  @override
-  _ProbeSnapshot? capture(
-    NvSceneTree tree,
-    TableReader table,
-    int row,
-    int index,
-    Rect visualRect,
-    NvTextStyle textStyle, {
-    required bool visible,
-    required bool disabled,
-    required int zOrder,
-    Rect? clipRect,
-    NvAffine2D? transform,
-    NvSceneResources? resources,
-  }) =>
-      _ProbeSnapshot(
-        nodeId: tree.s.nodeId(index),
-        rect: visualRect,
-        textStyle: textStyle,
-        visible: visible,
-        disabled: disabled,
-        zOrder: zOrder,
-        clipRect: clipRect,
-        transform: transform,
-      );
-
-  @override
-  Widget buildOverlay(BuildContext context, NvCanvasController controller, _ProbeSnapshot snapshot) =>
-      const SizedBox.shrink();
 }

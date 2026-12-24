@@ -11,7 +11,7 @@ use nativeview_store::{NodeId, Transaction};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap, Interaction};
 use nativeview_ui::{
-    use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
+    use_theme, Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     Switch, ThemeConfig, ThemeProvider,
 };
 use nativeview_view::{
@@ -157,7 +157,7 @@ pub fn HapticsShowcaseApp() -> impl View {
         })
         .collect();
 
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
 
     view! {
         ThemeProvider(theme: theme) {

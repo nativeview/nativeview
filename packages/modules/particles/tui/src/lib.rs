@@ -4,6 +4,7 @@
 //! confetti and sparkle glyphs onto terminal cells while preserving underlying cell backgrounds,
 //! returning to 0 Hz when all particles expire.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::collections::HashMap;

@@ -19,7 +19,7 @@ pub(crate) fn shorten_locals(items: &mut [JsItem]) {
 /// `let`s, `const`s, the parameters of the arrows in it — is one flat pool, which is both simpler
 /// than js_of_ocaml's per-scope bitsets and correct: renaming by name is a bijection over the
 /// function's identifiers, so whatever shadowing the input had, the output has exactly the same.
-pub(super) fn shorten_locals_in(decl: &mut Stmt) {
+pub(crate) fn shorten_locals_in(decl: &mut Stmt) {
     let mut collect = Collect::default();
     let own: Option<String> = match decl {
         Stmt::FunctionDecl { name, params, body } => {
@@ -37,13 +37,6 @@ pub(super) fn shorten_locals_in(decl: &mut Stmt) {
         }
         _ => return,
     };
-
-    // Verbatim JavaScript is opaque: it could mention any of these names and the walk would never
-    // know. A `js!{}` block is one, so an item holding a block keeps its long local names rather
-    // than being miscompiled.
-    if collect.has_raw {
-        return;
-    }
 
     let mut excluded: BTreeSet<String> = GLOBALS.iter().map(|name| (*name).to_string()).collect();
     excluded.extend(own);
@@ -109,7 +102,6 @@ pub(super) trait Visit {
     fn used(&mut self, name: &mut String);
     fn label_declared(&mut self, name: &mut String);
     fn label_used(&mut self, name: &mut String);
-    fn raw(&mut self) {}
 }
 
 /// Every name a declaration binds, every name it mentions, and how often.
@@ -123,15 +115,15 @@ pub(super) struct Collect {
     pub(super) tally: BTreeMap<String, usize>,
     pub(super) labels: BTreeSet<String>,
     pub(super) label_tally: BTreeMap<String, usize>,
-    pub(super) has_raw: bool,
 }
 
 impl Collect {
     pub(super) fn add_param(&mut self, name: &str) {
-        if self.declared.insert(name.to_owned()) {
-            self.params.push(name.to_owned());
+        let bare = name.strip_prefix("...").unwrap_or(name);
+        if self.declared.insert(bare.to_owned()) {
+            self.params.push(bare.to_owned());
         }
-        *self.tally.entry(name.to_owned()).or_default() += 1;
+        *self.tally.entry(bare.to_owned()).or_default() += 1;
     }
 }
 
@@ -146,7 +138,8 @@ impl Visit for Collect {
     }
 
     fn used(&mut self, name: &mut String) {
-        *self.tally.entry(name.clone()).or_default() += 1;
+        let bare = name.strip_prefix("...").unwrap_or(name);
+        *self.tally.entry(bare.to_owned()).or_default() += 1;
     }
 
     fn label_declared(&mut self, name: &mut String) {
@@ -157,10 +150,6 @@ impl Visit for Collect {
     fn label_used(&mut self, name: &mut String) {
         *self.label_tally.entry(name.clone()).or_default() += 1;
     }
-
-    fn raw(&mut self) {
-        self.has_raw = true;
-    }
 }
 
 pub(super) struct Apply<'a> {
@@ -170,7 +159,11 @@ pub(super) struct Apply<'a> {
 
 impl Apply<'_> {
     pub(super) fn rename(map: &BTreeMap<String, String>, name: &mut String) {
-        if let Some(short) = map.get(name.as_str()) {
+        if let Some(bare) = name.strip_prefix("...") {
+            if let Some(short) = map.get(bare) {
+                *name = format!("...{short}");
+            }
+        } else if let Some(short) = map.get(name.as_str()) {
             name.clone_from(short);
         }
     }
@@ -323,7 +316,6 @@ pub(super) fn walk_expr<V: Visit>(expr: &mut Expr, v: &mut V) {
                 ArrowBody::Expr(body) => walk_expr(body, v),
             }
         }
-        Expr::Raw(_) => v.raw(),
         Expr::Num(_)
         | Expr::BigInt(_)
         | Expr::Str(_)

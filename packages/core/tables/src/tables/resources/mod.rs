@@ -4,19 +4,39 @@
 //! zero-copy `View<'a>` handles, zero `Arc<dyn Any>`, zero `downcast_ref`, and strict adversarial
 //! validation at wire ingress.
 
+mod box_borders;
+mod calc_table;
 mod grid_tracks;
+mod mask_image;
 mod paint_res;
-mod rules_res;
+pub mod rules;
 
-pub use grid_tracks::{GridTracks, GridTracksIter, GridTracksView};
+pub use box_borders::{
+    BOX_BORDERS_MAX_WORDS, BoxBorders, BoxBordersView, ResolvedBoxBorders, ResolvedRing,
+    ResolvedSideBorder, SEM_SLOT_BOTTOM, SEM_SLOT_LEFT, SEM_SLOT_RIGHT, SEM_SLOT_RING,
+    SEM_SLOT_RING_OFFSET, SEM_SLOT_TOP, ring_outset_extent,
+};
+pub use calc_table::{
+    calc_field, CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcOpsIter, CalcTable,
+    CalcTableIter, CalcTableView, MAX_CALC_ENTRIES, MAX_CALC_PROGRAM_WORDS, MAX_CALC_STACK,
+};
+pub use grid_tracks::{
+    GridRepeatView, GridSingleTracksIter, GridTrackView, GridTracks, GridTracksIter,
+    GridTracksView, GRID_TRACKS_FLAG_SUBGRID, MAX_REPEAT_TRACKS,
+};
+pub use mask_image::{MaskImage, MaskImageKind, MaskImageRes, MaskImageView, MaskMode};
 pub use paint_res::{
     BackgroundFillRes, BackgroundFillView, BoxShadows, BoxShadowsIter, BoxShadowsView,
     GradientStopsIter, GradientStopsView,
 };
-pub use crate::container::{ContainerRules, ContainerRulesIter, ContainerRulesView};
-pub use rules_res::{
-    ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules, StateRulesIter,
-    StateRulesView,
+pub use rules::{
+    AttrMatch, AttrMatchView, ContainerAtom, ContainerAtomView, HasChildPredicate,
+    HasChildPredicateView, LAYER_COUNT, LAYER_NAMES, MAX_ATTR_ATOMS, MAX_CONTAINER_ATOMS,
+    MAX_NODE_SELECTOR_ATTRS, NodeSelectors, NodeSelectorsAttrIter, NodeSelectorsView,
+    RulePredicate, RulePredicateView, RuleSummaryMask, StatePredicate, StructuralFlags,
+    StyleRule, StyleRuleView, StyleRules, StyleRulesIter, StyleRulesView, TargetStateMatch,
+    TargetStateMatchView, is_valid_data_attr_key, is_valid_data_attr_val, is_valid_selector_ident,
+    layer_name,
 };
 
 use nativeview_abi::Key64;

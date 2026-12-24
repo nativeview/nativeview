@@ -68,28 +68,33 @@ Create a video session, control playback, read a `VideoPlaybackSnapshot`, and re
 <LangTabs>
 
 ```rust
+use nativeview_abi::{SurfaceId, SurfaceToken};
 use nativeview_video::{
-    MemoryVideoBackend, VideoBackend, VideoPlaybackState, VideoPlayerConfig,
+    MemoryVideo, VideoBackend, VideoPlaybackState, VideoPlayerConfig,
 };
 
-let video = MemoryVideoBackend::new();
+let video = MemoryVideo::new();
+let surface = SurfaceToken::new(SurfaceId::new(1, 0), 1);
 let sid = video
-    .create_session(VideoPlayerConfig {
-        source_uri: "https://example.com/clip.mp4".into(),
-        autoplay: false,
-        muted: false,
-        looping: false,
-        allow_background_audio: false,
-        volume: 0.8,
-        playback_rate: 1.0,
-        progress_interval_ms: 250,
-    })
+    .create_session(
+        surface,
+        VideoPlayerConfig {
+            source_uri: "https://example.com/clip.mp4".into(),
+            autoplay: false,
+            muted: false,
+            looping: false,
+            allow_background_audio: false,
+            volume: 0.8,
+            playback_rate: 1.0,
+            progress_interval_ms: 250,
+        },
+    )
     .unwrap();
-video.play(sid).unwrap();
-video.seek_ms(sid, 15_000).unwrap();
-let snap = video.playback_state(sid).unwrap();
+video.play(surface, sid).unwrap();
+video.seek_ms(surface, sid, 15_000).unwrap();
+let snap = video.playback_state(surface, sid).unwrap();
 assert_eq!(snap.state, VideoPlaybackState::Playing);
-video.close_session(sid).unwrap();
+video.close_session(surface, sid).unwrap();
 ```
 
 ```swift file=../examples/swift/Sources/VideoSwiftExample/main.swift region=quickstart

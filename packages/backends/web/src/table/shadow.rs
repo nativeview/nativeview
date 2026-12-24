@@ -52,13 +52,15 @@ pub(crate) enum CoreAttr {
     AnchorName,
     AnchorScope,
     Theme,
+    Hidden,
 }
 
 impl CoreAttr {
-    pub(crate) const ALL: [CoreAttr; 16] = [
+    pub(crate) const ALL: [CoreAttr; 17] = [
         Self::Style, Self::Overlay, Self::Id, Self::TestId, Self::Slot, Self::Disabled,
         Self::AriaDisabled, Self::TabIndex, Self::Capture, Self::KeepFocus, Self::Autofocus,
         Self::Draggable, Self::Dir, Self::AnchorName, Self::AnchorScope, Self::Theme,
+        Self::Hidden,
     ];
 
     pub(crate) const fn name(self) -> &'static str {
@@ -79,6 +81,7 @@ impl CoreAttr {
             Self::AnchorName => "data-nv-anchor-name",
             Self::AnchorScope => "data-nv-anchor-scope",
             Self::Theme => "data-nv-theme",
+            Self::Hidden => "hidden",
         }
     }
 
@@ -185,6 +188,9 @@ pub(crate) struct DomShadow {
     /// The class list last written onto custom elements (their own code adds tokens of its own,
     /// so the core applies token diffs there instead of replacing the attribute).
     class_text: HashMap<NodeId, String>,
+    /// Custom `NodeSelectors` `data-*` attributes last written per node (sparse: 0 bytes for nodes
+    /// without custom `data-*` attributes).
+    data_attrs: HashMap<NodeId, Vec<(String, u64)>>,
     /// Nodes whose plugin released a core-owned attribute name: the core writes it again.
     resync: Vec<NodeId>,
 }
@@ -262,6 +268,7 @@ impl DomShadow {
     pub(crate) fn created(&mut self, id: NodeId, tag: TagKey) {
         let aria = self.row(id).aria;
         self.class_text.remove(&id);
+        self.data_attrs.remove(&id);
         let row = self.row(id);
         *row = Row {
             tag,
@@ -290,6 +297,7 @@ impl DomShadow {
     pub(crate) fn adopted(&mut self, id: NodeId, tag: TagKey, ssr_inner_hash: Option<u64>) {
         *self.row(id) = Row { tag, ..Row::unknown(id) };
         self.class_text.remove(&id);
+        self.data_attrs.remove(&id);
         self.ssr_attrs.remove(&id);
         self.reset_aria(id, UNKNOWN);
         match ssr_inner_hash {
@@ -342,6 +350,9 @@ impl DomShadow {
             .position(|a| a.eq_ignore_ascii_case(name))
         {
             let _ = self.aria_attr(id, aria_idx, Some(value));
+        } else if name.starts_with("data-") && !name.starts_with("data-nv") {
+            let key = self.key(value.as_bytes());
+            self.data_attrs.entry(id).or_default().push((name.to_owned(), key));
         }
         // Browser-mutable `open` (`<details>` / `<dialog>`) must always be reasserted.
         if !name.eq_ignore_ascii_case("open") {
@@ -400,6 +411,7 @@ impl DomShadow {
 
     pub(crate) fn removed(&mut self, id: NodeId) {
         self.class_text.remove(&id);
+        self.data_attrs.remove(&id);
         if self.get(id).is_some() {
             let idx = id.index();
             self.free_aria(idx);
@@ -566,6 +578,51 @@ impl DomShadow {
     /// The SSR `data-nv-html-hash` of `id`'s adopted element, while unclaimed.
     pub(crate) fn ssr_inner_hash(&self, id: NodeId) -> Option<u64> {
         self.ssr_inner.get(&id).copied()
+    }
+
+    /// Diffs custom `NodeSelectors` `data-*` attributes for `id`, invoking `on_set` only for new
+    /// or changed values and `on_remove` for any previously applied key absent from `desired`.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn sync_data_attrs<'a, I>(
+        &mut self,
+        id: NodeId,
+        desired: I,
+        mut on_set: impl FnMut(&str, &str),
+        mut on_remove: impl FnMut(&str),
+    ) where
+        I: Iterator<Item = (&'a str, &'a str)>,
+    {
+        let mut iter = desired.peekable();
+        if iter.peek().is_none() {
+            if let Some(prev) = self.data_attrs.remove(&id) {
+                for (name, _) in prev {
+                    on_remove(&name);
+                }
+            }
+            return;
+        }
+        let mut prev = self.data_attrs.remove(&id).unwrap_or_default();
+        let mut next = Vec::with_capacity(prev.len().max(2));
+        for (key, val) in iter {
+            let val_key = self.key(val.as_bytes());
+            if let Some(pos) = prev.iter().position(|(n, _)| n.strip_prefix("data-") == Some(key)) {
+                let (name, old_key) = prev.swap_remove(pos);
+                if old_key != val_key {
+                    on_set(&name, val);
+                }
+                next.push((name, val_key));
+            } else {
+                let mut name = String::with_capacity(5 + key.len());
+                name.push_str("data-");
+                name.push_str(key);
+                on_set(&name, val);
+                next.push((name, val_key));
+            }
+        }
+        for (stale_name, _) in prev {
+            on_remove(&stale_name);
+        }
+        self.data_attrs.insert(id, next);
     }
 
     /// A plugin claimed (wrote or cleared) `id`'s inner HTML; the SSR hash attribute is gone.

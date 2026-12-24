@@ -104,27 +104,29 @@ use nativeview_view::{component, ReactiveSurface, View};
 
 pub use config::{normalize_base_path, DocsNavSection, DocsSiteConfig};
 pub use hooks::{try_use_docs_state, DocsUiSignals, DocsUiSignalsStore};
+#[cfg(feature = "compile")]
+pub use registry::default_component_registry;
 pub use registry::{
-    default_component_registry, CustomPageRegistry, CustomPageRenderer, PlaygroundEntry,
-    PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
+    CustomPageRegistry, CustomPageRenderer, PlaygroundEntry, PlaygroundMeta, PlaygroundRegistry,
+    PlaygroundRenderer,
 };
 pub use primitives::{
     demo_action, demo_choice, demo_toggle, module_zoom_key, page_module, parse_lang_only_list,
     try_use_zoom_handoff, zoom_part_id, CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup,
     DemoPanel, DemoStat, DeviceHandoffQr, DocsLinkExt, FilterBar, InteractiveStage, LangOnly,
-    LangTabs, LanguageMenu, PageModule, PlatformShowcase, Popover, PopoverPlacement, QrCodeView,
-    QrMatrix, ShowcaseTab, SpanGrid, SpanItem, SplitStageLayout, SurfaceCard, TabIndicator,
-    TabItem, TabView, ZoomHandoff, ZoomNodeExt, LANG_ONLY_TAG, LANG_TABS_TAG,
-    PLATFORM_SHOWCASE_TAG, STAGE_SPLIT_MIN_PX, ZOOM_LAYOUT_GROUP,
+    LangTabs, LanguageMenu, PageModule, Popover, PopoverPlacement, QrCodeView, QrMatrix, SpanGrid,
+    SpanItem, SplitStageLayout, SurfaceCard, TabIndicator, TabItem, TabView, ZoomHandoff,
+    ZoomNodeExt, LANG_ONLY_TAG, LANG_TABS_TAG, STAGE_SPLIT_MIN_PX, ZOOM_LAYOUT_GROUP,
 };
 pub use render::{
     focusable_mod, try_use_markdown_callbacks, BlocksView, CodeBlockView, ComponentBlockView,
     DirectiveBlockView, DocsMarkdownHost, DocsMarkdownHostProvider, HighlightedCodeView,
-    InlineComponentView, InlineMathView, InlinesView, MarkdownCallbacks, MarkdownCopyCallback,
-    MarkdownCustomBlockFn, MarkdownLinkCallback, MarkdownLinkContext,
-    MarkdownLinkContextCallback, MarkdownView, MathBlockView, ModuleBentoView,
-    StreamingMarkdownHandle, StreamingMarkdownView, MODULE_BENTO_REGISTRY_PREFIX,
+    InlineComponentView, InlineMathView, InlinesView, LiveDemoView, MarkdownCallbacks,
+    MarkdownCopyCallback, MarkdownCustomBlockFn, MarkdownLinkCallback, MarkdownLinkContext,
+    MarkdownLinkContextCallback, MathBlockView, ModuleBentoView, MODULE_BENTO_REGISTRY_PREFIX,
 };
+#[cfg(feature = "compile")]
+pub use render::{MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView};
 pub use route::DocsRoute;
 pub use scroll_spy::{
     use_copy_reset_timer, DocsScrollSpyState, PageScroll, DEFAULT_COPY_RESET_MS, SCROLL_JUMP_TOP_PADDING_PT,
@@ -137,9 +139,8 @@ pub use shell::{
 };
 pub use state::{
     api_page_title, category_key, is_api_content_route, navigate_to, navigate_to_target,
-    use_docs_state, DemoCaptureEntry, DemoManifest, DemoPlatform, DocsAppState, DocsLanguage,
-    DocsLanguageCell, DocsState, DocsStateHandle, DocsViewport, SearchIndexSource,
-    SidebarDisclosure, DEMOS_ASSET_PREFIX, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
+    use_docs_state, DocsAppState, DocsLanguage, DocsLanguageCell, DocsState, DocsStateHandle,
+    DocsViewport, SearchIndexSource, SidebarDisclosure, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
 };
 pub use theme::{
     callout_tone, docs_theme, docs_theme_config, snapshot_appearance, syntax_color,

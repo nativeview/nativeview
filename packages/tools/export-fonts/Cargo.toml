@@ -1,0 +1,20 @@
+[package]
+name = "nativeview-export-fonts"
+version.workspace = true
+edition.workspace = true
+# Rust wrapper code is MIT; bundled Inter and JetBrains Mono font assets are SIL OFL 1.1.
+license = "MIT AND OFL-1.1"
+publish = false
+description = "Bundled Inter and JetBrains Mono (SIL OFL 1.1) fonts for deterministic cross-OS marketing SVG and PNG exports."
+
+[dependencies]
+nativeview-text = { workspace = true }
+
+[dev-dependencies]
+cosmic-text = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

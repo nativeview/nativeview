@@ -108,11 +108,13 @@ public final class NvDateTextAndroidComponent implements NvAndroidPaintComponent
             SceneReader scene,
             int nodeIndex,
             boolean force) {
-        final long startS = table.i64(row, NvDateTextTables.DateText.START_EPOCH_S);
-        final long targetS = table.i64(row, NvDateTextTables.DateText.TARGET_EPOCH_S);
-        final DateTextModel.Mode mode =
-                DateTextModel.Mode.fromWire(table.u32(row, NvDateTextTables.DateText.MODE));
-        final String fallback = scene.text(table, row, NvDateTextTables.DateText.FALLBACK);
+        final NvDateTextTables.DateText.Row decoded = NvDateTextTables.DateText.Row.decode(table, row);
+        final long startS = decoded.startEpochS;
+        final long targetS = decoded.targetEpochS;
+        final DateTextModel.Mode mode = DateTextModel.Mode.fromWire(decoded.mode);
+        final String fallback = decoded.fallbackLen > 0
+                ? scene.text(table, row, NvDateTextTables.DateText.FALLBACK)
+                : "";
 
         ticker.setLive(nodeId, DateTextModel.isTimeVarying(startS, targetS, mode, fallback));
 

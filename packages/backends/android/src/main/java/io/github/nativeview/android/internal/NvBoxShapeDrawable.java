@@ -10,8 +10,11 @@ import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 
 import io.github.nativeview.host.BackgroundFill;
+import io.github.nativeview.host.BoxBorders;
 import io.github.nativeview.host.BoxShadows;
 import io.github.nativeview.host.BoxShapeNative;
+import io.github.nativeview.host.Rgba;
+import io.github.nativeview.host.generated.NvTables;
 
 import java.util.Arrays;
 import java.util.Objects;
@@ -78,13 +81,21 @@ public final class NvBoxShapeDrawable extends Drawable {
 
     private final NvBackgroundFillPainter fillPainter = new NvBackgroundFillPainter();
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint sideFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final NvBoxBordersDrawable.DashCache dashCache = new NvBoxBordersDrawable.DashCache();
     private final NvShapeShadowPainter shadowPainter = new NvShapeShadowPainter();
     private final Path outerPath = new Path();
     private final Path innerPath = new Path();
+    private final Path scratchPath = new Path();
 
     private byte[] shapeBytes;
     private int borderArgb;
     private float borderPx;
+    private int borderStyle = NvTables.Values.BorderStyle.SOLID;
+    private boolean hasPerSideBorders;
+    private final float[] sideWidthsPx = new float[4];
+    private final int[] sideColorsArgb = new int[4];
+    private final int[] sideStyles = new int[4];
     private BoxShadows shadows;
     private float density = 1f;
 
@@ -96,6 +107,7 @@ public final class NvBoxShapeDrawable extends Drawable {
         strokePaint.setStyle(Paint.Style.STROKE);
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        sideFillPaint.setStyle(Paint.Style.FILL);
     }
 
     public byte[] getShapeBytes() { return shapeBytes; }
@@ -110,11 +122,46 @@ public final class NvBoxShapeDrawable extends Drawable {
             float borderPx,
             BoxShadows shadows,
             float density) {
+        update(shapeBytes, fill, bgArgb, bgWideColor, hasWideFill, borderArgb, borderPx,
+                NvTables.Values.BorderStyle.SOLID, null, false, shadows, density);
+    }
+
+    public void update(
+            byte[] shapeBytes,
+            BackgroundFill fill,
+            int bgArgb,
+            long bgWideColor,
+            boolean hasWideFill,
+            int borderArgb,
+            float borderPx,
+            int borderStyle,
+            BoxBorders.Resolved rb,
+            boolean drawBorders,
+            BoxShadows shadows,
+            float density) {
         final float d = Float.isFinite(density) && density > 0f ? density : 1f;
         final float bw = Float.isFinite(borderPx) && borderPx > 0f ? borderPx : 0f;
-        if (Arrays.equals(this.shapeBytes, shapeBytes)
+        final boolean perSide = drawBorders && rb != null && rb.hasVisibleBorder() && !rb.isUniformBorder();
+        boolean sidesChanged = this.hasPerSideBorders != perSide;
+        if (perSide) {
+            for (int i = 0; i < 4; i++) {
+                final float wp = rb.widths[i] * d;
+                final int ca = Rgba.toArgb(rb.colors[i]);
+                final int st = rb.styles[i];
+                if (Float.floatToRawIntBits(sideWidthsPx[i]) != Float.floatToRawIntBits(wp)
+                        || sideColorsArgb[i] != ca || sideStyles[i] != st) {
+                    sidesChanged = true;
+                }
+                sideWidthsPx[i] = wp;
+                sideColorsArgb[i] = ca;
+                sideStyles[i] = st;
+            }
+        }
+        if (!sidesChanged
+                && Arrays.equals(this.shapeBytes, shapeBytes)
                 && fillPainter.equalsState(fill, bgArgb, bgWideColor, hasWideFill)
                 && this.borderArgb == borderArgb
+                && this.borderStyle == borderStyle
                 && Float.floatToRawIntBits(this.borderPx) == Float.floatToRawIntBits(bw)
                 && Objects.equals(this.shadows, shadows)
                 && Float.floatToRawIntBits(this.density) == Float.floatToRawIntBits(d)) {
@@ -124,6 +171,8 @@ public final class NvBoxShapeDrawable extends Drawable {
         fillPainter.update(fill, bgArgb, bgWideColor, hasWideFill);
         this.borderArgb = borderArgb;
         this.borderPx = bw;
+        this.borderStyle = borderStyle;
+        this.hasPerSideBorders = perSide;
         this.shadows = shadows;
         this.density = d;
         builtW = -1f;
@@ -172,18 +221,58 @@ public final class NvBoxShapeDrawable extends Drawable {
         if (shadows != null && shadows.hasInset && ensureInnerPath(b, w, h)) {
             shadowPainter.paintInset(canvas, shadows, shapeBytes, activeInnerPath(), b.left, b.top, w, h, borderPx, density);
         }
-        drawInnerBorder(canvas, outerPath, strokePaint, borderArgb, borderPx);
+        if (hasPerSideBorders) {
+            final int saved = canvas.save();
+            try {
+                canvas.clipPath(outerPath);
+                NvBoxBordersDrawable.drawPerSide(
+                        canvas, b, sideFillPaint, strokePaint, scratchPath, dashCache,
+                        sideWidthsPx, sideColorsArgb, sideStyles, density);
+            } finally {
+                canvas.restoreToCount(saved);
+            }
+        } else if (borderPx > 0f && borderStyle != NvTables.Values.BorderStyle.NONE && (borderArgb >>> 24) != 0) {
+            if (borderStyle == NvTables.Values.BorderStyle.DOUBLE
+                    && borderPx >= BoxBorders.DOUBLE_BORDER_MIN_WIDTH * density) {
+                final float band = borderPx / 3f;
+                strokePaint.setPathEffect(null);
+                drawInnerBorder(canvas, outerPath, strokePaint, borderArgb, band);
+                if (buildPath(scratchPath, shapeBytes, b.left, b.top, w, h, borderPx - band, density)) {
+                    drawInnerBorder(canvas, scratchPath, strokePaint, borderArgb, band);
+                }
+            } else if (borderStyle == NvTables.Values.BorderStyle.DASHED
+                    || borderStyle == NvTables.Values.BorderStyle.DOTTED) {
+                if (buildPath(scratchPath, shapeBytes, b.left, b.top, w, h, borderPx * 0.5f, density)) {
+                    dashCache.apply(strokePaint, borderStyle, borderPx, borderPx, borderArgb, Paint.Join.ROUND);
+                    canvas.drawPath(scratchPath, strokePaint);
+                } else {
+                    dashCache.apply(strokePaint, borderStyle, borderPx * 2f, borderPx, borderArgb, Paint.Join.ROUND);
+                    final int saved = canvas.save();
+                    try {
+                        canvas.clipPath(outerPath);
+                        canvas.drawPath(outerPath, strokePaint);
+                    } finally {
+                        canvas.restoreToCount(saved);
+                    }
+                }
+            } else {
+                strokePaint.setPathEffect(null);
+                drawInnerBorder(canvas, outerPath, strokePaint, borderArgb, borderPx);
+            }
+        }
     }
 
     @Override public void setAlpha(int alpha) {
         fillPainter.setAlpha(alpha);
         strokePaint.setAlpha(alpha);
+        sideFillPaint.setAlpha(alpha);
         shadowPainter.setAlpha(alpha);
     }
 
     @Override public void setColorFilter(ColorFilter cf) {
         fillPainter.setColorFilter(cf);
         strokePaint.setColorFilter(cf);
+        sideFillPaint.setColorFilter(cf);
         shadowPainter.setColorFilter(cf);
     }
 

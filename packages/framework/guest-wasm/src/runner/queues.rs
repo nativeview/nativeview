@@ -185,6 +185,10 @@ impl DirectWireSink for GuestWireSink {
         let filtered = self.proxy.apply_post_reply(&entry.post_reply, status, payload);
         self.queues
             .push_completion(entry.guest_req_id, status, filtered.into_owned());
+        self.proxy
+            .release_early_events(&entry.post_reply, status, payload, |svc, id, flags, bytes| {
+                self.queues.push_event(svc, id, flags, bytes);
+            });
     }
 
     fn on_event(

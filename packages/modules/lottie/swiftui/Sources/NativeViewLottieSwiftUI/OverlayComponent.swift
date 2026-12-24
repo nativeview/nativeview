@@ -3,14 +3,8 @@ import Foundation
 import NativeViewHost
 import NativeViewLottieApple
 import NativeViewLottieAppleCore
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import SwiftUI
-
-#if os(macOS)
-import AppKit
-#elseif canImport(UIKit) && !os(watchOS)
-import UIKit
-#endif
 
 /// Mounted overlay descriptor for one live visible `nv.lottie` player in surface coordinates.
 public struct NvLottieOverlayDescriptor: Identifiable, Equatable, Sendable {
@@ -38,36 +32,9 @@ public struct NvLottieOverlayDescriptor: Identifiable, Equatable, Sendable {
     }
 }
 
-#if !os(watchOS)
-@MainActor
-private func nvMakeLottieView(for descriptor: NvLottieOverlayDescriptor) -> NvAppleLottieView {
-    let view = NvAppleLottieView(frame: CGRect(origin: .zero, size: descriptor.frame.size))
-    view.apply(descriptor.props.toCParams(baseOpacity: Float(descriptor.baseOpacity), visible: true), assetData: descriptor.assetData)
-    return view
-}
-
-@MainActor
-private func nvApplyLottie(_ descriptor: NvLottieOverlayDescriptor, to view: NvAppleLottieView) {
-    view.apply(descriptor.props.toCParams(baseOpacity: Float(descriptor.baseOpacity), visible: true), assetData: descriptor.assetData)
-}
-
-#if os(macOS)
-private struct NvPlatformLottieView: NSViewRepresentable {
-    let descriptor: NvLottieOverlayDescriptor
-    func makeNSView(context: Context) -> NvAppleLottieView { nvMakeLottieView(for: descriptor) }
-    func updateNSView(_ nsView: NvAppleLottieView, context: Context) { nvApplyLottie(descriptor, to: nsView) }
-}
-#elseif canImport(UIKit)
-private struct NvPlatformLottieView: UIViewRepresentable {
-    let descriptor: NvLottieOverlayDescriptor
-    func makeUIView(context: Context) -> NvAppleLottieView { nvMakeLottieView(for: descriptor) }
-    func updateUIView(_ uiView: NvAppleLottieView, context: Context) { nvApplyLottie(descriptor, to: uiView) }
-}
-#endif
-#endif
-
-/// Opt-in SwiftUI `NvSwiftUIOverlayComponent` realizing `nv.lottie` (`NvLottieTables.Lottie.key`)
-/// via CoreGraphics (`NvAppleLottieView`) with on-demand `CADisplayLink`/`CVDisplayLink` (0 Hz at rest).
+/// Thin SwiftUI `NvSwiftUIOverlayComponent` Scene Adapter realizing `nv.lottie`
+/// (`NvLottieTables.Lottie.key`) by decoding `(props, assetData)` from runtime tables and
+/// delegating rendering directly to `NvLottie` (routing `onComplete` back to `NvSurfaceController`).
 public final class NvLottieOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
     public init() {}
 
@@ -145,6 +112,10 @@ public final class NvLottieOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         guard let desc = descriptor.payload(as: NvLottieOverlayDescriptor.self) else {
             return AnyView(EmptyView())
         }
+        let nodeId = desc.id
+        let onComplete: @MainActor @Sendable () -> Void = { [weak controller] in
+            controller?.dispatchTableEvent(NvLottieTables.Lottie.key, NvLottieTables.Lottie.Event.complete.rawValue, node: nodeId)
+        }
         return AnyView(
             NvClippedOverlayHost(
                 nodeId: desc.id,
@@ -156,12 +127,13 @@ public final class NvLottieOverlayComponent: NvSwiftUIOverlayComponent, Sendable
                 foregroundOpacity: desc.baseOpacity,
                 allowsHitTesting: false
             ) {
-                #if !os(watchOS)
-                NvPlatformLottieView(descriptor: desc)
-                    .allowsHitTesting(false)
-                #else
-                EmptyView()
-                #endif
+                NvLottie(
+                    assetData: desc.assetData,
+                    props: desc.props,
+                    baseOpacity: desc.baseOpacity,
+                    onComplete: onComplete
+                )
+                .allowsHitTesting(false)
             }
             .allowsHitTesting(false)
         )

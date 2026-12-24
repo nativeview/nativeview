@@ -9,26 +9,20 @@ help: the trait `EventEnum` is not implemented for `NotAnEvent`
   |
 4 | struct NotAnEvent;
   | ^^^^^^^^^^^^^^^^^
-help: the following other types implement trait `EventEnum`
- --> $WORKSPACE/packages/core/abi/src/event/mod.rs
-  |
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::InteractionEvent`
-...
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::ScrollEvent`
-...
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::LayoutEvent`
-...
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::DragDropEvent`
+  = help: the following other types implement trait `EventEnum`:
+            nativeview_abi::event::DragDropEvent
+            nativeview_abi::event::InteractionEvent
+            nativeview_abi::event::LayoutEvent
+            nativeview_abi::event::ScrollEvent
+            nativeview_abi::event::gesture::GestureEventKind
 note: required by a bound in `nativeview_store::HasEvents::Event`
  --> src/table/mod.rs
   |
+  | pub unsafe trait HasEvents: NvTable + Sized {
+  |     /// Table-scoped event enum identifying listeners in [`Self::LISTENERS`].
   |     type Event: nativeview_abi::EventEnum;
   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `HasEvents::Event`
-  = note: this error originates in the derive macro `NvTable` which comes from the expansion of the derive macro `EventEnum` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `NotAnEvent: EventEnum` is not satisfied
  --> tests/ui/schema/bad_table_events_not_enum.rs:6:10
@@ -41,26 +35,18 @@ help: the trait `EventEnum` is not implemented for `NotAnEvent`
   |
 4 | struct NotAnEvent;
   | ^^^^^^^^^^^^^^^^^
-help: the following other types implement trait `EventEnum`
- --> $WORKSPACE/packages/core/abi/src/event/mod.rs
-  |
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::InteractionEvent`
-...
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::ScrollEvent`
-...
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::LayoutEvent`
-...
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::DragDropEvent`
+  = help: the following other types implement trait `EventEnum`:
+            nativeview_abi::event::DragDropEvent
+            nativeview_abi::event::InteractionEvent
+            nativeview_abi::event::LayoutEvent
+            nativeview_abi::event::ScrollEvent
+            nativeview_abi::event::gesture::GestureEventKind
 note: required by a bound in `EventSet`
  --> $WORKSPACE/packages/core/abi/src/event/set.rs
   |
   | pub struct EventSet<E: EventEnum>(u32, PhantomData<fn() -> E>);
   |                        ^^^^^^^^^ required by this bound in `EventSet`
-  = note: this error originates in the derive macro `NvTable` which comes from the expansion of the derive macro `EventEnum` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `NotAnEvent: EventEnum` is not satisfied
  --> tests/ui/schema/bad_table_events_not_enum.rs:6:10
@@ -73,21 +59,13 @@ help: the trait `EventEnum` is not implemented for `NotAnEvent`
   |
 4 | struct NotAnEvent;
   | ^^^^^^^^^^^^^^^^^
-help: the following other types implement trait `EventEnum`
- --> $WORKSPACE/packages/core/abi/src/event/mod.rs
-  |
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::InteractionEvent`
-...
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::ScrollEvent`
-...
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::LayoutEvent`
-...
-  | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-  |                                                   ^^^^^^^^^ `nativeview_abi::event::DragDropEvent`
-  = note: this error originates in the derive macro `NvTable` which comes from the expansion of the derive macro `EventEnum` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = help: the following other types implement trait `EventEnum`:
+            nativeview_abi::event::DragDropEvent
+            nativeview_abi::event::InteractionEvent
+            nativeview_abi::event::LayoutEvent
+            nativeview_abi::event::ScrollEvent
+            nativeview_abi::event::gesture::GestureEventKind
+  = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: the method `raw` exists for struct `EventSet<NotAnEvent>`, but its trait bounds were not satisfied
  --> tests/ui/schema/bad_table_events_not_enum.rs:6:10
@@ -105,4 +83,26 @@ note: the trait `EventEnum` must be implemented
   |
   | pub trait EventEnum: Copy + Eq + 'static {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `NotAnEvent: EventEnum` is not satisfied
+ --> tests/ui/schema/bad_table_events_not_enum.rs:6:10
+  |
+6 | #[derive(NvTable)]
+  |          ^^^^^^^
+  |          |
+  |          `NotAnEvent` doesn't satisfy the trait bound
+  |          unsatisfied trait bound
+  |
+help: the trait `EventEnum` is not implemented for `NotAnEvent`
+ --> tests/ui/schema/bad_table_events_not_enum.rs:4:1
+  |
+4 | struct NotAnEvent;
+  | ^^^^^^^^^^^^^^^^^
+  = help: the following other types implement trait `EventEnum`:
+            nativeview_abi::event::DragDropEvent
+            nativeview_abi::event::InteractionEvent
+            nativeview_abi::event::LayoutEvent
+            nativeview_abi::event::ScrollEvent
+            nativeview_abi::event::gesture::GestureEventKind
   = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)

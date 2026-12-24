@@ -76,18 +76,19 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rustc_middle::mir::Local;
 use nativeview_structurizer::{Flow, Scrut};
 
 use crate::base::FnCx;
-use crate::body::cfg::{JsFlow, Scrutinee};
-use crate::jsast::{self, ArrowBody, BinOp, Expr, Stmt};
+use crate::body::cfg::JsFlow;
 use crate::body::uses::Uses;
+use crate::jsast::{self, ArrowBody, BinOp, Expr, Stmt};
 use crate::value;
 
 mod pass;
 mod purity;
 mod subst;
+#[cfg(test)]
+mod tests;
 mod walk;
 
 use purity::*;
@@ -123,7 +124,25 @@ struct Entry {
     purity: Purity,
 }
 
-/// Runs the pass over one function's region tree.
+/// Accesses the JavaScript expression carried by a branching scrutinee.
+pub(crate) trait ScrutExpr {
+    fn expr(&self) -> &Expr;
+    fn expr_mut(&mut self) -> &mut Expr;
+}
+
+/// Configuration for running the expression queue on a link-time hybrid `Flow` tree.
+pub(crate) struct IrQueueConfig {
+    pub(crate) immutable: HashSet<String>,
+    pub(crate) inlinable: HashSet<String>,
+    pub(crate) dead: HashSet<String>,
+    pub(crate) ret: String,
+    pub(crate) ret_read: Expr,
+    pub(crate) ret_boxed: bool,
+    pub(crate) unit_return: bool,
+    pub(crate) rewrite_return: bool,
+}
+
+/// Runs the pass over one Object-model function's region tree.
 pub(crate) fn run<'tcx>(
     fx: &FnCx<'_, 'tcx>,
     uses: &Uses,
@@ -131,7 +150,120 @@ pub(crate) fn run<'tcx>(
 ) -> JsFlow<'tcx> {
     let mut reads = HashMap::new();
     count_reads(&region, &mut reads);
-    Queuer::new(fx, uses, reads).region(region, true)
+    Queuer::from_mir(fx, uses, reads).region(region, true)
+}
+
+/// Runs the pass over one hybrid-lowered function's region tree.
+pub(crate) fn run_ir<C: ScrutExpr>(
+    config: IrQueueConfig,
+    region: Flow<Vec<Stmt>, C>,
+) -> Flow<Vec<Stmt>, C> {
+    let mut reads = HashMap::new();
+    count_reads(&region, &mut reads);
+    Queuer::from_ir(config, reads).region(region, true)
+}
+
+/// Counts reads and writes of every identifier across a `Flow` tree (for hybrid `IrQueueConfig`).
+pub(crate) fn analyze_flow_uses<C: ScrutExpr>(
+    region: &Flow<Vec<Stmt>, C>,
+) -> (HashMap<String, usize>, HashMap<String, usize>, HashMap<String, usize>) {
+    let mut reads = HashMap::new();
+    let mut bare_assigns = HashMap::new();
+    let mut total_writes = HashMap::new();
+    count_reads(region, &mut reads);
+    count_writes(region, &mut bare_assigns, &mut total_writes);
+    (reads, bare_assigns, total_writes)
+}
+
+fn count_writes<C: ScrutExpr>(
+    region: &Flow<Vec<Stmt>, C>,
+    bare_assigns: &mut HashMap<String, usize>,
+    total_writes: &mut HashMap<String, usize>,
+) {
+    let mut bump_total = |name: &str| {
+        *total_writes.entry(name.to_owned()).or_insert(0) += 1;
+    };
+    match region {
+        Flow::Seq(children) => {
+            for child in children {
+                count_writes(child, bare_assigns, total_writes);
+            }
+        }
+        Flow::Block(stmts) => {
+            for stmt in stmts {
+                if let Stmt::Expr(Expr::Assign(target, value)) = stmt
+                    && let Expr::Ident(name) = &**target
+                {
+                    *bare_assigns.entry(name.clone()).or_insert(0) += 1;
+                    bump_total(name);
+                    let mut nested = Vec::new();
+                    collect_assigned(value, &mut nested);
+                    for n in nested {
+                        bump_total(&n);
+                    }
+                    continue;
+                }
+                match stmt {
+                    Stmt::Let(name, _) | Stmt::Const(name, _) => bump_total(name),
+                    Stmt::Lets(decls) => {
+                        for (name, _) in decls {
+                            bump_total(name);
+                        }
+                    }
+                    _ => {}
+                }
+                let mut writes = Vec::new();
+                assigned_roots(stmt, &mut writes);
+                for n in writes {
+                    bump_total(&n);
+                }
+            }
+        }
+        Flow::LetTmp { tmp, value } => {
+            bump_total(&crate::body::emit::tmp_name(*tmp));
+            let mut nested = Vec::new();
+            collect_assigned(value.expr(), &mut nested);
+            for n in nested {
+                bump_total(&n);
+            }
+        }
+        Flow::SetSel(tmp, _) => {
+            bump_total(&crate::body::emit::tmp_name(*tmp));
+        }
+        Flow::If { scrut, then_, else_, .. } => {
+            if let Scrut::Payload(s) = scrut {
+                let mut nested = Vec::new();
+                collect_assigned(s.expr(), &mut nested);
+                for n in nested {
+                    bump_total(&n);
+                }
+            }
+            count_writes(then_, bare_assigns, total_writes);
+            count_writes(else_, bare_assigns, total_writes);
+        }
+        Flow::Switch { scrut, arms, default, .. } => {
+            if let Scrut::Payload(s) = scrut {
+                let mut nested = Vec::new();
+                collect_assigned(s.expr(), &mut nested);
+                for n in nested {
+                    bump_total(&n);
+                }
+            }
+            for (_, body) in arms {
+                count_writes(body, bare_assigns, total_writes);
+            }
+            count_writes(default, bare_assigns, total_writes);
+        }
+        Flow::Labeled { body, .. } | Flow::Loop { body, .. } => {
+            count_writes(body, bare_assigns, total_writes);
+        }
+        Flow::Dispatch { cases, .. } => {
+            for (_, body) in cases {
+                count_writes(body, bare_assigns, total_writes);
+            }
+        }
+        Flow::Break(_) | Flow::Continue(_) | Flow::Return | Flow::Unreachable | Flow::Throw => {}
+    }
 }
 
 /// How often the finished JavaScript reads each name, before anything is moved.
@@ -141,7 +273,7 @@ pub(crate) fn run<'tcx>(
 /// twice. Counting the emitted tree closes that gap, and closes it for every lowering rather than
 /// for the ones anybody thought of — an expression is only moved to "the place that reads it" when
 /// the tree really does read it in exactly one place.
-fn count_reads<'tcx>(region: &JsFlow<'tcx>, reads: &mut HashMap<String, usize>) {
+fn count_reads<C: ScrutExpr>(region: &Flow<Vec<Stmt>, C>, reads: &mut HashMap<String, usize>) {
     let mut bump = |name: &str| {
         *reads.entry(name.to_string()).or_insert(0) += 1;
     };
@@ -156,7 +288,7 @@ fn count_reads<'tcx>(region: &JsFlow<'tcx>, reads: &mut HashMap<String, usize>) 
                 each_ident_stmt(stmt, &mut bump);
             }
         }
-        Flow::LetTmp { value, .. } => each_ident(&value.value, &mut bump),
+        Flow::LetTmp { value, .. } => each_ident(value.expr(), &mut bump),
         Flow::If { scrut, then_, else_, .. } => {
             count_scrut(scrut, reads);
             count_reads(then_, reads);
@@ -184,18 +316,21 @@ fn count_reads<'tcx>(region: &JsFlow<'tcx>, reads: &mut HashMap<String, usize>) 
     }
 }
 
-fn count_scrut<'tcx>(scrut: &Scrut<Scrutinee<'tcx>>, reads: &mut HashMap<String, usize>) {
+fn count_scrut<C: ScrutExpr>(scrut: &Scrut<C>, reads: &mut HashMap<String, usize>) {
     if let Scrut::Payload(scrutinee) = scrut {
-        each_ident(&scrutinee.value, &mut |name| {
+        each_ident(scrutinee.expr(), &mut |name| {
             *reads.entry(name.to_string()).or_insert(0) += 1;
         });
     }
 }
 
-struct Queuer<'a> {
-    uses: &'a Uses,
-    /// The local each emitted name stands for, for the names the pass can act on.
-    locals: HashMap<String, Local>,
+struct Queuer {
+    /// Names whose single assignment may be queued and substituted at their single read.
+    inlinable: HashSet<String>,
+    /// Names whose assignments may be dropped (keeping side effects) when read zero times.
+    dead: HashSet<String>,
+    /// Names assigned once at top level that `js-scoped-lets` may declare with `const`.
+    constant: HashSet<String>,
     /// Names whose value cannot change: reading one is `Purity::Const`.
     immutable: HashSet<String>,
     /// The name of the return place.
@@ -207,49 +342,75 @@ struct Queuer<'a> {
     ret_boxed: bool,
     /// Whether the function returns a zero sized value, and so returns nothing.
     unit_return: bool,
+    /// Whether `Flow::Return` is rewritten here into `Stmt::Return` (false for hybrid `$sp` frames).
+    rewrite_return: bool,
     /// How often the emitted tree reads each name. See [`count_reads`].
     reads: HashMap<String, usize>,
     /// Whether `js-scoped-lets` asked for declarations at the assignment rather than the prelude.
     scoped: bool,
 }
 
-impl<'a> Queuer<'a> {
-    fn new<'tcx>(
+impl Queuer {
+    fn from_mir<'tcx>(
         fx: &FnCx<'_, 'tcx>,
-        uses: &'a Uses,
+        uses: &Uses,
         reads: HashMap<String, usize>,
-    ) -> Queuer<'a> {
-        let mut locals = HashMap::new();
+    ) -> Queuer {
+        let return_ty = fx.monomorphize(fx.mir.return_ty());
+        let unit_return = value::is_zst(fx.tcx, return_ty);
+        let mut inlinable = HashSet::new();
+        let mut dead = HashSet::new();
+        let mut constant = HashSet::new();
         let mut immutable = HashSet::new();
         for local in fx.mir.local_decls.indices() {
             let name = fx.local_name(local);
             if uses.immutable(local) {
                 immutable.insert(name.clone());
             }
-            locals.insert(name, local);
+            if uses.inlinable(local) {
+                inlinable.insert(name.clone());
+            }
+            if uses.dead(local, unit_return) {
+                dead.insert(name.clone());
+            }
+            if uses.constant(local) {
+                constant.insert(name);
+            }
         }
-        let return_ty = fx.monomorphize(fx.mir.return_ty());
         Queuer {
-            uses,
-            locals,
+            inlinable,
+            dead,
+            constant,
             immutable,
             ret: fx.local_name(rustc_middle::mir::RETURN_PLACE),
             ret_read: fx.local_expr(rustc_middle::mir::RETURN_PLACE),
             ret_boxed: fx.is_boxed(rustc_middle::mir::RETURN_PLACE),
-            unit_return: value::is_zst(fx.tcx, return_ty),
+            unit_return,
+            rewrite_return: true,
             reads,
             scoped: crate::opts::get().scoped_lets,
+        }
+    }
+
+    fn from_ir(config: IrQueueConfig, reads: HashMap<String, usize>) -> Queuer {
+        Queuer {
+            inlinable: config.inlinable,
+            dead: config.dead,
+            constant: HashSet::new(),
+            immutable: config.immutable,
+            ret: config.ret,
+            ret_read: config.ret_read,
+            ret_boxed: config.ret_boxed,
+            unit_return: config.unit_return,
+            rewrite_return: config.rewrite_return,
+            reads,
+            scoped: false,
         }
     }
 
     /// How often the emitted tree reads `name`.
     fn reads(&self, name: &str) -> usize {
         self.reads.get(name).copied().unwrap_or(0)
-    }
-
-    /// The local an emitted name stands for, or `None` for a compiler temporary or an item.
-    fn local(&self, name: &str) -> Option<Local> {
-        self.locals.get(name).copied()
     }
 }
 

@@ -7,11 +7,17 @@ stage: module-slider
 
 # Slider (`nativeview-slider`)
 
-`nativeview-slider` defines the `nv.slider` node table (`Slider`), its `SliderEvent` (`Change`, `Commit`) ABI, pure-Rust range quantization and fraction math, shared cross-host geometry and color defaults (`policy::SLIDER_POLICY`), and an opt-in intrinsic layout hook (`SliderMeasureHook`, behind `feature = "layout"`).
+`nativeview-slider` defines the `nv.slider` node table (`Slider`), its `SliderStyle` (`Default`, `Fluid`) and `SliderEvent` (`Change`, `Commit`, `Stretch`) ABI, pure-Rust range, fluid rubber-band, neutral-anchor, and tick quantization math, shared cross-host geometry and color defaults (`policy::SLIDER_POLICY`), and an opt-in intrinsic layout hook (`SliderMeasureHook`, behind `feature = "layout"`).
 
 The crate itself has zero backend or UI-kit dependencies. Most app developers use `NativeSlider` from `nativeview-ui` inside `view!` components (which writes `SliderValue` rows and wires keyboard, pointer, and AccessKit support automatically), while custom runtimes, host adapters, and headless tests use `nativeview-slider` directly.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-slider` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface that renders `nv.slider` (using the standard host packs or the module's host leaf) or export a custom `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
 ## Quickstart
+
+<LangOnly lang="rust">
 
 Add `nativeview-slider` to your `Cargo.toml`:
 
@@ -23,6 +29,16 @@ nativeview-slider = { workspace = true }
 ```
 
 Create a `Slider` node in a `NodeStore`, subscribe to `Change` and `Commit` events, and decode incoming events:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Mount a NativeView surface with the standard host pack or slider leaf to render `nv.slider` controls natively:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -47,6 +63,7 @@ fn main() {
         vertical: false,
         label: "Volume".to_owned(),
         tint: Some(Rgba::rgb(37, 99, 235)),
+        ..Default::default()
     }
     .write(&mut tx, node);
     tx.edit::<Slider>(node)
@@ -74,14 +91,70 @@ fn main() {
 }
 ```
 
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewSliderSwiftUI and call registry.register(NvSliderOverlayComponent()).
+// NativeViewSliderApple also provides NvSliderDisplayView for standalone display.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-slider-compose / nativeview-slider-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.slider.compose.NvSliderComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.slider.NvSliderAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_slider_flutter/nativeview_slider_flutter.dart
+// provides NvSliderTablePainter() and const NvSliderFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/slider/gtk/component.hpp>      // nv::slider_gtk::make_slider_component()
+// #include <nv/slider/qt/component.hpp>    // nv::slider_qt::make_slider_component()
+// #include <nv/slider/windows/component.hpp> // nv::slider_windows::make_slider_component()
+
+void register_slider(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::slider_gtk::make_slider_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-slider` has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or generate a typed wrapper via `cargo nv codegen export --target web,rn`.
+// Web renders `<input type="range">` via `nativeview-slider-web`.
+export {};
+```
+
+</LangTabs>
+
 ## Capabilities
 
 - **Continuous and stepped ranges**: `min` (default `0.0`), `max` (default `100.0`), and `step` (`0.0` or non-positive for continuous; positive for grid snapping anchored at `min` with `max` always reachable).
 - **Horizontal and vertical orientation**: `vertical: bool` switches layout defaults (`160x28` horizontal vs `28x160` vertical), rendering, and platform orientation.
-- **Controlled `Change` and `Commit` events**: `SliderEvent::Change` fires while dragging or stepping; `SliderEvent::Commit` fires when the user finishes an adjustment (pointer release, key step, or accessibility increment/decrement). Values travel in `payload[0]` via `encode_slider_value` / `decode_slider_value`.
+- **Controlled `Change`, `Commit`, and `Stretch` events**: `SliderEvent::Change` fires while dragging or stepping; `SliderEvent::Commit` fires when the user finishes an adjustment (pointer release, key step, or accessibility increment/decrement); `SliderEvent::Stretch` reports signed fluid edge overscroll displacement in logical px (`< 0` past `min`, `> 0` past `max`, `0.0` on release). Values travel in `payload[0]` via `encode_slider_value` / `decode_slider_value`.
+- **Fluid capsule style (`SliderStyle::Fluid`)**: Thumbless capsule track that expands from `7px` to `14px` while pressed and rubber-band stretches up to `17px` past `min`/`max` (`rubber_band_stretch`, `fluid_track_thickness`, `fluid_icon_nudge`). Maps to `UISliderStyleThumbless` on iOS/visionOS 26+ and `.sliderThumbVisibility(.hidden)` on SwiftUI 26+, with matching fluid track rendering and pointer rubber-band physics on Web, Skia, macOS, Android, Compose, Flutter, GTK4, Qt, and Windows.
+- **Bidirectional neutral anchor and tick marks**: `neutral_value: Option<f32>` anchors the active fill segment at an interior value (`slider_neutral_fraction`, `slider_fill_span`); `tick_count: u16` (`>= 2`) renders evenly spaced tick marks (`slider_tick_fraction`), and `snap_to_ticks: bool` constrains dragging and stepping strictly to tick stops (`quantize_slider_ticks`).
 - **Accessibility and styling**: `label` provides a fallback accessible label directly on the row; `tint: Option<Rgba>` overrides the active track fill color; `disabled` suppresses interaction and dims the control.
 - **Opt-in intrinsic sizing**: `SliderMeasureHook` (`feature = "layout"`) plugs into `LaidOutScene`, subtracts explicit `Layout` padding and `Visual` border width to avoid double padding, preserves a `20px` thumb-diameter `MinContent` floor, and defers whenever visual children are present.
-- **Shared cross-host defaults**: `policy::SLIDER_POLICY` exports geometry (`160px` length, `28px` thickness, `4px` rail, `20px` thumb) and default colors (`#2563EB` fill, `#E2E8F0` track, `#FFFFFF` thumb, `#94A3B8` border and 50% disabled tint) to Rust, C++, Swift, Java, and Dart.
+- **Shared cross-host defaults**: `policy::SLIDER_POLICY` exports geometry (`160px` length, `28px` thickness, `4px` rail, `20px` thumb, `7px`/`14px` fluid capsule thicknesses, `17px` stretch limit, `8px` icon nudge, `4px` tick diameter) and default colors (`#2563EB` fill, `#E2E8F0` track, `#FFFFFF` thumb, `#94A3B8` border and 50% disabled tint) to Rust, C++, Swift, Java, and Dart.
 
 ## Supported Platforms
 
@@ -106,6 +179,8 @@ When a `Slider` node has no visual children (`Display::None` children are ignore
 </Callout>
 
 ## Usage Recipes
+
+<LangOnly lang="rust">
 
 ### Using `NativeSlider` in `view!` Components
 
@@ -136,6 +211,128 @@ pub fn VolumeControl() -> impl View {
 ```
 
 Pass `orientation={Orientation::Vertical}` for a vertical fader, `disabled={true}` to block input, or `nv_style={...}` (`TypedStyle`) to override width, height, or margins (Web base slider styles live in `@layer nv-base`, strictly below user `@layer nv-s` rules).
+
+### Fluid Style, Neutral Anchor, Ticks, and Flanking Icons
+
+Set `style: SliderStyle::Fluid` on `Slider` or `NativeSlider` for a thumbless capsule track that expands on press and rubber-band stretches when dragged past `min` or `max`:
+
+- `neutral_value`: anchors active fill at a midpoint value (for example `0.0` in `-50.0..=50.0`) so fill extends from the neutral mark to the current value.
+- `tick_count` and `snap_to_ticks`: renders `tick_count` evenly spaced dots (`>= 2`) and optionally snaps pointer and keyboard input strictly to tick stops.
+- `on_stretch`: receives signed logical-px overscroll from `SliderEvent::Stretch` (`< 0.0` past `min`, `> 0.0` past `max`, `0.0` on release).
+- `leading` and `trailing` (on `Slider`): optional `AnyView` flanking slots (such as low/high volume icons) that translate and scale in sync with `SliderEvent::Stretch` when the user pulls past either bound.
+
+```rust,ignore
+use nativeview_reactive::LocalSignal;
+use nativeview_ui::{Slider, SliderStyle};
+use nativeview_view::{AnyView, View, component, view};
+
+#[component]
+pub fn FluidAudioControls() -> impl View {
+    let volume = LocalSignal::new(65.0_f64);
+    let balance = LocalSignal::new(0.0_f64);
+    let preset = LocalSignal::new(50.0_f64);
+    let stretch = LocalSignal::new(0.0_f64);
+
+    view! {
+        Slider(
+            value: volume,
+            min: 0.0,
+            max: 100.0,
+            step: 0.0,
+            style: SliderStyle::Fluid,
+            label: "Volume",
+            show_value: true,
+            leading: AnyView::new(view! { Text("-") }),
+            trailing: AnyView::new(view! { Text("+") }),
+            on_change: move |v: f64| volume.set(v),
+            on_stretch: move |px: f64| stretch.set(px),
+        )
+        Slider(
+            value: balance,
+            min: -50.0,
+            max: 50.0,
+            step: 0.0,
+            neutral_value: 0.0,
+            style: SliderStyle::Fluid,
+            label: "Balance",
+            on_change: move |v: f64| balance.set(v),
+        )
+        Slider(
+            value: preset,
+            min: 0.0,
+            max: 100.0,
+            tick_count: 5u16,
+            snap_to_ticks: true,
+            style: SliderStyle::Fluid,
+            label: "Level",
+            on_change: move |v: f64| preset.set(v),
+        )
+    }
+}
+```
+
+At the `nativeview-slider` table level, configure the same fields on `SliderValue`, listen for `SliderEvent::Stretch`, and reuse the shared pure-Rust fluid, neutral-anchor, and tick helpers:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_slider::policy::{
+    slider_fluid_expanded_thickness, slider_fluid_icon_nudge, slider_fluid_rest_thickness,
+    slider_fluid_stretch_limit,
+};
+use nativeview_slider::{
+    Slider, SliderEvent, SliderEventBufExt, SliderStyle, SliderValue, fluid_icon_nudge,
+    fluid_track_thickness, quantize_slider_ticks, rubber_band_stretch, slider_event_value,
+    slider_fill_span, slider_neutral_fraction, slider_tick_fraction,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    SliderValue {
+        value: 25.0,
+        min: -50.0,
+        max: 50.0,
+        style: SliderStyle::Fluid,
+        neutral_value: Some(0.0),
+        tick_count: 5,
+        snap_to_ticks: true,
+        ..Default::default()
+    }
+    .write(&mut tx, node);
+    tx.edit::<Slider>(node).listen(SliderEvent::Stretch);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Slider>(node).expect("fluid slider row");
+    assert_eq!(row.style(), SliderStyle::Fluid);
+    assert_eq!(slider_neutral_fraction(row.neutral_value(), row.min(), row.max()), Some(0.5));
+    assert_eq!(slider_fill_span(0.75, Some(0.5)), (0.5, 0.75));
+    assert_eq!(slider_tick_fraction(2, row.tick_count()), 0.5);
+    assert_eq!(quantize_slider_ticks(37.0, 0.0, 100.0, 1.0, 5, true), 25.0);
+
+    let limit = slider_fluid_stretch_limit();
+    let stretch = rubber_band_stretch(24.0, limit);
+    assert!(stretch > 0.0 && stretch < limit);
+    assert!(fluid_track_thickness(
+        slider_fluid_rest_thickness(),
+        slider_fluid_expanded_thickness(),
+        1.0,
+        stretch / limit,
+    ) < slider_fluid_expanded_thickness());
+    assert!(fluid_icon_nudge(stretch, limit, slider_fluid_icon_nudge()) > 0.0);
+
+    let mut events = EventBatchBuf::new();
+    events.push_slider_stretch(SurfaceId::ROOT, node, TimestampUs(300), stretch);
+    let validated = events.as_validated();
+    assert_eq!(
+        slider_event_value(&validated.get(0).expect("stretch event")),
+        Some((SliderEvent::Stretch, stretch))
+    );
+}
+```
 
 ### Continuous, Stepped, and Safe Range Math
 
@@ -214,12 +411,16 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ### Registering Platform Leaves in Custom Hosts
 
 Standard Native View Engine shells register slider leaves automatically via `[package.metadata.nativeview.component]`. If you assemble a custom host manually, register the matching leaf:
 
 <Tabs default="Web">
   <Tab label="Web">
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_backend_web::WebTableRegistry;
@@ -228,8 +429,18 @@ let mut registry = WebTableRegistry::new();
 nativeview_slider_web::register(&mut registry);
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Rust Web/SSR hosts, call `nativeview_slider_web::register(&mut registry)` on `WebTableRegistry` (standard Web presets register it automatically).
+
+</LangOnly>
+
   </Tab>
   <Tab label="Skia">
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_backend_skia::SkiaTableRegistry;
@@ -237,6 +448,14 @@ use nativeview_backend_skia::SkiaTableRegistry;
 let mut registry = SkiaTableRegistry::new();
 nativeview_slider_skia::register(&mut registry);
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Rust Skia hosts, call `nativeview_slider_skia::register(&mut registry)` on `SkiaTableRegistry`.
+
+</LangOnly>
 
   </Tab>
   <Tab label="C++ Hosts (Apple / GTK / Qt / Windows)">
@@ -265,6 +484,8 @@ auto win_slider = nv::slider_windows::make_slider_component();
 
   </Tab>
 </Tabs>
+
+<LangOnly lang="rust">
 
 ## Testing
 
@@ -316,6 +537,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Troubleshooting
 
 - **Slider snaps back on Web when dragging**: `Slider` is controlled. If your app does not update `Slider::value` in response to `SliderEvent::Change` (or forgets `.listen(SliderEvent::Change)`), `nativeview-slider-web` snaps the DOM `<input>` value back to the store value on the next commit.
@@ -323,83 +546,3 @@ fn main() {
 - **Slider does not paint or collapses when children are attached**: Adding any visible child (anything other than `Display::None`) turns the node into a composite slider; `SliderMeasureHook` returns `None` and native leaves defer rendering to the children. Remove visual children if you want the native control.
 - **No pointer drag on Skia or Qt Quick**: `nativeview-slider-skia` and `NvQtQuickSliderItem` are paint-only leaves. Use `NativeSlider` from `nativeview-ui` (or wire pointer/keyboard input in your custom runtime) to emit `SliderEvent::Change` and `SliderEvent::Commit`.
 - **Inverted `min` / `max` or `NaN` values**: `normalize_slider_bounds` swaps inverted bounds and maps non-finite bounds to `(0.0, 0.0)`, and `decode_slider_value` returns `None` for `NaN`/infinities. Check that `min < max` if a slider appears immobile (zero-span ranges disable interaction on native hosts).
-
-## Using from Other Languages
-
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-slider` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface that renders `nv.slider` (using the standard host packs or the module's host leaf) or export a custom `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
-</Callout>
-
-<LangTabs>
-
-```rust title="Rust (view! component)"
-use nativeview_ui::prelude::*;
-
-pub fn VolumeSlider(level: LocalSignal<f64>) -> impl View {
-    view! {
-        NativeSlider(
-            value: level,
-            min: 0.0,
-            max: 100.0,
-            step: 5.0,
-            label: "Volume",
-            on_change: move |v| level.set(v),
-            on_commit: move |v| level.set(v),
-        )
-    }
-}
-```
-
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewSliderSwiftUI and call registry.register(NvSliderOverlayComponent()).
-// NativeViewSliderApple also provides NvSliderDisplayView for standalone display.
-
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-slider-compose / nativeview-slider-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.slider.compose.NvSliderComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.slider.NvSliderAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_slider_flutter/nativeview_slider_flutter.dart
-// provides NvSliderTablePainter() and const NvSliderFlutterOverlay().
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-  overlays: standardFlutterOverlays(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/slider/gtk/component.hpp>      // nv::slider_gtk::make_slider_component()
-// #include <nv/slider/qt/component.hpp>    // nv::slider_qt::make_slider_component()
-// #include <nv/slider/windows/component.hpp> // nv::slider_windows::make_slider_component()
-
-void register_slider(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::slider_gtk::make_slider_component());
-}
-```
-
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-slider` has no standalone TS wrapper package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or generate a typed wrapper via `cargo nv codegen export --target web,rn`.
-// Web renders `<input type="range">` via `nativeview-slider-web`.
-export {};
-```
-
-</LangTabs>

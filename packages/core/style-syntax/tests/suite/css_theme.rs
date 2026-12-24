@@ -340,3 +340,228 @@ fn css_selector_lists_inline_comments_and_color_units() {
         CssValue::Length(CssLength::new(0.0, LengthUnit::Unitless))
     );
 }
+
+#[test]
+fn css_relative_oklch_parse_eval_clamping_and_errors() {
+    use nativeview_style_syntax::eval::{
+        color_expr_is_dynamic, color_expr_uses_light_dark, eval_color_expr, oklch_to_srgb,
+    };
+    use nativeview_style_syntax::{parse_color_expr, OklchChannel, RelativeChannelExpr, Rgba8};
+
+    // 1. Identity roundtrip preserves RGB and origin alpha when `/ alpha` is omitted.
+    let origin = Rgba8::new(59, 130, 246, 180);
+    let expr = parse_color_expr("oklch(from rgb(59 130 246 / 70.588%) l c h)").unwrap();
+    let evaluated = eval_color_expr(&expr, false, &|_, _| None, 0).unwrap();
+    assert_eq!(evaluated, origin);
+
+    // 2. Relative channel calc with var(--primary), percentages, angle units, and explicit alpha.
+    let rel = parse_color_expr("oklch(from var(--primary) calc(l + 0.08) calc(c * 0.85) calc(h + 0.5turn) / 80%)")
+        .unwrap();
+    assert!(color_expr_is_dynamic(&rel));
+    assert!(!color_expr_uses_light_dark(&rel));
+    assert!(matches!(
+        rel,
+        CssColorExpr::RelativeOklch {
+            l: RelativeChannelExpr::Calc(_),
+            c: RelativeChannelExpr::Calc(_),
+            h: RelativeChannelExpr::Calc(_),
+            alpha: Some(RelativeChannelExpr::Literal(_)),
+            ..
+        }
+    ));
+    let primary = CssValue::Color(CssColorExpr::Oklch {
+        l: 0.60,
+        c: 0.20,
+        h: 40.0,
+        alpha: None,
+    });
+    let derived = eval_color_expr(
+        &rel,
+        false,
+        &|name, _| (name == "--primary").then(|| Ok(primary.clone())),
+        0,
+    )
+    .unwrap();
+    // Compare against direct oklch_to_srgb from the sRGB-roundtripped origin.
+    let base_rgba = oklch_to_srgb(0.60, 0.20, 40.0, None);
+    let [bl, bc, bh] = nativeview_abi::oklch::srgb_to_oklch(base_rgba.r, base_rgba.g, base_rgba.b);
+    let expected = oklch_to_srgb(bl + 0.08, bc * 0.85, bh + 180.0, Some(0.8));
+    assert_eq!(derived, expected);
+
+    // 3. `calc()` with division `/` inside channels must not confuse the top-level `/ alpha` split.
+    let with_div = parse_color_expr("oklch(from #3b82f6 clamp(0.1, l + 0.1, 0.9) calc(c / 2) h / calc(alpha * 0.5))")
+        .unwrap();
+    let div_res = eval_color_expr(&with_div, false, &|_, _| None, 0).unwrap();
+    assert_eq!(div_res.a, 128);
+
+    // 4. Out-of-bounds clamping (L > 1, L < 0, negative C, out-of-gamut chroma, alpha > 1).
+    let clamped_hi = parse_color_expr("oklch(from #3b82f6 calc(l + 2.0) calc(c * 10) h / calc(alpha + 5))")
+        .unwrap();
+    assert_eq!(
+        eval_color_expr(&clamped_hi, false, &|_, _| None, 0).unwrap(),
+        Rgba8::new(255, 255, 255, 255)
+    );
+    let clamped_lo = parse_color_expr("oklch(from #3b82f6 calc(l - 2.0) calc(c - 1.0) none / calc(alpha - 2))")
+        .unwrap();
+    assert_eq!(
+        eval_color_expr(&clamped_lo, false, &|_, _| None, 0).unwrap(),
+        Rgba8::new(0, 0, 0, 0)
+    );
+
+    // 5. LightDark propagation inside RelativeOklch.
+    let ld_rel = parse_color_expr("oklch(from light-dark(#222222, #eeeeee) l c h)").unwrap();
+    assert!(color_expr_uses_light_dark(&ld_rel));
+    assert_eq!(
+        eval_color_expr(&ld_rel, false, &|_, _| None, 0).unwrap(),
+        Rgba8::new(0x22, 0x22, 0x22, 255)
+    );
+    assert_eq!(
+        eval_color_expr(&ld_rel, true, &|_, _| None, 0).unwrap(),
+        Rgba8::new(0xee, 0xee, 0xee, 255)
+    );
+
+    // 6. Malformed relative oklch expressions fail at parse time.
+    assert!(parse_color_expr("oklch(from #3b82f6 l c)").is_err());
+    assert!(parse_color_expr("oklch(from #3b82f6 calc(l + ) c h)").is_err());
+    assert!(parse_color_expr("oklch(from #3b82f6 calc(bogus + 1) c h)").is_err());
+    assert!(parse_color_expr("oklch(from #3b82f6 l c h / 50% / 20%)").is_err());
+    assert_eq!(
+        parse_color_expr("oklch(from #3b82f6 l c h)").unwrap(),
+        CssColorExpr::RelativeOklch {
+            origin: Box::new(CssColorExpr::Hex(Rgba8::new(0x3b, 0x82, 0xf6, 255))),
+            l: RelativeChannelExpr::Channel(OklchChannel::L),
+            c: RelativeChannelExpr::Channel(OklchChannel::C),
+            h: RelativeChannelExpr::Channel(OklchChannel::H),
+            alpha: None,
+        }
+    );
+}
+
+#[test]
+fn css_2d_multi_axis_selectors_and_property_rules_parse_and_validate() {
+    use nativeview_style_syntax::eval::collect_scope_buckets;
+    use nativeview_style_syntax::{CssPropertySyntax, Polarity};
+
+    let css = r#"
+@property --brand-accent {
+    syntax: "<color>";
+    inherits: true;
+    initial-value: #2563eb;
+}
+@property --card-pad {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 16px;
+}
+@property --spin-angle {
+    syntax: "<angle>";
+    inherits: false;
+    initial-value: 45deg;
+}
+@property --free-form {
+    syntax: "*";
+    inherits: true;
+}
+
+:root {
+    --radius: 8px;
+    --primary: var(--brand-accent);
+}
+[data-polarity="high-contrast-dark"] {
+    --background: #000000;
+}
+[data-skin="editorial"] {
+    --radius: 4px;
+    --primary: #171614;
+}
+[data-skin="editorial"].dark {
+    --primary: #e8e4dc;
+}
+[data-skin="editorial"][data-polarity="high-contrast-dark"] {
+    --primary: #f4f2ec;
+    --background: #000000;
+}
+"#;
+
+    let sheet = parse_css_theme(css).expect("2D CSS theme with @property must parse");
+    assert_eq!(sheet.properties.len(), 4);
+    assert_eq!(sheet.properties[0].name, "--brand-accent");
+    assert_eq!(sheet.properties[0].syntax, CssPropertySyntax::Color);
+    assert!(sheet.properties[0].inherits);
+    assert_eq!(sheet.properties[0].initial_raw.as_deref(), Some("#2563eb"));
+    assert_eq!(sheet.properties[1].syntax, CssPropertySyntax::Length);
+    assert!(!sheet.properties[1].inherits);
+    assert_eq!(sheet.properties[2].syntax, CssPropertySyntax::Angle);
+    assert_eq!(sheet.properties[3].syntax, CssPropertySyntax::Universal);
+    assert!(sheet.properties[3].initial_value.is_none());
+
+    assert_eq!(
+        sheet.rules[1].scope,
+        ThemeScope::Axis {
+            skin: None,
+            polarity: Some(Polarity::HighContrastDark),
+        }
+    );
+    assert_eq!(
+        sheet.rules[2].scope,
+        ThemeScope::Axis {
+            skin: Some("editorial".into()),
+            polarity: None,
+        }
+    );
+    assert_eq!(
+        sheet.rules[3].scope,
+        ThemeScope::Axis {
+            skin: Some("editorial".into()),
+            polarity: Some(Polarity::Dark),
+        }
+    );
+    assert_eq!(
+        sheet.rules[4].scope,
+        ThemeScope::Axis {
+            skin: Some("editorial".into()),
+            polarity: Some(Polarity::HighContrastDark),
+        }
+    );
+
+    let buckets = collect_scope_buckets(&sheet);
+    assert_eq!(
+        buckets.skin_names().into_iter().collect::<Vec<_>>(),
+        vec!["editorial"]
+    );
+    let ed_hc_dark = buckets.env_for(Some("editorial"), Polarity::HighContrastDark);
+    assert!(ed_hc_dark.contains_key("--brand-accent"));
+    assert!(ed_hc_dark.contains_key("--radius"));
+
+    // Span-accurate @property & selector validation errors.
+    let err_missing_init = parse_css_theme(
+        "@property --x {\n  syntax: \"<color>\";\n  inherits: true;\n}",
+    )
+    .unwrap_err();
+    assert!(err_missing_init.message.contains("initial-value"));
+
+    let err_bad_init = parse_css_theme(
+        "@property --x {\n  syntax: \"<color>\";\n  inherits: true;\n  initial-value: 12px;\n}",
+    )
+    .unwrap_err();
+    assert_eq!(err_bad_init.location.line, 4);
+    assert!(err_bad_init.message.contains("<color>"));
+
+    let err_var_init = parse_css_theme(
+        "@property --x {\n  syntax: \"<color>\";\n  inherits: true;\n  initial-value: var(--other);\n}",
+    )
+    .unwrap_err();
+    assert!(err_var_init.message.contains("var("));
+
+    let err_bad_syntax = parse_css_theme(
+        "@property --x {\n  syntax: \"<bogus>\";\n  inherits: false;\n  initial-value: 0;\n}",
+    )
+    .unwrap_err();
+    assert_eq!(err_bad_syntax.location.line, 2);
+
+    let err_bad_polarity = parse_css_theme("[data-polarity=\"neon\"] { --a: 1px; }").unwrap_err();
+    assert!(err_bad_polarity.message.contains("data-polarity"));
+
+    let err_dup_pol = parse_css_theme(".light.dark { --a: 1px; }").unwrap_err();
+    assert!(err_dup_pol.message.contains("duplicate polarity"));
+}

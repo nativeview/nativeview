@@ -19,6 +19,8 @@ fn browser_http_client_validates_and_dispatches_via_driver() {
         }],
         body: br#"{"ok":true}"#.to_vec(),
         final_url: "https://example.com/api".into(),
+        protocol: nativeview_http::HttpProtocol::Http11,
+        metrics: None,
     }));
 
     let out = Arc::new(Mutex::new(None));
@@ -63,5 +65,31 @@ fn browser_http_client_rejects_bad_scheme_and_crlf_headers() {
     assert_eq!(
         validate_browser_request(&bad_hdr),
         Err(NvModStatus::InvalidArg)
+    );
+}
+
+#[test]
+fn browser_http_client_validates_v2_custom_methods_and_file_body_rejection() {
+    let mut propfind = HttpRequest::get("https://example.com/dav");
+    propfind.custom_method = Some("PROPFIND".into());
+    assert!(validate_browser_request(&propfind).is_ok());
+
+    let mut forbidden = HttpRequest::get("https://example.com/");
+    forbidden.custom_method = Some("TRACE".into());
+    assert_eq!(
+        validate_browser_request(&forbidden),
+        Err(NvModStatus::InvalidArg)
+    );
+
+    let file_req = HttpRequest::post("https://example.com/upload", Vec::new()).with_body_source(
+        nativeview_http::HttpBodySource::File {
+            path: "/etc/passwd".into(),
+            offset: 0,
+            length: None,
+        },
+    );
+    assert_eq!(
+        validate_browser_request(&file_req),
+        Err(NvModStatus::Unsupported)
     );
 }

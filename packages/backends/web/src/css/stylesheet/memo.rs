@@ -193,6 +193,11 @@ impl StyleSheetCache {
             allow_new,
             self.id_scope.as_deref(),
             self.class_naming,
+            match (self.live, self.ssr_seeded) {
+                (false, _) => super::resolve::GeometryPlacement::Class,
+                (true, false) => super::resolve::GeometryPlacement::Inline,
+                (true, true) => super::resolve::GeometryPlacement::InlineUnlessKnown,
+            },
             |cls| self.knows_structural(cls),
         );
         let churn_hash = if layered {

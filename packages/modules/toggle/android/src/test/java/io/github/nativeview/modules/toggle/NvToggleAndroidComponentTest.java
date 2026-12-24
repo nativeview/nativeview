@@ -326,6 +326,7 @@ public final class NvToggleAndroidComponentTest {
                 .node(2, 1, 0f, 0f, 60f, 32f)
                 .node(3, 2, 0f, 0f, 40f, 20f)
                 .node(4, 2, 0f, 0f, 10f, 10f)
+                .boxKind(3, NvRuntimeAbi.BOX_KIND_NONE)
                 .boxKind(4, NvRuntimeAbi.BOX_KIND_NONE);
         s3.table(NvToggleTables.Toggle.KEY, NvToggleTables.Toggle.WORDS, false)
                 .set(2, NvToggleTables.Toggle.CHECKED, true);
@@ -343,7 +344,8 @@ public final class NvToggleAndroidComponentTest {
         final TestScene s4 = new TestScene(16, 4L, 1)
                 .node(2, 1, 0f, 0f, 60f, 32f)
                 .node(3, 2, 0f, 0f, 40f, 20f)
-                .node(4, 2, 0f, 0f, 10f, 10f);
+                .node(4, 2, 0f, 0f, 10f, 10f)
+                .boxKind(3, NvRuntimeAbi.BOX_KIND_NONE);
         s4.table(NvToggleTables.Toggle.KEY, NvToggleTables.Toggle.WORDS, false)
                 .set(2, NvToggleTables.Toggle.CHECKED, true);
         s4.primary(2, 0);

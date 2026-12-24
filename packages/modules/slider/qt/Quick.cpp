@@ -10,6 +10,7 @@
 
 #include <QColor>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPen>
 #include <QPointer>
 #include <QQuickPaintedItem>
@@ -48,8 +49,9 @@ class NvQtQuickSliderItem final : public QQuickPaintedItem {
     if (p == nullptr || !synced_ || state_.defer_to_children()) return;
     const QRectF box = boundingRect();
     if (!std::isfinite(box.x()) || !std::isfinite(box.y())) return;
-    const auto geom = nv::slider::compute_slider_geometry(state_.to_paint_entry(), static_cast<float>(box.width()),
-                                                          static_cast<float>(box.height()));
+    const nv::slider::SliderEntry entry = state_.to_paint_entry();
+    const auto geom =
+        nv::slider::compute_slider_geometry(entry, static_cast<float>(box.width()), static_cast<float>(box.height()));
     if (!geom) return;
 
     // Host `NvQtQuickItem` already applies `Visual.opacity` via `QQuickItem::setOpacity`.
@@ -65,17 +67,35 @@ class NvQtQuickSliderItem final : public QQuickPaintedItem {
                          geom->rail_radius, geom->rail_radius);
     }
     if (geom->draw_fill) {
+      p->save();
+      if (entry.is_fluid()) {
+        QPainterPath clip_path;
+        clip_path.addRoundedRect(QRectF(geom->track_x, geom->track_y, geom->track_w, geom->track_h), geom->rail_radius,
+                                 geom->rail_radius);
+        p->setClipPath(clip_path, Qt::IntersectClip);
+      }
       p->setBrush(qt::qcolor(geom->fill_color));
-      p->drawRoundedRect(QRectF(geom->fill_x, geom->fill_y, geom->fill_w, geom->fill_h), geom->rail_radius,
-                         geom->rail_radius);
+      const float fill_r = entry.is_fluid() ? 0.0f : geom->rail_radius;
+      p->drawRoundedRect(QRectF(geom->fill_x, geom->fill_y, geom->fill_w, geom->fill_h), fill_r, fill_r);
+      p->restore();
     }
-    p->setBrush(qt::qcolor(geom->thumb_color));
-    p->drawEllipse(QPointF(geom->thumb_cx, geom->thumb_cy), geom->thumb_r, geom->thumb_r);
-    if (geom->draw_thumb_border) {
-      const float sr = std::max(0.5f, geom->thumb_r - 0.5f);
-      p->setBrush(Qt::NoBrush);
-      p->setPen(QPen(qt::qcolor(geom->thumb_border_color), 1.0));
-      p->drawEllipse(QPointF(geom->thumb_cx, geom->thumb_cy), sr, sr);
+    if (entry.tick_count >= 2u && geom->tick_radius > 0.0f) {
+      p->setBrush(qt::qcolor(geom->tick_color));
+      const uint16_t count = std::min(entry.tick_count, nv::slider::policy_max_rendered_ticks());
+      for (uint16_t i = 0u; i < count; ++i) {
+        const auto [tx, ty] = nv::slider::slider_tick_center(entry, *geom, i, count);
+        p->drawEllipse(QPointF(tx, ty), geom->tick_radius, geom->tick_radius);
+      }
+    }
+    if (geom->draw_thumb) {
+      p->setBrush(qt::qcolor(geom->thumb_color));
+      p->drawEllipse(QPointF(geom->thumb_cx, geom->thumb_cy), geom->thumb_r, geom->thumb_r);
+      if (geom->draw_thumb_border) {
+        const float sr = std::max(0.5f, geom->thumb_r - 0.5f);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(qt::qcolor(geom->thumb_border_color), 1.0));
+        p->drawEllipse(QPointF(geom->thumb_cx, geom->thumb_cy), sr, sr);
+      }
     }
 
     p->restore();

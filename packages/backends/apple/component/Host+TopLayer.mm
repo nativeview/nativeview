@@ -232,6 +232,64 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   (void)[self forwardCloseKeyPress:goBack];
 }
 
+- (void)_installTransitionCallbacks {
+  __weak NvAppleComponentHost *weakSelf = self;
+  auto resolve = [weakSelf](uint32_t nodeId) -> NvPlatformView * {
+    NvAppleComponentHost *h = weakSelf;
+    return h != nil ? [h->_reconciler nativeViewForNodeId:nodeId] : nil;
+  };
+#if !TARGET_OS_OSX
+  auto makeRec = [weakSelf](float ox, float oy) -> UIGestureRecognizer * {
+    NvAppleComponentHost *h = weakSelf;
+    return h != nil ? [h _makeTopLayerPressRecognizerWithOffset:CGPointMake(ox, oy)] : nil;
+  };
+  auto updateRec = [weakSelf](UIGestureRecognizer *rec, float ox, float oy) {
+    NvAppleComponentHost *h = weakSelf;
+    if (h != nil) [h _updateTopLayerPressRecognizer:rec offset:CGPointMake(ox, oy)];
+  };
+#endif
+  nv::apple::ZoomTransitionCallbacks zcb;
+  zcb.resolve_view = resolve;
+  zcb.on_os_dismiss = [weakSelf](uint32_t destNodeId) {
+    NvAppleComponentHost *h = weakSelf;
+    if (h != nil) [h _handleZoomTransitionOsDismissForNodeId:destNodeId];
+  };
+  nv::apple::DockedSheetCallbacks dcb;
+  dcb.resolve_view = resolve;
+  dcb.on_os_dismiss = [weakSelf](uint32_t destNodeId, bool docked) {
+    NvAppleComponentHost *h = weakSelf;
+    if (h != nil) [h _handleDockedSheetOsDismissForNodeId:destNodeId docked:docked ? YES : NO];
+  };
+#if !TARGET_OS_OSX
+  zcb.make_press_recognizer = makeRec;
+  zcb.update_press_recognizer_offset = updateRec;
+  dcb.make_press_recognizer = makeRec;
+  dcb.update_press_recognizer_offset = updateRec;
+#endif
+  [_reconciler setZoomTransitionCallbacks:std::move(zcb)];
+  [_reconciler setDockedSheetCallbacks:std::move(dcb)];
+}
+
+- (void)_handleDockedSheetOsDismissForNodeId:(uint32_t)nodeId docked:(BOOL)docked {
+  if (_tornDown || nodeId == 0u) return;
+  if (_reconciling) {
+    [self _deferToNextTurn:^(NvAppleComponentHost *host) {
+      [host _handleDockedSheetOsDismissForNodeId:nodeId docked:docked];
+    }];
+    return;
+  }
+  if (!docked) {
+    // Non-docked OS sheet dismissal follows the single close-request path ([INV:close-request-single-path]).
+    [self _handleZoomTransitionOsDismissForNodeId:nodeId];
+    return;
+  }
+  _pressCloses.clear();
+  if (_pressCloses.push_custom(_surfaceId, nodeId, nv::host::EventFactory::now_us(), "dock", {},
+                               NV_EVENT_FLAG_NO_BUBBLE)) {
+    [self _dispatchBatch:_pressCloses.batch()];
+  }
+}
+
 - (BOOL)forwardKey:(NSString *)key
               code:(nullable NSString *)code
            keyCode:(uint32_t)keyCode
@@ -433,7 +491,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   _topLayerPressMonitor = nil; _topLayerTabMonitor = nil; _trackpadResignObserver = nil;
   [self _cancelTrackpadGestures];
 #else
-  [_topLayerPressRecognizer.view removeGestureRecognizer:_topLayerPressRecognizer];
+  if (_topLayerPressRecognizer != nil) nv_apple_remove_top_layer_press(_topLayerPressRecognizer);
   _topLayerPressRecognizer = nil;
 #endif
   _modalFocus.clear();
@@ -442,6 +500,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   _mouseButtonsMask = 0u;
   _trackpadActive = 0u;
   _rawPointerHandledRelease = NO;
+  _pendingPointerCancels.clear();
   _suppressPopoverClickUp = NO;
   ++_rawReleaseGen;
 }

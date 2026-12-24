@@ -10,17 +10,23 @@ use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
 pub use crate::classes::effects::{
-    AnimationPreset, Corner, CornerCurveKind, CursorValue, EasingKind, FontFamilyKind,
-    FontSizeValue, LineHeightValue, OverflowKind, OverscrollKind, RadiusValue, ScrollSnapAlign,
-    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, ShadowKind,
-    StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind, TouchActionKind,
-    TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind, VisibilityKind,
-    TextOverflowValue, WhiteSpaceKind, WordBreakKind,
+    AnimationPreset, BorderSide, BorderStyleKind, Corner, CornerCurveKind, CursorValue, EasingKind,
+    FontFamilyKind, FontSizeValue, LineHeightValue, OverflowKind, OverscrollKind, RadiusValue,
+    RoundedSideTarget, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
+    ShadowKind, StrokeWidth, TextAlignKind, TextDecorationKind, TextDecorationStyleKind,
+    TextOverflowValue, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
+    TransitionPreset, UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
 };
+pub use crate::classes::gradient::{
+    BgConicSpec, ConicGradientStopSpec, GradientStopDecl, GradientStopSlot,
+};
+pub use crate::classes::mask::{MaskEdge, MaskStopBound, MaskStopValue};
+pub use nativeview_tables::tables::{BlendMode as BlendModeKind, MaskMode as MaskModeKind};
 pub use crate::classes::types::{
     AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
-    FlexShorthand, FlexWrapKind, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
-    NamedSizeToken, PositionKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue, ZIndexValue,
+    FlexShorthand, FlexWrapKind, GridAutoFlowKind, GridAutoTrack, GridLineValue, GridSpan,
+    GridTemplate, InsetEdge, JustifyContentKind, NamedSizeToken, PositionKind, SizeProperty,
+    SizeValue, SpacingEdge, SpacingValue, ZIndexValue,
 };
 
 /// Canonical AST node for a single parsed Tailwind CSS v4 / Uniwind utility class.
@@ -28,6 +34,8 @@ pub use crate::classes::types::{
 pub enum UtilityDecl {
     /// Group ancestor marker (`group` or `group/<name>`).
     Group(Option<String>),
+    /// Preceding-sibling peer marker (`peer` or `peer/<name>`).
+    Peer(Option<String>),
     /// Container query host (`@container`, `@container/<name>`, `@container-size`, `@container-size/<name>`).
     Container {
         /// Container query mode.
@@ -77,6 +85,12 @@ pub enum UtilityDecl {
     GridCols(GridTemplate),
     /// Grid row template (`grid-rows-*`).
     GridRows(GridTemplate),
+    /// Grid auto-column sizing (`auto-cols-*`).
+    GridAutoCols(GridAutoTrack),
+    /// Grid auto-row sizing (`auto-rows-*`).
+    GridAutoRows(GridAutoTrack),
+    /// Grid auto-placement flow (`grid-flow-*`).
+    GridAutoFlow(GridAutoFlowKind),
     /// Grid column span (`col-span-*`).
     ColSpan(GridSpan),
     /// Grid row span (`row-span-*`).
@@ -114,24 +128,80 @@ pub enum UtilityDecl {
     },
     /// Background color (`bg-*`).
     BgColor(ColorSpec),
+    /// Conic background gradient (`bg-conic`, `bg-conic-<deg>`, `bg-conic/increasing`, `bg-conic-[...]`).
+    BgConic(BgConicSpec),
+    /// Gradient color stop or position (`from-*`, `via-*`, `to-*`).
+    GradientStop {
+        /// Target gradient stop slot (`From`, `Via`, `To`).
+        slot: GradientStopSlot,
+        /// Stop color or normalized position.
+        value: GradientStopDecl,
+    },
     /// Text foreground color (`text-*`).
     TextColor(ColorSpec),
     /// Border color (`border-*`).
     BorderColor(ColorSpec),
+    /// Border stroke style (`border-solid`, `border-dashed`, `border-dotted`, `border-double`, `border-none`).
+    BorderStyle(BorderStyleKind),
+    /// Per-side or axis border width (`border-{t,r,b,l,x,y,s,e}`, `border-{t,r,b,l,x,y,s,e}-2`, ...).
+    SideBorderWidth {
+        /// Target side or axis.
+        side: BorderSide,
+        /// Border stroke width.
+        width: StrokeWidth,
+    },
+    /// Per-side or axis border color (`border-{t,r,b,l,x,y,s,e}-<color>`).
+    SideBorderColor {
+        /// Target side or axis.
+        side: BorderSide,
+        /// Border color specification.
+        color: ColorSpec,
+    },
+    /// Per-side or axis border style (`border-{t,r,b,l,x,y,s,e}-{solid,dashed,dotted,double,none}`).
+    SideBorderStyle {
+        /// Target side or axis.
+        side: BorderSide,
+        /// Border stroke style.
+        style: BorderStyleKind,
+    },
     /// Outline color (`outline-*`).
     OutlineColor(ColorSpec),
+    /// Outline stroke style (`outline-solid`, `outline-dashed`, `outline-dotted`, `outline-double`).
+    OutlineStyle(BorderStyleKind),
     /// Ring color (`ring-*`).
     RingColor(ColorSpec),
     /// Ring offset color (`ring-offset-<color>`).
     RingOffsetColor(ColorSpec),
+    /// Ring inset polarity (`ring-inset`).
+    RingInset,
     /// Border width (`border`, `border-0`, `border-2`, `border-4`, `border-hairline`, `border-[Npx]`).
     BorderWidth(StrokeWidth),
+    /// Child divider width (`divide-x`, `divide-y`, `divide-x-2`, `divide-y-[3px]`).
+    DivideWidth {
+        /// Axis (`Axis2D::X` or `Axis2D::Y`).
+        axis: Axis2D,
+        /// Divider stroke width.
+        width: StrokeWidth,
+    },
+    /// Reverses which edge receives the child divider (`divide-x-reverse`, `divide-y-reverse`).
+    DivideReverse(Axis2D),
+    /// Child divider color (`divide-<color>`).
+    DivideColor(ColorSpec),
+    /// Child divider stroke style (`divide-solid`, `divide-dashed`, `divide-dotted`, `divide-double`, `divide-none`).
+    DivideStyle(BorderStyleKind),
     /// Corner radius (`rounded`, `rounded-none`, `rounded-xs`..`rounded-full`, `rounded-[Npx]`).
     BorderRadius(RadiusValue),
     /// Per-corner border radius (`rounded-tl-*`, `rounded-tr-*`, `rounded-br-*`, `rounded-bl-*`).
     CornerBorderRadius {
         /// Target corner (`TopLeft`, `TopRight`, `BottomRight`, `BottomLeft`).
         corner: Corner,
+        /// Corner radius value.
+        value: RadiusValue,
+    },
+    /// Per-edge or logical corner border radius (`rounded-{t,r,b,l,s,e,ss,se,ee,es}-*`).
+    SideBorderRadius {
+        /// Target side or logical corner.
+        target: RoundedSideTarget,
         /// Corner radius value.
         value: RadiusValue,
     },
@@ -175,6 +245,9 @@ pub enum UtilityDecl {
     TextAlign(TextAlignKind),
     /// Text decoration (`underline`, `line-through`, `no-underline`).
     TextDecoration(TextDecorationKind),
+    /// Text decoration stroke style (`decoration-solid`, `decoration-double`, `decoration-dotted`,
+    /// `decoration-dashed`, `decoration-wavy`).
+    TextDecorationStyle(TextDecorationStyleKind),
     /// Text case transformation (`uppercase`, `lowercase`, `capitalize`, `normal-case`).
     TextTransform(TextTransformKind),
     /// List marker counter style (`list-none`, `list-disc`, `list-decimal`, `list-[upper-roman]`).
@@ -268,6 +341,10 @@ pub enum UtilityDecl {
     RotateX(f32),
     /// 3D Y-axis rotation in degrees (`rotate-y-*`, `-rotate-y-*`).
     RotateY(f32),
+    /// 2D horizontal shear in degrees (`skew-x-*`, `-skew-x-*`, `skew-x-[15deg]`).
+    SkewX(f32),
+    /// 2D vertical shear in degrees (`skew-y-*`, `-skew-y-*`, `skew-y-[15deg]`).
+    SkewY(f32),
     /// 2D translation (`translate-x-*`, `translate-y-*`, `-translate-x-*`, `-translate-y-*`).
     Translate {
         /// Axis (`Axis2D::X` or `Axis2D::Y`).
@@ -298,6 +375,41 @@ pub enum UtilityDecl {
     TransformOrigin(TransformOrigin),
     /// Stacking context isolation (`isolate` = `true`, `isolation-auto` = `false`).
     Isolate(bool),
+    /// CSS `mix-blend-mode` compositing mode (`mix-blend-*`).
+    MixBlendMode(BlendModeKind),
+    /// Clears `mask-image` (`mask-none`).
+    MaskNone,
+    /// Sets `mask-mode` (`mask-alpha`, `mask-luminance`).
+    MaskMode(MaskModeKind),
+    /// Linear mask gradient angle in degrees (`mask-linear-<deg>`, `-mask-linear-<deg>`).
+    MaskLinearAngle(f32),
+    /// Radial mask gradient (`mask-radial`, `mask-radial-[<rx>_<ry>]`).
+    MaskRadial {
+        /// Normalized horizontal radius relative to half-width.
+        rx: f32,
+        /// Normalized vertical radius relative to half-height.
+        ry: f32,
+    },
+    /// Radial mask center (`mask-radial-at-*`).
+    MaskRadialAt {
+        /// Normalized horizontal center (`0.5` = center).
+        cx: f32,
+        /// Normalized vertical center (`0.5` = center).
+        cy: f32,
+    },
+    /// Conic mask gradient start angle in degrees (`mask-conic`, `mask-conic-<deg>`).
+    MaskConicAngle(f32),
+    /// Directional or gradient mask stop (`mask-{t,b,l,r,x,y,linear,radial,conic}-{from,to}-*`).
+    MaskEdgeStop {
+        /// Target edge or gradient kind.
+        edge: MaskEdge,
+        /// `From` or `To` bound.
+        bound: MaskStopBound,
+        /// Stop position or color.
+        value: MaskStopValue,
+    },
+    /// Validated external/asset mask URI (`mask-[url(...)]`).
+    MaskUrl(String),
     /// Visibility (`visible`, `invisible`, `collapse`).
     Visibility(VisibilityKind),
     /// Transition property set (`transition`, `transition-colors`, `transition-none`, ...).
@@ -319,6 +431,12 @@ pub(crate) fn parse_utility(raw: &str, span: ByteSpan) -> Result<UtilityDecl, St
         return Err(StyleSyntaxError::new(span, "missing utility class name"));
     }
     if let Some(decl) = crate::classes::filter::try_parse_filter(raw, span)? {
+        return Ok(decl);
+    }
+    if let Some(decl) = crate::classes::mask::try_parse_blend_or_mask(raw, span)? {
+        return Ok(decl);
+    }
+    if let Some(decl) = crate::classes::gradient::try_parse_gradient(raw, span)? {
         return Ok(decl);
     }
     if let Some(decl) = try_parse_layout(raw, span)? {

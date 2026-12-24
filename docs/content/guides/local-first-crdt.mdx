@@ -38,6 +38,7 @@ Application state (`WorkspaceState` `NV_STUDIO_STATE`, `SignalArchive` `NV_SIG1`
 | **Counters** | `GCounter`, `PnCounter` | Per-peer monotonic increment/decrement vectors (reactions, unread counts, votes) |
 | **Observed-Remove Set** | `OrSet<T>` | Add-wins sets supporting concurrent add + remove without resurrection bugs (tags, labels, members) |
 | **Replicated Growable Array** | `RgaList<T>` | Ordered sequences with causal insertion and tombstoning (collaborative doc blocks, checklists, kanban order) |
+| **Collaborative Text** | `TextSeq` | Text that merges by character, with overlapping formatting marks, stable anchors, and undo of one's own edits |
 
 ### Interactive Multi-Peer CRDT Simulator
 
@@ -56,7 +57,11 @@ magic("NV_CRDT": 8B) | version(u16=2) | sender(u64)
   | checksum(u64 XXH64 over all preceding bytes)
 ```
 
-Supported record tags: `1 = LwwSet`, `2 = GCounterSet`, `3 = PnCounterSet`, `4 = OrSetAddU64`, `5 = OrSetRemove`, `6 = RgaInsert`, `7 = RgaDelete`, `8 = OrSetAddStr`.
+Supported record tags: `1 = LwwSet`, `2 = GCounterSet`, `3 = PnCounterSet`, `4 = OrSetAddU64`, `5 = OrSetRemove`, `6 = RgaInsert`, `7 = RgaDelete`, `8 = OrSetAddStr`, `9 = Text` (insert, delete, or mark), `10 = Skipped` (operations the sender does not pass on).
+
+<LangOnly lang="rust">
+
+Create a peer, update CRDT primitives, and encode a checksummed `NvCrdtDelta` packet directly with `nativeview-crdt`:
 
 ```rust title="Creating a peer, mutating CRDTs, and encoding an NvCrdtDelta packet" highlight="4-15"
 use nativeview_crdt::{
@@ -95,5 +100,132 @@ let delta = NvCrdtDelta::new(
 let wire_bytes = delta.encode().unwrap();
 let decoded = NvCrdtDelta::decode(&wire_bytes).unwrap();
 ```
+
+</LangOnly>
+
+## Sync Rooms & CRDTs Across Languages
+
+`nativeview-sync` exposes this CRDT room engine (Last-Write-Wins registers, ordered RGA lists, PN-Counters, ephemeral presence, and push change events) through `SyncClient` across all 6 SDK languages. See the [Sync module](/modules/sync) and [Sync Getting Started](/modules/sync/getting-started) for installation and transport loading.
+
+<LangTabs>
+
+```rust title="Rust (nativeview-sync)"
+use nativeview_sync::{
+    MemorySyncHub, PeerId, RoomConfig, RoomId, StateKey, SyncClient, SyncKey,
+};
+
+const TITLE: SyncKey<String> = SyncKey::of("doc.title");
+const VOTES: StateKey = StateKey::of("votes");
+
+let room_id = RoomId::of("design-review");
+let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
+
+let alice = hub.add_client(SyncClient::new(room_id, PeerId::new(1)));
+let bob = hub.add_client(SyncClient::new(room_id, PeerId::new(2)));
+hub.pump_until_idle(1_000, 8).unwrap();
+
+hub.client_mut(alice)
+    .unwrap()
+    .set_lww(TITLE.state_key(), &"Launch Plan".to_owned(), 1_010)
+    .unwrap();
+hub.client_mut(alice).unwrap().pn_increment(VOTES, 3).unwrap();
+hub.pump_until_idle(1_020, 8).unwrap();
+
+assert_eq!(hub.client(bob).unwrap().doc().read_lww_str(TITLE.state_key()), Some("Launch Plan"));
+assert_eq!(hub.client(bob).unwrap().doc().read_pn_counter(VOTES), Some(3));
+```
+
+```swift title="Swift (NativeViewSyncDirect)"
+import NativeViewSyncDirect
+
+let sync = SyncClient()
+let room = try sync.createRoom(roomName: "design-review", peerId: 1)
+
+_ = try sync.setLww(room: room, key: "doc.title", value: .text("Launch Plan"), nowMs: 1_000)
+let title = try sync.getLww(room: room, key: "doc.title")
+precondition(title == .text("Launch Plan"))
+
+_ = try sync.counterIncrement(room: room, key: "votes", delta: 3)
+let votes = try sync.counterValue(room: room, key: "votes")
+precondition(votes == 3)
+```
+
+```kotlin title="Kotlin (io.github.nativeview.hybrid.SyncClient)"
+import io.github.nativeview.hybrid.SyncClient
+import io.github.nativeview.hybrid.SyncValue
+
+SyncClient().use { sync ->
+    sync.createRoom("design-review", 1L).use { room ->
+        sync.setLww(room, "doc.title", SyncValue.Text("Launch Plan"), 1_000L)
+        val title = sync.getLww(room, "doc.title")
+        check(title == SyncValue.Text("Launch Plan"))
+
+        sync.counterIncrement(room, "votes", 3L)
+        check(sync.counterValue(room, "votes") == 3L)
+    }
+}
+```
+
+```dart title="Dart (package:nativeview_sync_dart/ffi.dart)"
+import 'package:nativeview_sync_dart/ffi.dart';
+
+final sync = SyncClient();
+final room = sync.createRoom('design-review', 1);
+try {
+  sync.setLww(room, 'doc.title', const SyncValueText('Launch Plan'), 1000);
+  final title = sync.getLww(room, 'doc.title');
+  if (title != const SyncValueText('Launch Plan')) {
+    throw StateError('expected Launch Plan');
+  }
+
+  sync.counterIncrement(room, 'votes', 3);
+  if (sync.counterValue(room, 'votes') != 3) {
+    throw StateError('expected 3 votes');
+  }
+} finally {
+  room.close();
+}
+```
+
+```cpp title="C++20 (<nv/sync/SyncHybridSpec.generated.hpp>)"
+#include <nv/sync/SyncHybridSpec.generated.hpp>
+
+nv::hybrid::SyncClient sync;
+auto room = sync.create_room("design-review", 1u).value();
+
+(void)sync.set_lww(room, "doc.title", nv::hybrid::SyncValue{nv::hybrid::SyncValue::Text{"Launch Plan"}}, 1000u).value();
+auto title = sync.get_lww(room, "doc.title").value();
+if (!title.has_value() || *title != nv::hybrid::SyncValue{nv::hybrid::SyncValue::Text{"Launch Plan"}}) {
+  return 1;
+}
+
+(void)sync.counter_increment(room, "votes", 3u).value();
+if (sync.counter_value(room, "votes").value() != 3) {
+  return 1;
+}
+```
+
+```typescript title="TypeScript (@nativeview/sync)"
+import { SyncClient } from '@nativeview/sync';
+
+const sync = new SyncClient();
+const room = sync.createRoom('design-review', 1n);
+try {
+  sync.setLww(room, 'doc.title', { tag: 'Text', value: 'Launch Plan' }, 1_000n);
+  const title = sync.getLww(room, 'doc.title');
+  if (!title || title.tag !== 'Text' || title.value !== 'Launch Plan') {
+    throw new Error('expected Launch Plan');
+  }
+
+  sync.counterIncrement(room, 'votes', 3n);
+  if (sync.counterValue(room, 'votes') !== 3n) {
+    throw new Error('expected 3 votes');
+  }
+} finally {
+  room.close();
+}
+```
+
+</LangTabs>
 
 In `examples/studio-workspace`, collaborative room state and 30 Hz remote presence cursors run on `nativeview-sync`, `nativeview-sync-view`, `nativeview-sync-web`, and `examples/studio-workspace/server` (`nativeview-sync-server`) across Browser WASM (WSS/WebTransport), Native Rust QUIC (`WireSyncTransport`), and 0-JS HTTP/2 Declarative Shadow DOM peers alongside crash-atomic `StateFile` persistence.

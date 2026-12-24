@@ -192,7 +192,10 @@ pub(crate) fn paint_text_input(
         ensure_min_contrast(raw_fg, cell_bg, 4.5)
     };
     let base_attrs = CellAttrs::NONE;
-    let placeholder_fg = muted_fg;
+    let (placeholder_fg, placeholder_attrs) = match ti.placeholder_color() {
+        Some(c) if c.a() > 0 => (ColorRgba::rgb(c.r(), c.g(), c.b()), CellAttrs::NONE),
+        _ => (muted_fg, CellAttrs::DIM),
+    };
 
     let caret_byte = clamp_grapheme_boundary(committed, focus.caret_byte_index);
     let selection = if is_focused && preedit.is_none() {
@@ -221,7 +224,7 @@ pub(crate) fn paint_text_input(
                     inner.y,
                     placeholder,
                     placeholder_fg,
-                    CellAttrs::DIM,
+                    placeholder_attrs,
                 );
             });
         }

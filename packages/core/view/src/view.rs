@@ -1,19 +1,201 @@
 //! Core [`View`] trait, type-erased [`AnyView`], remountable [`ChildrenFn`], and
 //! [`AnchoredView<V>`] hot-patch anchor capture.
 
+use core::marker::PhantomData;
 use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_reactive::{throw_error, Callback, CapturedError};
 
 use crate::context::{ChildTarget, MountCx};
-use crate::node::Text;
+use crate::node::{Text, TextView};
+use crate::prop::IntoTextProp;
 
 /// A mountable UI description emitting zero or more `NodeStore` nodes or dynamic regions into
 /// `target`.
 pub trait View: Sized {
+    /// Compile-time staticity guarantee: `true` only when this view (and its entire subtree)
+    /// produces purely static markup with zero event handlers, reactive closures, signals,
+    /// or dynamic control-flow regions.
+    ///
+    /// Defaults to `false` for safety; pure static leaf views (`()`, `&'static str`, `String`,
+    /// `Cow<'static, str>`) set it to `true`, and `view!` / `#[component]` propagate it
+    /// automatically as the conjunction of all children, props, and modifiers.
+    const IS_STATIC: bool = false;
+
     /// Mounts this view into `target` using `cx`.
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>);
+}
+
+/// Zero-sized compile-time staticity witness used by `view!` and `#[component]` to propagate
+/// [`View::IS_STATIC`] through monomorphization-firewall views (`Node`, `LeafNode`, `TextView`,
+/// `AnyView`) on stable Rust without `generic_const_exprs`.
+pub trait StaticWitness {
+    /// `true` iff every constituent expression witnessed by this type is statically pure.
+    const IS_STATIC: bool;
+}
+
+/// Witness proving a view or expression is statically pure (`true`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StaticTrue;
+
+impl StaticWitness for StaticTrue {
+    const IS_STATIC: bool = true;
+}
+
+/// Witness marking a view or expression as dynamic / non-static (`false`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StaticFalse;
+
+impl StaticWitness for StaticFalse {
+    const IS_STATIC: bool = false;
+}
+
+/// Conjunction witness evaluating to `A::IS_STATIC && B::IS_STATIC`.
+pub struct StaticAnd<A, B>(PhantomData<fn() -> (A, B)>);
+
+impl<A: StaticWitness, B: StaticWitness> StaticWitness for StaticAnd<A, B> {
+    const IS_STATIC: bool = A::IS_STATIC && B::IS_STATIC;
+}
+
+/// Witness lifting any [`View`]'s compile-time [`View::IS_STATIC`] flag.
+pub struct ViewWitness<V>(PhantomData<fn() -> V>);
+
+impl<V: View> StaticWitness for ViewWitness<V> {
+    const IS_STATIC: bool = V::IS_STATIC;
+}
+
+/// Witness lifting an [`IntoTextProp<M>`]'s compile-time [`IntoTextProp::IS_STATIC`] flag.
+pub struct TextPropWitness<M, T>(PhantomData<fn() -> (M, T)>);
+
+impl<M, T: IntoTextProp<M>> StaticWitness for TextPropWitness<M, T> {
+    const IS_STATIC: bool = T::IS_STATIC;
+}
+
+/// Zero-cost transparent wrapper attaching a compile-time [`StaticWitness`] to any [`View`]
+/// (`size_of::<WithStatic<V, W>>() == size_of::<V>()`).
+#[repr(transparent)]
+pub struct WithStatic<V, W> {
+    /// Wrapped inner view.
+    pub inner: V,
+    _witness: PhantomData<fn() -> W>,
+}
+
+impl<V, W> WithStatic<V, W> {
+    /// Wraps `inner` with compile-time staticity witness `W`.
+    #[inline]
+    pub const fn new(inner: V) -> Self {
+        Self {
+            inner,
+            _witness: PhantomData,
+        }
+    }
+
+    /// Unwraps and returns the inner view.
+    #[inline]
+    pub fn into_inner(self) -> V {
+        self.inner
+    }
+}
+
+impl<V: View, W: StaticWitness> View for WithStatic<V, W> {
+    const IS_STATIC: bool = W::IS_STATIC;
+
+    #[inline]
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        self.inner.mount(cx, target);
+    }
+}
+
+/// Tags `inner` with compile-time staticity witness `_w` (zero runtime cost).
+#[doc(hidden)]
+#[inline]
+pub fn tag_static<V: View, W: StaticWitness>(inner: V, _w: W) -> WithStatic<V, W> {
+    WithStatic::new(inner)
+}
+
+/// Captures a [`ViewWitness<V>`] from a reference to `v` without moving it.
+#[doc(hidden)]
+#[inline]
+pub const fn view_witness<V: View>(_: &V) -> ViewWitness<V> {
+    ViewWitness(PhantomData)
+}
+
+/// Combines two [`StaticWitness`]es into their compile-time conjunction [`StaticAnd<A, B>`].
+#[doc(hidden)]
+#[inline]
+pub fn and_witness<A: StaticWitness, B: StaticWitness>(_: A, _: B) -> StaticAnd<A, B> {
+    StaticAnd(PhantomData)
+}
+
+/// Builds a [`TextView`] alongside its [`TextPropWitness<M, T>`] for `view!` staticity inference.
+#[doc(hidden)]
+#[inline]
+pub fn text_with_witness<M, T: IntoTextProp<M>>(content: T) -> (TextView, TextPropWitness<M, T>) {
+    (Text(content), TextPropWitness(PhantomData))
+}
+
+/// Extracts the [`View`] return type from a `#[component]` render function item (0–16 args) so
+/// `impl View for Component` computes `const IS_STATIC` from its `-> impl View` body automatically.
+#[doc(hidden)]
+pub trait FnViewReturn<Args> {
+    /// Concrete return type of the render function.
+    type Ret: View;
+}
+
+macro_rules! impl_fn_view_return {
+    ($($A:ident),*) => {
+        impl<$($A,)* R: View, F: FnOnce($($A,)*) -> R> FnViewReturn<($($A,)*)> for F {
+            type Ret = R;
+        }
+    };
+}
+
+impl_fn_view_return!();
+impl_fn_view_return!(A0);
+impl_fn_view_return!(A0, A1);
+impl_fn_view_return!(A0, A1, A2);
+impl_fn_view_return!(A0, A1, A2, A3);
+impl_fn_view_return!(A0, A1, A2, A3, A4);
+impl_fn_view_return!(A0, A1, A2, A3, A4, A5);
+impl_fn_view_return!(A0, A1, A2, A3, A4, A5, A6);
+impl_fn_view_return!(A0, A1, A2, A3, A4, A5, A6, A7);
+impl_fn_view_return!(A0, A1, A2, A3, A4, A5, A6, A7, A8);
+impl_fn_view_return!(A0, A1, A2, A3, A4, A5, A6, A7, A8, A9);
+impl_fn_view_return!(A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10);
+impl_fn_view_return!(A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11);
+impl_fn_view_return!(A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12);
+impl_fn_view_return!(A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13);
+impl_fn_view_return!(A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14);
+impl_fn_view_return!(A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15);
+
+/// Evaluates `<F::Ret as View>::IS_STATIC` at compile time from a `#[component]` render fn item.
+#[doc(hidden)]
+#[inline]
+pub const fn fn_view_is_static<Args, F: FnViewReturn<Args>>(_: &F) -> bool {
+    <F::Ret as View>::IS_STATIC
+}
+
+/// Zero-overhead direct-mount [`View`] closure emitted by `view!`.
+///
+/// Mounts children directly into `MountCx` / `ChildTarget` without allocating intermediate
+/// `Node`, `SmallVec<[AnyView; 4]>`, `Vec<AnyView>`, or per-child `AnyView` boxes.
+pub struct ViewFn<F>(pub F);
+
+impl<F: FnOnce(&mut MountCx<'_>, &mut ChildTarget<'_>)> ViewFn<F> {
+    /// Constructs a [`ViewFn`] with higher-ranked `(&mut MountCx<'_>, &mut ChildTarget<'_>)`
+    /// closure signature inference.
+    #[inline]
+    pub const fn new(f: F) -> Self {
+        Self(f)
+    }
+}
+
+impl<F: FnOnce(&mut MountCx<'_>, &mut ChildTarget<'_>)> View for ViewFn<F> {
+    #[inline]
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        (self.0)(cx, target);
+    }
 }
 
 type MountViewFn = Box<dyn FnOnce(&mut MountCx<'_>, &mut ChildTarget<'_>)>;
@@ -138,7 +320,7 @@ impl From<Callback<(), AnyView>> for ChildrenFn {
     #[inline]
     fn from(cb: Callback<(), AnyView>) -> Self {
         Self {
-            render: Rc::new(move || cb.try_call(()).unwrap_or_else(AnyView::empty)),
+            render: Rc::new(move || cb.try_render(()).unwrap_or_else(AnyView::empty)),
         }
     }
 }
@@ -166,6 +348,8 @@ impl<F> LazyChildren<F> {
 }
 
 impl<V: View + 'static, F: FnOnce() -> V + 'static> View for LazyChildren<F> {
+    const IS_STATIC: bool = V::IS_STATIC;
+
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         (self.0)().mount(cx, target);
@@ -245,6 +429,8 @@ impl<V> AnchoredView<V> {
 }
 
 impl<V: View> View for AnchoredView<V> {
+    const IS_STATIC: bool = V::IS_STATIC;
+
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         #[cfg(feature = "hot-reload")]
@@ -270,11 +456,15 @@ impl<V: View> View for AnchoredView<V> {
 // ===========================================================================
 
 impl View for () {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn mount(self, _cx: &mut MountCx<'_>, _target: &mut ChildTarget<'_>) {}
 }
 
 impl View for &'static str {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         Text(self).mount(cx, target);
@@ -282,6 +472,8 @@ impl View for &'static str {
 }
 
 impl View for String {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         Text(self).mount(cx, target);
@@ -289,6 +481,8 @@ impl View for String {
 }
 
 impl View for Cow<'static, str> {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         Text(self).mount(cx, target);
@@ -296,6 +490,8 @@ impl View for Cow<'static, str> {
 }
 
 impl<V: View> View for Option<V> {
+    const IS_STATIC: bool = V::IS_STATIC;
+
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         if let Some(v) = self {
@@ -305,6 +501,8 @@ impl<V: View> View for Option<V> {
 }
 
 impl<V: View, E: Into<CapturedError>> View for Result<V, E> {
+    const IS_STATIC: bool = V::IS_STATIC;
+
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         match self {
@@ -315,6 +513,8 @@ impl<V: View, E: Into<CapturedError>> View for Result<V, E> {
 }
 
 impl<V: View> View for Vec<V> {
+    const IS_STATIC: bool = V::IS_STATIC;
+
     #[inline]
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         for item in self {
@@ -329,6 +529,8 @@ impl<V: View> View for Vec<V> {
 macro_rules! impl_view_tuple {
     ($(($idx:tt, $T:ident)),+ $(,)?) => {
         impl<$($T: View),+> View for ($($T,)+) {
+            const IS_STATIC: bool = $($T::IS_STATIC)&&+;
+
             fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
                 $(
                     if cx.scope_is_faulted() {

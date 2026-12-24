@@ -24,8 +24,8 @@ fn base_typeface_cache_loads_face_once_with_exact_bytes_across_three_weights() {
         return;
     }
 
-    let mut runs = crate::text::SkiaShapedRuns::default();
-    assert!(engine.shape_for_skia_runs(
+    let mut runs = crate::text::ShapedRuns::default();
+    assert!(engine.shape_runs(
         "Typeface bytes probe",
         16.0,
         400,
@@ -76,7 +76,7 @@ fn failed_typeface_load_caches_failure_once_and_falls_back_to_bitmap_text() {
     // Inject typeface-load failure while HarfBuzz shaping succeeds: draw 100 DISTINCT strings
     // sharing the failed face (every string misses `text_blobs`, hitting `TypefaceBacking::Failed`)
     // and assert the face load is attempted ONCE across all 100 strings while bitmap fallback paints.
-    engine.fail_face_load.store(true, Ordering::Relaxed);
+    engine.set_fail_face_load(true);
     for idx in 0..100u32 {
         let dl = DisplayList {
             ops: vec![PaintOp::DrawText {
@@ -98,7 +98,7 @@ fn failed_typeface_load_caches_failure_once_and_falls_back_to_bitmap_text() {
             .expect("failed font frame must not panic");
     }
     assert_eq!(
-        engine.face_load_calls.load(Ordering::Relaxed),
+        engine.face_load_calls(),
         1,
         "TypefaceBacking::Failed must prevent retries across 100 distinct strings"
     );
@@ -111,7 +111,7 @@ fn failed_typeface_load_caches_failure_once_and_falls_back_to_bitmap_text() {
     );
 
     // Clearing caches after recovery restores cached HarfBuzz TextBlob rendering cleanly.
-    engine.fail_face_load.store(false, Ordering::Relaxed);
+    engine.set_fail_face_load(false);
     surface.renderer().clear_caches();
     let recovered = surface
         .renderer()
@@ -194,7 +194,7 @@ fn small_typeface_byte_cap_still_caches_failed_typeface_once() {
     let mut surface = CpuSkiaSurface::with_text_engine(220, 60, 1.0, Arc::clone(&engine)).unwrap();
     // Cap strictly below `FAILED_TYPEFACE_BYTES` (64): clamped charge must still admit the failure.
     surface.renderer().set_base_typefaces_byte_cap_for_test(16);
-    engine.fail_face_load.store(true, Ordering::Relaxed);
+    engine.set_fail_face_load(true);
     for idx in 0..20u32 {
         let dl = DisplayList {
             ops: vec![PaintOp::DrawText {
@@ -211,7 +211,7 @@ fn small_typeface_byte_cap_still_caches_failed_typeface_once() {
             .expect("small-cap failed font frame");
     }
     assert_eq!(
-        engine.face_load_calls.load(Ordering::Relaxed),
+        engine.face_load_calls(),
         1,
         "failed typeface must be cached even when byte cap < FAILED_TYPEFACE_BYTES"
     );

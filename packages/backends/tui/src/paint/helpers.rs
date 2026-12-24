@@ -5,7 +5,7 @@ use nativeview_compositor::{PluginPaintPhase, SceneParagraph};
 use nativeview_engine::{InteractionTracker, LayoutRect};
 use nativeview_store::NodeStore;
 use nativeview_tables::paint::BackgroundFill;
-use nativeview_tables::tables::{FontStyle, TextDecoration};
+use nativeview_tables::tables::{FontStyle, TextDecoration, TextDecorationStyle};
 use nativeview_tables::InteractionState;
 
 use crate::cell::{CellAttrs, CellGrid};
@@ -113,6 +113,89 @@ pub(super) fn first_fill_color(fill: &BackgroundFill) -> Option<ColorRgba> {
         BackgroundFill::WideSolid(w) => Some(w.to_srgb_gamut_mapped()),
         BackgroundFill::Linear(g) => g.stops.first().map(|s| s.color),
         BackgroundFill::Radial(g) => g.stops.first().map(|s| s.color),
+        BackgroundFill::Conic(g) => g.stops.first().map(|s| s.color),
+    }
+}
+
+/// Snaps a clip rect, insetting by 1 cell when it matches the owning 4-sided box border at
+/// the current clip depth so scrolled/clipped children never overwrite the border frame.
+/// Returns `(snapped_clip, border_inset_top_world)` where `border_inset_top_world` is
+/// `Some(world.y)` only when the top edge was inflated inward to protect the border row.
+pub(super) fn snap_clip_rect(
+    metrics: CellMetrics,
+    active_border: Option<(LayoutRect, (i32, i32, i32, i32))>,
+    world: LayoutRect,
+) -> (CellRect, Option<f32>) {
+    let mut snapped = metrics.snap_rect(world);
+    let orig_y = snapped.y;
+    let mut border_inset_top_world = None;
+    if let Some((b_world, (bx0, by0, bx1, by1))) = active_border {
+        let tol = 2.0;
+        let owns_box = (world.x - b_world.x).abs() <= tol
+            && (world.y - b_world.y).abs() <= tol
+            && ((world.x + world.width) - (b_world.x + b_world.width)).abs() <= tol
+            && ((world.y + world.height) - (b_world.y + b_world.height)).abs() <= tol;
+        if owns_box {
+            let ix0 = (bx0 + 1).max(0) as u16;
+            let iy0 = (by0 + 1).max(0) as u16;
+            let ix1 = (bx1 - 1).max(0) as u16;
+            let iy1 = (by1 - 1).max(0) as u16;
+            let inner = CellRect::new(ix0, iy0, ix1.saturating_sub(ix0), iy1.saturating_sub(iy0));
+            snapped = snapped.intersect(inner);
+            if snapped.y > orig_y {
+                border_inset_top_world = Some(world.y);
+            }
+        }
+    }
+    (snapped, border_inset_top_world)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fill_cell_rect(
+    grid: &mut CellGrid,
+    metrics: CellMetrics,
+    rounded_clips: &[Option<(LayoutRect, f32)>],
+    rect: LayoutRect,
+    radius: f32,
+    effective: ColorRgba,
+    sx: i32,
+    sy: i32,
+    ex: i32,
+    ey: i32,
+) {
+    let self_rounded = clamp_rounded_clip(rect, radius, metrics);
+    let has_rounded = !rounded_clips.is_empty() || self_rounded.is_some();
+    let solid = TermColor::from_rgba(effective);
+
+    if effective.a == 255 && !has_rounded {
+        for cy in sy..ey {
+            let uy = cy as u16;
+            for cx in sx..ex {
+                grid.fill_cell_bg(cx as u16, uy, solid);
+            }
+        }
+        return;
+    }
+
+    for cy in sy..ey {
+        let uy = cy as u16;
+        for cx in sx..ex {
+            let ux = cx as u16;
+            if has_rounded
+                && ((!rounded_clips.is_empty()
+                    && is_cell_clipped_by_rounded(ux, uy, metrics, rounded_clips))
+                    || (self_rounded.is_some()
+                        && is_cell_clipped_by_rounded(ux, uy, metrics, &[self_rounded])))
+            {
+                continue;
+            }
+            let term = if effective.a == 255 {
+                solid
+            } else {
+                TermColor::from_rgba(blend_over(effective, grid.cell_bg_rgba(ux, uy)))
+            };
+            grid.fill_cell_bg(ux, uy, term);
+        }
     }
 }
 
@@ -159,7 +242,14 @@ pub(super) fn attrs_from_run(run: &NvTextRun) -> CellAttrs {
     }
     let deco = TextDecoration::from_bits_truncate(run.text_decoration);
     if deco.contains(TextDecoration::UNDERLINE) {
-        attrs = attrs.union(CellAttrs::UNDERLINE);
+        let style_attr = match TextDecorationStyle::from_word(u32::from(run.text_decoration_style)) {
+            TextDecorationStyle::Solid => CellAttrs::UNDERLINE,
+            TextDecorationStyle::Double => CellAttrs::UNDERLINE_DOUBLE,
+            TextDecorationStyle::Dotted => CellAttrs::UNDERLINE_DOTTED,
+            TextDecorationStyle::Dashed => CellAttrs::UNDERLINE_DASHED,
+            TextDecorationStyle::Wavy => CellAttrs::UNDERLINE_WAVY,
+        };
+        attrs = attrs.union(style_attr);
     }
     if deco.contains(TextDecoration::LINE_THROUGH) {
         attrs = attrs.union(CellAttrs::STRIKE);
@@ -251,7 +341,7 @@ pub(super) fn paint_plugin_op(
     mode_2027: bool,
     opacity: f32,
     clip: CellRect,
-    world: LayoutRect,
+    snapped: (i32, i32, i32, i32),
     store: &NodeStore,
     registry: &TuiTableRegistry,
     focused_node: Option<NodeId>,
@@ -266,7 +356,7 @@ pub(super) fn paint_plugin_op(
     if mask == 0 {
         return None;
     }
-    let (x0, y0, x1, y1) = metrics.snap_rect_signed(world);
+    let (x0, y0, x1, y1) = snapped;
     if x1 <= x0
         || y1 <= y0
         || clip.is_empty()
@@ -319,10 +409,10 @@ pub(super) fn paint_scrollbar_thumb_cells(
     active_border: Option<(LayoutRect, (i32, i32, i32, i32))>,
     world: LayoutRect,
     color: ColorRgba,
-) {
+) -> Option<(i32, i32, i32, i32)> {
     let effective = apply_opacity(color, effective_opacity);
     if effective.a == 0 || clip.is_empty() {
-        return;
+        return None;
     }
     let (x0, y0, x1, y1) = metrics.snap_rect_signed(world);
     let eff_x1 = if x1 <= x0 { x0 + 1 } else { x1 };
@@ -365,7 +455,7 @@ pub(super) fn paint_scrollbar_thumb_cells(
         }
     }
     if sx >= ex || sy >= ey {
-        return;
+        return None;
     }
     let glyph = if vertical { '┃' } else { '━' };
     for cy in sy..ey {
@@ -385,4 +475,5 @@ pub(super) fn paint_scrollbar_thumb_cells(
             );
         }
     }
+    Some((sx, sy, ex, ey))
 }

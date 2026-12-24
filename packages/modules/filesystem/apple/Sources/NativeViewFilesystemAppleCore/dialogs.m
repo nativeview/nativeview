@@ -68,6 +68,7 @@ void nv_fs_apple_pick_files_async(
         void (^handler)(NSModalResponse) = ^(NSModalResponse response) {
           if ([impl takePendingOp:op forRequestId:request_id] == nil) return;
           if (response == NSModalResponseOK) {
+            [impl retainPickedURLs:panel.URLs];
             nv_fs_invoke_pick_urls(panel.URLs, op.pickCb, op.ctx);
           } else if (op.pickCb != NULL) {
             op.pickCb(op.ctx, NV_FS_APPLE_OK, NULL, NULL, 0u);
@@ -105,6 +106,7 @@ void nv_fs_apple_pick_files_async(
         NvFsAppleDocPickerDelegate* delegate = [[NvFsAppleDocPickerDelegate alloc]
             initWithOnPick:^(NSArray<NSURL*>* urls) {
               if ([impl takePendingOp:op forRequestId:request_id] == nil) return;
+              [impl retainPickedURLs:urls];
               nv_fs_invoke_pick_urls(urls, op.pickCb, op.ctx);
             }
             onCancel:^{
@@ -195,6 +197,7 @@ void nv_fs_apple_save_file_async(
         void (^handler)(NSModalResponse) = ^(NSModalResponse response) {
           if ([impl takePendingOp:op forRequestId:request_id] == nil) return;
           if (response == NSModalResponseOK) {
+            if (panel.URL != nil) [impl retainPickedURLs:@[ panel.URL ]];
             nv_fs_invoke_save_url(panel.URL, op.saveCb, op.ctx);
           } else if (op.saveCb != NULL) {
             op.saveCb(op.ctx, NV_FS_APPLE_OK, NULL, 0u, 0u);
@@ -255,6 +258,7 @@ void nv_fs_apple_save_file_async(
               if (taken.tempDir.length > 0u) {
                 [NSFileManager.defaultManager removeItemAtPath:taken.tempDir error:nil];
               }
+              if (urls.firstObject != nil) [impl retainPickedURLs:@[ urls.firstObject ]];
               nv_fs_invoke_save_url(urls.firstObject, op.saveCb, op.ctx);
             }
             onCancel:^{
@@ -291,13 +295,38 @@ void nv_fs_apple_cancel(NvFsAppleHost* host, uint64_t request_id) {
   @autoreleasepool {
     NvFsAppleHostImpl* impl = (__bridge NvFsAppleHostImpl*)host;
     NvFsApplePendingOp* op = [impl takePendingOp:nil forRequestId:request_id];
-    if (op == nil) return;
+    if (op == nil) {
+      if (request_id != 0u) {
+        pthread_mutex_lock(&impl->_mu);
+        if (!impl->_destroyed) {
+          if (impl->_cancelledIo.count >= 256u) {
+            [impl->_cancelledIo removeAllObjects];
+          }
+          [impl->_cancelledIo addObject:@(request_id)];
+        }
+        pthread_mutex_unlock(&impl->_mu);
+      }
+      return;
+    }
     [op invokeCancelled];
     dispatch_async(dispatch_get_main_queue(), ^{
       @autoreleasepool {
         [op dismissOnMainAnimated:YES];
       }
     });
+  }
+}
+
+uint8_t nv_fs_apple_io_consume_cancelled(NvFsAppleHost* host, uint64_t request_id) {
+  if (host == NULL || request_id == 0u) return 0u;
+  @autoreleasepool {
+    NvFsAppleHostImpl* impl = (__bridge NvFsAppleHostImpl*)host;
+    NSNumber* key = @(request_id);
+    pthread_mutex_lock(&impl->_mu);
+    BOOL cancelled = impl->_destroyed || [impl->_cancelledIo containsObject:key];
+    if (cancelled) [impl->_cancelledIo removeObject:key];
+    pthread_mutex_unlock(&impl->_mu);
+    return cancelled ? 1u : 0u;
   }
 }
 

@@ -24,21 +24,22 @@ const TV_ONLY_KEY_CODE_FLOOR: u32 = 0xFF;
 
 /// TV browser / WebView family selecting the tier-3 legacy `keyCode` table.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_codec::ReprEnum)]
+#[repr_enum(fallback = Standard)]
 pub enum WebTvPlatform {
     /// Desktop browsers, CE-HTML, HbbTV / OIPF `VK_*` codes.
     #[default]
-    Standard,
+    Standard = 0,
     /// Samsung Tizen (`tizen.tvinputdevice` key codes).
-    Tizen,
+    Tizen = 1,
     /// LG webOS / NetCast.
-    WebOs,
+    WebOs = 2,
     /// Android TV / Google TV / Fire TV WebViews (raw Android `KEYCODE_*` leaks).
-    AndroidTv,
+    AndroidTv = 3,
     /// Xbox Edge / WebView2 gamepad-as-keyboard codes.
-    Xbox,
+    Xbox = 4,
     /// PlayStation WebKit (pad normalized to Enter / Escape / arrows).
-    PlayStation,
+    PlayStation = 5,
 }
 
 impl WebTvPlatform {

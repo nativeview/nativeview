@@ -10,7 +10,7 @@ use nativeview_markdown::{
     CodeReference, MarkdownHost, MarkdownHostContext, ResolvedMarkdownImage, ResolvedMarkdownLink,
     provide_markdown_host_context,
 };
-use nativeview_mdx::{Block, CodeHighlighter, ComponentNode, PropValue};
+use nativeview_mdx::{ApiLanguage, Block, CodeHighlighter, ComponentNode, PropValue};
 use nativeview_view::{AnyView, Prop, View, component};
 
 use crate::api_view::code_links::{code_link_view, page_scope, resolve_code_links};
@@ -20,11 +20,11 @@ use crate::primitives::lang::{
     lang_group_selection, language_for_label, parse_lang_only_list, LangOnly, LangTabs,
     LANG_ONLY_TAG, LANG_TABS_TAG,
 };
-use crate::primitives::platform_showcase::{PlatformShowcase, PLATFORM_SHOWCASE_TAG};
 use crate::render::live_demo::{LiveDemoView, ModuleBentoView};
 use crate::route::DocsRoute;
-use crate::shell::route_test_id_slug;
+use crate::shell::{icons, route_test_id_slug};
 use crate::state::{DocsState, navigate_to_target};
+use crate::tokens::icon;
 
 /// [`MarkdownHost`] adapter backed by a mounted [`DocsState`].
 #[derive(Clone, Copy)]
@@ -99,14 +99,32 @@ impl MarkdownHost for DocsMarkdownHost {
         "docs"
     }
 
+    fn bold_weight(&self) -> u16 {
+        600
+    }
+
+    fn code_copy_icon(&self, copied: bool) -> Option<AnyView> {
+        if copied {
+            Some(AnyView::new(icon(icons::CHECK, 14.0, |t| t.status.success.text)))
+        } else {
+            Some(AnyView::new(icon(icons::COPY, 14.0, |t| t.text.secondary)))
+        }
+    }
+
+    fn heading_anchor_icon(&self) -> Option<AnyView> {
+        Some(AnyView::new(icon(icons::LINK, 15.0, |t| t.text.tertiary)))
+    }
+
     fn inline_code_revision(&self) -> u64 {
-        self.state.signals.api_index_rev().get()
+        let rev = self.state.signals.api_index_rev().get();
+        let lang = u64::from(self.state.language().to_api() as u8);
+        rev.wrapping_shl(3) | lang
     }
 
     /// Links inline code that names a repository file (to the repository host) or resolves to an
     /// API item in the page's scope (with a quick-doc card); any other code stays a plain run
-    /// inside the paragraph text. Paragraphs re-render on `api_index_rev`, so code upgrades to a
-    /// link once the API index loads.
+    /// inside the paragraph text. Paragraphs re-render on `api_index_rev` and `language`, so code
+    /// upgrades to a link once the API index loads or the reader switches SDK language.
     fn render_inline_code(&self, code: &str, font_size: Prop<u32>) -> Option<AnyView> {
         let state = self.state;
         if let Some(url) =
@@ -116,9 +134,14 @@ impl MarkdownHost for DocsMarkdownHost {
         }
         let symbol = state.with_untracked(|s| {
             let content_route = s.config.content_route_for(s.active_route.as_str());
-            let scope = page_scope(s);
-            s.api_index
-                .resolve_inline_code(code, &scope)
+            let language = s.language().to_api();
+            s.current_page()
+                .and_then(|page| page.code_refs.as_ref())
+                .and_then(|stored| stored.inline_code(&s.api_index, language, code))
+                .unwrap_or_else(|| {
+                    s.api_index
+                        .resolve_inline_code(code, &page_scope(s, language))
+                })
                 .filter(|link| {
                     !(content_route.as_deref() == Some(link.route.as_str())
                         && link.anchor.is_none())
@@ -133,13 +156,14 @@ impl MarkdownHost for DocsMarkdownHost {
         ))
     }
 
-    /// Links Rust identifiers of code blocks to their API pages, crates, and `std` docs.
+    /// Links identifiers of code blocks across all supported SDK languages to their API pages,
+    /// crates, and official standard-library docs.
     fn code_references(&self, lang: Option<&str>, code: &str) -> Vec<CodeReference> {
-        if !matches!(lang, Some("rust" | "rs")) {
+        let Some(api_lang) = lang.and_then(ApiLanguage::parse) else {
             return Vec::new();
-        }
+        };
         let state = self.state;
-        resolve_code_links(state, code)
+        resolve_code_links(state, api_lang, code)
             .into_iter()
             .map(|link| {
                 let target = link.target;
@@ -217,11 +241,6 @@ impl MarkdownHost for DocsMarkdownHost {
                 prop("id").unwrap_or_else(|| "module".to_owned()),
                 hydrate(IslandTrigger::Visible),
             ))),
-            PLATFORM_SHOWCASE_TAG => Some(AnyView::new(
-                PlatformShowcase::new(prop("demo").unwrap_or_default())
-                    .title(prop("title"))
-                    .scope_key(Some(scope_key.to_owned())),
-            )),
             LANG_TABS_TAG => Some(AnyView::new(LangTabs::new(comp.children.clone(), scope_key.to_owned()))),
             LANG_ONLY_TAG => {
                 let languages = prop("lang")
@@ -279,7 +298,7 @@ fn themed_docs_image_variants(url: &str) -> Option<(String, String)> {
             &url[..idx + "/assets/docs/bento/".len()],
             &url[idx + "/assets/docs/bento/".len()..],
         );
-        let stem = rest.strip_suffix(".png")?;
+        let stem = rest.strip_suffix(".svg")?;
         if stem.is_empty()
             || stem.contains('/')
             || stem.ends_with("-dark")
@@ -289,8 +308,8 @@ fn themed_docs_image_variants(url: &str) -> Option<(String, String)> {
             return None;
         }
         return Some((
-            format!("{prefix}{stem}-dark.png"),
-            format!("{prefix}{stem}-light.png"),
+            format!("{prefix}{stem}-dark.svg"),
+            format!("{prefix}{stem}-light.svg"),
         ));
     }
 
@@ -336,20 +355,20 @@ mod tests {
             ))
         );
         assert_eq!(
-            themed_docs_image_variants("/assets/docs/bento/camera.png"),
+            themed_docs_image_variants("/assets/docs/bento/camera.svg"),
             Some((
-                "/assets/docs/bento/camera-dark.png".into(),
-                "/assets/docs/bento/camera-light.png".into(),
+                "/assets/docs/bento/camera-dark.svg".into(),
+                "/assets/docs/bento/camera-light.svg".into(),
             ))
         );
         assert_eq!(
-            themed_docs_image_variants("/nv/assets/docs/bento/camera.png"),
+            themed_docs_image_variants("/nv/assets/docs/bento/camera.svg"),
             Some((
-                "/nv/assets/docs/bento/camera-dark.png".into(),
-                "/nv/assets/docs/bento/camera-light.png".into(),
+                "/nv/assets/docs/bento/camera-dark.svg".into(),
+                "/nv/assets/docs/bento/camera-light.svg".into(),
             ))
         );
-        assert_eq!(themed_docs_image_variants("/assets/docs/bento/camera-dark.png"), None);
+        assert_eq!(themed_docs_image_variants("/assets/docs/bento/camera-dark.svg"), None);
         assert_eq!(themed_docs_image_variants("/assets/docs/bento/camera-og.png"), None);
         assert_eq!(themed_docs_image_variants("/assets/docs/logo.svg"), None);
         assert_eq!(themed_docs_image_variants("/assets/docs/hero-dark.svg"), None);
@@ -368,24 +387,24 @@ mod tests {
             "/assets/docs/module-camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&root, "https://nativeview.org/assets/docs/bento/camera.png"),
-            "/assets/docs/bento/camera.png"
+            resolve_docs_image_url(&root, "https://nativeview.org/assets/docs/bento/camera.svg"),
+            "/assets/docs/bento/camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&prefixed, "https://nativeview.org/assets/docs/bento/camera.png"),
-            "/nv/assets/docs/bento/camera.png"
+            resolve_docs_image_url(&prefixed, "https://nativeview.org/assets/docs/bento/camera.svg"),
+            "/nv/assets/docs/bento/camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&prefixed, "https://nativeview.org/nv/assets/docs/bento/camera.png"),
-            "/nv/assets/docs/bento/camera.png"
+            resolve_docs_image_url(&prefixed, "https://nativeview.org/nv/assets/docs/bento/camera.svg"),
+            "/nv/assets/docs/bento/camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&root, "https://nativeview.org/preview/assets/docs/bento/camera.png"),
-            "/assets/docs/bento/camera.png"
+            resolve_docs_image_url(&root, "https://nativeview.org/preview/assets/docs/bento/camera.svg"),
+            "/assets/docs/bento/camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&prefixed, "https://example.com/assets/docs/bento/camera.png"),
-            "https://example.com/assets/docs/bento/camera.png"
+            resolve_docs_image_url(&prefixed, "https://example.com/assets/docs/bento/camera.svg"),
+            "https://example.com/assets/docs/bento/camera.svg"
         );
         // Path-segment boundary: `/nv` must not match `/nv-assets/a.png`.
         assert_eq!(

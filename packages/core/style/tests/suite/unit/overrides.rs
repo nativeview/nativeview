@@ -3,74 +3,46 @@ use super::*;
 #[test]
 fn arc_make_mut_shares_on_clone_and_mutates_in_place_when_unique() {
     let empty = Style::new();
-    assert!(empty.state_rules_arc().is_none());
-    assert!(empty.responsive_rules_arc().is_none());
-    assert!(empty.container_rules_arc().is_none());
+    assert!(empty.style_rules_arc().is_none());
 
     // Chaining while unique keeps the same Arc allocation via `Arc::make_mut`.
     let chained = TypedStyle::new()
         .on_hover_with(|p| p.bg(ColorRgba::rgb(10, 20, 30)))
         .at_with(MediaQuery::compact(), |p| p.padding(8.0))
         .at_container_with(ContainerQuery::min_width(320), |p| p.gap(12.0));
-    let state_ptr = Arc::as_ptr(chained.state_rules_arc().expect("state rules allocated"));
-    let resp_ptr = Arc::as_ptr(
-        chained
-            .responsive_rules_arc()
-            .expect("responsive rules allocated"),
-    );
-    let cont_ptr = Arc::as_ptr(
-        chained
-            .container_rules_arc()
-            .expect("container rules allocated"),
-    );
+    let rules_ptr = Arc::as_ptr(chained.style_rules_arc().expect("style rules allocated"));
 
     let chained = chained
         .on_active_with(|p| p.opacity(0.8))
         .at_with(MediaQuery::expanded(), |p| p.padding(16.0))
         .at_container_with(ContainerQuery::min_width(640), |p| p.gap(20.0));
     assert_eq!(
-        Arc::as_ptr(chained.state_rules_arc().expect("state")),
-        state_ptr,
+        Arc::as_ptr(chained.style_rules_arc().expect("style rules")),
+        rules_ptr,
         "unique chaining must reuse the same Arc<Vec> allocation"
     );
-    assert_eq!(
-        Arc::as_ptr(chained.responsive_rules_arc().expect("resp")),
-        resp_ptr
-    );
-    assert_eq!(
-        Arc::as_ptr(chained.container_rules_arc().expect("cont")),
-        cont_ptr
-    );
 
-    // Cloning shares the exact same Arc pointers (0 allocs).
+    // Cloning shares the exact same Arc pointer (0 allocs).
     let cloned = chained.clone();
     assert!(Arc::ptr_eq(
-        chained.state_rules_arc().expect("a"),
-        cloned.state_rules_arc().expect("b"),
-    ));
-    assert!(Arc::ptr_eq(
-        chained.responsive_rules_arc().expect("a"),
-        cloned.responsive_rules_arc().expect("b"),
-    ));
-    assert!(Arc::ptr_eq(
-        chained.container_rules_arc().expect("a"),
-        cloned.container_rules_arc().expect("b"),
+        chained.style_rules_arc().expect("a"),
+        cloned.style_rules_arc().expect("b"),
     ));
 
     // Mutating the clone copies-on-write without affecting the original.
     let forked = cloned.on_focus_with(|p| p.border_width(2.0));
-    assert_eq!(chained.state_rules().len(), 2);
-    assert_eq!(forked.state_rules().len(), 3);
+    assert_eq!(chained.style_rules().len(), 6);
+    assert_eq!(forked.style_rules().len(), 7);
     assert!(!Arc::ptr_eq(
-        chained.state_rules_arc().expect("orig"),
-        forked.state_rules_arc().expect("forked"),
+        chained.style_rules_arc().expect("orig"),
+        forked.style_rules_arc().expect("forked"),
     ));
 
     // Merging into an empty style shares the Arc without cloning the Vec.
     let merged = TypedStyle::new().width_px(100.0).merged(&chained);
     assert!(Arc::ptr_eq(
-        chained.state_rules_arc().expect("orig"),
-        merged.state_rules_arc().expect("merged"),
+        chained.style_rules_arc().expect("orig"),
+        merged.style_rules_arc().expect("merged"),
     ));
 }
 
@@ -157,7 +129,7 @@ fn style_override_mask_protects_standalone_modifiers_on_apply_and_clear() {
     let resp = store.try_row::<Responsive>(node).expect("Responsive attached");
     assert_eq!(resp.show_on_widths(), expected_w, "show_on must stay overridden");
     assert_eq!(resp.show_on_env(), expected_env);
-    assert!(store.try_row::<Interaction>(node).is_some());
+    assert!(!resp.style_rules().is_none(), "non-overridden style_rules must apply");
 
     // Clearing the entire TypedStyle (`next = None`) must clear non-overridden fields without
     // detaching tables or clobbering any standalone override!

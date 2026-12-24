@@ -141,7 +141,7 @@ recipe! {
         base: {
             root: "fixed flex bg-popover text-popover-foreground border hc:border-2 border-border shadow-lg",
             handle: "shrink-0 flex items-center justify-center rounded-sm cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            handle_bar: "rounded-full bg-border-strong",
+            handle_bar: "rounded-full bg-border-strong opacity-65",
             header: "w-full shrink-0 flex flex-row flex-wrap items-center justify-between gap-1 px-4 py-3",
             title: "shrink min-w-0 break-words text-sm font-bold text-left text-foreground",
             close: "shrink-0 min-h-[30px] px-2 py-1 flex flex-row items-center justify-center rounded-md bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
@@ -152,23 +152,23 @@ recipe! {
             side: nativeview_tables::tables::Side {
                 Bottom => {
                     root: "flex-col bottom-0 left-0 right-0 w-full max-h-[92%]",
-                    handle: "w-full py-2 flex-row",
-                    handle_bar: "w-[44px] h-1",
+                    handle: "w-full pt-2 pb-1 flex-row",
+                    handle_bar: "w-9 h-1",
                 },
                 Top => {
                     root: "flex-col top-0 left-0 right-0 w-full max-h-[92%]",
-                    handle: "w-full py-2 flex-row",
-                    handle_bar: "w-[44px] h-1",
+                    handle: "w-full pt-2 pb-1 flex-row",
+                    handle_bar: "w-9 h-1",
                 },
                 Left => {
                     root: "flex-row top-0 bottom-0 left-0 max-w-[88%] h-full",
                     handle: "h-full px-1.5 flex-col",
-                    handle_bar: "w-1 h-[44px]",
+                    handle_bar: "w-1 h-9",
                 },
                 Right => {
                     root: "flex-row top-0 bottom-0 right-0 max-w-[88%] h-full",
                     handle: "h-full px-1.5 flex-col",
-                    handle_bar: "w-1 h-[44px]",
+                    handle_bar: "w-1 h-9",
                 },
             },
             dragging: bool {
@@ -181,11 +181,62 @@ recipe! {
                     root: "bg-transparent border-transparent",
                 },
             },
+            native_chrome: bool {
+                true => {
+                    root: "border-0 border-t border-transparent shadow-none rounded-none",
+                },
+            },
         },
         default_variants: {
             side: Bottom,
             dragging: false,
             glass: false,
+            native_chrome: false,
+        },
+    }
+}
+
+recipe! {
+    /// Multi-part slot recipe for [`crate::SheetDock`] (Apple Mail-style docked sheet lip).
+    pub struct SheetDockRecipe {
+        slots: { root, grabber, grabber_bar, content },
+        base: {
+            root: "flex flex-col items-center bg-popover text-popover-foreground border-border select-none",
+            grabber: "w-full shrink-0 flex flex-row items-center justify-center pt-2 pb-1",
+            grabber_bar: "w-9 h-1 rounded-full bg-border-strong opacity-65",
+            content: "w-full grow flex flex-row items-center justify-center gap-2 min-w-0",
+        },
+        variants: {
+            floating: bool {
+                true => {
+                    root: "fixed bottom-0",
+                },
+            },
+            wide: bool {
+                true => {},
+            },
+            clickable: bool {
+                true => {
+                    root: "cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                },
+            },
+            draggable: bool {
+                true => {
+                    root: "cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                },
+            },
+            dragging: bool {
+                true => {
+                    root: "cursor-grabbing",
+                },
+            },
+        },
+        default_variants: {
+            floating: false,
+            wide: false,
+            clickable: false,
+            draggable: false,
+            dragging: false,
         },
     }
 }
@@ -294,8 +345,8 @@ recipe! {
         base: {
             root: "min-w-0",
             trigger: "min-w-0",
-            content: "flex flex-col min-w-[180px] max-w-full max-h-[85%] overflow-y-auto break-words p-1 gap-0.5 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
-            item: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-start rounded-sm border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            content: "flex flex-col min-w-[180px] max-w-full max-h-[85%] overflow-y-auto break-words p-1 gap-0.5 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md focus-visible:outline-none",
+            item: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-start rounded-sm border border-transparent bg-transparent cursor-pointer focus-visible:outline-none hover:bg-accent",
             item_label: "shrink min-w-0 break-words text-sm font-normal text-left text-foreground",
         },
         variants: {
@@ -422,6 +473,8 @@ pub type SelectSlots = SelectRecipeSlots;
 pub type ComboboxSlots = ComboboxRecipeSlots;
 /// Concise alias for [`SheetRecipeSlots`] used on [`crate::Sheet`] `slots:`.
 pub type SheetSlots = SheetRecipeSlots;
+/// Concise alias for [`SheetDockRecipeSlots`] used on [`crate::SheetDock`] `slots:`.
+pub type SheetDockSlots = SheetDockRecipeSlots;
 /// Concise alias for [`BottomSheetRecipeSlots`] used on [`crate::BottomSheet`] `slots:`.
 pub type BottomSheetSlots = BottomSheetRecipeSlots;
 /// Concise alias for [`PopoverRecipeSlots`] used on [`crate::Popover`] `slots:`.

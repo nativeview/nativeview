@@ -277,8 +277,8 @@ fn emit_cpp_host_thunk(
             }
             DirectParamKind::OptBytes => {
                 writeln!(out, "      if ({pn}_is_some > 1u) return NV_MOD_INVALID_ARG;");
-                writeln!(out, "      std::optional<std::vector<uint8_t>> _a{idx};");
-                writeln!(out, "      if ({pn}_is_some) {{ if (!nv::host::valid_slice({pn}_ptr, {pn}_len)) return NV_MOD_INVALID_ARG; _a{idx}.emplace({pn}_len ? std::vector<uint8_t>({pn}_ptr, {pn}_ptr + {pn}_len) : std::vector<uint8_t>{{}}); }}");
+                writeln!(out, "      std::optional<nv::host::ByteView> _a{idx};");
+                writeln!(out, "      if ({pn}_is_some) {{ if (!nv::host::valid_slice({pn}_ptr, {pn}_len)) return NV_MOD_INVALID_ARG; _a{idx}.emplace({pn}_len ? {pn}_ptr : nullptr, {pn}_len); }}");
                 call_args.push(format!("_a{idx}"));
             }
             DirectParamKind::WireEncoded => {

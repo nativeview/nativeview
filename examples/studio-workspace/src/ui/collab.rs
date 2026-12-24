@@ -30,6 +30,7 @@ fn status_display(status: RoomStatus) -> (&'static str, &'static str, BadgeVaria
         RoomStatus::Syncing => ("Syncing", "syncing", BadgeVariant::Accent),
         RoomStatus::Connecting => ("Connecting", "connecting", BadgeVariant::Warning),
         RoomStatus::Offline => ("Offline", "offline", BadgeVariant::Danger),
+        RoomStatus::Refused => ("Refused", "refused", BadgeVariant::Danger),
     }
 }
 

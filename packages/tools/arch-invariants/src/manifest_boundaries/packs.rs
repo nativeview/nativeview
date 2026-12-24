@@ -144,7 +144,10 @@ fn extract_bracket_block<'a>(src: &'a str, marker: &str) -> Option<&'a str> {
 fn visual_products_map_tail(tail: &str, expected_suffix: &str, target: &str, out: &mut Vec<Violation>) -> bool {
     static TAIL_RE: OnceLock<Regex> = OnceLock::new();
     static PROD_RE: OnceLock<Regex> = OnceLock::new();
-    let tail_re = TAIL_RE.get_or_init(|| Regex::new(r#"^\s*\+\s*visualProducts\.map\s*\{([^}]*)\}"#).expect("tail re"));
+    let tail_re = TAIL_RE.get_or_init(|| {
+        Regex::new(r#"^\s*\+\s*(?:watchosVisualProducts|\(\s*watchosVisualProducts\s*\+\s*appleOnlyVisualProducts\s*\))\.map\s*\{([^}]*)\}"#)
+            .expect("tail re")
+    });
     let prod_re = PROD_RE.get_or_init(|| {
         Regex::new(r#"^\s*\.product\(\s*name:\s*"NativeView\\\(\$0\.0\)([A-Za-z0-9_]+)"\s*,\s*package:\s*\$0\.1\s*\)\s*$"#)
             .expect("map prod re")
@@ -153,7 +156,7 @@ fn visual_products_map_tail(tail: &str, expected_suffix: &str, target: &str, out
     match prod_re.captures(&cap[1]) {
         Some(p) if &p[1] == expected_suffix => true,
         _ => {
-            push_sync(out, SWIFT_PKG, target, format!("{target} `+ visualProducts.map` must map `NativeView\\($0.0){expected_suffix}`"));
+            push_sync(out, SWIFT_PKG, target, format!("{target} `+ ...VisualProducts.map` must map `NativeView\\($0.0){expected_suffix}`"));
             false
         }
     }
@@ -216,13 +219,19 @@ pub fn validate_swift_pack(
     let tuple_re = TUPLE_RE.get_or_init(|| {
         Regex::new(r#"\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#).expect("tuple regex")
     });
-    let mut visual_product_pairs: Vec<(String, String)> = Vec::new();
-    if let Some(block) = extract_bracket_block(&pkg_code, "let visualProducts") {
+    let mut watchos_product_pairs: Vec<(String, String)> = Vec::new();
+    if let Some(block) = extract_bracket_block(&pkg_code, "let watchosVisualProducts") {
         for cap in tuple_re.captures_iter(block) {
-            visual_product_pairs.push((cap[1].to_string(), cap[2].to_string()));
+            watchos_product_pairs.push((cap[1].to_string(), cap[2].to_string()));
         }
     }
-    let mut swiftui_products: BTreeMap<String, String> = BTreeMap::new();
+    let mut apple_only_product_pairs: Vec<(String, String)> = Vec::new();
+    if let Some(block) = extract_bracket_block(&pkg_code, "let appleOnlyVisualProducts") {
+        for cap in tuple_re.captures_iter(block) {
+            apple_only_product_pairs.push((cap[1].to_string(), cap[2].to_string()));
+        }
+    }
+    let mut watchos_products: BTreeMap<String, String> = BTreeMap::new();
     let mut shared_dep_pkgs = BTreeSet::new();
     if let Some((block, tail)) = extract_bracket_block_with_tail(&pkg_code, "let sharedTargetDeps") {
         for cap in prod_re.captures_iter(block) {
@@ -231,22 +240,22 @@ pub fn validate_swift_pack(
                 push_sync(out, SWIFT_PKG, &prod, format!("sharedTargetDeps product `{prod}` references undeclared package `{pkg}`"));
             }
             shared_dep_pkgs.insert(pkg.clone());
-            if prod.starts_with("NativeView") && prod.ends_with("SwiftUI") && pkg != "swiftui" {
-                swiftui_products.insert(prod, pkg);
+            if prod.starts_with("NativeView") && prod.ends_with("WatchOS") && pkg != "watchos" {
+                watchos_products.insert(prod, pkg);
             }
         }
-        if visual_products_map_tail(tail, "SwiftUI", "sharedTargetDeps", out) {
-            for (name, pkg) in &visual_product_pairs {
-                let prod = format!("NativeView{name}SwiftUI");
+        if visual_products_map_tail(tail, "WatchOS", "sharedTargetDeps", out) {
+            for (name, pkg) in &watchos_product_pairs {
+                let prod = format!("NativeView{name}WatchOS");
                 if !declared_modules.contains(pkg) && !non_module_pkgs.contains(pkg) {
-                    push_sync(out, SWIFT_PKG, &prod, format!("visualProducts entry `{prod}` references undeclared package `{pkg}`"));
+                    push_sync(out, SWIFT_PKG, &prod, format!("watchosVisualProducts entry `{prod}` references undeclared package `{pkg}`"));
                 }
                 shared_dep_pkgs.insert(pkg.clone());
-                swiftui_products.insert(prod, pkg.clone());
+                watchos_products.insert(prod, pkg.clone());
             }
         }
     }
-    require_non_empty(swiftui_products.is_empty(), SWIFT_PKG, "swiftui_products", out);
+    require_non_empty(watchos_products.is_empty(), SWIFT_PKG, "watchos_products", out);
 
     let mut test_visual_pkgs = BTreeSet::new();
     if let Some((block, tail)) = extract_bracket_block_with_tail(&pkg_code, "let testOnlyVisualAppleDeps") {
@@ -258,7 +267,7 @@ pub fn validate_swift_pack(
             test_visual_pkgs.insert(pkg);
         }
         if visual_products_map_tail(tail, "Apple", "testOnlyVisualAppleDeps", out) {
-            for (name, pkg) in &visual_product_pairs {
+            for (name, pkg) in watchos_product_pairs.iter().chain(apple_only_product_pairs.iter()) {
                 if !declared_modules.contains(pkg) && !non_module_pkgs.contains(pkg) {
                     let prod = format!("NativeView{name}Apple");
                     push_sync(out, SWIFT_PKG, &prod, format!("visualProducts entry `{prod}` references undeclared package `{pkg}`"));
@@ -282,42 +291,42 @@ pub fn validate_swift_pack(
 
     static IMPORT_RE: OnceLock<Regex> = OnceLock::new();
     let import_re =
-        IMPORT_RE.get_or_init(|| Regex::new(r"(?m)^\s*import\s+(NativeView\w+SwiftUI)\b").expect("re"));
-    let imported_swiftui: BTreeSet<String> = import_re
+        IMPORT_RE.get_or_init(|| Regex::new(r"(?m)^\s*import\s+(NativeView\w+WatchOS)\b").expect("re"));
+    let imported_watchos: BTreeSet<String> = import_re
         .captures_iter(&reg_code)
         .map(|c| c[1].to_string())
-        .filter(|n| n != "NativeViewSwiftUI")
+        .filter(|n| n != "NativeViewWatchOS")
         .collect();
 
     static COMP_RE: OnceLock<Regex> = OnceLock::new();
     let comp_re = COMP_RE
-        .get_or_init(|| Regex::new(r"\bNv([A-Za-z0-9]+?)(?:SwiftUI)?(?:Paint|Overlay)Component\(").expect("re"));
+        .get_or_init(|| Regex::new(r"\bNv([A-Za-z0-9]+?)(?:SwiftUI|WatchOS)?(?:Paint|Overlay)Component\(").expect("re"));
     let registered_stems: BTreeSet<String> = comp_re
         .captures_iter(&reg_code)
         .map(|c| normalize_stem(&c[1]))
         .collect();
 
-    for prod in swiftui_products.keys() {
-        if !imported_swiftui.contains(prod) {
-            push_sync(out, SWIFT_REG, prod, format!("Declared SwiftUI component dependency `{prod}` is not imported in Components.swift"));
+    for prod in watchos_products.keys() {
+        if !imported_watchos.contains(prod) {
+            push_sync(out, SWIFT_REG, prod, format!("Declared watchOS component dependency `{prod}` is not imported in Components.swift"));
         }
-        let stem = prod.strip_prefix("NativeView").and_then(|s| s.strip_suffix("SwiftUI")).unwrap_or(prod);
+        let stem = prod.strip_prefix("NativeView").and_then(|s| s.strip_suffix("WatchOS")).unwrap_or(prod);
         if !registered_stems.contains(&normalize_stem(stem)) {
-            push_sync(out, SWIFT_REG, prod, format!("Declared SwiftUI component dependency `{prod}` is not registered in NvStandardComponents.register(on:)"));
+            push_sync(out, SWIFT_REG, prod, format!("Declared watchOS component dependency `{prod}` is not registered in NvStandardComponents.register(on:)"));
         }
     }
-    for imp in &imported_swiftui {
-        if !swiftui_products.contains_key(imp) {
+    for imp in &imported_watchos {
+        if !watchos_products.contains_key(imp) {
             push_sync(out, SWIFT_REG, imp, format!("Imported `{imp}` in Components.swift is missing from Package.swift sharedTargetDeps"));
         }
     }
-    let declared_stems: BTreeSet<String> = swiftui_products
+    let declared_stems: BTreeSet<String> = watchos_products
         .keys()
-        .map(|p| normalize_stem(p.strip_prefix("NativeView").and_then(|s| s.strip_suffix("SwiftUI")).unwrap_or(p)))
+        .map(|p| normalize_stem(p.strip_prefix("NativeView").and_then(|s| s.strip_suffix("WatchOS")).unwrap_or(p)))
         .collect();
     for stem in &registered_stems {
         if !declared_stems.contains(stem) {
-            push_sync(out, SWIFT_REG, stem, format!("Registered SwiftUI component stem `{stem}` has no matching product in Package.swift"));
+            push_sync(out, SWIFT_REG, stem, format!("Registered watchOS component stem `{stem}` has no matching product in Package.swift"));
         }
     }
 }

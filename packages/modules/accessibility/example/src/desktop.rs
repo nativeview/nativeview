@@ -14,7 +14,7 @@ use nativeview_backend_skia_desktop::{
 };
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Skin, Appearance, ThemeConfig};
 
 use crate::app::AccessibilityShowcaseApp;
 use crate::create_accessibility_surface;
@@ -63,7 +63,7 @@ pub fn accessibility_window_options() -> DesktopPreviewOptions {
 pub fn run_accessibility_smoke(
     screenshot_path: Option<&Path>,
 ) -> Result<AccessibilitySmokeReport, String> {
-    let clear = ThemeConfig::new(AppBrand::Default)
+    let clear = ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::DARK)
         .surface
         .base;

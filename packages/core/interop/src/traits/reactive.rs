@@ -21,7 +21,7 @@ pub use super::window::{
 use super::window::{dispatch_window_records, WindowEventSink};
 use super::{
     BuiltinTraitSlot, BuiltinTraits, DisplayCutout, HostToolkit, KeyboardInsets, PlatformOs,
-    RealizedTables, ReducedMotion, SafeAreaInsets, TraitEnvironment, TraitKey, TraitOverrides,
+    PointerKind, RealizedTables, ReducedMotion, SafeAreaInsets, TraitEnvironment, TraitKey, TraitOverrides,
     TraitStore, ViewportChangeMask, BUILTIN_TRAIT_COUNT,
 };
 
@@ -445,6 +445,11 @@ impl WindowEventSink for ReactiveTraitStore {
     #[inline]
     fn set_reduced_motion(&self, reduced: bool) -> bool {
         self.set::<ReducedMotion>(reduced)
+    }
+
+    #[inline]
+    fn set_pointer_kind(&self, kind: PointerKind) -> bool {
+        self.set::<PointerKind>(kind)
     }
 
     #[inline]

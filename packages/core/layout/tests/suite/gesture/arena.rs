@@ -4,7 +4,7 @@
 
 use nativeview_abi::runtime::NvGestureSettings;
 use nativeview_abi::{
-    InteractionEvent, NodeId, TimestampUs, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN,
+    EventBatchBuf, EventFlags, InteractionEvent, NodeId, TimestampUs, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN,
     NV_POINTER_TYPE_TOUCH,
 };
 use nativeview_engine::ext::frame::TickDemand;
@@ -18,7 +18,7 @@ use InteractionEvent::{
     PointerMove as Move, PointerUp as Up, Press,
 };
 
-use super::{boxed, listeners, Fx};
+use super::{boxed, listeners, Fx, S};
 
 #[test]
 fn tap_within_slop_presses_and_never_scrolls() {
@@ -332,6 +332,51 @@ fn tick_fired_long_press_uses_event_clock_timestamp() {
         .find(|e| e.interaction() == Some(ContextMenu))
         .expect("ContextMenu emitted");
     assert_eq!(ctx.timestamp(), TimestampUs(700_000), "must use pointer event clock (200ms + 500ms)");
+}
+
+/// A menu that covers its trigger needs the trigger's place on screen, which `Layout` rects do not
+/// follow while a scroller moves: the event carries the position inside the visible box.
+#[test]
+fn context_menu_goes_to_its_listener_with_the_position_inside_the_visible_box() {
+    let mut f = Fx::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = f.store.tx();
+    let label = boxed(&mut tx, 20.0, 20.0, 100.0, 40.0);
+    tx.edit::<Interaction>(label).focusable(true);
+    tx.set_children(f.menu, &[label]);
+    tx.commit_into(&mut changes);
+    f.scene.commit_frame(&f.store, &changes);
+    f.touch(Down, 0, 50.0, 580.0);
+    f.touch(Move, 16, 50.0, 480.0);
+    f.touch(Up, 400, 50.0, 480.0);
+    let scrolled = f.offset(f.list).1;
+    assert!(scrolled > 0.0);
+
+    // On the label, 40 px right and 30 px down inside the menu's trigger (300×100 at y = 200).
+    let at = (40.0, 230.0 - scrolled);
+    let check = |f: &Fx, norm: (f32, f32)| {
+        let events = f.out.as_validated();
+        let ev = events.iter().find(|e| e.interaction() == Some(ContextMenu)).expect("ContextMenu emitted");
+        assert_eq!(ev.node(), f.menu);
+        let (nx, ny) = (ev.target_norm_x().expect("norm x"), ev.target_norm_y().expect("norm y"));
+        assert!((nx - norm.0).abs() < 1e-3 && (ny - norm.1).abs() < 1e-3, "{nx} {ny} != {norm:?}");
+    };
+    f.touch(Down, 5_000, at.0, at.1);
+    f.tick(5_000);
+    f.tick(5_600);
+    check(&f, (40.0 / 300.0, 0.3));
+    f.touch(Up, 5_700, at.0, at.1);
+
+    f.send_button(Down, 0, 1, 2, 6_000, at.0, at.1);
+    f.send_button(Up, 0, 1, 2, 6_010, at.0, at.1);
+    check(&f, (40.0 / 300.0, 0.3));
+
+    let mut keys = EventBatchBuf::new();
+    keys.push_key_down(nativeview_abi::KeyEventInput { surface: S, node: label, timestamp: TimestampUs(7_000_000), key: "ContextMenu", code: "ContextMenu", flags: EventFlags::EMPTY, key_code: 0 });
+    let batch = keys.as_validated();
+    let key = batch.get(0).expect("one key");
+    assert!(f.scene.synthesize_context_menu_key(&f.store, &key, &mut f.out));
+    check(&f, (70.0 / 300.0, 0.4));
 }
 
 #[test]

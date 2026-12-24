@@ -10,6 +10,8 @@ use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{Axis, InlineDirection, ItemCatalog, ItemSpanProvider};
 use crate::px::{Px16, Px16Sum};
 use crate::recycle::SlotId;
+use crate::view::hold::PlacedSpan;
+use crate::view::rendering::RowContent;
 use crate::scroll_helpers::{EdgeEvents, ViewabilityEvent};
 use crate::size_model::ItemLoadState;
 use crate::sticky::StickyHeaderPlacement;
@@ -128,6 +130,7 @@ pub(crate) fn expand_overscan_with_prepared_window(
     ov_before: Px16,
     ov_after: Px16,
     prepared: Option<(Px16Sum, Px16Sum)>,
+    row_content: RowContent,
 ) -> (Px16, Px16, bool) {
     let Some((prep_start, prep_end)) = prepared else {
         return (ov_before, ov_after, false);
@@ -137,6 +140,11 @@ pub(crate) fn expand_overscan_with_prepared_window(
     }
     let vp_main = Px16Sum::from_px16(viewport_main_px16);
     let vp_end = logical_scroll.saturating_add(vp_main);
+    if row_content.may_wait() && (prep_end <= logical_scroll || prep_start >= vp_end) {
+        // The scroll jumps past the rows between here and there. Waiting slots cover the new
+        // place at once, so mounting those rows ahead only takes time from the ones that stay.
+        return (ov_before, ov_after, true);
+    }
     let max_extra_sum = Px16Sum(vp_main.raw().saturating_mul(MAX_PREPARED_VIEWPORTS));
     let keep_lo = logical_scroll.saturating_sub(max_extra_sum);
     let keep_hi = vp_end.saturating_add(max_extra_sum);
@@ -191,7 +199,7 @@ pub(crate) struct ScrollCommand {
     pub seq: u32,
 }
 
-/// Initial geometry snapshot read when a new keyed row or recycled slot mounts.
+/// Initial geometry snapshot read when a slot mounts.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MountedItemInit {
     pub index: usize,
@@ -326,8 +334,9 @@ pub(crate) struct ControllerSignals {
     pub active_columns: LocalSignal<usize>,
     pub item_count: LocalSignal<usize>,
     pub spacers: LocalSignal<SpacerSnapshot>,
+    /// What the hold layer covers, for a view that has one.
+    pub placed: Option<LocalSignal<PlacedSpan>>,
     pub scroll_cmd: LocalSignal<ScrollCommand>,
-    pub visible_keys: LocalSignal<Vec<ItemKey>>,
     pub slot_order: LocalSignal<Vec<SlotId>>,
     pub sticky_placements: LocalSignal<Vec<StickyHeaderPlacement>>,
     pub sticky_scroll_px16: LocalSignal<Px16Sum>,

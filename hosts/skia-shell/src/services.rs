@@ -15,7 +15,7 @@ use nativeview_app_scene::{
 use nativeview_backend_skia_desktop::{
     resolve_surface_token, scale_to_x100, A11yWindowAdapter, CoreHostServices, DebugOverlayHost,
     DesktopCloseAction, DesktopHostBridge, DesktopHostError, DesktopHostEvent, DesktopSceneCommand,
-    ShellSkiaBackend, SurfaceOpenRequest, TextExchange, HostWakeEvent,
+    ShellSkiaBackend, SurfaceOpenRequest, TextExchange, TransientOverlayHost, HostWakeEvent,
 };
 #[cfg(target_os = "macos")]
 use nativeview_backend_skia_desktop::DesktopSurfaceRole;
@@ -59,7 +59,7 @@ use crate::a11y_adapter::AccessKitWinitAdapter;
 use crate::adapters::map_material_to_mod;
 use crate::adapters::{
     map_app_scene_command, map_bar_edge, map_presence_from_mod, map_presence_to_mod,
-    screen_to_window_rect, ClipboardTextExchange, SkiaInspectorOverlay,
+    screen_to_window_rect, ClipboardTextExchange, ContextMenuOverlayAdapter, SkiaInspectorOverlay,
 };
 
 /// Registers all optional Skia component table systems, the motion frame hooks (declarative
@@ -83,7 +83,7 @@ pub(crate) fn register_shell_skia_capabilities_with_motion(
         .register_table_system(nativeview_gauge_skia::GaugeSkiaSystem).register_table_system(SvgSkiaSystem)
         .register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new()).register_table_system(nativeview_button_skia::ButtonSkiaSystem)
         .register_table_system(nativeview_checkbox_skia::CheckboxSkiaSystem).register_table_system(nativeview_slider_skia::SliderSkiaSystem)
-        .register_table_system(nativeview_select_skia::SelectSkiaSystem).register_table_system(nativeview_date_picker_skia::DatePickerSkiaSystem).register_table_system(nativeview_segmented_control_skia::SegmentedControlSkiaSystem).register_table_system(nativeview_color_picker_skia::ColorPickerSkiaSystem).register_table_system(nativeview_stepper_skia::StepperSkiaSystem).register_table_system(nativeview_time_picker_skia::TimePickerSkiaSystem).register_table_system(nativeview_toggle_skia::ToggleSkiaSystem);
+        .register_table_system(nativeview_select_skia::SelectSkiaSystem).register_table_system(nativeview_date_picker_skia::DatePickerSkiaSystem).register_table_system(nativeview_segmented_control_skia::SegmentedControlSkiaSystem).register_table_system(nativeview_color_picker_skia::ColorPickerSkiaSystem).register_table_system(nativeview_context_menu_skia::ContextMenuSkiaSystem::new()).register_table_system(nativeview_stepper_skia::StepperSkiaSystem).register_table_system(nativeview_time_picker_skia::TimePickerSkiaSystem).register_table_system(nativeview_toggle_skia::ToggleSkiaSystem);
     backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
     backend.register_measure_hook(SvgTable::slot(), Arc::new(SvgMeasureHook));
     backend.register_measure_hook(nativeview_button::Button::slot(), Arc::new(nativeview_button::ButtonMeasureHook));
@@ -420,6 +420,15 @@ impl DesktopHostBridge for SkiaHostServices {
 
     fn create_debug_overlay(&self) -> Box<dyn DebugOverlayHost> {
         Box::new(SkiaInspectorOverlay::with_splash(Arc::clone(&self.splash)))
+    }
+
+    fn create_transient_overlay(
+        &self,
+        backend: &mut ShellSkiaBackend,
+    ) -> Option<Box<dyn TransientOverlayHost>> {
+        let sys = nativeview_context_menu_skia::ContextMenuSkiaSystem::new();
+        backend.register_table_system(sys.clone());
+        Some(Box::new(ContextMenuOverlayAdapter::new(sys)))
     }
 
     fn create_text_exchange(&self) -> Box<dyn TextExchange> {

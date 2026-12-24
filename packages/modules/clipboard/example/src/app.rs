@@ -2,13 +2,12 @@
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_app::use_direct_host;
-use nativeview_clipboard::spec::ClipboardBackend as _;
 use nativeview_clipboard::DirectClipboardClient;
 use nativeview_reactive::{LocalSignal, SharedSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
+    use_theme, Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
 use nativeview_view::{component, view, AnyView, View};
@@ -140,7 +139,7 @@ pub fn ClipboardShowcaseApp() -> impl View {
     let snap_rtf = snap.clone();
     let snap_err = snap.clone();
 
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
 
     view! {
         ThemeProvider(theme: theme) {

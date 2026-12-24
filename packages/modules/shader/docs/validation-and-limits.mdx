@@ -6,6 +6,14 @@ order: 3
 
 # Validation & Limits
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming shaders from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps render `nv.shader` nodes from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or shader module leaves—see [Quickstart](/modules/shader#quickstart). Every platform enforces the same `SHADER_POLICY` limits below. Switch the language selector to **Rust** to inspect the Rust validation snippets.
+</Callout>
+
+</LangOnly>
+
 Every `ShaderSource` and `ShaderUniforms` resource is validated before interning into `NodeStore` and re-validated at flat-word ingress. This prevents oversized payloads, control characters, unbalanced syntax, or corrupt SPIR-V headers from reaching platform GPU compilers.
 
 ## Cross-Host Policy Constants (`SHADER_POLICY`)
@@ -31,6 +39,8 @@ All limits and flag bitmasks are defined once in `nativeview_shader::policy::SHA
 - `Msl`: `fragment` identifier or `[[stitchable]]` attribute
 - `Hlsl`: identifier `main` or `fs_main`
 - `Spirv`: returns `Err(ShaderValidationError::BinaryTargetNotText)` (use `validate_spirv_words` or `validate_spirv_bytes` instead)
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_shader::{
@@ -83,9 +93,13 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Validating Binary SPIR-V
 
-`validate_spirv_words` and `validate_spirv_bytes` verify alignment (multiple of 4 bytes), size bounds (`SHADER_SPIRV_MIN_WORDS..=MAX_SHADER_SPIRV_BYTES / 4`), `SHADER_SPIRV_MAGIC` in `words[0]`, a non-zero ID bound in `words[3]`, and a zero reserved schema word in `words[4]`:
+`validate_spirv_words` and `validate_spirv_bytes` verify alignment (multiple of 4 bytes), size bounds (`SHADER_SPIRV_MIN_WORDS..=MAX_SHADER_SPIRV_BYTES / 4`), `SHADER_SPIRV_MAGIC` in `words[0]`, a non-zero ID bound in `words[3]`, and a zero reserved schema word in `words[4]`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_shader::{
@@ -119,6 +133,8 @@ fn main() {
     );
 }
 ```
+
+</LangOnly>
 
 <Callout kind="info" title="What happens if an invalid ShaderSource is written?">
   Calling `ShaderSource::validate_targets()` lets you surface validation errors in your UI before committing. If an invalid `ShaderSource` is passed directly to a `NodeStore` transaction, `FlatResource::write_words` returns `false` and the store refuses to intern the malformed resource rather than forwarding it to a host GPU driver.

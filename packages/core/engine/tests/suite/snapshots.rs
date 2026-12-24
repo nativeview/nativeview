@@ -11,14 +11,12 @@ use nativeview_engine::snapshots::{
     paint_of_box, transform_from_patch, transform_from_patch_view, LayoutSnapshot, VisualSnapshot,
 };
 use nativeview_store::{ChangeSet, FlatResource, NodeStore, RowPatch, RowPatchView, ValidatedWords};
-use nativeview_tables::interaction::{
-    visit_state_rules_in_cascade, InteractionState, StateStyleRule,
-};
+use nativeview_tables::interaction::{visit_state_style_rules_in_cascade, InteractionState};
 use nativeview_tables::layout_ext::{GridTrack, LayoutDirection, LayoutExt, PositionMode};
-use nativeview_tables::media::{FlexWrap, MediaQuery, Overflow, ResponsiveRule, TextAlign};
+use nativeview_tables::media::{FlexWrap, MediaQuery, Overflow, TextAlign};
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    register_core_tables, AlignSelf, Display, GridLayout, GridTracks, Layout, StateRules,
-    Typography, Visual,
+    register_core_tables, AlignSelf, Display, GridLayout, GridTracks, Layout, Typography, Visual,
 };
 use nativeview_tables::StylePatchExt;
 use nativeview_test_support::count_allocs;
@@ -62,8 +60,8 @@ fn responsive_row_patch_applies_all_26_fields_to_snapshots() {
         .font_weight(700);
     assert!(!full_patch.is_empty());
 
-    let rule = ResponsiveRule::new(MediaQuery::expanded(), full_patch);
-    assert_eq!(rule.query, MediaQuery::expanded());
+    let rule = StyleRule::media(MediaQuery::expanded(), full_patch);
+    assert_eq!(rule.predicate.media, Some(MediaQuery::expanded()));
 
     let mut layout = LayoutSnapshot::default();
     let mut style = VisualSnapshot::default();
@@ -185,10 +183,14 @@ fn row_patch_merges_and_applies_extended_layout_and_transform() {
     assert_eq!(ext.display, Display::Grid);
     assert_eq!(merged.get_res_id(GridLayout::TEMPLATE_COLUMNS), Some(cols3));
     let view = store.resource::<GridTracks>(cols3).unwrap();
-    assert_eq!(
-        view.iter().collect::<Vec<_>>(),
-        vec![GridTrack::repeat_minmax_zero_fr(3)]
-    );
+    assert_eq!(view.len(), 1);
+    match view.iter().next().expect("track") {
+        nativeview_tables::tables::GridTrackView::Repeat(r) => {
+            assert_eq!(r.count(), nativeview_tables::layout_ext::RepeatCount::Fixed(3));
+            assert_eq!(r.iter().count(), 1);
+        }
+        other => panic!("expected Repeat(3, minmax(0, 1fr)), got {other:?}"),
+    }
     assert_eq!(ext.flex_basis, Dimension::Points(120.0));
     assert_close(ext.aspect_ratio.unwrap(), 16.0 / 9.0, 1e-5, "aspect");
     assert_eq!(ext.position, PositionMode::Sticky);
@@ -236,13 +238,13 @@ fn snapshots_apply_patch_propagates_padding_phys_x_for_owned_and_view() {
 #[test]
 fn outline_state_rules_cascade_with_positive_and_negative_offsets() {
     let rules = [
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::FOCUS,
             RowPatch::new()
                 .outline(2.0, ColorRgba::rgb(59, 130, 246))
                 .outline_offset(-2.0),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::FOCUS_VISIBLE,
             RowPatch::new()
                 .outline_width(3.0)
@@ -251,12 +253,12 @@ fn outline_state_rules_cascade_with_positive_and_negative_offsets() {
         ),
     ];
     let mut words = Vec::new();
-    assert!(StateRules::new(rules.to_vec()).write_words(&mut words));
-    let rv = StateRules::view(ValidatedWords::try_new(&words).expect("valid state rules"));
+    assert!(StyleRules::new(rules.to_vec()).write_words(&mut words));
+    let rv = StyleRules::view(ValidatedWords::try_new(&words).expect("valid style rules"));
 
     let cascaded = |state: InteractionState| {
         let mut out = RowPatch::new();
-        visit_state_rules_in_cascade(rv, state, |pv| {
+        visit_state_style_rules_in_cascade(rv, state, |pv| {
             out.merge_view(pv);
         });
         out

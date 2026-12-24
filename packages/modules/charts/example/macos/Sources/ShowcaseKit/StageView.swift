@@ -1,12 +1,12 @@
 import AppKit
 import NativeViewChartsApple
-import NativeViewChartsSwiftUI
+import NativeViewChartsWatchOS
 import NativeViewShowcase
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import SwiftUI
 
 /// Interactive macOS SwiftUI showcase rendering live `nv.chart` visualizations through
-/// `NvChartPaintComponent` (`NativeViewChartsSwiftUI`) and `NvChartView` (`NativeViewChartsApple`).
+/// `NvChartPaintComponent` (`NativeViewChartsWatchOS`) and `NvChartView` (`NativeViewChartsApple`).
 public struct ChartsShowcaseView: View {
     @State private var config: ChartsShowcaseConfig
     @StateObject private var bridge: ChartsShowcaseSceneBridge

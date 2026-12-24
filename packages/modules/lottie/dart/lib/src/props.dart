@@ -2,23 +2,25 @@ import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart' show TableReader;
 
+import 'nv_lottie_format_policy.generated.dart';
 import 'nv_lottie_policy.generated.dart';
 import 'nv_lottie_tables.generated.dart';
 
-/// Decoded `nv.lottie` table row using single-source generated field specs & policy.
+/// Decoded `nv.lottie` table row or standalone playback configuration using single-source
+/// generated field specs & policy.
 final class LottieProps {
   const LottieProps({
-    required this.assetId,
-    required this.playing,
-    required this.loopMode,
-    required this.fit,
-    required this.flags,
-    required this.speed,
-    required this.progress,
-    required this.startFrame,
-    required this.endFrame,
-    required this.reducedMotionFrame,
-    required this.playSeq,
+    this.assetId = 0,
+    this.playing = true,
+    this.loopMode = NvLottieLoopMode.loop,
+    this.fit = NvLottieFit.contain,
+    this.flags = 0,
+    this.speed = 1.0,
+    this.progress = -1.0,
+    this.startFrame = -1.0,
+    this.endFrame = -1.0,
+    this.reducedMotionFrame = -1.0,
+    this.playSeq = 0,
   });
 
   final int assetId;
@@ -58,6 +60,49 @@ final class LottieProps {
   }
 }
 
+/// Validated flat `nv.res.lottie` asset: decoded little-endian word slab and header metadata.
+final class LottieAsset {
+  LottieAsset._(this.words, this.header);
+
+  /// Decodes and validates canonical little-endian `nv.res.lottie` bytes.
+  ///
+  /// Returns `null` if [bytes] is malformed or fails header validation.
+  static LottieAsset? tryDecode(Uint8List bytes) {
+    final words = LottieHeader.decodeWords(bytes);
+    if (words == null) return null;
+    final header = LottieHeader();
+    if (!header.parse(words)) return null;
+    return LottieAsset._(words, header);
+  }
+
+  /// Decodes and validates canonical little-endian `nv.res.lottie` bytes, throwing a
+  /// [FormatException] when invalid.
+  factory LottieAsset.decode(Uint8List bytes) {
+    final asset = tryDecode(bytes);
+    if (asset == null) {
+      throw const FormatException('Invalid nv.res.lottie asset bytes');
+    }
+    return asset;
+  }
+
+  final Uint32List words;
+  final LottieHeader header;
+
+  int get hashLo => header.hashLo;
+  int get hashHi => header.hashHi;
+  double get width => header.width;
+  double get height => header.height;
+  double get fps => header.fps;
+  double get inFrame => header.inFrame;
+  double get outFrame => header.outFrame;
+  double get durationSecs =>
+      header.fps > 0.0 ? (header.outFrame - header.inFrame) / header.fps : 0.0;
+  int get layerCount => header.layerCount;
+  int get shapeCount => header.shapeCount;
+  int get compCount => header.compCount;
+  int get wordCount => words.length;
+}
+
 /// Decoded header metadata of a validated flat `nv.res.lottie` word slab.
 final class LottieHeader {
   int hashLo = 0;
@@ -90,7 +135,7 @@ final class LottieHeader {
   }
 
   static Uint32List? decodeWords(Uint8List bytes) {
-    if (bytes.length < NvLottiePolicy.lottieHeaderWords * 4 || (bytes.length & 3) != 0) {
+    if (bytes.length < NvLottieFormatPolicy.lottieHeaderWords * 4 || (bytes.length & 3) != 0) {
       return null;
     }
     final bd = ByteData.sublistView(bytes);
@@ -103,9 +148,9 @@ final class LottieHeader {
   }
 
   bool parse(Uint32List words) {
-    if (words.length < NvLottiePolicy.lottieHeaderWords) return false;
-    if (words[0] != NvLottiePolicy.lottieAssetMagic ||
-        words[1] != NvLottiePolicy.lottieAssetVersion) {
+    if (words.length < NvLottieFormatPolicy.lottieHeaderWords) return false;
+    if (words[0] != NvLottieFormatPolicy.lottieAssetMagic ||
+        words[1] != NvLottieFormatPolicy.lottieAssetVersion) {
       return false;
     }
     hashLo = words[2];
@@ -134,17 +179,17 @@ final class LottieHeader {
     floatCount = words[14];
     compCount = words[15];
     if (compCount <= 0 ||
-        layerCount > NvLottiePolicy.lottieMaxLayers ||
-        shapeCount > NvLottiePolicy.lottieMaxShapes) {
+        layerCount > NvLottieFormatPolicy.lottieMaxLayers ||
+        shapeCount > NvLottieFormatPolicy.lottieMaxShapes) {
       return false;
     }
-    offComps = NvLottiePolicy.lottieHeaderWords;
-    offLayers = offComps + compCount * NvLottiePolicy.lottieCompWords;
-    offShapes = offLayers + layerCount * NvLottiePolicy.lottieLayerWords;
-    offTracks = offShapes + shapeCount * NvLottiePolicy.lottieShapeWords;
-    offKeyframes = offTracks + trackCount * NvLottiePolicy.lottieTrackWords;
-    offPathKfs = offKeyframes + keyframeCount * NvLottiePolicy.lottieKeyframeWords;
-    offFloats = offPathKfs + pathKfCount * NvLottiePolicy.lottiePathKfWords;
+    offComps = NvLottieFormatPolicy.lottieHeaderWords;
+    offLayers = offComps + compCount * NvLottieFormatPolicy.lottieCompWords;
+    offShapes = offLayers + layerCount * NvLottieFormatPolicy.lottieLayerWords;
+    offTracks = offShapes + shapeCount * NvLottieFormatPolicy.lottieShapeWords;
+    offKeyframes = offTracks + trackCount * NvLottieFormatPolicy.lottieTrackWords;
+    offPathKfs = offKeyframes + keyframeCount * NvLottieFormatPolicy.lottieKeyframeWords;
+    offFloats = offPathKfs + pathKfCount * NvLottieFormatPolicy.lottiePathKfWords;
     return offFloats + floatCount == words.length;
   }
 }
@@ -233,7 +278,7 @@ final class LottiePlayback {
       return;
     }
 
-    final maxDt = NvLottiePolicy.lottieMaxDtMs * 0.001;
+    final maxDt = NvLottieFormatPolicy.lottieMaxDtMs * 0.001;
     final dt = (dtSec.isFinite && dtSec > 0.0) ? (dtSec < maxDt ? dtSec : maxDt) : 0.0;
     final dir = p.loopMode == NvLottieLoopMode.pingPong ? _pingDir : 1.0;
     var next = frame + dt * h.fps * p.speed * dir;

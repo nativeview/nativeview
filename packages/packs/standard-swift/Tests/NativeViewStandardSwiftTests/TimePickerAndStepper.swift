@@ -4,11 +4,11 @@ import Foundation
 import NativeViewHost
 import NativeViewStandardSwift
 import NativeViewStepperApple
-import NativeViewStepperSwiftUI
-import NativeViewSwiftUI
-import NativeViewSwiftUITestSupport
+import NativeViewStepperWatchOS
+import NativeViewWatchOS
+import NativeViewWatchOSTestSupport
 import NativeViewTimePickerApple
-import NativeViewTimePickerSwiftUI
+import NativeViewTimePickerWatchOS
 import SwiftUI
 import XCTest
 

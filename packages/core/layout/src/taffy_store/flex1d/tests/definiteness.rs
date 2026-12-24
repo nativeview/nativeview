@@ -1,7 +1,7 @@
-//! Minimized Taffy 0.16.1 definiteness regressions found by the seeded differential fuzzers
+//! Minimized Taffy 0.17.0 definiteness regressions found by the seeded differential fuzzers
 //! (`pure_flex1d` seeds 13 and 302, `mixed_fallback` seed 19).
 //!
-//! Taffy 0.16.1 treats a container's content-based cross height as indefinite: item percentages
+//! Taffy 0.17.0 treats a container's content-based cross height as indefinite: item percentages
 //! resolve against it only where it is definite, while a stretched item's cross `max-size` still
 //! resolves against the container's inner size (`determine_used_cross_size`).
 

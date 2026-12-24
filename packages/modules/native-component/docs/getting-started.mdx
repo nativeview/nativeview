@@ -6,6 +6,84 @@ order: 1
 
 # Getting Started & View Mounting
 
+## Using from Other Languages
+
+`nativeview-native-component` is a UI interop crate (`nv.native_component`), not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Each host language registers named view factories on its native-component registry and mounts the `nv.native_component` overlay/plugin (included in the standard Swift, Android, and Flutter packs).
+
+<LangTabs>
+
+```rust title="Rust (mount a host-registered view in view!)"
+use nativeview_native_component::{NativeComponentProps, NativeComponentView};
+use nativeview_view::{View, view};
+
+pub fn EmbeddedRating() -> impl View {
+    let props = NativeComponentProps::from_map(|m| {
+        m.key("title").str("Release Readiness");
+        m.key("rating").i64(4);
+    })
+    .expect("valid props");
+    view! { NativeComponentView(name: "RatingCard", props: props) }
+}
+```
+
+```swift title="Swift (register factory + SwiftUI standard pack)"
+import NativeViewNativeComponentApple
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Register your NvNativeComponentFactory by name, then mount the surface with
+// NvStandardComponents.makeRegistry() (or NvNativeComponentOverlayComponent()).
+
+NvNativeComponentRegistry.shared.register(ratingCardFactory, forName: "RatingCard")
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (register factory + Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+import io.github.nativeview.modules.nativecomponent.NvNativeComponentRegistry
+
+// Shared registry used by both NvNativeComponentComposeComponent and NvNativeComponentAndroidComponent:
+NvNativeComponentRegistry.shared().register("RatingCard", ratingCardFactory)
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (register builder + standard overlays)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+
+// Register a NvNativeComponentBuilder on the process-wide `nvNativeComponents` registry
+// (`standardFlutterOverlays()` includes `const NvNativeComponentFlutterOverlay()`):
+void registerComponents(NvNativeComponentBuilder ratingCardBuilder) {
+  nvNativeComponents.register('RatingCard', ratingCardBuilder);
+}
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/native_component/gtk/core.hpp>      // nv::native_component_gtk::make_native_component()
+// #include <nv/native_component/qt/core.hpp>    // nv::native_component_qt::make_native_component()
+// #include <nv/native_component/windows/core.hpp> // nv::native_component_windows::make_native_component()
+
+void register_native_component_plugin(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::native_component_gtk::make_native_component());
+}
+```
+
+```typescript title="TypeScript / Web (Custom Element registration)"
+// Define a Custom Element receiving `nvProps: Uint8Array` and dispatching bubbling
+// `nv-native-component` CustomEvents, then map "RatingCard" -> "nv-rating-card" in
+// Rust `NativeComponentWebSystem::new().with_element("RatingCard", "nv-rating-card")`.
+class NvRatingCardElement extends HTMLElement {
+  set nvProps(_bytes: Uint8Array) {}
+}
+customElements.define('nv-rating-card', NvRatingCardElement);
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
 ## 1. Add the Dependency
 
 Add `nativeview-native-component` to your crate. With default features (`default = []`), it provides the `NativeComponent` table, `NativeComponentValue`, `NativeComponentProps`, `placeholder_label`, `WEB_EVENT`, and the `policy` constants with no UI framework dependencies.
@@ -174,6 +252,8 @@ rating_card::RatingCard(
 
 The generated component exports `COMPONENT_NAME` (for registering the matching host factory), strongly typed event structs with `decode_bin` / `to_bin_bytes`, and a `view!` function backed by `NativeComponentView`.
 
+</LangOnly>
+
 ## 4. Props Encoding Errors and Policy Limits
 
 All hosts enforce the same limits exported from `nativeview_native_component::policy` (and re-exported at the crate root):
@@ -181,6 +261,8 @@ All hosts enforce the same limits exported from `nativeview_native_component::po
 - **`NATIVE_COMPONENT_MAX_NAME_BYTES`** (`256` UTF-8 bytes) — component names longer than 256 bytes never resolve in any host registry and render the placeholder instead.
 - **`MAX_PROPS_BYTES` / `NATIVE_COMPONENT_MAX_PROPS_BYTES`** (`1_048_576` bytes / 1 MiB) — maximum encoded `NvBinValue` props buffer size.
 - **`NativeComponentProps::from_map`** returns `Result<NativeComponentProps, nativeview_abi::DecodeError>`. Inside `NativeComponentView`, if `encode()` returns `Err(_)` or the encoded bytes exceed `MAX_PROPS_BYTES`, no props resource is written and hosts receive an empty props slice.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_native_component::{
@@ -209,80 +291,6 @@ fn main() -> Result<(), nativeview_abi::DecodeError> {
 }
 ```
 
+</LangOnly>
+
 Next, register host factories so each platform realizes your component names: [Host Registries, Props & Events](/modules/native-component/host-registries).
-
-## Using from Other Languages
-
-`nativeview-native-component` is a UI interop crate (`nv.native_component`), not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Each host language registers named view factories on its native-component registry and mounts the `nv.native_component` overlay/plugin (included in the standard Swift, Android, and Flutter packs).
-
-<LangTabs>
-
-```rust title="Rust (mount a host-registered view in view!)"
-use nativeview_native_component::{NativeComponentProps, NativeComponentView};
-use nativeview_view::{View, view};
-
-pub fn EmbeddedRating() -> impl View {
-    let props = NativeComponentProps::from_map(|m| {
-        m.key("title").str("Release Readiness");
-        m.key("rating").i64(4);
-    })
-    .expect("valid props");
-    view! { NativeComponentView(name: "RatingCard", props: props) }
-}
-```
-
-```swift title="Swift (register factory + SwiftUI standard pack)"
-import NativeViewNativeComponentApple
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Register your NvNativeComponentFactory by name, then mount the surface with
-// NvStandardComponents.makeRegistry() (or NvNativeComponentOverlayComponent()).
-
-NvNativeComponentRegistry.shared.register(ratingCardFactory, forName: "RatingCard")
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (register factory + Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-import io.github.nativeview.modules.nativecomponent.NvNativeComponentRegistry
-
-// Shared registry used by both NvNativeComponentComposeComponent and NvNativeComponentAndroidComponent:
-NvNativeComponentRegistry.shared().register("RatingCard", ratingCardFactory)
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (register builder + standard overlays)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-
-// Register a NvNativeComponentBuilder on the process-wide `nvNativeComponents` registry
-// (`standardFlutterOverlays()` includes `const NvNativeComponentFlutterOverlay()`):
-void registerComponents(NvNativeComponentBuilder ratingCardBuilder) {
-  nvNativeComponents.register('RatingCard', ratingCardBuilder);
-}
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/native_component/gtk/core.hpp>      // nv::native_component_gtk::make_native_component()
-// #include <nv/native_component/qt/core.hpp>    // nv::native_component_qt::make_native_component()
-// #include <nv/native_component/windows/core.hpp> // nv::native_component_windows::make_native_component()
-
-void register_native_component_plugin(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::native_component_gtk::make_native_component());
-}
-```
-
-```typescript title="TypeScript / Web (Custom Element registration)"
-// Define a Custom Element receiving `nvProps: Uint8Array` and dispatching bubbling
-// `nv-native-component` CustomEvents, then map "RatingCard" -> "nv-rating-card" in
-// Rust `NativeComponentWebSystem::new().with_element("RatingCard", "nv-rating-card")`.
-class NvRatingCardElement extends HTMLElement {
-  set nvProps(_bytes: Uint8Array) {}
-}
-customElements.define('nv-rating-card', NvRatingCardElement);
-```
-
-</LangTabs>

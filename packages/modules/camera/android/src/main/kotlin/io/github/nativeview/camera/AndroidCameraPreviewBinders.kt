@@ -64,6 +64,33 @@ data class CameraPreviewSpec(
 }
 
 /**
+ * Standalone Jetpack Compose camera preview taking typed props directly—no `NvSurfaceController`
+ * or `SceneReader` required.
+ */
+@Composable
+fun NvCameraPreview(
+    host: AndroidCameraHost,
+    sessionId: Int = 0,
+    fit: Int = NvCameraTables.Values.CameraResizeMode.COVER,
+    mirror: Int = NvCameraTables.Values.CameraMirrorMode.AUTO,
+    orientationLock: Int = NvCameraTables.Values.CameraOrientationLock.AUTO,
+    sampling: Int = NvMediaFitValues.ImageSampling.AUTO,
+    modifier: Modifier = Modifier,
+) {
+    NvCameraComposePreview(
+        host = host,
+        spec = CameraPreviewSpec(
+            sessionId = sessionId,
+            fit = fit,
+            mirror = mirror,
+            orientationLock = orientationLock,
+            sampling = sampling,
+        ),
+        modifier = modifier,
+    )
+}
+
+/**
  * Opt-in Jetpack Compose camera preview binder using CameraX 1.5.3's [CameraXViewfinder].
  *
  * Lives strictly inside `packages/modules/camera/android/` so `packages/backends/compose` stays free of

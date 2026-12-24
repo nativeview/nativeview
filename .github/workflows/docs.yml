@@ -9,10 +9,6 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
-      demo_screenshot_run_id:
-        description: Reuse screenshots from a successful Docs Site & GitHub Pages run in this repository
-        type: number
-        required: false
       verified_site_run_id:
         description: Deploy the already Chrome-verified Pages artifact from a successful run of this workflow
         type: number
@@ -94,128 +90,10 @@ jobs:
           path: hosts/web-shell/pkg
           retention-days: 1
 
-  capture-demos:
-    if: ${{ !inputs.demo_screenshot_run_id }}
-    name: Capture Demo Screenshots (${{ matrix.label }})
-    needs: build-examples
-    runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.continue_on_error }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: skia + web + tui (ubuntu)
-            os: ubuntu-latest
-            platforms: "skia web tui"
-            artifact: demos-ubuntu-core
-            continue_on_error: false
-          - label: linux gtk4 (ubuntu)
-            os: ubuntu-latest
-            platforms: "linux"
-            artifact: demos-linux
-            continue_on_error: true
-          - label: macos appkit (macos-15)
-            os: macos-15
-            platforms: "macos"
-            artifact: demos-macos
-            continue_on_error: true
-          - label: windows native (windows-latest)
-            os: windows-latest
-            platforms: "windows"
-            artifact: demos-windows
-            continue_on_error: true
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: ./.github/actions/setup-rust
-        with:
-          targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: docs-capture-${{ matrix.artifact }}
-
-      - name: Setup MSVC developer environment
-        if: matrix.os == 'windows-latest'
-        uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Setup Node.js (headless Chrome CDP capture)
-        if: contains(matrix.platforms, 'web') || contains(matrix.platforms, 'tui')
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Install Ubuntu capture dependencies (skia, web, tui)
-        if: matrix.os == 'ubuntu-latest' && !contains(matrix.platforms, 'linux')
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends \
-            libfreetype-dev \
-            libfontconfig-dev \
-            webp \
-            fonts-dejavu-core
-
-      - name: Install Ubuntu GTK4 + Xvfb capture dependencies
-        if: matrix.os == 'ubuntu-latest' && contains(matrix.platforms, 'linux')
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends \
-            libgtk-4-dev \
-            pkg-config \
-            cmake \
-            ninja-build \
-            xvfb \
-            webp \
-            fonts-dejavu-core
-
-      - name: Install macOS WebP encoder
-        if: matrix.os == 'macos-15'
-        run: brew install webp ninja || true
-
-      - name: Download prebuilt web-shell WASM bundles
-        if: contains(matrix.platforms, 'web')
-        uses: actions/download-artifact@v4
-        with:
-          name: web-shell-pkg
-          path: hosts/web-shell/pkg
-
-      - name: Generate NV ABI & policy bindings
-        shell: bash
-        run: |
-          if [ "${RUNNER_OS:-}" = "Windows" ] && [ -n "${VCToolsInstallDir:-}" ]; then
-            export PATH="$(cygpath -u "$VCToolsInstallDir/bin/Hostx64/x64"):$PATH"
-          fi
-          cargo run --locked -p nativeview-xtask -- codegen abi
-
-      - name: Capture live native demo screenshots
-        shell: bash
-        env:
-          NV_SKIP_CODEGEN: "1"
-        run: |
-          if [ "${RUNNER_OS:-}" = "Windows" ] && [ -n "${VCToolsInstallDir:-}" ]; then
-            export PATH="$(cygpath -u "$VCToolsInstallDir/bin/Hostx64/x64"):$PATH"
-          fi
-          mkdir -p dist/demos-out
-          for plat in ${{ matrix.platforms }}; do
-            ./scripts/capture-demo-screenshots.sh \
-              --platform "$plat" \
-              --out dist/demos-out \
-              --demos studio,kitchen-sink,camera,motion,forms,selection,overlays,layout,markdown,virtualization,drag-drop,vector,charts,gauge,stage-camera,stage-motion \
-              --themes dark,light
-          done
-
-      - name: Upload captured demo screenshots
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact }}
-          path: dist/demos-out
-          if-no-files-found: warn
-          retention-days: 1
-
   build-site:
     name: Build Static Landing, Docs & Site
-    needs: [build-examples, capture-demos]
-    if: ${{ !cancelled() && !inputs.verified_site_run_id && needs.build-examples.result == 'success' && (needs.capture-demos.result == 'success' || (inputs.demo_screenshot_run_id && needs.capture-demos.result == 'skipped')) }}
+    needs: build-examples
+    if: ${{ !cancelled() && !inputs.verified_site_run_id && needs.build-examples.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -242,25 +120,6 @@ jobs:
         with:
           name: web-shell-pkg
           path: hosts/web-shell/pkg
-
-      - name: Verify the screenshot source run
-        if: ${{ inputs.demo_screenshot_run_id }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SCREENSHOT_RUN: ${{ inputs.demo_screenshot_run_id }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SCREENSHOT_RUN" |
-            jq -e '.path == ".github/workflows/docs.yml" and .conclusion == "success"'
-
-      - name: Download and merge live demo screenshot artifacts
-        uses: actions/download-artifact@v4
-        continue-on-error: ${{ !inputs.demo_screenshot_run_id }}
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.demo_screenshot_run_id || github.run_id }}
-          pattern: demos-*
-          path: dist/demos-input
-          merge-multiple: true
 
       - name: Generate and verify NV ABI bindings
         run: |
@@ -299,14 +158,12 @@ jobs:
         env:
           NV_SKIP_CODEGEN: "1"
         run: |
-          mkdir -p dist/demos-input
           cargo run --locked --profile docs-build -p nativeview-docs-site --bin nativeview-docs-site -- build \
             --content docs/content \
             --out dist/docs \
             --base-path "" \
             --site-url https://nativeview.org \
-            --web-shell-dist hosts/web-shell \
-            --demos-dir dist/demos-input
+            --web-shell-dist hosts/web-shell
 
       - name: Verify packed split routes in Chrome
         run: node examples/nativeview-docs-site/e2e/split_routes.mjs dist/docs

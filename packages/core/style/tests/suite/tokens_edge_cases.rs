@@ -8,8 +8,10 @@ use nativeview_abi::{ColorRgba, Dimension};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
 use nativeview_style::color::{mix_oklab, mix_srgb, scale_alpha};
 use nativeview_style::tokens::{
-    radii_from_base, ColorRef, LengthExpr, SafeAreaEdge, SemanticColor, SemanticTextSize,
-    StyleEnv, ThemeOverride, ThemeValues, TokenId,
+    radii_from_base, BorderStyle, ChannelOp, ColorExpr, ColorRef, CssPropertyDef,
+    CssPropertySyntax, CssThemePack, IntoTokenValue, LengthExpr, LineHeight, SafeAreaEdge,
+    SemanticColor, SemanticShadow, SemanticTextSize, StyleEnv, ThemeOverride, ThemeValues, TokenId,
+    TokenValue,
 };
 use nativeview_style::{
     PackedStyle, StyleExtension, StyleOverrideMask, ThemeStyleCache, TypedStyle, S_BG,
@@ -264,12 +266,10 @@ fn packed_style_diff_clears_all_non_scalar_fields_and_honors_override_mask() {
     // `S_BG` also masks `background_fill` until unmasked.
     assert!(store.row::<Visual>(node).background_fill().is_none());
     assert!(store.row::<Interaction>(node).is_group());
-    assert!(!store.row::<Interaction>(node).state_rules().is_none());
-    assert!(!store.row::<Responsive>(node).rules().is_none());
-    assert!(!store.row::<Responsive>(node).container_rules().is_none());
+    assert!(!store.row::<Responsive>(node).style_rules().is_none());
     assert!(!store.row::<Visual>(node).box_shadows().is_none());
     assert!(!store.row::<Visual>(node).clip_path().is_none());
-    assert_eq!(store.row::<Typography>(node).font_family(), "Inter");
+    assert_eq!(store.text_res(store.row::<Typography>(node).font_family()), "Inter");
     assert!(!store.row::<Typography>(node).font_variations().is_none());
     assert_eq!(store.row::<Visual>(node).border_width(), 3.0);
 
@@ -297,9 +297,7 @@ fn packed_style_diff_clears_all_non_scalar_fields_and_honors_override_mask() {
         tx.commit_into(&mut changes);
     }
     assert!(!store.row::<Interaction>(node).is_group());
-    assert!(store.row::<Interaction>(node).state_rules().is_none());
-    assert!(store.row::<Responsive>(node).rules().is_none());
-    assert!(store.row::<Responsive>(node).container_rules().is_none());
+    assert!(store.row::<Responsive>(node).style_rules().is_none());
     assert_eq!(store.row::<Visual>(node).background(), Rgba::TRANSPARENT);
     assert_eq!(store.row::<Visual>(node).border_width(), 0.0);
     assert!(store.row::<Visual>(node).box_shadows().is_none());
@@ -353,4 +351,207 @@ fn theme_style_cache_clock_eviction_prevents_thrashing_and_hits_zero_alloc() {
         }
     });
     assert_eq!(stats.allocs, 0, "ThemeStyleCache hit must perform 0 heap allocations, got {stats:?}");
+}
+
+#[test]
+fn runtime_relative_oklch_color_expr_matches_compile_time_and_stays_copy_zero_alloc() {
+    fn assert_copy<T: Copy>() {}
+    assert_copy::<ColorExpr>();
+    assert_copy::<ChannelOp>();
+
+    let theme = ThemeValues::light();
+    let origin_rgba = ColorRgba::rgba(0x3b, 0x82, 0xf6, 200);
+
+    // 1. Identity preserves RGB and alpha.
+    let identity = ColorRef::Fixed(origin_rgba).relative_oklch(
+        ChannelOp::KEEP,
+        ChannelOp::KEEP,
+        ChannelOp::KEEP,
+        ChannelOp::KEEP,
+    );
+    assert!(!identity.is_theme_dependent());
+    assert_eq!(identity.resolve(&theme), origin_rgba);
+
+    // 2. Semantic relative derivation tracks theme changes and matches Oklch::from_srgb math.
+    let hover = ColorRef::Semantic(SemanticColor::Primary).relative_oklch(
+        ChannelOp::add(0.08),
+        ChannelOp::scale(0.85),
+        ChannelOp::KEEP,
+        ChannelOp::set(0.8),
+    );
+    assert!(hover.is_theme_dependent());
+    let primary = theme.color(SemanticColor::Primary);
+    let base_lch = nativeview_style::Oklch::from_srgb(primary);
+    let expected_rgb =
+        nativeview_style::Oklch::new((base_lch.l + 0.08).clamp(0.0, 1.0), base_lch.c * 0.85, base_lch.h)
+            .to_srgb();
+    let resolved = hover.resolve(&theme);
+    assert_eq!(resolved, ColorRgba::rgba(expected_rgb.r, expected_rgb.g, expected_rgb.b, 204));
+
+    // 3. Chained `.alpha()` composes multiplicatively AFTER clamping the relative alpha channel.
+    let half_hover = hover.alpha(0.5);
+    assert_eq!(half_hover.resolve(&theme).a, 102);
+
+    let clamped_set = ColorRef::Fixed(ColorRgba::rgb(0x3b, 0x82, 0xf6))
+        .relative_oklch(
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+            ChannelOp::set(2.0),
+        )
+        .alpha(0.5);
+    assert_eq!(clamped_set.resolve(&theme).a, 128);
+
+    let clamped_add = ColorRef::Fixed(ColorRgba::rgb(0x3b, 0x82, 0xf6))
+        .relative_oklch(
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+            ChannelOp::add(0.5),
+        )
+        .alpha(0.5);
+    assert_eq!(clamped_add.resolve(&theme).a, 128);
+
+    // 4. Strictly 0 heap allocations on ColorExpr::RelativeOklch::resolve (with positive control).
+    assert!(measure_allocs(|| std::hint::black_box(Box::new(1u64))).1.allocs >= 1);
+    let (acc, stats) = measure_allocs(|| {
+        let mut sum = 0u64;
+        for _ in 0..64 {
+            let a = hover.resolve(&theme);
+            let b = half_hover.resolve(&theme);
+            let c = clamped_set.resolve(&theme);
+            sum = sum.wrapping_add(u64::from(a.to_u32()) + u64::from(b.to_u32()) + u64::from(c.to_u32()));
+        }
+        sum
+    });
+    assert_ne!(acc, 0);
+    assert_eq!(
+        stats.allocs, 0,
+        "ColorExpr::RelativeOklch::resolve must perform 0 heap allocations, got {stats:?}"
+    );
+
+    // 5. Non-finite channel ops sanitize cleanly without panic or NaN poison.
+    let bad = ColorRef::Fixed(origin_rgba).relative_oklch(
+        ChannelOp::affine(f32::NAN, f32::INFINITY),
+        ChannelOp::scale(-5.0),
+        ChannelOp::add(f32::NAN),
+        ChannelOp::set(f32::NEG_INFINITY),
+    );
+    assert_eq!(bad.resolve(&theme), ColorRgba::rgba(0, 0, 0, 0));
+
+    // 6. CssThemePack::with_property deduplicates with last-wins semantics.
+    let p1 = CssPropertyDef {
+        name: std::borrow::Cow::Borrowed("--glow"),
+        id: TokenId::of("--glow"),
+        syntax: CssPropertySyntax::Color,
+        inherits: true,
+        initial_value: Some(TokenValue::Color(ColorRgba::BLACK)),
+        initial_raw: Some(std::borrow::Cow::Borrowed("#000000")),
+    };
+    let p2 = CssPropertyDef {
+        name: std::borrow::Cow::Borrowed("--glow"),
+        id: TokenId::of("--glow"),
+        syntax: CssPropertySyntax::Color,
+        inherits: false,
+        initial_value: Some(TokenValue::Color(ColorRgba::WHITE)),
+        initial_raw: Some(std::borrow::Cow::Borrowed("#ffffff")),
+    };
+    let pack = CssThemePack::default().with_property(p1).with_property(p2);
+    assert_eq!(pack.properties().len(), 1);
+    let stored = pack.property("--glow").expect("--glow stored");
+    assert!(!stored.inherits);
+    assert_eq!(stored.initial_value, Some(TokenValue::Color(ColorRgba::WHITE)));
+}
+
+#[test]
+fn broadened_token_values_and_content_hash_detect_all_changes_zero_alloc() {
+    use nativeview_store::Length;
+    use nativeview_tables::tables::TextTransform;
+
+    const K_FILL: TokenId = TokenId::of("tok.fill");
+    const K_BSTYLE: TokenId = TokenId::of("tok.border_style");
+    const K_TFORM: TokenId = TokenId::of("tok.text_transform");
+    const K_WEIGHT: TokenId = TokenId::of("tok.font_weight");
+    const K_LH: TokenId = TokenId::of("tok.line_height");
+    const K_RADII: TokenId = TokenId::of("tok.radius_scale");
+
+    let grad = BackgroundFill::linear(
+        135.0,
+        vec![
+            GradientStop::new(0.0, ColorRgba::rgb(10, 20, 30)),
+            GradientStop::new(1.0, ColorRgba::rgb(40, 50, 60)),
+        ],
+    );
+    let radii_scale = radii_from_base(12.0);
+    let ov = ThemeOverride::new()
+        .custom(K_FILL, grad.clone().into_token_value())
+        .custom(K_BSTYLE, BorderStyle::Dashed.into_token_value())
+        .custom(K_TFORM, TextTransform::Uppercase.into_token_value())
+        .custom(K_WEIGHT, 700u16.into_token_value())
+        .custom(K_LH, LineHeight::Ratio(1.45).into_token_value())
+        .custom(K_RADII, radii_scale.into_token_value());
+
+    let t = ThemeValues::light().with_override(&ov);
+    assert_eq!(t.custom_background_fill(K_FILL).map(|a| a.as_ref()), Some(&grad));
+    assert_eq!(t.custom_border_style(K_BSTYLE), Some(BorderStyle::Dashed));
+    assert_eq!(t.custom_text_transform(K_TFORM), Some(TextTransform::Uppercase));
+    assert_eq!(t.custom_font_weight(K_WEIGHT), Some(700));
+    assert_eq!(t.custom_line_height(K_LH), Some(LineHeight::Ratio(1.45)));
+    assert_eq!(t.custom_radius_scale(K_RADII), Some(radii_scale));
+    // Type mismatch returns None.
+    assert_eq!(t.custom_color(K_WEIGHT), None);
+    assert_eq!(t.custom_font_weight(K_BSTYLE), None);
+    // FontWeight clamps via IntoTokenValue.
+    assert_eq!(0u16.into_token_value(), TokenValue::FontWeight(1));
+    assert_eq!(1500u16.into_token_value(), TokenValue::FontWeight(1000));
+    // LineHeight::to_length conversions.
+    assert_eq!(LineHeight::Auto.to_length(), Length::AUTO);
+    assert_eq!(LineHeight::Ratio(1.5).to_length(), Length::percent(150.0));
+    assert_eq!(LineHeight::Px(22.0).to_length(), Length::points(22.0));
+
+    // 1. Same-length different font stacks must produce distinct hashes & derived epochs!
+    let f1 = ThemeValues::light().with_override(&ThemeOverride::new().font_sans("Inter"));
+    let f2 = ThemeValues::light().with_override(&ThemeOverride::new().font_sans("Arial"));
+    assert_ne!(f1.content_hash(), f2.content_hash());
+    assert_ne!(f1.derived_epoch(), f2.derived_epoch());
+    assert_ne!(f1.derived_epoch() & (1u64 << 63), 0);
+
+    // 2. Shadow changes must change content_hash / derived_epoch.
+    let s1 = ThemeValues::light().with_override(&ThemeOverride::new().shadow(
+        SemanticShadow::Md,
+        [BoxShadow::new(0.0, 2.0, 6.0, Rgba::new(0, 0, 0, 32))],
+    ));
+    let s2 = ThemeValues::light().with_override(&ThemeOverride::new().shadow(
+        SemanticShadow::Md,
+        [BoxShadow::new(0.0, 4.0, 12.0, Rgba::new(0, 0, 0, 48))],
+    ));
+    assert_ne!(s1.content_hash(), s2.content_hash());
+
+    // 3. Every broadened custom TokenValue variant affects content_hash.
+    let t_border2 = t.with_override(&ThemeOverride::new().custom(K_BSTYLE, BorderStyle::Dotted.into_token_value()));
+    let t_weight2 = t.with_override(&ThemeOverride::new().custom(K_WEIGHT, 600u16.into_token_value()));
+    let t_lh2 = t.with_override(&ThemeOverride::new().custom(K_LH, LineHeight::Px(24.0).into_token_value()));
+    let t_radii2 = t.with_override(&ThemeOverride::new().custom(K_RADII, radii_from_base(4.0).into_token_value()));
+    assert_ne!(t.content_hash(), t_border2.content_hash());
+    assert_ne!(t.content_hash(), t_weight2.content_hash());
+    assert_ne!(t.content_hash(), t_lh2.content_hash());
+    assert_ne!(t.content_hash(), t_radii2.content_hash());
+
+    // 4. content_hash, derived_epoch, and custom_* lookups allocate 0 bytes.
+    let (h, stats) = measure_allocs(|| {
+        let mut acc = 0u64;
+        for _ in 0..32 {
+            acc = acc.wrapping_add(t.content_hash());
+            acc = acc.wrapping_add(t.derived_epoch());
+            acc = acc.wrapping_add(u64::from(t.custom_font_weight(K_WEIGHT).unwrap_or(0)));
+            acc = acc.wrapping_add(u64::from(t.custom_border_style(K_BSTYLE).unwrap() as u8));
+            acc = acc.wrapping_add(u64::from(t.custom_text_transform(K_TFORM).unwrap() as u8));
+            assert!(t.custom_background_fill(K_FILL).is_some());
+            assert!(t.custom_line_height(K_LH).is_some());
+            assert!(t.custom_radius_scale(K_RADII).is_some());
+        }
+        acc
+    });
+    assert_ne!(h, 0);
+    assert_eq!(stats.allocs, 0, "ThemeValues hashing and custom lookups must be 0-alloc, got {stats:?}");
 }

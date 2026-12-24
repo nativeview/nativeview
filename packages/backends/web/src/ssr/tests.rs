@@ -52,6 +52,7 @@ fn format_ssr_document_matches_render_ssr_document_byte_for_byte() {
         favicon: Some("/assets/docs/favicon.svg".to_owned()),
         lang: Some("en".to_owned()),
         stylesheet_links: vec!["/site.css".into()],
+        external_ssr_css: None,
         head_extra: Some("<style data-extra>body{margin:0}</style>".to_owned()),
         body_scripts: Some("<script>console.log(1)</script>".to_owned()),
         enable_event_replay: true,
@@ -75,6 +76,47 @@ fn minify_css_preserves_strings_calc_and_descendant_pseudos() {
         ".a,.b>:hover{width:calc(100% - 20px);content:\"a : b /* kept */ →\"}"
     );
     assert_eq!(minify_css("div :hover { color: red; }"), "div :hover{color:red}");
+}
+
+#[test]
+fn external_ssr_stylesheet_links_hashed_css_and_preserves_page_chunk() {
+    let ssr = SsrOutput {
+        base_css: NV_BASE_RESET_CSS,
+        style_css: "@layer nv-s{.n1{color:red}}".to_owned(),
+        rule_hashes: vec!["n1".to_owned()],
+        html: "<div class=\"nv n1\">hi</div>".to_owned(),
+        root_hash: 42,
+        discovered_islands: Vec::new(),
+    };
+    let opts = SsrDocumentOptions {
+        title: "External CSS".to_owned(),
+        ..Default::default()
+    }
+    .with_external_ssr_css(ExternalSsrStylesheet {
+        href: "/assets/app.0123456789ab.css".to_owned(),
+        integrity: Some("sha384-abc".to_owned()),
+        rule_hashes: vec!["base1".to_owned(), "base2".to_owned()],
+        includes_base_css: true,
+    });
+    let html = WebBackend::format_ssr_document(&ssr, &opts);
+    assert!(!html.contains("<style data-nv-base"), "base CSS is bundled externally");
+    assert!(html.contains(
+        "<link rel=\"stylesheet\" href=\"/assets/app.0123456789ab.css\" integrity=\"sha384-abc\" crossorigin=\"anonymous\" data-nv-ssr data-nv-hashes=\"base1,base2\">"
+    ));
+    assert!(html.contains(
+        "<style data-nv-ssr-chunk data-nv-hashes=\"n1\">@layer nv-s{.n1{color:red}}</style>"
+    ));
+
+    // When all rules are extracted into the external stylesheet (no per-page style_css), zero
+    // inline `<style data-nv-ssr*>` tags are emitted.
+    let ssr_empty = SsrOutput {
+        style_css: String::new(),
+        rule_hashes: Vec::new(),
+        ..ssr
+    };
+    let html_empty = WebBackend::format_ssr_document(&ssr_empty, &opts);
+    assert!(!html_empty.contains("<style data-nv-ssr"));
+    assert!(html_empty.contains("data-nv-ssr data-nv-hashes=\"base1,base2\""));
 }
 
 #[test]

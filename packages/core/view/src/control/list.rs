@@ -6,7 +6,7 @@ use core::marker::PhantomData;
 use nativeview_reactive::{LocalSignal, ReadSignal, ScopeId};
 
 use super::retain::RetainPolicy;
-use super::rows::{mount_keyed, RowHooks, Staged};
+use super::rows::{make_retain_factory, mount_keyed, RetainFactory, RowHooks, Staged};
 use crate::context::{ChildTarget, MountCx};
 use crate::prop::{IntoProp, Prop};
 use crate::view::View;
@@ -41,7 +41,7 @@ pub struct For<T: 'static, K, KF, VF, V> {
     key_fn: KF,
     render_row: VF,
     compare_eq: Option<fn(&T, &T) -> bool>,
-    retain: Option<RetainPolicy>,
+    retain: Option<RetainFactory<K, LocalSignal<T>>>,
     _marker: PhantomData<fn() -> (K, V)>,
 }
 
@@ -145,7 +145,7 @@ where
     #[inline]
     #[must_use]
     pub fn retain(mut self, policy: RetainPolicy) -> Self {
-        self.retain = Some(policy);
+        self.retain = Some(make_retain_factory(policy));
         self
     }
 }

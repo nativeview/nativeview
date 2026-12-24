@@ -87,8 +87,8 @@ fn binary_font_source_records_copied_backing_and_base_eviction_drops_variants() 
 
     // 1. Copy one system font file into an in-memory `fontdb::Database::load_font_data` (Binary
     //    source) and verify `TypefaceBacking::Heap` vs `Mmap` is tracked accurately.
-    let mut runs = crate::text::SkiaShapedRuns::default();
-    assert!(engine.shape_for_skia_runs("Abc 123", 16.0, 400, TextAlign::Left, None, 200.0, &mut runs));
+    let mut runs = crate::text::ShapedRuns::default();
+    assert!(engine.shape_runs("Abc 123", 16.0, 400, TextAlign::Left, None, 200.0, &mut runs));
     let default_face = runs.glyphs.first().expect("shaped glyph").font_id;
     let raw_bytes = engine
         .with_face_bytes(default_face, |bytes, _| bytes.to_vec())

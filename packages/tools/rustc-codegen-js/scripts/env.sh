@@ -32,7 +32,7 @@ dylib="${CARGO_TARGET_DIR:-$repo_root/target}/$backend_profile/librustc_codegen_
 # The runtime shim: runtime/*.js, concatenated in this order into one plain script that every
 # compiled program runs after. Rebuilt whenever a fragment is newer than it; written to a
 # temporary name first so a concurrent run never reads half a file.
-shim_parts=(core pointer runs casts text heap host linear wbg wbg_bind)
+shim_parts=(core pointer runs casts text heap host hmap linear linear_views wbg wbg_bind)
 shim="$root/build/shim.js"
 assemble_shim() {
 	local part stale=0

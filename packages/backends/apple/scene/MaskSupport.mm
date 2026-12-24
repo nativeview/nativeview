@@ -4,13 +4,18 @@
 #import "LayerStyle.h"
 #import <nv/apple/support.h>
 
+#import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
 #include <nv/host/box_shape.hpp>
+#include <nv/host/mask_image.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+#include <string>
+#include <utility>
 #include <vector>
 
 @interface NvLayerMaskState : NSObject {
@@ -28,6 +33,9 @@
   CAShapeLayer *borderShapeMaskLayer;
   CAGradientLayer *fadePrimary;
   CAGradientLayer *fadeSecondary;
+  std::vector<uint8_t> maskImageBytes;
+  CGSize maskImageBox;
+  CALayer *maskImageLayer;
 }
 @end
 
@@ -42,6 +50,7 @@ char kNvLayerMaskStateKey;
 NSString *const kNvClipPathMaskName = @"nv.clip_path";
 NSString *const kNvBorderShapeMaskName = @"nv.box_shape.mask";
 NSString *const kNvFadingEdgeMaskName = @"nv.fading_edge";
+NSString *const kNvMaskImageMaskName = @"nv.mask_image";
 
 NSDictionary<NSString *, id<CAAction>> *nv_mask_no_actions() {
   static NSDictionary<NSString *, id<CAAction>> *actions = nil;
@@ -66,15 +75,224 @@ NvLayerMaskState *nv_mask_state(CALayer *layer, bool create) {
   return state;
 }
 
+CGColorRef nv_mask_stop_cgcolor(uint32_t rgba, bool luminance) {
+  const double a = static_cast<double>((rgba >> 24u) & 0xFFu) / 255.0;
+  double outA = a;
+  if (luminance) {
+    const double r = static_cast<double>(rgba & 0xFFu) / 255.0;
+    const double g = static_cast<double>((rgba >> 8u) & 0xFFu) / 255.0;
+    const double b = static_cast<double>((rgba >> 16u) & 0xFFu) / 255.0;
+    outA = std::clamp((0.2126 * r + 0.7152 * g + 0.0722 * b) * a, 0.0, 1.0);
+  }
+  const uint32_t packed = static_cast<uint32_t>(std::lround(outA * 255.0)) << 24u;
+  return color_from_rgba(packed).CGColor;
+}
+
+struct MaskCGImageCacheEntry {
+  std::string uri;
+  bool luminance = false;
+  CGImageRef image = nullptr;  // retained (nullptr caches negative lookups)
+
+  MaskCGImageCacheEntry() = default;
+  MaskCGImageCacheEntry(std::string u, bool lum, CGImageRef img) noexcept
+      : uri(std::move(u)), luminance(lum), image(img) {}
+  ~MaskCGImageCacheEntry() noexcept {
+    if (image != nullptr) CGImageRelease(image);
+  }
+  MaskCGImageCacheEntry(const MaskCGImageCacheEntry &) = delete;
+  MaskCGImageCacheEntry &operator=(const MaskCGImageCacheEntry &) = delete;
+  MaskCGImageCacheEntry(MaskCGImageCacheEntry &&o) noexcept
+      : uri(std::move(o.uri)), luminance(o.luminance), image(std::exchange(o.image, nullptr)) {}
+  MaskCGImageCacheEntry &operator=(MaskCGImageCacheEntry &&o) noexcept {
+    if (this != &o) {
+      if (image != nullptr) CGImageRelease(image);
+      uri = std::move(o.uri);
+      luminance = o.luminance;
+      image = std::exchange(o.image, nullptr);
+    }
+    return *this;
+  }
+};
+
+constexpr size_t kMaxMaskCGImageCache = 32u;
+
+bool nv_starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
+  if (s.size() < prefix.size()) return false;
+  for (size_t i = 0u; i < prefix.size(); ++i) {
+    const unsigned char a = static_cast<unsigned char>(s[i]);
+    const unsigned char b = static_cast<unsigned char>(prefix[i]);
+    const unsigned char la = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a + ('a' - 'A')) : a;
+    const unsigned char lb = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b + ('a' - 'A')) : b;
+    if (la != lb) return false;
+  }
+  return true;
+}
+
+bool nv_contains_ascii_ci(std::string_view s, std::string_view needle) noexcept {
+  if (needle.empty() || s.size() < needle.size()) return false;
+  for (size_t i = 0u; i + needle.size() <= s.size(); ++i) {
+    if (nv_starts_with_ascii_ci(s.substr(i), needle)) return true;
+  }
+  return false;
+}
+
+CGImageRef nv_decode_mask_cgimage_uncached(std::string_view uri, bool luminance) {
+  CGImageSourceRef src = nullptr;
+  if (uri.size() > 5u && nv_starts_with_ascii_ci(uri, "data:")) {
+    const size_t comma = uri.find(',');
+    if (comma != std::string_view::npos && nv_contains_ascii_ci(uri.substr(0u, comma), ";base64")) {
+      NSString *b64 = [[NSString alloc] initWithBytes:uri.data() + comma + 1u
+                                               length:uri.size() - comma - 1u
+                                             encoding:NSUTF8StringEncoding];
+      NSData *data = b64 != nil
+          ? [[NSData alloc] initWithBase64EncodedString:b64 options:NSDataBase64DecodingIgnoreUnknownCharacters]
+          : nil;
+      if (data != nil && data.length > 0u) {
+        src = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
+      }
+    }
+  } else if (uri.size() > 7u && nv_starts_with_ascii_ci(uri, "file://")) {
+    NSString *s = [[NSString alloc] initWithBytes:uri.data() length:uri.size() encoding:NSUTF8StringEncoding];
+    NSURL *url = s != nil ? [NSURL URLWithString:s] : nil;
+    if (url != nil && url.isFileURL) {
+      src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, nullptr);
+    }
+  }
+  if (src == nullptr) return nullptr;
+  CGImageRef img = CGImageSourceCreateImageAtIndex(src, 0u, nullptr);
+  CFRelease(src);
+  if (img == nullptr || !luminance) return img;
+  const size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+  if (w == 0u || h == 0u) { CGImageRelease(img); return nullptr; }
+  std::vector<uint8_t> px(w * h * 4u, 0u);
+  CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+  const CGBitmapInfo info = static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big;
+  CGContextRef ctx = CGBitmapContextCreate(px.data(), w, h, 8u, w * 4u, cs, info);
+  CGColorSpaceRelease(cs);
+  if (ctx == nullptr) { CGImageRelease(img); return nullptr; }
+  CGContextDrawImage(ctx, CGRectMake(0.0, 0.0, static_cast<CGFloat>(w), static_cast<CGFloat>(h)), img);
+  CGImageRelease(img);
+  for (size_t i = 0u; i < px.size(); i += 4u) {
+    const double luma = 0.2126 * px[i] + 0.7152 * px[i + 1u] + 0.0722 * px[i + 2u];
+    px[i] = 0u; px[i + 1u] = 0u; px[i + 2u] = 0u;
+    px[i + 3u] = static_cast<uint8_t>(std::clamp<long>(std::lround(luma), 0l, 255l));
+  }
+  CGImageRef out = CGBitmapContextCreateImage(ctx);
+  CGContextRelease(ctx);
+  return out;
+}
+
+CGImageRef nv_create_mask_cgimage(std::string_view uri, bool luminance) {
+  static std::mutex mu;
+  static std::vector<MaskCGImageCacheEntry> lru;
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    for (size_t i = 0u; i < lru.size(); ++i) {
+      if (lru[i].luminance == luminance && lru[i].uri == uri) {
+        if (i != 0u) std::rotate(lru.begin(), lru.begin() + static_cast<ptrdiff_t>(i), lru.begin() + static_cast<ptrdiff_t>(i + 1u));
+        return lru[0].image != nullptr ? CGImageRetain(lru[0].image) : nullptr;
+      }
+    }
+  }
+  CGImageRef decoded = nv_decode_mask_cgimage_uncached(uri, luminance);
+  std::lock_guard<std::mutex> lock(mu);
+  for (size_t i = 0u; i < lru.size(); ++i) {
+    if (lru[i].luminance == luminance && lru[i].uri == uri) {
+      if (decoded != nullptr) CGImageRelease(decoded);
+      return lru[i].image != nullptr ? CGImageRetain(lru[i].image) : nullptr;
+    }
+  }
+  if (lru.size() >= kMaxMaskCGImageCache) {
+    lru.pop_back();
+  }
+  lru.emplace(lru.begin(), std::string(uri), luminance, decoded != nullptr ? CGImageRetain(decoded) : nullptr);
+  return decoded;
+}
+
+CALayer *nv_build_mask_image_layer(const nv::host::MaskImageView &m, CGSize box, BOOL parentFlipped) {
+  const CGFloat w = std::max<CGFloat>(box.width, 1e-3), h = std::max<CGFloat>(box.height, 1e-3);
+  const CGRect bounds = CGRectMake(0.0, 0.0, box.width, box.height);
+  if (m.tag == NV_MASK_IMAGE_TAG_IMAGE) {
+    CGImageRef cg = nv_create_mask_cgimage(m.uri, m.is_luminance());
+    if (cg == nullptr) return nil;
+    CALayer *imgLayer = [CALayer layer];
+    imgLayer.name = kNvMaskImageMaskName;
+    imgLayer.actions = nv_mask_no_actions();
+    imgLayer.frame = bounds;
+    imgLayer.contents = (__bridge id)cg;
+    imgLayer.contentsGravity = kCAGravityResize;
+    CGImageRelease(cg);
+    return imgLayer;
+  }
+  NSMutableArray *colors = [NSMutableArray arrayWithCapacity:m.stop_count];
+  NSMutableArray<NSNumber *> *locs = [NSMutableArray arrayWithCapacity:m.stop_count];
+  for (uint32_t i = 0u; i < m.stop_count; ++i) {
+    const auto st = m.stop(i);
+    [colors addObject:(__bridge id)nv_mask_stop_cgcolor(st.rgba, m.is_luminance())];
+    [locs addObject:@(std::clamp(st.offset, 0.0f, 1.0f))];
+  }
+  if (m.tag == NV_MASK_IMAGE_TAG_CONIC) {
+    CALayer *container = [CALayer layer];
+    container.name = kNvMaskImageMaskName;
+    container.actions = nv_mask_no_actions();
+    container.frame = bounds;
+    container.masksToBounds = YES;
+    CAGradientLayer *g = [CAGradientLayer layer];
+    g.actions = nv_mask_no_actions();
+    g.type = kCAGradientLayerConic;
+    g.colors = colors;
+    g.locations = locs;
+    g.startPoint = CGPointMake(0.5, 0.5);
+    const double rad = static_cast<double>(m.start_angle_rad);
+    g.endPoint = CGPointMake(0.5 + 0.5 * std::sin(rad), 0.5 - 0.5 * std::cos(rad));
+    const CGFloat cx = static_cast<CGFloat>(m.cx) * w, cy = static_cast<CGFloat>(m.cy) * h;
+    const CGFloat rx = std::max(std::fabs(cx), std::fabs(w - cx));
+    const CGFloat ry = std::max(std::fabs(cy), std::fabs(h - cy));
+    const CGFloat side = std::max<CGFloat>(2.0, 2.0 * std::hypot(rx, ry));
+    g.geometryFlipped = !parentFlipped;
+    const CGFloat cyParent = parentFlipped ? cy : (h - cy);
+    g.frame = CGRectMake(cx - side * 0.5, cyParent - side * 0.5, side, side);
+    [container addSublayer:g];
+    return container;
+  }
+  CAGradientLayer *g = [CAGradientLayer layer];
+  g.name = kNvMaskImageMaskName;
+  g.actions = nv_mask_no_actions();
+  g.frame = bounds;
+  g.colors = colors;
+  g.locations = locs;
+  if (m.tag == NV_MASK_IMAGE_TAG_RADIAL) {
+    g.type = kCAGradientLayerRadial;
+    g.geometryFlipped = !parentFlipped;
+    g.startPoint = CGPointMake(m.cx, m.cy);
+    g.endPoint = CGPointMake(m.cx + 0.5 * m.rx, m.cy + 0.5 * m.ry);
+  } else {
+    g.type = kCAGradientLayerAxial;
+    g.geometryFlipped = !parentFlipped;
+    const double rad = static_cast<double>(m.angle_deg) * M_PI / 180.0;
+    const double a = w * std::sin(rad), b = -h * std::cos(rad);
+    const double k = 0.5 * (std::fabs(a) + std::fabs(b)) / (a * a + b * b);
+    g.startPoint = CGPointMake(0.5 - a * k, 0.5 - b * k);
+    g.endPoint = CGPointMake(0.5 + a * k, 0.5 + b * k);
+  }
+  return g;
+}
+
 void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
   if (layer == nil || state == nil) return;
   const bool hasClip = nv::host::box_shape_active(state->clipPathBytes);
   const bool hasBorderMask = state->borderShapeClips && !state->borderShapeBytes.empty();
   const bool hasFade = state->hasFade && state->fadePrimary != nil;
-  if (!hasClip && !hasBorderMask && !hasFade) {
+  const auto decodedMask = state->maskImageBytes.empty()
+      ? std::nullopt
+      : nv::host::decode_mask_image(state->maskImageBytes);
+  const bool hasMaskImage = decodedMask.has_value() && state->maskImageBox.width > 0.0 && state->maskImageBox.height > 0.0;
+  if (!hasClip && !hasBorderMask && !hasFade && !hasMaskImage) {
+    state->maskImageLayer = nil;
     if ([layer.mask.name isEqualToString:kNvClipPathMaskName] ||
         [layer.mask.name isEqualToString:kNvBorderShapeMaskName] ||
-        [layer.mask.name isEqualToString:kNvFadingEdgeMaskName]) {
+        [layer.mask.name isEqualToString:kNvFadingEdgeMaskName] ||
+        [layer.mask.name isEqualToString:kNvMaskImageMaskName]) {
       layer.mask = nil;
     }
     return;
@@ -85,12 +303,24 @@ void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
     chain = m;
   };
   if (hasFade) {
-    const BOOL isInner = hasClip || hasBorderMask;
+    const BOOL isInner = hasClip || hasBorderMask || hasMaskImage;
     state->fadePrimary.frame =
         isInner ? CGRectMake(0.0, 0.0, state->fadeViewport.width, state->fadeViewport.height)
                 : CGRectMake(state->fadeOffset.x, state->fadeOffset.y, state->fadeViewport.width, state->fadeViewport.height);
     state->fadePrimary.mask = state->fadeSecondary;
     chain = state->fadePrimary;
+  }
+  if (hasMaskImage) {
+    CALayer *ml = nv_build_mask_image_layer(*decodedMask, state->maskImageBox, layer.contentsAreFlipped);
+    state->maskImageLayer = ml;
+    if (ml != nil) {
+      const BOOL isInner = hasClip || hasBorderMask;
+      ml.frame = isInner ? CGRectMake(0.0, 0.0, state->maskImageBox.width, state->maskImageBox.height)
+                         : CGRectMake(state->fadeOffset.x, state->fadeOffset.y, state->maskImageBox.width, state->maskImageBox.height);
+      push_mask(ml);
+    }
+  } else {
+    state->maskImageLayer = nil;
   }
   if (hasClip) {
     if (state->clipLayer == nil) {
@@ -185,6 +415,18 @@ void apply_box_shape_mask(CALayer *layer, std::span<const uint8_t> bytes, bool c
   nv_reconcile_layer_mask(layer, state);
 }
 
+void apply_mask_image_mask(CALayer *layer, std::span<const uint8_t> bytes, CGSize box) {
+  if (layer == nil) return;
+  const bool active = !bytes.empty() && nv::host::decode_mask_image(bytes).has_value();
+  NvLayerMaskState *state = nv_mask_state(layer, active);
+  if (state == nil) return;
+  if (!std::ranges::equal(state->maskImageBytes, bytes)) {
+    state->maskImageBytes.assign(bytes.begin(), bytes.end());
+  }
+  state->maskImageBox = box;
+  nv_reconcile_layer_mask(layer, state);
+}
+
 void sync_clip_path_mask(CALayer *layer, CGSize box) {
   if (layer == nil) return;
   NvLayerMaskState *state = nv_mask_state(layer, false);
@@ -196,6 +438,10 @@ void sync_clip_path_mask(CALayer *layer, CGSize box) {
   }
   if (state->borderShapeClips && !state->borderShapeBytes.empty()) {
     state->borderShapeBox = box;
+    dirty = true;
+  }
+  if (!state->maskImageBytes.empty()) {
+    state->maskImageBox = box;
     dirty = true;
   }
   if (dirty) nv_reconcile_layer_mask(layer, state);

@@ -120,8 +120,7 @@ pub(super) fn each_ident(expr: &Expr, f: &mut dyn FnMut(&str)) {
         | Expr::Str(_)
         | Expr::Bool(_)
         | Expr::Undefined
-        | Expr::Null
-        | Expr::Raw(_) => {}
+        | Expr::Null => {}
     }
 }
 

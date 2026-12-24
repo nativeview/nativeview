@@ -26,11 +26,11 @@ use nativeview_tables::tables::{
 };
 
 #[test]
-fn all_23_accessibility_fields_emit_identically_in_visitor_and_ssr() {
+fn every_accessibility_attr_emits_identically_in_visitor_and_ssr() {
     register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
-    let target = {
+    let (target, list) = {
         let mut tx = store.tx();
         let node = tx.create();
         tx.edit::<Accessibility>(node)
@@ -69,18 +69,33 @@ fn all_23_accessibility_fields_emit_identically_in_visitor_and_ssr() {
                 active_descendant: "opt-3".into(),
             }),
         );
-        tx.set_children(NodeId::ROOT, &[node]);
+        // `start` / `reversed` exist only on an ordered list, never next to the widget attributes.
+        let list = tx.create();
+        tx.edit::<Accessibility>(list)
+            .role(Some(AriaRole::List))
+            .ordered(true)
+            .list_start(Some(5))
+            .reversed(true);
+        tx.set_children(NodeId::ROOT, &[node, list]);
         tx.commit_into(&mut changes);
-        node
+        (node, list)
     };
 
     let mut visited = BTreeMap::new();
     visit_accessibility_attrs(&store, target, |name, val| {
-        visited.insert(name, val.to_owned());
+        assert!(visited.insert(name, val.to_owned()).is_none(), "{name} emitted twice");
+    });
+    assert!(!visited.contains_key("start") && !visited.contains_key("reversed"));
+    visit_accessibility_attrs(&store, list, |name, val| {
+        if name != "role" {
+            assert!(visited.insert(name, val.to_owned()).is_none(), "{name} emitted twice");
+        }
     });
 
-    // Every single one of the 26 HTML attributes backed by the 23 `Accessibility` fields must be present.
-    assert_eq!(visited.len(), ALL_ACCESSIBILITY_ATTRS.len());
+    // The two nodes together carry every attribute the DOM shadow tracks, and nothing else.
+    let mut all = ALL_ACCESSIBILITY_ATTRS.to_vec();
+    all.sort_unstable();
+    assert_eq!(visited.keys().copied().collect::<Vec<_>>(), all);
     let expected: &[(&str, &str)] = &[
         ("role", "combobox"),
         ("aria-level", "2"),
@@ -111,6 +126,8 @@ fn all_23_accessibility_fields_emit_identically_in_visitor_and_ssr() {
         ("aria-labelledby", "heading-1"),
         ("aria-describedby", "hint-1"),
         ("aria-activedescendant", "opt-3"),
+        ("start", "5"),
+        ("reversed", ""),
     ];
     for &(k, v) in expected {
         assert_eq!(
@@ -120,7 +137,7 @@ fn all_23_accessibility_fields_emit_identically_in_visitor_and_ssr() {
         );
     }
 
-    // SSR output must emit the exact same 26 attributes verbatim.
+    // SSR output must emit the exact same attributes verbatim.
     let mut web = WebBackend::new();
     web.commit(&store, &changes).unwrap();
     let ssr = web.renderer().render_ssr(&store, NodeId::ROOT);
@@ -469,7 +486,12 @@ fn p1_5_overlay_anchor_reposition_gate_skips_unrelated_120hz_composite_and_css_s
 
     // 4. Web CSS stacking parity: no `position:relative` in `:where(.nv)`, `Position::Static` omitted,
     //    `z_index: Some(0)` emitted, `z_index: None` omitted, `Isolation::Isolate` emitted, RowPatch `auto`/`static`.
-    assert!(!NV_BASE_RESET_CSS.contains("position:relative"));
+    let base_rule = NV_BASE_RESET_CSS
+        .split_once(":where(.nv){")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .map(|(decls, _)| decls)
+        .expect("base reset has a `:where(.nv)` rule");
+    assert!(!base_rule.contains("position:"), "{base_rule}");
     {
         let mut tx = store.tx();
         tx.edit::<Layout>(unrelated).position(Position::Static);
@@ -550,12 +572,12 @@ fn unanchored_modal_emits_centered_inset_unless_explicit_insets_are_set() {
 
 #[test]
 fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
-    use nativeview_backend_web::css::media::compile_node_container_rules_view;
+    use nativeview_backend_web::css::state::compile_node_style_rules_view;
     use nativeview_store::{RowPatch, Rgba};
-    use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery, ContainerRule};
+    use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
+    use nativeview_tables::rules::{StyleRule, StyleRules};
     use nativeview_tables::tables::{
-        AnchorFlags, AnchorPlacement, AnchorSizeMatch, ContainerRules, ContainerType, Responsive,
-        Side, Visual,
+        AnchorFlags, AnchorPlacement, AnchorSizeMatch, ContainerType, Responsive, Side, Visual,
     };
 
     register_core_tables();
@@ -606,18 +628,18 @@ fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
         side_patch.set(Visual::OPACITY, 0.5);
         let mut combo_patch = RowPatch::new();
         combo_patch.set(Visual::BORDER_RADIUS, 8.0);
-        tx.edit::<Responsive>(caret).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
+        tx.edit::<Responsive>(caret).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::container(
                 ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
                 flip_patch,
             ),
-            ContainerRule::new(ContainerQuery::anchored_side(Side::Top), side_patch),
-            ContainerRule::named(
+            StyleRule::container(ContainerQuery::anchored_side(Side::Top), side_patch),
+            StyleRule::named_container(
                 "card",
                 ContainerQuery::min_width(200).and_anchored_fallback(AnchoredFallbackQuery::SideTop),
                 combo_patch.clone(),
             ),
-            ContainerRule::new(
+            StyleRule::container(
                 ContainerQuery::min_width(200).and_anchored_fallback(AnchoredFallbackQuery::FlipBlock),
                 combo_patch,
             ),
@@ -681,10 +703,10 @@ fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
     //    (preventing outer fallback leak into nested containers); `Side*` emits `@scope` WITHOUT
     //    `@supports not` (so it works on Chrome 143+); combined `size + Side*` & `size + FlipBlock`
     //    preserve `@container [name ](200px <= width)`.
-    let rules_id = store.row::<Responsive>(caret).container_rules();
-    let rules_view = store.resource::<ContainerRules>(rules_id).unwrap();
+    let rules_id = store.row::<Responsive>(caret).style_rules();
+    let rules_view = store.resource::<StyleRules>(rules_id).unwrap();
     let mut compiled = Vec::new();
-    compile_node_container_rules_view(rules_view, Some(&store), false, &mut compiled);
+    compile_node_style_rules_view(rules_view, Some(&store), false, true, &mut compiled);
     assert_eq!(compiled.len(), 4);
     let r0 = compiled[0].to_css_rule();
     assert!(r0.contains("@container anchored(fallback: flip-block)"), "{r0}");

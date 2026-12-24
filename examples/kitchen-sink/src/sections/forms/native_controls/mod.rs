@@ -21,9 +21,11 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, view, AnyView, AriaProps, Prop, View};
 
+mod fluid_slider;
 mod rows;
 mod time_stepper;
 
+use self::fluid_slider::FluidSliderRow;
 use self::rows::{
     ColorPickerRow, ComparisonRow, SegmentedControlRow, INITIAL_PICKED_COLOR,
 };
@@ -287,6 +289,9 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                     )
                 }),
             )
+
+            // 4b. Fluid Slider (volume + flanking icon nudge, neutral balance, stepped ticks)
+            FluidSliderRow(pseudo: pseudo)
 
             // 5. Progress (native nv.progress determinate + indeterminate vs. custom composite styled bar)
             ComparisonRow(

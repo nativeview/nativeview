@@ -12,8 +12,9 @@ use std::rc::Rc;
 
 use nativeview_app::use_direct_host;
 use nativeview_markdown::{
-    MarkdownCallbacks, MarkdownInput, MarkdownInputMode, MarkdownMentionProvider, MarkdownView,
+    MarkdownCallbacks, MarkdownInput, MarkdownInputMode, MarkdownView,
 };
+use nativeview_ui::text_editing::MentionProvider;
 use nativeview_reactive::{LocalSignal, untrack};
 use nativeview_ui::{Button, ButtonSize, ButtonVariant, Card, CardVariant};
 use nativeview_view::{AnyView, Match, ModifierList, Prop, View, component, view};
@@ -105,7 +106,7 @@ fn studio_markdown_callbacks(store: StudioStore) -> MarkdownCallbacks {
 }
 
 /// `@` completions: the slugs of the workspace documents matching the typed query.
-fn doc_slug_mentions(store: StudioStore) -> MarkdownMentionProvider {
+fn doc_slug_mentions(store: StudioStore) -> MentionProvider {
     Rc::new(move |query: &str| {
         let query = query.to_lowercase();
         untrack(|| {

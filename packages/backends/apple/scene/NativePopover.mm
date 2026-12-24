@@ -219,7 +219,7 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
 #else
   _viewController.popoverPresentationController.delegate = nil;
   if (_pressRecognizer != nil) {
-    [_contentView removeGestureRecognizer:_pressRecognizer];
+    nv_apple_remove_top_layer_press(_pressRecognizer);
     _pressRecognizer = nil;
   }
   if (_viewController.presentingViewController != nil) {

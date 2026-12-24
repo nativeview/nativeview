@@ -1,5 +1,5 @@
 //! Interactive styling-system showcase exercising `class: "..."`, `tw!(...)`, `recipe! extends`,
-//! `StylePreset` presets, nested `ScopedTheme`, pasted `css_theme!`, `group-hover:` /
+//! `Skin` presets, nested `ScopedTheme`, pasted `css_theme!`, `group-hover:` /
 //! `focus-within:` / `open:` zero-rerender states, core `Button`/`Badge`/`Card`/`Input`/
 //! `Tabs`/`Switch`/`Checkbox` `class:` + `slots:` overrides, and `use_token(...)`.
 //!
@@ -65,9 +65,10 @@ fn pasted_shadcn_emerald_theme() -> nativeview::style::CssThemePack {
 }
 
 #[component]
-fn StylingShowcase(initial_preset: StylePreset, initial_dark: bool) -> impl View {
-    let preset = LocalSignal::new(initial_preset);
+fn StylingShowcase(initial_skin: Skin, initial_dark: bool) -> impl View {
+    let skin = LocalSignal::new(initial_skin);
     let dark = Signal::new(initial_dark);
+    let polarity = move || if dark.get() { Polarity::Dark } else { Polarity::Light };
     let panel_open = Signal::new(true);
     let sync_enabled = Signal::new(true);
     let accepted = LocalSignal::new(CheckboxState::Checked);
@@ -76,9 +77,9 @@ fn StylingShowcase(initial_preset: StylePreset, initial_dark: bool) -> impl View
     let pill_recipes = RecipeTheme::default().with_button_recipe(PillButtonRecipe);
 
     view! {
-        ThemeProvider(theme: move || preset.get().theme(dark.get())) {
-            ScopedTheme(override_with: move || Some(preset.get().override_for(dark.get()))) {
-                RecipeThemeProvider(theme: move || RecipeTheme::for_preset(preset.get())) {
+        ThemeProvider(theme: move || skin.get().theme(polarity())) {
+            ScopedTheme(override_with: move || Some(skin.get().override_for(polarity()))) {
+                RecipeThemeProvider(theme: move || RecipeTheme::for_skin(skin.get())) {
                     Node(
                         test_id: "showcase-root",
                         class: "flex-col gap-5 p-6 w-full min-h-screen bg-background text-foreground",
@@ -94,24 +95,24 @@ fn StylingShowcase(initial_preset: StylePreset, initial_dark: bool) -> impl View
                             }
                             Node(class: "flex-row flex-wrap items-center gap-2") {
                                 Button(
-                                    variant: move || if preset.get() == StylePreset::Precision { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                                    variant: move || if skin.get() == Skin::Precision { ButtonVariant::Primary } else { ButtonVariant::Outline },
                                     size: ButtonSize::Sm,
-                                    on_press: move |()| preset.set(StylePreset::Precision),
+                                    on_press: move |()| skin.set(Skin::Precision),
                                 ) { "Precision" }
                                 Button(
-                                    variant: move || if preset.get() == StylePreset::Shadcn { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                                    variant: move || if skin.get() == Skin::Shadcn { ButtonVariant::Primary } else { ButtonVariant::Outline },
                                     size: ButtonSize::Sm,
-                                    on_press: move |()| preset.set(StylePreset::Shadcn),
+                                    on_press: move |()| skin.set(Skin::Shadcn),
                                 ) { "Shadcn" }
                                 Button(
-                                    variant: move || if preset.get() == StylePreset::Editorial { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                                    variant: move || if skin.get() == Skin::Editorial { ButtonVariant::Primary } else { ButtonVariant::Outline },
                                     size: ButtonSize::Sm,
-                                    on_press: move |()| preset.set(StylePreset::Editorial),
+                                    on_press: move |()| skin.set(Skin::Editorial),
                                 ) { "Editorial" }
                                 Button(
-                                    variant: move || if preset.get() == StylePreset::Soft { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                                    variant: move || if skin.get() == Skin::Soft { ButtonVariant::Primary } else { ButtonVariant::Outline },
                                     size: ButtonSize::Sm,
-                                    on_press: move |()| preset.set(StylePreset::Soft),
+                                    on_press: move |()| skin.set(Skin::Soft),
                                 ) { "Soft" }
                                 Button(
                                     variant: ButtonVariant::Secondary,
@@ -248,7 +249,7 @@ fn StylingShowcase(initial_preset: StylePreset, initial_dark: bool) -> impl View
 
                         // Row 2: Nested ScopedTheme isolation cards
                         Node(class: "grid grid-cols-2 gap-4 w-full") {
-                            ScopedTheme(override_with: StylePreset::Shadcn.override_for(true)) {
+                            ScopedTheme(override_with: Skin::Shadcn.override_for(Polarity::Dark)) {
                                 Card(test_id: "isolated-dark-card", class: "gap-3 p-5") {
                                     Node(class: "flex-row items-center justify-between gap-2") {
                                         Text("Isolated Dark ScopedTheme", class: "text-lg font-semibold text-card-foreground")
@@ -291,7 +292,7 @@ fn StylingShowcase(initial_preset: StylePreset, initial_dark: bool) -> impl View
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let mut preset = StylePreset::Precision;
+    let mut skin = Skin::Precision;
     let mut dark = false;
     let mut emit_html: Option<String> = None;
     let mut emit_ppm: Option<String> = None;
@@ -300,8 +301,8 @@ fn main() {
     while i < args.len() {
         match args[i].as_str() {
             "--dark" => dark = true,
-            "--preset" if i + 1 < args.len() => {
-                preset = StylePreset::from_id(&args[i + 1]).unwrap_or(StylePreset::Precision);
+            "--preset" | "--skin" if i + 1 < args.len() => {
+                skin = Skin::from_id(&args[i + 1]).unwrap_or(Skin::Precision);
                 i += 1;
             }
             "--emit-html" if i + 1 < args.len() => {
@@ -319,7 +320,7 @@ fn main() {
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         StylingShowcase::builder()
-            .initial_preset(preset)
+            .initial_skin(skin)
             .initial_dark(dark)
             .build()
     });
@@ -334,8 +335,8 @@ fn main() {
     }
 
     println!(
-        "Mounted StylingShowcase (preset={:?}, dark={dark}): {} live nodes",
-        preset,
+        "Mounted StylingShowcase (skin={:?}, dark={dark}): {} live nodes",
+        skin,
         surface.store().live_nodes().count()
     );
 
@@ -348,7 +349,8 @@ fn main() {
             nativeview::modules::checkbox_web::register(web.table_registry_mut());
             nativeview::modules::web_html_web::register_web_html_systems(web.table_registry_mut());
             web.register_table_system(nativeview::modules::text_input_web::TextInputWebSystem::new());
-            let bg_hex = preset.theme_values(dark).color(SemanticColor::Background).hex();
+            let initial_polarity = if dark { Polarity::Dark } else { Polarity::Light };
+            let bg_hex = skin.theme_values(initial_polarity).color(SemanticColor::Background).hex();
             let doc = web.render_ssr_document(
                 surface.store(),
                 &nativeview::backends::web::SsrDocumentOptions {
@@ -390,7 +392,8 @@ fn main() {
                 eprintln!("skia commit failed: {err:?}");
                 std::process::exit(1);
             }
-            let clear = preset.theme_values(dark).color(SemanticColor::Background);
+            let initial_polarity = if dark { Polarity::Dark } else { Polarity::Light };
+            let clear = skin.theme_values(initial_polarity).color(SemanticColor::Background);
             let mut cpu = match CpuSkiaSurface::new_with_scale(1200, 860, 1.0) {
                 Ok(c) => c,
                 Err(err) => {

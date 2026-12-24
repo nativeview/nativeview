@@ -5,12 +5,110 @@
 
 use std::any::Any;
 
-use nativeview_abi::{EventFlags, NodeId};
+use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, ScrubTarget, SurfaceId, TimestampUs};
 use nativeview_backend_skia::PaintLayer;
 use nativeview_store::{ChangeSet, NodeStore};
 
 use super::session::{DesktopSession, ShellSkiaBackend};
 use super::DesktopApp;
+
+/// Result of routing a pointer or keyboard event to a [`TransientOverlayHost`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OverlayInputOutcome {
+    /// Whether the overlay consumed the input event (suppressing scene/app dispatch).
+    pub consumed: bool,
+    /// Whether the overlay's visual state changed and requires repainting.
+    pub visual_changed: bool,
+}
+
+/// Pluggable per-session interactive top-layer overlay controller (e.g. popup surfaces).
+///
+/// Decouples `nativeview-backend-skia-desktop` from optional `packages/modules/*` capabilities
+/// while supporting input interception, post-commit store synchronization, and post-scene
+/// [`PaintLayer`] compositing above the entire retained scene.
+pub trait TransientOverlayHost: Send {
+    /// Returns `true` when an interactive transient overlay is currently open.
+    fn is_open(&self) -> bool;
+
+    /// Attempts to open an overlay for `target` (or its nearest matching ancestor in `store`)
+    /// at logical `(x, y)` inside `(view_w, view_h)`, pushing lifecycle events into `events`.
+    /// `touch`: a finger asked for it.
+    #[allow(clippy::too_many_arguments)]
+    fn try_open_at(
+        &mut self,
+        store: &NodeStore,
+        target: NodeId,
+        x: f32,
+        y: f32,
+        view_w: f32,
+        view_h: f32,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+        touch: bool,
+    ) -> bool;
+
+    /// The nodes a long press opens this overlay on.
+    fn long_press_trigger(&self) -> Option<fn(&NodeStore, NodeId) -> bool> {
+        None
+    }
+
+    /// Routes a pointer move at logical `(x, y)` while open.
+    fn handle_pointer_move(&mut self, x: f32, y: f32) -> OverlayInputOutcome;
+
+    /// Routes a pointer press at logical `(x, y)` with `button` while open, pushing any
+    /// resulting events into `events`.
+    fn handle_pointer_down(
+        &mut self,
+        x: f32,
+        y: f32,
+        button: u8,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> OverlayInputOutcome;
+
+    /// What releasing the held pointer that opened the overlay at logical `(x, y)` would activate:
+    /// a scene node, or a row of the overlay's own (activated through
+    /// [`Self::handle_pointer_down`] at the same point). Asked for on every sample.
+    fn scrub_target(&self, _x: f32, _y: f32) -> Option<ScrubTarget> {
+        None
+    }
+
+    /// Routes a W3C key name while open, pushing any resulting events into `events`.
+    fn handle_key(
+        &mut self,
+        key: &str,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> OverlayInputOutcome;
+
+    /// Dismisses any open overlay, pushing close events into `events` when supplied.
+    fn dismiss(
+        &mut self,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: Option<&mut EventBatchBuf>,
+    ) -> bool;
+
+    /// Synchronizes an open overlay with committed `store` state, pushing lifecycle or request
+    /// events into `events`. Returns `true` when overlay visuals changed.
+    fn sync_after_commit(
+        &mut self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> bool;
+
+    /// Prepares the post-scene [`PaintLayer`] snapshot for the current frame; `backend` resolves
+    /// the live state-rule styles of scene nodes the overlay paints.
+    fn prepare_paint(&mut self, backend: &ShellSkiaBackend, store: &NodeStore, default_is_dark: bool);
+
+    /// Returns the post-scene [`PaintLayer`] to composite above the scene, or `None` when closed.
+    fn paint_layer(&self) -> Option<&dyn PaintLayer>;
+}
 
 /// Pluggable per-session post-scene visual debug overlay controller.
 pub trait DebugOverlayHost: Send {
@@ -206,6 +304,25 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.debug_overlay.set_selected_node(id);
         self.pixel_buffer_dirty = true;
         self.rasterize_current();
+    }
+
+    /// Installs or replaces this session's interactive [`TransientOverlayHost`].
+    pub fn set_transient_overlay(&mut self, overlay: Option<Box<dyn TransientOverlayHost>>) {
+        let trigger = overlay.as_ref().and_then(|o| o.long_press_trigger());
+        self.replica.backend_mut().layout_tree_mut().scene_mut().set_menu_trigger(trigger);
+        self.transient_overlay = overlay;
+    }
+
+    /// What releasing a held contact at logical `(x, y)` of the open transient overlay would
+    /// activate ([`TransientOverlayHost::scrub_target`]).
+    pub fn transient_overlay_target(&self, x: f32, y: f32) -> Option<ScrubTarget> {
+        self.transient_overlay.as_ref().filter(|o| o.is_open())?.scrub_target(x, y)
+    }
+
+    /// Returns `true` when an interactive transient overlay is currently open on this session.
+    #[inline]
+    pub fn has_open_transient_overlay(&self) -> bool {
+        self.transient_overlay.as_ref().is_some_and(|o| o.is_open())
     }
 
     /// Builds the current frame's post-scene debug overlay list (no-op when disabled).

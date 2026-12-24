@@ -15,7 +15,7 @@ use nativeview_view::{
 
 use crate::components::control_chrome::compact_toggle_chip;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
-use crate::theme::{use_theme, AppBrand, ThemeConfig, ThemeMode, ThemeProvider};
+use crate::theme::{use_theme, Skin, ThemeConfig, ThemeMode, ThemeProvider};
 
 /// Complete reactive preview environment preset for [`ComponentWorkbench`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,8 +32,8 @@ pub struct WorkbenchPreset {
     pub viewport_height: f32,
     /// Interactive control density (`Compact`, `Comfortable`, `Spacious`).
     pub density: UiDensity,
-    /// Design-system brand preset resolved by `ThemeProvider`.
-    pub brand: AppBrand,
+    /// Design-system skin resolved by `ThemeProvider`.
+    pub skin: Skin,
 }
 
 impl WorkbenchPreset {
@@ -45,7 +45,7 @@ impl WorkbenchPreset {
         viewport_width: 960.0,
         viewport_height: 640.0,
         density: UiDensity::Comfortable,
-        brand: AppBrand::Default,
+        skin: Skin::Precision,
     };
 
     /// Desktop dark-mode preset (`960 × 640`, `1.0×` text, standard contrast).
@@ -56,7 +56,7 @@ impl WorkbenchPreset {
         viewport_width: 960.0,
         viewport_height: 640.0,
         density: UiDensity::Comfortable,
-        brand: AppBrand::Default,
+        skin: Skin::Precision,
     };
 
     /// Compact mobile preset (`390 × 844`, `1.0×` text, spacious density).
@@ -67,7 +67,7 @@ impl WorkbenchPreset {
         viewport_width: 390.0,
         viewport_height: 844.0,
         density: UiDensity::Spacious,
-        brand: AppBrand::Default,
+        skin: Skin::Precision,
     };
 
     /// Accessibility audit preset (`390 × 844`, high contrast, `1.75×` Dynamic Type).
@@ -78,7 +78,7 @@ impl WorkbenchPreset {
         viewport_width: 390.0,
         viewport_height: 844.0,
         density: UiDensity::Spacious,
-        brand: AppBrand::Default,
+        skin: Skin::Precision,
     };
 
     /// Returns a sanitized copy with finite clamped `text_scale` and viewport bounds.
@@ -117,7 +117,7 @@ impl WorkbenchPreset {
     /// Converts this preset into a [`ThemeConfig`] for [`ThemeProvider`].
     #[inline]
     pub fn to_theme_config(self) -> ThemeConfig {
-        let mut cfg = ThemeConfig::new(self.brand);
+        let mut cfg = ThemeConfig::new(self.skin);
         cfg.mode = match self.color_scheme {
             ColorScheme::Dark => ThemeMode::Dark,
             _ => ThemeMode::Light,

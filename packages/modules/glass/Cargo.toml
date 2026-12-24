@@ -4,7 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Liquid Glass material table (nv.glass), glass container merge groups, optical defaults, and declarative view modifiers."
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "docs/**", "src/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []

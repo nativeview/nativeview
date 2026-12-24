@@ -2,9 +2,9 @@
 //! 1. Honest `FormState` lifecycle (initial invalid without premature errors, typing without
 //!    premature touch, `on_blur` touch + Enter `on_submit` error reporting with `AriaRole::Status`,
 //!    `Fill Sample` + submit success, `Reset` back to clean).
-//! 2. Controlled `ks-main-scroll` and `kitchen-sink-root` scroll reset (`requested_scroll_seq` +
-//!    `requested_scroll_y == Some(0.0)`) on section switch, active-section re-click, search clear,
-//!    mobile (`390x844`), and `200%` Dynamic Type.
+//! 2. Controlled `ks-main-scroll` scroll reset (`requested_scroll_seq` +
+//!    `requested_scroll_y == Some(0.0)`) with non-scrolling `kitchen-sink-root` so pinned topbar
+//!    and mobile section nav never scroll into the iOS status bar / Dynamic Island.
 //! 3. Distinct rendered Skia CPU frames across Dark/Light/HighContrast polarity switches,
 //!    section changes, and Dynamic Type 200% `ScaledRow` reflow.
 //! 4. Accessibility roles & labels (`Navigation` landmark + `Button`/`AriaCurrent::Page` items,
@@ -46,7 +46,8 @@ fn forms_validation_lifecycle_and_scroll_reset_on_section_switch() {
 
     app.commit_to(FrameId(1), &mut headless).unwrap();
 
-    // Baseline scroll seq is 0 before any section switch on both root and main scroll.
+    // `kitchen-sink-root` stays strictly non-scrolling so topbar & mobile nav stay pinned clear
+    // of OS safe areas; `ks-main-scroll` is the single canonical vertical scroller.
     let root_id = app
         .surface()
         .store()
@@ -57,12 +58,9 @@ fn forms_validation_lifecycle_and_scroll_reset_on_section_switch() {
         .store()
         .get_by_test_id("ks-main-scroll")
         .expect("ks-main-scroll mounted");
-    assert_eq!(
-        app.surface()
-            .store()
-            .try_row::<Scroll>(root_id)
-            .map_or(0, |s| s.requested_scroll_seq()),
-        0
+    assert!(
+        app.surface().store().try_row::<Scroll>(root_id).is_none(),
+        "kitchen-sink-root must not be a Scroll container"
     );
     assert_eq!(
         app.surface()
@@ -72,23 +70,16 @@ fn forms_validation_lifecycle_and_scroll_reset_on_section_switch() {
         0
     );
 
-    // Navigate to Forms -> must advance requested_scroll_seq and request y=0.0 on both scrollers.
+    // Navigate to Forms -> must advance requested_scroll_seq and request y=0.0 on ks-main-scroll.
     press_test_id(&mut app, &mut headless, "ks-nav-forms", 2);
     let sc_after_forms = app
         .surface()
         .store()
         .try_row::<Scroll>(sc_id)
         .expect("Scroll row on ks-main-scroll");
-    let root_after_forms = app
-        .surface()
-        .store()
-        .try_row::<Scroll>(root_id)
-        .expect("Scroll row on kitchen-sink-root");
     let seq1 = sc_after_forms.requested_scroll_seq();
     assert!(seq1 >= 1, "section switch must advance requested_scroll_seq");
     assert_eq!(sc_after_forms.requested_scroll_y(), Some(0.0));
-    assert_eq!(root_after_forms.requested_scroll_seq(), seq1);
-    assert_eq!(root_after_forms.requested_scroll_y(), Some(0.0));
 
     // Initial FormState must honestly show Clean + Needs Fix with zero premature visible errors.
     let initial_tree = headless.render_ascii_tree(app.surface().store());
@@ -198,17 +189,13 @@ fn forms_validation_lifecycle_and_scroll_reset_on_section_switch() {
     assert!(app.surface().store().get_by_test_id("ks-form-status").is_err());
 
     // Navigating to Layout, re-clicking Layout, filtering search, and clicking Clear Filter all
-    // advance scroll_reset_seq on both `ks-main-scroll` and `kitchen-sink-root`.
+    // advance scroll_reset_seq on `ks-main-scroll`.
     press_test_id(&mut app, &mut headless, "ks-nav-layout", 10);
     let seq2 = app.surface().store().try_row::<Scroll>(sc_id).map_or(0, |s| s.requested_scroll_seq());
     assert!(seq2 > seq1, "subsequent section switch must increment scroll seq ({seq1} -> {seq2})");
-    assert_eq!(
-        app.surface().store().try_row::<Scroll>(root_id).map_or(0, |s| s.requested_scroll_seq()),
-        seq2
-    );
 
     press_test_id(&mut app, &mut headless, "ks-nav-layout", 11);
-    let seq3 = app.surface().store().try_row::<Scroll>(root_id).map_or(0, |s| s.requested_scroll_seq());
+    let seq3 = app.surface().store().try_row::<Scroll>(sc_id).map_or(0, |s| s.requested_scroll_seq());
     assert!(seq3 > seq2, "re-clicking active section must increment scroll seq ({seq2} -> {seq3})");
 
     let search_id = app.surface().store().get_by_test_id("ks-search-input").expect("ks-search-input");
@@ -218,11 +205,11 @@ fn forms_validation_lifecycle_and_scroll_reset_on_section_switch() {
         assert!(app.dispatch_events(batch.as_validated()));
         app.commit_to(FrameId(12), &mut headless).unwrap();
     }
-    let seq4 = app.surface().store().try_row::<Scroll>(root_id).map_or(0, |s| s.requested_scroll_seq());
+    let seq4 = app.surface().store().try_row::<Scroll>(sc_id).map_or(0, |s| s.requested_scroll_seq());
     assert!(seq4 > seq3, "activating search filter must increment scroll seq ({seq3} -> {seq4})");
 
     press_test_id(&mut app, &mut headless, "ks-search-clear", 13);
-    let seq5 = app.surface().store().try_row::<Scroll>(root_id).map_or(0, |s| s.requested_scroll_seq());
+    let seq5 = app.surface().store().try_row::<Scroll>(sc_id).map_or(0, |s| s.requested_scroll_seq());
     assert!(seq5 > seq4, "clicking Clear Filter must increment scroll seq ({seq4} -> {seq5})");
 }
 
@@ -487,8 +474,8 @@ fn styling_showcase_switches_scoped_presets_and_rasterizes_skia() {
     let buf_precision = render_both(&mut module, &mut headless, &mut skia, 1);
     let tree_precision = headless.render_ascii_tree(module.surface().store());
     assert!(
-        tree_precision.contains("Preset: Precision"),
-        "expected initial Precision preset badge:\n{tree_precision}"
+        tree_precision.contains("Skin: Precision"),
+        "expected initial Precision skin badge:\n{tree_precision}"
     );
     let tok_id = module
         .surface()
@@ -507,7 +494,7 @@ fn styling_showcase_switches_scoped_presets_and_rasterizes_skia() {
     dispatch_press(module.runtime_app_mut(), &headless, "ks-style-preset-soft", 2);
     let buf_soft = render_both(&mut module, &mut headless, &mut skia, 2);
     let tree_soft = headless.render_ascii_tree(module.surface().store());
-    assert!(tree_soft.contains("Preset: Soft"));
+    assert!(tree_soft.contains("Skin: Soft"));
     let tok_soft = module
         .surface()
         .store()
@@ -515,20 +502,20 @@ fn styling_showcase_switches_scoped_presets_and_rasterizes_skia() {
         .expect("token readout text")
         .text()
         .to_owned();
-    assert_ne!(tok_precision, tok_soft, "Soft preset must update scoped primary token");
+    assert_ne!(tok_precision, tok_soft, "Soft skin must update scoped primary token");
     assert_ne!(buf_precision.pixels(), buf_soft.pixels());
 
     dispatch_press(
         module.runtime_app_mut(),
         &headless,
-        "ks-style-preset-high-contrast",
+        "ks-style-preset-editorial",
         3,
     );
-    let buf_hc = render_both(&mut module, &mut headless, &mut skia, 3);
+    let buf_editorial = render_both(&mut module, &mut headless, &mut skia, 3);
     assert!(headless
         .render_ascii_tree(module.surface().store())
-        .contains("Preset: High Contrast"));
-    assert_ne!(buf_soft.pixels(), buf_hc.pixels());
+        .contains("Skin: Editorial"));
+    assert_ne!(buf_soft.pixels(), buf_editorial.pixels());
 
     if let Ok(dir) = std::env::var("NV_KS_DUMP_DIR") {
         let dir = std::path::PathBuf::from(dir);
@@ -545,5 +532,250 @@ fn styling_showcase_switches_scoped_presets_and_rasterizes_skia() {
         };
         dump_ppm("01_overview_precision_1280x900.ppm", &buf_precision);
         dump_ppm("02_overview_soft_1280x900.ppm", &buf_soft);
+    }
+}
+
+#[test]
+fn style_v2_showcase_skia_layout_subgrid_parity_and_interactive_states() {
+    use nativeview_abi::{InteractionEvent, NvMapEntry, NvPropsRef, NvValue};
+
+    let render_skia = |m: &mut KitchenSinkModule,
+                       s: &mut SkiaBackend,
+                       frame: u64,
+                       w: u32,
+                       h: u32,
+                       clear: ColorRgba|
+     -> PixelBuffer {
+        m.commit_to(FrameId(frame), s).expect("skia commit");
+        let store = m.surface().store();
+        let mut buf = PixelBuffer::new(w, h);
+        s.rasterize_with_store(store, &mut buf, clear);
+        buf
+    };
+
+    let press_on_skia = |m: &mut KitchenSinkModule, s: &mut SkiaBackend, tid: &str, frame: u64| {
+        let id = m
+            .surface()
+            .store()
+            .get_by_test_id(tid)
+            .unwrap_or_else(|e| panic!("missing test_id `{tid}`: {e:?}"));
+        let rect = s
+            .layout_of(id)
+            .unwrap_or_else(|| panic!("missing layout rect for `{tid}`"));
+        let cx = rect.x + rect.width * 0.5;
+        let cy = rect.y + rect.height * 0.5;
+        let mut batch = EventBatchBuf::new();
+        batch.push_press(SurfaceId::ROOT, id, TimestampUs(frame * 16_000), cx, cy);
+        let handled = m.runtime_app_mut().dispatch_events(batch.as_validated());
+        assert!(handled, "expected press on `{tid}` to be handled");
+        m.commit_to(FrameId(frame), s).expect("skia commit after press");
+    };
+
+    let hover_on_skia = |m: &mut KitchenSinkModule, s: &mut SkiaBackend, tid: &str, frame: u64| {
+        let id = m
+            .surface()
+            .store()
+            .get_by_test_id(tid)
+            .unwrap_or_else(|e| panic!("missing test_id `{tid}`: {e:?}"));
+        let rect = s
+            .layout_of(id)
+            .unwrap_or_else(|| panic!("missing layout rect for `{tid}`"));
+        let cx = rect.x + rect.width * 0.5;
+        let cy = rect.y + rect.height * 0.5;
+        let mut out = EventBatchBuf::new();
+        let _ = s.resolve_mouse(m.surface().store(), InteractionEvent::PointerMove, cx, cy, &mut out);
+        if !out.is_empty() {
+            let _ = m.runtime_app_mut().dispatch_events(out.as_validated());
+        }
+        m.commit_to(FrameId(frame), s).expect("skia commit after hover");
+    };
+
+    let wide_vp = Viewport { width: 1280.0, height: 2440.0, scale_factor: 1.0 };
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    let mut skia = new_skia_with_systems(wide_vp);
+
+    let init_props = [
+        NvMapEntry::new("demo", NvValue::from_str("style-v2")),
+        NvMapEntry::new("theme", NvValue::from_str("light")),
+    ];
+    // SAFETY: `init_props` lives for the synchronous `set_props` call.
+    assert!(module.set_props(unsafe { NvPropsRef::from_slice(&init_props) }));
+
+    let buf_light = render_skia(&mut module, &mut skia, 1, 1280, 2440, ColorRgba::WHITE);
+
+    // Verify `ScopedTheme` attached a live scoped palette to `ks-style-v2-theme-preview` even
+    // under `hot-reload` `AnchoredView` wrapping, and starts in Light mode.
+    let preview_id = module
+        .surface()
+        .store()
+        .get_by_test_id("ks-style-v2-theme-preview")
+        .expect("ks-style-v2-theme-preview");
+    assert!(
+        module.surface().store().tokens().node_theme_attr(preview_id).is_some(),
+        "ks-style-v2-theme-preview must carry a bound ScopedTheme palette"
+    );
+    let preview_r = skia.layout_of(preview_id).expect("theme preview rect");
+    let preview_light_px = buf_light
+        .get_rgb((preview_r.x + 8.0) as u32, (preview_r.y + 8.0) as u32)
+        .expect("light preview sample");
+    assert!(
+        preview_light_px.0 > 210 && preview_light_px.1 > 210 && preview_light_px.2 > 210,
+        "expected Light preview background, got {preview_light_px:?}"
+    );
+
+    // Verify 3-column `grid-rows-subgrid` row alignment parity across all 3 cards.
+    let store = module.surface().store();
+    let card_ids = [
+        store.get_by_test_id("ks-style-v2-subgrid-card-a").expect("card a"),
+        store.get_by_test_id("ks-style-v2-subgrid-card-b").expect("card b"),
+        store.get_by_test_id("ks-style-v2-subgrid-card-c").expect("card c"),
+    ];
+    let mut row_rects: [[(f32, f32); 3]; 3] = [[(0.0, 0.0); 3]; 3];
+    for (col, cid) in card_ids.into_iter().enumerate() {
+        let kids = store.children(cid);
+        assert_eq!(kids.len(), 3, "each subgrid card must have 3 row children");
+        for (row, &kid) in kids.iter().enumerate() {
+            let r = skia.layout_of(kid).expect("subgrid child layout");
+            row_rects[row][col] = (r.y, r.height);
+        }
+    }
+    for row in 0..3 {
+        let (y0, h0) = row_rects[row][0];
+        for col in 1..3 {
+            let (yc, hc) = row_rects[row][col];
+            assert!(
+                (y0 - yc).abs() <= 0.5 && (h0 - hc).abs() <= 0.5,
+                "subgrid row {row} misaligned between col 0 ({y0}, {h0}) and col {col} ({yc}, {hc}); all={row_rects:?}"
+            );
+        }
+    }
+
+    // Verify `w-[calc(100%-24px)]` width delta matches 24px.
+    let calc_id = store.get_by_test_id("ks-style-v2-calc-bar").expect("calc bar");
+    let calc_parent = store.parent(calc_id).expect("calc bar parent");
+    let calc_r = skia.layout_of(calc_id).expect("calc bar rect");
+    let parent_r = skia.layout_of(calc_parent).expect("calc parent rect");
+    assert!(
+        ((parent_r.width - calc_r.width) - 24.0).abs() <= 1.0,
+        "expected calc bar 24px narrower than parent ({} vs {})",
+        calc_r.width,
+        parent_r.width
+    );
+
+    // Verify Card 1 hover row (`md:hover:bg-primary/80` + `@md/card:hover:border-primary` + `hover:px-6`)
+    hover_on_skia(&mut module, &mut skia, "ks-style-v2-group-row", 2);
+    let buf_hovered_row = render_skia(&mut module, &mut skia, 3, 1280, 2440, ColorRgba::WHITE);
+    assert_ne!(
+        buf_light.pixels(),
+        buf_hovered_row.pixels(),
+        "hovering ks-style-v2-group-row must visibly update Skia pixels"
+    );
+
+    // Toggle Editorial Dark + Cyan TenantBrand + peer/chk + data-[state=open] + ConstPacked + divide-y hide 1st + corner-scoop hover!
+    let sample_tid_px = |module: &KitchenSinkModule, skia: &SkiaBackend, buf: &PixelBuffer, tid: &str| {
+        let id = module.surface().store().get_by_test_id(tid).expect(tid);
+        let r = skia.layout_of(id).expect("node rect");
+        buf.get_rgb((r.x + 6.0) as u32, (r.y + 6.0) as u32).expect("node pixel")
+    };
+    let peer_chk_before = sample_tid_px(&module, &skia, &buf_light, "ks-style-v2-peer-chk");
+    let peer_tgt_before = sample_tid_px(&module, &skia, &buf_light, "ks-style-v2-peer-target");
+    let has_box_before = sample_tid_px(&module, &skia, &buf_light, "ks-style-v2-has-checked-box");
+    let data_node_before = sample_tid_px(&module, &skia, &buf_light, "ks-style-v2-data-attr-node");
+    press_on_skia(&mut module, &mut skia, "ks-style-v2-peer-chk", 4);
+    press_on_skia(&mut module, &mut skia, "ks-style-v2-data-attr-node", 5);
+    press_on_skia(&mut module, &mut skia, "ks-style-v2-const-toggle", 6);
+    press_on_skia(&mut module, &mut skia, "ks-style-v2-skin-editorial", 7);
+    press_on_skia(&mut module, &mut skia, "ks-style-v2-pol-dark", 8);
+    press_on_skia(&mut module, &mut skia, "ks-style-v2-brand-cyan", 9);
+    press_on_skia(&mut module, &mut skia, "ks-style-v2-divide-toggle", 10);
+    hover_on_skia(&mut module, &mut skia, "ks-style-v2-corner-scoop", 11);
+
+    let buf_editorial = render_skia(&mut module, &mut skia, 12, 1280, 2440, ColorRgba::WHITE);
+    assert_ne!(buf_light.pixels(), buf_editorial.pixels(), "Editorial Dark + toggles must visibly update Skia pixels");
+    assert_ne!(
+        peer_chk_before,
+        sample_tid_px(&module, &skia, &buf_editorial, "ks-style-v2-peer-chk"),
+        "checked:bg-primary must repaint ks-style-v2-peer-chk"
+    );
+    assert_ne!(
+        peer_tgt_before,
+        sample_tid_px(&module, &skia, &buf_editorial, "ks-style-v2-peer-target"),
+        "peer-checked/chk:bg-primary must repaint ks-style-v2-peer-target"
+    );
+    assert_ne!(
+        has_box_before,
+        sample_tid_px(&module, &skia, &buf_editorial, "ks-style-v2-has-checked-box"),
+        "has-[:checked]:bg-primary/10 must repaint ks-style-v2-has-checked-box"
+    );
+    assert_ne!(
+        data_node_before,
+        sample_tid_px(&module, &skia, &buf_editorial, "ks-style-v2-data-attr-node"),
+        "data-[state=open]:bg-accent must repaint ks-style-v2-data-attr-node"
+    );
+
+    // Verify `ks-style-v2-theme-preview` actually flipped to Dark Editorial surface & Cyan primary button!
+    let preview_dark_px = buf_editorial
+        .get_rgb((preview_r.x + 8.0) as u32, (preview_r.y + 8.0) as u32)
+        .expect("dark preview sample");
+    assert!(
+        preview_dark_px.0 < 50 && preview_dark_px.1 < 50 && preview_dark_px.2 < 55,
+        "expected Dark Editorial preview background inside ScopedTheme, got {preview_dark_px:?}"
+    );
+    let btn_id = module
+        .surface()
+        .store()
+        .get_by_test_id("ks-style-v2-theme-btn")
+        .expect("ks-style-v2-theme-btn");
+    let btn_r = skia.layout_of(btn_id).expect("theme btn rect");
+    let btn_px = buf_editorial
+        .get_rgb((btn_r.x + 4.0) as u32, (btn_r.y + 4.0) as u32)
+        .expect("theme btn sample");
+    assert!(
+        btn_px.1 > btn_px.0 + 40 && btn_px.2 > btn_px.0 + 50,
+        "expected Cyan TenantBrand primary button inside ScopedTheme, got {btn_px:?}"
+    );
+
+    // Move pointer off `ks-style-v2-corner-scoop` so the narrow capture starts cleanly unhovered.
+    {
+        let mut out = EventBatchBuf::new();
+        let _ = skia.resolve_mouse(
+            module.surface().store(),
+            InteractionEvent::PointerMove,
+            2.0,
+            2.0,
+            &mut out,
+        );
+        if !out.is_empty() {
+            let _ = module.runtime_app_mut().dispatch_events(out.as_validated());
+        }
+    }
+
+    // Narrow 460x2960 viewport check (responsive + container rules + auto-fit + subgrid).
+    let narrow_vp = Viewport { width: 460.0, height: 2960.0, scale_factor: 1.0 };
+    skia.set_viewport(SurfaceId::ROOT, narrow_vp);
+    let buf_narrow = render_skia(&mut module, &mut skia, 13, 460, 2960, ColorRgba::WHITE);
+    let sec_id = module.surface().store().get_by_test_id("section-style-v2").expect("section-style-v2");
+    let sec_r = skia.layout_of(sec_id).expect("narrow section rect");
+    assert!(
+        sec_r.x + sec_r.width <= 461.0,
+        "narrow Style IR v2 section overflowed viewport: {sec_r:?}"
+    );
+
+    if let Ok(dir) = std::env::var("NV_KS_DUMP_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).expect("create ks dump dir");
+        let dump_ppm = |name: &str, buf: &PixelBuffer| {
+            let mut out = format!("P6\n{} {}\n255\n", buf.width(), buf.height()).into_bytes();
+            for y in 0..buf.height() {
+                for x in 0..buf.width() {
+                    let (r, g, b) = buf.get_rgb(x, y).unwrap_or((0, 0, 0));
+                    out.extend_from_slice(&[r, g, b]);
+                }
+            }
+            std::fs::write(dir.join(name), out).expect("write ppm");
+        };
+        dump_ppm("skia-style-v2-light.ppm", &buf_light);
+        dump_ppm("skia-style-v2-editorial-dark.ppm", &buf_editorial);
+        dump_ppm("skia-style-v2-narrow.ppm", &buf_narrow);
     }
 }

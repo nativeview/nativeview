@@ -117,6 +117,24 @@ int encodeUtf8CodePointAt(String s, int i, List<int> out, int o) {
   return o + 3;
 }
 
+/// Encodes [s] once as strict UTF-8 into `out[o ..]` (room for [utf8EncodedLength] bytes required)
+/// and returns the end offset; throws on a lone surrogate.
+int encodeUtf8Into(String s, Uint8List out, int o) {
+  final n = s.length;
+  var i = 0;
+  while (i < n) {
+    final c = s.codeUnitAt(i);
+    if (c < 0x80) {
+      out[o++] = c;
+      i++;
+    } else {
+      o = encodeUtf8CodePointAt(s, i, out, o);
+      i += c >= 0xD800 && c <= 0xDBFF ? 2 : 1;
+    }
+  }
+  return o;
+}
+
 /// Code units the code point at `s[i]` occupies (2 for a surrogate pair).
 int utf16UnitsAt(String s, int i) {
   final c = s.codeUnitAt(i);
@@ -128,12 +146,8 @@ Uint8List encodeUtf8Strict(String s) {
   if (s.isEmpty) {
     return Uint8List(0);
   }
-  final byteLen = utf8EncodedLength(s);
-  final out = Uint8List(byteLen);
-  var pos = 0;
-  for (var i = 0; i < s.length; i += utf16UnitsAt(s, i)) {
-    pos = encodeUtf8CodePointAt(s, i, out, pos);
-  }
+  final out = Uint8List(utf8EncodedLength(s));
+  encodeUtf8Into(s, out, 0);
   return out;
 }
 

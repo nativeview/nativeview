@@ -4,9 +4,12 @@
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, Key64};
-use nativeview_store::{FlatResource, Rgba, ValidatedWords};
+use nativeview_store::{FlatResource, FlatStrideList, Rgba, ValidatedWords};
 
-use crate::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use crate::paint::{
+    stops_are_normalized, BackgroundFill, ConicGradient, GradientStop, LinearGradient,
+    RadialGradient,
+};
 use crate::tables::box_shadow::BoxShadow;
 use crate::wide_color::{ColorSpace, WideColor};
 
@@ -37,13 +40,7 @@ impl<'a> BoxShadowsView<'a> {
     /// Returns the number of shadows in this view.
     #[inline(always)]
     pub const fn len(self) -> usize {
-        if self.0.is_empty() {
-            0
-        } else {
-            let max_fit = (self.0.len() - 1) / SHADOW_STRIDE;
-            let count = self.0[0] as usize;
-            if count < max_fit { count } else { max_fit }
-        }
+        FlatStrideList::<SHADOW_STRIDE>::len(self.0)
     }
 
     /// Returns `true` when this view contains no shadows.
@@ -55,17 +52,14 @@ impl<'a> BoxShadowsView<'a> {
     /// Decodes the [`BoxShadow`] at `index`, or `None` if out of bounds.
     #[inline]
     pub fn get(self, index: usize) -> Option<BoxShadow> {
-        if index >= self.len() {
-            return None;
-        }
-        let b = 1 + index * SHADOW_STRIDE;
+        let w = FlatStrideList::<SHADOW_STRIDE>::get(self.0, index)?;
         Some(BoxShadow {
-            offset_x: f32::from_bits(self.0[b]),
-            offset_y: f32::from_bits(self.0[b + 1]),
-            blur_radius: f32::from_bits(self.0[b + 2]),
-            spread_radius: f32::from_bits(self.0[b + 3]),
-            color: Rgba(self.0[b + 4]),
-            inset: self.0[b + 5] != 0,
+            offset_x: f32::from_bits(w[0]),
+            offset_y: f32::from_bits(w[1]),
+            blur_radius: f32::from_bits(w[2]),
+            spread_radius: f32::from_bits(w[3]),
+            color: Rgba(w[4]),
+            inset: w[5] != 0,
         })
     }
 
@@ -92,48 +86,30 @@ impl FlatResource for BoxShadows {
     type View<'a> = BoxShadowsView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        if self.0.len() > MAX_ITEMS
-            || !self.0.iter().all(|s| {
-                s.offset_x.is_finite()
-                    && s.offset_y.is_finite()
-                    && s.blur_radius.is_finite()
-                    && s.blur_radius >= 0.0
-                    && s.spread_radius.is_finite()
-            })
-        {
-            return false;
-        }
         let start = out.len();
-        out.reserve(1 + self.0.len() * SHADOW_STRIDE);
-        out.push(self.0.len() as u32);
-        for s in self.0.iter() {
-            out.push(s.offset_x.to_bits());
-            out.push(s.offset_y.to_bits());
-            out.push(s.blur_radius.to_bits());
-            out.push(s.spread_radius.to_bits());
-            out.push(s.color.0);
-            out.push(u32::from(s.inset));
+        let ok = FlatStrideList::<SHADOW_STRIDE>::write(out, &self.0, MAX_ITEMS, |s| {
+            let valid = s.offset_x.is_finite()
+                && s.offset_y.is_finite()
+                && s.blur_radius.is_finite()
+                && s.blur_radius >= 0.0
+                && s.spread_radius.is_finite();
+            valid.then_some([
+                s.offset_x.to_bits(),
+                s.offset_y.to_bits(),
+                s.blur_radius.to_bits(),
+                s.spread_radius.to_bits(),
+                s.color.0,
+                u32::from(s.inset),
+            ])
+        });
+        if ok {
+            debug_assert!(Self::validate(&out[start..]));
         }
-        debug_assert!(Self::validate(&out[start..]));
-        true
+        ok
     }
 
     fn validate(words: &[u32]) -> bool {
-        let Some(&count_u32) = words.first() else {
-            return false;
-        };
-        let count = count_u32 as usize;
-        if count > MAX_ITEMS {
-            return false;
-        }
-        let Some(expected) = count.checked_mul(SHADOW_STRIDE).and_then(|n| n.checked_add(1)) else {
-            return false;
-        };
-        if words.len() != expected {
-            return false;
-        }
-        // Finite geometry, non-negative blur, boolean inset flag.
-        words[1..].as_chunks::<SHADOW_STRIDE>().0.iter().all(|w| {
+        FlatStrideList::<SHADOW_STRIDE>::validate(words, MAX_ITEMS, |w| {
             let f = |i: usize| f32::from_bits(w[i]);
             (0..4).all(|i| f(i).is_finite()) && f(2) >= 0.0 && w[5] <= 1
         })
@@ -155,7 +131,7 @@ pub struct BackgroundFillRes(pub BackgroundFill);
 
 /// Zero-copy borrowed view over flat gradient stops (`[(offset_bits, color_u32)*]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GradientStopsView<'a>(&'a [u32]);
+pub struct GradientStopsView<'a>(pub(super) &'a [u32]);
 
 impl<'a> GradientStopsView<'a> {
     /// Returns the number of gradient color stops in this view.
@@ -230,6 +206,17 @@ pub enum BackgroundFillView<'a> {
         /// Zero-copy view of color stops from center outward.
         stops: GradientStopsView<'a>,
     },
+    /// Conic (sweep) gradient with normalized center, clockwise start angle in radians, and stops.
+    Conic {
+        /// Normalized horizontal center (`0.0..=1.0`).
+        center_x: f32,
+        /// Normalized vertical center (`0.0..=1.0`).
+        center_y: f32,
+        /// Starting angle in radians clockwise from 12 o'clock.
+        start_angle_rad: f32,
+        /// Zero-copy view of color stops around the full `360°` sweep.
+        stops: GradientStopsView<'a>,
+    },
 }
 
 impl BackgroundFillView<'_> {
@@ -250,6 +237,17 @@ impl BackgroundFillView<'_> {
                 center_x,
                 center_y,
                 radius,
+                stops.to_vec(),
+            )),
+            Self::Conic {
+                center_x,
+                center_y,
+                start_angle_rad,
+                stops,
+            } => BackgroundFill::Conic(ConicGradient::new(
+                center_x,
+                center_y,
+                start_angle_rad,
                 stops.to_vec(),
             )),
         }
@@ -322,6 +320,27 @@ impl FlatResource for BackgroundFillRes {
                     out.push(s.color.to_u32());
                 }
             }
+            BackgroundFill::Conic(cg) => {
+                if cg.stops.len() < 2
+                    || cg.stops.len() > MAX_ITEMS
+                    || !cg.center_x.is_finite()
+                    || !cg.center_y.is_finite()
+                    || !cg.start_angle_rad.is_finite()
+                    || !stops_are_normalized(&cg.stops)
+                {
+                    return false;
+                }
+                out.reserve(5 + cg.stops.len() * 2);
+                out.push(4);
+                out.push(cg.center_x.to_bits());
+                out.push(cg.center_y.to_bits());
+                out.push(cg.start_angle_rad.to_bits());
+                out.push(cg.stops.len() as u32);
+                for s in cg.stops.iter() {
+                    out.push(s.offset.to_bits());
+                    out.push(s.color.to_u32());
+                }
+            }
         }
         debug_assert!(Self::validate(&out[start..]));
         true
@@ -388,6 +407,37 @@ impl FlatResource for BackgroundFillRes {
                     && a.is_finite()
                     && (0.0..=1.0).contains(&a)
             }
+            4 => {
+                let Some(&count_u32) = words.get(4) else {
+                    return false;
+                };
+                let count = count_u32 as usize;
+                if !(2..=MAX_ITEMS).contains(&count) {
+                    return false;
+                }
+                if count
+                    .checked_mul(2)
+                    .and_then(|n| n.checked_add(5))
+                    .is_none_or(|exp| words.len() != exp)
+                {
+                    return false;
+                }
+                if !f32::from_bits(words[1]).is_finite()
+                    || !f32::from_bits(words[2]).is_finite()
+                    || !f32::from_bits(words[3]).is_finite()
+                {
+                    return false;
+                }
+                let mut prev = 0.0f32;
+                for stop in words[5..].as_chunks::<2>().0 {
+                    let off = f32::from_bits(stop[0]);
+                    if !off.is_finite() || !(prev..=1.0).contains(&off) {
+                        return false;
+                    }
+                    prev = off;
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -420,6 +470,12 @@ impl FlatResource for BackgroundFillRes {
                     .and_then(ColorSpace::try_from_u8)
                     .unwrap_or(ColorSpace::Srgb),
             }),
+            Some(4) => BackgroundFillView::Conic {
+                center_x: f32::from_bits(slice.get(1).copied().unwrap_or(0.5f32.to_bits())),
+                center_y: f32::from_bits(slice.get(2).copied().unwrap_or(0.5f32.to_bits())),
+                start_angle_rad: f32::from_bits(slice.get(3).copied().unwrap_or(0.0f32.to_bits())),
+                stops: GradientStopsView(slice.get(5..).unwrap_or(&[])),
+            },
             _ => BackgroundFillView::Solid(ColorRgba::TRANSPARENT),
         }
     }

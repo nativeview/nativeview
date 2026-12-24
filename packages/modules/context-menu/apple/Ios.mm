@@ -3,49 +3,32 @@
 #if TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 
 #include <unordered_set>
+#include <vector>
 
-@interface NvIOSContextMenuPreviewController : UIViewController
-@property (nonatomic, strong, nullable) UIView *snapshotView;
-@property (nonatomic, assign) CGFloat cornerRadius;
-- (instancetype)initWithContentView:(UIView *)contentView
-                      preferredSize:(CGSize)preferredSize
-                       cornerRadius:(CGFloat)cornerRadius;
-@end
+using nv::context_menu::apple::MountedUiViewRecord;
+using nv::context_menu::apple::apply_uikit_element_size;
+using nv::context_menu::apple::build_uikit_menu_icon;
+using nv::context_menu::apple::capture_ui_view_record;
+using nv::context_menu::apple::layout_uikit_mounted_accessories;
+using nv::context_menu::apple::resolve_uikit_overlay_window;
+using nv::context_menu::apple::restore_ui_view_record;
+using nv::context_menu::apple::uikit_animate_accessories_in;
+using nv::context_menu::apple::uikit_animate_accessories_out;
+using nv::context_menu::apple::uikit_color_from_rgba;
+using nv::context_menu::apple::uikit_make_targeted_preview;
+using nv::context_menu::apple::uikit_mount_accessory_slots;
+using nv::context_menu::apple::uikit_resolve_preview_preferred_size;
 
-@implementation NvIOSContextMenuPreviewController
-
-- (instancetype)initWithContentView:(UIView *)contentView
-                      preferredSize:(CGSize)preferredSize
-                       cornerRadius:(CGFloat)cornerRadius {
-  if ((self = [super initWithNibName:nil bundle:nil])) {
-    _snapshotView = contentView;
-    _cornerRadius = cornerRadius;
-    if (preferredSize.width > 0.0 && preferredSize.height > 0.0) {
-      self.preferredContentSize = preferredSize;
-    } else if (contentView.bounds.size.width > 0.0 && contentView.bounds.size.height > 0.0) {
-      self.preferredContentSize = contentView.bounds.size;
-    }
-  }
-  return self;
+@implementation NvIOSContextMenuDelegate {
+  std::vector<MountedUiViewRecord> mountedAccessories_;
+  std::optional<MountedUiViewRecord> mountedPreview_;
+  uint64_t previewToken_;
+  uint64_t presentationToken_;
+  uint32_t lastDismissRevision_;
+  BOOL hasDismissRevision_;
+  BOOL isDismissing_;
+  __weak NvIOSContextMenuPreviewController *activePreviewController_;
 }
-
-- (void)viewDidLoad {
-  [super viewDidLoad];
-  self.view.backgroundColor = [UIColor clearColor];
-  if (self.cornerRadius >= 0.0) {
-    self.view.layer.cornerRadius = self.cornerRadius;
-    self.view.layer.masksToBounds = YES;
-  }
-  if (self.snapshotView != nil) {
-    self.snapshotView.frame = self.view.bounds;
-    self.snapshotView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.view addSubview:self.snapshotView];
-  }
-}
-
-@end
-
-@implementation NvIOSContextMenuDelegate
 
 - (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId {
   if ((self = [super init])) {
@@ -53,8 +36,23 @@
     _nodeId = nodeId;
     _interactive = YES;
     _pendingDeferred = [NSMutableDictionary dictionary];
+    _touchScrubber = [[NvAppleTouchScrubber alloc] initWithHost:host];
+    __weak NvIOSContextMenuDelegate *weakSelf = self;
+    _touchScrubber.nodeUnderTouch = ^uint32_t(UITouch *touch) {
+      return [weakSelf _accessoryNodeUnderTouch:touch];
+    };
+    _touchScrubber.onEnd = ^{ [weakSelf _settleAccessories]; };
+    previewToken_ = 0u;
+    presentationToken_ = 0u;
+    lastDismissRevision_ = 0u;
+    hasDismissRevision_ = NO;
+    isDismissing_ = NO;
   }
   return self;
+}
+
+- (void)dealloc {
+  [self _restoreAllNow];
 }
 
 - (void)_cancelPendingDeferred {
@@ -67,13 +65,148 @@
   }
 }
 
+- (void)_restoreAccessoriesNow {
+  [_touchScrubber cancelScrub];
+  NvAppleComponentHost *host = self.host;
+  // Restore in reverse order so original sibling indices remain exact.
+  for (auto it = mountedAccessories_.rbegin(); it != mountedAccessories_.rend(); ++it) {
+    if (host != nil && it->node_id != 0u) {
+      [host setNodeId:it->node_id externallyHosted:NO];
+    }
+    restore_ui_view_record(*it);
+  }
+  mountedAccessories_.clear();
+  _mountedAccessoryContainer.onLayout = nil;
+  [_mountedAccessoryContainer removeFromSuperview];
+  _mountedAccessoryContainer = nil;
+}
+
+- (void)_restorePreviewNow {
+  ++previewToken_;
+  NvAppleComponentHost *host = self.host;
+  if (mountedPreview_.has_value()) {
+    const MountedUiViewRecord rec = *mountedPreview_;
+    mountedPreview_.reset();
+    if (host != nil && rec.node_id != 0u) {
+      [host setNodeId:rec.node_id externallyHosted:NO];
+    }
+    restore_ui_view_record(rec);
+  }
+  if (activePreviewController_ != nil) {
+    activePreviewController_.onLayout = nil;
+    activePreviewController_.onHostViewLoaded = nil;
+  }
+  activePreviewController_ = nil;
+}
+
+- (nullable UIView *)_resolvedAnchorViewForInteraction:(nullable UIContextMenuInteraction *)interaction {
+  if (spec_.preview.has_value() && spec_.preview->target_node_id != 0u && self.host != nil) {
+    UIView *target = [self.host nativeViewForNodeId:spec_.preview->target_node_id];
+    if (target != nil && target.window != nil) return target;
+  }
+  return interaction.view;
+}
+
+- (void)_relayoutAccessoriesIfToken:(uint64_t)token {
+  if (presentationToken_ != token || mountedAccessories_.empty()) return;
+  UIView *overlay = self.mountedAccessoryContainer;
+  UIView *anchor = [self _resolvedAnchorViewForInteraction:self.interaction];
+  UIWindow *win = overlay.window ?: resolve_uikit_overlay_window(anchor);
+  if (win == nil) return;
+  if (overlay != nil && overlay.superview == win) {
+    [win bringSubviewToFront:overlay];
+  }
+  layout_uikit_mounted_accessories(mountedAccessories_, spec_, win, anchor, activePreviewController_);
+  [_touchScrubber resample];
+}
+
+/// UIKit leans the lifted preview towards the dragging finger and lets it spring back on release,
+/// without a layout pass: the accessories spring back with it.
+- (void)_settleAccessories {
+  if (isDismissing_ || mountedAccessories_.empty()) return;
+  __weak NvIOSContextMenuDelegate *weakSelf = self;
+  const uint64_t token = presentationToken_;
+  // After UIKit handled the same touch.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NvIOSContextMenuDelegate *s = weakSelf;
+    if (s == nil || s->isDismissing_ || UIAccessibilityIsReduceMotionEnabled()) {
+      [s _relayoutAccessoriesIfToken:token];
+      return;
+    }
+    [UIView animateWithDuration:0.4
+                          delay:0.0
+         usingSpringWithDamping:0.8
+          initialSpringVelocity:0.0
+                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{ [weakSelf _relayoutAccessoriesIfToken:token]; }
+                     completion:nil];
+  });
+}
+
+- (uint32_t)_accessoryNodeUnderTouch:(UITouch *)touch {
+  if (isDismissing_) return 0u;
+  for (auto it = mountedAccessories_.rbegin(); it != mountedAccessories_.rend(); ++it) {
+    UIView *slot = it->accessory.interactive ? it->slot_view : nil;
+    if (slot.window == nil) continue;
+    const uint32_t node = nv::apple::scrub_target_in_view(slot, [touch locationInView:slot], self.host);
+    if (node != 0u) return node;
+  }
+  return 0u;
+}
+
+- (void)syncMountedSurfaceBounds {
+  if (activePreviewController_ != nil && activePreviewController_.viewIfLoaded != nil) {
+    UIView *cv = activePreviewController_.contentView;
+    if (cv != nil && cv.superview == activePreviewController_.view &&
+        !CGRectEqualToRect(cv.frame, activePreviewController_.view.bounds)) {
+      cv.frame = activePreviewController_.view.bounds;
+    }
+  }
+  if (!mountedAccessories_.empty()) {
+    [self _relayoutAccessoriesIfToken:presentationToken_];
+  }
+}
+
+- (void)_restorePreviewIfToken:(uint64_t)token {
+  if (previewToken_ != token) return;
+  [self _restorePreviewNow];
+}
+
+- (void)_restoreAllNow {
+  [self _restoreAccessoriesNow];
+  [self _restorePreviewNow];
+}
+
+- (void)syncDismissRevision:(uint32_t)revision {
+  if (!hasDismissRevision_) {
+    hasDismissRevision_ = YES;
+    lastDismissRevision_ = revision;
+    return;
+  }
+  if (revision != lastDismissRevision_) {
+    lastDismissRevision_ = revision;
+    [self dismissActiveMenu];
+  }
+}
+
+- (void)dismissActiveMenu {
+  UIContextMenuInteraction *interaction = self.interaction;
+  if (interaction != nil) {
+    [interaction dismissMenu];
+  }
+}
+
 - (void)invalidate {
+  ++presentationToken_;
+  isDismissing_ = YES;
+  [self dismissActiveMenu];
+  [self _restoreAllNow];
+  [_touchScrubber.view removeGestureRecognizer:_touchScrubber];
   _host = nil;
+  _interaction = nil;
   _nodeId = 0u;
   _interactive = NO;
   [self _cancelPendingDeferred];
-  [_mountedAuxiliaryOverlay removeFromSuperview];
-  _mountedAuxiliaryOverlay = nil;
   spec_ = {};
   deferred_ = {};
 }
@@ -97,7 +230,8 @@
 
 - (NSArray<UIMenuElement *> *)_buildElements:(const std::vector<nv::context_menu::MenuItem> &)items
                                        depth:(size_t)depth
-                                     visited:(std::unordered_set<uint32_t> &)visited {
+                                     visited:(std::unordered_set<uint32_t> &)visited
+                           parentElementSize:(nv::context_menu::MenuElementSize)parentElementSize {
   if (depth > nv::context_menu::kMaxDepth) return @[];
   NSMutableArray<UIMenuElement *> *out = [NSMutableArray arrayWithCapacity:items.size()];
   __weak NvIOSContextMenuDelegate *weakSelf = self;
@@ -105,11 +239,13 @@
 
   auto flushChunk = [&]() {
     if (inlineChunk != nil && inlineChunk.count > 0u) {
-      [out addObject:[UIMenu menuWithTitle:@""
-                                     image:nil
-                                identifier:nil
-                                   options:UIMenuOptionsDisplayInline
-                                  children:inlineChunk]];
+      UIMenu *chunkMenu = [UIMenu menuWithTitle:@""
+                                          image:nil
+                                     identifier:nil
+                                        options:UIMenuOptionsDisplayInline
+                                       children:inlineChunk];
+      apply_uikit_element_size(chunkMenu, parentElementSize);
+      [out addObject:chunkMenu];
       inlineChunk = nil;
     }
   };
@@ -124,9 +260,7 @@
     UIMenuElement *el = nil;
     if (it.kind == nv::context_menu::kElementAction) {
       NSString *title = nv::host::apple::nsstring_from_utf8_or_empty(it.title);
-      UIImage *img = !it.icon.empty()
-                         ? [UIImage systemImageNamed:nv::host::apple::nsstring_from_utf8_or_empty(it.icon)]
-                         : nil;
+      UIImage *img = build_uikit_menu_icon(it.icon, it.icon_color, it.icon_rendering);
       const uint32_t actId = it.id;
       UIAction *act = [UIAction actionWithTitle:title
                                           image:img
@@ -161,9 +295,7 @@
       el = act;
     } else if (it.kind == nv::context_menu::kElementSubmenu) {
       NSString *title = nv::host::apple::nsstring_from_utf8_or_empty(it.title);
-      UIImage *img = !it.icon.empty()
-                         ? [UIImage systemImageNamed:nv::host::apple::nsstring_from_utf8_or_empty(it.icon)]
-                         : nil;
+      UIImage *img = build_uikit_menu_icon(it.icon, it.icon_color, it.icon_rendering);
       UIMenuOptions opts = 0;
       if (it.is_display_inline()) opts |= UIMenuOptionsDisplayInline;
       if (it.is_destructive()) opts |= UIMenuOptionsDestructive;
@@ -174,10 +306,14 @@
                                     image:img
                                identifier:nil
                                   options:opts
-                                 children:[self _buildElements:it.children depth:depth + 1u visited:visited]];
+                                 children:[self _buildElements:it.children
+                                                         depth:depth + 1u
+                                                       visited:visited
+                                             parentElementSize:it.preferred_element_size]];
       if (!it.subtitle.empty()) {
         if (@available(iOS 15.0, *)) sub.subtitle = nv::host::apple::nsstring_from_utf8_or_empty(it.subtitle);
       }
+      apply_uikit_element_size(sub, it.preferred_element_size);
       el = sub;
     } else if (it.kind == nv::context_menu::kElementDeferred) {
       const uint32_t defId = it.id;
@@ -185,7 +321,10 @@
       const auto *resolved = deferred_.find(defId);
       if (resolved != nullptr) {
         visited.insert(defId);
-        NSArray<UIMenuElement *> *ready = [self _buildElements:*resolved depth:depth + 1u visited:visited];
+        NSArray<UIMenuElement *> *ready = [self _buildElements:*resolved
+                                                         depth:depth + 1u
+                                                       visited:visited
+                                             parentElementSize:parentElementSize];
         visited.erase(defId);
         if (inlineChunk != nil) [inlineChunk addObjectsFromArray:ready];
         else [out addObjectsFromArray:ready];
@@ -197,7 +336,10 @@
         const auto *existing = s->deferred_.find(defId);
         if (existing != nullptr) {
           std::unordered_set<uint32_t> localVisited{defId};
-          completion([s _buildElements:*existing depth:depth + 1u visited:localVisited]);
+          completion([s _buildElements:*existing
+                                 depth:depth + 1u
+                               visited:localVisited
+                     parentElementSize:parentElementSize]);
           return;
         }
         [s _enqueueDeferred:defId completion:completion];
@@ -220,6 +362,7 @@
 
 - (void)resolvePendingDeferredElements {
   if (self.pendingDeferred.count == 0u) return;
+  BOOL resolvedAny = NO;
   for (NSNumber *key in [self.pendingDeferred.allKeys copy]) {
     const uint32_t defId = key.unsignedIntValue;
     const auto *resolved = deferred_.find(defId);
@@ -229,20 +372,43 @@
     for (NvDeferredCompletion cb in list) {
       if (cb != nil) {
         std::unordered_set<uint32_t> visited{defId};
-        cb([self _buildElements:*resolved depth:0u visited:visited]);
+        cb([self _buildElements:*resolved
+                          depth:0u
+                        visited:visited
+              parentElementSize:spec_.preferred_element_size]);
+        resolvedAny = YES;
       }
     }
+  }
+  if (resolvedAny && !mountedAccessories_.empty()) {
+    const uint64_t token = presentationToken_;
+    __weak NvIOSContextMenuDelegate *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf _relayoutAccessoriesIfToken:token];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.35 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                     [UIView animateWithDuration:0.18
+                                           delay:0.0
+                                         options:(UIViewAnimationOptionBeginFromCurrentState |
+                                                  UIViewAnimationOptionAllowUserInteraction)
+                                      animations:^{
+                                        [weakSelf _relayoutAccessoriesIfToken:token];
+                                      }
+                                      completion:nil];
+                   });
   }
 }
 
 - (nullable UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
                                  configurationForMenuAtLocation:(CGPoint)location {
-  (void)interaction;
   (void)location;
   if (!self.interactive || spec_.items.empty()) return nil;
+  self.interaction = interaction;
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_WILL_OPEN word0:0u hasWord:NO];
 
   __weak NvIOSContextMenuDelegate *weakSelf = self;
+  __weak UIView *weakTarget = interaction.view;
   UIContextMenuContentPreviewProvider previewProvider = nil;
   if (spec_.preview.has_value()) {
     const auto pv = *spec_.preview;
@@ -251,16 +417,73 @@
       if (s == nil || s.host == nil) return nil;
       UIView *src = pv.custom_node_id != 0u ? [s.host nativeViewForNodeId:pv.custom_node_id] : nil;
       if (src == nil) return nil;
-      UIView *snap = [src snapshotViewAfterScreenUpdates:YES];
-      if (snap == nil) return nil;
-      const CGSize pref = CGSizeMake(pv.width > 0.0f ? pv.width : src.bounds.size.width,
-                                     pv.height > 0.0f ? pv.height : src.bounds.size.height);
+
+      const CGSize pref = uikit_resolve_preview_preferred_size(pv, src, weakTarget);
       const CGFloat radius = pv.border_radius >= 0.0f
                                  ? pv.border_radius
                                  : static_cast<CGFloat>(NV_CONTEXT_MENU_PREVIEW_DEFAULT_RADIUS_PX);
-      return [[NvIOSContextMenuPreviewController alloc] initWithContentView:snap
-                                                              preferredSize:pref
-                                                               cornerRadius:radius];
+      UIColor *bgColor = pv.background_color.has_value() ? uikit_color_from_rgba(*pv.background_color) : nil;
+
+      UIView *targetView = weakTarget;
+      const BOOL canLiveMount = (targetView == nil || (src != targetView && ![targetView isDescendantOfView:src]));
+      if (canLiveMount) {
+        [s _restorePreviewNow];
+        MountedUiViewRecord rec = capture_ui_view_record(pv.custom_node_id, src);
+        s->mountedPreview_ = rec;
+        [s.host setNodeId:pv.custom_node_id externallyHosted:YES];
+        const uint64_t pvTok = ++s->previewToken_;
+
+        src.hidden = NO;
+        src.transform = CGAffineTransformIdentity;
+        src.alpha = 1.0;
+        src.layer.opacity = 1.0f;
+        src.userInteractionEnabled = YES;
+        if ([src isKindOfClass:[NvAppleContainerView class]]) {
+          ((NvAppleContainerView *)src).nvPointerEventsNone = NO;
+        }
+        NvIOSContextMenuPreviewController *vc = [[NvIOSContextMenuPreviewController alloc]
+            initWithContentView:src
+                  preferredSize:pref
+                   cornerRadius:radius
+                backgroundColor:bgColor
+                       sizeMode:pv.size_mode
+                     onTeardown:^{ [weakSelf _restorePreviewIfToken:pvTok]; }];
+        vc.onHostViewLoaded = ^(UIView *hostView) {
+          NvIOSContextMenuDelegate *strongSelf = weakSelf;
+          if (strongSelf != nil && strongSelf->previewToken_ == pvTok && strongSelf->mountedPreview_.has_value()) {
+            strongSelf->mountedPreview_->slot_view = hostView;
+          }
+        };
+        vc.onLayout = ^{
+          NvIOSContextMenuDelegate *strongSelf = weakSelf;
+          if (strongSelf != nil) {
+            [strongSelf _relayoutAccessoriesIfToken:strongSelf->presentationToken_];
+          }
+        };
+        s->activePreviewController_ = vc;
+        return vc;
+      }
+
+      const CGFloat prevAlpha = src.alpha;
+      const float prevLayerOp = src.layer.opacity;
+      const BOOL prevHidden = src.hidden;
+      src.hidden = NO;
+      src.alpha = 1.0;
+      src.layer.opacity = 1.0f;
+      UIView *snap = [src snapshotViewAfterScreenUpdates:YES];
+      src.alpha = prevAlpha;
+      src.layer.opacity = prevLayerOp;
+      src.hidden = prevHidden;
+      if (snap == nil) return nil;
+      NvIOSContextMenuPreviewController *vc = [[NvIOSContextMenuPreviewController alloc]
+          initWithContentView:snap
+                preferredSize:pref
+                 cornerRadius:radius
+              backgroundColor:bgColor
+                     sizeMode:pv.size_mode
+                   onTeardown:nil];
+      s->activePreviewController_ = vc;
+      return vc;
     };
   }
 
@@ -273,52 +496,95 @@
                      if (s == nil) return nil;
                      NSString *title = nv::host::apple::nsstring_from_utf8_or_empty(s->spec_.title);
                      std::unordered_set<uint32_t> visited;
-                     return [UIMenu menuWithTitle:title children:[s _buildElements:s->spec_.items depth:0u visited:visited]];
+                     UIMenu *root = [UIMenu menuWithTitle:title
+                                                 children:[s _buildElements:s->spec_.items
+                                                                      depth:0u
+                                                                    visited:visited
+                                                          parentElementSize:s->spec_.preferred_element_size]];
+                     apply_uikit_element_size(root, s->spec_.preferred_element_size);
+                     return root;
                    }];
+}
+
+- (nullable UITargetedPreview *)_targetedPreviewForInteraction:(UIContextMenuInteraction *)interaction {
+  return uikit_make_targeted_preview(spec_, [self _resolvedAnchorViewForInteraction:interaction]);
 }
 
 - (nullable UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
              previewForHighlightingMenuWithConfiguration:(UIContextMenuConfiguration *)configuration {
   (void)configuration;
-  if (!spec_.preview.has_value() || spec_.preview->border_radius < 0.0f) return nil;
-  UIView *v = interaction.view;
-  if (v == nil || v.window == nil) return nil;
-  UIPreviewParameters *params = [[UIPreviewParameters alloc] init];
-  params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:v.bounds cornerRadius:spec_.preview->border_radius];
-  params.backgroundColor = [UIColor clearColor];
-  return [[UITargetedPreview alloc] initWithView:v parameters:params];
+  return [self _targetedPreviewForInteraction:interaction];
+}
+
+- (nullable UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+              previewForDismissingMenuWithConfiguration:(UIContextMenuConfiguration *)configuration {
+  (void)configuration;
+  return [self _targetedPreviewForInteraction:interaction];
 }
 
 - (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
     willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration
                            animator:(nullable id<UIContextMenuInteractionAnimating>)animator {
   (void)configuration;
-  if (self.mountedAuxiliaryOverlay != nil) {
-    [self.mountedAuxiliaryOverlay removeFromSuperview];
-    self.mountedAuxiliaryOverlay = nil;
-  }
-  if (spec_.auxiliary_preview_node_id != 0u && self.host != nil && interaction.view.window != nil) {
-    UIView *auxSrc = [self.host nativeViewForNodeId:spec_.auxiliary_preview_node_id];
-    UIView *auxSnap = auxSrc != nil ? [auxSrc snapshotViewAfterScreenUpdates:YES] : nil;
-    if (auxSnap != nil) {
-      UIWindow *win = interaction.view.window;
-      const CGRect targetInWin = [interaction.view convertRect:interaction.view.bounds toView:win];
-      const CGSize sz = auxSrc.bounds.size.width > 0.0 ? auxSrc.bounds.size : CGSizeMake(220.0, 48.0);
-      const CGFloat x = fmax(8.0, fmin(CGRectGetMidX(targetInWin) - sz.width * 0.5, win.bounds.size.width - sz.width - 8.0));
-      const CGFloat y = fmax(44.0, CGRectGetMinY(targetInWin) - sz.height - 12.0);
-      auxSnap.frame = CGRectMake(x, y, sz.width, sz.height);
-      auxSnap.alpha = animator != nil ? 0.0 : 1.0;
-      [win addSubview:auxSnap];
-      self.mountedAuxiliaryOverlay = auxSnap;
-      if (animator != nil) {
-        [animator addAnimations:^{ auxSnap.alpha = 1.0; }];
+  self.interaction = interaction;
+  const uint64_t token = ++presentationToken_;
+  isDismissing_ = NO;
+  [self _restoreAccessoriesNow];
+
+  UIView *anchor = [self _resolvedAnchorViewForInteraction:interaction];
+  UIWindow *win = resolve_uikit_overlay_window(anchor);
+  if (!spec_.accessories.empty() && self.host != nil && win != nil) {
+    NvContextMenuPassthroughContainer *overlay = [[NvContextMenuPassthroughContainer alloc] initWithFrame:win.bounds];
+    overlay.backgroundColor = [UIColor clearColor];
+    overlay.opaque = NO;
+    overlay.userInteractionEnabled = YES;
+    overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+
+    const uint32_t previewNodeId = mountedPreview_.has_value() ? mountedPreview_->node_id : 0u;
+    uikit_mount_accessory_slots(spec_, self.host, interaction.view, previewNodeId, overlay, mountedAccessories_);
+
+    if (!mountedAccessories_.empty()) {
+      __weak NvIOSContextMenuDelegate *weakSelf = self;
+      overlay.onLayout = ^{
+        [weakSelf _relayoutAccessoriesIfToken:token];
+      };
+      if (activePreviewController_ != nil) {
+        activePreviewController_.onLayout = ^{
+          [weakSelf _relayoutAccessoriesIfToken:token];
+        };
       }
+      [win addSubview:overlay];
+      [win bringSubviewToFront:overlay];
+      self.mountedAccessoryContainer = overlay;
+      layout_uikit_mounted_accessories(mountedAccessories_, spec_, win, anchor, activePreviewController_);
+      uikit_animate_accessories_in(
+          mountedAccessories_, animator,
+          ^BOOL {
+            NvIOSContextMenuDelegate *s = weakSelf;
+            return s != nil && s->presentationToken_ == token && !s->isDismissing_;
+          },
+          ^{
+            [weakSelf _relayoutAccessoriesIfToken:token];
+          });
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf _relayoutAccessoriesIfToken:token];
+      });
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.25 * NSEC_PER_SEC)),
+                     dispatch_get_main_queue(), ^{
+                       [weakSelf _relayoutAccessoriesIfToken:token];
+                     });
     }
   }
+
+  [_touchScrubber beginScrub];
+
   if (animator != nil) {
     __weak NvIOSContextMenuDelegate *weakSelf = self;
     [animator addCompletion:^{
-      [weakSelf _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_OPEN word0:0u hasWord:NO];
+      NvIOSContextMenuDelegate *s = weakSelf;
+      if (s == nil || s->presentationToken_ != token) return;
+      [s _relayoutAccessoriesIfToken:token];
+      [s _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_OPEN word0:0u hasWord:NO];
     }];
   } else {
     [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_OPEN word0:0u hasWord:NO];
@@ -347,18 +613,24 @@
   (void)interaction;
   (void)configuration;
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_WILL_CLOSE word0:0u hasWord:NO];
-  UIView *aux = self.mountedAuxiliaryOverlay;
-  self.mountedAuxiliaryOverlay = nil;
+  const uint64_t token = presentationToken_;
+  isDismissing_ = YES;
+  [_touchScrubber cancelScrub];
   if (animator != nil) {
-    if (aux != nil) [animator addAnimations:^{ aux.alpha = 0.0; }];
     __weak NvIOSContextMenuDelegate *weakSelf = self;
+    uikit_animate_accessories_out(mountedAccessories_, animator, ^BOOL {
+      NvIOSContextMenuDelegate *s = weakSelf;
+      return s != nil && s->presentationToken_ == token;
+    });
     [animator addCompletion:^{
-      [aux removeFromSuperview];
-      [weakSelf _cancelPendingDeferred];
-      [weakSelf _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
+      NvIOSContextMenuDelegate *s = weakSelf;
+      if (s == nil || s->presentationToken_ != token) return;
+      [s _restoreAllNow];
+      [s _cancelPendingDeferred];
+      [s _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
     }];
   } else {
-    [aux removeFromSuperview];
+    [self _restoreAllNow];
     [self _cancelPendingDeferred];
     [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
   }

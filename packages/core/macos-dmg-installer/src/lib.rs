@@ -310,23 +310,23 @@ mod tests {
 
     #[test]
     fn classifies_applications_and_translocation_paths() {
-        let home = Path::new("/Users/tester");
+        let home = Path::new("/tmp/nv-tester");
         assert!(is_in_applications_dir(Path::new("/Applications/Demo.app"), Some(home)));
         assert!(is_in_applications_dir(
-            Path::new("/Users/tester/Applications/Demo.app"),
+            Path::new("/tmp/nv-tester/Applications/Demo.app"),
             Some(home)
         ));
         assert!(!is_in_applications_dir(Path::new("/Volumes/Demo/Demo.app"), Some(home)));
         // Paths compare by component: neighbouring names are not the Applications folder.
         for outside in [
-            "/Users/tester/ApplicationsOld/Demo.app",
-            "/Users/testerX/Applications/Demo.app",
-            "/Users/tester/Downloads/Applications/Demo.app",
+            "/tmp/nv-tester/ApplicationsOld/Demo.app",
+            "/tmp/nv-testerX/Applications/Demo.app",
+            "/tmp/nv-tester/Downloads/Applications/Demo.app",
             "/ApplicationsBackup/Demo.app",
         ] {
             assert!(!is_in_applications_dir(Path::new(outside), Some(home)), "{outside}");
         }
-        assert!(!is_in_applications_dir(Path::new("/Users/tester/Applications/Demo.app"), None));
+        assert!(!is_in_applications_dir(Path::new("/tmp/nv-tester/Applications/Demo.app"), None));
         assert!(is_app_translocated_path(Path::new(
             "/private/var/folders/aa/bb/T/AppTranslocation/1234-5678/d/Demo.app"
         )));

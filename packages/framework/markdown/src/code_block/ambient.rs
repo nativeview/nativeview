@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_abi::hash::{FxBuildHasher, HashMap};
-use nativeview_mdx::{highlight_code, highlight_code_with, CodeHighlighter, HighlightLine};
+use nativeview_mdx::{CodeHighlighter, HighlightedCode, highlight_code, highlight_code_with};
 use nativeview_reactive::{provide_context, try_use_context};
 
 use crate::host::try_use_markdown_host_context;
@@ -20,7 +20,7 @@ struct HighlightCacheEntry {
     lang: Option<Box<str>>,
     code: Box<str>,
     highlight_lines: Box<[usize]>,
-    result: Option<Vec<HighlightLine>>,
+    result: Option<HighlightedCode>,
 }
 
 struct AmbientHighlighterInner {
@@ -111,7 +111,7 @@ impl AmbientCodeHighlighter {
         lang: Option<&str>,
         code: &str,
         highlight_lines: &[usize],
-    ) -> Option<Vec<HighlightLine>> {
+    ) -> Option<HighlightedCode> {
         let key = hash_highlight_key(lang, code, highlight_lines);
         let highlighter = {
             let inner = self.inner.borrow();
@@ -249,9 +249,9 @@ pub fn highlight_with_ambient_highlighter(
     lang: Option<&str>,
     code: &str,
     highlight_lines: &[usize],
-) -> Vec<HighlightLine> {
+) -> HighlightedCode {
     if code.is_empty() {
-        return Vec::new();
+        return HighlightedCode::new();
     }
     let (winner, matching_ambient) = resolve_active_highlighter();
     if let Some(ambient) = matching_ambient {

@@ -21,8 +21,29 @@ double get nvSliderDefaultRailThickness => NvSliderPolicy.sliderRailThicknessPx.
 /// Default circular thumb diameter in logical px from [NvSliderPolicy].
 double get nvSliderDefaultThumbDiameter => NvSliderPolicy.sliderThumbDiameterPx.toDouble();
 
+/// Default resting fluid capsule track thickness in logical px from [NvSliderPolicy].
+double get nvSliderFluidRestThickness => NvSliderPolicy.sliderFluidRestThicknessPx.toDouble();
+
+/// Default expanded fluid capsule track thickness in logical px from [NvSliderPolicy].
+double get nvSliderFluidExpandedThickness => NvSliderPolicy.sliderFluidExpandedThicknessPx.toDouble();
+
+/// Default maximum fluid edge rubber-band stretch in logical px from [NvSliderPolicy].
+double get nvSliderFluidStretchLimit => NvSliderPolicy.sliderFluidStretchLimitPx.toDouble();
+
+/// Default flanking icon nudge displacement in logical px from [NvSliderPolicy].
+double get nvSliderFluidIconNudge => NvSliderPolicy.sliderFluidIconNudgePx.toDouble();
+
+/// Default circular tick mark diameter in logical px from [NvSliderPolicy].
+double get nvSliderTickDiameter => NvSliderPolicy.sliderTickDiameterPx.toDouble();
+
 /// Default disabled muted RGBA word from [NvSliderPolicy].
 int get nvSliderDefaultDisabledRgba => NvSliderPolicy.sliderDisabledRgba;
+
+/// Default dark-mode inactive track RGBA word (`#334155`, packed `0xAABBGGRR`), matching Skia.
+const int nvSliderDarkTrackRgba = 0xFF554133;
+
+/// Default dark-mode thumb border RGBA word (`#475569`, packed `0xAABBGGRR`), matching Skia.
+const int nvSliderDarkThumbBorderRgba = 0xFF695547;
 
 /// Encodes a slider value as an unsigned 32-bit IEEE-754 `f32` bit pattern (`payload[0]`).
 int encodeSliderValueBits(double v) => f32ToBits(v == 0.0 ? 0.0 : v);
@@ -97,6 +118,99 @@ double sliderFraction(double value, double min, double max) {
   return clamped == 0.0 ? 0.0 : clamped;
 }
 
+/// Computes Apple-style asymptotic rubber-band edge stretch in logical px matching Rust
+/// `nativeview_slider::rubber_band_stretch`.
+double rubberBandStretch(double overscrollPx, [double? limitPx]) {
+  final lim = limitPx ?? nvSliderFluidStretchLimit;
+  if (!overscrollPx.isFinite || !lim.isFinite || lim <= 0.0 || overscrollPx == 0.0) {
+    return 0.0;
+  }
+  final c = NvSliderPolicy.sliderFluidRubberBandCoeffMille / 1000.0;
+  final absX = overscrollPx.abs();
+  final mag = (absX * lim * c) / (lim + c * absX);
+  final signed = overscrollPx < 0.0 ? -mag : mag;
+  return signed == 0.0 ? 0.0 : signed;
+}
+
+/// Computes volume-conserving fluid capsule cross-axis thickness matching Rust
+/// `nativeview_slider::fluid_track_thickness`.
+double fluidTrackThickness(
+  double restingPx,
+  double expandedPx,
+  double activeT,
+  double stretchRatio,
+) {
+  if (!restingPx.isFinite || !expandedPx.isFinite) {
+    return 0.0;
+  }
+  final t = activeT.isFinite ? activeT.clamp(0.0, 1.0) : 0.0;
+  final sr = stretchRatio.isFinite ? stretchRatio.abs().clamp(0.0, 1.0) : 0.0;
+  final base = restingPx + (expandedPx - restingPx) * t;
+  final thinning = NvSliderPolicy.sliderFluidThinningMille / 1000.0;
+  final thickness = base * (1.0 - thinning * sr);
+  return thickness < 1.0 ? 1.0 : thickness;
+}
+
+/// Computes normalized `[0.0, 1.0]` neutral anchor fraction when [neutralValue] is non-null & finite.
+double? sliderNeutralFraction(double? neutralValue, double min, double max) {
+  if (neutralValue == null || !neutralValue.isFinite) {
+    return null;
+  }
+  final bounds = normalizeSliderBounds(min, max);
+  if (bounds.max <= bounds.min) {
+    return null;
+  }
+  return sliderFraction(neutralValue, bounds.min, bounds.max);
+}
+
+/// Computes normalized `(start, end)` active fill span in `[0.0, 1.0]`.
+({double start, double end}) sliderFillSpan(double valueFraction, double? neutralFraction) {
+  final v = valueFraction.isFinite ? valueFraction.clamp(0.0, 1.0) : 0.0;
+  if (neutralFraction != null && neutralFraction.isFinite) {
+    final nc = neutralFraction.clamp(0.0, 1.0);
+    return nc <= v ? (start: nc, end: v) : (start: v, end: nc);
+  }
+  return (start: 0.0, end: v);
+}
+
+/// Computes normalized `[0.0, 1.0]` tick position for [index] in [tickCount] evenly spaced ticks.
+double sliderTickFraction(int index, int tickCount) {
+  if (tickCount < 2) {
+    return 0.0;
+  }
+  final idx = index < 0 ? 0 : (index > tickCount - 1 ? tickCount - 1 : index);
+  final frac = idx / (tickCount - 1);
+  return frac == 0.0 ? 0.0 : frac;
+}
+
+/// Quantizes [value] snapping strictly to [tickCount] ticks when [snapToTicks] && `tickCount >= 2`.
+double quantizeSliderTicks(
+  double value,
+  double min,
+  double max,
+  double step,
+  int tickCount,
+  bool snapToTicks,
+) {
+  if (snapToTicks && tickCount >= 2) {
+    final bounds = normalizeSliderBounds(min, max);
+    final lo = bounds.min;
+    final hi = bounds.max;
+    if (!value.isFinite || hi <= lo) {
+      return lo;
+    }
+    final clamped = value < lo ? lo : (value > hi ? hi : value);
+    final intervals = (tickCount - 1).toDouble();
+    final frac = ((clamped - lo) / (hi - lo)).clamp(0.0, 1.0);
+    final idx = (frac * intervals).roundToDouble().clamp(0.0, intervals);
+    final snapped = idx >= intervals
+        ? hi
+        : (idx <= 0.0 ? lo : lo + (hi - lo) * (idx / intervals));
+    return _toF32(snapped);
+  }
+  return quantizeSliderValue(value, min, max, step);
+}
+
 /// Returns Flutter `Slider.divisions` when [step] evenly divides `(max - min)` into `[1, 1000]`
 /// intervals, or `null` for continuous or non-dividing steps (where `onChanged` still quantizes).
 int? sliderDivisions(double min, double max, double step) {
@@ -159,19 +273,22 @@ final class NvResolvedSliderStyle {
       );
 }
 
-/// Resolves `nv.slider` colors and opacity from [NvSliderPolicy] merged with optional `tint` and
-/// `Visual` (`background`, `opacity`) overrides.
+/// Resolves `nv.slider` colors and opacity from [NvSliderPolicy] merged with optional `tint`,
+/// `Visual` (`background`, `opacity`) overrides, and [dark] color-scheme defaults.
 NvResolvedSliderStyle resolveSliderStyle({
   bool disabled = false,
   bool coreDisabled = false,
   int? tintRgba,
   int visBackgroundRgba = 0,
   double? explicitOpacity,
+  bool dark = false,
 }) {
   final effectiveDisabled = disabled || coreDisabled;
   final activeRgba = tintRgba ?? NvSliderPolicy.sliderFillRgba;
-  final trackRgba =
-      ((visBackgroundRgba >>> 24) & 0xFF) > 0 ? visBackgroundRgba : NvSliderPolicy.sliderTrackRgba;
+  final trackRgba = ((visBackgroundRgba >>> 24) & 0xFF) > 0
+      ? visBackgroundRgba
+      : (dark ? nvSliderDarkTrackRgba : NvSliderPolicy.sliderTrackRgba);
+  final thumbBorderRgba = dark ? nvSliderDarkThumbBorderRgba : NvSliderPolicy.sliderThumbBorderRgba;
   final hasExplicitOpacity =
       explicitOpacity != null && explicitOpacity.isFinite && explicitOpacity.clamp(0.0, 1.0) < 1.0;
   final opacity = hasExplicitOpacity
@@ -181,7 +298,7 @@ NvResolvedSliderStyle resolveSliderStyle({
     activeRgba: activeRgba,
     trackRgba: trackRgba,
     thumbRgba: NvSliderPolicy.sliderThumbRgba,
-    thumbBorderRgba: NvSliderPolicy.sliderThumbBorderRgba,
+    thumbBorderRgba: thumbBorderRgba,
     opacity: opacity,
     hasExplicitOpacity: hasExplicitOpacity,
     effectiveDisabled: effectiveDisabled,

@@ -1,12 +1,12 @@
 import AppKit
 import NativeViewGaugeApple
-import NativeViewGaugeSwiftUI
+import NativeViewGaugeWatchOS
 import NativeViewShowcase
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import SwiftUI
 
 /// Interactive macOS SwiftUI showcase rendering live `nv.gauge` controls through
-/// `NvGaugePaintComponent` (`NativeViewGaugeSwiftUI`) and `NvGaugeView` (`NativeViewGaugeApple`).
+/// `NvGaugePaintComponent` (`NativeViewGaugeWatchOS`) and `NvGaugeView` (`NativeViewGaugeApple`).
 public struct GaugeShowcaseView: View {
     @State private var config: GaugeShowcaseConfig
     @StateObject private var bridge: GaugeShowcaseSceneBridge

@@ -11,12 +11,11 @@ pub use store::{
     resolve_drop_target,
 };
 
-use std::collections::VecDeque;
-
 use nativeview_abi::{
     DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, NodeId,
     starts_with_ignore_ascii_case, MAX_DRAG_FILES,
 };
+use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_tables::tables::{DragAcceptMask, DropEffect};
 
 /// Hard cap on live sandboxed browser `File` handles retained in [`DroppedFileLru`].
@@ -274,12 +273,11 @@ impl DragNodeMeta {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DroppedFileSeq(u64);
 
-/// Bounded monotonic-ID LRU registry (`max 256`) holding sandboxed dropped file handles.
+/// Bounded O(1) monotonic-ID LRU registry (`max 256`) holding sandboxed dropped file handles.
 #[derive(Debug, Clone)]
 pub struct DroppedFileLru<T> {
     next_id: DroppedFileSeq,
-    cap: usize,
-    entries: VecDeque<(u64, T)>,
+    entries: SlabLru<u64, T, FastBuildHasher>,
 }
 
 impl<T> Default for DroppedFileLru<T> {
@@ -296,11 +294,9 @@ impl<T> DroppedFileLru<T> {
 
     /// Creates an LRU registry retaining at most `cap` (clamped to `>= 1`) dropped file handles.
     pub fn with_capacity(cap: usize) -> Self {
-        let cap = cap.max(1);
         Self {
             next_id: DroppedFileSeq(1),
-            cap,
-            entries: VecDeque::new(),
+            entries: SlabLru::bounded_with_hasher(cap.max(1), FastBuildHasher),
         }
     }
 
@@ -309,34 +305,26 @@ impl<T> DroppedFileLru<T> {
     pub fn insert(&mut self, item: T) -> u64 {
         let id = self.next_id.0;
         self.next_id.0 = self.next_id.0.wrapping_add(1).max(1);
-        if self.entries.len() >= self.cap {
-            self.entries.pop_front();
-        }
-        self.entries.push_back((id, item));
+        self.entries.put(id, item);
         id
     }
 
     /// Looks up `id` without modifying LRU order.
     #[inline]
     pub fn peek(&self, id: u64) -> Option<&T> {
-        self.entries.iter().find_map(|(k, v)| (*k == id).then_some(v))
+        self.entries.peek(&id)
     }
 
     /// Looks up `id` and promotes it to most-recently-used.
+    #[inline]
     pub fn get(&mut self, id: u64) -> Option<&T> {
-        let pos = self.entries.iter().position(|(k, _)| *k == id)?;
-        if pos + 1 < self.entries.len()
-            && let Some(entry) = self.entries.remove(pos)
-        {
-            self.entries.push_back(entry);
-        }
-        self.entries.back().map(|(_, v)| v)
+        self.entries.get(&id)
     }
 
     /// Removes and returns the handle stored under `id`, if present.
+    #[inline]
     pub fn remove(&mut self, id: u64) -> Option<T> {
-        let pos = self.entries.iter().position(|(k, _)| *k == id)?;
-        self.entries.remove(pos).map(|(_, v)| v)
+        self.entries.remove(&id)
     }
 
     /// Returns the number of currently retained dropped file handles.

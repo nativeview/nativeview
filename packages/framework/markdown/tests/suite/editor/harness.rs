@@ -8,13 +8,14 @@ use nativeview_abi::{
     NodeId, PointerEventInput, SurfaceId, TimestampUs,
 };
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_markdown::{MarkdownInput, TextSelection, markdown_shortcut_modifier};
+use nativeview_markdown::{MarkdownInput, TextSelection};
+use nativeview_ui::text_editing::editor_shortcut_modifier;
 use nativeview_store::NodeStore;
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Accessibility, AccessibilityRef, AriaRelations};
 use nativeview_test_support::text::{TextScope, subtree_texts};
 use nativeview_text_input::{TextInput as TextInputTable, TextInputEventBufExt};
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Skin, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{ReactiveSurface, View};
 
 pub(super) type Log = Rc<RefCell<Vec<String>>>;
@@ -29,7 +30,7 @@ pub(super) struct Harness {
 impl Harness {
     pub(super) fn new<V: View + 'static>(build: impl Fn() -> V + 'static) -> Self {
         let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-            let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+            let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
             ThemeProvider::new().theme(theme).children(build())
         });
         let mut h = Self {
@@ -233,5 +234,5 @@ pub(super) fn last(log: &Log) -> String {
 }
 
 pub(super) fn primary() -> EventFlags {
-    markdown_shortcut_modifier()
+    editor_shortcut_modifier()
 }

@@ -5,7 +5,8 @@
 use nativeview_physics::{RubberBandSpec, SpringSpec, SpringState};
 use nativeview_tables::LayoutDirection;
 
-use super::edge::{SheetDetent, SheetEdge, MIN_SHEET_EXTENT_PX};
+use super::dock::SheetCloseKind;
+use super::edge::{sort_dedup_detents, SheetDetent, SheetEdge, MIN_SHEET_EXTENT_PX};
 
 pub(super) const EPS: f32 = 1e-4;
 /// Maximum number of inline detents stored without heap allocation.
@@ -18,6 +19,8 @@ pub const DEFAULT_FLICK_VELOCITY_PX_S: f32 = 600.0;
 pub const DEFAULT_PROJECTION_TIME_S: f32 = 0.16;
 /// Default dismissal progress threshold below which releasing a drag dismisses the sheet.
 pub const DEFAULT_DISMISS_PROGRESS_THRESHOLD: f32 = 0.5;
+/// Progress threshold above which releasing an upward drag from the dock snaps the sheet open.
+pub const DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD: f32 = 0.25;
 /// Reduced-motion cross-fade duration in seconds.
 pub const REDUCED_MOTION_FADE_S: f32 = 0.12;
 
@@ -97,6 +100,8 @@ pub enum SheetSnapOutcome {
     },
     /// Sheet was dismissed (either immediately or via closing spring).
     Dismissed,
+    /// Sheet was minimized/docked into its configured dock target rectangle.
+    Docked,
 }
 
 /// Default crisp, low-overshoot spring tuned for edge-anchored sheets (`~360 ms`, `bounce = 0.04`).
@@ -112,6 +117,9 @@ pub struct SheetConfig {
     pub edge: SheetEdge,
     /// Whether dragging/flicking past the lowest detent or close requests can dismiss the sheet.
     pub dismissible: bool,
+    /// Whether dragging/flicking past the lowest detent docks the sheet into its dock target
+    /// rectangle instead of dismissing off-screen.
+    pub dockable: bool,
     /// Spring parameters used for open, close, and detent snap animations.
     pub spring: SpringSpec,
     /// Rubber-band resistance when dragging past the open limit (or below min when non-dismissible).
@@ -129,6 +137,7 @@ impl Default for SheetConfig {
         Self {
             edge: SheetEdge::Bottom,
             dismissible: true,
+            dockable: false,
             spring: default_sheet_spring(),
             rubber_band: RubberBandSpec::APPLE,
             flick_velocity_threshold: DEFAULT_FLICK_VELOCITY_PX_S,
@@ -172,14 +181,24 @@ pub struct SheetState {
     pub(super) reduced_motion: bool,
     /// Whether a pointer drag is currently active.
     pub(super) dragging: bool,
+    /// Whether a body pointer-down has paused springs while waiting for axis-lock slop.
+    pub(super) pending_drag: bool,
     /// Drag start extent (px) for drift-free drag tracking.
     pub(super) drag_start_extent_px: f32,
     /// Drag start progress for drift-free drag tracking.
     pub(super) drag_start_progress: f32,
+    /// Drag start slide offset (px) for jump-free mid-flight / overscroll catch.
+    pub(super) drag_start_slide_offset_px: f32,
+    /// Measured dock extent along the edge axis (`0.0` when unknown), enabling exact 1:1 drag travel.
+    pub(super) dock_extent_px: f32,
     /// Whether drag started on an explicit handle (bypasses axis-lock & scroll deferral).
     pub(super) drag_from_handle: bool,
     /// Current drag axis lock.
     pub(super) axis_lock: AxisLock,
+    /// Whether the active open/close transition slides along the edge or morphs to/from dock.
+    pub(super) transition_kind: SheetCloseKind,
+    /// `true` when the sheet was docked (so a subsequent reopen morphs from the dock).
+    pub(super) docked: bool,
 }
 
 impl SheetState {
@@ -209,10 +228,15 @@ impl SheetState {
             lifecycle: SheetLifecycleState::Closed,
             reduced_motion: false,
             dragging: false,
+            pending_drag: false,
             drag_start_extent_px: vp * 0.5,
             drag_start_progress: 1.0,
+            drag_start_slide_offset_px: 0.0,
+            dock_extent_px: 0.0,
             drag_from_handle: false,
             axis_lock: AxisLock::Undecided,
+            transition_kind: SheetCloseKind::Edge,
+            docked: false,
         };
         this.set_detents_sorted(detents);
         let idx = initial_detent.min(this.detent_count().saturating_sub(1));
@@ -259,6 +283,7 @@ impl SheetState {
     pub fn with_open_immediate(mut self, open: bool) -> Self {
         self.open = open;
         self.dragging = false;
+        self.pending_drag = false;
         self.slide_offset_px = 0.0;
         self.overscroll_spring = SpringState::settled(0.0);
         if open {
@@ -372,7 +397,7 @@ impl SheetState {
     /// Returns `true` while any spring animation is still active and needs another frame tick.
     #[inline]
     pub fn is_animating(&self) -> bool {
-        if self.dragging {
+        if self.dragging || self.pending_drag {
             return false;
         }
         !self.progress_spring.is_settled(&self.config.spring)
@@ -522,11 +547,19 @@ impl SheetState {
     /// Opens the sheet at detent `index`, springing from `progress = 0.0 -> 1.0` when `animate` is
     /// `true` or settling immediately at `1.0` when `animate` is `false`.
     pub fn open_at(&mut self, index: usize, animate: bool) {
+        let kind = if self.docked { SheetCloseKind::Dock } else { SheetCloseKind::Edge };
+        self.open_at_with_kind(index, animate, kind);
+    }
+
+    pub(super) fn open_at_with_kind(&mut self, index: usize, animate: bool, kind: SheetCloseKind) {
         let idx = index.min(self.detent_count().saturating_sub(1));
         self.active_index = idx;
         let target_px = self.detent_px(idx);
         self.open = true;
+        self.docked = false;
+        self.transition_kind = kind;
         self.dragging = false;
+        self.pending_drag = false;
         self.axis_lock = AxisLock::Undecided;
         self.slide_offset_px = 0.0;
         self.overscroll_spring = SpringState::settled(0.0);
@@ -546,15 +579,32 @@ impl SheetState {
     /// Closes the sheet, springing from current progress to `0.0` when `animate` is `true` or
     /// settling immediately to [`SheetLifecycleState::Closed`] when `animate` is `false`.
     pub fn close(&mut self, animate: bool, release_velocity_px_s: f32) {
+        self.finish_collapse(false, SheetCloseKind::Edge, animate, release_velocity_px_s);
+    }
+
+    pub(super) fn finish_collapse(
+        &mut self,
+        docked: bool,
+        kind: SheetCloseKind,
+        animate: bool,
+        release_velocity_px_s: f32,
+    ) {
         self.open = false;
+        self.docked = docked;
+        self.transition_kind = kind;
         self.dragging = false;
+        self.pending_drag = false;
         self.axis_lock = AxisLock::Undecided;
         self.slide_offset_px = 0.0;
         self.overscroll_spring = SpringState::settled(0.0);
         if animate && self.progress > EPS {
-            let ext = self.extent_px.max(MIN_SHEET_EXTENT_PX);
+            let denom = if kind == SheetCloseKind::Dock {
+                self.dock_travel_px()
+            } else {
+                self.extent_px.max(MIN_SHEET_EXTENT_PX)
+            };
             let vel_progress = if release_velocity_px_s.is_finite() {
-                -(release_velocity_px_s / ext).clamp(-15.0, 15.0)
+                -(release_velocity_px_s / denom).clamp(-15.0, 15.0)
             } else {
                 0.0
             };
@@ -570,42 +620,11 @@ impl SheetState {
     fn set_detents_sorted(&mut self, detents: &[SheetDetent]) -> bool {
         let prev_len = self.detent_len;
         let prev = self.detents;
-
-        let mut buf = [SheetDetent::Half; MAX_SHEET_DETENTS];
-        let mut len = 0usize;
-        if detents.is_empty() {
-            buf[0] = SheetDetent::Half;
-            len = 1;
-        } else {
-            for &d in detents.iter().take(MAX_SHEET_DETENTS) {
-                buf[len] = d;
-                len += 1;
-            }
-        }
-        // Insertion sort (tiny inline array, zero allocations) ascending by resolved px.
-        let vp = self.viewport_extent;
-        let ce = self.content_extent;
-        for i in 1..len {
-            let key = buf[i];
-            let key_px = key.resolve_px(vp, ce);
-            let mut j = i;
-            while j > 0 && buf[j - 1].resolve_px(vp, ce) > key_px {
-                buf[j] = buf[j - 1];
-                j -= 1;
-            }
-            buf[j] = key;
-        }
-        // Dedup nearly-identical detents in place.
-        let mut write = 1usize;
-        for read in 1..len {
-            let prev_px = buf[write - 1].resolve_px(vp, ce);
-            let cur_px = buf[read].resolve_px(vp, ce);
-            if (cur_px - prev_px).abs() > 0.5 || buf[write - 1].is_fit_content() != buf[read].is_fit_content() {
-                buf[write] = buf[read];
-                write += 1;
-            }
-        }
-
+        let (buf, write) = sort_dedup_detents::<MAX_SHEET_DETENTS>(
+            detents,
+            self.viewport_extent,
+            self.content_extent,
+        );
         self.detents = buf;
         self.detent_len = write as u8;
         prev_len != self.detent_len

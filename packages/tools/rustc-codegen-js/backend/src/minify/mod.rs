@@ -39,12 +39,9 @@
 //! * an identifier directly after a `.` is a property, and properties are a different namespace —
 //!   the same structural argument `jsast::visit_idents` already relies on.
 //!
-//! The scanner needs no more than that because the text is nearly all this backend's own printer
-//! output, which has no regular expression literals, no template literals, no single quoted strings
-//! and no block comments. The exception is a `js!{}` block, which is verbatim JavaScript and may
-//! hold all four. A name inside one is substituted only if it spells an item exactly, and an item
-//! name carries a `$h` hash infix or is `$a` from the pass itself, so a block would have to spell
-//! one to be touched.
+//! The scanner needs no more than that because the text is this backend's own printer output, which
+//! has no regular expression literals, no template literals, no single quoted strings and no block
+//! comments.
 //!
 //! # The allocator
 //!
@@ -80,11 +77,15 @@ use crate::jsast::{self, ArrowBody, Expr, Stmt};
 
 mod items;
 mod locals;
+mod props;
+mod rt_aliases;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use items::*;
 pub(crate) use locals::*;
+pub(crate) use props::*;
+pub(crate) use rt_aliases::*;
 
 /// Globals the emitted JavaScript reads. A generated name is never one of these.
 ///

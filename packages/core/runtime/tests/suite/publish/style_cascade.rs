@@ -20,11 +20,12 @@ use nativeview_store::wire::WireEncoder;
 use nativeview_store::{
     ChangeSet, Length, NodeStore, NvTable, Rgba, RowPatch, TableSlot, Transaction,
 };
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::{MediaEnv, MediaQuery};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    BackgroundFillRes, ContainerType, Interaction, Layout, Responsive, ResponsiveRules, StateRules,
+    BackgroundFillRes, ContainerType, Interaction, Layout, Responsive,
     TextContent, Transform, Typography, Visibility, Visual,
 };
 use nativeview_tables::transform::Transform2D;
@@ -60,7 +61,7 @@ fn node_has_table_bit(view: &NvSceneView, id: NodeId, slot: TableSlot) -> bool {
     (row.table_set[s >> 5] & (1u32 << (s & 31))) != 0
 }
 
-fn read_table_words<T: NvTable>(view: &NvSceneView, id: NodeId) -> Option<&[u32]> {
+pub(super) fn read_table_words<T: NvTable>(view: &NvSceneView, id: NodeId) -> Option<&[u32]> {
     if !node_has_table_bit(view, id, T::slot()) { return None; }
     let tv = find_table(view, T::slot())?;
     let (w, idx) = (tv.words as usize, id.index());
@@ -178,9 +179,9 @@ fn media_visual_transform_typography_override_toggle_and_zero_churn() {
         narrow_patch.set(Transform::SCALE_X, 1.25);
 
         let dark_patch = RowPatch::new().bg(ColorRgba::from(PURPLE));
-        tx.edit::<Responsive>(card).rules(Some(&ResponsiveRules::new(vec![
-            ResponsiveRule { query: MediaQuery::max_width(600), patch: narrow_patch },
-            ResponsiveRule { query: MediaQuery::dark(), patch: dark_patch },
+        tx.edit::<Responsive>(card).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::media(MediaQuery::max_width(600)), narrow_patch),
+            StyleRule::new(RulePredicate::media(MediaQuery::dark()), dark_patch),
         ])));
         tx.set_children(card, &[label]);
         tx.set_children(NodeId::ROOT, &[card, sibling]);
@@ -285,10 +286,10 @@ fn solid_cascade_background_clears_base_gradient_fill_resource() {
         ));
         tx.edit::<Layout>(id).width(Length::points(100.0)).height(Length::points(50.0));
         tx.set_resource(id, Visual::BACKGROUND_FILL, Some(&grad));
-        tx.edit::<Responsive>(id).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::max_width(500),
-            patch: RowPatch::new().bg(ColorRgba::from(GREEN)),
-        }])));
+        tx.edit::<Responsive>(id).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::max_width(500)),
+            RowPatch::new().bg(ColorRgba::from(GREEN)),
+        )])));
         tx.set_children(NodeId::ROOT, &[id]);
         id
     });
@@ -319,18 +320,17 @@ fn container_query_visual_and_typography_override_and_resize_toggle() {
         tx.edit::<Layout>(child).width(Length::points(100.0)).height(Length::points(50.0));
         tx.edit::<Visual>(child).background(BLUE).border_width(0.0).opacity(1.0);
         tx.edit::<Typography>(child).color(WHITE).font_size(16.0);
-        tx.edit::<Responsive>(child).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule {
-                name: None,
-                query: ContainerQuery::max_width(250),
-                patch: RowPatch::new()
+        tx.edit::<Responsive>(child).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(250)),
+                RowPatch::new()
                     .bg(ColorRgba::from(RED))
                     .border_width(4.0)
                     .border_color(ColorRgba::from(GREEN))
                     .opacity(0.75)
                     .color(ColorRgba::from(YELLOW))
                     .font_size(12.0),
-            },
+            ),
         ])));
         tx.edit::<Layout>(sibling).width(Length::points(20.0)).height(Length::points(20.0));
         tx.set_children(container, &[child]);
@@ -460,11 +460,11 @@ fn state_rules_hover_active_focus_precedence_with_motion_and_settle_to_state() {
         let focus_patch = RowPatch::new().outline_width(2.0).outline_color(ColorRgba::from(BLUE));
         tx.set_resource(
             btn,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![
-                StateStyleRule::new(InteractionState::HOVER, hover_patch),
-                StateStyleRule::new(InteractionState::ACTIVE, active_patch),
-                StateStyleRule::new(InteractionState::FOCUS, focus_patch),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![
+                StyleRule::new(RulePredicate::state(InteractionState::HOVER), hover_patch),
+                StyleRule::new(RulePredicate::state(InteractionState::ACTIVE), active_patch),
+                StyleRule::new(RulePredicate::state(InteractionState::FOCUS), focus_patch),
             ])),
         );
         tx.set_children(NodeId::ROOT, &[btn]);
@@ -595,10 +595,10 @@ fn synthetic_rows_created_and_detached_cleanly_when_no_base_tables_exist() {
         tx.edit::<Layout>(id).width(Length::points(80.0)).height(Length::points(40.0));
         let mut patch = RowPatch::new().bg(ColorRgba::from(RED)).color(ColorRgba::from(GREEN));
         patch.set(Transform::ROTATE_DEG, 15.0);
-        tx.edit::<Responsive>(id).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::max_width(500),
+        tx.edit::<Responsive>(id).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::max_width(500)),
             patch,
-        }])));
+        )])));
         tx.set_children(NodeId::ROOT, &[id]);
         id
     });

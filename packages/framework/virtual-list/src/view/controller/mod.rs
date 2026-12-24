@@ -15,6 +15,7 @@ use crate::layout::{NavDirection, ScrollAlign, VirtualLayout};
 use crate::px::Px16Sum;
 use crate::recycle::AssignedSlot;
 use crate::size_model::ItemLoadState;
+use crate::view::hold::PlacedSpan;
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::engine::ops::ControllerEngine;
 use crate::view::engine::types::{
@@ -65,6 +66,7 @@ impl VirtualListController {
         };
         let initial_at_end = config.anchor.stick_to_end.enabled
             && matches!(config.anchor.initial_anchor, InitialAnchor::End);
+        let holds = config.scroll_edge.holds();
         let engine_val = ControllerEngine::new(config, Box::new(layout));
         let init_total = engine_val.layout.total_extent(&engine_val.sizes).to_f64();
         let init_count = engine_val.sizes.len();
@@ -84,8 +86,8 @@ impl VirtualListController {
                 visual_total_px: init_total as f32,
                 ..SpacerSnapshot::default()
             }),
+            placed: holds.then(|| LocalSignal::new(PlacedSpan::default())),
             scroll_cmd: LocalSignal::new(ScrollCommand::default()),
-            visible_keys: LocalSignal::new(Vec::with_capacity(64)),
             slot_order: LocalSignal::new(Vec::with_capacity(64)),
             sticky_placements: LocalSignal::new(Vec::with_capacity(8)),
             sticky_scroll_px16: LocalSignal::new(Px16Sum::ZERO),
@@ -455,7 +457,7 @@ impl VirtualListController {
         untrack(|| self.signals.scroll_cmd.get().seq)
     }
 
-    /// Number of active recycled slots currently bound in [`super::LifecycleMode::Recycled`].
+    /// Number of mounted slots that hold an item.
     pub fn active_slot_count(self) -> usize {
         self.flush_pending_measurements();
         self.engine.with(|eng| eng.assigned_slot_count())

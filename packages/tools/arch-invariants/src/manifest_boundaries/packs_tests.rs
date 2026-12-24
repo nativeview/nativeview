@@ -12,25 +12,25 @@ fn swift_pack_catches_missing_registration_missing_disk_path_and_apple_hybrid_dr
 let osModules: [String] = ["clipboard", "video"]
 let visualModules: [String] = ["svg", "charts"]
 let sharedTargetDeps: [Target.Dependency] = [
-    .product(name: "NativeViewSwiftUI", package: "swiftui"),
+    .product(name: "NativeViewWatchOS", package: "watchos"),
     .product(name: "NativeViewClipboardApple", package: "clipboard"),
     .product(name: "VideoHybridAbi", package: "video"),
     .product(name: "NativeViewVideoApple", package: "video"),
-    .product(name: "NativeViewSvgSwiftUI", package: "svg"),
-    .product(name: "NativeViewChartsSwiftUI", package: "charts"),
+    .product(name: "NativeViewSvgWatchOS", package: "svg"),
+    .product(name: "NativeViewChartsWatchOS", package: "charts"),
 ]
 let testOnlyVisualAppleDeps: [Target.Dependency] = [
     .product(name: "NativeViewSvgApple", package: "svg"),
     .product(name: "NativeViewChartsApple", package: "charts"),
 ]
 let deps = [
-    .package(path: "../../backends/swiftui"),
+    .package(path: "../../backends/watchos"),
 ] + (osModules + visualModules).map { .package(path: "../../modules/\($0)") }
 "#;
     let reg_ok = r#"
-import NativeViewSwiftUI
-import NativeViewSvgSwiftUI
-import NativeViewChartsSwiftUI
+import NativeViewWatchOS
+import NativeViewSvgWatchOS
+import NativeViewChartsWatchOS
 public enum NvStandardComponents {
     public static func register(on registry: NvSwiftUIComponentRegistry) {
         registry.register([NvSvgPaintComponent(), NvChartPaintComponent()])
@@ -52,10 +52,10 @@ public enum NvStandardComponents {
 
     // Drop NvChartPaintComponent registration -> flagged.
     let reg_missing =
-        "import NativeViewSwiftUI\nimport NativeViewSvgSwiftUI\nregistry.register([NvSvgPaintComponent()])\n";
+        "import NativeViewWatchOS\nimport NativeViewSvgWatchOS\nregistry.register([NvSvgPaintComponent()])\n";
     let mut v2 = Vec::new();
     validate_swift_pack(pkg, reg_missing, &tracked, &mut v2);
-    assert!(v2.iter().any(|x| x.reason.contains("NativeViewChartsSwiftUI")));
+    assert!(v2.iter().any(|x| x.reason.contains("NativeViewChartsWatchOS")));
 
     // Missing Package.swift on disk -> flagged.
     let partial: BTreeSet<&str> = ["packages/modules/svg/Package.swift"].into_iter().collect();
@@ -87,7 +87,7 @@ public enum NvStandardComponents {
     // Empty section parse -> never silently passes.
     let mut v6 = Vec::new();
     validate_swift_pack("// empty manifest\n", reg_ok, &tracked, &mut v6);
-    for section in ["os_modules", "visual_modules", "swiftui_products", "testOnlyVisualAppleDeps"] {
+    for section in ["os_modules", "visual_modules", "watchos_products", "testOnlyVisualAppleDeps"] {
         assert!(
             v6.iter().any(|x| x.reason.contains(section)),
             "expected empty-section violation for `{section}`, got: {v6:#?}"
@@ -100,22 +100,23 @@ fn swift_pack_validates_visual_products_map_tail_per_target() {
     let pkg = r#"
 let osModules: [String] = ["clipboard"]
 let visualModules: [String] = ["svg", "charts"]
-let visualProducts: [(String, String)] = [("Svg", "svg"), ("Charts", "charts")]
+let watchosVisualProducts: [(String, String)] = [("Svg", "svg"), ("Charts", "charts")]
+let appleOnlyVisualProducts: [(String, String)] = []
 let sharedTargetDeps: [Target.Dependency] = [
-    .product(name: "NativeViewSwiftUI", package: "swiftui"),
+    .product(name: "NativeViewWatchOS", package: "watchos"),
     .product(name: "NativeViewClipboardApple", package: "clipboard"),
-] + visualProducts.map { .product(name: "NativeView\($0.0)SwiftUI", package: $0.1) }
+] + watchosVisualProducts.map { .product(name: "NativeView\($0.0)WatchOS", package: $0.1) }
 let testOnlyVisualAppleDeps: [Target.Dependency] = [
     "NativeViewStandardSwift",
-] + visualProducts.map { .product(name: "NativeView\($0.0)Apple", package: $0.1) }
+] + (watchosVisualProducts + appleOnlyVisualProducts).map { .product(name: "NativeView\($0.0)Apple", package: $0.1) }
 let deps = [
-    .package(path: "../../backends/swiftui"),
+    .package(path: "../../backends/watchos"),
 ] + (osModules + visualModules).map { .package(path: "../../modules/\($0)") }
 "#;
     let reg_ok = r#"
-import NativeViewSwiftUI
-import NativeViewSvgSwiftUI
-import NativeViewChartsSwiftUI
+import NativeViewWatchOS
+import NativeViewSvgWatchOS
+import NativeViewChartsWatchOS
 public enum NvStandardComponents {
     public static func register(on registry: NvSwiftUIComponentRegistry) {
         registry.register([NvSvgPaintComponent(), NvChartPaintComponent()])
@@ -134,21 +135,21 @@ public enum NvStandardComponents {
     validate_swift_pack(pkg, reg_ok, &tracked, &mut clean);
     assert!(clean.is_empty(), "expected clean visualProducts.map pack, got: {clean:#?}");
 
-    // Deleting sharedTargetDeps `+ visualProducts.map { ... }` while testOnlyVisualAppleDeps keeps it -> must fail.
+    // Deleting sharedTargetDeps `+ watchosVisualProducts.map { ... }` while testOnlyVisualAppleDeps keeps it -> must fail.
     let drop_shared_tail = pkg.replace(
-        r#" + visualProducts.map { .product(name: "NativeView\($0.0)SwiftUI", package: $0.1) }"#,
+        r#" + watchosVisualProducts.map { .product(name: "NativeView\($0.0)WatchOS", package: $0.1) }"#,
         "",
     );
     let mut v_shared = Vec::new();
     validate_swift_pack(&drop_shared_tail, reg_ok, &tracked, &mut v_shared);
     assert!(
-        v_shared.iter().any(|x| x.reason.contains("swiftui_products") || x.reason.contains("sharedTargetDeps")),
-        "deleting sharedTargetDeps visualProducts.map tail must fail: {v_shared:#?}"
+        v_shared.iter().any(|x| x.reason.contains("watchos_products") || x.reason.contains("sharedTargetDeps")),
+        "deleting sharedTargetDeps watchosVisualProducts.map tail must fail: {v_shared:#?}"
     );
 
-    // Deleting testOnlyVisualAppleDeps `+ visualProducts.map { ... }` while sharedTargetDeps keeps it -> must fail.
+    // Deleting testOnlyVisualAppleDeps `+ (watchosVisualProducts + appleOnlyVisualProducts).map { ... }` while sharedTargetDeps keeps it -> must fail.
     let drop_test_tail = pkg.replace(
-        r#" + visualProducts.map { .product(name: "NativeView\($0.0)Apple", package: $0.1) }"#,
+        r#" + (watchosVisualProducts + appleOnlyVisualProducts).map { .product(name: "NativeView\($0.0)Apple", package: $0.1) }"#,
         "",
     );
     let mut v_test = Vec::new();
@@ -158,9 +159,9 @@ public enum NvStandardComponents {
         "deleting testOnlyVisualAppleDeps visualProducts.map tail must fail: {v_test:#?}"
     );
 
-    // Wrong template suffix on sharedTargetDeps (`Apple` instead of `SwiftUI`) -> must fail.
+    // Wrong template suffix on sharedTargetDeps (`Apple` instead of `WatchOS`) -> must fail.
     let wrong_shared_suffix = pkg.replace(
-        r#"NativeView\($0.0)SwiftUI"#,
+        r#"NativeView\($0.0)WatchOS"#,
         r#"NativeView\($0.0)Apple"#,
     );
     let mut v_wrong_shared = Vec::new();
@@ -168,14 +169,14 @@ public enum NvStandardComponents {
     assert!(
         v_wrong_shared
             .iter()
-            .any(|x| x.reason.contains("sharedTargetDeps") && x.reason.contains("SwiftUI")),
+            .any(|x| x.reason.contains("sharedTargetDeps") && x.reason.contains("WatchOS")),
         "wrong template suffix on sharedTargetDeps must fail: {v_wrong_shared:#?}"
     );
 
-    // Wrong template suffix on testOnlyVisualAppleDeps (`SwiftUI` instead of `Apple`) -> must fail.
+    // Wrong template suffix on testOnlyVisualAppleDeps (`WatchOS` instead of `Apple`) -> must fail.
     let wrong_test_suffix = pkg.replace(
         r#"NativeView\($0.0)Apple"#,
-        r#"NativeView\($0.0)SwiftUI"#,
+        r#"NativeView\($0.0)WatchOS"#,
     );
     let mut v_wrong_test = Vec::new();
     validate_swift_pack(&wrong_test_suffix, reg_ok, &tracked, &mut v_wrong_test);

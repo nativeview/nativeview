@@ -81,6 +81,7 @@ function schedule(s){{
 }}
 async function load(s){{
   if(!isCurrent(s))return;
+  if(typeof WebAssembly!=="object"&&!s.el.getAttribute("data-nv-js-src")){{mark(s,"static");return;}}
   mark(s,"loading");
   try{{
     const m=await import(s.src);

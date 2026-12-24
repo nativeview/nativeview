@@ -1,11 +1,80 @@
 //! `SiteSource`, deterministic `NavTree`, and flattened `PrevNext` pagination builder.
 
+#[cfg(feature = "compile")]
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(not(feature = "compile"))]
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
+#[cfg(feature = "compile")]
 use crate::ast::CompiledPage;
+#[cfg(feature = "compile")]
 pub use crate::meta_toml::{MetaEntry, parse_meta_toml};
+
+/// Repository-relative roots whose `<root>/<slug>/docs/` folders are mounted as the docs-site
+/// `modules/<slug>/` section: capability modules and framework SDK crates. Slugs must be unique
+/// across roots.
+pub const COLOCATED_DOCS_ROOTS: &[&str] = &["packages/modules", "packages/framework"];
+
+/// One `<root>/<slug>/` crate directory below a [`COLOCATED_DOCS_ROOTS`] root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColocatedCrate {
+    /// Directory name; also the `/modules/<slug>` route segment.
+    pub slug: String,
+    /// Repository-relative crate directory (e.g. `"packages/framework/i18n"`).
+    pub rel_dir: String,
+    /// Whether the crate ships a `docs/` folder mounted at `modules/<slug>/`.
+    pub has_docs: bool,
+}
+
+impl ColocatedCrate {
+    /// Repository-relative `docs/` folder (e.g. `"packages/framework/i18n/docs"`).
+    pub fn docs_rel(&self) -> String {
+        format!("{}/docs", self.rel_dir)
+    }
+}
+
+/// Lists every crate directory under [`COLOCATED_DOCS_ROOTS`] below `repo_root`, sorted by slug.
+/// Missing roots are skipped.
+///
+/// # Errors
+///
+/// Fails when two crates with a `docs/` folder share a slug, since both would mount at
+/// `modules/<slug>/`.
+pub fn colocated_crates(repo_root: &Path) -> Result<Vec<ColocatedCrate>, String> {
+    let mut out = Vec::new();
+    for &root in COLOCATED_DOCS_ROOTS {
+        let Ok(entries) = std::fs::read_dir(repo_root.join(root)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(slug) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if slug.starts_with('.') || !path.is_dir() {
+                continue;
+            }
+            out.push(ColocatedCrate {
+                rel_dir: format!("{root}/{slug}"),
+                has_docs: path.join("docs").is_dir(),
+                slug,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.slug.cmp(&b.slug).then_with(|| a.rel_dir.cmp(&b.rel_dir)));
+    let mut documented = out.iter().filter(|c| c.has_docs).peekable();
+    while let Some(a) = documented.next() {
+        if let Some(b) = documented.peek().filter(|b| b.slug == a.slug) {
+            return Err(format!(
+                "docs slug `{}` is mounted by both `{}` and `{}`",
+                a.slug, a.rel_dir, b.rel_dir
+            ));
+        }
+    }
+    Ok(out)
+}
 
 /// In-memory or filesystem-backed collection of `.md`, `.mdx`, and `_meta.toml` files.
 #[derive(Debug, Clone, Default)]
@@ -182,6 +251,7 @@ pub struct PrevNext {
 }
 
 /// Build a deterministic [`NavTree`] and flattened [`PrevNext`] pagination map.
+#[cfg(feature = "compile")]
 pub fn build_navigation(
     source: &SiteSource,
     pages: &[CompiledPage],
@@ -207,6 +277,7 @@ pub fn build_navigation(
     (nav, prev_next)
 }
 
+#[cfg(feature = "compile")]
 fn build_dir_nodes(
     dir: &str,
     source: &SiteSource,
@@ -338,6 +409,7 @@ fn build_dir_nodes(
     nodes
 }
 
+#[cfg(feature = "compile")]
 fn find_dir_index<'a>(
     dir: &str,
     page_by_path: &HashMap<&str, &'a CompiledPage>,
@@ -350,6 +422,7 @@ fn find_dir_index<'a>(
         .copied()
 }
 
+#[cfg(feature = "compile")]
 fn build_folder_node(
     slug: &str,
     sub_dir: &str,
@@ -404,6 +477,7 @@ fn build_folder_node(
     }
 }
 
+#[cfg(feature = "compile")]
 fn flatten_nav_links(nodes: &[NavNode], out: &mut Vec<NavLink>) {
     for node in nodes {
         match node {
@@ -436,6 +510,7 @@ fn flatten_nav_links(nodes: &[NavNode], out: &mut Vec<NavLink>) {
     }
 }
 
+#[cfg(feature = "compile")]
 fn titleize_slug(slug: &str) -> String {
     slug.split(['-', '_'])
         .filter(|s| !s.is_empty())
@@ -450,7 +525,7 @@ fn titleize_slug(slug: &str) -> String {
         .join(" ")
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "compile"))]
 mod tests {
     use super::*;
     use crate::compile_document;
@@ -465,6 +540,49 @@ mod tests {
             .map(|(p, c)| compile_document(&route_from_source_path(p), p, c))
             .collect();
         build_navigation(&source, &pages)
+    }
+
+    #[test]
+    fn colocated_crates_sort_across_roots_and_reject_duplicate_docs_slugs() {
+        let tmp = std::env::temp_dir().join(format!("nv-mdx-colocated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(colocated_crates(&tmp), Ok(Vec::new()), "missing roots are skipped");
+
+        for dir in [
+            "packages/modules/camera/docs",
+            "packages/modules/storage/src",
+            "packages/framework/i18n/docs",
+            "packages/framework/storage/src",
+            "packages/framework/.hidden/docs",
+        ] {
+            std::fs::create_dir_all(tmp.join(dir)).unwrap();
+        }
+        std::fs::write(tmp.join("packages/framework/README.md"), "not a crate").unwrap();
+        let crates = colocated_crates(&tmp).expect("undocumented duplicate slugs are allowed");
+        let summary: Vec<(&str, &str, bool)> = crates
+            .iter()
+            .map(|c| (c.slug.as_str(), c.rel_dir.as_str(), c.has_docs))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("camera", "packages/modules/camera", true),
+                ("i18n", "packages/framework/i18n", true),
+                ("storage", "packages/framework/storage", false),
+                ("storage", "packages/modules/storage", false),
+            ]
+        );
+        assert_eq!(crates[1].docs_rel(), "packages/framework/i18n/docs");
+
+        std::fs::create_dir_all(tmp.join("packages/framework/camera/docs")).unwrap();
+        let err = colocated_crates(&tmp).expect_err("two docs folders for one slug");
+        assert!(
+            err.contains("`camera`")
+                && err.contains("packages/framework/camera")
+                && err.contains("packages/modules/camera"),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

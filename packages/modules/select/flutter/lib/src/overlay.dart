@@ -158,7 +158,7 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
   static Widget _probeTrigger(
       List<String> labels, String placeholder, double fontSize, int fontWeight, double borderWidth) {
     const color = Color(0xFF000000);
-    final weight = _fontWeight(fontWeight);
+    final weight = nvFontWeight(fontWeight);
     return Localizations(
       locale: const Locale('en'),
       delegates: const <LocalizationsDelegate<dynamic>>[

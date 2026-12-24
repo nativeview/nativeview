@@ -467,7 +467,8 @@ impl CompositorScene {
             !env.plugins.is_empty(),
             env.frame_hooks,
         );
-        if (plugin_base_epoch_changed || changes.tokens_changed)
+        let top_layer_changed = env.layout_scene.top_layer().generation() != self.last_top_layer_gen;
+        if (plugin_base_epoch_changed || changes.tokens_changed || top_layer_changed)
             && kind != SceneDirtyKind::LayoutOrTree
         {
             kind = SceneDirtyKind::LayoutOrTree;
@@ -491,7 +492,7 @@ impl CompositorScene {
             || vp_changed
             || plugin_base_epoch_changed
             || changes.tokens_changed
-            || env.layout_scene.top_layer().generation() != self.last_top_layer_gen
+            || top_layer_changed
         {
             damage.mark_full(self.viewport_rect());
         }

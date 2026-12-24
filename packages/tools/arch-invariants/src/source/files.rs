@@ -27,6 +27,8 @@ use crate::is_cfg_test_attr;
 pub const CODE_EXTS: &[&str] = &[
     "rs", "swift", "kt", "kts", "java", "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "inl", "ipp",
     "m", "mm", "dart", "ts", "tsx", "mts", "cts", "js", "mjs", "cjs", "jsx", "qml", "cs",
+    // Shaders.
+    "frag", "vert", "glsl", "hlsl", "metal", "wgsl", "wesl",
 ];
 
 /// Reviewed extensions that are not production source: docs, data, manifests, assets and build

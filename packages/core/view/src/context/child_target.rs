@@ -1,6 +1,6 @@
 //! Child-insertion target ([`ChildTarget`]) threaded into [`crate::View::mount`].
 
-use nativeview_store::NodeId;
+use nativeview_store::{NodeId, TokenPaletteId};
 use smallvec::SmallVec;
 
 use crate::region::RegionId;
@@ -23,6 +23,7 @@ pub struct ChildTarget<'a> {
     parent: NodeId,
     mode: ChildTargetMode<'a>,
     anchor_capture: Option<&'a mut Option<NodeId>>,
+    token_palette: Option<TokenPaletteId>,
 }
 
 impl<'a> ChildTarget<'a> {
@@ -37,16 +38,24 @@ impl<'a> ChildTarget<'a> {
             parent,
             mode: ChildTargetMode::Direct { buf, promoted },
             anchor_capture: None,
+            token_palette: None,
         }
     }
 
-    /// Creates a target emitting directly into an existing [`RegionId`] owned by `parent`.
+    /// Creates a target emitting into `region_id` while attaching `token_palette` (when `Some`)
+    /// to each emitted root node (propagating an enclosing [`crate::ScopedTheme`] through dynamic
+    /// control-flow boundaries such as `Show`, `For`, `Match`, `LazyView`, and `ErrorBoundary`).
     #[inline]
-    pub fn region(parent: NodeId, region_id: RegionId) -> Self {
+    pub fn region(
+        parent: NodeId,
+        region_id: RegionId,
+        token_palette: Option<TokenPaletteId>,
+    ) -> Self {
         Self {
             parent,
             mode: ChildTargetMode::Region(region_id),
             anchor_capture: None,
+            token_palette,
         }
     }
 
@@ -54,6 +63,13 @@ impl<'a> ChildTarget<'a> {
     #[inline]
     pub fn parent(&self) -> NodeId {
         self.parent
+    }
+
+    /// Returns the enclosing [`crate::ScopedTheme`]'s [`TokenPaletteId`] pending attachment to
+    /// direct root nodes emitted into this target, if any.
+    #[inline]
+    pub fn token_palette(&self) -> Option<TokenPaletteId> {
+        self.token_palette
     }
 
     /// Records `node` as the first emitted root node if an enclosing [`crate::AnchoredView`] is
@@ -71,6 +87,9 @@ impl<'a> ChildTarget<'a> {
     #[inline]
     pub fn push_node(&mut self, cx: &mut MountCx<'_>, node: NodeId) {
         self.record_anchor(node);
+        if let Some(pid) = self.token_palette {
+            cx.tx.bind_node_token_palette(node, pid);
+        }
         match &mut self.mode {
             ChildTargetMode::Direct { buf, promoted } => {
                 if let Some(rid) = **promoted {
@@ -121,8 +140,8 @@ impl<'a> ChildTarget<'a> {
             .create_child_switch(self.parent, owner, initial_active)
     }
 
-    /// Runs `f` with a sub-target targeting `sub_region` while propagating anchor capture back to
-    /// any enclosing [`crate::AnchoredView`].
+    /// Runs `f` with a sub-target targeting `sub_region` while propagating both anchor capture
+    /// and any pending [`crate::ScopedTheme`] palette binding.
     pub(crate) fn mount_into_region<R>(
         &mut self,
         sub_region: RegionId,
@@ -132,13 +151,40 @@ impl<'a> ChildTarget<'a> {
             parent: self.parent,
             mode: ChildTargetMode::Region(sub_region),
             anchor_capture: self.anchor_capture.as_deref_mut(),
+            token_palette: self.token_palette,
+        };
+        f(&mut sub)
+    }
+
+    /// Runs `f` binding `palette_id` onto every direct root [`NodeId`] emitted into this target
+    /// (independent of [`Self::with_anchor_capture`], so `hot-reload` [`crate::AnchoredView`]
+    /// wrappers inside a [`crate::ScopedTheme`] never shadow scoped palette binding).
+    pub fn with_token_palette<R>(
+        &mut self,
+        palette_id: TokenPaletteId,
+        f: impl FnOnce(&mut ChildTarget<'_>) -> R,
+    ) -> R {
+        let anchor_capture = self.anchor_capture.as_deref_mut();
+        let mut sub = match &mut self.mode {
+            ChildTargetMode::Direct { buf, promoted } => ChildTarget {
+                parent: self.parent,
+                mode: ChildTargetMode::Direct { buf, promoted },
+                anchor_capture,
+                token_palette: Some(palette_id),
+            },
+            ChildTargetMode::Region(rid) => ChildTarget {
+                parent: self.parent,
+                mode: ChildTargetMode::Region(*rid),
+                anchor_capture,
+                token_palette: Some(palette_id),
+            },
         };
         f(&mut sub)
     }
 
     /// Runs `f` capturing the first root [`NodeId`] emitted into `slot` without propagating the
     /// claimed node outward to outer [`crate::AnchoredView`] wrappers (so nested anchors keep
-    /// their innermost `AnchorKey`).
+    /// their innermost `AnchorKey`), while preserving any pending [`TokenPaletteId`] binding.
     pub fn with_anchor_capture<R>(
         &mut self,
         slot: &mut Option<NodeId>,
@@ -149,11 +195,13 @@ impl<'a> ChildTarget<'a> {
                 parent: self.parent,
                 mode: ChildTargetMode::Direct { buf, promoted },
                 anchor_capture: Some(slot),
+                token_palette: self.token_palette,
             },
             ChildTargetMode::Region(rid) => ChildTarget {
                 parent: self.parent,
                 mode: ChildTargetMode::Region(*rid),
                 anchor_capture: Some(slot),
+                token_palette: self.token_palette,
             },
         };
         f(&mut sub)

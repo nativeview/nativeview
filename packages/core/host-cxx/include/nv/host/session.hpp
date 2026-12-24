@@ -450,14 +450,17 @@ class HostSession {
     raw_.clear();
     const uint32_t flags = (static_cast<uint32_t>(button & 7u) << NV_EVENT_FLAG_BUTTON_SHIFT) & NV_EVENT_FLAG_BUTTON_MASK;
     const uint64_t ts = timestamp_us != 0u ? timestamp_us : EventFactory::now_us();
-    if (!raw_.push_pointer_raw(events_.surface_id, ts, kind, x, y, pointer_id, flags, buttons,
-                               pointer_type, ext)) {
-      return 0u;
-    }
-    uint32_t outcome = 0u;
-    if (runtime_.dispatch_events_ex(raw_.batch(), nullptr, nullptr, &outcome) != NV_RUNTIME_OK) return 0u;
-    (void)pump();
-    return outcome;
+    if (!raw_.push_pointer_raw(events_.surface_id, ts, kind, x, y, pointer_id, flags, buttons, pointer_type, ext)) return 0u;
+    return dispatch_raw_batch();
+  }
+
+  /// One sample of the pointer that opened a menu, and still holds it (`push_pointer_scrub`), as above.
+  uint32_t dispatch_pointer_scrub(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                                  uint32_t node) {
+    raw_.clear();
+    const uint64_t ts = EventFactory::now_us();
+    if (!raw_.push_pointer_scrub(events_.surface_id, ts, kind, x, y, pointer_id, pointer_type, node)) return 0u;
+    return dispatch_raw_batch();
   }
 
   /// Dispatches one untargeted OS trackpad pinch sample (`push_trackpad_raw`, `scale` multiplier `> 0`) to the
@@ -474,17 +477,13 @@ class HostSession {
     return dispatch_trackpad_raw(NV_INTERACTION_EVENT_ROTATE, x, y, rad, phase, flags, timestamp_us);
   }
 
-  /// Dispatches one wheel delta starting at `node` through the core scroll chain
-  /// (`apply_scroll_chain` + `ScrollEvent::Scroll`) and pumps; returns `NV_POINTER_OUTCOME_*`
-  /// (`CONSUMED` when any container consumed the delta). Allocation-free once warm.
+  /// Dispatches one wheel delta starting at `node` through the core scroll chain and pumps; returns
+  /// `NV_POINTER_OUTCOME_*` (`CONSUMED` when any container consumed it). Allocation-free once warm.
   uint32_t dispatch_wheel(uint32_t node, float dx, float dy, uint32_t flags = 0u, uint64_t timestamp_us = 0u) {
     raw_.clear();
     const uint64_t ts = timestamp_us != 0u ? timestamp_us : EventFactory::now_us();
     if (!raw_.push_wheel(events_.surface_id, node, ts, dx, dy, flags)) return 0u;
-    uint32_t outcome = 0u;
-    if (runtime_.dispatch_events_ex(raw_.batch(), nullptr, nullptr, &outcome) != NV_RUNTIME_OK) return 0u;
-    (void)pump();
-    return outcome;
+    return dispatch_raw_batch();
   }
 
   /// Primary pointer DOWN against the top layer (`top_layer_press`): dispatches every
@@ -592,15 +591,19 @@ class HostSession {
   }
 
  private:
+  /// Dispatches the raw samples in `raw_` and pumps; `NV_POINTER_OUTCOME_*` (`0` on failure).
+  uint32_t dispatch_raw_batch() {
+    uint32_t outcome = 0u;
+    if (runtime_.dispatch_events_ex(raw_.batch(), nullptr, nullptr, &outcome) != NV_RUNTIME_OK) return 0u;
+    (void)pump();
+    return outcome;
+  }
   uint32_t dispatch_trackpad_raw(NvInteractionEvent kind, float x, float y, float delta, NvTrackpadPhase phase,
                                  uint32_t flags, uint64_t timestamp_us) {
     raw_.clear();
     const uint64_t ts = timestamp_us != 0u ? timestamp_us : EventFactory::now_us();
     if (!raw_.push_trackpad_raw(events_.surface_id, ts, kind, x, y, delta, static_cast<uint32_t>(phase), flags)) return 0u;
-    uint32_t outcome = 0u;
-    if (runtime_.dispatch_events_ex(raw_.batch(), nullptr, nullptr, &outcome) != NV_RUNTIME_OK) return 0u;
-    (void)pump();
-    return outcome;
+    return dispatch_raw_batch();
   }
   HostSession(RuntimeSession rt, uint32_t surface_id) : runtime_(std::move(rt)) { events_.surface_id = surface_id; }
 

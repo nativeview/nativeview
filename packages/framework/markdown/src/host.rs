@@ -99,6 +99,11 @@ pub trait MarkdownHost: 'static {
         DEFAULT_TEST_ID_PREFIX
     }
 
+    /// Font weight used for bold runs and headings (`700` by default; docs hosts use `600`).
+    fn bold_weight(&self) -> u16 {
+        700
+    }
+
     /// Resolves a raw Markdown link URL into an emitted href, hard-nav flag, and optional test id.
     fn resolve_link(&self, raw_href: &str) -> ResolvedMarkdownLink {
         ResolvedMarkdownLink::external(raw_href.to_owned())
@@ -189,6 +194,16 @@ pub trait MarkdownHost: 'static {
     fn render_component(&self, _comp: &ComponentNode, _scope_key: &str) -> Option<AnyView> {
         None
     }
+
+    /// Optional vector icon for the code-block copy action (`copied == true` renders a check).
+    fn code_copy_icon(&self, _copied: bool) -> Option<AnyView> {
+        None
+    }
+
+    /// Optional vector icon for heading anchor links (`#` text fallback when `None`).
+    fn heading_anchor_icon(&self) -> Option<AnyView> {
+        None
+    }
 }
 
 /// Cloneable ambient handle wrapping a [`MarkdownHost`] implementation, provided via
@@ -224,6 +239,24 @@ impl MarkdownHostContext {
     #[inline]
     pub fn inline_code_revision(&self) -> u64 {
         self.inner.inline_code_revision()
+    }
+
+    /// Font weight used for bold runs and headings (`700` by default).
+    #[inline]
+    pub fn bold_weight(&self) -> u16 {
+        self.inner.bold_weight()
+    }
+
+    /// Optional vector icon for the code-block copy action.
+    #[inline]
+    pub fn code_copy_icon(&self, copied: bool) -> Option<AnyView> {
+        self.inner.code_copy_icon(copied)
+    }
+
+    /// Optional vector icon for heading anchor links.
+    #[inline]
+    pub fn heading_anchor_icon(&self) -> Option<AnyView> {
+        self.inner.heading_anchor_icon()
     }
 
     /// Resolves a raw Markdown link URL.

@@ -1,6 +1,6 @@
 // Zero-dependency RFC 4648 base64 codec and shallow RFC 8259 JSON object parser used by
 // `NvWidgetsWindows` to encode/decode `Action.Execute` data payloads (`nv.action`,
-// `nv.config.save`) without any third-party JSON library (`[INV:zero-runtime-serde-json]`).
+// `nv.config.save`) without any third-party JSON library.
 #pragma once
 
 #include <cstddef>

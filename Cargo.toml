@@ -14,6 +14,7 @@ members = [
     "packages/core/engine",
     "packages/core/layout",
     "packages/core/compositor",
+    "packages/core/text",
     "packages/core/physics",
     "packages/core/resources",
     "packages/core/runtime",
@@ -39,9 +40,11 @@ members = [
     "packages/backends/headless",
     "packages/backends/skia",
     "packages/backends/skia-desktop",
+    "packages/backends/svg",
     "packages/backends/tui",
     "packages/backends/web",
     "packages/backends/web-runtime",
+    "packages/framework/editor",
     "packages/framework/primitives",
     "packages/framework/ui",
     "packages/framework/virtual-list",
@@ -86,6 +89,7 @@ members = [
     "packages/tools/web-pack",
     "packages/tools/web-probes",
     "packages/tools/devtools",
+    "packages/tools/export-fonts",
     "packages/tools/golden",
     "packages/tools/import-rn-tests",
     "packages/tools/progress-schema",
@@ -113,6 +117,7 @@ members = [
     "packages/modules/camera/web",
     "packages/modules/canvas",
     "packages/modules/canvas/skia",
+    "packages/modules/canvas/svg",
     "packages/modules/canvas/tui",
     "packages/modules/canvas/web",
     "packages/modules/charts",
@@ -145,6 +150,7 @@ members = [
     "packages/modules/desktop-menu/web",
     "packages/modules/document-extract",
     "packages/modules/filesystem",
+    "packages/modules/filesystem/web",
     "packages/modules/gauge",
     "packages/modules/gauge/skia",
     "packages/modules/gauge/tui",
@@ -240,6 +246,7 @@ members = [
     "packages/modules/svg",
     "packages/modules/svg/macros",
     "packages/modules/svg/skia",
+    "packages/modules/svg/svg",
     "packages/modules/svg/tui",
     "packages/modules/svg/web",
     "packages/modules/system-env",
@@ -283,7 +290,6 @@ members = [
     "examples/studio-workspace/server",
     "examples/nativeview-docs-site",
     "examples/nativeview-docs-site/cdylib",
-    "examples/nativeview-docs-site/stage-cdylib",
     "examples/fullstack-issues/api",
     "examples/fullstack-issues/client",
     "examples/fullstack-issues/server",
@@ -302,6 +308,8 @@ homepage = "https://nativeview.github.io/nativeview"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
+# Set by `nativeview_web_pack::js_codegen` when `rustc_codegen_js` compiles the crate to JavaScript.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(nv_js_codegen)"] }
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
@@ -321,6 +329,7 @@ nativeview-test-support = { path = "packages/tools/test-support" }
 nativeview-web-pack = { version = "=0.1.0", path = "packages/tools/web-pack", default-features = false }
 nativeview-web-probes = { path = "packages/tools/web-probes" }
 nativeview-devtools = { path = "packages/tools/devtools" }
+nativeview-export-fonts = { path = "packages/tools/export-fonts" }
 nativeview-scaffold = { path = "packages/tools/scaffold" }
 nativeview-structurizer = { path = "packages/tools/rustc-codegen-js/structurizer" }
 nativeview-workspace-hack = { path = "packages/tools/workspace-hack" }
@@ -335,6 +344,7 @@ nativeview-tables = { version = "=0.1.0", path = "packages/core/tables" }
 nativeview-engine = { version = "=0.1.0", path = "packages/core/engine" }
 nativeview-layout = { version = "=0.1.0", path = "packages/core/layout" }
 nativeview-compositor = { version = "=0.1.0", path = "packages/core/compositor" }
+nativeview-text = { version = "=0.1.0", path = "packages/core/text" }
 nativeview-physics = { version = "=0.1.0", path = "packages/core/physics" }
 nativeview-resources = { version = "=0.1.0", path = "packages/core/resources" }
 nativeview-runtime = { version = "=0.1.0", path = "packages/core/runtime" }
@@ -371,8 +381,9 @@ nativeview-query = { version = "=0.1.0", path = "packages/framework/query" }
 nativeview-query-view = { version = "=0.1.0", path = "packages/framework/query-view" }
 nativeview-router = { version = "=0.1.0", path = "packages/framework/router" }
 nativeview-sync = { version = "=0.1.0", path = "packages/framework/sync" }
+nativeview-editor = { version = "=0.1.0", path = "packages/framework/editor" }
 nativeview-sync-view = { version = "=0.1.0", path = "packages/framework/sync-view" }
-nativeview-vault = { version = "=0.1.0", path = "packages/framework/vault" }
+nativeview-vault = { path = "packages/framework/vault" }
 nativeview-i18n = { version = "=0.1.0", path = "packages/framework/i18n" }
 nativeview-math = { version = "=0.1.0", path = "packages/framework/math" }
 nativeview-mdx = { version = "=0.1.0", path = "packages/framework/mdx" }
@@ -382,6 +393,7 @@ nativeview-companion = { path = "packages/framework/companion" }
 nativeview-backend-headless = { version = "=0.1.0", path = "packages/backends/headless" }
 nativeview-backend-skia = { version = "=0.1.0", path = "packages/backends/skia" }
 nativeview-backend-skia-desktop = { version = "=0.1.0", path = "packages/backends/skia-desktop" }
+nativeview-backend-svg = { version = "=0.1.0", path = "packages/backends/svg" }
 nativeview-backend-tui = { version = "=0.1.0", path = "packages/backends/tui" }
 nativeview-backend-web = { version = "=0.1.0", path = "packages/backends/web" }
 nativeview-backend-web-runtime = { version = "=0.1.0", path = "packages/backends/web-runtime" }
@@ -403,6 +415,7 @@ nativeview-camera-tui = { path = "packages/modules/camera/tui" }
 nativeview-camera-web = { path = "packages/modules/camera/web" }
 nativeview-canvas = { version = "=0.1.0", path = "packages/modules/canvas" }
 nativeview-canvas-skia = { version = "=0.1.0", path = "packages/modules/canvas/skia" }
+nativeview-canvas-svg = { version = "=0.1.0", path = "packages/modules/canvas/svg" }
 nativeview-canvas-tui = { version = "=0.1.0", path = "packages/modules/canvas/tui" }
 nativeview-canvas-web = { path = "packages/modules/canvas/web" }
 nativeview-charts = { version = "=0.1.0", path = "packages/modules/charts" }
@@ -420,6 +433,7 @@ nativeview-color-picker-skia = { version = "=0.1.0", path = "packages/modules/co
 nativeview-color-picker-tui = { version = "=0.1.0", path = "packages/modules/color-picker/tui" }
 nativeview-color-picker-web = { version = "=0.1.0", path = "packages/modules/color-picker/web" }
 nativeview-context-menu = { version = "=0.1.0", path = "packages/modules/context-menu" }
+nativeview-context-menu-skia = { version = "=0.1.0", path = "packages/modules/context-menu/skia" }
 nativeview-context-menu-web = { version = "=0.1.0", path = "packages/modules/context-menu/web" }
 nativeview-date-picker = { version = "=0.1.0", path = "packages/modules/date-picker" }
 nativeview-date-picker-skia = { version = "=0.1.0", path = "packages/modules/date-picker/skia" }
@@ -430,15 +444,16 @@ nativeview-date-text-tui = { version = "=0.1.0", path = "packages/modules/date-t
 nativeview-date-text-web = { path = "packages/modules/date-text/web" }
 nativeview-desktop-menu = { path = "packages/modules/desktop-menu" }
 nativeview-desktop-menu-web = { path = "packages/modules/desktop-menu/web" }
-nativeview-document-extract = { version = "=0.1.0", path = "packages/modules/document-extract" }
+nativeview-document-extract = { path = "packages/modules/document-extract" }
 nativeview-filesystem = { path = "packages/modules/filesystem" }
+nativeview-filesystem-web = { path = "packages/modules/filesystem/web" }
 nativeview-gauge = { version = "=0.1.0", path = "packages/modules/gauge" }
 nativeview-gauge-skia = { path = "packages/modules/gauge/skia" }
 nativeview-gauge-tui = { version = "=0.1.0", path = "packages/modules/gauge/tui" }
 nativeview-gauge-web = { path = "packages/modules/gauge/web" }
 nativeview-gestures = { version = "=0.1.0", path = "packages/modules/gestures" }
 nativeview-gestures-web = { path = "packages/modules/gestures/web" }
-nativeview-glass = { path = "packages/modules/glass" }
+nativeview-glass = { version = "=0.1.0", path = "packages/modules/glass" }
 nativeview-glass-skia = { path = "packages/modules/glass/skia" }
 nativeview-glass-tui = { path = "packages/modules/glass/tui" }
 nativeview-glass-web = { path = "packages/modules/glass/web" }
@@ -517,8 +532,9 @@ nativeview-stepper-web = { version = "=0.1.0", path = "packages/modules/stepper/
 nativeview-storage = { path = "packages/modules/storage" }
 nativeview-storage-web = { path = "packages/modules/storage/web" }
 nativeview-svg = { version = "=0.1.0", path = "packages/modules/svg" }
+nativeview-svg-export = { version = "=0.1.0", path = "packages/modules/svg/svg" }
 nativeview-svg-macros = { version = "=0.1.0", path = "packages/modules/svg/macros" }
-nativeview-svg-skia = { path = "packages/modules/svg/skia" }
+nativeview-svg-skia = { version = "=0.1.0", path = "packages/modules/svg/skia" }
 nativeview-svg-tui = { version = "=0.1.0", path = "packages/modules/svg/tui" }
 nativeview-svg-web = { version = "=0.1.0", path = "packages/modules/svg/web" }
 nativeview-system-env = { version = "=0.1.0", path = "packages/modules/system-env" }
@@ -563,7 +579,7 @@ http-body-util = "0.1.5"
 tower-service = "0.3.3"
 axum = { version = "0.8.9", default-features = false }
 
-taffy = { version = "=0.16.1", default-features = false, features = ["std", "flexbox", "grid", "content_size"] }
+taffy = { version = "=0.17.0", default-features = false, features = ["std", "flexbox", "grid", "content_size", "calc"] }
 cc = "1.11"
 libloading = "0.8.9"
 libc = "0.2.191"
@@ -580,7 +596,15 @@ quote = "1"
 syn = { version = "2.0.119", features = ["full", "extra-traits", "visit", "visit-mut"] }
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "display", "serde"] }
 rustc-hash = "2.1.1"
-limn-hl = { version = "0.7", default-features = false }
+limn-hl = { version = "0.10", default-features = false }
+# Multi-language CST parsing for docs code-reference analysis (compile-time/SSG only; never in wasm32).
+tree-sitter = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-swift = "0.7"
+tree-sitter-kotlin-ng = "1.1"
+tree-sitter-dart = "0.3"
+tree-sitter-cpp = "0.23"
+tree-sitter-typescript = "0.23"
 roxmltree = "0.20"
 # QR Code matrices for the docs `DeviceHandoffQr` primitive (Nayuki's reference encoder, no deps).
 qrcodegen = "1.8"
@@ -589,6 +613,7 @@ rqrr = { version = "0.11", default-features = false }
 simplecss = "0.2.2"
 svgtypes = "0.16.2"
 usvg = { version = "0.51", default-features = false }
+resvg = { version = "0.51", default-features = false }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 icy_sixel = "0.7"
 tungstenite = "0.30.0"
@@ -612,6 +637,7 @@ oxc = { version = "0.162.0", default-features = false }
 # Use the code generator directly so inline JS and bundles do not enable source maps.
 oxc_codegen = { version = "0.162.0", default-features = false }
 regex = "1"
+psl = "2.1"
 sha2 = { version = "0.11", default-features = false }
 ring = "0.17.14"
 wasmi = { version = "2.0.5", default-features = false, features = ["stable", "std", "validate", "auto-dispatch"] }
@@ -719,6 +745,9 @@ opt-level = 2
 
 # Optimize scene replay, hit-testing, and Skia CPU/GPU rasterization in dev builds so interactive
 # desktop shells stay responsive without requiring `--release`.
+[profile.dev.package.nativeview-text]
+opt-level = 2
+
 [profile.dev.package.nativeview-backend-skia]
 opt-level = 2
 

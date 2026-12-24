@@ -63,7 +63,7 @@ fn taffy_store_layout_flex_grid_rtl_oof_hidden_text_and_incremental() {
         .template_columns(Some(&GridTracks::new(vec![
             GridTrack::Px(120.0),
             GridTrack::Fr(1.0),
-            GridTrack::Repeat(
+            GridTrack::repeat(
                 1,
                 GridSingleTrack::MinMax(GridTrackUnit::Px(60.0), GridTrackUnit::Fr(1.0)),
             ),
@@ -229,7 +229,7 @@ fn taffy_clears_stale_hoisted_children_and_propagates_rtl_detach() {
 const WRAPPED: &str = "word word word word word word word word word word word word word word word word \
 word word word word word word word word word word word word word word word word";
 
-/// Taffy 0.16 drops `aspect_ratio` for leaves sized under `SizingMode::ContentSize`
+/// Taffy 0.17 drops `aspect_ratio` for leaves sized under `SizingMode::ContentSize`
 /// (DioxusLabs/taffy#804); `LayoutView::aspect_ratio_content_size` transfers the known axis.
 #[test]
 fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis() {
@@ -631,4 +631,18 @@ fn inherited_rtl_with_logical_padding_and_physical_padding_insets_honors_both_an
     assert!(layout.compute_layout(&store, NodeId::ROOT, vp));
     let r_rtl_r = layout.layout_of(child).expect("child laid out in RTL right notch");
     assert_eq!((r_rtl_r.x, r_rtl_r.width), (4.0, 236.0));
+}
+
+#[test]
+fn taffy_calc_feature_and_indefinite_resolve_or_zero() {
+    use taffy::style::{CalcHandle, LengthPercentage};
+    use taffy::util::{MaybeResolve, ResolveOrZero};
+    let lp = LengthPercentage::calc(CalcHandle::from_bits(1u64 << 3));
+    let eval = |h: CalcHandle, basis: f32| {
+        assert_eq!(h.to_bits(), 1u64 << 3);
+        24.0 + 0.5 * basis
+    };
+    assert_eq!(lp.maybe_resolve(None, eval), None);
+    assert_eq!(lp.maybe_resolve(Some(100.0), eval), Some(74.0));
+    assert_eq!(lp.resolve_or_zero(None, eval), 24.0);
 }

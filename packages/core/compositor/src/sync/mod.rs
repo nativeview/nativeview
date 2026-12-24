@@ -107,7 +107,9 @@ impl CompositorScene {
             self.record_subtree_damage(env.store, id, damage);
             let mut style = env.layout_scene.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
-            self.props.effects[cidx.index()].opacity = style.opacity;
+            let eff_mut = &mut self.props.effects[cidx.index()];
+            eff_mut.opacity = style.opacity;
+            eff_mut.mix_blend_mode = style.mix_blend_mode;
 
             let tf = &mut self.props.transforms[cidx.index()];
             let was_has_tf = tf.has_transform();
@@ -412,6 +414,11 @@ impl CompositorScene {
             env.frame_hooks.apply_visual(id, &mut style);
 
             let prev_filters = self.props.filters(&prev_eff).copied();
+            let prev_mask = if was_live && !damage.is_full() {
+                self.props.mask_image(&prev_eff).cloned()
+            } else {
+                None
+            };
             let prev_local_tf = self.props.local_transform(&prev_tf);
             let mut tf_node = prev_tf;
             let mut clip_node = prev_clip;
@@ -424,16 +431,15 @@ impl CompositorScene {
                 &mut tf_node,
                 &mut clip_node,
                 &mut effect_node,
-                &mut self.props.scrolls,
-                &mut self.props.clip_slots,
-                &mut self.props.free_clip_slots,
-                &mut self.props.filter_slots,
-                &mut self.props.free_filter_slots,
+                &mut self.props,
             );
             let filters_changed = was_live
                 && !damage.is_full()
                 && (prev_filters != self.props.filters(&effect_node).copied()
                     || prev_eff.paint_outset_px != effect_node.paint_outset_px);
+            let mask_changed = was_live
+                && !damage.is_full()
+                && prev_mask.as_ref() != self.props.mask_image(&effect_node);
             let prev_size_eq = was_live
                 && prev_tf.width.to_bits() == tf_node.width.to_bits()
                 && prev_tf.height.to_bits() == tf_node.height.to_bits();
@@ -456,6 +462,8 @@ impl CompositorScene {
                 && (parent_tf_changed
                     || prev_hidden != effect_node.effective_hidden
                     || prev_eff.opacity.to_bits() != effect_node.opacity.to_bits()
+                    || prev_eff.mix_blend_mode != effect_node.mix_blend_mode
+                    || mask_changed
                     || prev_clip.clips_children != clip_node.clips_children
                     || clip_slot_changed
                     || filters_changed

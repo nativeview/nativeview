@@ -90,7 +90,8 @@ export function startStaticServer(rootDir) {
   });
 }
 
-export function launchHeadlessChrome(chromeBin) {
+/** Starts headless Chrome; `extraArgs` go before the initial page (for example `--js-flags=--jitless`). */
+export function launchHeadlessChrome(chromeBin, extraArgs = []) {
   return new Promise((resolve, reject) => {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nv-web-e2e-chrome-"));
     const args = [
@@ -111,6 +112,7 @@ export function launchHeadlessChrome(chromeBin) {
       "--use-fake-ui-for-media-stream",
       "--use-fake-device-for-media-stream",
       "--window-size=1280,840",
+      ...extraArgs,
       "about:blank",
     ];
     const proc = spawn(chromeBin, args, {

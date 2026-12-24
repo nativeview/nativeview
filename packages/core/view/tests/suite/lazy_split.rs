@@ -11,9 +11,11 @@ use nativeview_store::NodeId;
 use nativeview_test_support::text::{subtree_texts, TextScope};
 use nativeview_view::prelude::*;
 use nativeview_view::{
-    clear_wasm_chunk_loader, is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk,
-    reset_wasm_chunk_cache, set_wasm_chunk_loader, split_export_symbol, validate_chunk_id,
-    SplitChunkError, MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT,
+    clear_split_chunk_prefetcher, clear_wasm_chunk_loader, is_valid_chunk_id,
+    is_wasm_chunk_loaded, load_wasm_chunk, mark_split_chunk_loaded, prefetch_split_chunk,
+    reset_wasm_chunk_cache, set_split_chunk_prefetcher, set_wasm_chunk_loader,
+    split_export_symbol, validate_chunk_id, SplitChunkError, MAX_CHUNK_ID_LEN,
+    SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT, SPLIT_HOST_PREFETCH_FN,
     SPLIT_SYMBOL_PREFIX,
 };
 
@@ -286,7 +288,8 @@ fn split_chunk_and_define_split_view_resolve_synchronously_on_native() {
 fn split_chunk_naming_constants_and_validation() {
     assert_eq!(SPLIT_SYMBOL_PREFIX, "__nv_split_");
     assert_eq!(SPLIT_HOST_OBJECT, "__nvHost");
-    assert_eq!(SPLIT_HOST_FN, "loadWasmChunk");
+    assert_eq!(SPLIT_HOST_FN, "loadChunk");
+    assert_eq!(SPLIT_HOST_PREFETCH_FN, "prefetchChunk");
     assert_eq!(SPLIT_CHUNK_FILE_PREFIX, "chunk_");
 
     assert!(is_valid_chunk_id("settings"));
@@ -386,5 +389,145 @@ fn load_wasm_chunk_deduplicates_concurrent_loads_caches_success_and_allows_retry
     assert_eq!(calls.get(), 2);
 
     clear_wasm_chunk_loader();
+    reset_wasm_chunk_cache();
+}
+
+define_split_view!(
+    test_setup_split,
+    "setup_ext_chunk",
+    || Text("With Setup"),
+    setup: |cx| {
+        cx.register_backend_extension_once("ext_alpha", |any| {
+            if let Some(b) = any.downcast_mut::<ExtensionRecordingBackend>() {
+                b.applied_before_commit.push(("ext_alpha", b.commits));
+            }
+        });
+    }
+);
+
+struct ExtensionRecordingBackend {
+    commits: usize,
+    applied_before_commit: Vec<(&'static str, usize)>,
+}
+
+impl nativeview_engine::StoreBackend for ExtensionRecordingBackend {
+    fn name(&self) -> &'static str {
+        "ext-recording"
+    }
+    fn set_viewport(&mut self, _: SurfaceId, _: nativeview_engine::Viewport) {}
+    fn commit(
+        &mut self,
+        _: &nativeview_store::NodeStore,
+        _: &nativeview_store::ChangeSet,
+    ) -> Result<nativeview_engine::BackendApplyStats, nativeview_engine::BackendError> {
+        self.commits += 1;
+        Ok(nativeview_engine::BackendApplyStats::default())
+    }
+    fn apply_extension(&mut self, ext: &mut dyn FnMut(&mut dyn core::any::Any)) {
+        ext(self);
+    }
+    fn reset(&mut self) {}
+}
+
+#[test]
+fn split_view_setup_records_chunk_applies_extension_before_commit_and_deduplicates() {
+    let show_slot: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
+    let ss = Rc::clone(&show_slot);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let show = Signal::new(true);
+        *ss.borrow_mut() = Some(show);
+        Show::new(show, || test_setup_split())
+    });
+    let mut backend = ExtensionRecordingBackend {
+        commits: 0,
+        applied_before_commit: Vec::new(),
+    };
+
+    surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
+    assert!(surface.mounted_split_chunks().contains("setup_ext_chunk"));
+    assert_eq!(backend.commits, 1);
+    assert_eq!(
+        backend.applied_before_commit,
+        vec![("ext_alpha", 0)],
+        "extension must run AFTER reconcile and BEFORE backend.commit on the same frame"
+    );
+
+    // Unmount and remount: extension key is already applied, so it must not fire again and
+    // calling `register_backend_extension_once` again allocates nothing.
+    surface.run_in_runtime(|| show_slot.borrow().unwrap().set(false));
+    surface.commit_to(FrameId(2), &mut backend).expect("frame 2");
+    surface.run_in_runtime(|| show_slot.borrow().unwrap().set(true));
+    surface.commit_to(FrameId(3), &mut backend).expect("frame 3");
+    assert_eq!(backend.applied_before_commit.len(), 1);
+
+    // Direct zero-alloc proof: re-registering an already-registered extension key in `MountCx`
+    // performs 0 heap allocations (closure is never boxed).
+    let ((), pos_allocs) = nativeview_test_support::count_allocs(|| {
+        let _b = Box::new(42u64);
+    });
+    assert!(pos_allocs > 0, "positive control: Box::new must be observed by CountingAlloc");
+
+    let mut steady = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let tick = Signal::new(0u32);
+        struct SteadyExtView(Signal<u32>);
+        impl View for SteadyExtView {
+            fn mount(self, cx: &mut MountCx<'_>, _target: &mut ChildTarget<'_>) {
+                cx.register_backend_extension_once("steady_key", |_| {});
+                let sig = self.0;
+                nativeview_reactive::create_effect_with_payload_in_scope(
+                    cx.current_scope(),
+                    move |payload| {
+                        let _ = sig.get();
+                        let _ = nativeview_view::with_mount_cx(payload, |cx| {
+                            let again = cx.register_backend_extension_once("steady_key", |_| {});
+                            assert!(!again);
+                        });
+                    },
+                );
+            }
+        }
+        nativeview_reactive::provide_context_in_scope(nativeview_reactive::ScopeId::ROOT, tick);
+        SteadyExtView(tick)
+    });
+    steady.commit_to(FrameId(1), &mut backend).expect("steady frame 1");
+    let tick = steady
+        .in_root_scope(|| nativeview_reactive::try_use_context::<Signal<u32>>())
+        .expect("tick context");
+    // Warm reactive dirty-queue buffers once before measuring steady-state zero allocs.
+    steady.run_in_runtime(|| tick.set(1));
+    steady.commit_to(FrameId(2), &mut backend).expect("steady frame 2");
+    let ((), steady_allocs) = nativeview_test_support::count_allocs(|| {
+        steady.run_in_runtime(|| tick.set(2));
+        steady.commit_to(FrameId(3), &mut backend).expect("steady frame 3");
+    });
+    assert_eq!(
+        steady_allocs, 0,
+        "re-registering an applied extension key must perform 0 heap allocations"
+    );
+}
+
+#[test]
+fn mark_split_chunk_loaded_and_prefetch_split_chunk_contract() {
+    reset_wasm_chunk_cache();
+    clear_split_chunk_prefetcher();
+
+    let prefetched: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let pf = Rc::clone(&prefetched);
+    set_split_chunk_prefetcher(move |id| pf.borrow_mut().push(id.to_string()));
+
+    assert!(!mark_split_chunk_loaded("Bad/Id"));
+    prefetch_split_chunk("Bad/Id");
+    assert!(prefetched.borrow().is_empty());
+
+    prefetch_split_chunk("charts_chunk");
+    assert_eq!(*prefetched.borrow(), vec!["charts_chunk".to_string()]);
+
+    assert!(mark_split_chunk_loaded("charts_chunk"));
+    assert!(is_wasm_chunk_loaded("charts_chunk"));
+    // Already-loaded chunks must not be prefetched again.
+    prefetch_split_chunk("charts_chunk");
+    assert_eq!(prefetched.borrow().len(), 1);
+
+    clear_split_chunk_prefetcher();
     reset_wasm_chunk_cache();
 }

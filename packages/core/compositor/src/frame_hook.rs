@@ -9,11 +9,13 @@ use nativeview_abi::{NvScrollContainer, Xxh64Hasher};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
     CommitHooks, HitOverrideSourceId, LaidOutScene, StackingOverrides, StoreLayoutEngine,
+    StyleCascade,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId};
 use nativeview_tables::filter::FilterList;
 use nativeview_tables::shape::RectShape;
 use nativeview_engine::snapshots::VisualSnapshot;
+use nativeview_tables::tables::{BlendMode, MaskImage};
 use nativeview_tables::transform::Transform2D;
 
 use crate::hooks::CompositorFrameHooks;
@@ -51,8 +53,30 @@ pub trait CompositorFrameHook: Send + 'static {
     /// Reconciles after a committed frame (`changes`).
     fn after_commit(&mut self, store: &NodeStore, changes: &ChangeSet, targets: TargetsOf<'_>);
 
+    /// Reconciles after a committed frame with access to the current [`StyleCascade`].
+    fn after_commit_with_cascade(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        targets: TargetsOf<'_>,
+        _cascade: &StyleCascade<'_>,
+    ) {
+        self.after_commit(store, changes, targets);
+    }
+
     /// Reconciles nodes whose resolved targets changed without a commit (pointer/focus state).
     fn sync_nodes(&mut self, store: &NodeStore, dirty: &[NodeId], targets: TargetsOf<'_>);
+
+    /// Reconciles nodes whose resolved targets changed without a commit, with [`StyleCascade`].
+    fn sync_nodes_with_cascade(
+        &mut self,
+        store: &NodeStore,
+        dirty: &[NodeId],
+        targets: TargetsOf<'_>,
+        _cascade: &StyleCascade<'_>,
+    ) {
+        self.sync_nodes(store, dirty, targets);
+    }
 
     /// Advances by `dt_s` seconds; returns `true` when painted values changed.
     fn advance(&mut self, dt_s: f32) -> bool;
@@ -193,6 +217,11 @@ pub trait CompositorFrameHook: Send + 'static {
         None
     }
 
+    /// In-flight `mask-image` override of `node`, replacing its authored mask for paint.
+    fn resolve_mask_image(&self, _node: NodeId) -> Option<MaskImage> {
+        None
+    }
+
     /// Optional monotonic epoch bumped whenever this hook's stacking-relevant overrides
     /// (transform, clip rect, or top-layer promotions) may have changed. Returning `None`
     /// (default) causes callers to fall back to `StackingPlan::has_override_mismatch`.
@@ -279,10 +308,36 @@ impl CompositorFrameHookList {
         }
     }
 
+    /// Reconciles every hook after a committed frame with a [`StyleCascade`].
+    pub fn after_commit_with_cascade(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        t: TargetsOf<'_>,
+        cascade: &StyleCascade<'_>,
+    ) {
+        for (_, h) in &mut self.hooks {
+            h.after_commit_with_cascade(store, changes, t, cascade);
+        }
+    }
+
     /// Reconciles nodes whose resolved targets changed without a commit.
     pub fn sync_nodes(&mut self, store: &NodeStore, dirty: &[NodeId], t: TargetsOf<'_>) {
         for (_, h) in &mut self.hooks {
             h.sync_nodes(store, dirty, t);
+        }
+    }
+
+    /// Reconciles nodes whose resolved targets changed without a commit, with a [`StyleCascade`].
+    pub fn sync_nodes_with_cascade(
+        &mut self,
+        store: &NodeStore,
+        dirty: &[NodeId],
+        t: TargetsOf<'_>,
+        cascade: &StyleCascade<'_>,
+    ) {
+        for (_, h) in &mut self.hooks {
+            h.sync_nodes_with_cascade(store, dirty, t, cascade);
         }
     }
 
@@ -476,6 +531,11 @@ impl CompositorFrameHookList {
         self.hooks.iter().rev().find_map(|(_, h)| h.resolve_filter(node, backdrop))
     }
 
+    /// The last hook's in-flight `mask-image` override of `node`.
+    pub fn resolve_mask_image(&self, node: NodeId) -> Option<MaskImage> {
+        self.hooks.iter().rev().find_map(|(_, h)| h.resolve_mask_image(node))
+    }
+
     /// Appends nodes whose animated layout rect changed across all hooks.
     pub fn take_rect_dirty(&mut self, out: &mut Vec<NodeId>) {
         for (_, h) in &mut self.hooks {
@@ -497,96 +557,49 @@ impl StackingOverrides for CompositorFrameHookList {
     fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
         CompositorFrameHookList::resolve_transform(self, id, base)
     }
-
     #[inline]
     fn resolve_opacity(&self, id: NodeId, base: f32) -> f32 {
-        if self.is_empty() {
-            return base;
-        }
-        let mut snap = VisualSnapshot {
-            opacity: base,
-            ..VisualSnapshot::default()
-        };
+        if self.is_empty() { return base; }
+        let mut snap = VisualSnapshot { opacity: base, ..VisualSnapshot::default() };
         self.apply_visual(id, &mut snap);
         snap.opacity
     }
-
     #[inline]
-    fn clip_override(&self, id: NodeId) -> Option<(LayoutRect, f32)> {
-        self.resolve_clip_rect(id)
+    fn clip_override(&self, id: NodeId) -> Option<(LayoutRect, f32)> { self.resolve_clip_rect(id) }
+    #[inline]
+    fn resolve_mix_blend_mode(&self, id: NodeId, base: BlendMode) -> BlendMode {
+        if self.is_empty() { return base; }
+        let mut snap = VisualSnapshot { mix_blend_mode: base, ..VisualSnapshot::default() };
+        self.apply_visual(id, &mut snap);
+        snap.mix_blend_mode
     }
+    #[inline]
+    fn has_mask_image_override(&self, id: NodeId) -> bool { self.resolve_mask_image(id).is_some() }
 }
 
 impl StackingOverrides for &CompositorFrameHookList {
-    #[inline]
-    fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
-        <CompositorFrameHookList as StackingOverrides>::resolve_transform(self, id, base)
-    }
-
-    #[inline]
-    fn resolve_opacity(&self, id: NodeId, base: f32) -> f32 {
-        <CompositorFrameHookList as StackingOverrides>::resolve_opacity(self, id, base)
-    }
-
-    #[inline]
-    fn clip_override(&self, id: NodeId) -> Option<(LayoutRect, f32)> {
-        self.resolve_clip_rect(id)
-    }
+    #[inline] fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> { (**self).resolve_transform(id, base) }
+    #[inline] fn resolve_opacity(&self, id: NodeId, base: f32) -> f32 { (**self).resolve_opacity(id, base) }
+    #[inline] fn clip_override(&self, id: NodeId) -> Option<(LayoutRect, f32)> { (**self).clip_override(id) }
+    #[inline] fn resolve_mix_blend_mode(&self, id: NodeId, base: BlendMode) -> BlendMode { (**self).resolve_mix_blend_mode(id, base) }
+    #[inline] fn has_mask_image_override(&self, id: NodeId) -> bool { (**self).has_mask_image_override(id) }
 }
 
 impl CompositorFrameHooks for CompositorFrameHookList {
-    #[inline]
-    fn is_empty(&self) -> bool {
-        CompositorFrameHookList::is_empty(self)
-    }
-    #[inline]
-    fn watches_changes(&self, changes: &ChangeSet) -> bool {
-        CompositorFrameHookList::watches_changes(self, changes)
-    }
-    #[inline]
-    fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
-        CompositorFrameHookList::apply_visual(self, node, style);
-    }
-    #[inline]
-    fn overrides_text_color(&self, node: NodeId) -> bool {
-        CompositorFrameHookList::overrides_text_color(self, node)
-    }
-    #[inline]
-    fn has_rect_overrides(&self) -> bool {
-        CompositorFrameHookList::has_rect_overrides(self)
-    }
-    #[inline]
-    fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
-        CompositorFrameHookList::resolve_rect(self, node, base)
-    }
-    #[inline]
-    fn has_top_layer_promotions(&self) -> bool {
-        CompositorFrameHookList::has_top_layer_promotions(self)
-    }
-    #[inline]
-    fn is_top_layer_promoted(&self, node: NodeId) -> bool {
-        CompositorFrameHookList::is_top_layer_promoted(self, node)
-    }
-    #[inline]
-    fn promoted_rect(&self, node: NodeId) -> Option<LayoutRect> {
-        CompositorFrameHookList::promoted_rect(self, node)
-    }
-    #[inline]
-    fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> {
-        CompositorFrameHookList::resolve_clip_rect(self, node)
-    }
-    #[inline]
-    fn resolve_border_shape(&self, node: NodeId) -> Option<RectShape> {
-        CompositorFrameHookList::resolve_border_shape(self, node)
-    }
-    #[inline]
-    fn resolve_filter(&self, node: NodeId, backdrop: bool) -> Option<FilterList> {
-        CompositorFrameHookList::resolve_filter(self, node, backdrop)
-    }
-    #[inline]
-    fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {
-        CompositorFrameHookList::overrides_epoch(self)
-    }
+    #[inline] fn is_empty(&self) -> bool { CompositorFrameHookList::is_empty(self) }
+    #[inline] fn watches_changes(&self, changes: &ChangeSet) -> bool { CompositorFrameHookList::watches_changes(self, changes) }
+    #[inline] fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) { CompositorFrameHookList::apply_visual(self, node, style); }
+    #[inline] fn overrides_text_color(&self, node: NodeId) -> bool { CompositorFrameHookList::overrides_text_color(self, node) }
+    #[inline] fn has_rect_overrides(&self) -> bool { CompositorFrameHookList::has_rect_overrides(self) }
+    #[inline] fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> { CompositorFrameHookList::resolve_rect(self, node, base) }
+    #[inline] fn has_top_layer_promotions(&self) -> bool { CompositorFrameHookList::has_top_layer_promotions(self) }
+    #[inline] fn is_top_layer_promoted(&self, node: NodeId) -> bool { CompositorFrameHookList::is_top_layer_promoted(self, node) }
+    #[inline] fn promoted_rect(&self, node: NodeId) -> Option<LayoutRect> { CompositorFrameHookList::promoted_rect(self, node) }
+    #[inline] fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> { CompositorFrameHookList::resolve_clip_rect(self, node) }
+    #[inline] fn resolve_border_shape(&self, node: NodeId) -> Option<RectShape> { CompositorFrameHookList::resolve_border_shape(self, node) }
+    #[inline] fn resolve_filter(&self, node: NodeId, backdrop: bool) -> Option<FilterList> { CompositorFrameHookList::resolve_filter(self, node, backdrop) }
+    #[inline] fn resolve_mask_image(&self, node: NodeId) -> Option<MaskImage> { CompositorFrameHookList::resolve_mask_image(self, node) }
+    #[inline] fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> { CompositorFrameHookList::overrides_epoch(self) }
 }
 
 /// [`CommitHooks`] adapter forwarding a commit to a [`CompositorFrameHookList`] once layout is
@@ -594,36 +607,28 @@ impl CompositorFrameHooks for CompositorFrameHookList {
 pub struct FrameCommitHooks<'a>(pub &'a mut CompositorFrameHookList);
 
 impl<L: StoreLayoutEngine> CommitHooks<L> for FrameCommitHooks<'_> {
-    fn after_layout(
-        &mut self,
-        scene: &LaidOutScene<L>,
-        store: &NodeStore,
-        changes: &ChangeSet,
-    ) -> bool {
-        if self.0.is_empty() {
-            return false;
-        }
+    fn after_layout(&mut self, scene: &LaidOutScene<L>, store: &NodeStore, changes: &ChangeSet) -> bool {
+        if self.0.is_empty() { return false; }
         let targets = |id| node_targets(scene, store, id);
-        self.0.after_commit(store, changes, &targets);
+        let cascade = scene.style_cascade();
+        let erased: StyleCascade<'_> = StyleCascade {
+            responsive: cascade.responsive,
+            interaction: cascade.interaction,
+            inert: cascade.inert,
+        };
+        self.0.after_commit_with_cascade(store, changes, &targets, &erased);
         self.0.watches_changes(changes)
     }
-
     fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
         self.0.resolve_transform(id, base)
     }
 }
 
 /// Resolves pre-animation [`NodeTargets`] for `id` from `scene` and `store`.
-pub fn node_targets<L: StoreLayoutEngine>(
-    scene: &LaidOutScene<L>,
-    store: &NodeStore,
-    id: NodeId,
-) -> NodeTargets {
+pub fn node_targets<L: StoreLayoutEngine>(scene: &LaidOutScene<L>, store: &NodeStore, id: NodeId) -> NodeTargets {
     NodeTargets {
         visual: scene.effective_visual(store, id),
-        transform: scene
-            .effective_transform(store, id)
-            .unwrap_or(Transform2D::IDENTITY),
+        transform: scene.effective_transform(store, id).unwrap_or(Transform2D::IDENTITY),
         border_shape: scene.effective_border_shape_res(store, id).unwrap_or(ResourceId::NONE),
         filter: scene.effective_filter_res(store, id).unwrap_or(ResourceId::NONE),
         backdrop_filter: scene.effective_backdrop_filter_res(store, id).unwrap_or(ResourceId::NONE),

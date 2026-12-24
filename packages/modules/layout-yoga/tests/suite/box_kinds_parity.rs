@@ -12,8 +12,9 @@ use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::tables::{Display, Interaction, Layout, Overlay, OverlayFlags, StateRules};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{StyleRule, StyleRules};
+use nativeview_tables::tables::{Display, Interaction, Layout, Overlay, OverlayFlags, Responsive};
 
 fn box_kinds(rt: &SurfaceRuntime) -> Vec<u8> {
     let guard = rt.acquire_scene().expect("acquire");
@@ -84,8 +85,8 @@ fn yoga_publishes_the_same_box_kinds_as_taffy() {
         tx.edit::<Interaction>(guarded).listen(InteractionEvent::Press);
         tx.set_resource(
             guarded,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(
                 InteractionState::DISABLED,
                 RowPatch::new().display(Display::None),
             )])),

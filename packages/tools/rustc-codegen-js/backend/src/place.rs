@@ -63,23 +63,10 @@ pub(crate) enum JsPlace {
     Array(Expr, u64),
 }
 
-/// Where the unsized tail of a struct lives, carried from the `Deref` that named the struct to the
-/// projection that reads the tail.
-///
-/// The two forms are the same reference/raw split every other aggregate pointee has, and they are
-/// the two halves of the representation:
-///
-/// * a **reference** to such a struct is `{ ptr: <the record>, meta }`, and the tail is an
-///   ordinary field of that record holding the elements. `core`'s `array::IntoIter` unsizes a
-///   `PolymorphicIter<[T; N]>` this way;
-/// * a **raw pointer** to one is `{ ptr: <a slot>, meta }` over a heap block laid out as the
-///   header record at element 0 and the tail after it, which is what `Rc<[T]>` allocates
-///   (`runtime/shim.js`, `retype_rc`). The record is `p.ptr.buf[p.ptr.off]` and the tail is the
-///   run of elements that follows it, so the tail is a slice over the block itself.
+/// Where a struct's unsized tail lives: an inline field (reference / coerced `Arc<[T; N]>`)
+/// or elements after the header in a `retype_rc` heap block (raw pointer).
 enum Tail {
-    /// The tail is a field of the record, holding the elements.
     Field { meta: Expr },
-    /// The tail is the run of elements after the header in a heap block.
     Block { block: Expr, meta: Expr },
 }
 
@@ -150,11 +137,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         crate::value::peel_transparent(self.tcx, pointee),
                     );
                     current = match shape.kind() {
-                        // A trait object: the concrete value lives behind `.ptr`, and the whole
-                        // fat pointer is what a reference to the pointee is.
+                        // A trait object: the place *is* the `{ ptr, meta }` fat pointer, so both
+                        // `&*p` (`identity`) and by-value `Move(*self)` (`Box<dyn FnOnce>::call_once`)
+                        // preserve `.meta` for virtual dispatch.
                         ty::Dynamic(..) => {
                             identity = Some(value.clone());
-                            JsPlace::Deref(jsast::member(value, ptr::PTR))
+                            JsPlace::Deref(value)
                         }
                         // A slice: the place *is* the fat pointer, because the projections that
                         // follow need all three of `buf`, `off` and `len`.
@@ -178,7 +166,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                                 }
                                 false => {
                                     tail = Some(Tail::Field { meta });
-                                    JsPlace::Deref(record)
+                                    JsPlace::Deref(jsast::rt_call("tail_rec", vec![record]))
                                 }
                             }
                         }
@@ -234,7 +222,11 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         // Rebuilding the fat pointer the tail's type is needs the metadata and
                         // where the elements live, which is what the walk carried here.
                         let base = self.read(&current);
-                        current = self.tail_place(base, key, field_ty, carried_tail);
+                        let (next_place, next_tail, next_identity) =
+                            self.tail_place(base, key, field_ty, carried_tail);
+                        current = next_place;
+                        tail = next_tail;
+                        identity = next_identity;
                     } else if crate::value::is_zst(self.tcx, field_ty) {
                         current = JsPlace::Var(jsast::undefined());
                     } else {
@@ -304,34 +296,62 @@ impl<'tcx> FnCx<'_, 'tcx> {
         key: FieldKey,
         tail_ty: Ty<'tcx>,
         tail: Option<Tail>,
-    ) -> JsPlace {
+    ) -> (JsPlace, Option<Tail>, Option<Expr>) {
         let Some(tail) = tail else {
-            return JsPlace::Var(self.zombie(format!(
-                "the `{tail_ty}` tail of a struct was projected out of a place that is not behind \
-                 a `{{ ptr, meta }}` pointer, so its length is not known here"
-            )));
+            return (
+                JsPlace::Var(self.zombie(format!(
+                    "the `{tail_ty}` tail of a struct was projected out of a place that is not \
+                     behind a `{{ ptr, meta }}` pointer, so its length is not known here"
+                ))),
+                None,
+                None,
+            );
         };
-        if !matches!(tail_ty.kind(), ty::Slice(_)) {
-            return JsPlace::Var(self.zombie(format!(
-                "a struct with a `{tail_ty}` tail is not supported by rustc_codegen_js; only a \
-                 slice tail is, because only a run of elements can be laid out after the header \
-                 (`examples/core-tests/guard_rc_str.rs`)"
-            )));
+        let leaf = crate::value::leaf_unsized_tail(self.tcx, tail_ty);
+        let is_slice = matches!(tail_ty.kind(), ty::Slice(_));
+        let is_str = matches!(tail_ty.kind(), ty::Str);
+        let is_dyn_tail = matches!(leaf.kind(), ty::Dynamic(..));
+        if !is_slice && !is_str && !is_dyn_tail {
+            return (
+                JsPlace::Var(self.zombie(format!(
+                    "a struct with a `{tail_ty}` tail is not supported by rustc_codegen_js; only \
+                     a slice, `str`, or `dyn` tail is supported"
+                ))),
+                None,
+                None,
+            );
         }
-        match tail {
-            // The field holds the elements, so the slice over them starts at zero.
-            Tail::Field { meta } => {
-                JsPlace::Deref(ptr::fat_slice(field_expr(record, key), jsast::num(0), meta))
+        let key_expr = |k: FieldKey| match k {
+            FieldKey::Name(name) => jsast::string(name),
+            FieldKey::Index(i) => jsast::num(i as f64),
+            FieldKey::Transparent => jsast::undefined(),
+        };
+        if is_dyn_tail {
+            let meta = match tail {
+                Tail::Field { meta } | Tail::Block { meta, .. } => meta,
+            };
+            if crate::value::unsized_tail(self.tcx, tail_ty).is_some() {
+                let field = field_expr(record, key);
+                let fat = ptr::fat_dyn(field.clone(), meta.clone());
+                return (JsPlace::Deref(field), Some(Tail::Field { meta }), Some(fat));
             }
-            // The block holds the header at the slot's own offset and the tail after it, so the
-            // slice starts one element on. Every `{ buf, off }` the model builds then works over
-            // the tail unchanged: it is an ordinary slice into the block.
-            Tail::Block { block, meta } => JsPlace::Deref(ptr::fat_slice(
-                ptr::slot_buf(block.clone()),
-                jsast::binary(JsBinOp::Add, ptr::slot_off(block), jsast::num(1)),
-                meta,
-            )),
+            let ptr_val = jsast::rt_call("dyn_field", vec![record, key_expr(key)]);
+            let fat = ptr::fat_dyn(ptr_val, meta);
+            return (JsPlace::Deref(fat.clone()), None, Some(fat));
         }
+        let place = match tail {
+            Tail::Field { meta } => {
+                if is_str {
+                    JsPlace::Deref(field_expr(record, key))
+                } else {
+                    JsPlace::Deref(ptr::fat_slice(field_expr(record, key), jsast::num(0), meta))
+                }
+            }
+            Tail::Block { block, meta } => {
+                JsPlace::Deref(jsast::rt_call("tail_slice", vec![block, key_expr(key), meta]))
+            }
+        };
+        (place, None, None)
     }
 
     /// How a local is read: `x`, or `x[0]` when it is boxed (see `body/uses.rs`).
@@ -443,6 +463,13 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// [`crate::ptr::write_indirect`].
     pub(crate) fn write_place(&self, place: Place<'tcx>, value: Expr) -> Vec<Stmt> {
         let (target, ty) = self.codegen_place(place);
+        if crate::value::is_zst(self.tcx, ty) || matches!(target, JsPlace::Var(Expr::Undefined)) {
+            return if matches!(value, Expr::Undefined) {
+                Vec::new()
+            } else {
+                vec![jsast::expr_stmt(value)]
+            };
+        }
         match target {
             JsPlace::Var(target) => vec![jsast::assign_stmt(target, value)],
             JsPlace::Deref(target) => ptr::write_indirect(self, ty, target, value),
@@ -459,28 +486,21 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// A reference to an aggregate is the aggregate's own JavaScript object, which is what keeps
     /// the emitted code readable and what makes a `Deref` of it free. A reference to anything
     /// else is a slot naming the place the walk arrived at.
-    pub(crate) fn codegen_ref(&self, place: Place<'tcx>) -> Expr {
+    pub(crate) fn codegen_ref(&self, place: Place<'tcx>, is_mut: bool) -> Expr {
         let walk = self.walk_place(place);
-        // `&*p` where `*p` is unsized is `p`: the metadata belongs to the reference, not to the
-        // pointee, so there is nothing to rebuild.
-        if let Some(identity) = walk.identity {
-            return identity;
+        let expr = if let Some(identity) = walk.identity {
+            identity
+        } else if let JsPlace::Array(pointer, width) = &walk.place {
+            jsast::rt_call("array_ref", vec![pointer.clone(), jsast::num(*width as f64)])
+        } else if is_indirect(self.tcx, walk.ty) {
+            self.read(&walk.place)
+        } else {
+            self.slot_of(walk.place, walk.ty)
+        };
+        if !is_mut && matches!(crate::value::peel_pattern(walk.ty).kind(), ty::Str) {
+            return jsast::rt_call("as_str", vec![expr]);
         }
-        // `&*p` where the pointee is an array: a reference to an aggregate is the aggregate's own
-        // object, and whether the pointer names that object or names the array's elements is a
-        // property of the record rather than of the type, so `__rt.array_ref` asks it — exactly as
-        // `__rt.read_array` and `__rt.unwindow` ask their version of the same question. A plain
-        // slot answers with the array it holds, which is what this always emitted; a pointer over
-        // the elements themselves answers with an array that aliases them, which is what
-        // `<&mut [T] as TryInto<&mut [T; N]>>` and every `as *mut [E; N]` cast at a non zero
-        // offset need and what silently read one element instead.
-        if let JsPlace::Array(pointer, width) = &walk.place {
-            return jsast::rt_call("array_ref", vec![pointer.clone(), jsast::num(*width as f64)]);
-        }
-        if is_indirect(self.tcx, walk.ty) {
-            return self.read(&walk.place);
-        }
-        self.slot_of(walk.place, walk.ty)
+        expr
     }
 
     /// `&raw const place` / `&raw mut place`: a raw pointer.
@@ -494,7 +514,19 @@ impl<'tcx> FnCx<'_, 'tcx> {
         if let Some(identity) = walk.identity {
             return identity;
         }
-        // `str`, a zero sized pointee: no slot form to build.
+        // `&raw const (*p).zst_field` (e.g. `Arc::<Zst>::into_raw`): keep `{ buf: parent, off: name }`
+        // so `rc_from_raw` / `Waker::from(Arc<Zst>)` can recover the enclosing allocation.
+        if crate::value::is_zst(self.tcx, walk.ty)
+            && let Some((PlaceElem::Field(field, _), prefix)) = place.projection.split_last()
+        {
+            let parent = Place { local: place.local, projection: self.tcx.mk_place_elems(prefix) };
+            let parent_walk = self.walk_place(parent);
+            if !crate::value::is_zst(self.tcx, parent_walk.ty)
+                && let Some(FieldKey::Name(name)) = field_key(self.tcx, parent_walk.ty, None, *field)
+            {
+                return ptr::slot(self.read(&parent_walk.place), jsast::string(name));
+            }
+        }
         if !ptr::is_slot_pointee(self.tcx, walk.ty) {
             return self.read(&walk.place);
         }
@@ -541,7 +573,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
             Operand::Copy(place) => {
                 let (source, ty) = self.codegen_place(*place);
                 let value = self.read(&source);
-                if needs_clone(self.tcx, ty) { clone_expr(self.tcx, ty, value) } else { value }
+                if needs_clone(self.tcx, ty) { clone_expr(self.cgu, ty, value) } else { value }
             }
             Operand::Move(place) => {
                 let (source, _) = self.codegen_place(*place);

@@ -7,6 +7,7 @@ mod angular_drag;
 mod dogfood;
 pub(super) mod e2e;
 mod edge_sheets;
+mod fluid_slider;
 mod hover_card;
 mod lottie;
 mod markdown;

@@ -35,6 +35,9 @@
 
 #include <nv/host/detail/runtime_scene_guard.hpp>
 
+#include <QComboBox>
+
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <string>
@@ -158,8 +161,17 @@ void test_qt_widget_all_eleven_controls_intrinsic_sizing() {
   NV_CHECK(approx(r_cb.width, NV_CHECKBOX_BOX_SIZE_PX) && approx(r_cb.height, NV_CHECKBOX_BOX_SIZE_PX));
   NV_CHECK(approx(r_slh.width, NV_SLIDER_DEFAULT_LENGTH_PX) && approx(r_slh.height, NV_SLIDER_THICKNESS_PX));
   NV_CHECK(approx(r_slv.width, NV_SLIDER_THICKNESS_PX) && approx(r_slv.height, NV_SLIDER_DEFAULT_LENGTH_PX));
-  // Content-sized trigger: "Alpha" + padding, chevron and gap, not a fixed box.
-  NV_CHECK(r_sel.width >= NV_SELECT_MIN_WIDTH_PX - 0.5f && r_sel.width < 140.0f && approx(r_sel.height, NV_SELECT_DEFAULT_HEIGHT_PX));
+  // Native toolkit-sized trigger: `QtWidgetSelectComponent` probes a real `QComboBox`
+  // (`AdjustToContents`) fitting every option label, floored at `NV_SELECT_MIN_WIDTH_PX`.
+  QComboBox sel_probe;
+  sel_probe.setSizeAdjustPolicy(QComboBox::AdjustToContents);
+  sel_probe.addItem(QStringLiteral("Alpha"));
+  sel_probe.addItem(QStringLiteral("Beta"));
+  const QSize sel_hint = sel_probe.sizeHint();
+  const float expected_sel_w =
+      std::max(static_cast<float>(sel_hint.width()), static_cast<float>(NV_SELECT_MIN_WIDTH_PX));
+  const float expected_sel_h = static_cast<float>(sel_hint.height());
+  NV_CHECK(approx(r_sel.width, expected_sel_w) && r_sel.width < 140.0f && approx(r_sel.height, expected_sel_h));
   NV_CHECK(approx(r_dp.width, NV_DATE_PICKER_DEFAULT_WIDTH_PX) &&
            approx(r_dp.height, NV_DATE_PICKER_DEFAULT_HEIGHT_PX));
   const float seg_min3 =

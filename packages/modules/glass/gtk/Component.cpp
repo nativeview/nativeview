@@ -220,4 +220,33 @@ std::unique_ptr<nv::gtk::GtkNativeViewComponent> make_glass_component() {
   return std::make_unique<GtkGlassComponent>();
 }
 
+GlassWidget::GlassWidget() : widget_(nv_gtk_glass_widget_new()) {
+  if (widget_ != nullptr) {
+    g_object_ref_sink(widget_);
+  }
+}
+
+GlassWidget::~GlassWidget() {
+  if (widget_ != nullptr) {
+    g_object_unref(widget_);
+    widget_ = nullptr;
+  }
+}
+
+GtkWidget* GlassWidget::child_container() const noexcept {
+  if (widget_ == nullptr) return nullptr;
+  return reinterpret_cast<NvGtkGlassWidget*>(widget_)->child_fixed;
+}
+
+void GlassWidget::set_state(const glass_cxx::GlassSurfaceState& state) noexcept {
+  if (widget_ == nullptr) return;
+  auto* gw = reinterpret_cast<NvGtkGlassWidget*>(widget_);
+  if (!(from_pod(gw->state) == state)) {
+    gw->state = to_pod(state);
+    gtk_widget_set_opacity(widget_, static_cast<double>(state.opacity));
+    gtk_widget_set_visible(widget_, state.visible ? TRUE : FALSE);
+    gtk_widget_queue_draw(widget_);
+  }
+}
+
 }  // namespace nv::glass_gtk

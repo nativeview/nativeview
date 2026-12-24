@@ -475,11 +475,11 @@ pub fn TabTrigger(
             let theme = use_theme();
             let mut glass_s = if selected {
                 let pill_bg = if theme.is_dark() {
-                    nativeview_abi::ColorRgba::rgba(255, 255, 255, 68)
+                    theme.surface.overlay.with_alpha(68)
                 } else {
-                    nativeview_abi::ColorRgba::rgba(255, 255, 255, 192)
+                    theme.surface.overlay.with_alpha(192)
                 };
-                let pill_border = nativeview_abi::ColorRgba::rgba(255, 255, 255, 120);
+                let pill_border = theme.border.strong.with_alpha(120);
                 TypedStyle::new()
                     .bg(pill_bg)
                     .border(1.0, pill_border)

@@ -311,9 +311,9 @@ async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
         .expect("HTTP/2 GET /rooms/live must mint Set-Cookie live session token");
     assert_eq!(live_service.live_sessions().len(), 1);
     let mut live_body = live_resp.into_body();
-    let initial_html = read_body_chunk_timeout(&mut live_body, Duration::from_secs(2))
+    let initial_html = read_body_until(&mut live_body, "clicks=1", Duration::from_secs(2))
         .await
-        .expect("initial DSD shell chunk");
+        .expect("initial DSD shell");
     assert!(initial_html.contains("<template shadowrootmode=\"open\">"));
     assert!(initial_html.contains("name=\"nv-sink\""));
     assert!(initial_html.contains("title=Offline Title"));

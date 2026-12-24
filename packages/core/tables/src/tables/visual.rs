@@ -2,10 +2,10 @@
 
 use nativeview_store::{NvTable, Res, Rgba, WordEnum};
 
-use super::resources::{BackgroundFillRes, BoxShadows};
+use super::resources::{BackgroundFillRes, BoxBorders, BoxShadows, MaskImageRes};
 use super::ColorSchemeHint;
 use crate::filter::FilterListRes;
-use crate::shape::BoxShapeRes;
+use crate::shape::{BoxShapeRes, CornerKind};
 
 /// Content clipping and scrolling behavior along a single axis (CSS `overflow-x` / `overflow-y`).
 #[repr(u8)]
@@ -57,6 +57,91 @@ pub enum CornerCurve {
     Continuous = 1,
 }
 
+/// Composable uniform corner shape keyword packed into `Visual` W8 (CSS `corner-shape`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum CornerShapeKind {
+    /// Standard circular quarter-arc (`corner-shape: round`, default).
+    #[default]
+    Round = 0,
+    /// Apple-style G2 curvature-continuous squircle (`corner-shape: squircle`).
+    Squircle = 1,
+    /// Straight diagonal chamfer (`corner-shape: bevel`).
+    Bevel = 2,
+    /// Concave circular quarter-arc (`corner-shape: scoop`).
+    Scoop = 3,
+    /// Concave 90° rectangular step (`corner-shape: notch`).
+    Notch = 4,
+    /// Sharp 90° square corner (`corner-shape: square`).
+    Square = 5,
+}
+
+impl CornerShapeKind {
+    /// Single-source mapping from packed [`CornerShapeKind`] discriminant to [`CornerKind`].
+    const KINDS: [(Self, CornerKind); 6] = [
+        (Self::Round, CornerKind::Round),
+        (Self::Squircle, CornerKind::Squircle),
+        (Self::Bevel, CornerKind::Bevel),
+        (Self::Scoop, CornerKind::Scoop),
+        (Self::Notch, CornerKind::Notch),
+        (Self::Square, CornerKind::Round),
+    ];
+
+    /// Maps this packed enum to the corresponding [`CornerKind`] (for `Square`, returns
+    /// `CornerKind::Round` because square corners zero out the radius).
+    #[inline(always)]
+    pub const fn to_corner_kind(self) -> CornerKind {
+        Self::KINDS[self as usize].1
+    }
+
+    /// Converts a keyword [`CornerKind`] into a packed [`CornerShapeKind`], returning `None`
+    /// for parameterized `Superellipse(k)` / `Smooth(s)` values.
+    #[inline(always)]
+    pub const fn from_corner_kind(kind: CornerKind) -> Option<Self> {
+        match kind {
+            CornerKind::Round => Some(Self::Round),
+            CornerKind::Squircle => Some(Self::Squircle),
+            CornerKind::Bevel => Some(Self::Bevel),
+            CornerKind::Scoop => Some(Self::Scoop),
+            CornerKind::Notch => Some(Self::Notch),
+            CornerKind::Superellipse(_) | CornerKind::Smooth(_) => None,
+        }
+    }
+
+    /// Resolves the effective uniform [`CornerKind`] combining `self` with legacy
+    /// [`CornerCurve::Continuous`] when `self == Self::Round`.
+    #[inline(always)]
+    pub const fn resolve_with_curve(self, curve: CornerCurve) -> CornerKind {
+        match self {
+            Self::Round => match curve {
+                CornerCurve::Circular => CornerKind::Round,
+                CornerCurve::Continuous => CornerKind::Squircle,
+            },
+            other => other.to_corner_kind(),
+        }
+    }
+}
+
+/// Border and outline stroke style (`solid`, `dashed`, `dotted`, `double`, `none`).
+///
+/// `Solid = 0` (`#[default]`) so unattached zero dense `Visual` rows default naturally to `Solid`
+/// on every host.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum BorderStyle {
+    /// Continuous solid stroke (`solid`, default).
+    #[default]
+    Solid = 0,
+    /// Dashed stroke (`dashed`).
+    Dashed = 1,
+    /// Dotted stroke (`dotted`).
+    Dotted = 2,
+    /// Double-line stroke (`double`).
+    Double = 3,
+    /// No stroke (`none`).
+    None = 4,
+}
+
 /// CSS-accurate inherited visibility (`Inherit` follows parent; explicit `Visible` overrides a
 /// `Hidden` ancestor).
 #[repr(u8)]
@@ -104,6 +189,56 @@ pub enum Isolation {
     Isolate = 1,
 }
 
+/// CSS `mix-blend-mode` compositing blend mode (packed into `Visual` W5 alongside `isolation`;
+/// 5 bits, 0 extra words). Any non-[`Normal`](Self::Normal) mode establishes a stacking context.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum BlendMode {
+    /// Standard source-over compositing (`normal`, default; does not create a stacking context).
+    #[default]
+    Normal = 0,
+    /// `multiply`
+    Multiply = 1,
+    /// `screen`
+    Screen = 2,
+    /// `overlay`
+    Overlay = 3,
+    /// `darken`
+    Darken = 4,
+    /// `lighten`
+    Lighten = 5,
+    /// `color-dodge`
+    ColorDodge = 6,
+    /// `color-burn`
+    ColorBurn = 7,
+    /// `hard-light`
+    HardLight = 8,
+    /// `soft-light`
+    SoftLight = 9,
+    /// `difference`
+    Difference = 10,
+    /// `exclusion`
+    Exclusion = 11,
+    /// `hue`
+    Hue = 12,
+    /// `saturation`
+    Saturation = 13,
+    /// `color`
+    Color = 14,
+    /// `luminosity`
+    Luminosity = 15,
+    /// `plus-lighter` (Porter-Duff additive lighter)
+    PlusLighter = 16,
+}
+
+impl BlendMode {
+    /// Returns `true` when this blend mode is [`BlendMode::Normal`].
+    #[inline(always)]
+    pub const fn is_normal(self) -> bool {
+        matches!(self, Self::Normal)
+    }
+}
+
 /// Paint + compositor inputs every node can have. Dense: read by every paint pass.
 #[derive(NvTable)]
 #[nv_table(name = "nv.visual", storage = "dense", flags = "publish")]
@@ -130,34 +265,61 @@ pub struct Visual {
     /// Stacking-context isolation mode (`isolation`).
     #[effect(composite)]
     pub isolation: Isolation,
+    /// CSS `mix-blend-mode` compositing mode (packs into W5 alongside `isolation`; 0 extra words).
+    #[effect(composite)]
+    pub mix_blend_mode: BlendMode,
     /// Horizontal overflow clipping/scrolling mode (`overflow-x`).
     #[effect(layout, paint)]
     pub overflow_x: Overflow,
     /// Vertical overflow clipping/scrolling mode (`overflow-y`).
     #[effect(layout, paint)]
     pub overflow_y: Overflow,
+    /// Uniform border stroke style (`solid`, `dashed`, `dotted`, `double`, `none`; `None` collapses
+    /// layout border width to `0.0`, so it packs into W7 with `overflow_{x,y}` as `layout + paint`).
+    #[effect(layout, paint)]
+    pub border_style: BorderStyle,
     /// Inherited visibility (`visibility`).
     #[effect(paint)]
     pub visibility: Visibility,
     /// Corner curve geometry (`Circular` arc vs `Continuous` G2 squircle; packs into `visibility`'s paint word).
     #[effect(paint)]
+    #[witness(crate::usage::BOX_SHAPE)]
     pub corner_curve: CornerCurve,
     /// Per-subtree color-scheme hint for native controls & scrollbars (packs into `visibility`'s paint word).
     #[effect(paint)]
+    #[witness(crate::usage::COLOR_SCHEME)]
     pub color_scheme: ColorSchemeHint,
+    /// Composable uniform corner shape (`round`, `squircle`, `bevel`, `scoop`, `notch`, `square`; packs into `visibility`'s paint word).
+    #[effect(paint)]
+    #[witness(crate::usage::BOX_SHAPE)]
+    pub corner_shape: CornerShapeKind,
+    /// Outline stroke style (`solid`, `dashed`, `dotted`, `double`, `none`; packs into `visibility`'s paint word).
+    #[effect(paint)]
+    pub outline_style: BorderStyle,
+    /// When `true`, `border_shape` `BoxShape::Rect` corners encode logical `[SS, SE, EE, ES]` and mirror horizontally in RTL (packs into `visibility`'s paint word).
+    #[effect(paint)]
+    pub corners_logical: bool,
+    /// Optional per-side borders and decoupled layout-neutral focus ring (`nv.res.box_borders`).
+    #[effect(layout, paint)]
+    #[witness(crate::usage::BOX_BORDERS)]
+    pub box_borders: Res<BoxBorders>,
     /// Optional drop/inset shadow stack (`box-shadow`).
     #[effect(paint)]
+    #[witness(crate::usage::BOX_SHADOWS)]
     pub box_shadows: Res<BoxShadows>,
     /// Gradient fills (solid fills use `background`).
     #[effect(paint)]
+    #[witness(crate::usage::BACKGROUND_FILL)]
     pub background_fill: Res<BackgroundFillRes>,
     /// Optional CSS `clip-path` shape (`nv.res.box_shape`): clips paint and hit-testing of the
     /// node and its subtree to a [`crate::BoxShape`].
     #[effect(paint)]
+    #[witness(crate::usage::BOX_SHAPE)]
     pub clip_path: Res<BoxShapeRes>,
     /// Optional unified box shape (`nv.res.box_shape`) redefining fill, border, shadow, outline,
     /// overflow clip, and hit-testing geometry.
     #[effect(paint)]
+    #[witness(crate::usage::BOX_SHAPE)]
     pub border_shape: Res<BoxShapeRes>,
     /// Layout-neutral outline color (never affects layout sizing).
     #[effect(paint)]
@@ -171,11 +333,18 @@ pub struct Visual {
     /// Filter functions applied to the node and its subtree (`filter`, `nv.res.filter_list`); a
     /// present list creates a stacking context.
     #[effect(paint)]
+    #[witness(crate::usage::FILTER)]
     pub filter: Res<FilterListRes>,
     /// Filter functions applied to what is painted behind the node, inside its border shape
     /// (`backdrop-filter`, `nv.res.filter_list`); a present list creates a stacking context.
     #[effect(paint)]
+    #[witness(crate::usage::FILTER)]
     pub backdrop_filter: Res<FilterListRes>,
+    /// Optional CSS `mask-image` / `mask-mode` (`nv.res.mask_image`); a present mask creates a
+    /// stacking context.
+    #[effect(paint)]
+    #[witness(crate::usage::MASK_IMAGE)]
+    pub mask_image: Res<MaskImageRes>,
 }
 
 /// Outward paint/damage expansion beyond a node's border box caused by an outline.
@@ -365,6 +534,12 @@ pub struct Transform {
     /// Whether the back face is visible or culled from paint and hit-testing (`Visible` vs `Hidden`).
     #[effect(composite)]
     pub backface_visibility: BackfaceVisibility,
+    /// Horizontal shear angle in degrees (`skewX`).
+    #[effect(composite)]
+    pub skew_x: f32,
+    /// Vertical shear angle in degrees (`skewY`).
+    #[effect(composite)]
+    pub skew_y: f32,
 }
 
 /// Number of `u32` words occupied by one [`Transform`] table row.

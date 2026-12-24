@@ -345,6 +345,7 @@ class RuntimeSession {
       (void)api_->scene_release(handle_);
       return std::nullopt;
     }
+    reader->set_runtime_resources(api_, handle_);
     return RuntimeSceneGuard(api_, handle_, raw, *reader);
   }
 

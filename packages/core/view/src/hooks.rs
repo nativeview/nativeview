@@ -138,6 +138,7 @@ pub fn use_root_pointer_move(
         if should_listen && cur.is_none() {
             let l = Rc::clone(&listener);
             let _ = with_mount_cx(payload, |cx| {
+                nativeview_tables::usage::POINTER_EVENTS.mark();
                 let has_obs = cx.node_rects.has_observers(NodeId::ROOT);
                 let tok = cx
                     .events
@@ -155,6 +156,7 @@ pub fn use_root_pointer_move(
             && let Some(tok) = token_effect.take()
         {
             let _ = with_mount_cx(payload, |cx| {
+                nativeview_tables::usage::POINTER_EVENTS.mark();
                 let has_obs = cx.node_rects.has_observers(NodeId::ROOT);
                 cx.events.remove_listener_with_rect_observer(
                     &mut cx.tx,
@@ -170,6 +172,7 @@ pub fn use_root_pointer_move(
     on_node_cleanup_in_scope(scope, scope, move |payload, _| {
         if let Some(tok) = token_cell.take() {
             let _ = with_mount_cx(payload, |cx| {
+                nativeview_tables::usage::POINTER_EVENTS.mark();
                 let has_obs = cx.node_rects.has_observers(NodeId::ROOT);
                 cx.events.remove_listener_with_rect_observer(
                     &mut cx.tx,

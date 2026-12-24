@@ -3,24 +3,31 @@ name = "nativeview-lottie"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Declarative Lottie vector animation table (nv.lottie), zero-serde_json Lottie JSON parser, flat FlatResource asset, zero-alloc frame evaluator, and view modifiers."
+description = "Declarative Lottie vector animation table (nv.lottie), Lottie JSON parser, flat FlatResource asset, zero-alloc frame evaluator, and view modifiers."
 publish = false
 
 [features]
 default = []
 # Opt-in `nativeview-view` modifiers (`NodeLottieExt`, `LottieView`).
 view = ["dep:nativeview-view", "dep:nativeview-reactive", "dep:nativeview-tables", "dep:nativeview-style"]
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build lottie`).
+cdylib = []
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-engine = { workspace = true, default-features = false }
 nativeview-hash = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -35,8 +42,10 @@ harness = false
 workspace = true
 
 [package.metadata.nativeview]
+spec = "src/spec.rs"
 host_module = "lottie"
-swift_target = "NativeViewLottieApple"
+swift_target = "NativeViewLottieDirect"
+swift_tables_target = "NativeViewLottieApple"
 java_package = "io.github.nativeview.modules.lottie"
 tables = ["Lottie"]
 

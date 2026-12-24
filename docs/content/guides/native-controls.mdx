@@ -9,6 +9,14 @@ order: 8
 
 `nativeview-ui` ships 11 `Native*` leaf controls that mount each platform's real OS or browser widget rather than drawing custom chrome. You author them in `view!` with the same reactive `LocalSignal` props and callbacks as the rest of your app, and each host renders the control using its native toolkit.
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Embedding Surfaces With Native Controls">
+Foreign-language apps (Swift, Kotlin, Dart/Flutter, C++, TypeScript) mount Native View surfaces containing these controls by registering their language's standard host pack — or by exporting a typed `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. Jump to [Using Native Controls from Other Languages](#using-native-controls-from-other-languages) below or see [Language SDKs](/sdks).
+</Callout>
+
+</LangOnly>
+
 ## Choosing Between `nativeview-ui` and `Native*` Controls
 
 Both families bind to the same reactive signals and can be mixed freely inside the same screen:
@@ -16,11 +24,19 @@ Both families bind to the same reactive signals and can be mixed freely inside t
 - **Use styled `nativeview-ui` components** (`Button`, `Switch`, `Checkbox`, `Slider`, `Select`, `DatePicker`) when you need identical custom visual styling across every platform, design-system tokens on every state layer, or arbitrary child trees inside a button or option.
 - **Use `Native*` controls** (`NativeButton`, `NativeSwitch`, `NativeCheckbox`, `NativeProgress`, `NativeSlider`, `NativeStepper`, `NativeSelect`, `NativeSegmentedControl`, `NativeDatePicker`, `NativeTimePicker`, `NativeColorPicker`) when you want OS-native appearance, platform popovers and dialogs (system select menus, date and time pickers, color wells), and built-in platform accessibility and input behavior.
 
-All 11 `Native*` components are leaf views: they accept props and callbacks directly and take no child elements. A leaf draws no text of its own: its `label` is the control's accessible name, not visible text. Every type shown below is re-exported from `nativeview_ui::prelude::*`, with `CalendarDate` and `CalendarTime` from `nativeview_i18n`, `ColorRgba` from `nativeview_abi`, `PressHaptic` from `nativeview_haptics`, and `LayoutDirection` from `nativeview_tables`.
+All 11 `Native*` components are leaf views: they accept props and callbacks directly and take no child elements. A leaf draws no text of its own: its `label` is the control's accessible name, not visible text.
+
+<LangOnly lang="rust">
+
+Every type shown below is re-exported from `nativeview_ui::prelude::*`, with `CalendarDate` and `CalendarTime` from `nativeview_i18n`, `ColorRgba` from `nativeview_abi`, `PressHaptic` from `nativeview_haptics`, and `LayoutDirection` from `nativeview_tables`.
+
+</LangOnly>
 
 ## Visible Labels, Helper and Error Text
 
 For a visible label, use the `nativeview-ui` control with `presentation: PresentationPolicy::NATIVE` (or the default `PresentationPolicy::ADAPTIVE`, which picks the OS-native leaf on macOS, iOS, Android, Windows and Linux). `Switch`, `Checkbox`, `Slider`, `Select` and `DatePicker` mount the same OS-native leaf and lay out their `label` (and `Slider`'s `show_value` readout, `Select`'s and `Slider`'s `helper_text` and `error`) around it, exactly as their drawn variants do. The control keeps one accessible name: the label is linked to the control with `aria-labelledby` and read once, and pressing a checkbox or switch label toggles it.
+
+<LangOnly lang="rust">
 
 ```rust title="Labelled native controls"
 use nativeview_reactive::LocalSignal;
@@ -61,6 +77,8 @@ pub fn LabelledNativeControls() -> impl View {
 }
 ```
 
+</LangOnly>
+
 ## Interactive 11-Control Playground
 
 Try all 11 native controls live in your browser below. Each control renders its real semantic HTML element and updates shared reactive state readouts immediately:
@@ -70,6 +88,8 @@ Try all 11 native controls live in your browser below. Each control renders its 
 ## Actions & Booleans
 
 Use native buttons, switches, and tri-state checkboxes (`NativeButton`, `NativeSwitch`, and `NativeCheckbox`) for primary actions, binary on/off toggles, and mixed-state selections (`CheckboxState::Unchecked`, `CheckboxState::Checked`, and `CheckboxState::Indeterminate`).
+
+<LangOnly lang="rust">
 
 ```rust title="NativeButton, NativeSwitch, and NativeCheckbox"
 use nativeview_reactive::LocalSignal;
@@ -115,12 +135,16 @@ pub fn ActionsAndBooleans() -> impl View {
 }
 ```
 
+</LangOnly>
+
 - `NativeButton` supports `variant` (`ButtonVariant::Primary`, `Secondary`, `Outline`, `Ghost`, `Destructive`), `size` (`ButtonSize::Sm`, `Md`, `Lg`), `role` (`ButtonRole`), `disabled`, `loading`, `tint`, and optional `haptic` (`nativeview_haptics::PressHaptic`).
-- `NativeCheckbox` emits the toggled boolean in `on_change: Callback<bool>`. For standard two-state checkboxes, map `true` / `false` to `CheckboxState::Checked` / `CheckboxState::Unchecked`; for tri-state checkboxes, compute the next `CheckboxState` from your signal as shown above.
+- `NativeCheckbox` emits the toggled boolean in `on_change: Callback<bool>`. For standard two-state checkboxes, map `true` / `false` to `CheckboxState::Checked` / `CheckboxState::Unchecked`; for tri-state checkboxes, compute the next `CheckboxState` directly from your signal state.
 
 ## Numeric & Progress
 
 Use native sliders, progress bars, and steppers (`NativeSlider`, `NativeProgress` / `Progress`, and `NativeStepper`) for continuous or stepped ranges, determinate or indeterminate progress, and discrete increment/decrement controls.
+
+<LangOnly lang="rust">
 
 ```rust title="NativeSlider, NativeProgress, and NativeStepper"
 use nativeview_reactive::LocalSignal;
@@ -176,12 +200,82 @@ pub fn NumericAndProgress() -> impl View {
 }
 ```
 
+</LangOnly>
+
 - `NativeProgress` defaults `total` to `1.0` and also supports timer intervals via `counts_down`, `timer_start_s`, and `timer_end_s`.
 - `NativeStepper` clamps values to `min..=max` when `wraps` is `false` and wraps around at boundaries when `wraps` is `true`.
+
+### Fluid slider style
+
+Set `style: SliderStyle::Fluid` on `NativeSlider` for a thumbless capsule track that expands while pressed and rubber-band stretches when dragged past its bounds.
+
+- Use `neutral_value` to anchor the active fill at an interior midpoint, such as `0.0` for a bidirectional balance control.
+- Set `tick_count` to draw evenly spaced tick marks (two or more stops), and enable `snap_to_ticks` to constrain pointer drags and keyboard steps strictly to those stops.
+- Pass `on_stretch` to receive signed overscroll displacement in logical pixels: negative past the minimum, positive past the maximum, and `0.0` on release.
+
+<LangOnly lang="rust">
+
+```rust title="Fluid NativeSlider with neutral anchor, ticks, and on_stretch"
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::prelude::*;
+use nativeview_view::{component, view, View};
+
+#[component]
+pub fn FluidNativeSliders() -> impl View {
+    let volume = LocalSignal::new(65.0_f64);
+    let balance = LocalSignal::new(15.0_f64);
+    let preset = LocalSignal::new(50.0_f64);
+    let stretch = LocalSignal::new(0.0_f64);
+
+    view! {
+        Col(gap: 12.0) {
+            NativeSlider(
+                value: volume,
+                min: 0.0,
+                max: 100.0,
+                style: SliderStyle::Fluid,
+                label: "Volume",
+                on_change: move |v: f64| volume.set(v),
+                on_stretch: move |px: f64| stretch.set(px),
+                nv_style: TypedStyle::new().width_pct(100.0),
+            )
+            NativeSlider(
+                value: balance,
+                min: -50.0,
+                max: 50.0,
+                neutral_value: 0.0,
+                style: SliderStyle::Fluid,
+                label: "Stereo balance",
+                on_change: move |v: f64| balance.set(v),
+                on_stretch: move |px: f64| stretch.set(px),
+                nv_style: TypedStyle::new().width_pct(100.0),
+            )
+            NativeSlider(
+                value: preset,
+                min: 0.0,
+                max: 100.0,
+                tick_count: 5u16,
+                snap_to_ticks: true,
+                style: SliderStyle::Fluid,
+                label: "Preset level",
+                on_change: move |v: f64| preset.set(v),
+                nv_style: TypedStyle::new().width_pct(100.0),
+            )
+        }
+    }
+}
+```
+
+</LangOnly>
+
+See the [slider module guide](/modules/slider) for platform-specific rendering and event details.
 
 ## Selection & Pickers
 
 Use native select menus and segmented controls (`NativeSelect` and `NativeSegmentedControl`) with `Vec<ListOption>` (`ListOption::new(value, label)`, with optional `.disabled(true)`), and native date, time, and color pickers (`NativeDatePicker`, `NativeTimePicker`, and `NativeColorPicker`) with typed `CalendarDate`, `CalendarTime`, and `ColorRgba` values.
+
+<LangOnly lang="rust">
 
 ```rust title="NativeSelect and NativeSegmentedControl"
 use nativeview_reactive::LocalSignal;
@@ -279,6 +373,8 @@ pub fn NativePickers() -> impl View {
     }
 }
 ```
+
+</LangOnly>
 
 ## Platform Widget Mapping
 

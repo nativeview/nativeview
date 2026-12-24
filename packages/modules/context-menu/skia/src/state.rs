@@ -1,25 +1,31 @@
 //! Interactive Skia popup menu state, pointer hit-testing, and keyboard navigation for
 //! `nativeview-context-menu-skia`.
 
-use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use core::num::NonZeroU32;
+
+use nativeview_abi::{EventBatchBuf, ScrubTarget, SurfaceId, TimestampUs};
 use nativeview_context_menu::policy::{
-    clamp_menu_origin, menu_item_height, menu_max_width, menu_min_width, menu_padding_x,
-    menu_padding_y,
+    clamp_menu_origin, menu_min_width, menu_padding_y,
 };
 use nativeview_context_menu::{
-    ContextMenuEventBufExt, MenuPopup, MenuRowKind, MenuSession, active_level,
+    ContextMenuEventBufExt, MenuElementSize, MenuPopup, MenuRowKind, MenuSession,
+    active_level_with_size,
 };
 use nativeview_layout::overlay::Point;
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::is_node_rtl;
 
 use crate::cascade::CascadePanel;
 pub use crate::layout::SkiaMenuRow;
-use crate::layout::{hit_row, layout_rows};
+pub use crate::placement::{ContextMenuHit, PlacedAccessory, PlacedChildHit, PlacedPreview};
+use crate::layout::{hit_row, layout_rows, PanelMetrics};
+use crate::placement::place_stack_extras;
 
 /// Live interactive popup state managed by [`crate::ContextMenuSkiaSystem`].
 #[derive(Debug, Clone)]
 pub struct ContextMenuPopupState {
-    /// The open menu's tree, navigation path, and deferred bookkeeping.
+    /// The open menu's tree, navigation path, preview, accessories, dismiss revision, and deferred
+    /// bookkeeping.
     pub session: MenuSession,
     /// Laid-out rows of the currently visible panel.
     pub rows: Vec<SkiaMenuRow>,
@@ -37,8 +43,18 @@ pub struct ContextMenuPopupState {
     pub view_w: f32,
     /// Viewport height used for clamping on submenu transitions.
     pub view_h: f32,
+    /// Viewport-clamped lifted preview surface, when `spec.preview` has a `custom_node_id`.
+    pub preview: Option<PlacedPreview>,
+    /// Viewport-clamped companion [`nativeview_context_menu::MenuAccessory`] overlays.
+    pub accessories: Vec<PlacedAccessory>,
     /// Side-by-side desktop cascading submenu panel opened on pointer hover.
     pub cascade: Option<CascadePanel>,
+    /// Original open anchor X preserved across submenu/deferred relayouts.
+    anchor_x: f32,
+    /// Original open anchor Y preserved across submenu/deferred relayouts.
+    anchor_y: f32,
+    /// Reading direction of the trigger, and whether a finger opened the menu.
+    metrics: PanelMetrics,
     /// Last pointer position on the parent panel for safe-polygon hover corridor checks.
     last_pointer: Option<Point>,
 }
@@ -58,6 +74,7 @@ impl ContextMenuPopupState {
         events: &mut EventBatchBuf,
     ) -> Option<Self> {
         let session = MenuSession::open(store, node, surface, timestamp, events)?;
+        let metrics = PanelMetrics { touch: false, is_rtl: is_node_rtl(store, node) };
         let mut st = Self {
             session,
             rows: Vec::new(),
@@ -68,12 +85,34 @@ impl ContextMenuPopupState {
             height: 0.0,
             view_w,
             view_h,
+            preview: None,
+            accessories: Vec::new(),
             cascade: None,
+            anchor_x: x,
+            anchor_y: y,
+            metrics,
             last_pointer: None,
         };
-        st.rebuild_layout();
+        st.rebuild_layout_with_store(Some(store));
         st.active_row = st.rows.iter().position(|r| r.kind.is_interactive());
         Some(st)
+    }
+
+    /// The same menu for the finger that opened it: rows are touch targets, and none is
+    /// highlighted before the finger is on it.
+    #[must_use]
+    pub fn for_touch(mut self, store: &NodeStore) -> Self {
+        self.metrics.touch = true;
+        self.rebuild_layout_with_store(Some(store));
+        self.active_row = None;
+        self
+    }
+
+    /// Whether the trigger lays out right-to-left.
+    #[inline]
+    #[must_use]
+    pub(crate) const fn is_rtl(&self) -> bool {
+        self.metrics.is_rtl
     }
 
     /// Target node owning this context menu.
@@ -82,10 +121,55 @@ impl ContextMenuPopupState {
         self.session.node
     }
 
-
     /// Hit-tests `(x, y)` in surface logical px against the popup bounds and returns the row index.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<usize> {
         hit_row(&self.rows, (self.origin_x, self.origin_y, self.width, self.height), x, y)
+    }
+
+    /// Hit-tests `(x, y)` against the entire open context menu overlay stack: cascade panel,
+    /// primary menu panel, interactive [`PlacedAccessory`] overlays (skipping non-interactive
+    /// ones), and lifted [`PlacedPreview`].
+    pub fn hit_test_stack(&self, x: f32, y: f32) -> Option<ContextMenuHit> {
+        if let Some(cas) = self.cascade.as_ref()
+            && let Some(row_index) = cas.hit_test(x, y)
+        {
+            return Some(ContextMenuHit::CascadeRow {
+                submenu_id: cas.submenu_id,
+                row_index,
+            });
+        }
+        if let Some(idx) = self.hit_test(x, y) {
+            return Some(ContextMenuHit::MenuRow(idx));
+        }
+        for acc in self.accessories.iter().rev() {
+            if let Some(target_node) = acc.hit_target(x, y) {
+                return Some(ContextMenuHit::Accessory {
+                    accessory_node: acc.node_id,
+                    target_node,
+                });
+            }
+        }
+        if let Some(pv) = self.preview
+            && pv.contains(x, y)
+        {
+            return Some(ContextMenuHit::Preview(pv.node_id));
+        }
+        None
+    }
+
+    /// What releasing a held pointer at `(x, y)` would activate: an accessory control's node, or
+    /// a row of the menu (its token is only compared, `(x, y)` resolves the row again).
+    pub fn scrub_target(&self, x: f32, y: f32) -> Option<ScrubTarget> {
+        let row = |rows: &[SkiaMenuRow], i: usize, panel: u32| {
+            let token = NonZeroU32::new(i as u32 + 1)?.saturating_add(panel);
+            rows[i].kind.is_interactive().then_some(ScrubTarget::Host(token))
+        };
+        match self.hit_test_stack(x, y)? {
+            ContextMenuHit::MenuRow(i) => row(&self.rows, i, 0),
+            ContextMenuHit::CascadeRow { row_index, .. } => row(&self.cascade.as_ref()?.rows, row_index, 1 << 16),
+            ContextMenuHit::Accessory { target_node, .. } => Some(ScrubTarget::Node(target_node)),
+            ContextMenuHit::Preview(_) => None,
+        }
     }
 
     /// Updates hovered row from pointer coordinates with safe-polygon corridor protection for
@@ -132,16 +216,22 @@ impl ContextMenuPopupState {
             if self.cascade.as_ref().is_none_or(|c| c.submenu_id != id) {
                 let mut sub_path = self.session.submenu_path.clone();
                 sub_path.push(id);
-                let kids = active_level(&self.session.items, &sub_path);
+                let (kids, elem_size) = active_level_with_size(
+                    &self.session.items,
+                    self.session.preferred_element_size,
+                    &sub_path,
+                );
                 let trigger_y = self.origin_y + self.rows[idx].y;
                 self.cascade = Some(CascadePanel::build(
                     id,
                     kids,
+                    elem_size,
                     self.origin_x,
                     self.width,
                     trigger_y,
                     self.view_w,
                     self.view_h,
+                    self.metrics,
                 ));
                 changed = true;
             }
@@ -153,6 +243,13 @@ impl ContextMenuPopupState {
     }
 
     /// Handles a pointer click at `(x, y)`. Returns `false` when the menu should close.
+    ///
+    /// - Hits inside an interactive [`PlacedAccessory`] dispatch `InteractionEvent::Press` to the
+    ///   accessory's target `NodeId` and keep the menu open (until `dismiss_revision` bumps or
+    ///   the user dismisses).
+    /// - Hits inside [`PlacedPreview`] emit `ContextMenuEvent::PreviewCommit`, `WillClose`, and
+    ///   `DidClose`, then close.
+    /// - Hits outside the interactive stack (including non-interactive accessories) light-dismiss.
     pub fn handle_pointer_down(
         &mut self,
         x: f32,
@@ -161,25 +258,48 @@ impl ContextMenuPopupState {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) -> bool {
-        if let Some((cas_sub_id, row)) = self.cascade.as_ref().and_then(|cas| {
-            let cidx = cas.hit_test(x, y)?;
-            Some((cas.submenu_id, cas.rows.get(cidx)?.clone()))
-        }) {
-            self.cascade = None;
-            self.last_pointer = None;
-            if matches!(row.kind, MenuRowKind::Submenu { .. }) {
-                self.session.submenu_path.push(cas_sub_id);
+        match self.hit_test_stack(x, y) {
+            Some(ContextMenuHit::CascadeRow {
+                submenu_id: cas_sub_id,
+                row_index: cidx,
+            }) => {
+                let Some(row) = self.cascade.as_ref().and_then(|c| c.rows.get(cidx).cloned()) else {
+                    return true;
+                };
+                self.cascade = None;
+                self.last_pointer = None;
+                if matches!(row.kind, MenuRowKind::Submenu { .. }) {
+                    self.session.submenu_path.push(cas_sub_id);
+                }
+                self.activate_row_kind(row.kind, surface, timestamp, events)
             }
-            return self.activate_row_kind(row.kind, surface, timestamp, events);
+            Some(ContextMenuHit::MenuRow(idx)) => {
+                self.cascade = None;
+                self.last_pointer = None;
+                self.activate_row(idx, surface, timestamp, events)
+            }
+            Some(ContextMenuHit::Accessory { target_node, .. }) => {
+                self.cascade = None;
+                self.last_pointer = None;
+                events.push_press(surface, target_node, timestamp, x, y);
+                true
+            }
+            Some(ContextMenuHit::Preview(_)) => {
+                self.cascade = None;
+                self.last_pointer = None;
+                events.push_context_menu_preview_commit(surface, self.session.node, timestamp);
+                events.push_context_menu_will_close(surface, self.session.node, timestamp);
+                events.push_context_menu_did_close(surface, self.session.node, timestamp);
+                false
+            }
+            None => {
+                self.cascade = None;
+                self.last_pointer = None;
+                events.push_context_menu_will_close(surface, self.session.node, timestamp);
+                events.push_context_menu_did_close(surface, self.session.node, timestamp);
+                false
+            }
         }
-        self.cascade = None;
-        self.last_pointer = None;
-        let Some(idx) = self.hit_test(x, y) else {
-            events.push_context_menu_will_close(surface, self.session.node, timestamp);
-            events.push_context_menu_did_close(surface, self.session.node, timestamp);
-            return false;
-        };
-        self.activate_row(idx, surface, timestamp, events)
     }
 
     /// Handles a W3C key name. Returns `false` when the menu should close.
@@ -215,20 +335,51 @@ impl ContextMenuPopupState {
                 true
             }
             "ArrowRight" => {
-                if let Some(idx) = self.active_row
-                    && let Some(SkiaMenuRow {
-                        kind: MenuRowKind::Submenu { id, .. },
-                        ..
-                    }) = self.rows.get(idx)
-                {
-                    let sub_id = *id;
-                    self.session.submenu_path.push(sub_id);
-                    self.relayout();
-                    self.active_row = self.rows.iter().position(|r| r.kind.is_interactive());
+                if let Some(idx) = self.active_row {
+                    match self.rows.get(idx).map(|r| &r.kind) {
+                        Some(MenuRowKind::Submenu { id, .. }) => {
+                            let sub_id = *id;
+                            self.session.submenu_path.push(sub_id);
+                            self.relayout();
+                            self.active_row = self.rows.iter().position(|r| r.kind.is_interactive());
+                        }
+                        Some(MenuRowKind::Action {
+                            element_size: sz @ (MenuElementSize::Small | MenuElementSize::Medium),
+                            ..
+                        }) => {
+                            let target_sz = *sz;
+                            if let Some(next) = ((idx + 1)..self.rows.len()).find(|&i| {
+                                matches!(self.rows[i].kind, MenuRowKind::Action { element_size, .. } if element_size == target_sz)
+                                    && self.rows[i].kind.is_interactive()
+                            }) && self.rows[idx + 1..=next].iter().all(|r| {
+                                matches!(r.kind, MenuRowKind::Action { element_size, .. } if element_size == target_sz)
+                            }) {
+                                self.active_row = Some(next);
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 true
             }
             "ArrowLeft" => {
+                if let Some(idx) = self.active_row
+                    && let Some(MenuRowKind::Action {
+                        element_size: sz @ (MenuElementSize::Small | MenuElementSize::Medium),
+                        ..
+                    }) = self.rows.get(idx).map(|r| &r.kind)
+                {
+                    let target_sz = *sz;
+                    if let Some(prev) = (0..idx).rev().find(|&i| {
+                        matches!(self.rows[i].kind, MenuRowKind::Action { element_size, .. } if element_size == target_sz)
+                            && self.rows[i].kind.is_interactive()
+                    }) && self.rows[prev..idx].iter().all(|r| {
+                        matches!(r.kind, MenuRowKind::Action { element_size, .. } if element_size == target_sz)
+                    }) {
+                        self.active_row = Some(prev);
+                        return true;
+                    }
+                }
                 self.pop_submenu();
                 true
             }
@@ -280,7 +431,7 @@ impl ContextMenuPopupState {
                 self.active_row = self.rows.iter().position(|r| r.kind.is_interactive());
                 true
             }
-            MenuRowKind::Back => {
+            MenuRowKind::Back { .. } => {
                 self.pop_submenu();
                 true
             }
@@ -332,31 +483,60 @@ impl ContextMenuPopupState {
 
     /// Closes the cascade panel and lays the visible level out again.
     fn relayout(&mut self) {
-        self.cascade = None;
-        self.last_pointer = None;
-        self.rebuild_layout();
+        self.relayout_with_store(None);
     }
 
-    fn rebuild_layout(&mut self) {
+    fn relayout_with_store(&mut self, store: Option<&NodeStore>) {
+        self.cascade = None;
+        self.last_pointer = None;
+        self.rebuild_layout_with_store(store);
+    }
+
+    fn rebuild_layout_with_store(&mut self, store: Option<&NodeStore>) {
         let mut kinds = Vec::new();
         self.session.level_rows(&mut kinds);
-        let titled = self.session.submenu_path.is_empty() && !self.session.title.is_empty();
-        let laid = layout_rows(kinds, menu_padding_y(), titled, 16);
+        let laid = layout_rows(kinds, 16, self.metrics);
         self.rows = laid.rows;
-        let item_h = menu_item_height();
-        let est_w = (laid.max_chars as f32) * 8.2 + menu_padding_x() * 2.0 + 36.0;
-        self.width = est_w.clamp(menu_min_width(), menu_max_width());
+        let item_h = self.metrics.item_height();
+        self.width = laid.width;
         self.height = (laid.bottom + menu_padding_y()).max(item_h);
-        let (cx, cy) = clamp_menu_origin(
-            self.origin_x,
-            self.origin_y,
-            self.width,
-            self.height,
-            self.view_w,
-            self.view_h,
+
+        let custom_preview = self
+            .session
+            .preview
+            .and_then(|pv| pv.custom_node_id.or(pv.target_node_id).map(|nid| (nid, pv)));
+        if custom_preview.is_none() && self.session.accessories.is_empty() {
+            let (cx, cy) = clamp_menu_origin(
+                self.anchor_x,
+                self.anchor_y,
+                self.width,
+                self.height,
+                self.view_w,
+                self.view_h,
+            );
+            self.origin_x = cx;
+            self.origin_y = cy;
+            self.preview = None;
+            self.accessories.clear();
+            return;
+        }
+
+        let prev_accs = std::mem::take(&mut self.accessories);
+        let (ox, oy, pv, accs) = place_stack_extras(
+            store,
+            custom_preview,
+            &self.session.accessories,
+            self.preview,
+            &prev_accs,
+            (self.anchor_x, self.anchor_y),
+            (self.width, self.height),
+            (self.view_w, self.view_h),
+            self.metrics.is_rtl,
         );
-        self.origin_x = cx;
-        self.origin_y = cy;
+        self.origin_x = ox;
+        self.origin_y = oy;
+        self.preview = pv;
+        self.accessories = accs;
     }
 }
 
@@ -366,13 +546,14 @@ impl MenuPopup for ContextMenuPopupState {
         &mut self.session
     }
 
-    /// Re-reads `ContextMenuSpec` + `ContextMenuDeferred` from `store` so live deferred items
-    /// replace placeholders immediately while the menu stays open.
+    /// Re-reads `ContextMenuSpec`, `ContextMenuDeferred`, and `dismiss_revision` from `store` so
+    /// live deferred items replace placeholders and programmatic dismissal closes the popup.
     fn sync_from_store(&mut self, store: &NodeStore) -> bool {
         if !self.session.sync_from_store(store) {
             return false;
         }
-        self.relayout();
+        self.metrics.is_rtl = is_node_rtl(store, self.session.node);
+        self.relayout_with_store(Some(store));
         if self
             .active_row
             .is_none_or(|i| i >= self.rows.len() || !self.rows[i].kind.is_interactive())

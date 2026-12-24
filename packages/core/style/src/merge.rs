@@ -5,15 +5,17 @@ use std::sync::Arc;
 use nativeview_tables::layout_ext::LayoutExt;
 
 use crate::mask::{
-    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
+    E_ASPECT_RATIO, E_CALC_EXPRS, E_COL_GAP, E_COL_GAP_CALC, E_CONTAINER_TYPE, E_DIRECTION,
+    E_DISPLAY, E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT,
     E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY,
-    E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS,
-    L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM,
-    L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH,
-    L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_WIDTH, OV_X, OV_Y, S_BG,
-    S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNER_CURVE, S_FONT_SIZE,
-    S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
+    E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, E_ROW_GAP_CALC,
+    L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT,
+    L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH,
+    L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_WIDTH,
+    OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH,
+    S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY,
+    S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
     S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::paint::corner_kind_for_curve;
@@ -27,7 +29,9 @@ impl TypedStyle {
             || self.flex_wrap.is_some()
             || (self.layout_ext_mask.bits() & E_LAYOUT_TABLE_BITS) != 0
             || self.extra.as_deref().is_some_and(|e| {
-                e.scroll_snap_align.is_some() || e.scroll_snap_stop.is_some()
+                e.scroll_snap_align.is_some()
+                    || e.scroll_snap_stop.is_some()
+                    || e.calc_exprs.is_some()
             })
     }
 
@@ -40,6 +44,7 @@ impl TypedStyle {
                     || e.background_fill.is_some()
                     || e.clip_path.is_some()
                     || e.border_shape.is_some()
+                    || e.box_borders.is_some()
                     || e.filter.is_some()
                     || e.backdrop_filter.is_some()
             })
@@ -105,6 +110,28 @@ impl TypedStyle {
             if lm & L_MAR_BOTTOM != 0 { self.layout.margin.bottom = l.margin.bottom; }
             if lm & L_MAR_LEFT != 0 { self.layout.margin.left = l.margin.left; }
             self.layout_mask |= lm;
+            if (self.layout_ext_mask.bits() & (E_CALC_EXPRS | E_ROW_GAP_CALC | E_COL_GAP_CALC)) != 0
+            {
+                use nativeview_tables::tables::calc_field;
+                let other_ct = other.extra.as_deref().and_then(|e| e.calc_exprs.as_ref());
+                let clear_if_scalar = |s: &mut Self, bit: u32, slot: u16| {
+                    if (lm & bit) != 0 && other_ct.is_none_or(|ct| ct.get(slot).is_none()) {
+                        s.clear_calc_slot(slot);
+                    }
+                };
+                if (lm & L_GAP) != 0 {
+                    clear_if_scalar(self, L_GAP, calc_field::ROW_GAP);
+                    clear_if_scalar(self, L_GAP, calc_field::COLUMN_GAP);
+                }
+                clear_if_scalar(self, L_PAD_TOP, calc_field::PADDING_TOP);
+                clear_if_scalar(self, L_PAD_RIGHT, calc_field::PADDING_RIGHT);
+                clear_if_scalar(self, L_PAD_BOTTOM, calc_field::PADDING_BOTTOM);
+                clear_if_scalar(self, L_PAD_LEFT, calc_field::PADDING_LEFT);
+                clear_if_scalar(self, L_MAR_TOP, calc_field::MARGIN_TOP);
+                clear_if_scalar(self, L_MAR_RIGHT, calc_field::MARGIN_RIGHT);
+                clear_if_scalar(self, L_MAR_BOTTOM, calc_field::MARGIN_BOTTOM);
+                clear_if_scalar(self, L_MAR_LEFT, calc_field::MARGIN_LEFT);
+            }
         }
 
         let sm = other.style_mask.bits();
@@ -117,10 +144,39 @@ impl TypedStyle {
             if sm & S_BORDER_COLOR != 0 {
                 self.style.border_color = s.border_color;
                 self.semantic_colors.border_color = other.semantic_colors.border_color;
+                if self.extra.as_deref().is_some_and(|e| e.box_borders.is_some())
+                    && let Some(ref mut bb) = self.extra_mut().box_borders
+                {
+                    bb.clear_side_colors();
+                }
             }
-            if sm & S_BORDER_WIDTH != 0 { self.style.border_width = s.border_width; }
+            if sm & S_BORDER_WIDTH != 0 {
+                self.style.border_width = s.border_width;
+                if self.extra.as_deref().is_some_and(|e| e.box_borders.is_some())
+                    && let Some(ref mut bb) = self.extra_mut().box_borders
+                {
+                    bb.clear_side_widths();
+                }
+            }
+            if sm & S_BORDER_STYLE != 0 {
+                self.style.border_style = s.border_style;
+                if self.extra.as_deref().is_some_and(|e| e.box_borders.is_some())
+                    && let Some(ref mut bb) = self.extra_mut().box_borders
+                {
+                    bb.clear_side_styles();
+                }
+            }
             if sm & S_BORDER_RADIUS != 0 { self.style.border_radius = s.border_radius; }
-            if sm & S_CORNER_CURVE != 0 { self.style.corner_curve = s.corner_curve; }
+            if sm & S_CORNER_CURVE != 0 {
+                self.style.corner_curve = s.corner_curve;
+                if sm & S_CORNER_SHAPE == 0 {
+                    self.style.corner_shape = nativeview_tables::tables::CornerShapeKind::Round;
+                    self.style_mask |= S_CORNER_SHAPE;
+                }
+            }
+            if sm & S_CORNER_SHAPE != 0 { self.style.corner_shape = s.corner_shape; }
+            if sm & S_OUTLINE_STYLE != 0 { self.style.outline_style = s.outline_style; }
+            if sm & S_CORNERS_LOGICAL != 0 { self.style.corners_logical = s.corners_logical; }
             if sm & S_COLOR_SCHEME != 0 { self.style.color_scheme = s.color_scheme; }
             if sm & S_OUTLINE_COLOR != 0 {
                 self.style.outline_color = s.outline_color;
@@ -197,8 +253,9 @@ impl TypedStyle {
         other_ex: &crate::TypedStyleExtra,
         eff_dir: Option<nativeview_tables::layout_ext::LayoutDirection>,
     ) {
+        let other_em = other.layout_ext_mask.bits();
         if let Some(ref other_ext) = other_ex.layout_ext {
-            let em = other.layout_ext_mask.bits();
+            let em = other_em & !(E_CALC_EXPRS | E_ROW_GAP_CALC | E_COL_GAP_CALC);
             if em != 0 {
                 if em & E_PAD_INLINE_ANY != 0 {
                     self.prepare_inline_padding(
@@ -210,9 +267,33 @@ impl TypedStyle {
                 }
                 apply_layout_ext_merge(self.ext_mut(), other_ext, em);
                 self.layout_ext_mask |= em;
+                use nativeview_tables::tables::calc_field;
+                if em & E_ROW_GAP != 0 { self.clear_calc_slot(calc_field::ROW_GAP); }
+                if em & E_COL_GAP != 0 { self.clear_calc_slot(calc_field::COLUMN_GAP); }
+                if em & E_PAD_INLINE_START != 0 { self.clear_calc_slot(calc_field::PADDING_LEFT); }
+                if em & E_PAD_INLINE_END != 0 { self.clear_calc_slot(calc_field::PADDING_RIGHT); }
+                if em & E_MAR_INLINE_START != 0 { self.clear_calc_slot(calc_field::MARGIN_LEFT); }
+                if em & E_MAR_INLINE_END != 0 { self.clear_calc_slot(calc_field::MARGIN_RIGHT); }
             }
         }
+        if other_em & E_ROW_GAP_CALC != 0 {
+            self.layout_ext_mask &= !E_ROW_GAP;
+            self.layout_ext_mask |= E_ROW_GAP_CALC;
+        }
+        if other_em & E_COL_GAP_CALC != 0 {
+            self.layout_ext_mask &= !E_COL_GAP;
+            self.layout_ext_mask |= E_COL_GAP_CALC;
+        }
+        if other_ex.calc_exprs.is_some() {
+            self.layout_ext_mask |= E_CALC_EXPRS;
+        }
         let dst = self.extra_mut();
+        if let Some(ref v) = other_ex.calc_exprs {
+            dst.calc_exprs = Some(match dst.calc_exprs.as_ref() {
+                Some(existing) => existing.merged_with(v),
+                None => v.clone(),
+            });
+        }
         if let Some(ref v) = other_ex.font_family { dst.font_family = Some(v.clone()); }
         if let Some(ref v) = other_ex.font_variations { dst.font_variations = Some(v.clone()); }
         if let Some(ref v) = other_ex.box_shadows { dst.box_shadows = Some(Arc::clone(v)); }
@@ -246,6 +327,19 @@ impl TypedStyle {
             }
             (_, None) => {}
         }
+        if let Some(ob) = other_ex.box_borders {
+            let is_rtl = matches!(
+                eff_dir,
+                Some(nativeview_tables::layout_ext::LayoutDirection::Rtl)
+            );
+            dst.box_borders = Some(match dst.box_borders {
+                Some(mut prev) => {
+                    prev.merge_from(&ob, is_rtl);
+                    prev
+                }
+                None => ob,
+            });
+        }
         if let Some(v) = other_ex.show_on { dst.show_on = Some(v); }
         if let Some(ref v) = other_ex.container_name { dst.container_name = Some(v.clone()); }
         if let Some(ref oa) = other_ex.anchor {
@@ -263,10 +357,32 @@ impl TypedStyle {
         if let Some(v) = other_ex.touch_action { dst.touch_action = Some(v); }
         if let Some(v) = other_ex.hit_outset { dst.hit_outset = Some(v); }
         if let Some(v) = other_ex.is_group { dst.is_group = Some(v); }
+        if let Some(v) = other_ex.is_peer { dst.is_peer = Some(v); }
         if let Some(v) = other_ex.isolation { dst.isolation = Some(v); }
-        merge_arc_rules(&mut dst.responsive, &other_ex.responsive);
-        merge_arc_rules(&mut dst.container_rules, &other_ex.container_rules);
-        merge_arc_rules(&mut dst.state_rules, &other_ex.state_rules);
+        if let Some(v) = other_ex.mix_blend_mode { dst.mix_blend_mode = Some(v); }
+        if let Some(ref v) = other_ex.mask_image { dst.mask_image = Some(v.clone()); }
+        if let Some(ref om) = other_ex.selector_meta {
+            match &mut dst.selector_meta {
+                None => dst.selector_meta = Some(Arc::clone(om)),
+                Some(dm) => {
+                    let dm = Arc::make_mut(dm);
+                    if let Some(ref g) = om.group_name { dm.group_name = Some(Arc::clone(g)); }
+                    if let Some(ref p) = om.peer_name { dm.peer_name = Some(Arc::clone(p)); }
+                    for attr in &om.data_attrs {
+                        if let Some(slot) = dm.data_attrs.iter_mut().find(|a| a.key.as_ref() == attr.key.as_ref()) {
+                            *slot = attr.clone();
+                        } else {
+                            dm.data_attrs.push(attr.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let is_rtl = matches!(
+            eff_dir,
+            Some(nativeview_tables::layout_ext::LayoutDirection::Rtl)
+        );
+        merge_style_rules(&mut dst.style_rules, &other_ex.style_rules, is_rtl);
         if other_ex.rules_hook.0.is_some() {
             dst.rules_hook = other_ex.rules_hook;
         }
@@ -291,7 +407,11 @@ impl TypedStyle {
 }
 
 #[inline]
-fn merge_arc_rules<T: Clone>(dst: &mut Option<Arc<Vec<T>>>, src: &Option<Arc<Vec<T>>>) {
+fn merge_style_rules(
+    dst: &mut Option<Arc<Vec<crate::pending_patch::PendingRule>>>,
+    src: &Option<Arc<Vec<crate::pending_patch::PendingRule>>>,
+    is_rtl: bool,
+) {
     let Some(src_arc) = src else {
         return;
     };
@@ -300,7 +420,10 @@ fn merge_arc_rules<T: Clone>(dst: &mut Option<Arc<Vec<T>>>, src: &Option<Arc<Vec
     }
     match dst {
         Some(dst_arc) => {
-            Arc::make_mut(dst_arc).extend(src_arc.iter().cloned());
+            let rules = Arc::make_mut(dst_arc);
+            for rule in src_arc.iter() {
+                crate::pending_patch::push_coalesced_rule(rules, rule.clone(), is_rtl);
+            }
         }
         None => {
             *dst = Some(Arc::clone(src_arc));
@@ -324,12 +447,117 @@ fn apply_layout_ext_merge(dst: &mut LayoutExt, src: &LayoutExt, mask: u32) {
     if mask & E_MAR_INLINE_START != 0 { dst.margin_inline.start = src.margin_inline.start; }
     if mask & E_MAR_INLINE_END != 0 { dst.margin_inline.end = src.margin_inline.end; }
     if let Some(ref g) = src.grid {
-        if mask & E_GRID_COLS != 0 { dst.grid_mut().template_columns = g.template_columns.clone(); }
-        if mask & E_GRID_ROWS != 0 { dst.grid_mut().template_rows = g.template_rows.clone(); }
+        if mask & E_GRID_COLS != 0 {
+            let dg = dst.grid_mut();
+            dg.template_columns = g.template_columns.clone();
+            dg.template_columns_subgrid = g.template_columns_subgrid;
+        }
+        if mask & E_GRID_ROWS != 0 {
+            let dg = dst.grid_mut();
+            dg.template_rows = g.template_rows.clone();
+            dg.template_rows_subgrid = g.template_rows_subgrid;
+        }
+        if mask & E_GRID_AUTO_COLS != 0 {
+            dst.grid_mut().auto_columns = g.auto_columns.clone();
+        }
+        if mask & E_GRID_AUTO_ROWS != 0 {
+            dst.grid_mut().auto_rows = g.auto_rows.clone();
+        }
+        if mask & E_GRID_AUTO_FLOW != 0 {
+            dst.grid_mut().auto_flow = g.auto_flow;
+        }
         if mask & E_COL_GAP != 0 { dst.grid_mut().column_gap = g.column_gap; }
         if mask & E_ROW_GAP != 0 { dst.grid_mut().row_gap = g.row_gap; }
     }
     if mask & E_GRID_COL_ITEM != 0 { dst.grid_item.column = src.grid_item.column; }
     if mask & E_GRID_ROW_ITEM != 0 { dst.grid_item.row = src.grid_item.row; }
     if mask & E_CONTAINER_TYPE != 0 { dst.container_type = src.container_type; }
+}
+
+#[cfg(test)]
+mod style_rule_coalescing_tests {
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::SemanticColorSlot;
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::RulePredicate;
+    use nativeview_tables::tables::{Typography, Visual};
+    use nativeview_tables::StylePatchExt;
+
+    use crate::TypedStyle;
+
+    #[test]
+    fn merge_coalesces_same_predicate_rules_last_writer_wins_and_preserves_other_props() {
+        let accent = ColorRgba::rgb(99, 102, 241);
+        let subtle = ColorRgba::rgba(15, 23, 42, 16);
+        let ink = ColorRgba::rgb(255, 255, 255);
+        let focus = ColorRgba::rgb(59, 130, 246);
+
+        let base = TypedStyle::new()
+            .on_hover_with(|p| p.bg(accent).color(ink))
+            .on_focus_visible_with(|p| p.ring(2.0, accent).ring_offset(2.0));
+        let overlay = TypedStyle::new()
+            .on_hover_with(|p| p.bg(subtle))
+            .on_focus_visible_with(|p| p.ring_none().outline(2.0, focus).outline_offset(-2.0));
+
+        let merged = base.merged(&overlay);
+        let rules = merged.style_rules();
+        assert_eq!(rules.len(), 2, "expected 1 HOVER + 1 FOCUS_VISIBLE rule, got {rules:?}");
+
+        let hover = rules
+            .iter()
+            .find(|r| r.predicate == RulePredicate::state(InteractionState::HOVER))
+            .expect("coalesced hover rule");
+        assert_eq!(
+            hover.patch.patch.get_prop(Visual::BACKGROUND).map(ColorRgba::from),
+            Some(subtle),
+            "later hover bg must overwrite earlier hover bg"
+        );
+        assert_eq!(
+            hover.patch.patch.get_prop(Typography::COLOR).map(ColorRgba::from),
+            Some(ink),
+            "non-overlapping hover text color from earlier rule must be preserved"
+        );
+
+        let fv = rules
+            .iter()
+            .find(|r| r.predicate == RulePredicate::state(InteractionState::FOCUS_VISIBLE))
+            .expect("coalesced focus-visible rule");
+        assert_eq!(fv.patch.box_borders.expect("ring_none").ring_width, 0.0);
+        assert_eq!(
+            fv.patch.patch.get_prop(Visual::OUTLINE_COLOR).map(ColorRgba::from),
+            Some(focus)
+        );
+    }
+
+    #[test]
+    fn chaining_and_semantic_color_override_coalesce_in_declaration_order() {
+        let subtle = ColorRgba::rgba(15, 23, 42, 16);
+        let pressed = ColorRgba::rgba(15, 23, 42, 28);
+        let ink = ColorRgba::rgb(17, 24, 39);
+
+        // Concrete hover bg overrides an earlier semantic hover:bg-accent while moving the
+        // coalesced rule to the end past an intervening predicate.
+        let s = TypedStyle::new()
+            .on_hover_with(|mut p| {
+                p.patch
+                    .set_semantic_color(Visual::BACKGROUND, SemanticColorSlot::role(1));
+                p.color(ink)
+            })
+            .on_active_with(|p| p.bg(pressed))
+            .on_hover_with(|p| p.bg(subtle));
+
+        let rules = s.style_rules();
+        assert_eq!(rules.len(), 2, "chaining same predicate twice must coalesce");
+        assert_eq!(rules[0].predicate, RulePredicate::state(InteractionState::ACTIVE));
+        assert_eq!(rules[1].predicate, RulePredicate::state(InteractionState::HOVER));
+        assert_eq!(rules[1].patch.patch.get_semantic_color(Visual::BACKGROUND), None);
+        assert_eq!(
+            rules[1].patch.patch.get_prop(Visual::BACKGROUND).map(ColorRgba::from),
+            Some(subtle)
+        );
+        assert_eq!(
+            rules[1].patch.patch.get_prop(Typography::COLOR).map(ColorRgba::from),
+            Some(ink)
+        );
+    }
 }

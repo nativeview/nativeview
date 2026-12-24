@@ -2,11 +2,11 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewCanvasApple
-import NativeViewCanvasSwiftUI
+import NativeViewCanvasWatchOS
 import NativeViewHost
 import NativeViewHostAbi
 import NativeViewShowcase
-import NativeViewSwiftUI
+import NativeViewWatchOS
 
 /// In-memory scene backing `NvSceneCanvasView` + `NvCanvasPaintComponent` with real
 /// `NvCanvasTables.Canvas` rows and `nv.res.draw_list` flat resources.

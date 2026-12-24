@@ -11,7 +11,7 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nativeview_abi::SurfaceToken;
-    use nativeview_ai::{AiBackend as _, DirectAiClient};
+    use nativeview_ai::DirectAiClient;
     use nativeview_ai_web::{web_ai, web_ai_host_ops};
 
     fn bench_web_ai(c: &mut Criterion) {

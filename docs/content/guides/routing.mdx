@@ -6,7 +6,154 @@ order: 3
 
 # Routing (`nativeview-router`)
 
-`packages/framework/router` provides type-safe stack, tab, modal, and deep-link navigation for `nativeview-view`, a compact binary **`NavPacket`** host bridge on `NvChannelBus`, and a **Web History API** adapter (`nativeview-router::web`).
+`packages/framework/router` provides type-safe stack, tab, modal, and deep-link navigation across all 6 SDK languages (`RouterClient` and `nativeview-view` bindings), a compact binary **`NavPacket`** host bridge on `NvChannelBus`, and a **Web History API** adapter (`nativeview-router::web`).
+
+## Navigation Stack Across Languages
+
+Register route patterns (`:param` and `*wildcard`), push parameterized routes, and pop back through the history stack using `RouterClient` in any of the 6 SDK languages. See the [Router module](/modules/router) and [Router Getting Started](/modules/router/getting-started) for installation, declarative guards, and retained route events.
+
+<LangTabs>
+
+```rust title="Rust (nativeview-router)"
+use nativeview_router::{define_routes, Routable, RouterState};
+
+define_routes! {
+    pub enum AppRoute {
+        #[route("/", title = "Home")]
+        Home,
+        #[route("/issues/:id", title = "Issue")]
+        Issue { id: u64 },
+    }
+}
+
+let mut router = RouterState::new(AppRoute::Home);
+let issue = AppRoute::parse_uri("/issues/42").expect("valid route");
+router.push(issue).unwrap();
+assert!(router.can_go_back());
+
+router.pop().unwrap();
+assert_eq!(router.current_route(), &AppRoute::Home);
+```
+
+```swift title="Swift (NativeViewRouterDirect)"
+import NativeViewRouterDirect
+
+let router = RouterClient()
+let handle = try router.createRouter(
+    patterns: [
+        RoutePattern(name: "home", pattern: "/", title: "Home"),
+        RoutePattern(name: "issue", pattern: "/issues/:id", title: "Issue"),
+    ],
+    initialUri: "/"
+)
+
+let issue = try router.push(router: handle, uri: "/issues/42")
+precondition(issue.patternName == "issue" && issue.canGoBack)
+
+let back = try router.pop(handle)
+precondition(back.uri == "/")
+```
+
+```kotlin title="Kotlin (io.github.nativeview.hybrid.RouterClient)"
+import io.github.nativeview.hybrid.RoutePattern
+import io.github.nativeview.hybrid.RouterClient
+
+RouterClient().use { router ->
+    router.createRouter(
+        listOf(
+            RoutePattern("home", "/", "Home"),
+            RoutePattern("issue", "/issues/:id", "Issue"),
+        ),
+        "/",
+    ).use { handle ->
+        val issue = router.push(handle, "/issues/42")
+        check(issue.patternName == "issue" && issue.canGoBack)
+
+        val back = router.pop(handle)
+        check(back.uri == "/")
+    }
+}
+```
+
+```dart title="Dart (package:nativeview_router_dart/ffi.dart)"
+import 'package:nativeview_router_dart/ffi.dart';
+
+final router = RouterClient();
+final handle = router.createRouter(
+  const <RoutePattern>[
+    RoutePattern(name: 'home', pattern: '/', title: 'Home'),
+    RoutePattern(name: 'issue', pattern: '/issues/:id', title: 'Issue'),
+  ],
+  '/',
+);
+try {
+  final issue = router.push(handle, '/issues/42');
+  if (issue.patternName != 'issue' || !issue.canGoBack) {
+    throw StateError('expected issue route');
+  }
+
+  final back = router.pop(handle);
+  if (back.uri != '/') {
+    throw StateError('expected root route');
+  }
+} finally {
+  handle.close();
+}
+```
+
+```cpp title="C++20 (<nv/router/RouterHybridSpec.generated.hpp>)"
+#include <nv/router/RouterHybridSpec.generated.hpp>
+
+nv::hybrid::RouterClient router;
+auto handle = router
+                  .create_router(
+                      {
+                          {"home", "/", "Home"},
+                          {"issue", "/issues/:id", "Issue"},
+                      },
+                      "/")
+                  .value();
+
+auto issue = router.push(handle, "/issues/42").value();
+if (issue.patternName != "issue" || !issue.canGoBack) {
+  return 1;
+}
+
+auto back = router.pop(handle).value();
+if (back.uri != "/") {
+  return 1;
+}
+```
+
+```typescript title="TypeScript (@nativeview/router)"
+import { RouterClient } from '@nativeview/router';
+
+const router = new RouterClient();
+const handle = router.createRouter(
+  [
+    { name: 'home', pattern: '/', title: 'Home' },
+    { name: 'issue', pattern: '/issues/:id', title: 'Issue' },
+  ],
+  '/',
+);
+try {
+  const issue = router.push(handle, '/issues/42');
+  if (issue.patternName !== 'issue' || !issue.canGoBack) {
+    throw new Error('expected issue route');
+  }
+
+  const back = router.pop(handle);
+  if (back.uri !== '/') {
+    throw new Error('expected root route');
+  }
+} finally {
+  handle.close();
+}
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
 
 ## Defining Routes With `define_routes!`
 
@@ -39,12 +186,16 @@ assert_eq!(route.to_path(), "/issues/42?tab=activity");
 
 `define_routes!` derives `Debug`, `Clone`, `PartialEq`, and `Eq` on the generated enum, so do not add your own `#[derive(...)]` for those traits. Path parameters parse through `FromStr`: `parse_uri("/issues/abc")` returns `None` because `abc` is not a `u64`.
 
+</LangOnly>
+
 ## Stack, Tabs, Modals & Navigation Guards
 
 - **`RouterState<R>`** — Manages the primary back/forward history stack (`push`, `replace`, `pop`, `go_forward`, `reset`), an independent modal presentation stack (`present_modal`, `dismiss_modal`), and emits typed `NavigationTransition<R>` deltas.
 - **`TabRouterState<R>`** — Coordinates multiple persistent tabs (`TabSpec`), preserving an independent navigation stack per tab (`switch_tab`, `active_tab_index`).
 - **`GuardChain<R>` & `NavigationGuard`** — Intercepts every transition before mutation with `GuardDecision::Allow`, `GuardDecision::Redirect(target)` (loop-protected by `DEFAULT_MAX_REDIRECT_HOPS`), or `GuardDecision::Deny(reason)`.
 - **`DeepLinkConfig`** — Matches custom URL schemes (`myapp://issue/42`), universal/app links (`https://app.example.com/issues/42`), and bare web paths (`/issues/42`), normalizes base paths, and reports the matched `DeepLinkOrigin` (`CustomScheme`, `UniversalLink`, `WebPath`).
+
+<LangOnly lang="rust">
 
 ### View Bindings
 
@@ -69,7 +220,11 @@ RouterProvider::new(AppRoute::Home, |route: &AppRoute| match route {
 )
 ```
 
+</LangOnly>
+
 ### Deep Links & Notification Taps
+
+<LangOnly lang="rust">
 
 `.with_deep_links(config)` on `RouterProvider` or `Tabs` routes inbound links matched by `config`: URLs the OS opened the app with (`nativeview-linking`) and taps on notifications whose `url` matches (`nativeview-notifications`). Links queued before the router mounted (cold launch) or while the host was unbound route once on mount/rebind; later links route as they arrive. Hosts without the linking or notifications service are ignored.
 
@@ -90,6 +245,14 @@ RouterProvider::new(AppRoute::Home, render)
 
 A notification shown with `NotificationRequest::new("msg-7", "New message").url("myapp://app/issues/42")` opens `AppRoute::IssueDetail { id: 42 }` when tapped. Dismissals, notifications without a `url`, and URLs `config` rejects never navigate. The router consumes the notifications event queue (`poll_events()`); call `.notification_deep_links(false)` if your app polls it itself.
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript apps, pass inbound URLs from the [Linking module](/modules/linking) or notification tap payloads directly to `RouterClient` with `applyDeepLink` (`apply_deep_link` in C++) using a `DeepLinkConfig`, or extract normalized paths with `extractDeepLink` (`extract_deep_link` in C++) and navigate via `push`. See the [Router module](/modules/router) and [Linking module](/modules/linking) for client setup and examples.
+
+</LangOnly>
+
 ## Route retention
 
 `RouterProvider::retention(RetentionPolicy)` controls whether routes you navigate away from stay mounted (`KeepStack`, `KeepTabs`, `KeepAlive(RetainPolicy)`) or dispose immediately (`Unmount`). Retained routes share `nativeview-view`'s `RetainSet` and `RetainPolicy`: inactive routes suspend their reactive scopes, hide their wrapper nodes (`display: none` or `visibility: hidden` + `aria-hidden`), trim under OS memory pressure, and save `StateSlab` snapshots on eviction. Override retention per route via `Routable::keep_alive(&self) -> KeepAlive`.
@@ -104,6 +267,8 @@ Wrap matching elements on source and destination routes in `Hero::new(tag, child
 
 To force the cross-platform spring FLIP flight on every platform, call `.cross_platform()` (or `.transition_mode(HeroTransitionMode::CrossPlatform)`). Outside `Outlet` (for example in a custom modal or overlay), mark the zooming destination container explicitly with `Hero::zoom_destination(tag, child)`.
 
+<LangOnly lang="rust">
+
 ```rust title="Shared-element Hero with default native zoom and cross-platform opt-out"
 use nativeview_router::{Hero, HeroTransitionMode};
 
@@ -114,6 +279,8 @@ let card = Hero::new("photo-42", thumbnail_view);
 // Opt out to the engine's cross-platform spring FLIP flight on every host.
 let custom = Hero::new("photo-42", thumbnail_view).cross_platform();
 ```
+
+</LangOnly>
 
 ## Interactive Router Sandbox
 

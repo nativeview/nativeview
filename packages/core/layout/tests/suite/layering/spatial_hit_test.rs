@@ -451,3 +451,82 @@ fn alternating_resort_and_refresh_reuses_spatial_slot_with_zero_allocs() {
         "alternating resort_scope_in_place + refresh_single_scope_band must allocate 0 bytes, got {stats:?}"
     );
 }
+
+#[test]
+fn skew_transform_hit_test_unprojection_is_accurate_and_zero_alloc() {
+    use nativeview_tables::tables::{
+        Position, TextContent, TextDecoration, TextDecorationStyle, Transform, Typography,
+    };
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (skewed, text_parent, text_child, text_override) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(400.0))
+            .height(Length::points(300.0));
+        // 100x100 box at (100, 100), origin (0, 0), skew_x = 45 deg ->
+        // local (lx, ly) maps to surface (100 + lx + ly, 100 + ly).
+        let skewed = tx.create();
+        tx.edit::<Layout>(skewed)
+            .position(Position::Absolute)
+            .inset_left(Length::points(100.0))
+            .inset_top(Length::points(100.0))
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        tx.edit::<Transform>(skewed)
+            .origin_x(0.0)
+            .origin_y(0.0)
+            .skew_x(45.0);
+        tx.edit::<Interaction>(skewed)
+            .listeners(EventSet::one(InteractionEvent::Press));
+
+        let text_parent = tx.create();
+        tx.edit::<Layout>(text_parent)
+            .width(Length::points(200.0))
+            .height(Length::points(40.0));
+        tx.edit::<Typography>(text_parent)
+            .text_decoration(TextDecoration::UNDERLINE)
+            .text_decoration_style(TextDecorationStyle::Wavy);
+        let text_child = tx.create();
+        tx.edit::<TextContent>(text_child).text("inherited wavy");
+        let text_override = tx.create();
+        tx.edit::<Typography>(text_override)
+            .text_decoration_style(TextDecorationStyle::Dashed);
+        tx.edit::<TextContent>(text_override).text("dashed child");
+        tx.set_children(text_parent, &[text_child, text_override]);
+
+        tx.set_children(NodeId::ROOT, &[skewed, text_parent]);
+        tx.commit_into(&mut changes);
+        (skewed, text_parent, text_child, text_override)
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 });
+    let _ = scene.commit_frame(&store, &changes);
+
+    // Verify TextDecorationStyle inheritance + override in compiled paragraph runs.
+    let paras = scene.paragraphs().expect("paragraph store");
+    let child_runs = paras.paragraph_runs_slice(text_child);
+    assert_eq!(child_runs[0].text_decoration_style, TextDecorationStyle::Wavy as u8);
+    let ov_runs = paras.paragraph_runs_slice(text_override);
+    assert_eq!(ov_runs[0].text_decoration_style, TextDecorationStyle::Dashed as u8);
+    let _ = text_parent;
+
+    // Skewed box bottom-left corner (lx=10, ly=80) shifts right by +80 -> surface (190, 180)
+    // and outside untransformed box at (240, 180) (lx=60, ly=80 -> sx=240) MUST HIT!
+    assert_eq!(scene.hit_test(&store, 240.0, 180.0), Some(skewed), "sheared overhang must hit");
+    assert_eq!(scene.hit_test_painted(&store, 240.0, 180.0), Some(skewed), "painted sheared overhang must hit");
+    // Unsheared bottom-left (110, 180) maps to lx = 10 - 80 = -70 -> MUST MISS!
+    assert_ne!(scene.hit_test(&store, 110.0, 180.0), Some(skewed), "empty shear wedge must miss");
+    assert_ne!(scene.hit_test_painted(&store, 110.0, 180.0), Some(skewed), "painted empty shear wedge must miss");
+
+    // Zero-alloc steady-state hit_test guard on skewed node.
+    let (_, stats) = measure_allocs(|| {
+        for _ in 0..32 {
+            assert_eq!(black_box(scene.hit_test(&store, 240.0, 180.0)), Some(skewed));
+            assert_ne!(black_box(scene.hit_test(&store, 110.0, 180.0)), Some(skewed));
+        }
+    });
+    assert_eq!(stats.allocs, 0, "skew hit_test must allocate 0 times, got {stats:?}");
+}

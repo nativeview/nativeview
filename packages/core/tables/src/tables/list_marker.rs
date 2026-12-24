@@ -6,7 +6,7 @@
 //! and both follow the CSS Counter Styles algorithms for the predefined styles (including their
 //! out-of-range fallback to `decimal`).
 
-use nativeview_store::{NodeId, NodeStore, Rgba, StrSpan, WordEnum};
+use nativeview_store::{NodeId, NodeStore, ResourceId, Rgba, WordEnum};
 
 use super::{Accessibility, AriaRole, Display, Layout, TextContent, Typography, TypographyRef};
 
@@ -294,8 +294,8 @@ pub struct InheritedListStyle {
     pub kind: ListStyleType,
     /// Marker placement.
     pub position: ListStylePosition,
-    /// Marker template in the store's string arena (empty = default marker).
-    pub template: StrSpan,
+    /// Marker template [`nativeview_store::TextRes`] resource id (`ResourceId::NONE` = default marker).
+    pub template: ResourceId,
     /// Marker color (`None` = the text color).
     pub color: Option<Rgba>,
 }
@@ -303,7 +303,7 @@ pub struct InheritedListStyle {
 impl InheritedListStyle {
     /// Overrides every field `row` sets explicitly.
     #[inline]
-    pub fn inherit(&mut self, row: &TypographyRef<'_>) {
+    pub fn inherit(&mut self, store: &NodeStore, row: &TypographyRef<'_>) {
         if row.is_list_style_type_explicit() {
             self.kind = row.list_style_type();
         }
@@ -311,7 +311,12 @@ impl InheritedListStyle {
             self.position = row.list_style_position();
         }
         if row.is_list_marker_explicit() {
-            self.template = row.list_marker_span();
+            let id = row.list_marker();
+            self.template = if store.text_res(id).is_empty() {
+                ResourceId::NONE
+            } else {
+                id
+            };
         }
         if row.is_marker_color_explicit() {
             self.color = row.marker_color();
@@ -321,7 +326,7 @@ impl InheritedListStyle {
     /// `true` when items with this style show a marker.
     #[inline]
     pub fn has_marker(&self) -> bool {
-        self.kind != ListStyleType::None || !self.template.is_empty()
+        self.kind != ListStyleType::None || !self.template.is_none()
     }
 }
 
@@ -343,7 +348,12 @@ pub fn resolve_inherited_list_style(store: &NodeStore, id: NodeId) -> InheritedL
                 position = true;
             }
             if !template && row.is_list_marker_explicit() {
-                style.template = row.list_marker_span();
+                let rid = row.list_marker();
+                style.template = if store.text_res(rid).is_empty() {
+                    ResourceId::NONE
+                } else {
+                    rid
+                };
                 template = true;
             }
             if !color && row.is_marker_color_explicit() {
@@ -415,5 +425,5 @@ pub fn write_list_marker(store: &NodeStore, marker: NodeId, style: &InheritedLis
     let Some(value) = store.parent(marker).and_then(|item| list_item_counter(store, item)) else {
         return;
     };
-    style.kind.write_marker(store.text(style.template), value, out);
+    style.kind.write_marker(store.text_res(style.template), value, out);
 }

@@ -138,7 +138,9 @@ pub use app_headless::{
     crop_rect_rgba, has_non_uniform_pixels, press_test_id, render_node_interior,
     render_surface_rgba, HeadlessRgbaFrame,
 };
-pub use debug_overlay::{DebugOverlayHost, NoopDebugOverlay};
+pub use debug_overlay::{
+    DebugOverlayHost, NoopDebugOverlay, OverlayInputOutcome, TransientOverlayHost,
+};
 pub use host_bridge::{
     chrome_hit_to_resize_direction, chrome_hit_to_scene_command, resolve_surface_token,
     scale_to_x100, CoreHostServices,
@@ -446,6 +448,9 @@ pub trait DesktopApp {
     fn tick(&mut self, _now_ms: u64) -> bool { false }
     /// The frame the app needs next at `now_ms` ([`nativeview_engine::TickDemand::Idle`]: none).
     fn tick_demand(&self, _now_ms: u64) -> nativeview_engine::TickDemand { nativeview_engine::TickDemand::Idle }
+    /// Binds (or unbinds when `None`) the session's [`nativeview_engine::SharedTickHooks`] so
+    /// `NV_IFACE_TICK_HOOKS` cdylib hooks are driven by the compositor frame loop.
+    fn bind_tick_hooks(&mut self, _hooks: Option<nativeview_engine::SharedTickHooks>) -> bool { false }
     /// Updates the host's ambient OS [`ColorScheme`] (`Light` / `Dark`) on this app.
     /// Returns `true` when the active scheme changed and the session should re-render.
     fn set_color_scheme(&mut self, _scheme: ColorScheme) -> bool { false }

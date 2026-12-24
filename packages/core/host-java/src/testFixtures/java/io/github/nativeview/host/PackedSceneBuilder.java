@@ -40,6 +40,7 @@ public final class PackedSceneBuilder {
         public final int fontStyle;
         public final int textDecoration;
         public final int runFlags;
+        public final int fontFamilyRes;
         public final int fontVariations;
         public final int fontFeatures;
         public final float baselineShift;
@@ -59,13 +60,14 @@ public final class PackedSceneBuilder {
                 int textDecoration,
                 int runFlags) {
             this(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight, fontFamily, fontWeight,
-                    lineHeightUnit, fontStyle, textDecoration, runFlags, 0, 0, 0f);
+                    lineHeightUnit, fontStyle, textDecoration, runFlags, 0, 0, 0, 0f);
         }
 
         private RunSpec(
                 String text, int nodeIndex, int color, int background, float fontSize, float letterSpacing,
                 float lineHeight, String fontFamily, int fontWeight, int lineHeightUnit, int fontStyle,
-                int textDecoration, int runFlags, int fontVariations, int fontFeatures, float baselineShift) {
+                int textDecoration, int runFlags, int fontFamilyRes, int fontVariations, int fontFeatures,
+                float baselineShift) {
             this.text = text;
             this.nodeIndex = nodeIndex;
             this.color = color;
@@ -79,24 +81,34 @@ public final class PackedSceneBuilder {
             this.fontStyle = fontStyle;
             this.textDecoration = textDecoration;
             this.runFlags = runFlags;
+            this.fontFamilyRes = fontFamilyRes;
             this.fontVariations = fontVariations;
             this.fontFeatures = fontFeatures;
             this.baselineShift = baselineShift;
         }
 
+        public RunSpec withFontFamilyRes(int resId) {
+            return new RunSpec(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight, fontFamily,
+                    fontWeight, lineHeightUnit, fontStyle, textDecoration, runFlags, resId, fontVariations, fontFeatures,
+                    baselineShift);
+        }
+
         public RunSpec withFontVariations(int resId) {
             return new RunSpec(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight, fontFamily,
-                    fontWeight, lineHeightUnit, fontStyle, textDecoration, runFlags, resId, fontFeatures, baselineShift);
+                    fontWeight, lineHeightUnit, fontStyle, textDecoration, runFlags, fontFamilyRes, resId, fontFeatures,
+                    baselineShift);
         }
 
         public RunSpec withFontFeatures(int resId) {
             return new RunSpec(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight, fontFamily,
-                    fontWeight, lineHeightUnit, fontStyle, textDecoration, runFlags, fontVariations, resId, baselineShift);
+                    fontWeight, lineHeightUnit, fontStyle, textDecoration, runFlags, fontFamilyRes, fontVariations, resId,
+                    baselineShift);
         }
 
         public RunSpec withBaselineShift(float shift) {
             return new RunSpec(text, nodeIndex, color, background, fontSize, letterSpacing, lineHeight, fontFamily,
-                    fontWeight, lineHeightUnit, fontStyle, textDecoration, runFlags, fontVariations, fontFeatures, shift);
+                    fontWeight, lineHeightUnit, fontStyle, textDecoration, runFlags, fontFamilyRes, fontVariations,
+                    fontFeatures, shift);
         }
 
         public static RunSpec simple(String text, int nodeIndex, int color, float fontSize, int fontWeight) {
@@ -575,6 +587,7 @@ public final class PackedSceneBuilder {
             runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_VARIATIONS, spec.fontVariations);
             runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FEATURES, spec.fontFeatures);
             runsBuf.putFloat(at + NvRuntimeAbi.TEXT_RUN_OFFSET_BASELINE_SHIFT, spec.baselineShift);
+            runsBuf.putInt(at + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY, spec.fontFamilyRes);
         }
         final byte[] pTextBytes = paragraphText.toByteArray();
         final ByteBuffer pTextBuf = buf(pTextBytes.length);

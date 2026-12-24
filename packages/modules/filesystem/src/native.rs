@@ -11,7 +11,8 @@ use nativeview_abi::NvModStatus;
 use nativeview_host_services::ServiceError;
 
 use crate::{
-    FilePickerOptions, FilesystemAsyncBackend, FilesystemBackend, SaveFileOptions, StandardPathKind,
+    AccessMode, FilePickerOptions, FilesystemAsyncBackend, FilesystemBackend,
+    FilesystemCapabilities, GrantState, SaveFileOptions, StandardPathKind,
 };
 
 /// Resolves a well-known OS directory directly for callers that need native paths in-process.
@@ -30,6 +31,10 @@ impl NativeFilesystem {
 }
 
 impl FilesystemBackend for NativeFilesystem {
+    fn capabilities(&self) -> Result<FilesystemCapabilities, NvModStatus> {
+        Ok(crate::io::native_capabilities())
+    }
+
     fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
         platform::standard_path(kind).map_err(NvModStatus::from)
     }
@@ -52,6 +57,87 @@ impl FilesystemAsyncBackend for NativeFilesystem {
     ) -> Option<u64> {
         on_done(platform::save_file(&opts).map_err(NvModStatus::from));
         None
+    }
+
+    fn read_file(
+        &self,
+        uri: &str,
+        on_done: Box<dyn FnOnce(Result<Vec<u8>, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let uri = uri.to_owned();
+        crate::io::spawn_io(move || crate::io::read_file(&uri), on_done)
+    }
+
+    fn write_file(
+        &self,
+        uri: &str,
+        data: &[u8],
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let uri = uri.to_owned();
+        let data = data.to_vec();
+        crate::io::spawn_io(move || crate::io::write_file(&uri, &data), on_done)
+    }
+
+    fn delete_file(
+        &self,
+        uri: &str,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let uri = uri.to_owned();
+        crate::io::spawn_io(move || crate::io::delete_file(&uri), on_done)
+    }
+
+    fn persist_grant(
+        &self,
+        uri: &str,
+        mode: AccessMode,
+        on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let uri = uri.to_owned();
+        crate::io::spawn_io(move || crate::io::persist_grant(&uri, mode), on_done)
+    }
+
+    fn resolve_grant(
+        &self,
+        token: &str,
+        on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let token = token.to_owned();
+        crate::io::spawn_io(move || crate::io::resolve_grant(&token), on_done)
+    }
+
+    fn check_grant(
+        &self,
+        uri: &str,
+        mode: AccessMode,
+        on_done: Box<dyn FnOnce(Result<GrantState, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let uri = uri.to_owned();
+        crate::io::spawn_io(move || crate::io::check_grant(&uri, mode), on_done)
+    }
+
+    fn request_grant(
+        &self,
+        uri: &str,
+        mode: AccessMode,
+        on_done: Box<dyn FnOnce(Result<GrantState, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let uri = uri.to_owned();
+        crate::io::spawn_io(move || crate::io::request_grant(&uri, mode), on_done)
+    }
+
+    fn release_grant(
+        &self,
+        token: &str,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let token = token.to_owned();
+        crate::io::spawn_io(move || crate::io::release_grant(&token), on_done)
+    }
+
+    fn cancel(&self, request_id: u64) {
+        crate::io::cancel_io(request_id);
     }
 }
 
@@ -505,73 +591,12 @@ mod platform {
     }
 }
 
-#[cfg(all(
-    not(any(target_os = "macos", target_os = "ios", target_os = "windows")),
-    not(all(target_os = "linux", nv_linux_gio)),
-    not(target_arch = "wasm32")
-))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    all(target_os = "linux", nv_linux_gio)
+)))]
 mod platform {
-    use std::path::PathBuf;
-
-    use nativeview_host_services::ServiceError;
-
-    use crate::{FilePickerOptions, SaveFileOptions, StandardPathKind};
-
-    fn non_empty_env(key: &str) -> Option<PathBuf> {
-        std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from)
-    }
-
-    pub fn standard_path(kind: StandardPathKind) -> Result<String, ServiceError> {
-        if kind == StandardPathKind::Temp {
-            return Ok(std::env::temp_dir().to_string_lossy().into_owned());
-        }
-        let home = non_empty_env("HOME")
-            .ok_or_else(|| ServiceError::IoError("HOME environment variable unset".into()))?;
-        let path = match kind {
-            StandardPathKind::Data => {
-                non_empty_env("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local").join("share"))
-            }
-            StandardPathKind::Cache => {
-                non_empty_env("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache"))
-            }
-            StandardPathKind::Config => {
-                non_empty_env("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"))
-            }
-            StandardPathKind::Documents => {
-                non_empty_env("XDG_DOCUMENTS_DIR").unwrap_or_else(|| home.join("Documents"))
-            }
-            StandardPathKind::Downloads => {
-                non_empty_env("XDG_DOWNLOAD_DIR").unwrap_or_else(|| home.join("Downloads"))
-            }
-            StandardPathKind::Temp => std::env::temp_dir(),
-        };
-        Ok(path.to_string_lossy().into_owned())
-    }
-
-    pub fn pick_files(_opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-
-    pub fn save_file(_opts: &SaveFileOptions) -> Result<Option<String>, ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-mod platform {
-    use nativeview_host_services::ServiceError;
-
-    use crate::{FilePickerOptions, SaveFileOptions, StandardPathKind};
-
-    pub fn standard_path(_kind: StandardPathKind) -> Result<String, ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-
-    pub fn pick_files(_opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-
-    pub fn save_file(_opts: &SaveFileOptions) -> Result<Option<String>, ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
+    pub use crate::io::fallback_platform::{pick_files, save_file, standard_path};
 }

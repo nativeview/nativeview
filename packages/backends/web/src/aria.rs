@@ -23,8 +23,8 @@ pub const ALL_ACCESSIBILITY_ATTRS: [&str; 31] = [
     "reversed",
 ];
 
-/// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 26 fields /
-/// 29 HTML attributes, including all 4 [`AriaRelations`] ID-ref attributes) in canonical order.
+/// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (any of
+/// [`ALL_ACCESSIBILITY_ATTRS`], including the 4 [`AriaRelations`] ID-ref attributes).
 pub fn visit_accessibility_attrs(
     store: &NodeStore,
     id: NodeId,

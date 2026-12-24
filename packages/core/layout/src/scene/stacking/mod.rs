@@ -62,39 +62,46 @@ const VISUAL_STACKING_WORDS: u32 =
     Visual::Z_INDEX.word_mask()
         | Visual::OPACITY.word_mask()
         | Visual::ISOLATION.word_mask()
+        | Visual::MIX_BLEND_MODE.word_mask()
         | Visual::VISIBILITY.word_mask()
         | Visual::OVERFLOW_X.word_mask()
         | Visual::OVERFLOW_Y.word_mask()
         | Visual::CLIP_PATH.word_mask()
-        | Visual::BORDER_SHAPE.word_mask();
+        | Visual::BORDER_SHAPE.word_mask()
+        | Visual::FILTER.word_mask()
+        | Visual::BACKDROP_FILTER.word_mask()
+        | Visual::MASK_IMAGE.word_mask();
 
-/// Word mask of `Interaction` fields that affect stacking / hit-testing even without `StateRules`
+/// Word mask of `Interaction` fields that affect stacking / hit-testing even without `StyleRules`
 /// (hit outsets pad the hit plan's bands and spatial grids).
 const INTERACTION_BASE_STACKING_WORDS: u32 =
     Interaction::CAPTURES_TEXT_KEYS.word_mask()
         | Interaction::POINTER_EVENTS.word_mask()
-        | Interaction::STATE_RULES.word_mask()
         | crate::scene::hit::HIT_OUTSET_WORDS;
 
-/// Word mask of `Interaction` fields read only when `StateRules` is present in the store.
-const INTERACTION_STATE_RULE_WORDS: u32 =
-    Interaction::IS_GROUP.word_mask() | Interaction::DISABLED.word_mask();
+/// Word mask of `Interaction` fields read only when `StyleRules` is present in the store.
+const INTERACTION_STATE_RULE_WORDS: u32 = Interaction::IS_GROUP.word_mask()
+    | Interaction::IS_PEER.word_mask()
+    | Interaction::DISABLED.word_mask();
 
-/// Word mask of `Accessibility` fields read by `semantic_state_of` when `StateRules` is present.
-pub(crate) const ACCESSIBILITY_STATE_RULE_WORDS: u32 =
-    Accessibility::CHECKED.word_mask()
-        | Accessibility::SELECTED.word_mask()
-        | Accessibility::EXPANDED.word_mask()
-        | Accessibility::INVALID.word_mask()
-        | Accessibility::READ_ONLY.word_mask();
+/// Word mask of `Accessibility` fields read by `semantic_state_of` when `StyleRules` is present.
+pub(crate) const ACCESSIBILITY_STATE_RULE_WORDS: u32 = Accessibility::CHECKED.word_mask()
+    | Accessibility::SELECTED.word_mask()
+    | Accessibility::EXPANDED.word_mask()
+    | Accessibility::INVALID.word_mask()
+    | Accessibility::READ_ONLY.word_mask()
+    | Accessibility::PRESSED.word_mask()
+    | Accessibility::BUSY.word_mask()
+    | Accessibility::REQUIRED.word_mask()
+    | Accessibility::CURRENT.word_mask()
+    | Accessibility::HAS_POPUP.word_mask();
 
 /// Word mask of `Responsive` fields that can change effective display/position/stacking patches.
-const RESPONSIVE_STACKING_WORDS: u32 =
-    Responsive::SHOW_ON_WIDTHS.word_mask()
-        | Responsive::SHOW_ON_ENV.word_mask()
-        | Responsive::RULES.word_mask()
-        | Responsive::CONTAINER_RULES.word_mask()
-        | Responsive::CONTAINER_NAME.word_mask();
+const RESPONSIVE_STACKING_WORDS: u32 = Responsive::SHOW_ON_WIDTHS.word_mask()
+    | Responsive::SHOW_ON_ENV.word_mask()
+    | Responsive::STYLE_RULES.word_mask()
+    | Responsive::SELECTOR_META.word_mask()
+    | Responsive::CONTAINER_NAME.word_mask();
 
 // Compile-time guard: paint-only `Visual` fields must never share a word with stacking inputs,
 // so mutating background/border/radius/shadow/outline colors or widths never invalidates `StackingPlan`.
@@ -112,10 +119,10 @@ const _: () = {
     assert!((VISUAL_STACKING_WORDS & VISUAL_PAINT_ONLY_WORDS) == 0);
 };
 
-/// Returns `true` when any node in `store` has ever had `Interaction::state_rules` written or detached.
+/// Returns `true` when any node in `store` has ever had `Responsive::style_rules` written or detached.
 #[inline]
 pub(crate) fn store_has_state_rules(store: &NodeStore) -> bool {
-    store.table_words_epoch(Interaction::slot(), Interaction::STATE_RULES.word_mask()) != 0
+    store.table_words_epoch(Responsive::slot(), Responsive::STYLE_RULES.word_mask()) != 0
 }
 
 /// Monotonic commit epoch of every `NodeStore` mutation that can affect [`StackingPlan::build`] or

@@ -8,12 +8,13 @@ use std::borrow::Cow;
 use std::num::NonZeroU16;
 
 use nativeview_abi::ColorRgba;
-use nativeview_store::{NodeId, Rgba, RowPatch, Transaction};
+use nativeview_store::{NodeId, TextRes, Transaction};
 use nativeview_tables::font_settings::FontFeatures;
 use nativeview_tables::tables::{
-    ListStylePosition, ListStyleType, TextOverflow, Typography, VerticalAlign,
+    ListStylePosition, ListStyleType, TextDecorationStyle, TextOverflow, Typography, VerticalAlign,
 };
 
+use crate::payload::{scalars, TxTableSink};
 use crate::TypedStyle;
 
 /// The out-of-line typography of a [`TypedStyle`]; `None` fields are left untouched.
@@ -35,6 +36,8 @@ pub struct TextExt {
     pub text_overflow_token: Option<Cow<'static, str>>,
     /// Inline alignment; `Super` / `Sub` raise or lower the text and shrink an inherited size.
     pub vertical_align: Option<VerticalAlign>,
+    /// Decoration line stroke pattern (`text-decoration-style`).
+    pub text_decoration_style: Option<TextDecorationStyle>,
     /// OpenType feature list (`font-feature-settings`; an empty list resets to `normal`).
     pub font_features: Option<FontFeatures>,
 }
@@ -49,6 +52,7 @@ macro_rules! text_ext_fields {
         $m!(max_lines, max_lines, clear_max_lines, MAX_LINES, |v| v);
         $m!(text_overflow, text_overflow, clear_text_overflow, TEXT_OVERFLOW, |v| v);
         $m!(vertical_align, vertical_align, clear_vertical_align, VERTICAL_ALIGN, |v| v);
+        $m!(text_decoration_style, text_decoration_style, clear_text_decoration_style, TEXT_DECORATION_STYLE, |v| v);
     };
 }
 
@@ -59,11 +63,11 @@ macro_rules! text_ext_resources {
     };
 }
 
-/// The string fields, which never travel in row patches.
-macro_rules! text_ext_strings {
+/// The `TextRes` resource fields, interned on apply (they travel as `Res<TextRes>` in patches).
+macro_rules! text_ext_text_resources {
     ($m:ident) => {
-        $m!(marker, list_marker, clear_list_marker);
-        $m!(text_overflow_token, text_overflow_token, clear_text_overflow_token);
+        $m!(marker, list_marker, list_marker_with, clear_list_marker);
+        $m!(text_overflow_token, text_overflow_token, text_overflow_token_with, clear_text_overflow_token);
     };
 }
 
@@ -75,7 +79,7 @@ impl TextExt {
             };
         }
         text_ext_fields!(merge);
-        text_ext_strings!(merge);
+        text_ext_text_resources!(merge);
         text_ext_resources!(merge);
     }
 }
@@ -87,12 +91,14 @@ impl TypedStyle {
 
     /// Sets the marker counter style of list items (`list-style-type`).
     pub fn list_style_type(mut self, kind: ListStyleType) -> Self {
+        nativeview_tables::usage::LIST_STYLE.mark();
         self.text_ext_mut().list_kind = Some(kind);
         self
     }
 
     /// Sets where list item markers sit (`list-style-position`).
     pub fn list_style_position(mut self, position: ListStylePosition) -> Self {
+        nativeview_tables::usage::LIST_STYLE.mark();
         self.text_ext_mut().list_position = Some(position);
         self
     }
@@ -101,12 +107,14 @@ impl TypedStyle {
     /// item's counter in the list style type (`decimal` for `none`), the rest is literal. An empty
     /// template restores the default marker.
     pub fn list_marker(mut self, template: impl Into<Cow<'static, str>>) -> Self {
+        nativeview_tables::usage::LIST_STYLE.mark();
         self.text_ext_mut().marker = Some(template.into());
         self
     }
 
     /// Sets the marker color (`::marker { color }`).
     pub fn marker_color(mut self, color: ColorRgba) -> Self {
+        nativeview_tables::usage::LIST_STYLE.mark();
         self.text_ext_mut().marker_color = Some(color);
         self
     }
@@ -154,6 +162,37 @@ impl TypedStyle {
         self.vertical_align(VerticalAlign::Sub)
     }
 
+    /// Sets the stroke pattern for text decoration lines (`text-decoration-style`).
+    pub fn text_decoration_style(mut self, style: TextDecorationStyle) -> Self {
+        self.text_ext_mut().text_decoration_style = Some(style);
+        self
+    }
+
+    /// Sets `text-decoration-style: solid`.
+    pub fn decoration_solid(self) -> Self {
+        self.text_decoration_style(TextDecorationStyle::Solid)
+    }
+
+    /// Sets `text-decoration-style: double`.
+    pub fn decoration_double(self) -> Self {
+        self.text_decoration_style(TextDecorationStyle::Double)
+    }
+
+    /// Sets `text-decoration-style: dotted`.
+    pub fn decoration_dotted(self) -> Self {
+        self.text_decoration_style(TextDecorationStyle::Dotted)
+    }
+
+    /// Sets `text-decoration-style: dashed`.
+    pub fn decoration_dashed(self) -> Self {
+        self.text_decoration_style(TextDecorationStyle::Dashed)
+    }
+
+    /// Sets `text-decoration-style: wavy`.
+    pub fn decoration_wavy(self) -> Self {
+        self.text_decoration_style(TextDecorationStyle::Wavy)
+    }
+
     pub(crate) fn font_features_mut(&mut self) -> &mut Option<FontFeatures> {
         &mut self.text_ext_mut().font_features
     }
@@ -168,28 +207,39 @@ impl TypedStyle {
     pub(crate) fn apply_text_ext(&self, prev: Option<&TypedStyle>, tx: &mut Transaction<'_>, node: NodeId) {
         let Some(e) = self.text_ext_value() else { return };
         let p = prev.and_then(TypedStyle::text_ext_value);
-        macro_rules! apply {
-            ($f:ident, $set:ident, $clear:ident, $prop:ident, |$v:ident| $conv:expr) => {
-                if let Some($v) = e.$f.clone().filter(|_| p.is_none_or(|p| p.$f != e.$f)) {
-                    let _ = tx.edit::<Typography>(node).$set($conv);
-                }
-            };
-            ($f:ident, $set:ident, $clear:ident) => {
-                if let Some(v) = e.$f.as_deref().filter(|_| p.is_none_or(|p| p.$f != e.$f)) {
-                    let _ = tx.edit::<Typography>(node).$set(v);
-                }
-            };
+        let has_scalar = e.list_kind.is_some_and(|_| p.is_none_or(|p| p.list_kind != e.list_kind))
+            || e.list_position.is_some_and(|_| p.is_none_or(|p| p.list_position != e.list_position))
+            || e.marker_color.is_some_and(|_| p.is_none_or(|p| p.marker_color != e.marker_color))
+            || e.max_lines.is_some_and(|_| p.is_none_or(|p| p.max_lines != e.max_lines))
+            || e.text_overflow.is_some_and(|_| p.is_none_or(|p| p.text_overflow != e.text_overflow))
+            || e.vertical_align.is_some_and(|_| p.is_none_or(|p| p.vertical_align != e.vertical_align))
+            || e.text_decoration_style
+                .is_some_and(|_| p.is_none_or(|p| p.text_decoration_style != e.text_decoration_style));
+        if has_scalar {
+            let mut sink = TxTableSink::<Typography>::new(tx.edit_row_writer::<Typography>(node));
+            scalars::lower_text_ext_scalars(e, p, &mut sink);
         }
-        text_ext_fields!(apply);
-        text_ext_strings!(apply);
-        macro_rules! apply_res {
-            ($f:ident, $set:ident, $clear:ident) => {
-                if let Some(v) = e.$f.as_ref().filter(|_| p.is_none_or(|p| p.$f != e.$f)) {
-                    let _ = tx.edit::<Typography>(node).$set((!v.is_empty()).then_some(v));
-                }
-            };
+        if nativeview_tables::usage::list_style_used()
+            && let Some(v) = e.marker.as_deref().filter(|_| p.is_none_or(|p| p.marker != e.marker))
+        {
+            if v.is_empty() {
+                tx.set_resource(node, Typography::LIST_MARKER, None);
+            } else {
+                tx.set_resource_with(node, Typography::LIST_MARKER, |out| TextRes::write_str(out, v));
+            }
         }
-        text_ext_resources!(apply_res);
+        if let Some(v) = e.text_overflow_token.as_deref().filter(|_| p.is_none_or(|p| p.text_overflow_token != e.text_overflow_token)) {
+            if v.is_empty() {
+                tx.set_resource(node, Typography::TEXT_OVERFLOW_TOKEN, None);
+            } else {
+                tx.set_resource_with(node, Typography::TEXT_OVERFLOW_TOKEN, |out| TextRes::write_str(out, v));
+            }
+        }
+        if nativeview_tables::usage::font_settings_used()
+            && let Some(v) = e.font_features.as_ref().filter(|_| p.is_none_or(|p| p.font_features != e.font_features))
+        {
+            tx.set_resource(node, Typography::FONT_FEATURES, (!v.is_empty()).then_some(v));
+        }
     }
 
     /// Clears the fields `self` set that `next` no longer sets.
@@ -206,21 +256,15 @@ impl TypedStyle {
                 }
             };
         }
-        text_ext_fields!(clear);
-        text_ext_strings!(clear);
-        text_ext_resources!(clear);
-    }
-
-    /// Adds the patchable fields to a state / responsive `patch`; returns `false` when a string or
-    /// resource field is set (neither travels in packed row patches).
-    pub(crate) fn pack_text_ext(&self, patch: &mut RowPatch) -> bool {
-        let Some(e) = self.text_ext_value() else { return true };
-        macro_rules! pack {
-            ($f:ident, $set:ident, $clear:ident, $prop:ident, |$v:ident| $conv:expr) => {
-                if let Some($v) = e.$f.clone() { patch.set(Typography::$prop, $conv); }
+        macro_rules! clear_text_res {
+            ($f:ident, $set:ident, $set_with:ident, $clear:ident) => {
+                if e.$f.is_some() && n.is_none_or(|n| n.$f.is_none()) {
+                    let _ = tx.edit::<Typography>(node).$clear();
+                }
             };
         }
-        text_ext_fields!(pack);
-        e.marker.is_none() && e.text_overflow_token.is_none() && e.font_features.is_none()
+        text_ext_fields!(clear);
+        text_ext_text_resources!(clear_text_res);
+        text_ext_resources!(clear);
     }
 }

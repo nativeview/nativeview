@@ -10,9 +10,10 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nativeview_mdx::{
-        CompileOptions, Frontmatter, SearchHitRef, SearchIndex, SearchQueryScratch, SiteSource,
-        StreamOptions, StreamingMarkdownParser, compile_document, compile_site,
-        each_highlight_token, highlight_code, parse_markdown_body, warm_highlighter,
+        CompileOptions, Frontmatter, HighlightedCode, IncrementalHighlighter, SearchHitRef,
+        SearchIndex, SearchQueryScratch, SiteSource, StreamOptions, StreamingMarkdownParser,
+        compile_document, compile_site, each_highlight_token, highlight_code, highlight_code_into,
+        parse_markdown_body, warm_highlighter,
     };
 
     const SAMPLE_MDX: &str = r#"---
@@ -185,6 +186,39 @@ pub fn submit_frame(buf: &[u8], flags: u32) -> Result<usize, &'static str> {
             b.iter(|| {
                 let lines = highlight_code(Some("rust"), black_box(&rust_sample), &[1, 5, 10]);
                 black_box(lines.len())
+            });
+        });
+
+        let mut reusable_hl = HighlightedCode::new();
+        highlight_code_into(Some("rust"), &rust_sample, &[1, 5, 10], &mut reusable_hl);
+        g.bench_function("highlight_limn_flat_into_rust_8kb_warm", |b| {
+            b.iter(|| {
+                highlight_code_into(
+                    Some("rust"),
+                    black_box(&rust_sample),
+                    &[1, 5, 10],
+                    &mut reusable_hl,
+                );
+                black_box(reusable_hl.spans.len())
+            });
+        });
+
+        let mut inc_hl = IncrementalHighlighter::new();
+        let rust_chunks: Vec<usize> = (32..=rust_sample.len())
+            .step_by(32)
+            .chain(std::iter::once(rust_sample.len()))
+            .collect();
+        g.bench_function("highlight_limn_incremental_32b_chunks_rust_8kb", |b| {
+            b.iter(|| {
+                inc_hl.reset();
+                for &end in &rust_chunks {
+                    let out = inc_hl.highlight_streaming(
+                        Some("rust"),
+                        black_box(&rust_sample[..end]),
+                        &[1, 5, 10],
+                    );
+                    black_box(out.lines.len());
+                }
             });
         });
 

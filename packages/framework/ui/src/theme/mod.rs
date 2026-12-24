@@ -1,20 +1,22 @@
 //! Unified compile-time OKLCH design-token system for the whole NV product family.
 //!
-//! One neutral graphite base scale and per-brand accent hues generate every preset at compile
-//! time ([`Theme::preset`]): Light / Dark / High-Contrast Light / High-Contrast Dark ×
-//! [`AppBrand::Default`] / [`AppBrand::Docs`] / [`AppBrand::Studio`] / [`AppBrand::Editorial`].
-//! [`ThemeConfig`] follows the OS [`Appearance`] by default ([`ThemeMode::System`]) and accepts
-//! a runtime accent override. Contrast of every role pair is verified by `tests/theme_contrast.rs`
-//! (WCAG 2.1 + APCA).
+//! Orthogonal `Skin × Polarity × TenantBrand` axes generate every preset at compile time
+//! ([`Theme::preset`]): Light / Dark / High-Contrast Light / High-Contrast Dark ×
+//! [`Skin::Precision`] / [`Skin::Shadcn`] / [`Skin::Editorial`] / [`Skin::Soft`], plus optional
+//! runtime contrast-clamped [`TenantBrand`] overrides. [`ThemeConfig`] follows the OS
+//! [`Appearance`] by default ([`ThemeMode::System`]). Contrast of every role pair is verified by
+//! `tests/suite/theme/contrast.rs` (WCAG 2.1 + APCA).
 
 pub(crate) mod bridge;
+mod config;
 mod editorial;
 mod lch;
 mod platform_look;
 mod preset_code;
 mod presets;
 mod scale;
-pub(crate) mod style_presets;
+mod skin;
+pub(crate) mod style_cache;
 mod tokens;
 
 use core::fmt;
@@ -24,17 +26,18 @@ use nativeview_interop::traits::{
     use_trait, use_trait_with_source, TextScale, TraitScopeContext, UiDensity,
 };
 use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::Display;
 use nativeview_view::{component, AnyView, Node, OptProp, Prop, ScopedTheme, View};
 
+pub use config::{Appearance, ThemeConfig, ThemeMode};
 pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
 #[cfg(feature = "charts")]
 pub use nativeview_charts::ChartPalette;
 pub use platform_look::{ChromeMaterial, PlatformLook};
 pub use preset_code::{PresentationPresetKey, PresetCodeError, ThemePresetCode};
-pub use presets::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
+pub use presets::Theme;
 pub use scale::{Accent, Polarity, Scale, Tone};
+pub use skin::{Skin, TenantBrand};
+pub use style_cache::{cached_theme_style, clear_ui_style_cache, ui_preset_key, UiStyleCache};
 pub use tokens::{
     Border, Breakpoint, CubicBezier, Elevation, FontStack, Layer, Motion, Radius, Spacing,
     SpringSpec, StateLayer, Status, Surface, Syntax, Text, TypeStyle, Typography,
@@ -86,9 +89,39 @@ pub fn use_system_appearance() -> Appearance {
     Appearance { scheme, contrast }
 }
 
+/// Wraps `children` in a layout-transparent (`display: contents`) node carrying `ctx`'s resolved
+/// light/dark `color-scheme` so host controls (OS-native leaves, browser form controls, scrollbars)
+/// follow the app's appearance rather than the OS's.
+pub(crate) fn wrap_color_scheme_node(ctx: LocalSignal<Theme>, children: AnyView) -> AnyView {
+    AnyView::new(
+        Node::new()
+            .class(move || style_cache::color_scheme_contents_spec(ctx.get().scheme()))
+            .child(children),
+    )
+}
+
+/// Projects `base` into [`nativeview_style::ThemeValues`] normalized against ambient
+/// `TraitScope<TextScale>` / `TraitScope<UiDensity>` without double-scaling.
+pub(crate) fn normalized_theme_values(base: Theme) -> nativeview_style::ThemeValues {
+    let (effective, env_text_scale, env_density_scale) =
+        if try_use_context::<TraitScopeContext>().is_some() {
+            let (scale, is_scoped) = use_trait_with_source::<TextScale>();
+            let eff = if is_scoped {
+                base.apply_scoped_text_scale(scale)
+            } else {
+                base.apply_trait_text_scale(scale)
+            };
+            let density_scale = [0.8f32, 1.0, 1.15][use_trait::<UiDensity>() as usize];
+            (eff, TextScale::sanitize(scale), density_scale)
+        } else {
+            (base, 1.0, 1.0)
+        };
+    effective.build_theme_values_normalized(env_text_scale, env_density_scale)
+}
+
 /// Provides a reactive [`Theme`] to all descendants; updates propagate without remounting subtrees.
 ///
-/// Pass `config: ThemeConfig` (e.g. `ThemeConfig::new(AppBrand::Editorial)`) to automatically
+/// Pass `config: ThemeConfig` (e.g. `ThemeConfig::new(Skin::Editorial)`) to automatically
 /// follow the live OS Light/Dark and High-Contrast appearance via [`use_system_appearance`], or
 /// pass `theme: ...` for an explicit [`Theme`] value or reactive signal.
 ///
@@ -121,63 +154,43 @@ pub fn ThemeProvider(
     let has_explicit_recipe = crate::recipes::has_explicit_recipe_theme();
     let needs_recipe_ctx = !has_explicit_recipe
         && (initial.look == PlatformLook::Terminal
+            || initial.skin != Skin::Precision
             || needs_effect
             || crate::recipes::try_use_recipe_theme().is_some());
     let recipe_ctx = needs_recipe_ctx.then(|| {
-        let sig = LocalSignal::new(crate::recipes::RecipeTheme::for_platform_look(initial.look));
+        let sig = LocalSignal::new(crate::recipes::RecipeTheme::for_skin_and_look(
+            initial.skin,
+            initial.look,
+        ));
         provide_context(sig);
         sig
     });
     if needs_effect {
-        let prev_look = core::cell::Cell::new(initial.look);
+        let prev_key = core::cell::Cell::new((initial.skin, initial.look));
         create_effect(move || {
             let next = match config.get() {
                 Some(cfg) => cfg.resolve(use_system_appearance()),
                 None => theme.get(),
             };
             ctx.set_if_changed(next);
+            let next_key = (next.skin, next.look);
             if let Some(rc) = recipe_ctx
-                && next.look != prev_look.get()
+                && next_key != prev_key.get()
             {
-                prev_look.set(next.look);
-                rc.set(crate::recipes::RecipeTheme::for_platform_look(next.look));
+                prev_key.set(next_key);
+                rc.set(crate::recipes::RecipeTheme::for_skin_and_look(
+                    next.skin,
+                    next.look,
+                ));
             }
         });
     }
-    // The theme's light or dark scheme, declared on a layout-transparent node so every host
-    // control below (OS-native leaves, browser form controls, scrollbars) follows the app's
-    // appearance rather than the OS's.
-    let children = AnyView::new(
-        Node::new()
-            .style(move || TypedStyle::new().display(Display::Contents).color_scheme(ctx.get().scheme()))
-            .child(children),
-    );
+    let children = wrap_color_scheme_node(ctx, children);
     let has_trait_scope = try_use_context::<TraitScopeContext>().is_some();
     if !needs_effect && !has_trait_scope {
         return ScopedTheme::new(initial.to_theme_values()).children(children);
     }
-    ScopedTheme::new(move || {
-        let base = ctx.get();
-        let (effective, env_text_scale, env_density_scale) =
-            if try_use_context::<TraitScopeContext>().is_some() {
-                let (scale, is_scoped) = use_trait_with_source::<TextScale>();
-                let eff = if is_scoped {
-                    base.apply_scoped_text_scale(scale)
-                } else {
-                    base.apply_trait_text_scale(scale)
-                };
-                let density_scale = match use_trait::<UiDensity>() {
-                    UiDensity::Compact => 0.8,
-                    UiDensity::Comfortable => 1.0,
-                    UiDensity::Spacious => 1.15,
-                };
-                (eff, TextScale::sanitize(scale), density_scale)
-            } else {
-                (base, 1.0, 1.0)
-            };
-        effective.build_theme_values_normalized(env_text_scale, env_density_scale)
-    })
-    .children(children)
+    ScopedTheme::new(move || normalized_theme_values(ctx.get())).children(children)
 }
 
 /// Reads the nearest [`Theme`] (subscribing to theme switches and live

@@ -27,8 +27,9 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert_eq!(sw.swift_view.relative_path, "NvCounterCardView.generated.swift");
     let swift = &sw.swift_view.content;
     assert!(swift.contains("import SwiftUI"));
-    assert!(swift.contains("import NativeViewSwiftUI"));
+    assert!(swift.contains("#if os(watchOS)\nimport NativeViewWatchOS\n#else\nimport NativeViewApple\n#endif"));
     assert!(swift.contains("public enum CounterVariant: UInt32"));
+    assert!(swift.contains("import NativeViewHost\nimport NativeViewHostAbi\n"));
     assert!(swift.contains("public struct CounterBadge: NvDirectEncodable, Sendable, Equatable"));
     assert!(swift.contains("public struct NvCounterCardDirectProps: NvDirectEncodable, Equatable, Sendable"));
     assert!(swift.contains("public struct NvCounterCardView: View"));

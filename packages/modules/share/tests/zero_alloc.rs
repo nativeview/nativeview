@@ -10,7 +10,7 @@ use nativeview_abi::SurfaceToken;
 use nativeview_host_services::ServiceSlotsBuilder;
 use nativeview_share::{
     box_share_host_ops, validate_share_payload, validate_share_url, DirectShareClient, MemoryShare,
-    ShareBackend, SharePayload, ShareService,
+    SharePayload, ShareService,
 };
 use nativeview_test_support::count_allocs;
 

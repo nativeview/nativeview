@@ -6,13 +6,15 @@ order: 0
 
 # Gestures (`nativeview-gestures`)
 
-`nativeview-gestures` recognizes touch, pen, mouse, and trackpad gestures across Native View Engine scenes. Describe a node's gestures with the `view!` authoring API (`NodeGestureExt` and `Gesture`) or compile a `NodeGestures` graph directly into the sparse `nv.gesture` table; the engine evaluates pointer and trackpad input and dispatches typed `GestureEvent` values.
+`nativeview-gestures` recognizes touch, pen, mouse, and trackpad gestures across Rust, Swift, Kotlin, Dart, C++, and TypeScript. Use the headless gesture arena SDK across all six languages or attach recognizers directly to Native View Engine scenes to evaluate pointer and trackpad input and dispatch typed gesture outcomes.
 
 Use `nativeview-gestures` whenever a view needs multi-touch recognition, gesture disambiguation (double-tap vs. single-tap, horizontal swipe inside a vertical scroll view, pinch + rotate + pan), or app-controlled manual/custom recognizers. For spring and drag physics driven by pan events, pair it with `nativeview-motion` (`DragController::handle_pan`); for raw pointer or scroll listeners without recognition, use `nativeview-tables` (`Interaction`, `Scroll`, `TouchAction`).
 
 ## Quickstart
 
-Add `nativeview-gestures` with the `view` feature (enabled automatically by `nativeview` with `ui`) and attach gestures to any `view!` node:
+Configure gesture recognizers and inspect typed recognition outcomes:
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::{FrameId, SurfaceId};
@@ -44,6 +46,29 @@ fn main() {
     surface.reconcile(FrameId(1));
 }
 ```
+
+```swift file=../examples/swift/Sources/GesturesSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+For `view!` authoring in Rust, enable the `view` feature on `nativeview-gestures` (enabled automatically by `nativeview` with `ui`).
+
+</LangOnly>
 
 ## Capabilities
 

@@ -409,9 +409,10 @@ fn render_benchmarks_svg(t: GithubSurfaceTheme) -> String {
         &format!("{:.1} / {:.0} KiB {}", budget.measured_kib, budget.budget_kib, budget.compression),
     );
     write_text(&mut body, 214.0, row_y + 106.0, 11, 700, false, t.text, "start", "Deterministic NV02 Wire Sizes");
-    for (idx, m) in latest_deterministic_metrics().iter().take(4).enumerate() {
-        let label = friendly_deterministic_label(m.key);
-        let formatted = format_metric_value(m.value, m.unit);
+    let bench_ds = nativeview_docs_site::benchmarks::data::benchmarks_dataset();
+    for (idx, m) in latest_deterministic_metrics(&bench_ds).iter().take(4).enumerate() {
+        let label = friendly_deterministic_label(&m.key);
+        let formatted = format_metric_value(m.value, &m.unit);
         write_text(&mut body, 214.0, row_y + 126.0 + idx as f32 * 22.0, 10, 500, true, t.muted, "start", &format!("{label}: {formatted}"));
     }
 

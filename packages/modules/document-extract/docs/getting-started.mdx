@@ -65,9 +65,13 @@ target_link_libraries(my_app PRIVATE nv::document_extract_cxx nv::document_extra
 
 </LangTabs>
 
+<LangOnly lang="rust">
+
 <Callout kind="warning" title="Keep feature native off in hot-reloadable app dylibs">
   Enabling `native` links Apple `PDFKit`, `Vision`, `ImageIO`, `CoreGraphics`, and `Foundation`. Leave `native` disabled in dynamically loaded app crates and `wasm32` targets so only host binaries that need OS OCR link those frameworks.
 </Callout>
+
+</LangOnly>
 
 ## Quick Start
 
@@ -126,6 +130,8 @@ Non-Rust hosts execute the Rust implementation through the standalone `document-
 - **`extract_bytes(name, bytes, &opts)`** extracts directly from a byte slice—use it for network payloads, dropped files, or `wasm32` targets where `std::fs` is unavailable.
 - **`extract_bytes_with_ocr(name, bytes, &opts, ocr)`** lets you inject any `&dyn DocumentOcrBackend` (for example `MemoryOcrBackend` in tests or a custom OCR provider).
 
+<LangOnly lang="rust">
+
 ```rust
 use nativeview_document_extract::{extract_bytes, ExtractError, ExtractOptions};
 
@@ -148,6 +154,8 @@ fn main() -> Result<(), ExtractError> {
 }
 ```
 
+</LangOnly>
+
 ### Configuring `ExtractOptions`
 
 | Field | Default | Behavior |
@@ -159,7 +167,9 @@ fn main() -> Result<(), ExtractError> {
 
 ## Handling Errors
 
-`ExtractError` separates user-correctable problems (oversized files, unsupported formats) from corrupted inputs and decompression safety rejections:
+`ExtractError` separates user-correctable problems (oversized files, unsupported formats) from corrupted inputs and decompression safety rejections.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_document_extract::{extract_bytes, ExtractError, ExtractOptions};
@@ -228,3 +238,5 @@ fn document_preview_card(doc: &ExtractedDocument) -> nativeview_view::VNode {
     }
 }
 ```
+
+</LangOnly>

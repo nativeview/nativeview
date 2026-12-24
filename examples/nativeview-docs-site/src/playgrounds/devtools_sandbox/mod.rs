@@ -10,9 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nativeview_abi::{
-    EventBatchBuf, FlexAlign, FlexJustify, FrameId, NodeId, SurfaceId, TimestampUs,
-};
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_devtools::{
     devtools_view, DevToolsCallbacks, DevToolsDockMode, DevToolsState, FnTransport,
 };
@@ -39,7 +37,7 @@ use nativeview_view::devtools::{
     console_devtools_plugin, theme_env_devtools_plugin, DevToolsConsoleLog,
     PluginSurfaceMirrorHandle, PluginSurfaceView, ThemeEnvDevToolsHandle,
 };
-use nativeview_view::{component, Node, ReactiveSurface, Text, View};
+use nativeview_view::{Node, ReactiveSurface, View, component};
 
 use app::{build_cart_plugin, MiniAppSignals, MiniRoute, OrderCardApp, SandboxData};
 use backend::SandboxBackend;
@@ -194,6 +192,10 @@ impl SandboxEngine {
             shared,
             app_signals,
         }
+    }
+
+    fn set_layout_ready(&self, ready: bool) {
+        self.backend.set_layout_ready(ready);
     }
 
     fn sync_app_signals(&mut self) {
@@ -376,6 +378,13 @@ pub fn DevToolsSandboxDemo() -> impl View {
         dt_state.select_node(hero_id);
     }
 
+    // Frame 0 DevTools state is now frozen without live geometry so host SSR and `wasm32`
+    // hydration produce an identical DOM tree (0 mismatches). Enable live geometry immediately
+    // for all post-mount refreshes and interactions.
+    engine.borrow().set_layout_ready(true);
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    schedule_post_mount_metrics_refresh(dt_state.clone());
+
     let eng_events = Rc::clone(&engine);
     let dt_after_app = dt_state.clone();
     let on_app_event = move |ev: PluginUiEvent| {
@@ -394,8 +403,6 @@ pub fn DevToolsSandboxDemo() -> impl View {
             .width_pct(100.0)
             .height_px(580.0)
             .flex_row()
-            .border(1.0, theme.border.default)
-            .radius(10.0)
             .overflow(Overflow::Hidden)
             .bg(theme.surface.base)
             .at(
@@ -414,29 +421,6 @@ pub fn DevToolsSandboxDemo() -> impl View {
             MediaQuery::max_width(820),
             RowPatch::new().width_pct(100.0).height_px(260.0),
         );
-
-    let left_header_style = move || {
-        let theme = use_theme();
-        TypedStyle::new()
-            .width_pct(100.0)
-            .flex_row()
-            .align_items(FlexAlign::Center)
-            .justify_content(FlexJustify::SpaceBetween)
-            .padding_xy(10.0, 7.0)
-            .bg(theme.surface.subtle)
-            .font_size(11.0)
-            .font_weight(600)
-            .text_color(theme.text.secondary)
-    };
-
-    let h_divider_style = move || {
-        let theme = use_theme();
-        TypedStyle::new()
-            .width_pct(100.0)
-            .height_px(1.0)
-            .flex_shrink(0.0)
-            .bg(theme.border.default)
-    };
 
     let v_divider_style = move || {
         let theme = use_theme();
@@ -458,12 +442,6 @@ pub fn DevToolsSandboxDemo() -> impl View {
             Node::new()
                 .test_id("pg-devtools-app-pane")
                 .style(left_pane_style)
-                .child(
-                    Node::new()
-                        .style(left_header_style)
-                        .child(Text("LIVE APP · OrderCardApp")),
-                )
-                .child(Node::new().style(h_divider_style))
                 .child(
                     PluginSurfaceView::new(
                         "pg-devtools-app-preview",
@@ -490,4 +468,128 @@ pub fn DevToolsSandboxDemo() -> impl View {
                 )
                 .child(devtools_view(dt_state)),
         )
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+fn schedule_post_mount_metrics_refresh(dt_state: DevToolsState) {
+    use std::cell::Cell;
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+
+    let alive = Rc::new(Cell::new(true));
+    let alive_cleanup = Rc::clone(&alive);
+    nativeview_reactive::on_cleanup(move || alive_cleanup.set(false));
+
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let cb = Closure::once_into_js(move || {
+        if !alive.get() {
+            return;
+        }
+        let alive_inner = Rc::clone(&alive);
+        crate::wasm::schedule_in_session_and_repaint(Box::new(move || {
+            if alive_inner.get() {
+                dt_state.refresh();
+            }
+        }));
+    });
+    let _ = window.request_animation_frame(cb.unchecked_ref());
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_ui::{Theme, ThemeProvider};
+
+    #[test]
+    fn frame0_defers_live_geometry_for_zero_mismatch_wasm_ssr_parity_and_populates_after_mount() {
+        // 1. Verify SandboxEngine gates layout/box-edges/background until post-mount.
+        let mirror = PluginSurfaceMirrorHandle::new();
+        let mut engine = SandboxEngine::new(mirror);
+        let (resp0, _) = engine.handle_request(&DevToolsRequest::GetTree {
+            root: None,
+            max_depth: 0,
+        });
+        let DevToolsResponse::Tree(tree0) = resp0 else {
+            panic!("expected Tree response");
+        };
+        assert!(
+            tree0.nodes.iter().all(|n| n.rect.is_none() && n.warnings == 0),
+            "Frame 0 must omit live rects and layout warnings to match wasm32 pre-mount hydration"
+        );
+        let hero_id = tree0
+            .nodes
+            .iter()
+            .find(|n| n.test_id.as_deref() == Some("order-hero-card"))
+            .expect("order-hero-card")
+            .node_id;
+        let (detail0_resp, _) = engine.handle_request(&DevToolsRequest::GetNodeDetail {
+            node_id: hero_id,
+            include_defaults: false,
+        });
+        let DevToolsResponse::NodeDetail(detail0) = detail0_resp else {
+            panic!("expected NodeDetail response");
+        };
+        assert!(detail0.rect.is_none() && detail0.box_edges.is_none());
+
+        // 2. Post-mount: enabling live metrics populates real Taffy rects and box edges.
+        engine.set_layout_ready(true);
+        let (resp1, _) = engine.handle_request(&DevToolsRequest::GetTree {
+            root: None,
+            max_depth: 0,
+        });
+        let DevToolsResponse::Tree(tree1) = resp1 else {
+            panic!("expected Tree response");
+        };
+        assert!(
+            tree1.nodes.iter().any(|n| n.rect.is_some()),
+            "post-mount refresh must populate live layout rects"
+        );
+        let (detail1_resp, _) = engine.handle_request(&DevToolsRequest::GetNodeDetail {
+            node_id: hero_id,
+            include_defaults: false,
+        });
+        let DevToolsResponse::NodeDetail(detail1) = detail1_resp else {
+            panic!("expected NodeDetail response");
+        };
+        assert!(detail1.rect.is_some() && detail1.box_edges.is_some());
+
+        // 3. Full DevToolsSandboxDemo SSR -> WebBackend hydration produces 0 mismatches and
+        // identical node counts without pre-mount rect badges.
+        let mut ssr_surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+            ThemeProvider::new()
+                .theme(Theme::DARK)
+                .children(DevToolsSandboxDemo::new())
+        });
+        let mut ssr_backend = WebBackend::new();
+        crate::register_web_systems(ssr_backend.table_registry_mut());
+        ssr_surface
+            .commit_to(FrameId(1), &mut ssr_backend)
+            .expect("SSR commit");
+        let ssr = ssr_backend.render_ssr(ssr_surface.store());
+
+        let mut hydrated = WebBackend::hydrate_from_ssr(&ssr);
+        crate::register_web_systems(hydrated.table_registry_mut());
+        let mut client_surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+            ThemeProvider::new()
+                .theme(Theme::DARK)
+                .children(DevToolsSandboxDemo::new())
+        });
+        client_surface
+            .commit_to(FrameId(1), &mut hydrated)
+            .expect("hydrate commit");
+        let report = hydrated.hydration_report();
+        assert!(
+            report.is_clean(),
+            "DevToolsSandboxDemo Frame 0 hydration mismatches: {:?}",
+            report.mismatches
+        );
+        assert_eq!(report.replaced_nodes, 0);
+        assert_eq!(
+            ssr_surface.store().live_count(),
+            client_surface.store().live_count()
+        );
+    }
 }

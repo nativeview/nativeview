@@ -1,0 +1,90 @@
+---
+title: "I18n"
+description: "Platform-first CLDR internationalization with BCP-47 locale negotiation, ICU MessageFormat catalogs, plural rules, locale-aware formatting, and QA pseudo-localization."
+order: 0
+---
+
+# I18n (`nativeview-i18n`)
+
+`nativeview-i18n` provides BCP-47 locale parsing and negotiation, ICU MessageFormat message catalogs, CLDR plural rules, locale-aware number, currency, date, time, and relative-time formatting, RTL direction metadata, and QA pseudo-localization across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+Use it when localizing multi-language apps, formatting numbers, currencies, and calendar dates according to user locales, supporting RTL mirroring, or running pseudo-localization checks in CI. Formatting delegates to native OS and browser APIs first (Apple `CoreFoundation`, Windows `icu.dll`, Android `libicu.so` locale discovery, and browser `Intl.*` on WebAssembly) and falls back to the built-in pure-Rust CLDR backend (`BuiltinI18nBackend`) on Linux, SSR, and deterministic headless tests.
+
+## Quickstart
+
+Parse BCP-47 locales, populate a message catalog with ICU plural templates, and format localized messages:
+
+<LangTabs>
+
+```rust
+use nativeview_i18n::{
+    BuiltinI18nBackend, CalendarDate, Currency, DateStyle, I18nError, LocaleId, MessageArgs,
+    MessageCatalog, Translator,
+};
+
+fn main() -> Result<(), I18nError> {
+    let en = LocaleId::parse("en-US")?;
+    let de = LocaleId::parse("de-DE")?;
+
+    let mut catalog = MessageCatalog::new(en.clone());
+    catalog.insert(
+        en.clone(),
+        "items",
+        "{count, plural, =0 {No items} one {# item} other {# items}}",
+    )?;
+    catalog.insert(
+        de.clone(),
+        "items",
+        "{count, plural, =0 {Keine Artikel} one {# Artikel} other {# Artikel}}",
+    )?;
+
+    let tr = Translator::with_backend(catalog, de, BuiltinI18nBackend);
+    let args = MessageArgs::new().with("count", 3);
+    assert_eq!(tr.t_args("items", &args), "3 Artikel");
+    assert_eq!(tr.format_currency(1299.5, Currency::Eur.as_code()), "1.299,50\u{a0}€");
+
+    let date = CalendarDate::new(2026, 3, 15)?;
+    assert_eq!(tr.format_date(date, DateStyle::Short), "15.03.2026");
+    Ok(())
+}
+```
+
+```swift file=../examples/swift/Sources/I18nSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Capabilities
+
+- **BCP-47 locales & RTL direction (`LocaleId`, `UnicodeExtensions`, `LocaleDirection`, `IconMirrorPolicy`)**: parses language tags with `-u-` calendar, first-day-of-week, hour-cycle, and numbering-system extensions, negotiates fallback chains, and determines directional icon mirroring.
+- **ICU MessageFormat & catalogs (`MessageCatalog`, `Translator`, `MessageArgs`, `parse_message`, `format_message`)**: parses and formats plural, select, and placeholder templates across locale fallback chains while reporting structured `MissingKeyDiagnostic` entries.
+- **CLDR plural rules (`plural_category`, `PluralKind`, `PluralOperands`, `PluralCategory`)**: evaluates cardinal and ordinal plural categories from integer and decimal operands.
+- **Locale-aware formatting (`format_number`, `format_currency`, `format_date`, `format_time`, `format_relative_time`)**: formats numbers, ISO currencies, calendar dates, times, and relative intervals for the active locale.
+- **Platform-first backends (`NativeI18nBackend`, `BuiltinI18nBackend`, `I18nBackend`)**: uses OS or browser internationalization APIs where available and supports disabling `builtin-fallback` on `wasm32` to omit bundled CLDR tables.
+- **Pseudo-localization QA (`pseudo_localize`)**: expands copy and accents ASCII characters while preserving ICU `{placeholders}` intact to catch layout truncation.
+
+## Languages
+
+`nativeview-i18n` is callable from Rust, Swift, Kotlin, Dart, C++, and TypeScript via the generated `I18nClient`. See [Getting Started](/modules/i18n/getting-started) for installation instructions, module loading, and per-language examples.
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/i18n/getting-started"
+    description="Install NativeView I18n in Rust, Swift, Kotlin, Dart, C++, or TypeScript, load the module library, and format localized messages and plurals."
+  />
+</Cards>

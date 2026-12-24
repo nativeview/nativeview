@@ -124,6 +124,7 @@ fn rerun_if_changed_parser_accepts_both_directive_syntaxes() {
 fn every_docs_content_file_is_embedded() {
     let embedded = read(&Path::new(OUT_DIR).join(GENERATED_SOURCES[0]));
     let content_root = Path::new(MANIFEST_DIR).join("../../docs/content");
+    let repo_root = fs::canonicalize(Path::new(MANIFEST_DIR).join("../..")).expect("repo root");
     let mut pending = vec![content_root.clone()];
     let mut count = 0;
     while let Some(dir) = pending.pop() {
@@ -147,7 +148,13 @@ fn every_docs_content_file_is_embedded() {
                     embedded.contains(&format!("({rel:?}, ")),
                     "docs/content/{rel} is not embedded"
                 );
-                let expected = fs::read_to_string(&path).expect("read docs content file");
+                let raw = fs::read_to_string(&path).expect("read docs content file");
+                let expected = if name == "_meta.toml" {
+                    raw
+                } else {
+                    // Pages embed with their `file=… region=…` snippets filled in.
+                    nativeview_mdx::expand_code_includes(&raw, &rel, &path, &repo_root).markdown
+                };
                 assert_eq!(
                     nativeview_docs_site::embedded_doc(&rel),
                     Some(expected.as_str()),

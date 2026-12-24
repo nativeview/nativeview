@@ -6,13 +6,15 @@ order: 0
 
 # Notifications (`nativeview-notifications`)
 
-`nativeview-notifications` shows and schedules notifications through each operating system's notification service and reports taps, action buttons, inline replies, and dismissals back to your app. The same Rust API (`NotificationsBackend` / `NotificationsAsyncBackend`) is implemented on iOS, macOS, Android, Web, Windows, and Linux, with Swift, Kotlin/Java, C++, and Dart/Flutter hosts for apps that are not written in Rust.
+`nativeview-notifications` shows and schedules notifications through each operating system's notification service and reports taps, action buttons, inline replies, and dismissals back to your app across Rust, Swift, Kotlin, Dart, C++, and TypeScript on iOS, macOS, Android, Web, Windows, and Linux.
 
 Use `nativeview-notifications` whenever your app needs local alerts, scheduled reminders, action buttons, inline replies, badges, or remote push. For routing notification taps to screens, pair it with `nativeview-router` (see [Deep Links](/modules/notifications/deep-links)); for opening external URLs or handling incoming app links outside notifications, use `nativeview-linking`.
 
 ## Quickstart
 
-This runs against the in-memory backend (`MemoryNotifications`) with zero OS prompts. In a live app, call the same `NotificationsBackend` methods on the `DirectNotificationsClient` obtained from the host (see [Installation & First Notification](/modules/notifications/getting-started)).
+Schedule a notification and handle user interaction events across any supported SDK language:
+
+<LangTabs>
 
 ```rust
 use nativeview_notifications::{
@@ -59,6 +61,29 @@ fn main() {
 }
 ```
 
+```swift file=../examples/swift/Sources/NotificationsSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example runs against the in-memory backend (`MemoryNotifications`) with zero OS prompts. In a live app, call the same `NotificationsBackend` methods on the `DirectNotificationsClient` obtained from the host (see [Installation & First Notification](/modules/notifications/getting-started)).
+
+</LangOnly>
+
 ## What You Can Build
 
 - **Local notifications** with a title, body, subtitle, thread tag, urgency, sound on/off, and a badge number (`NotificationRequest`).
@@ -91,7 +116,11 @@ Every feature can be probed at runtime with `capabilities()`. Calls a platform c
 
 **Flutter** apps use the `nativeview_notifications_flutter` plugin, which runs the Apple and Android hosts above on iOS, macOS, and Android. On Flutter Web, Windows, and Linux the plugin reports every operation as unsupported.
 
+<LangOnly lang="rust">
+
 **Headless tests & CI** use `MemoryNotifications` (included under the default `spec` feature), which implements the full `NotificationsBackend` and `NotificationsAsyncBackend` traits in memory with identical validation and sanitization rules and no OS prompts.
+
+</LangOnly>
 
 ## Guides
 

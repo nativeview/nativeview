@@ -1,9 +1,9 @@
 import CoreGraphics
 import NativeViewHostAbi
 import NativeViewImageApple
-import NativeViewImageSwiftUI
-import NativeViewSwiftUI
-import NativeViewSwiftUITestSupport
+import NativeViewImageWatchOS
+import NativeViewWatchOS
+import NativeViewWatchOSTestSupport
 import XCTest
 @testable import ShowcaseKit
 

@@ -19,7 +19,8 @@ use crate::scope::dispose_scope_inner;
 use crate::state_slab::{HydrationReport, SlabConflictPolicy, SnapshotError, StateSlab};
 
 pub(crate) use core::{
-    CallbackSlot, DerivedPropSlot, LocalEntry, ObserverFrame, RuntimeCore, StoredEntry, TriggerSlot,
+    CallbackSlot, DerivedPropSlot, ErasedDerivedProp, LocalEntry, ObserverFrame, RuntimeCore,
+    StoredEntry, TriggerSlot,
 };
 use current::CURRENT_RUNTIME;
 pub use current::has_current_runtime;

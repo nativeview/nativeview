@@ -22,7 +22,6 @@ const DIR_UNRESOLVED: u8 = 0xFF;
 const LAYOUT_DISPLAY_MASK: u32 = 1u32 << Layout::DISPLAY.word();
 const LAYOUT_DIRECTION_MASK: u32 = 1u32 << Layout::DIRECTION.word();
 const VISUAL_VISIBILITY_MASK: u32 = 1u32 << Visual::VISIBILITY.word();
-const INTERACTION_STATE_RULES_MASK: u32 = 1u32 << Interaction::STATE_RULES.word();
 
 /// One frame's inputs of the fact table.
 #[derive(Clone, Copy)]
@@ -281,13 +280,6 @@ fn per_node_slab(column: &[u8], capacity: usize, stride: usize) -> (*const u8, u
     (slab_ptr(column), capacity)
 }
 
-#[inline]
-fn table_word_touched(changes: &ChangeSet, slot: TableSlot, mask: u32) -> bool {
-    changes.table(slot).is_some_and(|td| {
-        !td.detached.is_empty() || td.masks.iter().any(|&m| (m & mask) != 0)
-    })
-}
-
 /// Returns `true` when tree topology or cascade-rule tables changed, requiring a full column pass.
 #[inline]
 fn needs_full_cascade_rederive(changes: &ChangeSet) -> bool {
@@ -295,7 +287,6 @@ fn needs_full_cascade_rederive(changes: &ChangeSet) -> bool {
         || !changes.removed.is_empty()
         || !changes.children.is_empty()
         || changes.table(Responsive::slot()).is_some()
-        || table_word_touched(changes, Interaction::slot(), INTERACTION_STATE_RULES_MASK)
 }
 
 #[inline]

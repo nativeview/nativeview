@@ -31,9 +31,11 @@ uint32_t bits(float f) { return std::bit_cast<uint32_t>(f); }
 /// One dense `nv.transform` row through a real `TableReader`.
 Transform2D read_row(float tx, float ty, float sx, float sy, float deg, float ox, float oy,
                      float rx = 0.0f, float ry = 0.0f, float tz = 0.0f, float persp = 0.0f,
-                     float pox = 0.5f, float poy = 0.5f, uint32_t style_vis = 0u) {
+                     float pox = 0.5f, float poy = 0.5f, uint32_t style_vis = 0u,
+                     float kx = 0.0f, float ky = 0.0f) {
   const std::vector<uint32_t> rows{bits(tx), bits(ty), bits(sx), bits(sy), bits(deg), bits(ox), bits(oy),
-                                   bits(rx), bits(ry), bits(tz), bits(persp), bits(pox), bits(poy), style_vis};
+                                   bits(rx), bits(ry), bits(tz), bits(persp), bits(pox), bits(poy), style_vis,
+                                   bits(kx), bits(ky)};
   const std::optional<TableReader> t =
       TableReader::make(Key64{NV_TABLE_TRANSFORM_KEY}, 0u, NV_TABLE_TRANSFORM_WORDS, 1u, rows, {}, {});
   CHECK(t.has_value());
@@ -141,6 +143,30 @@ void test_3d_projection_unprojection_and_backface() {
   CHECK(!m_back.is_backface(50, 50));
 }
 
+void test_skew_2d_3d_and_singularity_clamping() {
+  using nv::host::Mat4;
+  // Pure skewX(45) at origin (0, 0): (x, y) -> (x + y, y).
+  const Transform2D sx = read_row(0, 0, 1, 1, 0, 0.0f, 0.0f, 0, 0, 0, 0, 0.5f, 0.5f, 0u, 45.0f, 0.0f);
+  CHECK(!sx.is_identity() && sx.has_transform_ops() && !sx.has_3d());
+  const Affine2D m = sx.matrix(100, 100);
+  CHECK(maps(m, 10, 20, 30, 20));
+  float ix = 0, iy = 0;
+  CHECK(m.inverse_map(30, 20, ix, iy) && near(ix, 10) && near(iy, 20));
+
+  // Singularity clamping at +/-90deg stays finite.
+  CHECK(std::isfinite(nv::host::safe_skew_tan(90.0f)));
+  CHECK(std::isfinite(nv::host::safe_skew_tan(-90.0f)));
+  CHECK(near(nv::host::safe_skew_deg(90.0f), 89.9f));
+  CHECK(near(nv::host::safe_skew_deg(-90.0f), -89.9f));
+
+  // Combined 3D + skew roundtrip.
+  const Transform2D combo = read_row(10, -5, 1.2f, 0.8f, 15, 0.5f, 0.5f, 0, 25, 0, 600, 0.5f, 0.5f, 0u, 20.0f, -12.0f);
+  const Mat4 m3 = combo.matrix_3d(100, 80);
+  float px = 0, py = 0, ux = 0, uy = 0;
+  CHECK(m3.map_point_2d(30, 40, px, py));
+  CHECK(m3.unproject_2d(px, py, ux, uy) && near(ux, 30) && near(uy, 40));
+}
+
 }  // namespace
 
 int main() {
@@ -152,6 +178,7 @@ int main() {
   test_about_pivot();
   test_inverse_map();
   test_3d_projection_unprojection_and_backface();
+  test_skew_2d_3d_and_singularity_clamping();
   if (g_failures != 0) {
     fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

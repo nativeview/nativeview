@@ -1,6 +1,6 @@
 //! TUI [`TuiTableSystem`] leaf adapter painting determinate and indeterminate [`Progress`]
-//! (`nv.progress`) bars onto terminal cell grids with eighth-cell sub-block precision and zero
-//! hot-path heap allocations.
+//! (`nv.progress`) bars onto terminal cell grids with crisp box-drawing tracks and zero hot-path
+//! heap allocations.
 //!
 //! ## Registration
 //!
@@ -28,10 +28,8 @@ use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEn
 use nativeview_progress::policy::progress_default_width;
 use nativeview_progress::Progress;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{has_visual_children, paint_watched_slots, Layout, Typography, Visual};
+use nativeview_tables::tables::{has_visual_children, paint_watched_slots};
 
-const PARTIAL_BLOCKS: [char; 9] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
-const RTL_PARTIAL_BLOCKS: [char; 9] = [' ', '▕', '▕', '▐', '▐', '▐', '█', '█', '█'];
 const COMPACT_DETERMINATE: [char; 5] = ['○', '◔', '◑', '◕', '●'];
 const SPINNER_FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
@@ -192,45 +190,21 @@ impl TuiTableSystem for ProgressTuiSystem {
             return true;
         }
 
-        let framed = inner.width >= 6;
-        let (bar_x, bar_w) = if framed {
-            painter.put_char(inner.x, row_y, '▕', track_fg, None, CellAttrs::NONE);
-            painter.put_char(
-                inner.x.saturating_add(inner.width - 1),
-                row_y,
-                '▏',
-                track_fg,
-                None,
-                CellAttrs::NONE,
-            );
-            (inner.x.saturating_add(1), inner.width - 2)
-        } else {
-            (inner.x, inner.width)
-        };
+        let (bar_x, bar_w) = (inner.x, inner.width);
 
         match frac {
             Some(f) => {
                 let clamped = f.clamp(0.0, 1.0);
                 let bw = usize::from(bar_w);
-                let total_eighths =
-                    ((clamped * f32::from(bar_w) * 8.0).round() as usize).min(bw * 8);
-                let full_cells = total_eighths / 8;
-                let rem_eighths = total_eighths % 8;
+                let filled = ((clamped * f32::from(bar_w)).round() as usize).min(bw);
 
                 for i in 0..bw {
                     let x = bar_x.saturating_add(i as u16);
                     let logical_i = if is_rtl { bw - 1 - i } else { i };
-                    if logical_i < full_cells {
-                        painter.put_char(x, row_y, '█', fg, None, CellAttrs::NONE);
-                    } else if logical_i == full_cells && rem_eighths > 0 {
-                        let glyph = if is_rtl {
-                            RTL_PARTIAL_BLOCKS[rem_eighths]
-                        } else {
-                            PARTIAL_BLOCKS[rem_eighths]
-                        };
-                        painter.put_char(x, row_y, glyph, fg, None, CellAttrs::NONE);
+                    if logical_i < filled {
+                        painter.put_char(x, row_y, '━', fg, None, CellAttrs::NONE);
                     } else {
-                        painter.put_char(x, row_y, '░', track_fg, None, CellAttrs::NONE);
+                        painter.put_char(x, row_y, '─', track_fg, None, CellAttrs::NONE);
                     }
                 }
             }
@@ -257,9 +231,9 @@ impl TuiTableSystem for ProgressTuiSystem {
                 for i in 0..bw {
                     let x = bar_x.saturating_add(i as u16);
                     if i >= pulse_start && i < pulse_start + pulse_w {
-                        painter.put_char(x, row_y, '▓', fg, None, CellAttrs::BOLD);
+                        painter.put_char(x, row_y, '━', fg, None, CellAttrs::BOLD);
                     } else {
-                        painter.put_char(x, row_y, '░', track_fg, None, CellAttrs::NONE);
+                        painter.put_char(x, row_y, '─', track_fg, None, CellAttrs::NONE);
                     }
                 }
             }
@@ -290,10 +264,10 @@ mod tests {
     use nativeview_engine::StoreBackend;
     use nativeview_progress::ProgressValue;
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
-    use nativeview_tables::tables::{FlexDirection, Layout};
+    use nativeview_tables::tables::{FlexDirection, Layout, Visual};
 
     #[test]
-    fn determinate_subblock_compact_and_indeterminate_render_cleanly() {
+    fn determinate_vector_track_compact_and_indeterminate_render_cleanly() {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         {
@@ -303,7 +277,19 @@ mod tests {
                 .width(Length::points(20.0 * 8.0))
                 .height(Length::points(6.0 * 16.0));
 
-            // 50% on 10 cells -> ▕████░░░░▏
+            // Row 0: 0% on 10 cells -> ──────────
+            let p0 = tx.create();
+            tx.edit::<Layout>(p0)
+                .width(Length::points(10.0 * 8.0))
+                .height(Length::points(16.0));
+            ProgressValue {
+                value: 0.0,
+                total: 1.0,
+                ..Default::default()
+            }
+            .write(&mut tx, p0);
+
+            // Row 1: 50% on 10 cells -> ━━━━━─────
             let p50 = tx.create();
             tx.edit::<Layout>(p50)
                 .width(Length::points(10.0 * 8.0))
@@ -315,19 +301,31 @@ mod tests {
             }
             .write(&mut tx, p50);
 
-            // 53.125% on 10 cells (8 inner -> 4.25 cells -> 4 full + ▎)
-            let p_frac = tx.create();
-            tx.edit::<Layout>(p_frac)
+            // Row 2: 56% on 10 cells -> rounds to 6 filled cells -> ━━━━━━────
+            let p56 = tx.create();
+            tx.edit::<Layout>(p56)
                 .width(Length::points(10.0 * 8.0))
                 .height(Length::points(16.0));
             ProgressValue {
-                value: 4.25,
-                total: 8.0,
+                value: 0.56,
+                total: 1.0,
                 ..Default::default()
             }
-            .write(&mut tx, p_frac);
+            .write(&mut tx, p56);
 
-            // Compact 1-cell circular at 50% -> ◑
+            // Row 3: 100% on 10 cells -> ━━━━━━━━━━
+            let p100 = tx.create();
+            tx.edit::<Layout>(p100)
+                .width(Length::points(10.0 * 8.0))
+                .height(Length::points(16.0));
+            ProgressValue {
+                value: 1.0,
+                total: 1.0,
+                ..Default::default()
+            }
+            .write(&mut tx, p100);
+
+            // Row 4: Compact 1-cell circular at 50% -> ◑
             let p_compact = tx.create();
             tx.edit::<Layout>(p_compact)
                 .width(Length::points(8.0))
@@ -339,7 +337,7 @@ mod tests {
             }
             .write(&mut tx, p_compact);
 
-            // Indeterminate 10-cell bar
+            // Row 5: Indeterminate 10-cell bar
             let p_ind = tx.create();
             tx.edit::<Layout>(p_ind)
                 .width(Length::points(10.0 * 8.0))
@@ -350,7 +348,7 @@ mod tests {
             }
             .write(&mut tx, p_ind);
 
-            tx.set_children(NodeId::ROOT, &[p50, p_frac, p_compact, p_ind]);
+            tx.set_children(NodeId::ROOT, &[p0, p50, p56, p100, p_compact, p_ind]);
             tx.commit_into(&mut changes);
         }
 
@@ -362,16 +360,20 @@ mod tests {
         );
         backend.commit(&store, &changes).expect("commit");
         let t0 = backend.snapshot_text();
-        assert!(t0.contains("▕████░░░░▏"), "expected 50% bar in:\n{t0}");
-        assert!(t0.contains("▕████▎░░░▏"), "expected fractional sub-block bar in:\n{t0}");
-        assert!(t0.contains('◑'), "expected compact 50% glyph in:\n{t0}");
-        assert!(t0.contains("▕▓▓░░░░░░▏"), "expected indeterminate bar at t=0 in:\n{t0}");
+        let lines: Vec<&str> = t0.lines().collect();
+        assert_eq!(lines[0].trim_end(), "──────────", "row 0 should render 0% bar:\n{t0}");
+        assert_eq!(lines[1].trim_end(), "━━━━━─────", "row 1 should render 50% bar:\n{t0}");
+        assert_eq!(lines[2].trim_end(), "━━━━━━────", "row 2 should render rounded 56% bar:\n{t0}");
+        assert_eq!(lines[3].trim_end(), "━━━━━━━━━━", "row 3 should render 100% bar:\n{t0}");
+        assert_eq!(lines[4].trim_end(), "◑", "row 4 should render compact 50% glyph:\n{t0}");
+        assert_eq!(lines[5].trim_end(), "━━━───────", "row 5 should render indeterminate bar at t=0:\n{t0}");
 
-        // Advance fixed clock by 300ms -> pulse glides right.
+        // Advance fixed clock by 300ms -> pulse glides right on row 5.
         backend.register_table_system(ProgressTuiSystem::with_fixed_now_ms(300));
         backend.paint_with_store(&store);
         let t1 = backend.snapshot_text();
-        assert!(t1.contains("▕░░░▓▓░░░▏"), "expected shifted indeterminate pulse in:\n{t1}");
+        let lines1: Vec<&str> = t1.lines().collect();
+        assert_eq!(lines1[5].trim_end(), "───━━━────", "row 5 should shift indeterminate pulse:\n{t1}");
     }
 
     #[test]
@@ -456,7 +458,7 @@ mod tests {
         assert!(!backend.needs_next_frame(), "determinate bars must not request ticks");
 
         let text = backend.snapshot_text();
-        assert!(text.contains("▕░░░░████▏"), "RTL 50% bar must fill right-to-left:\n{text}");
+        assert!(text.contains("─────━━━━━"), "RTL 50% bar must fill right-to-left:\n{text}");
 
         // Light mode contrast for both cyan tint (#11BFF0) and unfilled track against #FFFFFF >= 3.0:1.
         let fill_cell = backend.grid().get(1, 0).expect("fill cell");
@@ -481,7 +483,7 @@ mod tests {
         backend.commit(&store, &changes).expect("commit ind");
         assert!(backend.needs_next_frame(), "indeterminate bar must request animation ticks");
         let rtl_ind = backend.snapshot_text();
-        assert!(rtl_ind.contains("▕░░░░░░▓▓▏"), "RTL indeterminate pulse starts on right:\n{rtl_ind}");
+        assert!(rtl_ind.contains("───────━━━"), "RTL indeterminate pulse starts on right:\n{rtl_ind}");
         assert!(backend.advance_animations(&store, 0.1));
     }
 }

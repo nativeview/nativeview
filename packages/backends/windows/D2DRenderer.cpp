@@ -41,19 +41,13 @@ struct Layer {
 
 /// What `enter` pushed, handed back to `leave` (the walk keeps it on its own stack).
 struct Pushed {
-  Layer group;       // opacity
-  Layer clip_path;   // CSS clip-path
-  Layer clip;        // rounded/continuous overflow clip
+  Layer group, clip_path, mask_layer, clip, fade_y, fade_x;
   D2DGeometryClipGuard shape_clip;  // BoxShape overflow clip (`inner_geom`)
-  Layer fade_y;      // scroll vertical fading-edge opacity brush
-  Layer fade_x;      // scroll horizontal fading-edge opacity brush
-  bool clip_path_empty = false;  // degenerate active clip-path (fail closed)
-  bool axis_clip = false;
-  bool transformed = false;  // `enter` set the frame's `nv.transform`; `leave` restores `prev`
-  bool skip = false;         // the walk halted (backdrop replay): nothing pushed, no descent
-  bool filtering = false;    // the subtree records for the node's `filter`
-  bool recording_3d = false; // the flattened 3D plane records for `CLSID_D2D13DTransform`
+  bool clip_path_empty = false, axis_clip = false, transformed = false, skip = false;
+  bool filtering = false, complex_mask = false, blending = false, recording_3d = false, waiting_start = false;
+  uint32_t prev_isolate_root = 0u;
   D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
+  D2D1::Matrix3x2F world = D2D1::Matrix3x2F::Identity();
   // While `filtering`: what the painter drew to before.
   ID2D1RenderTarget* outer_rt = nullptr;
   ID2D1DeviceContext* outer_dc = nullptr;
@@ -82,7 +76,7 @@ class Painter {
           const Rect* dirty, bool offscreen, bool scrgb_linear) noexcept
       : rt_(rt), root_rt_(rt), dc_(dc), factory_(factory), brush_(brush), tree_(tree), text_(text), cache_(cache),
         dirty_(dirty), offscreen_(offscreen), scrgb_linear_(scrgb_linear) {}
-  ~Painter() noexcept { if (round_stroke_ != nullptr) round_stroke_->Release(); }
+  ~Painter() noexcept = default;
 
   /// The whole scene: the tree, then the open overlays over their scrims (stops once halted).
   void paint_scene(ID2D1SolidColorBrush* brush) {
@@ -103,6 +97,13 @@ class Painter {
       if (n.id == halt_at_) halted_ = true;
       p.skip = true; return p;
     }
+    bool skip_group_fx = false;
+    if (start_at_ != 0u) {
+      if (n.id != start_at_) { p.waiting_start = true; return p; }
+      start_at_ = 0u;
+      // Outer isolating ancestor already owns its group effects; replay only its paint & children.
+      skip_group_fx = true;
+    }
     const Rect& r = f.rect;
     rt_->GetTransform(&p.prev);
     const bool use_3d_fx = f.has_3d && !f.transform_3d.is_2d_affine() && !n.transform.is_preserve_3d() && !f.backface_culled && dc_ != nullptr;
@@ -118,20 +119,35 @@ class Painter {
       const D2D1::Matrix3x2F next = world * base_inv_;
       if (!(next.IsIdentity() && p.prev.IsIdentity())) { rt_->SetTransform(next); p.transformed = true; }
     }
-    if (n.visual.opacity < 0.999f) p.group = push_layer(nullptr, n.visual.opacity, nullptr);
-    if (n.has_clip_path() && !r.empty()) {
-      if (ID2D1Geometry* cg = build_box_shape_geometry(factory_, r, n.clip_path_bytes, 0.0f)) {
-        p.clip_path = push_layer(cg, 1.0f, &r);
-      } else { rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED); p.clip_path_empty = true; }
+    const auto mask_view = (!skip_group_fx && n.has_mask_image() && !r.empty()) ? host::decode_mask_image(n.mask_image_bytes) : std::nullopt;
+    const bool has_blend = !skip_group_fx && n.visual.mix_blend_mode != NV_BLEND_MODE_NORMAL && host::is_valid_blend_mode(n.visual.mix_blend_mode);
+    const bool has_filter = !skip_group_fx && !n.filter.empty();
+    // Defer `mask-image` to `end_filter` for Conic/Image OR whenever paired with `filter` so
+    // `mask-image` wraps outside `filter` (CSS effect order: blend -> opacity -> clip -> mask -> filter).
+    const bool has_deferred_mask = mask_view.has_value() &&
+        (mask_view->tag == NV_MASK_IMAGE_TAG_CONIC || mask_view->tag == NV_MASK_IMAGE_TAG_IMAGE || has_filter);
+    p.prev_isolate_root = isolate_root_;
+    if (skip_group_fx || n.visual.isolation == NV_ISOLATION_ISOLATE || n.visual.opacity < 0.999f || has_blend ||
+        mask_view.has_value() || has_filter || !n.backdrop_filter.empty() || n.transform.has_transform_ops()) {
+      isolate_root_ = n.id;
     }
     const float radius = corner_radius(n, r);
     const bool has_shape = n.has_border_shape();
     const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
     const bool own_visible = f.visible && !f.backface_culled;
-    if (!n.backdrop_filter.empty() && own_visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
+    if (!skip_group_fx && !n.backdrop_filter.empty() && own_visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
       paint_backdrop(n, f, world, radius, continuous);
     }
-    if (!n.filter.empty()) begin_filter(p, world);
+    if (!skip_group_fx && !has_blend) push_opacity_clip(n, r, p);
+    if (has_filter || has_deferred_mask || has_blend) {
+      p.world = world; p.complex_mask = has_deferred_mask; p.blending = has_blend;
+      begin_filter(p, world);
+    }
+    if (mask_view.has_value() && !has_deferred_mask) {
+      if (auto mb = d2d_internal::build_mask_opacity_brush(rt_, *mask_view, r)) {
+        p.mask_layer = push_layer(nullptr, 1.0f, &r, mb.Detach());
+      }
+    }
     if (own_visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
       cache_.paint_shadows(root_rt_, dc_, n, r, radius, false);
       paint_background(n, r, radius, continuous);
@@ -143,8 +159,8 @@ class Painter {
     }
     if (n.clips() && !r.empty()) {
       if (has_shape) {
-        const float bw = (n.visual.border_width > 0.0f && (n.visual.border_color >> 24u) != 0u)
-                             ? std::min(n.visual.border_width, 0.5f * std::min(r.width, r.height)) : 0.0f;
+        const host::ResolvedSideBorder& s0 = n.resolved_borders.sides[0];
+        const float bw = s0.visible() ? std::min(s0.width, 0.5f * std::min(r.width, r.height)) : 0.0f;
         if (ID2D1PathGeometry* inner_geom = build_box_shape_geometry(factory_, r, n.border_shape_bytes, bw)) {
           p.shape_clip = D2DGeometryClipGuard(rt_, inner_geom, to_d2d(r), /*take_mask=*/true);
         } else { rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED); p.axis_clip = true; }
@@ -166,17 +182,15 @@ class Painter {
   }
 
   void leave(const WinNodeVisual& n, const PaintFrame& f, Pushed& p) {
-    if (p.skip) return;
-    pop_layer(p.fade_x);
-    pop_layer(p.fade_y);
+    if (p.skip || p.waiting_start) return;
+    isolate_root_ = p.prev_isolate_root;
+    pop_layer(p.fade_x); pop_layer(p.fade_y);
     if (p.axis_clip) rt_->PopAxisAlignedClip();
-    p.shape_clip.reset();
-    pop_layer(p.clip);
+    p.shape_clip.reset(); pop_layer(p.clip);
     if (!halted_ && !f.backface_culled) paint_after_children(n, f);
-    if (p.filtering) end_filter(n, p);
-    if (p.clip_path_empty) rt_->PopAxisAlignedClip();
-    pop_layer(p.clip_path);
-    pop_layer(p.group);
+    pop_layer(p.mask_layer);
+    if (p.filtering) end_filter(n, f, p);
+    pop_opacity_clip(p);
     if (p.recording_3d) {
       --depth_; rt_ = p.outer_rt; dc_ = p.outer_dc; dirty_ = p.outer_dirty; base_inv_ = p.outer_base;
       if (const Microsoft::WRL::ComPtr<ID2D1CommandList> list = cache_.end_recording(depth_)) {
@@ -189,55 +203,34 @@ class Painter {
   }
 
  private:
+  void push_opacity_clip(const WinNodeVisual& n, const Rect& r, Pushed& p) {
+    if (n.visual.opacity < 0.999f) p.group = push_layer(nullptr, n.visual.opacity, nullptr);
+    if (n.has_clip_path() && !r.empty()) {
+      if (ID2D1Geometry* cg = build_box_shape_geometry(factory_, r, n.clip_path_bytes, 0.0f)) p.clip_path = push_layer(cg, 1.0f, &r);
+      else { rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED); p.clip_path_empty = true; }
+    }
+  }
+  void pop_opacity_clip(Pushed& p) {
+    if (p.clip_path_empty) rt_->PopAxisAlignedClip();
+    pop_layer(p.clip_path); pop_layer(p.group);
+  }
   /// Scrollbar thumbs, border, outline and foreground components, over the children.
   void paint_after_children(const WinNodeVisual& n, const PaintFrame& f) {
     const Rect& r = f.rect;
     if (f.visible && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) paint_scrollbar_thumbs(n, r);
-    const float bw = n.visual.border_width;
+    const float radius = corner_radius(n, r);
     const bool has_shape = n.has_border_shape();
     const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS;
-    if (f.visible && bw > 0.0f && (n.visual.border_color >> 24u) != 0u && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
-      if (has_shape) {
-        const float clamped_bw = std::min(bw, 0.5f * std::min(r.width, r.height));
-        if (clamped_bw > 0.0f) stroke_box_shape_inner(r, r, n.border_shape_bytes, 0.0f, clamped_bw, n.visual.border_color);
-      } else {
-        const float half = 0.5f * bw;
-        const Rect inset{r.x + half, r.y + half, r.width - bw, r.height - bw};
-        if (!inset.empty()) {
-          brush_->SetColor(to_d2d(n.visual.border_color));
-          const float rr = std::max(0.0f, corner_radius(n, r) - half);
-          if (rr > 0.0f && continuous) {
-            if (ID2D1Geometry* g = box_geometry(inset, rr, true)) { rt_->DrawGeometry(g, brush_, bw); g->Release(); }
-          } else if (rr > 0.0f) {
-            rt_->DrawRoundedRectangle(D2D1::RoundedRect(to_d2d(inset), rr, rr), brush_, bw);
-          } else {
-            rt_->DrawRectangle(to_d2d(inset), brush_, bw);
-          }
-        }
-      }
+    if (f.visible && n.resolved_borders.has_visible_border() && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
+      d2d_internal::paint_box_borders_d2d(rt_, factory_, brush_, cache_, n, r, radius, continuous);
     }
-    if (f.visible && (n.visual.outline_color >> 24u) != 0u &&
+    if (f.visible && n.resolved_borders.has_visible_ring() &&
         (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
-      if (has_shape && n.visual.outline_width > 0.0f) {
-        const float ow = n.visual.outline_width;
-        const float off = std::isfinite(n.visual.outline_offset) ? n.visual.outline_offset : 0.0f;
-        const Rect obounds = r.inflate(std::max(0.0f, off + ow) + ow + 1.0f);
-        stroke_box_shape_inner(r, obounds, n.border_shape_bytes, -(off + ow), ow, n.visual.outline_color);
-      } else if (!has_shape) {
-        const auto os = host::outline_stroke_shape(r.x, r.y, r.width, r.height, n.visual.border_radius,
-                                                   n.visual.outline_width, n.visual.outline_offset);
-        if (!os.empty()) {
-          brush_->SetColor(to_d2d(n.visual.outline_color));
-          const Rect orect{os.x, os.y, os.width, os.height};
-          if (os.radius > 0.0f && continuous) {
-            if (ID2D1Geometry* g = box_geometry(orect, os.radius, true)) { rt_->DrawGeometry(g, brush_, os.stroke_width); g->Release(); }
-          } else if (os.radius > 0.0f) {
-            rt_->DrawRoundedRectangle(D2D1::RoundedRect(to_d2d(orect), os.radius, os.radius), brush_, os.stroke_width);
-          } else {
-            rt_->DrawRectangle(to_d2d(orect), brush_, os.stroke_width);
-          }
-        }
-      }
+      d2d_internal::paint_focus_ring_d2d(rt_, factory_, brush_, cache_, n, r, radius, continuous);
+    }
+    if (f.visible && n.visual.outline_style != NV_BORDER_STYLE_NONE && (n.visual.outline_color >> 24u) != 0u &&
+        (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
+      d2d_internal::paint_box_outline_d2d(rt_, factory_, brush_, cache_, n, r, continuous);
     }
     if (f.visible && !r.empty() && (n.active_paint & tree_.components().paint_foreground_mask()).any() &&
         (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
@@ -265,31 +258,55 @@ class Painter {
   void begin_filter(Pushed& p, const D2D1::Matrix3x2F& world) {
     D2D1::Matrix3x2F inv = world;
     ID2D1DeviceContext* rec = inv.Invert() ? cache_.begin_recording(dc_, depth_) : nullptr;
-    if (rec == nullptr) return;  // no Direct2D 1.1 context or a singular transform: unfiltered
-    p.filtering = true;
-    p.outer_rt = rt_;
-    p.outer_dc = dc_;
-    p.outer_dirty = dirty_;
-    p.outer_base = base_inv_;
-    rt_ = rec;
-    dc_ = rec;
-    dirty_ = nullptr;
-    base_inv_ = inv;
-    ++depth_;
+    if (rec == nullptr) return;
+    p.filtering = true; p.outer_rt = rt_; p.outer_dc = dc_; p.outer_dirty = dirty_; p.outer_base = base_inv_;
+    rt_ = rec; dc_ = rec; dirty_ = nullptr; base_inv_ = inv; ++depth_;
   }
 
-  /// Ends `begin_filter`: the recording drawn through the node's filter graph.
-  void end_filter(const WinNodeVisual& n, Pushed& p) {
-    --depth_;
-    rt_ = p.outer_rt;
-    dc_ = p.outer_dc;
-    dirty_ = p.outer_dirty;
-    base_inv_ = p.outer_base;
+  /// Ends `begin_filter`: draws the recorded subtree through `filter`, deferred `mask_image`, and `mix_blend_mode`.
+  void end_filter(const WinNodeVisual& n, const PaintFrame& f, Pushed& p) {
+    --depth_; rt_ = p.outer_rt; dc_ = p.outer_dc; dirty_ = p.outer_dirty; base_inv_ = p.outer_base;
     const Microsoft::WRL::ComPtr<ID2D1CommandList> list = cache_.end_recording(depth_);
     if (!list) return;
-    if (ID2D1Image* out = cache_.filter_output(dc_, n.id, false, n.filter, list.Get(), nullptr)) {
-      dc_->DrawImage(out, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+    Microsoft::WRL::ComPtr<ID2D1Image> cur = list;
+    if (!n.filter.empty()) {
+      if (ID2D1Image* f_out = cache_.filter_output(dc_, n.id, false, n.filter, cur.Get(), nullptr)) cur = f_out;
     }
+    std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> keep_alive;
+    if (p.complex_mask) {
+      if (const auto m = host::decode_mask_image(n.mask_image_bytes)) {
+        if (auto masked = d2d_internal::apply_complex_mask_effect(dc_, factory_, brush_, cache_, cur.Get(), *m,
+                                                                  f.rect, depth_, keep_alive)) {
+          cur = std::move(masked);
+        }
+      }
+    }
+    if (p.blending) {
+      cur = d2d_internal::apply_post_mask_clip_opacity(
+          dc_, factory_, cache_, cur.Get(), n.clip_path_bytes, f.rect, n.visual.opacity, depth_, keep_alive);
+      const float outset = std::max(n.shadow_reach, host::filter_paint_outset(n.filter));
+      const Rect blend_box = f.rect.inflate(outset);
+      Microsoft::WRL::ComPtr<ID2D1CommandList> bg_list;
+      D2D1::Matrix3x2F inv = p.world;
+      if (backdrop_nesting_ < kMaxBackdropNesting && inv.Invert()) {
+        if (ID2D1DeviceContext* rec = cache_.begin_recording(dc_, depth_)) {
+          const Rect area = f.painted(blend_box);
+          Painter below(rec, rec, factory_, brush_, tree_, text_, cache_, &area, offscreen_, scrgb_linear_);
+          below.root_rt_ = root_rt_; below.base_inv_ = inv; below.depth_ = depth_ + 1u;
+          below.halt_at_ = n.id; below.start_at_ = p.prev_isolate_root; below.backdrop_nesting_ = backdrop_nesting_ + 1u;
+          rec->SetTransform(inv);
+          if (p.prev_isolate_root == 0u) {
+            brush_->SetColor(root_fill(tree_, scrgb_linear_));
+            rec->FillRectangle(to_d2d(tree_.root_rect()), brush_);
+          }
+          below.paint_scene(brush_);
+          bg_list = cache_.end_recording(depth_);
+        }
+      }
+      d2d_internal::draw_blended_image(dc_, bg_list.Get(), cur.Get(), n.visual.mix_blend_mode, blend_box);
+      return;
+    }
+    dc_->DrawImage(cur.Get(), nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
   }
 
   /// The scene painted before `n` (replayed into a recording in `n`'s untransformed space, culled
@@ -303,11 +320,8 @@ class Painter {
     const Rect area = f.painted(f.rect);
     {
       Painter below(rec, rec, factory_, brush_, tree_, text_, cache_, &area, offscreen_, scrgb_linear_);
-      below.root_rt_ = root_rt_;
-      below.base_inv_ = inv;
-      below.depth_ = depth_ + 1u;
-      below.halt_at_ = n.id;
-      below.backdrop_nesting_ = backdrop_nesting_ + 1u;
+      below.root_rt_ = root_rt_; below.base_inv_ = inv; below.depth_ = depth_ + 1u;
+      below.halt_at_ = n.id; below.backdrop_nesting_ = backdrop_nesting_ + 1u;
       rec->SetTransform(inv);
       brush_->SetColor(root_fill(tree_, scrgb_linear_));
       rec->FillRectangle(to_d2d(tree_.root_rect()), brush_);
@@ -379,8 +393,7 @@ class Painter {
 
   void pop_layer(Layer& l) {
     if (!l.pushed()) return;
-    rt_->PopLayer();
-    l.layer->Release();
+    rt_->PopLayer(); l.layer->Release();
     if (l.mask != nullptr) l.mask->Release();
     if (l.opacity_brush != nullptr) l.opacity_brush->Release();
     l = Layer{};
@@ -456,9 +469,13 @@ class Painter {
     const std::span<const uint8_t> shape =
         n.has_border_shape() ? std::span<const uint8_t>(n.border_shape_bytes) : std::span<const uint8_t>{};
     if (n.background_gradient.has_value()) {
-      if (const auto brush = d2d_internal::gradient_brush(rt_, *n.background_gradient, r)) {
-        fill_brush(r, radius, continuous, shape, brush.Get());
-        return;
+      if (n.background_gradient->kind == host::BackgroundFill::Kind::Conic) {
+        if (ID2D1Geometry* g = !shape.empty() ? static_cast<ID2D1Geometry*>(build_box_shape_geometry(factory_, r, shape, 0.0f)) : box_geometry(r, radius, continuous)) {
+          { D2DGeometryClipGuard guard(rt_, g, to_d2d(r)); if (guard.active()) d2d_internal::fill_conic_wedges(rt_, factory_, brush_, cache_, *n.background_gradient, r); }
+          g->Release(); return;
+        }
+      } else if (const auto brush = d2d_internal::gradient_brush(rt_, *n.background_gradient, r)) {
+        fill_brush(r, radius, continuous, shape, brush.Get()); return;
       }
     }
     if (n.background_wide_color.has_value()) {
@@ -470,28 +487,6 @@ class Painter {
       return;
     }
     fill_brush(r, radius, continuous, shape, brush_);
-  }
-
-  ID2D1StrokeStyle* round_join_stroke() noexcept {
-    if (round_stroke_ != nullptr || factory_ == nullptr) return round_stroke_;
-    const D2D1_STROKE_STYLE_PROPERTIES props = D2D1::StrokeStyleProperties(
-        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
-    if (FAILED(factory_->CreateStrokeStyle(props, nullptr, 0u, &round_stroke_))) round_stroke_ = nullptr;
-    return round_stroke_;
-  }
-
-  void stroke_box_shape_inner(const Rect& box, const Rect& clip_bounds, std::span<const uint8_t> bytes, float inset_px,
-                              float width, uint32_t rgba) {
-    ID2D1PathGeometry* g = build_box_shape_geometry(factory_, box, bytes, inset_px);
-    if (g == nullptr) return;
-    {
-      D2DGeometryClipGuard guard(rt_, g, to_d2d(clip_bounds));
-      if (guard.active()) {
-        brush_->SetColor(to_d2d(rgba));
-        rt_->DrawGeometry(g, brush_, 2.0f * width, round_join_stroke());
-      }
-    }
-    g->Release();
   }
 
   void fill(const Rect& r, float radius, uint32_t rgba, float alpha, bool continuous = false) {
@@ -590,6 +585,7 @@ class Painter {
     if (!masked && shifted_.empty()) options = options | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
     draw_text_layout(rt_, layout, D2D1::Point2F(r.x, r.y), brush_, options, shifted_,
                      shifted_.empty() ? nullptr : cache_.solid_brush(root_rt_, 0u, 1.0f));
+    d2d_internal::draw_styled_text_decorations(rt_, factory_, brush_, cache_, layout, r, shown, style, runs);
   }
 
   /// A backdrop replay inside a backdrop replay is painted; one level deeper is not.
@@ -600,7 +596,6 @@ class Painter {
   ID2D1DeviceContext* dc_;  // `rt_`'s Direct2D 1.1 face (effects); null before Windows 8
   ID2D1Factory* factory_;
   ID2D1SolidColorBrush* brush_;
-  ID2D1StrokeStyle* round_stroke_ = nullptr;
   const NvWinVisualTree& tree_;
   const DirectWriteTextMeasurer& text_;
   D2DPaintCache& cache_;
@@ -610,6 +605,8 @@ class Painter {
   D2D1::Matrix3x2F base_inv_ = D2D1::Matrix3x2F::Identity();  // inverse of the recording node's transform
   uint32_t depth_ = 0u;               // recordings open around the current node
   uint32_t halt_at_ = 0u;             // backdrop replay: the node whose backdrop is recorded
+  uint32_t start_at_ = 0u;            // backdrop replay: nearest isolating stacking-context root
+  uint32_t isolate_root_ = 0u;        // nearest enclosing isolating stacking-context node id
   uint32_t backdrop_nesting_ = 0u;
   bool halted_ = false;
   std::vector<ShiftedRange> shifted_;  // text(): runs painted off their baseline

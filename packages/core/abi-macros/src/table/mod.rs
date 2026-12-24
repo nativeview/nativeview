@@ -9,11 +9,18 @@ use crate::tok::{
     expect_ident, is_ident, is_punct, paren_inner, render_tokens, skip_vis, Delim, Tok,
 };
 
+mod defaults;
 mod emit;
+mod validate;
 mod value;
 
 #[cfg(test)]
 mod tests;
+
+use validate::{
+    check_no_magic_sentinel, check_no_method_collisions, check_no_split_bool_pairs,
+    natural_int_bits,
+};
 
 const S: &str = "::nativeview_store";
 
@@ -36,6 +43,7 @@ struct Field {
     default_toks: Option<Vec<Tok>>,
     bits: Option<u32>,
     no_inherit: bool,
+    witness: Option<String>,
     doc: Vec<String>,
 }
 
@@ -49,6 +57,7 @@ struct Table {
     semantic_role: Option<String>,
     inherited: bool,
     events_ty: Option<String>,
+    events_witness: Option<String>,
     fields: Vec<Field>,
 }
 
@@ -108,174 +117,11 @@ fn parse_effects_list(tokens: &[Tok]) -> Result<u8, String> {
     Ok(mask)
 }
 
-fn natural_int_bits(short_ty: &str, full_ty: &str) -> Option<u32> {
-    if full_ty.contains('<') {
-        return None;
-    }
-    match short_ty {
-        "u8" | "i8" => Some(8),
-        "u16" | "i16" => Some(16),
-        "u32" | "i32" => Some(32),
-        _ => None,
-    }
-}
-
-fn strip_outer_parens(mut toks: &[Tok]) -> &[Tok] {
-    while let [Tok::Group(Delim::Paren | Delim::None, inner)] = toks {
-        toks = inner.as_slice();
-    }
-    toks
-}
-
-fn flatten_none_groups<'a>(toks: &'a [Tok], out: &mut Vec<&'a Tok>) {
-    for t in toks {
-        if let Tok::Group(Delim::None, inner) = t {
-            flatten_none_groups(inner, out);
-        } else {
-            out.push(t);
-        }
-    }
-}
-
-fn trailing_two_path_idents(mut toks: &[Tok]) -> Option<(&str, &str)> {
-    toks = strip_outer_parens(toks);
-    let mut negated = false;
-    while is_punct(toks, 0, '-') {
-        negated = true;
-        toks = strip_outer_parens(&toks[1..]);
-    }
-    let mut flat = Vec::with_capacity(toks.len());
-    flatten_none_groups(toks, &mut flat);
-    let mut segs: Vec<&str> = Vec::new();
-    let mut i = 0;
-    if matches!(flat.first(), Some(Tok::Punct(':', _)))
-        && matches!(flat.get(1), Some(Tok::Punct(':', _)))
-    {
-        i = 2;
-    }
-    while i < flat.len() {
-        let Tok::Ident(id) = flat[i] else {
-            return None;
-        };
-        segs.push(id.as_str());
-        i += 1;
-        if i == flat.len() {
-            break;
-        }
-        if matches!(flat.get(i), Some(Tok::Punct(':', _)))
-            && matches!(flat.get(i + 1), Some(Tok::Punct(':', _)))
-        {
-            i += 2;
-        } else {
-            return None;
-        }
-    }
-    if segs.len() < 2 {
-        return None;
-    }
-    let ty = segs[segs.len() - 2];
-    let item = segs[segs.len() - 1];
-    if negated
-        && !matches!(
-            (ty, item),
-            ("f32" | "f64", "NAN" | "INFINITY" | "NEG_INFINITY")
-        )
-    {
-        return None;
-    }
-    Some((ty, item))
-}
-
-fn check_no_magic_sentinel(field_name: &str, toks: &[Tok]) -> Result<(), String> {
-    if let Some((ty, item)) = trailing_two_path_idents(toks) {
-        let banned = matches!(
-            (ty, item),
-            ("f32" | "f64", "NAN" | "INFINITY" | "NEG_INFINITY")
-                | ("u8" | "u16" | "u32" | "u64", "MAX")
-                | ("i8" | "i16" | "i32" | "i64", "MIN")
-        );
-        if banned {
-            return Err(format!(
-                "field `{field_name}`: magic sentinel default `{}` is forbidden; use `Option<T>` instead",
-                render_tokens(toks)
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn check_no_split_bool_pairs(fields: &[Field]) -> Result<(), String> {
-    for f in fields {
-        if f.short_ty != "bool" || f.inner_opt_short.is_some() {
-            continue;
-        }
-        let candidates = [
-            f.name.strip_suffix("_enabled"),
-            f.name.strip_suffix("_set"),
-            f.name.strip_suffix("_present"),
-            f.name.strip_suffix("_specified"),
-            f.name.strip_prefix("has_"),
-        ];
-        for base in candidates.into_iter().flatten() {
-            if !base.is_empty() && fields.iter().any(|other| other.name == base) {
-                return Err(format!(
-                    "field `{}`: split-bool sentinel pair with `{base}` is forbidden; use `Option<T>` or `#[nv_table(inherited)]` instead",
-                    f.name
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn check_no_method_collisions(
-    inherited: bool,
-    has_events: bool,
-    fields: &[Field],
-) -> Result<(), String> {
-    for f in fields {
-        if f.name == "get" {
-            return Err("field `get` collides with generated `*Mut::get()` method".into());
-        }
-        if inherited && f.name == "explicit_mask" {
-            return Err(
-                "field `explicit_mask` collides with generated `*Ref::explicit_mask()` method on inherited table"
-                    .into(),
-            );
-        }
-        if has_events && matches!(f.name.as_str(), "listeners" | "listen" | "unlisten") {
-            return Err(format!(
-                "field `{}` collides with generated `{}()` method on event-bearing table",
-                f.name, f.name
-            ));
-        }
-    }
-    if inherited {
-        for f in fields {
-            let clear_name = format!("clear_{}", f.name);
-            if fields.iter().any(|other| other.name == clear_name) {
-                return Err(format!(
-                    "field `{clear_name}` collides with generated `clear_{}()` method on inherited table",
-                    f.name
-                ));
-            }
-            let explicit_name = format!("is_{}_explicit", f.name);
-            if fields.iter().any(|other| other.name == explicit_name) {
-                return Err(format!(
-                    "field `{explicit_name}` collides with generated `is_{}_explicit()` method on inherited table",
-                    f.name
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 fn parse(tokens: &[Tok]) -> Result<Table, String> {
     let mut pos = 0;
     let mut semantic_role = None;
-    let (mut name, mut dense, mut flags, mut priority, mut inherited, mut events_ty) =
-        (None, true, 0u16, None::<u8>, false, None::<String>);
+    let (mut name, mut dense, mut flags, mut priority, mut inherited, mut events_ty, mut events_witness) =
+        (None, true, 0u16, None::<u8>, false, None::<String>, None::<String>);
     while is_punct(tokens, pos, '#') {
         if let Some(Tok::Group(Delim::Bracket, inner)) = tokens.get(pos + 1)
             && matches!(inner.first(), Some(Tok::Ident(i)) if i == "nv_table")
@@ -340,6 +186,30 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                             );
                         }
                         events_ty = Some(render_tokens(&kv[start..i]));
+                    }
+                    "events_witness" => {
+                        if !is_punct(kv, i + 1, '=') {
+                            return Err("expected `=` after #[nv_table] key `events_witness`".into());
+                        }
+                        i += 2;
+                        let start = i;
+                        let mut depth = 0i32;
+                        while i < kv.len() {
+                            match &kv[i] {
+                                Tok::Punct('<', _) => depth += 1,
+                                Tok::Punct('>', _) => depth -= 1,
+                                Tok::Punct(',', _) if depth == 0 => break,
+                                _ => {}
+                            }
+                            i += 1;
+                        }
+                        if i == start {
+                            return Err(
+                                "#[nv_table]: `events_witness = <fn_path>` requires a function path"
+                                    .into(),
+                            );
+                        }
+                        events_witness = Some(render_tokens(&kv[start..i]));
                     }
                     "priority" => {
                         if !is_punct(kv, i + 1, '=') {
@@ -483,6 +353,7 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
         semantic_role,
         inherited,
         events_ty,
+        events_witness,
         fields,
     })
 }
@@ -490,8 +361,8 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
 fn parse_fields(tokens: &[Tok]) -> Result<Vec<Field>, String> {
     let (mut pos, mut out) = (0, Vec::new());
     while pos < tokens.len() {
-        let (mut effects, mut default_toks, mut bits, mut no_inherit, mut doc) =
-            (0u8, None, None, false, Vec::new());
+        let (mut effects, mut default_toks, mut bits, mut no_inherit, mut witness, mut doc) =
+            (0u8, None, None, false, None, Vec::new());
         while is_punct(tokens, pos, '#') {
             let Some(Tok::Group(Delim::Bracket, inner)) = tokens.get(pos + 1) else {
                 return Err("bad attribute".into());
@@ -533,6 +404,13 @@ fn parse_fields(tokens: &[Tok]) -> Result<Vec<Field>, String> {
                         return Err("duplicate #[no_inherit] attribute".into());
                     }
                     no_inherit = true;
+                }
+                "witness" => {
+                    let g = paren_inner(&inner[1..]).ok_or("expected `#[witness(path)]`")?;
+                    if g.is_empty() {
+                        return Err("#[witness(...)] requires a UsageWitness path".into());
+                    }
+                    witness = Some(render_tokens(g));
                 }
                 "doc" => {
                     if let Some(Tok::Literal(l)) = inner.get(2) {
@@ -642,6 +520,7 @@ fn parse_fields(tokens: &[Tok]) -> Result<Vec<Field>, String> {
             default_toks,
             bits,
             no_inherit,
+            witness,
             doc,
         });
     }

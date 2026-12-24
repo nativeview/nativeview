@@ -2,7 +2,7 @@
  * Positional little-endian binary codec (`WireWriter` / `WireReader`) bit-identical to Rust
  * `nativeview-codec` (`ByteWriter` / `ByteReader`). Erasable TypeScript, zero dependencies.
  */
-import { UTF8_DECODER, encodeUtf8Into, requireWellFormed, utf8ByteLen } from './utf8.ts';
+import { UTF8_DECODER, UTF8_ENCODER, UTF8_LOOP_MAX_UNITS, encodeUtf8Into, encodeUtf8Strict, requireWellFormed, utf8ByteLen } from './utf8.ts';
 
 /** Shared immutable empty byte buffer (0 allocations for empty requests/replies). */
 export const EMPTY_BYTES: Uint8Array = new Uint8Array(0);
@@ -72,7 +72,7 @@ export class LeByteWriter {
     let next = this.buf.length;
     while (next < needed) next *= 2;
     const grown = new Uint8Array(next);
-    grown.set(this.buf.subarray(0, this.len));
+    grown.set(this.buf);
     this.buf = grown;
     this.view = new DataView(grown.buffer);
   }
@@ -191,7 +191,12 @@ export class WireWriter extends LeByteWriter {
     this.putU32(n);
   }
 
-  putBytes(bytes: Uint8Array): void {
+  /** Length-prefixed bytes; a string is encoded once, as strict UTF-8, into this writer's buffer. */
+  putBytes(bytes: Uint8Array | string): void {
+    if (typeof bytes === 'string') {
+      this.putStr(bytes);
+      return;
+    }
     if (bytes.byteLength > WIRE_DEFAULT_MAX_BYTES) {
       throw new WireCodecError('lenOverflow', `${bytes.byteLength}`);
     }
@@ -206,23 +211,28 @@ export class WireWriter extends LeByteWriter {
       this.putLen(0);
       return;
     }
-    const maxBytes = n * 3;
-    if (maxBytes <= WIRE_DEFAULT_MAX_BYTES && this.len + 4 + maxBytes <= this.buf.length) {
-      const lenPos = this.len;
-      const written = encodeUtf8Into(s, this.buf, lenPos + 4);
-      this.view.setUint32(lenPos, written >>> 0, true);
-      this.len = lenPos + 4 + written;
-      return;
+    if (n > WIRE_DEFAULT_MAX_BYTES) throw new WireCodecError('lenOverflow', `${n}`);
+    let written: number;
+    if (n <= UTF8_LOOP_MAX_UNITS) {
+      this.ensure(4 + n * 3);
+      written = encodeUtf8Into(s, this.buf, this.len + 4);
+    } else {
+      // One native encode into room for ASCII; only the part that did not fit needs more.
+      const at = this.len + 4;
+      this.ensure(4 + n);
+      const first = UTF8_ENCODER.encodeInto(s, this.buf.subarray(at));
+      written = first.written;
+      if (first.read < n) {
+        // Room for the worst case, but never past the cap: a rest that does not fit is too long.
+        const rest = s.substring(first.read);
+        this.ensure(4 + Math.min(written + rest.length * 3, WIRE_DEFAULT_MAX_BYTES + 3));
+        const second = UTF8_ENCODER.encodeInto(rest, this.buf.subarray(at + written));
+        written = second.read === rest.length ? written + second.written : WIRE_DEFAULT_MAX_BYTES + 1;
+      }
+      if (written > WIRE_DEFAULT_MAX_BYTES) throw new WireCodecError('lenOverflow', `${n} UTF-16 units`);
     }
-    const byteLen = utf8ByteLen(s);
-    if (byteLen > WIRE_DEFAULT_MAX_BYTES) {
-      throw new WireCodecError('lenOverflow', `${byteLen}`);
-    }
-    this.ensure(4 + byteLen);
-    this.view.setUint32(this.len, byteLen >>> 0, true);
-    this.len += 4;
-    encodeUtf8Into(s, this.buf, this.len);
-    this.len += byteLen;
+    this.view.setUint32(this.len, written, true);
+    this.len += 4 + written;
   }
 }
 
@@ -232,6 +242,8 @@ export class WireReader {
   private pos = 0;
   private end: number;
   private depth = 0;
+  /** Whether `bytes` is memory whose owner may reuse or free it after decoding. */
+  private borrowed = false;
 
   constructor(bytes: Uint8Array) {
     this.bytes = bytes;
@@ -241,9 +253,11 @@ export class WireReader {
 
   /**
    * Re-targets this reader at `[start, end)` of `bytes` (with `view` over the same range origin),
-   * so one reader decodes in place from cached wasm-memory views without allocating.
+   * so one reader decodes in place from cached wasm-memory views without allocating. Set `borrowed`
+   * when that memory is reused or freed after decoding: decoded byte fields are then copied out.
    */
-  reset(bytes: Uint8Array, view: DataView, start: number, end: number): this {
+  reset(bytes: Uint8Array, view: DataView, start: number, end: number, borrowed: boolean): this {
+    this.borrowed = borrowed;
     this.bytes = bytes;
     this.view = view;
     this.pos = start;
@@ -351,7 +365,14 @@ export class WireReader {
     return f64View.getFloat64(0, true);
   }
 
+  /** Bytes the caller may keep: a view of an owned buffer, or a copy out of borrowed memory. */
   readBytes(): Uint8Array {
+    const view = this.readBytesView();
+    return this.borrowed ? view.slice() : view;
+  }
+
+  /** Bytes that are only valid while decoding. */
+  readBytesView(): Uint8Array {
     const len = this.readU32();
     if (len > WIRE_DEFAULT_MAX_BYTES) {
       throw new WireCodecError('lenOverflow', `${len}`);
@@ -360,15 +381,11 @@ export class WireReader {
   }
 
   readStr(): string {
-    const len = this.readU32();
-    if (len > WIRE_DEFAULT_MAX_BYTES) {
-      throw new WireCodecError('lenOverflow', `${len}`);
-    }
-    const slice = this.readExact(len);
+    const slice = this.readBytesView();
     try {
       return UTF8_DECODER.decode(slice);
     } catch {
-      throw new WireCodecError('invalidUtf8', `byte length ${len}`);
+      throw new WireCodecError('invalidUtf8', `byte length ${slice.byteLength}`);
     }
   }
 }
@@ -429,9 +446,14 @@ export function encodeOptRawStr(value: string | null): Uint8Array {
   return out;
 }
 
-/** Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`). */
-export function encodeOptRawBytes(value: Uint8Array | null): Uint8Array {
-  if (value === null) return OPT_NONE_BYTES;
+/** A bytes argument as `Uint8Array`: the same view for bytes, one strict UTF-8 encode for a string. */
+export function toWireBytes(data: Uint8Array | string): Uint8Array {
+  return typeof data === 'string' ? encodeUtf8Strict(data) : data;
+}
+
+/** Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`); a string is encoded as strict UTF-8. */
+export function encodeOptRawBytes(value: Uint8Array | string | null): Uint8Array {
+  if (value === null || typeof value === 'string') return encodeOptRawStr(value);
   const out = new Uint8Array(1 + value.byteLength);
   out[0] = 1;
   out.set(value, 1);

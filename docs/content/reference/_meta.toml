@@ -1,3 +1,4 @@
-cli = "CLI Reference (cargo nv)"
-benchmarks = "Benchmarks & Profiling"
-upstream-notes = "Upstream & Platform Notes"
+cli = "CLI reference"
+codegen = "Codegen reference"
+benchmarks = "Benchmarks and profiling"
+upstream-notes = "Platform notes"

@@ -130,7 +130,7 @@ pub(crate) fn lower_color(
     Ok(quote! { (#expr).resolve(__nv_theme) })
 }
 
-fn try_eval_static_color(val: &ColorValue, span: Span) -> syn::Result<Option<Rgba8>> {
+pub(crate) fn try_eval_static_color(val: &ColorValue, span: Span) -> syn::Result<Option<Rgba8>> {
     let out = match val {
         ColorValue::Transparent => Rgba8::new(0, 0, 0, 0),
         ColorValue::White => Rgba8::new(255, 255, 255, 255),

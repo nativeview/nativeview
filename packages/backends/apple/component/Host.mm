@@ -1,4 +1,5 @@
 #import "HostInternal.h"
+#import <nv/apple/sheet_anim_core.h>
 #import <nv/apple/text_layout.h>
 #include <nv/host/environment.hpp>
 
@@ -85,28 +86,7 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
 #endif
       [_reconciler setNativePopoverCallbacks:std::move(cb)];
     }
-    {
-      nv::apple::ZoomTransitionCallbacks zcb;
-      zcb.resolve_view = [weakSelf](uint32_t nodeId) -> NvPlatformView * {
-        NvAppleComponentHost *h = weakSelf;
-        return h != nil ? [h->_reconciler nativeViewForNodeId:nodeId] : nil;
-      };
-      zcb.on_os_dismiss = [weakSelf](uint32_t destNodeId) {
-        NvAppleComponentHost *h = weakSelf;
-        if (h != nil) [h _handleZoomTransitionOsDismissForNodeId:destNodeId];
-      };
-#if !TARGET_OS_OSX
-      zcb.make_press_recognizer = [weakSelf](float ox, float oy) -> UIGestureRecognizer * {
-        NvAppleComponentHost *h = weakSelf;
-        return h != nil ? [h _makeTopLayerPressRecognizerWithOffset:CGPointMake(ox, oy)] : nil;
-      };
-      zcb.update_press_recognizer_offset = [weakSelf](UIGestureRecognizer *rec, float ox, float oy) {
-        NvAppleComponentHost *h = weakSelf;
-        if (h != nil) [h _updateTopLayerPressRecognizer:rec offset:CGPointMake(ox, oy)];
-      };
-#endif
-      [_reconciler setZoomTransitionCallbacks:std::move(zcb)];
-    }
+    [self _installTransitionCallbacks];
     (void)_session.set_paragraph_measurer(&nv::apple::native_paragraph_measure,
                                           &nv::apple::native_paragraph_hit_test, nullptr);
     (void)_session.set_compositor_anim_caps(NV_COMP_ANIM_CAP_ALL);
@@ -414,8 +394,8 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
 
 #pragma mark - Layout
 
-- (void)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor {
-  if (!(width > 0.0f) || !(height > 0.0f) || !std::isfinite(width) || !std::isfinite(height)) return;
+- (BOOL)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor {
+  if (!(width > 0.0f) || !(height > 0.0f) || !std::isfinite(width) || !std::isfinite(height)) return NO;
   const float cleanScale = (scaleFactor > 0.0f && std::isfinite(scaleFactor)) ? scaleFactor : 1.0f;
   const uint64_t gen = ++_viewportGen;
   const BOOL unchanged = _hasViewport &&
@@ -426,18 +406,20 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
   if (_reconciling) {
     [self _deferToNextTurn:^(NvAppleComponentHost *host) {
       if (host->_viewportGen != gen) return;
-      [host updateSurfaceWidth:width height:height scaleFactor:cleanScale];
+      (void)[host updateSurfaceWidth:width height:height scaleFactor:cleanScale];
     }];
-    return;
+    return NO;
   }
-  if (unchanged) return;
+  if (unchanged) return NO;
   if (_session.set_viewport(width, height, cleanScale) == NV_RUNTIME_OK) {
     _hasViewport = YES;
     _lastViewportWidth = width;
     _lastViewportHeight = height;
     _lastViewportScale = cleanScale;
     [self renderFrame];
+    return YES;
   }
+  return NO;
 }
 
 - (BOOL)getRootLayoutSize:(CGSize *)outSize {
@@ -452,6 +434,9 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
 
 - (NvPlatformView *)nativeViewForNodeId:(uint32_t)nodeId { return [_reconciler nativeViewForNodeId:nodeId]; }
 - (uint32_t)nodeIdForNativeView:(NvPlatformView *)view { return [_reconciler nodeIdForNativeView:view]; }
+- (void)setNodeId:(uint32_t)nodeId externallyHosted:(BOOL)hosted {
+  [_reconciler setNodeId:nodeId externallyHosted:hosted];
+}
 - (void)clearNativeNodeViews {
   [self _disarmIdlePreallocObserver];
   const BOOL prev = _reconciling; _reconciling = YES;
@@ -508,6 +493,9 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
 #if !TARGET_OS_OSX && !TARGET_OS_TV
   if (@available(iOS 18.0, *)) {
     keys.push_back(NV_HOST_CAP_NATIVE_ZOOM_TRANSITION);
+  }
+  if (nv_apple_docked_sheet_spi_available()) {
+    keys.push_back(NV_HOST_CAP_NATIVE_DOCKED_SHEET);
   }
 #endif
   (void)nv::host::push_host_environment(_session, toolkit, keys);
@@ -571,6 +559,7 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
     _reconciling = NO;
   }
   ++_syncGeneration;
+  [self _drainPendingPointerCancels];
   [self _settleOverlayFocusFrom:focusedBefore];
   [self _drainPendingScrollEvents];
   if (ownFrame) _lastFrameEndNs = nv::host::steady_now_ns();

@@ -4,6 +4,8 @@
 use std::ops::{Deref, DerefMut};
 
 mod children;
+mod patch;
+mod patch_const;
 
 use nativeview_abi::table::effect;
 
@@ -11,7 +13,6 @@ use crate::id::{NodeId, NodeIndex, ResourceId};
 use crate::node::edit::{NodeMut, TempResources};
 use crate::resource::FlatResource;
 use crate::row::{DirtyList, RowWriter};
-use crate::row::patch::{RowPatchView, WordMask, WordOp};
 use crate::span_pool::StrSpan;
 use crate::store::{
     NodeRow, NodeStore, CREATED, DEAD_IN_FREE, DEAD_MASK, DEAD_PENDING_FREE, LIVE,
@@ -56,6 +57,16 @@ impl NodeStore {
     }
 }
 
+impl TxCore<'_> {
+    /// Suppresses CSS and native declarative transitions for this single commit frame (e.g. when
+    /// flipping a theme skin or polarity). Cleared automatically at the start of every
+    /// [`Transaction::commit_into`].
+    #[inline]
+    pub fn suppress_transitions(&mut self) {
+        self.store.suppress_transitions = true;
+    }
+}
+
 #[inline(always)]
 pub(crate) fn touch(node: &mut NodeRow, touched: &mut DirtyList, index: NodeIndex, fx: u8) {
     let had = node.effects;
@@ -66,6 +77,19 @@ pub(crate) fn touch(node: &mut NodeRow, touched: &mut DirtyList, index: NodeInde
 /// Typed writer resolving `T::slot()` and ensuring its column once before mutating words.
 #[inline]
 pub(crate) fn writer_at_typed<T: NvTable>(
+    store: &mut NodeStore,
+    index: NodeIndex,
+) -> RowWriter<'_> {
+    T::mark_written();
+    let slot = T::slot();
+    store.column_mut_typed::<T>(slot);
+    writer_at_existing(store, index, slot)
+}
+
+/// Typed writer that does not mark `T::WRITE_WITNESS`, used strictly inside guarded diff/clear
+/// paths that only execute when `T::was_written()` is already `true`.
+#[inline]
+pub(crate) fn writer_at_typed_unmarked<T: NvTable>(
     store: &mut NodeStore,
     index: NodeIndex,
 ) -> RowWriter<'_> {
@@ -355,11 +379,32 @@ impl TxCore<'_> {
     /// Fluent typed writer for `T` on `id` (attaches `T` with defaults when absent).
     #[inline]
     pub fn edit<T: NvTable>(&mut self, id: NodeId) -> T::Mut<'_> {
+        T::from_row_writer(self.edit_row_writer::<T>(id))
+    }
+
+    /// Low-level [`RowWriter`] for table `T` on `id` (attaches `T` with defaults when absent).
+    /// Enables generic single-acquisition batch writes via [`Prop::write`] with zero allocations.
+    #[inline]
+    pub fn edit_row_writer<T: NvTable>(&mut self, id: NodeId) -> RowWriter<'_> {
         assert!(
             self.store.is_live(id),
             "NodeStore: write to dead node {id:?}"
         );
-        T::from_row_writer(writer_at_typed::<T>(self.store, id.node_index()))
+        writer_at_typed::<T>(self.store, id.node_index())
+    }
+
+    /// Fluent typed writer for `T` on `id` that skips `T::mark_written()`.
+    ///
+    /// Strictly for guarded diff/clear code paths that only run when `T::was_written()` is
+    /// already `true`, so unreachable writers do not defeat link-time dead-stripping.
+    #[doc(hidden)]
+    #[inline]
+    pub fn edit_unmarked<T: NvTable>(&mut self, id: NodeId) -> T::Mut<'_> {
+        assert!(
+            self.store.is_live(id),
+            "NodeStore: write to dead node {id:?}"
+        );
+        T::from_row_writer(writer_at_typed_unmarked::<T>(self.store, id.node_index()))
     }
 
     /// Attaches `T` with its defaults (no-op if attached).
@@ -462,91 +507,6 @@ impl TxCore<'_> {
             w.set_explicit_bit(prop.explicit_bit as u32, prop.field_effects);
         }
         true
-    }
-
-    /// Applies every valid table operation in `patch` onto live node `id`, attaching a touched
-    /// table only when at least one non-metadata op passes word, liveness, and resource-kind
-    /// checks. On `#[nv_table(inherited)]` tables, explicit bits belonging to skipped ops or
-    /// forged/orphan word-0 set bits lacking all accompanying data-word ops are masked out before
-    /// updating word 0 so rejected or unpatched fields never override inherited values.
-    pub fn apply_row_patch(&mut self, id: NodeId, patch: RowPatchView<'_>) {
-        assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
-        for table in patch.tables() {
-            let Some(slot) = crate::table::slot_of(table.key()) else {
-                continue;
-            };
-            let desc = crate::table::desc(slot);
-            let words_len = desc.words().min(nativeview_abi::table::MAX_TABLE_WORDS);
-            let str_mask = desc.str_words | (desc.str_words << 1);
-            let res_mask = desc.resource_words;
-            let inherited = desc.inherited;
-            let has_valid = table.ops().any(|op| {
-                let wi = op.word() as usize;
-                let bit = 1u32 << (wi & 31);
-                if wi >= words_len || (str_mask & bit) != 0 || op.is_resource() != ((res_mask & bit) != 0) {
-                    return false;
-                }
-                if inherited && wi == 0 {
-                    return false;
-                }
-                if !op.is_resource() {
-                    return true;
-                }
-                let rid = ResourceId(op.set_bits());
-                rid.is_none()
-                    || desc
-                        .resource_kind(wi)
-                        .is_some_and(|k| self.store.resources.is_live_with_kind(rid, k))
-            });
-            if !has_valid {
-                continue;
-            }
-            let mut w = writer_at(self.store, id.node_index(), slot);
-            let mut explicit_op: Option<WordOp> = None;
-            let mut skipped_words_mask = 0u32;
-            let mut applied_masks = [0u32; nativeview_abi::table::MAX_TABLE_WORDS];
-            for op in table.ops() {
-                let wi = op.word() as usize;
-                let bit = 1u32 << (wi & 31);
-                if wi >= words_len || (str_mask & bit) != 0 || op.is_resource() != ((res_mask & bit) != 0) {
-                    if wi < words_len {
-                        skipped_words_mask |= bit;
-                    }
-                    continue;
-                }
-                if inherited && wi == 0 {
-                    explicit_op = Some(op);
-                } else if op.is_resource() {
-                    let rid = ResourceId(op.set_bits());
-                    if rid.is_none()
-                        || desc
-                            .resource_kind(wi)
-                            .is_some_and(|k| w.resources.is_live_with_kind(rid, k))
-                    {
-                        w.put_resource_id_wire(wi, rid);
-                        applied_masks[wi] |= op.clear_mask().raw();
-                    } else {
-                        skipped_words_mask |= bit;
-                    }
-                } else {
-                    w.put(wi, 0, op.clear_mask().raw(), op.set_bits());
-                    applied_masks[wi] |= op.clear_mask().raw();
-                }
-            }
-            if let Some(op) = explicit_op {
-                let effective_clear = crate::row::patch::effective_inherited_explicit_clear(
-                    desc,
-                    op,
-                    skipped_words_mask,
-                    &applied_masks,
-                );
-                if effective_clear != 0 {
-                    let effective_set = op.set_bits() & effective_clear;
-                    let merged = WordMask(effective_clear).apply(w.words()[0], effective_set);
-                    w.put_explicit_word(merged);
-                }
-            }
-        }
     }
 
     /// Marks an existing row of table `T` on live node `id` as paint-dirty without mutating its

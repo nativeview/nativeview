@@ -4,17 +4,19 @@
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, SemanticColorBindings, SemanticColorSlot, Transaction};
 use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
-use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use nativeview_tables::paint::{
+    BackgroundFill, ConicGradient, GradientStop, LinearGradient, RadialGradient,
+};
 use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use crate::tokens::SemanticColor;
-use nativeview_tables::tables::{ColorSchemeHint, CornerCurve, Overflow, Side};
+use nativeview_tables::tables::{ColorSchemeHint, CornerCurve, CornerShapeKind, Overflow, Side};
 use nativeview_tables::wide_color::WideColor;
 
 use crate::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 use crate::mask::{
-    S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_COLOR_SCHEME, S_CORNER_CURVE, S_OUTLINE_COLOR,
-    S_TEXT_COLOR,
+    S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE,
+    S_CORNER_SHAPE, S_OUTLINE_COLOR, S_TEXT_COLOR,
 };
 use crate::mask::overrides::StyleOverrideMask;
 use crate::pending_patch::RuleBase;
@@ -24,6 +26,7 @@ impl TypedStyle {
     /// Sets a typed [`BackgroundFill`] (`Solid`, `WideSolid`, `Linear`, or `Radial`) with zero CSS
     /// string serialization.
     pub fn background_fill(mut self, fill: BackgroundFill) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.extra_mut().background_fill = Some(fill);
         self
     }
@@ -31,6 +34,7 @@ impl TypedStyle {
     /// Sets a wide-gamut or HDR solid background fill (`Display P3`, `Rec.2020`, `Linear sRGB`,
     /// `Linear Display P3`) with zero dense-table word overhead.
     pub fn background_wide(mut self, color: WideColor) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.extra_mut().background_fill = Some(BackgroundFill::wide_solid(color));
         self
     }
@@ -42,12 +46,14 @@ impl TypedStyle {
 
     /// Sets OpenType variable-font axis settings (`font-variation-settings`).
     pub fn font_variations(mut self, variations: FontVariations) -> Self {
+        nativeview_tables::usage::FONT_SETTINGS.mark();
         self.extra_mut().font_variations = Some(variations);
         self
     }
 
     /// Sets or updates a single OpenType variable-font axis (e.g. `FontTag::WGHT`, `650.0`).
     pub fn font_variation(mut self, tag: FontTag, value: f32) -> Self {
+        nativeview_tables::usage::FONT_SETTINGS.mark();
         upsert_font_variation(&mut self.extra_mut().font_variations, tag, value);
         self
     }
@@ -59,6 +65,7 @@ impl TypedStyle {
         angle_deg: f32,
         stops: impl Into<Vec<GradientStop>>,
     ) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.extra_mut().background_fill = Some(BackgroundFill::Linear(LinearGradient::new(
             angle_deg, stops,
         )));
@@ -74,10 +81,42 @@ impl TypedStyle {
         radius: f32,
         stops: impl Into<Vec<GradientStop>>,
     ) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.extra_mut().background_fill = Some(BackgroundFill::Radial(RadialGradient::new(
             center_x, center_y, radius, stops,
         )));
         self
+    }
+
+    /// Sets a typed CSS-aligned [`ConicGradient`] with normalized center (`0.0..=1.0`) and
+    /// `start_angle_rad` in radians clockwise from 12 o'clock.
+    pub fn conic_gradient(
+        mut self,
+        center_x: f32,
+        center_y: f32,
+        start_angle_rad: f32,
+        stops: impl Into<Vec<GradientStop>>,
+    ) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
+        self.extra_mut().background_fill = Some(BackgroundFill::Conic(ConicGradient::new(
+            center_x,
+            center_y,
+            start_angle_rad,
+            stops,
+        )));
+        self
+    }
+
+    /// Alias for [`Self::conic_gradient`].
+    #[inline]
+    pub fn bg_conic(
+        self,
+        center_x: f32,
+        center_y: f32,
+        start_angle_rad: f32,
+        stops: impl Into<Vec<GradientStop>>,
+    ) -> Self {
+        self.conic_gradient(center_x, center_y, start_angle_rad, stops)
     }
 
     /// Sets both `overflow-x` and `overflow-y` to CSS Overflow 3 [`Overflow::Clip`]
@@ -89,8 +128,12 @@ impl TypedStyle {
 
     /// Sets corner rounding curve (`CornerCurve::Circular` vs `CornerCurve::Continuous` squircle).
     pub fn corner_curve(mut self, curve: CornerCurve) -> Self {
+        if curve != CornerCurve::Circular {
+            nativeview_tables::usage::BOX_SHAPE.mark();
+        }
         self.style.corner_curve = curve;
-        self.style_mask |= S_CORNER_CURVE;
+        self.style.corner_shape = CornerShapeKind::Round;
+        self.style_mask |= S_CORNER_CURVE | S_CORNER_SHAPE;
         if self
             .extra
             .as_deref()
@@ -108,7 +151,11 @@ impl TypedStyle {
     /// Sets per-subtree color-scheme hint for native OS controls and scrollbars (`color-scheme`).
     #[inline]
     pub fn color_scheme(mut self, scheme: impl Into<ColorSchemeHint>) -> Self {
-        self.style.color_scheme = scheme.into();
+        let hint = scheme.into();
+        if hint != ColorSchemeHint::Auto {
+            nativeview_tables::usage::COLOR_SCHEME.mark();
+        }
+        self.style.color_scheme = hint;
         self.style_mask |= S_COLOR_SCHEME;
         self
     }
@@ -127,21 +174,85 @@ impl TypedStyle {
 
     /// Sets a typed CSS `clip-path` basic shape ([`BoxShape`]) with zero string serialization.
     pub fn clip_path(mut self, shape: BoxShape) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
         self.extra_mut().clip_path = Some(shape);
         self
+    }
+
+    /// Sets CSS `mask-image` + `mask-mode` (`Visual::mask_image`).
+    pub fn mask_image(mut self, mask: nativeview_tables::tables::MaskImage) -> Self {
+        nativeview_tables::usage::MASK_IMAGE.mark();
+        self.extra_mut().mask_image = Some(Some(mask));
+        self
+    }
+
+    /// Explicitly clears CSS `mask-image` to `none`.
+    pub fn mask_none(mut self) -> Self {
+        nativeview_tables::usage::MASK_IMAGE.mark();
+        self.extra_mut().mask_image = Some(None);
+        self
+    }
+
+    /// Sets a linear gradient CSS `mask-image` (`angle_deg` clockwise from 12 o'clock).
+    pub fn mask_linear(
+        self,
+        angle_deg: f32,
+        stops: impl Into<std::sync::Arc<[GradientStop]>>,
+    ) -> Self {
+        self.mask_image(nativeview_tables::tables::MaskImage::linear(angle_deg, stops))
+    }
+
+    /// Sets a radial gradient CSS `mask-image` with normalized center `(cx, cy)` and half-extent
+    /// radii `(rx, ry)`.
+    pub fn mask_radial(
+        self,
+        cx: f32,
+        cy: f32,
+        rx: f32,
+        ry: f32,
+        stops: impl Into<std::sync::Arc<[GradientStop]>>,
+    ) -> Self {
+        self.mask_image(nativeview_tables::tables::MaskImage::radial(cx, cy, rx, ry, stops))
+    }
+
+    /// Sets a conic (sweep) gradient CSS `mask-image` (`start_angle_rad` clockwise from 12 o'clock).
+    pub fn mask_conic(
+        self,
+        cx: f32,
+        cy: f32,
+        start_angle_rad: f32,
+        stops: impl Into<std::sync::Arc<[GradientStop]>>,
+    ) -> Self {
+        self.mask_image(nativeview_tables::tables::MaskImage::conic(cx, cy, start_angle_rad, stops))
+    }
+
+    /// Sets a validated external/asset URI CSS `mask-image`.
+    pub fn mask_url(self, uri: impl Into<std::sync::Arc<str>>) -> Self {
+        self.mask_image(nativeview_tables::tables::MaskImage::image(uri))
     }
 
     /// Sets a unified [`BoxShape`] redefining fill, inner border, shadow, outline, overflow clip,
     /// and hit-testing geometry.
     pub fn border_shape(mut self, shape: BoxShape) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
         self.extra_mut().border_shape = Some(shape);
         self
     }
 
-    /// Sets the [`CornerKind`] for all four corners, promoting `border_shape` to a
-    /// [`BoxShape::Rect`] while preserving any previously configured `border_radius`.
+    /// Sets the uniform [`CornerKind`] for all four corners.
+    ///
+    /// Named keyword kinds (`Round`, `Squircle`, `Bevel`, `Scoop`, `Notch`) write directly to
+    /// `Visual::corner_shape` (0 heap allocations) and compose dynamically with per-corner
+    /// `rounded-*` and independent conditional rules. Parameterized kinds (`Superellipse`,
+    /// `Smooth`) promote `border_shape` to [`BoxShape::Rect`].
     pub fn corner_shape(mut self, kind: CornerKind) -> Self {
+        if let Some(csk) = CornerShapeKind::from_corner_kind(kind) {
+            return self.corner_shape_kind(csk);
+        }
+        nativeview_tables::usage::BOX_SHAPE.mark();
         let base = self.take_or_promote_border_shape();
+        self.style.corner_shape = CornerShapeKind::Round;
+        self.style_mask |= S_CORNER_SHAPE;
         self.extra_mut().border_shape = Some(base.corner_shape(kind));
         self
     }
@@ -154,15 +265,29 @@ impl TypedStyle {
         br: CornerSpec,
         bl: CornerSpec,
     ) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
+        self.style.corner_shape = CornerShapeKind::Round;
+        self.style.corners_logical = false;
+        self.style_mask |= S_CORNER_SHAPE | S_CORNERS_LOGICAL;
         self.extra_mut().border_shape = Some(BoxShape::corners(tl, tr, br, bl));
         self
     }
 
     /// Overrides the corner radius (logical px) of a single [`Corner`], promoting `border_shape`
-    /// to a [`BoxShape::Rect`] while preserving existing radii and corner kinds.
+    /// to a [`BoxShape::Rect`] while preserving existing radii and composable `corner_shape`.
     pub fn corner_radius(mut self, corner: Corner, radius: f32) -> Self {
-        let shape = self.take_or_promote_border_shape();
+        let base_r = if self.style_mask.bits() & S_BORDER_RADIUS != 0 {
+            self.style.border_radius.max(0.0)
+        } else {
+            0.0
+        };
+        let shape = match self.extra.as_deref().and_then(|e| e.border_shape.as_ref()) {
+            Some(s) if !s.is_none() => s.clone(),
+            _ => BoxShape::Rect { corners: [CornerSpec::new(base_r, CornerKind::Round); 4] },
+        };
         self.extra_mut().border_shape = Some(set_shape_corner_radius(shape, corner, radius));
+        self.style.corners_logical = false;
+        self.style_mask |= S_CORNERS_LOGICAL;
         self
     }
 
@@ -170,6 +295,8 @@ impl TypedStyle {
     /// [`BoxShape::Rect`] while preserving existing radii and other corners' kinds.
     pub fn corner_kind(mut self, corner: Corner, kind: CornerKind) -> Self {
         let shape = self.take_or_promote_border_shape();
+        self.style.corner_shape = CornerShapeKind::Round;
+        self.style_mask |= S_CORNER_SHAPE;
         self.extra_mut().border_shape = Some(set_shape_corner_kind(shape, corner, kind));
         self
     }
@@ -213,13 +340,20 @@ impl TypedStyle {
             shape: ex.and_then(|e| e.border_shape.as_ref()),
             radius: if mask & S_BORDER_RADIUS != 0 { self.style.border_radius.max(0.0) } else { 0.0 },
             curve: if mask & S_CORNER_CURVE != 0 { self.style.corner_curve } else { CornerCurve::Circular },
+            corner_shape: if mask & S_CORNER_SHAPE != 0 {
+                self.style.corner_shape
+            } else {
+                CornerShapeKind::Round
+            },
             filter: ex.and_then(|e| e.filter.as_deref()),
             backdrop_filter: ex.and_then(|e| e.backdrop_filter.as_deref()),
+            extensions: &self.extension,
         }
     }
 
     /// Sets scroll container `fadingEdgeLength` in logical pixels (`0.0` disables fading edges).
     pub fn fading_edge_length(mut self, dp: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().fading_edge_length = Some(Self::sanitize(dp).max(0.0));
         self
     }
@@ -369,6 +503,9 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        if !nativeview_tables::usage::token_palette_used() {
+            return;
+        }
         let sm = self.style_mask.bits();
         if self.semantic_colors.is_empty() && tx.store().semantic_color_bindings(node).is_none() {
             return;

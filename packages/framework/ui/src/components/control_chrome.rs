@@ -20,7 +20,7 @@ use crate::components::interactive::{with_pressable_states, InteractionProps};
 use crate::components::roles::slider_colors;
 use crate::components::tooltip::{apply_tooltip_disabled_pointer_events, TooltipTriggerContext};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
-use crate::theme::{use_theme, Theme};
+use crate::theme::{cached_theme_style, ui_preset_key, use_theme, Theme};
 
 /// Effective RTL: an explicit `direction` prop wins over the ambient [`Locale`].
 pub(crate) fn use_is_rtl(direction: Option<LayoutDirection>) -> bool {
@@ -209,31 +209,37 @@ pub(crate) fn compact_toolbar_button<I, M, A, E>(
                 press_cb();
             }
         })
-        .style(move || {
+        .class(move || {
             let theme = use_theme();
             let active = enabled_copy.get();
-            let bg = theme.surface.subtle;
-            with_pressable_states(
-                TypedStyle::new()
-                    .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                    .surface(TypedSurfaceStyle {
-                        background: bg,
-                        border_width: 1.0,
-                        border_color: theme.border.subtle,
-                        border_radius: theme.radius.sm,
-                        opacity: if active { 1.0 } else { 0.45 },
-                        box_shadow: None,
-                    })
-                    .color(if active {
-                        theme.text.primary
-                    } else {
-                        theme.text.tertiary
-                    })
-                    .font_size(theme.typography.label.size)
-                    .font_weight(theme.typography.label.weight),
+            cached_theme_style(
                 &theme,
-                bg,
-                !active,
+                ui_preset_key("nv.ui.chrome.toolbar_btn", active as u64),
+                |theme| {
+                    let bg = theme.surface.subtle;
+                    with_pressable_states(
+                        TypedStyle::new()
+                            .padding_xy(theme.spacing.sm, theme.spacing.xs)
+                            .surface(TypedSurfaceStyle {
+                                background: bg,
+                                border_width: 1.0,
+                                border_color: theme.border.subtle,
+                                border_radius: theme.radius.sm,
+                                opacity: if active { 1.0 } else { 0.45 },
+                                box_shadow: None,
+                            })
+                            .color(if active {
+                                theme.text.primary
+                            } else {
+                                theme.text.tertiary
+                            })
+                            .font_size(theme.typography.label.size)
+                            .font_weight(theme.typography.label.weight),
+                        theme,
+                        bg,
+                        !active,
+                    )
+                },
             )
         })
         .child(Text(label));
@@ -275,40 +281,46 @@ pub(crate) fn compact_toggle_chip<M>(
         }))
         .with(InteractionProps::new().focusable(true))
         .on_press(move |_| press_cb())
-        .style(move || {
+        .class(move || {
             let theme = use_theme();
             let active = pressed_style();
-            let bg = if active {
-                theme.status.accent.subtle
-            } else {
-                theme.surface.subtle
-            };
-            let fg = if active {
-                theme.text.primary
-            } else {
-                theme.text.secondary
-            };
-            with_pressable_states(
-                TypedStyle::new()
-                    .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                    .surface(TypedSurfaceStyle {
-                        background: bg,
-                        border_width: 1.0,
-                        border_color: if active {
-                            theme.border.strong
-                        } else {
-                            theme.border.subtle
-                        },
-                        border_radius: theme.radius.sm,
-                        opacity: 1.0,
-                        box_shadow: None,
-                    })
-                    .color(fg)
-                    .font_size(theme.typography.label.size)
-                    .font_weight(theme.typography.label.weight),
+            cached_theme_style(
                 &theme,
-                bg,
-                false,
+                ui_preset_key("nv.ui.chrome.toggle_chip", active as u64),
+                |theme| {
+                    let bg = if active {
+                        theme.status.accent.subtle
+                    } else {
+                        theme.surface.subtle
+                    };
+                    let fg = if active {
+                        theme.text.primary
+                    } else {
+                        theme.text.secondary
+                    };
+                    with_pressable_states(
+                        TypedStyle::new()
+                            .padding_xy(theme.spacing.sm, theme.spacing.xs)
+                            .surface(TypedSurfaceStyle {
+                                background: bg,
+                                border_width: 1.0,
+                                border_color: if active {
+                                    theme.border.strong
+                                } else {
+                                    theme.border.subtle
+                                },
+                                border_radius: theme.radius.sm,
+                                opacity: 1.0,
+                                box_shadow: None,
+                            })
+                            .color(fg)
+                            .font_size(theme.typography.label.size)
+                            .font_weight(theme.typography.label.weight),
+                        theme,
+                        bg,
+                        false,
+                    )
+                },
             )
         })
         .child(Text(label));

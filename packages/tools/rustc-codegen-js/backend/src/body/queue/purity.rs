@@ -56,7 +56,17 @@ pub(super) fn pure_global(expr: &Expr) -> bool {
 // Walking the tree of an emitted statement
 // ---------------------------------------------------------------------------
 
-impl Queuer<'_> {
+/// Properties on `__rt` that mutate at runtime (stack pointer, resized linear memory views,
+/// static cache) and therefore read mutable state rather than constant function references.
+pub(super) fn is_mutable_rt_member(object: &Expr, prop: &str) -> bool {
+    matches!(object, Expr::Ident(name) if name == "__rt")
+        && matches!(
+            prop,
+            "sp" | "U8" | "I8" | "U16" | "I16" | "I32" | "U32" | "F32" | "F64" | "U64" | "I64" | "DV" | "_ls"
+        )
+}
+
+impl Queuer {
     /// How freely `expr` may be moved.
     ///
     /// The classification is structural, over the JavaScript the lowering produced rather than
@@ -75,8 +85,10 @@ impl Queuer<'_> {
             // building the closure later still reads the same slot when it eventually runs.
             Expr::Arrow(..) => Purity::Const,
             Expr::Ident(name) => self.ident_purity(name),
-            // `Math.imul` is a constant; `p.x` is a read of memory something else may write.
-            Expr::Member(object, _) => match pure_global(object) {
+            // `Math.imul` is a constant; `__rt.sp`/`__rt.DV`/`__rt.U8` mutate on stack/heap ops;
+            // `p.x` is a read of memory something else may write.
+            Expr::Member(object, prop) => match pure_global(object) {
+                true if is_mutable_rt_member(object, prop) => Purity::Read,
                 true => Purity::Const,
                 false => self.purity(object).max(Purity::Read),
             },
@@ -114,8 +126,6 @@ impl Queuer<'_> {
             Expr::Array(items) | Expr::Seq(items) => {
                 items.iter().fold(Purity::Const, |acc, item| acc.max(self.purity(item)))
             }
-            // Verbatim text the pass cannot read.
-            Expr::Raw(_) => Purity::Effect,
         }
     }
 
@@ -171,6 +181,8 @@ impl Queuer<'_> {
                 //   `compare_bytes` is a read of two runs of elements even though its siblings in
                 //   the same family write;
                 // * `offset`, `unscale`, `unwindow` and `thin` build a new record out of an old one;
+                // * `shallow_copy` and `clone_val` build a new aggregate out of an old one, which is
+                //   what `Object.assign({}, v)` does above;
                 // * `read_array` copies elements out, and `array_ref` names them without copying,
                 //   memoizing the view it hands back the way `box` memoizes a slot.
                 //
@@ -179,12 +191,22 @@ impl Queuer<'_> {
                 (
                     Expr::Ident(name),
                     "box" | "addr" | "ptr_eq" | "ptr_cmp" | "compare_bytes" | "offset"
-                    | "unscale" | "unwindow" | "thin" | "read_array" | "array_ref",
+                    | "unscale" | "unwindow" | "thin" | "read_array" | "array_ref"
+                    | "shallow_copy" | "clone_val",
                 ) if name == "__rt" => Purity::Read,
                 // Everything else in the shim writes: `copy`, `copy_nonoverlapping`,
                 // `write_bytes`, `write_array` and `overwrite` all store through a pointer, and a
                 // store may not move at all.
                 (Expr::Ident(name), _) if name == "__rt" => Purity::Effect,
+                // Linear-memory DataView reads (`__rt.DV.get*`) only read linear memory and never
+                // write; writes (`set*`) stay `Purity::Effect`.
+                (
+                    Expr::Member(rt, view),
+                    "getInt8" | "getUint8" | "getInt16" | "getUint16" | "getInt32" | "getUint32"
+                    | "getFloat32" | "getFloat64" | "getBigInt64" | "getBigUint64",
+                ) if matches!(&**rt, Expr::Ident(name) if name == "__rt") && view == "DV" => {
+                    Purity::Read
+                }
                 // An accessor's getter, an array copy, a fill of a fresh array.
                 (object, "get" | "slice" | "fill") => self.purity(object).max(Purity::Read),
                 _ => Purity::Effect,

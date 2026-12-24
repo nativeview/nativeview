@@ -6,7 +6,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_theme, AnchorConfig, Axis, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
-    GridColumns, InitialAnchor, ItemKey, LifecycleMode, RecyclePoolConfig, RecycledSlot,
+    GridColumns, InitialAnchor, ItemKey, RecycledSlot,
     ScrollAlign, Sliver, SliverScrollView, StickToEndConfig, StickyMode, VirtualList,
     VirtualListController, VirtualListControllerConfig, VirtualMasonry,
 };
@@ -440,7 +440,6 @@ pub(super) fn Recycled100kDemo() -> impl View {
         item_count: 100_000,
         item_size_estimate: 34.0,
         fixed_item_size: Some(34.0),
-        lifecycle: LifecycleMode::Recycled(RecyclePoolConfig::default()),
         ..VirtualListControllerConfig::default()
     });
 

@@ -1,12 +1,45 @@
-// `nv.particles` Qt 6 `PaintComponent` (`nv::particles_qt`, shared by Qt Widgets and Qt Quick).
+// `nv.particles` Qt 6 standalone `QPainter` renderer (`paint_particles_qt`, `QtParticlesView`)
+// and thin `QtPaintComponent` Scene Adapter (`nv::particles_qt`).
 #pragma once
 
 #include <nv/particles/paint_state.hpp>
+#include <nv/particles/player.hpp>
 #include <nv/qt/component.hpp>
 
 #include <memory>
 
+class QPainter;
+
 namespace nv::particles_qt {
+
+/// Renders active particles from `pool` onto `painter` at `(x, y, w, h)` without requiring `NvQtHost`.
+bool paint_particles_qt(QPainter& painter, const particles_cxx::ParticlePool& pool,
+                        const particles_cxx::ParticleConfig& config, float x, float y, float w,
+                        float h);
+
+/// Standalone Qt 6 particle emitter wrapping `ParticlesPlayer` + `paint_particles_qt`.
+class QtParticlesView final {
+ public:
+  explicit QtParticlesView(
+      particles_cxx::ParticleConfig config = particles_cxx::ParticleConfig::confetti(),
+      uint64_t salt = 0u) noexcept
+      : player_(config, salt) {}
+
+  [[nodiscard]] particles_cxx::ParticlesPlayer& player() noexcept { return player_; }
+  [[nodiscard]] const particles_cxx::ParticlesPlayer& player() const noexcept { return player_; }
+
+  uint32_t fire_burst(float w = 0.0f, float h = 0.0f) noexcept { return player_.fire_burst(w, h); }
+
+  /// Advances by wall clock and paints onto `painter`. Returns `true` while another frame is needed.
+  bool step_and_paint(QPainter& painter, float x, float y, float w, float h) {
+    const bool active = player_.step_now(w, h);
+    paint_particles_qt(painter, player_.pool(), player_.config(), x, y, w, h);
+    return active;
+  }
+
+ private:
+  particles_cxx::ParticlesPlayer player_;
+};
 
 class QtParticlesPaintComponent final : public nv::qt::QtPaintComponent {
  public:

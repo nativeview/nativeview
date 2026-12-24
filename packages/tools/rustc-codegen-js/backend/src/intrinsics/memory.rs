@@ -112,7 +112,7 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
         let pointee = self.type_at(0);
         let read = ptr::deref_read(self.fx, pointee, self.arg(0));
         if value::needs_clone(tcx, pointee) {
-            value::clone_expr(tcx, pointee, read)
+            value::clone_expr(self.fx.cgu, pointee, read)
         } else {
             read
         }
@@ -124,16 +124,26 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
     /// arithmetic and so would zombie the whole of `mem::swap`. Swapping the two values instead is
     /// both expressible and exactly what the intrinsic means.
     ///
-    /// The saved value is *cloned* rather than aliased. An indirect pointee is written by
-    /// overwriting the object in place — that is how a write through a reference reaches every
-    /// alias — so a temporary that merely pointed at `*x` would be overwritten along with it.
+    /// An aggregate goes through `__rt.swap`, because which side has to be copied depends on the
+    /// two places: a reference to an aggregate is written by overwriting the object in place, and
+    /// an element or a field by storing the other object there.
+    ///
+    /// A scalar and an array are exchanged here. The saved value is *cloned* rather than aliased,
+    /// since an array is written element by element into the one that is there.
     pub(super) fn typed_swap(&self) -> Outcome {
         let tcx = self.fx.tcx;
         let pointee = self.type_at(0);
         let (x, y) = (self.arg(0), self.arg(1));
+        if ptr::stores_object(tcx, pointee) {
+            let mut args = vec![x, y];
+            if value::needs_clone(tcx, pointee) {
+                args.push(value::clone_fn_expr(self.fx.cgu, pointee, "$e"));
+            }
+            return Outcome::Done(vec![jsast::expr_stmt(jsast::rt_call("swap", args))]);
+        }
         let read = ptr::deref_read(self.fx, pointee, x.clone());
         let copy = if value::needs_clone(tcx, pointee) {
-            value::clone_expr(tcx, pointee, read)
+            value::clone_expr(self.fx.cgu, pointee, read)
         } else {
             read
         };

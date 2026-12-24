@@ -5,7 +5,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::filter::FilterStages;
-use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
+use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskImage};
 
 use crate::chunks::LocalPaintOp;
 use crate::hooks::sanitize_scale;
@@ -61,24 +61,35 @@ pub fn snap_world_rect(
     }
 }
 
-pub(super) struct InlineStack<T: Copy + Default, const N: usize> {
+/// Stack holding its first `N` items inline and the rest on the heap.
+pub(super) struct InlineStack<T: Default, const N: usize> {
     inline: [T; N],
     len: usize,
     overflow: Vec<T>,
 }
 
-impl<T: Copy + Default, const N: usize> InlineStack<T, N> {
+impl<T: Default, const N: usize> InlineStack<T, N> {
     #[inline]
     pub(super) fn new() -> Self {
         Self {
-            inline: [T::default(); N],
+            inline: core::array::from_fn(|_| T::default()),
             len: 0,
             overflow: Vec::new(),
         }
     }
 
     #[inline]
+    pub(super) fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Removes every item, dropping it and keeping spilled capacity.
+    #[inline]
     pub(super) fn clear(&mut self) {
+        if core::mem::needs_drop::<T>() {
+            let live = self.len.min(N);
+            self.inline[..live].fill_with(T::default);
+        }
         self.len = 0;
         self.overflow.clear();
     }
@@ -94,37 +105,59 @@ impl<T: Copy + Default, const N: usize> InlineStack<T, N> {
     }
 
     #[inline]
-    pub(super) fn top(&self) -> Option<T> {
-        if self.len == 0 {
+    pub(super) fn get(&self, i: usize) -> Option<&T> {
+        if i >= self.len {
             None
-        } else if self.len <= N {
-            Some(self.inline[self.len - 1])
+        } else if i < N {
+            Some(&self.inline[i])
         } else {
-            self.overflow.last().copied()
+            self.overflow.get(i - N)
         }
+    }
+
+    #[inline]
+    pub(super) fn get_mut(&mut self, i: usize) -> Option<&mut T> {
+        if i >= self.len {
+            None
+        } else if i < N {
+            Some(&mut self.inline[i])
+        } else {
+            self.overflow.get_mut(i - N)
+        }
+    }
+
+    #[inline]
+    pub(super) fn top(&self) -> Option<T>
+    where
+        T: Copy,
+    {
+        self.get(self.len.checked_sub(1)?).copied()
     }
 
     #[inline]
     pub(super) fn top_mut(&mut self) -> Option<&mut T> {
-        if self.len == 0 {
-            None
-        } else if self.len <= N {
-            Some(&mut self.inline[self.len - 1])
-        } else {
-            self.overflow.last_mut()
-        }
+        self.get_mut(self.len.checked_sub(1)?)
     }
 
+    /// Removes and returns the top item.
     #[inline]
-    pub(super) fn pop(&mut self) -> Option<T> {
-        if self.len == 0 {
-            return None;
-        }
-        self.len -= 1;
-        if self.len < N {
-            Some(self.inline[self.len])
+    pub(super) fn pop(&mut self) -> Option<T>
+    where
+        T: Copy,
+    {
+        self.len = self.len.checked_sub(1)?;
+        if self.len < N { Some(self.inline[self.len]) } else { self.overflow.pop() }
+    }
+
+    /// Removes and drops the top item.
+    #[inline]
+    pub(super) fn discard_top(&mut self) {
+        let Some(len) = self.len.checked_sub(1) else { return };
+        self.len = len;
+        if len < N {
+            self.inline[len] = T::default();
         } else {
-            self.overflow.pop()
+            self.overflow.pop();
         }
     }
 }
@@ -136,6 +169,18 @@ pub trait ReplaySink {
     fn push_opacity(&mut self, alpha: f32);
     /// Pops the most recently pushed opacity group layer.
     fn pop_opacity(&mut self);
+    /// Pushes a CSS `mix-blend-mode` compositing group layer (`mode != BlendMode::Normal`).
+    #[inline]
+    fn push_blend_mode(&mut self, _mode: BlendMode) {}
+    /// Pops the most recently pushed `mix-blend-mode` compositing layer.
+    #[inline]
+    fn pop_blend_mode(&mut self) {}
+    /// Begins a CSS `mask-image` / `mask-mode` layer anchored to `rect` in node-local space.
+    #[inline]
+    fn push_mask_layer(&mut self, _rect: LayoutRect, _mask: &MaskImage) {}
+    /// Completes and composites the most recently pushed `mask-image` layer.
+    #[inline]
+    fn pop_mask_layer(&mut self) {}
     /// Pushes a 2D affine transform matrix (`[a, b, c, d, tx, ty]`).
     fn push_transform(&mut self, matrix: [f32; 6]);
     /// Pushes a 4×4 column-major projective 3D transform matrix (`m[col * 4 + row]`).

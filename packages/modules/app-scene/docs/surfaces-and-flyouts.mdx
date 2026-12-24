@@ -26,6 +26,8 @@ Use the built-in constructors on `SurfaceOpenSpec` to get sensible defaults for 
 
 </ApiTable>
 
+<LangTabs>
+
 ```rust
 use nativeview_app_scene::{AppSceneBackend, MemoryAppScene, Size2f, SurfaceOpenSpec};
 
@@ -48,6 +50,148 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+```swift
+let scene = AppSceneClient()
+
+let spec = SurfaceOpenSpec(
+    surfaceKey: "inspector",
+    singleton: true,
+    role: .secondary,
+    title: "Inspector",
+    initialProps: Array("tab=layout".utf8),
+    initialBounds: ScreenRect(x: 120, y: 80, width: 420, height: 600),
+    minSize: Size2f(width: 320, height: 400),
+    maxSize: Size2f(width: 720, height: 1000),
+    flags: 0x3,
+    parentSurfaceId: 0,
+    anchorKind: .none,
+    anchorId: 0,
+    anchorRect: nil,
+    preferredEdge: .auto,
+    chrome: .floatingPanel,
+    sizing: .fixed,
+    dismiss: .manual,
+    material: .opaque,
+    hibernateOnDismiss: false,
+    followActiveSpace: false
+)
+
+let firstId = try scene.openSurface(spec)
+// Re-opening a singleton key focuses the existing surface and returns the same ID.
+let secondId = try scene.openSurface(spec)
+precondition(firstId == secondId)
+```
+
+```kotlin
+val scene = AppSceneClient()
+
+val spec = SurfaceOpenSpec(
+    surfaceKey = "inspector",
+    singleton = true,
+    role = SurfaceRole.Secondary,
+    title = "Inspector",
+    initialProps = "tab=layout".toByteArray(),
+    initialBounds = ScreenRect(120f, 80f, 420f, 600f),
+    minSize = Size2f(320f, 400f),
+    maxSize = Size2f(720f, 1000f),
+    flags = 0x3,
+)
+
+val firstId = scene.openSurface(spec)
+// Re-opening a singleton key focuses the existing surface and returns the same ID.
+val secondId = scene.openSurface(spec)
+check(firstId == secondId)
+```
+
+```dart
+final scene = AppSceneClient();
+
+final spec = SurfaceOpenSpec(
+  surfaceKey: 'inspector',
+  singleton: true,
+  role: SurfaceRole.secondary,
+  title: 'Inspector',
+  initialProps: Uint8List.fromList('tab=layout'.codeUnits),
+  initialBounds: const ScreenRect(x: 120, y: 80, width: 420, height: 600),
+  minSize: const Size2f(width: 320, height: 400),
+  maxSize: const Size2f(width: 720, height: 1000),
+  flags: 0x3,
+  parentSurfaceId: 0,
+  anchorKind: FlyoutAnchorKind.none,
+  anchorId: 0,
+  preferredEdge: FlyoutEdge.auto,
+  chrome: FlyoutChrome.floatingPanel,
+  sizing: FlyoutSizing.fixed,
+  dismiss: DismissPolicy.manual,
+  material: SurfaceMaterial.opaque,
+  hibernateOnDismiss: false,
+  followActiveSpace: false,
+);
+
+final firstId = scene.openSurface(spec);
+// Re-opening a singleton key focuses the existing surface and returns the same ID.
+final secondId = scene.openSurface(spec);
+assert(firstId == secondId);
+```
+
+```cpp
+nv::hybrid::AppSceneClient scene;
+
+nv::hybrid::SurfaceOpenSpec spec{};
+spec.surfaceKey = "inspector";
+spec.singleton = true;
+spec.role = nv::hybrid::SurfaceRole::Secondary;
+spec.title = "Inspector";
+spec.initialProps = {'t', 'a', 'b', '=', 'l', 'a', 'y', 'o', 'u', 't'};
+spec.initialBounds = nv::hybrid::ScreenRect{120.0f, 80.0f, 420.0f, 600.0f};
+spec.minSize = nv::hybrid::Size2f{320.0f, 400.0f};
+spec.maxSize = nv::hybrid::Size2f{720.0f, 1000.0f};
+spec.flags = 0x3u;
+spec.anchorKind = nv::hybrid::FlyoutAnchorKind::None;
+spec.preferredEdge = nv::hybrid::FlyoutEdge::Auto;
+spec.chrome = nv::hybrid::FlyoutChrome::FloatingPanel;
+spec.sizing = nv::hybrid::FlyoutSizing::Fixed;
+spec.dismiss = nv::hybrid::DismissPolicy::Manual;
+spec.material = nv::hybrid::SurfaceMaterial::Opaque;
+
+auto first_id = scene.open_surface(spec);
+// Re-opening a singleton key focuses the existing surface and returns the same ID.
+auto second_id = scene.open_surface(spec);
+```
+
+```typescript
+const scene = new AppSceneClient();
+
+const spec: SurfaceOpenSpec = {
+  surfaceKey: 'inspector',
+  singleton: true,
+  role: SurfaceRole.Secondary,
+  title: 'Inspector',
+  initialProps: new TextEncoder().encode('tab=layout'),
+  initialBounds: { x: 120, y: 80, width: 420, height: 600 },
+  minSize: { width: 320, height: 400 },
+  maxSize: { width: 720, height: 1000 },
+  flags: 0x3,
+  parentSurfaceId: 0,
+  anchorKind: FlyoutAnchorKind.None,
+  anchorId: 0,
+  anchorRect: null,
+  preferredEdge: FlyoutEdge.Auto,
+  chrome: FlyoutChrome.FloatingPanel,
+  sizing: FlyoutSizing.Fixed,
+  dismiss: DismissPolicy.Manual,
+  material: SurfaceMaterial.Opaque,
+  hibernateOnDismiss: false,
+  followActiveSpace: false,
+};
+
+const firstId = scene.openSurface(spec);
+// Re-opening a singleton key focuses the existing surface and returns the same ID.
+const secondId = scene.openSurface(spec);
+```
+
+</LangTabs>
+
 ## Process Presence & App Badges
 
 `AppPresence` controls how the OS represents your process in the Dock, taskbar, and app switcher, and whether the process exits when the last visible window closes:
@@ -55,6 +199,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `AppPresence::Standard`: Normal foreground app with a Dock/taskbar icon.
 - `AppPresence::Accessory`: Background or menu-bar app with no Dock/taskbar icon; stays alive with zero visible surfaces.
 - `AppPresence::Adaptive`: Starts as `Accessory`, automatically promotes to `Standard` while any `Primary` or `Secondary` window is open, and returns to `Accessory` once only headless or `AnchoredFlyout` surfaces remain.
+
+<LangTabs>
 
 ```rust
 use nativeview_app_scene::{AppPresence, AppSceneBackend, MemoryAppScene, SurfaceOpenSpec};
@@ -86,6 +232,177 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+```swift
+let scene = AppSceneClient()
+try scene.setAppPresence(.adaptive)
+
+// Opening a secondary window promotes Adaptive -> Standard.
+let sid = try scene.openSurface(SurfaceOpenSpec(
+    surfaceKey: "prefs",
+    singleton: true,
+    role: .secondary,
+    title: "Preferences",
+    initialProps: [],
+    initialBounds: ScreenRect(x: 120, y: 80, width: 560, height: 420),
+    minSize: nil,
+    maxSize: nil,
+    flags: 0x3,
+    parentSurfaceId: 0,
+    anchorKind: .none,
+    anchorId: 0,
+    anchorRect: nil,
+    preferredEdge: .auto,
+    chrome: .floatingPanel,
+    sizing: .fixed,
+    dismiss: .manual,
+    material: .opaque,
+    hibernateOnDismiss: false,
+    followActiveSpace: false
+))
+
+// Update or clear the OS app badge.
+try scene.setAppBadge("4")
+try scene.setAppBadge(nil)
+
+// Closing the window demotes Adaptive back to Accessory.
+try scene.closeSurface(surfaceId: sid, force: true)
+
+// Explicitly request application quit when the user clicks "Quit".
+try scene.requestAppQuit()
+```
+
+```kotlin
+val scene = AppSceneClient()
+scene.setAppPresence(AppPresence.Adaptive)
+
+// Opening a secondary window promotes Adaptive -> Standard.
+val sid = scene.openSurface(
+    SurfaceOpenSpec(
+        surfaceKey = "prefs",
+        singleton = true,
+        role = SurfaceRole.Secondary,
+        title = "Preferences",
+        initialBounds = ScreenRect(120f, 80f, 560f, 420f),
+        flags = 0x3,
+    )
+)
+
+// Update or clear the OS app badge.
+scene.setAppBadge("4")
+scene.setAppBadge(null)
+
+// Closing the window demotes Adaptive back to Accessory.
+scene.closeSurface(sid, force = true)
+
+// Explicitly request application quit when the user clicks "Quit".
+scene.requestAppQuit()
+```
+
+```dart
+final scene = AppSceneClient();
+scene.setAppPresence(AppPresence.adaptive);
+
+// Opening a secondary window promotes Adaptive -> Standard.
+final sid = scene.openSurface(
+  SurfaceOpenSpec(
+    surfaceKey: 'prefs',
+    singleton: true,
+    role: SurfaceRole.secondary,
+    title: 'Preferences',
+    initialProps: Uint8List(0),
+    initialBounds: const ScreenRect(x: 120, y: 80, width: 560, height: 420),
+    flags: 0x3,
+    parentSurfaceId: 0,
+    anchorKind: FlyoutAnchorKind.none,
+    anchorId: 0,
+    preferredEdge: FlyoutEdge.auto,
+    chrome: FlyoutChrome.floatingPanel,
+    sizing: FlyoutSizing.fixed,
+    dismiss: DismissPolicy.manual,
+    material: SurfaceMaterial.opaque,
+    hibernateOnDismiss: false,
+    followActiveSpace: false,
+  ),
+);
+
+// Update or clear the OS app badge.
+scene.setAppBadge('4');
+scene.setAppBadge(null);
+
+// Closing the window demotes Adaptive back to Accessory.
+scene.closeSurface(sid, true);
+
+// Explicitly request application quit when the user clicks "Quit".
+scene.requestAppQuit();
+```
+
+```cpp
+nv::hybrid::AppSceneClient scene;
+(void)scene.set_app_presence(nv::hybrid::AppPresence::Adaptive);
+
+nv::hybrid::SurfaceOpenSpec spec{};
+spec.surfaceKey = "prefs";
+spec.singleton = true;
+spec.role = nv::hybrid::SurfaceRole::Secondary;
+spec.title = "Preferences";
+spec.initialBounds = nv::hybrid::ScreenRect{120.0f, 80.0f, 560.0f, 420.0f};
+spec.flags = 0x3u;
+spec.anchorKind = nv::hybrid::FlyoutAnchorKind::None;
+spec.preferredEdge = nv::hybrid::FlyoutEdge::Auto;
+spec.chrome = nv::hybrid::FlyoutChrome::FloatingPanel;
+spec.sizing = nv::hybrid::FlyoutSizing::Fixed;
+spec.dismiss = nv::hybrid::DismissPolicy::Manual;
+spec.material = nv::hybrid::SurfaceMaterial::Opaque;
+
+if (auto sid = scene.open_surface(spec)) {
+  (void)scene.set_app_badge(std::string("4"));
+  (void)scene.set_app_badge(std::nullopt);
+  (void)scene.close_surface(*sid, true);
+}
+(void)scene.request_app_quit();
+```
+
+```typescript
+const scene = new AppSceneClient();
+scene.setAppPresence(AppPresence.Adaptive);
+
+// Opening a secondary window promotes Adaptive -> Standard.
+const sid = scene.openSurface({
+  surfaceKey: 'prefs',
+  singleton: true,
+  role: SurfaceRole.Secondary,
+  title: 'Preferences',
+  initialProps: new Uint8Array(0),
+  initialBounds: { x: 120, y: 80, width: 560, height: 420 },
+  minSize: null,
+  maxSize: null,
+  flags: 0x3,
+  parentSurfaceId: 0,
+  anchorKind: FlyoutAnchorKind.None,
+  anchorId: 0,
+  anchorRect: null,
+  preferredEdge: FlyoutEdge.Auto,
+  chrome: FlyoutChrome.FloatingPanel,
+  sizing: FlyoutSizing.Fixed,
+  dismiss: DismissPolicy.Manual,
+  material: SurfaceMaterial.Opaque,
+  hibernateOnDismiss: false,
+  followActiveSpace: false,
+});
+
+// Update or clear the OS app badge.
+scene.setAppBadge('4');
+scene.setAppBadge(null);
+
+// Closing the window demotes Adaptive back to Accessory.
+scene.closeSurface(sid, true);
+
+// Explicitly request application quit when the user clicks "Quit".
+scene.requestAppQuit();
+```
+
+</LangTabs>
+
 ## Anchored Flyouts, Hibernation & Re-anchoring
 
 Status-item and surface-anchored flyouts use `toggle_surface` rather than `open_surface` so clicking the same trigger opens, hibernates, or re-shows the flyout atomically:
@@ -93,6 +410,8 @@ Status-item and surface-anchored flyouts use `toggle_surface` rather than `open_
 1. **Hibernation (`hibernate_on_dismiss = true`)**: Dismissing or toggling off a flyout transitions it to `SceneState::Hibernated` (pausing its frame clock and evicting GPU swapchains) while keeping the `SurfaceId` and UI state intact. The next toggle resumes the same `SurfaceId`.
 2. **Toggle debounce (`TRAY_TOGGLE_DEBOUNCE_MS = 200`)**: When an outside click lands on the status item itself, the OS dismisses the flyout immediately before delivering the status-item click. `toggle_surface` suppresses a reopen within 200 ms for the same anchor rect so the flyout does not bounce back open.
 3. **Live re-anchoring (`reanchor_flyout`)**: If the anchor moves (for example, a button shifts or a display changes scale), call `reanchor_flyout` with a `FlyoutReanchorSpec` to reposition the open flyout within the display work area without closing it.
+
+<LangTabs>
 
 ```rust
 use nativeview_app_scene::{
@@ -133,6 +452,213 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+```swift
+let scene = AppSceneClient()
+let spec = SurfaceOpenSpec(
+    surfaceKey: "popover",
+    singleton: true,
+    role: .anchoredFlyout,
+    title: "",
+    initialProps: [],
+    initialBounds: ScreenRect(x: 0, y: 0, width: 320, height: 240),
+    minSize: nil,
+    maxSize: nil,
+    flags: 0,
+    parentSurfaceId: 0,
+    anchorKind: .statusItem,
+    anchorId: 1,
+    anchorRect: ScreenRect(x: 1380, y: 0, width: 28, height: 25),
+    preferredEdge: .auto,
+    chrome: .attachedPopover,
+    sizing: .intrinsic,
+    dismiss: .transient,
+    material: .popoverVibrancy,
+    hibernateOnDismiss: true,
+    followActiveSpace: true
+)
+
+// First toggle opens the flyout.
+guard let fid = try scene.toggleSurface(spec) else { return }
+
+// Reposition the open flyout relative to a new screen rect without closing it.
+try scene.reanchorFlyout(FlyoutReanchorSpec(
+    surfaceId: fid,
+    anchorKind: .screenRect,
+    anchorId: 0,
+    anchorRect: ScreenRect(x: 400, y: 100, width: 40, height: 20),
+    preferredEdge: .bottom
+))
+
+// Second toggle hibernates it; third toggle resumes the same surface ID.
+_ = try scene.toggleSurface(spec)
+let resumed = try scene.toggleSurface(spec)
+precondition(resumed == fid)
+```
+
+```kotlin
+val scene = AppSceneClient()
+val spec = SurfaceOpenSpec(
+    surfaceKey = "popover",
+    singleton = true,
+    role = SurfaceRole.AnchoredFlyout,
+    initialBounds = ScreenRect(0f, 0f, 320f, 240f),
+    anchorKind = FlyoutAnchorKind.StatusItem,
+    anchorId = 1,
+    anchorRect = ScreenRect(1380f, 0f, 28f, 25f),
+    preferredEdge = FlyoutEdge.Auto,
+    chrome = FlyoutChrome.AttachedPopover,
+    sizing = FlyoutSizing.Intrinsic,
+    dismiss = DismissPolicy.Transient,
+    material = SurfaceMaterial.PopoverVibrancy,
+    hibernateOnDismiss = true,
+    followActiveSpace = true,
+)
+
+// First toggle opens the flyout.
+val fid = scene.toggleSurface(spec) ?: return
+
+// Reposition the open flyout relative to a new screen rect without closing it.
+scene.reanchorFlyout(
+    FlyoutReanchorSpec(
+        surfaceId = fid,
+        anchorKind = FlyoutAnchorKind.ScreenRect,
+        anchorId = 0,
+        anchorRect = ScreenRect(400f, 100f, 40f, 20f),
+        preferredEdge = FlyoutEdge.Bottom,
+    )
+)
+
+// Second toggle hibernates it; third toggle resumes the same surface ID.
+scene.toggleSurface(spec)
+val resumed = scene.toggleSurface(spec)
+check(resumed == fid)
+```
+
+```dart
+final scene = AppSceneClient();
+final spec = SurfaceOpenSpec(
+  surfaceKey: 'popover',
+  singleton: true,
+  role: SurfaceRole.anchoredFlyout,
+  title: '',
+  initialProps: Uint8List(0),
+  initialBounds: const ScreenRect(x: 0, y: 0, width: 320, height: 240),
+  flags: 0,
+  parentSurfaceId: 0,
+  anchorKind: FlyoutAnchorKind.statusItem,
+  anchorId: 1,
+  anchorRect: const ScreenRect(x: 1380, y: 0, width: 28, height: 25),
+  preferredEdge: FlyoutEdge.auto,
+  chrome: FlyoutChrome.attachedPopover,
+  sizing: FlyoutSizing.intrinsic,
+  dismiss: DismissPolicy.transient,
+  material: SurfaceMaterial.popoverVibrancy,
+  hibernateOnDismiss: true,
+  followActiveSpace: true,
+);
+
+// First toggle opens the flyout.
+final fid = scene.toggleSurface(spec);
+if (fid == null) return;
+
+// Reposition the open flyout relative to a new screen rect without closing it.
+scene.reanchorFlyout(
+  FlyoutReanchorSpec(
+    surfaceId: fid,
+    anchorKind: FlyoutAnchorKind.screenRect,
+    anchorId: 0,
+    anchorRect: const ScreenRect(x: 400, y: 100, width: 40, height: 20),
+    preferredEdge: FlyoutEdge.bottom,
+  ),
+);
+
+// Second toggle hibernates it; third toggle resumes the same surface ID.
+scene.toggleSurface(spec);
+final resumed = scene.toggleSurface(spec);
+assert(resumed == fid);
+```
+
+```cpp
+nv::hybrid::AppSceneClient scene;
+
+nv::hybrid::SurfaceOpenSpec spec{};
+spec.surfaceKey = "popover";
+spec.singleton = true;
+spec.role = nv::hybrid::SurfaceRole::AnchoredFlyout;
+spec.initialBounds = nv::hybrid::ScreenRect{0.0f, 0.0f, 320.0f, 240.0f};
+spec.anchorKind = nv::hybrid::FlyoutAnchorKind::StatusItem;
+spec.anchorId = 1u;
+spec.anchorRect = nv::hybrid::ScreenRect{1380.0f, 0.0f, 28.0f, 25.0f};
+spec.preferredEdge = nv::hybrid::FlyoutEdge::Auto;
+spec.chrome = nv::hybrid::FlyoutChrome::AttachedPopover;
+spec.sizing = nv::hybrid::FlyoutSizing::Intrinsic;
+spec.dismiss = nv::hybrid::DismissPolicy::Transient;
+spec.material = nv::hybrid::SurfaceMaterial::PopoverVibrancy;
+spec.hibernateOnDismiss = true;
+spec.followActiveSpace = true;
+
+auto opened = scene.toggle_surface(spec);
+if (!opened || !opened->has_value()) return;
+const uint32_t fid = **opened;
+
+nv::hybrid::FlyoutReanchorSpec reanchor{};
+reanchor.surfaceId = fid;
+reanchor.anchorKind = nv::hybrid::FlyoutAnchorKind::ScreenRect;
+reanchor.anchorId = 0u;
+reanchor.anchorRect = nv::hybrid::ScreenRect{400.0f, 100.0f, 40.0f, 20.0f};
+reanchor.preferredEdge = nv::hybrid::FlyoutEdge::Bottom;
+(void)scene.reanchor_flyout(reanchor);
+
+// Second toggle hibernates it; third toggle resumes the same surface ID.
+(void)scene.toggle_surface(spec);
+auto resumed = scene.toggle_surface(spec);
+```
+
+```typescript
+const scene = new AppSceneClient();
+const spec: SurfaceOpenSpec = {
+  surfaceKey: 'popover',
+  singleton: true,
+  role: SurfaceRole.AnchoredFlyout,
+  title: '',
+  initialProps: new Uint8Array(0),
+  initialBounds: { x: 0, y: 0, width: 320, height: 240 },
+  minSize: null,
+  maxSize: null,
+  flags: 0,
+  parentSurfaceId: 0,
+  anchorKind: FlyoutAnchorKind.StatusItem,
+  anchorId: 1,
+  anchorRect: { x: 1380, y: 0, width: 28, height: 25 },
+  preferredEdge: FlyoutEdge.Auto,
+  chrome: FlyoutChrome.AttachedPopover,
+  sizing: FlyoutSizing.Intrinsic,
+  dismiss: DismissPolicy.Transient,
+  material: SurfaceMaterial.PopoverVibrancy,
+  hibernateOnDismiss: true,
+  followActiveSpace: true,
+};
+
+// First toggle opens the flyout.
+const fid = scene.toggleSurface(spec);
+if (fid === null) return;
+
+// Reposition the open flyout relative to a new screen rect without closing it.
+scene.reanchorFlyout({
+  surfaceId: fid,
+  anchorKind: FlyoutAnchorKind.ScreenRect,
+  anchorId: 0,
+  anchorRect: { x: 400, y: 100, width: 40, height: 20 },
+  preferredEdge: FlyoutEdge.Bottom,
+});
+
+// Second toggle hibernates it; third toggle resumes the same surface ID.
+scene.toggleSurface(spec);
+const resumed = scene.toggleSurface(spec);
+```
+
+</LangTabs>
+
 <Callout kind="tip" title="Flyout chrome & materials">
 Choose `FlyoutChrome::FloatingPanel` for borderless panels or `FlyoutChrome::AttachedPopover` for native OS popovers with an arrow where available (macOS `NSPopover`, iPadOS `UIPopoverPresentationController`). Set `FlyoutSizing::Intrinsic` when the flyout should size itself to its measured content clamped to `[min_size, max_size]` and the display work area.
 </Callout>
@@ -146,6 +672,8 @@ For non-hibernating windows, calling `close_surface(id, false)` (or clicking the
 - `close_surface(id, true)` forces an immediate close without waiting for a veto reply.
 
 Parent-owned modal sheets (`SurfaceOpenSpec::sheet`) block focus and close requests on their parent window until the sheet is closed.
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::SurfaceId;
@@ -188,9 +716,266 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+```swift
+let scene = AppSceneClient()
+let editorId = try scene.openSurface(SurfaceOpenSpec(
+    surfaceKey: "editor",
+    singleton: true,
+    role: .secondary,
+    title: "Document.md",
+    initialProps: [],
+    initialBounds: ScreenRect(x: 100, y: 80, width: 800, height: 600),
+    minSize: nil,
+    maxSize: nil,
+    flags: 0x3,
+    parentSurfaceId: 0,
+    anchorKind: .none,
+    anchorId: 0,
+    anchorRect: nil,
+    preferredEdge: .auto,
+    chrome: .floatingPanel,
+    sizing: .fixed,
+    dismiss: .manual,
+    material: .opaque,
+    hibernateOnDismiss: false,
+    followActiveSpace: false
+))
+
+// Soft close emits CloseRequested; veto and present a parent-owned sheet.
+try scene.closeSurface(surfaceId: editorId, force: false)
+try scene.respondCloseRequest(surfaceId: editorId, allow: false)
+
+let sheetId = try scene.openSurface(SurfaceOpenSpec(
+    surfaceKey: "unsaved_confirm",
+    singleton: false,
+    role: .sheet,
+    title: "Save changes?",
+    initialProps: [],
+    initialBounds: ScreenRect(x: 0, y: 0, width: 360, height: 180),
+    minSize: nil,
+    maxSize: nil,
+    flags: 0x10,
+    parentSurfaceId: editorId,
+    anchorKind: .none,
+    anchorId: 0,
+    anchorRect: nil,
+    preferredEdge: .auto,
+    chrome: .floatingPanel,
+    sizing: .fixed,
+    dismiss: .manual,
+    material: .opaque,
+    hibernateOnDismiss: false,
+    followActiveSpace: false
+))
+
+// Close the sheet, then confirm closing the editor.
+try scene.closeSurface(surfaceId: sheetId, force: true)
+try scene.closeSurface(surfaceId: editorId, force: false)
+try scene.respondCloseRequest(surfaceId: editorId, allow: true)
+```
+
+```kotlin
+val scene = AppSceneClient()
+val editorId = scene.openSurface(
+    SurfaceOpenSpec(
+        surfaceKey = "editor",
+        singleton = true,
+        role = SurfaceRole.Secondary,
+        title = "Document.md",
+        initialBounds = ScreenRect(100f, 80f, 800f, 600f),
+        flags = 0x3,
+    )
+)
+
+// Soft close emits CloseRequested; veto and present a parent-owned sheet.
+scene.closeSurface(editorId, force = false)
+scene.respondCloseRequest(editorId, allow = false)
+
+val sheetId = scene.openSurface(
+    SurfaceOpenSpec(
+        surfaceKey = "unsaved_confirm",
+        singleton = false,
+        role = SurfaceRole.Sheet,
+        title = "Save changes?",
+        initialBounds = ScreenRect(0f, 0f, 360f, 180f),
+        flags = 0x10,
+        parentSurfaceId = editorId,
+    )
+)
+
+// Close the sheet, then confirm closing the editor.
+scene.closeSurface(sheetId, force = true)
+scene.closeSurface(editorId, force = false)
+scene.respondCloseRequest(editorId, allow = true)
+```
+
+```dart
+final scene = AppSceneClient();
+final editorId = scene.openSurface(
+  SurfaceOpenSpec(
+    surfaceKey: 'editor',
+    singleton: true,
+    role: SurfaceRole.secondary,
+    title: 'Document.md',
+    initialProps: Uint8List(0),
+    initialBounds: const ScreenRect(x: 100, y: 80, width: 800, height: 600),
+    flags: 0x3,
+    parentSurfaceId: 0,
+    anchorKind: FlyoutAnchorKind.none,
+    anchorId: 0,
+    preferredEdge: FlyoutEdge.auto,
+    chrome: FlyoutChrome.floatingPanel,
+    sizing: FlyoutSizing.fixed,
+    dismiss: DismissPolicy.manual,
+    material: SurfaceMaterial.opaque,
+    hibernateOnDismiss: false,
+    followActiveSpace: false,
+  ),
+);
+
+// Soft close emits CloseRequested; veto and present a parent-owned sheet.
+scene.closeSurface(editorId, false);
+scene.respondCloseRequest(editorId, false);
+
+final sheetId = scene.openSurface(
+  SurfaceOpenSpec(
+    surfaceKey: 'unsaved_confirm',
+    singleton: false,
+    role: SurfaceRole.sheet,
+    title: 'Save changes?',
+    initialProps: Uint8List(0),
+    initialBounds: const ScreenRect(x: 0, y: 0, width: 360, height: 180),
+    flags: 0x10,
+    parentSurfaceId: editorId,
+    anchorKind: FlyoutAnchorKind.none,
+    anchorId: 0,
+    preferredEdge: FlyoutEdge.auto,
+    chrome: FlyoutChrome.floatingPanel,
+    sizing: FlyoutSizing.fixed,
+    dismiss: DismissPolicy.manual,
+    material: SurfaceMaterial.opaque,
+    hibernateOnDismiss: false,
+    followActiveSpace: false,
+  ),
+);
+
+// Close the sheet, then confirm closing the editor.
+scene.closeSurface(sheetId, true);
+scene.closeSurface(editorId, false);
+scene.respondCloseRequest(editorId, true);
+```
+
+```cpp
+nv::hybrid::AppSceneClient scene;
+
+nv::hybrid::SurfaceOpenSpec editor{};
+editor.surfaceKey = "editor";
+editor.singleton = true;
+editor.role = nv::hybrid::SurfaceRole::Secondary;
+editor.title = "Document.md";
+editor.initialBounds = nv::hybrid::ScreenRect{100.0f, 80.0f, 800.0f, 600.0f};
+editor.flags = 0x3u;
+editor.anchorKind = nv::hybrid::FlyoutAnchorKind::None;
+editor.preferredEdge = nv::hybrid::FlyoutEdge::Auto;
+editor.chrome = nv::hybrid::FlyoutChrome::FloatingPanel;
+editor.sizing = nv::hybrid::FlyoutSizing::Fixed;
+editor.dismiss = nv::hybrid::DismissPolicy::Manual;
+editor.material = nv::hybrid::SurfaceMaterial::Opaque;
+
+auto editor_id = scene.open_surface(editor);
+if (!editor_id) return;
+
+// Soft close emits CloseRequested; veto and present a parent-owned sheet.
+(void)scene.close_surface(*editor_id, false);
+(void)scene.respond_close_request(*editor_id, false);
+
+nv::hybrid::SurfaceOpenSpec sheet{};
+sheet.surfaceKey = "unsaved_confirm";
+sheet.singleton = false;
+sheet.role = nv::hybrid::SurfaceRole::Sheet;
+sheet.title = "Save changes?";
+sheet.initialBounds = nv::hybrid::ScreenRect{0.0f, 0.0f, 360.0f, 180.0f};
+sheet.flags = 0x10u;
+sheet.parentSurfaceId = *editor_id;
+sheet.anchorKind = nv::hybrid::FlyoutAnchorKind::None;
+sheet.preferredEdge = nv::hybrid::FlyoutEdge::Auto;
+sheet.chrome = nv::hybrid::FlyoutChrome::FloatingPanel;
+sheet.sizing = nv::hybrid::FlyoutSizing::Fixed;
+sheet.dismiss = nv::hybrid::DismissPolicy::Manual;
+sheet.material = nv::hybrid::SurfaceMaterial::Opaque;
+
+if (auto sheet_id = scene.open_surface(sheet)) {
+  (void)scene.close_surface(*sheet_id, true);
+}
+(void)scene.close_surface(*editor_id, false);
+(void)scene.respond_close_request(*editor_id, true);
+```
+
+```typescript
+const scene = new AppSceneClient();
+const editorId = scene.openSurface({
+  surfaceKey: 'editor',
+  singleton: true,
+  role: SurfaceRole.Secondary,
+  title: 'Document.md',
+  initialProps: new Uint8Array(0),
+  initialBounds: { x: 100, y: 80, width: 800, height: 600 },
+  minSize: null,
+  maxSize: null,
+  flags: 0x3,
+  parentSurfaceId: 0,
+  anchorKind: FlyoutAnchorKind.None,
+  anchorId: 0,
+  anchorRect: null,
+  preferredEdge: FlyoutEdge.Auto,
+  chrome: FlyoutChrome.FloatingPanel,
+  sizing: FlyoutSizing.Fixed,
+  dismiss: DismissPolicy.Manual,
+  material: SurfaceMaterial.Opaque,
+  hibernateOnDismiss: false,
+  followActiveSpace: false,
+});
+
+// Soft close emits CloseRequested; veto and present a parent-owned sheet.
+scene.closeSurface(editorId, false);
+scene.respondCloseRequest(editorId, false);
+
+const sheetId = scene.openSurface({
+  surfaceKey: 'unsaved_confirm',
+  singleton: false,
+  role: SurfaceRole.Sheet,
+  title: 'Save changes?',
+  initialProps: new Uint8Array(0),
+  initialBounds: { x: 0, y: 0, width: 360, height: 180 },
+  minSize: null,
+  maxSize: null,
+  flags: 0x10,
+  parentSurfaceId: editorId,
+  anchorKind: FlyoutAnchorKind.None,
+  anchorId: 0,
+  anchorRect: null,
+  preferredEdge: FlyoutEdge.Auto,
+  chrome: FlyoutChrome.FloatingPanel,
+  sizing: FlyoutSizing.Fixed,
+  dismiss: DismissPolicy.Manual,
+  material: SurfaceMaterial.Opaque,
+  hibernateOnDismiss: false,
+  followActiveSpace: false,
+});
+
+// Close the sheet, then confirm closing the editor.
+scene.closeSurface(sheetId, true);
+scene.closeSurface(editorId, false);
+scene.respondCloseRequest(editorId, true);
+```
+
+</LangTabs>
+
 ## Display Work-Area Metrics
 
 Call `list_displays()` to inspect every connected display's full bounds, usable work area (excluding menu bars, docks, taskbars, and system insets), scale factor, and primary flag:
+
+<LangTabs>
 
 ```rust
 use nativeview_app_scene::{AppSceneBackend, MemoryAppScene, ScreenRect};
@@ -219,3 +1004,99 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+```swift
+let scene = AppSceneClient()
+let displays = try scene.listDisplays()
+
+guard let primary = displays.first(where: { $0.isPrimary }) ?? displays.first else {
+    return
+}
+
+// Center a 600x400 window inside the primary display's usable work area.
+let w: Float = 600
+let h: Float = 400
+let centered = ScreenRect(
+    x: primary.workX + (primary.workWidth - w) * 0.5,
+    y: primary.workY + (primary.workHeight - h) * 0.5,
+    width: w,
+    height: h
+)
+```
+
+```kotlin
+val scene = AppSceneClient()
+val displays = scene.listDisplays()
+val primary = displays.firstOrNull { it.isPrimary } ?: displays.firstOrNull() ?: return
+
+// Center a 600x400 window inside the primary display's usable work area.
+val w = 600f
+val h = 400f
+val centered = ScreenRect(
+    x = primary.workX + (primary.workWidth - w) * 0.5f,
+    y = primary.workY + (primary.workHeight - h) * 0.5f,
+    width = w,
+    height = h,
+)
+```
+
+```dart
+final scene = AppSceneClient();
+final displays = scene.listDisplays();
+if (displays.isEmpty) return;
+
+final primary = displays.firstWhere((d) => d.isPrimary, orElse: () => displays.first);
+
+// Center a 600x400 window inside the primary display's usable work area.
+const w = 600.0;
+const h = 400.0;
+final centered = ScreenRect(
+  x: primary.workX + (primary.workWidth - w) * 0.5,
+  y: primary.workY + (primary.workHeight - h) * 0.5,
+  width: w,
+  height: h,
+);
+```
+
+```cpp
+nv::hybrid::AppSceneClient scene;
+auto displays = scene.list_displays();
+if (!displays || displays->empty()) return;
+
+const nv::hybrid::DisplayInfo* primary = &(*displays)[0];
+for (const auto& d : *displays) {
+  if (d.isPrimary) {
+    primary = &d;
+    break;
+  }
+}
+
+// Center a 600x400 window inside the primary display's usable work area.
+constexpr float w = 600.0f;
+constexpr float h = 400.0f;
+nv::hybrid::ScreenRect centered{
+    primary->workX + (primary->workWidth - w) * 0.5f,
+    primary->workY + (primary->workHeight - h) * 0.5f,
+    w,
+    h,
+};
+```
+
+```typescript
+const scene = new AppSceneClient();
+const displays = scene.listDisplays();
+const primary = displays.find((d) => d.isPrimary) ?? displays[0];
+if (!primary) return;
+
+// Center a 600x400 window inside the primary display's usable work area.
+const w = 600;
+const h = 400;
+const centered: ScreenRect = {
+  x: primary.workX + (primary.workWidth - w) * 0.5,
+  y: primary.workY + (primary.workHeight - h) * 0.5,
+  width: w,
+  height: h,
+};
+```
+
+</LangTabs>

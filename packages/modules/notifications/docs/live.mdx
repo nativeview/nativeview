@@ -14,6 +14,8 @@ Live notifications reuse the same `NotificationRequest` fields (`id`, `title`, `
 
 Post with `LiveNotification::active(rev)` to start or update an active session, and reuse the same `id` with a higher `rev` for every update. Every platform enforces monotonic revisions and ignores stale updates (`rev < last_rev`).
 
+<LangTabs>
+
 ```rust
 use nativeview_notifications::{
     LiveNotification, LiveProgress, LiveProgressIcons, LiveTimer, MemoryNotifications,
@@ -80,12 +82,388 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+```swift
+let client = NotificationsClient()
+
+// 1. Start an active live notification with progress, milestones, timer, and action button.
+try client.scheduleOrShow(NotificationRequest(
+    id: "order-42",
+    title: "Order #42",
+    body: "Driver is 12 min away",
+    subtitle: "Preparing handoff",
+    url: "myapp://orders/42",
+    actions: [
+        NotificationAction(
+            id: "call",
+            label: "Call driver",
+            kind: .button,
+            destructive: false,
+            foreground: false
+        ),
+    ],
+    live: LiveNotification(
+        phase: .active,
+        rev: 1,
+        compactLabel: "12m",
+        progress: LiveProgress(
+            value: 0.45,
+            accentRgba: 0x2563_EBFF,
+            segments: [
+                LiveProgressSegment(length: 45, colorRgba: 0x2563_EBFF),
+                LiveProgressSegment(length: 55, colorRgba: 0xCBD5_E1FF),
+            ],
+            milestones: [LiveProgressMilestone(position: 0.5, colorRgba: 0x10B9_81FF)],
+            fillByProgress: true,
+            icons: LiveProgressIcons(tracker: "res://drawable/ic_car", start: nil, end: nil)
+        ),
+        timer: LiveTimer(targetUnixMs: 1_700_000_720_000, countDown: true)
+    )
+))
+
+// 2. Update silently in place with a higher revision.
+try client.scheduleOrShow(NotificationRequest(
+    id: "order-42",
+    title: "Order #42",
+    body: "Arriving now",
+    live: LiveNotification(
+        phase: .active,
+        rev: 2,
+        compactLabel: "1m",
+        progress: LiveProgress(value: 0.95, accentRgba: 0x10B9_81FF)
+    )
+))
+
+// 3. End with retention (or call `try client.cancelNotification("order-42")` to remove immediately).
+try client.scheduleOrShow(NotificationRequest(
+    id: "order-42",
+    title: "Order #42 delivered",
+    body: "Left at front door",
+    live: LiveNotification(phase: .ended, rev: 3, dismissAfterEpochS: 1_700_003_600)
+))
+let delivered = try client.listDelivered()
+```
+
+```kotlin
+val client = NotificationsClient()
+
+// 1. Start an active live notification with progress, milestones, timer, and action button.
+client.scheduleOrShow(
+    NotificationRequest(
+        id = "order-42",
+        title = "Order #42",
+        body = "Driver is 12 min away",
+        subtitle = "Preparing handoff",
+        url = "myapp://orders/42",
+        actions = listOf(
+            NotificationAction(
+                id = "call",
+                label = "Call driver",
+                kind = NotificationActionKind.Button,
+                destructive = false,
+                foreground = false,
+            ),
+        ),
+        live = LiveNotification(
+            phase = LivePhase.Active,
+            rev = 1L,
+            compactLabel = "12m",
+            progress = LiveProgress(
+                value = 0.45f,
+                accentRgba = 0x2563EBFF,
+                segments = listOf(
+                    LiveProgressSegment(length = 45, colorRgba = 0x2563EBFF),
+                    LiveProgressSegment(length = 55, colorRgba = 0xCBD5E1FF.toInt()),
+                ),
+                milestones = listOf(LiveProgressMilestone(position = 0.5f, colorRgba = 0x10B981FF)),
+                fillByProgress = true,
+                icons = LiveProgressIcons(tracker = "res://drawable/ic_car", start = null, end = null),
+            ),
+            timer = LiveTimer(targetUnixMs = 1_700_000_720_000L, countDown = true),
+        ),
+    ),
+)
+
+// 2. Update silently in place with a higher revision.
+client.scheduleOrShow(
+    NotificationRequest(
+        id = "order-42",
+        title = "Order #42",
+        body = "Arriving now",
+        live = LiveNotification(
+            phase = LivePhase.Active,
+            rev = 2L,
+            compactLabel = "1m",
+            progress = LiveProgress(value = 0.95f, accentRgba = 0x10B981FF),
+        ),
+    ),
+)
+
+// 3. End with retention (or call `client.cancelNotification("order-42")` to remove immediately).
+client.scheduleOrShow(
+    NotificationRequest(
+        id = "order-42",
+        title = "Order #42 delivered",
+        body = "Left at front door",
+        live = LiveNotification(phase = LivePhase.Ended, rev = 3L, dismissAfterEpochS = 1_700_003_600L),
+    ),
+)
+val delivered = client.listDelivered()
+```
+
+```dart
+final client = NotificationsClient();
+
+// 1. Start an active live notification with progress, milestones, timer, and action button.
+client.scheduleOrShow(notificationRequest(
+  'order-42',
+  'Order #42',
+  body: 'Driver is 12 min away',
+  subtitle: 'Preparing handoff',
+  url: 'myapp://orders/42',
+  actions: <NotificationAction>[
+    notificationButton('call', 'Call driver', foreground: false),
+  ],
+  live: liveNotification(
+    phase: LivePhase.active,
+    rev: 1,
+    compactLabel: '12m',
+    progress: liveProgress(
+      value: 0.45,
+      accentRgba: 0x2563EBFF,
+      segments: const <LiveProgressSegment>[
+        LiveProgressSegment(length: 45, colorRgba: 0x2563EBFF),
+        LiveProgressSegment(length: 55, colorRgba: 0xCBD5E1FF),
+      ],
+      milestones: const <LiveProgressMilestone>[
+        LiveProgressMilestone(position: 0.5, colorRgba: 0x10B981FF),
+      ],
+      fillByProgress: true,
+      icons: const LiveProgressIcons(tracker: 'res://drawable/ic_car', start: null, end: null),
+    ),
+    timer: const LiveTimer(targetUnixMs: 1700000720000, countDown: true),
+  ),
+));
+
+// 2. Update silently in place with a higher revision.
+client.scheduleOrShow(notificationRequest(
+  'order-42',
+  'Order #42',
+  body: 'Arriving now',
+  live: liveNotification(
+    phase: LivePhase.active,
+    rev: 2,
+    compactLabel: '1m',
+    progress: liveProgress(value: 0.95, accentRgba: 0x10B981FF),
+  ),
+));
+
+// 3. End with retention (or call `client.cancelNotification('order-42')` to remove immediately).
+client.scheduleOrShow(notificationRequest(
+  'order-42',
+  'Order #42 delivered',
+  body: 'Left at front door',
+  live: liveNotification(
+    phase: LivePhase.ended,
+    rev: 3,
+    dismissAfterEpochS: 1700003600,
+  ),
+));
+final delivered = client.listDelivered();
+```
+
+```cpp
+nv::hybrid::NotificationsClient client;
+
+// 1. Start an active live notification with progress, milestones, timer, and action button.
+nv::hybrid::NotificationRequest start{};
+start.id = "order-42";
+start.title = "Order #42";
+start.body = "Driver is 12 min away";
+start.subtitle = "Preparing handoff";
+start.url = "myapp://orders/42";
+nv::hybrid::NotificationAction call_btn{};
+call_btn.id = "call";
+call_btn.label = "Call driver";
+call_btn.kind = nv::hybrid::NotificationActionKind::Button;
+call_btn.foreground = false;
+start.actions.push_back(std::move(call_btn));
+
+nv::hybrid::LiveProgress prog{};
+prog.value = 0.45f;
+prog.accentRgba = 0x2563EBFFu;
+prog.segments = {{45u, 0x2563EBFFu}, {55u, 0xCBD5E1FFu}};
+prog.milestones = {{0.5f, 0x10B981FFu}};
+prog.fillByProgress = true;
+prog.icons = nv::hybrid::LiveProgressIcons{"res://drawable/ic_car", std::nullopt, std::nullopt};
+
+nv::hybrid::LiveNotification live1{};
+live1.phase = nv::hybrid::LivePhase::Active;
+live1.rev = 1u;
+live1.compactLabel = "12m";
+live1.progress = std::move(prog);
+live1.timer = nv::hybrid::LiveTimer{1700000720000LL, true};
+start.live = std::move(live1);
+(void)client.schedule_or_show(start);
+
+// 2. Update silently in place with a higher revision.
+nv::hybrid::NotificationRequest update{};
+update.id = "order-42";
+update.title = "Order #42";
+update.body = "Arriving now";
+nv::hybrid::LiveProgress prog2{};
+prog2.value = 0.95f;
+prog2.accentRgba = 0x10B981FFu;
+nv::hybrid::LiveNotification live2{};
+live2.phase = nv::hybrid::LivePhase::Active;
+live2.rev = 2u;
+live2.compactLabel = "1m";
+live2.progress = std::move(prog2);
+update.live = std::move(live2);
+(void)client.schedule_or_show(update);
+
+// 3. End with retention (or call `client.cancel_notification("order-42")` to remove immediately).
+nv::hybrid::NotificationRequest ended{};
+ended.id = "order-42";
+ended.title = "Order #42 delivered";
+ended.body = "Left at front door";
+nv::hybrid::LiveNotification live3{};
+live3.phase = nv::hybrid::LivePhase::Ended;
+live3.rev = 3u;
+live3.dismissAfterEpochS = 1700003600LL;
+ended.live = std::move(live3);
+(void)client.schedule_or_show(ended);
+auto delivered = client.list_delivered();
+```
+
+```typescript
+const client = new NotificationsClient();
+
+// 1. Start an active live notification with progress, milestones, timer, and action button.
+client.scheduleOrShow({
+  id: 'order-42',
+  title: 'Order #42',
+  body: 'Driver is 12 min away',
+  subtitle: 'Preparing handoff',
+  tag: null,
+  channelId: null,
+  urgency: NotificationUrgency.Normal,
+  silent: false,
+  badge: null,
+  url: 'myapp://orders/42',
+  trigger: null,
+  actions: [
+    {
+      id: 'call',
+      label: 'Call driver',
+      kind: NotificationActionKind.Button,
+      destructive: false,
+      foreground: false,
+      inputPlaceholder: null,
+      submitLabel: null,
+    },
+  ],
+  attachments: [],
+  data: [],
+  live: {
+    phase: LivePhase.Active,
+    rev: 1n,
+    compactLabel: '12m',
+    progress: {
+      value: 0.45,
+      accentRgba: 0x2563ebff,
+      segments: [
+        { length: 45, colorRgba: 0x2563ebff },
+        { length: 55, colorRgba: 0xcbd5e1ff },
+      ],
+      milestones: [{ position: 0.5, colorRgba: 0x10b981ff }],
+      fillByProgress: true,
+      icons: { tracker: 'res://drawable/ic_car', start: null, end: null },
+    },
+    timer: { targetUnixMs: 1_700_000_720_000n, countDown: true },
+    staleAfterEpochS: null,
+    dismissAfterEpochS: null,
+    kind: null,
+    stateBytes: new Uint8Array(),
+  },
+});
+
+// 2. Update silently in place with a higher revision.
+client.scheduleOrShow({
+  id: 'order-42',
+  title: 'Order #42',
+  body: 'Arriving now',
+  subtitle: null,
+  tag: null,
+  channelId: null,
+  urgency: NotificationUrgency.Normal,
+  silent: false,
+  badge: null,
+  url: null,
+  trigger: null,
+  actions: [],
+  attachments: [],
+  data: [],
+  live: {
+    phase: LivePhase.Active,
+    rev: 2n,
+    compactLabel: '1m',
+    progress: {
+      value: 0.95,
+      accentRgba: 0x10b981ff,
+      segments: [],
+      milestones: [],
+      fillByProgress: null,
+      icons: null,
+    },
+    timer: null,
+    staleAfterEpochS: null,
+    dismissAfterEpochS: null,
+    kind: null,
+    stateBytes: new Uint8Array(),
+  },
+});
+
+// 3. End with retention (or call `client.cancelNotification('order-42')` to remove immediately).
+client.scheduleOrShow({
+  id: 'order-42',
+  title: 'Order #42 delivered',
+  body: 'Left at front door',
+  subtitle: null,
+  tag: null,
+  channelId: null,
+  urgency: NotificationUrgency.Normal,
+  silent: false,
+  badge: null,
+  url: null,
+  trigger: null,
+  actions: [],
+  attachments: [],
+  data: [],
+  live: {
+    phase: LivePhase.Ended,
+    rev: 3n,
+    compactLabel: null,
+    progress: null,
+    timer: null,
+    staleAfterEpochS: null,
+    dismissAfterEpochS: 1_700_003_600n,
+    kind: null,
+    stateBytes: new Uint8Array(),
+  },
+});
+const delivered = client.listDelivered();
+```
+
+</LangTabs>
+
 - **Immediate removal**: call `cancel_notification(id)` to dismiss an active or ended live notification right away and clear its tracked revision.
 - **Final summary with auto-dismiss**: post `LiveNotification::ended(rev).dismiss_after_epoch_s(epoch_s)`. If `epoch_s` is already in the past, the notification is cancelled immediately.
 
 ## Probing Capabilities at Runtime
 
 Check `capabilities()` before relying on OS-promoted surfaces, native progress tracks, or live chronometers:
+
+<LangTabs>
 
 ```rust
 use nativeview_notifications::{
@@ -106,6 +484,76 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+```swift
+let client = NotificationsClient()
+let caps = try client.capabilities()
+
+if caps.liveSurface != .none {
+    if caps.supportsLiveProgress {
+        // Safe to send determinate or indeterminate LiveProgress tracks.
+    }
+    if caps.supportsLivePromoted {
+        // OS currently permits promoted live surfaces (Android 16+ or iOS ActivityKit).
+    }
+}
+```
+
+```kotlin
+val client = NotificationsClient()
+val caps = client.capabilities()
+
+if (caps.liveSurface != LiveSurfaceKind.None) {
+    if (caps.supportsLiveProgress) {
+        // Safe to send determinate or indeterminate LiveProgress tracks.
+    }
+    if (caps.supportsLivePromoted) {
+        // OS currently permits promoted live surfaces (Android 16+ or iOS ActivityKit).
+    }
+}
+```
+
+```dart
+final client = NotificationsClient();
+final caps = client.capabilities();
+
+if (caps.liveSurface != LiveSurfaceKind.none) {
+  if (caps.supportsLiveProgress) {
+    // Safe to send determinate or indeterminate LiveProgress tracks.
+  }
+  if (caps.supportsLivePromoted) {
+    // OS currently permits promoted live surfaces (Android 16+ or iOS ActivityKit).
+  }
+}
+```
+
+```cpp
+nv::hybrid::NotificationsClient client;
+if (auto caps = client.capabilities(); caps && caps->liveSurface != nv::hybrid::LiveSurfaceKind::None) {
+  if (caps->supportsLiveProgress) {
+    // Safe to send determinate or indeterminate LiveProgress tracks.
+  }
+  if (caps->supportsLivePromoted) {
+    // OS currently permits promoted live surfaces (Android 16+ or iOS ActivityKit).
+  }
+}
+```
+
+```typescript
+const client = new NotificationsClient();
+const caps = client.capabilities();
+
+if (caps.liveSurface !== LiveSurfaceKind.None) {
+  if (caps.supportsLiveProgress) {
+    // Safe to send determinate or indeterminate LiveProgress tracks.
+  }
+  if (caps.supportsLivePromoted) {
+    // OS currently permits promoted live surfaces (Android 16+ or iOS ActivityKit).
+  }
+}
+```
+
+</LangTabs>
 
 ## Primitives Reference
 

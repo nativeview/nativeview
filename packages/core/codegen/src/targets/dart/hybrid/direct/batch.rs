@@ -12,7 +12,9 @@ use crate::targets::direct_model::mod_c_fn_name;
 use crate::writer::CodeWriter;
 
 use super::codec::{emit_dart_wire_read, emit_dart_wire_write};
-use super::super::type_helpers::{dart_key64_const, dart_type};
+use super::super::type_helpers::{
+    dart_key64_const, dart_param_type, dart_type, emit_dart_bytes_param_doc,
+};
 
 /// Emits `<Pascal>Batch` command-buffer builder and library-private reply decoder tear-offs.
 pub(crate) fn emit_dart_batch_builder(
@@ -89,9 +91,10 @@ pub(crate) fn emit_dart_batch_builder(
             .method
             .params
             .iter()
-            .map(|p| format!("{} {}", dart_type(&p.ty), dart_ident(&p.name)))
+            .map(|p| format!("{} {}", dart_param_type(&p.ty), dart_ident(&p.name)))
             .collect();
         writeln!(out);
+        emit_dart_bytes_param_doc(out, "  ", &bm.method.params);
         if bm.has_reply {
             let ok_ty = dart_type(bm.ok_ty);
             writeln!(

@@ -1,7 +1,4 @@
-// `nv.glass` Windows Direct2D `PaintComponent`: O(1) shared 2-level downsampled backdrop blur
-// pyramid (`1/2` + `1/4` reusable `ID2D1Bitmap1` targets rebuilt once per dirty frame, 0 Hz at
-// rest), sampled per glass node with `CLSID_D2D1Saturation` + `CLSID_D2D1DisplacementMap` lens
-// refraction, translucent wash/tint, and dual opposing specular rim highlights.
+// Standalone Windows Direct2D `GlassRenderer` + thin `WinGlassPaintComponent` Scene Adapter.
 #include <nv/glass/windows/paint_component.hpp>
 
 #include <nv/host/core_resources.hpp>
@@ -17,6 +14,11 @@ namespace nv::glass_windows {
 
 #if defined(_WIN32)
 namespace {
+
+constexpr UINT32 kScalePropScale = 0u;
+constexpr UINT32 kScalePropInterpolationMode = 2u;
+constexpr UINT32 kScaleInterpLinear = 1u;
+constexpr UINT32 kSaturationPropSaturation = 0u;
 
 [[nodiscard]] D2D1_COLOR_F to_d2d_color(host::Rgba c) noexcept {
   return D2D1::ColorF(static_cast<float>(c.r()) / 255.0f, static_cast<float>(c.g()) / 255.0f,
@@ -49,24 +51,8 @@ void draw_specular_rim(ID2D1RenderTarget* rt, const D2D1_RECT_F& dst, float radi
 }
 
 }  // namespace
-#endif
 
-WinGlassPaintComponent::~WinGlassPaintComponent() noexcept { clear(); }
-
-void WinGlassPaintComponent::prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                                           const host::TableReader& table, std::span<const uint32_t> dirty_owners,
-                                           std::span<const uint32_t> detached_owners,
-                                           std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder&,
-                                           host::ResourceLookup, host::PaintInvalidator invalidator, bool full) {
-  state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, invalidator, full);
-  if (full || !dirty_owners.empty() || !detached_owners.empty() || !resource_dirty_owners.empty()) {
-    pyramid_dirty_ = true;
-    painted_this_frame_.clear();
-  }
-}
-
-#if defined(_WIN32)
-void WinGlassPaintComponent::release_target() noexcept {
+void GlassRenderer::release_target() noexcept {
   auto release = [](auto*& p) {
     if (p != nullptr) {
       p->Release();
@@ -91,7 +77,7 @@ void WinGlassPaintComponent::release_target() noexcept {
   release(target_);
 }
 
-void WinGlassPaintComponent::bind_target(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc) noexcept {
+void GlassRenderer::bind_target(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc) noexcept {
   if (rt == target_ && dc == dc_) return;
   release_target();
   target_ = rt;
@@ -100,7 +86,7 @@ void WinGlassPaintComponent::bind_target(ID2D1RenderTarget* rt, ID2D1DeviceConte
   if (dc_ != nullptr) dc_->AddRef();
 }
 
-bool WinGlassPaintComponent::ensure_effects(ID2D1DeviceContext* dc) noexcept {
+bool GlassRenderer::ensure_effects(ID2D1DeviceContext* dc) noexcept {
   if (dc == nullptr) return false;
   if (scale_effect_ == nullptr && FAILED(dc->CreateEffect(CLSID_D2D1Scale, &scale_effect_))) return false;
   if (blur_effect_ == nullptr && FAILED(dc->CreateEffect(CLSID_D2D1GaussianBlur, &blur_effect_))) return false;
@@ -116,21 +102,19 @@ bool WinGlassPaintComponent::ensure_effects(ID2D1DeviceContext* dc) noexcept {
   return scale_effect_ != nullptr && blur_effect_ != nullptr;
 }
 
-bool WinGlassPaintComponent::ensure_backdrop_pyramid(ID2D1DeviceContext* dc, ID2D1Bitmap* target_bmp,
-                                                     uint32_t node_id) noexcept {
+bool GlassRenderer::ensure_backdrop_pyramid(ID2D1DeviceContext* dc, ID2D1Bitmap* target_bmp,
+                                            uint32_t surface_key) noexcept {
   if (dc == nullptr || target_bmp == nullptr) return false;
   const D2D1_SIZE_U sz = target_bmp->GetPixelSize();
   if (sz.width == 0u || sz.height == 0u) return false;
 
-  // Detecting a repeated node_id indicates a new frame paint pass; rebuild pyramid once for the
-  // entire batch of glass nodes (`O(1)` across all glass surfaces in the frame).
-  if (painted_this_frame_.contains(node_id)) {
+  if (painted_this_frame_.contains(surface_key)) {
     pyramid_dirty_ = true;
     painted_this_frame_.clear();
   }
   const bool size_changed = (pyramid_src_w_ != sz.width || pyramid_src_h_ != sz.height);
   if (!pyramid_dirty_ && !size_changed && mip0_ != nullptr && mip1_ != nullptr) {
-    painted_this_frame_.insert(node_id);
+    painted_this_frame_.insert(surface_key);
     return true;
   }
 
@@ -176,20 +160,18 @@ bool WinGlassPaintComponent::ensure_backdrop_pyramid(ID2D1DeviceContext* dc, ID2
   dc->GetTransform(&saved_xform);
   dc->SetTransform(D2D1::Matrix3x2F::Identity());
 
-  // Pass 1 (`mip0`, 1/2 resolution): downsample + light blur (~4px effective for Clear).
   dc->SetTarget(mip0_);
   scale_effect_->SetInput(0, full_copy_);
-  scale_effect_->SetValue(D2D1_SCALE_PROP_SCALE, D2D1::Vector2F(0.5f, 0.5f));
-  scale_effect_->SetValue(D2D1_SCALE_PROP_INTERPOLATION_MODE, D2D1_SCALE_INTERPOLATION_MODE_LINEAR);
+  scale_effect_->SetValue(kScalePropScale, D2D1::Vector2F(0.5f, 0.5f));
+  scale_effect_->SetValue(kScalePropInterpolationMode, kScaleInterpLinear);
   blur_effect_->SetInputEffect(0, scale_effect_);
   blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, 2.0f);
   blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
   dc->DrawImage(blur_effect_, D2D1::Point2F(0.0f, 0.0f), D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
 
-  // Pass 2 (`mip1`, 1/4 resolution): downsample + blur (~12px effective for Regular / Tinted).
   dc->SetTarget(mip1_);
   scale_effect_->SetInput(0, mip0_);
-  scale_effect_->SetValue(D2D1_SCALE_PROP_SCALE, D2D1::Vector2F(0.5f, 0.5f));
+  scale_effect_->SetValue(kScalePropScale, D2D1::Vector2F(0.5f, 0.5f));
   blur_effect_->SetInputEffect(0, scale_effect_);
   blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, 3.0f);
   dc->DrawImage(blur_effect_, D2D1::Point2F(0.0f, 0.0f), D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
@@ -200,12 +182,12 @@ bool WinGlassPaintComponent::ensure_backdrop_pyramid(ID2D1DeviceContext* dc, ID2
 
   pyramid_dirty_ = false;
   ++pyramid_builds_;
-  painted_this_frame_.insert(node_id);
+  painted_this_frame_.insert(surface_key);
   return true;
 }
 
-ID2D1Bitmap* WinGlassPaintComponent::ensure_displacement_bitmap(ID2D1DeviceContext* dc, float w, float h, float radius,
-                                                                float refraction) noexcept {
+ID2D1Bitmap* GlassRenderer::ensure_displacement_bitmap(ID2D1DeviceContext* dc, float w, float h, float radius,
+                                                       float refraction) noexcept {
   if (dc == nullptr || refraction <= 0.01f) return nullptr;
   constexpr uint32_t kDim = NV_GLASS_DISPLACEMENT_MAP_DIM;
   const uint64_t key = (static_cast<uint64_t>(std::lround(w)) << 40) ^
@@ -229,26 +211,20 @@ ID2D1Bitmap* WinGlassPaintComponent::ensure_displacement_bitmap(ID2D1DeviceConte
   }
   return disp_bitmap_;
 }
-#endif
 
-bool WinGlassPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_id, const NvLayoutRect& content_rect) {
-  const auto* entry = state_.find(node_id);
-  if (entry == nullptr || !entry->has_effect()) return false;
-  if (!std::isfinite(content_rect.width) || !std::isfinite(content_rect.height) || content_rect.width <= 0.0f ||
-      content_rect.height <= 0.0f) {
-    return false;
-  }
-#if defined(_WIN32)
-  ID2D1RenderTarget* rt = ctx.render_target();
-  if (rt == nullptr) return false;
+bool GlassRenderer::paint(ID2D1RenderTarget* rt, ID2D1RenderTarget* resource_target, ID2D1SolidColorBrush* shared_brush,
+                          const glass_cxx::GlassSurfaceState& state, float x, float y, float width, float height,
+                          uint32_t surface_key) noexcept {
+  if (rt == nullptr || !state.has_effect()) return false;
+  if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.0f || height <= 0.0f) return false;
+
   ID2D1DeviceContext* dc = nullptr;
   (void)rt->QueryInterface(__uuidof(ID2D1DeviceContext), reinterpret_cast<void**>(&dc));
-  bind_target(ctx.resource_target() != nullptr ? ctx.resource_target() : rt, dc);
+  bind_target(resource_target != nullptr ? resource_target : rt, dc);
 
-  const glass_cxx::GlassOptics optics = entry->row.optics();
-  const D2D1_RECT_F dst = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
-                                      content_rect.y + content_rect.height);
-  const float radius = entry->clamped_radius(content_rect.width, content_rect.height);
+  const glass_cxx::GlassOptics optics = state.row.optics();
+  const D2D1_RECT_F dst = D2D1::RectF(x, y, x + width, y + height);
+  const float radius = state.clamped_radius(width, height);
 
   bool drew_backdrop = false;
   if (dc != nullptr && ensure_effects(dc)) {
@@ -258,24 +234,22 @@ bool WinGlassPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_
     if (target_img != nullptr) {
       (void)target_img->QueryInterface(__uuidof(ID2D1Bitmap), reinterpret_cast<void**>(&target_bmp));
     }
-    if (target_bmp != nullptr && ensure_backdrop_pyramid(dc, target_bmp, node_id)) {
+    if (target_bmp != nullptr && ensure_backdrop_pyramid(dc, target_bmp, surface_key)) {
       const bool use_mip0 = optics.blur_sigma <= 6.5f;
       ID2D1Bitmap1* mip = use_mip0 ? mip0_ : mip1_;
       const float upsample = use_mip0 ? 2.0f : 4.0f;
 
-      // Upsample the shared pyramid level cleanly and apply per-node saturation + lens refraction.
       scale_effect_->SetInput(0, mip);
-      scale_effect_->SetValue(D2D1_SCALE_PROP_SCALE, D2D1::Vector2F(upsample, upsample));
-      scale_effect_->SetValue(D2D1_SCALE_PROP_INTERPOLATION_MODE, D2D1_SCALE_INTERPOLATION_MODE_LINEAR);
+      scale_effect_->SetValue(kScalePropScale, D2D1::Vector2F(upsample, upsample));
+      scale_effect_->SetValue(kScalePropInterpolationMode, kScaleInterpLinear);
       ID2D1Effect* head = scale_effect_;
       if (sat_effect_ != nullptr) {
         sat_effect_->SetInputEffect(0, head);
-        sat_effect_->SetValue(D2D1_SATURATION_PROP_SATURATION, optics.saturation);
+        sat_effect_->SetValue(kSaturationPropSaturation, optics.saturation);
         head = sat_effect_;
       }
       if (disp_effect_ != nullptr && optics.displacement_px > 0.5f) {
-        if (ID2D1Bitmap* map =
-                ensure_displacement_bitmap(dc, content_rect.width, content_rect.height, radius, optics.refraction)) {
+        if (ID2D1Bitmap* map = ensure_displacement_bitmap(dc, width, height, radius, optics.refraction)) {
           disp_effect_->SetInputEffect(0, head);
           disp_effect_->SetInput(1, map);
           disp_effect_->SetValue(D2D1_DISPLACEMENTMAP_PROP_SCALE, optics.displacement_px);
@@ -294,7 +268,6 @@ bool WinGlassPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_
   }
   if (dc != nullptr) dc->Release();
 
-  ID2D1SolidColorBrush* shared_brush = ctx.solid_brush();
   const auto fill_overlay = [&](D2D1_COLOR_F color) {
     if (shared_brush != nullptr) {
       shared_brush->SetColor(color);
@@ -309,14 +282,18 @@ bool WinGlassPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_
   };
   const float wash_a = drew_backdrop ? optics.base_tint_alpha : std::max(0.28f, optics.base_tint_alpha + 0.14f);
   fill_overlay(D2D1::ColorF(1.0f, 1.0f, 1.0f, wash_a));
-  if (const auto tint = entry->row.effective_tint()) {
+  if (const auto tint = state.row.effective_tint()) {
     fill_overlay(to_d2d_color(*tint));
   }
   draw_specular_rim(rt, dst, radius, optics.specular);
   return true;
+}
 #else
-  (void)ctx;
-  if (painted_this_frame_.contains(node_id)) {
+bool GlassRenderer::paint(const glass_cxx::GlassSurfaceState& state, float, float, float width, float height,
+                          uint32_t surface_key) noexcept {
+  if (!state.has_effect()) return false;
+  if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.0f || height <= 0.0f) return false;
+  if (painted_this_frame_.contains(surface_key)) {
     pyramid_dirty_ = true;
     painted_this_frame_.clear();
   }
@@ -324,13 +301,12 @@ bool WinGlassPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_
     pyramid_dirty_ = false;
     ++pyramid_builds_;
   }
-  painted_this_frame_.insert(node_id);
+  painted_this_frame_.insert(surface_key);
   return true;
-#endif
 }
+#endif
 
-void WinGlassPaintComponent::clear() noexcept {
-  state_.clear();
+void GlassRenderer::clear() noexcept {
   painted_this_frame_.clear();
   pyramid_dirty_ = true;
 #if defined(_WIN32)
@@ -339,15 +315,49 @@ void WinGlassPaintComponent::clear() noexcept {
 #endif
 }
 
+void GlassRenderer::release_cached_resources() noexcept {
+#if defined(_WIN32)
+  release_target();
+  disp_scratch_.clear();
+  disp_scratch_.shrink_to_fit();
+#endif
+}
+
+WinGlassPaintComponent::~WinGlassPaintComponent() noexcept { clear(); }
+
+void WinGlassPaintComponent::prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
+                                           const host::TableReader& table, std::span<const uint32_t> dirty_owners,
+                                           std::span<const uint32_t> detached_owners,
+                                           std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder&,
+                                           host::ResourceLookup, host::PaintInvalidator invalidator, bool full) {
+  state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, invalidator, full);
+  if (full || !dirty_owners.empty() || !detached_owners.empty() || !resource_dirty_owners.empty()) {
+    renderer_.invalidate_pyramid();
+  }
+}
+
+bool WinGlassPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_id, const NvLayoutRect& content_rect) {
+  const auto* entry = state_.find(node_id);
+  if (entry == nullptr) return false;
+#if defined(_WIN32)
+  return renderer_.paint(ctx.rt, ctx.resource_target(), ctx.brush, *entry, content_rect.x, content_rect.y,
+                         content_rect.width, content_rect.height, node_id);
+#else
+  (void)ctx;
+  return renderer_.paint(*entry, content_rect.x, content_rect.y, content_rect.width, content_rect.height, node_id);
+#endif
+}
+
+void WinGlassPaintComponent::clear() noexcept {
+  state_.clear();
+  renderer_.clear();
+}
+
 void WinGlassPaintComponent::prune_resources() noexcept {}
 
 void WinGlassPaintComponent::on_memory_pressure(NvMemoryPressureLevel level) noexcept {
   if (level == NV_MEMORY_PRESSURE_BACKGROUND || level == NV_MEMORY_PRESSURE_CRITICAL) {
-#if defined(_WIN32)
-    release_target();
-    disp_scratch_.clear();
-    disp_scratch_.shrink_to_fit();
-#endif
+    renderer_.release_cached_resources();
   }
 }
 

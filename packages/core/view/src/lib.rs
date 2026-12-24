@@ -112,21 +112,24 @@ pub use devtools::{ComponentFrame, ComponentId, ComponentTrace};
 pub use context::RenderProbe;
 pub use context::{with_mount_cx, ChildTarget, MountCx};
 pub use control::{
-    clear_wasm_chunk_loader, is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk,
-    reset_wasm_chunk_cache, set_default_wasm_chunk_loader, set_wasm_chunk_loader,
+    clear_split_chunk_prefetcher, clear_wasm_chunk_loader, is_valid_chunk_id,
+    is_wasm_chunk_loaded, load_wasm_chunk, mark_split_chunk_loaded, prefetch_split_chunk,
+    reset_wasm_chunk_cache, set_default_split_chunk_is_loaded, set_default_split_chunk_prefetcher,
+    set_default_wasm_chunk_loader, set_split_chunk_prefetcher, set_wasm_chunk_loader,
     split_export_symbol, validate_chunk_id,
-    BranchUpdate, ChunkLoadFuture, ChunkLoaderFn, Deferred, ErrorBoundary, For, ForKeyed,
-    ForKeyedRange, KeepAlive, KeepAliveSwitch, KeyedRemount, LazyCache, LazyView,
+    BranchUpdate, ChunkLoadFuture, ChunkLoaderFn, ChunkPrefetcherFn, Deferred, ErrorBoundary, For,
+    ForKeyed, ForKeyedRange, KeepAlive, KeepAliveSwitch, KeyedRemount, LazyCache, LazyView,
     LoadWasmChunkFuture, Match, MatchSwitch, MemoryPressurePolicy, MountBudget,
     ProgressiveHandle, ProgressiveMount, RetainPolicy, RetainSet, RetainSlot, Show, SplitChunk,
     SplitChunkError, SuspendedHideMode, SuspenseBoundary, DEFAULT_MAX_HIDDEN,
     DEFAULT_MAX_SNAPSHOTS, MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN,
-    SPLIT_HOST_OBJECT, SPLIT_SYMBOL_PREFIX,
+    SPLIT_HOST_OBJECT, SPLIT_HOST_PREFETCH_FN, SPLIT_SYMBOL_PREFIX,
 };
 pub use events::{
-    on_dispatch_batch_end, CustomEventModifier, DragPayloadView, EventCx, EventListener,
-    EventRegistry, ListenerToken, PostDispatchHookId, PostDispatchModifier, RawEventModifier,
-    TypedEventModifier, ViewFrameTick, ViewInputCtx, ViewInputInterceptor,
+    create_deferred_effect, on_dispatch_batch_end, register_frame_job, CustomEventModifier,
+    DragPayloadView, EventCx, EventListener, EventRegistry, FrameJob, FrameJobHandle, FrameRank,
+    FrameShare, FrameStep, ListenerToken, PostDispatchHookId, PostDispatchModifier,
+    RawEventModifier, TypedEventModifier, ViewFrameTick, ViewInputCtx, ViewInputInterceptor,
 };
 pub use hooks::{
     use_controlled_signal, use_node_rect, use_node_ref, use_root_pointer_move, ControlledSignal,
@@ -136,10 +139,12 @@ pub use nativeview_reactive::with_component_mount;
 pub use nativeview_tables::tables::MaintainVisibleContentPosition;
 pub use modifier::{
     merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
-    Modifier, ModifierFn, ModifierList, ScrollProps, TableCleanupModifier, TableEffectModifier,
+    Modifier, ModifierFn, ModifierList, ScrollMemory, ScrollPosition, ScrollProps, TableCleanupModifier, TableEffectModifier,
     TableFnModifier, WhenModifier, WhenTableModifier,
 };
-pub use node::{LeafNode, ListItem, ListMarker, Node, OrderedList, Text, TextView, UnorderedList};
+pub use node::{
+    LeafNode, ListItem, ListMarker, Node, NodeDataExt, OrderedList, Text, TextView, UnorderedList,
+};
 pub use prop::{
     markers, style_markers, IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp,
     IntoTextProp, OptProp, OptTextProp, Prop, TextProp,
@@ -161,7 +166,8 @@ pub use theme::{
 };
 pub use traits::{PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope};
 pub use view::{
-    AnchoredView, AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, View,
+    AnchoredView, AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, StaticAnd,
+    StaticFalse, StaticTrue, StaticWitness, TextPropWitness, View, ViewFn, ViewWitness, WithStatic,
 };
 
 #[cfg(feature = "macros")]
@@ -171,9 +177,16 @@ pub use nativeview_view_macros::{component, view, FlatState, ReactiveStore};
 pub mod __macro_support {
     pub use nativeview_reactive as reactive;
     pub use nativeview_style as style;
+    pub use crate::node::template::{
+        mount_node_with_children, mount_template, StaticOp, StaticTemplate, NO_STYLE,
+    };
     pub use crate::prop::interp::{
         AsReactiveHandle, EagerInterpCapture, EagerSlot, ForKeyWrap, InterpWrap, IntoForVec,
         OwnedForKey, ReactiveHandle, ReactiveSlot, Set, Unset,
+    };
+    pub use crate::view::{
+        and_witness, fn_view_is_static, tag_static, text_with_witness, view_witness,
+        FnViewReturn, StaticFalse, StaticTrue, StaticWitness,
     };
 }
 
@@ -200,7 +213,8 @@ pub mod prelude {
         Modifier, ModifierFn, ModifierList, ScrollProps, WhenModifier, WhenTableModifier,
     };
     pub use crate::node::{
-        LeafNode, ListItem, ListMarker, Node, OrderedList, Text, TextView, UnorderedList,
+        LeafNode, ListItem, ListMarker, Node, NodeDataExt, OrderedList, Text, TextView,
+        UnorderedList,
     };
     pub use crate::prop::{
         IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp, IntoTextProp, OptProp,
@@ -222,7 +236,8 @@ pub mod prelude {
         PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope,
     };
     pub use crate::view::{
-        AnchoredView, AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, View,
+        AnchoredView, AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren,
+        StaticWitness, View, WithStatic,
     };
     #[cfg(feature = "macros")]
     pub use nativeview_view_macros::{component, view, FlatState, ReactiveStore};

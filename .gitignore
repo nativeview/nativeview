@@ -42,7 +42,7 @@ packages/tools/cache-cdn/wrangler.toml
 # Generated host ABI / table / XXH64-vector files (regenerated via `cargo run --locked -p nativeview-cli -- codegen abi`)
 *.generated.*
 **/generated/*.java
-# Core C runtime headers mirrored into `nativeview-module-build` so published module crates compile their OS cores
+# Core C runtime headers written into `nativeview-module-build` for its crates.io package
 /packages/tools/module-build/include/
 /packages/tools/module-build/apple/
 
@@ -54,6 +54,7 @@ core.*.dmp
 javacore.*.txt
 Snap.*.trc
 hs_err_pid*.log
+rustc-ice-*.txt
 
 
 # rustc_codegen_js: compiled examples, the backend-built sysroot and logs.

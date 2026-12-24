@@ -6,7 +6,7 @@ use core::fmt::Write as _;
 use nativeview_abi::hash::HashSet;
 use nativeview_store::{NodeId, NodeStore};
 
-use super::state::group_class_with;
+use super::state::{group_class_with, peer_class_with};
 use crate::WebTableRegistry;
 
 /// Exactly the two classes the DOM shadow records. A text leaf can establish an inline
@@ -20,7 +20,7 @@ pub(crate) fn inline_flags(store: &NodeStore, id: NodeId) -> (bool, bool) {
 }
 
 impl WebTableRegistry {
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn has_class_tokens(&self, store: &NodeStore, id: NodeId) -> bool {
         let mask = self.active_mask(store, id) & self.class_tokens_mask();
         if mask == 0 {
@@ -64,6 +64,7 @@ fn app_token(token: &str) -> bool {
         && token != "nv"
         && !token.starts_with("nv-")
         && token != group_class_with(CssClassNaming::Compact)
+        && token != peer_class_with(CssClassNaming::Compact)
         && CssClassNaming::infer_from_class(token).is_none()
 }
 
@@ -149,7 +150,10 @@ impl CssClassNaming {
         // Match complete compact tokens, so app classes like `_card` or `_nav` stay available.
         if matches!(bytes, [b'_', b'c', b'0'..=b'9' | b'a'..=b'd'])
             || (bytes.len() == 8
-                && matches!(bytes.get(..2), Some(b"_n" | b"_s" | b"_m" | b"_q" | b"_p"))
+                && matches!(
+                    bytes.get(..2),
+                    Some(b"_n" | b"_s" | b"_m" | b"_q" | b"_p" | b"_r" | b"_g" | b"_e")
+                )
                 && matches!(bytes[2], b'0'..=b'4') // Leading digit of a six-digit base62 u32.
                 && bytes[3..].iter().all(u8::is_ascii_alphanumeric))
         {

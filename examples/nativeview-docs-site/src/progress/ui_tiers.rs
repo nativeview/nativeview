@@ -13,7 +13,7 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
 
-use super::data::{PROGRESS_DEFERRED, PROGRESS_UI_TIERS};
+use super::data::progress_dataset;
 
 fn status_badge_variant(status: &str) -> BadgeVariant {
     match status {
@@ -40,6 +40,7 @@ fn status_label(status: &str) -> &'static str {
 #[component]
 pub fn UiMaturitySection() -> impl View {
     let state = use_docs_state();
+    let ds = progress_dataset();
 
     let mobile_col_row = TypedStyle::new()
         .width_pct(100.0)
@@ -47,7 +48,8 @@ pub fn UiMaturitySection() -> impl View {
         .gap(14.0)
         .at(MediaQuery::max_width(959), RowPatch::new().flex_col());
 
-    let tier_cards: Vec<AnyView> = PROGRESS_UI_TIERS
+    let tier_cards: Vec<AnyView> = ds
+        .ui_tiers
         .iter()
         .map(|tier| {
             let tier_num = tier.tier;
@@ -152,7 +154,8 @@ pub fn UiMaturitySection() -> impl View {
         })
         .collect();
 
-    let tier_disclosures: Vec<AnyView> = PROGRESS_UI_TIERS
+    let tier_disclosures: Vec<AnyView> = ds
+        .ui_tiers
         .iter()
         .map(|tier| {
             let summary = format!(
@@ -169,22 +172,22 @@ pub fn UiMaturitySection() -> impl View {
                 .iter()
                 .map(|item| {
                     AnyView::new(TableRow::new().children((
-                        TableCell::new().children(Text(item.name).style(move || {
+                        TableCell::new().children(Text(item.name.clone()).style(move || {
                             TypedStyle::new()
                                 .font_size(12.0)
                                 .font_weight(600)
                                 .color(state.theme().text.primary)
                         })),
-                        TableCell::new().children(Text(item.section).style(move || {
+                        TableCell::new().children(Text(item.section.clone()).style(move || {
                             TypedStyle::new()
                                 .font_size(11.0)
                                 .color(state.theme().text.secondary)
                         })),
                         TableCell::new().align(TableAlign::Center).children(
-                            Badge::new(status_label(item.status))
-                                .variant(status_badge_variant(item.status)),
+                            Badge::new(status_label(&item.status))
+                                .variant(status_badge_variant(&item.status)),
                         ),
-                        TableCell::new().children(Text(item.evidence).style(move || {
+                        TableCell::new().children(Text(item.evidence.clone()).style(move || {
                             TypedStyle::new()
                                 .font_size(11.0)
                                 .color(state.theme().text.secondary)
@@ -207,7 +210,7 @@ pub fn UiMaturitySection() -> impl View {
                                     .gap(10.0)
                                     .padding_top(8.0),
                             )
-                            .child(Text(tier.description).style(move || {
+                            .child(Text(tier.description.clone()).style(move || {
                                 TypedStyle::new()
                                     .font_size(12.0)
                                     .color(state.theme().text.secondary)
@@ -236,9 +239,10 @@ pub fn UiMaturitySection() -> impl View {
         })
         .collect();
 
-    let deferred_rows: Vec<AnyView> = PROGRESS_DEFERRED
+    let deferred_rows: Vec<AnyView> = ds
+        .deferred
         .iter()
-        .map(|&(id, reason)| {
+        .map(|(id, reason)| {
             AnyView::new(
                 Node::new()
                     .style(
@@ -247,8 +251,8 @@ pub fn UiMaturitySection() -> impl View {
                             .align_items(FlexAlign::FlexStart)
                             .gap(8.0),
                     )
-                    .child(Badge::new(id).variant(BadgeVariant::Neutral))
-                    .child(Text(reason).style(move || {
+                    .child(Badge::new(id.clone()).variant(BadgeVariant::Neutral))
+                    .child(Text(reason.clone()).style(move || {
                         TypedStyle::new()
                             .font_size(12.0)
                             .color(state.theme().text.secondary)
@@ -292,7 +296,7 @@ pub fn UiMaturitySection() -> impl View {
         .child(
             Disclosure::new(format!(
                 "Deferred Pure-L0 Modules ({} deleted stubs — re-introduce only with real OS backends)",
-                PROGRESS_DEFERRED.len()
+                ds.deferred.len()
             ))
             .test_id("progress-deferred-disclosure")
             .default_open(false)

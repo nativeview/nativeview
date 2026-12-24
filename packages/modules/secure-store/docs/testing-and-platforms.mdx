@@ -6,6 +6,8 @@ order: 3
 
 # Testing & Platform Caveats
 
+<LangOnly lang="rust">
+
 ## Headless Testing with `MemorySecureStore`
 
 `MemorySecureStore` implements `SecureStoreBackend` with an in-memory `BTreeMap` protected by a `Mutex`. It enforces the same key validation and missing-key rules as the OS hosts without requiring an unlocked keychain or D-Bus session.
@@ -96,6 +98,22 @@ assert_eq!(
 // Contract normalizes NotFound on delete to Ok(false).
 assert_eq!(client.delete("com.example.myapp", "token"), Ok(false));
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Headless Testing Without an OS Keychain
+
+Every language SDK lets you run credential flows and fault-injection tests (such as locked keychains returning `PermissionDenied` or missing hosts returning `Unsupported`) without touching a live OS vault:
+
+- **Swift**: conform a test double to `SecureStoreProvider` and register it with `NvServiceRegistry.shared.registerProvider(provider, for: SecureStoreDirectConstants.serviceId)`, or pass a mock `NvServiceTransport` to `SecureStoreClient(transport:)`.
+- **Kotlin / Android**: pass a mock `NvTransport` to `SecureStoreClient(transport)`, or construct `AndroidSecureStoreHost` with an injectable `SecureStoreKeyProvider` and temporary `storeDir` for JVM tests without an emulator.
+- **Dart / Flutter**: construct `DartSecureStoreHost(backend: InMemorySecureStoreBackend())` (or register an in-memory provider/transport with `NvServiceRegistry`) to run deterministic unit tests.
+- **C++20**: register a `std::shared_ptr<SecureStoreProvider>` via `SecureStoreClient::register_provider(provider)` or construct `SecureStoreClient(transport)` with a mock `nv::host::ServiceTransport`.
+- **TypeScript**: install a test `NvServiceTransport` with `NvServiceRegistry.setDefaultTransport(transport)` before constructing `new SecureStoreClient()`.
+
+</LangOnly>
 
 ## Platform-Specific Caveats
 

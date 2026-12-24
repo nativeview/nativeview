@@ -73,10 +73,12 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+pub mod app_tick_hooks;
 pub mod chunks;
 pub mod damage;
 #[cfg(feature = "devtools")]
 pub mod devtools;
+pub mod edit_host;
 pub mod emit;
 pub mod frame_hook;
 mod frame_ring;
@@ -89,6 +91,7 @@ mod scene;
 pub mod sync;
 pub mod table_registry;
 
+pub use app_tick_hooks::AppTickHooksCompositorHook;
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 pub use damage::{DamageHistory, DamageRegion, DAMAGE_HISTORY_LEN, MAX_DAMAGE_RECTS};
 pub use frame_ring::BufferAgeRing;
@@ -99,12 +102,14 @@ pub use devtools::{
 };
 pub use emit::{
     compute_inherit_hash, resolve_border_shape, resolve_clip_shape, resolve_filters,
+    resolve_mask_image,
     resolve_effective_is_dark_color_scheme, resolve_plugin_epoch, SceneSyncEnv,
 };
 pub use frame_hook::{
     node_targets, CompositorFrameHook, CompositorFrameHookList, FrameCommitHooks, NodeTargets,
     TargetsOf,
 };
+pub use nativeview_layout::StyleCascade;
 pub use hooks::{
     for_each_scrollbar_thumb, is_node_display_contents_effective,
     is_node_display_none_effective, is_subtree_display_none_effective, normalize_text_align,
@@ -115,11 +120,13 @@ pub use nativeview_layout::SceneDirtyKind;
 pub use paint_op::{DisplayList, PaintOp};
 pub use paragraph_arena::SceneParagraph;
 pub use property_tree::{
-    outline_outset_px_of, ChunkIdx, ClipNode, ClipSlot, EffectNode, FilterSlot, PropertyTrees,
-    ScrollPropIdx, FILTER_SLOT_NONE,
+    outline_outset_px_of, ring_outset_px_of, ChunkIdx, ClipNode, ClipSlot, EffectNode, FilterSlot,
+    PropertyTrees,
+    ScrollPropIdx, FILTER_SLOT_NONE, MASK_SLOT_NONE,
     ScrollPropertyNode, TransformNode,
 };
 pub use replay::display_list::materialize_scene_display_list;
+pub use replay::{DeferredScope, DeferredScopes, PoppedScope};
 pub use replay::{
     replay_scene_into, replay_scene_into_clipped, snap_world_rect, translate_rect, ReplaySink,
     SdfBatchSink, SdfQuadInstance, SDF_KIND_RECT, SDF_KIND_SHADOW, UNCLIPPED_RECT,
@@ -129,6 +136,7 @@ pub use sync::CompositorStackingStyleSource;
 pub use nativeview_tables::tables::{
     default_control_watched_slots, interactive_watched_slots, is_node_rtl, resolve_node_rtl,
 };
+pub use edit_host::{EditHostBackend, RetainedEditHost};
 pub use table_registry::{
     bump_plugin_epoch, next_plugin_epoch, CompositorTableSystem, RetainedTableRegistry,
 };

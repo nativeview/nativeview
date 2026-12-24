@@ -76,7 +76,8 @@ Qt::Alignment alignment(uint8_t text_align) noexcept {
 
 QFont make_font(float size, uint16_t weight, uint8_t font_style, std::string_view family, float letter_spacing,
                 uint8_t decoration, std::span<const host::FontSetting> variations,
-                std::span<const host::FontSetting> features) {
+                std::span<const host::FontSetting> features,
+                uint8_t decoration_style = NV_TEXT_DECORATION_STYLE_SOLID) {
   QFont font = QGuiApplication::instance() != nullptr ? QGuiApplication::font() : QFont();
   font.setPixelSize(std::max(1, static_cast<int>(std::lround(std::min(font_px(size), 1.0e6f)))));
   font.setWeight(static_cast<QFont::Weight>(std::clamp<int>(weight, 1, 1000)));
@@ -95,9 +96,10 @@ QFont make_font(float size, uint16_t weight, uint8_t font_style, std::string_vie
   if (std::isfinite(letter_spacing) && letter_spacing != 0.0f) {
     font.setLetterSpacing(QFont::AbsoluteSpacing, static_cast<qreal>(letter_spacing));
   }
+  const bool solid = decoration_style == NV_TEXT_DECORATION_STYLE_SOLID;
   font.setUnderline((decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u);
-  font.setOverline((decoration & NV_TEXT_DECORATION_OVERLINE) != 0u);
-  font.setStrikeOut((decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u);
+  font.setOverline(solid && (decoration & NV_TEXT_DECORATION_OVERLINE) != 0u);
+  font.setStrikeOut(solid && (decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
   font.clearVariableAxes();
   for (const host::FontSetting& axis : variations) {
@@ -116,13 +118,31 @@ QFont make_font(float size, uint16_t weight, uint8_t font_style, std::string_vie
   return font;
 }
 
+static QTextCharFormat::UnderlineStyle qt_underline_style(uint8_t style) noexcept {
+  switch (style) {
+    case NV_TEXT_DECORATION_STYLE_DOTTED: return QTextCharFormat::DotLine;
+    case NV_TEXT_DECORATION_STYLE_DASHED: return QTextCharFormat::DashUnderline;
+    case NV_TEXT_DECORATION_STYLE_WAVY: return QTextCharFormat::WaveUnderline;
+    default: return QTextCharFormat::SingleUnderline;
+  }
+}
+
+constexpr int kDecoProp = QTextFormat::UserProperty + 1;
+
 /// The character format of one compiled run: its font (family, size, weight, style, spacing,
 /// decoration, axes, features) and core's superscript / subscript baseline shift.
 static QTextCharFormat run_char_format(const NvTextParagraphView& para, const NvTextRun& run) {
   QTextCharFormat f;
   f.setFont(make_font(run.font_size, run.font_weight, run.font_style, host::run_font_family_view(para, run),
                       run.letter_spacing, run.text_decoration, host::run_variations(para, run),
-                      host::run_features(para, run)));
+                      host::run_features(para, run), run.text_decoration_style));
+  if ((run.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
+    f.setUnderlineStyle(qt_underline_style(run.text_decoration_style));
+  }
+  if (run.text_decoration != 0u && run.text_decoration_style != NV_TEXT_DECORATION_STYLE_SOLID) {
+    f.setProperty(kDecoProp, static_cast<int>((static_cast<uint32_t>(run.text_decoration) << 8u) |
+                                              static_cast<uint32_t>(run.text_decoration_style)));
+  }
   if (run.baseline_shift != 0.0f && std::isfinite(run.baseline_shift) && run.font_size > 0.0f) {
     // Percent of the run's font size, positive up (`QTextCharFormat::setBaselineOffset`).
     f.setBaselineOffset(static_cast<qreal>(run.baseline_shift) / static_cast<qreal>(run.font_size) * 100.0);
@@ -135,10 +155,12 @@ QtTextStyle text_style(const host::TextStyle& s, std::span<const host::FontSetti
   QtTextStyle out = paragraph(s.font_size, s.wrap(), s.max_lines, static_cast<uint32_t>(s.line_height.unit),
                               s.line_height.value);
   out.font = make_font(s.font_size, s.font_weight, s.font_style, s.font_family, s.letter_spacing, s.text_decoration,
-                       variations, features);
+                       variations, features, s.text_decoration_style);
   out.color = qcolor(s.color);
   out.align = alignment(s.text_align);
   out.justify = s.text_align == NV_TEXT_ALIGN_JUSTIFY;
+  out.text_decoration = s.text_decoration;
+  out.text_decoration_style = s.text_decoration_style;
   return out;
 }
 
@@ -148,6 +170,8 @@ QtTextStyle text_style(const NvTextParagraphView& para, const NvTextRun& run) {
   out.font = run_char_format(para, run).font();
   out.align = alignment(para.text_align);
   out.justify = para.text_align == NV_TEXT_ALIGN_JUSTIFY;
+  out.text_decoration = run.text_decoration;
+  out.text_decoration_style = run.text_decoration_style;
   return out;
 }
 
@@ -230,14 +254,96 @@ LaidOut lay_out(QTextLayout& layout, const QtTextStyle& style, qreal width) {
   return out;
 }
 
+void stroke_qt_rule(QPainter& p, qreal x0, qreal x1, qreal y, uint8_t style, const QColor& col, qreal thick) {
+  if (x1 <= x0) return;
+  QPen pen(col, thick);
+  if (style == NV_TEXT_DECORATION_STYLE_DOUBLE) {
+    const qreal off = std::max<qreal>(1.5, thick * 1.4) * 0.5;
+    p.setPen(pen);
+    p.drawLine(QPointF(x0, y - off), QPointF(x1, y - off));
+    p.drawLine(QPointF(x0, y + off), QPointF(x1, y + off));
+    return;
+  }
+  if (style == NV_TEXT_DECORATION_STYLE_DOTTED) {
+    pen.setStyle(Qt::DotLine);
+    p.setPen(pen);
+    p.drawLine(QPointF(x0, y), QPointF(x1, y));
+    return;
+  }
+  if (style == NV_TEXT_DECORATION_STYLE_DASHED) {
+    pen.setStyle(Qt::DashLine);
+    p.setPen(pen);
+    p.drawLine(QPointF(x0, y), QPointF(x1, y));
+    return;
+  }
+  if (style == NV_TEXT_DECORATION_STYLE_WAVY) {
+    QPainterPath wave;
+    const qreal amp = std::max<qreal>(1.5, thick * 1.25), half = std::max<qreal>(3.0, thick * 2.5);
+    wave.moveTo(x0, y);
+    for (qreal x = x0, sgn = 1.0; x < x1; sgn = -sgn) {
+      const qreal nx = std::min(x + half, x1);
+      wave.quadTo((x + nx) * 0.5, y + sgn * amp, nx, y);
+      x = nx;
+    }
+    p.setPen(pen);
+    p.drawPath(wave);
+    return;
+  }
+  p.setPen(pen);
+  p.drawLine(QPointF(x0, y), QPointF(x1, y));
+}
+
+void draw_extra_deco_span(QPainter& p, qreal x0, qreal x1, qreal baseline, qreal ascent, const QFont& font,
+                          const QColor& col, uint8_t deco, uint8_t dstyle) {
+  if (x1 <= x0 || deco == 0u || dstyle == NV_TEXT_DECORATION_STYLE_SOLID) return;
+  const QFontMetricsF fm(font);
+  const qreal thick = std::max<qreal>(1.0, fm.lineWidth());
+  if (dstyle == NV_TEXT_DECORATION_STYLE_DOUBLE && (deco & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
+    const qreal y2 = baseline + fm.underlinePos() + std::max<qreal>(2.0, thick * 2.0);
+    p.setPen(QPen(col, thick));
+    p.drawLine(QPointF(x0, y2), QPointF(x1, y2));
+  }
+  if ((deco & NV_TEXT_DECORATION_OVERLINE) != 0u) {
+    stroke_qt_rule(p, x0, x1, baseline - ascent + thick * 0.5, dstyle, col, thick);
+  }
+  if ((deco & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) {
+    stroke_qt_rule(p, x0, x1, baseline - fm.strikeOutPos(), dstyle, col, thick);
+  }
+}
+
 /// Paints laid-out `layout` (of `text`) with its top-left at `origin`.
 void draw_laid_out(const QTextLayout& layout, const LaidOut& laid, const QString& text, const QtTextStyle& style,
                    qreal width, QPainter& p, QPointF origin) {
   p.save();
   p.setFont(style.font);
   p.setPen(style.color);
+  const QList<QTextLayout::FormatRange> formats = layout.formats();
+  const bool has_multi_runs = !formats.isEmpty() && formats.size() > 1;
   const int plain = laid.truncated ? laid.visible - 1 : laid.visible;
-  for (int i = 0; i < plain; ++i) layout.lineAt(i).draw(&p, origin);
+  for (int i = 0; i < plain; ++i) {
+    const QTextLine line = layout.lineAt(i);
+    line.draw(&p, origin);
+    const qreal baseline = origin.y() + line.y() + line.ascent();
+    if (!has_multi_runs) {
+      const QRectF nr = line.naturalTextRect();
+      draw_extra_deco_span(p, origin.x() + nr.left(), origin.x() + nr.right(), baseline, line.ascent(),
+                           style.font, style.color, style.text_decoration, style.text_decoration_style);
+    } else {
+      const int ls = line.textStart(), le = ls + line.textLength();
+      for (const auto& fr : formats) {
+        if (!fr.format.hasProperty(kDecoProp)) continue;
+        const int s = std::max(ls, fr.start), e = std::min(le, fr.start + fr.length);
+        if (e <= s) continue;
+        const uint32_t packed = static_cast<uint32_t>(fr.format.intProperty(kDecoProp));
+        const qreal x0 = origin.x() + line.cursorToX(s);
+        const qreal x1 = origin.x() + line.cursorToX(e);
+        const QColor col = fr.format.hasProperty(QTextFormat::ForegroundBrush) ? fr.format.foreground().color() : style.color;
+        draw_extra_deco_span(p, std::min(x0, x1), std::max(x0, x1), baseline, line.ascent(),
+                             fr.format.font(), col, static_cast<uint8_t>((packed >> 8u) & 0xFFu),
+                             static_cast<uint8_t>(packed & 0xFFu));
+      }
+    }
+  }
   if (laid.truncated && laid.visible > 0) {
     // The last visible line carries the ellipsis for everything after it.
     const QTextLine last = layout.lineAt(laid.visible - 1);
@@ -250,7 +356,11 @@ void draw_laid_out(const QTextLayout& layout, const LaidOut& laid, const QString
     const qreal dx = (style.align & Qt::AlignHCenter) ? (avail - advance) * 0.5
                      : (style.align & Qt::AlignRight) ? avail - advance
                                                       : 0.0;
-    p.drawText(QPointF(origin.x() + dx, origin.y() + last.y() + last.ascent()), elided);
+    const qreal baseline = origin.y() + last.y() + last.ascent();
+    p.setPen(style.color);
+    p.drawText(QPointF(origin.x() + dx, baseline), elided);
+    draw_extra_deco_span(p, origin.x() + dx, origin.x() + dx + advance, baseline, last.ascent(),
+                         style.font, style.color, style.text_decoration, style.text_decoration_style);
   }
   p.restore();
 }
@@ -311,7 +421,18 @@ QSizeF TextLayoutCache::paint(const QString& text, const QtTextStyle& style, qre
     formats_ = formats;
     width_ = width;
     layout_.emplace(text);
-    if (!formats_.isEmpty()) layout_->setFormats(formats_);
+    if (!formats_.isEmpty()) {
+      layout_->setFormats(formats_);
+    } else if ((style.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u &&
+               style.text_decoration_style != NV_TEXT_DECORATION_STYLE_SOLID &&
+               style.text_decoration_style != NV_TEXT_DECORATION_STYLE_DOUBLE) {
+      QTextLayout::FormatRange fr;
+      fr.start = 0;
+      fr.length = static_cast<int>(text.size());
+      fr.format.setFont(style.font);
+      fr.format.setUnderlineStyle(qt_underline_style(style.text_decoration_style));
+      layout_->setFormats({fr});
+    }
     const LaidOut laid = lay_out(*layout_, style, width);
     size_ = laid.size;
     visible_ = laid.visible;

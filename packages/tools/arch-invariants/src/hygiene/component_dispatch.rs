@@ -1,6 +1,6 @@
 //! Non-Rust backend extension of `[INV:zero-overhead-component-dispatch]` (Slice M6-4b).
 //!
-//! Ensures production source files in non-Rust backends (`packages/backends/{apple,swiftui,
+//! Ensures production source files in non-Rust backends (`packages/backends/{apple,watchos,
 //! android,compose,flutter,gtk,qt,windows}`) contain zero string-literal module table names
 //! dynamically discovered from `#[nv_table(name = "...")]` under `packages/modules/` — enforcing
 //! that component dispatch stays strictly slot-indexed / bitmask-driven through `ComponentRegistry`
@@ -15,7 +15,7 @@ use crate::{is_self_invariant_file, line_at, RepoIndex, Violation};
 /// Non-Rust backend roots scanned by `[INV:zero-overhead-component-dispatch]`.
 pub const NON_RUST_BACKEND_ROOTS: &[&str] = &[
     "packages/backends/apple/",
-    "packages/backends/swiftui/",
+    "packages/backends/watchos/",
     "packages/backends/android/",
     "packages/backends/compose/",
     "packages/backends/flutter/",
@@ -142,7 +142,6 @@ mod tests {
             "nv.gauge",
             "nv.progress",
             "nv.date_text",
-            "nv.blur_surface",
             "nv.video_player",
             "nv.web_view",
             "nv.camera.preview",
@@ -169,7 +168,7 @@ mod tests {
                 "if (name == \"nv.image\") { draw(); }",
             ),
             (
-                "packages/backends/swiftui/Sources/NativeViewSwiftUI/NvSurface.swift",
+                "packages/backends/watchos/Sources/NativeViewWatchOS/NvSurface.swift",
                 "let key = \"nv.text_input\"",
             ),
             (
@@ -182,7 +181,7 @@ mod tests {
             ),
             (
                 "packages/backends/flutter/lib/src/painter.dart",
-                "const key = 'nv.blur_surface';",
+                "const key = 'nv.video_player';",
             ),
             (
                 "packages/backends/gtk/src/NvGtk.cpp",
@@ -209,7 +208,7 @@ mod tests {
                 "const char* k = \"nv.adaptive_paint\";",
             ),
             (
-                "packages/backends/swiftui/Sources/NativeViewSwiftUI/NvSurface.swift",
+                "packages/backends/watchos/Sources/NativeViewWatchOS/NvSurface.swift",
                 "let k = \"nv.shortcuts\"",
             ),
             (

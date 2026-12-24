@@ -1,3 +1,5 @@
+#import <TargetConditionals.h>
+#if !TARGET_OS_OSX && !TARGET_OS_WATCH
 #import <nv/apple/uikit_surface_view.h>
 #import "../component/HostInternal.h"
 #import <nv/apple/component_host.h>
@@ -157,6 +159,8 @@ using nv::apple::NodeView;
 
 @implementation NvUiKitSurfaceView {
   BOOL _updatingScrollFrame;
+  BOOL _hasSeededInitialSafeArea;
+  BOOL _viewportRenderedInPass;
   NvAppleKeyboardObserver *_windowInsetsObserver;
 }
 
@@ -173,24 +177,66 @@ using nv::apple::NodeView;
   [_windowInsetsObserver invalidate];
 }
 
+- (BOOL)_canRenderInsetsSync {
+  return (self.nvHost.isAppAttached || self.nvHost.isPaired) && !self.nvHost.isReconciling;
+}
+
+- (BOOL)_pushWindowInsets:(UIEdgeInsets)insets {
+  const BOOL saChanged = [_windowInsetsObserver pushSafeAreaInsets:insets];
+  const BOOL cutoutChanged = [_windowInsetsObserver pushDisplayCutoutForView:self safeAreaInsets:insets];
+  return saChanged || cutoutChanged;
+}
+
+- (BOOL)_syncCurrentSafeAreaRespectingSeed {
+  const UIEdgeInsets sa = self.safeAreaInsets;
+  const BOOL saNonZero = sa.top > 0.0 || sa.right > 0.0 || sa.bottom > 0.0 || sa.left > 0.0;
+  if (_hasSeededInitialSafeArea && !saNonZero) return NO;
+  _hasSeededInitialSafeArea = NO;
+  return [self _pushWindowInsets:sa];
+}
+
+- (BOOL)propagateBoundsToNvHost {
+  const BOOL rendered = [super propagateBoundsToNvHost];
+  if (rendered) _viewportRenderedInPass = YES;
+  return rendered;
+}
+
+- (void)seedInitialSafeAreaInsets:(UIEdgeInsets)insets {
+  if (insets.top > 0.0 || insets.right > 0.0 || insets.bottom > 0.0 || insets.left > 0.0) {
+    if ([self _pushWindowInsets:insets]) {
+      _hasSeededInitialSafeArea = YES;
+    }
+  }
+}
+
 - (void)didMoveToWindow {
+  // Push insets BEFORE `[super didMoveToWindow]` so `ViewBase::didMoveToWindow ->
+  // propagateBoundsToNvHost -> renderFrame` sees valid insets on frame 1 (including SwiftUI).
+  const BOOL insetsChanged = self.window != nil ? [self _syncCurrentSafeAreaRespectingSeed] : NO;
+  _viewportRenderedInPass = NO;
   [super didMoveToWindow];
-  if (self.window != nil) {
-    [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
-    [_windowInsetsObserver pushDisplayCutoutForView:self];
+  if (insetsChanged && !_viewportRenderedInPass && [self _canRenderInsetsSync]) {
+    [self.nvHost renderFrame];
   }
 }
 
 - (void)safeAreaInsetsDidChange {
   [super safeAreaInsetsDidChange];
-  [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
-  [_windowInsetsObserver pushDisplayCutoutForView:self];
+  _hasSeededInitialSafeArea = NO;
+  if ([self _pushWindowInsets:self.safeAreaInsets] && [self _canRenderInsetsSync]) {
+    [self.nvHost renderFrame];
+  }
 }
 
 - (void)layoutSubviews {
+  // Push safe-area and display cutout BEFORE `[super layoutSubviews]` (`propagateBoundsToNvHost`)
+  // so viewport resizes / rotations render one atomic frame with the updated insets.
+  const BOOL insetsChanged = [self _syncCurrentSafeAreaRespectingSeed];
+  _viewportRenderedInPass = NO;
   [super layoutSubviews];
-  [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
-  [_windowInsetsObserver pushDisplayCutoutForView:self];
+  if (insetsChanged && !_viewportRenderedInPass && [self _canRenderInsetsSync]) {
+    [self.nvHost renderFrame];
+  }
   [_windowInsetsObserver syncInteractiveKeyboardLayoutGuide];
 }
 
@@ -540,3 +586,4 @@ using nv::apple::NodeView;
 }
 
 @end
+#endif

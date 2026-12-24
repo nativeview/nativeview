@@ -13,8 +13,8 @@ use nativeview_mdx::{CompileOptions, SiteSource, compile_site};
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_ui::primitives::{context_menu, field, number_field};
 use nativeview_ui::{
-    AppBrand, Polarity, PresentationMode, PresentationPolicy, SelectableParagraph, SelectionArea,
-    StylePreset, Theme, ThemeMode, ThemePresetCode, ThemeStudio, use_focus_scope,
+    Polarity, PresentationMode, PresentationPolicy, SelectableParagraph, SelectionArea, Skin,
+    TenantBrand, Theme, ThemeMode, ThemePresetCode, ThemeStudio, use_focus_scope,
     use_presentation_policy, use_selection_controller,
 };
 use nativeview_view::{AnyView, ChildrenFn, Text, view};
@@ -52,7 +52,7 @@ fn docs_shell_provides_focus_scope_and_adaptive_policy_and_hosts_design_system_d
                     )
                     ThemeStudio(
                         initial: ThemePresetCode {
-                            preset: StylePreset::Shadcn,
+                            skin: Skin::Shadcn,
                             mode: ThemeMode::Dark,
                             ..ThemePresetCode::default()
                         },
@@ -140,7 +140,7 @@ fn docs_shell_provides_focus_scope_and_adaptive_policy_and_hosts_design_system_d
     assert_eq!(h.text_of("docs-ds-providers"), "focus_scope=true adaptive=true");
 
     // 2. ThemeStudio renders & mutates inside DocsShell without altering outer docs-root theme.
-    let docs_dark_bg = Theme::preset(Polarity::Dark, AppBrand::Docs).surface.canvas;
+    let docs_dark_bg = Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS).surface.canvas;
     assert_eq!(h.bg(h.find("docs-root")), docs_dark_bg);
     h.press("theme-studio-accent-rose");
     assert!(h.text_of("docs-ds-studio-code").contains(":a"));

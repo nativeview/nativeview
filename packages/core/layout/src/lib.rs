@@ -53,7 +53,7 @@
 //! - [`LaidOutScene`] — Per-surface laid-out view combining a [`StoreLayoutEngine`], viewport,
 //!   [`TextMeasurer`], scroll offsets & [`ScrollPhysicsEngine`], top-layer [`OverlayState`],
 //!   CSS 2.1 Appendix E [`StackingPlan`], hit-testing, and [`FocusTraversalPolicy`].
-//! - `TaffyStoreLayout` (behind `feature = "taffy"`) — Opt-in incremental Taffy 0.16 layout
+//! - `TaffyStoreLayout` (behind `feature = "taffy"`) — Opt-in incremental Taffy 0.17 layout
 //!   engine operating directly over `NodeStore` word columns with zero tree copies.
 //! - [`ParagraphStore`] — Zero-allocation steady-state inline paragraph compiler and run slabs.
 //! - [`overlay`] — Pure-Rust anchored overlay flip/shift/auto-size solver and submenu safe-polygon
@@ -87,6 +87,7 @@ pub mod scene;
 mod spatial;
 #[cfg(feature = "taffy")]
 mod taffy_store;
+mod text_layout;
 mod text_metrics;
 mod top;
 
@@ -113,10 +114,11 @@ pub use inspector::{
     compute_stacking_reasons, margin_edge_bands, resolve_fallback_box_edges, ring_bands,
 };
 pub use measure::{
-    HeuristicTextMeasurer, ResolvedStr, ResolvedTextOverflow, ResolvedTextStyle, TextMeasurer,
+    HeuristicTextMeasurer, ResolvedTextOverflow, ResolvedTextStyle, TextMeasurer,
     TextStyle,
 };
 pub use text_inherit::resolve_inherited_text;
+pub use text_layout::{StyledRange, TextCluster, TextLayout, TextLine};
 pub use text_metrics::{
     CaretRect, TextHitPosition, TextMetrics, clamp_char_boundary, count_explicit_lines,
     fallback_line_metrics, paragraph_start_byte,

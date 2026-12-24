@@ -6,11 +6,11 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewStepperApple", targets: ["NativeViewStepperApple"]),
-        .library(name: "NativeViewStepperSwiftUI", targets: ["NativeViewStepperSwiftUI"]),
+        .library(name: "NativeViewStepperWatchOS", targets: ["NativeViewStepperWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -22,13 +22,14 @@ let package = Package(
             path: "apple/Sources/NativeViewStepperApple"
         ),
         .target(
-            name: "NativeViewStepperSwiftUI",
+            name: "NativeViewStepperWatchOS",
             dependencies: [
                 "NativeViewStepperApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewStepperSwiftUI"
+            path: "watchos/Sources/NativeViewStepperWatchOS"
         ),
         .testTarget(
             name: "NativeViewStepperAppleTests",
@@ -40,16 +41,17 @@ let package = Package(
             path: "apple/Tests/NativeViewStepperAppleTests"
         ),
         .testTarget(
-            name: "NativeViewStepperSwiftUITests",
+            name: "NativeViewStepperWatchOSTests",
             dependencies: [
-                "NativeViewStepperSwiftUI",
+                "NativeViewStepperWatchOS",
                 "NativeViewStepperApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NativeViewStepperSwiftUITests"
+            path: "watchos/Tests/NativeViewStepperWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

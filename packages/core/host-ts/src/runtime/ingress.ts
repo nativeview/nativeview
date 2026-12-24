@@ -5,7 +5,7 @@
  */
 import {
   NV_EVENT_FLAG_CUSTOM_NAMED, NV_EVENT_FLAG_INLINE_KEY_UTF8, NV_EVENT_FLAG_KEY_SPLIT_BYTES, NV_EVENT_FLAG_POINTER_EXT,
-  NV_EVENT_FLAG_RAW_POINTER, NV_EVENT_FLAG_TARGET_LOCAL_NORM, NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_LAYOUT, NV_GESTURE_EVENT,
+  NV_EVENT_FLAG_RAW_POINTER, NV_EVENT_FLAG_SCRUB, NV_EVENT_FLAG_TARGET_LOCAL_NORM, NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_LAYOUT, NV_GESTURE_EVENT,
   NV_GESTURE_MAX_TOUCHES, NV_GESTURE_PHASE, NV_GESTURE_PHASE_SHIFT, NV_GESTURE_TOUCH_PHASE, NV_GESTURE_TOUCH_SHIFT,
   NV_GESTURE_TOUCH_SIZE, NV_INTERACTION_EVENT, NV_PAN_EXT_SIZE, NV_POINTER_EXT_SIZE,
   NV_POINTER_MAX_COALESCED, NV_POINTER_RESERVED_MASK, NV_POINTER_SAMPLE_SIZE, NV_POINTER_TYPE_SHIFT,
@@ -60,6 +60,7 @@ export function validatePointerEvent(
 ): void {
   const isRaw = (flags & NV_EVENT_FLAG_RAW_POINTER) !== 0;
   const hasExt = (flags & NV_EVENT_FLAG_POINTER_EXT) !== 0;
+  const isScrub = (flags & NV_EVENT_FLAG_SCRUB) !== 0;
   const tableLo = evView.getUint32(base + EV.table, true);
   const tableHi = evView.getUint32(base + EV.table + 4, true);
   const eventId = evView.getUint32(base + EV.event, true);
@@ -67,7 +68,7 @@ export function validatePointerEvent(
   if (!pointerKind) {
     // Raw trackpad samples are checked by `validateGestureEvent`.
     const trackpad = tableLo === NV_TABLE_INTERACTION.lo && tableHi === NV_TABLE_INTERACTION.hi && isTrackpadKind(eventId);
-    if ((isRaw && !trackpad) || hasExt) throw new EventError('invalidPointer', `event ${index} pointer flags on non-pointer event`);
+    if ((isRaw && !trackpad) || hasExt || isScrub) throw new EventError('invalidPointer', `event ${index} pointer flags on non-pointer event`);
     return;
   }
   const word3 = evView.getUint32(base + EV.payload + 12, true);
@@ -79,6 +80,12 @@ export function validatePointerEvent(
   }
   if (isRaw && (!isRawPointerKind(eventId) || canonicalHandle(evView.getUint32(base + EV.node, true)) !== 0)) {
     throw new EventError('invalidPointer', `event ${index} invalid raw pointer kind or non-null node`);
+  }
+  if (isScrub) {
+    const twoTargets = evView.getUint32(base + EV.payload + 16, true) !== 0 && canonicalHandle(evView.getUint32(base + EV.node, true)) !== 0;
+    if (isRaw || hasExt || twoTargets || !isRawPointerKind(eventId) || eventId === NV_INTERACTION_EVENT.POINTER_LEAVE) {
+      throw new EventError('invalidPointer', `event ${index} malformed scrub sample`);
+    }
   }
   if (!hasExt) return;
   if ((flags & INTERNAL_FRAMING_MASK) !== 0 || len < NV_POINTER_EXT_SIZE) {

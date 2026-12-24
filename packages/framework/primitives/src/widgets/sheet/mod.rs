@@ -3,6 +3,7 @@
 //! sizing/edge primitives ([`SheetEdge`], [`SheetDetent`]), and presenter effect wrapper
 //! ([`SheetPresenter`] / [`SheetHost`]).
 
+pub mod dock;
 mod drag;
 pub mod edge;
 pub mod presenter;
@@ -12,6 +13,7 @@ pub mod state;
 #[cfg(test)]
 mod tests;
 
+pub use dock::{SheetCloseKind, SheetDockRect, SheetMorphFrame};
 pub use edge::{
     SheetDetent, SheetEdge, SheetSide, DEFAULT_FIT_CONTENT_FRACTION, MAX_FIT_CONTENT_FRACTION,
     MIN_SHEET_EXTENT_PX,

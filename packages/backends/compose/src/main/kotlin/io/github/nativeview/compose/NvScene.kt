@@ -9,10 +9,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.nativeview.host.BackgroundFill
+import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.FilterStages
 import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.Key64
+import io.github.nativeview.host.MaskImage
 import io.github.nativeview.host.OverlaySlab
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
@@ -38,6 +40,10 @@ data class NvBox(
     val backgroundFillResId: Int = 0,
     val borderColor: Int = 0,
     val borderWidth: Float = 0f,
+    val borderStyle: Int = NvTables.Values.BorderStyle.SOLID,
+    val boxBorders: BoxBorders? = null,
+    val boxBordersResId: Int = 0,
+    val isRtl: Boolean = false,
     val radius: Float = 0f,
     val continuousCorners: Boolean = false,
     val clipsOverflow: Boolean = false,
@@ -49,9 +55,13 @@ data class NvBox(
     val boxShadowsResId: Int = 0,
     val filter: FilterStages? = null,
     val filterResId: Int = 0,
+    val mixBlendMode: Int = NvTables.Values.BlendMode.NORMAL,
+    val maskImage: MaskImage? = null,
+    val maskImageResId: Int = 0,
     val outlineColor: Int = 0,
     val outlineWidth: Float = 0f,
     val outlineOffset: Float = 0f,
+    val outlineStyle: Int = NvTables.Values.BorderStyle.SOLID,
     val opacity: Float = 1f,
     val zIndex: Int = 0,
     val visible: Boolean = true,
@@ -66,12 +76,15 @@ data class NvTextStyle(
     val align: Int = NvTables.Values.TextAlign.START,
     val baseDirection: Int = NvRuntimeAbi.BASE_DIR_AUTO,
     val fontFamily: String = "",
+    val fontFamilyResId: Int = 0,
     val userSelect: Int = NvTables.Values.UserSelect.AUTO,
     val letterSpacing: Float = 0f,
     val fontVariations: FontSettings? = null,
     val fontVariationsResId: Int = 0,
     val fontFeatures: FontSettings? = null,
     val fontFeaturesResId: Int = 0,
+    val decoration: Int = 0,
+    val decorationStyle: Int = NvTables.Values.TextDecorationStyle.SOLID,
 )
 
 /** One styled run of a compiled multi-run paragraph. */
@@ -86,12 +99,14 @@ data class NvTextRun(
     val decoration: Int,
     val hidden: Boolean,
     val fontFamily: String = "",
+    val fontFamilyResId: Int = 0,
     val fontVariations: FontSettings? = null,
     val fontVariationsResId: Int = 0,
     val fontFeatures: FontSettings? = null,
     val fontFeaturesResId: Int = 0,
     /** Core-resolved superscript / subscript baseline shift in dp (positive raises). */
     val baselineShift: Float = 0f,
+    val decorationStyle: Int = NvTables.Values.TextDecorationStyle.SOLID,
 )
 
 /** Published ABI v9 top-layer overlay descriptor in viewport dp coordinates. */
@@ -361,9 +376,12 @@ class NvSceneState {
         if (n.box.backgroundFillResId != 0) set.add(n.box.backgroundFillResId)
         if (n.box.borderShapeResId != 0) set.add(n.box.borderShapeResId)
         if (n.box.boxShadowsResId != 0) set.add(n.box.boxShadowsResId)
+        if (n.box.boxBordersResId != 0) set.add(n.box.boxBordersResId)
+        if (n.textStyle.fontFamilyResId != 0) set.add(n.textStyle.fontFamilyResId)
         if (n.textStyle.fontVariationsResId != 0) set.add(n.textStyle.fontVariationsResId)
         if (n.textStyle.fontFeaturesResId != 0) set.add(n.textStyle.fontFeaturesResId)
         for (r in n.runs) {
+            if (r.fontFamilyResId != 0) set.add(r.fontFamilyResId)
             if (r.fontVariationsResId != 0) set.add(r.fontVariationsResId)
             if (r.fontFeaturesResId != 0) set.add(r.fontFeaturesResId)
         }

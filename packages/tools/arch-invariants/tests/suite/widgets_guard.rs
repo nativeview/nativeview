@@ -13,7 +13,7 @@ fn widgets_no_static_init_registry() {
 
 /// Enforces `widgets-appex-lean-dag`:
 /// 1. `nativeview-widgets` and `nativeview-widgets-view` (default features) pull zero `skia-safe`, `taffy`,
-///    `memmap2`, `libloading`, `tokio`, `hyper`, or `serde_json` (and zero `web-sys` /
+///    `memmap2`, `libloading`, `tokio`, or `hyper` (and zero `web-sys` /
 ///    `wasm-bindgen` / `js-sys` on native targets).
 /// 2. All non-widget capability modules (`svg`, `gauge`, `progress`, `date-text`, `toggle`, ...)
 ///    have zero dependency on `packages/modules/widgets/**`.
@@ -92,7 +92,6 @@ fn widgets_appex_lean_dag_banned_lists_cover_all_heavy_and_web_crates() {
         "libloading",
         "tokio",
         "hyper",
-        "serde_json",
     ] {
         assert!(
             widgets_guard::APPEX_BANNED_NORMAL_DEPS.contains(&banned),

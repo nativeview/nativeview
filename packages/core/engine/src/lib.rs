@@ -89,8 +89,8 @@
 //!   multi-pointer W3C capture, and deterministic post-commit focus recovery.
 //! - [`ext`] — host extension points (`FrameTickRegistry`, `VsyncPacer`, `InputChain`,
 //!   `GestureArenas`, `SlotRegistry`, and `ScenePublishOverrides`).
-//! - [`hotreload`] & `loader` — binary v2 [`HotPatchMsg`] wire framing and transactional
-//!   `cdylib` hot-swap loading (`dynamic-loader` feature).
+//! - `loader` — transactional `cdylib` hot-swap loading (`dynamic-loader` feature), driven by
+//!   binary v2 [`HotPatchMsg`] frames.
 //! - [`persistence`] — crash-atomic [`Frame0File`] (`frame0.nv02`) and [`StateFile`] (`state.nv`)
 //!   storage with `XXH64` integrity verification.
 //! - [`FrameProfiler`] & [`FrameTiming`] — 6-stage microsecond telemetry with Chrome/Perfetto JSON
@@ -111,7 +111,6 @@ pub mod ext;
 pub mod focus;
 pub mod focus_query;
 /// Unified 2-tier binary hot-reload wire protocol (`HotPatchMsg`).
-pub mod hotreload;
 pub mod launch_props;
 #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
 pub mod loader;
@@ -134,6 +133,9 @@ use nativeview_store::{ChangeSet, NodeStore};
 pub use app::{
     clear_last_ffi_panic, default_measure_constraints, last_ffi_panic, take_last_ffi_panic, NvApp,
 };
+pub use app::c_abi::{CAbiAppError, CAbiAppInstance, CAbiAppTables};
+pub use app::c_abi_hook::{CAbiTickHook, SharedTickHooks};
+pub use app::raw_tick_hook::{read_tick_hook_vtable, tick_hook_priority};
 pub use app::tick_hooks::{
     AppTickHook, CompositorAnimSink, PublishOverrideSink, TickHookRegistrar, TickHookWaker,
 };
@@ -142,9 +144,10 @@ pub use editing::{default_text_exchange, InMemoryTextExchange, TextExchange};
 pub use ext::frame::{
     FrameDeadline, FrameTickHook, FrameTickRegistry, FrameWaker, NodePublishOverride, ScenePublishOverrides,
     SlotWaker, TickDemand, TickHookId, TickPriority, WallClock, OVERRIDE_BACKGROUND,
-    OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_RESOURCES, OVERRIDE_RES_BACKDROP_FILTER, OVERRIDE_RES_BORDER_SHAPE, OVERRIDE_RES_FIELDS, OVERRIDE_RES_FILTER, OVERRIDE_CLIP_RECT, OVERRIDE_OPACITY, OVERRIDE_RECT,
+    OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_MIX_BLEND_MODE, OVERRIDE_RESOURCES, OVERRIDE_RES_BACKDROP_FILTER, OVERRIDE_RES_BORDER_SHAPE, OVERRIDE_RES_BOX_BORDERS, OVERRIDE_RES_FIELDS, OVERRIDE_RES_FILTER, OVERRIDE_RES_MASK_IMAGE, OVERRIDE_CLIP_RECT, OVERRIDE_OPACITY, OVERRIDE_RECT,
     OVERRIDE_PERSPECTIVE, OVERRIDE_ROTATE_DEG, OVERRIDE_ROTATE_X, OVERRIDE_ROTATE_Y,
-    OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR, OVERRIDE_TOP_LAYER_PROMOTE,
+    OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_SKEW_X, OVERRIDE_SKEW_Y, OVERRIDE_TEXT_COLOR,
+    OVERRIDE_TOP_LAYER_PROMOTE,
     OVERRIDE_TRANSFORM, OVERRIDE_TRANSFORM_ANY_MASK, OVERRIDE_TRANSFORM_CHANNELS_MASK,
     OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_TRANSLATE_Z, OVERRIDE_VISUAL_MASK,
 };
@@ -156,7 +159,7 @@ pub use ext::vsync::{
     DEFAULT_REFRESH_RATE_MILLIHERTZ,
 };
 pub use runtime_app::{AppFrame, CapabilityUnsupported, RuntimeApp};
-pub use store_backend::{StoreBackend, StoreWireReplica};
+pub use store_backend::{BackendExtensionRegistrar, StoreBackend, StoreWireReplica};
 pub use wake::{AppWake, WakeBridge, WakeCallback, WakeDeferGuard, WakeToken};
 pub use focus::{
     first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,
@@ -167,9 +170,8 @@ pub use focus::{
 pub use focus_query::press_focus_target;
 pub use tracker::InteractionTracker;
 
-pub use hotreload::{
-    HotPatchDecodeError, HotPatchMsg, HOT_PATCH_VERSION,
-    HOT_PATCH_WIRE_MAGIC,
+pub use nativeview_abi::{
+    HotPatchDecodeError, HotPatchMsg, HOT_PATCH_VERSION, HOT_PATCH_WIRE_MAGIC,
 };
 pub use persistence::{
     create_file_atomic_if_absent, write_file_atomic, AppBuildId, Frame0File, Frame0Footer,
@@ -181,10 +183,12 @@ pub use launch_props::LaunchProps;
 pub use profiler::{FrameProfiler, FrameTiming};
 pub use shape::{
     BoxShapeExt, BoxShapeViewExt, CONTINUOUS_CORNER_EXTENSION, Callout, ContinuousCornerParams,
-    CornerKindExt, Cutout, EdgeNotch, PathVerb, ShapeLerp, box_shape_contains_point,
-    box_shape_view_contains_point, emit_box_shape, emit_box_shape_view, emit_continuous_rrect,
-    lerp_box_shape, rrect_contains_point, superellipse_corner_cubics,
-    superellipse_from_half_corner, superellipse_half_corner,
+    CornerKindExt, Cutout, EdgeNotch, InsetGeometry, MAX_BLUR_SIGMA, OuterShadowGeometry, PathVerb,
+    ShapeLerp, box_shape_contains_point, box_shape_view_contains_point, emit_box_shape,
+    emit_box_shape_view, emit_continuous_rrect, lerp_box_shape, linear_ctm_scales,
+    physical_blur_sigma, resolve_inset_geometry, resolve_outer_shadow_geometry,
+    rrect_contains_point, superellipse_corner_cubics, superellipse_from_half_corner,
+    superellipse_half_corner,
 };
 pub use snapshots::{
     apply_patch_to_layout, apply_patch_to_layout_ext, apply_patch_to_visual,

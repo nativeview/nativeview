@@ -81,18 +81,9 @@ QtHost::QtHost(QObject* ui, QtHostConfig config) : ui_(ui), config_(config) {
 }
 
 void QtHost::clear_timers() noexcept {
-  delete motion_filter_;
-  motion_filter_ = nullptr;
-  if (tick_timer_ != nullptr) {
-    tick_timer_->stop();
-    delete tick_timer_;
-    tick_timer_ = nullptr;
-  }
-  if (live_paint_timer_ != nullptr) {
-    live_paint_timer_->stop();
-    delete live_paint_timer_;
-    live_paint_timer_ = nullptr;
-  }
+  delete motion_filter_; motion_filter_ = nullptr;
+  if (tick_timer_ != nullptr) { tick_timer_->stop(); delete tick_timer_; tick_timer_ = nullptr; }
+  if (live_paint_timer_ != nullptr) { live_paint_timer_->stop(); delete live_paint_timer_; live_paint_timer_ = nullptr; }
 }
 
 QtHost::~QtHost() {
@@ -387,11 +378,7 @@ bool QtHost::dispatch(const NvEvent& ev) {
 }
 
 bool QtHost::dispatch(NvEventBatch batch) {
-  if (syncing_) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch(batch);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
+  return dispatch_synced([&](host::HostSession& s) { return s.dispatch(batch); });
 }
 
 bool QtHost::simulate_press(uint32_t node_id, float x, float y) {
@@ -408,11 +395,7 @@ bool QtHost::dispatch_custom(uint32_t node_id, std::string_view name, std::span<
 
 bool QtHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id,
                                        std::string_view text, uint32_t flags, std::array<uint32_t, 6> words) {
-  if (syncing_) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_table_event_text(table, node_id, event_id, text, flags, words);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
+  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_table_event_text(table, node_id, event_id, text, flags, words); });
 }
 
 bool QtHost::dispatch_focus(uint32_t node_id, bool focused) {
@@ -421,11 +404,7 @@ bool QtHost::dispatch_focus(uint32_t node_id, bool focused) {
 
 bool QtHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
                           uint32_t flags, uint32_t key_code) {
-  if (syncing_) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_key(node_id, kind, key, code, flags, key_code);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return changed;
+  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_key(node_id, kind, key, code, flags, key_code); });
 }
 
 bool QtHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width,
@@ -441,12 +420,12 @@ bool QtHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, f
 
 uint32_t QtHost::dispatch_pointer_raw(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
                                       uint8_t pointer_type, uint8_t button, uint16_t buttons, uint64_t timestamp_us) {
-  if (syncing_) return 0u;
-  const auto alive = alive_;
-  const uint32_t outcome =
-      session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, nullptr, timestamp_us);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return outcome;
+  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, nullptr, timestamp_us); });
+}
+
+uint32_t QtHost::dispatch_pointer_scrub(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
+                                        uint8_t pointer_type, uint32_t node) {
+  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_pointer_scrub(kind, x, y, pointer_id, pointer_type, node); });
 }
 
 bool QtHost::dispatch_wheel(uint32_t node_id, float dx, float dy, uint32_t flags, uint64_t timestamp_us) {
@@ -555,15 +534,16 @@ bool QtHost::resolve_visual(BoxVisual& target, const host::NodeData& node, Appli
     }
     applied.box_shadows = id;
   }
-  const auto update_shape = [&](uint32_t res_id, uint32_t& applied_id, std::vector<uint8_t>& bytes) {
+  const auto update_bytes = [&](uint32_t res_id, host::Key64 kind, uint32_t& applied_id, std::vector<uint8_t>& bytes) {
     if (!resource_unchanged(res_id, applied_id)) {
-      const auto raw = res_id != 0u ? scene_resource(res_id, host::kBoxShapeKind) : std::span<const uint8_t>{};
+      const auto raw = res_id != 0u ? scene_resource(res_id, kind) : std::span<const uint8_t>{};
       if (!std::ranges::equal(bytes, raw)) { bytes.assign(raw.begin(), raw.end()); changed = true; }
       applied_id = res_id;
     }
   };
-  update_shape(node.visual.clip_path, applied.clip_path, target.clip_path_bytes);
-  update_shape(node.visual.border_shape, applied.border_shape, target.border_shape_bytes);
+  update_bytes(node.visual.clip_path, host::kBoxShapeKind, applied.clip_path, target.clip_path_bytes);
+  update_bytes(node.visual.border_shape, host::kBoxShapeKind, applied.border_shape, target.border_shape_bytes);
+  update_bytes(node.visual.mask_image, host::kMaskImageKind, applied.mask_image, target.mask_image_bytes);
   if (const uint32_t bf_id = node.visual.background_fill; bf_id == 0u) {
     applied.background_fill_override.reset();
     if (target.background_fill.has_value()) { target.background_fill.reset(); changed = true; }
@@ -574,7 +554,12 @@ bool QtHost::resolve_visual(BoxVisual& target, const host::NodeData& node, Appli
     if (target.background_fill != fill) { target.background_fill = std::move(fill); changed = true; }
     applied.background_fill = bf_id;
   }
-  return update_box_visual_scalars(target, node, applied.background_fill_override) || changed;
+  if (const uint32_t bb_id = node.visual.box_borders; !resource_unchanged(bb_id, applied.box_borders)) {
+    applied.box_borders = bb_id;
+    applied.box_borders_decoded = bb_id != 0u ? host::decode_box_borders(scene_resource(bb_id, host::kBoxBordersKind)) : std::nullopt;
+  }
+  const bool rtl = scene_ != nullptr && host::effective_is_rtl(scene_->reader(), tables_.layout, node.index);
+  return update_box_visual_scalars(target, node, applied.background_fill_override, applied.box_borders_decoded ? &*applied.box_borders_decoded : nullptr, rtl) || changed;
 }
 
 bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::NodeData& node) {

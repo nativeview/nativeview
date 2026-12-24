@@ -27,27 +27,59 @@ pub(super) struct Unit<'a> {
 /// program is renamed exactly as it was before chunks existed.
 pub(super) fn print_units(sess: &Session, units: &[Unit<'_>]) -> Vec<String> {
     let opts = crate::opts::get();
-    let bodies: Vec<(String, Vec<u32>)> = units
+    let mut bodies: Vec<(String, Vec<u32>)> = units
         .iter()
         .map(|unit| write_program(&JsModule::prologue(&unit.label), &unit.items))
         .collect();
 
+    // Short 2-char top-level aliases for hot `__rt.*` helpers & live views (`DV`, `U8`) in
+    // minified builds. Runs before `item_renames` so the allocated `$`-names enter the corpus
+    // and are automatically excluded from item renaming.
+    if opts.minify && opts.minify_items {
+        let mut excluded: BTreeSet<String> = BTreeSet::new();
+        for unit in units {
+            for item in &unit.items {
+                if let Some(fixed) = &item.linkage.fixed_name {
+                    excluded.insert(fixed.clone());
+                }
+            }
+        }
+        for (body, _) in &bodies {
+            crate::minify::for_each_ident_kind(body, |_, ident, kind| {
+                if kind == crate::minify::IdentKind::Code && ident.starts_with('$') {
+                    excluded.insert(ident.to_owned());
+                }
+            });
+        }
+        for (body, _) in &mut bodies {
+            *body = crate::minify::shorten_rt_helpers(body, &mut excluded);
+        }
+    }
+
     // The whole-program half of minification: an item name can only be shortened once every
     // reference to it is in one place, which is here and nowhere earlier. See `minify/`.
-    let renames = match opts.minify && opts.minify_items {
-        false => BTreeMap::new(),
-        true => {
+    let (renames, prop_renames) = if opts.minify {
+        let corpus: String = bodies.iter().map(|(text, _)| text.as_str()).collect();
+        let renames = if opts.minify_items {
             let items: Vec<&LinkItem> =
                 units.iter().flat_map(|unit| unit.items.iter().copied()).collect();
             warn_short_fixed_names(sess, &items);
-            let corpus: String = bodies.iter().map(|(text, _)| text.as_str()).collect();
             crate::minify::item_renames(&corpus, &items)
-        }
+        } else {
+            BTreeMap::new()
+        };
+        let prop_renames = crate::minify::prop_renames(&corpus);
+        (renames, prop_renames)
+    } else {
+        (BTreeMap::new(), BTreeMap::new())
     };
 
     let mut printed = Vec::with_capacity(units.len());
     for (unit, (body, starts)) in units.iter().zip(&bodies) {
         let mut text = crate::minify::apply_renames(body, &renames);
+        if !prop_renames.is_empty() {
+            text = crate::minify::apply_prop_renames(&text, &prop_renames);
+        }
         // After the rename, so that the clause is written once, out of the names that survived it,
         // and never scanned as if it were an item's code.
         text.push_str(&export_clause(unit, &renames));
@@ -72,7 +104,12 @@ pub(super) fn print_units(sess: &Session, units: &[Unit<'_>]) -> Vec<String> {
     printed
 }
 
-/// The `import * as __rt from "..."` an ES module program calls the runtime shim through.
+/// The `import { __rt } from "..."` an ES module program calls the runtime shim through.
+///
+/// Using a named binding (`export const __rt = globalThis.__rt;`) rather than a module namespace
+/// (`import * as __rt`) hands every module the live mutable runtime object so `initWbg()`,
+/// `bindWbgChunk()`, and lazy split chunk registration (`__rt.__nv_split_table`) can populate
+/// bindings at runtime under ES module strict mode.
 ///
 /// Synthesized here rather than by codegen, because it belongs to the program and not to any one
 /// item: an item's own JavaScript is byte for byte the same in both module modes, which is what
@@ -84,7 +121,10 @@ pub(super) fn print_units(sess: &Session, units: &[Unit<'_>]) -> Vec<String> {
 /// nothing does.
 pub(super) fn shim_import() -> LinkItem {
     let source = crate::opts::get().shim_module.clone();
-    let decl = jsast::import_namespace(SHIM_NAMESPACE, source.clone());
+    let decl = jsast::import_named(
+        vec![(SHIM_NAMESPACE.to_owned(), SHIM_NAMESPACE.to_owned())],
+        source.clone(),
+    );
     let style = match crate::opts::get().minify {
         true => jsast::Style::Compact,
         false => jsast::Style::Readable,
@@ -186,4 +226,144 @@ pub(super) fn write_source_map(
         return String::new();
     }
     format!("//# sourceMappingURL={map_name}\n")
+}
+
+/// Stands in for every function a reachable item calls that no item defines.
+pub(super) fn stub_missing(table: &BTreeMap<JsName, LinkItem>, reachable: &[JsName]) -> Vec<LinkItem> {
+    let mut missing: BTreeMap<JsName, LinkItem> = BTreeMap::new();
+    for name in reachable {
+        let Some(item) = table.get(name) else { continue };
+        for referenced in &item.refs {
+            if table.contains_key(referenced)
+                || !referenced.as_str().contains("$h")
+                || missing.contains_key(referenced)
+            {
+                continue;
+            }
+            let minify = crate::opts::get().minify;
+            let (js, refs) = if minify {
+                let mut refs = BTreeSet::new();
+                refs.insert(JsName::new(SHIM_NAMESPACE.to_owned()));
+                (format!("function {name}(){{__rt.u()}}\n", name = referenced.as_str()), refs)
+            } else {
+                (
+                    format!(
+                        "\nfunction {name}() {{\n  throw new Error(\"rustc_codegen_js: `{name}` was \
+                         never codegenned; the monomorphization collector proved every call to it \
+                         unreachable\");\n}}\n",
+                        name = referenced.as_str(),
+                    ),
+                    BTreeSet::new(),
+                )
+            };
+            missing.insert(
+                referenced.clone(),
+                LinkItem {
+                    name: referenced.clone(),
+                    kind: ItemKind::Fn,
+                    js,
+                    refs,
+                    zombies: Vec::new(),
+                    seeds: Vec::new(),
+                    ir: None,
+                    linkage: Linkage::internal(),
+                    debug_path: format!("stub for `{}`", referenced.as_str()),
+                    map: ItemMap::default(),
+                    dts: None,
+                },
+            );
+        }
+    }
+    missing.into_values().collect()
+}
+
+/// Reports every zombie the program can reach, with the chain of items that reach it.
+pub(super) fn report_zombies(
+    sess: &Session,
+    table: &BTreeMap<JsName, LinkItem>,
+    reachable: &[JsName],
+    parents: &HashMap<JsName, JsName>,
+    chunk: Option<&str>,
+    reported: &mut BTreeSet<JsName>,
+) {
+    let mut named: Vec<&JsName> = reachable.iter().collect();
+    named.sort();
+
+    for name in named {
+        let Some(item) = table.get(name) else { continue };
+        if item.zombies.is_empty() || !reported.insert(name.clone()) {
+            continue;
+        }
+        for zombie in &item.zombies {
+            let mut diag = sess.dcx().struct_err(format!("{}: {}", zombie.loc, zombie.message));
+            diag.note(format!("in `{}`", item.debug_path));
+            if let Some(chunk) = chunk {
+                diag.note(format!("in the chunk `{chunk}`"));
+            }
+            let mut current = name;
+            let mut steps = 0;
+            while let Some(parent) = parents.get(current) {
+                let Some(parent_item) = table.get(parent) else { break };
+                diag.note(format!("required by `{}`", parent_item.debug_path));
+                current = parent;
+                steps += 1;
+                if steps == 16 {
+                    diag.note("...");
+                    break;
+                }
+            }
+            diag.emit();
+        }
+    }
+}
+
+/// The reachable items: imports, then module level bindings, then everything else.
+pub(super) fn order<'a>(
+    table: &'a BTreeMap<JsName, LinkItem>,
+    reachable: &'a [JsName],
+) -> Vec<&'a LinkItem> {
+    let mut names: Vec<&JsName> = reachable.iter().collect();
+    names.sort();
+
+    let mut out: Vec<&LinkItem> = Vec::with_capacity(names.len());
+    let mut placed: std::collections::HashSet<&JsName> = std::collections::HashSet::new();
+
+    let mut imports: Vec<&LinkItem> = names
+        .iter()
+        .filter_map(|name| table.get(*name))
+        .filter(|item| item.kind == ItemKind::Import)
+        .collect();
+    imports.sort_by(|a, b| (&a.debug_path, &a.name).cmp(&(&b.debug_path, &b.name)));
+    out.extend(imports);
+
+    fn visit<'a>(
+        name: &'a JsName,
+        table: &'a BTreeMap<JsName, LinkItem>,
+        placed: &mut std::collections::HashSet<&'a JsName>,
+        out: &mut Vec<&'a LinkItem>,
+    ) {
+        let Some((key, item)) = table.get_key_value(name) else { return };
+        if !item.kind.is_binding() || !placed.insert(key) {
+            return;
+        }
+        for referenced in &item.refs {
+            if table.get(referenced).is_some_and(|item| item.kind.is_binding()) {
+                visit(referenced, table, placed, out);
+            }
+        }
+        out.push(item);
+    }
+
+    for name in &names {
+        visit(name, table, &mut placed, &mut out);
+    }
+    for name in &names {
+        if let Some(item) = table.get(*name)
+            && !item.kind.is_binding()
+            && item.kind != ItemKind::Import
+        {
+            out.push(item);
+        }
+    }
+    out
 }

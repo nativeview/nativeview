@@ -15,20 +15,20 @@ Each language SDK has two layers:
 - **Host embedding** mounts a `libnv_runtime` surface inside an existing application framework (SwiftUI, Jetpack Compose, Android Views, Flutter, GTK4, Qt 6, Win32/Direct2D, Web React/DOM, or React Native Fabric). The host passes props and commands into the Rust app and receives outbound events.
 - **Core runtime and module interop** provides the static host runtime (`packages/core/host-*`) containing `SceneReader`, `TableReader`, `BinWriter` / `BinReader`, `Key64` / XXH64 hashing, and `EventBatch` codecs. Generated bindings from `cargo xtask codegen abi`, `nv codegen hybrid`, and `nv codegen export` build on these core packages, and standard packs (`packages/packs/standard-*`) wire visual components and Direct-FFI OS modules onto a surface.
 
-See [Bi-Directional Codegen](/interop/codegen) for generating typed wrappers from `#[nativeview_hybrid_spec]` declarations, and [Platform Hosts Overview](/hosts/overview) for architecture details of each host shell.
+See [Bi-Directional Codegen](/reference/codegen) for generating typed wrappers from `#[nativeview_hybrid_spec]` declarations, and [Platform Hosts Overview](/hosts/overview) for architecture details of each host shell.
 
 ## SDK Matrix
 
 | Language | Core Runtime | Host Backends / Packs | Install Source | Platforms |
 | :--- | :--- | :--- | :--- | :--- |
-| **Swift** | `NativeViewHost`, `CNvAbi`, `NativeViewHostAbi` (`packages/core/host-swift`) | `NativeViewSwiftUI` (`packages/backends/swiftui`), `NativeViewStandardSwift` (`packages/packs/standard-swift`) | SwiftPM local path dependency | iOS 16+, macOS 13+, tvOS 16+, watchOS 9+, visionOS 1+ |
+| **Swift** | `NativeViewHost`, `CNvAbi`, `NativeViewHostAbi` (`packages/core/host-swift`) | `NativeViewApple` (`packages/backends/apple`), `NativeViewWatchOS` (`packages/backends/watchos`), `NativeViewStandardSwift` (`packages/packs/standard-swift`) | SwiftPM local path dependency | iOS 16+, macOS 13+, tvOS 16+, watchOS 9+, visionOS 1+ |
 | **Kotlin / Android** | `io.github.nativeview:nativeview-host-java` (`packages/core/host-java`) | `nativeview-backend-android` (`packages/backends/android`), `nativeview-backend-compose` (`packages/backends/compose`), `nativeview-standard-android` (`packages/packs/standard-android`) | Gradle `includeBuild(...)` composite build | Android API 24+ (Views & Compose), JVM 11+ |
 | **Dart / Flutter** | `nativeview_host` (`packages/core/host-dart`) | `nativeview_flutter` (`packages/backends/flutter`), `nativeview_standard_flutter` (`packages/packs/standard-flutter`) | `pubspec.yaml` path dependency or Dart workspace | Flutter (`>=3.27.0`) on iOS, Android, macOS, Linux, Windows; pure-Dart codecs on Web |
 | **C++** | `nv::host_cxx` (`packages/core/host-cxx`) | `nv::backend_gtk` (`packages/backends/gtk`), `nv::backend_qt` / `nv::backend_qt_quick` (`packages/backends/qt`), `nv::backend_windows` (`packages/backends/windows`) | CMake `add_subdirectory(...)` | Linux (GTK4, Qt 6), macOS (Qt 6, GTK4), Windows (Direct2D/Win32, Qt 6) |
 | **TypeScript** | `@nativeview/host` (`packages/core/host-ts`) | `@nativeview/web` (`hosts/web-kit`), `@nativeview/rn` (`hosts/rn-kit`) | npm `file:` dependency + `nv build --target web-pkg` / `rn-pkg` | Browsers (React / Custom Elements + WASM), React Native Fabric (`>=0.87`) |
 
 <Callout kind="info" title="Consuming packages from this repository">
-SDK packages are not yet published to Swift Package Index, Maven Central, pub.dev, Conan/vcpkg, or npm. Add them via local path dependencies (`Package.swift`, Gradle `includeBuild`, `pubspec.yaml`, CMake `add_subdirectory`, or `package.json` `file:`) pointing to a checkout of this repository.
+`0.1.0-rc.1` is a release candidate published to crates.io, Maven Central (`io.github.nativeview`), npm (`@nativeview/*`), pub.dev, and SwiftPM (`github.com/nativeview/nativeview-swift`); C++ projects fetch the GitHub Release archive with CMake `FetchContent`. Packages added after `0.1.0-rc.1` are published with `0.1.0`. The snippets below use local path dependencies (`Package.swift`, Gradle `includeBuild`, `pubspec.yaml`, CMake `add_subdirectory`, or `package.json` `file:`) pointing to a checkout of this repository, which works for every package.
 </Callout>
 
 ## Install Side by Side
@@ -48,14 +48,16 @@ nativeview-view = { path = "../packages/core/view", features = ["macros"] }
 ```swift title="Package.swift"
 dependencies: [
     .package(path: "../packages/core/host-swift"),
-    .package(path: "../packages/backends/swiftui"),
+    .package(path: "../packages/backends/apple"),
+    .package(path: "../packages/backends/watchos"),
     .package(path: "../packages/packs/standard-swift"),
 ],
 targets: [
     .target(
         name: "MyApp",
         dependencies: [
-            .product(name: "NativeViewSwiftUI", package: "swiftui"),
+            .product(name: "NativeViewApple", package: "apple"),
+            .product(name: "NativeViewWatchOS", package: "watchos"),
             .product(name: "NativeViewStandardSwift", package: "standard-swift"),
         ]
     ),
@@ -121,7 +123,7 @@ nativeview_engine::export_nv_app!(EmbedCardNvApp);
 
 ```swift title="ContentView.swift"
 import SwiftUI
-import NativeViewSwiftUI
+import NativeViewWatchOS
 
 struct HostView: View {
     @StateObject private var controller = try! NvSurfaceController(vtableSymbol: "nv_get_interface")
@@ -223,7 +225,8 @@ cargo test --locked -p nativeview-view -p nativeview-app
 
 ```bash title="Swift" sdk=swift
 swift test --package-path packages/core/host-swift --scratch-path "$TMPDIR/nv-host-swift" -Xswiftc -warnings-as-errors
-swift test --package-path packages/backends/swiftui
+swift test --package-path packages/backends/apple
+swift test --package-path packages/backends/watchos
 swift test --package-path packages/packs/standard-swift
 ```
 
@@ -263,15 +266,17 @@ node hosts/web-kit/e2e/run.mjs
 ::card{title="TypeScript" href="/sdks/typescript" description="@nativeview/host codecs plus @nativeview/web and @nativeview/rn packages for browser and React Native Fabric apps."}
 :::
 
-## Crate Categories: Multi-Language SDKs, UI Components, and Rust-Only Crates
+## Library Taxonomy: Three Tiers
 
-Not every crate under `packages/modules/` and `packages/framework/` ships standalone Swift, Kotlin, Dart, C++, and TypeScript client bindings. Crates fall into three categories based on how foreign-language apps consume them:
+Modules under `packages/modules/` and `packages/framework/` follow a three-tier taxonomy based on how foreign-language apps consume them:
 
-| Category | How Foreign-Language Apps Consume It | Crates |
+| Tier | How Foreign-Language Apps Consume It | Crates |
 | :--- | :--- | :--- |
-| **Multi-language callable SDKs** | Generated `<Name>Client` packages in Swift, Kotlin, Dart, C++, and TypeScript backed by a `#[nativeview_hybrid_spec]` contract (`src/spec.rs`) and documented with 6-language `<LangTabs>` and `/api` pages. | **OS capabilities:** [ai](/modules/ai), [app-scene](/modules/app-scene), [camera](/modules/camera), [clipboard](/modules/clipboard), [desktop-menu](/modules/desktop-menu), [filesystem](/modules/filesystem), [gpu-canvas](/modules/gpu-canvas), [haptics](/modules/haptics), [http](/modules/http), [linking](/modules/linking), [media-picker](/modules/media-picker), [notifications](/modules/notifications), [secure-store](/modules/secure-store), [share](/modules/share), [splash](/modules/splash), [storage](/modules/storage), [system-env](/modules/system-env), [video](/modules/video), [web-auth](/modules/web-auth), [webview](/modules/webview), [widgets](/modules/widgets). **Compute & app engines:** [assets](/modules/assets), [document-extract](/modules/document-extract), [graph-layout](/modules/graph-layout), [icons](/modules/icons), [media-fit](/modules/media-fit), `i18n`, `math`, `mdx`, `query`, `router`, `sync`, `vault` (plus [motion](/modules/motion), [shortcuts](/modules/shortcuts), [tv](/modules/tv), and headless [charts](/modules/charts) / [gestures](/modules/gestures) specs). |
-| **UI components & styling tables** | Rendered inside embedded Native View surfaces or exported as typed SwiftUI, Jetpack Compose, Flutter, Web, and React Native wrappers via `nv codegen export` ([Bi-Directional Codegen](/interop/codegen)). | [adaptive-paint](/modules/adaptive-paint), [button](/modules/button), [canvas](/modules/canvas), [charts](/modules/charts), [checkbox](/modules/checkbox), [color-picker](/modules/color-picker), [context-menu](/modules/context-menu), [date-picker](/modules/date-picker), [date-text](/modules/date-text), [gauge](/modules/gauge), [glass](/modules/glass), [image](/modules/image), [lottie](/modules/lottie/getting-started), [native-component](/modules/native-component), [paint-effects](/modules/paint-effects), [particles](/modules/particles/getting-started), [progress](/modules/progress), [segmented-control](/modules/segmented-control), [select](/modules/select), [shader](/modules/shader), [slider](/modules/slider), [stepper](/modules/stepper), [svg](/modules/svg), [text-input](/modules/text-input), [time-picker](/modules/time-picker), [toggle](/modules/toggle), plus framework UI crates `markdown`, [primitives](/guides/primitives), [ui](/guides/ui-components), and `virtual-list`. |
-| **Rust-only engine, server & glue crates** | No Swift, Kotlin, Dart, C++, or TypeScript client bindings. These crates implement Rust server runtimes, `NodeStore` / `LaidOutScene` internals, Web-SSR-only tables, `view!` reactive wrappers, or internal build/FFI glue. | See the breakdown below. |
+| **1. Capability & Engine SDKs** | Generated `<Name>Client` packages in Swift, Kotlin, Dart, C++, and TypeScript backed by a `#[nativeview_hybrid_spec]` contract (`src/spec.rs`) and documented with 6-language `<LangTabs>` and `/api` pages. | **OS capabilities:** [ai](/modules/ai), [app-scene](/modules/app-scene), [camera](/modules/camera), [clipboard](/modules/clipboard), [desktop-menu](/modules/desktop-menu), [filesystem](/modules/filesystem), [gpu-canvas](/modules/gpu-canvas), [haptics](/modules/haptics), [http](/modules/http), [linking](/modules/linking), [media-picker](/modules/media-picker), [notifications](/modules/notifications), [secure-store](/modules/secure-store), [share](/modules/share), [splash](/modules/splash), [storage](/modules/storage), [system-env](/modules/system-env), [video](/modules/video), [web-auth](/modules/web-auth), [webview](/modules/webview), [widgets](/modules/widgets). **Compute & app engines:** [assets](/modules/assets), [document-extract](/modules/document-extract), [graph-layout](/modules/graph-layout), [icons](/modules/icons), [media-fit](/modules/media-fit), [i18n](/modules/i18n), [math](/modules/math), [mdx](/modules/mdx), [query](/modules/query), [router](/modules/router), [sync](/modules/sync), [vault](/modules/vault) (plus [motion](/modules/motion), [shortcuts](/modules/shortcuts), [tv](/modules/tv), and headless [charts](/modules/charts) / [gestures](/modules/gestures) specs). |
+| **2. Standalone Cross-Language UI Components** | Public native view (`Nv<Name>` / native widget / Web Custom Element & React wrapper) paired with a Direct-FFI resource or compute client and a thin scene adapter for `NodeStore` surfaces. Usable directly in SwiftUI, Jetpack Compose, Android Views, Flutter, GTK4/Qt 6/Windows C++20, and Web without mounting a Rust UI surface. | **Shipped across all 6 languages (all 14 Tier 2 UI modules):** [lottie](/modules/lottie) (`LottieClient`), [svg](/modules/svg) (`SvgClient`), [charts](/modules/charts), [particles](/modules/particles), [gauge](/modules/gauge), [canvas](/modules/canvas), [glass](/modules/glass), [shader](/modules/shader), [date-text](/modules/date-text), [image](/modules/image), plus the hybrid media/embed standalone views [video](/modules/video), [camera](/modules/camera), [webview](/modules/webview), and [gpu-canvas](/modules/gpu-canvas). |
+| **3. Full Scene Engine & OS-Lowering Controls** | Authored in Rust with `view!`, `NodeStore`, and `TypedStyle`, rendered inside embedded Native View surfaces, or exported as typed composite views with `#[nv_hybrid_view]` and `nv codegen export` ([Bi-Directional Codegen](/reference/codegen)). | **Platform-lowering control tables:** [button](/modules/button), [checkbox](/modules/checkbox), [color-picker](/modules/color-picker), [context-menu](/modules/context-menu), [date-picker](/modules/date-picker), [progress](/modules/progress), [segmented-control](/modules/segmented-control), [select](/modules/select), [slider](/modules/slider), [stepper](/modules/stepper), [text-input](/modules/text-input), [time-picker](/modules/time-picker), [toggle](/modules/toggle), plus [native-component](/modules/native-component) and framework UI crates `markdown`, [primitives](/guides/primitives), [ui](/guides/ui-components), and `virtual-list`. |
+
+Engine internals, SSR-only tables, Rust server runtimes, and build glue stay Rust-only; see the breakdown below.
 
 ### Rust-Only Crates and Their Multi-Language Equivalents
 

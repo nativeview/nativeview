@@ -1,7 +1,7 @@
 //! WASM splitting, optimization, hashing, dictionary generation, and sidecar emission for
 //! `pack_web_bundle`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,7 +20,8 @@ use nativeview_web_delivery::manifest::{AssetRecord, DictionaryRecord};
 use crate::pack::{PackError, PackOptions, join_rel};
 use crate::wasm_opt::{WasmOptOptions, WasmOptReport, optimize_wasm};
 use crate::wasm_split::{
-    SPLIT_CHUNK_FILE_PREFIX, SplitResult, may_contain_split_exports, split_wasm_module,
+    SPLIT_CHUNK_FILE_PREFIX, SPLIT_SHARED_CHUNK_ID, SPLIT_SHARED_FILE_STEM, SplitResult,
+    may_contain_split_exports, split_wasm_module,
 };
 
 static WORK_WASM_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -31,6 +32,8 @@ pub(crate) struct PackedWasmOutput {
     pub record: AssetRecord,
     pub wasm_chunks: BTreeMap<String, AssetRecord>,
     pub wasm_split_js_map: BTreeMap<String, String>,
+    pub wasm_split_sri_map: BTreeMap<String, String>,
+    pub wasm_split_shared_deps: BTreeSet<String>,
     pub dictionaries: Vec<DictionaryRecord>,
     pub warnings: Vec<String>,
 }
@@ -60,15 +63,15 @@ pub(crate) fn pack_wasm_asset(
         PackError::Message(format!("failed to read WASM input {}: {e}", wasm_src.display()))
     })?;
 
-    let (primary_raw, split_chunks) =
+    let (primary_raw, split_shared, split_chunks) =
         if opts.enable_wasm_split && may_contain_split_exports(&raw_wasm) {
             match split_wasm_module(&raw_wasm) {
-                Ok(SplitResult::Unsplit) => (raw_wasm, BTreeMap::new()),
-                Ok(SplitResult::Split(out)) => (out.primary, out.chunks),
+                Ok(SplitResult::Unsplit) => (raw_wasm, None, BTreeMap::new()),
+                Ok(SplitResult::Split(out)) => (out.primary, out.shared, out.chunks),
                 Err(err) => return Err(PackError::Message(err.to_string())),
             }
         } else {
-            (raw_wasm, BTreeMap::new())
+            (raw_wasm, None, BTreeMap::new())
         };
 
     let mut warnings = Vec::new();
@@ -132,7 +135,56 @@ pub(crate) fn pack_wasm_asset(
 
     let mut wasm_chunks = BTreeMap::new();
     let mut wasm_split_js_map = BTreeMap::new();
+    let mut wasm_split_sri_map = BTreeMap::new();
+    let mut wasm_split_shared_deps = BTreeSet::new();
+
+    if let Some(shared_out) = split_shared {
+        let (shared_bytes, shared_report) = optimize_wasm_bytes_cached(
+            &shared_out.wasm,
+            assets_dir,
+            SPLIT_SHARED_FILE_STEM,
+            &opts.wasm_opt,
+            cache,
+            cache_stats,
+        )?;
+        warnings.extend(shared_report.warnings);
+
+        let shared_hash = content_hash_12(&shared_bytes);
+        let shared_hashed_name = hashed_filename(SPLIT_SHARED_FILE_STEM, &shared_hash, "wasm");
+        let shared_rel_path = join_rel(assets_subdir, &shared_hashed_name);
+        let shared_out_path = opts.out_dir.join(&shared_rel_path);
+        let shared_sizes = write_asset_with_sidecars_cached(
+            &shared_out_path,
+            &shared_bytes,
+            opts.precompress,
+            cache,
+            cache_stats,
+        )
+        .map_err(|e| {
+            PackError::Message(format!("failed to write {}: {e}", shared_out_path.display()))
+        })?;
+        let shared_integrity = opts.emit_sri.then(|| sri_sha384(&shared_bytes));
+        if let Some(ref sri) = shared_integrity {
+            wasm_split_sri_map.insert(SPLIT_SHARED_CHUNK_ID.to_owned(), sri.clone());
+        }
+        wasm_split_js_map.insert(SPLIT_SHARED_CHUNK_ID.to_owned(), shared_hashed_name);
+        wasm_chunks.insert(
+            SPLIT_SHARED_CHUNK_ID.to_owned(),
+            AssetRecord {
+                path: shared_rel_path,
+                hash: shared_hash,
+                raw_bytes: shared_sizes.raw_bytes,
+                gz_bytes: shared_sizes.gz_bytes,
+                br_bytes: shared_sizes.br_bytes,
+                integrity: shared_integrity,
+            },
+        );
+    }
+
     for (chunk_id, chunk_out) in split_chunks {
+        if chunk_out.depends_on_shared {
+            wasm_split_shared_deps.insert(chunk_id.clone());
+        }
         let chunk_stem = format!("{SPLIT_CHUNK_FILE_PREFIX}{chunk_id}");
         let (chunk_bytes, chunk_report) = optimize_wasm_bytes_cached(
             &chunk_out.wasm,
@@ -159,6 +211,9 @@ pub(crate) fn pack_wasm_asset(
             PackError::Message(format!("failed to write {}: {e}", chunk_out_path.display()))
         })?;
         let chunk_integrity = opts.emit_sri.then(|| sri_sha384(&chunk_bytes));
+        if let Some(ref sri) = chunk_integrity {
+            wasm_split_sri_map.insert(chunk_id.clone(), sri.clone());
+        }
 
         wasm_split_js_map.insert(chunk_id.clone(), chunk_hashed_name);
         wasm_chunks.insert(
@@ -180,6 +235,8 @@ pub(crate) fn pack_wasm_asset(
         record,
         wasm_chunks,
         wasm_split_js_map,
+        wasm_split_sri_map,
+        wasm_split_shared_deps,
         dictionaries,
         warnings,
     })

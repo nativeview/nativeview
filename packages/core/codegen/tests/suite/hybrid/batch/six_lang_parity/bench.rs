@@ -177,7 +177,7 @@ guard ping == UInt32(truncatingIfNeeded: expectedCounter), replyBytes > 0 else {
         assert!(cc.output().unwrap().status.success(), "jni bench build failed");
 
         let host_classes = dir.join("host-java");
-        let host_sources = walk_ext(&workspace_root().join("packages/core/host-java/src/main"), "java");
+        let host_sources = walk_ext(&workspace_root().join("packages/core/host-java/src/main/java"), "java");
         assert!(Command::new("javac").args(["--release", "11", "-d"]).arg(&host_classes).args(&host_sources).output().unwrap().status.success());
         let kt_src = dir.join("BenchKt.kt");
         std::fs::write(

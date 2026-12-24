@@ -89,15 +89,16 @@ Query hardware capabilities, enumerate devices, open a capture session, and capt
 
 ```rust,no_run
 use nativeview_camera::{
-    CameraBackend, CameraSessionConfig, DirectCameraClient, PhotoCaptureOptions,
+    CameraSessionConfig, DirectCameraClient, PhotoCaptureOptions,
 };
 
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
 if let Some(camera) = DirectCameraClient::new() {
     let caps = camera.capabilities()?;
     let devices = camera.list_devices()?;
     if caps.has_camera && !devices.is_empty() {
         let mut config = CameraSessionConfig::default();
-        config.device_id = Some(devices[0].id.clone());
+        config.device_id = devices[0].id.clone();
         config.enable_photo = true;
         config.active = true;
         let _req_id = camera.open_session(config, Box::new(|result| {
@@ -107,6 +108,8 @@ if let Some(camera) = DirectCameraClient::new() {
         }));
     }
 }
+# Ok(())
+# }
 ```
 
 ```swift file=../examples/swift/Sources/CameraSwiftExample/main.swift region=quickstart
@@ -128,7 +131,9 @@ if let Some(camera) = DirectCameraClient::new() {
 
 ## 3. Declare Platform Permissions
 
-Declare camera and microphone access once in your app's `nativeview.toml`. The text is what iOS and macOS show in the permission prompt:
+<LangOnly lang="rust">
+
+Linking `nativeview-camera` requests camera and microphone access for you, with generic prompt texts. Set your own texts in your app's `nativeview.toml`; this is what iOS and macOS show in the permission prompt:
 
 ```toml
 [permissions]
@@ -136,9 +141,17 @@ camera = "Camera access is needed for live preview, photos, and video recording.
 microphone = "Microphone access is needed when recording video with audio."
 ```
 
-The camera example declares the same block in `packages/modules/camera/example/nativeview.toml`.
+Set `microphone = false` if your app never records audio. The camera example declares its texts in `packages/modules/camera/example/nativeview.toml`.
 
-`cargo nv build` maps `[permissions]` to each platform's native manifest entries (leave out `microphone` if your app does not record audio):
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Declare camera (and optional microphone) usage descriptions or capabilities in your platform manifest (`Info.plist`, `AndroidManifest.xml`, or `AppxManifest.xml`), or configure `[permissions]` in `nativeview.toml` when building with `cargo nv`:
+
+</LangOnly>
+
+`cargo nv build`, `cargo nv run`, and `cargo nv dev` map these permissions to each platform's native manifest entries:
 
 | Platform | Generated Permission Entries |
 | :--- | :--- |

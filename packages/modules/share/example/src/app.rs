@@ -7,7 +7,7 @@ use nativeview_reactive::{create_effect, SharedSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, OverflowWrap, ScrollAxes};
 use nativeview_ui::{
-    use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
+    use_theme, Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
 use nativeview_view::{component, view, AnyView, ScrollProps, View};
@@ -89,7 +89,7 @@ pub fn ShareShowcaseApp() -> impl View {
             } else {
                 Appearance::LIGHT
             };
-            ThemeConfig::new(AppBrand::Default).resolve(appearance)
+            ThemeConfig::new(Skin::Precision).resolve(appearance)
         }) {
             Node(
                 test_id: "share-showcase-root",

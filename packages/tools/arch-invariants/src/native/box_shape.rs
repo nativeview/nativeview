@@ -47,6 +47,7 @@ pub const KERNEL_BINDINGS: &[Required] = &[
 /// Backend call sites: each backend resolves paths and hit-tests through the shared kernel.
 pub const KERNEL_SITES: &[Required] = &[
     Required { file: "packages/backends/skia/src/gpu/skia/shapes.rs", tokens: &["emit_box_shape("] },
+    Required { file: "packages/backends/svg/src/paint/writer.rs", tokens: &["emit_box_shape("] },
     Required {
         file: "packages/backends/web/src/css/box_shape.rs",
         tokens: &["emit_box_shape(", "emit_box_shape_view("],
@@ -60,11 +61,11 @@ pub const KERNEL_SITES: &[Required] = &[
         tokens: &["nv/host/box_shape.hpp", "nv::host::box_shape_contains_point("],
     },
     Required {
-        file: "packages/backends/swiftui/Sources/NativeViewSwiftUI/Scene/ShapePaint.swift",
+        file: "packages/backends/watchos/Sources/NativeViewWatchOS/Scene/ShapePaint.swift",
         tokens: &["NvBoxShape.resolve("],
     },
     Required {
-        file: "packages/backends/swiftui/Sources/NativeViewSwiftUI/Scene/Store.swift",
+        file: "packages/backends/watchos/Sources/NativeViewWatchOS/Scene/Store.swift",
         tokens: &["NvBoxShape.containsPoint("],
     },
     Required {

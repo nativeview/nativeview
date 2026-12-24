@@ -35,6 +35,20 @@ final class _MockFilesystemTransport implements NvServiceTransport {
   @override
   Uint8List invokeSync(int serviceId, int methodId, Uint8List request) {
     expect(serviceId, FilesystemDirectConstants.serviceId);
+    if (methodId == FilesystemDirectConstants.methodCapabilities) {
+      final w = WireWriter();
+      const FilesystemCapabilities(
+        supportsAppStorage: true,
+        supportsUserDirs: true,
+        supportsPickFiles: true,
+        supportsPickDirectories: true,
+        supportsSaveInPlace: true,
+        supportsFileIo: true,
+        supportsPersistableGrants: true,
+        supportsRawPaths: true,
+      ).encodeWire(w);
+      return w.toBytes();
+    }
     if (methodId == FilesystemDirectConstants.methodStandardPath) {
       final r = WireReader(request);
       final kind = StandardPathKind.fromRaw(r.readU8());
@@ -117,6 +131,7 @@ void main() {
 
   test('FilesystemClient.transport over mock transport round-trips and cancels', () async {
     final client = FilesystemClient.transport(_MockFilesystemTransport());
+    expect(client.capabilities().supportsFileIo, isTrue);
     expect(client.standardPath(StandardPathKind.documents), '/mock/documents');
     expect(
       await client.pickFiles(

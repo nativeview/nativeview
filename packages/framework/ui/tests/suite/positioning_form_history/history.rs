@@ -366,3 +366,19 @@ fn reactive_undo_redo_in_transaction_updates_without_spurious_current_rerun() {
         assert_eq!(tx_runs.get(), 3);
     });
 }
+
+#[test]
+fn a_burst_can_be_ended_and_steps_can_be_looked_at_without_moving() {
+    let mut h = UndoRedoStack::new(0);
+    assert_eq!((h.peek_undo(), h.peek_redo()), (None, None));
+    h.push_coalesced(1, 7, 10);
+    h.push_coalesced(2, 7, 11);
+    h.end_burst();
+    h.push_coalesced(3, 7, 12);
+    assert_eq!((h.undo_len(), h.peek_undo(), h.current()), (2, Some(&2), &3));
+    assert_eq!(h.undo(), Some(&2));
+    assert_eq!((h.peek_undo(), h.peek_redo()), (Some(&0), Some(&3)));
+    assert_eq!(h.current(), &2);
+    h.begin_transaction();
+    assert_eq!((h.peek_undo(), h.peek_redo()), (None, None), "no steps inside a transaction");
+}

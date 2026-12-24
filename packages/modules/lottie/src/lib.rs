@@ -1,20 +1,24 @@
 //! Standalone Lottie-class vector animation player (`nv.lottie` / `nv.res.lottie`) for
 //! Native View Engine.
 //!
-//! Parses standard Lottie JSON with zero `serde_json` (`nativeview_codec::json::JsonScanner`) into
-//! a flat validated [`LottieAsset`] (`FlatResource`), evaluates frames into reusable scratch
-//! buffers with **0 heap allocations per frame**, idles at **0 Hz** when paused, scrubbed,
+//! Parses standard Lottie JSON into a flat validated [`LottieAsset`] (`FlatResource`),
+//! evaluates frames into reusable scratch buffers with **0 heap allocations per frame**, idles at **0 Hz** when paused, scrubbed,
 //! finished, or under `prefers-reduced-motion`, and renders natively across Skia, Web Canvas2D,
 //! Apple CoreGraphics / SwiftUI, Android Views / Compose, Flutter, Direct2D, GTK4, Qt 6, and TUI.
 
 #![warn(missing_docs)]
 
 pub mod builder;
+pub mod direct;
 pub mod eval;
 pub mod format;
 pub mod parser;
 pub mod policy;
+pub mod runtime_service;
+pub mod spec;
 pub mod types;
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 #[cfg(feature = "view")]
 mod view_ext;
 
@@ -38,6 +42,11 @@ pub use format::{
     LottieAssetView, LottieHeader, LOTTIE_ASSET_KIND, MAX_LOTTIE_WORDS,
 };
 pub use parser::{parse_lottie_json, parse_lottie_json_bytes, LottieParseError};
+pub use direct::DirectLottieEngine;
+pub use runtime_service::{
+    lottie_runtime_service, register_lottie_direct_service, unregister_lottie_direct_service,
+    wire_to_direct_lottie_service, LottieRuntimeServiceHandle, LottieRuntimeServiceOps,
+};
 pub use types::{
     LottieConfig, LottieEvent, LottieFit, LottieLoopMode, LottiePlaybackState, LottiePlaybackStep,
     LottieSpec, LOTTIE_REDUCED_MOTION_BIT,
@@ -184,3 +193,12 @@ impl LottieEventBufExt for EventBatchBuf {
 
 const _: () = assert!(Lottie::DESC.key.0 == Key64::of("nv.lottie").0);
 const _: () = assert!(core::mem::size_of::<LottieEvent>() == 1);
+
+#[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+}

@@ -36,19 +36,48 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
                 let ty = self.type_at(0);
                 Outcome::Value(jsast::string(with_no_trimmed_paths!(format!("{ty}"))))
             }
-            // A `TypeId` is opaque here: the stable 128 bit type hash, as a hexadecimal string. Two
-            // of them compare correctly with `===`, which is all this backend can offer until a
-            // `TypeId` is representable field by field — its real shape is an array of pointer
-            // sized words carrying provenance.
+            // A `TypeId` has layout `struct TypeId { data: [*const (); 4] }` on `wasm32`: four
+            // little-endian 32-bit words of the stable 128-bit type hash. Keeping the exact field
+            // shape makes `PartialOrd`, `Ord`, `Debug`, `Hash`, `as_u128`, and `transmute::<TypeId, u128>`
+            // all agree in the Object model without pulling `TypeId` into `ByteSet`.
             "type_id" => {
                 let hash = tcx.type_id_hash(self.type_at(0)).as_u128();
-                Outcome::Value(jsast::string(format!("{hash:032x}")))
+                let words = (0..4u32)
+                    .map(|i| jsast::num(((hash >> (i * 32)) & 0xffff_ffff) as f64))
+                    .collect();
+                Outcome::Value(jsast::object_of(vec![("data", jsast::array(words))]))
             }
-            "type_id_eq" => Outcome::Value(jsast::binary(
-                crate::jsast::BinOp::StrictEq,
-                self.arg(0),
-                self.arg(1),
-            )),
+            "type_id_eq" => {
+                let a = jsast::id("$a");
+                let b = jsast::id("$b");
+                let ad = jsast::member(a.clone(), "data");
+                let bd = jsast::member(b.clone(), "data");
+                let word_eq = |i: u32| {
+                    jsast::binary(
+                        JsBinOp::StrictEq,
+                        jsast::index(ad.clone(), jsast::num(i)),
+                        jsast::index(bd.clone(), jsast::num(i)),
+                    )
+                };
+                let words_eq = jsast::binary(
+                    JsBinOp::And,
+                    jsast::binary(JsBinOp::And, word_eq(0), word_eq(1)),
+                    jsast::binary(JsBinOp::And, word_eq(2), word_eq(3)),
+                );
+                let body = jsast::binary(
+                    JsBinOp::Or,
+                    jsast::binary(JsBinOp::StrictEq, a.clone(), b.clone()),
+                    jsast::binary(
+                        JsBinOp::And,
+                        jsast::binary(JsBinOp::And, ad, bd),
+                        words_eq,
+                    ),
+                );
+                Outcome::Value(jsast::call(
+                    jsast::arrow(vec!["$a".to_owned(), "$b".to_owned()], body),
+                    vec![self.arg(0), self.arg(1)],
+                ))
+            }
             // Byte offsets do not exist in a model where a struct is a JavaScript object.
             "offset_of" | "field_offset" => self.unsupported(format!(
                 "`{name}` is not supported by rustc_codegen_js: a struct is a JavaScript object, \
@@ -135,27 +164,63 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
         let Ok(layout) = tcx.layout_of(typing_env().as_query_input(ty)) else {
             return self.unsupported(format!("`{ty}` has no layout"));
         };
-        if !size {
-            return Outcome::Value(self.usize_literal(layout.align.bytes()));
-        }
-        let ty::Slice(element) = tail.kind() else {
-            return self.unsupported(format!(
+        let leaf = value::leaf_unsized_tail(tcx, tail);
+        match leaf.kind() {
+            ty::Slice(element) => {
+                if !size {
+                    return Outcome::Value(self.usize_literal(layout.align.bytes()));
+                }
+                let Ok(element) = tcx.layout_of(typing_env().as_query_input(element)) else {
+                    return self.unsupported(format!("`{tail}` has no layout"));
+                };
+                let prefix = self.usize_literal(layout.size.bytes());
+                let meta = jsast::member(self.arg(0), "meta");
+                let tail_bytes = match element.size.bytes() {
+                    1 => meta,
+                    stride => jsast::binary(JsBinOp::Mul, meta, jsast::num(stride as f64)),
+                };
+                Outcome::Value(jsast::binary(JsBinOp::Add, prefix, tail_bytes))
+            }
+            ty::Str => {
+                if !size {
+                    return Outcome::Value(self.usize_literal(layout.align.bytes()));
+                }
+                let prefix = self.usize_literal(layout.size.bytes());
+                let meta = jsast::member(self.arg(0), "meta");
+                Outcome::Value(jsast::binary(JsBinOp::Add, prefix, meta))
+            }
+            ty::Dynamic(..) => {
+                let meta = self.temp(jsast::member(self.arg(0), "meta"));
+                let tail_align = jsast::index(meta.clone(), jsast::num(VTABLE_ALIGN_SLOT));
+                let prefix_align = self.usize_literal(layout.align.bytes());
+                let align_expr = jsast::method_call(
+                    jsast::id("Math"),
+                    "max",
+                    vec![prefix_align, tail_align.clone()],
+                );
+                if !size {
+                    return Outcome::Value(align_expr);
+                }
+                let prefix = self.usize_literal(layout.size.bytes());
+                let tail_size = jsast::index(meta, jsast::num(VTABLE_SIZE_SLOT));
+                // Align prefix up to `tail_align`, add `tail_size`, then round up to `align`.
+                let align_up = |val: Expr, a: Expr| {
+                    let mask = jsast::binary(JsBinOp::Sub, a, jsast::num(1));
+                    jsast::binary(
+                        JsBinOp::BitAnd,
+                        jsast::binary(JsBinOp::Add, val, mask.clone()),
+                        jsast::bit_not(mask),
+                    )
+                };
+                let unaligned_total =
+                    jsast::binary(JsBinOp::Add, align_up(prefix, tail_align), tail_size);
+                Outcome::Value(align_up(unaligned_total, align_expr))
+            }
+            _ => self.unsupported(format!(
                 "the size of a struct with a `{tail}` tail is not known to rustc_codegen_js: only \
-                 a slice tail has a run of elements to measure"
-            ));
-        };
-        let Ok(element) = tcx.layout_of(typing_env().as_query_input(element)) else {
-            return self.unsupported(format!("`{tail}` has no layout"));
-        };
-        // The sized prefix ends where the tail begins, which is the layout's size for an unsized
-        // struct: nothing is rounded up past it while the tail's own length is still unknown.
-        let prefix = self.usize_literal(layout.size.bytes());
-        let meta = jsast::member(self.arg(0), "meta");
-        let tail = match element.size.bytes() {
-            1 => meta,
-            stride => jsast::binary(JsBinOp::Mul, meta, jsast::num(stride as f64)),
-        };
-        Outcome::Value(jsast::binary(JsBinOp::Add, prefix, tail))
+                 a slice or `dyn` tail has a known layout"
+            )),
+        }
     }
 
     // ---------------------------------------------------------------------------------------

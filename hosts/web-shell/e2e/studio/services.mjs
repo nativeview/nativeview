@@ -10,6 +10,7 @@ import { evalJs } from "../cdp.mjs";
 import { runCanvasLiveDprSuite } from "../graphics/canvas_dpr.mjs";
 import { runClipboardWebSuite } from "../platform/clipboard.mjs";
 import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "../conformance.mjs";
+import { runFilesystemWebSuite } from "../platform/filesystem.mjs";
 import { runLinkingWebSuite } from "../platform/linking.mjs";
 import { runGesturesWebSuite } from "../platform/gestures.mjs";
 import { runTvLiveProbesSuite } from "../platform/tv_probes.mjs";
@@ -323,6 +324,8 @@ export async function runHostServicesSuite({ cdp, baseUrl }) {
     capturePng: captureSlice1cPng,
     qaDir: slice1cQaDir,
   });
+  // Last: it reloads the page.
+  await runFilesystemWebSuite({ cdp, evalJs, waitForCondition, clickElement });
 }
 
 export async function runInspectorAndPanicProbe({ cdp, baseUrl, consoleLogs, devBuild }) {

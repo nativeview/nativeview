@@ -398,7 +398,9 @@ fn wire_rejects_dos_and_structural_corruption_vectors() {
     );
     assert_eq!(apply(&cycle_frame), Err(WireError::InvalidChildren));
 
-    // 7. Retired opcode 10 (`Op::Commands`) is rejected as `WireError::UnknownOp(10)`.
-    let retired_cmd_frame = build_frame(0, &[(10, 0, 0, &[])]);
-    assert_eq!(apply(&retired_cmd_frame), Err(WireError::UnknownOp(10)));
+    // 7. Unknown opcodes (0, 11, 255) are rejected as `WireError::UnknownOp(_)`.
+    for bad_op in [0u8, 11u8, 255u8] {
+        let bad_op_frame = build_frame(0, &[(bad_op, 0, 0, &[])]);
+        assert_eq!(apply(&bad_op_frame), Err(WireError::UnknownOp(bad_op)));
+    }
 }

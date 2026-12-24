@@ -92,7 +92,7 @@ impl WebBackend {
         // Backend-owned children (vector border overlay, plugin decorations) make it a container:
         // a leaf rewrite (`textContent`) would delete them.
         let leaf = store.children(id).is_empty()
-            && !self.box_shapes.has_chrome_element(id)
+            && !self.box_shapes.as_deref().is_some_and(|s| s.has_chrome_element(id))
             && !self.renderer.has_plugin_decorations(id);
         let node = match (self.renderer.dom_shadow.text(id, text), self.own_text.get(id)) {
             (TextWrite::Keep, _) => return,

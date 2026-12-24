@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  BinCodecError,
   BatchError,
   BatchReplyTable,
   Key64,
@@ -11,7 +12,10 @@ import {
   WireCodecError,
   WireReader,
   WireWriter,
+  decodeUtf8Strict,
+  encodeOptRawBytes,
   nextBatchGen,
+  toWireBytes,
   writeBatchHeader,
 } from '../src/index.ts';
 
@@ -101,5 +105,68 @@ test('Batch header, reply table, and wrongBatch', () => {
     assert.throws(() => uw.putUsize(bad), WireCodecError);
   }
   assert.throws(() => uw.putUsize(-1n), WireCodecError);
+});
 
+test('WireWriter.putStr is exact for every length, width, and growth path', () => {
+  for (const unit of ['a', 'é', '世', '🚀', 'a世🚀é']) {
+    for (const n of [1, 15, 16, 17, 32, 63, 64, 65, 66, 200, 5000]) {
+      const text = unit.repeat(n);
+      const expected = new TextEncoder().encode(text);
+      for (const capacity of [16, 64, 65536]) {
+        const w = new WireWriter(capacity);
+        w.putU32(0xdecafbad);
+        w.putStr(text);
+        w.putU8(7);
+        const r = new WireReader(w.toBytes());
+        assert.equal(r.readU32(), 0xdecafbad);
+        assert.deepEqual(r.readBytes(), expected);
+        assert.equal(r.readU8(), 7);
+        r.requireEnd();
+      }
+    }
+  }
+});
+
+test('WireWriter.putStr enforces the byte cap however much room the buffer has', () => {
+  const tooLong = 'é'.repeat(WIRE_DEFAULT_MAX_BYTES / 2 + 1);
+  const exact = 'é'.repeat(WIRE_DEFAULT_MAX_BYTES / 2);
+  for (const capacity of [64, WIRE_DEFAULT_MAX_BYTES * 2]) {
+    const w = new WireWriter(capacity);
+    w.putU8(1);
+    assert.throws(() => w.putStr(tooLong), WireCodecError);
+    assert.throws(() => w.putStr('a'.repeat(WIRE_DEFAULT_MAX_BYTES + 1)), WireCodecError);
+    assert.equal(w.size, 1, 'a rejected string leaves the writer unchanged');
+    w.putStr(exact);
+    assert.equal(w.size, 1 + 4 + WIRE_DEFAULT_MAX_BYTES);
+  }
+});
+
+test('WireWriter.putBytes, toWireBytes, and encodeOptRawBytes accept string and Uint8Array', () => {
+  const w = new WireWriter();
+  w.putBytes('');
+  w.putBytes('account:alice');
+  w.putBytes('hello 🌍 café');
+  w.putBytes('a\0b');
+  const raw = Uint8Array.of(10, 20, 30);
+  w.putBytes(raw);
+
+  const r = new WireReader(w.toBytes());
+  assert.equal(r.readBytes().byteLength, 0);
+  assert.equal(decodeUtf8Strict(r.readBytes()), 'account:alice');
+  assert.equal(decodeUtf8Strict(r.readBytes()), 'hello 🌍 café');
+  assert.deepEqual(Array.from(r.readBytes()), [0x61, 0x00, 0x62]);
+  assert.deepEqual(Array.from(r.readBytes()), [10, 20, 30]);
+  r.requireEnd();
+
+  assert.equal(toWireBytes(raw), raw, 'toWireBytes(Uint8Array) must return the exact same view');
+  assert.equal(decodeUtf8Strict(toWireBytes('hello 🌍')), 'hello 🌍');
+  assert.deepEqual(Array.from(encodeOptRawBytes(null)), [0]);
+  assert.deepEqual(Array.from(encodeOptRawBytes('ok')), [1, 0x6f, 0x6b]);
+  assert.deepEqual(Array.from(encodeOptRawBytes('a\0b')), [1, 0x61, 0x00, 0x62]);
+
+  // A lone surrogate is rejected, never folded into U+FFFD: two keys must not collide.
+  for (const encode of [(s: string) => w.putBytes(s), toWireBytes, encodeOptRawBytes]) {
+    assert.throws(() => encode('\uD800x'), BinCodecError);
+    assert.throws(() => encode('x\uDC00'), BinCodecError);
+  }
 });

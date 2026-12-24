@@ -37,6 +37,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.android.internal.NvWindowInsetsBridge
+import io.github.nativeview.host.TextRes
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
@@ -162,9 +163,13 @@ class NvSurfaceComposeTest {
             .paragraph(
                 2,
                 io.github.nativeview.host.PackedSceneBuilder.RunSpec("Hi ", 3, 0xFF000000.toInt(), 0, 16f, 0f, 0f, "", 400, 0, 0, 0, 0),
-                io.github.nativeview.host.PackedSceneBuilder.RunSpec("Bold", 4, 0xFF0000FF.toInt(), 0, 20f, 0f, 0f, "monospace", 700, 0, 0, 0, 0),
+                io.github.nativeview.host.PackedSceneBuilder.RunSpec("Bold", 4, 0xFF0000FF.toInt(), 0, 20f, 0f, 0f, "", 700, 0, 0, 0, 0)
+                    .withFontFamilyRes(77),
             )
-        val captured = capture(ps, NvResourceLookup { null })
+        val monoBytes = requireNotNull(TextRes.encode("monospace"))
+        val captured = capture(ps, NvResourceLookup { id ->
+            if (id == 77) NvResource(TextRes.KIND, ByteBuffer.wrap(monoBytes)) else null
+        })
         val pNode = captured.at(ps.id(2))
         assertEquals(NvNodeKind.TEXT, pNode.kind)
         assertEquals("Hi Bold", pNode.text)

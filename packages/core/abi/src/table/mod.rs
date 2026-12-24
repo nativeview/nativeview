@@ -45,11 +45,11 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_LENGTH_TAG_POINTS: u32 = 0x00;
     /// Primary `Length` tag: percentage (`%`).
     pub const NV_LENGTH_TAG_PERCENT: u32 = 0x01;
-    /// Primary `Length` tag: extended sub-tagged unit (`auto` or `cqw`/`cqh`/`cqi`/`cqb`).
+    /// Primary `Length` tag: extended sub-tagged unit (`auto`, `cqw`–`cqb`, viewport, intrinsic, `calc`).
     pub const NV_LENGTH_TAG_EXT: u32 = 0x02;
-    /// 5-bit extended sub-tag mask when `(word & NV_LENGTH_TAG_MASK) == NV_LENGTH_TAG_EXT`.
+    /// 6-bit extended sub-tag mask when `(word & NV_LENGTH_TAG_MASK) == NV_LENGTH_TAG_EXT`.
     #[nativeview_abi(hex)]
-    pub const NV_LENGTH_EXT_MASK: u32 = 0x1F;
+    pub const NV_LENGTH_EXT_MASK: u32 = 0x3F;
     /// Extended `Length` sub-tag: `auto`.
     #[nativeview_abi(hex)]
     pub const NV_LENGTH_EXT_AUTO: u32 = 0x02;
@@ -65,6 +65,39 @@ nativeview_abi_macros::abi_consts! {
     /// Extended `Length` sub-tag: `cqb` (1% of query container block size).
     #[nativeview_abi(hex)]
     pub const NV_LENGTH_EXT_CQB: u32 = 0x12;
+    /// Extended `Length` sub-tag: `vw` (1% of viewport width).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_VW: u32 = 0x16;
+    /// Extended `Length` sub-tag: `vh` (1% of viewport height).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_VH: u32 = 0x1A;
+    /// Extended `Length` sub-tag: `dvh` (1% of dynamic viewport height).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_DVH: u32 = 0x1E;
+    /// Extended `Length` sub-tag: `svh` (1% of small viewport height).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_SVH: u32 = 0x22;
+    /// Extended `Length` sub-tag: `lvh` (1% of large viewport height).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_LVH: u32 = 0x26;
+    /// Extended `Length` sub-tag: `vmin` (1% of `min(vw, vh)`).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_VMIN: u32 = 0x2A;
+    /// Extended `Length` sub-tag: `vmax` (1% of `max(vw, vh)`).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_VMAX: u32 = 0x2E;
+    /// Extended `Length` sub-tag: `min-content` intrinsic sizing keyword.
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_MIN_CONTENT: u32 = 0x32;
+    /// Extended `Length` sub-tag: `max-content` intrinsic sizing keyword.
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_MAX_CONTENT: u32 = 0x36;
+    /// Extended `Length` sub-tag: `fit-content` (`0.0` = unconstrained, `> 0.0` = px limit).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_FIT_CONTENT: u32 = 0x3A;
+    /// Extended `Length` sub-tag: `calc()` expression slot (`u16` key in upper 16 bits → `Layout::calc_exprs`).
+    #[nativeview_abi(hex)]
+    pub const NV_LENGTH_EXT_CALC: u32 = 0x3E;
 }
 
 nativeview_abi_macros::abi_aliases! {

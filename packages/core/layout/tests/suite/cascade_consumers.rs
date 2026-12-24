@@ -13,12 +13,13 @@ use nativeview_layout::{
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, RowPatchView, Transaction};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
-use nativeview_tables::media::{ConditionalTier, MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState};
+use nativeview_tables::media::{ConditionalTier, MediaEnv, MediaQuery};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     ContainerType, Display, FlexDirection, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
-    Responsive, ResponsiveRules, Scroll, StateRules, Visual, core_realization_order,
+    Responsive, Scroll, Visual, core_realization_order,
 };
 
 fn vp(width: f32) -> Viewport {
@@ -44,12 +45,18 @@ fn hide() -> RowPatch {
 
 fn media(tx: &mut Transaction<'_>, id: NodeId, query: MediaQuery, p: RowPatch) {
     tx.edit::<Responsive>(id)
-        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule { query, patch: p }])));
+        .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(query),
+            p,
+        )])));
 }
 
 fn container_rule(tx: &mut Transaction<'_>, id: NodeId, query: ContainerQuery, p: RowPatch) {
     tx.edit::<Responsive>(id)
-        .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(query, p)])));
+        .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::container(query),
+            p,
+        )])));
 }
 
 /// A `w x h` box that never shrinks (scroll content keeps its size).
@@ -121,15 +128,16 @@ fn hovered_state_rule_out_of_flow_box_queries_its_flat_tree_container() {
         let wrapper = sized(tx, 280.0, 50.0);
         let leaf = sized(tx, 10.0, 10.0);
         tx.edit::<Interaction>(leaf).listen(InteractionEvent::Press);
-        container_rule(tx, leaf, ContainerQuery::max_width(479), RowPatch::new().width_px(77.0));
-        tx.set_resource(
-            leaf,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+        tx.edit::<Responsive>(leaf).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(479)),
+                RowPatch::new().width_px(77.0),
+            ),
+            StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 with(Layout::POSITION, Position::Absolute),
-            )])),
-        );
+            ),
+        ])));
         tx.set_children(wrapper, &[leaf]);
         tx.set_children(c, &[wrapper]);
         tx.set_children(NodeId::ROOT, &[c]);
@@ -305,14 +313,15 @@ struct Counting<'a> {
 }
 
 impl ResponsivePatches for Counting<'_> {
-    fn visit_responsive_patches<'a>(
+    fn visit_style_rules<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+        interaction: Option<&nativeview_engine::InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
         self.visits.set(self.visits.get() + 1);
-        ResponsivePatches::visit_responsive_patches(self.inner, store, id, f);
+        ResponsivePatches::visit_style_rules(self.inner, store, id, interaction, f);
     }
 
     fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
@@ -448,15 +457,15 @@ fn font_variations_inherit_reset_and_propagate_through_media_and_container_queri
             let bold_id = r.intern(&fv_bold);
             let wide_id = r.intern(&fv_wide);
             r.tx().edit::<Typography>(parent).font_variations_id(bold_id);
-            r.tx().edit::<Responsive>(media_text).rules(Some(&ResponsiveRules::new(vec![
-                ResponsiveRule {
-                    query: MediaQuery::min_width(600),
-                    patch: RowPatch::new().font_variations_id(wide_id),
-                },
+            r.tx().edit::<Responsive>(media_text).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(
+                    RulePredicate::media(MediaQuery::min_width(600)),
+                    RowPatch::new().font_variations_id(wide_id),
+                ),
             ])));
-            r.tx().edit::<Responsive>(cq_text).container_rules(Some(&ContainerRules::new(vec![
-                ContainerRule::new(
-                    ContainerQuery::min_width(500),
+            r.tx().edit::<Responsive>(cq_text).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(
+                    RulePredicate::container(ContainerQuery::min_width(500)),
                     RowPatch::new().font_variations_id(wide_id),
                 ),
             ])));
@@ -573,4 +582,63 @@ fn responsive_single_side_padding_overrides_taffy_layout_and_rtl_logical_padding
     let rc = scene.layout_of(rtl_child).unwrap();
     assert_eq!(rc.x - rb.x, 12.0, "physical padding_left(12) clears logical RTL flip");
     assert_eq!(rc.width, 188.0, "200 - 12 physical left");
+}
+
+#[test]
+fn border_style_toggle_invalidates_layout_and_child_base_beats_parent_divide() {
+    use nativeview_tables::rules::{RulePredicate, StructuralFlags, StyleRule, StyleRules};
+    use nativeview_tables::tables::{BorderStyle, BoxBorders};
+
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    let (host, inner, c1) = {
+        let mut tx = store.tx();
+        let host = tx.create();
+        tx.edit::<Layout>(host).width(Length::points(100.0)).height(Length::points(100.0));
+        tx.edit::<Visual>(host).border_width(8.0).border_style(BorderStyle::Solid);
+        let inner = tx.create();
+        tx.edit::<Layout>(inner).height(Length::points(20.0));
+        tx.set_children(host, &[inner]);
+
+        // Parent `divide-y-4` vs child base `border-t-2`: child base must win (2px, not 4px)!
+        let list = tx.create();
+        let c0 = sized(&mut tx, 80.0, 20.0);
+        let c1 = tx.create();
+        tx.edit::<Layout>(c1).width(Length::points(80.0)).height(Length::points(20.0));
+        let mut child_bb = BoxBorders::EMPTY;
+        child_bb.set_side_width(0, 2.0);
+        tx.edit::<Visual>(c1).box_borders(Some(&child_bb));
+        let mut div_bb = BoxBorders::EMPTY;
+        div_bb.set_side_width(0, 4.0);
+        tx.with_temp_resources(|scope| {
+            let rid = scope.intern(&div_bb);
+            let mut patch = RowPatch::new();
+            patch.set_res_id(Visual::BOX_BORDERS, rid);
+            let mut pred = RulePredicate::default();
+            pred.state.structural = StructuralFlags::CHILDREN_NOT_FIRST;
+            let rules = StyleRules::new(vec![StyleRule::new(pred, patch)]);
+            scope.tx().edit::<Responsive>(list).style_rules(Some(&rules));
+        });
+        tx.set_children(list, &[c0, c1]);
+        tx.set_children(NodeId::ROOT, &[host, list]);
+        tx.commit_into(&mut changes);
+        (host, inner, c1)
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 400.0, height: 400.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+    let hr = scene.layout_of(host).unwrap();
+    let ir = scene.layout_of(inner).unwrap();
+    assert_eq!((ir.x - hr.x, ir.width), (8.0, 84.0), "Solid border_width=8 insets inner child by 8px");
+    let eff = scene.style_cascade().effective_box_borders(&store, c1).expect("box borders");
+    assert_eq!(eff.widths[0], 2.0, "child base border-t-2 must beat parent divide-y-4");
+    { let mut tx = store.tx(); tx.edit::<Visual>(host).border_style(BorderStyle::None); tx.commit_into(&mut changes); }
+    scene.commit_frame(&store, &changes);
+    let ir2 = scene.layout_of(inner).unwrap();
+    assert_eq!((ir2.x - hr.x, ir2.width), (0.0, 100.0), "BorderStyle::None collapses inset to 0");
+    { let mut tx = store.tx(); tx.edit::<Visual>(host).border_style(BorderStyle::Solid); tx.commit_into(&mut changes); }
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.layout_of(inner).unwrap().x - hr.x, 8.0, "BorderStyle::Solid restores 8px inset");
 }

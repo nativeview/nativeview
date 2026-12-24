@@ -53,7 +53,7 @@ fn storage_batch_coalesces_64_writes_into_one_wal_frame_and_survives_disk_reopen
     for i in 0..64u32 {
         let key = format!("k:{i:03}");
         let val = format!("val-{i:03}-payload");
-        b.put("main", key.as_bytes(), val.as_bytes());
+        b.put("main", &key, &val);
     }
     assert_eq!(b.op_count(), 64);
     assert_eq!(b.expected_replies(), 0);
@@ -181,30 +181,30 @@ fn storage_batch_large_coalesced_put_and_delete_run_uses_o1_pending_index() {
     for i in 0..2_000u32 {
         let key = format!("k:{i:04}");
         let val = format!("v:{i:04}");
-        b.put("bulk", key.as_bytes(), val.as_bytes());
+        b.put("bulk", &key, &val);
     }
     let mut del_even = Vec::with_capacity(1_000);
     for i in (0..2_000u32).step_by(2) {
         let key = format!("k:{i:04}");
-        del_even.push(b.delete("bulk", key.as_bytes()));
+        del_even.push(b.delete("bulk", &key));
     }
     let mut del_even_dup = Vec::with_capacity(500);
     for i in (0..1_000u32).step_by(2) {
         let key = format!("k:{i:04}");
-        del_even_dup.push(b.delete("bulk", key.as_bytes()));
+        del_even_dup.push(b.delete("bulk", &key));
     }
     let mut del_reput = Vec::with_capacity(250);
     for i in (0..500u32).step_by(2) {
         let key = format!("k:{i:04}");
-        b.put("bulk", key.as_bytes(), b"reborn");
-        del_reput.push(b.delete("bulk", key.as_bytes()));
+        b.put("bulk", &key, b"reborn");
+        del_reput.push(b.delete("bulk", &key));
     }
     let mut del_pre = Vec::with_capacity(500);
     let mut del_pre_dup = Vec::with_capacity(500);
     for i in 0..500u32 {
         let key = format!("pre:{i:04}");
-        del_pre.push(b.delete("bulk", key.as_bytes()));
-        del_pre_dup.push(b.delete("bulk", key.as_bytes()));
+        del_pre.push(b.delete("bulk", &key));
+        del_pre_dup.push(b.delete("bulk", &key));
     }
 
     let mut reply_bytes = Vec::new();

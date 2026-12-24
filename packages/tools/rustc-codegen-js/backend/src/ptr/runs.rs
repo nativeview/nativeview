@@ -34,10 +34,7 @@ pub(crate) fn copy<'tcx>(
     let name = if overlapping { "copy" } else { "copy_nonoverlapping" };
     let mut args = vec![dst, src, count];
     if crate::value::needs_clone(tcx, pointee) {
-        args.push(jsast::arrow(
-            vec![CLONE_PARAM.to_string()],
-            crate::value::clone_expr(tcx, pointee, jsast::id(CLONE_PARAM)),
-        ));
+        args.push(crate::value::clone_fn_expr(fx.cgu, pointee, CLONE_PARAM));
     }
     vec![jsast::expr_stmt(jsast::rt_call(name, args))]
 }

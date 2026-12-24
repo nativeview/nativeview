@@ -76,11 +76,25 @@ abi_consts! {
     pub const NV_OVERRIDE_TRANSLATE_Z: u32 = 1 << 17;
     /// `NvPublishOverride::mask`: override only `Transform::perspective` (preserving other channels).
     pub const NV_OVERRIDE_PERSPECTIVE: u32 = 1 << 18;
+    /// `NvPublishOverride::mask`: override only `Transform::skew_x` (preserving other channels).
+    pub const NV_OVERRIDE_SKEW_X: u32 = 1 << 19;
+    /// `NvPublishOverride::mask`: override only `Transform::skew_y` (preserving other channels).
+    pub const NV_OVERRIDE_SKEW_Y: u32 = 1 << 20;
+    /// `NvPublishOverride::mask`: override `Visual::mix_blend_mode` (packed in bits `8..13` of
+    /// `NvPublishOverride::transform_flags`).
+    pub const NV_OVERRIDE_MIX_BLEND_MODE: u32 = 1 << 21;
 
     /// `NvPublishOverride::transform_flags`: bit 0 = `TransformStyle::Preserve3d`.
     pub const NV_TRANSFORM_FLAG_PRESERVE_3D: u32 = 1 << 0;
     /// `NvPublishOverride::transform_flags`: bit 1 = `BackfaceVisibility::Hidden`.
     pub const NV_TRANSFORM_FLAG_BACKFACE_HIDDEN: u32 = 1 << 1;
+    /// `NvPublishOverride::transform_flags`: bit shift of packed `BlendMode` (`bits 8..13`).
+    pub const NV_OVERRIDE_MIX_BLEND_MODE_SHIFT: u32 = 8;
+    /// `NvPublishOverride::transform_flags`: 5-bit mask for packed `BlendMode` (`bits 8..13`).
+    #[nativeview_abi(hex)]
+    pub const NV_OVERRIDE_MIX_BLEND_MODE_MASK: u32 = 0x0000_1F00;
+    /// Largest valid `BlendMode` discriminant (`0 = Normal ..= 16 = PlusLighter`).
+    pub const NV_OVERRIDE_MIX_BLEND_MODE_MAX: u32 = 16;
 
     /// `NvEmitResourceOverrideFn::field`: `Visual::border_shape` (`nv.res.box_shape`).
     pub const NV_OVERRIDE_RES_BORDER_SHAPE: u32 = 0;
@@ -88,18 +102,22 @@ abi_consts! {
     pub const NV_OVERRIDE_RES_FILTER: u32 = 1;
     /// `NvEmitResourceOverrideFn::field`: `Visual::backdrop_filter` (`nv.res.filter_list`).
     pub const NV_OVERRIDE_RES_BACKDROP_FILTER: u32 = 2;
+    /// `NvEmitResourceOverrideFn::field`: `Visual::box_borders` (`nv.res.box_borders`).
+    pub const NV_OVERRIDE_RES_BOX_BORDERS: u32 = 3;
+    /// `NvEmitResourceOverrideFn::field`: `Visual::mask_image` (`nv.res.mask_image`).
+    pub const NV_OVERRIDE_RES_MASK_IMAGE: u32 = 4;
     /// Number of `NV_OVERRIDE_RES_*` fields.
-    pub const NV_OVERRIDE_RES_FIELDS: u32 = 3;
-    /// Maximum payload words of one resource override (an 8-matrix filter list with 8 stages).
-    pub const NV_OVERRIDE_RES_MAX_WORDS: u32 = 348;
+    pub const NV_OVERRIDE_RES_FIELDS: u32 = 5;
+    /// Maximum payload words of one resource override (fits 4 KiB mask image URIs and large gradients).
+    pub const NV_OVERRIDE_RES_MAX_WORDS: u32 = 1088;
     /// `NvPublishOverride::mask`: bitmask of every `Visual` override channel.
-    pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x400F;
+    pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x0020_400F;
     /// `NvPublishOverride::mask`: bitmask of fine-grained per-channel `Transform` overrides.
-    pub const NV_OVERRIDE_TRANSFORM_CHANNELS_MASK: u32 = 0x0007_8F80;
+    pub const NV_OVERRIDE_TRANSFORM_CHANNELS_MASK: u32 = 0x001F_8F80;
     /// `NvPublishOverride::mask`: bitmask matching either full `NV_OVERRIDE_TRANSFORM` or any per-channel transform bit.
-    pub const NV_OVERRIDE_TRANSFORM_ANY_MASK: u32 = 0x0007_8FA0;
+    pub const NV_OVERRIDE_TRANSFORM_ANY_MASK: u32 = 0x001F_8FA0;
     /// `NvPublishOverride::mask`: bitmask of every defined override channel.
-    pub const NV_OVERRIDE_ALL_MASK: u32 = 0x0007_FFFF;
+    pub const NV_OVERRIDE_ALL_MASK: u32 = 0x003F_FFFF;
 
     /// `NvScrollContainer::flags`: scroll container permits horizontal scrolling (post-cascade).
     pub const NV_SCROLL_CONTAINER_ALLOW_X: u32 = 1 << 0;
@@ -112,6 +130,14 @@ abi_consts! {
     /// in-tree anchor update; hooks should shift geometry synchronously without launching new
     /// transitions.
     pub const NV_LAYOUT_FLAG_SCROLL_ONLY: u32 = 1 << 0;
+
+    /// `NvCommitView::flags`: `TokenTable` palettes or registered `@property` definitions changed
+    /// on this commit (hooks tracking semantic colors must re-evaluate targets).
+    pub const NV_COMMIT_FLAG_TOKENS_CHANGED: u32 = 1 << 0;
+    /// `NvCommitView::flags`: single-frame transition suppression (e.g. theme skin/polarity flip);
+    /// hooks must snap active transitions, rect glides, and layout projections instead of launching
+    /// new animations on this commit.
+    pub const NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS: u32 = 1 << 1;
 
     /// `NvEmitSettledOverrideFn` settled-channel bit: `Visual` override settled/cancelled.
     pub const NV_SETTLED_VISUAL: u32 = 1 << 0;
@@ -159,11 +185,11 @@ pub struct ResourceOverrideRecord {
     pub len: u32,
 }
 
-/// 120-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
+/// 128-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
 /// Resource-valued fields travel as resource overrides (`NvEmitResourceOverrideFn`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
-#[nativeview_abi(size = 120)]
+#[nativeview_abi(size = 128)]
 pub struct NvPublishOverride {
     /// Target node whose published visual/transform fields are overridden.
     #[nativeview_abi(offset = 0)]
@@ -255,6 +281,12 @@ pub struct NvPublishOverride {
     /// Packed `NV_TRANSFORM_FLAG_*` bits (`Preserve3d`, `BackfaceHidden`) when [`NV_OVERRIDE_TRANSFORM`] is set.
     #[nativeview_abi(offset = 116)]
     pub transform_flags: u32,
+    /// Horizontal shear angle in degrees (`skewX`) when [`NV_OVERRIDE_TRANSFORM`] or [`NV_OVERRIDE_SKEW_X`] is set.
+    #[nativeview_abi(offset = 120)]
+    pub skew_x: f32,
+    /// Vertical shear angle in degrees (`skewY`) when [`NV_OVERRIDE_TRANSFORM`] or [`NV_OVERRIDE_SKEW_Y`] is set.
+    #[nativeview_abi(offset = 124)]
+    pub skew_y: f32,
 }
 
 abi_callbacks! {
@@ -473,9 +505,9 @@ pub struct NvCommitView {
     /// Number of removed node IDs in `removed`.
     #[nativeview_abi(offset64 = 16)]
     pub removed_count: u32,
-    /// Reserved alignment padding (`0`).
+    /// Commit-wide bitflags (`NV_COMMIT_FLAG_*`).
     #[nativeview_abi(offset64 = 20)]
-    pub _reserved: u32,
+    pub flags: u32,
     /// Borrowed node header array of length `node_capacity`.
     #[nativeview_abi(offset64 = 24)]
     pub rows: *const NvNodeRow,
@@ -585,36 +617,21 @@ pub struct NvTickHooksApi {
 }
 
 const _: () = {
-    assert!(size_of::<NvTickOutcome>() == 16);
-    assert!(align_of::<NvTickOutcome>() == 4);
-    assert!(offset_of!(NvTickOutcome, changed) == 0);
-    assert!(offset_of!(NvTickOutcome, demand) == 4);
-    assert!(offset_of!(NvTickOutcome, next_tick_ms) == 8);
-    assert!(offset_of!(NvTickOutcome, flags) == 12);
-
-    assert!(size_of::<NvPublishOverride>() == 120);
-    assert!(align_of::<NvPublishOverride>() == 4);
-    assert!(offset_of!(NvPublishOverride, node_id) == 0);
-    assert!(offset_of!(NvPublishOverride, mask) == 4);
-    assert!(offset_of!(NvPublishOverride, opacity) == 20);
-    assert!(offset_of!(NvPublishOverride, translate_x) == 28);
-    assert!(offset_of!(NvPublishOverride, origin_y) == 52);
-    assert!(offset_of!(NvPublishOverride, rect_x) == 56);
-    assert!(offset_of!(NvPublishOverride, rect_height) == 68);
-    assert!(offset_of!(NvPublishOverride, clip_x) == 72);
-    assert!(offset_of!(NvPublishOverride, clip_radius) == 88);
-    assert!(offset_of!(NvPublishOverride, rotate_x) == 92);
+    assert!(size_of::<NvTickOutcome>() == 16 && align_of::<NvTickOutcome>() == 4);
+    assert!(offset_of!(NvTickOutcome, changed) == 0 && offset_of!(NvTickOutcome, demand) == 4);
+    assert!(offset_of!(NvTickOutcome, next_tick_ms) == 8 && offset_of!(NvTickOutcome, flags) == 12);
+    assert!(size_of::<NvPublishOverride>() == 128 && align_of::<NvPublishOverride>() == 4);
+    assert!(offset_of!(NvPublishOverride, node_id) == 0 && offset_of!(NvPublishOverride, mask) == 4);
+    assert!(offset_of!(NvPublishOverride, opacity) == 20 && offset_of!(NvPublishOverride, translate_x) == 28);
+    assert!(offset_of!(NvPublishOverride, origin_y) == 52 && offset_of!(NvPublishOverride, rect_x) == 56);
+    assert!(offset_of!(NvPublishOverride, rect_height) == 68 && offset_of!(NvPublishOverride, clip_x) == 72);
+    assert!(offset_of!(NvPublishOverride, clip_radius) == 88 && offset_of!(NvPublishOverride, rotate_x) == 92);
     assert!(offset_of!(NvPublishOverride, transform_flags) == 116);
-
-    assert!(size_of::<NvScrollContainer>() == 24);
-    assert!(align_of::<NvScrollContainer>() == 4);
-    assert!(offset_of!(NvScrollContainer, node_id) == 0);
-    assert!(offset_of!(NvScrollContainer, flags) == 4);
-    assert!(offset_of!(NvScrollContainer, content_width) == 8);
-    assert!(offset_of!(NvScrollContainer, content_height) == 12);
-    assert!(offset_of!(NvScrollContainer, border_width) == 16);
-    assert!(offset_of!(NvScrollContainer, virtual_top_spacer) == 20);
-
+    assert!(offset_of!(NvPublishOverride, skew_x) == 120 && offset_of!(NvPublishOverride, skew_y) == 124);
+    assert!(size_of::<NvScrollContainer>() == 24 && align_of::<NvScrollContainer>() == 4);
+    assert!(offset_of!(NvScrollContainer, node_id) == 0 && offset_of!(NvScrollContainer, flags) == 4);
+    assert!(offset_of!(NvScrollContainer, content_width) == 8 && offset_of!(NvScrollContainer, content_height) == 12);
+    assert!(offset_of!(NvScrollContainer, border_width) == 16 && offset_of!(NvScrollContainer, virtual_top_spacer) == 20);
     assert!(size_of::<NvCommitView>() == 24 + 7 * size_of::<*const u8>());
     assert!(size_of::<NvTickHookVtable>() == 8 + 15 * size_of::<*const u8>());
     assert!(size_of::<NvTickHookRegistrar>() == 2 * size_of::<*const u8>());

@@ -17,23 +17,25 @@ mod native {
     use std::hint::black_box;
 
     use criterion::Criterion;
-    use nativeview_ui::{Accent, AppBrand, Appearance, ColorHex, Polarity, Theme, ThemeConfig};
+    use nativeview_ui::{
+        Accent, Appearance, ColorHex, Polarity, Skin, TenantBrand, Theme, ThemeConfig,
+    };
 
     pub fn bench(c: &mut Criterion) {
         let mut g = c.benchmark_group("theme");
         g.bench_function("preset_lookup", |b| {
-            b.iter(|| Theme::preset(black_box(Polarity::HighContrastDark), black_box(AppBrand::Docs)))
+            b.iter(|| Theme::preset(black_box(Polarity::HighContrastDark), black_box(Skin::Precision)))
         });
         g.bench_function("resolve_system", |b| {
-            let cfg = ThemeConfig::new(AppBrand::Studio);
+            let cfg = ThemeConfig::new(Skin::Precision).with_tenant(TenantBrand::STUDIO);
             b.iter(|| black_box(cfg).resolve(black_box(Appearance::DARK)))
         });
         g.bench_function("with_accent_runtime", |b| {
-            let base = Theme::preset(Polarity::Dark, AppBrand::Studio);
+            let base = Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::STUDIO);
             b.iter(|| black_box(base).with_accent(black_box(Accent::VIOLET)))
         });
         g.bench_function("build_full_runtime", |b| {
-            b.iter(|| Theme::build(black_box(Polarity::Light), black_box(AppBrand::Docs)))
+            b.iter(|| Theme::build(black_box(Polarity::Light), black_box(Skin::Shadcn)))
         });
         g.bench_function("hex_bridge_write", |b| {
             let theme = Theme::DARK;
@@ -45,11 +47,11 @@ mod native {
             })
         });
         g.bench_function("with_text_scale", |b| {
-            let base = Theme::preset(Polarity::Dark, AppBrand::Default);
+            let base = Theme::preset(Polarity::Dark, Skin::Precision);
             b.iter(|| black_box(base).with_text_scale(black_box(2.0)))
         });
         g.bench_function("apply_trait_text_scale", |b| {
-            let base = Theme::preset(Polarity::Light, AppBrand::Default);
+            let base = Theme::preset(Polarity::Light, Skin::Precision);
             b.iter(|| black_box(base).apply_trait_text_scale(black_box(1.5)))
         });
         g.bench_function("scaled_control_px", |b| {

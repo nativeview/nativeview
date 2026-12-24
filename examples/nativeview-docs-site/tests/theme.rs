@@ -19,7 +19,7 @@ use nativeview_system_env::{
     ColorScheme, ContrastLevel, ThemeSnapshot, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 use nativeview_ui::audit::text_contrast_violations;
-use nativeview_ui::{AppBrand, Appearance, ColorHex, Polarity, Theme, ThemeMode};
+use nativeview_ui::{Appearance, ColorHex, Polarity, Skin, TenantBrand, Theme, ThemeMode};
 use nativeview_view::ReactiveSurface;
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
@@ -147,7 +147,7 @@ fn native_module_follows_host_theme_events_without_rebuilding() {
         let _ = module.render(FrameId(frame as u64 + 2));
         assert_eq!(rendered_root_attr(module.surface(), "theme").as_deref(), Some(attr), "{polarity:?}");
         assert_eq!(find(module.surface(), "docs-root"), root, "{polarity:?}: re-themed in place, not rebuilt");
-        assert_eq!(module.host().theme(), Theme::preset(polarity, AppBrand::Docs), "{polarity:?}");
+        assert_eq!(module.host().theme(), Theme::preset(polarity, Skin::Precision).with_tenant(TenantBrand::DOCS), "{polarity:?}");
     }
     assert!(
         !module.dispatch_direct_event(
@@ -291,7 +291,7 @@ fn static_ssr_ships_overrides_for_every_appearance() {
         assert!(ssr.head.contains(THEME_MODE_BOOT_SCRIPT), "{route}");
         assert!(ssr.head.contains(&format!("<style {APPEARANCE_STYLE_ATTR}>")), "{route}");
         for polarity in Polarity::ALL {
-            let theme = Theme::preset(polarity, AppBrand::Docs);
+            let theme = Theme::preset(polarity, Skin::Precision).with_tenant(TenantBrand::DOCS);
             let canvas = theme.surface.canvas.hex().to_string();
             let focus = theme.border.focus.hex().to_string();
             let glow = theme
@@ -396,8 +396,8 @@ fn hero_code_panel_theme_reactive_puck_sync_custom_stiffness_and_plain_copy() {
 
     // 1. Rust code panel background updates reactively on Light <-> Dark toggle.
     site.press("hero-tab-code");
-    let light = Theme::preset(Polarity::Light, AppBrand::Docs);
-    let dark = Theme::preset(Polarity::Dark, AppBrand::Docs);
+    let light = Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS);
+    let dark = Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS);
     assert_eq!(bg_of(&site, "hero-panel-code"), light.surface.sunken, "light mode code panel bg");
 
     host.publish_theme(os_theme(ColorScheme::Dark, ContrastLevel::Standard));
@@ -464,14 +464,21 @@ fn hero_code_panel_theme_reactive_puck_sync_custom_stiffness_and_plain_copy() {
     let footer_text = text_of(&site, "landing-footer");
     let strip_text = text_of(&site, "landing-examples-strip");
     assert!(footer_text.contains("Web & SSR"), "{footer_text}");
-    assert!(footer_text.contains("Instant Server-Rendered Hydration"), "{footer_text}");
-    assert!(strip_text.contains("live scene inspection, and custom GPU canvas drawing"), "{strip_text}");
+    assert!(footer_text.contains("Server-rendered HTML with client hydration"), "{footer_text}");
+    assert!(strip_text.contains("live scene inspection, and vector canvas drawing"), "{strip_text}");
     for banned in [
         "Web WASM & SSR",
         "Web WASM SSR from one binary ABI",
         "Zero-Flicker WASM Hydration",
         "time-travel CommandBuffer scrubbing",
-        "NV_DRAW1 telemetry canvas",
+        "NV_DRAW1",
+        "NvCrdtDelta",
+        "Fenwick",
+        "Aether Workspace",
+        "NV Kitchen Sink",
+        "LIVE INTERACTIVE DEMOS",
+        "5 Live Playgrounds",
+        "SSR + Hydrate",
     ] {
         assert!(!footer_text.contains(banned) && !strip_text.contains(banned), "found stale copy: {banned}");
     }

@@ -1,0 +1,2 @@
+# The native module is shared by the whole process, so test files must not overlap.
+concurrency: 1

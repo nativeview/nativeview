@@ -137,6 +137,13 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_DISPLAY_CUTOUT_HEADER_BYTES: u32 = 20;
     /// Byte length of one `NvDisplayCutoutRect` record (`5 × f32 + u8 + u8 + u16`).
     pub const NV_DISPLAY_CUTOUT_RECT_BYTES: u32 = 24;
+    /// `NV_SERVICE_WINDOW` push event carrying the kind of the primary pointing device: a 4-byte
+    /// little-endian `u32` with a `PointerKind` value. Hosts push it when the kind differs from
+    /// the platform default or changes (a mouse connected to a tablet); it is latched and replayed
+    /// like `NV_EVENT_WINDOW_REDUCED_MOTION`.
+    pub const NV_EVENT_WINDOW_POINTER_KIND: u32 = 6;
+    /// Exact byte length of an `NV_EVENT_WINDOW_POINTER_KIND` payload (`u32`).
+    pub const NV_WINDOW_POINTER_KIND_BYTES: u32 = 4;
     /// Maximum cutout bounding rectangles carried in one `NV_EVENT_WINDOW_DISPLAY_CUTOUT` payload.
     pub const NV_DISPLAY_CUTOUT_MAX_RECTS: u32 = 4;
     /// Maximum byte length of an `NV_EVENT_WINDOW_DISPLAY_CUTOUT` payload (`20 + 4 × 24 = 116`).
@@ -159,6 +166,14 @@ nativeview_abi_macros::abi_consts! {
     /// the cross-platform spring `FlipFlight4D` solver elsewhere.
     #[nativeview_abi(hex)]
     pub const NV_HOST_CAP_NATIVE_ZOOM_TRANSITION: TableKey = Key64::of("nv.transition.zoom.native");
+    /// Key a host lists in `NV_EVENT_WINDOW_HOST_ENVIRONMENT` when it presents `nv.shared_transition`
+    /// docked sheet destinations (`SharedTransitionRole::SheetDestination`) in a native OS sheet
+    /// controller with source-frame morphing (iOS UIKit/SwiftUI `UISheetPresentationController` +
+    /// runtime-probed `_UISheetAnimationController`). `Sheet` uses native docked-sheet transitions
+    /// by default when this key is advertised and falls back to the cross-platform spring morph
+    /// solver everywhere else (including macOS, non-Apple platforms, and public-API-only iOS builds).
+    #[nativeview_abi(hex)]
+    pub const NV_HOST_CAP_NATIVE_DOCKED_SHEET: TableKey = Key64::of("nv.transition.docked_sheet.native");
     /// Host toolkit: NV's GPU Skia renderer.
     pub const NV_HOST_TOOLKIT_SKIA: u32 = 0;
     /// Host toolkit: macOS AppKit.

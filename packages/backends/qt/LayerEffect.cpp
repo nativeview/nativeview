@@ -155,11 +155,15 @@ class NvQtLayerEffect final : public QGraphicsOpacityEffect {
  public:
   explicit NvQtLayerEffect(QObject* parent) : QGraphicsOpacityEffect(parent) {}
 
-  void set(qreal opacity, const QTransform& transform, const host::FilterStages& filter) {
+  void set(qreal opacity, const QTransform& transform, const host::FilterStages& filter,
+           uint8_t mix_blend_mode, std::span<const uint8_t> mask_image_bytes) {
     setOpacity(opacity);
-    if (transform == transform_ && filter == filter_) return;
+    const bool mask_eq = std::ranges::equal(mask_image_bytes_, mask_image_bytes);
+    if (transform == transform_ && filter == filter_ && mix_blend_mode_ == mix_blend_mode && mask_eq) return;
     transform_ = transform;
     filter_ = filter;
+    mix_blend_mode_ = mix_blend_mode;
+    if (!mask_eq) mask_image_bytes_.assign(mask_image_bytes.begin(), mask_image_bytes.end());
     updateBoundingRect();
     update();
   }
@@ -175,20 +179,45 @@ class NvQtLayerEffect final : public QGraphicsOpacityEffect {
 
  protected:
   void draw(QPainter* painter) override {
-    if (!filter_.empty()) {
-      // The source in device pixels, padded by the filter's spill, filtered on the CPU.
+    const bool has_blend = mix_blend_mode_ != NV_BLEND_MODE_NORMAL;
+    const bool has_mask = !mask_image_bytes_.empty();
+    if (!filter_.empty() || has_blend || has_mask) {
+      // The source in device pixels, padded by the filter's spill, filtered/masked on the CPU.
       QPoint offset;
-      const QPixmap pm = sourcePixmap(Qt::DeviceCoordinates, &offset, QGraphicsEffect::PadToEffectiveBoundingRect);
+      const QGraphicsEffect::PixmapPadMode pad =
+          filter_.empty() ? QGraphicsEffect::NoPad : QGraphicsEffect::PadToEffectiveBoundingRect;
+      const QPixmap pm = sourcePixmap(Qt::DeviceCoordinates, &offset, pad);
       if (pm.isNull()) return;
       QImage img = pm.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
-      apply_stages(img, filter_, static_cast<float>(pm.devicePixelRatio()));
+      const qreal dpr = pm.devicePixelRatio() > 0.0 ? pm.devicePixelRatio() : 1.0;
+      img.setDevicePixelRatio(dpr);
+      if (!filter_.empty()) apply_stages(img, filter_, static_cast<float>(dpr));
+      if (has_mask) {
+        QRectF mask_box(0.0, 0.0, static_cast<qreal>(img.width()) / dpr, static_cast<qreal>(img.height()) / dpr);
+        if (!filter_.empty()) {
+          const QRectF src_dev = sourceBoundingRect(Qt::DeviceCoordinates);
+          if (src_dev.isValid() && src_dev.width() > 0.0 && src_dev.height() > 0.0) {
+            mask_box = QRectF((src_dev.x() - static_cast<qreal>(offset.x())) / dpr,
+                              (src_dev.y() - static_cast<qreal>(offset.y())) / dpr,
+                              src_dev.width() / dpr, src_dev.height() / dpr);
+          }
+        }
+        apply_qt_mask_image_to_image(img, mask_box, mask_image_bytes_);
+      }
       // Device pixels back to logical coordinates, through the node's matrix, out to the device.
       const QTransform world = painter->worldTransform();
       bool invertible = false;
       const QTransform to_logical = world.inverted(&invertible);
       if (!invertible || !transform_.isInvertible()) return;
+      if (has_blend && is_qt_hsl_blend_mode(mix_blend_mode_) && transform_.isIdentity() &&
+          painter->device() != nullptr && painter->device()->devType() == QInternal::Image) {
+        blend_hsl_onto_qimage(*static_cast<QImage*>(painter->device()), img, offset, mix_blend_mode_,
+                              painter->opacity() * opacity());
+        return;
+      }
       painter->save();
       painter->setOpacity(painter->opacity() * opacity());
+      if (has_blend) painter->setCompositionMode(qt_composition_mode(mix_blend_mode_));
       painter->setWorldTransform(to_logical * transform_ * world);
       painter->setRenderHint(QPainter::SmoothPixmapTransform);
       painter->drawImage(offset, img);
@@ -221,16 +250,20 @@ class NvQtLayerEffect final : public QGraphicsOpacityEffect {
  private:
   QTransform transform_;
   host::FilterStages filter_;
+  uint8_t mix_blend_mode_ = NV_BLEND_MODE_NORMAL;
+  std::vector<uint8_t> mask_image_bytes_;
 };
 
 QTransform to_qt(const host::Mat4& m) {
   return QTransform(m.m[0], m.m[1], m.m[3], m.m[4], m.m[5], m.m[7], m.m[12], m.m[13], m.m[15]);
 }
 
-void set_effect(QWidget* w, qreal opacity, const QTransform& transform, const host::FilterStages& filter = {}) {
+void set_effect(QWidget* w, qreal opacity, const QTransform& transform, const host::FilterStages& filter = {},
+                uint8_t mix_blend_mode = NV_BLEND_MODE_NORMAL, std::span<const uint8_t> mask_image_bytes = {}) {
   if (w == nullptr) return;
   auto* effect = dynamic_cast<NvQtLayerEffect*>(w->graphicsEffect());
-  if (opacity >= 0.999 && transform.isIdentity() && filter.empty()) {
+  if (opacity >= 0.999 && transform.isIdentity() && filter.empty() &&
+      mix_blend_mode == NV_BLEND_MODE_NORMAL && mask_image_bytes.empty()) {
     if (effect != nullptr) w->setGraphicsEffect(nullptr);  // never another owner's effect
     return;
   }
@@ -238,7 +271,7 @@ void set_effect(QWidget* w, qreal opacity, const QTransform& transform, const ho
     effect = new NvQtLayerEffect(w);
     w->setGraphicsEffect(effect);
   }
-  effect->set(opacity, transform, filter);
+  effect->set(opacity, transform, filter, mix_blend_mode, mask_image_bytes);
 }
 
 }  // namespace
@@ -247,7 +280,7 @@ void sync_layer_effect(QtNodeView& v) {
   const host::Mat4 m = v.transform.matrix_3d(v.local.width, v.local.height);
   const bool culled = v.transform.is_backface_hidden() && m.is_backface(v.local.width * 0.5f, v.local.height * 0.5f);
   const qreal eff_opacity = culled ? 0.0 : v.opacity;
-  set_effect(v.widget, eff_opacity, to_qt(m), v.filter);
+  set_effect(v.widget, eff_opacity, to_qt(m), v.filter, v.visual.mix_blend_mode, v.visual.mask_image_bytes);
   if (v.shadow == nullptr) return;
   // The shadow widget sits at its own position in the parent: `T(d) * M * T(-d)`, `d` its offset
   // from the node box it paints around (nested or in the top layer alike).

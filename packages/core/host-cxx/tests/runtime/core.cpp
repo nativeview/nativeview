@@ -183,7 +183,7 @@ void test_font_family_survives_text_slab_growth() {
   w.create(1u);
   w.create(2u);
   w.create(3u);
-  CHECK(w.set_str(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, family));
+  CHECK(w.set_text_res(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, 1001u, family));
   CHECK(w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "child"));
   w.set_children(2u, std::vector<uint32_t>{3u});
   w.set_children(1u, std::vector<uint32_t>{2u});
@@ -204,12 +204,12 @@ void test_font_family_survives_text_slab_growth() {
   CHECK(h.submit());
   CHECK(slab() != slab_before);  // the scenario under test: the slab really moved
   (void)h.sync();
-  CHECK(w.set_str(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, family));
+  CHECK(w.set_text_res(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, 1001u, family));
   CHECK(h.submit());
   (void)h.sync();
   CHECK(h.rec.views[3].family == family);
   // A real change still cascades to the untouched child.
-  CHECK(w.set_str(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, "Mono"));
+  CHECK(w.set_text_res(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, 1002u, "Mono"));
   CHECK(h.submit());
   CHECK(h.sync() >= 2u);
   CHECK(h.rec.views[3].family == "Mono");

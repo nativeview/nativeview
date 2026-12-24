@@ -33,13 +33,26 @@ const PLATFORM_LEAF_SUFFIXES: &[&str] = &["-web", "-skia", "-apple", "-android",
 
 /// Companion crates whose rustdoc JSON is generated to resolve cross-crate `pub use` re-exports
 /// (e.g. `nativeview_view::view!` from `nativeview-view-macros`, `LatestFrameSlot` from
-/// `nativeview-resources`).
-const REEXPORT_SOURCE_PACKAGES: &[&str] = &["nativeview-view-macros", "nativeview-resources"];
+/// `nativeview-resources`, `VirtualList` from `nativeview-virtual-list`, `SelectionArea` from
+/// `nativeview-primitives`).
+const REEXPORT_SOURCE_PACKAGES: &[&str] = &[
+    "nativeview-view-macros",
+    "nativeview-resources",
+    "nativeview-virtual-list",
+    "nativeview-primitives",
+];
 
 /// Safe pure-Rust optional features enabled automatically on selected crates during `cargo doc
-/// --no-deps` so opt-in `view!`, `TypedStyle`, gesture, and editing APIs are indexed in
-/// `api.nv-api` without ever pulling in `native` OS/C++ builds.
-const PURE_RUST_DOC_FEATURES: &[&str] = &["view", "style", "gestures", "editing"];
+/// --no-deps` so opt-in `view!`, `TypedStyle`, gesture, editing, and full `nativeview-ui` widget
+/// APIs are indexed in `api.nv-api` without ever pulling in `native` OS/C++ builds.
+const PURE_RUST_DOC_FEATURES: &[&str] = &[
+    "view",
+    "style",
+    "gestures",
+    "editing",
+    "all-widgets",
+    "spatial-focus",
+];
 
 /// Configuration for `cargo nv docs api`.
 #[derive(Debug, Clone)]
@@ -559,7 +572,25 @@ mod tests {
         };
         let selected = select_packages(&meta, &opts).expect("select default packages");
         let features = collect_pure_rust_doc_features(&selected);
-        assert_eq!(features, vec!["view", "style", "gestures", "editing"]);
+        assert_eq!(
+            features,
+            vec!["view", "style", "gestures", "editing", "all-widgets", "spatial-focus"]
+        );
+
+        let ui_only = select_packages(
+            &meta,
+            &ApiBuildOptions {
+                packages: vec!["nativeview-ui".to_owned()],
+                all: false,
+                out: None,
+                generated_dir: None,
+            },
+        )
+        .expect("select ui");
+        assert_eq!(
+            collect_pure_rust_doc_features(&ui_only),
+            vec!["all-widgets", "spatial-focus"]
+        );
 
         // A crate without any opt-in pure-Rust doc features yields no `--features` flags.
         let camera_only = select_packages(

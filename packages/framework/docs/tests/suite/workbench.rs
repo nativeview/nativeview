@@ -8,7 +8,7 @@ use nativeview_clipboard::ClipboardBackend;
 use nativeview_docs::tokens::COMPACT_MAX_PX;
 use nativeview_docs::{DocsViewport, LayoutInspectorHook};
 use nativeview_tables::media::MediaQuery;
-use nativeview_ui::{AppBrand, PlatformLook, Polarity, Theme};
+use nativeview_ui::{PlatformLook, Polarity, Skin, TenantBrand, Theme};
 
 use crate::common::{build_config, DocsHarness};
 
@@ -27,7 +27,7 @@ fn open(h: &mut DocsHarness) {
 fn platform_look_rethemes_the_whole_app_and_auto_restores_docs_tokens() {
     let mut h = DocsHarness::mount("/guides/quickstart", DocsViewport::desktop_default());
     assert_eq!(attr(&h, "data-platform-look").as_deref(), Some("auto"));
-    let docs = Theme::preset(Polarity::Light, AppBrand::Docs);
+    let docs = Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS);
     assert_eq!(h.bg(h.find("docs-root")), docs.surface.canvas);
     open(&mut h);
     for look in [PlatformLook::Apple, PlatformLook::Material, PlatformLook::Fluent, PlatformLook::Adwaita] {
@@ -102,7 +102,7 @@ fn reduce_motion_zeroes_press_transitions() {
     assert_eq!(attr(&h, "data-reduced-motion").as_deref(), Some("true"));
     h.press("docs-workbench-reduced-motion");
     assert_eq!(attr(&h, "data-reduced-motion").as_deref(), Some("false"));
-    let docs = Theme::preset(Polarity::Light, AppBrand::Docs);
+    let docs = Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS);
     assert_eq!(nativeview_docs::tokens::press_ms(&docs), u32::from(docs.motion.fast_ms));
     let mut reduced = docs;
     reduced.motion = docs.motion.reduced();
@@ -165,8 +165,18 @@ fn compact_viewports_hide_the_workbench() {
 
 #[test]
 fn copy_markdown_writes_the_page_markdown_with_copied_feedback() {
+    use nativeview_tables::tables::Accessibility;
+
     let mut h = DocsHarness::mount("/guides/quickstart", DocsViewport::desktop_default());
-    assert!(h.text_of("docs-copy-markdown").contains("Copy .md"));
+    let btn = h.find("docs-copy-markdown");
+    let label = |h: &DocsHarness| {
+        let store = h.surface.store();
+        store
+            .try_row::<Accessibility>(btn)
+            .map(|a| a.label().to_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(label(&h), "Copy page as Markdown");
     h.press("docs-copy-markdown");
     let copied = h.clipboard.read_text().unwrap().unwrap_or_default();
     assert!(copied.starts_with("# Quickstart\n"), "{copied}");
@@ -174,7 +184,7 @@ fn copy_markdown_writes_the_page_markdown_with_copied_feedback() {
     assert!(!copied.contains("title: \"Quickstart\""), "frontmatter stripped: {copied}");
     assert!(!copied.contains(":::") && !copied.contains("::step"), "directives flattened: {copied}");
     assert_eq!(copied.matches("# Quickstart").count(), 1, "body H1 replaced by the title: {copied}");
-    assert!(h.text_of("docs-copy-markdown").contains("Copied"));
+    assert_eq!(label(&h), "Copied");
 }
 
 #[test]
@@ -182,11 +192,12 @@ fn toc_surface_sidebar_debug_id_toggle_hover_and_group_hover_actions() {
     use nativeview_abi::ColorRgba;
     use nativeview_docs::tokens::surface;
     use nativeview_tables::interaction::InteractionState;
-    use nativeview_tables::tables::{Accessibility, AriaRelations, DebugId, Interaction, StateRules, Typography, Visual};
+    use nativeview_tables::rules::StyleRules;
+    use nativeview_tables::tables::{Accessibility, AriaRelations, DebugId, Interaction, Responsive, Typography, Visual};
 
     let h = DocsHarness::mount("/guides/quickstart", DocsViewport::desktop_default());
     let store = h.surface.store();
-    let light = Theme::preset(Polarity::Light, AppBrand::Docs);
+    let light = Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS);
 
     // ToC matches docs-body using surface::sidebar(&theme).
     let toc = h.find("docs-toc");
@@ -213,14 +224,14 @@ fn toc_surface_sidebar_debug_id_toggle_hover_and_group_hover_actions() {
     // Expanded sidebar toggle rests at state.hover and shifts cleanly to state.active on hover.
     assert_eq!(h.bg(toggle), light.state.hover);
     let toggle_rules = store
-        .try_row::<Interaction>(toggle)
-        .and_then(|i| store.resource::<StateRules>(i.state_rules()))
-        .expect("sidebar toggle state rules");
-    let (_, hover_patch) = toggle_rules
+        .try_row::<Responsive>(toggle)
+        .and_then(|r| store.resource::<StyleRules>(r.style_rules()))
+        .expect("sidebar toggle style rules");
+    let hover_rv = toggle_rules
         .iter()
-        .find(|(s, _)| *s == InteractionState::HOVER)
+        .find(|rv| rv.predicate.self_mask == InteractionState::HOVER)
         .expect("expanded sidebar toggle hover rule");
-    let hover_bg = hover_patch.get_prop(Visual::BACKGROUND).expect("hover bg");
+    let hover_bg = hover_rv.patch.get_prop(Visual::BACKGROUND).expect("hover bg");
     assert_eq!(ColorRgba::from(hover_bg), light.state.active);
     assert_ne!(ColorRgba::from(hover_bg), h.bg(toggle));
 
@@ -235,18 +246,19 @@ fn toc_surface_sidebar_debug_id_toggle_hover_and_group_hover_actions() {
         .iter()
         .filter(|&&cid| {
             store
-                .try_row::<Interaction>(cid)
-                .and_then(|i| store.resource::<StateRules>(i.state_rules()))
+                .try_row::<Responsive>(cid)
+                .and_then(|r| store.resource::<StyleRules>(r.style_rules()))
                 .is_some_and(|rules| {
-                    rules.iter().any(|(s, p)| {
-                        s == InteractionState::GROUP_HOVER
-                            && p.get_prop(Typography::COLOR).is_some()
+                    rules.iter().any(|rv| {
+                        (rv.predicate.self_mask == InteractionState::GROUP_HOVER
+                            || rv.predicate.group.is_some_and(|g| g.name.is_none() && g.state == InteractionState::HOVER))
+                            && rv.patch.get_prop(Typography::COLOR).is_some()
                     })
                 })
         })
         .count();
     assert!(
-        group_hover_children >= 2,
-        "expected both icon and label under docs-copy-markdown to use on_group_hover_with color, found {group_hover_children}"
+        group_hover_children >= 1,
+        "expected icon under docs-copy-markdown to use on_group_hover_with color, found {group_hover_children}"
     );
 }

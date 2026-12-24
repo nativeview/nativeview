@@ -63,6 +63,8 @@ use crate::waker::DriverWaker;
 pub use arena::{CompletionCallback, MotionValueArena, MotionValueId, MotionValueObserver};
 use arena::Completions;
 pub use binding::{Binding, MotionChannel, MotionValueTickHook};
+#[cfg(feature = "compositor")]
+pub(crate) use binding::route_dirty_tier;
 pub use derived::{ColorMapping, ScalarMapping, ValueKind};
 pub use interpolate::{
     interpolate, interpolate_color, ColorLut, Extrapolation, InterpolateLut, MAX_INTERPOLATE_STOPS,

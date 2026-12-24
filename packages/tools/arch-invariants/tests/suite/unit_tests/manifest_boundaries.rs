@@ -72,7 +72,7 @@ fn bans_backends_to_modules_in_strict_mode() {
             "[dependencies]\nnativeview-svg = { path = \"../../modules/svg\" }\n",
         ),
         (
-            "packages/backends/swiftui/Package.swift",
+            "packages/backends/watchos/Package.swift",
             "let package = Package(dependencies: [.package(path: \"../../modules/clipboard\")])\n",
         ),
         (

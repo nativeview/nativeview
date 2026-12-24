@@ -356,6 +356,19 @@ impl ReactiveRuntimeApp {
         Ok(stats)
     }
 
+    /// Returns the sorted set of split chunk IDs mounted on this app's surface.
+    #[inline]
+    #[must_use]
+    pub fn mounted_split_chunks(&self) -> &std::collections::BTreeSet<&'static str> {
+        self.surface.mounted_split_chunks()
+    }
+
+    /// Drains any pending lazy backend extensions queued during reconciliation into `backend`.
+    #[inline]
+    pub fn flush_pending_extensions<B: StoreBackend>(&mut self, backend: &mut B) -> usize {
+        self.surface.flush_pending_extensions(backend)
+    }
+
     /// Timed variant of [`Self::commit_to`] returning `(reconcile_us, stats)`.
     #[inline]
     pub fn commit_to_timed<B: StoreBackend>(
@@ -367,6 +380,7 @@ impl ReactiveRuntimeApp {
         #[cfg(not(target_arch = "wasm32"))]
         let t_rec = std::time::Instant::now();
         let _ = self.surface.reconcile_frame(frame_id);
+        self.surface.flush_pending_extensions(backend);
         #[cfg(not(target_arch = "wasm32"))]
         let reconcile_us = t_rec.elapsed().as_micros() as u64;
         #[cfg(target_arch = "wasm32")]

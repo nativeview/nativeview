@@ -170,37 +170,30 @@ impl Drop for EffectObserverGuard<'_> {
 }
 
 /// Creates a reactive effect owned by the current scope.
-///
-/// Newly created effects enqueue into `current_wave` (never burning `MAX_FLUSH_PASSES`), and
-/// flush immediately in [`crate::FlushMode::Auto`] outside `batch()`.
+#[inline(always)]
 pub fn create_effect(f: impl Fn() + 'static) -> EffectId {
-    let scope = crate::scope::current_scope_id();
-    create_effect_in_scope(scope, f)
+    create_effect_raw(crate::scope::current_scope_id(), EffectFn::Plain(Rc::new(f)))
 }
 
 /// Creates a reactive effect owned by an explicit `scope`.
+#[inline(always)]
 pub fn create_effect_in_scope(scope: ScopeId, f: impl Fn() + 'static) -> EffectId {
     create_effect_raw(scope, EffectFn::Plain(Rc::new(f)))
 }
 
 /// Creates a payload-receiving reactive effect owned by the current scope.
-///
-/// When driven by [`flush_with_payload`] / [`crate::ReactiveRuntime::flush_with_payload`], the
-/// closure receives that `&mut dyn Any` payload directly (e.g. `&mut Transaction` in `core/view`).
-/// When driven by plain [`flush`], it receives `&mut () as &mut dyn Any`.
+#[inline(always)]
 pub fn create_effect_with_payload(f: impl FnMut(&mut dyn Any) + 'static) -> EffectId {
-    let scope = crate::scope::current_scope_id();
-    create_effect_with_payload_in_scope(scope, f)
+    create_effect_raw(crate::scope::current_scope_id(), EffectFn::WithPayload(Rc::new(RefCell::new(f))))
 }
 
 /// Creates a payload-receiving reactive effect owned by an explicit `scope`.
-pub fn create_effect_with_payload_in_scope(
-    scope: ScopeId,
-    f: impl FnMut(&mut dyn Any) + 'static,
-) -> EffectId {
+#[inline(always)]
+pub fn create_effect_with_payload_in_scope(scope: ScopeId, f: impl FnMut(&mut dyn Any) + 'static) -> EffectId {
     create_effect_raw(scope, EffectFn::WithPayload(Rc::new(RefCell::new(f))))
 }
 
+#[inline(never)]
 fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
     with_pinned_runtime(|rt| {
         let id = {

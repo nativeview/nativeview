@@ -19,13 +19,13 @@ use nativeview_store::{
     ChangeSet, Length, NodeStore, NvTable, Rgba, RowPatch, SemanticColorBindings,
     SemanticColorSlot, TokenPaletteId,
 };
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     core_realization_order, ContainerType, DebugId, Display, FlexDirection, Interaction,
-    InteractionEvent, Layout, Overflow, Responsive, ResponsiveRules, StateRules, Transform,
-    Typography, Visual,
+    InteractionEvent, Layout, Overflow, Responsive, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::StylePatchExt;
@@ -75,8 +75,8 @@ fn blocker1_removing_last_visual_override_invalidates_shadow_cache() {
         // Dormant responsive rule keeps `PublishOverrideBuffers::apply` on the incremental path
         // even when `visual_active` becomes empty.
         let p = RowPatch::new().bg(ColorRgba::rgb(99, 99, 99));
-        tx.edit::<Responsive>(dormant_resp).rules(Some(&ResponsiveRules::new(vec![
-            ResponsiveRule { query: MediaQuery::max_width(100), patch: p },
+        tx.edit::<Responsive>(dormant_resp).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::media(MediaQuery::max_width(100)), p),
         ])));
         tx.set_children(NodeId::ROOT, &[node_a, node_b, node_c, dormant_resp]);
         tx.commit_into(&mut changes);
@@ -392,8 +392,11 @@ fn scroll_containers_state_rules_container_rules_and_hook_remove_readd() {
         tx.edit::<Interaction>(hover_box).listen(InteractionEvent::PointerMove);
         tx.set_resource(
             hover_box,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(InteractionState::HOVER, hp)])),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
+                hp,
+            )])),
         );
 
         let cq_parent = tx.create();
@@ -405,8 +408,8 @@ fn scroll_containers_state_rules_container_rules_and_hook_remove_readd() {
         tx.edit::<Layout>(cq_child).width(Length::points(100.0)).height(Length::points(60.0));
         let mut cp = RowPatch::new();
         cp.set(Visual::OVERFLOW_Y, Overflow::Scroll);
-        tx.edit::<Responsive>(cq_child).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule { name: None, query: ContainerQuery::max_width(250), patch: cp },
+        tx.edit::<Responsive>(cq_child).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::container(ContainerQuery::max_width(250)), cp),
         ])));
         tx.set_children(cq_parent, &[cq_child]);
 
@@ -513,8 +516,11 @@ fn scoped_theme_anchor_removal_nested_scopes_and_group_ancestor_reparenting() {
         let gp = RowPatch::new().bg(group_hover_bg);
         tx.set_resource(
             grp_child,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(InteractionState::GROUP_HOVER, gp)])),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::GROUP_HOVER),
+                gp,
+            )])),
         );
         tx.set_children(grp_a, &[grp_child]);
 

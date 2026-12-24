@@ -2,7 +2,11 @@
 // (`T(origin) * T(translate) * S(scale) * R(rotate) * T(-origin)`) over its box, children follow
 // their parent's matrix, picking inverse-maps through it, and an identity row restores the box.
 #include <nv/qt/quick_internal.hpp>
+#include <nv/host/mask_image.hpp>
 #include "helpers.hpp"
+
+#include <bit>
+#include <cstring>
 
 namespace {
 
@@ -117,9 +121,86 @@ void test_quick_hit_outset_priority_and_clipping() {
   NV_CHECK(item.hitTestNode(QPointF(235, 26)) == 0u);    // clipped by overflow: hidden
 }
 
+void test_quick_nested_hsl_blend_preserves_clip_and_sibling() {
+  // Nested HSL-blended child inside a translated + rounded-clipped container followed by a sibling:
+  // proves `paint_quick_subtree_into` keeps QPainter's save stack, ancestor transform, and rounded
+  // clip intact across HSL compositing (no `p.end()`/`p.begin()`), and verifies case-insensitive
+  // `DATA:image/png;BASE64,...` mask decoding.
+  constexpr uint32_t kOuter = 2u, kHsl = 3u, kAfter = 4u, kMasked = 5u;
+  constexpr uint32_t kMaskRes = 88u;
+  // 1x1 50%-alpha PNG (alpha=127) in uppercase `DATA:...;BASE64,...` prefix.
+  constexpr std::string_view kDataUri =
+      "DATA:image/png;BASE64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+  std::vector<uint8_t> mask_bytes;
+  auto push_u32 = [&](uint32_t v) {
+    for (uint32_t s = 0u; s < 32u; s += 8u) mask_bytes.push_back(static_cast<uint8_t>(v >> s));
+  };
+  push_u32(static_cast<uint32_t>(NV_MASK_IMAGE_TAG_IMAGE) | (static_cast<uint32_t>(NV_MASK_MODE_ALPHA) << 8u));
+  push_u32(static_cast<uint32_t>(kDataUri.size()));
+  mask_bytes.insert(mask_bytes.end(), kDataUri.begin(), kDataUri.end());
+  while ((mask_bytes.size() & 3u) != 0u) mask_bytes.push_back(0u);
+
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.define_resource(kMaskRes, h::kMaskImageKind, mask_bytes);
+  w.create(1u);
+  w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+
+  // Translated (20, 10) + rounded-clipped container: painted rect is (60, 40) .. (220, 180).
+  w.create(kOuter);
+  place(w, kOuter, 40.0f, 30.0f, 160.0f, 140.0f, h::rgba(200, 100, 50));
+  w.set_f32(kOuter, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_TRANSLATE_X, 20.0f);
+  w.set_f32(kOuter, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_TRANSLATE_Y, 10.0f);
+  w.set_f32(kOuter, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 30.0f);
+  w.set(kOuter, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_X, NV_OVERFLOW_HIDDEN);
+  w.set(kOuter, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_Y, NV_OVERFLOW_HIDDEN);
+
+  // Child 0: HSL `Color` blend over orange parent, covering top-left rounded corner too.
+  w.create(kHsl);
+  place(w, kHsl, 0.0f, 0.0f, 80.0f, 140.0f, h::rgba(0, 0, 255));
+  w.set(kHsl, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_MIX_BLEND_MODE, NV_BLEND_MODE_COLOR);
+
+  // Child 1 (drawn AFTER HSL child): solid green covering top-right rounded corner.
+  w.create(kAfter);
+  place(w, kAfter, 90.0f, 0.0f, 70.0f, 140.0f, h::rgba(34, 197, 94));
+
+  // Separate sibling with case-insensitive `DATA:image/png;BASE64,...` opaque mask.
+  w.create(kMasked);
+  place(w, kMasked, 240.0f, 40.0f, 40.0f, 40.0f, h::rgba(220, 38, 38));
+  w.set(kMasked, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_MASK_IMAGE, kMaskRes);
+
+  const uint32_t outer_kids[] = {kHsl, kAfter};
+  w.set_children(kOuter, outer_kids);
+  const uint32_t root_kids[] = {kOuter, kMasked};
+  w.set_children(1u, root_kids);
+
+  QuickHarness q(QSize(320, 240));
+  ProbeItem& item = *q.item;
+  NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  const QImage img = q.grab();
+  const auto is = [&](int x, int y, int r, int g, int b) { return same_rgb(img.pixelColor(x, y), r, g, b, 8); };
+
+  // Ancestor transform held: untransformed left edge (45, 50) stays root white.
+  NV_CHECK(is(45, 50, 255, 255, 255));
+  // Rounded clip held for HSL child at top-left corner (62, 42) of translated box (60, 40).
+  NV_CHECK(is(62, 42, 255, 255, 255));
+  // HSL `Color(blue, orange)` at (100, 110): blue hue/saturation at orange's luminance (~0.48),
+  // so B > R and B > G, and clearly lifted above pure (0, 0, 255)'s zero R/G channels.
+  const QColor blended = img.pixelColor(100, 110);
+  NV_CHECK(blended.blue() > 220 && blended.red() > 70 && blended.red() < 150 && blended.green() > 70 &&
+           blended.green() < 150);
+  // Post-HSL sibling `kAfter` painted at exact transformed location (180, 110) with green.
+  NV_CHECK(is(180, 110, 34, 197, 94));
+  // Rounded clip ALSO stayed intact for `kAfter` at top-right corner (218, 42).
+  NV_CHECK(is(218, 42, 255, 255, 255));
+  // Case-insensitive `DATA:...;BASE64,...` 50%-alpha PNG masked red (220,38,38) over white -> ~(237,146,146).
+  NV_CHECK(is(260, 60, 237, 146, 146));
+}
+
 }  // namespace
 
 void nv_test_qt_quick_transform() {
   test_quick_paints_and_picks_through_transforms();
   test_quick_hit_outset_priority_and_clipping();
+  test_quick_nested_hsl_blend_preserves_clip_and_sibling();
 }

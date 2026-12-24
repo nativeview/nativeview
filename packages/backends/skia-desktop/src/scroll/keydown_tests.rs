@@ -241,6 +241,7 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
             &self,
             _: &mut EditCtx<'_>,
             _: NodeId,
+            _: LayoutRect,
             _: EditKeyInput<'_>,
             _: &mut dyn TextExchange,
         ) -> EditKeyOutcome {

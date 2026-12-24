@@ -57,6 +57,18 @@ impl Transaction<'_> {
         changes.frame = s.frame;
         let tokens_changed = s.tokens.take_dirty();
         changes.tokens_changed = tokens_changed;
+        {
+            let nodes = &s.nodes;
+            s.tokens.drain_dirty_bindings(
+                |id| {
+                    nodes.get(id.node_index()).is_some_and(|r| {
+                        (r.flags & LIVE) != 0 && r.generation == id.generation()
+                    })
+                },
+                &mut changes.token_bindings_dirty,
+            );
+        }
+        changes.suppress_transitions = std::mem::take(&mut s.suppress_transitions);
         let next_epoch = s.commit_epoch.wrapping_add(1).max(1);
         let has_structural = !s.created.is_empty()
             || !s.removed.is_empty()
@@ -65,6 +77,7 @@ impl Transaction<'_> {
             s.structure_epoch = next_epoch;
         }
         let mut any_mutation = tokens_changed
+            || !changes.token_bindings_dirty.is_empty()
             || has_structural
             || !s.touched.as_slice().is_empty()
             || !s.pending_free.is_empty()

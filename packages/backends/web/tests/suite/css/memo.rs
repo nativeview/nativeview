@@ -6,10 +6,11 @@ use nativeview_backend_web::{
     css::CssClassNaming,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, RowPatch, TableSlot};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    DebugId, DragDrop, Interaction, Responsive, ResponsiveRules, StateRules, TextContent,
+    DebugId, DragDrop, Interaction, Responsive, TextContent,
     Typography, VerticalAlign, Visual,
 };
 use nativeview_tables::{CursorKind, StylePatchExt};
@@ -64,17 +65,17 @@ fn layers() -> (NodeStore, [NodeId; 5]) {
         tx.edit::<TextContent>(id).text(&format!("row {i}"));
         tx.edit::<DebugId>(id).test_id(&format!("test{i}"));
         tx.edit::<Visual>(id).background(Rgba::WHITE).opacity(0.9);
-        tx.edit::<Interaction>(id)
-            .cursor(CursorKind::Pointer)
-            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
+        tx.edit::<Interaction>(id).cursor(CursorKind::Pointer);
+        tx.edit::<Responsive>(id).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::state(
                 InteractionState::HOVER,
                 RowPatch::new().opacity(if i == 2 { 0.1 } else { 0.2 }),
-            )])));
-        tx.edit::<Responsive>(id)
-            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
+            ),
+            StyleRule::media(
                 MediaQuery::min_width(if i == 3 { 700 } else { 900 }),
                 RowPatch::new().opacity(0.5),
-            )])));
+            ),
+        ])));
         tx.edit::<DragDrop>(id).draggable(i == 4);
         id
     });
@@ -186,11 +187,9 @@ fn ancestor_scope_store_and_resource_namespace_are_part_of_identity() {
         let mut store = NodeStore::new();
         let mut tx = store.tx();
         let id = tx.create();
-        tx.edit::<Interaction>(id)
-            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
-                RowPatch::new().opacity(opacity),
-            )])));
+        tx.edit::<Responsive>(id).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::state(InteractionState::HOVER, RowPatch::new().opacity(opacity)),
+        ])));
         tx.commit_into(&mut ChangeSet::default());
         let next = cache.resolve_node(&store, id, &systems);
         assert_ne!(previous.as_ref(), Some(&next.classes));

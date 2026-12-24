@@ -103,7 +103,7 @@ class StorageClientTest {
     fun storageClientRoundTripsBinaryPayloadsNamespacesAndResultApi() {
         val tx = MemoryStorageTransport()
         StorageClient(tx).use { client ->
-            val key = "theme:binary".toByteArray(Charsets.UTF_8)
+            val key = "theme:binary"
             val value = byteArrayOf(0x00, 0x01, 0x7F, 0x80.toByte(), 0xFE.toByte(), 0xFF.toByte())
 
             assertNull(client.get("prefs", key))
@@ -125,6 +125,19 @@ class StorageClientTest {
             assertNull(client.get("prefs", key))
         }
         assertTrue(tx.calls >= 8)
+    }
+
+    @Test
+    fun stringsAreTheirUtf8BytesInKeysAndValues() {
+        StorageClient(MemoryStorageTransport()).use { client ->
+            for (text in listOf("account:alice", "héllo 世界 🚀", "a\u0000b")) {
+                client.put("prefs", text, text)
+                assertArrayEquals(text.toByteArray(), client.get("prefs", text.toByteArray()))
+                client.put("prefs", text.toByteArray(), "")
+                assertArrayEquals(ByteArray(0), client.get("prefs", text))
+                assertTrue(client.delete("prefs", text))
+            }
+        }
     }
 
     @Test
@@ -151,7 +164,7 @@ class StorageClientTest {
         try {
             JniNvTransport(handle).use { tx ->
                 StorageClient(tx).use { client ->
-                    val key = "kotlin_jni_router_key".toByteArray(Charsets.UTF_8)
+                    val key = "kotlin_jni_router_key"
                     val value = byteArrayOf(0x00, 0xCA.toByte(), 0xFE.toByte(), 0xBA.toByte(), 0xBE.toByte(), 0x42)
 
                     assertNull(client.get("kotlin_ns", key))

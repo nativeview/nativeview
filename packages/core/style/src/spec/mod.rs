@@ -2,56 +2,39 @@
 //! [`SlotRecipe`] trait, bounded O(1) [`ThemeStyleCache`], and focus-ring helpers on
 //! [`TypedStyle`].
 
+mod cache;
 mod packed;
 
-use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::sync::Arc;
 
-use nativeview_abi::hash::HashMap;
-use nativeview_abi::ColorRgba;
+use nativeview_abi::xxh64;
 
+use crate::payload::ConstPackedStyle;
 use crate::tokens::{StyleEnv, ThemeValues};
 use crate::TypedStyle;
 
+pub use cache::{with_thread_style_cache, ThemeStyleCache};
 pub use packed::PackedStyle;
-
-/// Focus-ring ergonomic helpers mapped directly onto layout-neutral `outline`
-/// (`[INV:ui-focus-ring-outline]`).
-impl TypedStyle {
-    /// Sets a layout-neutral focus ring (`outline-width` + `outline-color`).
-    #[inline]
-    pub fn ring(self, width: f32, color: ColorRgba) -> Self {
-        self.outline(width, color)
-    }
-
-    /// Sets the focus ring width in logical points (`outline-width`).
-    #[inline]
-    pub fn ring_width(self, width: f32) -> Self {
-        self.outline_width(width)
-    }
-
-    /// Sets the focus ring color (`outline-color`).
-    #[inline]
-    pub fn ring_color(self, color: ColorRgba) -> Self {
-        self.outline_color(color)
-    }
-
-    /// Sets the gap between the node's border edge and its focus ring (`outline-offset`).
-    #[inline]
-    pub fn ring_offset(self, px: f32) -> Self {
-        self.outline_offset(px)
-    }
-
-    /// Explicitly removes any focus ring (`outline: 0 transparent; outline-offset: 0`).
-    #[inline]
-    pub fn ring_none(self) -> Self {
-        self.outline(0.0, ColorRgba::TRANSPARENT).outline_offset(0.0)
-    }
-}
 
 /// Shared thread-safe dynamic style resolver closure used by [`StyleSpec::Dynamic`].
 pub type DynamicStyleFn = Arc<dyn Fn(&ThemeValues, &StyleEnv) -> TypedStyle + Send + Sync>;
+
+/// Cache-keyed dynamic style resolver produced when merging deterministic [`StyleSpec`] layers.
+pub struct KeyedDynamicStyle {
+    /// Deterministic 64-bit `xxh64` cache key combining the merged layers.
+    pub id: u64,
+    /// Pure resolver evaluated once per `(id, theme.epoch, env_hash)` in [`ThemeStyleCache`].
+    resolve: Box<dyn Fn(&ThemeValues, &StyleEnv) -> TypedStyle + Send + Sync>,
+}
+
+impl KeyedDynamicStyle {
+    /// Resolves this keyed dynamic style for `(theme, env)`.
+    #[inline]
+    pub fn resolve(&self, theme: &ThemeValues, env: &StyleEnv) -> TypedStyle {
+        (self.resolve)(theme, env)
+    }
+}
 
 /// Unified style specification supporting static, owned, pre-packed, and theme-reactive styles.
 #[derive(Clone)]
@@ -64,6 +47,9 @@ pub enum StyleSpec {
     Owned(Box<TypedStyle>),
     /// Shared pre-baked [`PackedStyle`] (`Arc::ptr_eq` diff skip).
     Packed(Arc<PackedStyle>),
+    /// Compile-time pre-validated flat [`ConstPackedStyle`] (`&'static [u32]` in `.rodata`,
+    /// zero `OnceLock`, zero `Arc`, zero heap allocation on mount and switch, O(1) `ptr::eq` skip).
+    ConstPacked(&'static ConstPackedStyle),
     /// Theme- and environment-dependent function pointer with stable `id` for [`ThemeStyleCache`].
     Themed {
         /// Deterministic 64-bit style expression identifier (`xxh64`).
@@ -80,6 +66,8 @@ pub enum StyleSpec {
         /// Pure resolver used for mount-time fallback colors and direct `.resolve(theme, env)`.
         resolve: fn(&ThemeValues, &StyleEnv) -> TypedStyle,
     },
+    /// Cache-keyed composed theme/environment resolver hitting [`ThemeStyleCache`] in O(1).
+    DynamicKeyed(Arc<KeyedDynamicStyle>),
     /// Dynamically composed theme/environment resolver closure.
     Dynamic(DynamicStyleFn),
 }
@@ -98,6 +86,7 @@ impl fmt::Debug for StyleSpec {
             Self::Static(s) => f.debug_tuple("StyleSpec::Static").field(s).finish(),
             Self::Owned(s) => f.debug_tuple("StyleSpec::Owned").field(s).finish(),
             Self::Packed(p) => f.debug_tuple("StyleSpec::Packed").field(p).finish(),
+            Self::ConstPacked(cp) => f.debug_tuple("StyleSpec::ConstPacked").field(cp).finish(),
             Self::Themed { id, .. } => f
                 .debug_struct("StyleSpec::Themed")
                 .field("id", id)
@@ -105,6 +94,10 @@ impl fmt::Debug for StyleSpec {
             Self::Semantic { id, .. } => f
                 .debug_struct("StyleSpec::Semantic")
                 .field("id", id)
+                .finish_non_exhaustive(),
+            Self::DynamicKeyed(k) => f
+                .debug_struct("StyleSpec::DynamicKeyed")
+                .field("id", &k.id)
                 .finish_non_exhaustive(),
             Self::Dynamic(_) => f.write_str("StyleSpec::Dynamic(<fn>)"),
         }
@@ -145,14 +138,25 @@ impl StyleSpec {
     /// Returns `true` when resolving this spec depends on [`ThemeValues`] or [`StyleEnv`].
     #[inline]
     pub const fn is_theme_dependent(&self) -> bool {
-        matches!(self, Self::Themed { .. } | Self::Semantic { .. } | Self::Dynamic(_))
+        match self {
+            Self::Themed { .. }
+            | Self::Semantic { .. }
+            | Self::DynamicKeyed(_)
+            | Self::Dynamic(_) => true,
+            Self::ConstPacked(cp) => cp.has_semantic_colors(),
+            Self::Empty | Self::Static(_) | Self::Owned(_) | Self::Packed(_) => false,
+        }
     }
 
     /// Returns `true` when this spec's only theme dependency is store-native `SemanticColor`
     /// bindings (allowing zero-effect O(1) palette updates inside any `ScopedTheme`).
     #[inline]
     pub const fn is_pure_semantic(&self) -> bool {
-        matches!(self, Self::Semantic { .. })
+        match self {
+            Self::Semantic { .. } => true,
+            Self::ConstPacked(cp) => cp.has_semantic_colors(),
+            _ => false,
+        }
     }
 
     /// Resolves this spec into a concrete [`TypedStyle`] for `(theme, env)`.
@@ -162,7 +166,9 @@ impl StyleSpec {
             Self::Static(s) => (*s).clone(),
             Self::Owned(s) => (**s).clone(),
             Self::Packed(p) => p.style().clone(),
+            Self::ConstPacked(cp) => cp.to_typed_style(Some(&theme.colors)),
             Self::Themed { resolve, .. } | Self::Semantic { resolve, .. } => resolve(theme, env),
+            Self::DynamicKeyed(k) => k.resolve(theme, env),
             Self::Dynamic(f) => f(theme, env),
         }
     }
@@ -178,8 +184,12 @@ impl StyleSpec {
     ) -> Arc<PackedStyle> {
         match self {
             Self::Packed(p) => Arc::clone(p),
+            Self::ConstPacked(cp) => PackedStyle::new_arc(cp.to_typed_style(Some(&theme.colors))),
             Self::Themed { id, resolve } | Self::Semantic { id, resolve } => {
                 cache.get_or_resolve(*id, theme, env, *resolve)
+            }
+            Self::DynamicKeyed(k) => {
+                cache.get_or_resolve_with(k.id, theme, env, |t, e| k.resolve(t, e))
             }
             Self::Empty => packed::empty_packed_arc(),
             Self::Static(s) => PackedStyle::new_arc((*s).clone()),
@@ -188,10 +198,31 @@ impl StyleSpec {
         }
     }
 
+    /// Returns a stable deterministic cache key when this spec's resolved output is uniquely
+    /// identified by `(id, theme.epoch, env_hash)`.
+    #[inline]
+    fn cache_id(&self) -> Option<u64> {
+        const PTR_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
+        match self {
+            Self::Empty => Some(0),
+            Self::Themed { id, .. } | Self::Semantic { id, .. } => Some(*id),
+            Self::DynamicKeyed(k) => Some(k.id),
+            Self::ConstPacked(cp) => {
+                Some(xxh64(&((*cp as *const ConstPackedStyle as usize as u64).to_le_bytes()), PTR_SEED))
+            }
+            Self::Static(s) => {
+                Some(xxh64(&((*s as *const TypedStyle as usize as u64).to_le_bytes()), PTR_SEED ^ 1))
+            }
+            Self::Packed(p) => Some(xxh64(&p.cache_id().to_le_bytes(), PTR_SEED ^ 2)),
+            Self::Owned(_) | Self::Dynamic(_) => None,
+        }
+    }
+
     /// Merges `other` on top of `self` (last-writer-wins per property).
     ///
     /// Static + static merges eagerly via O(1) bitmask [`TypedStyle::merge`] with zero dynamic
-    /// closure allocation; theme-dependent specs compose cleanly into [`Self::Dynamic`].
+    /// closure allocation; merging two cache-keyed specs preserves a deterministic `xxh64` cache
+    /// key (`StyleSpec::DynamicKeyed`) so [`ThemeStyleCache`] hits in O(1).
     pub fn merge(self, other: StyleSpec) -> StyleSpec {
         match (self, other) {
             (Self::Empty, rhs) => rhs,
@@ -208,16 +239,41 @@ impl StyleSpec {
                     Self::Packed(p) => {
                         base.merge(p.style());
                     }
-                    Self::Empty | Self::Themed { .. } | Self::Semantic { .. } | Self::Dynamic(_) => {}
+                    Self::ConstPacked(cp) => {
+                        let decoded = cp.to_typed_style(None);
+                        base.merge(&decoded);
+                    }
+                    Self::Empty
+                    | Self::Themed { .. }
+                    | Self::Semantic { .. }
+                    | Self::DynamicKeyed(_)
+                    | Self::Dynamic(_) => {}
                 }
                 Self::Owned(Box::new(base))
             }
-            (lhs, rhs) => Self::Dynamic(Arc::new(move |theme, env| {
-                let mut base = lhs.resolve(theme, env);
-                let overlay = rhs.resolve(theme, env);
-                base.merge(&overlay);
-                base
-            })),
+            (lhs, rhs) => {
+                if let (Some(id_a), Some(id_b)) = (lhs.cache_id(), rhs.cache_id()) {
+                    let mut buf = [0u8; 16];
+                    buf[..8].copy_from_slice(&id_a.to_le_bytes());
+                    buf[8..].copy_from_slice(&id_b.to_le_bytes());
+                    let id = xxh64(&buf, 0x517c_c1b7_2722_0a95);
+                    return Self::DynamicKeyed(Arc::new(KeyedDynamicStyle {
+                        id,
+                        resolve: Box::new(move |theme, env| {
+                            let mut base = lhs.resolve(theme, env);
+                            let overlay = rhs.resolve(theme, env);
+                            base.merge(&overlay);
+                            base
+                        }),
+                    }));
+                }
+                Self::Dynamic(Arc::new(move |theme, env| {
+                    let mut base = lhs.resolve(theme, env);
+                    let overlay = rhs.resolve(theme, env);
+                    base.merge(&overlay);
+                    base
+                }))
+            }
         }
     }
 
@@ -237,7 +293,11 @@ impl StyleSpec {
             Self::Static(s) => s.clone(),
             Self::Owned(s) => *s,
             Self::Packed(p) => p.style().clone(),
-            Self::Themed { .. } | Self::Semantic { .. } | Self::Dynamic(_) => TypedStyle::new(),
+            Self::ConstPacked(cp) => cp.to_typed_style(None),
+            Self::Themed { .. }
+            | Self::Semantic { .. }
+            | Self::DynamicKeyed(_)
+            | Self::Dynamic(_) => TypedStyle::new(),
         }
     }
 }
@@ -363,6 +423,13 @@ impl IntoStyleSpec for Arc<PackedStyle> {
     }
 }
 
+impl IntoStyleSpec for &'static ConstPackedStyle {
+    #[inline]
+    fn into_style_spec(self) -> StyleSpec {
+        StyleSpec::ConstPacked(self)
+    }
+}
+
 impl<T: IntoStyleSpec> IntoStyleSpec for Option<T> {
     #[inline]
     fn into_style_spec(self) -> StyleSpec {
@@ -447,177 +514,4 @@ pub trait SlotRecipeResolved: SlotRecipe + Default {
 
     /// Merges consumer per-slot `overrides` onto `specs` in-place.
     fn merge_slot_overrides(specs: &mut Self::Slots, overrides: &Self::Slots);
-}
-
-/// Composite cache key `(expr_id, theme_epoch, env_hash)` for [`ThemeStyleCache`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct ThemeCacheKey {
-    expr_id: u64,
-    theme_epoch: u64,
-    env_hash: u64,
-}
-
-#[derive(Default)]
-struct ThemeCacheInner {
-    map: HashMap<ThemeCacheKey, (Arc<PackedStyle>, Cell<bool>)>,
-    clock: Vec<ThemeCacheKey>,
-    hand: usize,
-}
-
-/// Bounded O(1) cache mapping `(expr_id, theme.epoch, env.env_hash()) -> Arc<PackedStyle>`.
-///
-/// Cache hits perform zero heap allocations (`RefCell::borrow` + `HashMap::get` + `Arc::clone`).
-/// When full, bounded O(1)-amortized Clock (second-chance) eviction replaces one cold entry
-/// in-place so dual-theme split-screens and `max_entries + 1` working sets never thrash.
-pub struct ThemeStyleCache {
-    max_entries: usize,
-    inner: RefCell<ThemeCacheInner>,
-}
-
-impl fmt::Debug for ThemeStyleCache {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ThemeStyleCache")
-            .field("max_entries", &self.max_entries)
-            .field("len", &self.len())
-            .finish()
-    }
-}
-
-impl Default for ThemeStyleCache {
-    #[inline]
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ThemeStyleCache {
-    /// Default maximum number of cached [`PackedStyle`] entries per scope.
-    pub const DEFAULT_MAX_ENTRIES: usize = 1024;
-
-    /// Creates a [`ThemeStyleCache`] with [`Self::DEFAULT_MAX_ENTRIES`].
-    #[inline]
-    pub fn new() -> Self {
-        Self::with_capacity(Self::DEFAULT_MAX_ENTRIES)
-    }
-
-    /// Creates a [`ThemeStyleCache`] bounded to at most `max_entries` (minimum `1`).
-    #[inline]
-    pub fn with_capacity(max_entries: usize) -> Self {
-        Self {
-            max_entries: max_entries.max(1),
-            inner: RefCell::new(ThemeCacheInner::default()),
-        }
-    }
-
-    /// Returns the number of cached entries currently held.
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.inner.borrow().map.len()
-    }
-
-    /// Returns `true` when the cache is empty.
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.inner.borrow().map.is_empty()
-    }
-
-    /// Returns the maximum capacity bound of this cache.
-    #[inline]
-    pub const fn max_entries(&self) -> usize {
-        self.max_entries
-    }
-
-    /// Removes all cached entries while retaining backing capacity.
-    #[inline]
-    pub fn clear(&self) {
-        let mut inner = self.inner.borrow_mut();
-        inner.map.clear();
-        inner.clock.clear();
-        inner.hand = 0;
-    }
-
-    /// Looks up `(id, theme.epoch, env.env_hash())` in O(1) (0 heap allocations on hit), or
-    /// resolves via `resolve`, packs, inserts, and returns the cached `Arc<PackedStyle>`.
-    #[inline]
-    pub fn get_or_resolve(
-        &self,
-        id: u64,
-        theme: &ThemeValues,
-        env: &StyleEnv,
-        resolve: fn(&ThemeValues, &StyleEnv) -> TypedStyle,
-    ) -> Arc<PackedStyle> {
-        self.get_or_resolve_with(id, theme, env, resolve)
-    }
-
-    /// Generic closure counterpart to [`Self::get_or_resolve`].
-    pub fn get_or_resolve_with(
-        &self,
-        id: u64,
-        theme: &ThemeValues,
-        env: &StyleEnv,
-        resolve: impl FnOnce(&ThemeValues, &StyleEnv) -> TypedStyle,
-    ) -> Arc<PackedStyle> {
-        let key = ThemeCacheKey {
-            expr_id: id,
-            theme_epoch: theme.epoch,
-            env_hash: env.env_hash(),
-        };
-        if let Some((hit, used)) = self.inner.borrow().map.get(&key) {
-            used.set(true);
-            return Arc::clone(hit);
-        }
-        let packed = PackedStyle::new_arc(resolve(theme, env));
-        let mut inner = self.inner.borrow_mut();
-        if let Some((existing, used)) = inner.map.get(&key) {
-            used.set(true);
-            return Arc::clone(existing);
-        }
-        if inner.map.len() >= self.max_entries {
-            let len = inner.clock.len();
-            if len == 0 {
-                inner.map.clear();
-                inner.hand = 0;
-            } else {
-                let mut hand = inner.hand % len;
-                for _ in 0..(len * 2 + 1) {
-                    let candidate = inner.clock[hand];
-                    let evict = match inner.map.get(&candidate) {
-                        Some((_, used)) if used.get() => {
-                            used.set(false);
-                            false
-                        }
-                        _ => true,
-                    };
-                    if evict {
-                        inner.map.remove(&candidate);
-                        inner.clock[hand] = key;
-                        inner.hand = (hand + 1) % len;
-                        inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
-                        return packed;
-                    }
-                    hand = (hand + 1) % len;
-                }
-                // Fallback (unreachable under normal invariants): evict current hand slot.
-                let victim = inner.clock[hand];
-                inner.map.remove(&victim);
-                inner.clock[hand] = key;
-                inner.hand = (hand + 1) % len;
-                inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
-                return packed;
-            }
-        }
-        inner.clock.push(key);
-        inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
-        packed
-    }
-}
-
-thread_local! {
-    static THREAD_STYLE_CACHE: ThemeStyleCache = ThemeStyleCache::new();
-}
-
-/// Runs `f` with access to the current thread's bounded [`ThemeStyleCache`].
-#[inline]
-pub fn with_thread_style_cache<R>(f: impl FnOnce(&ThemeStyleCache) -> R) -> R {
-    THREAD_STYLE_CACHE.with(f)
 }

@@ -32,6 +32,7 @@ mod native {
             deferred_resolution: None,
             disabled: false,
             label: "Menu".to_owned(),
+            dismiss_revision: 0,
         }
         .write(&mut tx, n);
         tx.commit_into(&mut ChangeSet::default());

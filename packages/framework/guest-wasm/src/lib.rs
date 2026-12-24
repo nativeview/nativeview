@@ -7,6 +7,7 @@
 //! [Platform Hosts Overview](https://nativeview.org/docs/hosts/overview) and
 //! [Language SDKs](https://nativeview.org/docs/sdks).
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 /// Structured load errors, trap state, and bounded guest console log buffer.

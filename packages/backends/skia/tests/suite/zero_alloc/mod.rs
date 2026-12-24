@@ -1,3 +1,4 @@
+mod blend_mask;
 mod cache;
 mod compositor;
 mod drag_drop;

@@ -2,11 +2,54 @@
 import NativeViewHost
 import SwiftUI
 
+/// Unpacks engine `Rgba` (`r | g << 8 | b << 16 | a << 24`) into a SwiftUI `Color`.
+public func nvContextMenuColor(rgba: UInt32) -> Color {
+    let r = Double(rgba & 0xFF) / 255.0
+    let g = Double((rgba >> 8) & 0xFF) / 255.0
+    let b = Double((rgba >> 16) & 0xFF) / 255.0
+    let a = Double((rgba >> 24) & 0xFF) / 255.0
+    return Color(.sRGB, red: r, green: g, blue: b, opacity: a)
+}
+
+@ViewBuilder
+internal func nvContextMenuSymbolImage(
+    systemName: String,
+    iconColor: UInt32?,
+    iconRendering: NvMenuIconRenderingMode
+) -> some View {
+    let base = Image(systemName: systemName)
+    let tinted: Bool = iconColor != nil && iconRendering != .multicolor
+    switch iconRendering {
+    case .monochrome:
+        if let iconColor, tinted {
+            base.symbolRenderingMode(.monochrome).foregroundStyle(nvContextMenuColor(rgba: iconColor))
+        } else {
+            base.symbolRenderingMode(.monochrome)
+        }
+    case .hierarchical:
+        if let iconColor, tinted {
+            base.symbolRenderingMode(.hierarchical).foregroundStyle(nvContextMenuColor(rgba: iconColor))
+        } else {
+            base.symbolRenderingMode(.hierarchical)
+        }
+    case .multicolor:
+        base.symbolRenderingMode(.multicolor)
+    case .automatic:
+        if let iconColor, tinted {
+            base.foregroundStyle(nvContextMenuColor(rgba: iconColor))
+        } else {
+            base
+        }
+    }
+}
+
 @ViewBuilder
 internal func nvContextMenuActionLabel(
     title: String,
     subtitle: String?,
     icon: String?,
+    iconColor: UInt32? = nil,
+    iconRendering: NvMenuIconRenderingMode = .automatic,
     state: NvMenuItemState
 ) -> some View {
     let resolvedIcon: String? = switch state {
@@ -14,6 +57,7 @@ internal func nvContextMenuActionLabel(
     case .mixed: "minus"
     case .off: icon
     }
+    let useCustomTint = state == .off
     if let resolvedIcon, !resolvedIcon.isEmpty {
         if let subtitle, !subtitle.isEmpty {
             Label {
@@ -24,7 +68,21 @@ internal func nvContextMenuActionLabel(
                         .foregroundStyle(.secondary)
                 }
             } icon: {
-                Image(systemName: resolvedIcon)
+                nvContextMenuSymbolImage(
+                    systemName: resolvedIcon,
+                    iconColor: useCustomTint ? iconColor : nil,
+                    iconRendering: useCustomTint ? iconRendering : .automatic
+                )
+            }
+        } else if useCustomTint && (iconColor != nil || iconRendering != .automatic) {
+            Label {
+                Text(title)
+            } icon: {
+                nvContextMenuSymbolImage(
+                    systemName: resolvedIcon,
+                    iconColor: iconColor,
+                    iconRendering: iconRendering
+                )
             }
         } else {
             Label(title, systemImage: resolvedIcon)
@@ -70,17 +128,24 @@ public struct NvContextMenuItemsBuilder: View {
         #else
         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
             switch item {
-            case let .action(id, title, subtitle, icon, attributes, state):
+            case let .action(id, title, subtitle, icon, iconColor, iconRendering, attributes, state):
                 let role: ButtonRole? = attributes.contains(.destructive) ? .destructive : nil
                 Button(role: role) {
                     if !attributes.contains(.disabled) {
                         onAction?(id)
                     }
                 } label: {
-                    nvContextMenuActionLabel(title: title, subtitle: subtitle, icon: icon, state: state)
+                    nvContextMenuActionLabel(
+                        title: title,
+                        subtitle: subtitle,
+                        icon: icon,
+                        iconColor: iconColor,
+                        iconRendering: iconRendering,
+                        state: state
+                    )
                 }
                 .disabled(attributes.contains(.disabled))
-            case let .submenu(_, title, _, icon, options, children):
+            case let .submenu(_, title, _, icon, iconColor, iconRendering, options, _, children):
                 if options.contains(.displayInline) {
                     inlineSection(title: title, children: children)
                 } else {
@@ -93,7 +158,7 @@ public struct NvContextMenuItemsBuilder: View {
                                 onDeferredRequest: onDeferredRequest
                             )
                         } label: {
-                            submenuLabel(title: title, icon: icon)
+                            submenuLabel(title: title, icon: icon, iconColor: iconColor, iconRendering: iconRendering)
                         }
                     } else {
                         inlineSection(title: title, children: children)
@@ -106,7 +171,7 @@ public struct NvContextMenuItemsBuilder: View {
                             onDeferredRequest: onDeferredRequest
                         )
                     } label: {
-                        submenuLabel(title: title, icon: icon)
+                        submenuLabel(title: title, icon: icon, iconColor: iconColor, iconRendering: iconRendering)
                     }
                     #endif
                 }
@@ -138,9 +203,26 @@ public struct NvContextMenuItemsBuilder: View {
     }
 
     @ViewBuilder
-    private func submenuLabel(title: String, icon: String?) -> some View {
+    private func submenuLabel(
+        title: String,
+        icon: String?,
+        iconColor: UInt32?,
+        iconRendering: NvMenuIconRenderingMode
+    ) -> some View {
         if let icon, !icon.isEmpty {
-            Label(title, systemImage: icon)
+            if iconColor != nil || iconRendering != .automatic {
+                Label {
+                    Text(title)
+                } icon: {
+                    nvContextMenuSymbolImage(
+                        systemName: icon,
+                        iconColor: iconColor,
+                        iconRendering: iconRendering
+                    )
+                }
+            } else {
+                Label(title, systemImage: icon)
+            }
         } else {
             Text(title)
         }
@@ -182,6 +264,7 @@ public struct NvContextMenuView<Content: View, Preview: View>: View {
                 disabled: model.disabled || resolved.isEmpty,
                 title: model.spec.title,
                 items: resolved,
+                dismissRevision: model.dismissRevision,
                 onAction: onAction,
                 onDeferredRequest: onDeferredRequest
             ))

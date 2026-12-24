@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use nativeview_mdx::{
     ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiScope, CompiledPage,
-    compile_document,
 };
 
 use crate::state::DocsState;
@@ -59,7 +58,7 @@ thread_local! {
 }
 
 /// Crate-level `//!` docs of `krate` compiled as a docs page (`None` when empty).
-pub(crate) fn compiled_crate_docs(krate: &ApiCrate) -> Option<Rc<CompiledPage>> {
+pub(crate) fn compiled_crate_docs(index: &ApiIndex, krate: &ApiCrate) -> Option<Rc<CompiledPage>> {
     if krate.docs.trim().is_empty() {
         return None;
     }
@@ -71,11 +70,7 @@ pub(crate) fn compiled_crate_docs(krate: &ApiCrate) -> Option<Rc<CompiledPage>> 
         {
             return Some(Rc::clone(page));
         }
-        let page = Rc::new(compile_document(
-            &route,
-            "",
-            &crate::api_view::normalize_rustdoc_markdown(&krate.docs),
-        ));
+        let page = Rc::new(index.compile_docs(&route, &krate.docs));
         *cell.borrow_mut() = Some((route, krate.docs.clone(), Rc::clone(&page)));
         Some(page)
     })
@@ -85,7 +80,7 @@ pub(crate) fn compiled_crate_docs(krate: &ApiCrate) -> Option<Rc<CompiledPage>> 
 /// [`KEY_ITEM_LIMIT`]), shared by the crate page's "Start here" section and its table of contents.
 pub(crate) fn crate_key_items(index: &ApiIndex, crate_idx: usize) -> Vec<usize> {
     let krate = &index.crates[crate_idx];
-    let Some(page) = compiled_crate_docs(krate) else {
+    let Some(page) = compiled_crate_docs(index, krate) else {
         return Vec::new();
     };
     index

@@ -9,6 +9,7 @@ use nativeview_abi::NodeId;
 use nativeview_accessibility::{
     transform_2d_to_affine, A11yGeometryProvider, A11yOverlayInfo, AccessKitTreeBridge,
 };
+use nativeview_backend_skia::RetainedEditHost;
 use nativeview_backend_skia_desktop::{
     A11yEventOutcome, A11yWindowAdapter, HostWakeEvent, ShellSkiaBackend,
 };

@@ -21,6 +21,24 @@
 
 namespace nv::host {
 
+/// Reduces `deg` modulo `180°` into `(-90°, 90°]` and clamps to `[-89.9, 89.9]` away from `±90°` singularities.
+[[nodiscard]] inline float safe_skew_deg(float deg) noexcept {
+  constexpr float kEps = 1e-6f;
+  constexpr float kMax = 89.9f;
+  if (!std::isfinite(deg) || std::fabs(deg) <= kEps) return 0.0f;
+  float r = std::fmod(deg, 180.0f);
+  if (r > 90.0f) r -= 180.0f;
+  else if (r < -90.0f) r += 180.0f;
+  const float clamped = std::clamp(r, -kMax, kMax);
+  return std::fabs(clamped) <= kEps ? 0.0f : clamped;
+}
+
+/// Evaluates `tan(safe_skew_deg(deg))` in radians, guaranteed strictly finite.
+[[nodiscard]] inline float safe_skew_tan(float deg) noexcept {
+  const float d = safe_skew_deg(deg);
+  return d == 0.0f ? 0.0f : std::tan(d * (std::numbers::pi_v<float> / 180.0f));
+}
+
 /// 2D affine matrix `[a, b, c, d, tx, ty]`: `x' = a*x + c*y + tx`, `y' = b*x + d*y + ty`
 /// (CSS `matrix(a, b, c, d, tx, ty)`).
 struct Affine2D {
@@ -121,6 +139,26 @@ struct Mat4 {
     return Mat4{{
         c,    s,    0.0f, 0.0f,  //
         -s,   c,    0.0f, 0.0f,  //
+        0.0f, 0.0f, 1.0f, 0.0f,  //
+        0.0f, 0.0f, 0.0f, 1.0f,  //
+    }};
+  }
+
+  [[nodiscard]] static Mat4 skew_x(float deg) noexcept {
+    const float t = safe_skew_tan(deg);
+    return Mat4{{
+        1.0f, 0.0f, 0.0f, 0.0f,  //
+        t,    1.0f, 0.0f, 0.0f,  //
+        0.0f, 0.0f, 1.0f, 0.0f,  //
+        0.0f, 0.0f, 0.0f, 1.0f,  //
+    }};
+  }
+
+  [[nodiscard]] static Mat4 skew_y(float deg) noexcept {
+    const float t = safe_skew_tan(deg);
+    return Mat4{{
+        1.0f, t,    0.0f, 0.0f,  //
+        0.0f, 1.0f, 0.0f, 0.0f,  //
         0.0f, 0.0f, 1.0f, 0.0f,  //
         0.0f, 0.0f, 0.0f, 1.0f,  //
     }};
@@ -257,6 +295,7 @@ struct Transform2D {
   float perspective_origin_x = 0.5f, perspective_origin_y = 0.5f;
   uint8_t transform_style = NV_TRANSFORM_STYLE_FLAT;
   uint8_t backface_visibility = NV_BACKFACE_VISIBILITY_VISIBLE;
+  float skew_x = 0.0f, skew_y = 0.0f;
 
   [[nodiscard]] bool operator==(const Transform2D&) const noexcept = default;
 
@@ -287,6 +326,8 @@ struct Transform2D {
         static_cast<uint8_t>(r.opt_u32(NV_TABLE_TRANSFORM_TRANSFORM_STYLE).value_or(NV_TRANSFORM_STYLE_FLAT));
     out.backface_visibility = static_cast<uint8_t>(
         r.opt_u32(NV_TABLE_TRANSFORM_BACKFACE_VISIBILITY).value_or(NV_BACKFACE_VISIBILITY_VISIBLE));
+    out.skew_x = fin(NV_TABLE_TRANSFORM_SKEW_X, 0.0f);
+    out.skew_y = fin(NV_TABLE_TRANSFORM_SKEW_Y, 0.0f);
     return out;
   }
 
@@ -298,7 +339,8 @@ struct Transform2D {
     constexpr float kEps = 1e-6f;
     return std::fabs(translate_x) > kEps || std::fabs(translate_y) > kEps || std::fabs(translate_z) > kEps ||
            std::fabs(scale_x - 1.0f) > kEps || std::fabs(scale_y - 1.0f) > kEps || std::fabs(rotate_deg) > kEps ||
-           std::fabs(rotate_x) > kEps || std::fabs(rotate_y) > kEps;
+           std::fabs(rotate_x) > kEps || std::fabs(rotate_y) > kEps ||
+           std::fabs(safe_skew_deg(skew_x)) > kEps || std::fabs(safe_skew_deg(skew_y)) > kEps;
   }
 
   [[nodiscard]] bool has_3d() const noexcept {
@@ -315,8 +357,9 @@ struct Transform2D {
   /// The 2D affine matrix in the node's border-box coordinates for a `width` x `height` box.
   [[nodiscard]] Affine2D matrix(float width, float height) const noexcept {
     constexpr float kEps = 1e-6f;
+    const float kx = safe_skew_tan(skew_x), ky = safe_skew_tan(skew_y);
     if (std::fabs(translate_x) <= kEps && std::fabs(translate_y) <= kEps && std::fabs(scale_x - 1.0f) <= kEps &&
-        std::fabs(scale_y - 1.0f) <= kEps && std::fabs(rotate_deg) <= kEps) {
+        std::fabs(scale_y - 1.0f) <= kEps && std::fabs(rotate_deg) <= kEps && kx == 0.0f && ky == 0.0f) {
       return {};
     }
     float sin_r = 0.0f, cos_r = 1.0f;
@@ -327,7 +370,10 @@ struct Transform2D {
     }
     const float w = std::isfinite(width) ? std::max(width, 0.0f) : 0.0f;
     const float h = std::isfinite(height) ? std::max(height, 0.0f) : 0.0f;
-    const float a = scale_x * cos_r, b = scale_y * sin_r, c = -scale_x * sin_r, d = scale_y * cos_r;
+    const float a0 = scale_x * cos_r, b0 = scale_y * sin_r, c0 = -scale_x * sin_r, d0 = scale_y * cos_r;
+    const float s00 = 1.0f + kx * ky;
+    const float a = a0 * s00 + c0 * ky, b = b0 * s00 + d0 * ky;
+    const float c = a0 * kx + c0, d = b0 * kx + d0;
     const float ox = origin_x * w, oy = origin_y * h;
     return Affine2D{a, b, c, d, ox + translate_x - (a * ox + c * oy), oy + translate_y - (b * ox + d * oy)};
   }
@@ -359,6 +405,8 @@ struct Transform2D {
     if (std::fabs(rotate_deg) > kEps) out = out * Mat4::rotate_z(rotate_deg);
     if (std::fabs(rotate_x) > kEps) out = out * Mat4::rotate_x(rotate_x);
     if (std::fabs(rotate_y) > kEps) out = out * Mat4::rotate_y(rotate_y);
+    if (std::fabs(safe_skew_deg(skew_x)) > kEps) out = out * Mat4::skew_x(skew_x);
+    if (std::fabs(safe_skew_deg(skew_y)) > kEps) out = out * Mat4::skew_y(skew_y);
     return out * Mat4::translation(-ox, -oy, 0.0f);
   }
 

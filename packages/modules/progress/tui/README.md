@@ -11,8 +11,8 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-progress-tui) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/progress/tui)
 
 TUI [`TuiTableSystem`](https://docs.rs/nativeview-progress-tui/latest/nativeview_progress_tui/?search=TuiTableSystem) leaf adapter painting determinate and indeterminate [`Progress`](https://docs.rs/nativeview-progress-tui/latest/nativeview_progress_tui/?search=Progress)
-(`nv.progress`) bars onto terminal cell grids with eighth-cell sub-block precision and zero
-hot-path heap allocations.
+(`nv.progress`) bars onto terminal cell grids with crisp box-drawing tracks and zero hot-path
+heap allocations.
 
 ## Registration
 

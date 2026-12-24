@@ -2,13 +2,15 @@
 //! 1. `clang++ -DNV_WITH_RN_FABRIC=1 -std=c++20 -fobjc-arc -Wall -Wextra -Werror` on generated
 //!    iOS Fabric `<Name>ComponentView.generated.mm` against minimal Fabric stub headers + real
 //!    `hosts/ios-shell`, `packages/backends/apple`, and `packages/core/host-cxx/include`.
-//! 2. `swiftc -typecheck` on generated SwiftUI (`export_swiftui`) and Nitro UI
-//!    (`export_nitro_ui`) Swift files against real `NativeViewHost/BinCodec.swift` and minimal framework
-//!    stubs, catching definite-initialization, `Data`/`UnsafeRawBufferPointer`, and API drift.
+//! 2. Generated SwiftUI (`export_swiftui`) compiled against the real `NativeViewHost` and
+//!    `NativeViewHostAbi` modules with only the view layer stubbed, then run.
+//! 3. `swiftc -typecheck` on generated Nitro UI (`export_nitro_ui`) Swift against the real
+//!    `NativeViewHost/codec/Bin.swift` and minimal framework stubs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::common::swift::{SWIFT_STRICT, build_host_swift};
 use nativeview_codegen::{export_nitro_ui, export_rn, export_swiftui, parse_hybrid_rust_spec};
 
 const RICH_VIEW_SPEC: &str = r#"
@@ -65,10 +67,84 @@ pub mod rich_card {
         #[event]
         fn on_reset(&self);
 
-        fn apply_state(&self, count: i32, badge: CardBadge, icon: Vec<u8>, extra: NvValue);
+        fn apply_state(&self, count: i32, badge: CardBadge, icon: Vec<u8>, extra: NvValue, limit: Option<i32>);
         fn reset(&self);
     }
 }
+"#;
+
+/// Drives the generated `RichCardView`, its controller, props and events.
+const SWIFTUI_EXPORT_PROGRAM: &str = r#"
+import Foundation
+import NativeViewHost
+import NativeViewHostAbi
+
+public protocol View { associatedtype Body: View; var body: Self.Body { get } }
+extension Never: View { public var body: Never { fatalError() } }
+public protocol ObservableObject: AnyObject {}
+
+/// Records what the generated code sends.
+public final class NvSurfaceController {
+    var commands: [(name: String, value: DynamicValue)] = []
+    func dispatchCommand(name: String, value: DynamicValue) { commands.append((name, value)) }
+    func dispatchCommand(name: String) { commands.append((name, DynamicValue())) }
+}
+
+public struct NvSurfaceRepresentable: View {
+    let push: () throws -> Int
+    let onEvent: (BatchEvent) -> Void
+
+    init<P: NvDirectEncodable & Equatable>(
+        componentName: String, vtableSymbol: String, directProps: P, controller: NvSurfaceController?,
+        onEvent: @escaping (BatchEvent) -> Void
+    ) {
+        push = { try directProps.withDirectEntries { $0.count } }
+        self.onEvent = onEvent
+    }
+
+    public var body: Never { fatalError() }
+}
+
+func check(_ ok: Bool, _ what: String) {
+    if !ok {
+        FileHandle.standardError.write(Data("FAILED: \(what)\n".utf8))
+        exit(1)
+    }
+}
+
+let badge = CardBadge(badgeLabel: "new", badgeColor: 7, tone: .danger, rawBytes: [1, 2], extra: try DynamicValue(any: [1]))
+let surface = NvSurfaceController()
+let controller = RichCardController(inner: surface)
+controller.applyState(count: -3, badge: badge, icon: [9], extra: DynamicValue())
+controller.applyState(count: 4, badge: badge, icon: [], extra: DynamicValue(), limit: 5)
+controller.reset()
+check(surface.commands.map(\.name) == ["apply_state", "apply_state", "reset"], "every command is sent")
+var omitted = surface.commands[0].value.reader
+check(try omitted.beginMap() == 4, "a nil argument is left out")
+check(try surface.commands[0].value.reader.field("limit") == nil, "no limit key")
+var limit = try surface.commands[1].value.reader.field("limit")
+check(try limit?.readI64() == 5, "a present argument is sent")
+var sent = try surface.commands[1].value.reader.field("badge")!
+check(try CardBadge.decodeBin(from: &sent) == badge, "structs round-trip")
+
+var updates: [RichCardUpdateEvent] = []
+var resets = 0
+let view = RichCardView(
+    badge: badge, tags: ["a"], rawIcon: [1], payload: DynamicValue(), onUpdate: { updates.append($0) }, onReset: { resets += 1 })
+let mounted = view.body as! NvSurfaceRepresentable
+check(try mounted.push() == 8, "every prop is pushed")
+let event = RichCardUpdateEvent(
+    count: 2, tintRgba: 3, tone: .accent, badge: badge, badges: [badge, CardBadge()], optNums: [1, nil], rawIcon: [4],
+    payload: try DynamicValue(any: "p"))
+var batch = EventBatchBuilder()
+batch.pushCustom(surface: 1, node: 1, timestamp: 1, name: "on_update", data: try DynamicValue(encoding: { try event.encodeBin(into: &$0) }).bytes)
+batch.pushCustom(surface: 1, node: 1, timestamp: 1, name: "onReset", data: DynamicValue().bytes)
+batch.pushCustom(surface: 1, node: 1, timestamp: 1, name: "on_update", data: [0xFF] as [UInt8])
+batch.pushCustom(surface: 1, node: 1, timestamp: 1, name: "unknown", data: DynamicValue().bytes)
+batch.pushPress(surface: 1, node: 1, timestamp: 1, x: 0, y: 0)
+for e in batch.events { mounted.onEvent(e) }
+check(updates == [event], "a well-formed update arrives once; a malformed one is dropped")
+check(resets == 1, "events match by any wire alias")
 "#;
 
 fn repo_root() -> PathBuf {
@@ -348,99 +424,39 @@ fn real_swiftc_typechecks_generated_swiftui_and_nitro_ui() {
     let nitro = export_nitro_ui(&file, &file.views[0]).expect("export_nitro_ui");
     let dir = temp_dir("swift_typecheck");
 
-    // 1. SwiftUI typecheck with minimal NativeViewSwiftUI stubs matching real signatures.
+    // 1. SwiftUI view over the real `NativeViewHost` / `NativeViewHostAbi` modules; only the view layer
+    //    is a stub. The program sends commands, pushes props and decodes an event.
     let swiftui_dir = dir.join("swiftui");
     std::fs::create_dir_all(&swiftui_dir).unwrap();
+    let host = build_host_swift(&swiftui_dir, &[]);
     let swiftui_gen = swiftui_dir.join(&sw.swift_view.relative_path);
-    // Strip `import NativeViewSwiftUI` / `import SwiftUI` when compiling single-module with local stubs.
     let swiftui_src = sw
         .swift_view
         .content
         .replace("import SwiftUI\n", "")
-        .replace("import NativeViewSwiftUI\n", "");
+        .replace(
+            "#if os(watchOS)\nimport NativeViewWatchOS\n#else\nimport NativeViewApple\n#endif\n",
+            "",
+        );
     std::fs::write(&swiftui_gen, &swiftui_src).unwrap();
-    let swiftui_stubs = swiftui_dir.join("Stubs.swift");
-    std::fs::write(
-        &swiftui_stubs,
-        r#"import Foundation
-public protocol View { associatedtype Body: View; var body: Self.Body { get } }
-extension Never: View { public var body: Never { fatalError() } }
-public struct NvValue: Sendable {}
-public final class NvDirectArena {
-    public func writeValue(_ v: NvBinValue) throws -> NvValue { NvValue() }
-}
-public struct NvDirectPropsBuilder {
-    public let arena = NvDirectArena()
-    public mutating func write(_ key: StaticString, value: NvValue) {}
-    public mutating func writeNull(_ key: StaticString) {}
-    public mutating func write(_ key: StaticString, _ value: Bool) {}
-    public mutating func write<I: SignedInteger>(_ key: StaticString, _ value: I) {}
-    public mutating func write<U: UnsignedInteger>(_ key: StaticString, _ value: U) {}
-    public mutating func write<F: BinaryFloatingPoint>(_ key: StaticString, _ value: F) {}
-    public mutating func write(_ key: StaticString, _ value: String) {}
-    public mutating func write(_ key: StaticString, _ value: Data) {}
-    public mutating func write<P: NvDirectEncodable>(_ key: StaticString, nested value: P) throws {}
-}
-public protocol NvDirectEncodable {
-    var directPropCount: Int { get }
-    func encodeDirect(into builder: inout NvDirectPropsBuilder) throws
-}
-public enum NvBinValue: Sendable, Equatable {
-    case null, bool(Bool), int64(Int64), float64(Double), string(String), bytes(Data)
-    case array([NvBinValue]), map([(String, NvBinValue)])
-    public static func == (lhs: NvBinValue, rhs: NvBinValue) -> Bool { true }
-}
-public struct NvBinValueView {
-    public var isNull: Bool { false }
-    public var boolValue: Bool? { nil }
-    public var int64Value: Int64? { nil }
-    public var numberValue: Double? { nil }
-    public var stringValue: String? { nil }
-    public var bytesValue: UnsafeRawBufferPointer? { nil }
-    public var arrayCount: Int? { nil }
-    public func arrayElement(at index: Int) -> NvBinValueView? { nil }
-    public func mapValue(forKey key: String) -> NvBinValueView? { nil }
-    public func toOwned() -> NvBinValue { .null }
-    public static func withParsed<R>(_ data: Data, _ body: (NvBinValueView) throws -> R) throws -> R {
-        try body(NvBinValueView())
-    }
-}
-public protocol ObservableObject: AnyObject {}
-public struct NvEvent {
-    public enum Kind { case custom }
-    public let kind: Kind = .custom
-    public let name: String? = nil
-    public func withBinValueView<R>(_ body: (NvBinValueView) throws -> R) throws -> R? {
-        try body(NvBinValueView())
-    }
-}
-public final class NvSurfaceController {
-    public init() {}
-    public func dispatchCommand(name: String, value: NvBinValue) {}
-}
-public struct NvSurfaceRepresentable<P: NvDirectEncodable>: View {
-    public typealias Body = Never
-    public var body: Never { fatalError() }
-    public init(componentName: String, vtableSymbol: String, directProps: P, controller: NvSurfaceController?, onEvent: @escaping (NvEvent) -> Void) {}
-}
-"#,
-    )
-    .unwrap();
-
-    let out1 = Command::new("swiftc")
-        .args(["-typecheck", "-parse-as-library"])
-        .arg(&swiftui_stubs)
-        .arg(&swiftui_gen)
-        .output()
-        .expect("invoke swiftc for SwiftUI");
+    let swiftui_main = swiftui_dir.join("main.swift");
+    std::fs::write(&swiftui_main, SWIFTUI_EXPORT_PROGRAM).unwrap();
+    let swiftui_bin = swiftui_dir.join("export");
+    let mut cmd = Command::new("swiftc");
+    cmd.args(SWIFT_STRICT).arg(&swiftui_main).arg(&swiftui_gen).arg("-o").arg(&swiftui_bin);
+    host.search_args(&mut cmd);
+    host.lib_args(&mut cmd);
+    let out1 = cmd.output().expect("invoke swiftc for SwiftUI");
     assert!(
         out1.status.success(),
-        "Generated SwiftUI file failed `swiftc -typecheck`:\n{}\n--- source ---\n{}",
+        "Generated SwiftUI file failed to compile:\n{}\n--- source ---\n{}",
         String::from_utf8_lossy(&out1.stderr),
         sw.swift_view.content
     );
+    let run = Command::new(&swiftui_bin).output().expect("run the generated SwiftUI view");
+    assert!(run.status.success(), "generated SwiftUI view misbehaves:\n{}", String::from_utf8_lossy(&run.stderr));
 
-    // 2. Nitro UI Swift typecheck against REAL `NativeViewHost/BinCodec.swift` + minimal NitroUI/UIKit stubs!
+    // 2. Nitro UI Swift typecheck against REAL `NativeViewHost/codec/Bin.swift` + minimal NitroUI/UIKit stubs!
     let nitro_dir = dir.join("nitro");
     std::fs::create_dir_all(&nitro_dir).unwrap();
     let nitro_gen = nitro_dir.join("HybridNativeRichCard.swift");
@@ -520,7 +536,7 @@ public final class RCTNvComponentView: UIView {
         .expect("invoke swiftc for Nitro UI Swift");
     assert!(
         out2.status.success(),
-        "Generated Nitro UI Swift file failed `swiftc -typecheck` against real BinCodec.swift:\n{}\n--- source ---\n{}",
+        "Generated Nitro UI Swift file failed `swiftc -typecheck` against real Bin.swift:\n{}\n--- source ---\n{}",
         String::from_utf8_lossy(&out2.stderr),
         nitro.ios_hybrid_swift.content
     );
@@ -628,4 +644,38 @@ public final class RCTNvComponentView: UIView {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Swift arrays carry no length in their type, so the generated props check every `[T; N]`, also inside
+/// options and lists.
+#[test]
+fn swiftui_props_check_fixed_arrays_at_every_depth() {
+    let file = parse_hybrid_rust_spec(
+        r#"
+#[nativeview_hybrid_spec(namespace = "io.github.nativeview.demo")]
+pub mod shapes {
+    #[nv_hybrid_view(name = "Shape", symbol = "nv_get_interface_shape")]
+    pub trait ShapeSpec {
+        #[prop]
+        fn corners(&self) -> [f32; 4];
+        #[prop]
+        fn origin(&self) -> Option<[f32; 2]>;
+        #[prop]
+        fn points(&self) -> Vec<[f32; 2]>;
+        #[prop]
+        fn names(&self) -> Vec<String>;
+    }
+}
+"#,
+    )
+    .expect("parse shape spec");
+    let swift = export_swiftui(&file, &file.views[0]).expect("export_swiftui").swift_view.content;
+    for expected in [
+        "        try BinError.requireCount(self.corners.count, exactly: 4)\n",
+        "        if let v2 = self.origin {\n            try BinError.requireCount(v2.count, exactly: 2)\n        }\n",
+        "        for v2 in self.points {\n            try BinError.requireCount(v2.count, exactly: 2)\n        }\n",
+    ] {
+        assert!(swift.contains(expected), "missing:\n{expected}\nin:\n{swift}");
+    }
+    assert!(!swift.contains("in self.names {"), "a list without fixed arrays needs no check");
 }

@@ -13,10 +13,11 @@ import io.github.nativeview.hybrid.QueryEntryState
 import io.github.nativeview.hybrid.QueryOptions
 import io.github.nativeview.hybrid.QuerySlotsChangedEvent
 import io.github.nativeview.hybrid.QuerySnapshot
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -243,6 +244,9 @@ private class LoopbackRpcServer : AutoCloseable {
     }
 }
 
+/** Collectors on `runBlocking`'s loop take turns with their caller: after a few turns each has subscribed and seen what was sent. */
+private suspend fun letCollectorsRun() = repeat(8) { yield() }
+
 class QueryClientTest {
     @Test
     fun queryClientWireCodecAsyncAndFlowRoundTrip() = runBlocking {
@@ -250,9 +254,9 @@ class QueryClientTest {
         QueryClient(tx).use { query ->
             val ev1 = CopyOnWriteArrayList<QuerySlotsChangedEvent>()
             val ev2 = CopyOnWriteArrayList<QuerySlotsChangedEvent>()
-            val job1 = launch(Dispatchers.Default) { query.slotsChanged.collect { ev1.add(it) } }
-            val job2 = launch(Dispatchers.Default) { query.slotsChanged.collect { ev2.add(it) } }
-            delay(30)
+            val job1 = launch { query.slotsChanged.collect { ev1.add(it) } }
+            val job2 = launch { query.slotsChanged.collect { ev2.add(it) } }
+            letCollectorsRun()
 
             try {
                 val cfg = QueryClientConfig(
@@ -277,17 +281,17 @@ class QueryClientTest {
                     assertTrue(query.isStale(h, slot))
                     assertEquals("NV0Q", String(query.dehydrate(h).copyOfRange(0, 4), Charsets.US_ASCII))
 
-                    delay(30)
+                    letCollectorsRun()
                     assertTrue(ev1.isNotEmpty() && ev2.isNotEmpty())
                     val c1Before = ev1.size
                     job2.cancel()
-                    delay(20)
+                    letCollectorsRun()
                     val c2Frozen = ev2.size
 
                     for (i in 0 until 25) {
                         query.setQueryData(h, "app.v1.Users/Get", "id=1".toByteArray(), "v-$i".toByteArray())
                     }
-                    delay(30)
+                    letCollectorsRun()
                     assertTrue(ev1.size >= c1Before + 25)
                     assertEquals(c2Frozen, ev2.size)
                 }
@@ -323,8 +327,8 @@ class QueryClientTest {
                 JniNvTransport(handle).use { tx ->
                     QueryClient(tx).use { query ->
                         val ev1 = CopyOnWriteArrayList<QuerySlotsChangedEvent>()
-                        val job1 = launch(Dispatchers.Default) { query.slotsChanged.collect { ev1.add(it) } }
-                        delay(30)
+                        val job1 = launch { query.slotsChanged.collect { ev1.add(it) } }
+                        letCollectorsRun()
                         try {
                             val cfg = QueryClientConfig(
                                 baseUrl = server.baseUrl,
@@ -352,8 +356,8 @@ class QueryClientTest {
                                 val nv0q = query.dehydrate(h)
                                 assertEquals("NV0Q", String(nv0q.copyOfRange(0, 4), Charsets.US_ASCII))
                             }
-                            delay(30)
-                            assertTrue(ev1.isNotEmpty())
+                            // The engine publishes from its own thread.
+                            withTimeout(5_000) { while (ev1.isEmpty()) delay(5) }
                             assertEquals(0, query.liveClientCount())
                         } finally {
                             job1.cancel()

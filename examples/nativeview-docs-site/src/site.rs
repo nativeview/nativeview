@@ -1,6 +1,7 @@
 //! Embedded build-time `docs/content/` loader, shared `CUSTOM_ROUTES` registry, and official
 //! `DocsSiteConfig` for `native-view-engine`.
 
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 use std::io::Read as _;
 use std::sync::{Arc, OnceLock};
 
@@ -11,17 +12,19 @@ use nativeview_mdx::{
     route_from_source_path,
 };
 #[cfg(target_arch = "wasm32")]
-use nativeview_mdx::{CompiledSite, SearchIndex, SiteSource};
+use nativeview_mdx::{CompiledPage, CompiledSite, NavManifest, SearchIndex};
+
+#[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+include!(concat!(env!("OUT_DIR"), "/embedded_pages.generated.rs"));
 
 include!(concat!(
     env!("OUT_DIR"),
     "/embedded_docs_content.generated.rs"
 ));
 
-/// Pre-encoded binary `search.nv-idx` generated at compile time by `build.rs` for native/SSR
-/// hosts. Browser `wasm32` builds avoid duplicating the ~489 KiB index inside `.wasm` and fetch
-/// `/search.nv-idx` asynchronously at hydration time instead.
-#[cfg(not(target_arch = "wasm32"))]
+/// Pre-encoded binary `search.nv-idx` generated at compile time by `build.rs`. A browser fetches
+/// `/search.nv-idx` at hydration time instead, so its `.wasm` does not carry the ~489 KiB index.
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 pub const EMBEDDED_SEARCH_INDEX_BYTES: &[u8] = include_bytes!(concat!(
     env!("OUT_DIR"),
     "/embedded_search_index.generated.nv-idx"
@@ -62,37 +65,37 @@ pub const CUSTOM_ROUTES: &[CustomRouteMeta] = &[
     CustomRouteMeta {
         route: "/",
         title: "Native View Engine — Cross-platform UI engine in Rust",
-        description: "Write declarative UI once in Rust with binary FFI and one binary ABI across 12 native, GPU Skia, and Web WASM hosts.",
+        description: "Build desktop, mobile, and web apps with platform-native controls, GPU canvas, and opt-in OS modules from one Rust codebase.",
     },
     CustomRouteMeta {
         route: "/progress",
-        title: "Project Progress & Maturity Matrix — Native View Engine",
-        description: "Live honest L0–L4 maturity dashboard, 100+ package squarified treemap, 30-module platform matrix, and UI Tiers 1–3 inventory from docs/progress.json.",
+        title: "Project progress — Native View Engine",
+        description: "Package readiness overview, module platform matrix, and component inventory generated from the repository audit.",
     },
     CustomRouteMeta {
         route: "/benchmarks",
-        title: "Live Benchmarks & Performance — Native View Engine",
-        description: "Verified Criterion Rust, C++20 SceneReader, WASM Brotli budget, and deterministic NV02 wire performance baselines from benchmarks/baseline.json.",
+        title: "Benchmarks — Native View Engine",
+        description: "Measured runtime, rendering, and web bundle baselines generated from the repository benchmark suite.",
     },
     CustomRouteMeta {
         route: "/examples",
-        title: "Interactive Examples & Live Playgrounds — Native View Engine",
-        description: "Launch lazy-loaded WebAssembly apps (Aether Workspace + NV Studio, Kitchen Sink) and explore 5 live embedded docs playgrounds.",
+        title: "Examples — Native View Engine",
+        description: "Run standalone example applications or try individual components and subsystems inline.",
     },
     CustomRouteMeta {
         route: "/examples/studio",
-        title: "Aether Workspace + NV Studio — Native View Engine",
-        description: "Multi-pane workspace, 100k Fenwick VirtualList, X-Ray inspector, and NvCrdtDelta CRDTs in WASM.",
+        title: "Workspace — Native View Engine",
+        description: "Multi-pane issue tracker, docs workbench, virtualized list, and offline sync example application.",
     },
     CustomRouteMeta {
         route: "/examples/kitchen-sink",
-        title: "NV Kitchen Sink Gallery — Native View Engine",
-        description: "Interactive showcase of every nativeview-ui component, theme/density/i18n switching, Canvas draw lists, and ErrorBoundary recovery.",
+        title: "Component gallery — Native View Engine",
+        description: "Interactive showcase of UI components with theme, density, locale, overlays, vector canvas, and error recovery.",
     },
     CustomRouteMeta {
         route: "/download",
         title: "Download Native View Companion — Native View Engine",
-        description: "Install the Native View Companion Shell for macOS, iOS, Android, Windows, and Linux to open nativeview.org URLs and pair with cargo nv dev --companion.",
+        description: "Install the Native View Companion app for macOS, iOS, Android, Windows, and Linux to open nativeview.org URLs and pair with cargo nv dev --companion.",
     },
 ];
 
@@ -118,17 +121,32 @@ pub fn custom_route_meta(route: &str) -> Option<&'static CustomRouteMeta> {
     CUSTOM_ROUTES.iter().find(|r| r.route == norm)
 }
 
-fn inflate_doc_entry(offset: u32, comp_len: u32, raw_len: u32) -> String {
+/// Decompresses the `(offset, compressed length, raw length)` entry of an embedded `blob`.
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+fn inflate_entry(blob: &[u8], (offset, comp_len, raw_len): (u32, u32, u32)) -> Option<Vec<u8>> {
     let start = offset as usize;
-    let end = start + comp_len as usize;
+    let comp = blob.get(start..start + comp_len as usize)?;
     let mut out = Vec::with_capacity(raw_len as usize);
-    let mut decoder = flate2::read::DeflateDecoder::new(&EMBEDDED_DOCS_BLOB_DEFLATE[start..end]);
-    decoder
-        .read_to_end(&mut out)
-        .expect("decompress embedded doc entry");
-    String::from_utf8(out).expect("embedded doc entry is valid UTF-8")
+    flate2::read::DeflateDecoder::new(comp).read_to_end(&mut out).ok()?;
+    Some(out)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn inflate_doc_entry(offset: u32, comp_len: u32, raw_len: u32) -> String {
+    let raw = inflate_entry(EMBEDDED_DOCS_BLOB_DEFLATE, (offset, comp_len, raw_len))
+        .expect("decompress embedded doc entry");
+    String::from_utf8(raw).expect("embedded doc entry is valid UTF-8")
+}
+
+/// The pre-compiled page `build.rs` embedded at index `asset_path`.
+#[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+fn embedded_page(asset_path: &str) -> Option<CompiledPage> {
+    const BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_pages.generated.deflate"));
+    let &entry = EMBEDDED_PAGES_INDEX.get(asset_path.parse::<usize>().ok()?)?;
+    CompiledPage::decode(&inflate_entry(BLOB, entry)?).ok()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn embedded_doc_cache() -> &'static [OnceLock<String>] {
     static CACHE: OnceLock<Box<[OnceLock<String>]>> = OnceLock::new();
     CACHE.get_or_init(|| {
@@ -141,6 +159,7 @@ fn embedded_doc_cache() -> &'static [OnceLock<String>] {
 
 /// Returns the decompressed content of a single embedded docs file by virtual path, inflating and
 /// caching only that file on first access.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn embedded_doc(virtual_path: &str) -> Option<&'static str> {
     let idx = EMBEDDED_DOCS_INDEX
         .binary_search_by_key(&virtual_path, |&(p, _, _, _)| p)
@@ -152,6 +171,7 @@ pub fn embedded_doc(virtual_path: &str) -> Option<&'static str> {
 
 /// Iterates over every embedded `(virtual_path, content)` pair, decompressing and caching each
 /// file on demand.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn embedded_docs_files() -> impl Iterator<Item = (&'static str, &'static str)> {
     let cache = embedded_doc_cache();
     EMBEDDED_DOCS_INDEX
@@ -167,7 +187,8 @@ pub fn embedded_docs_files() -> impl Iterator<Item = (&'static str, &'static str
 
 /// Build an in-memory [`SiteSource`] from all build-time embedded `docs/content/` files.
 ///
-/// Performs zero runtime filesystem I/O, working identically on WASM, iOS, Android, and desktop.
+/// Performs zero runtime filesystem I/O, working identically on iOS, Android, and desktop.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn embedded_site_source() -> SiteSource {
     let mut source = SiteSource::new();
     for (rel_path, content) in embedded_docs_files() {
@@ -176,23 +197,44 @@ pub fn embedded_site_source() -> SiteSource {
     source
 }
 
+/// Builds a remote-page [`CompiledSite`] from a decoded SSG `pages/manifest.nv-nav` and optional
+/// preloaded initial [`CompiledPage`]s for zero-mismatch browser hydration.
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+pub fn remote_compiled_site(
+    manifest: NavManifest,
+    initial_pages: Vec<CompiledPage>,
+) -> Arc<CompiledSite> {
+    Arc::new(CompiledSite::with_remote_pages(
+        manifest,
+        initial_pages,
+        SearchIndex::default(),
+    ))
+}
+
 /// Returns the cached, pre-compiled [`CompiledSite`] for the official `docs/content/` tree.
 ///
-/// On `wasm32`, builds navigation from lightweight build-time frontmatter headers with zero
-/// startup decompression and inflates each individual page on demand when visited.
+/// A WASM guest of a native host decodes embedded pre-compiled pages as they are opened. A browser
+/// gets an empty remote-page shell (`hydrate_docs_app` constructs the hydrated site via
+/// `remote_compiled_site` from preloaded `pages/manifest.nv-nav` + `pages/*.nv-page`).
 pub fn embedded_compiled_site() -> Arc<CompiledSite> {
     static SITE: OnceLock<Arc<CompiledSite>> = OnceLock::new();
     Arc::clone(SITE.get_or_init(|| {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "web")))]
         {
-            let mut meta_source = SiteSource::new();
-            for &(rel_path, header) in EMBEDDED_DOCS_HEADERS {
-                meta_source.insert(rel_path, header);
-            }
-            Arc::new(CompiledSite::compile_lazy_with_loader(
-                &meta_source,
+            const NAV: &[u8] =
+                include_bytes!(concat!(env!("OUT_DIR"), "/embedded_pages.generated.nv-nav"));
+            Arc::new(CompiledSite::with_page_loader(
+                NavManifest::decode(NAV).unwrap_or_default(),
+                embedded_page,
+                SearchIndex::decode(EMBEDDED_SEARCH_INDEX_BYTES).unwrap_or_default(),
+            ))
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        {
+            Arc::new(CompiledSite::with_remote_pages(
+                NavManifest::default(),
+                Vec::new(),
                 SearchIndex::default(),
-                |rel_path| embedded_doc(rel_path).unwrap_or_default().to_owned(),
             ))
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -223,7 +265,7 @@ pub fn nv_docs_site_config(base_path: &str) -> DocsSiteConfig {
 pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> DocsSiteConfig {
     DocsSiteConfig::new("Native View Engine")
         .with_tagline(
-            "Binary Rust UI runtime across Native, Skia, and Web SSR/WASM",
+            "Cross-platform Rust UI across native hosts, Skia, and Web",
         )
         .with_brand_mark("NV")
         .with_github_repo(GITHUB_REPO_URL)

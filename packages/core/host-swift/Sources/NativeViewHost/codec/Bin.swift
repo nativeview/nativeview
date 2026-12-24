@@ -25,6 +25,8 @@ public enum BinError: Error, Equatable, Sendable {
     case trailingBytes(Int)
     /// `BinWriter.end` got a mark that is not an open container in this buffer (e.g. after `clear()`).
     case invalidMark
+    /// A dynamic Swift value of this type has no `NvBinValue` form (`BinWriter.writeAny`).
+    case unsupportedType(String)
 }
 
 extension BinError {
@@ -169,6 +171,21 @@ public struct BinReader: Sendable {
         return bytes[start..<position]
     }
 
+    /// A reader at the value of `key` when the next value is a map holding it (`nil` for a missing
+    /// key and for any other value). Consumes nothing and allocates nothing; the first entry wins.
+    public func field(_ key: String) throws(BinError) -> BinReader? {
+        guard try peekTag() == .map else { return nil }
+        var r = self
+        let (count, end) = try r.openContainer(.map, minEntryBytes: 5)
+        r.limit = end  // neither the search nor the reader returned leaves the map
+        for _ in 0..<count {
+            let at = try r.checkUtf8(try r.length())
+            if key.utf8.elementsEqual(bytes[at..<r.position]) { return r }
+            try r.skipValue()
+        }
+        return nil
+    }
+
     /// Fully validates and consumes the next value (Rust `BinValueView::parse` rules) without
     /// decoding or copying anything.
     public mutating func checkValue() throws(BinError) { try checkValue(depth: 0) }
@@ -213,7 +230,8 @@ public struct BinReader: Sendable {
     /// Validates a UTF-8 run of `length()` bytes in place.
     private mutating func checkUtf8Run() throws(BinError) { _ = try checkUtf8(try length()) }
 
-    private mutating func checkValue(depth: Int) throws(BinError) {
+    /// `checkValue()` for a value nested in `depth` containers.
+    mutating func checkValue(depth: Int) throws(BinError) {
         switch try peekTag() {
         case .null, .i64, .f64: try skipValue()
         case .bool: _ = try readBool()

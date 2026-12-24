@@ -90,6 +90,7 @@ final class TextRun {
     required this.fontStyle,
     required this.textDecoration,
     required this.runFlags,
+    this.textDecorationStyle = 0,
     this.fontVariations = 0,
     this.fontVarOff = 0,
     this.fontVarLen = 0,
@@ -97,9 +98,10 @@ final class TextRun {
     this.fontFeatOff = 0,
     this.fontFeatLen = 0,
     this.baselineShift = 0,
+    this.fontFamily = 0,
   });
 
-  /// Decodes the 17-word `NvTextRun` at word [b] of [w] ([f] aliases the same words as `f32`).
+  /// Decodes the 18-word `NvTextRun` at word [b] of [w] ([f] aliases the same words as `f32`).
   factory TextRun.decode(Uint32List w, Float32List f, int b) {
     final w10 = w[b + 10];
     final w11 = w[b + 11];
@@ -121,6 +123,7 @@ final class TextRun {
       fontStyle: (w10 >>> 24) & 0xFF,
       textDecoration: w11 & 0xFF,
       runFlags: (w11 >>> 8) & 0xFF,
+      textDecorationStyle: (w11 >>> 16) & 0xFF,
       fontVariations: w[b + 12],
       fontVarOff: w13 & 0xFFFF,
       fontVarLen: w13 >>> 16,
@@ -128,6 +131,7 @@ final class TextRun {
       fontFeatOff: w15 & 0xFFFF,
       fontFeatLen: w15 >>> 16,
       baselineShift: f[b + 16],
+      fontFamily: w[b + 17],
     );
   }
 
@@ -146,6 +150,7 @@ final class TextRun {
   final int fontStyle;
   final int textDecoration;
   final int runFlags;
+  final int textDecorationStyle;
   final int fontVariations;
 
   /// Start index of this run's axes in a measured paragraph's `fontSettings`.
@@ -165,4 +170,7 @@ final class TextRun {
 
   /// Core-resolved superscript / subscript baseline shift in logical points (positive raises).
   final double baselineShift;
+
+  /// `nv.res.text` resource id for `Typography::font_family` (`0` = host default).
+  final int fontFamily;
 }

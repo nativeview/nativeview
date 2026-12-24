@@ -10,11 +10,11 @@ use nativeview_tables::tables::{
 
 use crate::mask::{S_BG, S_BORDER_COLOR, S_OUTLINE_COLOR, S_TEXT_COLOR};
 use crate::mask::overrides::{
-    StyleOverrideMask, OVERRIDE_CAPTURE_MODE, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR,
-    OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR,
-    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_HIT_OUTSET, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
+    StyleOverrideMask, OVERRIDE_CAPTURE_MODE, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
+    OVERRIDE_HIT_OUTSET, OVERRIDE_IS_GROUP, OVERRIDE_IS_PEER, OVERRIDE_OVERFLOW_ANCHOR,
+    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS,
     OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS,
-    OVERRIDE_STATE_RULES, OVERRIDE_TOUCH_ACTION,
+    OVERRIDE_SELECTOR_META, OVERRIDE_STYLE_RULES, OVERRIDE_TOUCH_ACTION,
 };
 use crate::apply::extras::write_hit_outset;
 use crate::TypedStyle;
@@ -29,6 +29,9 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        if !nativeview_tables::usage::token_palette_used() {
+            return;
+        }
         let Some(mut cur) = tx.store().semantic_color_bindings(node) else {
             return;
         };
@@ -79,6 +82,9 @@ impl TypedStyle {
         node: NodeId,
         ov_extra: u64,
     ) {
+        if !nativeview_tables::usage::scroll_used() {
+            return;
+        }
         let Some(ref extra) = self.extra else {
             return;
         };
@@ -110,7 +116,7 @@ impl TypedStyle {
         let drop_spb = allow_sp && extra.scroll_padding_bottom.is_some() && next_ex.is_none_or(|n| n.scroll_padding_bottom.is_none());
         let drop_spl = allow_sp && extra.scroll_padding_left.is_some() && next_ex.is_none_or(|n| n.scroll_padding_left.is_none());
         if drop_ox || drop_oy || drop_oa || drop_fe || drop_sa || drop_ss || drop_spt || drop_spr || drop_spb || drop_spl {
-            let mut sc = tx.edit::<Scroll>(node);
+            let mut sc = tx.edit_unmarked::<Scroll>(node);
             if drop_ox { sc = sc.overscroll_behavior_x(OverscrollBehavior::Auto); }
             if drop_oy { sc = sc.overscroll_behavior_y(OverscrollBehavior::Auto); }
             if drop_oa { sc = sc.overflow_anchor(OverflowAnchor::Auto); }
@@ -172,10 +178,10 @@ impl TypedStyle {
         let drop_group = (ov_extra & OVERRIDE_IS_GROUP == 0)
             && ex.is_some_and(|e| e.is_group.is_some())
             && next_ex.is_none_or(|n| n.is_group.is_none());
-        let drop_state = (ov_extra & OVERRIDE_STATE_RULES == 0)
-            && !self.state_rules().is_empty()
-            && next.is_none_or(|n| n.state_rules().is_empty());
-        if !(drop_cursor || drop_cap || drop_ta || drop_ho || drop_pe || drop_group || drop_state) {
+        let drop_peer = (ov_extra & OVERRIDE_IS_PEER == 0)
+            && ex.is_some_and(|e| e.is_peer.is_some())
+            && next_ex.is_none_or(|n| n.is_peer.is_none());
+        if !(drop_cursor || drop_cap || drop_ta || drop_ho || drop_pe || drop_group || drop_peer) {
             return;
         }
         let mut inter = tx.edit::<Interaction>(node);
@@ -185,7 +191,7 @@ impl TypedStyle {
         if drop_ho { inter = write_hit_outset(inter, HitOutset::ZERO); }
         if drop_pe { inter = inter.pointer_events(None); }
         if drop_group { inter = inter.is_group(false); }
-        if drop_state { inter = inter.state_rules(None); }
+        if drop_peer { inter = inter.is_peer(false); }
         let _ = inter;
     }
 
@@ -208,23 +214,46 @@ impl TypedStyle {
         let drop_show = extra.show_on.is_some()
             && next_ex.is_none_or(|n| n.show_on.is_none())
             && overrides.is_none_or(|o| !o.has_show_on());
-        let drop_rules = (ov_extra & OVERRIDE_RESPONSIVE == 0)
-            && !self.responsive_rules().is_empty()
-            && next.is_none_or(|n| n.responsive_rules().is_empty());
+        let drop_rules = (ov_extra & OVERRIDE_STYLE_RULES == 0)
+            && !self.style_rules().is_empty()
+            && next.is_none_or(|n| n.style_rules().is_empty());
         let drop_cname = extra.container_name.is_some()
             && next_ex.is_none_or(|n| n.container_name.is_none());
-        let drop_crules = (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
-            && !self.container_rules().is_empty()
-            && next.is_none_or(|n| n.container_rules().is_empty());
-        if drop_show || drop_rules || drop_cname || drop_crules {
+        let drop_meta_full = (ov_extra & OVERRIDE_SELECTOR_META == 0)
+            && extra.selector_meta.is_some()
+            && next_ex.is_none_or(|n| n.selector_meta.is_none());
+        if drop_show || drop_rules || drop_cname || drop_meta_full {
             let mut row = tx.edit::<Responsive>(node);
             if drop_show { row = row.show_on_widths(0).show_on_env(0); }
-            if drop_rules { row = row.rules(None); }
+            if drop_rules { row = row.style_rules(None); }
             if drop_cname { row = row.container_name(""); }
-            if drop_crules { row = row.container_rules(None); }
+            if drop_meta_full { row = row.selector_meta(None); }
             let _ = row;
         }
-        if let Some(ref a) = extra.anchor {
+        if nativeview_tables::usage::selector_meta_used()
+            && !drop_meta_full
+            && (ov_extra & OVERRIDE_SELECTOR_META) != OVERRIDE_SELECTOR_META
+            && let Some(prev_meta) = extra.selector_meta.as_deref()
+        {
+            let next_meta = next_ex.and_then(|n| n.selector_meta.as_deref());
+            let clear_group = (ov_extra & crate::OVERRIDE_GROUP_NAME == 0)
+                && prev_meta.group_name.is_some()
+                && next_meta.is_none_or(|n| n.group_name.is_none());
+            let clear_peer = (ov_extra & crate::OVERRIDE_PEER_NAME == 0)
+                && prev_meta.peer_name.is_some()
+                && next_meta.is_none_or(|n| n.peer_name.is_none());
+            let clear_attrs = (ov_extra & crate::OVERRIDE_DATA_ATTRS == 0)
+                && !prev_meta.data_attrs.is_empty()
+                && next_meta.is_none_or(|n| n.data_attrs.is_empty());
+            if clear_group || clear_peer || clear_attrs {
+                let mut cur = crate::apply::read_node_selectors(tx, node);
+                if clear_group { cur.group_name = None; }
+                if clear_peer { cur.peer_name = None; }
+                if clear_attrs { cur.data_attrs.clear(); }
+                tx.set_resource(node, Responsive::SELECTOR_META, (!cur.is_empty()).then_some(&cur));
+            }
+        }
+        if nativeview_tables::usage::anchor_used() && let Some(ref a) = extra.anchor {
             let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;
             let allow_pos = (ov_extra & crate::OVERRIDE_ANCHOR_POS) == 0;
             if allow_decl || allow_pos {
@@ -243,42 +272,40 @@ impl TypedStyle {
                         .try_row::<Responsive>(node)
                         .map_or(AnchorFlags::EMPTY, |r| r.anchor_flags())
                 });
-                let mut row = tx.edit::<Responsive>(node);
                 if allow_decl
                     && a.anchor_name.is_some()
                     && next_a.is_none_or(|n| n.anchor_name.is_none())
                 {
-                    row = row.anchor_name("");
+                    tx.set_str(node, Responsive::ANCHOR_NAME, "");
                 }
                 if allow_pos {
                     if a.anchor_target.is_some()
                         && next_a.is_none_or(|n| n.anchor_target.is_none())
                     {
-                        row = row.anchor_target("");
+                        tx.set_str(node, Responsive::ANCHOR_TARGET, "");
                     }
                     if a.anchor_offset_px.is_some()
                         && next_a.is_none_or(|n| n.anchor_offset_px.is_none())
                     {
-                        row = row.anchor_offset_px(0.0);
+                        tx.set(node, Responsive::ANCHOR_OFFSET_PX, 0.0);
                     }
                     if a.anchor_placement.is_some()
                         && next_a.is_none_or(|n| n.anchor_placement.is_none())
                     {
-                        row = row.anchor_placement(AnchorPlacement::Inset);
+                        tx.set(node, Responsive::ANCHOR_PLACEMENT, AnchorPlacement::Inset);
                     }
                     if a.anchor_size_match.is_some()
                         && next_a.is_none_or(|n| n.anchor_size_match.is_none())
                     {
-                        row = row.anchor_size_match(AnchorSizeMatch::None);
+                        tx.set(node, Responsive::ANCHOR_SIZE_MATCH, AnchorSizeMatch::None);
                     }
                 }
                 if let Some(mut flags) = cur_flags {
                     if drop_scope { flags.set(AnchorFlags::SCOPE_ALL, false); }
                     if drop_flip { flags.set(AnchorFlags::FLIP, false); }
                     if drop_shift { flags.set(AnchorFlags::SHIFT, false); }
-                    row = row.anchor_flags(flags);
+                    tx.set(node, Responsive::ANCHOR_FLAGS, flags);
                 }
-                let _ = row;
             }
         }
     }

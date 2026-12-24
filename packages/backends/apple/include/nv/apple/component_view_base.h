@@ -22,7 +22,21 @@ typedef UIView NvAppleBasePlatformView;
 #define NV_APPLE_COMPONENT_BASE_CLASS UIView
 #endif
 
+#define NV_DETAIL_USE_CLANG_CNVABI_MODULE 0
+#if defined(__clang__)
+#if defined(__has_feature) && defined(__has_include)
+#if __has_feature(modules) && !__has_include(<nv/generated/nv_runtime_abi.generated.h>)
+#undef NV_DETAIL_USE_CLANG_CNVABI_MODULE
+#define NV_DETAIL_USE_CLANG_CNVABI_MODULE 1
+#endif
+#endif
+#endif
+#if NV_DETAIL_USE_CLANG_CNVABI_MODULE
+#pragma clang module import CNvAbi
+#else
 #include <nv/generated/nv_runtime_abi.generated.h>
+#endif
+#undef NV_DETAIL_USE_CLANG_CNVABI_MODULE
 
 #if defined(__cplusplus) && __has_include(<nv/apple/scene_reconciler.h>)
 #import <nv/apple/scene_reconciler.h>
@@ -151,7 +165,7 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 - (uint32_t)nvInitialSurfaceId;
 - (CGSize)nvDefaultSurfaceSize;
 - (CGFloat)nvCurrentDisplayScale;
-- (void)propagateBoundsToNvHost;
+- (BOOL)propagateBoundsToNvHost;
 /// Codegen-generated subclasses return their statically linked `nv_get_interface` (or `NULL`).
 - (nullable NvGetInterfaceFn)defaultNvGetInterface;
 /// Codegen-generated subclasses forward events into typed Fabric emitters; default: `onNvEvent`.

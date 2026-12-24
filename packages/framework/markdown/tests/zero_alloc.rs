@@ -7,10 +7,10 @@ use std::hint::black_box;
 
 use nativeview_markdown::{
     TextSelection, active_markdown_formats, apply_smart_enter, highlight_markdown_spans,
-    locate_insertion,
 };
 use nativeview_test_support::count_allocs;
 use nativeview_ui::Theme;
+use nativeview_ui::text_editing::locate_insertion;
 
 nativeview_test_support::install_counting_allocator!();
 

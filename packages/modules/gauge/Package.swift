@@ -6,11 +6,11 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewGaugeApple", targets: ["NativeViewGaugeApple"]),
-        .library(name: "NativeViewGaugeSwiftUI", targets: ["NativeViewGaugeSwiftUI"]),
+        .library(name: "NativeViewGaugeWatchOS", targets: ["NativeViewGaugeWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -22,13 +22,13 @@ let package = Package(
             path: "apple/Sources/NativeViewGaugeApple"
         ),
         .target(
-            name: "NativeViewGaugeSwiftUI",
+            name: "NativeViewGaugeWatchOS",
             dependencies: [
                 "NativeViewGaugeApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewGaugeSwiftUI"
+            path: "watchos/Sources/NativeViewGaugeWatchOS"
         ),
         .testTarget(
             name: "NativeViewGaugeAppleTests",
@@ -40,16 +40,16 @@ let package = Package(
             path: "apple/Tests/NativeViewGaugeAppleTests"
         ),
         .testTarget(
-            name: "NativeViewGaugeSwiftUITests",
+            name: "NativeViewGaugeWatchOSTests",
             dependencies: [
-                "NativeViewGaugeSwiftUI",
+                "NativeViewGaugeWatchOS",
                 "NativeViewGaugeApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NativeViewGaugeSwiftUITests"
+            path: "watchos/Tests/NativeViewGaugeWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

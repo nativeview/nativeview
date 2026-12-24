@@ -2,6 +2,9 @@
 
 pub(crate) mod color_expr;
 mod parser;
+mod property;
+mod property_value;
+mod relative_color;
 mod scanner;
 pub(crate) mod value;
 
@@ -9,6 +12,7 @@ use crate::error::CssParseError;
 use crate::span::ByteSpan;
 
 pub use color_expr::parse_color_expr;
+pub use nativeview_abi::{CssPropertySyntax, Polarity};
 pub use parser::parse_css_theme;
 
 /// Maximum nesting depth for CSS rule blocks, `var()`, `light-dark()`, and `color-mix()`.
@@ -21,9 +25,28 @@ pub struct CssThemeSheet {
     pub imports: Vec<String>,
     /// `@custom-variant <name> (...);` declarations encountered in the stylesheet.
     pub custom_variants: Vec<CustomVariantDecl>,
-    /// Top-level theme rules (`@theme`, `:root`, `.dark`, `[data-theme="..."]`, `@layer theme`,
-    /// `@variant ...`).
+    /// `@property --name { syntax; inherits; initial-value; }` typed custom-property rules.
+    pub properties: Vec<CssPropertyRule>,
+    /// Top-level theme rules (`@theme`, `:root`, `.dark`, `[data-theme="..."]`,
+    /// `[data-skin="..."]`, `[data-polarity="..."]`, `@layer theme`, `@variant ...`).
     pub rules: Vec<ThemeRule>,
+}
+
+/// Parsed CSS `@property --name { syntax: "..."; inherits: true|false; initial-value: ...; }` rule.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CssPropertyRule {
+    /// Custom property name including the leading `--`.
+    pub name: String,
+    /// Validated syntax descriptor.
+    pub syntax: CssPropertySyntax,
+    /// Whether the property inherits down the tree (`inherits: true|false`).
+    pub inherits: bool,
+    /// Parsed initial value (always `Some` when `syntax != CssPropertySyntax::Universal`).
+    pub initial_value: Option<CssValue>,
+    /// Raw trimmed `initial-value` text for CSS emission and runtime inspection.
+    pub initial_raw: Option<String>,
+    /// Byte span covering the `@property` rule.
+    pub span: ByteSpan,
 }
 
 /// A `@custom-variant <name> <selector>;` directive (common in Tailwind CSS v4 / shadcn themes).
@@ -66,6 +89,16 @@ pub enum ThemeScope {
     DarkClass,
     /// `[data-theme="<name>"] { ... }` (or `:root[data-theme="<name>"]`).
     DataTheme(String),
+    /// Multi-axis skin/polarity selector (e.g. `[data-skin="editorial"]`,
+    /// `[data-skin="editorial"].dark`, `[data-skin="editorial"][data-polarity="high-contrast-dark"]`,
+    /// `[data-polarity="high-contrast-light"]`).
+    Axis {
+        /// Optional skin identifier from `[data-skin="..."]` (or `[data-theme="..."]` when combined
+        /// with a polarity selector).
+        skin: Option<String>,
+        /// Optional explicit polarity axis value.
+        polarity: Option<Polarity>,
+    },
     /// `@layer theme { ... }`.
     LayerTheme,
     /// `@variant <name> { ... }` (for example `light`, `dark`, or a custom theme name).
@@ -216,6 +249,31 @@ pub struct ColorMixStop {
     pub percent: Option<f32>,
 }
 
+/// Channel keyword inside CSS Color 5 Relative Color Syntax `oklch(from ...)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OklchChannel {
+    /// Origin perceptual lightness `l` (`0.0..=1.0`).
+    L,
+    /// Origin chroma `c` (`>= 0.0`).
+    C,
+    /// Origin hue `h` in degrees (`0.0..360.0`).
+    H,
+    /// Origin alpha `alpha` (`0.0..=1.0`).
+    Alpha,
+}
+
+/// Expression for one output channel in CSS `oklch(from <origin> <l> <c> <h> [/ <alpha>])`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RelativeChannelExpr {
+    /// Direct reference to an origin channel (`l`, `c`, `h`, or `alpha`).
+    Channel(OklchChannel),
+    /// Constant normalized value (`l`: `0..1`, `c`: `>= 0`, `h`: degrees, `alpha`: `0..1`).
+    Literal(f32),
+    /// Validated CSS math expression (`calc(...)`, `min(...)`, `max(...)`, `clamp(...)`) over
+    /// origin channels `l`, `c`, `h`, `alpha`.
+    Calc(String),
+}
+
 /// Structured CSS color expression.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CssColorExpr {
@@ -256,6 +314,19 @@ pub enum CssColorExpr {
         h: f32,
         /// Optional alpha (`0.0..=1.0`).
         alpha: Option<f32>,
+    },
+    /// `oklch(from <origin> <l> <c> <h> [/ <alpha>])` CSS Color 5 relative color expression.
+    RelativeOklch {
+        /// Origin color converted to OKLCH `(l, c, h)` + `alpha`.
+        origin: Box<CssColorExpr>,
+        /// Lightness channel expression (`0.0..=1.0`).
+        l: RelativeChannelExpr,
+        /// Chroma channel expression (`>= 0.0`).
+        c: RelativeChannelExpr,
+        /// Hue angle expression in degrees.
+        h: RelativeChannelExpr,
+        /// Optional alpha expression (`0.0..=1.0`); `None` preserves origin `alpha`.
+        alpha: Option<RelativeChannelExpr>,
     },
     /// `oklab(L a b [/ alpha])` with `L` normalized to `0.0..=1.0` and optional alpha in `0.0..=1.0`.
     Oklab {
@@ -343,6 +414,10 @@ pub enum LengthUnit {
     Dvw,
     /// `dvh` dynamic viewport height percentage.
     Dvh,
+    /// `vmin` minimum viewport axis percentage.
+    Vmin,
+    /// `vmax` maximum viewport axis percentage.
+    Vmax,
     /// `cqw` container query width percentage.
     Cqw,
     /// `cqh` container query height percentage.

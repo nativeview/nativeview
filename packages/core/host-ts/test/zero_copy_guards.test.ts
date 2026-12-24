@@ -212,9 +212,11 @@ test('zero-copy guard (#25): WireWriter.putStr and WireReader.readBytes perform 
     for (let i = 0; i < 128; i += 1) {
       writer.clear();
       for (const s of strs) writer.putStr(s);
+      for (const s of strs) writer.putBytes(s);
       writer.putBytes(payload);
       const view = writer.asView();
       const reader = new WireReader(view);
+      for (const s of strs) assert.equal(reader.readStr(), s);
       for (const s of strs) assert.equal(reader.readStr(), s);
       const readBack = reader.readBytes();
       assert.equal(readBack.buffer, view.buffer, 'WireReader.readBytes must return a zero-copy subarray');
@@ -226,8 +228,10 @@ test('zero-copy guard (#25): WireWriter.putStr and WireReader.readBytes perform 
     assert.ok(decodedOpt !== null);
     assert.equal(decodedOpt.buffer, optBuf.buffer, 'decodeOptRawBytes must return a zero-copy subarray');
     assert.equal(encodeOptRawStr(null), encodeOptRawBytes(null), 'null opt payloads share static singleton');
+    const optStrBytes = encodeOptRawBytes('account:alice');
+    assert.equal(optStrBytes[0], 1);
   });
-  assert.equal(counts.textEncode, 0, 'WireWriter.putStr must never call TextEncoder.encode');
+  assert.equal(counts.textEncode, 0, 'WireWriter.putStr/putBytes/encodeOptRawBytes must never call TextEncoder.encode');
   assert.equal(counts.abSlice, 0, 'WireWriter/WireReader steady state must never call ArrayBuffer.slice');
   assert.equal(counts.u8Slice, 0, 'WireWriter/WireReader steady state must never call Uint8Array.slice');
 });

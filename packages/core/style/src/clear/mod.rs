@@ -6,29 +6,31 @@ mod extras;
 use nativeview_abi::FlexDirection;
 use nativeview_store::{GridLine, Length, NodeId, Rgba, Transaction};
 use nativeview_tables::tables::{
-    AlignItems, AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction, Display,
-    FlexWrap, GridItem, GridLayout, JustifyContent, Layout, Overflow, Position, Transform,
-    Typography, Visual,
+    AlignItems, AlignSelf, BorderStyle, ColorSchemeHint, ContainerType, CornerCurve,
+    CornerShapeKind, Direction, Display, FlexWrap, GridItem, GridLayout, JustifyContent, Layout,
+    Overflow, Position, Transform, Typography, Visual,
 };
 
 use crate::mask::{
-    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
+    E_ASPECT_RATIO, E_CALC_EXPRS, E_COL_GAP, E_COL_GAP_CALC, E_CONTAINER_TYPE, E_DIRECTION,
+    E_DISPLAY, E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM,
     E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
     E_MAR_INLINE_ANY, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END,
-    E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF,
+    E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, E_ROW_GAP_CALC, L_ALIGN_ITEMS, L_ALIGN_SELF,
     L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT,
     L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM,
     L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
-    S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNER_CURVE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR,
-    S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
+    S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE,
+    S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_STYLE,
+    S_OUTLINE_WIDTH, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::mask::overrides::{
-    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS,
-    OVERRIDE_CLIP_PATH, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE,
-    OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
-    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_SCROLL_SNAP_ALIGN,
-    OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_TEXT_ALIGN,
+    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS,
+    OVERRIDE_BOX_SHADOWS, OVERRIDE_CLIP_PATH, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
+    OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING,
+    OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y,
+    OVERRIDE_SCROLL_SNAP_ALIGN, OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_TEXT_ALIGN,
     OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
 };
 use crate::TypedStyle;
@@ -85,17 +87,17 @@ impl TypedStyle {
                     || e.touch_action.is_some()
                     || e.hit_outset.is_some()
                     || e.is_group.is_some()
-                    || e.state_rules.as_ref().is_some_and(|r| !r.is_empty())
+                    || e.is_peer.is_some()
             })
         {
             self.clear_interaction_diff(next, tx, node, ov_extra);
         }
         if ex.is_some_and(|e| {
             e.show_on.is_some()
-                || e.responsive.as_ref().is_some_and(|r| !r.is_empty())
+                || e.style_rules.as_ref().is_some_and(|r| !r.is_empty())
+                || e.selector_meta.is_some()
                 || e.container_name.is_some()
                 || e.anchor.is_some()
-                || e.container_rules.as_ref().is_some_and(|r| !r.is_empty())
         }) {
             self.clear_responsive_diff(next, tx, node, overrides, ov_extra);
         }
@@ -121,6 +123,11 @@ impl TypedStyle {
                 let mut gl = tx.edit::<GridLayout>(node);
                 if dropped_em & E_GRID_COLS != 0 { gl = gl.template_columns(None); }
                 if dropped_em & E_GRID_ROWS != 0 { gl = gl.template_rows(None); }
+                if dropped_em & E_GRID_AUTO_COLS != 0 { gl = gl.auto_columns(None); }
+                if dropped_em & E_GRID_AUTO_ROWS != 0 { gl = gl.auto_rows(None); }
+                if dropped_em & E_GRID_AUTO_FLOW != 0 {
+                    gl = gl.auto_flow(nativeview_tables::tables::GridAutoFlow::Row);
+                }
                 let _ = gl;
             }
         }
@@ -188,8 +195,8 @@ impl TypedStyle {
         if dropped & L_FLEX_GROW != 0 { row = row.flex_grow(0.0); }
         if dropped & L_FLEX_SHRINK != 0 { row = row.flex_shrink(1.0); }
         if dropped & L_GAP != 0 {
-            if keep_em & E_ROW_GAP == 0 { row = row.row_gap(Length::ZERO); }
-            if keep_em & E_COL_GAP == 0 { row = row.column_gap(Length::ZERO); }
+            if keep_em & (E_ROW_GAP | E_ROW_GAP_CALC) == 0 { row = row.row_gap(Length::AUTO); }
+            if keep_em & (E_COL_GAP | E_COL_GAP_CALC) == 0 { row = row.column_gap(Length::AUTO); }
         }
         if dropped & L_PAD_TOP != 0 { row = row.padding_top(Length::ZERO); }
         if dropped & L_PAD_RIGHT != 0 && keep_em & E_PAD_INLINE_END == 0 {
@@ -233,17 +240,26 @@ impl TypedStyle {
             row = row.margin_right(Length::ZERO);
         }
         if drop_mar_logical { row = row.margin_inline_logical(false); }
-        if dropped_ext & E_COL_GAP != 0 && keep_lm & L_GAP == 0 {
-            row = row.column_gap(Length::ZERO);
+        if dropped_ext & (E_COL_GAP | E_COL_GAP_CALC) != 0
+            && keep_lm & L_GAP == 0
+            && keep_em & (E_COL_GAP | E_COL_GAP_CALC) == 0
+        {
+            row = row.column_gap(Length::AUTO);
         }
-        if dropped_ext & E_ROW_GAP != 0 && keep_lm & L_GAP == 0 {
-            row = row.row_gap(Length::ZERO);
+        if dropped_ext & (E_ROW_GAP | E_ROW_GAP_CALC) != 0
+            && keep_lm & L_GAP == 0
+            && keep_em & (E_ROW_GAP | E_ROW_GAP_CALC) == 0
+        {
+            row = row.row_gap(Length::AUTO);
         }
         if dropped_ext & E_CONTAINER_TYPE != 0 {
             row = row.container_type(ContainerType::Normal);
         }
         if dropped_ext & E_PAD_PHYS_X != 0 {
             row = row.padding_phys_left(0.0).padding_phys_right(0.0);
+        }
+        if dropped_ext & E_CALC_EXPRS != 0 {
+            row = row.calc_exprs(None);
         }
         let _ = row;
     }
@@ -287,6 +303,9 @@ impl TypedStyle {
         let drop_border_shape = (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
             && ex.is_some_and(|e| e.border_shape.is_some())
             && next_ex.is_none_or(|n| n.border_shape.is_none());
+        let drop_box_borders = (ov_extra & OVERRIDE_BOX_BORDERS == 0)
+            && ex.is_some_and(|e| e.box_borders.is_some())
+            && next_ex.is_none_or(|n| n.box_borders.is_none());
         let drop_filter = ex.is_some_and(|e| e.filter.is_some())
             && next_ex.is_none_or(|n| n.filter.is_none());
         let drop_backdrop = ex.is_some_and(|e| e.backdrop_filter.is_some())
@@ -294,16 +313,25 @@ impl TypedStyle {
         let drop_vis = self.visibility.is_some() && next.is_none_or(|n| n.visibility.is_none());
         let drop_iso = ex.is_some_and(|e| e.isolation.is_some())
             && next_ex.is_none_or(|n| n.isolation.is_none());
+        let drop_blend = (ov_extra & crate::mask::OVERRIDE_MIX_BLEND_MODE == 0)
+            && ex.is_some_and(|e| e.mix_blend_mode.is_some())
+            && next_ex.is_none_or(|n| n.mix_blend_mode.is_none());
+        let drop_mask = (ov_extra & crate::mask::OVERRIDE_MASK_IMAGE == 0)
+            && ex.is_some_and(|e| e.mask_image.is_some())
+            && next_ex.is_none_or(|n| n.mask_image.is_none());
         if dropped == 0
             && dropped_ov == 0
             && !drop_shadows
             && !drop_fill
             && !drop_clip
             && !drop_border_shape
+            && !drop_box_borders
             && !drop_filter
             && !drop_backdrop
             && !drop_vis
             && !drop_iso
+            && !drop_blend
+            && !drop_mask
         {
             return;
         }
@@ -313,6 +341,10 @@ impl TypedStyle {
         if dropped & S_BORDER_WIDTH != 0 { vis = vis.border_width(0.0); }
         if dropped & S_BORDER_RADIUS != 0 { vis = vis.border_radius(0.0); }
         if dropped & S_CORNER_CURVE != 0 { vis = vis.corner_curve(CornerCurve::Circular); }
+        if dropped & S_CORNER_SHAPE != 0 { vis = vis.corner_shape(CornerShapeKind::Round); }
+        if dropped & S_BORDER_STYLE != 0 { vis = vis.border_style(BorderStyle::Solid); }
+        if dropped & S_OUTLINE_STYLE != 0 { vis = vis.outline_style(BorderStyle::Solid); }
+        if dropped & S_CORNERS_LOGICAL != 0 { vis = vis.corners_logical(false); }
         if dropped & S_COLOR_SCHEME != 0 { vis = vis.color_scheme(ColorSchemeHint::Auto); }
         if dropped & S_OUTLINE_COLOR != 0 { vis = vis.outline_color(Rgba::TRANSPARENT); }
         if dropped & S_OUTLINE_WIDTH != 0 { vis = vis.outline_width(0.0); }
@@ -325,10 +357,13 @@ impl TypedStyle {
         if drop_fill { vis = vis.background_fill(None); }
         if drop_clip { vis = vis.clip_path(None); }
         if drop_border_shape { vis = vis.border_shape(None); }
+        if drop_box_borders { vis = vis.box_borders(None); }
         if drop_filter { vis = vis.filter(None); }
         if drop_backdrop { vis = vis.backdrop_filter(None); }
         if drop_vis { vis = vis.visibility(nativeview_tables::tables::Visibility::Inherit); }
         if drop_iso { vis = vis.isolation(nativeview_tables::tables::Isolation::Auto); }
+        if drop_blend { vis = vis.mix_blend_mode(nativeview_tables::tables::BlendMode::Normal); }
+        if drop_mask { vis = vis.mask_image(None); }
         let _ = vis;
     }
 

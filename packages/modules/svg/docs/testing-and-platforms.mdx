@@ -6,13 +6,23 @@ order: 3
 
 # Testing & Platform Hosts
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming SVGs from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps render `nv.svg` nodes from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or SVG module leaves—see [Using from Other Languages](/modules/svg/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the Rust plugin registration and headless test snippets below.
+</Callout>
+
+</LangOnly>
+
 ## 1. Registering Host Plugins
 
 `nativeview-svg` itself is a pure-spec crate with zero backend dependencies. Each host shell registers its corresponding SVG leaf plugin once at startup:
 
 <Tabs>
   <Tab label="Skia Desktop">
-Register `SvgSkiaSystem` on `ShellSkiaBackend` inside your `DesktopHostBridge::configure_backend` implementation:
+Register `SvgSkiaSystem` on `ShellSkiaBackend` inside your `DesktopHostBridge::configure_backend` implementation.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_backend_skia_desktop::{DesktopHostBridge, ShellSkiaBackend};
@@ -22,10 +32,14 @@ use nativeview_svg_skia::SvgSkiaSystem;
 backend.register_table_system(SvgSkiaSystem);
 ```
 
+</LangOnly>
+
 `SvgSkiaSystem` records each `(content_hash, tint)` pair once into `SvgCache::global()` (default 512 entries / 4 MiB, automatically registered as a weak participant on `MemoryPressureHub::global()`).
   </Tab>
   <Tab label="Web">
-Register `SvgWebSystem` on `WebTableRegistry` when mounting your reactive app:
+Register `SvgWebSystem` on `WebTableRegistry` when mounting your reactive app.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 #[cfg(target_arch = "wasm32")]
@@ -39,6 +53,8 @@ fn mount_app(container_id: &str) -> Result<nativeview_backend_web_runtime::WebSu
     })
 }
 ```
+
+</LangOnly>
 
 `SvgWebSystem` caches serialized `<svg>` markup by `content_hash`, applies `Svg::tint` via the `--nv-svg-tint` CSS custom property without rewriting inner HTML, and scopes `<defs>` IDs per `NodeId`.
   </Tab>
@@ -84,7 +100,9 @@ The build macro accepts local UTF-8 files up to 8 MiB. Each path can use up to 6
 
 ## 3. Headless & Unit Testing
 
-You can test SVG authoring, flat-stream integrity, tint resolution, and inline HTML output in standard `cargo test` without a window, browser, or GPU. `SvgPicture::validate` verifies op counts, finite coordinates, valid paint flags, and the embedded XXH64 `content_hash`—rejecting truncated or tampered payloads before they can enter any host cache:
+You can test SVG authoring, flat-stream integrity, tint resolution, and inline HTML output in standard `cargo test` without a window, browser, or GPU. `SvgPicture::validate` verifies op counts, finite coordinates, valid paint flags, and the embedded XXH64 `content_hash`—rejecting truncated or tampered payloads before they can enter any host cache.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, Rgba, ValidatedWords};
@@ -124,5 +142,7 @@ fn main() {
     assert!(html.contains("fill=\"#0ea5e9\""));
 }
 ```
+
+</LangOnly>
 
 For pixel-level verification on CPU Skia, see `packages/modules/svg/skia/tests/golden.rs` and `packages/modules/svg/example/tests/skia_render.rs`.

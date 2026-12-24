@@ -102,6 +102,16 @@ public final class WireCodec {
         return out;
     }
 
+    /** Zero-copy identity for raw {@code byte[]} arguments in generated overloads. */
+    public static byte[] rawBytes(byte[] data) {
+        return data;
+    }
+
+    /** Strict UTF-8 of {@code s} ({@link #utf8BytesStrict}) for generated {@code String} overloads. */
+    public static byte[] rawBytes(CharSequence s) {
+        return utf8BytesStrict(s);
+    }
+
     /** Copies all remaining bytes of {@code buf} into a detached {@code byte[]} without mutating position. */
     public static byte[] copyRemaining(ByteBuffer buf) {
         if (buf == null) return EMPTY_BYTES;
@@ -259,7 +269,15 @@ public final class WireCodec {
         return out;
     }
 
+    /** Encodes an {@code OptRawBytes} payload from strict UTF-8 text. */
+    public static byte[] encodeOptRawBytes(String value) {
+        return encodeOptRawStr(value);
+    }
+
     public static final class Writer {
+        /** Strings up to this many UTF-16 units get worst-case room instead of a measuring pass. */
+        private static final int SINGLE_PASS_UNITS = 64 * 1024 / 3;
+
         private byte[] buf;
         private int len;
 
@@ -380,7 +398,22 @@ public final class WireCodec {
             putRaw(data, 0, data.length);
         }
 
+        /** Length-prefixed strict UTF-8 of {@code s}, encoded once into the backing array. */
+        public void putBytes(CharSequence s) {
+            putStr(s);
+        }
+
         public void putStr(CharSequence s) {
+            final int units = s.length();
+            if (units <= SINGLE_PASS_UNITS || (units <= DEFAULT_MAX_BYTES / 3 && 4 + units * 3 <= buf.length - len)) {
+                // Room for the worst case: encode in one pass, then fill in the length.
+                ensure(4 + units * 3);
+                final int start = len + 4;
+                final int end = Utf8.encode(s, buf, start);
+                WireCodec.putU32(buf, len, end - start);
+                len = end;
+                return;
+            }
             final int encodedLen = Utf8.encodedLength(s);
             if (encodedLen > DEFAULT_MAX_BYTES) {
                 throw new DirectException(ModStatus.CODEC.code, "string exceeds 16 MiB cap");

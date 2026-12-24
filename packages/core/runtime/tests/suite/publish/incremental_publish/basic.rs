@@ -14,10 +14,11 @@ use nativeview_store::{
     ChangeSet, Length, NodeStore, Rgba, RowPatch, SemanticColorBindings, SemanticColorSlot,
     TokenPaletteId,
 };
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     core_realization_order, Direction, Display, FlexDirection, Layout, Overflow, Responsive,
-    ResponsiveRules, Scroll, Transform, Typography, Visual,
+    Scroll, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_test_support::count_allocs;
@@ -164,10 +165,10 @@ fn scroll_containers_incremental_matches_exact_mutations_and_is_sorted() {
         let mut p = RowPatch::new();
         p.set(Visual::OVERFLOW_Y, Overflow::Scroll);
         tx.edit::<Responsive>(media_box)
-            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-                query: MediaQuery::max_width(500),
-                patch: p,
-            }])));
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::media(MediaQuery::max_width(500)),
+                p,
+            )])));
 
         tx.set_children(wrapper, &[sc_a, sc_b, plain, media_box]);
         tx.set_children(NodeId::ROOT, &[wrapper]);

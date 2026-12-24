@@ -10,7 +10,7 @@ use crate::targets::direct_model::{mod_c_fn_name, mod_schema_hash_const};
 use crate::writer::CodeWriter;
 
 use super::super::TsImports;
-use super::super::bin_emitter::{ts_param_ident, ts_type};
+use super::super::bin_emitter::{ts_param_ident, ts_param_type, ts_type};
 use super::codec::{emit_ts_wire_read, emit_ts_wire_write};
 
 /// Emits `<Pascal>Batch` command-buffer builder and private reply decoders.
@@ -94,7 +94,7 @@ pub(crate) fn emit_ts_batch_builder(
             .method
             .params
             .iter()
-            .map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_type(&p.ty, imports)))
+            .map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_param_type(&p.ty, imports)))
             .collect();
         writeln!(out);
         if bm.has_reply {

@@ -10,9 +10,10 @@ use nativeview_abi::{
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_context_menu::{
-    read_context_menu_deferred, read_context_menu_spec, ContextMenu as ContextMenuTable,
-    ContextMenuDeferred, ContextMenuEventBufExt, ContextMenuItem, ContextMenuSpec, MenuAction,
-    MenuActionAttributes, MenuItemState, PreviewCommitStyle, PreviewConfig,
+    read_context_menu_deferred, read_context_menu_spec, AccessoryAlignment, AccessoryEdge,
+    AccessoryLocation, AccessoryTransition, ContextMenu as ContextMenuTable, ContextMenuDeferred,
+    ContextMenuEventBufExt, ContextMenuItem, ContextMenuSpec, MenuAction, MenuActionAttributes,
+    MenuElementSize, MenuItemState, PreviewCommitStyle, PreviewConfig, PreviewSize,
 };
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::tables::{
@@ -108,10 +109,15 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
         let def_cb = Rc::clone(&def_cb);
         let open_cb = Rc::clone(&open_cb);
 
+        let dismiss_cb_cell: Rc<RefCell<Option<nativeview_reactive::Callback<()>>>> =
+            Rc::new(RefCell::new(None));
+        let dismiss_cb_inner = Rc::clone(&dismiss_cb_cell);
+
         let menu = Root::builder()
             .presentation(PresentationPolicy::NATIVE)
             .spec(spec)
             .deferred(base_deferred)
+            .preferred_element_size(MenuElementSize::Medium)
             .accessibility_label("File actions")
             .on_open_change(move |v: bool| open_cb.borrow_mut().push(v))
             .on_action(move |id: u32| actions_cb.borrow_mut().push(id))
@@ -127,10 +133,31 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
                     .children(AnyView::new(Text("Card")))
                     .build(),
                 Preview::builder()
+                    .background_color(0xFF1E_293B)
+                    .size_mode(PreviewSize::Stretch)
                     .children(ChildrenFn::new(|| AnyView::new(Text("Custom Preview"))))
                     .build(),
-                AuxiliaryPreview::builder()
-                    .children(ChildrenFn::new(|| AnyView::new(Text("Reactions"))))
+                Accessory::builder()
+                    .location(AccessoryLocation::Preview)
+                    .edge(AccessoryEdge::Auto)
+                    .alignment(AccessoryAlignment::StretchTarget)
+                    .offset_y(-12.0)
+                    .transition(AccessoryTransition::Slide)
+                    .transition_delay_ms(90)
+                    .children(ChildrenFn::new(move || {
+                        *dismiss_cb_inner.borrow_mut() = Some(use_context_menu_dismiss());
+                        AnyView::new(Text("Reactions"))
+                    }))
+                    .build(),
+                Accessory::builder()
+                    .location(AccessoryLocation::Menu)
+                    .edge(AccessoryEdge::Bottom)
+                    .alignment(AccessoryAlignment::StretchScreen)
+                    .offset_y(8.0)
+                    .interactive(false)
+                    .transition(AccessoryTransition::Fade)
+                    .transition_delay_ms(160)
+                    .children(ChildrenFn::new(|| AnyView::new(Text("Hint"))))
                     .build(),
                 Deferred::builder()
                     .deferred_id(77)
@@ -150,6 +177,7 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
             )))
             .build();
         // The host declares its `nv.context_menu` presenter (AppKit/UIKit, Compose, ...).
+        let _ = dismiss_cb_cell;
         TraitScope::new(TraitOverrides::new().with::<RealizedTables>(host_menu_presenter()), menu)
     });
 
@@ -162,15 +190,37 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
         .try_row::<ContextMenuTable>(trigger)
         .expect("nv.context_menu row attached");
     assert_eq!(row.label(), "File actions");
+    assert_eq!(row.dismiss_revision(), 0);
     let spec_view = read_context_menu_spec(surface.store(), row.spec()).unwrap();
     assert_eq!(spec_view.title(), "File");
+    assert_eq!(spec_view.preferred_element_size(), MenuElementSize::Medium);
     assert_eq!(spec_view.items().len(), 3);
 
-    // P0 #3: Preview & AuxiliaryPreview stay laid out off-screen (NOT Display::None) so native
-    // snapshot APIs see non-zero bounds, invisible opacity, and pointer_events: None.
-    let pv_node = spec_view.preview().and_then(|p| p.custom_node_id).unwrap();
-    let aux_node = spec_view.auxiliary_preview_node_id().unwrap();
-    for (name, nid) in [("preview", pv_node), ("aux", aux_node)] {
+    // P0 #3: Preview & Accessories stay laid out off-screen (NOT Display::None) so native
+    // snapshot/hosting APIs see non-zero bounds, invisible opacity, and pointer_events: None.
+    let pv_cfg = spec_view.preview().unwrap();
+    assert_eq!(pv_cfg.background_color, Some(0xFF1E_293B));
+    assert_eq!(pv_cfg.size_mode, PreviewSize::Stretch);
+    let pv_node = pv_cfg.custom_node_id.unwrap();
+    let accessories = spec_view.accessories();
+    assert_eq!(accessories.len(), 2);
+    let acc0 = accessories.get(0).unwrap();
+    assert_eq!(acc0.location, AccessoryLocation::Preview);
+    assert_eq!(acc0.edge, AccessoryEdge::Auto);
+    assert_eq!(acc0.alignment, AccessoryAlignment::StretchTarget);
+    assert_eq!(acc0.offset_y, -12.0);
+    assert!(acc0.interactive);
+    assert_eq!(acc0.transition, AccessoryTransition::Slide);
+    assert_eq!(acc0.transition_delay_ms, 90);
+    let acc1 = accessories.get(1).unwrap();
+    assert_eq!(acc1.location, AccessoryLocation::Menu);
+    assert_eq!(acc1.edge, AccessoryEdge::Bottom);
+    assert_eq!(acc1.alignment, AccessoryAlignment::StretchScreen);
+    assert_eq!(acc1.offset_y, 8.0);
+    assert!(!acc1.interactive);
+    assert_eq!(acc1.transition, AccessoryTransition::Fade);
+    assert_eq!(acc1.transition_delay_ms, 160);
+    for (name, nid) in [("preview", pv_node), ("acc0", acc0.node_id), ("acc1", acc1.node_id)] {
         let lay = surface.store().try_row::<Layout>(nid).expect(name);
         assert_eq!(lay.position(), Position::Absolute, "{name} must be absolute");
         assert!(lay.inset_left().value() <= -9_999.0, "{name} must be off-screen");
@@ -424,8 +474,18 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     });
     surface.commit_to(FrameId(4), &mut headless).unwrap();
 
-    // ArrowDown from Open lands on item-dynamic (second visible item!), Enter selects "dyn".
+    // The first ArrowDown highlights Open, the next one item-dynamic (second visible item!), Enter
+    // selects "dyn".
     keys.clear();
+    keys.push_key_down(KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: content,
+        timestamp: TimestampUs(19),
+        key: "ArrowDown",
+        code: "ArrowDown",
+        flags: EventFlags::EMPTY,
+        key_code: 0,
+    });
     keys.push_key_down(KeyEventInput {
         surface: SurfaceId::ROOT,
         node: content,

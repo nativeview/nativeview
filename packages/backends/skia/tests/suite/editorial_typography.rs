@@ -33,7 +33,7 @@ fn render_text_sample(
             .font_style(font_style)
             .letter_spacing(letter_spacing);
         if !font_family.is_empty() {
-            typo = typo.font_family(font_family);
+            typo = typo.font_family_with(|out| nativeview_store::TextRes::write_str(out, font_family));
         }
         let _ = typo;
         tx.edit::<TextContent>(n).text(text);

@@ -89,7 +89,9 @@ pub mod style;
 pub use style::ext as style_ext;
 pub use style::layers as style_layers;
 pub mod tables;
+pub use tables::resources::rules;
 pub mod transform;
+pub mod usage;
 pub mod wide_color;
 
 pub use shape::{
@@ -102,8 +104,7 @@ pub use style_layers::{
 };
 pub use container::{
     CONTAINER_FLAG_HAS_MAX_HEIGHT, CONTAINER_FLAG_HAS_MAX_WIDTH, CONTAINER_FLAG_HAS_MIN_HEIGHT,
-    CONTAINER_FLAG_HAS_MIN_WIDTH, ContainerEnv, ContainerQuery, ContainerRule, ContainerRules,
-    ContainerRulesIter, ContainerRulesView,
+    CONTAINER_FLAG_HAS_MIN_WIDTH, ContainerEnv, ContainerQuery,
 };
 pub use font_settings::{
     Axes, Features, FontFeature, FontFeatures, FontFeaturesView, FontNumeric,
@@ -113,35 +114,50 @@ pub use font_settings::{
 pub use tables::AnimationPreset;
 pub use wide_color::{f16_to_f32, f32_to_f16, ColorSpace, WideColor};
 pub use interaction::{
-    resolve_focus_visible, visit_state_rules_in_cascade, CursorKind, FocusModality,
-    InteractionState, StateStyleRule,
+    node_selectors_of, resolve_focus_visible, style_rules_of, visit_state_style_rules_in_cascade,
+    CursorKind, FocusModality, InteractionState,
 };
 pub use layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
     GridTrackPlacement, GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges,
-    PositionInsets, PositionMode,
+    PositionInsets, PositionMode, RepeatCount,
 };
 pub use media::{
-    ColorScheme, MediaEnv, MediaPointer, MediaQuery, ResponsiveRule, MEDIA_FLAG_HAS_MAX_WIDTH,
-    MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION, MEDIA_FLAG_REDUCED_MOTION_VAL,
+    ColorScheme, MediaContrast, MediaContrastPref, MediaEnv, MediaOrientation, MediaPointer,
+    MediaQuery, MEDIA_FLAG_FORCED_COLORS_VAL, MEDIA_FLAG_HAS_FORCED_COLORS,
+    MEDIA_FLAG_HAS_MAX_WIDTH, MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION,
+    MEDIA_FLAG_NOT_PRINT, MEDIA_FLAG_PRINT, MEDIA_FLAG_REDUCED_MOTION_VAL,
+};
+pub use rules::{
+    AttrMatch, AttrMatchView, ContainerAtom, ContainerAtomView, HasChildPredicate,
+    HasChildPredicateView, LAYER_COUNT, LAYER_NAMES, MAX_ATTR_ATOMS, MAX_CONTAINER_ATOMS,
+    NodeSelectors, NodeSelectorsAttrIter, NodeSelectorsView, RulePredicate, RulePredicateView,
+    RuleSummaryMask, StatePredicate, StructuralFlags, StyleRule, StyleRuleView, StyleRules,
+    StyleRulesIter, StyleRulesView, TargetStateMatch, TargetStateMatchView, layer_name,
 };
 pub use nativeview_store::{RowPatch, RowPatchView};
 pub use paint::{
     lerp_color_premul, normalize_stops, sample_gradient_stops, sample_normalized_stops,
-    stops_are_normalized, BackgroundFill, GradientStop, LinearGradient, RadialGradient,
+    stops_are_normalized, BackgroundFill, ConicGradient, GradientStop, LinearGradient,
+    RadialGradient,
 };
 pub use style_ext::StylePatchExt;
 pub use test_id::{TestIdError, TestIdExt};
 pub use tables::{
-    Alignment, ColorSchemeHint, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap, Isolation,
-    KeyboardDismissMode, MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow,
+    calc_field, Alignment, BlendMode, BorderStyle, BoxBorders, BoxBordersView, CalcEvalEnv,
+    CalcExpr, CalcExprView, CalcOp, CalcTable, CalcTableView, ColorSchemeHint, ContainerType,
+    CornerCurve, CornerShapeKind, Display, FadingEdgeExtents, FlexWrap, GridAutoFlow, Isolation,
+    KeyboardDismissMode, MaintainVisibleContentPosition, MaskImage, MaskImageKind, MaskImageRes,
+    MaskImageView, MaskMode, OPACITY_OPAQUE_THRESHOLD, Overflow,
     OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
-    HeroTransitionMode, OverscrollBehavior, SharedTransition, SharedTransitionRole,
-    HitOutset, PointerCaptureMode, PointerEvents, Side, TextAlign, TouchAction, UserSelect,
-    compute_fading_edge_extents, fading_edge_mask_stops, is_translucent_opacity,
+    HeroTransitionMode, OverscrollBehavior, ResolvedBoxBorders, ResolvedRing, ResolvedSideBorder,
+    SharedTransition, SharedTransitionRole, HitOutset, PointerCaptureMode, PointerEvents, Side,
+    TextAlign, TextDecorationStyle, TouchAction, UserSelect, compute_fading_edge_extents,
+    fading_edge_mask_stops, is_translucent_opacity, ring_outset_extent,
 };
 pub use transform::{
-    affine_concat, affine_inverse_map_point, affine_map_point, Mat4, Transform2D, Transform3D,
+    affine_concat, affine_inverse_map_point, affine_map_point, safe_skew_deg, safe_skew_tan,
+    Mat4, MAX_SKEW_DEG, Transform2D, Transform3D,
 };
 
 #[cfg(test)]

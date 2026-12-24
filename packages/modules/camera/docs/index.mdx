@@ -7,13 +7,15 @@ stage: module-camera
 
 # Camera
 
-`nativeview-camera` provides camera preview, still photo capture, video recording, live optical and 3A controls, OS video effects, and frame processing across iOS, macOS, Android, Windows, Linux, and Web.
+`nativeview-camera` provides camera preview, still photo capture, video recording, live optical and 3A controls, OS video effects, and frame processing across iOS, macOS, Android, Windows, Linux, and Web from Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
 Use `nativeview-camera` when your app needs live camera capture, custom camera UI, or real-time frame analysis. If you only need to pick existing photos or videos from the user's library, use `nativeview-media-picker` instead; for opening OS Settings after a denied permission, pair with `nativeview-linking`.
 
 ## Quickstart
 
-List virtual devices, open a capture session, and take a photo right from `fn main()` using `MemoryCameraBackend` (swap in `DirectCameraClient::new()` when talking to a live OS host):
+Query camera capabilities, enumerate devices, open a capture session, and capture a photo:
+
+<LangTabs>
 
 ```rust
 use nativeview_camera::{
@@ -51,6 +53,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/CameraSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example above uses `MemoryCameraBackend` for local runs without hardware; swap in `DirectCameraClient::new()` when talking to a live OS host.
+
+</LangOnly>
+
+## Standalone UI Component
+
+Each native host UI leaf exports a standalone `NvCameraPreview` component (and `<nv-camera-preview>` / `createNvCameraPreviewComponent` on Web) that mounts directly with a session handle from `CameraClient`—no `NvSurfaceController` or `NvSceneView` required:
+
+- **SwiftUI (`NativeViewCameraApple`)**: `NvCameraPreview(host: host, sessionId: sid, fit: .cover, mirror: .auto)`
+- **Jetpack Compose (`io.github.nativeview.camera`)**: `NvCameraPreview(host = host, sessionId = sid, fit = CameraResizeMode.COVER)`
+- **Flutter (`nativeview_camera_flutter`)**: `NvCameraPreview(registry: registry, sessionId: sid, fit: NvCameraResizeMode.cover)`
+- **Web / TypeScript (`@nativeview/camera`)**: `<nv-camera-preview session-id="1" fit="cover" mirror="auto"></nv-camera-preview>` or `const NvCameraPreview = createNvCameraPreviewComponent(React.createElement)`
 
 ## What You Can Build
 

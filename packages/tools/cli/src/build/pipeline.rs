@@ -186,6 +186,7 @@ fn execute_build(
                 manifest,
                 &plan.out_dir,
                 plan.profile,
+                plan.web_engine,
                 &plan.features,
             )?;
             Ok(BuiltAppArtifact::WebBundle {
@@ -405,6 +406,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         &selector,
         opts.target.as_deref(),
         opts.shell.as_deref(),
+        opts.web_engine.as_deref(),
         opts.sdk_root.as_deref(),
         opts.out.as_deref(),
         opts.release,
@@ -522,6 +524,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         &selector,
         opts.target.as_deref(),
         opts.shell.as_deref(),
+        None,
         opts.sdk_root.as_deref(),
         None,
         opts.release,

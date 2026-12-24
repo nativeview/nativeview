@@ -1,4 +1,4 @@
-//! Bespoke Swiss Editorial theme builder (`AppBrand::Editorial`) across all four polarities:
+//! Bespoke Swiss Editorial theme builder ([`super::Skin::Editorial`]) across all four polarities:
 //! Warm Alabaster Manuscript (`Light`), Archival Obsidian (`Dark`), and WCAG AAA warm
 //! high-contrast pairs (`HighContrastLight`, `HighContrastDark`).
 

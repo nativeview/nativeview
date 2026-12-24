@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::{ColorScheme, ContrastLevel};
+use nativeview_abi::{ContrastLevel, Polarity};
 use nativeview_interop::traits::UiDensity;
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_style::{tw, SemanticColor};
@@ -16,10 +16,9 @@ use crate::components::{
     TabTrigger, TabsRoot,
 };
 use crate::provider::UiProvider;
-use crate::recipes::StylePreset;
 use crate::theme::{
-    apca_contrast, use_system_appearance, wcag_contrast, Accent, PresentationPresetKey, ThemeMode,
-    ThemePresetCode,
+    apca_contrast, use_system_appearance, wcag_contrast, Accent, PresentationPresetKey, Skin,
+    ThemeMode, ThemePresetCode,
 };
 
 const RADIUS_STEPS: &[u8] = &[0, 4, 8, 12, 16];
@@ -120,16 +119,16 @@ pub fn ThemeStudio(
         }
     };
 
-    let preset_buttons = {
+    let skin_buttons = {
         let mut row = Node::new().class(tw!("flex-row flex-wrap gap-2"));
-        for p in StylePreset::ALL {
+        for s in Skin::ALL {
             row = row.child(
                 Button::builder()
-                    .variant(move || toggle_variant(state.get().preset == p))
-                    .aria_pressed(move || toggle_pressed(state.get().preset == p))
+                    .variant(move || toggle_variant(state.get().skin == s))
+                    .aria_pressed(move || toggle_pressed(state.get().skin == s))
                     .size(ButtonSize::Sm)
-                    .on_press(Callback::new(move |()| update(&|c| c.preset = p)))
-                    .children(AnyView::new(Text(p.label())))
+                    .on_press(Callback::new(move |()| update(&|c| c.skin = s)))
+                    .children(AnyView::new(Text(s.label())))
                     .build(),
             );
         }
@@ -231,13 +230,15 @@ pub fn ThemeStudio(
     let contrast_readout = Text(move || {
         let cfg = state.get();
         let appearance = use_system_appearance();
-        let effective_preset = if appearance.contrast == ContrastLevel::High {
-            StylePreset::HighContrast
+        let contrast = if cfg.high_contrast {
+            ContrastLevel::High
         } else {
-            cfg.preset
+            appearance.contrast
         };
-        let dark = matches!(cfg.mode.resolve(appearance.scheme), ColorScheme::Dark);
-        let tv = effective_preset.theme_values_with(dark, cfg.accent, Some(cfg.density));
+        let polarity = Polarity::new(cfg.mode.resolve(appearance.scheme), contrast);
+        let tv = cfg
+            .skin
+            .theme_values_with(polarity, None, cfg.accent, Some(cfg.density));
         let fg = tv.color(SemanticColor::Foreground);
         let bg = tv.color(SemanticColor::Surface);
         let primary = tv.color(SemanticColor::Primary);
@@ -253,8 +254,9 @@ pub fn ThemeStudio(
     .class(tw!("text-xs text-muted-foreground"));
 
     let preview_pane = UiProvider::builder()
-        .preset(move || state.get().preset)
+        .skin(move || state.get().skin)
         .mode(move || state.get().mode)
+        .contrast(move || state.get().high_contrast.then_some(ContrastLevel::High))
         .accent(move || state.get().accent)
         .density(move || Some(state.get().density))
         .theme_override(move || Some(state.get().to_theme_override()))
@@ -277,7 +279,7 @@ pub fn ThemeStudio(
                                         )
                                         .child(
                                             Badge::builder()
-                                                .label(move || state.get().preset.label())
+                                                .label(move || state.get().skin.label())
                                                 .variant(BadgeVariant::Accent)
                                                 .build(),
                                         ),
@@ -336,8 +338,8 @@ pub fn ThemeStudio(
         .child(
             Node::new()
                 .class(tw!("flex-col gap-3"))
-                .child(Text("Preset").class(tw!("text-xs font-semibold text-muted-foreground")))
-                .child(preset_buttons)
+                .child(Text("Skin").class(tw!("text-xs font-semibold text-muted-foreground")))
+                .child(skin_buttons)
                 .child(Text("Appearance").class(tw!("text-xs font-semibold text-muted-foreground")))
                 .child(mode_buttons)
                 .child(Text("Radius").class(tw!("text-xs font-semibold text-muted-foreground")))
@@ -430,7 +432,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+    use nativeview_abi::{ColorScheme, EventBatchBuf, FrameId, SurfaceId, TimestampUs};
     use nativeview_backend_headless::HeadlessBackend;
     use nativeview_interop::traits::TraitOverrides;
     use nativeview_store::NodeId;
@@ -475,8 +477,9 @@ mod tests {
         let copied_c = Rc::clone(&copied);
 
         let initial = ThemePresetCode {
-            preset: StylePreset::Shadcn,
+            skin: Skin::Shadcn,
             mode: ThemeMode::Dark,
+            high_contrast: false,
             density: UiDensity::Compact,
             radius_px: 12,
             accent: None,
@@ -557,9 +560,9 @@ mod tests {
 
     #[test]
     fn theme_studio_contrast_readout_resolves_system_mode_against_os_scheme() {
-        let render_readout = |scheme: ColorScheme, mode: ThemeMode| -> String {
+        let render_readout = |scheme: nativeview_abi::ColorScheme, mode: ThemeMode| -> String {
             let cfg = ThemePresetCode {
-                preset: StylePreset::Soft,
+                skin: Skin::Soft,
                 mode,
                 ..ThemePresetCode::default()
             };

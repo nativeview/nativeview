@@ -1,15 +1,74 @@
 ---
 title: "Particles"
 description: "Declarative confetti, sparkle, and celebration bursts via nv.particles."
+order: 1
 ---
 
 `nativeview-particles` adds a declarative `nv.particles` table and `ParticleEmitter` view component for celebration bursts, sparkles, and continuous ambient streams.
+
+## Setup by Language
+
+Wire `nv.particles` into your app or host shell:
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-particles = { version = "0.1", features = ["view"] }
+nativeview-store = "0.1"
+```
+
+```swift title="Package.swift / SwiftUI"
+import SwiftUI
+import NativeViewParticlesApple
+
+// Standalone SwiftUI view (no NvSurface required):
+NvParticles(preset: .confetti, burstSeq: burstSeq)
+```
+
+```kotlin title="Kotlin (Jetpack Compose & Android Views)"
+import io.github.nativeview.modules.particles.compose.NvParticles
+import io.github.nativeview.modules.particles.compose.NvParticlesPreset
+
+// Standalone Compose emitter (no NvSurface required):
+NvParticles(preset = NvParticlesPreset.Confetti, burstSeq = burstSeq)
+// Standalone Android View: `NvParticlesView(context)` + `view.fireBurst()`.
+```
+
+```dart title="Dart / Flutter"
+import 'package:nativeview_particles_flutter/nativeview_particles_flutter.dart';
+
+// Standalone Flutter widget (no NvCanvasController required):
+NvParticles.preset(NvParticlesPreset.confetti, burstSeq: burstSeq, child: content)
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/particles/player.hpp>
+// Standalone views: <nv/particles/gtk/paint_component.hpp> (GtkParticlesView),
+// <nv/particles/qt/paint_component.hpp> (QtParticlesView),
+// <nv/particles/windows/paint_component.hpp> (WinParticlesView).
+
+nv::particles_cxx::ParticlesPlayer player(nv::particles_cxx::ParticleConfig::confetti());
+player.fire_burst(320.0f, 240.0f);
+```
+
+```typescript title="TypeScript / Web (@nativeview/particles)"
+import { defineNvParticlesElement, createReactNvParticles } from '@nativeview/particles';
+
+defineNvParticlesElement();
+// HTML: <nv-particles preset="confetti" burst-seq="1"></nv-particles>
+// React: const NvParticles = createReactNvParticles(React);
+```
+
+</LangTabs>
 
 ## One-shot bursts
 
 Mount `ParticleEmitter` over a stage container and increment a monotonic `burst_seq` counter whenever you want to fire a burst. Because `ParticleEmitter` sets `PointerEvents::None` by default, taps and clicks pass through to controls underneath the overlay.
 
-```rust
+<LangOnly lang="rust">
+
+```rust,ignore
 use nativeview_abi::Dimension;
 use nativeview_particles::{ParticleEmitter, ParticleSpec};
 use nativeview_reactive::LocalSignal;
@@ -45,6 +104,8 @@ pub fn celebration_stage() -> impl View {
 }
 ```
 
+</LangOnly>
+
 ## Presets and customization
 
 Four presets cover common effects, and every parameter can be customized with fluent builder methods:
@@ -53,6 +114,8 @@ Four presets cover common effects, and every parameter can be customized with fl
 - `ParticleSpec::sparkles()` — four-point sparkles drifting across a circular region.
 - `ParticleSpec::celebration_burst()` — 360-degree star burst from the center point.
 - `ParticleSpec::coin_burst()` — metallic gold discs arcing upward under heavier gravity.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -74,9 +137,12 @@ let custom = ParticleSpec::confetti()
         ColorRgba::rgb(56, 189, 248),
         ColorRgba::rgb(244, 63, 94),
     ]);
+assert_eq!(custom.to_config().palette.len, 3);
 ```
 
 You can also attach `nv.particles` to any `Node` directly using `NodeParticlesExt::particles`.
+
+</LangOnly>
 
 ## Reduced motion and idle power
 

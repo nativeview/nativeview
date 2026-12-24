@@ -107,7 +107,9 @@ impl HttpRpcConfig {
     /// Formats the full target URL for procedure `proc_name`.
     #[must_use]
     pub fn build_url(&self, proc_name: &str) -> String {
-        let mut out = String::with_capacity(self.base_url.len() + self.rpc_prefix.len() + proc_name.len() + 2);
+        let mut out = String::with_capacity(
+            self.base_url.len() + self.rpc_prefix.len() + proc_name.len() + 2,
+        );
         out.push_str(self.base_url.trim_end_matches('/'));
         format_rpc_path_into(&self.rpc_prefix, proc_name, &mut out);
         out
@@ -200,7 +202,9 @@ impl<B: HttpAsyncBackend + 'static> Future for HttpRpcFuture<B> {
     }
 }
 
-fn map_http_response_to_rpc(res: Result<HttpResponse, NvModStatus>) -> Result<RawReply, TransportError> {
+fn map_http_response_to_rpc(
+    res: Result<HttpResponse, NvModStatus>,
+) -> Result<RawReply, TransportError> {
     match res {
         Ok(HttpResponse {
             status,
@@ -233,12 +237,12 @@ fn map_http_response_to_rpc(res: Result<HttpResponse, NvModStatus>) -> Result<Ra
         Err(NvModStatus::PermissionDenied) => {
             Err(TransportError::config("HTTP RPC request blocked by policy"))
         }
-        Err(NvModStatus::InvalidArg) => {
-            Err(TransportError::config("invalid HTTP RPC request URL or header"))
-        }
-        Err(NvModStatus::Unsupported) => {
-            Err(TransportError::config("HTTP backend does not support this request"))
-        }
+        Err(NvModStatus::InvalidArg) => Err(TransportError::config(
+            "invalid HTTP RPC request URL or header",
+        )),
+        Err(NvModStatus::Unsupported) => Err(TransportError::config(
+            "HTTP backend does not support this request",
+        )),
         Err(status) => Err(TransportError::network(format!(
             "HTTP RPC transport error ({status:?})"
         ))),
@@ -287,15 +291,13 @@ impl<B: HttpAsyncBackend + 'static> Transport for HttpRpcTransport<B> {
         }
         headers.extend(self.config.extra_headers.iter().cloned());
 
-        let http_req = HttpRequest {
-            method,
-            url,
-            headers,
-            body,
-            timeout_ms: self.config.timeout_ms,
-            max_response_bytes: self.config.max_response_bytes,
-            follow_redirects: false,
-        };
+        let mut http_req = HttpRequest::get(url);
+        http_req.method = method;
+        http_req.headers = headers;
+        http_req.body = body;
+        http_req.timeout_ms = self.config.timeout_ms;
+        http_req.max_response_bytes = self.config.max_response_bytes;
+        http_req.follow_redirects = false;
 
         let state = Arc::new(Mutex::new(PendingRpcState {
             result: None,

@@ -1,110 +1,47 @@
-//! Compile-time CSS color conversion (OKLCH, OKLab, HSL, RGB, Hex, Named, `color-mix`,
-//! `light-dark`) producing quantized 8-bit sRGBA values.
+//! Compile-time CSS color conversion (OKLCH, OKLab, Relative OKLCH, HSL, RGB, Hex, Named,
+//! `color-mix`, `light-dark`) producing quantized 8-bit sRGBA values.
+//!
+//! All OKLCH/OKLab conversion and gamut-mapping math delegates to the single-source `const fn`
+//! core in [`nativeview_abi::oklch`] so compile-time and runtime colors are bit-identical.
 
-use nativeview_abi::num::{oklab_to_linear, quantize_u8, srgb_in_gamut};
+use nativeview_abi::num::quantize_u8;
+use nativeview_abi::oklch::{
+    decode_srgb_channel, encode_srgb_channel, oklab_to_srgb_rgba, oklch_to_srgb_rgba,
+    scale_alpha_rgba, srgb_to_oklab, srgb_to_oklch,
+};
+use nativeview_abi::ColorRgba;
 
-use crate::css::{CssColorExpr, CssColorMixSpace, CssValue, HueInterpolation, Rgba8};
+use crate::css::{
+    CssColorExpr, CssColorMixSpace, CssValue, HueInterpolation, OklchChannel, RelativeChannelExpr,
+    Rgba8,
+};
+use crate::eval::relative_color::eval_relative_channel_calc;
+
+#[inline]
+const fn to_rgba8(c: ColorRgba) -> Rgba8 {
+    Rgba8::new(c.r, c.g, c.b, c.a)
+}
+
+#[inline]
+const fn to_color_rgba(c: Rgba8) -> ColorRgba {
+    ColorRgba::rgba(c.r, c.g, c.b, c.a)
+}
 
 /// Multiplies `c`'s alpha channel by `factor` (`0.0..=1.0`).
 pub fn scale_alpha(c: Rgba8, factor: f32) -> Rgba8 {
-    if !factor.is_finite() || factor <= 0.0 {
-        return Rgba8::new(c.r, c.g, c.b, 0);
-    }
-    if factor >= 1.0 {
-        return c;
-    }
-    let a = (f64::from(c.a) * f64::from(factor) + 0.5).clamp(0.0, 255.0) as u8;
-    Rgba8::new(c.r, c.g, c.b, a)
-}
-
-fn encode_srgb(v: f64) -> u8 {
-    let v = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
-    let e = if v <= 0.003_130_8 {
-        12.92 * v
-    } else {
-        1.055 * v.powf(1.0 / 2.4) - 0.055
-    };
-    (e * 255.0 + 0.5) as u8
-}
-
-fn decode_srgb(c: u8) -> f64 {
-    let v = f64::from(c) / 255.0;
-    if v <= 0.040_45 {
-        v / 12.92
-    } else {
-        ((v + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn srgb_to_oklab(c: Rgba8) -> [f64; 3] {
-    let r = decode_srgb(c.r);
-    let g = decode_srgb(c.g);
-    let b = decode_srgb(c.b);
-    let l_ = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
-    let m_ = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
-    let s_ = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
-    [
-        0.210_454_255_3 * l_ + 0.793_617_785_0 * m_ - 0.004_072_046_8 * s_,
-        1.977_998_495_1 * l_ - 2.428_592_205_0 * m_ + 0.450_593_709_9 * s_,
-        0.025_904_037_1 * l_ + 0.782_771_766_2 * m_ - 0.808_675_766_0 * s_,
-    ]
+    to_rgba8(scale_alpha_rgba(to_color_rgba(c), factor))
 }
 
 /// Converts OKLab `(l, a, b)` + optional alpha (`0.0..=1.0`) to gamut-mapped sRGBA.
 pub fn oklab_to_srgb(l: f32, a: f32, b: f32, alpha: Option<f32>) -> Rgba8 {
-    let l = if l.is_nan() { 0.0 } else { f64::from(l).clamp(0.0, 1.0) };
-    let mut oa = if a.is_finite() { f64::from(a) } else { 0.0 };
-    let mut ob = if b.is_finite() { f64::from(b) } else { 0.0 };
-    if l <= 0.0 || l >= 1.0 {
-        oa = 0.0;
-        ob = 0.0;
-    } else if !srgb_in_gamut(oklab_to_linear(l, oa, ob)) {
-        let (mut lo, mut hi) = (0.0, 1.0);
-        for _ in 0..18 {
-            let mid = (lo + hi) * 0.5;
-            if srgb_in_gamut(oklab_to_linear(l, oa * mid, ob * mid)) {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        oa *= lo;
-        ob *= lo;
-    }
-    let [r, g, bl] = oklab_to_linear(l, oa, ob);
     let a_u8 = alpha.map_or(255, |v| quantize_u8(f64::from(v)));
-    Rgba8::new(encode_srgb(r), encode_srgb(g), encode_srgb(bl), a_u8)
+    to_rgba8(oklab_to_srgb_rgba(l, a, b, a_u8))
 }
 
 /// Converts OKLCH `(l, c, h)` + optional alpha (`0.0..=1.0`) to gamut-mapped sRGBA.
 pub fn oklch_to_srgb(l: f32, c: f32, h: f32, alpha: Option<f32>) -> Rgba8 {
-    let l = if l.is_nan() { 0.0 } else { f64::from(l).clamp(0.0, 1.0) };
-    let rad = if h.is_finite() {
-        f64::from(h % 360.0) * core::f64::consts::PI / 180.0
-    } else {
-        0.0
-    };
-    let (ca, sa) = (rad.cos(), rad.sin());
-    let mut ch = if c > 0.0 && l > 0.0 && l < 1.0 {
-        f64::from(c).min(0.4)
-    } else {
-        0.0
-    };
-    if !srgb_in_gamut(oklab_to_linear(l, ch * ca, ch * sa)) {
-        let (mut lo, mut hi) = (0.0, ch);
-        for _ in 0..18 {
-            let mid = (lo + hi) * 0.5;
-            if srgb_in_gamut(oklab_to_linear(l, mid * ca, mid * sa)) {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        ch = lo;
-    }
-    let [r, g, b] = oklab_to_linear(l, ch * ca, ch * sa);
     let a_u8 = alpha.map_or(255, |v| quantize_u8(f64::from(v)));
-    Rgba8::new(encode_srgb(r), encode_srgb(g), encode_srgb(b), a_u8)
+    to_rgba8(oklch_to_srgb_rgba(l, c, h, a_u8))
 }
 
 /// Converts HSL `(h deg, s %, l %)` + optional alpha (`0.0..=1.0`) to sRGBA.
@@ -236,8 +173,8 @@ pub fn mix_colors(
 
     match space {
         CssColorMixSpace::Oklab => {
-            let [l1, oa1, ob1] = srgb_to_oklab(c1);
-            let [l2, oa2, ob2] = srgb_to_oklab(c2);
+            let [l1, oa1, ob1] = srgb_to_oklab(c1.r, c1.g, c1.b);
+            let [l2, oa2, ob2] = srgb_to_oklab(c2.r, c2.g, c2.b);
             oklab_to_srgb(
                 (l1 * w1 + l2 * w2) as f32,
                 (oa1 * w1 + oa2 * w2) as f32,
@@ -246,20 +183,21 @@ pub fn mix_colors(
             )
         }
         CssColorMixSpace::Oklch => {
-            let [l1, oa1, ob1] = srgb_to_oklab(c1);
-            let [l2, oa2, ob2] = srgb_to_oklab(c2);
-            let ch1 = (oa1 * oa1 + ob1 * ob1).sqrt();
-            let ch2 = (oa2 * oa2 + ob2 * ob2).sqrt();
-            let h1 = ob1.atan2(oa1).to_degrees();
-            let h2 = ob2.atan2(oa2).to_degrees();
-            let l = l1 * w1 + l2 * w2;
-            let c = ch1 * w1 + ch2 * w2;
-            let h = if ch1 < 1e-5 {
-                h2
-            } else if ch2 < 1e-5 {
-                h1
+            let [l1, ch1, h1] = srgb_to_oklch(c1.r, c1.g, c1.b);
+            let [l2, ch2, h2] = srgb_to_oklch(c2.r, c2.g, c2.b);
+            let l = f64::from(l1) * w1 + f64::from(l2) * w2;
+            let c = f64::from(ch1) * w1 + f64::from(ch2) * w2;
+            let h = if f64::from(ch1) < 1e-5 {
+                f64::from(h2)
+            } else if f64::from(ch2) < 1e-5 {
+                f64::from(h1)
             } else {
-                interpolate_hue(h1, h2, w2, hue.unwrap_or(HueInterpolation::Shorter))
+                interpolate_hue(
+                    f64::from(h1),
+                    f64::from(h2),
+                    w2,
+                    hue.unwrap_or(HueInterpolation::Shorter),
+                )
             };
             oklch_to_srgb(l as f32, c as f32, h as f32, Some(a_out as f32))
         }
@@ -275,13 +213,13 @@ pub fn mix_colors(
             )
         }
         CssColorMixSpace::SrgbLinear => {
-            let r = decode_srgb(c1.r) * w1 + decode_srgb(c2.r) * w2;
-            let g = decode_srgb(c1.g) * w1 + decode_srgb(c2.g) * w2;
-            let b = decode_srgb(c1.b) * w1 + decode_srgb(c2.b) * w2;
+            let r = decode_srgb_channel(c1.r) * w1 + decode_srgb_channel(c2.r) * w2;
+            let g = decode_srgb_channel(c1.g) * w1 + decode_srgb_channel(c2.g) * w2;
+            let b = decode_srgb_channel(c1.b) * w1 + decode_srgb_channel(c2.b) * w2;
             Rgba8::new(
-                encode_srgb(r),
-                encode_srgb(g),
-                encode_srgb(b),
+                encode_srgb_channel(r),
+                encode_srgb_channel(g),
+                encode_srgb_channel(b),
                 quantize_u8(a_out),
             )
         }
@@ -357,6 +295,139 @@ pub fn lookup_named_color(name: &str) -> Option<Rgba8> {
     ))
 }
 
+fn eval_relative_channel(
+    expr: &RelativeChannelExpr,
+    target: OklchChannel,
+    channels: [f64; 4],
+) -> Result<f64, String> {
+    match expr {
+        RelativeChannelExpr::Channel(OklchChannel::L) => Ok(channels[0]),
+        RelativeChannelExpr::Channel(OklchChannel::C) => Ok(channels[1]),
+        RelativeChannelExpr::Channel(OklchChannel::H) => Ok(channels[2]),
+        RelativeChannelExpr::Channel(OklchChannel::Alpha) => Ok(channels[3]),
+        RelativeChannelExpr::Literal(v) => Ok(f64::from(*v)),
+        RelativeChannelExpr::Calc(raw) => eval_relative_channel_calc(raw, target, channels),
+    }
+}
+
+/// Evaluates `expr` directly to floating-point OKLCH + alpha `[l, c, h, a]` when the origin is
+/// already in OKLCH/OKLab space (avoiding 8-bit sRGB quantization loss and preserving explicit hue
+/// when `c == 0`), falling back to [`eval_color_expr`] + `srgb_to_oklch` for sRGB/HSL origins.
+fn eval_color_to_oklch<F>(
+    expr: &CssColorExpr,
+    is_dark: bool,
+    resolve_var: &F,
+    depth: usize,
+) -> Result<[f64; 4], String>
+where
+    F: Fn(&str, usize) -> Option<Result<CssValue, String>>,
+{
+    if depth > 16 {
+        return Err("cyclic `var()` reference while resolving color expression".to_owned());
+    }
+    match expr {
+        CssColorExpr::Oklch { l, c, h, alpha } => Ok([
+            f64::from(*l).clamp(0.0, 1.0),
+            f64::from(*c).max(0.0),
+            f64::from(*h),
+            f64::from(alpha.unwrap_or(1.0)).clamp(0.0, 1.0),
+        ]),
+        CssColorExpr::Oklab { l, a, b, alpha } => {
+            let oa = f64::from(*a);
+            let ob = f64::from(*b);
+            let c = oa.hypot(ob);
+            let h = if c < 1e-6 {
+                0.0
+            } else {
+                ob.atan2(oa).to_degrees().rem_euclid(360.0)
+            };
+            Ok([
+                f64::from(*l).clamp(0.0, 1.0),
+                c,
+                h,
+                f64::from(alpha.unwrap_or(1.0)).clamp(0.0, 1.0),
+            ])
+        }
+        CssColorExpr::RelativeOklch {
+            origin,
+            l,
+            c,
+            h,
+            alpha,
+        } => {
+            let channels = eval_color_to_oklch(origin, is_dark, resolve_var, depth + 1)?;
+            let out_l = eval_relative_channel(l, OklchChannel::L, channels)?.clamp(0.0, 1.0);
+            let out_c = eval_relative_channel(c, OklchChannel::C, channels)?.max(0.0);
+            let out_h = eval_relative_channel(h, OklchChannel::H, channels)?;
+            let out_a = match alpha {
+                Some(a_expr) => {
+                    eval_relative_channel(a_expr, OklchChannel::Alpha, channels)?.clamp(0.0, 1.0)
+                }
+                None => channels[3],
+            };
+            Ok([out_l, out_c, out_h, out_a])
+        }
+        CssColorExpr::LightDark { light, dark } => {
+            if is_dark {
+                eval_color_to_oklch(dark, is_dark, resolve_var, depth + 1)
+            } else {
+                eval_color_to_oklch(light, is_dark, resolve_var, depth + 1)
+            }
+        }
+        CssColorExpr::Var { name, fallback } => {
+            if let Some(res) = resolve_var(name, depth + 1) {
+                match res? {
+                    CssValue::Color(c) => {
+                        return eval_color_to_oklch(&c, is_dark, resolve_var, depth + 1);
+                    }
+                    CssValue::Var {
+                        name: next_name,
+                        fallback: next_fb,
+                    } => {
+                        let chained = CssColorExpr::Var {
+                            name: next_name,
+                            fallback: next_fb,
+                        };
+                        return eval_color_to_oklch(&chained, is_dark, resolve_var, depth + 1);
+                    }
+                    other => {
+                        return Err(format!(
+                            "CSS variable `{name}` resolved to non-color value `{other:?}`"
+                        ));
+                    }
+                }
+            }
+            if let Some(fb) = fallback {
+                if let CssValue::Color(c) = fb.as_ref() {
+                    return eval_color_to_oklch(c, is_dark, resolve_var, depth + 1);
+                }
+                if let CssValue::Var {
+                    name: fnm,
+                    fallback: ffb,
+                } = fb.as_ref()
+                {
+                    let wrapped = CssColorExpr::Var {
+                        name: fnm.clone(),
+                        fallback: ffb.clone(),
+                    };
+                    return eval_color_to_oklch(&wrapped, is_dark, resolve_var, depth + 1);
+                }
+            }
+            Err(format!("unresolved CSS color variable `{name}`"))
+        }
+        _ => {
+            let base = eval_color_expr(expr, is_dark, resolve_var, depth + 1)?;
+            let [ol, oc, oh] = srgb_to_oklch(base.r, base.g, base.b);
+            Ok([
+                f64::from(ol),
+                f64::from(oc),
+                f64::from(oh),
+                f64::from(base.a) / 255.0,
+            ])
+        }
+    }
+}
+
 /// Evaluates a parsed [`CssColorExpr`] to an 8-bit sRGBA value, optionally resolving `var(--name)`
 /// through `resolve_var`.
 pub fn eval_color_expr<F>(
@@ -376,6 +447,16 @@ where
         CssColorExpr::Rgb { r, g, b, alpha } => Ok(rgb_to_srgb(*r, *g, *b, *alpha)),
         CssColorExpr::Hsl { h, s, l, alpha } => Ok(hsl_to_srgb(*h, *s, *l, *alpha)),
         CssColorExpr::Oklch { l, c, h, alpha } => Ok(oklch_to_srgb(*l, *c, *h, *alpha)),
+        CssColorExpr::RelativeOklch { .. } => {
+            let [out_l, out_c, out_h, out_a] =
+                eval_color_to_oklch(expr, is_dark, resolve_var, depth)?;
+            Ok(oklch_to_srgb(
+                out_l as f32,
+                out_c as f32,
+                out_h as f32,
+                Some(out_a as f32),
+            ))
+        }
         CssColorExpr::Oklab { l, a, b, alpha } => Ok(oklab_to_srgb(*l, *a, *b, *alpha)),
         CssColorExpr::LightDark { light, dark } => {
             if is_dark {
@@ -455,6 +536,7 @@ pub fn color_expr_is_dynamic(expr: &CssColorExpr) -> bool {
         CssColorExpr::ColorMix { first, second, .. } => {
             color_expr_is_dynamic(&first.color) || color_expr_is_dynamic(&second.color)
         }
+        CssColorExpr::RelativeOklch { origin, .. } => color_expr_is_dynamic(origin),
         _ => false,
     }
 }
@@ -466,6 +548,7 @@ pub fn color_expr_uses_light_dark(expr: &CssColorExpr) -> bool {
         CssColorExpr::ColorMix { first, second, .. } => {
             color_expr_uses_light_dark(&first.color) || color_expr_uses_light_dark(&second.color)
         }
+        CssColorExpr::RelativeOklch { origin, .. } => color_expr_uses_light_dark(origin),
         CssColorExpr::Var {
             fallback: Some(fb), ..
         } => value_uses_light_dark(fb),

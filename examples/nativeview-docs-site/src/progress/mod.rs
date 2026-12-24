@@ -2,6 +2,7 @@
 //! `nativeview_ui::Table`, and `nativeview_ui::Disclosure` directly from `docs/progress.json` and
 //! `docs/progress-history.jsonl`.
 
+pub mod codec;
 pub mod data;
 mod table;
 mod treemap;
@@ -17,29 +18,35 @@ use nativeview_ui::{
     Badge, BadgeVariant, ChartView, Gauge, GaugeStyle, Progress, link_href_modifier,
     with_pressable_states,
 };
-use nativeview_view::{component, AriaProps, Node, Text, View};
+use nativeview_view::{component, AnyView, AriaProps, Match, Node, Text, View};
 
 use crate::landing::SiteFooter;
 use data::{
-    PROGRESS_CARGO_CRATES, PROGRESS_CROSS_VERIFIED_LEAVES, PROGRESS_DIRECT_SPEC_MODULES,
-    PROGRESS_HOST_COUNT, PROGRESS_LEVEL_COUNTS, PROGRESS_MODULE_COUNT, PROGRESS_TOTAL_LOC,
-    PROGRESS_TRACKED_DIRS, PROGRESS_UPDATED, PROGRESS_VERIFIED_LEAVES, build_growth_trend_spec,
-    build_maturity_trend_spec, build_readiness_stacked_spec, format_loc_u64, readiness_percentages,
+    build_growth_trend_spec, build_maturity_trend_spec, build_readiness_stacked_spec,
+    format_loc_u64, progress_data_rev, progress_dataset, readiness_percentages_for,
 };
 
 /// Full-bleed `/progress` Dashboard page rendered inside the unified `nativeview-docs` shell.
 #[component]
 pub fn ProgressPage() -> impl View {
+    let rev = progress_data_rev().subscribe();
+    Match::new(move || rev.get(), |_: &u64| AnyView::new(ProgressPageInner::new()))
+}
+
+#[component]
+fn ProgressPageInner() -> impl View {
     let state = use_docs_state();
     let config = state.config();
+    let ds = progress_dataset();
 
-    let (l0_pct, l1_pct, l2_plus_pct) = readiness_percentages();
-    let l2_count = PROGRESS_LEVEL_COUNTS[2];
-    let l1_count = PROGRESS_LEVEL_COUNTS[1];
-    let l0_count = PROGRESS_LEVEL_COUNTS[0];
-    let l3_l4_count = PROGRESS_LEVEL_COUNTS[3] + PROGRESS_LEVEL_COUNTS[4];
+    let (l0_pct, l1_pct, l2_plus_pct) = readiness_percentages_for(&ds);
+    let l2_count = ds.level_counts[2];
+    let l1_count = ds.level_counts[1];
+    let l0_count = ds.level_counts[0];
+    let l3_l4_count = ds.level_counts[3] + ds.level_counts[4];
     let l2_plus_count = l2_count + l3_l4_count;
-    let l3_l4_pct = (l3_l4_count as f64 / PROGRESS_TRACKED_DIRS.max(1) as f64) * 100.0;
+    let tracked_dirs = ds.tracked_dirs;
+    let l3_l4_pct = (l3_l4_count as f64 / tracked_dirs.max(1) as f64) * 100.0;
     let l0_summary_badge = format!("{l0_count} L0 Stubs · L3–L4: {l3_l4_pct:.0}%");
 
     let bench_href = config.resolve_href("/benchmarks");
@@ -129,7 +136,7 @@ pub fn ProgressPage() -> impl View {
                                                     .gap(8.0),
                                             )
                                             .child(
-                                                Badge::new(format!("Updated {PROGRESS_UPDATED}"))
+                                                Badge::new(format!("Updated {}", ds.updated))
                                                     .variant(BadgeVariant::Accent),
                                             )
                                             .child(
@@ -200,22 +207,24 @@ pub fn ProgressPage() -> impl View {
                             .style(kpi_row_style)
                             .child(KpiCard::new(
                                 "Tracked Packages",
-                                format!("{PROGRESS_TRACKED_DIRS}"),
+                                format!("{tracked_dirs}"),
                                 format!(
-                                    "{PROGRESS_CARGO_CRATES} crates · {}",
-                                    format_loc_u64(PROGRESS_TOTAL_LOC)
+                                    "{} crates · {}",
+                                    ds.cargo_crates,
+                                    format_loc_u64(ds.total_loc)
                                 ),
                             ))
                             .child(KpiCard::new(
                                 "Capability Modules",
-                                format!("{PROGRESS_MODULE_COUNT}"),
-                                format!("{PROGRESS_DIRECT_SPEC_MODULES} Direct-FFI specs"),
+                                format!("{}", ds.module_count),
+                                format!("{} Direct-FFI specs", ds.direct_spec_modules),
                             ))
                             .child(KpiCard::new(
                                 "Platform Hosts",
-                                format!("{PROGRESS_HOST_COUNT}"),
+                                format!("{}", ds.host_count),
                                 format!(
-                                    "{PROGRESS_VERIFIED_LEAVES} verified / {PROGRESS_CROSS_VERIFIED_LEAVES} cross leaves"
+                                    "{} verified / {} cross leaves",
+                                    ds.verified_leaves, ds.cross_verified_leaves
                                 ),
                             ))
                             .child(KpiCard::new(
@@ -300,7 +309,7 @@ pub fn ProgressPage() -> impl View {
                                                     .style(TypedStyle::new().flex_col().gap(2.0))
                                                     .child(
                                                         Text(format!(
-                                                            "{l2_plus_count} / {PROGRESS_TRACKED_DIRS} at L2+"
+                                                            "{l2_plus_count} / {tracked_dirs} at L2+"
                                                         ))
                                                         .style(move || {
                                                             TypedStyle::new()
@@ -345,10 +354,10 @@ pub fn ProgressPage() -> impl View {
                             .child(
                                 Progress::new()
                                     .value(l2_plus_count as f32)
-                                    .total(PROGRESS_TRACKED_DIRS.max(1) as f32)
+                                    .total(tracked_dirs.max(1) as f32)
                                     .tint(move || Some(state.theme().status.success.text))
                                     .accessibility_label(format!(
-                                        "{l2_plus_count} of {PROGRESS_TRACKED_DIRS} packages at L2+ Working Core"
+                                        "{l2_plus_count} of {tracked_dirs} packages at L2+ Working Core"
                                     )),
                             ),
                     )

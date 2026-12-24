@@ -70,21 +70,72 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 let marker = crate::interop::map::map_section(tcx, def_id).expect("just matched");
                 return self.codegen_map_marker(&marker, args, destination);
             }
-            // A `#[js_extern]` declaration is recognized here for the same reason, and it has to be
-            // here rather than later: its marker is an ordinary Rust function, so without this it
-            // would resolve and emit a call to a body whose only statement is `unreachable!`.
-            // See `crate::interop::lower_extern`.
-            ty::FnDef(def_id, _)
-                if crate::interop::lower_extern::extern_section(tcx, def_id).is_some() =>
+            // A JS-native `Vec`/`RawVec` marker in the patched `alloc` sysroot. See
+            // `crate::interop::vec`.
+            ty::FnDef(def_id, generic_args)
+                if crate::interop::vec::vec_section(tcx, def_id).is_some() =>
             {
-                let body = crate::interop::lower_extern::extern_section(tcx, def_id).expect("just matched");
-                return self.codegen_js_extern(&body, args, destination);
+                let marker = crate::interop::vec::vec_section(tcx, def_id).expect("just matched");
+                return self.codegen_vec_marker(&marker, generic_args, args, destination);
             }
-            // A `js!{}` block's marker, recognized here for exactly the same reason and told apart
-            // from the two above by its section prefix alone. See `crate::interop::lower_block`.
-            ty::FnDef(def_id, _) if crate::interop::lower_block::block_section(tcx, def_id).is_some() => {
-                let body = crate::interop::lower_block::block_section(tcx, def_id).expect("just matched");
-                return self.codegen_js_block(&body, args, destination);
+            ty::FnDef(def_id, _)
+                if crate::interop::str::str_section(tcx, def_id).is_some() =>
+            {
+                let marker = crate::interop::str::str_section(tcx, def_id).expect("just matched");
+                return self.codegen_str_marker(&marker, args, destination);
+            }
+            ty::FnDef(def_id, generic_args)
+                if crate::interop::alloc_markers::box_section(tcx, def_id).is_some() =>
+            {
+                let marker =
+                    crate::interop::alloc_markers::box_section(tcx, def_id).expect("just matched");
+                return self.codegen_box_marker(&marker, generic_args, args, destination);
+            }
+            ty::FnDef(def_id, generic_args)
+                if crate::interop::alloc_markers::rc_section(tcx, def_id).is_some() =>
+            {
+                let marker =
+                    crate::interop::alloc_markers::rc_section(tcx, def_id).expect("just matched");
+                return self.codegen_rc_marker(&marker, generic_args, args, destination);
+            }
+            ty::FnDef(def_id, _)
+                if crate::interop::hmap::hmap_section(tcx, def_id).is_some() =>
+            {
+                let marker = crate::interop::hmap::hmap_section(tcx, def_id).expect("just matched");
+                return self.codegen_hmap_marker(&marker, args, destination);
+            }
+            ty::FnDef(def_id, generic_args)
+                if !args.is_empty()
+                    && generic_args
+                        .no_bound_vars()
+                        .and_then(|ga| {
+                            crate::intrinsics::is_same_size_transmute_copy(tcx, def_id, ga)
+                        })
+                        .is_some() =>
+            {
+                let (src_ty, dst_ty) = generic_args
+                    .no_bound_vars()
+                    .and_then(|ga| crate::intrinsics::is_same_size_transmute_copy(tcx, def_id, ga))
+                    .expect("just matched");
+                let src_ref = self.codegen_operand(&args[0].node);
+                let val = if crate::value::is_zst(tcx, src_ty) {
+                    jsast::undefined()
+                } else if crate::value::is_indirect(tcx, src_ty) {
+                    src_ref
+                } else {
+                    let s = jsast::id("$s");
+                    jsast::call(
+                        jsast::arrow(vec!["$s".to_owned()], crate::ptr::slot_element(s)),
+                        vec![src_ref],
+                    )
+                };
+                let transmuted = crate::intrinsics::codegen_transmute(self, src_ty, dst_ty, val);
+                let out = if crate::value::needs_clone(tcx, dst_ty) {
+                    crate::value::clone_expr(self.cgu, dst_ty, transmuted)
+                } else {
+                    transmuted
+                };
+                return self.write_place(destination, out);
             }
             ty::FnDef(def_id, generic_args) => {
                 if tcx.is_foreign_item(def_id) {
@@ -214,7 +265,23 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 };
                 let (bind, receiver) = self.temp(receiver.clone());
                 out.push(bind);
-                let mut call_args = vec![jsast::member(receiver.clone(), "ptr")];
+                // `VTableShim` (by-value `dyn Trait`, e.g. `Box<dyn FnOnce>::call_once`) and raw
+                // smart-pointer receivers (`self: Box<Self>`) expect a raw pointer slot
+                // `{ buf, off }`, whereas `unsize.rs` stores aggregate receivers as bare objects.
+                let needs_raw_receiver = args.first().is_some_and(|arg| {
+                    let mut ty = crate::value::peel_pattern(self.operand_ty(&arg.node));
+                    while let Some((_, inner)) = crate::value::transparent_field_indexed(self.tcx, ty) {
+                        ty = crate::value::peel_pattern(inner);
+                    }
+                    matches!(ty.kind(), ty::Dynamic(..) | ty::RawPtr(..))
+                });
+                let data_ptr = jsast::member(receiver.clone(), "ptr");
+                let data_arg = if needs_raw_receiver {
+                    jsast::rt_call("unref", vec![data_ptr])
+                } else {
+                    data_ptr
+                };
+                let mut call_args = vec![data_arg];
                 call_args.extend(rest.iter().cloned());
                 jsast::call(vtable_slot(receiver, idx as f64), call_args)
             }
@@ -223,8 +290,11 @@ impl<'tcx> FnCx<'_, 'tcx> {
 
         if diverges {
             // A call that never returns: the shim's `js_abort` throws, so nothing follows it.
+            // In minified builds omit the dead trailing throw to save code size.
             out.push(jsast::expr_stmt(call));
-            out.push(jsast::throw_error("rustc_codegen_js: diverging call returned"));
+            if !self.cgu.opts.minify {
+                out.push(jsast::throw_error("rustc_codegen_js: diverging call returned"));
+            }
         } else {
             out.extend(self.write_place(destination, call));
         }
@@ -286,7 +356,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 }
                 let element = jsast::index(pack_value.clone(), jsast::num(i as f64));
                 out.push(if crate::value::needs_clone(self.tcx, element_ty) {
-                    crate::value::clone_expr(self.tcx, element_ty, element)
+                    crate::value::clone_expr(self.cgu, element_ty, element)
                 } else {
                     element
                 });

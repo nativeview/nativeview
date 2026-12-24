@@ -50,7 +50,6 @@ pub(crate) struct ChartRenderParams<'a> {
     pub spec: &'a ChartSpec,
     pub palette: &'a ChartPalette,
     pub selected: Option<ChartSelection>,
-    pub title: &'a str,
     pub cols: u16,
     pub rows: u16,
     pub rec_px_w: u32,
@@ -148,44 +147,36 @@ pub(crate) fn push_stamp(
 
 pub(crate) struct MarginLayout {
     pub plot_rect: CellRect,
-    pub top_title_row: Option<u16>,
     pub legend_row: Option<u16>,
     pub left_label_cols: u16,
     pub bottom_x_row: Option<u16>,
     pub bottom_title_row: Option<u16>,
 }
 
-fn compute_cell_margins(
-    spec: &ChartSpec,
-    title: &str,
-    cols: u16,
-    rows: u16,
-    axis: Option<&AxisLayout>,
-    mode_2027: bool,
-) -> MarginLayout {
+struct VerticalMargins {
+    top: u16,
+    bottom: u16,
+    legend_row: Option<u16>,
+    bottom_x_row: Option<u16>,
+    bottom_title_row: Option<u16>,
+}
+
+fn compute_vertical_margins(spec: &ChartSpec, cols: u16, rows: u16) -> VerticalMargins {
     if spec.kind == ChartKind::Sparkline || cols < 4 || rows < 2 {
-        return MarginLayout {
-            plot_rect: CellRect::new(0, 0, cols, rows),
-            top_title_row: None,
+        return VerticalMargins {
+            top: 0,
+            bottom: 0,
             legend_row: None,
-            left_label_cols: 0,
             bottom_x_row: None,
             bottom_title_row: None,
         };
     }
-
     let mut top: u16 = 0;
-    let mut top_title_row = None;
     let mut legend_row = None;
-
-    if !title.is_empty() && rows >= 4 {
-        top_title_row = Some(top);
-        top += 1;
-    }
     let has_legend = spec.show_legend
         && spec.kind.is_cartesian()
         && spec.series.iter().any(|s| !s.name.is_empty());
-    if has_legend && rows.saturating_sub(top) >= 4 {
+    if has_legend && rows >= 4 {
         legend_row = Some(top);
         top += 1;
     }
@@ -193,7 +184,6 @@ fn compute_cell_margins(
     let mut bottom: u16 = 0;
     let mut bottom_title_row = None;
     let mut bottom_x_row = None;
-
     let wants_x_axis = match spec.kind {
         ChartKind::Heatmap => !spec.x_labels.is_empty(),
         ChartKind::Treemap | ChartKind::Sparkline => false,
@@ -208,7 +198,34 @@ fn compute_cell_margins(
         bottom_x_row = Some(rows - 2);
         bottom = 2;
     }
+    VerticalMargins {
+        top,
+        bottom,
+        legend_row,
+        bottom_x_row,
+        bottom_title_row,
+    }
+}
 
+fn compute_cell_margins(
+    spec: &ChartSpec,
+    cols: u16,
+    rows: u16,
+    vert: VerticalMargins,
+    axis: Option<&AxisLayout>,
+    mode_2027: bool,
+) -> MarginLayout {
+    if spec.kind == ChartKind::Sparkline || cols < 4 || rows < 2 {
+        return MarginLayout {
+            plot_rect: CellRect::new(0, 0, cols, rows),
+            legend_row: None,
+            left_label_cols: 0,
+            bottom_x_row: None,
+            bottom_title_row: None,
+        };
+    }
+
+    let pad_l = u16::from(cols >= 16);
     let raw_left: u16 = match spec.kind {
         ChartKind::Treemap | ChartKind::Sparkline => 0,
         ChartKind::Heatmap => {
@@ -221,6 +238,7 @@ fn compute_cell_margins(
                     .max()
                     .unwrap_or(0) as u16
                     + 1
+                    + pad_l
             }
         }
         ChartKind::Bar | ChartKind::StackedBar if spec.horizontal => {
@@ -231,6 +249,7 @@ fn compute_cell_margins(
                     .max()
                     .unwrap_or(0) as u16
                     + 1
+                    + pad_l
             } else {
                 0
             }
@@ -244,6 +263,7 @@ fn compute_cell_margins(
                         .max()
                         .unwrap_or(0) as u16
                         + 1
+                        + pad_l
                 })
             } else {
                 0
@@ -252,16 +272,16 @@ fn compute_cell_margins(
     };
     let max_left = cols.saturating_sub(4).min(cols / 3);
     let left_label_cols = raw_left.min(max_left);
+    let right_pad = u16::from(cols >= 16 && spec.kind != ChartKind::Treemap);
 
-    let plot_w = cols.saturating_sub(left_label_cols).max(1);
-    let plot_h = rows.saturating_sub(top + bottom).max(1);
+    let plot_w = cols.saturating_sub(left_label_cols + right_pad).max(1);
+    let plot_h = rows.saturating_sub(vert.top + vert.bottom).max(1);
     MarginLayout {
-        plot_rect: CellRect::new(left_label_cols, top, plot_w, plot_h),
-        top_title_row,
-        legend_row,
+        plot_rect: CellRect::new(left_label_cols, vert.top, plot_w, plot_h),
+        legend_row: vert.legend_row,
         left_label_cols,
-        bottom_x_row,
-        bottom_title_row,
+        bottom_x_row: vert.bottom_x_row,
+        bottom_title_row: vert.bottom_title_row,
     }
 }
 
@@ -270,7 +290,6 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
         spec,
         palette,
         selected,
-        title,
         cols,
         rows,
         rec_px_w,
@@ -280,23 +299,32 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
     } = params;
 
     let bg = rgba_to_color(palette.bg);
-    let text_fg = ensure_min_contrast(rgba_to_color(palette.text), bg, 4.5);
     let muted_fg = ensure_min_contrast(rgba_to_color(palette.text_muted), bg, 3.0);
 
+    let vert = compute_vertical_margins(spec, cols, rows);
+    let est_plot_h = rows.saturating_sub(vert.top + vert.bottom).max(1);
+
+    let is_horizontal_bar =
+        spec.horizontal && matches!(spec.kind, ChartKind::Bar | ChartKind::StackedBar);
     let needs_axis = spec.kind.is_cartesian() || spec.kind == ChartKind::Sparkline;
     let axis_opt = needs_axis.then(|| {
-        let max_ticks = usize::from((rows / 2).clamp(2, 6));
+        // Choose tick count from available axis span (cols for horizontal bars, plot rows
+        // otherwise: 2 ticks for <= 3 rows, 4 ticks for 4–7 rows, 6 ticks for >= 8 rows).
+        let max_ticks = if is_horizontal_bar {
+            usize::from((cols / 10).clamp(2, 6))
+        } else {
+            match est_plot_h {
+                0..=3 => 2,
+                4..=7 => 4,
+                _ => 6,
+            }
+        };
         compute_value_axis(spec, max_ticks)
     });
 
-    let margins = compute_cell_margins(spec, title, cols, rows, axis_opt.as_ref(), mode_2027);
+    let margins = compute_cell_margins(spec, cols, rows, vert, axis_opt.as_ref(), mode_2027);
     let plot_rect = margins.plot_rect;
     let mut labels = Vec::new();
-
-    if let Some(ty) = margins.top_title_row {
-        let short = truncate_to_display_cols(title, usize::from(cols), mode_2027);
-        push_stamp(&mut labels, 0, ty, cols, rows, text_fg, true, short);
-    }
 
     if let Some(ly) = margins.legend_row {
         let mut cx = plot_rect.x;
@@ -338,7 +366,16 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
     let mut pixmap = Pixmap::new(px_w, px_h)?;
     pixmap.fill(ts_color(bg));
 
-    let plot = PlotRect::new(0.0, 0.0, px_w as f32, px_h as f32);
+    // Center top/bottom Y-axis gridlines on the vertical midpoint of the first and last plot rows
+    // so Y-axis labels align pixel-for-pixel with gridlines and top/bottom strokes never clip.
+    // Horizontal bar charts map categories directly onto rows and use no vertical value padding.
+    let pad_y = if spec.kind.is_cartesian() && !is_horizontal_bar && plot_rect.height >= 2 {
+        let cell_px_h = (px_h as f32) / f32::from(plot_rect.height);
+        (cell_px_h * 0.5).min((px_h as f32) * 0.25)
+    } else {
+        0.0
+    };
+    let plot = PlotRect::new(0.0, pad_y, px_w as f32, (px_h as f32 - 2.0 * pad_y).max(1.0));
 
     match spec.kind {
         ChartKind::Bar | ChartKind::StackedBar => {

@@ -1,40 +1,57 @@
 ---
 title: "Items, Previews & Deferred Loading"
-description: "Configure MenuActionAttributes, tri-state MenuItemState, nested MenuSubmenu options, custom PreviewConfig, auxiliary previews, and async ContextMenuDeferred resolution."
+description: "Configure MenuActionAttributes, tri-state MenuItemState, nested MenuSubmenu options, custom PreviewConfig, interactive MenuAccessory overlays, dismiss_revision, and async ContextMenuDeferred resolution."
 order: 2
 ---
 
 # Items, Previews & Deferred Loading
 
-## 1. Actions, Attributes & Tri-State Checkmarks
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
-Each leaf entry is a `MenuAction` carrying an application-chosen `id: u32`, primary `title`, optional `subtitle` and `icon` (SF Symbol or platform icon name), `MenuActionAttributes` bitflags, and a tri-state `MenuItemState`:
+<Callout kind="info" title="Consuming context menus from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps present `nv.context_menu` menus from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or context-menu module leaves—see [Using from Other Languages](/modules/context-menu/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the `ContextMenuSpec` and `ContextMenuDeferred` authoring snippet below.
+</Callout>
+
+</LangOnly>
+
+## 1. Actions, Attributes, Icon Styling & Tri-State Checkmarks
+
+Each leaf entry is a `MenuAction` carrying an application-chosen `id: u32`, primary `title`, optional `subtitle` and `icon` (SF Symbol or platform icon name), optional `icon_color: Option<u32>` (packed engine `Rgba` word `r | g << 8 | b << 16 | a << 24`), `icon_rendering: MenuIconRenderingMode`, `MenuActionAttributes` bitflags, and a tri-state `MenuItemState`:
 
 - **`MenuActionAttributes::DESTRUCTIVE`** (`.destructive()`): Styles the item as a destructive action (red text/icon on Apple, Web, Android, Skia, TUI, and Flutter).
 - **`MenuActionAttributes::DISABLED`** (`.disabled()`): Renders the item non-interactive and dimmed.
 - **`MenuActionAttributes::HIDDEN`** (`.hidden()`): Encodes the item in the spec while omitting it from visible presentation.
 - **`MenuActionAttributes::KEEPS_MENU_PRESENTED`** (`.keeps_menu_presented()`): Keeps the menu open after activation so users can toggle multiple checkable options.
 - **`MenuItemState`**: `Off`, `On` (checked), or `Mixed` (indeterminate).
+- **`.icon(name)`**: Apple platforms resolve the name as an SF Symbol. Web and Skia draw a bundled icon for common SF Symbol names, and look up `"<pack>:<name>"` identifiers in your registered icon packs. A name they don't know leaves the icon out.
+- **`.icon_color(u32)` & `.icon_rendering(MenuIconRenderingMode)`**: Tints the item icon using a packed `Rgba` word and selects `Automatic`, `Monochrome`, `Hierarchical`, or `Multicolor` symbol rendering (also available on `MenuSubmenu`).
 
-## 2. Submenus & Inline Sections
+## 2. Submenus, Inline Sections & Element Sizes
 
-Group related actions with `MenuSubmenu` and `MenuSubmenuOptions`:
+Group related actions with `MenuSubmenu`, `MenuSubmenuOptions`, and `MenuElementSize`:
 
 - **`MenuSubmenuOptions::DISPLAY_INLINE`** (`.display_inline()`): Renders child items inline as a titled section separated from sibling items.
 - **`MenuSubmenuOptions::SINGLE_SELECTION`** (`.single_selection()`): Hints radio-style single-selection semantics for checkable child actions.
 - **`MenuSubmenuOptions::DESTRUCTIVE`** (`.destructive()`): Marks the submenu trigger as destructive.
+- **`MenuElementSize`** (`.preferred_element_size(...)` on `ContextMenuSpec` or `MenuSubmenu`): Hints `Default`, `Small` (compact horizontal icon bar), `Medium`, or `Large` item layout.
 
 Trees support up to `CONTEXT_MENU_MAX_ITEMS` (512) total items and `CONTEXT_MENU_MAX_DEPTH` (8) nesting levels.
 
-## 3. Lifted Previews & Auxiliary Preview Nodes
+## 3. Lifted Previews, Interactive Accessories & Programmatic Dismissal
 
-On iOS, iPadOS, visionOS (`UIContextMenuInteraction`), and SwiftUI on iOS / visionOS, attach a `PreviewConfig` to `ContextMenuSpec` to customize the lifted preview shown alongside the menu:
+On iOS, iPadOS, visionOS (`UIContextMenuInteraction`), SwiftUI, and Custom overlays, attach a `PreviewConfig` and up to `CONTEXT_MENU_MAX_ACCESSORIES` (4) `MenuAccessory` views to `ContextMenuSpec`:
+
+On the web, the preview follows the input. A menu opened by touch dims the page, lifts the preview, and uses 44 px rows. A menu opened with a mouse or keyboard is a compact panel next to the target, with accessories attached to the menu, because the target is still visible. macOS menus don't show previews either.
 
 - **`PreviewConfig::custom(node_id)`**: Renders a separate scene node as the lifted preview (`custom_node_id: None` snapshots the target view).
+- **`.target_node(node_id)`**: Lifts a specific child scene node instead of the full trigger view.
 - **`.size(width, height)`**: Preferred preview dimensions in logical px (`<= 0.0` uses intrinsic/platform defaults).
 - **`.border_radius(radius)`**: Corner radius in logical px (`< 0.0` uses `CONTEXT_MENU_PREVIEW_DEFAULT_RADIUS_PX` = `14`).
+- **`.background_color(u32)`**: Optional platter background color as a packed engine `Rgba` word (`r | g << 8 | b << 16 | a << 24`).
+- **`.size_mode(PreviewSize)`**: Controls platter sizing (`PreviewSize::Inherit` or `PreviewSize::Stretch`).
 - **`.commit_style(PreviewCommitStyle)`**: Controls tap-to-commit animation (`PreviewCommitStyle::Dismiss` or `PreviewCommitStyle::Pop`) and triggers `ContextMenuEvent::PreviewCommit`.
-- **`ContextMenuSpec::auxiliary_preview(node_id)`**: Attaches an auxiliary preview scene node rendered alongside the lifted preview (for example, a quick-reaction bar).
+- **`ContextMenuSpec::accessory(MenuAccessory)` / `.accessories(Vec<MenuAccessory>)`**: Attaches companion scene nodes anchored to `AccessoryLocation::Preview` or `AccessoryLocation::Menu` along `AccessoryEdge` (`Top`, `Bottom`, `Leading`, `Trailing`, or `Auto` flipping between `Top`/`Bottom` based on available viewport space) with `AccessoryAlignment` (`Start`, `Center`, `End`, `StretchTarget`, `StretchScreen`), logical `(offset_x, offset_y)`, `interactive: bool`, `transition` (`AccessoryTransition::FadeScale`, `None`, `Fade`, `Slide`), and `transition_delay_ms` (`0..=1000`).
+- **`ContextMenu::dismiss_revision`**: Increment this monotonic counter on `nv.context_menu` (or call `context_menu::use_context_menu_dismiss()` in `view!`) to programmatically dismiss an active native or custom context menu after an accessory interaction.
 
 ## 4. Async Deferred Menu Resolution
 
@@ -42,13 +59,17 @@ Insert `ContextMenuItem::Deferred { deferred_id }` where dynamic items should be
 
 When your application resolves the items, commit a `ContextMenuDeferred` resource with a bumped `revision` to `ContextMenu::deferred_resolution`. Hosts splice the resolved items into the live menu without closing it. Nested `Deferred` placeholders inside `ContextMenuDeferred` are rejected by validation to prevent cycles.
 
+<LangOnly lang="rust">
+
 ```rust
 use nativeview_context_menu::{
-    ContextMenu, ContextMenuDeferred, ContextMenuItem, ContextMenuSpec, ContextMenuValue,
-    DeferredResolution, MenuAction, MenuActionAttributes, MenuItemState, MenuSubmenu,
-    PreviewCommitStyle, PreviewConfig, read_context_menu_deferred, read_context_menu_spec,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition, ContextMenu,
+    ContextMenuDeferred, ContextMenuItem, ContextMenuSpec, ContextMenuValue, DeferredResolution,
+    MenuAccessory, MenuAction, MenuActionAttributes, MenuElementSize, MenuIconRenderingMode,
+    MenuItemState, MenuSubmenu, PreviewCommitStyle, PreviewConfig, PreviewSize,
+    read_context_menu_deferred, read_context_menu_spec,
 };
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
 fn main() {
     let mut store = NodeStore::new();
@@ -58,9 +79,13 @@ fn main() {
     let reaction_bar = tx.create();
     tx.set_children(NodeId::ROOT, &[target, preview_node, reaction_bar]);
 
+    let accent = Rgba::rgb(0x25, 0x63, 0xEB).to_word();
     let spec = ContextMenuSpec::new(vec![
         MenuAction::new(1, "Keep Open")
             .subtitle("Toggle without dismissing")
+            .icon("pin.fill")
+            .icon_color(accent)
+            .icon_rendering(MenuIconRenderingMode::Hierarchical)
             .state(MenuItemState::On)
             .attributes(MenuActionAttributes::KEEPS_MENU_PRESENTED)
             .into(),
@@ -74,6 +99,7 @@ fn main() {
         )
         .display_inline()
         .single_selection()
+        .preferred_element_size(MenuElementSize::Small)
         .into(),
         ContextMenuItem::Separator,
         ContextMenuItem::Deferred { deferred_id: 42 },
@@ -83,9 +109,20 @@ fn main() {
         PreviewConfig::custom(preview_node)
             .size(300.0, 220.0)
             .border_radius(16.0)
-            .commit_style(PreviewCommitStyle::Pop),
+            .background_color(Rgba::rgb(0x0F, 0x17, 0x2A).to_word())
+            .commit_style(PreviewCommitStyle::Pop)
+            .size_mode(PreviewSize::Stretch),
     )
-    .auxiliary_preview(reaction_bar);
+    .accessory(
+        MenuAccessory::new(reaction_bar)
+            .location(AccessoryLocation::Preview)
+            .edge(AccessoryEdge::Auto)
+            .alignment(AccessoryAlignment::StretchTarget)
+            .offset(0.0, -12.0)
+            .interactive(true)
+            .transition(AccessoryTransition::Slide)
+            .transition_delay_ms(60),
+    );
 
     let deferred = ContextMenuDeferred::new(
         1,
@@ -103,6 +140,7 @@ fn main() {
         deferred_resolution: Some(deferred),
         disabled: false,
         label: "Message actions".to_owned(),
+        dismiss_revision: 0,
     }
     .write(&mut tx, target);
     tx.commit_into(&mut ChangeSet::default());
@@ -112,7 +150,9 @@ fn main() {
     let pv = spec_view.preview().unwrap();
     assert_eq!(pv.custom_node_id, Some(preview_node));
     assert_eq!(pv.commit_style, PreviewCommitStyle::Pop);
-    assert_eq!(spec_view.auxiliary_preview_node_id(), Some(reaction_bar));
+    let accessories = spec_view.accessories();
+    assert_eq!(accessories.len(), 1);
+    assert_eq!(accessories.get(0).unwrap().node_id, reaction_bar);
 
     let def_view = read_context_menu_deferred(&store, row.deferred_resolution()).unwrap();
     assert_eq!(def_view.revision(), 1);
@@ -120,12 +160,14 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## 5. Shared Visual Policy (`CONTEXT_MENU_POLICY`)
 
 Non-native popup renderers (Web, Skia, TUI, and Flutter fallbacks) share dimensions, long-press timing, and light/dark colors from `nativeview_context_menu::policy`:
 
-- Surface width bounds: `180..=320 px` (`menu_min_width()`, `menu_max_width()`)
-- Row height `32 px`, separator height `9 px`, corner radius `10 px`, viewport margin `8 px`
+- Surface width bounds: `220..=320 px` (`menu_min_width()`, `menu_max_width()`)
+- Row height `32 px` (`44 px` when opened by touch), separator height `9 px`, corner radius `12 px`, viewport margin `8 px`
 - Touch long-press duration: `CONTEXT_MENU_LONG_PRESS_MS` (`500 ms`)
 - Viewport origin clamping helper: `policy::clamp_menu_origin(x, y, menu_w, menu_h, view_w, view_h)`
-- Light and dark color helpers: `menu_bg_color`, `menu_border_color`, `menu_text_color`, `menu_subtitle_color`, `menu_hover_bg_color`, `menu_destructive_color`, `menu_separator_color`, and `menu_disabled_alpha()` (`0.45`).
+- Light and dark color helpers: `menu_bg_color`, `menu_border_color`, `menu_text_color`, `menu_subtitle_color`, `menu_hover_bg_color`, `menu_destructive_color`, `menu_separator_color`, `menu_backdrop_color`, and `menu_disabled_alpha()` (`0.45`).

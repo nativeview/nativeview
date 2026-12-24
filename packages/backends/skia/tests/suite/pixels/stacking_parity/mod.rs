@@ -14,7 +14,7 @@ use nativeview_abi::{ColorRgba, EventBatchBuf, EventSet, InteractionEvent, Surfa
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia::{
     CompositorFrameHook, FocusModality, InteractionState, PixelBuffer, SceneDirtyKind, SkiaBackend,
-    StateStyleRule, TargetsOf,
+    TargetsOf,
 };
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, RowPatch};
@@ -31,9 +31,10 @@ struct TestScMarker {
     pub intensity: f32,
 }
 use nativeview_engine::snapshots::VisualSnapshot;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
     DebugId, Display, FlexDirection, GridLayout, GridTracks, Interaction, Isolation, Layout,
-    Overflow, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, Position, Scroll, StateRules,
+    Overflow, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, Position, Responsive, Scroll,
     TextContent, Transform, Typography, Visibility, Visual, core_realization_order,
     register_core_tables,
 };

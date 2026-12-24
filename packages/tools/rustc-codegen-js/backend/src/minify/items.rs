@@ -53,6 +53,8 @@ pub(crate) fn item_renames(corpus: &str, items: &[&LinkItem]) -> BTreeMap<String
     for_each_ident(corpus, |_, ident| {
         if renamable.contains(ident) {
             *counts.entry(ident).or_default() += 1;
+        } else if ident.starts_with('$') {
+            kept.insert(ident.to_owned());
         }
     });
 
@@ -101,7 +103,7 @@ pub(super) fn for_each_ident<'a>(text: &'a str, mut f: impl FnMut(usize, &'a str
 
 /// Where an identifier the scanner found sits.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum IdentKind {
+pub(crate) enum IdentKind {
     /// A name that denotes a binding: an item, a local, a parameter.
     Code,
     /// A member name, which is its object's namespace and not the program's: the `x` of `p.x`, and
@@ -116,7 +118,7 @@ pub(super) enum IdentKind {
 /// *label* (`outer: for (;;)`) can wear that shape too when it opens a block. Confusing the two
 /// only ever costs a name its rename, never its meaning, so the ambiguity is resolved towards
 /// calling it a property.
-pub(super) fn for_each_ident_kind<'a>(text: &'a str, mut f: impl FnMut(usize, &'a str, IdentKind)) {
+pub(crate) fn for_each_ident_kind<'a>(text: &'a str, mut f: impl FnMut(usize, &'a str, IdentKind)) {
     let bytes = text.as_bytes();
     let start = |c: u8| c.is_ascii_alphabetic() || c == b'_' || c == b'$';
     let part = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';

@@ -6,9 +6,10 @@
 use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery, ContainerRule};
+use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    AnchorFallbackKind, AnchorFlags, AnchorPlacement, AnchorSizeMatch, ContainerRules,
+    AnchorFallbackKind, AnchorFlags, AnchorPlacement, AnchorSizeMatch,
     ContainerType, DebugId, Display, FlexDirection, Layout, Overlay, OverlayFlags, OverlayLayer,
     OverlayPlacement, Position, Responsive, Scroll, ScrollAxes, Side, TextContent, Transform,
     Visual, register_core_tables,

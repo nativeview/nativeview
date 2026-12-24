@@ -109,9 +109,14 @@ fn multi_surface_shares_one_staged_dylib_module() {
         "host-cxx must provide one unified AppModule RAII wrapper",
     );
     check.require_tokens(
-        "packages/backends/skia-desktop/src/app/hot_slot.rs",
+        "packages/core/runtime/src/retained/hot_app.rs",
         &["pub fn from_module(", "HotAppInstance::from_module("],
-        "skia-desktop HotAppSlot must instantiate surfaces from shared NvAppModule",
+        "nv-runtime ManagedHotApp must instantiate surfaces from shared NvAppModule",
+    );
+    check.require_tokens(
+        "packages/backends/skia-desktop/src/app/hot_slot.rs",
+        &["pub fn from_module(", "ManagedHotApp::from_module("],
+        "skia-desktop HotAppSlot must delegate shared NvAppModule surface instantiation to ManagedHotApp",
     );
     check.require_tokens(
         "packages/backends/skia-desktop/src/host/window.rs",

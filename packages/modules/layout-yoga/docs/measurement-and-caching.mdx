@@ -10,7 +10,7 @@ order: 2
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust engine APIs in `nativeview-layout-yoga`. Native host shells read computed `LayoutRect` values directly; see the [Yoga Layout Engine overview](/modules/layout-yoga) and [Language SDKs](/sdks).
+This guide covers Rust-only engine APIs in `nativeview-layout-yoga`. Native host shells read computed `LayoutRect` values directly; see the [Yoga Layout Engine overview](/modules/layout-yoga) and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -22,6 +22,8 @@ This guide covers Rust engine APIs in `nativeview-layout-yoga`. Native host shel
 `YogaLayoutEngine::new()` installs `HeuristicTextMeasurer` by default. Supply a platform or font-shaping `TextMeasurer` with `YogaLayoutEngine::with_text_measurer(...)`, or swap it at runtime via `StoreLayoutEngine::set_text_measurer(...)` (which marks all measure-attached Yoga nodes dirty and schedules a relayout).
 
 Inline text runs (`NodeFlags::INLINE`) never allocate native Yoga nodes. Instead, `YogaLayoutEngine` builds paragraphs in `ParagraphStore` on the enclosing inline-context root and attaches a single measure callback to that root.
+
+<LangOnly lang="rust">
 
 ```rust
 use std::sync::Arc;
@@ -99,6 +101,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 Inherited typography changes (`font_size`, `font_weight`, `line_height`, `direction`) re-propagate and re-measure affected paragraphs. Paint-only typography mutations such as `color` do not invalidate layout.
 
 ## Custom Leaf Measurement (`LeafMeasureHook`)
@@ -106,6 +110,8 @@ Inherited typography changes (`font_size`, `font_weight`, `line_height`, `direct
 Replaced elements (images, canvases, native controls, custom widgets) register a `LeafMeasureHook` keyed by their `TableSlot`. When a childless box node has a matching table row, Yoga invokes the hook during layout and respects `known_dimensions`, `available_space`, and `aspect_ratio`.
 
 Open top-layer overlays (`Overlay` with `OverlayFlags::OPEN`) that are DOM children of a leaf are hoisted to the layout root, so the owning node keeps its leaf measure hook. Calling `unregister_measure_hook(slot)` detaches the hook and releases its `Arc`.
+
+<LangOnly lang="rust">
 
 ```rust
 use std::sync::Arc;
@@ -176,6 +182,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 <Callout kind="info" title="Panic isolation across FFI">
 If a `TextMeasurer` or `LeafMeasureHook` panics inside Yoga's callback, `YogaLayoutEngine` catches the unwind before returning to C++, reports `(0.0, 0.0)` for that pass, marks all measure-attached Yoga nodes dirty, and leaves `layout_dirty = true` so a subsequent pass retries cleanly.
 </Callout>
@@ -187,6 +195,8 @@ If a `TextMeasurer` or `LeafMeasureHook` panics inside Yoga's callback, `YogaLay
 - Set `ideal = false` to clamp the result to `[min_w, max_w]` × `[min_h, max_h]`.
 - Set `ideal = true` to measure the unconstrained intrinsic size.
 - Open top-layer overlays are excluded from dry-run measurement.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_layout::{SizeConstraints, StoreLayoutEngine};
@@ -228,6 +238,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Caching & Delta Sync
 
 `YogaLayoutEngine` avoids redundant FFI work:
@@ -247,6 +259,8 @@ fn main() {
 | `yoga_node_count(&self)` | `usize` | Number of live native `YGNodeRef` allocations owned by the engine. |
 | `has_yoga_node(&self, id: NodeId)` | `bool` | Whether `id` owns a native `YGNodeRef` (`false` for all `INLINE` nodes). |
 | `has_measure_hook_allocated(&self, id: NodeId)` | `bool` | Whether `id` currently owns a heap-pinned `YogaMeasureHook` (useful for verifying leaf-to-container cleanup). |
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_engine::Viewport;
@@ -287,3 +301,5 @@ fn main() {
     assert!(!engine.has_measure_hook_allocated(card));
 }
 ```
+
+</LangOnly>

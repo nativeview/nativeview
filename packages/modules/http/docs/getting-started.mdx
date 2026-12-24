@@ -1,14 +1,13 @@
 ---
-title: "Getting Started"
-description: "Add the HTTP module to your project, send outbound requests with SSRF and redirect controls, configure TLS and browser support, and handle errors."
+title: "Getting started"
+description: "Add the HTTP package, choose an engine, send your first request, set time limits, and handle errors."
+type: how-to
 order: 1
 ---
 
-# Getting Started
+# Get started with HTTP
 
-## Adding the Dependency
-
-Add the HTTP package to your project:
+## Add the package
 
 <LangTabs>
 
@@ -65,82 +64,98 @@ target_link_libraries(my_app PRIVATE nv_http_cxx)
 
 </LangTabs>
 
-## Quick Start
+## Create a client
 
-Construct `HttpClient` and send an asynchronous `HttpRequest` with timeout, response-size, and redirect bounds:
+Create one client and keep it for as long as your app runs. It reuses connections between requests.
+
+<LangOnly lang="rust">
+
+`HttpClient::new()` sends requests on the calling thread. `DirectHttpEngine::new()` runs them in the background and also handles sessions and file transfers.
+
+</LangOnly>
+
+<LangOnly lang="swift">
+
+`HttpClient()` uses the Rust engine. To send requests through `URLSession` instead, use `HttpClient(transport: AppleUrlSessionEngine())`.
+
+</LangOnly>
+
+<LangOnly lang="kotlin">
+
+`HttpClient()` uses the Rust engine. Pass `PlatformEngine` to send requests through OkHttp instead. It uses Android's trust store, network security configuration, and system proxy:
+
+```kotlin file=../android/src/test/kotlin/io/github/nativeview/http/GuideExampleTest.kt region=platform-engine
+```
+
+</LangOnly>
+
+<LangOnly lang="dart,cpp,typescript">
+
+`HttpClient()` uses the native module of the platform, and `fetch()` in the browser.
+
+</LangOnly>
+
+## Send a request
 
 <LangTabs>
 
-```rust,no_run
-use nativeview_http::{HttpClient, HttpHeader, HttpRequest, SsrfPolicy};
-
-let http = HttpClient::with_ssrf_policy(SsrfPolicy::BlockNonGlobal);
-let mut req = HttpRequest::get("https://example.com/hello");
-req.headers.push(HttpHeader {
-    name: "X-Client".into(),
-    value: "nativeview-rust".into(),
-});
-req.timeout_ms = 5_000;
-req.max_response_bytes = 65_536;
-req.follow_redirects = true;
-
-let response = http.send(&req)?;
-let body = String::from_utf8_lossy(&response.body);
-println!("{} -> {}", response.status, body);
-# Ok::<(), nativeview_http::HttpError>(())
+```rust file=../tests/guide.rs region=quickstart
 ```
 
-```swift file=../examples/swift/Sources/HttpSwiftExample/main.swift region=quickstart
+```swift file=../apple/Tests/NativeViewHttpDirectTests/Guide.swift region=quickstart
 ```
 
-```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```kotlin file=../android/src/test/kotlin/io/github/nativeview/http/GuideExampleTest.kt region=quickstart
 ```
 
-```dart file=../examples/dart/main.dart region=quickstart
+```dart file=../dart/test/guide_test.dart region=quickstart
 ```
 
-```cpp file=../examples/cpp/main.cpp region=quickstart
+```cpp file=../cxx/tests/guide.cpp region=quickstart
 ```
 
-```typescript file=../examples/typescript/main.ts region=quickstart
+```typescript file=../js/test/guide.test.ts region=quickstart
 ```
 
 </LangTabs>
 
-## Request Bounds and Security Controls
+A status such as `404` is a response, not an error. Check `status` before you use the body.
 
-Every outbound request enforces the same safety limits across native and Web hosts:
+## Set time limits
 
-| Control | Behavior |
+| Field | Meaning of a value | Meaning of `0` |
+| :--- | :--- | :--- |
+| `timeoutMs` | The whole request, including redirects and the body, has to finish in this time. | A buffered request gets 15 seconds. A stream only has to deliver its response head in this time, and a file transfer fails after 60 seconds without progress. |
+| `connectTimeoutMs` | Limits each attempt to connect. Browsers refuse it. | The engine's default. |
+| `readTimeoutMs` | Limits each wait for more data. The time in which a stream has no credits left does not count. | No limit of its own. |
+
+In browsers, only `timeoutMs` ends an upload.
+
+On Apple platforms, the system does not limit connecting on its own. A `connectTimeoutMs` is accepted only if another limit ends the request at least as early. Otherwise the request fails with `Unsupported`.
+
+## Handle errors
+
+| Status | Cause |
 | :--- | :--- |
-| **SSRF protection** | Denies loopback, RFC 1918 private networks, CGNAT, link-local / cloud metadata addresses, IPv6 ULA, multicast, broadcast, and IPv4-mapped / NAT64 IPv6 wrappers of denied IPv4 addresses. |
-| **DNS-rebinding defense** | Resolves DNS once per hop, validates every resolved address, dials the validated IP directly, and uses the original hostname for TLS SNI and the `Host` header. |
-| **Redirect validation** | Re-validates scheme, URL length, DNS, and SSRF policy on every 3xx hop (up to `MAX_REDIRECTS`) and strips `Authorization`, `Proxy-Authorization`, and `Cookie` on cross-origin redirects. |
-| **Streaming size cap** | Enforces `max_response_bytes` (hard cap `16 MiB`; `0` selects the default cap) on raw wire bytes and while streaming `br`, `gzip`, and `deflate` decompression. |
-| **Timeouts & cancellation** | Setting `timeout_ms` to `0` applies the default request timeout; cancelling an in-flight call aborts the active socket or browser `AbortController`. |
-
-## Error Codes
-
-HTTP requests report failures using a shared status code across platforms:
-
-| Status | Common Causes |
-| :--- | :--- |
-| `InvalidArg` | Unsupported URL scheme, oversized URL, invalid header token, or header containing CR/LF/NUL bytes. |
-| `PermissionDenied` | Target IP or redirect hop blocked by SSRF policy. |
-| `IoError` | DNS resolution failure, connection failure, TLS handshake error, timeout, redirect limit exceeded, or response exceeding `max_response_bytes`. |
-| `Cancelled` | In-flight request was cancelled before completion. |
-| `Unsupported` | `https://` requested on a native build without the `https` TLS feature enabled. |
+| `InvalidArg` | The URL, a header, or an option is malformed. |
+| `PermissionDenied` | The address or the URL scheme is not allowed. |
+| `IoError` | No connection, an untrusted certificate, a time limit, too many redirects, or a response that is too large. |
+| `Codec` | The response is not valid HTTP or cannot be decompressed. |
+| `Cancelled` | You cancelled the request or closed its session. |
+| `NotFound` | The session, stream, or transfer does not exist. |
+| `Unsupported` | The engine cannot do what the request or session asks for. Nothing was sent. |
 
 <LangOnly lang="rust">
 
-## Cargo Feature Flags
+## Choose Cargo features
 
 | Feature | Default | What It Includes |
 | :--- | :---: | :--- |
 | `https` | No | Enables `rustls` TLS for `https://` requests on native targets using OS trust roots. |
 | `rpc` | No | Enables `HttpRpcTransport` adapting any `HttpAsyncBackend` (`DirectHttpEngine`, `WireHttpClient`) to `nativeview_rpc::Transport`. |
+| `native` | No | On Windows, sends the requests of sessions with `HttpEngine::Platform` through WinHTTP. In preview: tested under Wine, not yet on Windows. |
 | `devtools` | No | Enables `HttpDevToolsRecorder`, `DevToolsHttpClient`, and `http_devtools_plugin` (`"nv.http"`). |
 
-For browser (`wasm32`) hosts, use `nativeview-http-browser`, which executes requests through `fetch()` with `AbortController` timeouts, cancellation, and streaming `ReadableStream` byte caps.
+In the browser, use `nativeview-http-browser`.
 
 </LangOnly>

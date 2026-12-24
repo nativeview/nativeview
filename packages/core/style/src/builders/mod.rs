@@ -5,20 +5,20 @@
 //! during builder chaining (`.on_hover_with(...).on_active_with(...)`), and zero-alloc `Arc::clone`
 //! on reactive toggles.
 
+pub(crate) mod borders;
 mod state;
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_abi::ColorRgba;
 use nativeview_store::{Length, SemanticColorSlot};
 use nativeview_tables::container::ContainerQuery;
-use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     BoxShadow, FontStyle, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    HitOutset, PointerCaptureMode, PointerEvents, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
-    ScrollSnapStrictness, TextAlign, TextDecoration, TextTransform, TouchAction,
+    ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
+    ScrollSnapStrictness, TextAlign, TextDecoration, TextTransform,
     UserSelect, Visibility, WhiteSpace,
 };
 
@@ -27,7 +27,8 @@ use crate::mask::{
     OV_BOTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE,
     S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
 };
-use crate::pending_patch::{PendingContainerRule, PendingResponsiveRule, PendingStylePatch};
+use crate::pending_patch::PendingStylePatch;
+use nativeview_tables::rules::RulePredicate;
 use crate::TypedStyle;
 
 impl TypedStyle {
@@ -73,6 +74,12 @@ impl TypedStyle {
         self.style_mask |= S_BORDER_WIDTH | S_BORDER_COLOR;
         self.semantic_colors.border_color = SemanticColorSlot::NONE;
         self.clear_extension_color_channels(STYLE_COLOR_BORDER);
+        if self.extra.as_deref().is_some_and(|e| e.box_borders.is_some())
+            && let Some(ref mut bb) = self.extra_mut().box_borders
+        {
+            bb.clear_side_widths();
+            bb.clear_side_colors();
+        }
         self
     }
 
@@ -81,6 +88,11 @@ impl TypedStyle {
     pub fn border_width(mut self, width: f32) -> Self {
         self.style.border_width = Self::sanitize(width).max(0.0);
         self.style_mask |= S_BORDER_WIDTH;
+        if self.extra.as_deref().is_some_and(|e| e.box_borders.is_some())
+            && let Some(ref mut bb) = self.extra_mut().box_borders
+        {
+            bb.clear_side_widths();
+        }
         self
     }
 
@@ -91,6 +103,11 @@ impl TypedStyle {
         self.style_mask |= S_BORDER_COLOR;
         self.semantic_colors.border_color = SemanticColorSlot::NONE;
         self.clear_extension_color_channels(STYLE_COLOR_BORDER);
+        if self.extra.as_deref().is_some_and(|e| e.box_borders.is_some())
+            && let Some(ref mut bb) = self.extra_mut().box_borders
+        {
+            bb.clear_side_colors();
+        }
         self
     }
 
@@ -297,6 +314,7 @@ impl TypedStyle {
             }
             return self;
         };
+        nativeview_tables::usage::BOX_SHADOWS.mark();
         self.extra_mut().box_shadows =
             Some(core::iter::once(first).chain(iter).collect::<Arc<[BoxShadow]>>());
         self
@@ -304,6 +322,7 @@ impl TypedStyle {
 
     /// Sets the node's shadows from a pre-shared `Arc<[BoxShadow]>` with zero heap allocations.
     pub fn box_shadows_arc(mut self, shadows: Arc<[BoxShadow]>) -> Self {
+        nativeview_tables::usage::BOX_SHADOWS.mark();
         self.extra_mut().box_shadows = Some(shadows);
         self
     }
@@ -318,6 +337,12 @@ impl TypedStyle {
     /// Sets CSS `isolation` stacking context policy (`Auto`, `Isolate`).
     pub fn isolation(mut self, isolation: Isolation) -> Self {
         self.extra_mut().isolation = Some(isolation);
+        self
+    }
+
+    /// Sets CSS `mix-blend-mode` compositing mode (`BlendMode`).
+    pub fn mix_blend_mode(mut self, mode: nativeview_tables::tables::BlendMode) -> Self {
+        self.extra_mut().mix_blend_mode = Some(mode);
         self
     }
 
@@ -355,6 +380,7 @@ impl TypedStyle {
 
     /// Sets both `overscroll-behavior-x` and `overscroll-behavior-y`.
     pub fn overscroll_behavior(mut self, mode: OverscrollBehavior) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         let ex = self.extra_mut();
         ex.overscroll_behavior_x = Some(mode);
         ex.overscroll_behavior_y = Some(mode);
@@ -363,24 +389,28 @@ impl TypedStyle {
 
     /// Sets `overscroll-behavior-x`.
     pub fn overscroll_behavior_x(mut self, mode: OverscrollBehavior) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().overscroll_behavior_x = Some(mode);
         self
     }
 
     /// Sets `overscroll-behavior-y`.
     pub fn overscroll_behavior_y(mut self, mode: OverscrollBehavior) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().overscroll_behavior_y = Some(mode);
         self
     }
 
     /// Sets `overflow-anchor`.
     pub fn overflow_anchor(mut self, mode: OverflowAnchor) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().overflow_anchor = Some(mode);
         self
     }
 
     /// Sets `Scroll::scroll_snap_axis` (`None`, `X`, `Y`, `Both`).
     pub fn scroll_snap_axis(mut self, axis: ScrollSnapAxis) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_snap_axis = Some(axis);
         self
     }
@@ -407,6 +437,7 @@ impl TypedStyle {
 
     /// Sets `Scroll::scroll_snap_strictness` (`Proximity` or `Mandatory`).
     pub fn scroll_snap_strictness(mut self, strictness: ScrollSnapStrictness) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_snap_strictness = Some(strictness);
         self
     }
@@ -428,6 +459,7 @@ impl TypedStyle {
 
     /// Sets uniform scroll padding on all four edges (`scroll-padding`).
     pub fn scroll_padding(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         let v = Self::sanitize_scroll_pad(px);
         let ex = self.extra_mut();
         ex.scroll_padding_top = Some(v);
@@ -439,6 +471,7 @@ impl TypedStyle {
 
     /// Sets horizontal scroll padding (`scroll-padding-left` and `scroll-padding-right`).
     pub fn scroll_padding_x(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         let v = Self::sanitize_scroll_pad(px);
         let ex = self.extra_mut();
         ex.scroll_padding_left = Some(v);
@@ -448,6 +481,7 @@ impl TypedStyle {
 
     /// Sets vertical scroll padding (`scroll-padding-top` and `scroll-padding-bottom`).
     pub fn scroll_padding_y(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         let v = Self::sanitize_scroll_pad(px);
         let ex = self.extra_mut();
         ex.scroll_padding_top = Some(v);
@@ -457,24 +491,28 @@ impl TypedStyle {
 
     /// Sets `scroll-padding-top` in logical pixels.
     pub fn scroll_padding_top(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_padding_top = Some(Self::sanitize_scroll_pad(px));
         self
     }
 
     /// Sets `scroll-padding-right` in logical pixels.
     pub fn scroll_padding_right(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_padding_right = Some(Self::sanitize_scroll_pad(px));
         self
     }
 
     /// Sets `scroll-padding-bottom` in logical pixels.
     pub fn scroll_padding_bottom(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_padding_bottom = Some(Self::sanitize_scroll_pad(px));
         self
     }
 
     /// Sets `scroll-padding-left` in logical pixels.
     pub fn scroll_padding_left(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_padding_left = Some(Self::sanitize_scroll_pad(px));
         self
     }
@@ -525,22 +563,14 @@ impl TypedStyle {
 
     /// Shows this node only while `query` matches.
     pub fn show_on(mut self, query: MediaQuery) -> Self {
+        nativeview_tables::usage::SHOW_ON.mark();
         self.extra_mut().show_on = Some(query);
         self
     }
 
     /// Attaches a `@media` style rule applied while `query` matches.
-    pub fn at(mut self, query: MediaQuery, patch: impl Into<PendingStylePatch>) -> Self {
-        self.enable_rules_hook();
-        let rules = self
-            .extra_mut()
-            .responsive
-            .get_or_insert_with(|| Arc::new(Vec::new()));
-        Arc::make_mut(rules).push(PendingResponsiveRule {
-            query,
-            patch: patch.into(),
-        });
-        self
+    pub fn at(self, query: MediaQuery, patch: impl Into<PendingStylePatch>) -> Self {
+        self.when(RulePredicate::media(query), patch)
     }
 
     /// Fluent builder variant of [`Self::at`].
@@ -557,21 +587,11 @@ impl TypedStyle {
     /// Applies `patch` while the nearest ancestor query container (see
     /// [`TypedStyle::container_type`]) matches `query`. Never matches without one.
     pub fn at_container(
-        mut self,
+        self,
         query: ContainerQuery,
         patch: impl Into<PendingStylePatch>,
     ) -> Self {
-        self.enable_rules_hook();
-        let rules = self
-            .extra_mut()
-            .container_rules
-            .get_or_insert_with(|| Arc::new(Vec::new()));
-        Arc::make_mut(rules).push(PendingContainerRule {
-            name: None,
-            query,
-            patch: patch.into(),
-        });
-        self
+        self.when(RulePredicate::container(query), patch)
     }
 
     /// Fluent builder variant of [`Self::at_container`].
@@ -586,22 +606,12 @@ impl TypedStyle {
     /// Applies `patch` while the nearest ancestor query container whose `container-name` equals
     /// `name` matches `query` (`@container <name> (...)`).
     pub fn at_named_container(
-        mut self,
+        self,
         name: impl Into<Arc<str>>,
         query: ContainerQuery,
         patch: impl Into<PendingStylePatch>,
     ) -> Self {
-        self.enable_rules_hook();
-        let rules = self
-            .extra_mut()
-            .container_rules
-            .get_or_insert_with(|| Arc::new(Vec::new()));
-        Arc::make_mut(rules).push(PendingContainerRule {
-            name: Some(name.into()),
-            query,
-            patch: patch.into(),
-        });
-        self
+        self.when(RulePredicate::named_container(name, query), patch)
     }
 
     /// Fluent builder variant of [`Self::at_named_container`].
@@ -632,111 +642,6 @@ impl TypedStyle {
     pub fn on_expanded(self, patch: impl Into<PendingStylePatch>) -> Self {
         self.at(MediaQuery::expanded(), patch)
     }
-
-    // --- Interactive pseudo-state rules & typed pointer cursor ---
-
-    /// Sets the pointer `cursor` shape.
-    #[inline]
-    pub fn cursor(mut self, cursor: CursorKind) -> Self {
-        self.cursor = Some(cursor);
-        self
-    }
-
-    /// Sets the automatic pointer-capture mode.
-    pub fn capture_mode(mut self, mode: PointerCaptureMode) -> Self {
-        self.extra_mut().capture_mode = Some(mode);
-        self
-    }
-
-    /// Shorthand for `capture_mode(PointerCaptureMode::OnPrimaryDown)`.
-    #[inline]
-    pub fn capture_on_primary_down(self) -> Self {
-        self.capture_mode(PointerCaptureMode::OnPrimaryDown)
-    }
-
-    /// CSS `touch-action`: the touch / pen gestures the core may take over from a contact that
-    /// starts here (`TouchAction::NONE`: the app handles them all).
-    pub fn touch_action(mut self, action: TouchAction) -> Self {
-        self.extra_mut().touch_action = Some(action);
-        self
-    }
-
-    /// Grows the pointer hit area by `px` logical px on every side without changing layout or
-    /// paint (React Native `hitSlop`). Values clamp to `0..=255`; see [`HitOutset`] for how the
-    /// grown area resolves against neighbours.
-    #[inline]
-    pub fn hit_outset(self, px: f32) -> Self {
-        self.hit_outset_edges(HitOutset::all(px))
-    }
-
-    /// Grows the pointer hit area by `px` on the left and right, keeping top and bottom.
-    #[inline]
-    pub fn hit_outset_x(self, px: f32) -> Self {
-        let v = HitOutset::clamp_px(px);
-        let o = self.hit_outset_value().unwrap_or_default();
-        self.hit_outset_edges(HitOutset { left: v, right: v, ..o })
-    }
-
-    /// Grows the pointer hit area by `px` on the top and bottom, keeping left and right.
-    #[inline]
-    pub fn hit_outset_y(self, px: f32) -> Self {
-        let v = HitOutset::clamp_px(px);
-        let o = self.hit_outset_value().unwrap_or_default();
-        self.hit_outset_edges(HitOutset { top: v, bottom: v, ..o })
-    }
-
-    /// Grows the pointer hit area per physical side.
-    pub fn hit_outset_edges(mut self, outset: HitOutset) -> Self {
-        self.extra_mut().hit_outset = Some(outset);
-        self
-    }
-
-    /// Sets `pointer-events` hit-testing mode.
-    #[inline]
-    pub fn pointer_events(mut self, mode: PointerEvents) -> Self {
-        self.pointer_events = Some(mode);
-        self
-    }
-
-    /// Shorthand for `pointer_events(PointerEvents::None)`.
-    #[inline]
-    pub fn pointer_events_none(self) -> Self {
-        self.pointer_events(PointerEvents::None)
-    }
 }
 
-/// Parses a CSS `flex-direction` keyword into [`FlexDirection`] (defaults to `Column`).
-#[inline]
-pub fn parse_flex_direction(value: &str) -> FlexDirection {
-    match value.trim() {
-        "row" => FlexDirection::Row,
-        "column-reverse" | "columnReverse" => FlexDirection::ColumnReverse,
-        "row-reverse" | "rowReverse" => FlexDirection::RowReverse,
-        _ => FlexDirection::Column,
-    }
-}
-
-/// Parses a CSS `justify-content` keyword into [`FlexJustify`] (defaults to `FlexStart`).
-#[inline]
-pub fn parse_flex_justify(value: &str) -> FlexJustify {
-    match value.trim() {
-        "center" => FlexJustify::Center,
-        "flex-end" | "end" => FlexJustify::FlexEnd,
-        "space-between" | "spaceBetween" => FlexJustify::SpaceBetween,
-        "space-around" | "spaceAround" => FlexJustify::SpaceAround,
-        "space-evenly" | "spaceEvenly" => FlexJustify::SpaceEvenly,
-        _ => FlexJustify::FlexStart,
-    }
-}
-
-/// Parses a CSS `align-items` keyword into [`FlexAlign`] (defaults to `Stretch`).
-#[inline]
-pub fn parse_flex_align(value: &str) -> FlexAlign {
-    match value.trim() {
-        "flex-start" | "start" => FlexAlign::FlexStart,
-        "center" => FlexAlign::Center,
-        "flex-end" | "end" => FlexAlign::FlexEnd,
-        "baseline" => FlexAlign::Baseline,
-        _ => FlexAlign::Stretch,
-    }
-}
+pub use state::{parse_flex_align, parse_flex_direction, parse_flex_justify};

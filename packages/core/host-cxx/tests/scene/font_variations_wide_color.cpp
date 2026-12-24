@@ -86,9 +86,11 @@ void test_font_variations() {
   const std::vector<uint8_t> fv_a = encode_font_settings(std::array{FontSetting{*wght, 300.0f}});
   const std::vector<uint8_t> fv_b = encode_font_settings(std::array{FontSetting{*wght, 800.0f}, FontSetting{*opsz, 24.0f}});
   const std::vector<uint8_t> ff_a = encode_font_settings(std::array{FontSetting{*tnum, 1.0f}, FontSetting{*ss01, 1.0f}});
+  const std::vector<uint8_t> fam_a = *encode_text_res("JetBrains Mono, monospace");
   NvTextRun runs[3]{};
   runs[0].font_variations = 10u;
   runs[0].font_features = 30u;
+  runs[0].font_family = 40u;
   runs[1].font_variations = 20u;
   runs[2].font_variations = 0u;  // explicit reset
   runs[2].font_features = 30u;
@@ -99,9 +101,35 @@ void test_font_variations() {
     if (id == 10u && kind == kFontVariationsKind) return fv_a;
     if (id == 20u && kind == kFontVariationsKind) return fv_b;
     if (id == 30u && kind == kFontFeaturesKind) return ff_a;
+    if (id == 40u && kind == kTextResKind) return fam_a;
     return {};
   });
   CHECK(resolved.settings.size() == 7u);
+  CHECK(run_font_family_view(resolved.view, resolved.view.runs[0]) == "JetBrains Mono, monospace");
+  CHECK(run_font_family_view(resolved.view, resolved.view.runs[1]).empty());
+  {
+    // Regression: short SSO-sized family names ("Menlo") must survive move-construction and
+    // move-assignment with `view.font_families_slab.ptr == families.data()` (no SSO dangling ptr).
+    const std::vector<uint8_t> short_fam = *encode_text_res("Menlo");
+    NvTextRun short_run{};
+    short_run.font_family = 41u;
+    NvTextParagraphView short_para{};
+    short_para.runs = &short_run;
+    short_para.run_count = 1u;
+    auto make_short = [&] {
+      return resolve_paragraph_font_settings(short_para, [&](uint32_t id, Key64 kind) -> std::span<const uint8_t> {
+        return (id == 41u && kind == kTextResKind) ? std::span<const uint8_t>(short_fam) : std::span<const uint8_t>{};
+      });
+    };
+    auto src = make_short();
+    auto moved_ctor = std::move(src);
+    CHECK(moved_ctor.view.font_families_slab.ptr == moved_ctor.families.data());
+    CHECK(run_font_family_view(moved_ctor.view, moved_ctor.view.runs[0]) == "Menlo");
+    ResolvedParagraphFontSettings moved_assign;
+    moved_assign = std::move(moved_ctor);
+    CHECK(moved_assign.view.font_families_slab.ptr == moved_assign.families.data());
+    CHECK(run_font_family_view(moved_assign.view, moved_assign.view.runs[0]) == "Menlo");
+  }
   const auto r0 = run_variations(resolved.view, resolved.view.runs[0]);
   const auto r1 = run_variations(resolved.view, resolved.view.runs[1]);
   const auto r2 = run_variations(resolved.view, resolved.view.runs[2]);
@@ -224,6 +252,20 @@ void test_wide_solid_background_fill() {
   const auto dec_hdr = decode_background_fill(encode_wide_solid_fill(hdr));
   CHECK(dec_hdr.has_value() && dec_hdr->wide_solid == hdr);
 
+  // Tag 4 Conic round-trip and strict ingress validation.
+  const BackgroundFill::GradientStop cstops[2] = {{0.0f, 0xFF0000FFu}, {1.0f, 0xFFFF0000u}};
+  const std::vector<uint8_t> conic_enc = encode_conic_fill(0.25f, 0.75f, 1.5707963f, cstops);
+  const auto conic_dec = decode_background_fill(conic_enc);
+  CHECK(conic_dec.has_value() && conic_dec->kind == BackgroundFill::Kind::Conic &&
+        std::fabs(conic_dec->center_x - 0.25f) < 1e-5f && std::fabs(conic_dec->center_y - 0.75f) < 1e-5f &&
+        conic_dec->stops.size() == 2u);
+  const BackgroundFill::GradientStop one_stop[1] = {{0.0f, 0xFFFFFFFFu}};
+  CHECK(!decode_background_fill(encode_conic_fill(0.5f, 0.5f, 0.0f, one_stop)).has_value());
+  const BackgroundFill::GradientStop unsorted[2] = {{0.8f, 0xFF0000FFu}, {0.2f, 0xFFFF0000u}};
+  CHECK(!decode_background_fill(encode_conic_fill(0.5f, 0.5f, 0.0f, unsorted)).has_value());
+  const BackgroundFill::GradientStop oor[2] = {{0.0f, 0xFF0000FFu}, {1.2f, 0xFFFF0000u}};
+  CHECK(!decode_background_fill(encode_conic_fill(0.5f, 0.5f, 0.0f, oor)).has_value());
+
   // Canonicalization of -0.0 on encode; strict rejection on raw wire decode.
   const auto canon_dec = decode_background_fill(encode_wide_solid_fill(WideColor{-0.0f, 0.0f, 0.0f, 1.0f, ColorSpace::Srgb}));
   CHECK(canon_dec.has_value() && std::bit_cast<uint32_t>(canon_dec->wide_solid.r) == 0u);
@@ -320,12 +362,52 @@ void test_font_variations_inheritance_and_reset() {
   CHECK(top_down_3.font_variations == 0u);
 }
 
+void test_text_res_codec() {
+  for (std::string_view s : {"", "a", "ab", "abc", "abcd", "JetBrains Mono, monospace", "日本語🚀"}) {
+    const auto enc = encode_text_res(s);
+    CHECK(enc.has_value());
+    if (!enc) continue;
+    CHECK((enc->size() & 3u) == 0u);
+    const auto dec = decode_text_res(*enc);
+    CHECK(dec.has_value() && *dec == s);
+    if (!s.empty()) {
+      CHECK(dec->data() == reinterpret_cast<const char*>(enc->data() + 4u));  // zero-copy view
+    }
+  }
+  // Reject malformed payloads: empty, unaligned, lying length, trailing word, non-zero pad, bad UTF-8, oversized.
+  CHECK(!decode_text_res({}).has_value());
+  const uint8_t unaligned[5] = {1u, 0u, 0u, 0u, 'a'};
+  CHECK(!decode_text_res(unaligned).has_value());
+  std::vector<uint8_t> lying_short;
+  put_u32(lying_short, 8u);
+  put_u32(lying_short, 0x64636261u);
+  CHECK(!decode_text_res(lying_short).has_value());
+  std::vector<uint8_t> trailing;
+  put_u32(trailing, 0u);
+  put_u32(trailing, 0u);
+  CHECK(!decode_text_res(trailing).has_value());
+  const uint8_t nonzero_pad[8] = {1u, 0u, 0u, 0u, 'a', 0xFFu, 0u, 0u};
+  CHECK(!decode_text_res(nonzero_pad).has_value());
+  const uint8_t bad_utf8[8] = {1u, 0u, 0u, 0u, 0x80u, 0u, 0u, 0u};
+  CHECK(!decode_text_res(bad_utf8).has_value());
+  const uint8_t overlong[8] = {2u, 0u, 0u, 0u, 0xC0u, 0xAFu, 0u, 0u};
+  CHECK(!decode_text_res(overlong).has_value());
+  std::vector<uint8_t> huge(4u + NV_RES_TEXT_MAX_BYTES + 4u, 'a');
+  const uint32_t over = NV_RES_TEXT_MAX_BYTES + 1u;
+  huge[0] = static_cast<uint8_t>(over);
+  huge[1] = static_cast<uint8_t>(over >> 8u);
+  huge[2] = static_cast<uint8_t>(over >> 16u);
+  huge[3] = static_cast<uint8_t>(over >> 24u);
+  CHECK(!decode_text_res(huge).has_value());
+}
+
 }  // namespace
 
 int main() {
   test_font_variations();
   test_wide_solid_background_fill();
   test_font_variations_inheritance_and_reset();
+  test_text_res_codec();
   if (g_failures != 0) return 1;
   std::puts("font_variations_wide_color: ok");
   return 0;

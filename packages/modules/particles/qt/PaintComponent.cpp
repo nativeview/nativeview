@@ -17,24 +17,20 @@ void QtParticlesPaintComponent::prepare_batch(
   state_.prepare_batch(scene, table, dirty_owners, detached_owners, invalidator, full);
 }
 
-bool QtParticlesPaintComponent::paint(nv::qt::QtPaintContext& ctx, uint32_t node_id,
-                                      const NvLayoutRect& content_rect) {
-  const float w = content_rect.width;
-  const float h = content_rect.height;
-  if (ctx.painter == nullptr || w <= 0.0f || h <= 0.0f) return false;
-  auto* entry = state_.step_for_paint(node_id, w, h);
-  if (entry == nullptr || entry->pool.active_count() == 0u) return false;
+bool paint_particles_qt(QPainter& painter, const particles_cxx::ParticlePool& pool,
+                        const particles_cxx::ParticleConfig& config, float x, float y, float w,
+                        float h) {
+  if (w <= 0.0f || h <= 0.0f || pool.active_count() == 0u) return false;
 
-  QPainter& painter = *ctx.painter;
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing, true);
-  if (entry->config.clip_to_bounds()) {
-    painter.setClipRect(QRectF(content_rect.x, content_rect.y, w, h), Qt::IntersectClip);
+  if (config.clip_to_bounds()) {
+    painter.setClipRect(QRectF(x, y, w, h), Qt::IntersectClip);
   }
-  painter.translate(content_rect.x, content_rect.y);
+  painter.translate(x, y);
 
-  const size_t n = entry->pool.active_count();
-  const particles_cxx::Particle* pts = entry->pool.data();
+  const size_t n = pool.active_count();
+  const particles_cxx::Particle* pts = pool.data();
   for (size_t i = 0; i < n; ++i) {
     const auto& p = pts[i];
     const int alpha = std::clamp(
@@ -90,6 +86,16 @@ bool QtParticlesPaintComponent::paint(nv::qt::QtPaintContext& ctx, uint32_t node
 
   painter.restore();
   return true;
+}
+
+bool QtParticlesPaintComponent::paint(nv::qt::QtPaintContext& ctx, uint32_t node_id,
+                                      const NvLayoutRect& content_rect) {
+  const float w = content_rect.width;
+  const float h = content_rect.height;
+  if (ctx.painter == nullptr || w <= 0.0f || h <= 0.0f) return false;
+  auto* entry = state_.step_for_paint(node_id, w, h);
+  if (entry == nullptr) return false;
+  return paint_particles_qt(*ctx.painter, entry->pool, entry->config, content_rect.x, content_rect.y, w, h);
 }
 
 std::unique_ptr<nv::qt::QtPaintComponent> make_particles_paint_component() {

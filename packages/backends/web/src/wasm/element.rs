@@ -184,12 +184,31 @@ impl WebBackend {
         defer_anchor_tabindex: bool,
     ) -> bool {
         let active = self.renderer.registry().active_mask(store, id);
-        let resolved = self.stylesheet.resolve_node_with_active(store, id, self.renderer.registry(), active);
         let mut inline = String::new();
-        inline.push_str(&resolved.inline_fallback);
+        let (classes_owned, compositor_in_stylesheet);
+        let resolved_rc;
+        let classes_ref: &str;
+        if let Some(sheet) = crate::wasm::hooks::ensure_stylesheet(
+            &mut self.stylesheet,
+            self.id_scope.as_deref(),
+            self.class_naming,
+            self.naming_explicit,
+        ) {
+            resolved_rc = Some(sheet.resolve_node_with_active(store, id, self.renderer.registry(), active));
+            let resolved = resolved_rc.as_deref().unwrap();
+            inline.push_str(&resolved.inline_fallback);
+            classes_ref = &resolved.classes;
+            compositor_in_stylesheet = resolved.compositor_in_stylesheet;
+        } else {
+            let mut cls = String::from(if id == NodeId::ROOT { "nv nv-r" } else { "nv" });
+            self.renderer.registry().append_class_tokens(store, id, active, &mut cls);
+            classes_owned = cls;
+            classes_ref = &classes_owned;
+            compositor_in_stylesheet = false;
+        }
         // The `class` attribute, never `className`: SVG-namespace elements (`nv.svg`) expose
         // `className` as a read-only `SVGAnimatedString`, so assigning it throws.
-        let write = self.renderer.dom_shadow.class(id, &resolved.classes);
+        let write = self.renderer.dom_shadow.class(id, classes_ref);
         // A custom element's own code adds class tokens of its own (`hydrated`, state classes):
         // there the core adds and removes only its own tokens.
         if write != AttrWrite::Keep {
@@ -203,20 +222,20 @@ impl WebBackend {
                 None
             };
             if let Some(prev) = previous {
-                apply_class_diff(el, prev, &resolved.classes);
+                apply_class_diff(el, prev, classes_ref);
             } else if write == AttrWrite::Set {
-                let _ = el.set_attribute("class", &resolved.classes);
+                let _ = el.set_attribute("class", classes_ref);
             } else {
                 let _ = el.remove_attribute("class");
             }
             if custom || previous.is_some() {
-                self.renderer.dom_shadow.set_class_text(id, resolved.classes.clone());
+                self.renderer.dom_shadow.set_class_text(id, classes_ref.to_owned());
             }
         }
-        if !resolved.compositor_in_stylesheet {
+        if !compositor_in_stylesheet && nativeview_tables::usage::runtime_css_used() {
             write_compositor_css(store, id, &mut inline);
         }
-        if let Some(vt_name) = self.view_transition_names.get(&id) {
+        if let Some(vt_name) = self.view_transitions.as_deref().and_then(|v| v.name_of(id)) {
             inline.push_str("view-transition-name:");
             inline.push_str(vt_name);
             inline.push(';');
@@ -228,10 +247,14 @@ impl WebBackend {
         // and snap CSS `transition: inset` from `auto`).
         let ov = store.try_row::<Overlay>(id);
         let resp = store.try_row::<nativeview_tables::tables::Responsive>(id);
-        let fb_state = if ov.is_some() || resp.as_ref().is_some_and(|r| r.has_anchor_target()) {
-            self.overlay_anchors.sync_node(store, id, el)
+        let fb_state = if let Some(anchors) = crate::wasm::hooks::ensure_anchor_fallback(&mut self.anchor_fallback) {
+            if ov.is_some() || resp.as_ref().is_some_and(|r| r.has_anchor_target()) {
+                anchors.sync_node(store, id, el)
+            } else {
+                anchors.remove(id)
+            }
         } else {
-            self.overlay_anchors.remove(id)
+            crate::overlay_anchor::FallbackSyncState::Inactive
         };
         if fb_state == crate::overlay_anchor::FallbackSyncState::Exited {
             self.renderer.dom_shadow.invalidate_attr(id, "style");
@@ -247,6 +270,11 @@ impl WebBackend {
         let dir_attr = store
             .try_row::<Layout>(id)
             .and_then(|l| crate::table_system::direction_attr(l.direction()));
+        let static_hidden = store
+            .try_row::<Layout>(id)
+            .is_some_and(|l| l.display() == nativeview_tables::tables::Display::None)
+            && !nativeview_tables::interaction::style_rules_of(store, id)
+                .is_some_and(|r| r.has_any(nativeview_tables::rules::RuleSummaryMask::AFFECTS_BOX));
         let id_scope = self.id_scope.as_deref();
         let (shadow, plugin_attrs) = self.renderer.shadow_and_plugin_attrs(id);
         let mut reapply_fallback = false;
@@ -258,7 +286,7 @@ impl WebBackend {
                 crate::overlay_anchor::FallbackStyleAction::Skip => {}
                 crate::overlay_anchor::FallbackStyleAction::RewriteWhole => match write {
                     AttrWrite::Set => {
-                        let _ = el.set_attribute("style", style_val.unwrap_or_default());
+                        crate::events::wasm_helpers::set_style_text(el, style_val.unwrap_or_default());
                         style_rewritten = true;
                     }
                     AttrWrite::Remove => {
@@ -270,7 +298,7 @@ impl WebBackend {
                 crate::overlay_anchor::FallbackStyleAction::RewriteAndReapplyFallback => {
                     match write {
                         AttrWrite::Set => {
-                            let _ = el.set_attribute("style", style_val.unwrap_or_default());
+                            crate::events::wasm_helpers::set_style_text(el, style_val.unwrap_or_default());
                             style_rewritten = true;
                         }
                         AttrWrite::Remove => {
@@ -293,6 +321,7 @@ impl WebBackend {
         attrs.set(CoreAttr::Theme, store.tokens().node_theme_attr(id));
         attrs.set(CoreAttr::Draggable, draggable.then_some("true"));
         attrs.set(CoreAttr::Dir, dir_attr);
+        attrs.set(CoreAttr::Hidden, flag(static_hidden));
         attrs.set(
             CoreAttr::AnchorName,
             resp.as_ref().filter(|r| r.has_anchor_name()).map(|r| r.anchor_name()),
@@ -300,6 +329,25 @@ impl WebBackend {
         attrs.set(
             CoreAttr::AnchorScope,
             resp.as_ref().is_some_and(|r| r.is_anchor_scope_all()).then_some("all"),
+        );
+        let sel_view = nativeview_tables::interaction::node_selectors_of(store, id);
+        let desired_attrs = sel_view
+            .iter()
+            .flat_map(|s| s.iter_attrs())
+            .map(|a| (a.key, a.value.map_or("", |(_, v)| v)));
+        attrs.shadow.sync_data_attrs(
+            id,
+            desired_attrs,
+            |name, val| {
+                if !plugin_owns(attrs.plugin_attrs, name) {
+                    let _ = attrs.el.set_attribute(name, val);
+                }
+            },
+            |name| {
+                if !plugin_owns(attrs.plugin_attrs, name) {
+                    let _ = attrs.el.remove_attribute(name);
+                }
+            },
         );
         let mut autofocus_added = false;
         if let Some(inter) = &inter {
@@ -319,11 +367,11 @@ impl WebBackend {
         if id != NodeId::ROOT {
             crate::aria::sync_accessibility_dom_attrs(attrs.shadow, store, id, el, id_scope, plugin_attrs);
         }
-        if reapply_fallback {
-            self.overlay_anchors.reapply_cached_inline(id, el);
+        if reapply_fallback && let Some(anchors) = self.anchor_fallback.as_deref() {
+            anchors.reapply_cached_inline(id, el);
         }
-        if style_rewritten && self.box_shapes.is_tracked(id) {
-            self.box_shapes.reapply_cached_inline(id, el);
+        if style_rewritten && let Some(shapes) = self.box_shapes.as_deref() && shapes.is_tracked(id) {
+            shapes.reapply_cached_inline(id, el);
         }
         if autofocus_added {
             self.pending_autofocus.push(id);
@@ -338,71 +386,71 @@ impl WebBackend {
         self.sync_own_text_node(store, id, el, tag);
         defer_tabindex && store.has::<Interaction>(id)
     }
+}
 
-    /// Recomputes document-unique `view-transition-name` values across all visible native
-    /// `SharedTransition` nodes in document order (matching SSR), returning live nodes whose
-    /// assigned name changed and must re-sync inline `style`.
-    pub(crate) fn refresh_view_transition_names(
-        &mut self,
-        store: &NodeStore,
-        changes: &nativeview_store::ChangeSet,
-    ) -> Vec<NodeId> {
-        use nativeview_store::NvTable;
-        use nativeview_tables::tables::{
-            is_node_display_none, Layout, Overlay, SharedTransition, HeroTransitionMode,
-            SharedTransitionRole,
-        };
-        use crate::css::ViewTransitionNameScope;
-        let has_rows = store
-            .table_storage(SharedTransition::slot())
-            .is_some_and(|s| !s.owners.is_empty());
-        if !has_rows && self.view_transition_names.is_empty() {
-            return Vec::new();
-        }
-        let dirty = changes.table(SharedTransition::slot()).is_some()
-            || changes.table(Layout::slot()).is_some()
-            || changes.table(Overlay::slot()).is_some()
-            || !changes.children.is_empty()
-            || !changes.removed.is_empty();
-        if !dirty {
-            return Vec::new();
-        }
-        let mut next: nativeview_abi::hash::HashMap<NodeId, String> = Default::default();
-        if has_rows && store.is_live(NodeId::ROOT) {
-            let mut scope = ViewTransitionNameScope::new();
-            let mut stack: Vec<(NodeId, bool)> = vec![(NodeId::ROOT, false)];
-            while let Some((id, anc_hidden)) = stack.pop() {
-                if !store.is_live(id) {
-                    continue;
-                }
-                let hidden = anc_hidden || is_node_display_none(store, id);
-                if !hidden
-                    && let Some(st) = store.try_row::<SharedTransition>(id)
-                    && st.mode() == HeroTransitionMode::Native
-                    && st.role() == SharedTransitionRole::Element
-                    && let Some(name) = scope.allocate(st.tag())
-                {
-                    next.insert(id, name);
-                }
-                for &cid in store.children(id).iter().rev() {
-                    stack.push((cid, hidden));
-                }
-            }
-        }
-        let mut changed = Vec::new();
-        for (id, prev) in &self.view_transition_names {
-            if next.get(id) != Some(prev) {
-                changed.push(*id);
-            }
-        }
-        for (id, cur) in &next {
-            if self.view_transition_names.get(id) != Some(cur) {
-                changed.push(*id);
-            }
-        }
-        self.view_transition_names = next;
-        changed
+/// Recomputes document-unique `view-transition-name` values across all visible native
+/// `SharedTransition` nodes in document order (matching SSR), returning live nodes whose
+/// assigned name changed and must re-sync inline `style`.
+pub(crate) fn refresh_view_transition_names_inner(
+    names: &mut nativeview_abi::hash::HashMap<NodeId, String>,
+    store: &NodeStore,
+    changes: &nativeview_store::ChangeSet,
+) -> Vec<NodeId> {
+    use nativeview_store::NvTable;
+    use nativeview_tables::tables::{
+        is_node_display_none, Layout, Overlay, SharedTransition, HeroTransitionMode,
+        SharedTransitionRole,
+    };
+    use crate::css::ViewTransitionNameScope;
+    let has_rows = store
+        .table_storage(SharedTransition::slot())
+        .is_some_and(|s| !s.owners.is_empty());
+    if !has_rows && names.is_empty() {
+        return Vec::new();
     }
+    let dirty = changes.table(SharedTransition::slot()).is_some()
+        || changes.table(Layout::slot()).is_some()
+        || changes.table(Overlay::slot()).is_some()
+        || !changes.children.is_empty()
+        || !changes.removed.is_empty();
+    if !dirty {
+        return Vec::new();
+    }
+    let mut next: nativeview_abi::hash::HashMap<NodeId, String> = Default::default();
+    if has_rows && store.is_live(NodeId::ROOT) {
+        let mut scope = ViewTransitionNameScope::new();
+        let mut stack: Vec<(NodeId, bool)> = vec![(NodeId::ROOT, false)];
+        while let Some((id, anc_hidden)) = stack.pop() {
+            if !store.is_live(id) {
+                continue;
+            }
+            let hidden = anc_hidden || is_node_display_none(store, id);
+            if !hidden
+                && let Some(st) = store.try_row::<SharedTransition>(id)
+                && st.mode() == HeroTransitionMode::Native
+                && st.role() == SharedTransitionRole::Element
+                && let Some(name) = scope.allocate(st.tag())
+            {
+                next.insert(id, name);
+            }
+            for &cid in store.children(id).iter().rev() {
+                stack.push((cid, hidden));
+            }
+        }
+    }
+    let mut changed = Vec::new();
+    for (id, prev) in names.iter() {
+        if next.get(id) != Some(prev) {
+            changed.push(*id);
+        }
+    }
+    for (id, cur) in &next {
+        if names.get(id) != Some(cur) {
+            changed.push(*id);
+        }
+    }
+    *names = next;
+    changed
 }
 
 // Use the browser's variadic classList API for large changes. Only the two owned

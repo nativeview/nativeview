@@ -1,11 +1,9 @@
-//! Pure editing operations: inline / block toggles, active-format detection, indentation, task
-//! checkbox toggling, mention completion, insertion detection, and history coalescing.
+//! Pure editing operations: inline / block toggles, active-format detection, indentation, and
+//! task checkbox toggling.
 
 use nativeview_markdown::{
-    ActiveMarkdownFormats, MarkdownEdit, MarkdownEditKind, MarkdownEditorHistory,
-    MarkdownFormatAction as A, TextSelection, active_markdown_formats, active_mention_query,
-    apply_indent, apply_markdown_format, apply_mention_completion, locate_insertion,
-    toggle_task_checkbox,
+    ActiveMarkdownFormats, MarkdownFormatAction as A, TextSelection, TextSnapshot,
+    active_markdown_formats, apply_indent, apply_markdown_format, toggle_task_checkbox,
 };
 
 pub(super) fn sel(a: usize, b: usize) -> TextSelection {
@@ -22,7 +20,7 @@ pub(super) fn select(text: &str, needle: &str) -> TextSelection {
     sel(s, s + needle.len())
 }
 
-fn selected(edit: &MarkdownEdit) -> &str {
+fn selected(edit: &TextSnapshot) -> &str {
     let (a, b) = edit.selection.ordered();
     &edit.text[a as usize..b as usize]
 }
@@ -315,69 +313,4 @@ fn toggle_task_checkbox_skips_fenced_code_and_counts_nested_items() {
         toggle_task_checkbox("> 1. [ ] * [ ] + [X] deep", 2, false).as_deref(),
         Some("> 1. [ ] * [ ] + [ ] deep")
     );
-}
-
-#[test]
-fn mention_query_completion_insertion_detection_and_history_coalescing() {
-    assert_eq!(active_mention_query("Hi @ali", 7), Some((3, "ali")));
-    assert_eq!(active_mention_query("email@domain.com", 16), None);
-    assert_eq!(active_mention_query("@", 1), Some((0, "")));
-    let done = apply_mention_completion("Hi @ali there", 3, 7, "alice");
-    assert_eq!(
-        (done.text.as_str(), done.selection),
-        ("Hi @alice  there", caret(10))
-    );
-
-    // `Enter` after "- a": the caret hint disambiguates the repeated "\n".
-    assert_eq!(
-        locate_insertion("- a\n- b", "- a\n\n- b", "\n", [4, 0]),
-        Some((3, 3))
-    );
-    assert_eq!(locate_insertion("ab", "a\tb", "\t", [99, 99]), Some((1, 1)));
-    assert_eq!(
-        locate_insertion("a big b", "a \n b", "\n", [3, 0]),
-        Some((2, 5))
-    );
-    assert_eq!(locate_insertion("ab", "axb", "\n", [2, 2]), None);
-    assert_eq!(locate_insertion("ab", "a\n\nb", "\n", [2, 2]), None);
-
-    let mut h = MarkdownEditorHistory::with_limit(String::new(), 8);
-    for (t, c) in [("h", 1), ("he", 2), ("hel", 3), ("hel ", 4), ("hel w", 5)] {
-        h.push(
-            MarkdownEdit::new(t.to_owned(), caret(c)),
-            MarkdownEditKind::Typing,
-        );
-    }
-    assert_eq!(h.undo().map(|e| e.text.as_str()), Some("hel "));
-    assert_eq!(h.undo().map(|e| e.text.as_str()), Some(""));
-    assert!(h.undo().is_none());
-    assert_eq!(
-        h.redo().map(|e| (e.text.as_str(), e.selection)),
-        Some(("hel ", caret(4)))
-    );
-    h.push(
-        MarkdownEdit::new("**hel **".to_owned(), sel(2, 6)),
-        MarkdownEditKind::Command,
-    );
-    assert!(!h.can_redo());
-    h.push(
-        MarkdownEdit::new("**hel **x".to_owned(), caret(9)),
-        MarkdownEditKind::Typing,
-    );
-    assert_eq!(
-        h.undo().map(|e| e.selection),
-        Some(sel(2, 6)),
-        "commands are separate steps"
-    );
-
-    let mut bounded = MarkdownEditorHistory::with_limit("v0".to_owned(), 3);
-    for v in ["v1", "v2", "v3"] {
-        bounded.push(
-            MarkdownEdit::new(v.to_owned(), caret(2)),
-            MarkdownEditKind::Command,
-        );
-    }
-    assert_eq!(bounded.undo().map(|e| e.text.as_str()), Some("v2"));
-    assert_eq!(bounded.undo().map(|e| e.text.as_str()), Some("v1"));
-    assert!(bounded.undo().is_none());
 }

@@ -7,7 +7,7 @@ import 'package:nativeview_secure_store_dart/web.dart';
 Uint8List? runQuickstart() {
   // #region quickstart
   final store = SecureStoreClient();
-  store.setValue('com.example.myapp', 'api-token', Uint8List.fromList(utf8.encode('sk_demo')));
+  store.setValue('com.example.myapp', 'api-token', 'sk_demo');
   final secret = store.getValue('com.example.myapp', 'api-token');
   store.delete('com.example.myapp', 'api-token');
   // #endregion quickstart

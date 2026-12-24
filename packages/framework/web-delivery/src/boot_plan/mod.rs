@@ -7,154 +7,29 @@
 //! default.
 
 mod adaptive;
+mod chunks;
 mod early_start;
 mod island;
+mod island_loader;
+mod policy;
 mod url;
 
 use nativeview_codec::json::push_string;
-use serde::{Deserialize, Serialize};
 
-use crate::manifest::{AssetManifest, contains_header_control_chars, escape_attr, resolve_asset_url};
+use crate::manifest::{
+    AssetManifest, contains_header_control_chars, escape_attr, format_link_target_uri,
+    format_modulepreload_tag, format_wasm_preload_tag, resolve_asset_url,
+};
 
 pub use self::adaptive::{AdaptiveBootPolicy, DeviceTier};
+pub use self::chunks::initial_chunks_statement;
 pub use self::early_start::{
     EarlyCacheMode, EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec,
 };
 pub use self::island::{IslandAssetSpec, WebHydrationMode};
+pub use self::island_loader::{IslandBootstrapOptions, render_island_bootstrap_script};
+pub use self::policy::{PreconnectOrigin, SpeculationPolicy};
 pub(crate) use self::url::normalize_origin_url;
-
-const SPECULATION_EXCLUDE_SELECTOR: &str =
-    r#"[data-nv-hard-nav], [data-nv-hard-nav="true"], [download], [rel~=nofollow]"#;
-
-/// Normalized third-party or API origin for `<link rel="preconnect">` and RFC 8288 `Link` headers.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct PreconnectOrigin {
-    /// Canonical `scheme://host[:port]` origin (lowercase scheme/host, default port stripped).
-    pub origin: String,
-    /// Whether to emit `crossorigin` (defaults to `true` for CORS/fetch/API/WASM origins).
-    pub crossorigin: bool,
-}
-
-impl PreconnectOrigin {
-    /// Parses `http://`, `https://`, `ws://`, or `wss://` URLs into a canonical
-    /// [`PreconnectOrigin`], converting `ws:` -> `http:` and `wss:` -> `https:`, stripping default
-    /// ports (`80`/`443`), skipping relative or same-origin URLs (when `page_origin` matches),
-    /// and rejecting control characters or malformed authorities.
-    #[must_use]
-    pub fn from_url(url: &str, page_origin: Option<&str>) -> Option<Self> {
-        let canonical = normalize_origin_url(url)?;
-        if let Some(page) = page_origin
-            && let Some(page_canonical) = normalize_origin_url(page)
-            && page_canonical == canonical
-        {
-            return None;
-        }
-        Some(Self {
-            origin: canonical,
-            crossorigin: true,
-        })
-    }
-
-    /// Sets whether `crossorigin` is emitted on `<link rel="preconnect">` and `Link` headers.
-    #[must_use]
-    pub const fn with_crossorigin(mut self, crossorigin: bool) -> Self {
-        self.crossorigin = crossorigin;
-        self
-    }
-
-    /// Formats this origin as an RFC 8288 `Link` header entry (`<origin>; rel=preconnect...`),
-    /// returning `None` if `origin` is empty or contains ASCII control characters.
-    #[must_use]
-    pub fn link_header_entry(&self) -> Option<String> {
-        let canonical = normalize_origin_url(&self.origin)?;
-        if self.crossorigin {
-            Some(format!("<{canonical}>; rel=preconnect; crossorigin"))
-        } else {
-            Some(format!("<{canonical}>; rel=preconnect"))
-        }
-    }
-
-    /// Formats this origin as an HTML `<link rel="preconnect" ...>` tag, returning `None` if
-    /// `origin` is not a valid `http(s)` / `ws(s)` origin (e.g. constructed directly or via
-    /// `Deserialize`).
-    #[must_use]
-    pub fn head_link_tag(&self) -> Option<String> {
-        let canonical = normalize_origin_url(&self.origin)?;
-        let escaped = escape_attr(&canonical);
-        if self.crossorigin {
-            Some(format!("<link rel=\"preconnect\" href=\"{escaped}\" crossorigin>"))
-        } else {
-            Some(format!("<link rel=\"preconnect\" href=\"{escaped}\">"))
-        }
-    }
-}
-
-/// Document Speculation Rules policy emitted in `<head>` via `<script type="speculationrules">`.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SpeculationPolicy {
-    /// Emit no `<script type="speculationrules">` block.
-    Disabled,
-    /// Default: moderate-eagerness document prefetch for same-origin navigations, excluding
-    /// `/rpc/*` and links with `[data-nv-hard-nav]`, `[download]`, or `[rel~=nofollow]`.
-    #[default]
-    ModeratePrefetch,
-    /// Opt-in moderate-eagerness document prerender, excluding `/rpc/*`, `exclude_paths`, and
-    /// hard-nav/download/nofollow links.
-    ModeratePrerender {
-        /// Additional URL patterns (e.g. `"/logout"`, `"/admin/*"`) excluded from prerendering.
-        exclude_paths: Vec<String>,
-    },
-}
-
-impl SpeculationPolicy {
-    /// Renders `<script type="speculationrules">...</script>`, or `None` when disabled.
-    ///
-    /// Escapes `<` and `>` as `\u003c` / `\u003e` inside the JSON payload so `</script>` or
-    /// `<!--` breakouts are impossible even with arbitrary `exclude_paths`.
-    #[must_use]
-    pub fn script_tag(&self) -> Option<String> {
-        let mut selector_json = String::new();
-        push_string(&mut selector_json, SPECULATION_EXCLUDE_SELECTOR);
-        let json = match self {
-            Self::Disabled => return None,
-            Self::ModeratePrefetch => format!(
-                r#"{{"prefetch":[{{"where":{{"and":[{{"href_matches":"/*"}},{{"not":{{"href_matches":"/rpc/*"}}}},{{"not":{{"selector_matches":{selector_json}}}}}]}},"eagerness":"moderate"}}]}}"#,
-            ),
-            Self::ModeratePrerender { exclude_paths } => {
-                let mut clauses = vec![
-                    r#"{"href_matches":"/*"}"#.to_owned(),
-                    r#"{"not":{"href_matches":"/rpc/*"}}"#.to_owned(),
-                ];
-                let mut seen = std::collections::BTreeSet::new();
-                seen.insert("/rpc/*".to_owned());
-                for raw in exclude_paths {
-                    let trimmed = raw.trim();
-                    if trimmed.is_empty()
-                        || contains_header_control_chars(trimmed)
-                        || !seen.insert(trimmed.to_owned())
-                    {
-                        continue;
-                    }
-                    let mut clause = String::from(r#"{"not":{"href_matches":"#);
-                    push_string(&mut clause, trimmed);
-                    clause.push_str("}}");
-                    clauses.push(clause);
-                }
-                clauses.push(format!(
-                    r#"{{"not":{{"selector_matches":{selector_json}}}}}"#
-                ));
-                format!(
-                    r#"{{"prerender":[{{"where":{{"and":[{}]}},"eagerness":"moderate"}}]}}"#,
-                    clauses.join(","),
-                )
-            }
-        };
-        let safe_json = escape_script_json(&json);
-        Some(format!(
-            "<script type=\"speculationrules\">{safe_json}</script>"
-        ))
-    }
-}
 
 /// Shared web boot optimization plan consumed by standalone HTML rewriting, hosting adapters,
 /// `nv serve --release`, and `nativeview-ssr`.
@@ -183,6 +58,10 @@ pub struct WebBootPlan {
     /// Optional server-side [`DeviceTier`] from HTTP Client Hints (`Constrained` disables
     /// speculation and skips non-critical manifest preloads).
     pub device_tier: Option<DeviceTier>,
+    /// Route-scoped split chunk IDs mounted on Frame 0 for this page (preloaded in parallel with
+    /// Primary WASM and instantiated before Frame 0 hydrates so SSR routes have 0 hydration
+    /// mismatches).
+    pub initial_chunks: Vec<String>,
 }
 
 impl WebBootPlan {
@@ -201,6 +80,7 @@ impl WebBootPlan {
             islands: Vec::new(),
             adaptive_boot: AdaptiveBootPolicy::default(),
             device_tier: None,
+            initial_chunks: Vec::new(),
         }
     }
 
@@ -220,6 +100,7 @@ impl WebBootPlan {
             islands: Vec::new(),
             adaptive_boot: AdaptiveBootPolicy::default(),
             device_tier: None,
+            initial_chunks: Vec::new(),
         }
     }
 
@@ -241,6 +122,28 @@ impl WebBootPlan {
     #[must_use]
     pub const fn with_hydration_mode(mut self, mode: WebHydrationMode) -> Self {
         self.hydration_mode = mode;
+        self
+    }
+
+    /// Registers one route-scoped initial split chunk ID to preload before Frame 0 hydration.
+    pub fn add_initial_chunk(&mut self, chunk_id: &str) -> &mut Self {
+        let trimmed = chunk_id.trim();
+        if !trimmed.is_empty()
+            && !contains_header_control_chars(trimmed)
+            && !self.initial_chunks.iter().any(|c| c == trimmed)
+        {
+            self.initial_chunks.push(trimmed.to_owned());
+        }
+        self
+    }
+
+    /// Builder: registers route-scoped initial split chunk IDs mounted on this SSR route so only
+    /// those chunks receive `<link rel="preload">` tags and pre-Frame-0 instantiation.
+    #[must_use]
+    pub fn with_initial_chunks(mut self, chunks: &[&str]) -> Self {
+        for &chunk_id in chunks {
+            self.add_initial_chunk(chunk_id);
+        }
         self
     }
 
@@ -411,6 +314,22 @@ impl WebBootPlan {
                 if !manifest_links.is_empty() {
                     entries.push(manifest_links);
                 }
+                if !manifest.is_dual_engine() {
+                    for chunk_id in &self.initial_chunks {
+                        if let Some(rec) = manifest.wasm_chunks.get(chunk_id)
+                            && let Some(uri) = format_link_target_uri(&self.base_path, &rec.path)
+                        {
+                            entries.push(format!("<{uri}>; rel=preload; as=fetch; crossorigin"));
+                        } else if manifest.wasm.is_none()
+                            && let Some(fb) = &manifest.js_fallback
+                            && fb.is_esm_split()
+                            && let Some(rec) = fb.chunks.get(chunk_id)
+                            && let Some(uri) = format_link_target_uri(&self.base_path, &rec.path)
+                        {
+                            entries.push(format!("<{uri}>; rel=modulepreload; crossorigin"));
+                        }
+                    }
+                }
             } else if !self.is_constrained() {
                 for font in manifest.font_preloads(&self.base_path) {
                     entries.push(format!("<{}>; rel=preload; as=font; type={}; crossorigin", font.href, font.mime));
@@ -488,6 +407,62 @@ impl WebBootPlan {
         if let Some(ref manifest) = self.manifest {
             if self.hydration_mode == WebHydrationMode::Full {
                 entries.extend(manifest.head_preload_entries(&self.base_path, !self.is_constrained()));
+                if !manifest.is_dual_engine() {
+                    for chunk_id in &self.initial_chunks {
+                        if let Some(rec) = manifest.wasm_chunks.get(chunk_id) {
+                            let entry = format_wasm_preload_tag(
+                                &self.base_path,
+                                &rec.path,
+                                rec.integrity.as_deref(),
+                            );
+                            if !entries.iter().any(|(href, _, _)| href == &entry.0) {
+                                entries.push(entry);
+                            }
+                        } else if manifest.wasm.is_none()
+                            && let Some(fb) = &manifest.js_fallback
+                            && fb.is_esm_split()
+                            && let Some(rec) = fb.chunks.get(chunk_id)
+                        {
+                            let entry = format_modulepreload_tag(
+                                &self.base_path,
+                                &rec.path,
+                                rec.integrity.as_deref(),
+                            );
+                            if !entries.iter().any(|(href, _, _)| href == &entry.0) {
+                                entries.push(entry);
+                            }
+                        }
+                    }
+                    if manifest.wasm.is_none()
+                        && let Some(fb) = &manifest.js_fallback
+                        && fb.is_esm_split()
+                    {
+                        for rec in [&fb.shim, &fb.app] {
+                            let entry = format_modulepreload_tag(
+                                &self.base_path,
+                                &rec.path,
+                                rec.integrity.as_deref(),
+                            );
+                            if !entries.iter().any(|(href, _, _)| href == &entry.0) {
+                                entries.push(entry);
+                            }
+                        }
+                        let has_initial_js_chunk = self
+                            .initial_chunks
+                            .iter()
+                            .any(|id| fb.chunks.contains_key(id.as_str()));
+                        if has_initial_js_chunk && let Some(shared) = &fb.shared {
+                            let entry = format_modulepreload_tag(
+                                &self.base_path,
+                                &shared.path,
+                                shared.integrity.as_deref(),
+                            );
+                            if !entries.iter().any(|(href, _, _)| href == &entry.0) {
+                                entries.push(entry);
+                            }
+                        }
+                    }
+                }
             } else if !self.is_constrained() {
                 for font in manifest.font_preloads(&self.base_path) {
                     let escaped = escape_attr(&font.href);
@@ -512,6 +487,36 @@ impl WebBootPlan {
         entries
     }
 
+    /// Renders `<script data-nv-chunks>` declaring route-scoped initial split chunks on
+    /// `document.__nvHost._initialChunks` so `init()` instantiates them before Frame 0 mounts.
+    #[must_use]
+    pub fn initial_chunks_script_tag(&self) -> Option<String> {
+        if self.hydration_mode != WebHydrationMode::Full || self.initial_chunks.is_empty() {
+            return None;
+        }
+        let active: Vec<&str> = match &self.manifest {
+            Some(manifest) => self
+                .initial_chunks
+                .iter()
+                .filter(|id| {
+                    manifest.wasm_chunks.contains_key(id.as_str())
+                        || manifest
+                            .js_fallback
+                            .as_ref()
+                            .is_some_and(|fb| fb.chunks.contains_key(id.as_str()))
+                })
+                .map(String::as_str)
+                .collect(),
+            None => self.initial_chunks.iter().map(String::as_str).collect(),
+        };
+        (!active.is_empty()).then(|| {
+            format!(
+                "<script data-nv-chunks>{}</script>",
+                initial_chunks_statement(&active)
+            )
+        })
+    }
+
     /// Renders the optional `<script data-nv-early>` block when early fetches or early sync are
     /// configured.
     #[must_use]
@@ -528,6 +533,62 @@ impl WebBootPlan {
         self.speculation.script_tag()
     }
 
+    /// Renders `<script data-nv-wasm-preload>` for dual-engine bundles (`wasm` + `js_fallback`),
+    /// injecting `modulepreload` / `.wasm` `preload` `<link>` tags at runtime ONLY when
+    /// `typeof WebAssembly === "object"` so Lockdown Mode (`--jitless`) browsers fetch 0 bytes
+    /// of `.wasm` while normal browsers still preload WASM in parallel before `<body>` parses.
+    #[must_use]
+    pub fn dual_wasm_preload_script_tag(&self) -> Option<String> {
+        if self.hydration_mode != WebHydrationMode::Full {
+            return None;
+        }
+        let manifest = self.manifest.as_ref()?;
+        if !manifest.is_dual_engine() {
+            return None;
+        }
+        let mut items = String::from("[");
+        let mut count = 0usize;
+        let mut push_item = |rel: &str, path: &str, integrity: Option<&str>| {
+            let href = resolve_asset_url(&self.base_path, path);
+            if count > 0 {
+                items.push(',');
+            }
+            items.push('[');
+            push_string(&mut items, rel);
+            items.push(',');
+            push_string(&mut items, &href);
+            if let Some(sri) = integrity
+                && !sri.is_empty()
+            {
+                items.push(',');
+                push_string(&mut items, sri);
+            }
+            items.push(']');
+            count += 1;
+        };
+        if !self.is_constrained() {
+            for chunk in &manifest.chunks {
+                push_item("modulepreload", &chunk.path, chunk.integrity.as_deref());
+            }
+        }
+        if let Some(wasm) = &manifest.wasm {
+            push_item("preload", &wasm.path, wasm.integrity.as_deref());
+        }
+        for chunk_id in &self.initial_chunks {
+            if let Some(rec) = manifest.wasm_chunks.get(chunk_id) {
+                push_item("preload", &rec.path, rec.integrity.as_deref());
+            }
+        }
+        items.push(']');
+        if count == 0 {
+            return None;
+        }
+        let safe = escape_script_json(&items);
+        Some(format!(
+            "<script data-nv-wasm-preload>if(typeof WebAssembly===\"object\")for(const [r,h,i] of {safe}){{const k=document.createElement(\"link\");k.rel=r;k.href=h;if(r===\"preload\")k.as=\"fetch\";if(i)k.integrity=i;k.crossOrigin=\"anonymous\";document.head.appendChild(k);}}</script>"
+        ))
+    }
+
     /// Renders all `<head>` boot tags (`preconnect`, `modulepreload`, `.wasm` `preload`,
     /// `<script data-nv-early>`, and `<script type="speculationrules">`) separated by newlines.
     #[must_use]
@@ -537,6 +598,12 @@ impl WebBootPlan {
             .into_iter()
             .map(|(_, _, tag)| tag)
             .collect();
+        if let Some(wasm_preload) = self.dual_wasm_preload_script_tag() {
+            lines.push(wasm_preload);
+        }
+        if let Some(chunks) = self.initial_chunks_script_tag() {
+            lines.push(chunks);
+        }
         if let Some(early) = self.early_start_script_tag() {
             lines.push(early);
         }

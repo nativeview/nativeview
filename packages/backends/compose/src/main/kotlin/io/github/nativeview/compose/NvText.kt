@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -12,6 +16,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -186,6 +191,10 @@ fun NvTextStyle.toCompose(density: Density, fontScale: Float = 1f): TextStyle = 
     val weight = FontWeight(fontWeight.coerceIn(1, 1000))
     val style = if (italic) FontStyle.Italic else FontStyle.Normal
     val varSettings = composeFontVariationSettings(fontVariations)
+    val solid = decorationStyle == NvTables.Values.TextDecorationStyle.SOLID
+    val decos = ArrayList<TextDecoration>(2)
+    if (solid && (decoration and NvTables.Values.TextDecoration.UNDERLINE) != 0) decos.add(TextDecoration.Underline)
+    if (solid && (decoration and NvTables.Values.TextDecoration.LINE_THROUGH) != 0) decos.add(TextDecoration.LineThrough)
     TextStyle(
         color = argb(color),
         fontSize = (fontSize * scale).dp.toSp(),  // sanitized by SceneSemantics.TextStyle
@@ -196,6 +205,7 @@ fun NvTextStyle.toCompose(density: Density, fontScale: Float = 1f): TextStyle = 
         textAlign = composeTextAlign(align),
         textDirection = composeTextDirection(baseDirection),
         letterSpacing = if (letterSpacing != 0f) (letterSpacing * scale).dp.toSp() else TextUnit.Unspecified,
+        textDecoration = if (decos.isEmpty()) TextDecoration.None else TextDecoration.combine(decos),
     )
 }
 
@@ -206,6 +216,10 @@ private fun isTextSelectable(userSelect: Int): Boolean =
 @Composable
 internal fun NvLeafText(node: NvNode, base: Modifier, visible: Boolean, density: Density, fontScale: Float = 1f) {
     val style = node.textStyle.toCompose(density, fontScale)
+    var layoutResult by remember(node.id) { mutableStateOf<TextLayoutResult?>(null) }
+    val decoCache = remember(node.id) { NvDecoStrokeCache() }
+    val scalePx = with(density) { sanitizeFontScale(fontScale).dp.toPx() }
+    val decoMod = Modifier.nvStyledTextDecorations(node, layoutResult, scalePx, decoCache)
     // A `text-overflow` cut is painted; screen readers get the logical text. Applied outside the
     // text's own semantics, it replaces the painted string in the node's `text` property.
     val full = node.accessibilityText
@@ -215,21 +229,23 @@ internal fun NvLeafText(node: NvNode, base: Modifier, visible: Boolean, density:
             if (node.runs.isNotEmpty()) {
                 BasicText(
                     node.runs.toAnnotatedString(density, fontScale, node.textStyle.fontFamily, node.textStyle.fontVariations),
-                    Modifier.fillMaxSize().then(spoken),
+                    Modifier.fillMaxSize().then(decoMod).then(spoken),
                     style = style,
+                    onTextLayout = { layoutResult = it },
                 )
             } else {
-                BasicText(node.text, Modifier.fillMaxSize().then(spoken), style = style)
+                BasicText(node.text, Modifier.fillMaxSize().then(decoMod).then(spoken), style = style, onTextLayout = { layoutResult = it })
             }
         }
     } else if (node.runs.isNotEmpty()) {
         BasicText(
             node.runs.toAnnotatedString(density, fontScale, node.textStyle.fontFamily, node.textStyle.fontVariations),
-            base.then(spoken),
+            base.then(decoMod).then(spoken),
             style = style,
+            onTextLayout = { layoutResult = it },
         )
     } else {
-        BasicText(node.text, base.then(spoken), style = style)
+        BasicText(node.text, base.then(decoMod).then(spoken), style = style, onTextLayout = { layoutResult = it })
     }
 }
 
@@ -261,9 +277,10 @@ internal fun List<NvTextRun>.toAnnotatedString(
             append(run.text)
             val end = length
             if (end <= start) continue
+            val solidDeco = run.decorationStyle == NvTables.Values.TextDecorationStyle.SOLID
             val decos = ArrayList<TextDecoration>(2)
-            if ((run.decoration and NvTables.Values.TextDecoration.UNDERLINE) != 0) decos.add(TextDecoration.Underline)
-            if ((run.decoration and NvTables.Values.TextDecoration.LINE_THROUGH) != 0) decos.add(TextDecoration.LineThrough)
+            if (solidDeco && (run.decoration and NvTables.Values.TextDecoration.UNDERLINE) != 0) decos.add(TextDecoration.Underline)
+            if (solidDeco && (run.decoration and NvTables.Values.TextDecoration.LINE_THROUGH) != 0) decos.add(TextDecoration.LineThrough)
             val weight = FontWeight(run.fontWeight.coerceIn(1, 1000))
             val style = if (run.italic) FontStyle.Italic else FontStyle.Normal
             val runVarSettings = composeFontVariationSettings(run.fontVariations)

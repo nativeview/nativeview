@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
@@ -31,6 +32,7 @@ import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.compose.toCompose
 import io.github.nativeview.host.Key64
+import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.TableReader
@@ -48,6 +50,7 @@ import io.github.nativeview.modules.textinput.generated.NvTextInputValues.InputM
 data class NvTextInputSnapshot(
     val value: String,
     val placeholder: String = "",
+    val placeholderColorRgba: Int? = null,
     val secure: Boolean = false,
     val multiline: Boolean = false,
     val readOnly: Boolean = false,
@@ -160,6 +163,11 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
         return NvTextInputSnapshot(
             value = scene.text(table, row, TextInput.VALUE),
             placeholder = scene.text(table, row, TextInput.PLACEHOLDER),
+            placeholderColorRgba = if (table.isPresent(row, TextInput.PLACEHOLDER_COLOR)) {
+                table.u32(row, TextInput.PLACEHOLDER_COLOR)
+            } else {
+                null
+            },
             secure = secure,
             multiline = table.bool(row, TextInput.MULTILINE),
             readOnly = table.bool(row, TextInput.READ_ONLY),
@@ -447,7 +455,10 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                 // Single-line text centres vertically in its content box, as a web `<input>` does.
                 Box(contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
                     if (fieldValue.text.isEmpty() && input.placeholder.isNotEmpty()) {
-                        BasicText(input.placeholder, style = style.copy(color = style.color.copy(alpha = 0.5f)))
+                        val phColor = input.placeholderColorRgba?.let { rgba ->
+                            Color(Rgba.toArgb(rgba))
+                        } ?: style.color.copy(alpha = 0.5f)
+                        BasicText(input.placeholder, style = style.copy(color = phColor))
                     }
                     field()
                 }

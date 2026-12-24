@@ -45,6 +45,7 @@ pub(super) fn sample_app(has_wasm_guest_feature: bool) -> AppContext {
         has_wasm_guest_feature,
         has_lockfile: true,
         host_modules: vec!["camera".into(), "haptics".into()],
+        module_permissions: Vec::new(),
         path_deps: Vec::new(),
     }
 }
@@ -524,6 +525,7 @@ fn standalone_crate_resolution_without_lockfile_uses_guest_features_for_required
     let plan = ResolvedBuildPlan {
         target: BuildTarget::WasmGuest,
         shell: None,
+        web_engine: nativeview_cli::manifest::WebEngine::Wasm,
         out_dir: app.target_directory.join("nv-apps/standalone_guest/wasm-guest"),
         release: true,
         profile: BuildProfile::NvSize,

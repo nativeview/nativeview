@@ -271,6 +271,7 @@ mod native_bench {
                 SyncFrame::new(
                     room_id,
                     SyncBody::JoinRoom {
+                        last_seq: 0,
                         peer_id: PeerId::new(u64::from(i)),
                         role: PeerRole::CrdtPeer,
                         token: String::new(),

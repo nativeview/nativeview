@@ -1,14 +1,19 @@
 //! Web DOM & SSR adapter for `nativeview-slider` (`WebTableSystem`).
 //!
-//! - For standalone `nv.slider` nodes (`!has_visual_children`), renders a native
-//!   `<input type="range">` with `min`, `max`, `step` (`"any"` when continuous or non-dividing so
-//!   `max` stays reachable), `value`, `disabled`, `aria-orientation="vertical"` (when vertical),
-//!   fallback `aria-label`, `data-nv-slider=""`, live DOM `.value`/`.disabled` IDL sync,
-//!   controlled `input`/`change` forwarding (`SliderEvent::{Change, Commit}`) with drift snapback
-//!   when Rust rejects or lacks a listener, `keydown` `preventDefault()` when Rust handles slider
-//!   navigation keys, and `@layer nv-base` styles (`.nv-slider`, mutually exclusive `.nv-slider-h`
-//!   / `.nv-slider-v`, `.nv-slider-dis`, and hashed `--nv-slider-tint` / `accent-color` rules)
-//!   strictly below user `TypedStyle` (`@layer nv-s`).
+//! - For standalone `SliderStyle::Default` nodes (`!has_visual_children`), renders a native
+//!   `<input type="range">` with `min`, `max`, `step` (honoring `snap_to_ticks` when
+//!   `tick_count >= 2`, or `"any"` when continuous/non-dividing so `max` stays reachable), `value`,
+//!   `disabled`, `aria-orientation="vertical"` (when vertical), fallback `aria-label`,
+//!   `data-nv-slider*` attributes, live DOM `.value`/`.disabled` IDL sync, controlled
+//!   `input`/`change` forwarding (`SliderEvent::{Change, Commit}`) with drift snapback, `keydown`
+//!   `preventDefault()` when Rust handles slider navigation keys, and `@layer nv-base` styles
+//!   strictly below `@layer nv-s`.
+//! - For standalone `SliderStyle::Fluid` nodes (`!has_visual_children`), renders a thumbless
+//!   rounded capsule slider (`<div role="slider" data-nv-slider-style="fluid">`) styled in
+//!   `@layer nv-base` with press-expansion spring transition (`cubic-bezier(0.22,1.2,0.36,1)`),
+//!   rubber-band edge overscroll (`SliderEvent::Stretch` with `0.0` on release), bidirectional
+//!   `neutral_value` fill + anchor marker, tick dots (`tick_count >= 2`, `snap_to_ticks`), full
+//!   ARIA + APG keyboard navigation, RTL, vertical orientation, disabled state, tint, and SSR.
 //! - For composite sliders that own visual children, leaves the element tag and children untouched
 //!   while syncing ARIA and `data-nv-slider*` attributes.
 //!
@@ -21,21 +26,29 @@
 
 #![warn(missing_docs)]
 
+mod fluid;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
 
 use nativeview_abi::ColorRgba;
-#[cfg(target_arch = "wasm32")]
-use nativeview_abi::InteractionEvent;
 use nativeview_abi::num::format_f64;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
     ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
-use nativeview_slider::{Slider, SliderRef, normalize_slider_bounds};
-#[cfg(target_arch = "wasm32")]
-use nativeview_slider::{SliderEvent, SliderEventBufExt};
+use nativeview_slider::{Slider, SliderStyle};
 use nativeview_store::{NodeId, NodeStore, NvTable, SharedNodeSlotTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Accessibility, Interaction, has_visual_children};
+use nativeview_tables::tables::{Accessibility, Interaction, Layout, has_visual_children};
+
+use fluid::{format_u16, resolve_fluid_state, resolve_range};
+
+pub use fluid::{
+    FluidSliderState, SLIDER_FLUID_BASE_CLASS, SLIDER_FLUID_BASE_CSS,
+    SLIDER_FLUID_HORIZONTAL_CLASS, SLIDER_FLUID_HORIZONTAL_CSS, SLIDER_FLUID_PARTS_CSS,
+    SLIDER_FLUID_PARTS_RULE_KEY, SLIDER_FLUID_VERTICAL_CLASS, SLIDER_FLUID_VERTICAL_CSS,
+    fluid_pointer_sample, fluid_step_for_key, fluid_track_transform_css, write_fluid_inner_html,
+};
 
 /// Shared static `@layer nv-base` class name for standalone `<input type="range">`.
 pub const SLIDER_BASE_CLASS: &str = "nv-slider";
@@ -58,10 +71,18 @@ pub const SLIDER_DISABLED_CSS: &str = "cursor:not-allowed;opacity:0.5;";
 const SLIDER_RANGE_MASK: u32 = (1u32 << Slider::VALUE.word())
     | (1u32 << Slider::MIN.word())
     | (1u32 << Slider::MAX.word())
-    | (1u32 << Slider::STEP.word());
+    | (1u32 << Slider::STEP.word())
+    | (1u32 << Slider::TICK_COUNT.word())
+    | (1u32 << Slider::SNAP_TO_TICKS.word());
 const SLIDER_DISABLED_MASK: u32 = 1u32 << Slider::DISABLED.word();
 const SLIDER_VERTICAL_MASK: u32 = 1u32 << Slider::VERTICAL.word();
 const SLIDER_LABEL_MASK: u32 = 1u32 << Slider::LABEL.word();
+const SLIDER_FLUID_META_MASK: u32 = (1u32 << Slider::STYLE.word())
+    | (1u32 << Slider::NEUTRAL_VALUE.word())
+    | (1u32 << Slider::TICK_COUNT.word())
+    | (1u32 << Slider::SNAP_TO_TICKS.word());
+const SLIDER_FLUID_INNER_MASK: u32 =
+    SLIDER_RANGE_MASK | SLIDER_DISABLED_MASK | SLIDER_VERTICAL_MASK | SLIDER_FLUID_META_MASK;
 
 /// Core `Accessibility` / `Interaction` ownership flags shared identically by SSR and live DOM.
 struct CoreSliderAttrs {
@@ -72,6 +93,7 @@ struct CoreSliderAttrs {
     value_now: bool,
     disabled: bool,
     label: bool,
+    tab_index: Option<i16>,
 }
 
 impl CoreSliderAttrs {
@@ -89,12 +111,13 @@ impl CoreSliderAttrs {
             value_now: a11y.as_ref().and_then(|a| a.value_now()).is_some(),
             disabled: interaction.as_ref().is_some_and(|i| i.disabled()),
             label: a11y.as_ref().is_some_and(|a| !a.label().is_empty()),
+            tab_index: interaction.as_ref().and_then(|i| i.tab_index()),
         }
     }
 }
 
 /// Pure predicate for whether `SliderWebSystem` should `preventDefault()` on a `keydown`
-/// targeting a standalone `<input type="range" data-nv-slider>` that has an active
+/// targeting a standalone `<input type="range" data-nv-slider>` or fluid slider that has an active
 /// `InteractionEvent::KeyDown` listener so Rust remains the single source of truth for stepping.
 #[inline]
 pub fn should_prevent_slider_key(
@@ -114,32 +137,11 @@ pub fn should_prevent_slider_key(
         )
 }
 
-#[inline]
-fn resolve_range(row: &SliderRef<'_>) -> (f32, f32, Option<f32>, f32) {
-    let (lo, hi) = normalize_slider_bounds(row.min(), row.max());
-    let raw_val = row.value();
-    let val = if raw_val.is_finite() {
-        let c = raw_val.clamp(lo, hi);
-        if c == 0.0 { 0.0 } else { c }
-    } else {
-        lo
-    };
-    let raw_step = row.step();
-    // Emit `step="any"` when continuous OR when `step` does not evenly divide `hi - lo` so `max`
-    // remains reachable on HTML `<input type="range">` (matching `quantize_slider_value`).
-    let step = (raw_step.is_finite() && raw_step > 0.0 && hi > lo)
-        .then_some(raw_step)
-        .filter(|&s| {
-            let count = (f64::from(hi) - f64::from(lo)) / f64::from(s);
-            count.is_finite() && (count - count.round()).abs() <= 1e-4 * count.abs().max(1.0)
-        });
-    (lo, hi, step, val)
-}
-
 /// [`WebTableSystem`] plugin for [`Slider`] (`nv.slider`).
 #[derive(Debug, Default, Clone)]
 pub struct SliderWebSystem {
     committed_values: SharedNodeSlotTable<String>,
+    fluid_states: SharedNodeSlotTable<FluidSliderState>,
 }
 
 impl SliderWebSystem {
@@ -156,13 +158,24 @@ impl SliderWebSystem {
         self.committed_values.len()
     }
 
+    /// Number of currently mounted standalone fluid capsule slider nodes tracked for lazy `wasm32`
+    /// pointer drag and keyboard stepping.
+    #[inline]
+    pub fn active_fluid_count(&self) -> usize {
+        self.fluid_states.len()
+    }
+
     /// Returns the last Rust-committed value string tracked for standalone `<input type="range">`
     /// `node`, if currently mounted.
     #[inline]
     pub fn committed_value(&self, node: NodeId) -> Option<String> {
-        self.committed_values.lock()
-            .get(node)
-            .cloned()
+        self.committed_values.lock().get(node).cloned()
+    }
+
+    /// Returns the last Rust-committed [`FluidSliderState`] tracked for standalone fluid `node`.
+    #[inline]
+    pub fn committed_fluid_state(&self, node: NodeId) -> Option<FluidSliderState> {
+        self.fluid_states.lock().get(node).copied()
     }
 
     fn record_committed_value(&self, node: NodeId, val_str: &str) -> bool {
@@ -177,6 +190,20 @@ impl SliderWebSystem {
             }
             None => {
                 map.insert(node, val_str.to_owned());
+                true
+            }
+        }
+    }
+
+    fn record_fluid_state(&self, node: NodeId, state: FluidSliderState) -> bool {
+        let mut map = self.fluid_states.lock();
+        match map.get_mut(node) {
+            Some(existing) => {
+                *existing = state;
+                false
+            }
+            None => {
+                map.insert(node, state);
                 true
             }
         }
@@ -198,6 +225,7 @@ impl WebTableSystem for SliderWebSystem {
     fn capabilities(&self) -> WebTableCaps {
         WebTableCaps::TAG
             | WebTableCaps::SSR_ATTRS
+            | WebTableCaps::SSR_INNER
             | WebTableCaps::STYLE
             | WebTableCaps::REMOVE_NODE
             | WebTableCaps::ROOT_LISTENERS
@@ -205,12 +233,18 @@ impl WebTableSystem for SliderWebSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Accessibility::slot().bit() | Interaction::slot().bit())
+        TableSet::of([Accessibility::slot(), Interaction::slot(), Layout::slot()])
     }
 
     #[inline]
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
-        (!has_visual_children(store, node)).then_some("input")
+        if has_visual_children(store, node) {
+            return None;
+        }
+        match store.try_row::<Slider>(node).map(|r| r.style()) {
+            Some(SliderStyle::Fluid) => Some("div"),
+            _ => Some("input"),
+        }
     }
 
     fn write_ssr_attrs_for_tag(
@@ -226,6 +260,9 @@ impl WebTableSystem for SliderWebSystem {
         };
         let core = CoreSliderAttrs::resolve(store, node);
         let is_input = tag.eq_ignore_ascii_case("input");
+        let is_fluid = row.style() == SliderStyle::Fluid;
+        let is_fluid_standalone = is_fluid && !has_visual_children(store, node);
+        let effective_disabled = row.disabled() || core.disabled;
         let (lo, hi, step, val) = resolve_range(&row);
         let mut num = [0u8; 24];
 
@@ -255,6 +292,9 @@ impl WebTableSystem for SliderWebSystem {
             if !core.value_now {
                 write_attr("aria-valuenow", format_f64(&mut num, f64::from(val)), out);
             }
+            if is_fluid_standalone && !effective_disabled && core.tab_index.is_none() {
+                write_attr("tabindex", "0", out);
+            }
         }
         if !core.orientation && row.vertical() {
             write_attr("aria-orientation", "vertical", out);
@@ -267,12 +307,48 @@ impl WebTableSystem for SliderWebSystem {
             write_attr("aria-label", label, out);
         }
         write_attr("data-nv-slider", "", out);
+        if is_fluid {
+            write_attr("data-nv-slider-style", "fluid", out);
+        }
         if row.vertical() {
             write_attr("data-nv-slider-vertical", "true", out);
         }
-        if row.disabled() || core.disabled {
+        if effective_disabled {
             write_attr("data-nv-slider-disabled", "true", out);
         }
+        if let Some(nv) = row.neutral_value().filter(|v| v.is_finite()) {
+            write_attr("data-nv-slider-neutral", format_f64(&mut num, f64::from(nv)), out);
+        }
+        let tc = row.tick_count();
+        if tc >= 2 {
+            let mut ubuf = [0u8; 8];
+            write_attr("data-nv-slider-ticks", format_u16(&mut ubuf, tc), out);
+            if row.snap_to_ticks() {
+                write_attr("data-nv-slider-snap-ticks", "true", out);
+            }
+        }
+    }
+
+    fn write_ssr_inner(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        _id_scope: Option<&str>,
+        out: &mut String,
+    ) -> bool {
+        if has_visual_children(store, node) {
+            return false;
+        }
+        let Some(row) = store.try_row::<Slider>(node) else {
+            return false;
+        };
+        if row.style() != SliderStyle::Fluid {
+            return false;
+        }
+        let core = CoreSliderAttrs::resolve(store, node);
+        let state = resolve_fluid_state(store, node, &row, core.disabled);
+        write_fluid_inner_html(state, out);
+        true
     }
 
     fn resolve_style(
@@ -288,18 +364,35 @@ impl WebTableSystem for SliderWebSystem {
         let Some(row) = store.try_row::<Slider>(node) else {
             return;
         };
+        let is_fluid = row.style() == SliderStyle::Fluid;
+        if is_fluid {
+            out.push_at_rule(SLIDER_FLUID_PARTS_RULE_KEY, SLIDER_FLUID_PARTS_CSS);
+        }
         if let Some(tint) = row.tint() {
             let mut decls = String::with_capacity(64);
             decls.push_str("--nv-slider-tint:");
             ColorRgba::from(tint).write_css(&mut decls);
-            decls.push_str(";accent-color:var(--nv-slider-tint);");
+            if is_fluid {
+                decls.push(';');
+            } else {
+                decls.push_str(";accent-color:var(--nv-slider-tint);");
+            }
             out.push_hashed_base_class_rule("nv-sl-", decls);
         }
-        out.push_base_class_rule(SLIDER_BASE_CLASS, SLIDER_BASE_CSS);
-        if row.vertical() {
-            out.push_base_class_rule(SLIDER_VERTICAL_CLASS, SLIDER_VERTICAL_CSS);
+        if is_fluid {
+            out.push_base_class_rule(SLIDER_FLUID_BASE_CLASS, SLIDER_FLUID_BASE_CSS);
+            if row.vertical() {
+                out.push_base_class_rule(SLIDER_FLUID_VERTICAL_CLASS, SLIDER_FLUID_VERTICAL_CSS);
+            } else {
+                out.push_base_class_rule(SLIDER_FLUID_HORIZONTAL_CLASS, SLIDER_FLUID_HORIZONTAL_CSS);
+            }
         } else {
-            out.push_base_class_rule(SLIDER_HORIZONTAL_CLASS, SLIDER_HORIZONTAL_CSS);
+            out.push_base_class_rule(SLIDER_BASE_CLASS, SLIDER_BASE_CSS);
+            if row.vertical() {
+                out.push_base_class_rule(SLIDER_VERTICAL_CLASS, SLIDER_VERTICAL_CSS);
+            } else {
+                out.push_base_class_rule(SLIDER_HORIZONTAL_CLASS, SLIDER_HORIZONTAL_CSS);
+            }
         }
         if row.disabled()
             || store
@@ -322,6 +415,8 @@ impl WebTableSystem for SliderWebSystem {
         };
         let core = CoreSliderAttrs::resolve(store, node);
         let is_input = ctx.resolved_tag(store, node).eq_ignore_ascii_case("input");
+        let is_fluid = row.style() == SliderStyle::Fluid;
+        let is_fluid_standalone = is_fluid && !has_visual_children(store, node);
         let disabled = row.disabled();
         let effective_disabled = disabled || core.disabled;
         let vertical = row.vertical();
@@ -330,9 +425,15 @@ impl WebTableSystem for SliderWebSystem {
         let mut val_buf = [0u8; 24];
         let val_str = format_f64(&mut val_buf, f64::from(val));
         let is_new_input = if is_input {
+            self.fluid_states.remove(node);
             self.record_committed_value(node, val_str)
+        } else if is_fluid_standalone {
+            self.committed_values.remove(node);
+            let fstate = resolve_fluid_state(store, node, &row, core.disabled);
+            self.record_fluid_state(node, fstate)
         } else {
             self.committed_values.remove(node);
+            self.fluid_states.remove(node);
             false
         };
         let watched_only = dirty_words == 0 && !ctx.is_retagged();
@@ -415,6 +516,13 @@ impl WebTableSystem for SliderWebSystem {
             } else {
                 ctx.remove_attr(node, "data-nv-slider-disabled");
             }
+            if is_fluid_standalone && core.tab_index.is_none() {
+                if effective_disabled {
+                    ctx.remove_attr(node, "tabindex");
+                } else {
+                    ctx.set_attr(node, "tabindex", "0");
+                }
+            }
         }
 
         if sync_all || watched_only || (dirty_words & SLIDER_LABEL_MASK) != 0 {
@@ -427,131 +535,96 @@ impl WebTableSystem for SliderWebSystem {
             );
         }
 
-        #[cfg(target_arch = "wasm32")]
-        if is_input
-            && (sync_all
-                || watched_only
-                || (dirty_words & (SLIDER_RANGE_MASK | SLIDER_DISABLED_MASK)) != 0)
-            && let Some(el) = ctx.live_element
+        if sync_all || watched_only || (dirty_words & SLIDER_FLUID_META_MASK) != 0 {
+            if is_fluid {
+                ctx.set_attr(node, "data-nv-slider-style", "fluid");
+            } else {
+                ctx.remove_attr(node, "data-nv-slider-style");
+            }
+            if let Some(nv) = row.neutral_value().filter(|v| v.is_finite()) {
+                ctx.set_attr(node, "data-nv-slider-neutral", format_f64(&mut num, f64::from(nv)));
+            } else {
+                ctx.remove_attr(node, "data-nv-slider-neutral");
+            }
+            let tc = row.tick_count();
+            if tc >= 2 {
+                let mut ubuf = [0u8; 8];
+                ctx.set_attr(node, "data-nv-slider-ticks", format_u16(&mut ubuf, tc));
+                if row.snap_to_ticks() {
+                    ctx.set_attr(node, "data-nv-slider-snap-ticks", "true");
+                } else {
+                    ctx.remove_attr(node, "data-nv-slider-snap-ticks");
+                }
+            } else {
+                ctx.remove_attr(node, "data-nv-slider-ticks");
+                ctx.remove_attr(node, "data-nv-slider-snap-ticks");
+            }
+        }
+
+        if is_fluid_standalone
+            && (sync_all || watched_only || (dirty_words & SLIDER_FLUID_INNER_MASK) != 0)
         {
-            nativeview_backend_web::sync_dom_control(el, val_str, effective_disabled);
+            let state = resolve_fluid_state(store, node, &row, core.disabled);
+            let mut html = String::with_capacity(128);
+            write_fluid_inner_html(state, &mut html);
+            if ctx.current_inner_html(node) != Some(html.as_str()) {
+                ctx.set_inner_html(node, html);
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        if let Some(el) = ctx.live_element {
+            if is_input
+                && (sync_all
+                    || watched_only
+                    || (dirty_words & (SLIDER_RANGE_MASK | SLIDER_DISABLED_MASK)) != 0)
+            {
+                nativeview_backend_web::sync_dom_control(el, val_str, effective_disabled);
+            } else if is_fluid_standalone
+                && effective_disabled
+                && (sync_all || watched_only || (dirty_words & SLIDER_DISABLED_MASK) != 0)
+            {
+                wasm::clear_fluid_live_style(el);
+            }
         }
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
         self.committed_values.remove(node);
+        self.fluid_states.remove(node);
     }
 
     fn reset(&self) {
         self.committed_values.clear();
+        self.fluid_states.clear();
     }
 
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
-        let has_active = !self.committed_values.is_empty();
-        if !has_active {
-            ctx.detach();
-            return;
-        }
-        if ctx.is_attached() {
-            return;
-        }
-
-        let attach_range_event = |ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>,
-                                  dom_event: &'static str,
-                                  ev_kind: SliderEvent| {
-            let r = ctx.root.clone();
-            let sinks = ctx.sinks.clone();
-            let committed = self.committed_values.clone();
-            ctx.on_root(dom_event, false, move |ev| {
-                let Some((inp, chain)) =
-                    nativeview_backend_web::node_element_target::<web_sys::HtmlInputElement>(&ev, &r)
-                else {
-                    return;
-                };
-                let target_id = chain[0].0;
-                if committed.lock().get(target_id).is_none() {
-                    return;
-                }
-                let snap_to_committed = |inp: &web_sys::HtmlInputElement| {
-                    if let Some(expected) = committed
-                        .lock()
-                        .get(target_id)
-                        .cloned()
-                        && inp.value() != expected
-                    {
-                        inp.set_value(&expected);
-                    }
-                };
-                if inp.disabled() {
-                    snap_to_committed(&inp);
-                    return;
-                }
-                let listener = sinks
-                    .find(&chain, |st, n| st.listens::<Slider>(n, ev_kind))
-                    .map(|&(id, _)| id);
-                let parsed = inp.value().parse::<f32>().ok().filter(|v| v.is_finite());
-                if let (Some(id), Some(val)) = (listener, parsed) {
-                    sinks.emit(|q, sid, ts| match ev_kind {
-                        SliderEvent::Change => q.push_slider_change(sid, id, ts, val),
-                        SliderEvent::Commit => q.push_slider_commit(sid, id, ts, val),
-                    });
-                    // Snap back if Rust rejected, clamped, or quantized the value differently.
-                    snap_to_committed(&inp);
-                } else {
-                    snap_to_committed(&inp);
-                }
-            });
-        };
-
-        attach_range_event(ctx, "input", SliderEvent::Change);
-        attach_range_event(ctx, "change", SliderEvent::Commit);
-
-        // Prevent native browser `<input type="range">` stepping on arrows/Home/End/PageUp/PageDown
-        // whenever a Rust `InteractionEvent::KeyDown` listener handles keyboard navigation.
-        let r_key = ctx.root.clone();
-        let sinks_key = ctx.sinks.clone();
-        let committed_key = self.committed_values.clone();
-        ctx.on_root("keydown", false, move |ev| {
-            use wasm_bindgen::JsCast;
-            let Some(ke) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
-                return;
-            };
-            if !should_prevent_slider_key(
-                &ke.key(),
-                ke.meta_key(),
-                ke.ctrl_key(),
-                ke.alt_key(),
-                ke.is_composing(),
-            ) {
-                return;
-            }
-            let Some((_, chain)) =
-                nativeview_backend_web::node_element_target::<web_sys::HtmlInputElement>(&ev, &r_key)
-            else {
-                return;
-            };
-            if committed_key.lock().get(chain[0].0).is_none() {
-                return;
-            }
-            if sinks_key
-                .find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::KeyDown))
-                .is_some()
-            {
-                ev.prevent_default();
-            }
-        });
+        wasm::attach_root_listeners(ctx, &self.committed_values, &self.fluid_states);
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, _tag: &str, el: &web_sys::Element) {
-        if let Some(row) = store.try_row::<Slider>(node) {
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, tag: &str, el: &web_sys::Element) {
+        let Some(row) = store.try_row::<Slider>(node) else {
+            return;
+        };
+        let core = CoreSliderAttrs::resolve(store, node);
+        if tag.eq_ignore_ascii_case("input") {
             let (_, _, _, val) = resolve_range(&row);
             let mut num = [0u8; 24];
             let val_str = format_f64(&mut num, f64::from(val));
+            self.fluid_states.remove(node);
             self.record_committed_value(node, val_str);
-            let disabled = row.disabled() || CoreSliderAttrs::resolve(store, node).disabled;
+            let disabled = row.disabled() || core.disabled;
             nativeview_backend_web::sync_dom_control(el, val_str, disabled);
+        } else if !has_visual_children(store, node) && row.style() == SliderStyle::Fluid {
+            self.committed_values.remove(node);
+            let state = resolve_fluid_state(store, node, &row, core.disabled);
+            self.record_fluid_state(node, state);
+            let mut html = String::with_capacity(128);
+            write_fluid_inner_html(state, &mut html);
+            el.set_inner_html(&html);
         }
     }
 }

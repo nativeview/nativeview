@@ -15,8 +15,9 @@ mod native {
     use nativeview_abi::{NvModStatus, SurfaceToken};
     use nativeview_filesystem::spec::wire::{dispatch_filesystem_wire, WireFilesystemClient};
     use nativeview_filesystem::{
-        box_filesystem_host_ops, DirectFilesystemClient, FilePickerOptions, FilesystemAsyncBackend,
-        FilesystemBackend, FilesystemService, SaveFileOptions, StandardPathKind,
+        box_filesystem_host_ops, AccessMode, DirectFilesystemClient, FilePickerOptions,
+        FilesystemAsyncBackend, FilesystemBackend, FilesystemCapabilities, FilesystemService,
+        GrantState, SaveFileOptions, StandardPathKind,
     };
     use nativeview_host_services::ServiceSlotsBuilder;
 
@@ -24,6 +25,20 @@ mod native {
     struct BenchFilesystem;
 
     impl FilesystemBackend for BenchFilesystem {
+        #[inline(never)]
+        fn capabilities(&self) -> Result<FilesystemCapabilities, NvModStatus> {
+            Ok(FilesystemCapabilities {
+                supports_app_storage: true,
+                supports_user_dirs: true,
+                supports_pick_files: true,
+                supports_pick_directories: true,
+                supports_save_in_place: true,
+                supports_file_io: true,
+                supports_persistable_grants: true,
+                supports_raw_paths: true,
+            })
+        }
+
         #[inline(never)]
         fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
             Ok(match kind {
@@ -53,6 +68,82 @@ mod native {
             on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
         ) -> Option<u64> {
             on_done(Ok(None));
+            None
+        }
+
+        fn read_file(
+            &self,
+            _uri: &str,
+            on_done: Box<dyn FnOnce(Result<Vec<u8>, NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Ok(Vec::new()));
+            None
+        }
+
+        fn write_file(
+            &self,
+            _uri: &str,
+            _data: &[u8],
+            on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Ok(()));
+            None
+        }
+
+        fn delete_file(
+            &self,
+            _uri: &str,
+            on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Ok(()));
+            None
+        }
+
+        fn persist_grant(
+            &self,
+            uri: &str,
+            _mode: AccessMode,
+            on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Ok(uri.to_owned()));
+            None
+        }
+
+        fn resolve_grant(
+            &self,
+            token: &str,
+            on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Ok(token.to_owned()));
+            None
+        }
+
+        fn check_grant(
+            &self,
+            _uri: &str,
+            _mode: AccessMode,
+            on_done: Box<dyn FnOnce(Result<GrantState, NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Ok(GrantState::Granted));
+            None
+        }
+
+        fn request_grant(
+            &self,
+            _uri: &str,
+            _mode: AccessMode,
+            on_done: Box<dyn FnOnce(Result<GrantState, NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Ok(GrantState::Granted));
+            None
+        }
+
+        fn release_grant(
+            &self,
+            _token: &str,
+            on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Ok(()));
             None
         }
     }
@@ -133,6 +224,18 @@ mod native {
             });
         });
         g.finish();
+
+        let mut cg = c.benchmark_group("filesystem_capabilities");
+        cg.bench_function("service_slots_cached", |b| {
+            b.iter(|| black_box(cached.capabilities().expect("capabilities")));
+        });
+        cg.bench_function("direct_c_abi", |b| {
+            b.iter(|| black_box(direct.capabilities().expect("capabilities")));
+        });
+        cg.bench_function("zero_waste_wire", |b| {
+            b.iter(|| black_box(wire.capabilities().expect("capabilities")));
+        });
+        cg.finish();
     }
 
     criterion_group!(benches, bench_filesystem);

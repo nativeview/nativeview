@@ -5,6 +5,7 @@ import io.github.nativeview.host.FieldKind;
 import io.github.nativeview.host.FieldSpec;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.OptEncoding;
+import io.github.nativeview.host.TableReader;
 
 /** {{ doc }} */
 public final class {{ class }} {
@@ -85,6 +86,67 @@ public final class {{ class }} {
             return new int[] {
 {%- for w in t.desc.defaults %}0x{{ "{:08X}"|format(w) }}{% if !loop.last %}, {% endif %}{% endfor -%}
 };
+        }
+
+        /** Typed decoded row of {@code {{ t.desc.name }}}. */
+        public static final class Row {
+{%- for f in t.fields %}
+{%- if f.is_str() %}
+            public final int {{ tables::row::java_ident(f.name()) }}Offset;
+            public final int {{ tables::row::java_ident(f.name()) }}Len;
+{%- else %}
+            public final {{ tables::row::java_type(f) }} {{ tables::row::java_ident(f.name()) }};
+{%- endif %}
+{%- endfor %}
+{% if t.fields.is_empty() %}
+            public Row() {}
+{% else %}
+            public Row() {
+                this(
+{%- for f in t.fields %}
+                    {{ tables::row::java_default(f) }}{% if !loop.last %},{% endif %}
+{%- endfor %}
+                );
+            }
+
+            public Row(
+{%- for f in t.fields %}
+{%- if f.is_str() %}
+                int {{ tables::row::java_ident(f.name()) }}Offset,
+                int {{ tables::row::java_ident(f.name()) }}Len{% if !loop.last %},{% endif %}
+{%- else %}
+                {{ tables::row::java_type(f) }} {{ tables::row::java_ident(f.name()) }}{% if !loop.last %},{% endif %}
+{%- endif %}
+{%- endfor %}
+            ) {
+{%- for f in t.fields %}
+{%- if f.is_str() %}
+                this.{{ tables::row::java_ident(f.name()) }}Offset = {{ tables::row::java_ident(f.name()) }}Offset;
+                this.{{ tables::row::java_ident(f.name()) }}Len = {{ tables::row::java_ident(f.name()) }}Len;
+{%- else %}
+                this.{{ tables::row::java_ident(f.name()) }} = {{ tables::row::java_ident(f.name()) }};
+{%- endif %}
+{%- endfor %}
+            }
+{% endif %}
+            public static Row decode(TableReader table, int row) {
+{%- if t.fields.is_empty() %}
+                return new Row();
+{%- else %}
+                return new Row(
+{%- for f in t.fields %}
+{%- if f.is_str() %}
+                    table.strOffset(row, {{ spell::screaming(f.name()) }}),
+                    table.strLen(row, {{ spell::screaming(f.name()) }}){% if !loop.last %},{% endif %}
+{%- elif f.is_optional() %}
+                    table.isPresent(row, {{ spell::screaming(f.name()) }}) ? table.{{ tables::row::java_method(f) }}(row, {{ spell::screaming(f.name()) }}) : null{% if !loop.last %},{% endif %}
+{%- else %}
+                    table.{{ tables::row::java_method(f) }}(row, {{ spell::screaming(f.name()) }}){% if !loop.last %},{% endif %}
+{%- endif %}
+{%- endfor %}
+                );
+{%- endif %}
+            }
         }
     }
 {%- endfor %}

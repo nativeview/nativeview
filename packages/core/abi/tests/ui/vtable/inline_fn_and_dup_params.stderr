@@ -21,3 +21,13 @@ error: `WildcardParamSlot::ping`: wildcard `_` parameter is not allowed; name ev
    |          ^^^^^
    |
    = note: this error originates in the derive macro `NvAbi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: identifier `x` is bound more than once in this parameter list
+  --> tests/ui/vtable/inline_fn_and_dup_params.rs:14:37
+   |
+14 |     pub ping: extern "C" fn(x: u32, x: u32),
+   |                             -       ^ used as parameter more than once
+   |                             |
+   |                             used here already
+   |
+   = note: `#[warn(duplicate_parameter_names)]` on by default

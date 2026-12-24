@@ -16,15 +16,17 @@ mod check;
 #[cfg(not(target_arch = "wasm32"))]
 mod crate_svgs;
 #[cfg(not(target_arch = "wasm32"))]
-mod demos;
-#[cfg(not(target_arch = "wasm32"))]
 mod document;
 #[cfg(not(target_arch = "wasm32"))]
 mod examples;
 #[cfg(not(target_arch = "wasm32"))]
+mod islands;
+#[cfg(not(target_arch = "wasm32"))]
 mod machine_readable;
 #[cfg(not(target_arch = "wasm32"))]
 mod readme_svgs;
+#[cfg(not(target_arch = "wasm32"))]
+mod ssg_assets;
 #[cfg(not(target_arch = "wasm32"))]
 mod wasm_bundle;
 
@@ -112,11 +114,11 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                 base_path: String::new(),
                 site_url: nativeview_docs_site::site::SITE_URL.to_owned(),
                 skip_wasm: false,
+                web_engine: wasm_bundle::DocsWebEngine::Wasm,
                 web_shell_dist: None,
                 with_examples: false,
                 target_dir: None,
                 api_index: None,
-                demos_dir: None,
             };
             let mut i = 1;
             while i < args.len() {
@@ -138,6 +140,11 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                         opts.site_url = require_utf8_arg(args, i, "--site-url")?;
                     }
                     Some("--skip-wasm") => opts.skip_wasm = true,
+                    Some("--web-engine") => {
+                        i += 1;
+                        let raw = require_utf8_arg(args, i, "--web-engine")?;
+                        opts.web_engine = wasm_bundle::DocsWebEngine::parse(&raw)?;
+                    }
                     Some("--web-shell-dist") => {
                         i += 1;
                         opts.web_shell_dist =
@@ -153,11 +160,6 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                         i += 1;
                         opts.api_index =
                             Some(PathBuf::from(require_os_arg(args, i, "--api-index")?));
-                    }
-                    Some("--demos-dir") => {
-                        i += 1;
-                        opts.demos_dir =
-                            Some(PathBuf::from(require_os_arg(args, i, "--demos-dir")?));
                     }
                     _ => {
                         return Err(format!(
@@ -207,9 +209,10 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         ParsedCommand::Check { content } => check::run_check(&content),
         ParsedCommand::Build(opts) => build::run_build(&opts).map(|_| ()),
         ParsedCommand::Bento { out, module } => {
-            let pngs = bento_export::emit_bento_pngs(&out, module.as_deref())?;
-            for (name, bytes) in &pngs {
-                println!("  PNG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
+            let assets = bento_export::emit_bento_assets(&out, module.as_deref())?;
+            for (name, bytes) in &assets {
+                let kind = if name.ends_with(".svg") { "SVG" } else { "PNG" };
+                println!("  {kind}: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
             }
             Ok(())
         }
@@ -252,8 +255,6 @@ mod tests {
             exotic_path.clone(),
             OsString::from("--target-dir"),
             exotic_path.clone(),
-            OsString::from("--demos-dir"),
-            exotic_path.clone(),
             OsString::from("--skip-wasm"),
         ])
         .expect("parse build with OsString paths");
@@ -261,7 +262,6 @@ mod tests {
             ParsedCommand::Build(opts) => {
                 assert_eq!(opts.out, PathBuf::from(&exotic_path));
                 assert_eq!(opts.target_dir, Some(PathBuf::from(&exotic_path)));
-                assert_eq!(opts.demos_dir, Some(PathBuf::from(&exotic_path)));
                 assert!(opts.skip_wasm);
             }
             other => panic!("expected Build, got {other:?}"),

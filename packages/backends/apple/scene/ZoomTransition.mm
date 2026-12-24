@@ -1,4 +1,5 @@
 #import <nv/apple/zoom_transition.h>
+#import "SharedTransitionUtil.h"
 
 #include <nv/generated/nv_tables.generated.h>
 
@@ -10,53 +11,9 @@
 
 #if !TARGET_OS_OSX && !TARGET_OS_TV
 
-namespace {
-
-UIViewController *_Nullable find_presenting_vc(UIView *_Nullable view) {
-  UIResponder *r = view;
-  while (r != nil) {
-    if ([r isKindOfClass:[UIViewController class]]) {
-      UIViewController *vc = (UIViewController *)r;
-      while (vc.presentedViewController != nil && !vc.presentedViewController.isBeingDismissed) {
-        vc = vc.presentedViewController;
-      }
-      return vc;
-    }
-    r = r.nextResponder;
-  }
-  return nil;
-}
-
-bool is_subtree_hidden(const nv::host::SceneReader &scene, uint32_t startIdx) noexcept {
-  uint32_t idx = startIdx;
-  const uint32_t cap = scene.node_capacity();
-  for (uint32_t hop = 0u; hop <= cap; ++hop) {
-    if (!scene.is_live(idx) || scene.box_kind(idx) == NV_BOX_KIND_NONE) return true;
-    const NvNodeRow *row = scene.row(idx);
-    if (row == nullptr || row->parent == 0u) break;
-    const uint32_t pIdx = nv::host::node_index(row->parent);
-    if (pIdx == idx || pIdx >= cap) break;
-    idx = pIdx;
-  }
-  return false;
-}
-
-bool is_descendant_of(const nv::host::SceneReader &scene, uint32_t startIdx, uint32_t ancestorId) noexcept {
-  uint32_t idx = startIdx;
-  const uint32_t cap = scene.node_capacity();
-  for (uint32_t hop = 0u; hop <= cap; ++hop) {
-    const NvNodeRow *row = scene.is_live(idx) ? scene.row(idx) : nullptr;
-    if (row == nullptr) return false;
-    if (nv::host::make_node_id(idx, row->generation) == ancestorId) return true;
-    if (row->parent == 0u) break;
-    const uint32_t pIdx = nv::host::node_index(row->parent);
-    if (pIdx == idx || pIdx >= cap) break;
-    idx = pIdx;
-  }
-  return false;
-}
-
-}  // namespace
+using nv::apple::detail::find_presenting_vc;
+using nv::apple::detail::is_descendant_of;
+using nv::apple::detail::is_subtree_hidden;
 
 @interface NvUiKitZoomViewController : UIViewController
 @property (nonatomic, assign) uint32_t destinationNodeId;
@@ -116,7 +73,7 @@ struct ZoomTransitionHost::Impl {
     vc.closingFromRust = YES;
     vc.onOsDismiss = nil;
     if (vc.pressRecognizer != nil) {
-      [vc.view removeGestureRecognizer:vc.pressRecognizer];
+      nv_apple_remove_top_layer_press(vc.pressRecognizer);
       vc.pressRecognizer = nil;
     }
     if (vc.presentingViewController != nil) {

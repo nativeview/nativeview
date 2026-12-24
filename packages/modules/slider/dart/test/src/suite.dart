@@ -31,8 +31,12 @@ void runSliderSuite(SliderCheck c) {
   c.eq(SliderTable.dense, false, 'SliderTable is sparse');
   c.eq(SliderTable.eventChange, 0, 'eventChange == 0');
   c.eq(SliderTable.eventCommit, 1, 'eventCommit == 1');
+  c.eq(SliderTable.eventStretch, 2, 'eventStretch == 2');
   c.eq(SliderTable.listenerChange, NvSliderEventSet.change, 'listenerChange matches event set');
   c.eq(SliderTable.listenerCommit, NvSliderEventSet.commit, 'listenerCommit matches event set');
+  c.eq(SliderTable.listenerStretch, NvSliderEventSet.stretch, 'listenerStretch matches event set');
+  c.eq(NvSliderStyle.defaultValue, 0, 'NvSliderStyle.defaultValue == 0');
+  c.eq(NvSliderStyle.fluid, 1, 'NvSliderStyle.fluid == 1');
 
   final row1 = Uint32List.fromList(SliderTable.defaults);
   final rowBytes = ByteData.sublistView(row1);
@@ -44,6 +48,11 @@ void runSliderSuite(SliderCheck c) {
   row1[SliderTable.vertical.word] |= 1 << SliderTable.vertical.shift;
   row1[SliderTable.tint.word] |= 1 << SliderTable.tint.shift;
   row1[SliderTable.tint.valWord] = 0xFFEB6325;
+  row1[SliderTable.style.word] |= NvSliderStyle.fluid << SliderTable.style.shift;
+  row1[SliderTable.neutralValue.word] |= 1 << SliderTable.neutralValue.shift;
+  rowBytes.setFloat32(SliderTable.neutralValue.valWord * 4, 50.0, Endian.little);
+  row1[SliderTable.tickCount.word] |= 5 << SliderTable.tickCount.shift;
+  row1[SliderTable.snapToTicks.word] |= 1 << SliderTable.snapToTicks.shift;
 
   final words = Uint32List.fromList(<int>[
     ...SliderTable.defaults,
@@ -63,6 +72,10 @@ void runSliderSuite(SliderCheck c) {
   c.eq(table.boolean(0, SliderTable.disabled), false, 'default disabled');
   c.eq(table.boolean(0, SliderTable.vertical), false, 'default vertical');
   c.eq(table.optColor(0, SliderTable.tint), null, 'default tint null');
+  c.eq(table.enumValue(0, SliderTable.style), NvSliderStyle.defaultValue, 'default style');
+  c.eq(table.optF32(0, SliderTable.neutralValue), null, 'default neutralValue null');
+  c.eq(table.u32(0, SliderTable.tickCount), 0, 'default tickCount 0');
+  c.eq(table.boolean(0, SliderTable.snapToTicks), false, 'default snapToTicks false');
 
   c.eq(table.f32(1, SliderTable.value), 42.5, 'authored value');
   c.eq(table.f32(1, SliderTable.min), 10.0, 'authored min');
@@ -70,6 +83,10 @@ void runSliderSuite(SliderCheck c) {
   c.eq(table.f32(1, SliderTable.step), 2.5, 'authored step');
   c.eq(table.boolean(1, SliderTable.disabled), true, 'authored disabled');
   c.eq(table.boolean(1, SliderTable.vertical), true, 'authored vertical');
+  c.eq(table.enumValue(1, SliderTable.style), NvSliderStyle.fluid, 'authored style fluid');
+  c.eq(table.optF32(1, SliderTable.neutralValue), 50.0, 'authored neutralValue');
+  c.eq(table.u32(1, SliderTable.tickCount), 5, 'authored tickCount');
+  c.eq(table.boolean(1, SliderTable.snapToTicks), true, 'authored snapToTicks');
 
   // IEEE-754 f32 payload codec roundtrip, -0.0 canonicalization, & non-finite rejection.
   c.eq(decodeSliderValueBits(encodeSliderValueBits(37.25)), 37.25, 'f32 roundtrip');
@@ -100,4 +117,35 @@ void runSliderSuite(SliderCheck c) {
   c.eq(st.trackRgba, NvSliderPolicy.sliderTrackRgba, 'policy track');
   c.eq(st.opacity, nvSliderDisabledOpacity, 'disabled opacity');
   c.eq(resolveSliderStyle(explicitOpacity: -0.5).opacity, 0.0, 'negative opacity clamped');
+
+  // Fluid rubber-band, thickness, neutral fill span, and tick quantization parity with Rust.
+  c.eq(rubberBandStretch(0.0, 17.0), 0.0, 'rubberBandStretch 0');
+  c.eq(rubberBandStretch(double.nan, 17.0), 0.0, 'rubberBandStretch NaN');
+  c.eq(rubberBandStretch(10.0, 0.0), 0.0, 'rubberBandStretch zero limit');
+  final posStretch = rubberBandStretch(20.0, 17.0);
+  final negStretch = rubberBandStretch(-20.0, 17.0);
+  c.that(posStretch > 0.0 && posStretch < 17.0, 'rubberBandStretch positive bounded');
+  c.near(posStretch + negStretch, 0.0, 1e-6, 'rubberBandStretch symmetric');
+  c.that(rubberBandStretch(10000.0, 17.0) < 17.0, 'rubberBandStretch asymptotic');
+
+  c.near(fluidTrackThickness(7.0, 14.0, 0.0, 0.0), 7.0, 1e-5, 'fluidTrackThickness rest');
+  c.near(fluidTrackThickness(7.0, 14.0, 1.0, 0.0), 14.0, 1e-5, 'fluidTrackThickness expanded');
+  final expectedThinned = 14.0 * (1.0 - NvSliderPolicy.sliderFluidThinningMille / 1000.0);
+  c.near(fluidTrackThickness(7.0, 14.0, 1.0, 1.0), expectedThinned, 1e-5, 'fluidTrackThickness uses policy thinning');
+  c.eq(NvSliderPolicy.sliderMaxRenderedTicks, 128, 'policy max rendered ticks == 128');
+  c.eq(NvSliderPolicy.sliderFluidThinningMille, 140, 'policy thinning mille == 140');
+
+  c.eq(sliderNeutralFraction(null, -1.0, 1.0), null, 'neutralFraction null');
+  c.near(sliderNeutralFraction(0.0, -1.0, 1.0)!, 0.5, 1e-6, 'neutralFraction midpoint');
+  c.eq(sliderFillSpan(0.25, 0.5), (start: 0.25, end: 0.5), 'fillSpan below neutral');
+  c.eq(sliderFillSpan(0.75, 0.5), (start: 0.5, end: 0.75), 'fillSpan above neutral');
+  c.eq(sliderFillSpan(0.75, null), (start: 0.0, end: 0.75), 'fillSpan without neutral');
+
+  c.eq(sliderTickFraction(0, 5), 0.0, 'tickFraction 0/5');
+  c.near(sliderTickFraction(2, 5), 0.5, 1e-6, 'tickFraction 2/5');
+  c.eq(sliderTickFraction(4, 5), 1.0, 'tickFraction 4/5');
+  c.eq(quantizeSliderTicks(37.0, 0.0, 100.0, 1.0, 5, true), 25.0, 'quantizeTicks 37 -> 25');
+  c.eq(quantizeSliderTicks(38.0, 0.0, 100.0, 1.0, 5, true), 50.0, 'quantizeTicks 38 -> 50');
+  c.eq(quantizeSliderTicks(37.0, 0.0, 100.0, 5.0, 5, false), 35.0, 'quantizeTicks fallback step');
+  c.near(quantizeSliderTicks(50.0, 0.0, 65534.0, 0.0, 65535, true), 50.0, 1e-3, 'quantizeTicks exact full u16');
 }

@@ -108,6 +108,39 @@ public final class ChartCanvasView extends View {
         return model;
     }
 
+    /** Convenience standalone setter using {@link ChartModel.Palette#DEFAULT_DARK}. */
+    public void setSpec(ChartModel.Spec spec) {
+        setSpec(spec, ChartModel.Palette.DEFAULT_DARK, null);
+    }
+
+    /** Convenience standalone setter taking a decoded spec and palette. */
+    public void setSpec(ChartModel.Spec spec, ChartModel.Palette palette) {
+        setSpec(spec, palette, null);
+    }
+
+    /** Convenience standalone setter taking a decoded spec, palette, and optional selection. */
+    public void setSpec(
+            ChartModel.Spec spec, ChartModel.Palette palette, ChartModel.Selection selected) {
+        if (spec == null) {
+            setModel(null);
+            return;
+        }
+        final ChartModel.Palette resolved = palette != null ? palette : ChartModel.Palette.DEFAULT_DARK;
+        setModel(new ChartModel(spec, resolved, "", "", selected));
+    }
+
+    /** Convenience standalone setter decoding flat binary {@code ChartSpec} bytes. */
+    public void setSpecBytes(byte[] specBytes) {
+        setSpecBytes(specBytes, ChartModel.Palette.DEFAULT_DARK);
+    }
+
+    /** Convenience standalone setter decoding flat binary {@code ChartSpec} bytes with a palette. */
+    public void setSpecBytes(byte[] specBytes, ChartModel.Palette palette) {
+        final ChartModel.Spec decoded =
+                (specBytes == null || specBytes.length == 0) ? null : ChartModel.Spec.decode(specBytes);
+        setSpec(decoded, palette, null);
+    }
+
     public void setOnSelectListener(OnSelectListener listener) {
         this.onSelectListener = listener;
     }

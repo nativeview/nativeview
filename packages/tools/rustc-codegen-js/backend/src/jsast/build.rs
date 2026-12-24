@@ -37,11 +37,6 @@ pub fn id(name: impl Into<String>) -> Expr {
     Expr::Ident(name.into())
 }
 
-/// Verbatim JavaScript in expression position.
-pub fn raw_expr(text: impl Into<String>) -> Expr {
-    Expr::Raw(text.into())
-}
-
 /// `obj.name`, with a property read out of an object literal folded away.
 ///
 /// `{ buf: xs, off: 0 }.buf` is `xs`. The fold exists for the pointer model: a `&mut` to a local
@@ -87,7 +82,7 @@ pub(super) fn fold_property(entries: &[(String, Expr)], name: &str) -> Option<Ex
 
 /// Whether an expression can be dropped without changing what the program does.
 ///
-/// Deliberately narrow: anything that calls, assigns or is verbatim text is kept.
+/// Deliberately narrow: anything that calls or assigns is kept.
 pub(super) fn is_droppable(expr: &Expr) -> bool {
     match expr {
         Expr::Num(_)
@@ -107,8 +102,7 @@ pub(super) fn is_droppable(expr: &Expr) -> bool {
         Expr::Object(entries) => entries.iter().all(|(_, value)| is_droppable(value)),
         Expr::Call(..)
         | Expr::New(..)
-        | Expr::Assign(..)
-        | Expr::Raw(_) => false,
+        | Expr::Assign(..) => false,
     }
 }
 
@@ -255,9 +249,64 @@ pub fn to_number(expr: Expr) -> Expr {
     call(id("Number"), vec![expr])
 }
 
-/// `__rt.name(args...)`, a call into the runtime shim.
-pub fn rt_call(name: impl Into<String>, args: Vec<Expr>) -> Expr {
+/// `__rt.name(args...)`, a call into the runtime shim, with a copy of a fresh value folded away.
+///
+/// `__rt.shallow_copy([a, b])` is `[a, b]`: the literal builds a new array that nothing else can
+/// name, so copying it only throws the first one away. See [`is_already_copied`].
+pub fn rt_call(name: impl Into<String>, mut args: Vec<Expr>) -> Expr {
+    let name = name.into();
+    if let [value] = args.as_slice()
+        && is_already_copied(&name, value) {
+            return args.remove(0);
+        }
     call(member(id("__rt"), name), args)
+}
+
+/// Whether `__rt.<helper>(value)` is a copy whose result is what `value` already evaluates to.
+///
+/// * `shallow_copy` owes its caller a new outermost object. An array or object literal is one, and
+///   so is the result of either copy helper.
+/// * `clone_val` owes its caller a tree that is new at every level, so each level of a literal has
+///   to be new too. A name inside one may stand for an aggregate, which keeps the copy.
+pub fn is_already_copied(helper: &str, value: &Expr) -> bool {
+    match helper {
+        "shallow_copy" => {
+            matches!(value, Expr::Array(_) | Expr::Object(_))
+                || is_rt_call(value, "shallow_copy")
+                || is_rt_call(value, "clone_val")
+        }
+        "clone_val" => is_new_at_every_level(value),
+        _ => false,
+    }
+}
+
+fn is_new_at_every_level(value: &Expr) -> bool {
+    match value {
+        Expr::Num(_)
+        | Expr::BigInt(_)
+        | Expr::Str(_)
+        | Expr::Bool(_)
+        | Expr::Undefined
+        | Expr::Null => true,
+        Expr::Array(items) => items.iter().all(is_new_at_every_level),
+        Expr::Object(entries) => entries.iter().all(|(_, value)| is_new_at_every_level(value)),
+        _ => is_rt_call(value, "clone_val"),
+    }
+}
+
+/// Whether `expr` is a call of the shim function `name`.
+fn is_rt_call(expr: &Expr, name: &str) -> bool {
+    matches!(expr, Expr::Call(callee, _) if rt_member(callee) == Some(name))
+}
+
+/// The shim function `callee` names, if it is one.
+pub fn rt_member(callee: &Expr) -> Option<&str> {
+    match callee {
+        Expr::Member(object, name) if matches!(&**object, Expr::Ident(rt) if rt == "__rt") => {
+            Some(name)
+        }
+        _ => None,
+    }
 }
 
 /// An expression evaluated for its effect.
@@ -338,6 +387,27 @@ pub fn throw_error(message: impl Into<String>) -> Stmt {
     throw(new(id("Error"), vec![string(message)]))
 }
 
+/// An unreachable/trap statement: `__rt.u()` in minified builds (aliased to a 2-char helper
+/// like `$a()` at link time), or `throw new Error(message)` in readable builds.
+pub fn trap(message: impl Into<String>) -> Stmt {
+    if crate::opts::get().minify {
+        expr_stmt(rt_call("u", Vec::new()))
+    } else {
+        throw_error(message)
+    }
+}
+
+/// Whether `stmt` is a `throw` or minified `__rt.u()` trap statement.
+pub fn is_trap(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Throw(_) => true,
+        Stmt::Expr(Expr::Call(callee, args)) if args.is_empty() => {
+            matches!(&**callee, Expr::Member(obj, prop) if matches!(&**obj, Expr::Ident(id) if id == "__rt") && prop == "u")
+        }
+        _ => false,
+    }
+}
+
 /// A top level function declaration.
 pub fn function(name: impl Into<String>, params: Vec<String>, body: Vec<Stmt>) -> Stmt {
     Stmt::FunctionDecl {
@@ -348,6 +418,7 @@ pub fn function(name: impl Into<String>, params: Vec<String>, body: Vec<Stmt>) -
 }
 
 /// `import * as name from "source";`.
+#[allow(dead_code)]
 pub fn import_namespace(name: impl Into<String>, source: impl Into<String>) -> Stmt {
     Stmt::Import {
         specifiers: ImportSpecifiers::Namespace(name.into()),

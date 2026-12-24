@@ -4,9 +4,11 @@
 
 #include <nv/filesystem/FilesystemHybridSpec.generated.hpp>
 #include <nv/filesystem/helpers_c.h>
+#include <nv/filesystem/io.hpp>
 #include <nv/host/utf16.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>

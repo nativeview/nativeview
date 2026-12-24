@@ -9,9 +9,10 @@ use nativeview_abi::SurfaceId;
 use nativeview_backend_skia::{CursorKind, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, Interaction, Layout, StateRules, TextContent, TextDecoration,
+    Accessibility, AriaRole, Interaction, Layout, Responsive, TextContent, TextDecoration,
     Typography,
 };
 
@@ -57,7 +58,7 @@ fn inline_link_hover_toggle_is_zero_alloc_zero_relayout_single_chunk() {
         hover_patch
             .set(Typography::COLOR, Rgba::rgb(220, 38, 38))
             .set(Typography::TEXT_DECORATION, TextDecoration::UNDERLINE);
-        let rules = StateRules::new(vec![StateStyleRule::new(
+        let rules = StyleRules::new(vec![StyleRule::state(
             InteractionState::HOVER,
             hover_patch,
         )]);
@@ -70,8 +71,8 @@ fn inline_link_hover_toggle_is_zero_alloc_zero_relayout_single_chunk() {
                 tx.edit::<Accessibility>(child).role(Some(AriaRole::Link));
                 tx.edit::<Interaction>(child)
                     .cursor(CursorKind::Pointer)
-                    .focusable(true)
-                    .state_rules(Some(&rules));
+                    .focusable(true);
+                tx.edit::<Responsive>(child).style_rules(Some(&rules));
                 tx.edit::<Typography>(child).color(Rgba::rgb(37, 99, 235));
                 tx.edit::<TextContent>(child).text("docs-link");
                 link_id = child;

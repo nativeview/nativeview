@@ -1,4 +1,7 @@
-//! Registry of interactive `nativeview-view` playgrounds embedded in `docs/content/`.
+//! Registry of interactive `nativeview-view` playgrounds embedded in `docs/content/`,
+//! partitioned into lazy code-split chunks (`pg_theme_studio`, `pg_camera_stage`,
+//! `pg_motion_stage`, `pg_visuals`, `pg_controls`, `pg_systems`, `pg_devtools`, `pg_bento`) with
+//! per-chunk lazy `*-web` system registration inside `setup: |cx|`.
 
 pub mod box_shapes;
 pub mod camera_stage;
@@ -7,6 +10,7 @@ pub mod context_menu;
 pub mod crdt_simulator;
 #[cfg(feature = "devtools")]
 pub mod devtools_sandbox;
+pub mod docked_sheet;
 pub mod headless_forms;
 pub mod modules;
 pub mod motion_stage;
@@ -19,148 +23,210 @@ pub mod virtual_list;
 use std::sync::{Arc, OnceLock};
 
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
+use nativeview_view::{AnyView, define_split_view};
 
 use box_shapes::{BOX_SHAPES_SOURCE, BoxShapesDemo};
-use canvas_draw1::{CANVAS_DRAW1_SOURCE, CanvasDraw1Demo};
+use canvas_draw1::CANVAS_DRAW1_SOURCE;
 use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
 #[cfg(feature = "devtools")]
 use devtools_sandbox::{DEVTOOLS_SANDBOX_SOURCE, DevToolsSandboxDemo};
+use docked_sheet::{DockedSheetDemo, docked_sheet_source};
 use headless_forms::{HEADLESS_FORMS_SOURCE, HeadlessFormsDemo};
-use native_controls::{NATIVE_CONTROLS_SOURCE, NativeControlsDemo};
+use native_controls::NATIVE_CONTROLS_SOURCE;
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
 use theme_studio::{THEME_STUDIO_SOURCE, ThemeStudioDemo};
-use ui::{UI_PLAYGROUND_SOURCE, UiPlaygroundDemo};
+use ui::{UI_COMPONENTS_SOURCE, UiComponentsDemo};
 use virtual_list::{VIRTUAL_LIST_SOURCE, VirtualList100kDemo};
+
+define_split_view!(
+    pg_theme_studio_split,
+    "pg_theme_studio",
+    || ThemeStudioDemo::new(),
+    setup: |cx| {
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_theme_studio", |reg| {
+            nativeview_color_picker_web::register(reg);
+            nativeview_slider_web::register(reg);
+            nativeview_checkbox_web::register(reg);
+        });
+        let _ = cx;
+    }
+);
+
+pub(crate) const PG_SYS_UI_COMPONENTS: u8 = 0;
+pub(crate) const PG_SYS_VIRTUAL_LIST: u8 = 1;
+pub(crate) const PG_SYS_ROUTER: u8 = 2;
+pub(crate) const PG_SYS_CRDT: u8 = 3;
+pub(crate) const PG_SYS_BOX_SHAPES: u8 = 4;
+pub(crate) const PG_SYS_HEADLESS_FORMS: u8 = 5;
+pub(crate) const PG_SYS_MODULE_AI: u8 = 6;
+pub(crate) const PG_SYS_DOCKED_SHEET: u8 = 7;
+
+#[cfg(feature = "devtools")]
+define_split_view!(pg_devtools_split, "pg_devtools", || {
+    DevToolsSandboxDemo::new()
+});
+
+define_split_view!(
+    pub(crate) pg_systems_split,
+    "pg_systems",
+    |kind: u8| match kind {
+        PG_SYS_UI_COMPONENTS => AnyView::new(UiComponentsDemo::new()),
+        PG_SYS_VIRTUAL_LIST => AnyView::new(VirtualList100kDemo::new()),
+        PG_SYS_ROUTER => AnyView::new(RouterSandboxDemo::new()),
+        PG_SYS_CRDT => AnyView::new(CrdtSimulatorDemo::new()),
+        PG_SYS_BOX_SHAPES => AnyView::new(BoxShapesDemo::new()),
+        PG_SYS_HEADLESS_FORMS => AnyView::new(HeadlessFormsDemo::new()),
+        PG_SYS_MODULE_AI => AnyView::new(modules::ai::ModuleAiDemo::new()),
+        PG_SYS_DOCKED_SHEET => AnyView::new(DockedSheetDemo::new()),
+        _ => AnyView::new(()),
+    },
+    setup: |cx| {
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_systems", |reg| {
+            nativeview_checkbox_web::register(reg);
+            nativeview_slider_web::register(reg);
+            nativeview_progress_web::register(reg);
+            nativeview_context_menu_web::register(reg);
+        });
+        let _ = cx;
+    }
+);
 
 /// Build a fresh [`PlaygroundRegistry`] containing all interactive docs demos.
 pub fn build_playground_registry() -> PlaygroundRegistry {
     let mut reg = PlaygroundRegistry::new();
 
-    reg.register(
-        PlaygroundMeta::new(
-            "ui-playground",
-            "nativeview-ui Interactive Component Kitchen Sink",
-            UI_PLAYGROUND_SOURCE,
-        )
-        .with_description(
-            "Live Button variants, Switch, Checkbox, Input, Badge, Tabs, and Toast notifications.",
-        )
-        .with_default_height(280),
-        UiPlaygroundDemo::new,
+    reg.register_split(
+        PlaygroundMeta::new("ui-components", "Project settings", UI_COMPONENTS_SOURCE)
+            .with_description(
+                "A settings card with an input, switch, save toast, and delete confirmation dialog.",
+            )
+            .with_default_height(320),
+        || pg_systems_split(PG_SYS_UI_COMPONENTS),
     );
 
-    reg.register(
+    reg.register_split(
+        PlaygroundMeta::new("docked-sheet", "Docked compose sheet", docked_sheet_source())
+            .with_description(
+                "An inbox card with a compose sheet that docks into a bottom bar and reopens with its draft intact.",
+            )
+            .with_default_height(340),
+        || pg_systems_split(PG_SYS_DOCKED_SHEET),
+    );
+
+    reg.register_split(
         PlaygroundMeta::new(
             "native-controls",
-            "Native OS Controls (All 11 Primitives)",
+            "Native OS controls",
             NATIVE_CONTROLS_SOURCE,
         )
         .with_description(
-            "Live NativeButton, NativeSwitch, NativeCheckbox, NativeSlider, NativeProgress, NativeStepper, NativeSelect, NativeSegmentedControl, NativeDatePicker, NativeTimePicker, and NativeColorPicker.",
+            "Buttons, switches, checkboxes, sliders, progress bars, steppers, selects, segmented controls, and date, time, and color pickers.",
         )
         .with_default_height(560),
-        NativeControlsDemo::new,
+        || modules::pg_controls_split(modules::PG_CTRL_NATIVE_CONTROLS),
     );
 
-    reg.register(
+    reg.register_split(
         PlaygroundMeta::new(
             "virtual-list-100k",
-            "100,000-Row VirtualList Benchmark Sandbox",
+            "Virtual list",
             VIRTUAL_LIST_SOURCE,
         )
         .with_description(
-            "O(1) windowed virtualization across 100,000 rows with instant filters and jump controls.",
+            "Windowed scrolling over large datasets with live filters and row jump controls.",
         )
         .with_default_height(300),
-        VirtualList100kDemo::new,
+        || pg_systems_split(PG_SYS_VIRTUAL_LIST),
     );
 
-    reg.register(
+    reg.register_split(
         PlaygroundMeta::new(
             "router-sandbox",
-            "nativeview-router Stack, Tabs, Modal & Guard Sandbox",
+            "Router sandbox",
             ROUTER_SANDBOX_SOURCE,
         )
         .with_description(
-            "Push/pop routes, toggle auth redirect guards, switch tabs, and inspect live history state.",
+            "Push and pop routes, toggle auth redirect guards, switch tabs, and inspect history state.",
         )
         .with_default_height(260),
-        RouterSandboxDemo::new,
+        || pg_systems_split(PG_SYS_ROUTER),
     );
 
-    reg.register(
+    reg.register_split(
         PlaygroundMeta::new(
             "canvas-draw1",
-            "NV_DRAW1 Binary Vector Canvas",
+            "Vector canvas",
             CANVAS_DRAW1_SOURCE,
         )
         .with_description(
-            "Switch scenes, palettes, and stroke widths compiled directly to binary NV_DRAW1 draw ops.",
+            "Switch scenes, palettes, and stroke widths on a vector drawing surface.",
         )
         .with_default_height(260),
-        CanvasDraw1Demo::new,
+        || modules::pg_visuals_split(modules::PG_VIS_CANVAS_DRAW1),
     );
 
-    reg.register(
+    reg.register_split(
         PlaygroundMeta::new(
             "crdt-simulator",
-            "Two-Peer Local-First Binary CRDT Simulator",
+            "Offline sync",
             CRDT_SIMULATOR_SOURCE,
         )
         .with_description(
-            "Simulate offline partitions and binary NvCrdtDelta sync across LwwRegister, PnCounter, and OrSet.",
+            "Edit two peers while offline and merge concurrent changes across registers, counters, and sets.",
         )
         .with_default_height(290),
-        CrdtSimulatorDemo::new,
+        || pg_systems_split(PG_SYS_CRDT),
     );
 
-    reg.register(
-        PlaygroundMeta::new("box-shapes", "Shapes, Cutouts & Clipping", BOX_SHAPES_SOURCE)
+    reg.register_split(
+        PlaygroundMeta::new("box-shapes", "Shapes, cutouts, and clipping", BOX_SHAPES_SOURCE)
             .with_description(
-                "Switch one card between corner cutouts, corner styles, edge notches, callouts, and rounded polygons; toggle border, shadow, and child clipping.",
+                "Switch a card between corner cutouts, corner styles, edge notches, callouts, and rounded polygons with border and clipping toggles.",
             )
             .with_default_height(380),
-        BoxShapesDemo::new,
+        || pg_systems_split(PG_SYS_BOX_SHAPES),
     );
 
     #[cfg(feature = "devtools")]
-    reg.register(
+    reg.register_split(
         PlaygroundMeta::new(
             "devtools-sandbox",
-            "Live NativeView DevTools & Runtime Plugin Sandbox",
+            "DevTools",
             DEVTOOLS_SANDBOX_SOURCE,
         )
         .with_description(
-            "Inspect a live isolated app over NV_DEVTOOLS: edit styles, inspect Reactivity & A11y, and drive live Theme & Env, Router, Console, and custom Cart plugins.",
+            "Inspect a live app, edit styles, review accessibility audits, and test runtime plugins.",
         )
         .with_default_height(600),
-        DevToolsSandboxDemo::new,
+        pg_devtools_split,
     );
 
-    reg.register(
+    reg.register_split(
         PlaygroundMeta::new(
             "theme-studio",
-            "ThemeStudio & nv1:... ThemePresetCode",
+            "Theme studio",
             THEME_STUDIO_SOURCE,
         )
         .with_description(
-            "Tune StylePreset, light/dark/system mode, corner radius, OKLCH accents, density, and PresentationPolicy with live WCAG/APCA contrast readouts and Rust/TOML export.",
+            "Adjust skin, polarity, corner radius, accent color, density, and presentation policy with contrast readouts and Rust or TOML export.",
         )
         .with_default_height(640),
-        ThemeStudioDemo::new,
+        pg_theme_studio_split,
     );
 
-    reg.register(
+    reg.register_split(
         PlaygroundMeta::new(
             "headless-forms",
-            "Headless Form Primitives (Field, NumberField, PinInput, TagInput, Combobox, Dropzone, SelectionArea)",
+            "Headless form primitives",
             HEADLESS_FORMS_SOURCE,
         )
         .with_description(
-            "Interact with unstyled compound primitives from nativeview-primitives including ARIA field relations, numeric stepping, OTP slots, tags, autocomplete, file validation, and cross-paragraph selection.",
+            "Unstyled field, number input, PIN, tag, combobox, dropzone, and selection primitives with keyboard navigation and ARIA relations.",
         )
         .with_default_height(560),
-        HeadlessFormsDemo::new,
+        || pg_systems_split(PG_SYS_HEADLESS_FORMS),
     );
 
     crate::bento::register_bento_playgrounds(&mut reg);

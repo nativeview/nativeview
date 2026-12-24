@@ -17,52 +17,15 @@ pub mod progress;
 pub mod site;
 #[cfg(all(feature = "web", not(target_arch = "wasm32")))]
 pub mod ssr;
-pub mod stage_capture;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 pub mod wasm;
-
-/// The docs site's web table plugins (`nativeview-web-html`, canvas, and island), shared by its SSR/SSG
-/// builders and browser hydration.
 #[cfg(feature = "web")]
-pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegistry) {
-    register_web_systems_with_island(registry, nativeview_island_web::IslandWebSystem::new());
-}
+pub mod web_systems;
 
-/// Same as [`register_web_systems`], with a custom [`nativeview_island_web::IslandWebSystem`] (e.g.
-/// `with_frame0(...)` during static SSG builds).
+#[cfg(all(feature = "web", not(target_arch = "wasm32")))]
+pub use web_systems::{register_web_systems, register_web_systems_with_island};
 #[cfg(feature = "web")]
-pub fn register_web_systems_with_island(
-    registry: &mut nativeview_backend_web::WebTableRegistry,
-    island: nativeview_island_web::IslandWebSystem,
-) {
-    nativeview_paint_effects_web::register_paint_effects_web(registry);
-    nativeview_web_html_web::register_web_html_systems(registry);
-    nativeview_accessibility_web::register_accessibility_web_tables(registry);
-    nativeview_linking_web::register_linking_web_tables(registry);
-    nativeview_button_web::register(registry);
-    nativeview_toggle_web::register(registry);
-    nativeview_checkbox_web::register(registry);
-    nativeview_slider_web::register(registry);
-    nativeview_progress_web::register(registry);
-    nativeview_select_web::register(registry);
-    nativeview_date_picker_web::register(registry);
-    nativeview_time_picker_web::register(registry);
-    nativeview_stepper_web::register(registry);
-    nativeview_segmented_control_web::register(registry);
-    nativeview_color_picker_web::register(registry);
-    nativeview_context_menu_web::register(registry);
-    registry
-        .register(nativeview_camera_web::CameraWebSystem::new())
-        .register(nativeview_image_web::ImageWebSystem::new())
-        .register(nativeview_canvas_web::CanvasWebSystem::new())
-        .register(nativeview_charts_web::ChartWebSystem)
-        .register(nativeview_gauge_web::GaugeWebSystem)
-        .register(nativeview_gestures_web::WebGestureSystem::new())
-        .register(nativeview_motion_web::MotionWebSystem::new())
-        .register(nativeview_svg_web::SvgWebSystem)
-        .register(nativeview_text_input_web::TextInputWebSystem::new());
-    nativeview_island_web::register_island_systems(registry, island);
-}
+pub use web_systems::{register_shell_web_systems, register_shell_web_systems_with_island};
 
 use std::sync::Arc;
 
@@ -78,17 +41,19 @@ pub use landing::island_page::{
 pub use landing::nv_site_custom_pages;
 #[cfg(all(feature = "web", not(target_arch = "wasm32")))]
 pub use ssr::{
-    DocsSsr, render_docs_ssr, render_docs_ssr_with_api, render_docs_ssr_with_island,
-    render_nv_docs_ssr,
+    DocsSsr, render_docs_ssr, render_docs_ssr_with_api, render_docs_ssr_with_chunks,
+    render_docs_ssr_with_island, render_nv_docs_ssr,
 };
 pub use native_app::DocsSiteModule;
 pub use playgrounds::{build_playground_registry, nv_docs_playground_registry};
-pub use stage_capture::{StageCaptureApp, StageDemoKind};
+#[cfg(not(target_arch = "wasm32"))]
 pub use site::{
-    CUSTOM_ROUTES, CustomRouteMeta, DOCS_ROUTE_PREFIX, EMBEDDED_DOCS_BLOB_DEFLATE,
-    EMBEDDED_DOCS_INDEX, EMBEDDED_DOCS_RAW_LEN, GITHUB_EDIT_BASE_URL, GITHUB_REPO_URL,
-    custom_route_meta, embedded_compiled_site, embedded_doc, embedded_docs_files,
-    embedded_site_source, nv_docs_site_config, nv_docs_site_config_with_theme,
+    EMBEDDED_DOCS_BLOB_DEFLATE, EMBEDDED_DOCS_INDEX, EMBEDDED_DOCS_RAW_LEN, embedded_doc,
+    embedded_docs_files, embedded_site_source,
+};
+pub use site::{
+    CUSTOM_ROUTES, CustomRouteMeta, DOCS_ROUTE_PREFIX, GITHUB_EDIT_BASE_URL, GITHUB_REPO_URL,
+    custom_route_meta, embedded_compiled_site, nv_docs_site_config, nv_docs_site_config_with_theme,
 };
 
 /// Return the shared playground registry for CLI validation and site mounting.

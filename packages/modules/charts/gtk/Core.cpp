@@ -1,6 +1,7 @@
 // `nv.chart` on GTK4: Bar/StackedBar/Line/Area/Sparkline/Treemap/Heatmap charts rendered via
 // Cairo + Pango through the shared `nv::charts::draw_chart` driver as a `GtkPaintComponent`.
 #include <nv/charts/layout.hpp>
+#include <nv/charts/gtk/chart.hpp>
 #include <nv/charts/gtk/paint_component.hpp>
 #include <nv/paint_helpers.hpp>
 
@@ -247,5 +248,128 @@ bool render_chart_to_cairo(cairo_t* cr, double width, double height, std::span<c
 std::unique_ptr<nv::gtk::GtkPaintComponent> make_charts_paint_component() {
   return std::make_unique<GtkChartsPaintComponent>();
 }
+
+struct NvChartRenderer::Impl {
+  charts::ChartViewState state;
+  PangoFontCache font_cache;
+};
+
+NvChartRenderer::NvChartRenderer() : impl_(std::make_unique<Impl>()) {}
+NvChartRenderer::~NvChartRenderer() = default;
+
+bool NvChartRenderer::set_spec_bytes(std::span<const uint8_t> spec_bytes) {
+  return impl_->state.set_spec_bytes(spec_bytes);
+}
+
+void NvChartRenderer::set_palette(const charts::ChartPalette& palette) noexcept {
+  impl_->state.set_palette(palette);
+}
+
+bool NvChartRenderer::set_palette_bytes(std::span<const uint8_t> palette_bytes) {
+  return impl_->state.set_palette_bytes(palette_bytes);
+}
+
+void NvChartRenderer::set_selected(std::optional<charts::ChartSelection> selected) noexcept {
+  impl_->state.set_selected(selected);
+}
+
+void NvChartRenderer::clear() noexcept { impl_->state.clear(); }
+
+void NvChartRenderer::prune_resources() noexcept { impl_->font_cache.clear(); }
+
+bool NvChartRenderer::has_spec() const noexcept { return impl_->state.has_spec(); }
+
+const charts::ChartPalette& NvChartRenderer::palette() const noexcept { return impl_->state.palette(); }
+
+std::optional<charts::ChartSelection> NvChartRenderer::selected() const noexcept { return impl_->state.selected(); }
+
+bool NvChartRenderer::render(cairo_t* cr, double width, double height) noexcept {
+  const charts::ChartSpecModelView* spec = impl_->state.spec();
+  if (spec == nullptr) return false;
+  return render_chart_impl(cr, width, height, *spec, impl_->state.palette(), &impl_->state.layout_cache(),
+                           impl_->state.spec_generation(), impl_->font_cache, impl_->state.selected());
+}
+
+std::optional<charts::ChartSelection> NvChartRenderer::hit_test(double width, double height, double x,
+                                                                double y) const {
+  if (!std::isfinite(width) || !std::isfinite(height) || !std::isfinite(x) || !std::isfinite(y)) {
+    return std::nullopt;
+  }
+  return impl_->state.hit_test(static_cast<float>(width), static_cast<float>(height), static_cast<float>(x),
+                               static_cast<float>(y));
+}
+
+struct NvChartWidget::Impl {
+  GtkWidget* drawing_area = nullptr;
+  NvChartRenderer renderer;
+  SelectCallback on_select;
+
+  static void on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer user_data) {
+    auto* self = static_cast<Impl*>(user_data);
+    if (self == nullptr || width <= 0 || height <= 0) return;
+    (void)self->renderer.render(cr, static_cast<double>(width), static_cast<double>(height));
+  }
+
+  static void on_click_released(GtkGestureClick*, int, double x, double y, gpointer user_data) {
+    auto* self = static_cast<Impl*>(user_data);
+    if (self == nullptr || !self->on_select || self->drawing_area == nullptr) return;
+    const int w = gtk_widget_get_width(self->drawing_area);
+    const int h = gtk_widget_get_height(self->drawing_area);
+    if (w <= 0 || h <= 0) return;
+    const auto hit = self->renderer.hit_test(static_cast<double>(w), static_cast<double>(h), x, y);
+    if (hit) self->on_select(*hit);
+  }
+};
+
+NvChartWidget::NvChartWidget() : impl_(std::make_unique<Impl>()) {
+  impl_->drawing_area = gtk_drawing_area_new();
+  g_object_ref_sink(impl_->drawing_area);
+  gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(impl_->drawing_area), &Impl::on_draw, impl_.get(), nullptr);
+  GtkGesture* click = gtk_gesture_click_new();
+  g_signal_connect(click, "released", G_CALLBACK(&Impl::on_click_released), impl_.get());
+  gtk_widget_add_controller(impl_->drawing_area, GTK_EVENT_CONTROLLER(click));
+}
+
+NvChartWidget::~NvChartWidget() {
+  if (impl_ && impl_->drawing_area != nullptr) {
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(impl_->drawing_area), nullptr, nullptr, nullptr);
+    g_object_unref(impl_->drawing_area);
+    impl_->drawing_area = nullptr;
+  }
+}
+
+GtkWidget* NvChartWidget::widget() const noexcept { return impl_->drawing_area; }
+
+bool NvChartWidget::set_spec_bytes(std::span<const uint8_t> spec_bytes) {
+  const bool ok = impl_->renderer.set_spec_bytes(spec_bytes);
+  if (impl_->drawing_area != nullptr) gtk_widget_queue_draw(impl_->drawing_area);
+  return ok;
+}
+
+void NvChartWidget::set_palette(const charts::ChartPalette& palette) {
+  impl_->renderer.set_palette(palette);
+  if (impl_->drawing_area != nullptr) gtk_widget_queue_draw(impl_->drawing_area);
+}
+
+bool NvChartWidget::set_palette_bytes(std::span<const uint8_t> palette_bytes) {
+  const bool ok = impl_->renderer.set_palette_bytes(palette_bytes);
+  if (impl_->drawing_area != nullptr) gtk_widget_queue_draw(impl_->drawing_area);
+  return ok;
+}
+
+void NvChartWidget::set_selected(std::optional<charts::ChartSelection> selected) {
+  impl_->renderer.set_selected(selected);
+  if (impl_->drawing_area != nullptr) gtk_widget_queue_draw(impl_->drawing_area);
+}
+
+void NvChartWidget::set_on_select(SelectCallback callback) { impl_->on_select = std::move(callback); }
+
+void NvChartWidget::clear() {
+  impl_->renderer.clear();
+  if (impl_->drawing_area != nullptr) gtk_widget_queue_draw(impl_->drawing_area);
+}
+
+NvChartRenderer& NvChartWidget::renderer() noexcept { return impl_->renderer; }
+const NvChartRenderer& NvChartWidget::renderer() const noexcept { return impl_->renderer; }
 
 }  // namespace nv::charts_gtk

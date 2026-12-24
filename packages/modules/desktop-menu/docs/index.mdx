@@ -6,13 +6,15 @@ order: 0
 
 # Desktop Menu (`nativeview-desktop-menu`)
 
-`nativeview-desktop-menu` gives desktop apps native application menu bars, per-window menu bars, non-blocking context menus, system tray / menu-bar status icons, and portable keyboard shortcut parsing and matching. It talks directly to each operating system's native APIs without GTK3, `muda`, `tray-icon`, or `libappindicator`.
+`nativeview-desktop-menu` gives desktop apps native application menu bars, per-window menu bars, non-blocking context menus, system tray / menu-bar status icons, and portable keyboard shortcut parsing and matching across Rust, Swift, Kotlin, Dart, C++, and TypeScript. It talks directly to each operating system's native APIs without GTK3, `muda`, `tray-icon`, or `libappindicator`.
 
 Use it when your app needs OS-rendered menus or a system tray icon that matches platform conventions (AppKit menus on macOS, Win32 `HMENU` and notification icons on Windows, `StatusNotifierItem` / GTK4 / Qt 6 on Linux) while degrading predictably on Web, mobile, and headless environments.
 
 ## Quickstart
 
-Build a validated menu tree with `MenuBuilder`, attach it through `DesktopMenuBackend`, and patch a live item in place. This runs as-is against `MemoryDesktopMenu`; in a running app, call the same methods on `DirectDesktopMenuClient`:
+Check menu capabilities, build a validated menu tree, attach it to the app or window menu bar, and patch a live item in place:
+
+<LangTabs>
 
 ```rust
 use nativeview_desktop_menu::{
@@ -48,6 +50,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/DesktopMenuSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example above runs against `MemoryDesktopMenu`; in a running app, call the same `DesktopMenuBackend` methods on `DirectDesktopMenuClient`.
+
+</LangOnly>
 
 ## Capabilities
 

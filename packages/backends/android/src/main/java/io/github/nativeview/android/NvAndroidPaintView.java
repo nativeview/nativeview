@@ -10,7 +10,9 @@ import android.widget.FrameLayout;
 
 import io.github.nativeview.android.internal.NvBoxShapeDrawable;
 import io.github.nativeview.android.internal.NvBoxViews;
+import io.github.nativeview.android.internal.NvViewBlendMask;
 import io.github.nativeview.host.BoxShapeNative;
+import io.github.nativeview.host.MaskImage;
 
 import java.util.Arrays;
 
@@ -24,9 +26,11 @@ import java.util.Arrays;
  * stacking order). {@link NvPaintLayer#FOREGROUND} components paint in {@link #onDrawForeground}
  * above children and borders. Child nodes lay out natively inside this {@link FrameLayout}.
  */
-public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.PointerEventsTarget, NvBoxViews.ClipShapeTarget, NvBoxViews.BorderStrokeTarget {
+public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.PointerEventsTarget, NvBoxViews.ClipShapeTarget, NvBoxViews.BorderStrokeTarget, NvBoxViews.MaskImageTarget {
     private final java.util.function.Consumer<Canvas> superDraw = super::draw;
     private final NvBoxViews.ClipShapeHelper clipHelper = new NvBoxViews.ClipShapeHelper();
+    private final java.util.function.Consumer<Canvas> drawClipped = c -> clipHelper.draw(this, c, 0f, 0f, superDraw);
+    private final NvViewBlendMask.MaskHelper maskHelper = new NvViewBlendMask.MaskHelper();
     private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF borderRect = new RectF();
     private final Path borderPath = new Path();
@@ -63,6 +67,7 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
     @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
     @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
     @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
+    @Override public void setMaskImage(MaskImage mask) { maskHelper.set(this, mask); }
     /**
      * Children never clip to this view (overflow stays visible), so like {@code BoxFrameLayout} with
      * visible overflow a down goes to children first, also to one tucked into a concave
@@ -76,8 +81,12 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
         }
         return pointerEventsNone ? NvBoxViews.dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
     }
-    @Override public boolean onTouchEvent(MotionEvent ev) { return !downOutsideShape && super.onTouchEvent(ev); }
-    @Override public void draw(Canvas canvas) { clipHelper.draw(this, canvas, 0f, 0f, superDraw); }
+    @Override public boolean onTouchEvent(MotionEvent ev) {
+        if (downOutsideShape) return false;
+        NvBoxViews.focusOnTap(this, ev);
+        return super.onTouchEvent(ev);
+    }
+    @Override public void draw(Canvas canvas) { maskHelper.draw(this, canvas, 0f, 0f, drawClipped); }
 
     public NvAndroidPaintComponent component() { return component; }
     public int nodeId() { return nodeId; }

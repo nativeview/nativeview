@@ -6,6 +6,84 @@ order: 1
 
 # Getting Started
 
+## Using from Other Languages
+
+`nativeview-context-menu` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface attaching `nv.context_menu` (with its host overlay registered) or export a `#[nv_hybrid_view]` wrapper via `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+
+<LangTabs>
+
+```rust title="Rust (NodeStore attachment)"
+use nativeview_context_menu::{ContextMenu, ContextMenuItem, ContextMenuSpec, MenuAction};
+use nativeview_store::{NodeId, NodeStore};
+
+fn attach_menu(store: &mut NodeStore, target: NodeId) {
+    let spec = ContextMenuSpec::new([ContextMenuItem::Action(MenuAction::new("copy", "Copy"))]);
+    let mut tx = store.tx();
+    tx.edit::<ContextMenu>(target).spec(Some(spec));
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewContextMenuSwiftUI and call registry.register(NvContextMenuOverlayComponent()).
+// On watchOS, NativeViewContextMenuApple also exposes NvWatchContextMenuModifier.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-context-menu-compose / nativeview-context-menu-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.context_menu.compose.NvContextMenuComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.context_menu.NvContextMenuAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (opt-in overlay leaf)"
+import 'package:nativeview_context_menu_flutter/nativeview_context_menu_flutter.dart';
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+
+// `NvContextMenuFlutterOverlay` is not included in `standardFlutterOverlays()` by default;
+// pass it via `extra:` alongside the standard overlays.
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(
+    extra: const <NvTableOverlay<NvOverlayNodeSnapshot>>[
+      NvContextMenuFlutterOverlay(),
+    ],
+  ),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/context_menu/gtk/component.hpp>      // nv::context_menu_gtk::make_context_menu_component()
+// #include <nv/context_menu/qt/component.hpp>    // nv::context_menu_qt::make_context_menu_component()
+// #include <nv/context_menu/windows/component.hpp> // nv::context_menu_windows::make_context_menu_component()
+
+void register_context_menu(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::context_menu_gtk::make_context_menu_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-context-menu` has no standalone TS package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
+// Web presents a top-layer `popover="manual"` menu via `nativeview-context-menu-web`.
+export {};
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
 ## 1. Add the Dependency
 
 Add `nativeview-context-menu` to your `Cargo.toml`:
@@ -32,7 +110,7 @@ use nativeview_ui::primitives::context_menu::{
     self, CheckboxItem, Content, ContextMenuItem, ContextMenuSpec, Item, MenuAction,
     MenuActionAttributes, MenuItemState, Root, Separator, Trigger,
 };
-use nativeview_ui::{PresentationPolicy, StylePreset, ThemeMode, UiProvider};
+use nativeview_ui::{PresentationPolicy, Skin, ThemeMode, UiProvider};
 use nativeview_view::{AnyView, ChildrenFn, Node, Text, View, component};
 
 #[component]
@@ -53,7 +131,7 @@ pub fn CardWithMenu() -> impl View {
     };
 
     UiProvider::builder()
-        .preset(StylePreset::Precision)
+        .skin(Skin::Precision)
         .mode(ThemeMode::System)
         .presentation(PresentationPolicy::ADAPTIVE)
         .children(AnyView::new(
@@ -131,6 +209,7 @@ fn main() {
             deferred_resolution: None,
             disabled: false,
             label: "Row context menu".to_owned(),
+            dismiss_revision: 0,
         }
         .write(&mut tx, n);
 
@@ -164,6 +243,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 <Callout kind="info" title="Modifier Table Priority">
 `nv.context_menu` has modifier priority (`0`): attaching it to a node never replaces the node's visual tag or children. It adds native context-menu interaction directly onto the existing view.
 </Callout>
@@ -175,6 +256,8 @@ Register the matching table system in your host shell at startup:
 <Tabs default="Web">
   <Tab label="Web">
 
+<LangOnly lang="rust">
+
 ```rust,ignore
 use nativeview_backend_web::WebTableRegistry;
 
@@ -183,10 +266,14 @@ pub fn register_web_tables(registry: &mut WebTableRegistry) {
 }
 ```
 
+</LangOnly>
+
 `nativeview-context-menu-web` emits `data-nv-context-menu`, `aria-haspopup="menu"`, and fallback `aria-label` in SSR, and attaches root `contextmenu` + touch long-press listeners presenting a top-layer `popover="manual"` `role="menu"` surface on `wasm32`.
 
   </Tab>
   <Tab label="Skia & TUI">
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_backend_skia::SkiaTableRegistry;
@@ -200,6 +287,8 @@ pub fn register_tui_tables(registry: &mut TuiTableRegistry) {
     nativeview_context_menu_tui::register(registry);
 }
 ```
+
+</LangOnly>
 
 Both `ContextMenuSkiaSystem` and `ContextMenuTuiSystem` defer cleanly (`return false`) while closed so host node content paints untouched, and render interactive popups using `CONTEXT_MENU_POLICY` when opened.
 
@@ -218,79 +307,3 @@ Native host shells wire the module factory from `[package.metadata.nativeview.co
 
   </Tab>
 </Tabs>
-
-## Using from Other Languages
-
-`nativeview-context-menu` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface attaching `nv.context_menu` (with its host overlay registered) or export a `#[nv_hybrid_view]` wrapper via `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
-
-<LangTabs>
-
-```rust title="Rust (NodeStore attachment)"
-use nativeview_context_menu::{ContextMenu, ContextMenuItem, ContextMenuSpec, MenuAction};
-use nativeview_store::{NodeId, NodeStore};
-
-fn attach_menu(store: &mut NodeStore, target: NodeId) {
-    let spec = ContextMenuSpec::new([ContextMenuItem::Action(MenuAction::new("copy", "Copy"))]);
-    let mut tx = store.tx();
-    tx.edit::<ContextMenu>(target).spec(Some(spec));
-}
-```
-
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewContextMenuSwiftUI and call registry.register(NvContextMenuOverlayComponent()).
-// On watchOS, NativeViewContextMenuApple also exposes NvWatchContextMenuModifier.
-
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-context-menu-compose / nativeview-context-menu-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.context_menu.compose.NvContextMenuComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.context_menu.NvContextMenuAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (opt-in overlay leaf)"
-import 'package:nativeview_context_menu_flutter/nativeview_context_menu_flutter.dart';
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-
-// `NvContextMenuFlutterOverlay` is not included in `standardFlutterOverlays()` by default;
-// pass it via `extra:` alongside the standard overlays.
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-  overlays: standardFlutterOverlays(
-    extra: const <NvTableOverlay<NvOverlayNodeSnapshot>>[
-      NvContextMenuFlutterOverlay(),
-    ],
-  ),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/context_menu/gtk/component.hpp>      // nv::context_menu_gtk::make_context_menu_component()
-// #include <nv/context_menu/qt/component.hpp>    // nv::context_menu_qt::make_context_menu_component()
-// #include <nv/context_menu/windows/component.hpp> // nv::context_menu_windows::make_context_menu_component()
-
-void register_context_menu(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::context_menu_gtk::make_context_menu_component());
-}
-```
-
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-context-menu` has no standalone TS package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
-// Web presents a top-layer `popover="manual"` menu via `nativeview-context-menu-web`.
-export {};
-```
-
-</LangTabs>

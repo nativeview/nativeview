@@ -16,7 +16,7 @@ use nativeview_backend_tui::terminal::probe::{
 use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
 use nativeview_backend_tui::ScreenMode;
 use nativeview_clipboard::Osc52Clipboard;
-use nativeview_engine::HotPatchMsg;
+use nativeview_engine::{HotPatchMsg, TickDemand};
 use nv_runtime::{PendingReloadAckTracker, RetainedSession};
 
 use crate::app_scene::{register_global_app_scene, TuiAppScene};
@@ -25,9 +25,7 @@ use crate::clipboard::{
     register_global_clipboard, Osc52TextExchange, TerminalIo, TtyOsc52Transport,
 };
 use crate::dispatch::handle_terminal_input;
-use crate::host::{
-    dispatch_theme_snapshot_to_dylib, register_global_system_env, AppHost, TuiSystemEnv,
-};
+use crate::host::{register_global_system_env, AppHost, TuiSystemEnv};
 
 const ESC_TIMEOUT: Duration = Duration::from_millis(35);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(150);
@@ -68,9 +66,7 @@ pub(crate) fn run_headless_screenshot(
         props,
     )?;
     host.backend_mut().set_screen_mode(screen_mode);
-    if let AppHost::HotDylib { instance, .. } = &mut host {
-        let _ = dispatch_theme_snapshot_to_dylib(instance, tui_sys_env.snapshot());
-    }
+    let _ = host.drain_direct_host_events();
     host.commit_frame(FrameId(1))?;
     host.ensure_painted();
     let is_svg = out_path
@@ -235,9 +231,7 @@ pub(crate) fn run_interactive(
             ColorRgba::WHITE
         });
     }
-    if let AppHost::HotDylib { instance, .. } = &mut host {
-        let _ = dispatch_theme_snapshot_to_dylib(instance, tui_sys_env.snapshot());
-    }
+    let _ = host.drain_direct_host_events();
 
     if let Some(url) = ws_url {
         let on_ws_wake = Arc::clone(&app_wake);
@@ -293,6 +287,9 @@ pub(crate) fn run_interactive(
         }
 
         if session.services().take_pending_app_wake() {
+            dirty = true;
+        }
+        if host.drain_async_and_direct() {
             dirty = true;
         }
 
@@ -406,9 +403,13 @@ pub(crate) fn run_interactive(
         }
 
         let now_us = start.elapsed().as_micros() as u64;
+        let now_ms = now_us / 1_000;
         let was_animating = host.backend().needs_next_frame();
         let pending_chrome = host.backend().has_pending_chrome();
-        if (dirty || was_animating || pending_chrome) && session.clock().is_frame_due(now_us) {
+        let tick_due = matches!(host.tick_demand(now_ms), TickDemand::NextFrame);
+        if (dirty || was_animating || pending_chrome || tick_due)
+            && session.clock().is_frame_due(now_us)
+        {
             let frame_id = session.clock_mut().next_frame(now_us);
             let dt_s = if was_animating {
                 ((now_us.saturating_sub(last_tick_us)) as f32 / 1_000_000.0).clamp(0.0, 0.1)
@@ -416,7 +417,12 @@ pub(crate) fn run_interactive(
                 0.0
             };
             last_tick_us = now_us;
+            if tick_due && host.run_due_tick(now_ms) {
+                dirty = true;
+            }
             if dirty {
+                let _ = session.services().take_pending_app_wake();
+                let _ = host.drain_async_and_direct();
                 host.commit_frame(frame_id)?;
                 tui_app_scene.update_viewport(host.backend().viewport());
                 drain_pending_title(&tui_app_scene, &mut host);
@@ -489,6 +495,7 @@ pub(crate) fn run_interactive(
             || tty::resize_pending()
             || tty::suspend_pending()
             || tui_app_scene.quit_requested()
+            || session.has_pending_hot_reload()
         {
             continue;
         }
@@ -504,13 +511,18 @@ pub(crate) fn run_interactive(
 
         // Compute poll sleep timeout: short while ESC ambiguity timer or dirty/animating pacer is
         // active; `-1` (infinite wait) when completely idle for zero-wakeup parking.
+        let tick_demand = host.tick_demand(start.elapsed().as_millis() as u64);
         let active_render = dirty
             || host.backend().needs_next_frame()
-            || host.backend().has_pending_chrome();
+            || host.backend().has_pending_chrome()
+            || matches!(tick_demand, TickDemand::NextFrame);
         let poll_ms = if esc_since.is_some() {
             10
         } else if !active_render {
-            -1
+            match tick_demand {
+                TickDemand::AfterMs(ms) => ms.clamp(1, i32::MAX as u32) as i32,
+                _ => -1,
+            }
         } else {
             session.clock().next_poll_ms(now_us, active_render, 50)
         };
@@ -523,6 +535,7 @@ pub(crate) fn run_interactive(
                 || tty::suspend_pending()
                 || tui_app_scene.quit_requested()
                 || tui_app_scene.has_pending_title()
+                || session.has_pending_hot_reload()
             {
                 continue;
             }

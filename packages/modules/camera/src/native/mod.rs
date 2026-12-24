@@ -19,6 +19,8 @@ use std::sync::{Arc, RwLock};
 
 use nativeview_abi::{NvDirectEventSink, OwnedHostOps, SurfaceToken};
 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
+use nativeview_abi::NvModStatus;
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
 use nativeview_host_services::ServiceError;
 
 use crate::frame::{

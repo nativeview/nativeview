@@ -8,6 +8,7 @@
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use crate::error::HttpError;
+use crate::spec::HttpSchemePolicy;
 
 /// Policy governing which resolved IP addresses outbound HTTP connections may dial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -53,7 +54,7 @@ pub const fn is_non_global_ipv4(ip: Ipv4Addr) -> bool {
     if o[0] == 0 {
         return true;
     }
-    // 10.0.0.0/8 (RFC 1918 private)
+    // RFC 1918 private (10/8)
     if o[0] == 10 {
         return true;
     }
@@ -69,7 +70,7 @@ pub const fn is_non_global_ipv4(ip: Ipv4Addr) -> bool {
     if o[0] == 169 && o[1] == 254 {
         return true;
     }
-    // 172.16.0.0/12 (RFC 1918 private)
+    // RFC 1918 private (172.16/12)
     if o[0] == 172 && (o[1] & 0xF0) == 16 {
         return true;
     }
@@ -85,7 +86,7 @@ pub const fn is_non_global_ipv4(ip: Ipv4Addr) -> bool {
     if o[0] == 192 && o[1] == 88 && o[2] == 99 {
         return true;
     }
-    // 192.168.0.0/16 (RFC 1918 private)
+    // RFC 1918 private (192.168/16)
     if o[0] == 192 && o[1] == 168 {
         return true;
     }
@@ -244,7 +245,9 @@ pub fn validate_resolved_addrs(
     policy: SsrfPolicy,
 ) -> Result<(), HttpError> {
     if addrs.is_empty() {
-        return Err(HttpError::Io(format!("DNS resolution returned no addresses for '{host}'")));
+        return Err(HttpError::Io(format!(
+            "DNS resolution returned no addresses for '{host}'"
+        )));
     }
     for addr in addrs {
         validate_ip(host, addr.ip(), policy)?;
@@ -271,6 +274,16 @@ pub fn validate_scheme(is_https: bool, policy: SchemePolicy) -> Result<(), HttpE
         ));
     }
     Ok(())
+}
+
+impl From<HttpSchemePolicy> for SchemePolicy {
+    fn from(policy: HttpSchemePolicy) -> Self {
+        match policy {
+            HttpSchemePolicy::HttpsOnly => Self::HttpsOnly,
+            HttpSchemePolicy::HttpAndHttps => Self::HttpAndHttps,
+            HttpSchemePolicy::HttpsOrLoopbackHttp => Self::HttpsOrLoopbackHttp,
+        }
+    }
 }
 
 /// Validates that `is_https` for `host` is allowed under `policy`.

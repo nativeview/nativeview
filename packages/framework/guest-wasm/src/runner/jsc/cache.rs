@@ -8,13 +8,13 @@
 //! tables, and globals).
 
 use core::ptr;
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
 use crate::error::GuestLoadError;
 
+use super::super::module_cache::LockedModuleLru;
 use super::super::sandbox::max_memory_pages;
 use super::super::WasmGuestLimits;
 use super::ffi::{
@@ -29,7 +29,7 @@ use super::trampoline::{COMPILE_ERR_PREFIX, COMPILE_MODULE_JS};
 
 const MAX_CACHED_JSC_MODULES: usize = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct JscModuleCacheKey {
     sha256: [u8; 32],
     max_memory_pages: u64,
@@ -74,16 +74,15 @@ impl Drop for CachedJscModule {
     }
 }
 
+static MODULE_CACHE: LockedModuleLru<JscModuleCacheKey, Arc<CachedJscModule>> =
+    LockedModuleLru::new(MAX_CACHED_JSC_MODULES);
+
 /// Returns a cached compiled `WebAssembly.Module` for `(wasm_bytes, limits)` or prepares +
 /// compiles it once and inserts it into the bounded LRU cache.
 pub(super) fn compile_or_cached_module(
     wasm_bytes: &[u8],
     limits: WasmGuestLimits,
 ) -> Result<Arc<CachedJscModule>, GuestLoadError> {
-    static CACHE: OnceLock<Mutex<VecDeque<(JscModuleCacheKey, Arc<CachedJscModule>)>>> =
-        OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_CACHED_JSC_MODULES)));
-
     let key = JscModuleCacheKey {
         sha256: Sha256::digest(wasm_bytes).into(),
         max_memory_pages: max_memory_pages(limits),
@@ -96,41 +95,13 @@ pub(super) fn compile_or_cached_module(
         },
     };
 
-    {
-        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
-            let (k, entry) = guard.remove(pos).expect("valid index");
-            let cloned = Arc::clone(&entry);
-            guard.push_front((k, entry));
-            return Ok(cloned);
-        }
-    }
-
-    let prepared = rewrite::prepare_wasm_for_jsc(wasm_bytes, limits)?;
-    let compiled = Arc::new(compile_module_in_private_group(
-        &prepared.bytes,
-        prepared.fuel_instrumented,
-    )?);
-
-    let evicted = {
-        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
-            let (k, existing) = guard.remove(pos).expect("valid index");
-            let cloned = Arc::clone(&existing);
-            guard.push_front((k, existing));
-            return Ok(cloned);
-        }
-        let evicted = if guard.len() >= MAX_CACHED_JSC_MODULES {
-            guard.pop_back()
-        } else {
-            None
-        };
-        guard.push_front((key, Arc::clone(&compiled)));
-        evicted
-    };
-    drop(evicted);
-
-    Ok(compiled)
+    MODULE_CACHE.get_or_try_insert(key, || {
+        let prepared = rewrite::prepare_wasm_for_jsc(wasm_bytes, limits)?;
+        Ok(Arc::new(compile_module_in_private_group(
+            &prepared.bytes,
+            prepared.fuel_instrumented,
+        )?))
+    })
 }
 
 fn compile_module_in_private_group(

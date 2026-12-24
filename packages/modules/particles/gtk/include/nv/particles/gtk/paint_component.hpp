@@ -1,12 +1,46 @@
-// `nv.particles` GTK4 `PaintComponent` (`nv::particles_gtk`) painting via `GtkSnapshot` / Cairo.
+// `nv.particles` GTK4 standalone Cairo renderer (`paint_particles_cairo`, `GtkParticlesView`)
+// and thin `GtkPaintComponent` Scene Adapter (`nv::particles_gtk`).
 #pragma once
 
 #include <nv/gtk/component.hpp>
 #include <nv/particles/paint_state.hpp>
+#include <nv/particles/player.hpp>
 
 #include <memory>
 
+typedef struct _cairo cairo_t;
+
 namespace nv::particles_gtk {
+
+/// Renders active particles from `pool` onto a Cairo context at `(x, y, w, h)`.
+/// Usable standalone in any GTK4 `GtkDrawingArea` / `GtkSnapshot` without `NvGtkHost`.
+bool paint_particles_cairo(cairo_t* cr, const particles_cxx::ParticlePool& pool,
+                           const particles_cxx::ParticleConfig& config, float x, float y, float w,
+                           float h) noexcept;
+
+/// Standalone GTK4/Cairo particle emitter wrapping `ParticlesPlayer` + `paint_particles_cairo`.
+class GtkParticlesView final {
+ public:
+  explicit GtkParticlesView(
+      particles_cxx::ParticleConfig config = particles_cxx::ParticleConfig::confetti(),
+      uint64_t salt = 0u) noexcept
+      : player_(config, salt) {}
+
+  [[nodiscard]] particles_cxx::ParticlesPlayer& player() noexcept { return player_; }
+  [[nodiscard]] const particles_cxx::ParticlesPlayer& player() const noexcept { return player_; }
+
+  uint32_t fire_burst(float w = 0.0f, float h = 0.0f) noexcept { return player_.fire_burst(w, h); }
+
+  /// Advances by wall clock and paints onto `cr`. Returns `true` while another frame is needed.
+  bool step_and_paint(cairo_t* cr, float x, float y, float w, float h) {
+    const bool active = player_.step_now(w, h);
+    paint_particles_cairo(cr, player_.pool(), player_.config(), x, y, w, h);
+    return active;
+  }
+
+ private:
+  particles_cxx::ParticlesPlayer player_;
+};
 
 class GtkParticlesPaintComponent final : public nv::gtk::GtkPaintComponent {
  public:

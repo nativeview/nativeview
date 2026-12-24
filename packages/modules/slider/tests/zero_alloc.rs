@@ -8,7 +8,9 @@ use nativeview_layout::{
     Size,
 };
 use nativeview_slider::{
-    Slider, SliderMeasureHook, SliderValue, quantize_slider_value, slider_fraction,
+    Slider, SliderMeasureHook, SliderStyle, SliderValue, fluid_icon_nudge, fluid_track_thickness,
+    quantize_slider_ticks, rubber_band_stretch, slider_fill_span, slider_fraction,
+    slider_neutral_fraction,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nativeview_test_support::count_allocs;
@@ -36,6 +38,10 @@ fn slider_steady_state_reads_math_and_measure_hook_are_zero_alloc() {
             vertical: false,
             label: "Volume".to_owned(),
             tint: Some(Rgba::rgb(37, 99, 235)),
+            style: SliderStyle::Fluid,
+            neutral_value: Some(50.0),
+            tick_count: 5,
+            snap_to_ticks: false,
         }
         .write(&mut tx, horiz);
         SliderValue {
@@ -47,6 +53,7 @@ fn slider_steady_state_reads_math_and_measure_hook_are_zero_alloc() {
             vertical: true,
             label: "Pitch".to_owned(),
             tint: None,
+            ..Default::default()
         }
         .write(&mut tx, vert);
         tx.commit_into(&mut ChangeSet::default());
@@ -58,8 +65,21 @@ fn slider_steady_state_reads_math_and_measure_hook_are_zero_alloc() {
         for _ in 0..64 {
             for node in [horiz, vert] {
                 if let Some(row) = store.try_row::<Slider>(black_box(node)) {
-                    let q = quantize_slider_value(row.value(), row.min(), row.max(), row.step());
-                    total += slider_fraction(q, row.min(), row.max()) + row.label().len() as f32;
+                    let q = quantize_slider_ticks(
+                        row.value(),
+                        row.min(),
+                        row.max(),
+                        row.step(),
+                        row.tick_count(),
+                        row.snap_to_ticks(),
+                    );
+                    let f = slider_fraction(q, row.min(), row.max());
+                    let nf = slider_neutral_fraction(row.neutral_value(), row.min(), row.max());
+                    let (s0, s1) = slider_fill_span(f, nf);
+                    let stretch = rubber_band_stretch(8.0, 17.0);
+                    let thick = fluid_track_thickness(7.0, 14.0, 1.0, stretch / 17.0);
+                    let nudge = fluid_icon_nudge(stretch, 17.0, 8.0);
+                    total += s0 + s1 + thick + nudge + row.label().len() as f32;
                 }
             }
         }

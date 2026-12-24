@@ -1,5 +1,6 @@
 import AppSceneHybridAbi
 import Foundation
+import NativeViewHostAbi
 import NativeViewAppSceneApple
 
 /// Thin RAII bridge registering `NvAppSceneAppleHost` onto an `NvRuntimeSession`.

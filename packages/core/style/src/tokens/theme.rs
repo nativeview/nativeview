@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, Polarity};
 use nativeview_store::Rgba;
 use nativeview_tables::tables::BoxShadow;
 
@@ -291,6 +291,17 @@ impl ThemeValues {
     /// High-contrast WCAG AAA dark theme preset (epoch `4`).
     pub fn high_contrast_dark() -> Self {
         Self::preset(true, true, HC_DARK_COLORS, 4)
+    }
+
+    /// Returns the built-in [`ThemeValues`] preset for `polarity`.
+    #[inline]
+    pub fn for_polarity(polarity: Polarity) -> Self {
+        match polarity {
+            Polarity::Light => Self::light(),
+            Polarity::Dark => Self::dark(),
+            Polarity::HighContrastLight => Self::high_contrast_light(),
+            Polarity::HighContrastDark => Self::high_contrast_dark(),
+        }
     }
 
     fn preset(

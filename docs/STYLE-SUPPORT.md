@@ -13,7 +13,7 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 | Feature | Examples |
 | :--- | :--- |
 | Display | `flex` `inline-flex` `grid` `block` `contents` `hidden` |
-| Group ancestor | `group` `group/card` |
+| Group & peer scopes | `group` `group/card` `peer` `peer/toggle` |
 | Container query host | `@container` `@container/sidebar` `@container-size` `@container-size/panel` |
 
 ### Positioning, Insets & Z-Index
@@ -42,16 +42,18 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 
 | Feature | Examples |
 | :--- | :--- |
-| Column & row tracks | `grid-cols-3` `grid-cols-none` `grid-cols-subgrid` `grid-cols-[200px_1fr]` `grid-rows-2` `grid-rows-none` `grid-rows-subgrid` `grid-rows-[auto_1fr]` |
+| Column & row tracks | `grid-cols-3` `grid-cols-none` `grid-cols-subgrid` `grid-cols-[200px_1fr]` `grid-cols-[repeat(auto-fill,minmax(min(240px,100%),1fr))]` `grid-cols-[repeat(auto-fit,minmax(120px,1fr))]` `grid-rows-2` `grid-rows-none` `grid-rows-subgrid` `grid-rows-[auto_1fr]` |
+| Auto tracks & flow | `auto-rows-auto` `auto-rows-fr` `auto-rows-[minmax(60px,auto)]` `auto-cols-auto` `auto-cols-fr` `grid-flow-row` `grid-flow-col` `grid-flow-row-dense` `grid-flow-col-dense` |
 | Track spans | `col-span-2` `col-span-full` `col-span-auto` `col-span-[3]` `row-span-2` `row-span-full` `row-span-auto` |
 | Grid line placement | `col-start-1` `col-end-4` `col-start-auto` `-col-end-1` `col-start-[2]` `row-start-1` `row-end-3` `row-end-auto` `-row-end-1` |
 
-### Sizing & Aspect Ratio
+### Sizing, Viewport/Intrinsic Units, `calc()` & Aspect Ratio
 
 | Feature | Examples |
 | :--- | :--- |
-| Width & height | `w-full` `w-auto` `w-screen` `w-fit` `w-min` `w-max` `w-px` `w-1/2` `w-64` `w-md` `w-[280px]` `w-(--rail-width)` `h-full` `h-screen` `h-10` `h-[44px]` `size-8` `size-full` |
-| Min / max bounds | `min-w-0` `min-w-full` `max-w-3xs` `max-w-lg` `max-w-prose` `max-w-none` `min-h-screen` `max-h-[80vh]` `max-h-none` |
+| Width & height | `w-full` `w-auto` `w-screen` `w-fit` `w-min` `w-max` `w-px` `w-1/2` `w-64` `w-md` `w-[280px]` `w-(--rail-width)` `h-full` `h-screen` `h-10` `h-[44px]` `size-8` `size-full` `size-screen` |
+| Viewport & intrinsic bounds | `min-w-0` `min-w-min` `min-w-full` `max-w-max` `max-w-3xs` `max-w-lg` `max-w-prose` `max-w-none` `min-h-screen` `min-h-dvh` `min-h-svh` `max-h-lvh` `max-h-[80vh]` `max-h-none` |
+| Layout expressions (`calc()` / `clamp()`) | `w-[calc(100%-24px)]` `h-[clamp(32px,4vh,44px)]` `top-[calc(100%-24px)]` `pt-[clamp(12px,4vw,32px)]` |
 | Aspect ratio | `aspect-square` `aspect-video` `aspect-auto` `aspect-[4/3]` `aspect-[1.5]` |
 
 ### Spacing (Padding & Margin)
@@ -62,15 +64,17 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 | Safe-area & keyboard insets | `p-safe` `pt-safe` `pr-safe` `pb-safe` `pl-safe` `pb-kb` |
 | Margin (physical, logical & negative) | `m-4` `mx-auto` `my-2` `mt-4` `mr-2` `mb-4` `ml-2` `ms-2` `me-2` `-mt-2` `-mx-4` `m-[10px]` |
 
-### Borders, Corner Radius, Outline & Focus Ring
+### Borders, Corner Radius, Outline, Focus Ring & Dividers
 
 | Feature | Examples |
 | :--- | :--- |
 | Border width & hairline | `border` `border-0` `border-2` `border-4` `border-hairline` `border-[3px]` |
-| Border radius | `rounded` `rounded-none` `rounded-xs` `rounded-sm` `rounded-md` `rounded-lg` `rounded-xl` `rounded-2xl` `rounded-3xl` `rounded-full` `rounded-[10px]` |
-| Corner curve | `corner-squircle` `corner-round` |
-| Outline (layout-neutral focus ring) | `outline` `outline-none` `outline-0` `outline-1` `outline-2` `outline-[3px]` `outline-ring` `outline-offset-2` `-outline-offset-1` `outline-offset-[3px]` |
-| Ring & ring offset | `ring` `ring-0` `ring-1` `ring-2` `ring-4` `ring-[3px]` `ring-ring` `ring-offset-0` `ring-offset-2` `ring-offset-[3px]` `ring-offset-background` |
+| Per-side borders & styles | `border-t-4` `border-r-2` `border-b-4` `border-l-2` `border-x-2` `border-y-2` `border-s-2` `border-e-2` `border-t-primary` `border-solid` `border-dashed` `border-dotted` `border-double` `border-none` `border-t-dashed` |
+| Border radius (uniform, side, corner, logical) | `rounded` `rounded-none` `rounded-xs` `rounded-sm` `rounded-md` `rounded-lg` `rounded-xl` `rounded-2xl` `rounded-3xl` `rounded-full` `rounded-[10px]` `rounded-t-2xl` `rounded-b-lg` `rounded-l-md` `rounded-r-md` `rounded-s-xl` `rounded-e-xl` `rounded-tl-xl` `rounded-tr-xl` `rounded-br-xl` `rounded-bl-xl` `rounded-ss-lg` `rounded-se-lg` `rounded-ee-lg` `rounded-es-lg` |
+| Composable corner shape | `corner-round` `corner-squircle` `corner-bevel` `corner-scoop` `corner-notch` `corner-square` `corner-tl-scoop` `hover:corner-scoop` |
+| Outline (layout-neutral focus ring) | `outline` `outline-none` `outline-0` `outline-1` `outline-2` `outline-[3px]` `outline-solid` `outline-dashed` `outline-dotted` `outline-double` `outline-ring` `outline-offset-2` `-outline-offset-1` `outline-offset-[3px]` |
+| Decoupled ring & inset ring | `ring` `ring-0` `ring-1` `ring-2` `ring-4` `ring-[3px]` `ring-inset` `ring-ring` `ring-primary` `ring-offset-0` `ring-offset-2` `ring-offset-[3px]` `ring-offset-background` |
+| Child dividers (`divide-*`) | `divide-x` `divide-x-2` `divide-y` `divide-y-2` `divide-y-reverse` `divide-solid` `divide-dashed` `divide-dotted` `divide-double` `divide-none` `divide-border` |
 
 ### Typography
 
@@ -82,7 +86,7 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 | Line height | `leading-none` `leading-tight` `leading-snug` `leading-normal` `leading-relaxed` `leading-loose` `leading-6` `leading-[1.4]` `leading-[22px]` |
 | Letter spacing | `tracking-tighter` `tracking-tight` `tracking-normal` `tracking-wide` `tracking-wider` `tracking-widest` `tracking-[0.04em]` |
 | Text alignment | `text-left` `text-center` `text-right` `text-justify` `text-start` `text-end` |
-| Decoration & case | `underline` `line-through` `no-underline` `overline` `uppercase` `lowercase` `capitalize` `normal-case` |
+| Decoration, style & case | `underline` `line-through` `no-underline` `overline` `decoration-solid` `decoration-double` `decoration-dotted` `decoration-dashed` `decoration-wavy` `uppercase` `lowercase` `capitalize` `normal-case` |
 | Wrapping, truncation & selection | `whitespace-normal` `whitespace-nowrap` `whitespace-pre` `whitespace-pre-line` `whitespace-pre-wrap` `whitespace-break-spaces` `break-normal` `break-words` `break-all` `break-keep` `truncate` `select-none` `select-text` `select-all` `select-auto` |
 
 ### Effects, Overflow, Interaction, 2D/3D Transforms & Visibility
@@ -97,7 +101,10 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 | Scroll snap | `snap-none` `snap-x` `snap-y` `snap-both` `snap-mandatory` `snap-proximity` `snap-start` `snap-center` `snap-end` `snap-align-none` `snap-normal` `snap-always` `scroll-p-4` `scroll-px-6` `scroll-py-4` `scroll-pt-2` `scroll-pr-2` `scroll-pb-2` `scroll-pl-2` |
 | Cursor | `cursor-auto` `cursor-default` `cursor-pointer` `cursor-text` `cursor-grab` `cursor-grabbing` `cursor-not-allowed` `cursor-col-resize` `cursor-row-resize` `cursor-wait` `cursor-move` `cursor-crosshair` |
 | Pointer & touch policy | `pointer-events-none` `pointer-events-auto` `touch-auto` `touch-none` `touch-pan-x` `touch-pan-y` `touch-manipulation` `touch-pinch-zoom` |
-| 2D & 3D transforms | `scale-95` `scale-110` `scale-x-90` `scale-y-105` `-scale-100` `scale-[1.15]` `rotate-45` `-rotate-90` `rotate-[12deg]` `rotate-x-45` `-rotate-x-12` `rotate-y-180` `-rotate-y-[30deg]` `rotate-z-90` `translate-x-4` `-translate-y-2` `translate-x-1/2` `translate-y-[12px]` `translate-z-4` `-translate-z-[24px]` |
+| Conic gradients & stops | `bg-conic` `bg-conic-90` `-bg-conic-45` `bg-conic-[from_45deg,#ef4444_0%,#3b82f6_100%]` `from-red-500` `via-emerald-500` `to-blue-500` `from-10%` `via-50%` `to-90%` |
+| Blend modes | `mix-blend-normal` `mix-blend-multiply` `mix-blend-screen` `mix-blend-overlay` `mix-blend-darken` `mix-blend-lighten` `mix-blend-color-dodge` `mix-blend-color-burn` `mix-blend-hard-light` `mix-blend-soft-light` `mix-blend-difference` `mix-blend-exclusion` `mix-blend-hue` `mix-blend-saturation` `mix-blend-color` `mix-blend-luminosity` `mix-blend-plus-lighter` |
+| Masks (alpha & luminance) | `mask-none` `mask-alpha` `mask-luminance` `mask-b-from-40%` `mask-t-to-80%` `mask-x-from-20%` `mask-y-from-15%` `mask-linear-45` `-mask-linear-45` `mask-radial` `mask-radial-at-center` `mask-conic` `mask-b-from-white` `mask-b-to-black` |
+| 2D & 3D transforms & skew | `scale-95` `scale-110` `scale-x-90` `scale-y-105` `-scale-100` `scale-[1.15]` `rotate-45` `-rotate-90` `rotate-[12deg]` `rotate-x-45` `-rotate-x-12` `rotate-y-180` `-rotate-y-[30deg]` `rotate-z-90` `skew-x-6` `-skew-y-3` `skew-x-[12deg]` `translate-x-4` `-translate-y-2` `translate-x-1/2` `translate-y-[12px]` `translate-z-4` `-translate-z-[24px]` |
 | Perspective & 3D context | `perspective-dramatic` `perspective-near` `perspective-normal` `perspective-midrange` `perspective-distant` `perspective-none` `perspective-500` `perspective-[800px]` `perspective-origin-center` `perspective-origin-top-left` `transform-3d` `transform-flat` `backface-hidden` `backface-visible` |
 | Transform origin | `origin-center` `origin-top` `origin-top-right` `origin-right` `origin-bottom-right` `origin-bottom` `origin-bottom-left` `origin-left` `origin-top-left` |
 | Visibility & isolation | `visible` `invisible` `collapse` `isolate` `isolation-auto` |
@@ -119,7 +126,7 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 
 `starting:*` utilities are written as the node's `nv.motion` starting pose: a node created with that style shows the pose on its first frame and transitions to its authored values (CSS `@starting-style` on the Web), with no `trigger_enter` call. The starting channels also add their `opacity` / `transform` transitions automatically.
 
-Motion utilities (`transition-*`, `duration-*`, `delay-*`, `ease-*`, `animate-*`) apply unconditionally or under platform (`ios:`), color-scheme (`dark:`, `light:`, `hc:`), direction (`rtl:`, `ltr:`), motion-preference (`motion-reduce:`, `motion-safe:`), and pointer (`pointer-coarse:`, `pointer-fine:`) variants, which are checked against the current theme and `StyleEnv` when the style resolves. For example, `tw!("animate-spin motion-reduce:animate-none")` stops the spinner when the OS reduced-motion setting is on, and `tw!("transition-colors motion-reduce:transition-none")` turns the transition off. Combining a motion utility with a state (`hover:`, `data-[state=open]:`), viewport breakpoint (`md:`), or container (`@md:`) variant is a compile error.
+Motion utilities (`transition-*`, `duration-*`, `delay-*`, `ease-*`, `animate-*`) work both unconditionally and under any variant — including state (`hover:transition-colors`, `hover:animate-pulse`, `data-[state=open]:duration-300`), viewport (`md:duration-300`), container (`@md/card:transition-transform`), compound (`md:hover:transition-colors`), media (`motion-reduce:animate-none`, `motion-safe:animate-bounce`), and theme/environment (`dark:`, `ios:`, `rtl:`) guards. When `nativeview-motion` is installed, conditional transitions and animations emit CSS `transition`/`animation` + `@keyframes` on Web and animate natively on Skia and desktop/mobile hosts.
 
 ---
 
@@ -156,15 +163,20 @@ Variants compose left-to-right before the final utility token.
 | Category | Examples |
 | :--- | :--- |
 | Live interactive states | `hover:bg-accent` `focus:outline-2` `focus-visible:ring-2` `focus-within:border-primary` `active:scale-95` `disabled:opacity-50` `drag-over:border-primary` |
-| Semantic UI / ARIA / `data-state` | `open:bg-accent` `data-[state=open]:border-primary` `aria-expanded:rotate-180` `checked:bg-primary` `aria-checked:bg-primary` `data-[state=checked]:bg-primary` `indeterminate:bg-primary` `data-[state=indeterminate]:bg-primary` `selected:bg-accent` `aria-selected:font-semibold` `data-[state=selected]:bg-accent` `invalid:border-destructive` `aria-invalid:ring-destructive` `read-only:opacity-70` `aria-readonly:opacity-70` |
-| Ancestor group states | `group-hover:text-primary` `group-focus:underline` `group-focus-visible:ring-2` `group-focus-within:border-primary` `group-active:scale-95` `group-open:rotate-90` `group-data-[state=open]:rotate-90` `group-aria-expanded:rotate-90` `group-disabled:opacity-50` `group-hover/card:text-primary` `group-data-[state=open]/menu:opacity-100` |
+| Semantic UI / ARIA / `data-*` | `open:bg-accent` `data-[state=open]:border-primary` `data-[active]:bg-accent` `aria-expanded:rotate-180` `checked:bg-primary` `aria-checked:bg-primary` `data-[state=checked]:bg-primary` `indeterminate:bg-primary` `selected:bg-accent` `aria-selected:font-semibold` `invalid:border-destructive` `aria-invalid:ring-destructive` `read-only:opacity-70` `aria-readonly:opacity-70` `aria-pressed:bg-accent` `aria-busy:opacity-60` `aria-required:border-primary` `aria-current:font-semibold` `aria-haspopup:border-border` `aria-disabled:opacity-50` |
+| Ancestor group states | `group-hover:text-primary` `group-focus:underline` `group-focus-visible:ring-2` `group-focus-within:border-primary` `group-active:scale-95` `group-open:rotate-90` `group-checked:bg-primary` `group-selected:font-semibold` `group-aria-expanded:rotate-90` `group-disabled:opacity-50` `group-hover/card:text-primary` `group-open/menu:opacity-100` |
+| Preceding-sibling peer states | `peer-hover:text-primary` `peer-focus:underline` `peer-focus-visible:ring-2` `peer-checked:bg-primary` `peer-invalid:border-destructive` `peer-disabled:opacity-50` `peer-open:rotate-90` `peer-checked/toggle:bg-primary` `peer-hover/row:bg-accent` |
+| Bounded child `:has(...)` | `has-[:checked]:border-primary` `has-[:focus]:ring-2` `has-[:hover]:bg-accent` `has-[:disabled]:opacity-50` `has-[aria-invalid]:border-destructive` `has-[data-state=open]:border-primary` `has-[>:checked]:bg-accent` |
 | Color scheme & contrast | `dark:bg-card` `light:bg-white` `hc:border-2` `high-contrast:border-border-strong` |
 | Viewport breakpoints (`min` / `max`) | `sm:px-6` `md:flex-row` `lg:grid-cols-3` `xl:max-w-5xl` `2xl:px-12` `max-sm:flex-col` `max-md:hidden` `max-lg:p-4` `max-xl:gap-4` `max-2xl:gap-6` `min-[500px]:flex-row` `max-[900px]:hidden` |
-| Container queries (`@xs`–`@3xl`, named, arbitrary) | `@xs:p-3` `@sm:flex-row` `@md:grid-cols-2` `@lg:gap-6` `@xl:p-8` `@2xl:grid-cols-4` `@3xl:px-10` `@max-sm:flex-col` `@max-md:hidden` `@md/sidebar:gap-4` `@[420px]:flex-row` `@[420px]/card:p-6` `@max-[360px]/card:p-2` |
+| Container queries (`@xs`–`@7xl`, named, arbitrary) | `@xs:p-3` `@sm:flex-row` `@md:grid-cols-2` `@lg:gap-6` `@xl:p-8` `@2xl:grid-cols-4` `@3xl:px-10` `@4xl:grid-cols-4` `@5xl:gap-8` `@6xl:p-10` `@7xl:p-12` `@max-sm:flex-col` `@max-md:hidden` `@max-4xl:p-2` `@md/sidebar:gap-4` `@[420px]:flex-row` `@[420px]/card:p-6` `@max-[500px]/panel:hidden` |
 | Anchored positioning fallbacks | `@anchored-flip-block:mt-2` `@anchored-flip-inline:ml-2` `@anchored-flip-both:p-2` `@anchored-any:shadow-lg` `@anchored-none:shadow-sm` |
 | Platform selectors | `ios:pt-safe` `android:pb-safe` `macos:px-4` `windows:rounded-sm` `linux:px-4` `web:cursor-pointer` `desktop:text-sm` `mobile:text-base` `tv:p-8` |
-| Environment & accessibility | `rtl:text-right` `ltr:text-left` `motion-reduce:transition-none` `motion-safe:transition-colors` `pointer-coarse:min-h-11` `pointer-fine:min-h-8` |
+| Environment, print & accessibility | `rtl:text-right` `ltr:text-left` `print:hidden` `not-print:flex` `portrait:flex-col` `landscape:flex-row` `contrast-more:border-2` `contrast-less:opacity-80` `forced-colors:outline-2` `motion-reduce:transition-none` `motion-safe:transition-colors` `pointer-coarse:min-h-11` `pointer-fine:min-h-8` |
+| Compound & motion variants | `md:hover:bg-primary/80` `@md/card:hover:border-primary` `dark:md:group-hover/row:text-primary` `hover:transition-all` `hover:animate-pulse` `motion-reduce:transition-none` `motion-reduce:animate-none` |
 | Entry transition (`@starting-style`) | `starting:opacity-0` `starting:scale-95` |
+
+Note: `data-[key=val]:` and `data-[key]:` match attributes attached via `.data_attr(key, val)` / `.data_flag(key)` (not ARIA disclosure state); use `open:`, `aria-expanded:`, `group-open:`, or `peer-open:` for semantic open/expanded state.
 
 ### Composed Utility Example
 
@@ -184,11 +196,11 @@ ios:pt-safe md:px-6 @md/sidebar:gap-4 transition-colors duration-150 ease-out
 
 ### Supported Constructs
 
-- **Directives**: `@import "..."`, `@custom-variant <name> <condition>;`
-- **Scoped blocks**: `@theme`, `@theme inline`, `:root`, `.light`, `.dark`, `[data-theme="<name>"]`, comma-separated selector lists (`.dark, [data-theme="dark"]`), `@layer theme`, and nested `@variant <name>`
+- **Directives**: `@import "..."`, `@custom-variant <name> <condition>;`, `@property --name { syntax; inherits; initial-value; }`
+- **Scoped blocks**: `@theme`, `@theme inline`, `:root`, `.light`, `.dark`, `[data-theme="<name>"]`, 2D `[data-skin="<skin>"]` × `[data-polarity="<polarity>"]` (and `.dark`), comma-separated selector lists (`.dark, [data-theme="dark"]`), `@layer theme`, and nested `@variant <name>`
 - **Namespace resets**: `--color-*: initial;`
 - **Token categories**: `--color-*`, `--radius` / `--radius-*`, `--spacing` / `--spacing-*`, `--font-*`, `--text-*`, `--shadow` / `--shadow-*`, custom `--*`, and standard properties such as `color-scheme`
-- **Color expressions**: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `oklch()`, `oklab()`, `light-dark()`, `color-mix(in oklch|oklab|srgb|srgb-linear|display-p3|hsl [<hue> hue], ...)`, `var(--name[, fallback])`, and CSS named colors
+- **Color expressions**: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `oklch()`, `oklch(from <origin> <l> <c> <h> [/ <alpha>])`, `oklab()`, `light-dark()`, `color-mix(in oklch|oklab|srgb|srgb-linear|display-p3|hsl [<hue> hue], ...)`, `var(--name[, fallback])`, and CSS named colors
 - **Lengths & expressions**: `px`, `rem`, `em`, `ch`, `%`, `vw`, `vh`, `svw`, `svh`, `lvw`, `lvh`, `dvw`, `dvh`, `cqw`, `cqh`, `cqi`, `cqb`, unitless `0`, `calc(...)`, and comma-separated font stacks
 
 ### Tailwind v4 / shadcn Theme Example
@@ -219,6 +231,38 @@ ios:pt-safe md:px-6 @md/sidebar:gap-4 transition-colors duration-150 ease-out
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --primary: oklch(0.922 0 0);
+}
+```
+
+### 2D `Skin × Polarity`, `@property` & Relative `oklch(from ...)`
+
+```css
+@property --brand-accent {
+    syntax: "<color>";
+    inherits: true;
+    initial-value: #2563eb;
+}
+
+:root {
+    --radius: 8px;
+    --primary: var(--brand-accent);
+    --primary-hover: oklch(from var(--primary) calc(l + 0.08) calc(c * 0.85) h / 80%);
+}
+
+[data-skin="editorial"] {
+    --radius: 4px;
+    --background: #f0ede6;
+    --primary: #171614;
+}
+
+[data-skin="editorial"].dark {
+    --background: #0d0d0c;
+    --primary: #e8e4dc;
+}
+
+[data-skin="editorial"][data-polarity="high-contrast-dark"] {
+    --background: #000000;
+    --primary: #f4f2ec;
 }
 ```
 
@@ -255,13 +299,12 @@ These CSS features are intentionally outside the compile-time styling subset:
 - **Runtime CSS selector matching and runtime `var()` re-parsing**: All utility parsing happens at compile time; runtime state cascades evaluate fixed bitmasks in `StyleCascade` and `InteractionTracker`.
 - **Runtime string class merging (`tailwind-merge`)**: Compose conditional styles using typed tuples or `TypedStyle::merge` bitmask last-writer-wins.
 - **Legacy document flow layouts**: CSS floats (`float-*`, `clear-*`), HTML table layout (`table-auto`, `table-fixed`), and multi-column flow (`columns-*`).
-- **Arbitrary DOM selector combinators**: `peer-*`, `has-[...]`, `not-[...]`, and child combinators (`*:...`) are not supported; use explicit `group-*` / `group-*/<name>` and semantic state flags.
+- **Unbounded arbitrary DOM selector combinators**: tag/class `has-[input]:...`, arbitrary `not-[...]`, and wildcard child combinators (`*:...`) are not supported; use bounded `has-[:checked]`/`has-[data-*]`, `peer-*`, `group-*`, and semantic state flags.
 
 ```unsupported
 float-left
 clear-both
 table-auto
 columns-2
-peer-checked:bg-primary
 has-[input]:border-primary
 ```

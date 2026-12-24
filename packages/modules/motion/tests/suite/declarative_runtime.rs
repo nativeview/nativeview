@@ -564,3 +564,48 @@ fn declarative_motion_runtime_tick_is_zero_alloc_in_steady_state() {
     });
     assert_eq!(idle_allocs, 0, "idle DeclarativeMotionTickHook ticks must allocate 0 bytes");
 }
+
+#[test]
+fn declarative_motion_snaps_on_suppress_transitions_commit() {
+    use nativeview_engine::{FrameTickHook, ScenePublishOverrides};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Visual>(n).background(Rgba::rgb(20, 40, 80));
+        tx.edit::<Motion>(n).transitions(Some(&Transitions::new([
+            TransitionSpec::new(TransitionProperty::BackgroundColor, 200).easing(EasingCurve::Linear),
+        ])));
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut hook = DeclarativeMotionTickHook::new();
+    assert_eq!(hook.on_commit(&store, &changes), TickDemand::Idle);
+    assert_eq!(hook.active_node_count(), 0);
+
+    // Normal edit launches transition.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(node).background(Rgba::rgb(220, 40, 80));
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(hook.on_commit(&store, &changes), TickDemand::NextFrame);
+    assert_eq!(hook.active_node_count(), 1);
+
+    // Switch-frame commit with `suppress_transitions()` cancels in-flight transition and snaps.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(node).background(Rgba::rgb(10, 200, 90));
+        tx.suppress_transitions();
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(hook.on_commit(&store, &changes), TickDemand::Idle);
+    assert_eq!(hook.active_node_count(), 0);
+    let mut overrides = ScenePublishOverrides::default();
+    hook.collect_publish_overrides(&mut overrides);
+    assert!(overrides.settled_visual.contains(&node));
+}

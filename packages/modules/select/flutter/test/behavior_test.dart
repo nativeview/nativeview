@@ -181,7 +181,7 @@ void main() {
       ])
       ..f32(typographyShape, selOob, TypographyTable.fontSize, 18.0)
       ..bits(typographyShape, selOob, TypographyTable.fontWeight, 700)
-      ..str(typographyShape, selOob, TypographyTable.fontFamily, 'RobotoMono')
+      ..bits(typographyShape, selOob, TypographyTable.fontFamily, 12)
       ..primarySlot(selOob, 24)
       // Disabled option currently selected
       ..bits(_selectShape, selDisabledVal, SelectTable.options, 10)
@@ -201,6 +201,7 @@ void main() {
     final controller = FakeNvCanvasController(b.build());
     controller.payloads[10] = (SelectTable.optionsResourceKind, optBytes);
     controller.payloads[11] = (SelectTable.optionsResourceKind, emptyBytes);
+    controller.payloads[12] = (nvTextResKind, encodeTextRes('RobotoMono'));
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(

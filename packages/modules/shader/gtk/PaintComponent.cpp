@@ -2,6 +2,7 @@
 // surfaces evaluated via `nv::shader_cxx` with rounded / G2 continuous squircle clipping.
 #include <nv/shader/gtk/gl_renderer.hpp>
 #include <nv/shader/gtk/paint_component.hpp>
+#include <nv/shader/gtk/shader_widget.hpp>
 
 #include <nv/host/clock.hpp>
 #include <nv/host/core_resources.hpp>
@@ -224,6 +225,111 @@ void GtkShaderPaintComponent::on_memory_pressure(NvMemoryPressureLevel level) no
 
 std::unique_ptr<nv::gtk::GtkPaintComponent> make_shader_paint_component() {
   return std::make_unique<GtkShaderPaintComponent>();
+}
+
+ShaderWidget::ShaderWidget() : start_ms_(host::steady_now_ms()), area_(gtk_drawing_area_new()) {
+  if (area_ != nullptr) {
+    g_object_ref_sink(area_);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area_), &ShaderWidget::on_draw, this, nullptr);
+    destroy_handler_ = g_signal_connect(area_, "destroy", G_CALLBACK(&ShaderWidget::on_destroy), this);
+  }
+}
+
+ShaderWidget::~ShaderWidget() {
+  stop_tick();
+  if (area_ != nullptr) {
+    if (destroy_handler_ != 0u) {
+      g_signal_handler_disconnect(area_, destroy_handler_);
+      destroy_handler_ = 0u;
+    }
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area_), nullptr, nullptr, nullptr);
+    g_object_unref(area_);
+    area_ = nullptr;
+  }
+}
+
+void ShaderWidget::set_props(shader_cxx::ShaderProps props) {
+  props_ = std::move(props);
+  start_ms_ = host::steady_now_ms();
+  sync_tick();
+  if (area_ != nullptr) gtk_widget_queue_draw(area_);
+}
+
+void ShaderWidget::set_time_s(float time_s) {
+  props_.time_s = shader_cxx::sanitize_f32(time_s);
+  start_ms_ = host::steady_now_ms();
+  if (area_ != nullptr) gtk_widget_queue_draw(area_);
+}
+
+void ShaderWidget::sync_tick() noexcept {
+  if (area_ == nullptr) return;
+  if (props_.is_running()) {
+    if (tick_id_ == 0u) {
+      tick_id_ = gtk_widget_add_tick_callback(area_, &ShaderWidget::on_tick, this, nullptr);
+    }
+  } else {
+    stop_tick();
+  }
+}
+
+void ShaderWidget::stop_tick() noexcept {
+  if (area_ != nullptr && tick_id_ != 0u) {
+    gtk_widget_remove_tick_callback(area_, tick_id_);
+  }
+  tick_id_ = 0u;
+}
+
+void ShaderWidget::on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer data) {
+  auto* self = static_cast<ShaderWidget*>(data);
+  if (self == nullptr || cr == nullptr || width <= 0 || height <= 0) return;
+  const uint32_t w = static_cast<uint32_t>(width);
+  const uint32_t h = static_cast<uint32_t>(height);
+  float t = self->props_.time_s;
+  if (self->props_.is_running()) {
+    const uint64_t now = host::steady_now_ms();
+    if (now >= self->start_ms_) {
+      t = shader_cxx::sanitize_f32(t + static_cast<float>(now - self->start_ms_) * 0.001f);
+    }
+  }
+  cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+  if (surf == nullptr || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+    if (surf != nullptr) cairo_surface_destroy(surf);
+    return;
+  }
+  cairo_surface_flush(surf);
+  unsigned char* pixels = cairo_image_surface_get_data(surf);
+  const int stride = cairo_image_surface_get_stride(surf);
+  if (pixels != nullptr && stride > 0 &&
+      shader_cxx::render_shader_argb32(self->props_, w, h, pixels, static_cast<size_t>(stride), t)) {
+    cairo_surface_mark_dirty(surf);
+    CairoSaveGuard guard(cr);
+    if (self->props_.clip_to_bounds) {
+      const float r = self->props_.clamped_radius(static_cast<float>(width), static_cast<float>(height));
+      clip_shader_bounds(cr, static_cast<double>(width), static_cast<double>(height), r,
+                         self->props_.continuous_corners ? NV_CORNER_CURVE_CONTINUOUS : NV_CORNER_CURVE_CIRCULAR);
+    }
+    cairo_set_source_surface(cr, surf, 0.0, 0.0);
+    cairo_paint(cr);
+  }
+  cairo_surface_destroy(surf);
+}
+
+gboolean ShaderWidget::on_tick(GtkWidget* widget, GdkFrameClock*, gpointer data) {
+  auto* self = static_cast<ShaderWidget*>(data);
+  if (self == nullptr || !self->props_.is_running()) {
+    if (self != nullptr) self->tick_id_ = 0u;
+    return G_SOURCE_REMOVE;
+  }
+  gtk_widget_queue_draw(widget);
+  return G_SOURCE_CONTINUE;
+}
+
+void ShaderWidget::on_destroy(GtkWidget*, gpointer data) {
+  auto* self = static_cast<ShaderWidget*>(data);
+  if (self == nullptr) return;
+  self->tick_id_ = 0u;
+  self->destroy_handler_ = 0u;
+  self->area_ = nullptr;
 }
 
 }  // namespace nv::shader_gtk

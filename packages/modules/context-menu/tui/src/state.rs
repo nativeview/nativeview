@@ -103,7 +103,7 @@ impl ContextMenuTuiState {
                         self.active_row = self.rows.iter().position(MenuRowKind::is_interactive);
                         true
                     }
-                    Some(MenuRowKind::Back) => {
+                    Some(MenuRowKind::Back { .. }) => {
                         self.pop_submenu();
                         true
                     }

@@ -1,0 +1,101 @@
+---
+title: "Query"
+description: "Runtime-agnostic query and mutation cache with tag invalidation, in-flight deduplication, rebaseable optimistic updates, offline persistence, and SSR hydration."
+order: 0
+---
+
+# Query (`nativeview-query`)
+
+`nativeview-query` is a headless, runtime-agnostic query and mutation cache supporting typed RPC procedures and byte-erased payloads, tag-based invalidation, in-flight request deduplication, rebaseable optimistic updates, offline snapshot persistence, multi-tab cache synchronization, and binary `NV0Q` v2 SSR dehydration and hydration across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+Use it when an application fetches, caches, invalidates, or mutates remote data across screens, tabs, or server-rendered boundaries without coupling cache state to a specific async runtime or UI framework.
+
+## Quickstart
+
+Construct a query cache client and subscribe to a cached procedure slot:
+
+<LangTabs>
+
+```rust
+use nativeview_query::{ManualClock, QueryClient, QueryClientConfig, QueryOptions, Shared};
+use nativeview_rpc::{
+    BoxFuture, CborCodec, RawCall, RawReply, ReplyKind, Transport, TransportError, procedures,
+};
+
+procedures! {
+    query Echo = "demo.v1.Echo/Ping" (u64) -> u64, ();
+}
+
+struct MockTransport;
+impl Transport for MockTransport {
+    fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
+        Box::pin(async move {
+            Ok(RawReply {
+                http_status: 200,
+                kind: ReplyKind::Ok,
+                invalidated_tags: Vec::new(),
+                invalidate_all: false,
+                body: req.body,
+            })
+        })
+    }
+}
+
+fn main() {
+    let client = QueryClient::with_clock(
+        MockTransport,
+        CborCodec::default(),
+        Shared::new(ManualClock::new(1_000)),
+        QueryClientConfig::default(),
+    );
+    let handle = client.subscribe::<Echo>(&42, QueryOptions::default()).unwrap();
+    assert!(client.read::<Echo>(handle).is_pending());
+    client.unsubscribe(handle);
+}
+```
+
+```swift file=../examples/swift/Sources/QuerySwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example requires `nativeview-query` and `nativeview-rpc` in `Cargo.toml`; it defines a typed query procedure and subscribes to a query slot using `ManualClock`.
+
+</LangOnly>
+
+## Capabilities
+
+- **Typed & byte-erased cache (`QueryClient`, `ErasedQueryClient`, `DirectQueryEngine`, `QueryOptions`, `QuerySnapshot`)**: manages subscriptions, freshness windows (`stale_time_ms`), garbage-collection retention, retry backoff, and window focus or reconnect refetch triggers.
+- **Tag & wildcard invalidation**: associates queries with cache tags and invalidates matching slots or all slots (`*`), including automatic invalidation from server `Nv-Invalidate` response headers.
+- **In-flight deduplication & generation guards**: coalesces concurrent requests for the same query key and discards out-of-order stale responses.
+- **Layered optimistic updates (`OptimisticTx`, `OptimisticHandle`)**: applies local optimistic patches that rebase across concurrent mutations and retire once post-action refetches settle.
+- **SSR hydration & offline persistence (`DehydrateCursor`, `QueryPersister`, `FilePersister`, `MemoryPersister`)**: dehydrates settled or streaming-pending entries into compact `NV0Q` v2 binary snapshots and persists cache state across restarts with offline age adjustment.
+- **Multi-tab cache sync (`QuerySyncBridge`, `QuerySyncTransport`, `MemoryBroadcastBus`)**: broadcasts tag invalidations, settled data updates, and slot removals across tabs or windows with loop suppression.
+
+## Languages
+
+`nativeview-query` is callable from Rust, Swift, Kotlin, Dart, C++, and TypeScript via the generated `QueryClient`. See [Getting Started](/modules/query/getting-started) for installation instructions, built-in HTTP RPC fetching, `slots_changed` events, and per-language examples.
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/query/getting-started"
+    description="Install NativeView Query in Rust, Swift, Kotlin, Dart, C++, or TypeScript, subscribe to cached keys, run off-thread fetches, and dehydrate NV0Q snapshots."
+  />
+</Cards>

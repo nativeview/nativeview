@@ -296,7 +296,7 @@ final class SceneReaderTests: XCTestCase {
         let n2p: [UInt32] = [paragraphNone, paragraphNone, 0, paragraphNone]
         var r0 = NvTestTextRun()
         r0.text_off = 0; r0.text_len = 3; r0.node_id = ownerId; r0.font_size = 16; r0.font_weight = 400
-        r0.font_family_off = 0; r0.font_family_len = 5
+        r0.font_family = 77
         var r1 = NvTestTextRun()
         r1.text_off = 3; r1.text_len = 6; r1.node_id = ownerId; r1.font_size = 20; r1.font_weight = 700
         let runs = [r0, r1]
@@ -326,7 +326,8 @@ final class SceneReaderTests: XCTestCase {
                             XCTAssertEqual(gotRuns.count, 2)
                             XCTAssertEqual(s.runTextString(for: gotRuns[0], in: got), "hé")
                             XCTAssertEqual(s.runTextString(for: gotRuns[1], in: got), " world")
-                            XCTAssertEqual(s.runFontFamily(for: gotRuns[0]), "Inter")
+                            XCTAssertEqual(gotRuns[0].font_family, 77)
+                            XCTAssertEqual(gotRuns[1].font_family, 0)
                             XCTAssertNil(s.paragraphSpan(forNode: 1))
                             XCTAssertNil(s.paragraphSpan(forNode: 3))  // dead slot
 
@@ -357,13 +358,6 @@ final class SceneReaderTests: XCTestCase {
                             gapRuns[1].text_off = 4; gapRuns[1].text_len = 5
                             gapRuns.withUnsafeBufferPointer { grp in
                                 var bv = v; bv.paragraph_runs = grp.baseAddress
-                                assertRejects(bv, .invalidParagraph)
-                            }
-                            // Mid-UTF-8 font_family slice rejected at open.
-                            var badFf = runs
-                            badFf[0].font_family_off = 7; badFf[0].font_family_len = 1
-                            badFf.withUnsafeBufferPointer { bfp in
-                                var bv = v; bv.paragraph_runs = bfp.baseAddress
                                 assertRejects(bv, .invalidParagraph)
                             }
                             // A `text-overflow` cut paints "hé" (run 0) while its logical text

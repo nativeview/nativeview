@@ -15,7 +15,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Computes minimal scroll target `(next_x, next_y)` for each enclosing `Scroll` ancestor of
     /// `box_node` so `target_rect` becomes visible, invoking `apply_scroll(scroll_id, tx, ty)`
     /// (which returns the clamped `(x, y)` actually applied) and `resolve_transform` for live
-    /// animated transforms. Returns `true` if any scroll offset moved.
+    /// animated transforms. Stops at an open top-layer root, like wheel scroll chaining. Returns
+    /// `true` if any scroll offset moved.
     #[allow(clippy::too_many_arguments)]
     pub fn scroll_into_view_box_with_transform(
         &mut self,
@@ -53,6 +54,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         mut apply_scroll: impl FnMut(&mut Self, NodeId, f32, f32) -> (f32, f32),
         mut scrolled_containers: Option<&mut Vec<NodeId>>,
     ) -> bool {
+        if self.overlays.get(box_node).is_some() {
+            return false;
+        }
         let mut changed = false;
         let (own_stx, own_sty) = self.compute_sticky_delta(store, box_node);
         let mut cur_x0 = target_rect.x + own_stx;
@@ -137,6 +141,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 );
                 (cur_x0, cur_y0, cur_x1, cur_y1) =
                     affine_map_aabb(&m, cur_x0, cur_y0, cur_x1, cur_y1);
+            }
+            // A top-layer root is placed over the page: scrolling what it is declared in moves the
+            // page behind it, never the target.
+            if self.overlays.get(pid).is_some() {
+                break;
             }
             ancestor = store.parent(pid);
         }

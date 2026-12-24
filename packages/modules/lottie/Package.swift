@@ -8,12 +8,31 @@ let package = Package(
         .library(name: "NativeViewLottieAppleCore", targets: ["NativeViewLottieAppleCore"]),
         .library(name: "NativeViewLottieApple", targets: ["NativeViewLottieApple"]),
         .library(name: "NativeViewLottieSwiftUI", targets: ["NativeViewLottieSwiftUI"]),
+        .library(name: "NativeViewLottieDirect", targets: ["NativeViewLottieDirect"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
     ],
     targets: [
+        .target(
+            name: "LottieHybridAbi",
+            dependencies: [
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
+            path: "apple/Sources/LottieHybridAbi"
+        ),
+        .target(
+            name: "NativeViewLottieDirect",
+            dependencies: [
+                "LottieHybridAbi",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
+            ],
+            path: "apple/Sources/NativeViewLottieDirect",
+            swiftSettings: [.define("NV_NO_DIRECT_C_CLIENT"), .define("NV_MODULE_AUTOREGISTER")]
+        ),
         .target(
             name: "NativeViewLottieAppleCore",
             path: "apple/Sources/NativeViewLottieAppleCore",
@@ -39,6 +58,7 @@ let package = Package(
             name: "NativeViewLottieApple",
             dependencies: [
                 "NativeViewLottieAppleCore",
+                "NativeViewLottieDirect",
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "apple/Sources/NativeViewLottieApple"
@@ -48,7 +68,8 @@ let package = Package(
             dependencies: [
                 "NativeViewLottieApple",
                 "NativeViewLottieAppleCore",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                "NativeViewLottieDirect",
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
@@ -59,9 +80,22 @@ let package = Package(
             dependencies: [
                 "NativeViewLottieApple",
                 "NativeViewLottieAppleCore",
+                "NativeViewLottieDirect",
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "apple/Tests/NativeViewLottieAppleTests"
+        ),
+        .testTarget(
+            name: "NativeViewLottieSwiftUITests",
+            dependencies: [
+                "NativeViewLottieSwiftUI",
+                "NativeViewLottieApple",
+                "NativeViewLottieAppleCore",
+                "NativeViewLottieDirect",
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
+            ],
+            path: "swiftui/Tests/NativeViewLottieSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

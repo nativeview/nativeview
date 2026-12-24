@@ -7,8 +7,9 @@ use nativeview_abi::{SceneFact, NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL};
 use nativeview_engine::Viewport;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatch, Transaction};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-use nativeview_tables::tables::{Direction, Layout, Responsive, ResponsiveRules};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+use nativeview_tables::tables::{Direction, Layout, Responsive};
 use nativeview_test_support::count_allocs;
 use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 
@@ -80,8 +81,8 @@ fn layout_direction_fact_inherits_overrides_and_cascades_responsive_rules() {
         let mut patch = RowPatch::new();
         patch.set(Layout::DIRECTION, Direction::Rtl);
         tx.edit::<Responsive>(responsive_node)
-            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
-                MediaQuery::max_width(800),
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::media(MediaQuery::max_width(800)),
                 patch,
             )])));
 

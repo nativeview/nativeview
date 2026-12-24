@@ -7,6 +7,7 @@ use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
 use nativeview_store::NodeStore;
 use nativeview_tables::filter::{FilterListRes, FilterStages};
 use nativeview_tables::shape::{BoxShape, BoxShapeRes};
+use nativeview_tables::tables::{MaskImage, MaskImageRes};
 
 use crate::property_tree::FilterSlot;
 
@@ -68,6 +69,10 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneS
     pub(crate) fn resolve_filters(&self, id: NodeId, is_contents: bool) -> FilterSlot {
         resolve_filters(self.store, self.layout_scene, self.frame_hooks, id, is_contents)
     }
+
+    pub(crate) fn resolve_mask_image(&self, id: NodeId, is_contents: bool) -> Option<MaskImage> {
+        resolve_mask_image(self.store, self.layout_scene, self.frame_hooks, id, is_contents)
+    }
 }
 
 /// Effective clip-path of `id` at border-box size `(width, height)`: a live, finite clip
@@ -113,6 +118,9 @@ pub fn resolve_border_shape<L: StoreLayoutEngine, H: CompositorFrameHooks>(
     if let Some(shape) = frame_hooks.resolve_border_shape(id) {
         return Some(shape.to_box_shape());
     }
+    if let Some(rect) = layout_scene.style_cascade().effective_composed_rect_shape(store, id) {
+        return Some(rect.to_box_shape());
+    }
     layout_scene
         .effective_border_shape_res(store, id)
         .and_then(|rid| store.resource::<BoxShapeRes>(rid))
@@ -148,4 +156,25 @@ pub fn resolve_filters<L: StoreLayoutEngine, H: CompositorFrameHooks>(
             .unwrap_or_default()
     };
     FilterSlot { content: chain(false), backdrop: chain(true) }
+}
+
+/// Effective `mask-image` of `id`: a frame hook override, else the cascaded `Visual::mask_image`
+/// resource (`None` for `display: contents` or unset).
+pub fn resolve_mask_image<L: StoreLayoutEngine, H: CompositorFrameHooks>(
+    store: &NodeStore,
+    layout_scene: &LaidOutScene<L>,
+    frame_hooks: &H,
+    id: NodeId,
+    is_contents: bool,
+) -> Option<MaskImage> {
+    if is_contents {
+        return None;
+    }
+    if let Some(mask) = frame_hooks.resolve_mask_image(id) {
+        return Some(mask);
+    }
+    layout_scene
+        .effective_mask_image_res(store, id)
+        .and_then(|rid| store.resource::<MaskImageRes>(rid))
+        .map(|v| v.to_owned())
 }

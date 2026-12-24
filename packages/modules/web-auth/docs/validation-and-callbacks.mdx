@@ -17,6 +17,8 @@ Every `authenticate` call passes through `WebAuthRules` before reaching any plat
 | **Returned callback URL** | Must start with `<expected_scheme>:` (ASCII case-insensitive) and contain no disallowed characters. | `MAX_WEB_AUTH_CALLBACK_URL_BYTES` (`8_192`) |
 | **Loopback HTTP request** | Maximum HTTP request header buffer accepted by Linux and Windows loopback listeners. | `MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES` (`16_384`) |
 
+<LangOnly lang="rust">
+
 You can run the same validators ahead of time (for example, to validate user-entered tenant URLs in a form):
 
 ```rust
@@ -55,6 +57,14 @@ assert_eq!(
 );
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Every platform host executes these identical validation rules before opening a browser or popup window and fails with `InvalidArg` when the authorization URL, callback scheme, or returned redirect URI violates them.
+
+</LangOnly>
+
 ## Callback Transports by Platform
 
 ### Custom URI Schemes (macOS, iOS, Android)
@@ -69,6 +79,8 @@ On Linux and Windows, `NativeWebAuth` binds an ephemeral TCP listener on `127.0.
 2. Include `127.0.0.1:0` (or percent-encoded `127.0.0.1%3A0` inside `redirect_uri`) in your authorization URL. The native core automatically substitutes the actual bound port before launching the browser.
 3. When the identity provider redirects to `http://127.0.0.1:<port>/callback?code=...`, the loopback listener serves a built-in `"Authentication complete — You may close this window."` HTML page, ignores `/favicon.ico` probes, closes the socket, and delivers the full callback URL to your `on_done` handler.
 
+<LangTabs>
+
 ```rust
 use nativeview_web_auth::WebAuthRequest;
 
@@ -79,6 +91,63 @@ let desktop_request = WebAuthRequest::new(
 );
 assert_eq!(desktop_request.callback_scheme, "http");
 ```
+
+```swift
+import NativeViewWebAuthApple
+
+// On Linux and Windows hosts, `127.0.0.1%3A0` is rewritten to the ephemeral bound port at launch.
+let desktopRequest = WebAuthRequest(
+    url: "https://accounts.example.com/authorize?client_id=demo&redirect_uri=http%3A%2F%2F127.0.0.1%3A0%2Fcallback",
+    callbackScheme: "http",
+    ephemeralSession: false
+)
+```
+
+```kotlin
+import io.github.nativeview.hybrid.WebAuthRequest
+
+// On Linux and Windows hosts, `127.0.0.1%3A0` is rewritten to the ephemeral bound port at launch.
+val desktopRequest = WebAuthRequest(
+    url = "https://accounts.example.com/authorize?client_id=demo&redirect_uri=http%3A%2F%2F127.0.0.1%3A0%2Fcallback",
+    callbackScheme = "http",
+    ephemeralSession = false,
+)
+```
+
+```dart
+import 'package:nativeview_web_auth_dart/nativeview_web_auth_dart.dart';
+
+// On Linux and Windows hosts, `127.0.0.1%3A0` is rewritten to the ephemeral bound port at launch.
+const desktopRequest = WebAuthRequest(
+  url: 'https://accounts.example.com/authorize?client_id=demo&redirect_uri=http%3A%2F%2F127.0.0.1%3A0%2Fcallback',
+  callbackScheme: 'http',
+  ephemeralSession: false,
+);
+```
+
+```cpp
+#include <nv/web_auth/WebAuthHybridSpec.generated.hpp>
+
+// On Linux and Windows hosts, `127.0.0.1%3A0` is rewritten to the ephemeral bound port at launch.
+nv::hybrid::WebAuthRequest desktop_request{};
+desktop_request.url =
+    "https://accounts.example.com/authorize?client_id=demo&redirect_uri=http%3A%2F%2F127.0.0.1%3A0%2Fcallback";
+desktop_request.callbackScheme = "http";
+desktop_request.ephemeralSession = false;
+```
+
+```typescript
+import type { WebAuthRequest } from '@nativeview/web-auth';
+
+// On Linux and Windows hosts, `127.0.0.1%3A0` is rewritten to the ephemeral bound port at launch.
+const desktopRequest: WebAuthRequest = {
+  url: 'https://accounts.example.com/authorize?client_id=demo&redirect_uri=http%3A%2F%2F127.0.0.1%3A0%2Fcallback',
+  callbackScheme: 'http',
+  ephemeralSession: false,
+};
+```
+
+</LangTabs>
 
 <Callout kind="info" title="OAuth PKCE and Ephemeral Loopback Ports">
 RFC 8252 §7.3 specifies that authorization servers must allow any port for `http://127.0.0.1` loopback redirect URIs on native desktop clients. Always use PKCE (`code_challenge` / `code_verifier`) and a random `state` parameter on every platform.

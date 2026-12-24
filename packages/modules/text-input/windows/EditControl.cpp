@@ -217,6 +217,7 @@ void WinTextInputComponent::destroy_hwnd(Field& f) noexcept {
   f.font_key = FontKey{};
   f.resolved_family.clear();
   f.placeholder.clear();
+  f.placeholder_color_rgba.reset();
   f.spans.clear();
   f.props_synced = false;
   f.is_rich = false;
@@ -266,10 +267,21 @@ void WinTextInputComponent::update_hwnd(uint32_t node_id, Field& f, const WinNod
   nv::text_input::sync_controlled_selection(
       f.selection, nv::text_input::SelectionRequest{f.snap.selection_gen, {f.snap.selection_start, f.snap.selection_end}},
       f.composing, text_written, selection_io(f));
-  if (!f.is_rich && f.placeholder != f.snap.placeholder) {
+  const bool ph_changed = f.placeholder != f.snap.placeholder || f.placeholder_color_rgba != f.snap.placeholder_color_rgba;
+  if (ph_changed) {
     f.placeholder = f.snap.placeholder;
-    const std::wstring cue = host::utf8_to_wstring_lossy(f.placeholder);
-    ::SendMessageW(f.hwnd, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(cue.c_str()));
+    f.placeholder_color_rgba = f.snap.placeholder_color_rgba;
+    if (f.placeholder_color_rgba.has_value()) {
+      const uint32_t c = *f.placeholder_color_rgba;
+      f.placeholder_color = RGB(c & 0xFFu, (c >> 8u) & 0xFFu, (c >> 16u) & 0xFFu);
+    } else {
+      f.placeholder_color = RGB(128, 128, 128);
+    }
+    if (!f.is_rich && !f.multiline) {
+      const std::wstring cue = f.placeholder_color_rgba.has_value() ? L"" : host::utf8_to_wstring_lossy(f.placeholder);
+      ::SendMessageW(f.hwnd, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(cue.c_str()));
+    }
+    ::InvalidateRect(f.hwnd, nullptr, FALSE);
   }
   constexpr uint32_t kEditMax = 0x7FFFFFFEu;
   const uint32_t limit = f.snap.max_length == 0u ? kEditMax : std::min(f.snap.max_length, kEditMax);
@@ -572,6 +584,29 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
         return 0;
       }
       break;
+    case WM_PAINT: {
+      const LRESULT res = ::DefSubclassProc(hwnd, msg, wparam, lparam);
+      if (it != self->fields_.end()) {
+        const Field& f = it->second;
+        const bool custom_cue = f.is_rich || f.multiline || f.placeholder_color_rgba.has_value();
+        if (custom_cue && !f.placeholder.empty() && ::GetWindowTextLengthW(hwnd) == 0) {
+          if (HDC dc = ::GetDC(hwnd); dc != nullptr) {
+            RECT rc{};
+            ::SendMessageW(hwnd, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&rc));
+            if (rc.right <= rc.left || rc.bottom <= rc.top) ::GetClientRect(hwnd, &rc);
+            HGDIOBJ old_font = f.font != nullptr ? ::SelectObject(dc, f.font) : nullptr;
+            ::SetBkMode(dc, TRANSPARENT);
+            ::SetTextColor(dc, f.placeholder_color);
+            const std::wstring cue = host::utf8_to_wstring_lossy(f.placeholder);
+            const UINT fmt = DT_LEFT | DT_TOP | DT_NOPREFIX | (f.multiline ? DT_WORDBREAK : (DT_SINGLELINE | DT_END_ELLIPSIS));
+            ::DrawTextW(dc, cue.c_str(), -1, &rc, fmt);
+            if (old_font != nullptr) ::SelectObject(dc, old_font);
+            ::ReleaseDC(hwnd, dc);
+          }
+        }
+      }
+      return res;
+    }
     case WM_NCDESTROY: ::RemoveWindowSubclass(hwnd, &WinTextInputComponent::control_proc, node_id); break;
     default: break;
   }

@@ -17,7 +17,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_store::{Length, NodeStore};
 use nativeview_style::{SemanticColor, ThemeValues, tw};
 use nativeview_tables::tables::{DebugId, Layout, Visual};
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Skin, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::ReactiveSurface;
 
 use crate::rich_text_support::{dfs, mount, press};
@@ -40,7 +40,7 @@ fn first_slot(store: &NodeStore, slot: &str) -> NodeId {
 }
 
 fn tokens() -> ThemeValues {
-    ThemeConfig::new(AppBrand::Default)
+    ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::LIGHT)
         .to_theme_values()
 }
@@ -143,7 +143,7 @@ fn code_block(highlight_lines: Vec<usize>) -> CodeBlock {
         show_line_numbers: true,
         live: false,
         meta: String::new(),
-        highlighted: Vec::new(),
+        highlighted: nativeview_mdx::HighlightedCode::new(),
         line: 1,
     }
 }
@@ -156,7 +156,7 @@ fn code_block_state_variants_and_slot_overrides_win_over_defaults() {
     });
     let store = surface.store();
     let copy = first_slot(store, "md-code-copy");
-    assert_eq!(bg(store, copy), tv.color(SemanticColor::Subtle));
+    assert_eq!(bg(store, copy), tv.color(SemanticColor::Surface));
     assert_eq!(border_color(store, copy), tv.color(SemanticColor::Border));
     let markers = by_slot(store, "md-code-line-marker");
     assert_eq!(
@@ -229,7 +229,7 @@ fn note_callout_uses_accent_border_tokens() {
     );
     let accent = first_slot(store, "md-callout-accent");
     assert_eq!(bg(store, accent), tv.color(SemanticColor::AccentBorder));
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
     assert_eq!(
         tv.color(SemanticColor::AccentBorder),
         theme.status.accent.border,
@@ -245,7 +245,7 @@ fn theme_provider_signal_updates_restyle_every_component_in_place() {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let md_theme = LocalSignal::new(MarkdownRecipeTheme::new());
         *holder_in.borrow_mut() = Some(md_theme);
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
         ThemeProvider::new().theme(theme).children(
             MarkdownThemeProvider::new()
                 .theme(move || md_theme.get())

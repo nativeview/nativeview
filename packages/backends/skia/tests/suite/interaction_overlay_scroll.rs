@@ -5,13 +5,14 @@
 
 use nativeview_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
 use nativeview_backend_skia::{
-    FocusModality, InteractionState, PixelBuffer, SceneDirtyKind, SkiaBackend, StateStyleRule,
+    FocusModality, InteractionState, PixelBuffer, SceneDirtyKind, SkiaBackend,
 };
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
     DebugId, FlexDirection, Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer,
-    OverlayPlacement, Position, Scroll, StateRules, Transform, Visual, register_core_tables,
+    OverlayPlacement, Position, Responsive, Scroll, Transform, Visual, register_core_tables,
 };
 
 #[test]
@@ -108,14 +109,11 @@ fn skia_focus_modality_drives_focus_visible_paint_and_top_layer_escapes_clip_wit
             .listeners(EventSet::one(InteractionEvent::Press));
         tx.set_resource(
             focus_btn,
-            Interaction::STATE_RULES,
-            Some(&StateRules(
-                vec![StateStyleRule::new(
-                    InteractionState::FOCUS_VISIBLE,
-                    fv_patch,
-                )]
-                .into(),
-            )),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(
+                InteractionState::FOCUS_VISIBLE,
+                fv_patch,
+            )])),
         );
 
         // Tiny overflow:hidden container holding an anchored top-layer overlay!
@@ -232,14 +230,11 @@ fn skia_focus_drops_on_overlay_close_and_disable_and_rejects_closed_overlay_focu
         tx.edit::<Interaction>(focus_btn).focusable(true);
         tx.set_resource(
             focus_btn,
-            Interaction::STATE_RULES,
-            Some(&StateRules(
-                vec![StateStyleRule::new(
-                    InteractionState::FOCUS_VISIBLE,
-                    fv_patch.clone(),
-                )]
-                .into(),
-            )),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(
+                InteractionState::FOCUS_VISIBLE,
+                fv_patch.clone(),
+            )])),
         );
 
         let ov = tx.create();
@@ -261,14 +256,11 @@ fn skia_focus_drops_on_overlay_close_and_disable_and_rejects_closed_overlay_focu
         tx.edit::<Interaction>(ov_btn).focusable(true);
         tx.set_resource(
             ov_btn,
-            Interaction::STATE_RULES,
-            Some(&StateRules(
-                vec![StateStyleRule::new(
-                    InteractionState::FOCUS_VISIBLE,
-                    fv_patch,
-                )]
-                .into(),
-            )),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(
+                InteractionState::FOCUS_VISIBLE,
+                fv_patch,
+            )])),
         );
 
         tx.set_children(ov, &[ov_btn]);
@@ -408,10 +400,8 @@ fn skia_composite_only_transform_moves_anchored_overlay_and_reemits_on_auto_size
 
 #[test]
 fn skia_tooltip_caret_restyles_on_flip_block_and_anchor_fill_pill_tracks_active_tab() {
-    use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery, ContainerRule};
-    use nativeview_tables::tables::{
-        AnchorFlags, AnchorPlacement, AnchorSizeMatch, ContainerRules, Responsive,
-    };
+    use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
+    use nativeview_tables::tables::{AnchorFlags, AnchorPlacement, AnchorSizeMatch};
 
     register_core_tables();
 
@@ -458,8 +448,8 @@ fn skia_tooltip_caret_restyles_on_flip_block_and_anchor_fill_pill_tracks_active_
             let mut flip_patch = RowPatch::new();
             flip_patch.set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38)); // red when flipped
             flip_patch.set(Layout::INSET_TOP, Length::points(26.0));
-            tx.edit::<Responsive>(caret).container_rules(Some(&ContainerRules::new(vec![
-                ContainerRule::new(
+            tx.edit::<Responsive>(caret).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::container(
                     ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
                     flip_patch,
                 ),

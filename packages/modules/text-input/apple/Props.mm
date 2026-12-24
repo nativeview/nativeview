@@ -195,7 +195,16 @@ void apply_text_input_props(NvPlatformView *view, const TextInputProps &props, b
 #if TARGET_OS_OSX
   if (![view isKindOfClass:[NSTextField class]]) return;
   NSTextField *field = (NSTextField *)view;
-  field.placeholderString = placeholder_str;
+  if (props.placeholder_color_rgba.has_value() && placeholder_str != nil) {
+    NSMutableDictionary<NSAttributedStringKey, id> *attrs = [@{
+      NSForegroundColorAttributeName: nv::apple::color_from_rgba(*props.placeholder_color_rgba),
+    } mutableCopy];
+    if (field.font != nil) attrs[NSFontAttributeName] = field.font;
+    field.placeholderAttributedString = [[NSAttributedString alloc] initWithString:placeholder_str attributes:attrs];
+  } else {
+    field.placeholderAttributedString = nil;
+    field.placeholderString = placeholder_str;
+  }
   field.enabled = !props.disabled;
   field.editable = !props.read_only && !props.disabled;
   field.selectable = !props.disabled;
@@ -212,7 +221,14 @@ void apply_text_input_props(NvPlatformView *view, const TextInputProps &props, b
 #else
   if ([view isKindOfClass:[UITextField class]]) {
     UITextField *field = (UITextField *)view;
-    field.placeholder = placeholder_str;
+    if (props.placeholder_color_rgba.has_value() && placeholder_str != nil) {
+      field.attributedPlaceholder = [[NSAttributedString alloc]
+          initWithString:placeholder_str
+              attributes:@{NSForegroundColorAttributeName: nv::apple::color_from_rgba(*props.placeholder_color_rgba)}];
+    } else {
+      field.attributedPlaceholder = nil;
+      field.placeholder = placeholder_str;
+    }
     field.secureTextEntry = props.secure_text_entry ? YES : NO;
     field.enabled = !props.disabled;
     apply_text_input_hints(field, hints);

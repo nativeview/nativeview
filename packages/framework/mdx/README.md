@@ -8,7 +8,7 @@
 
 Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-mdx) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/mdx)
+[Docs](https://nativeview.org/docs/modules/mdx) · [API Reference](https://docs.rs/nativeview-mdx) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/mdx)
 
 Pure-Rust Markdown & declarative `.mdx` compiler, syntax highlighter, `_meta.toml` navigation
 builder, compile-time validator, and compact binary full-text [`SearchIndex`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=SearchIndex).

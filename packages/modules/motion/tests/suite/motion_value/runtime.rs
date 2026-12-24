@@ -219,7 +219,7 @@ fn view_bindings_animate_without_rerendering_or_committing() {
     let node = surface.store().children(NodeId::ROOT)[0];
     let x = captured.get().expect("value");
     let bound: Vec<MotionChannel> = values.with_arena_ref(|a| a.bindings_of(node).iter().map(|b| b.channel).collect());
-    assert_eq!(bound, [MotionChannel::TranslateX, MotionChannel::ScaleX, MotionChannel::ScaleY, MotionChannel::Background]);
+    assert_eq!(bound, [MotionChannel::Background, MotionChannel::TranslateX, MotionChannel::ScaleX, MotionChannel::ScaleY]);
 
     x.animate(with_spring(1.0, SpringSpec::snappy()));
     while values.tick(1.0 / 120.0) {}

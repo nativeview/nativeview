@@ -5,8 +5,9 @@ use nativeview_backend_web::WebBackend;
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId, Rgba, RowPatch};
 use nativeview_tables::filter::{Filter, FilterList, FilterListRes};
-use nativeview_tables::tables::{register_core_tables, Interaction, StateRules, Visual};
-use nativeview_tables::{InteractionState, StateStyleRule};
+use nativeview_tables::rules::{StyleRule, StyleRules};
+use nativeview_tables::tables::{register_core_tables, Responsive, Visual};
+use nativeview_tables::InteractionState;
 
 fn ssr_css(setup: impl FnOnce(&mut nativeview_store::Transaction<'_>) -> NodeId) -> String {
     register_core_tables();
@@ -29,9 +30,9 @@ fn hover_filter(tx: &mut nativeview_store::Transaction<'_>, node: NodeId, list: 
             _ => ResourceId::NONE,
         };
         patch.set_res_id(Visual::FILTER, id);
-        scope.tx().edit::<Interaction>(node).state_rules(Some(&StateRules(
-            vec![StateStyleRule { state: InteractionState::HOVER, patch }].into(),
-        )));
+        scope.tx().edit::<Responsive>(node).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::state(InteractionState::HOVER, patch),
+        ])));
     });
 }
 

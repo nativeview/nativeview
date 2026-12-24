@@ -2,6 +2,7 @@ package io.github.nativeview.modules.slider.compose
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,9 +67,17 @@ data class NvSliderSnapshot(
     val label: String = "",
     val hasTint: Boolean = false,
     val tintRgba: Int = 0,
+    val style: Int = NvSliderTables.Values.SliderStyle.DEFAULT,
+    val hasNeutralValue: Boolean = false,
+    val neutralValue: Float = 0f,
+    val tickCount: Int = 0,
+    val snapToTicks: Boolean = false,
     val hasExplicitOpacity: Boolean = false,
     val hasVisualChildren: Boolean = false,
-) : NvComponentSnapshot
+    val colorScheme: Int = NvTables.Values.ColorSchemeHint.AUTO,
+) : NvComponentSnapshot {
+    val isFluid: Boolean get() = style == NvSliderTables.Values.SliderStyle.FLUID
+}
 
 private class SliderDragState(var lastEmitted: Float) {
     var hasPendingDrag: Boolean = false
@@ -77,7 +86,17 @@ private class SliderDragState(var lastEmitted: Float) {
 /** Most stop ticks a track still shows; more steps keep snapping without the dots. */
 private const val MAX_VISIBLE_TICKS = 10
 
-private fun computeComposeSteps(lo: Float, hi: Float, step: Float): Int {
+private fun computeComposeSteps(
+    lo: Float,
+    hi: Float,
+    step: Float,
+    tickCount: Int,
+    snapToTicks: Boolean,
+): Int {
+    if (snapToTicks && tickCount >= 2) {
+        val capped = minOf(tickCount, NvSliderPolicy.SLIDER_MAX_RENDERED_TICKS)
+        return (capped - 2).coerceAtLeast(0)
+    }
     if (!step.isFinite() || step <= 0f || hi <= lo) return 0
     val span = hi.toDouble() - lo.toDouble()
     val rawDivs = span / step.toDouble()
@@ -118,8 +137,11 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
             nodeIndex,
             scene.findTable(NvTables.Layout.KEY),
         )
+        val tables = SceneSemantics.Tables()
+        tables.bind(scene)
+        val colorScheme = SceneSemantics.effectiveColorScheme(scene, tables, nodeIndex)
         var hasExplicitOpacity = false
-        val visual = scene.findTable(NvTables.Visual.KEY)
+        val visual = tables.visual
         if (visual != null) {
             val vr = scene.rowOf(visual, nodeIndex)
             if (vr >= 0) {
@@ -137,8 +159,14 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
             label = model.label(),
             hasTint = model.hasTint(),
             tintRgba = model.tintRgba(),
+            style = model.style(),
+            hasNeutralValue = model.hasNeutralValue(),
+            neutralValue = model.neutralValue(),
+            tickCount = model.tickCount(),
+            snapToTicks = model.snapToTicks(),
             hasExplicitOpacity = hasExplicitOpacity,
             hasVisualChildren = hasVisual,
+            colorScheme = colorScheme,
         )
     }
 
@@ -159,8 +187,16 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
         val hi = SliderModel.normalizeMax(snap.min, snap.max)
         val hasRange = hi > lo
         val range = if (hasRange) lo..hi else 0f..1f
-        val quantized = if (hasRange) SliderModel.quantize(snap.value, lo, hi, snap.step) else 0f
-        val steps = if (hasRange) computeComposeSteps(lo, hi, snap.step) else 0
+        val quantized = if (hasRange) {
+            SliderModel.quantizeTicks(snap.value, lo, hi, snap.step, snap.tickCount, snap.snapToTicks)
+        } else {
+            0f
+        }
+        val steps = if (hasRange) {
+            computeComposeSteps(lo, hi, snap.step, snap.tickCount, snap.snapToTicks)
+        } else {
+            0
+        }
         val tickColor = if (steps in 1..MAX_VISIBLE_TICKS) Color.Unspecified else Color.Transparent
         val alphaMod = if (!snap.hasExplicitOpacity && effectiveDisabled) {
             modifier.alpha(SliderModel.DISABLED_OPACITY)
@@ -187,16 +223,22 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
             dragState.lastEmitted = quantized
         }
 
+        val isDark = when (snap.colorScheme) {
+            NvTables.Values.ColorSchemeHint.DARK -> true
+            NvTables.Values.ColorSchemeHint.LIGHT -> false
+            else -> isSystemInDarkTheme()
+        }
         val activeColor = Color(Rgba.toArgb(SliderModel.activeFillRgba(snap.hasTint, snap.tintRgba)))
         val inactiveColor = if ((node.box.background ushr 24) != 0) {
             Color(Rgba.toArgb(node.box.background))
+        } else if (snap.isFluid && isDark) {
+            Color(0x38FFFFFF)
         } else {
             Color(Rgba.toArgb(NvSliderPolicy.SLIDER_TRACK_RGBA.toInt()))
         }
 
-        val containerMod = alphaMod
-            .nvControlBox(node.box, fill = false)
-            .clipToBounds()
+        val baseContainerMod = alphaMod.nvControlBox(node.box, fill = false)
+        val containerMod = (if (snap.isFluid) baseContainerMod else baseContainerMod.clipToBounds())
             .semantics(mergeDescendants = true) {
                 progressBarRangeInfo = ProgressBarRangeInfo(quantized, range, steps)
                 if (effectiveDisabled || !hasRange) disabled()
@@ -205,7 +247,14 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
                 }
                 if (interactive && hasRange) {
                     setProgress { target ->
-                        val q = SliderModel.quantize(target, lo, hi, snap.step)
+                        val q = SliderModel.quantizeTicks(
+                            target,
+                            lo,
+                            hi,
+                            snap.step,
+                            snap.tickCount,
+                            snap.snapToTicks,
+                        )
                         dragState.lastEmitted = q
                         dragState.hasPendingDrag = false
                         controller.sendTableEvent(
@@ -224,6 +273,27 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
                     }
                 }
             }
+
+        val isRtl = node.layoutDirection == NvRuntimeAbi.LAYOUT_DIR_RTL
+
+        if (snap.isFluid) {
+            FluidSliderContent(
+                nodeId = node.id,
+                snap = snap,
+                lo = lo,
+                hi = hi,
+                hasRange = hasRange,
+                quantized = quantized,
+                interactive = interactive,
+                isRtl = isRtl,
+                activeColor = activeColor,
+                inactiveColor = inactiveColor,
+                isDark = isDark,
+                containerMod = containerMod,
+                controller = controller,
+            )
+            return
+        }
 
         // For vertical sliders, place `.layout` BEFORE `.graphicsLayer` and chain `.fillMaxWidth()`
         // after `.graphicsLayer` so the graphicsLayer coordinator owns landscape (height × width)
@@ -255,7 +325,6 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
         }
         sliderMod = sliderMod.clearAndSetSemantics {}
 
-        val isRtl = node.layoutDirection == NvRuntimeAbi.LAYOUT_DIR_RTL
         val effectiveDir = if (snap.vertical) {
             LayoutDirection.Ltr
         } else if (isRtl) {
@@ -270,7 +339,14 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
                     value = quantized,
                     onValueChange = { raw ->
                         if (interactive && hasRange) {
-                            val q = SliderModel.quantize(raw, lo, hi, snap.step)
+                            val q = SliderModel.quantizeTicks(
+                                raw,
+                                lo,
+                                hi,
+                                snap.step,
+                                snap.tickCount,
+                                snap.snapToTicks,
+                            )
                             dragState.lastEmitted = q
                             dragState.hasPendingDrag = true
                             controller.sendTableEvent(

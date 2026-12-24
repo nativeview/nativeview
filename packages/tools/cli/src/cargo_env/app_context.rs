@@ -1,6 +1,6 @@
 //! `AppContext` & `NvSdkRoot` resolution for `nv build` / `nv run` / `nv dev`.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::env;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -83,11 +83,21 @@ pub struct AppContext {
     pub has_lockfile: bool,
     /// Transitive `[package.metadata.nativeview].host_module` names required by this app.
     pub host_modules: Vec<String>,
+    /// Transitive `[package.metadata.nativeview.permissions]` of the modules this app links,
+    /// one entry per key with the union of the declared platforms.
+    pub module_permissions: Vec<crate::manifest::ModulePermission>,
     /// Transitive non-dev path-dependency crate directories watched during `nv dev`.
     pub path_deps: Vec<PathBuf>,
 }
 
 impl AppContext {
+    /// Loads the app's `nativeview.toml` (or defaults) with the permissions its linked modules
+    /// declare, so an app linking e.g. `nativeview-camera` always ships `NSCameraUsageDescription`.
+    pub fn load_manifest(&self) -> Result<crate::manifest::NvManifest, String> {
+        crate::manifest::NvManifest::load_for_app(&self.manifest_dir, &self.module_permissions)
+            .map_err(|e| e.to_string())
+    }
+
     /// Ensures declarative manifest capabilities (such as `[app.splash]`) are included in
     /// `self.host_modules` (deduplicated and sorted), even when the app crate does not depend
     /// directly on the corresponding Rust capability crate.
@@ -178,34 +188,52 @@ fn find_sdk_ancestor(start: &Path) -> Option<PathBuf> {
     start.ancestors().find(|d| is_nv_sdk_root(d)).map(Path::to_path_buf)
 }
 
-/// Walks the resolved Cargo dependency graph from `root_pkg_id` and collects all unique sorted
-/// `[package.metadata.nativeview] host_module` tokens across reachable packages.
-pub fn collect_host_modules(meta: &CargoMetadata, root_pkg_id: &str) -> Vec<String> {
+/// Packages reachable from `root_pkg_id` (inclusive) through the resolved normal-dependency graph.
+fn reachable_packages<'a>(meta: &'a CargoMetadata, root_pkg_id: &'a str) -> Vec<&'a CargoPackageInfo> {
     let by_id: HashMap<&str, &CargoPackageInfo> =
         meta.packages.iter().map(|p| (p.id.as_str(), p)).collect();
-    let mut visited = HashSet::new();
-    let mut queue = VecDeque::new();
-    let mut modules = BTreeSet::new();
-
-    if visited.insert(root_pkg_id) {
-        queue.push_back(root_pkg_id);
-    }
+    let mut visited = HashSet::from([root_pkg_id]);
+    let mut queue = VecDeque::from([root_pkg_id]);
+    let mut reached = Vec::new();
     while let Some(id) = queue.pop_front() {
-        if let Some(pkg) = by_id.get(id)
-            && let Some(m) = pkg.host_module.as_deref()
-        {
-            let normalized: String = m.chars().map(|c| c.to_ascii_lowercase()).collect();
-            modules.insert(normalized);
-        }
-        if let Some(deps) = meta.resolve_deps.get(id) {
-            for dep in deps {
-                if visited.insert(dep.as_str()) {
-                    queue.push_back(dep.as_str());
-                }
+        reached.extend(by_id.get(id).copied());
+        for dep in meta.resolve_deps.get(id).into_iter().flatten() {
+            if visited.insert(dep.as_str()) {
+                queue.push_back(dep.as_str());
             }
         }
     }
+    reached
+}
+
+/// Unique sorted `[package.metadata.nativeview] host_module` tokens (lowercased) across packages
+/// reachable from `root_pkg_id`.
+pub fn collect_host_modules(meta: &CargoMetadata, root_pkg_id: &str) -> Vec<String> {
+    let modules: BTreeSet<String> = reachable_packages(meta, root_pkg_id)
+        .into_iter()
+        .filter_map(|pkg| pkg.host_module.as_deref())
+        .map(str::to_ascii_lowercase)
+        .collect();
     modules.into_iter().collect()
+}
+
+/// `[package.metadata.nativeview.permissions]` across packages reachable from `root_pkg_id`:
+/// one entry per key (sorted) with the union of the platforms every module declared for it.
+pub fn collect_module_permissions(
+    meta: &CargoMetadata,
+    root_pkg_id: &str,
+) -> Vec<crate::manifest::ModulePermission> {
+    let mut by_key: BTreeMap<&str, crate::manifest::PermissionPlatforms> = BTreeMap::new();
+    for perm in reachable_packages(meta, root_pkg_id).into_iter().flat_map(|pkg| &pkg.permissions) {
+        by_key
+            .entry(&perm.key)
+            .and_modify(|p| *p = p.union(perm.platforms))
+            .or_insert(perm.platforms);
+    }
+    by_key
+        .into_iter()
+        .map(|(key, platforms)| crate::manifest::ModulePermission { key: key.to_owned(), platforms })
+        .collect()
 }
 
 /// Resolves `NvSdkRoot` via precedence:
@@ -462,6 +490,7 @@ pub fn resolve_app_and_optional_sdk_with_features(
         None => meta.target_directory.clone(),
     };
     let host_modules = collect_host_modules(&meta, &pkg.id);
+    let module_permissions = collect_module_permissions(&meta, &pkg.id);
     let path_deps = collect_transitive_path_deps(&meta, &manifest_dir);
     let has_lockfile = had_lockfile;
 
@@ -479,6 +508,7 @@ pub fn resolve_app_and_optional_sdk_with_features(
         has_wasm_guest_feature: pkg.has_feature("wasm-guest"),
         has_lockfile,
         host_modules,
+        module_permissions,
         path_deps,
     };
     Ok((ctx, sdk_root))

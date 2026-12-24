@@ -35,6 +35,28 @@ struct WebViewTraits : nv::qt::QtSessionViewContainer {
 
 }  // namespace
 
+NvWebView::NvWebView(QWidget* container, std::shared_ptr<QtWebViewRegistry> registry)
+    : registry_(registry ? std::move(registry) : shared_registry()), container_(container) {}
+
+NvWebView::~NvWebView() { detach(); }
+
+bool NvWebView::attach(uint32_t session_id, bool scrollable) noexcept {
+  if (session_id != session_id_) detach();
+  if (session_id == 0 || !container_) return false;
+  if (attach_session_widget(registry_, session_id, container_, scrollable)) {
+    session_id_ = session_id;
+    return true;
+  }
+  return false;
+}
+
+void NvWebView::detach() noexcept {
+  if (session_id_ != 0 && container_) {
+    detach_session_widget(registry_, session_id_, container_);
+  }
+  session_id_ = 0;
+}
+
 std::unique_ptr<nv::qt::QtWidgetNativeViewComponent> make_webview_component(
     std::shared_ptr<QtWebViewRegistry> registry) {
   return std::make_unique<nv::qt::QtSessionViewComponent<WebViewTraits>>(std::move(registry));

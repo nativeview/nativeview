@@ -587,8 +587,7 @@ int main() {
           CHECK(nv_macos_fast_launch_planned_rect(hDis).valid == 0u);
           nv_macos_fast_launch_destroy(hDis);
 
-          ::setenv("NV_DISABLE_SKYLIGHT_LAUNCH", "1", 1);
-          ::setenv("NV_DISABLE_APPKIT_SWIZZLE", "1", 1);
+          ::setenv("NV_ALLOW_PRIVATE_APIS", "0", 1);
           const double scale = nv_macos_fast_launch_primary_scale();
           const uint32_t pxW = static_cast<uint32_t>(std::lround(400.0 * scale));
           const uint32_t pxH = static_cast<uint32_t>(std::lround(300.0 * scale));
@@ -665,8 +664,7 @@ int main() {
           nv_macos_fast_launch_prepare_window(hDir, (__bridge void *)w2);
           CHECK(w2.animationBehavior == NSWindowAnimationBehaviorDefault);
           nv_macos_fast_launch_destroy(hDir);
-          ::unsetenv("NV_DISABLE_SKYLIGHT_LAUNCH");
-          ::unsetenv("NV_DISABLE_APPKIT_SWIZZLE");
+          ::unsetenv("NV_ALLOW_PRIVATE_APIS");
         }
       }
 

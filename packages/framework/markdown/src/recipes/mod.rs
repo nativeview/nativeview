@@ -45,7 +45,7 @@ recipe! {
             list: "flex flex-col w-full gap-2 pl-6 pr-1",
             list_item: "flex flex-row w-full items-start gap-2.5",
             list_marker: "font-semibold",
-            inline_code: "px-1 py-[1px] rounded-sm bg-subtle border border-border",
+            inline_code: "px-[4px] py-[1.5px] rounded-[4px] bg-subtle border-0",
             link: "rounded-[3px] underline",
             thematic_break: "w-full my-1.5",
             image: "max-w-full rounded-lg border border-border",
@@ -86,14 +86,14 @@ recipe! {
             line_number,
         },
         base: {
-            root: "relative flex flex-col w-full min-w-0 overflow-hidden rounded-[10px] border border-border bg-sunken",
+            root: "relative flex flex-col w-full min-w-0 overflow-hidden rounded-lg border border-border bg-sunken",
             header: "flex flex-row w-full items-center justify-between px-3 py-2 bg-surface",
             title: "font-semibold text-foreground",
             lang_badge: "px-1.5 py-[2px] rounded-sm bg-subtle border border-border",
-            copy_button: "px-[9px] py-1 rounded-md border bg-subtle border-border cursor-pointer hover:bg-accent active:bg-accent/80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            copy_button: "w-7 h-7 flex flex-row items-center justify-center rounded-[6px] border bg-surface border-border cursor-pointer hover:bg-accent active:bg-accent/80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             copy_label: "font-semibold text-muted-foreground",
-            body: "flex flex-col w-full min-w-0 py-2.5",
-            line: "flex flex-row w-full items-center px-2.5 py-[2px] gap-2",
+            body: "flex flex-col w-full min-w-0 p-4",
+            line: "flex flex-row w-full items-center px-0 py-0 gap-3",
             line_marker: "w-[2px] h-4 shrink-0 rounded-[1px] bg-transparent",
             line_number: "shrink-0 text-right text-muted-foreground",
         },
@@ -130,11 +130,11 @@ recipe! {
             body,
         },
         base: {
-            root: "flex flex-row w-full gap-3 p-3.5 rounded-[10px] border",
+            root: "flex flex-row w-full gap-3 p-3.5 rounded-lg border",
             accent: "w-[3px] shrink-0 rounded-[2px]",
             header: "flex flex-row items-center gap-2",
             icon_badge: "px-1.5 py-[1px] rounded-sm border",
-            title: "font-bold",
+            title: "font-semibold",
             body: "flex flex-col flex-1 min-w-0 gap-2",
         },
         variants: {
@@ -177,6 +177,7 @@ recipe! {
     }
 }
 
+#[cfg(feature = "compile")]
 recipe! {
     /// Multi-part slot recipe for [`crate::MarkdownInput`].
     pub struct MarkdownInputRecipe {
@@ -228,6 +229,7 @@ pub type CodeBlockSlots = CodeBlockRecipeSlots;
 /// Concise alias for [`CalloutRecipeSlots`] used on `CalloutView` `slots:`.
 pub type CalloutSlots = CalloutRecipeSlots;
 /// Concise alias for [`MarkdownInputRecipeSlots`] used on `MarkdownInput` `slots:`.
+#[cfg(feature = "compile")]
 pub type MarkdownInputSlots = MarkdownInputRecipeSlots;
 
 /// Shared resolver function type for one Markdown component's multi-part slot recipe.
@@ -279,6 +281,7 @@ pub struct MarkdownRecipeTheme {
     /// Resolver for [`CalloutRecipe`] slots.
     pub callout: MarkdownRecipeResolver<CalloutRecipeProps, CalloutRecipeSlots>,
     /// Resolver for [`MarkdownInputRecipe`] slots.
+    #[cfg(feature = "compile")]
     pub input: MarkdownRecipeResolver<MarkdownInputRecipeProps, MarkdownInputRecipeSlots>,
 }
 
@@ -293,6 +296,7 @@ static DEFAULT_MARKDOWN_RECIPE_THEME: LazyLock<MarkdownRecipeTheme> =
         prose: Arc::new(|props| MarkdownProseRecipe.resolve_slots(props)),
         code_block: Arc::new(|props| CodeBlockRecipe.resolve_slots(props)),
         callout: Arc::new(|props| CalloutRecipe.resolve_slots(props)),
+        #[cfg(feature = "compile")]
         input: Arc::new(|props| MarkdownInputRecipe.resolve_slots(props)),
     });
 
@@ -316,6 +320,10 @@ impl_markdown_recipe_theme_builders! {
     prose => (with_prose_recipe, extend_prose, MarkdownProseRecipeProps, MarkdownProseRecipeSlots, "prose"),
     code_block => (with_code_block_recipe, extend_code_block, CodeBlockRecipeProps, CodeBlockRecipeSlots, "code block"),
     callout => (with_callout_recipe, extend_callout, CalloutRecipeProps, CalloutRecipeSlots, "callout"),
+}
+
+#[cfg(feature = "compile")]
+impl_markdown_recipe_theme_builders! {
     input => (with_input_recipe, extend_input, MarkdownInputRecipeProps, MarkdownInputRecipeSlots, "MarkdownInput"),
 }
 

@@ -4,7 +4,7 @@ import { SecureStoreClient, type SecureStoreProvider } from '../../js/index.ts';
 function runQuickstart(): Uint8Array | null {
   // #region quickstart
   const store = new SecureStoreClient();
-  store.set('com.example.myapp', 'api-token', new TextEncoder().encode('sk_demo'));
+  store.set('com.example.myapp', 'api-token', 'sk_demo');
   const secret = store.get('com.example.myapp', 'api-token');
   store.delete('com.example.myapp', 'api-token');
   // #endregion quickstart

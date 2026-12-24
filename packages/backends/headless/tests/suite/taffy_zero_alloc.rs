@@ -76,7 +76,7 @@ fn taffy_store_layout_and_headless_commit_zero_steady_state_allocs() {
     // 1. Steady-state paint/composite frames through `sync_changes` + `compute_layout` across 50
     //    frames: 0 allocs. Honest scope: this measures the engine's self-gated *skip* (every frame
     //    asserts `compute_layout` returned `false`), not a forced pass over a fully cached tree;
-    //    such a pass is not reachable through the public API and, with fixed boxes, Taffy 0.16
+    //    such a pass is not reachable through the public API and, with fixed boxes, Taffy 0.17
     //    would re-run its allocating root positioning pass (docs/UPSTREAM.md).
     let (_, allocs_skipped) = count_allocs(|| {
         for i in 0..50u32 {

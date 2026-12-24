@@ -42,6 +42,34 @@ enum class EmissionMode : uint8_t {
   Stream = NV_EMISSION_MODE_STREAM,
 };
 
+enum class ParticlePreset : uint8_t {
+  Confetti = 0,
+  Sparkles = 1,
+  CelebrationBurst = 2,
+  CoinBurst = 3,
+};
+
+[[nodiscard]] inline std::array<host::Rgba, NV_PARTICLES_MAX_PALETTE_COLORS> palette_from_policy(
+    const uint64_t (&raw)[NV_PARTICLES_MAX_PALETTE_COLORS]) noexcept {
+  std::array<host::Rgba, NV_PARTICLES_MAX_PALETTE_COLORS> out{};
+  for (size_t i = 0; i < NV_PARTICLES_MAX_PALETTE_COLORS; ++i) {
+    out[i] = host::Rgba{static_cast<uint32_t>(raw[i])};
+  }
+  return out;
+}
+
+[[nodiscard]] inline std::array<host::Rgba, NV_PARTICLES_MAX_PALETTE_COLORS> confetti_palette() noexcept {
+  return palette_from_policy(NV_PARTICLES_CONFETTI_PALETTE_RGBA);
+}
+
+[[nodiscard]] inline std::array<host::Rgba, NV_PARTICLES_MAX_PALETTE_COLORS> sparkle_palette() noexcept {
+  return palette_from_policy(NV_PARTICLES_SPARKLE_PALETTE_RGBA);
+}
+
+[[nodiscard]] inline std::array<host::Rgba, NV_PARTICLES_MAX_PALETTE_COLORS> coin_palette() noexcept {
+  return palette_from_policy(NV_PARTICLES_COIN_PALETTE_RGBA);
+}
+
 struct ParticleConfig {
   ParticleShape shape = ParticleShape::Confetti;
   EmitterShape emitter_shape = EmitterShape::Point;
@@ -61,14 +89,106 @@ struct ParticleConfig {
   float origin_x = 0.5f;
   float origin_y = 0.5f;
   uint8_t palette_len = static_cast<uint8_t>(NV_PARTICLES_MAX_PALETTE_COLORS);
-  std::array<host::Rgba, NV_PARTICLES_MAX_PALETTE_COLORS> palette = {
-      pack_rgba(244, 63, 94, 255),
-      pack_rgba(251, 191, 36, 255),
-      pack_rgba(16, 185, 129, 255),
-      pack_rgba(56, 189, 248, 255),
-      pack_rgba(168, 85, 247, 255),
-      pack_rgba(249, 115, 22, 255),
-  };
+  std::array<host::Rgba, NV_PARTICLES_MAX_PALETTE_COLORS> palette = confetti_palette();
+
+  [[nodiscard]] static ParticleConfig confetti(uint32_t burst_seq = 0u) noexcept {
+    ParticleConfig c{};
+    c.shape = ParticleShape::Confetti;
+    c.emitter_shape = EmitterShape::Line;
+    c.mode = EmissionMode::Burst;
+    c.burst_seq = burst_seq;
+    c.count = 72u;
+    c.birth_rate = 28.0f;
+    c.lifetime_s = 1.7f;
+    c.velocity = 380.0f;
+    c.spread_rad = 72.0f * (kPi / 180.0f);
+    c.direction_rad = -90.0f * (kPi / 180.0f);
+    c.gravity = 460.0f;
+    c.drag = 1.35f;
+    c.spin_speed_rad = 300.0f * (kPi / 180.0f);
+    c.scale = 1.05f;
+    c.origin_x = 0.5f;
+    c.origin_y = 0.72f;
+    c.palette = confetti_palette();
+    return c;
+  }
+
+  [[nodiscard]] static ParticleConfig sparkles(uint32_t burst_seq = 0u) noexcept {
+    ParticleConfig c{};
+    c.shape = ParticleShape::Sparkle;
+    c.emitter_shape = EmitterShape::Circle;
+    c.mode = EmissionMode::Burst;
+    c.burst_seq = burst_seq;
+    c.count = 48u;
+    c.birth_rate = 20.0f;
+    c.lifetime_s = 1.25f;
+    c.velocity = 110.0f;
+    c.spread_rad = 360.0f * (kPi / 180.0f);
+    c.direction_rad = -90.0f * (kPi / 180.0f);
+    c.gravity = -25.0f;
+    c.drag = 1.8f;
+    c.spin_speed_rad = 140.0f * (kPi / 180.0f);
+    c.scale = 1.15f;
+    c.origin_x = 0.5f;
+    c.origin_y = 0.5f;
+    c.palette = sparkle_palette();
+    return c;
+  }
+
+  [[nodiscard]] static ParticleConfig celebration_burst(uint32_t burst_seq = 0u) noexcept {
+    ParticleConfig c{};
+    c.shape = ParticleShape::Star;
+    c.emitter_shape = EmitterShape::Point;
+    c.mode = EmissionMode::Burst;
+    c.burst_seq = burst_seq;
+    c.count = 96u;
+    c.birth_rate = 36.0f;
+    c.lifetime_s = 1.6f;
+    c.velocity = 340.0f;
+    c.spread_rad = 360.0f * (kPi / 180.0f);
+    c.direction_rad = -90.0f * (kPi / 180.0f);
+    c.gravity = 300.0f;
+    c.drag = 1.1f;
+    c.spin_speed_rad = 260.0f * (kPi / 180.0f);
+    c.scale = 1.1f;
+    c.origin_x = 0.5f;
+    c.origin_y = 0.48f;
+    c.palette = confetti_palette();
+    return c;
+  }
+
+  [[nodiscard]] static ParticleConfig coin_burst(uint32_t burst_seq = 0u) noexcept {
+    ParticleConfig c{};
+    c.shape = ParticleShape::Circle;
+    c.emitter_shape = EmitterShape::Point;
+    c.mode = EmissionMode::Burst;
+    c.burst_seq = burst_seq;
+    c.count = 40u;
+    c.birth_rate = 18.0f;
+    c.lifetime_s = 1.45f;
+    c.velocity = 420.0f;
+    c.spread_rad = 56.0f * (kPi / 180.0f);
+    c.direction_rad = -90.0f * (kPi / 180.0f);
+    c.gravity = 680.0f;
+    c.drag = 0.65f;
+    c.spin_speed_rad = 220.0f * (kPi / 180.0f);
+    c.scale = 1.15f;
+    c.origin_x = 0.5f;
+    c.origin_y = 0.75f;
+    c.palette = coin_palette();
+    return c;
+  }
+
+  [[nodiscard]] static ParticleConfig from_preset(ParticlePreset preset,
+                                                  uint32_t burst_seq = 0u) noexcept {
+    switch (preset) {
+      case ParticlePreset::Confetti: return confetti(burst_seq);
+      case ParticlePreset::Sparkles: return sparkles(burst_seq);
+      case ParticlePreset::CelebrationBurst: return celebration_burst(burst_seq);
+      case ParticlePreset::CoinBurst: return coin_burst(burst_seq);
+    }
+    return confetti(burst_seq);
+  }
 
   [[nodiscard]] bool reduced_motion() const noexcept {
     return (flags & static_cast<uint8_t>(NV_PARTICLES_FLAG_REDUCED_MOTION)) != 0u;

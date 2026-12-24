@@ -6,6 +6,115 @@ order: 1
 
 # Getting Started & Authoring
 
+## Using from Other Languages
+
+`nativeview-svg` ships standalone `NvSvg` UI components and the Direct-FFI `SvgClient` (`parseMarkup`, `parseMarkupBytes`, `inspectPicture`, `validatePicture`) across SwiftUI, Jetpack Compose, Android Views, Flutter, C++20 (GTK4, Qt 6, Windows Direct2D), and Web (`@nativeview/svg`), alongside thin scene adapters for embedded Native View surfaces. For programmatic icon-pack resolution from foreign languages, use `IconsClient` from `nativeview-icons`.
+
+<LangTabs>
+
+```rust title="Rust (NodeStore attachment)"
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_svg::{Svg, SvgPicture};
+
+fn attach_check_icon(store: &mut NodeStore, node: NodeId) {
+    let picture = SvgPicture::from_stroked_paths(24.0, 24.0, 2.0, &["M5 13l4 4L19 7"]);
+    let mut tx = store.tx();
+    tx.edit::<Svg>(node).picture(Some(picture));
+}
+```
+
+```swift title="SwiftUI (standalone NvSvg + SvgClient)"
+import NativeViewSvgApple
+import NativeViewSvgDirect
+import SwiftUI
+
+struct CheckIcon: View {
+    let svgMarkup: String
+
+    var body: some View {
+        NvSvg(markup: svgMarkup, fit: .contain, tint: .green)
+            .frame(width: 24, height: 24)
+    }
+}
+// Precompiled bytes: NvSvg(pictureData: data, fit: .contain, tint: .green)
+// Scene adapter: NvSvgPaintComponent() (included in NvStandardComponents.makeRegistry()).
+```
+
+```kotlin title="Kotlin (Jetpack Compose & Android Views)"
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import io.github.nativeview.modules.svg.compose.NvSvg
+
+@Composable
+fun CheckIcon(svgMarkup: String) {
+    NvSvg(
+        markup = svgMarkup,
+        tint = Color(0xFF22C55E),
+        contentDescription = "Verified",
+        modifier = Modifier.size(24.dp),
+    )
+}
+// Android Views: NvSvgView(context) with setMarkup(...) or setPictureBytes(...).
+// Scene adapters: NvSvgComposeComponent() / NvSvgAndroidComponent().
+```
+
+```dart title="Dart / Flutter (standalone NvSvg)"
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
+
+Widget buildCheckIcon(String svgMarkup) => NvSvg.markup(
+  markup: svgMarkup,
+  fit: BoxFit.contain,
+  tint: const Color(0xFF22C55E),
+  width: 24,
+  height: 24,
+  semanticsLabel: 'Verified',
+);
+// Precompiled bytes: NvSvg(pictureBytes: bytes, fit: BoxFit.contain)
+// Scene adapter: NvSvgTablePainter().
+```
+
+```cpp title="C++20 (standalone SvgWidget / SvgView)"
+#include <nv/svg/gtk/svg_widget.hpp>
+// Qt 6:    #include <nv/svg/qt/svg_widget.hpp>      (nv::svg_qt::SvgWidget)
+// Windows: #include <nv/svg/windows/svg_view.hpp>   (nv::svg_windows::SvgView)
+// Shared:  #include <nv/svg/player.hpp>             (nv::svg_cxx::SvgPicturePlayer)
+
+void bind_icon(nv::svg_gtk::SvgWidget& widget, std::span<const uint8_t> picture_bytes) {
+  widget.set_picture(picture_bytes);
+  widget.set_tint(0xFF5EC522u);
+}
+// Scene adapters: nv::svg_{gtk,qt,windows}::make_svg_paint_component().
+```
+
+```typescript title="TypeScript (@nativeview/svg Web Custom Element & React)"
+import * as React from 'react';
+import { createNvSvg, loadSvgWasm, setDefaultSvgClient } from '@nativeview/svg';
+
+// Optional runtime XML compilation via Direct-FFI SvgClient:
+// const { client } = await loadSvgWasm(wasmBytes);
+// setDefaultSvgClient(client);
+
+export const NvSvg = createNvSvg(React);
+
+// Light-DOM HTML:
+// <nv-svg fit="contain" tint="#22c55e"></nv-svg>
+export function CheckIcon({ picture }: { picture: Uint8Array }) {
+  return React.createElement(NvSvg, {
+    picture,
+    fit: 'contain',
+    tint: '#22c55e',
+    ariaLabel: 'Verified',
+  });
+}
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
 ## 1. Add the Dependency
 
 Add `nativeview-svg` to your app crate's `Cargo.toml`. By default, `nativeview-svg` has no XML parser and no backend dependencies:
@@ -152,74 +261,6 @@ pub fn StatusIcon(picture: SvgPicture, is_active: LocalSignal<bool>) -> impl Vie
 }
 ```
 
+</LangOnly>
+
 For tinting rules, `viewBox` sizing, gradients, clips, and filter layers, continue to [Coloring, Sizing & Effects](/modules/svg/styling-and-effects).
-
-## Using from Other Languages
-
-`nativeview-svg` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.svg` with the standard host packs (or individual paint leaves), or export a `#[nv_hybrid_view]` wrapper via `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`. For programmatic icon-pack resolution from foreign languages, use `IconsClient` from `nativeview-icons`.
-
-<LangTabs>
-
-```rust title="Rust (NodeStore attachment)"
-use nativeview_store::{NodeId, NodeStore};
-use nativeview_svg::{Svg, SvgPicture};
-
-fn attach_check_icon(store: &mut NodeStore, node: NodeId) {
-    let picture = SvgPicture::from_stroked_paths(24.0, 24.0, 2.0, &["M5 13l4 4L19 7"]);
-    let mut tx = store.tx();
-    tx.edit::<Svg>(node).picture(Some(picture));
-}
-```
-
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewSvgSwiftUI and call registry.register(NvSvgPaintComponent()).
-// NativeViewSvgApple also exports standalone SwiftUI NvSvgPathView.
-
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-svg-compose / nativeview-svg-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.svg.compose.NvSvgComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.svg.NvSvgAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_svg_flutter/nativeview_svg_flutter.dart
-// provides NvSvgTablePainter() (paint-only, no overlay required).
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/svg/gtk/paint_component.hpp>      // nv::svg_gtk::make_svg_paint_component()
-// #include <nv/svg/qt/paint_component.hpp>    // nv::svg_qt::make_svg_paint_component()
-// #include <nv/svg/windows/paint_component.hpp> // nv::svg_windows::make_svg_paint_component()
-
-void register_svg(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::svg_gtk::make_svg_paint_component());
-}
-```
-
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-svg` has no standalone TS wrapper package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
-// Web renders inline `<svg>` via `nativeview-svg-web`. For icon-pack lookups, use `IconsClient`.
-export {};
-```
-
-</LangTabs>

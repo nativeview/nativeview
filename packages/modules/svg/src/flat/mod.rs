@@ -25,7 +25,8 @@ use crate::desc::{
     PAINT_STROKE, PAINT_STROKE_CURRENT_COLOR, PAINT_STROKE_GRADIENT, SVG_PICTURE_CODEC_DESC,
 };
 use crate::emit::{
-    format_hash_prefix, view_box_transform, write_ops_svg_children_into, write_view_box_into,
+    format_hash_prefix, view_box_transform, write_ops_svg_body_into, write_ops_svg_children_into,
+    write_ops_svg_defs_inner_into, write_view_box_into,
 };
 use crate::picture::SvgPicture;
 use crate::shape::{FillRule, Paint, StrokeCap, StrokeJoin, SvgItem, VectorPathCmd, VectorShape};
@@ -167,6 +168,24 @@ impl<'a> SvgPictureView<'a> {
         out: &mut String,
     ) {
         write_ops_svg_children_into(self, Some(tint), id_prefix, out);
+    }
+
+    /// Writes only the inner `<defs>` definitions (without `<defs>` / `</defs>` tags) using
+    /// caller-supplied `id_prefix`, for hosts that hoist and deduplicate definitions into a single
+    /// document-level `<defs>` block.
+    pub fn write_svg_defs_with_prefix_into(self, id_prefix: &str, out: &mut String) {
+        write_ops_svg_defs_inner_into(self, id_prefix, out);
+    }
+
+    /// Writes only the SVG body elements (excluding `<defs>`) using caller-supplied `id_prefix`
+    /// and resolved `tint`, paired with [`Self::write_svg_defs_with_prefix_into`].
+    pub fn write_svg_body_with_prefix_into(
+        self,
+        tint: Option<ColorRgba>,
+        id_prefix: &str,
+        out: &mut String,
+    ) {
+        write_ops_svg_body_into(self, Some(tint), id_prefix, out);
     }
 
     /// Writes inline SVG child elements preserving `Paint::CurrentColor` as

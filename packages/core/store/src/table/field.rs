@@ -419,6 +419,13 @@ impl<T: NvTable, V: ScalarField> Prop<T, V> {
         m
     }
 
+    /// Returns the inherited explicit-bit index (`0..32`) for `#[nv_table(inherited)]` tables,
+    /// or `u8::MAX` on non-inherited tables.
+    #[inline(always)]
+    pub const fn explicit_bit(self) -> u8 {
+        self.explicit_bit
+    }
+
     /// Reads and decodes this property's value from raw table row words `row`.
     #[inline(always)]
     pub fn get(self, row: &[Word]) -> V {
@@ -429,6 +436,22 @@ impl<T: NvTable, V: ScalarField> Prop<T, V> {
             self.mask,
             self.val_word as usize,
         )
+    }
+
+    /// Encodes and writes `value` directly into a table [`RowWriter`], marking the inherited
+    /// explicit bit on word 0 when `T` is `#[nv_table(inherited)]`.
+    #[inline(always)]
+    pub fn write(self, writer: &mut RowWriter<'_>, value: V) {
+        value.write_row(
+            writer,
+            self.word as usize,
+            self.shift as u32,
+            self.mask,
+            self.val_word as usize,
+        );
+        if self.explicit_bit != u8::MAX {
+            writer.set_explicit_bit(self.explicit_bit as u32, self.field_effects);
+        }
     }
 }
 

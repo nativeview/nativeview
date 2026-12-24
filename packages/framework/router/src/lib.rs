@@ -220,3 +220,10 @@ pub mod prelude {
         WebHistoryError,
     };
 }
+
+#[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct IndexMdx;
+}

@@ -12,7 +12,7 @@ use crate::gpu::skia_primitives::{draw_bitmap_text_skia, TextDrawParams};
 use crate::gpu::text_blob::{
     build_transient_text_blob_with_family, BaseTypefaceEntry, TypefaceResolveCtx,
 };
-use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
+use crate::text::{CosmicTextEngine, ShapedRuns, TextAlign};
 use crate::text_cache::TextLayoutParams;
 
 /// Text styling parameters for [`PluginCanvas::measure_text`] and [`PluginCanvas::draw_text`].
@@ -44,7 +44,7 @@ pub(crate) struct PluginTextCtx<'a> {
     pub(crate) font_mgr: &'a FontMgr,
     pub(crate) text_engine: &'a CosmicTextEngine,
     pub(crate) base_typefaces: &'a mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
-    pub(crate) shaped_scratch: &'a mut SkiaShapedRuns,
+    pub(crate) shaped_scratch: &'a mut ShapedRuns,
     pub(crate) typeface_hits: &'a mut u64,
     pub(crate) typeface_misses: &'a mut u64,
 }
@@ -187,8 +187,8 @@ impl<'a> PluginCanvas<'a> {
         if let Some(d) = self.text_driver { d.draw_text(self.canvas, text, x, y, s); return; }
         let eng = CosmicTextEngine::shared();
         thread_local! {
-            static FB: RefCell<(FontMgr, SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>, SkiaShapedRuns)> =
-                RefCell::new((FontMgr::new(), SlabLru::with_initial_capacity_and_hasher(32, 4 * 1024 * 1024, 8, FastBuildHasher), SkiaShapedRuns::default()));
+            static FB: RefCell<(FontMgr, SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>, ShapedRuns)> =
+                RefCell::new((FontMgr::new(), SlabLru::with_initial_capacity_and_hasher(32, 4 * 1024 * 1024, 8, FastBuildHasher), ShapedRuns::default()));
         }
         FB.with(|cell| {
             let mut g = cell.borrow_mut();
@@ -240,7 +240,7 @@ impl<'a> StyledTextDraw<'a> {
 pub(crate) fn draw_shaped_or_bitmap(
     canvas: &Canvas,
     ctx: &mut TypefaceResolveCtx<'_>,
-    sc: &mut SkiaShapedRuns,
+    sc: &mut ShapedRuns,
     draw: &StyledTextDraw<'_>,
 ) {
     let s = draw.style;

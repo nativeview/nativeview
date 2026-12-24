@@ -15,7 +15,7 @@ use nativeview_system_env::{
 };
 use nativeview_tables::tables::{FlexWrap, Overflow, OverflowWrap, ScrollAxes};
 use nativeview_ui::{
-    AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
+    Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
     CardVariant, ThemeConfig, ThemeMode, ThemeProvider, use_theme,
 };
 use nativeview_view::{AriaProps, ScrollProps, Show, View, component, table_effect, view};
@@ -94,7 +94,7 @@ pub fn CameraDemoApp() -> impl View {
         };
         ThemeConfig {
             mode: theme_mode.get(),
-            ..ThemeConfig::new(AppBrand::Default)
+            ..ThemeConfig::new(Skin::Precision)
         }
         .resolve(os_appearance)
     };

@@ -43,6 +43,7 @@ TextPaint TextPaint::from(const host::TextStyle& s) {
   p.overflow_wrap = s.overflow_wrap;
   p.text_align = s.text_align;
   p.text_decoration = s.text_decoration;
+  p.text_decoration_style = s.text_decoration_style;
   return p;
 }
 
@@ -63,6 +64,7 @@ TextPaint TextPaint::from(const NvTextParagraphView& para, const NvTextRun& run)
   t.overflow_wrap = para.overflow_wrap;
   t.text_align = para.text_align;
   t.text_decoration = run.text_decoration;
+  t.text_decoration_style = run.text_decoration_style;
   TextPaint out = from(t);
   out.font_variations = host::run_variations(para, run);
   out.font_features = host::run_features(para, run);
@@ -463,6 +465,14 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   };
   reread_box_shape(v.clip_path_res, node.visual.clip_path, v.clip_path_bytes);
   reread_box_shape(v.border_shape_res, node.visual.border_shape, v.border_shape_bytes);
+  if (tree->reread(v, v.mask_image_res, node.visual.mask_image)) {
+    v.mask_image_res = node.visual.mask_image;
+    v.mask_image_bytes.clear();
+    if (node.visual.mask_image != 0u) {
+      const auto raw = tree->resource(node.visual.mask_image, host::kMaskImageKind);
+      v.mask_image_bytes.assign(raw.begin(), raw.end());
+    }
+  }
   if (tree->reread(v, v.background_fill_res, node.visual.background_fill)) {
     v.background_fill_res = node.visual.background_fill;
     v.background_wide_color.reset();
@@ -477,11 +487,23 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
       }
     }
   }
+  if (tree->reread(v, v.box_borders_res, node.visual.box_borders)) {
+    v.box_borders_res = node.visual.box_borders;
+    v.box_borders = node.visual.box_borders != 0u
+                        ? host::decode_box_borders(tree->resource(node.visual.box_borders, host::kBoxBordersKind))
+                        : std::nullopt;
+  }
+  const bool is_rtl = tree->scene_ != nullptr && host::effective_is_rtl(tree->scene_->reader(), tree->tables_.layout, node.index);
+  v.resolved_borders = host::resolve_box_borders(
+      node.visual.border_width, node.visual.border_color, node.visual.border_style,
+      v.box_borders ? &*v.box_borders : nullptr, is_rtl);
   const float outline_reach =
-      (node.visual.outline_width > 0.0f && (node.visual.outline_color >> 24u) != 0u)
+      (node.visual.outline_style != NV_BORDER_STYLE_NONE && node.visual.outline_width > 0.0f &&
+       (node.visual.outline_color >> 24u) != 0u)
           ? std::max(0.0f, node.visual.outline_offset + node.visual.outline_width)
           : 0.0f;
-  v.shadow_reach = std::max(shadow_reach(v.shadows), outline_reach) + v.filter_outset;
+  const float ring_reach = v.resolved_borders.ring.outset_extent();
+  v.shadow_reach = std::max({shadow_reach(v.shadows), outline_reach, ring_reach}) + v.filter_outset;
   v.visual = node.visual;
   if (v.background_solid_override.has_value()) v.visual.background = *v.background_solid_override;
   std::vector<host::FontSetting> prev_fv = std::move(v.text_style.font_variations);
@@ -506,9 +528,13 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     v.text_runs.reserve(pv.run_count);
     for (uint32_t i = 0u; i < pv.run_count; ++i) {
       const NvTextRun& r = pv.runs[i];
+      const std::string_view run_fam =
+          r.font_family != 0u
+              ? host::decode_text_res(tree->resource(r.font_family, host::kTextResKind)).value_or(std::string_view{})
+              : host::run_font_family_view(pv, r);
       v.text_runs.push_back(WinTextRun{r.text_off, r.text_len, r.color, r.background, r.font_size, r.letter_spacing,
-                                       r.font_weight, r.font_style, r.text_decoration, r.run_flags,
-                                       std::string(host::run_font_family_view(pv, r)),
+                                       r.font_weight, r.font_style, r.text_decoration, r.text_decoration_style, r.run_flags,
+                                       std::string(run_fam),
                                        settings(r.font_variations, false), settings(r.font_features, true),
                                        r.baseline_shift});
     }

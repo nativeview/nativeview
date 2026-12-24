@@ -101,6 +101,7 @@ pub mod terminal;
 pub mod text;
 pub mod units;
 
+pub use nativeview_compositor::AppTickHooksCompositorHook;
 pub use cell::{
     Cell, CellAttrs, CellBuffer, CellDiffIter, CellFlags, CellGrid, CellUpdate, GlyphRef,
     GraphemeArena, UriTable, INLINE_GLYPH_MAX_BYTES,
@@ -114,7 +115,8 @@ pub use flush::{
     AnsiFlusher, CursorShape, HardwareCursor, Osc94Indicator, ProgramResume, ProgramStatus,
     ProgramStatusKind, ProgramStatusState, ScreenMode, TerminalChrome,
 };
-pub use nativeview_compositor::CompositorTableSystem;
+use nativeview_compositor::RetainedTableRegistry;
+pub use nativeview_compositor::{CompositorTableSystem, RetainedEditHost};
 pub use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
 };
@@ -246,7 +248,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         store: &NodeStore,
         f: impl FnOnce(
             &mut CompositorScene,
-            &SceneSyncEnv<'_, L, CompositorFrameHookList, TuiTableRegistry>,
+            &SceneSyncEnv<'_, L, CompositorFrameHookList, RetainedTableRegistry<Arc<dyn TuiTableSystem>>>,
         ) -> R,
     ) -> R {
         let env = SceneSyncEnv {
@@ -254,7 +256,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             layout_scene: &self.layout_scene,
             focused_node: self.focused_node,
             frame_hooks: &self.frame_hooks,
-            plugins: &self.table_registry,
+            plugins: &*self.table_registry,
             plugin_epochs: &self.plugin_epochs,
             base_plugin_epoch: self.base_plugin_epoch,
         };
@@ -618,18 +620,29 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.layout_scene.hit_test(store, x, y)
     }
 
-    /// Scrolls `scroll_id` by `(dx, dy)` logical points, syncs the compositor scroll offset, and
-    /// repaints the cell grid when the offset moved.
+    /// Scrolls `scroll_id` by `(dx, dy)` logical points, reconciles open top-layer overlays,
+    /// syncs the compositor scroll offset, and repaints the cell grid when the offset moved.
     pub fn scroll_by(&mut self, store: &NodeStore, scroll_id: NodeId, dx: f32, dy: f32) -> bool {
         let (clamped_x, clamped_y, changed) =
             self.layout_scene.apply_scroll_delta(store, scroll_id, dx, dy);
         if !changed {
             return false;
         }
+        if !self.layout_scene.open_overlays().is_empty() {
+            let hooks = &self.frame_hooks;
+            self.layout_scene
+                .reconcile_overlays_with_transform(store, |id, base| {
+                    hooks.resolve_transform(id, base)
+                });
+        }
         self.with_compositor(store, |compositor, env| {
             let _ = compositor.update_scroll(env, scroll_id, clamped_x, clamped_y);
         });
-        self.paint_with_store(store);
+        if self.auto_paint {
+            self.paint_with_store(store);
+        } else {
+            self.curr_painted = false;
+        }
         true
     }
 }

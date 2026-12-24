@@ -1,9 +1,10 @@
-//! API symbol links shared by inline prose code, Rust code blocks, and signatures: a link to the
-//! symbol's `/docs/api/...` page wrapped in a non-occluding side-anchored `nativeview_ui::HoverCard`
-//! quick-help card (kind badge, qualified path, monospace signature, summary, quiet API link).
+//! API symbol links shared by inline prose code, code blocks across all SDK languages, and
+//! signatures: a link to the symbol's `/docs/api/...` page wrapped in a non-occluding
+//! side-anchored `nativeview_ui::HoverCard` quick-help card (kind badge, qualified path,
+//! monospace signature, summary, quiet API link).
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiItemKind, ApiMemberKind, ResolvedApiLink};
+use nativeview_mdx::{ApiItemKind, ApiLanguage, ApiMemberKind, ResolvedApiLink};
 use nativeview_reactive::{CopyProp, Signal, StoredValue, create_effect, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
@@ -19,7 +20,7 @@ use nativeview_view::{AnyView, AriaProps, Node, Prop, Text};
 use crate::api_view::{ApiKindBadge, ApiSignatureView};
 use crate::render::{focusable_mod, html_data_attrs_with};
 use crate::route::DocsRoute;
-use crate::state::{DocsAppState, DocsState, navigate_to_target};
+use crate::state::{DocsAppState, DocsLanguage, DocsState, navigate_to_target};
 
 /// Side-anchored quick-help positioning: prefers the right edge of the hovered token and flips
 /// left on desktop so code lines directly below stay unobstructed (on narrow viewports the runtime
@@ -34,6 +35,7 @@ pub(crate) fn quick_help_position_options() -> PositionOptions {
 /// A resolved API symbol: what its link targets and its quick-doc card shows.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ApiSymbol {
+    pub language: ApiLanguage,
     pub kind: ApiItemKind,
     /// Badge text of a member target (`method`, `field`, `variant`, …).
     pub member_label: Option<&'static str>,
@@ -55,6 +57,7 @@ impl ApiSymbol {
             None => base,
         };
         Self {
+            language: link.item.language,
             kind: link.item.kind,
             member_label: link.member.map(|m| match m.kind {
                 ApiMemberKind::Field => "field",
@@ -96,6 +99,7 @@ pub(crate) fn api_symbol_link(
 ) -> AnyView {
     let route = symbol.target.clone();
     let anchor = symbol.anchor.clone();
+    let symbol_lang = symbol.language;
     let open = quick_doc.then(|| Signal::new(false));
 
     if let Some(open_sig) = open {
@@ -137,6 +141,10 @@ pub(crate) fn api_symbol_link(
         .on_press(move |_| {
             if let Some(open_sig) = open {
                 let _ = open_sig.try_set(false);
+            }
+            let target_lang = DocsLanguage::from_api(symbol_lang);
+            if state.language() != target_lang {
+                state.set_language(target_lang);
             }
             navigate_to_target(state, Some(route.clone()), anchor.clone());
         })
@@ -193,7 +201,7 @@ pub(crate) fn api_inline_code_link(
 }
 
 fn chip_font_size(paragraph: u32) -> f32 {
-    paragraph.saturating_sub(1).max(11) as f32
+    (paragraph as f32 * 0.9).max(11.0)
 }
 
 /// Link style of a symbol; shared with plain (std, crate, repository file) code links.
@@ -209,7 +217,7 @@ pub(crate) fn symbol_style(theme: &Theme, style: SymbolStyle) -> TypedStyle {
                 .font_size(chip_font_size(font_size.get()))
                 .font_family(theme.typography.code.family.css())
                 .color(theme.text.primary)
-                .padding_xy(4.0, 1.0)
+                .padding_xy(4.0, 1.5)
                 .radius(4.0)
                 .bg(theme.surface.sunken)
                 .text_decoration(TextDecoration::UNDERLINE)
@@ -231,6 +239,7 @@ pub(crate) fn symbol_style(theme: &Theme, style: SymbolStyle) -> TypedStyle {
 /// summary paragraph, hairline divider, and quiet `Open full API →` link.
 fn quick_doc_card(state: DocsState, symbol: ApiSymbol, open_sig: Signal<bool>) -> AnyView {
     let ApiSymbol {
+        language,
         kind,
         member_label,
         display_path,
@@ -250,8 +259,8 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol, open_sig: Signal<bool>) -
                 .flex_wrap(FlexWrap::Wrap)
                 .gap(6.0),
         )
-        .child(ApiKindBadge::new(kind).label(member_label))
-        .child(qualified_path(&display_path));
+        .child(ApiKindBadge::new(kind).label(member_label).language(language))
+        .child(qualified_path(&display_path, language.path_sep()));
 
     let summary = (!summary.is_empty()).then(|| {
         Text(summary).style(move || {
@@ -297,6 +306,10 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol, open_sig: Signal<bool>) -
                         })
                         .on_press(move |_| {
                             let _ = open_sig.try_set(false);
+                            let target_lang = DocsLanguage::from_api(language);
+                            if state.language() != target_lang {
+                                state.set_language(target_lang);
+                            }
                             navigate_to_target(state, Some(target.clone()), anchor.clone());
                         })
                         .child(Text("Open full API →").style(move || {
@@ -323,6 +336,7 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol, open_sig: Signal<bool>) -
             .child(header)
             .child(
                 ApiSignatureView::new(signature)
+                    .language(language)
                     .compact(true)
                     .quick_doc(false),
             )
@@ -331,14 +345,14 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol, open_sig: Signal<bool>) -
     )
 }
 
-/// Qualified path (`nativeview_camera::DirectCameraClient::take_photo`) wrapping only between
-/// segments: each `seg::` is an inline-block (a soft wrap opportunity on both sides), so copying
-/// the path yields exactly the Rust path.
-fn qualified_path(path: &str) -> Node {
+/// Qualified path (`nativeview_camera::DirectCameraClient::take_photo` or
+/// `ClipboardClient.readText`) wrapping only between segments: each `seg<sep>` is an
+/// inline-block (a soft wrap opportunity on both sides), so copying yields the exact path.
+fn qualified_path(path: &str, sep: &str) -> Node {
     let mut segments: Vec<String> = Vec::new();
     let mut rest = path;
-    while let Some((head, tail)) = rest.split_once("::") {
-        segments.push(format!("{head}::"));
+    while let Some((head, tail)) = rest.split_once(sep) {
+        segments.push(format!("{head}{sep}"));
         rest = tail;
     }
     segments.push(rest.to_owned());
@@ -376,7 +390,7 @@ mod tests {
     use nativeview_style::{S_BORDER_COLOR, S_BORDER_WIDTH};
     use nativeview_tables::interaction::InteractionState;
     use nativeview_tables::tables::{TextDecoration, Typography, Visual};
-    use nativeview_ui::{AppBrand, Placement, Polarity, Theme};
+    use nativeview_ui::{Placement, Polarity, Skin, TenantBrand, Theme};
 
     use super::{
         SymbolStyle, inline_code_chip_label_style, quick_help_position_options, symbol_style,
@@ -404,7 +418,7 @@ mod tests {
             Polarity::HighContrastLight,
             Polarity::HighContrastDark,
         ] {
-            let theme = Theme::preset(polarity, AppBrand::Docs);
+            let theme = Theme::preset(polarity, Skin::Precision).with_tenant(TenantBrand::DOCS);
             let chip = symbol_style(&theme, SymbolStyle::Chip(CopyProp::from_static(15)));
 
             // Quiet neutral fill with zero border at rest (never a loud accent pill box).
@@ -431,9 +445,9 @@ mod tests {
 
             // Hover applies a gentle accent tint + link color without adding a border.
             let hover = chip
-                .state_rules()
+                .style_rules()
                 .iter()
-                .find(|r| r.state == InteractionState::HOVER)
+                .find(|r| r.predicate == nativeview_tables::rules::RulePredicate::state(InteractionState::HOVER))
                 .expect("chip hover rule");
             assert_eq!(
                 hover.patch.patch.get_prop(Visual::BACKGROUND).map(ColorRgba::from),
@@ -456,9 +470,9 @@ mod tests {
             assert_eq!(label.style().text_color, theme.text.primary);
             assert_eq!(label.text_decoration, Some(TextDecoration::UNDERLINE));
             let group_hover = label
-                .state_rules()
+                .style_rules()
                 .iter()
-                .find(|r| r.state == InteractionState::GROUP_HOVER)
+                .find(|r| r.predicate == nativeview_tables::rules::RulePredicate::state(InteractionState::GROUP_HOVER))
                 .expect("label group_hover rule");
             assert_eq!(
                 group_hover.patch.patch.get_prop(Typography::COLOR).map(ColorRgba::from),

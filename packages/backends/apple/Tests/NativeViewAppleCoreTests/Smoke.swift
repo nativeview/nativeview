@@ -126,4 +126,32 @@ final class NvAppleCoreSmokeTests: XCTestCase {
             }
         }
     }
+
+    func testDockedSheetSpiProbeAndDynamicSubclass() {
+        #if os(iOS) && !NV_PRIVATE_APIS_STRIPPED
+        XCTAssertTrue(
+            nv_apple_docked_sheet_spi_available(),
+            "_UISheetAnimationController SPI probe must succeed on iOS Simulator"
+        )
+        let exp = expectation(description: "animationEnded hook invoked on dynamic subclass")
+        let animator = nv_apple_make_docked_sheet_animator(
+            CGRect(x: 20, y: 760, width: 350, height: 52),
+            true,
+            {},
+            { _ in },
+            { completed in
+                XCTAssertTrue(completed)
+                exp.fulfill()
+            }
+        )
+        XCTAssertNotNil(animator, "dynamic _UISheetAnimationController subclass must instantiate")
+        animator?.animationEnded?(true)
+        wait(for: [exp], timeout: 2.0)
+        #else
+        XCTAssertFalse(
+            nv_apple_docked_sheet_spi_available(),
+            "macOS / non-iOS / public-only builds must report docked sheet SPI unavailable"
+        )
+        #endif
+    }
 }

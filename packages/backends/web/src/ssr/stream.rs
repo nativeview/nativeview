@@ -63,7 +63,7 @@ impl SsrStyleTracker {
     pub fn contains(&self, class_name: &str) -> bool {
         self.sheet.knows_structural(class_name)
             || self.sheet.media_seen.contains(class_name)
-            || self.sheet.state_seen.contains(class_name)
+            || self.sheet.layered_seen.contains(class_name)
     }
 
     /// Number of known rules (sent or seeded).
@@ -276,6 +276,7 @@ impl WebBackend {
                 rule_hashes,
                 html,
                 root_hash,
+                discovered_islands: Vec::new(),
             },
             style_tracker,
             pending_slots: state.pending_slots,

@@ -35,9 +35,10 @@ pub use interaction::{
 };
 pub use layout::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
-    FlexDirection, FlexWrap, GridItem, GridItemMut, GridItemRef, GridLayout, GridLayoutMut,
-    GridLayoutRef, GridLine, JustifyContent, LAYOUT_WORDS, Layout, LayoutMut, LayoutRef, Position,
-    ScrollSnapAlign, ScrollSnapStop, has_visual_children, is_node_rtl, resolve_node_rtl,
+    FlexDirection, FlexWrap, GridAutoFlow, GridItem, GridItemMut, GridItemRef, GridLayout,
+    GridLayoutMut, GridLayoutRef, GridLine, JustifyContent, LAYOUT_WORDS, Layout, LayoutMut,
+    LayoutRef, Position, ScrollSnapAlign, ScrollSnapStop, has_visual_children, is_node_rtl,
+    resolve_node_rtl,
 };
 pub use overlay::{
     Alignment, AnchorFallbackKind, AnchorFlags, AnchorPlacement, AnchorSizeMatch, Overlay,
@@ -45,11 +46,17 @@ pub use overlay::{
     ResolvedAnchorFallback, Side, TopLayerState, DEFAULT_OVERLAY_BACKDROP,
 };
 pub use resources::{
-    AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView, BoxShadows,
-    BoxShadowsIter, BoxShadowsView, ContainerRules, ContainerRulesIter, ContainerRulesView,
-    GradientStopsIter, GradientStopsView, GridTracks, GridTracksIter, GridTracksView,
-    ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules, StateRulesIter,
-    StateRulesView,
+    calc_field, AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView,
+    BOX_BORDERS_MAX_WORDS, BoxBorders, BoxBordersView, BoxShadows, BoxShadowsIter, BoxShadowsView,
+    CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcOpsIter, CalcTable, CalcTableIter,
+    CalcTableView, GradientStopsIter, GradientStopsView, GridRepeatView, GridSingleTracksIter,
+    GridTrackView, GridTracks, GridTracksIter, GridTracksView, GRID_TRACKS_FLAG_SUBGRID,
+    MAX_CALC_ENTRIES, MAX_CALC_PROGRAM_WORDS, MAX_CALC_STACK, MAX_REPEAT_TRACKS, MaskImage,
+    MaskImageKind, MaskImageRes, MaskImageView, MaskMode, NodeSelectors,
+    NodeSelectorsAttrIter, NodeSelectorsView, ResolvedBoxBorders, ResolvedRing,
+    ResolvedSideBorder, RuleSummaryMask, SEM_SLOT_BOTTOM, SEM_SLOT_LEFT, SEM_SLOT_RIGHT,
+    SEM_SLOT_RING, SEM_SLOT_RING_OFFSET, SEM_SLOT_TOP, StyleRule, StyleRuleView, StyleRules,
+    StyleRulesIter, StyleRulesView, ring_outset_extent,
 };
 pub use responsive::{Responsive, ResponsiveMut, ResponsiveRef};
 pub use scroll::{
@@ -65,16 +72,16 @@ pub use shared_transition::{
 pub use list_marker::{GeneratedText, ListStylePosition, ListStyleType, MarkerPart};
 pub use text::{
     FontStyle, OverflowWrap, TextAlign, TextContent, TextContentMut, TextContentRef,
-    TextDecoration, TextOverflow, TextTransform, Typography, TypographyMut, TypographyRef, UserSelect,
-    VerticalAlign, WhiteSpace, WordBreak, resolve_inherited_font, resolve_inherited_font_explicit,
-    resolve_inherited_font_or_override,
-    resolve_inherited_text_overflow,
+    TextDecoration, TextDecorationStyle, TextOverflow, TextTransform, Typography, TypographyMut,
+    TypographyRef, UserSelect, VerticalAlign, WhiteSpace, WordBreak, resolve_inherited_font,
+    resolve_inherited_font_explicit, resolve_inherited_font_or_override,
+    resolve_inherited_text_overflow, resolve_inherited_text_overflow_ids,
 };
 pub use visual::{
-    BackfaceVisibility, CornerCurve, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox,
-    Overflow, TRANSFORM_WORDS, Transform, TransformMut, TransformRef, TransformStyle,
-    TransformValue, Visibility, Visual, VisualMut, VisualRef, is_translucent_opacity,
-    outline_outset_extent,
+    BackfaceVisibility, BlendMode, BorderStyle, CornerCurve, CornerShapeKind, Isolation,
+    OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow, TRANSFORM_WORDS, Transform, TransformMut,
+    TransformRef, TransformStyle, TransformValue, Visibility, Visual, VisualMut, VisualRef,
+    is_translucent_opacity, outline_outset_extent,
 };
 
 pub use nativeview_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};

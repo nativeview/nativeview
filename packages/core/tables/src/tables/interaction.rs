@@ -1,14 +1,12 @@
 //! `Interaction` sparse table, pointer/touch policies, and re-exports of [`Accessibility`] and [`DebugId`].
 
-use nativeview_store::{word_flags, NvTable, Res, WordEnum};
+use nativeview_store::{word_flags, NvTable, WordEnum};
 
 pub use crate::interaction::CursorKind;
 pub use super::accessibility::{
     Accessibility, AccessibilityMut, AccessibilityRef, AriaAutoComplete, AriaCurrent, AriaHasPopup,
     AriaLive, AriaOrientation, AriaRole, AriaTriState, DebugId, DebugIdMut, DebugIdRef,
 };
-
-use super::resources::StateRules;
 
 /// Declarative synchronous pointer-capture policy honored on `pointerdown` without an async round-trip.
 #[repr(u8)]
@@ -86,15 +84,22 @@ impl TouchAction {
     name = "nv.interaction",
     storage = "sparse",
     flags = "publish",
-    events = nativeview_abi::InteractionEvent
+    events = nativeview_abi::InteractionEvent,
+    events_witness = crate::usage::mark_interaction_events
 )]
 pub struct Interaction {
     /// Pointer cursor shape displayed while hovering this node.
     #[effect(paint)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub cursor: CursorKind,
     /// Marks this node as a `group` ancestor for descendant `group-*` state rules (`.group`).
     #[effect(paint)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub is_group: bool,
+    /// Marks this node as a `peer` preceding sibling for sibling `peer-*` state rules (`.peer`).
+    #[effect(paint)]
+    #[witness(crate::usage::INTERACTION_CSS)]
+    pub is_peer: bool,
     /// Disables user interaction and marks the node disabled in semantics/state rules.
     #[effect(semantics, events, paint)]
     pub disabled: bool,
@@ -106,10 +111,12 @@ pub struct Interaction {
     pub tab_index: Option<i16>,
     /// Synchronous pointer-capture policy applied on pointer press.
     #[effect(semantics, events)]
+    #[witness(crate::usage::POINTER_EVENTS)]
     pub capture_mode: PointerCaptureMode,
     /// CSS `touch-action` ([`TouchAction`], `auto` by default).
     #[effect(semantics, events)]
     #[default(TouchAction::AUTO)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub touch_action: TouchAction,
     /// Requests initial keyboard focus when connected or entering an open modal dialog.
     #[effect(semantics, events)]
@@ -121,6 +128,7 @@ pub struct Interaction {
     pub keep_focus_on_press: bool,
     /// Explicit pointer hit-test participation (`None` = inherit from ancestor, defaulting to `Auto`).
     #[effect(semantics, events)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub pointer_events: Option<PointerEvents>,
     /// Captures printable/editing keyboard input (e.g. `TextInput`, `WebView`, canvas editors,
     /// terminal widgets) without requiring a core `TextInput` row.
@@ -136,21 +144,23 @@ pub struct Interaction {
     /// Receives fallback global `KeyDown` events when no focused ancestor handles them (e.g.
     /// global shortcut providers, command palettes, media key handlers) without a table-specific fallback.
     #[effect(semantics, events)]
+    #[witness(crate::usage::KEY_EVENTS)]
     pub global_key_target: bool,
-    /// Pseudo-state style overrides (`:hover`, `:active`, `:focus-visible`, `:disabled`, etc.).
-    #[effect(paint)]
-    pub state_rules: Res<StateRules>,
     /// Pointer hit-area outset past the top border edge in logical px ([`HitOutset`]).
     #[effect(semantics, events)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub hit_outset_top: u8,
     /// Pointer hit-area outset past the right border edge in logical px ([`HitOutset`]).
     #[effect(semantics, events)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub hit_outset_right: u8,
     /// Pointer hit-area outset past the bottom border edge in logical px ([`HitOutset`]).
     #[effect(semantics, events)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub hit_outset_bottom: u8,
     /// Pointer hit-area outset past the left border edge in logical px ([`HitOutset`]).
     #[effect(semantics, events)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub hit_outset_left: u8,
 }
 
@@ -188,22 +198,30 @@ impl HitOutset {
     /// The same outset on every side. Negative and non-finite values clamp to `0`, values above
     /// `255` to `255` (`u8` px per side).
     #[inline]
-    pub fn all(px: f32) -> Self {
+    pub const fn all(px: f32) -> Self {
         let v = Self::clamp_px(px);
         Self { top: v, right: v, bottom: v, left: v }
     }
 
     /// Horizontal (`left`/`right`) and vertical (`top`/`bottom`) outsets, clamped like [`Self::all`].
     #[inline]
-    pub fn xy(x: f32, y: f32) -> Self {
+    pub const fn xy(x: f32, y: f32) -> Self {
         let (x, y) = (Self::clamp_px(x), Self::clamp_px(y));
         Self { top: y, right: x, bottom: y, left: x }
     }
 
-    /// Clamps logical px into the stored `0..=255` range (`NaN` and negatives become `0`).
+    /// Clamps logical px into the stored `0..=255` range (`NaN`, infinities, and negatives become
+    /// `0`; fractional values round half-up).
     #[inline]
-    pub fn clamp_px(px: f32) -> u8 {
-        if px.is_nan() || px <= 0.0 { 0 } else { px.min(255.0).round() as u8 }
+    pub const fn clamp_px(px: f32) -> u8 {
+        if !px.is_finite() || px <= 0.0 {
+            0
+        } else if px >= 255.0 {
+            255
+        } else {
+            let fl = px as u8;
+            if px - (fl as f32) >= 0.5 { fl + 1 } else { fl }
+        }
     }
 
     /// Whether every side is `0`.
@@ -231,12 +249,14 @@ impl HitOutset {
 }
 
 const _: () = {
+    // `is_peer` (1 bit) packs into W0 (`paint`) alongside `cursor` and `is_group`;
     // `capture_mode` (1 bit), `touch_action` (4 bits), `autofocus` (1 bit),
     // `keep_focus_on_press` (1 bit), `pointer_events` (2 bits), `captures_text_keys` (1 bit),
     // `roving_focus_group` (1 bit), and `global_key_target` (1 bit) pack into the existing
     // `semantics|events` word alongside `focusable` (1 bit) and `tab_index` (17 bits) — 30/32
-    // bits, 0 extra words; the four `hit_outset_*` sides fill one more word (6 words total).
-    assert!(Interaction::DESC.defaults.len() == 6);
+    // bits, 0 extra words; the four `hit_outset_*` sides fill W4 (5 words total,
+    // `[INV:interaction-zero-word-growth]`).
+    assert!(Interaction::DESC.defaults.len() == 5);
 };
 
 /// Which control semantics a node's core [`Accessibility`] / [`Interaction`] rows already own, so a
@@ -285,8 +305,8 @@ mod tests {
     fn interaction_zero_word_capability_flags_round_trip() {
         assert_eq!(
             Interaction::DESC.defaults.len(),
-            6,
-            "Interaction must stay 6 words (0 extra words for capability flags)"
+            5,
+            "Interaction must stay 5 words ([INV:interaction-zero-word-growth])"
         );
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
@@ -325,5 +345,17 @@ mod tests {
         assert!(resolve_focus_visible(FocusModality::Programmatic, FocusModality::Keyboard, false));
         assert!(!resolve_focus_visible(FocusModality::Programmatic, FocusModality::Pointer, false));
         assert!(!resolve_focus_visible(FocusModality::Programmatic, FocusModality::Programmatic, false));
+    }
+
+    #[test]
+    fn hit_outset_clamp_px_handles_non_finite_half_up_and_bounds() {
+        assert_eq!(HitOutset::clamp_px(f32::NAN), 0);
+        assert_eq!(HitOutset::clamp_px(f32::NEG_INFINITY), 0);
+        assert_eq!(HitOutset::clamp_px(f32::INFINITY), 0);
+        assert_eq!(HitOutset::clamp_px(-4.0), 0);
+        assert_eq!(HitOutset::clamp_px(0.5_f32.next_down()), 0);
+        assert_eq!(HitOutset::clamp_px(0.5), 1);
+        assert_eq!(HitOutset::clamp_px(254.5), 255);
+        assert_eq!(HitOutset::clamp_px(300.0), 255);
     }
 }

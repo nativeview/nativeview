@@ -239,11 +239,11 @@ Verified mechanically via `cargo metadata --no-deps` and `[INV:publish-closure-c
 
 | Layer | Count | Crates (`nativeview-*`) |
 |---|---|---|
-| **Layer 0** | 6 | `nativeview-abi-macros`, `nativeview-hash`, `nativeview-i18n`, `nativeview-module-build`, `nativeview-physics`, `nativeview-timer` |
+| **Layer 0** | 5 | `nativeview-abi-macros`, `nativeview-hash`, `nativeview-i18n`, `nativeview-physics`, `nativeview-timer` |
 | **Layer 1** | 3 | `nativeview-codec`, `nativeview-hybrid-spec`, `nativeview-view-syntax` |
 | **Layer 2** | 6 | `nativeview-abi`, `nativeview-crdt`, `nativeview-graph-layout`, `nativeview-hybrid-macros`, `nativeview-rpc`, `nativeview-view-macros` |
 | **Layer 3** | 5 | `nativeview-codegen`, `nativeview-query`, `nativeview-server`, `nativeview-store`, `nativeview-wire-core` |
-| **Layer 4** | 13 | `nativeview-canvas`, `nativeview-charts`, `nativeview-gauge`, `nativeview-http-hyper`, `nativeview-http-wasip2`, `nativeview-http-web`, `nativeview-island`, `nativeview-media-fit`, `nativeview-resources`, `nativeview-sync`, `nativeview-tables`, `nativeview-text-input`, `nativeview-wire` |
+| **Layer 4** | 14 | `nativeview-canvas`, `nativeview-charts`, `nativeview-gauge`, `nativeview-http-hyper`, `nativeview-http-wasip2`, `nativeview-http-web`, `nativeview-island`, `nativeview-media-fit`, `nativeview-module-build`, `nativeview-resources`, `nativeview-sync`, `nativeview-tables`, `nativeview-text-input`, `nativeview-wire` |
 | **Layer 5** | 5 | `nativeview-engine`, `nativeview-mdx`, `nativeview-rpc-wire`, `nativeview-style`, `nativeview-sync-web` |
 | **Layer 6** | 6 | `nativeview-accessibility`, `nativeview-date-text`, `nativeview-hot-reload`, `nativeview-layout`, `nativeview-motion`, `nativeview-reactive` |
 | **Layer 7** | 17 | `nativeview-backend-headless`, `nativeview-button`, `nativeview-checkbox`, `nativeview-color-picker`, `nativeview-compositor`, `nativeview-date-picker`, `nativeview-image`, `nativeview-interop`, `nativeview-progress`, `nativeview-scroll-physics`, `nativeview-segmented-control`, `nativeview-select`, `nativeview-slider`, `nativeview-stepper`, `nativeview-svg`, `nativeview-time-picker`, `nativeview-toggle` |
@@ -667,8 +667,8 @@ flowchart LR
   cargo check -p nativeview --all-features
   # Prove upstream dioxus-core 0.7.10 compiles without [patch.crates-io]:
   scripts/check-upstream-dioxus.sh
-  # Full tarball verification (NO --no-verify) on all 7 Layer-0 crates:
-  for c in nativeview-abi-macros nativeview-hash nativeview-i18n nativeview-module-build nativeview-physics nativeview-timer; do
+  # Full tarball verification (NO --no-verify) on all Layer-0 crates:
+  for c in nativeview-abi-macros nativeview-hash nativeview-i18n nativeview-physics nativeview-timer; do
     cargo package --locked -p "$c"
   done
   cargo package --locked -p nativeview-cli --no-verify

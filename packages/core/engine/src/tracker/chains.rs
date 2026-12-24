@@ -1,9 +1,10 @@
 //! Hover / active / drag-over chain transitions of [`InteractionTracker`] and their dirty sets.
 
-use nativeview_abi::{NodeId, TimestampUs};
+use nativeview_abi::{NodeId, ScrubTarget, TimestampUs};
 use nativeview_tables::interaction::FocusModality;
 
 use super::pointers::{PointerKey, PointerOverflow, PointerSlot};
+use super::scrubber::{ScrubStep, TouchScrubber};
 use super::{InteractionTracker, MAX_CHAIN_DEPTH};
 
 /// What ending a pointer (up or cancel) released.
@@ -57,18 +58,7 @@ impl InteractionTracker {
     }
 
     fn diff_hover_enter_exit(&mut self) {
-        self.exited_scratch.clear();
-        for &id in &self.hovered_chain {
-            if !self.next_chain_scratch.contains(&id) {
-                self.exited_scratch.push(id);
-            }
-        }
-        self.entered_scratch.clear();
-        for &id in self.next_chain_scratch.iter().rev() {
-            if !self.hovered_chain.contains(&id) {
-                self.entered_scratch.push(id);
-            }
-        }
+        diff_chain(&self.hovered_chain, &self.next_chain_scratch, &mut self.exited_scratch, &mut self.entered_scratch);
     }
 
     /// Clears enter / exit / dirty for a transition that changed no pseudo-state.
@@ -273,8 +263,13 @@ impl InteractionTracker {
         self.snapshot_pointer_candidates();
         self.exited_scratch.clear();
         self.exited_scratch.extend_from_slice(&self.hovered_chain);
+        // A finger scrubbing a menu entered its target without hovering it.
+        if self.scrub.contact().is_some_and(|key| !key.kind.hovers()) && self.scrub.target().is_some() {
+            self.exited_scratch.extend(self.active_chain.iter().filter(|id| !self.hovered_chain.contains(id)));
+        }
         self.entered_scratch.clear();
         self.pointers.clear();
+        let _ = self.scrub.reset();
         self.hovered_chain.clear();
         self.active_chain.clear();
         self.active_key = None;
@@ -361,4 +356,76 @@ impl InteractionTracker {
         self.active_key = None;
         self.finalize_dirty()
     }
+
+    /// The press-drag-release scrub this tracker runs (drive it through [`Self::scrub_with`]).
+    #[inline]
+    pub fn scrub(&self) -> &TouchScrubber<ScrubTarget> {
+        &self.scrub
+    }
+
+    /// Feeds one sample of `key` to the scrub (`sample`: a [`TouchScrubber`] transition) and moves
+    /// `:active` onto the highlighted node's ancestor chain. `:hover` follows too for a pointer
+    /// that hovers; touch never sets it (`@media (hover: none)`), so touch feedback is `:active`
+    /// here exactly as on a press. [`Self::exited`] / [`Self::entered`] hold the boundary change.
+    /// Zero-alloc steady state.
+    pub fn scrub_with(
+        &mut self,
+        key: PointerKey,
+        sample: impl FnOnce(&mut TouchScrubber<ScrubTarget>) -> ScrubStep<ScrubTarget>,
+        parent_of: impl Fn(NodeId) -> Option<NodeId>,
+    ) -> ScrubStep<ScrubTarget> {
+        // A second contact ending the scrub clears the first one's states.
+        let key = self.scrub.contact().unwrap_or(key);
+        let step = sample(&mut self.scrub);
+        if step.left.is_none() && step.entered.is_none() {
+            let _ = self.no_transition();
+            return step;
+        }
+        self.last_input_modality = FocusModality::Pointer;
+        let node = match self.scrub.target() {
+            Some(&ScrubTarget::Node(node)) => Some(node),
+            _ => None,
+        };
+        self.build_chain(node, parent_of);
+        self.snapshot_pointer_candidates();
+        if key.kind.hovers() {
+            self.diff_hover_enter_exit();
+            core::mem::swap(&mut self.hovered_chain, &mut self.next_chain_scratch);
+            self.active_chain.clear();
+            self.active_chain.extend_from_slice(&self.hovered_chain);
+        } else {
+            diff_chain(&self.active_chain, &self.next_chain_scratch, &mut self.exited_scratch, &mut self.entered_scratch);
+            core::mem::swap(&mut self.active_chain, &mut self.next_chain_scratch);
+        }
+        self.active_blocked = false;
+        self.active_key = node.map(|_| key);
+        let _ = self.finalize_dirty();
+        step
+    }
+
+    /// Drops the scrub's highlighted node when `gone` (removed or disabled mid-drag), clearing
+    /// the states its chain carried. The contact may move on to another target.
+    pub(super) fn drop_scrub_node_if(&mut self, gone: impl FnOnce(NodeId) -> bool) -> bool {
+        let Some(key) = self.scrub.contact() else {
+            return false;
+        };
+        let step = self.scrub.drop_target_if(|t| matches!(*t, ScrubTarget::Node(n) if gone(n)));
+        if step.left.is_none() {
+            return false;
+        }
+        self.active_chain.clear();
+        self.active_key = None;
+        if key.kind.hovers() {
+            self.hovered_chain.clear();
+        }
+        true
+    }
+}
+
+/// `prev` → `next` leaf-to-root chains: what was exited (bottom-up) and entered (top-down).
+fn diff_chain(prev: &[NodeId], next: &[NodeId], exited: &mut Vec<NodeId>, entered: &mut Vec<NodeId>) {
+    exited.clear();
+    exited.extend(prev.iter().copied().filter(|id| !next.contains(id)));
+    entered.clear();
+    entered.extend(next.iter().rev().copied().filter(|id| !prev.contains(id)));
 }

@@ -204,7 +204,7 @@ fn write_channels(ov: &mut MotionOverride, mask: ChannelMask, v: &ChannelValues)
 }
 
 /// `base` with every channel `ov` overrides replaced by its override value.
-fn read_channels(ov: &MotionOverride, mut base: ChannelValues) -> ChannelValues {
+pub(super) fn read_channels(ov: &MotionOverride, mut base: ChannelValues) -> ChannelValues {
     let has = |ch| (ov.mask & override_flag(ch)) != 0;
     if has(Channel::Background) {
         base.background = ov.background;
@@ -268,6 +268,8 @@ pub(super) struct NodeMotionState {
     pub(super) scroll_h_scroller: Option<NodeId>,
     pub(super) scroll_spec_words: Vec<u32>,
     pub(super) scroll_active: ScrollDrivenValues,
+    #[cfg(feature = "compositor")]
+    pub(super) scroll_origin: (f32, f32),
     pub(super) keyframes: KeyframePlayer,
     pub(super) in_keyframe_list: bool,
     /// Presence exit in progress (`nv.res.presence` token).
@@ -278,6 +280,21 @@ pub(super) struct NodeMotionState {
     pub(super) presence_exit_keyframes: bool,
     /// [`crate::settle_exit`] already ran for `presence_exit`.
     pub(super) presence_exit_reported: bool,
+}
+
+/// Per-slot outcome of [`NodeMotionState::step`], feeding both `FrameTickHook` publish dirtiness
+/// and `CompositorFrameHook` composite/paint/rect dirty lists with zero extra state.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct StepReport {
+    pub(super) moved: bool,
+    #[cfg(feature = "compositor")]
+    pub(super) composite_moved: bool,
+    #[cfg(feature = "compositor")]
+    pub(super) paint_moved: bool,
+    #[cfg(feature = "compositor")]
+    pub(super) rect_moved: bool,
+    pub(super) rect_settled: bool,
+    pub(super) settled: SettledGroups,
 }
 
 impl NodeMotionState {
@@ -308,6 +325,8 @@ impl NodeMotionState {
             scroll_h_scroller: None,
             scroll_spec_words: Vec::new(),
             scroll_active: ScrollDrivenValues::default(),
+            #[cfg(feature = "compositor")]
+            scroll_origin: (0.5, 0.5),
             keyframes: KeyframePlayer::default(),
             in_keyframe_list: false,
             presence_exit: None,
@@ -427,12 +446,26 @@ impl NodeMotionState {
         }
     }
 
-    /// Steps every active channel; returns `(any_moved, settled_groups, rect_settled)`.
-    pub(super) fn step(&mut self, dt_s: f32, pref: MotionPreference) -> (bool, SettledGroups, bool) {
+    /// Steps every active channel; returns a [`StepReport`] covering paint/composite/rect movement
+    /// and settled groups.
+    pub(super) fn step(&mut self, dt_s: f32, pref: MotionPreference) -> StepReport {
         let s = self.channels.step(dt_s, pref);
         let (rect_moved, rect_finished) = self.rect.step(dt_s, pref);
+        #[cfg(feature = "compositor")]
+        let kf_before = self.keyframes.visible();
         let kf = self.keyframes.step(dt_s);
-        let mut any_moved = s.moved() || rect_moved || kf.moved;
+        #[cfg(feature = "compositor")]
+        let (composite_moved, paint_moved) = {
+            let mut c = s.composite_moved;
+            let mut p = s.paint_moved;
+            if kf.moved {
+                let kf_mask = kf_before.union(self.keyframes.visible());
+                c |= !kf_mask.and(ChannelMask::COMPOSITE).is_empty();
+                p |= !kf_mask.without(ChannelMask::COMPOSITE).is_empty();
+            }
+            (c, p)
+        };
+        let mut moved = s.moved() || rect_moved || kf.moved;
         let mut settled = s.settled;
         settled.merge(kf.ended.groups());
         let rect_settled = rect_finished && !self.rect.is_active();
@@ -449,10 +482,20 @@ impl NodeMotionState {
             settled.visual &= !held.visual;
             settled.text &= !held.text;
             settled.transform &= !held.transform;
-            any_moved = true;
+            moved = true;
         }
 
-        (any_moved, settled, rect_settled)
+        StepReport {
+            moved,
+            #[cfg(feature = "compositor")]
+            composite_moved,
+            #[cfg(feature = "compositor")]
+            paint_moved,
+            #[cfg(feature = "compositor")]
+            rect_moved,
+            rect_settled,
+            settled,
+        }
     }
 }
 

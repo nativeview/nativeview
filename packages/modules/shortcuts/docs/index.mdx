@@ -6,11 +6,13 @@ order: 0
 
 # Shortcuts (`nativeview-shortcuts`)
 
-`nativeview-shortcuts` provides declarative, priority-scoped keyboard shortcut registration, matching, and keycap hint formatting for Native View Engine applications. Use it when your app needs global commands (like <Kbd>⌘K</Kbd> / <Kbd>Ctrl+K</Kbd>), modal shortcut barriers (like <Kbd>Esc</Kbd> inside a dialog), or international keyboard support without leaking shortcuts into text inputs or IME composition sessions.
+`nativeview-shortcuts` provides declarative, priority-scoped keyboard shortcut registration, matching, and keycap hint formatting across Rust, Swift, Kotlin, Dart, C++, and TypeScript. Use it when your app needs global commands (like <Kbd>⌘K</Kbd> / <Kbd>Ctrl+K</Kbd>), modal shortcut barriers (like <Kbd>Esc</Kbd> inside a dialog), or international keyboard support without leaking shortcuts into text inputs or IME composition sessions.
 
 ## Quickstart
 
-Add `nativeview-shortcuts` to `Cargo.toml`, then register a scope and resolve a key event:
+Register a scope, bind a cross-platform primary shortcut, format platform keycap hints, and resolve a key-down event:
+
+<LangTabs>
 
 ```rust
 use nativeview_shortcuts::{
@@ -47,6 +49,23 @@ fn main() {
 }
 ```
 
+```swift file=../examples/swift/Sources/ShortcutsSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
 ## Capabilities
 
 - **Three trigger modes (`KeyTrigger`)**: match physical W3C `KeyboardEvent.code` positions (`PhysicalKeyCode`), layout-aware characters (`LogicalChar`), or named keys (`NamedShortcutKey`) with cross-browser alias normalization (`"Esc"` → `Escape`, `"Del"` → `Delete`, `" "` / `"Space"` / `"Spacebar"` → `Space`).
@@ -61,7 +80,7 @@ fn main() {
 
 ## Supported Platforms
 
-`nativeview-shortcuts` is a pure Rust core crate paired with an optional `SurfaceRuntime` interceptor (`feature = "runtime"`) and a Web backend plugin (`nativeview-shortcuts-web`). It has no separate Swift, Kotlin, C++, or Dart host bindings: native and desktop hosts forward `KeyDown` events into `SurfaceRuntime`, where `ShortcutsRuntimeInterceptor` and `ShortcutRegistry` evaluate rules identically on every target.
+`nativeview-shortcuts` evaluates shortcut rules identically from a single Rust core across Rust, Swift, Kotlin, Dart, C++, and TypeScript (see [Getting Started](/modules/shortcuts/getting-started) for per-language client setup), paired with an optional `SurfaceRuntime` interceptor (`feature = "runtime"`) and a Web backend plugin (`nativeview-shortcuts-web`).
 
 | Platform | `ModFlags::PRIMARY` | Keycap Format | `preventDefault()` / Host Wiring | Notes |
 | :--- | :--- | :--- | :--- | :--- |

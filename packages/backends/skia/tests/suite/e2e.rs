@@ -6,10 +6,11 @@
 use nativeview_abi::{ColorRgba, InteractionEvent, SurfaceId};
 use nativeview_backend_skia::{
     CursorKind, FocusModality, InteractionState, PixelBuffer, RowPatch, SkiaBackend,
-    StateStyleRule, StylePatchExt,
+    StylePatchExt,
 };
+use nativeview_tables::rules::{RuleSummaryMask, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Display, Interaction, Layout, StateRules, TextContent, Transform, Typography, Visual,
+    Display, Interaction, Layout, Responsive, TextContent, Transform, Typography, Visual,
 };
 use nativeview_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -26,7 +27,7 @@ fn skia_interaction_state_focus_and_frame0_roundtrip() {
     };
     backend.set_viewport(SurfaceId::ROOT, vp);
 
-    let rules = vec![StateStyleRule::new(
+    let rules = vec![StyleRule::state(
         InteractionState::HOVER,
         RowPatch::new()
             .bg(ColorRgba::rgb(59, 130, 246))
@@ -44,8 +45,8 @@ fn skia_interaction_state_focus_and_frame0_roundtrip() {
     tx.edit::<Visual>(btn).background(Rgba::rgb(15, 23, 42));
     tx.edit::<Interaction>(btn)
         .listen(InteractionEvent::Press)
-        .cursor(CursorKind::Pointer)
-        .state_rules(Some(&StateRules(rules.into())));
+        .cursor(CursorKind::Pointer);
+    tx.edit::<Responsive>(btn).style_rules(Some(&StyleRules::new(rules)));
     tx.edit::<Transform>(btn).translate_x(10.0);
     tx.edit::<TextContent>(txt).text("Click me");
     tx.edit::<Typography>(txt).color(Rgba::WHITE).font_size(14.0);
@@ -254,20 +255,20 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
         }
 
         // a: hover solid `.bg(...)` clears base gradient.
-        tx.edit::<Interaction>(a).state_rules(Some(&StateRules::new(vec![
-            StateStyleRule::new(
+        tx.edit::<Responsive>(a).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::state(
                 InteractionState::HOVER,
                 RowPatch::new().bg(ColorRgba::rgb(0, 200, 0)),
             ),
         ])));
         // b: explicit `Visual::BACKGROUND_FILL = ResourceId::NONE` clears base gradient.
-        tx.edit::<Interaction>(b).state_rules(Some(&StateRules::new(vec![
-            StateStyleRule::new(
+        tx.edit::<Responsive>(b).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::state(
                 InteractionState::HOVER,
                 RowPatch::new().background_fill_id(ResourceId::NONE),
             ),
         ])));
-        // c: nested gradient inside `StateRules` replaces base gradient across NV02 wire!
+        // c: nested gradient inside `StyleRules` replaces base gradient across NV02 wire!
         tx.with_temp_resources(|scope| {
             let hover_grad_id = scope.intern(&BackgroundFillRes(BackgroundFill::linear(
                 180.0,
@@ -276,8 +277,8 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
                     GradientStop::new(1.0, ColorRgba::rgb(255, 255, 0)),
                 ],
             )));
-            scope.tx().edit::<Interaction>(c).state_rules(Some(&StateRules::new(vec![
-                StateStyleRule::new(
+            scope.tx().edit::<Responsive>(c).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::state(
                     InteractionState::HOVER,
                     RowPatch::new().background_fill_id(hover_grad_id),
                 ),
@@ -362,14 +363,16 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
     };
     let p1 = make_20_patch(0x5000);
     let p2 = make_20_patch(0x6000);
-    let mut sr_words = vec![2u32];
+    let mut sr_words = vec![2u32, RuleSummaryMask::HAS_SELF_STATE.bits()];
+    sr_words.push(1 << 4); // HDR_HAS_SELF_STATE
     sr_words.push(InteractionState::HOVER.bits());
     sr_words.push(p1.len() as u32);
     sr_words.extend_from_slice(&p1);
+    sr_words.push(1 << 4); // HDR_HAS_SELF_STATE
     sr_words.push(InteractionState::HOVER.bits());
     sr_words.push(p2.len() as u32);
     sr_words.extend_from_slice(&p2);
-    assert!(StateRules::validate(&sr_words));
+    assert!(StyleRules::validate(&sr_words));
 
     let mut h_store = NodeStore::new();
     let mut h_changes = ChangeSet::default();
@@ -380,7 +383,7 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
         tx.edit::<Layout>(n)
             .width(Length::points(120.0))
             .height(Length::points(40.0));
-        tx.edit::<Interaction>(n).state_rules_with(|out| {
+        tx.edit::<Responsive>(n).style_rules_with(|out| {
             out.extend_from_slice(&sr_words);
             true
         });

@@ -184,7 +184,7 @@ pub fn RotaryDial(
             Some(
                 TypedStyle::new()
                     .width_px(dim)
-                    .height_px(dim)
+                    .min_height_px(dim)
                     .flex_shrink(0.0)
                     .position_relative()
                     .align_items(FlexAlign::Center)
@@ -323,13 +323,13 @@ fn DialVisuals(
                 show_needle: show_needle_copy.get(),
                 track_color: ColorRgba::from(theme.border.default),
                 fill_color: ColorRgba::from(theme.status.accent.solid),
-                overscroll_color: ColorRgba::from(theme.status.warning.solid),
+                overscroll_color: ColorRgba::from(theme.status.warning.text),
                 tick_color: ColorRgba::from(theme.border.strong),
                 active_tick_color: ColorRgba::from(theme.status.accent.text),
                 needle_color: ColorRgba::from(if snap.overscroll_rad.abs() > 1e-3 {
-                    theme.status.warning.solid
+                    theme.status.warning.text
                 } else {
-                    theme.status.accent.solid
+                    theme.status.accent.text
                 }),
             });
             SvgValue {
@@ -350,7 +350,7 @@ fn DialVisuals(
                     .inset_left_px(0.0)
                     .inset_top_px(0.0)
                     .width_px(dim)
-                    .height_px(dim)
+                    .min_height_px(dim)
                     .pointer_events_none()
             })
     };
@@ -377,7 +377,7 @@ fn DialVisuals(
                     .inset_left_px(tw)
                     .inset_top_px(tw)
                     .width_px((dim - tw * 2.0).max(20.0))
-                    .height_px((dim - tw * 2.0).max(20.0))
+                    .min_height_px((dim - tw * 2.0).max(20.0))
                     .radius(theme.radius.full)
                     .border(tw * 0.5, theme.border.default)
                     .pointer_events_none()
@@ -402,8 +402,8 @@ fn DialVisuals(
             let cap = (dim * 0.52).max(48.0);
             let glass = is_glass();
             TypedStyle::new()
-                .width_px(cap)
-                .height_px(cap)
+                .min_width_px(cap)
+                .min_height_px(cap)
                 .flex_col()
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center)
@@ -490,25 +490,29 @@ fn DialVisuals(
             let top = dim * 0.5 + track_r * s - thumb_d * 0.5;
             let glass = is_glass();
             let accent = if snap.overscroll_rad.abs() > 1e-3 {
-                theme.status.warning.solid
+                theme.status.warning.text
             } else {
-                theme.status.accent.solid
+                theme.status.accent.text
             };
-            TypedStyle::new()
+            let mut style = TypedStyle::new()
                 .position_absolute()
                 .inset_left_px(left)
                 .inset_top_px(top)
                 .width_px(thumb_d)
-                .height_px(thumb_d)
+                .min_height_px(thumb_d)
                 .radius(theme.radius.full)
                 .bg(if glass {
                     ColorRgba::TRANSPARENT
                 } else {
                     theme.surface.base
                 })
-                .border(if snap.dragging { 3.0 } else { 2.5 }, accent)
+                .border(2.5, accent)
                 .box_shadows([BoxShadow::new(0.0, 2.0, 6.0, Rgba::new(0, 0, 0, 44))])
-                .pointer_events_none()
+                .pointer_events_none();
+            if snap.dragging {
+                style = style.outline(2.0, accent);
+            }
+            style
         });
 
     (ring_layer, center_face, thumb)

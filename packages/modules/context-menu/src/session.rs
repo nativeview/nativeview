@@ -5,18 +5,32 @@ use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_store::NodeStore;
 use nativeview_engine::semantics::is_subtree_disabled;
 
-use crate::tree::{MenuNode, MenuRowKind, active_level, build_menu_nodes, flatten_menu_level};
-use crate::{ContextMenu, ContextMenuEventBufExt, read_context_menu_deferred, read_context_menu_spec};
+use crate::tree::{
+    MenuNode, MenuRowKind, active_level_with_size, build_menu_nodes, flatten_menu_level_sized,
+    submenu_title,
+};
+use crate::{
+    ContextMenu, ContextMenuEventBufExt, MenuAccessory, MenuElementSize, PreviewConfig,
+    read_context_menu_deferred, read_context_menu_spec,
+};
 
 /// The menu tree of an open context menu, re-read from the store while it stays open.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MenuSession {
     /// Target node owning this context menu.
     pub node: NodeId,
     /// Menu header title.
     pub title: String,
+    /// Preferred element layout size hint for top-level items.
+    pub preferred_element_size: MenuElementSize,
     /// Root menu tree (with resolved deferred items spliced in).
     pub items: Vec<MenuNode>,
+    /// Optional lifted preview configuration decoded from `ContextMenuSpec`.
+    pub preview: Option<PreviewConfig>,
+    /// Companion [`MenuAccessory`] overlays decoded from `ContextMenuSpec`.
+    pub accessories: Vec<MenuAccessory>,
+    /// `ContextMenu::dismiss_revision` observed when the menu opened; any change triggers dismissal.
+    pub dismiss_revision: u32,
     /// Stack of entered submenu IDs (`empty` = root).
     pub submenu_path: Vec<u32>,
     /// Deferred placeholder IDs already requested for this open session.
@@ -25,15 +39,32 @@ pub struct MenuSession {
     pub unemitted_deferred: Vec<u32>,
 }
 
-/// Title and resolved tree of `node`'s menu, or `None` while it is missing or disabled.
-fn read_menu(store: &NodeStore, node: NodeId, pending: &mut Vec<u32>) -> Option<(String, Vec<MenuNode>)> {
+struct ReadMenuSnapshot {
+    title: String,
+    preferred_element_size: MenuElementSize,
+    items: Vec<MenuNode>,
+    preview: Option<PreviewConfig>,
+    accessories: Vec<MenuAccessory>,
+    dismiss_revision: u32,
+}
+
+/// Title, resolved tree, preview, accessories, and dismiss revision of `node`'s menu, or `None`
+/// while it is missing or disabled.
+fn read_menu(store: &NodeStore, node: NodeId, pending: &mut Vec<u32>) -> Option<ReadMenuSnapshot> {
     let row = store.try_row::<ContextMenu>(node)?;
     if row.disabled() || is_subtree_disabled(store, node) {
         return None;
     }
     let spec = read_context_menu_spec(store, row.spec())?;
     let deferred = read_context_menu_deferred(store, row.deferred_resolution());
-    Some((spec.title().to_owned(), build_menu_nodes(spec.items(), deferred, pending)))
+    Some(ReadMenuSnapshot {
+        title: spec.title().to_owned(),
+        preferred_element_size: spec.preferred_element_size(),
+        items: build_menu_nodes(spec.items(), deferred, pending),
+        preview: spec.preview(),
+        accessories: spec.accessories().iter().map(|a| a.to_owned()).collect(),
+        dismiss_revision: row.dismiss_revision(),
+    })
 }
 
 impl MenuSession {
@@ -47,7 +78,7 @@ impl MenuSession {
         events: &mut EventBatchBuf,
     ) -> Option<Self> {
         let mut pending = Vec::new();
-        let (title, items) = read_menu(store, node, &mut pending)?;
+        let snap = read_menu(store, node, &mut pending)?;
         events.push_context_menu_will_open(surface, node, timestamp);
         for &deferred_id in &pending {
             events.push_context_menu_deferred_request(surface, node, timestamp, deferred_id);
@@ -55,8 +86,12 @@ impl MenuSession {
         events.push_context_menu_did_open(surface, node, timestamp);
         Some(Self {
             node,
-            title,
-            items,
+            title: snap.title,
+            preferred_element_size: snap.preferred_element_size,
+            items: snap.items,
+            preview: snap.preview,
+            accessories: snap.accessories,
+            dismiss_revision: snap.dismiss_revision,
             submenu_path: Vec::new(),
             requested_deferred: pending,
             unemitted_deferred: Vec::new(),
@@ -65,14 +100,21 @@ impl MenuSession {
 
     /// Re-reads the spec and deferred resolutions so live deferred items replace their
     /// placeholders while the menu stays open, queueing newly discovered placeholder IDs in
-    /// [`Self::unemitted_deferred`]. Returns `false` when the menu must close.
+    /// [`Self::unemitted_deferred`]. Returns `false` when the menu must close (disabled,
+    /// detached, or `dismiss_revision` changed).
     pub fn sync_from_store(&mut self, store: &NodeStore) -> bool {
         let mut pending = Vec::new();
-        let Some((title, items)) = read_menu(store, self.node, &mut pending) else {
+        let Some(snap) = read_menu(store, self.node, &mut pending) else {
             return false;
         };
-        self.title = title;
-        self.items = items;
+        if snap.dismiss_revision != self.dismiss_revision {
+            return false;
+        }
+        self.title = snap.title;
+        self.preferred_element_size = snap.preferred_element_size;
+        self.items = snap.items;
+        self.preview = snap.preview;
+        self.accessories = snap.accessories;
         for deferred_id in pending {
             if !self.requested_deferred.contains(&deferred_id) {
                 self.requested_deferred.push(deferred_id);
@@ -105,7 +147,13 @@ impl MenuSession {
     /// The items of the visible level.
     #[inline]
     pub fn level(&self) -> &[MenuNode] {
-        active_level(&self.items, &self.submenu_path)
+        active_level_with_size(&self.items, self.preferred_element_size, &self.submenu_path).0
+    }
+
+    /// Effective [`MenuElementSize`] of the visible level.
+    #[inline]
+    pub fn level_element_size(&self) -> MenuElementSize {
+        active_level_with_size(&self.items, self.preferred_element_size, &self.submenu_path).1
     }
 
     /// Rows of the visible level into `out` (cleared first): a `Back` row inside a submenu, else
@@ -113,11 +161,15 @@ impl MenuSession {
     pub fn level_rows(&self, out: &mut Vec<MenuRowKind>) {
         out.clear();
         if !self.submenu_path.is_empty() {
-            out.push(MenuRowKind::Back);
+            out.push(MenuRowKind::Back {
+                title: submenu_title(&self.items, &self.submenu_path).to_owned(),
+            });
         } else if !self.title.is_empty() {
             out.push(MenuRowKind::Header(self.title.clone()));
         }
-        flatten_menu_level(self.level(), out);
+        let (items, size) =
+            active_level_with_size(&self.items, self.preferred_element_size, &self.submenu_path);
+        flatten_menu_level_sized(items, size, out);
     }
 }
 

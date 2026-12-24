@@ -9,7 +9,7 @@ mod value_tests;
 #[cfg(test)]
 mod wire_tests;
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
 use nativeview_abi::table::{table_flags, Storage, TableDesc, TableKey, Word, MAX_TABLE_SLOTS};
@@ -78,6 +78,26 @@ pub unsafe trait NvTable: 'static {
 
     /// Process-local slot, registered on first use.
     fn slot() -> TableSlot;
+
+    /// Per-table 1-byte link-time write witness (overridden by `#[derive(NvTable)]`).
+    #[doc(hidden)]
+    const WRITE_WITNESS: &'static crate::UsageWitness = &crate::ALWAYS_USED_WITNESS;
+
+    /// Marks this table as written by a typed writer in the current binary.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn mark_written() {
+        Self::WRITE_WITNESS.mark();
+    }
+
+    /// Returns `true` if any typed writer for this table (or wire decoding) has executed.
+    ///
+    /// Under LTO, folds to constant `false` when no writer for `Self` is reachable.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn was_written() -> bool {
+        Self::WRITE_WITNESS.is_used() || crate::WIRE_DECODER_WITNESS.is_used()
+    }
 }
 
 /// Owned value snapshot of one table row: the `<Table>Value` type `#[derive(NvTable)]` emits for
@@ -106,6 +126,11 @@ pub unsafe trait HasEvents: NvTable + Sized {
     type Event: nativeview_abi::EventEnum;
     /// Typed property handle to word `0`, storing the node's [`nativeview_abi::EventSet`] bitmask.
     const LISTENERS: Prop<Self, nativeview_abi::EventSet<Self::Event>>;
+
+    /// Records fine-grained link-time event-category witnesses for `set` (default no-op).
+    #[doc(hidden)]
+    #[inline(always)]
+    fn mark_events(_set: nativeview_abi::EventSet<Self::Event>) {}
 }
 
 /// Owned descriptor for a runtime/wire-declared dynamic table scoped to a single
@@ -392,8 +417,47 @@ fn register_locked(desc: &'static TableDesc) -> Result<TableSlot, RegistryError>
     if reg.len() >= MAX_STATIC_TABLE_SLOTS {
         return Err(RegistryError::Full);
     }
+    let idx = reg.len();
     reg.push(desc);
-    Ok(TableSlot((reg.len() - 1) as u8))
+    publish_fast_slot(idx, desc);
+    Ok(TableSlot(idx as u8))
+}
+
+const FAST_HASH_LEN: usize = 256;
+const FAST_HASH_MASK: usize = FAST_HASH_LEN - 1;
+const EMPTY_SLOT: u8 = u8::MAX;
+
+static FAST_KEYS: [AtomicU64; MAX_STATIC_TABLE_SLOTS] =
+    [const { AtomicU64::new(0) }; MAX_STATIC_TABLE_SLOTS];
+static FAST_DESCS: [AtomicPtr<TableDesc>; MAX_STATIC_TABLE_SLOTS] =
+    [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_STATIC_TABLE_SLOTS];
+static FAST_COLOR_MASKS: [AtomicU32; MAX_STATIC_TABLE_SLOTS] =
+    [const { AtomicU32::new(0) }; MAX_STATIC_TABLE_SLOTS];
+static FAST_COUNT: AtomicUsize = AtomicUsize::new(0);
+static FAST_KEY_INDEX: [AtomicU8; FAST_HASH_LEN] =
+    [const { AtomicU8::new(EMPTY_SLOT) }; FAST_HASH_LEN];
+
+#[inline]
+const fn fast_key_bucket(key: TableKey) -> usize {
+    let raw = key.0;
+    ((raw ^ (raw >> 32)) as usize) & FAST_HASH_MASK
+}
+
+fn publish_fast_slot(idx: usize, desc: &'static TableDesc) {
+    FAST_DESCS[idx].store(desc as *const TableDesc as *mut TableDesc, Ordering::Relaxed);
+    FAST_COLOR_MASKS[idx].store(
+        crate::row::patch::table_color_words_mask(desc),
+        Ordering::Relaxed,
+    );
+    FAST_KEYS[idx].store(desc.key.0, Ordering::Relaxed);
+    FAST_COUNT.store(idx + 1, Ordering::Release);
+    let bucket = fast_key_bucket(desc.key);
+    let _ = FAST_KEY_INDEX[bucket].compare_exchange(
+        EMPTY_SLOT,
+        idx as u8,
+        Ordering::Release,
+        Ordering::Relaxed,
+    );
 }
 
 /// Slot of a compiled table; caches it in the table's `static` slot cell. Used by the derive.
@@ -473,34 +537,72 @@ pub(crate) fn validate_desc_invariants(
     true
 }
 
-/// Looks up a compiled/static table by key without mutating `REGISTRY`.
+/// Looks up a compiled/static table by key without acquiring any lock.
+#[inline]
 pub(crate) fn lookup_static(key: TableKey) -> Option<(TableSlot, &'static TableDesc)> {
-    let reg = REGISTRY.read().unwrap_or_else(|e| e.into_inner());
-    reg.iter()
-        .position(|d| d.key == key)
-        .map(|i| (TableSlot(i as u8), reg[i]))
+    let raw = key.0;
+    let hint = FAST_KEY_INDEX[fast_key_bucket(key)].load(Ordering::Acquire);
+    if hint != EMPTY_SLOT {
+        let idx = hint as usize;
+        if FAST_KEYS[idx].load(Ordering::Relaxed) == raw {
+            let ptr = FAST_DESCS[idx].load(Ordering::Relaxed);
+            if !ptr.is_null() {
+                // SAFETY: `publish_fast_slot` only stores `&'static TableDesc` pointers before
+                // publishing `hint` with `Release`.
+                return Some((TableSlot(hint), unsafe { &*ptr }));
+            }
+        }
+    }
+    let count = FAST_COUNT.load(Ordering::Acquire);
+    for idx in 0..count {
+        if FAST_KEYS[idx].load(Ordering::Relaxed) == raw {
+            let ptr = FAST_DESCS[idx].load(Ordering::Relaxed);
+            if !ptr.is_null() {
+                // SAFETY: `publish_fast_slot` stores `&'static TableDesc` before `FAST_COUNT` Release.
+                return Some((TableSlot(idx as u8), unsafe { &*ptr }));
+            }
+        }
+    }
+    None
 }
 
-/// Descriptor of a static slot, if registered.
+/// Descriptor of a static slot, if registered (lock-free O(1)).
+#[inline]
 pub fn try_desc(slot: TableSlot) -> Option<&'static TableDesc> {
-    REGISTRY
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(slot.0 as usize)
-        .copied()
+    let idx = slot.0 as usize;
+    if idx >= FAST_COUNT.load(Ordering::Acquire) {
+        return None;
+    }
+    let ptr = FAST_DESCS[idx].load(Ordering::Relaxed);
+    if ptr.is_null() {
+        None
+    } else {
+        // SAFETY: `publish_fast_slot` stores `&'static TableDesc` before `FAST_COUNT` Release.
+        Some(unsafe { &*ptr })
+    }
 }
 
-/// Slot registered for `key`, if any.
+/// Slot registered for `key`, if any (lock-free O(1) common case).
+#[inline]
 pub fn slot_of(key: TableKey) -> Option<TableSlot> {
-    let reg = REGISTRY.read().unwrap_or_else(|e| e.into_inner());
-    reg.iter()
-        .position(|d| d.key == key)
-        .map(|i| TableSlot(i as u8))
+    lookup_static(key).map(|(slot, _)| slot)
 }
 
-/// Descriptor of a registered slot.
+/// 32-bit bitmask of full 32-bit `FieldKind::Color` word indices for a static slot (lock-free O(1)).
+#[inline]
+pub(crate) fn color_words_mask(slot: TableSlot) -> u32 {
+    let idx = slot.0 as usize;
+    if idx < MAX_STATIC_TABLE_SLOTS {
+        FAST_COLOR_MASKS[idx].load(Ordering::Relaxed)
+    } else {
+        0
+    }
+}
+
+/// Descriptor of a registered slot (lock-free O(1)).
+#[inline]
 pub fn desc(slot: TableSlot) -> &'static TableDesc {
-    REGISTRY.read().unwrap_or_else(|e| e.into_inner())[slot.0 as usize]
+    try_desc(slot).expect("NodeStore: unregistered TableSlot")
 }
 
 /// Deterministic 64-bit XXH64 digest over an arbitrary iterator of `(TableKey, schema_hash)` pairs

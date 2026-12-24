@@ -10,9 +10,9 @@ use taffy::style::Contain;
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode};
 use taffy::util::{MaybeResolve, ResolveOrZero};
 use taffy::{
-    CoreStyle, LayoutContainingBlock, TraversePartialTree, compute_cached_layout,
-    compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
-    compute_oof_layout,
+    CoreStyle, LayoutContainingBlock, LayoutPartialTree, TraversePartialTree,
+    compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_hidden_layout,
+    compute_leaf_layout, compute_oof_layout,
 };
 
 use super::super::boundary::BoundaryLayoutInfo;
@@ -26,7 +26,7 @@ use super::super::responsive::{
     ResolvedResponsiveStyle, env_hash, is_scroll_container_overflow, mix64,
     resolve_responsive_style,
 };
-use super::super::responsive::sync::{NodeStyleFlags, SUBTREE_CQ_UNIT};
+use super::super::responsive::sync::{NodeStyleFlags, SUBTREE_CQ_UNIT, SUBTREE_VP_UNIT};
 
 impl<'s> LayoutView<'s> {
     /// Container-query length basis `(cq_w, cq_h)` for `id`, falling back to viewport axes.
@@ -62,6 +62,7 @@ impl<'s> LayoutView<'s> {
             &self.media_env,
             scope,
             Some(self.container_records),
+            self.interaction,
         );
         *cell.borrow_mut() = (key, resolved);
         Ref::filter_map(cell.borrow(), |m| m.1.as_ref()).ok()
@@ -114,18 +115,34 @@ impl<'s> LayoutView<'s> {
     }
 
     /// O(1) cache key of a responsive subtree rooted at `id`: media signature + container chain
-    /// (plus viewport fallback bits when container-relative units sit outside a container).
+    /// (plus viewport/dvh/svh/lvh/env bits when viewport/calc units or uncontained CQ units are present).
     #[inline]
     pub(crate) fn responsive_cache_key(&self, id: NodeId) -> u64 {
         let scope = self.scope_for(id);
         let mut chain = scope.chain;
-        if (self.subtree_has_responsive.get(id.index()).copied().unwrap_or(0) & SUBTREE_CQ_UNIT)
-            != 0
-            && (scope.env.inline_pt.is_none() || scope.env.size_pt.is_none())
-        {
+        let subtree_bits = self.subtree_has_responsive.get(id.index()).copied().unwrap_or(0);
+        let has_vp = (subtree_bits & SUBTREE_VP_UNIT) != 0;
+        let need_vp = has_vp
+            || ((subtree_bits & SUBTREE_CQ_UNIT) != 0
+                && (scope.env.inline_pt.is_none() || scope.env.size_pt.is_none()));
+        if need_vp {
             let vw = u64::from(self.viewport.0.to_bits());
             let vh = u64::from(self.viewport.1.to_bits());
             chain = mix64(chain, vw | (vh << 32));
+            if has_vp {
+                let dvh = u64::from(self.calc_ctx.dvh.to_bits());
+                let svh = u64::from(self.calc_ctx.svh.to_bits());
+                let lvh = u64::from(self.calc_ctx.lvh.to_bits());
+                let st = u64::from(self.calc_ctx.safe_top.to_bits());
+                let sr = u64::from(self.calc_ctx.safe_right.to_bits());
+                let sb = u64::from(self.calc_ctx.safe_bottom.to_bits());
+                let sl = u64::from(self.calc_ctx.safe_left.to_bits());
+                let kb = u64::from(self.calc_ctx.kb_bottom.to_bits());
+                chain = mix64(chain, dvh | (svh << 32));
+                chain = mix64(chain, lvh | (kb << 32));
+                chain = mix64(chain, st | (sr << 32));
+                chain = mix64(chain, sb | (sl << 32));
+            }
         }
         env_hash(self.media_signature, chain)
     }
@@ -188,18 +205,18 @@ impl<'s> LayoutView<'s> {
                     true
                 } else {
                     let (ox, oy) = p_style.effective_overflow();
-                    let no_calc = |_, _| 0.0;
+                    let calc = |val, basis| tree.resolve_calc_value(val, basis);
                     is_scroll_container_overflow(ox)
                         && is_scroll_container_overflow(oy)
                         && !sz.width.is_auto()
                         && !sz.height.is_auto()
                         && sz
                             .width
-                            .maybe_resolve(original_inputs.parent_size.width, no_calc)
+                            .maybe_resolve(original_inputs.parent_size.width, calc)
                             .is_some()
                         && sz
                             .height
-                            .maybe_resolve(original_inputs.parent_size.height, no_calc)
+                            .maybe_resolve(original_inputs.parent_size.height, calc)
                             .is_some()
                 }
             } else {
@@ -209,8 +226,9 @@ impl<'s> LayoutView<'s> {
             let mut saved_active = None;
             let mut saved_record: Option<Option<ContainerRecord>> = None;
             if p_ct != ContainerType::Normal && !is_contents {
+                let calc = |val, basis| tree.resolve_calc_value(val, basis);
                 let contained =
-                    compute_leaf_layout(inputs, &p_style, |_, _| 0.0, |_, _| Size::ZERO);
+                    compute_leaf_layout(inputs, &p_style, calc, |_, _| Size::ZERO);
                 if inputs.run_mode == RunMode::ComputeSize
                     && (p_ct == ContainerType::Size
                         || (p_ct == ContainerType::InlineSize
@@ -218,13 +236,12 @@ impl<'s> LayoutView<'s> {
                 {
                     return contained;
                 }
-                let no_calc = |_, _| 0.0;
                 let pb = (p_style
                     .padding()
-                    .resolve_or_zero(inputs.parent_size.width, no_calc)
+                    .resolve_or_zero(inputs.parent_size.width, calc)
                     + p_style
                         .border()
-                        .resolve_or_zero(inputs.parent_size.width, no_calc))
+                        .resolve_or_zero(inputs.parent_size.width, calc))
                 .sum_axes();
                 let padding_border = PaddingBorder {
                     x: pb.width,
@@ -300,7 +317,11 @@ impl<'s> LayoutView<'s> {
                 }
                 (NvDisplay::Grid, true) => {
                     drop(p_style);
-                    compute_grid_layout(tree, n, inputs)
+                    if super::super::subgrid::has_subgrid_child(tree, n) {
+                        super::super::subgrid::compute_subgrid_grid_layout(tree, n, inputs)
+                    } else {
+                        compute_grid_layout(tree, n, inputs)
+                    }
                 }
                 (_, true) => {
                     let allow_fast = {
@@ -314,7 +335,11 @@ impl<'s> LayoutView<'s> {
                         }
                     };
                     let prepared = allow_fast
-                        .then(|| prepare_simple_flex_1d(&p_style, inputs))
+                        .then(|| {
+                            prepare_simple_flex_1d(&p_style, inputs, |val, basis| {
+                                tree.resolve_calc_value(val, basis)
+                            })
+                        })
                         .flatten();
                     drop(p_style);
                     match prepared {
@@ -351,7 +376,7 @@ impl<'s> LayoutView<'s> {
                     compute_leaf_layout(
                         inputs,
                         &p_style,
-                        |_, _| 0.0,
+                        |val, basis| ro.resolve_calc_value(val, basis),
                         |k, a| ro.measure(n, k, a, inputs.parent_size.width),
                     )
                 }

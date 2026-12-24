@@ -98,10 +98,179 @@ public final class ParticlesProps {
         return (flags & NvParticlesPolicy.PARTICLES_FLAG_CLIP_TO_BOUNDS) != 0;
     }
 
+    public static int[] confettiPalette() {
+        final int n = NvParticlesPolicy.PARTICLES_CONFETTI_PALETTE_RGBA_COUNT;
+        final int[] out = new int[n];
+        for (int i = 0; i < n; i++) {
+            out[i] = (int) NvParticlesPolicy.particlesConfettiPaletteRgba(i);
+        }
+        return out;
+    }
+
+    public static int[] sparklePalette() {
+        final int n = NvParticlesPolicy.PARTICLES_SPARKLE_PALETTE_RGBA_COUNT;
+        final int[] out = new int[n];
+        for (int i = 0; i < n; i++) {
+            out[i] = (int) NvParticlesPolicy.particlesSparklePaletteRgba(i);
+        }
+        return out;
+    }
+
+    public static int[] coinPalette() {
+        final int n = NvParticlesPolicy.PARTICLES_COIN_PALETTE_RGBA_COUNT;
+        final int[] out = new int[n];
+        for (int i = 0; i < n; i++) {
+            out[i] = (int) NvParticlesPolicy.particlesCoinPaletteRgba(i);
+        }
+        return out;
+    }
+
     public static int[] defaultPalette() {
-        return new int[] {
-            0xFF5E3FF4, 0xFF24BFFB, 0xFF81B910, 0xFFF8BD38, 0xFFF755A8, 0xFF1673F9
-        };
+        return confettiPalette();
+    }
+
+    public static ParticlesProps confetti() {
+        return confetti(0);
+    }
+
+    public static ParticlesProps confetti(int burstSeq) {
+        return new ParticlesProps(
+                NvParticlesTables.Values.ParticleShape.CONFETTI,
+                NvParticlesTables.Values.EmitterShape.LINE,
+                NvParticlesTables.Values.EmissionMode.BURST,
+                0,
+                burstSeq,
+                72,
+                28.0f,
+                1700,
+                380.0f,
+                72.0f,
+                -90.0f,
+                460.0f,
+                1.35f,
+                300.0f,
+                1.05f,
+                0.5f,
+                0.72f,
+                NvParticlesPolicy.PARTICLES_MAX_PALETTE_COLORS,
+                confettiPalette());
+    }
+
+    public static ParticlesProps sparkles() {
+        return sparkles(0);
+    }
+
+    public static ParticlesProps sparkles(int burstSeq) {
+        return new ParticlesProps(
+                NvParticlesTables.Values.ParticleShape.SPARKLE,
+                NvParticlesTables.Values.EmitterShape.CIRCLE,
+                NvParticlesTables.Values.EmissionMode.BURST,
+                0,
+                burstSeq,
+                48,
+                20.0f,
+                1250,
+                110.0f,
+                360.0f,
+                -90.0f,
+                -25.0f,
+                1.8f,
+                140.0f,
+                1.15f,
+                0.5f,
+                0.5f,
+                NvParticlesPolicy.PARTICLES_MAX_PALETTE_COLORS,
+                sparklePalette());
+    }
+
+    public static ParticlesProps celebrationBurst() {
+        return celebrationBurst(0);
+    }
+
+    public static ParticlesProps celebrationBurst(int burstSeq) {
+        return new ParticlesProps(
+                NvParticlesTables.Values.ParticleShape.STAR,
+                NvParticlesTables.Values.EmitterShape.POINT,
+                NvParticlesTables.Values.EmissionMode.BURST,
+                0,
+                burstSeq,
+                96,
+                36.0f,
+                1600,
+                340.0f,
+                360.0f,
+                -90.0f,
+                300.0f,
+                1.1f,
+                260.0f,
+                1.1f,
+                0.5f,
+                0.48f,
+                NvParticlesPolicy.PARTICLES_MAX_PALETTE_COLORS,
+                confettiPalette());
+    }
+
+    public static ParticlesProps coinBurst() {
+        return coinBurst(0);
+    }
+
+    public static ParticlesProps coinBurst(int burstSeq) {
+        return new ParticlesProps(
+                NvParticlesTables.Values.ParticleShape.CIRCLE,
+                NvParticlesTables.Values.EmitterShape.POINT,
+                NvParticlesTables.Values.EmissionMode.BURST,
+                0,
+                burstSeq,
+                40,
+                18.0f,
+                1450,
+                420.0f,
+                56.0f,
+                -90.0f,
+                680.0f,
+                0.65f,
+                220.0f,
+                1.15f,
+                0.5f,
+                0.75f,
+                NvParticlesPolicy.PARTICLES_MAX_PALETTE_COLORS,
+                coinPalette());
+    }
+
+    public ParticlesProps withBurstSeq(int nextBurstSeq) {
+        return copyWith(this.mode, this.flags, nextBurstSeq);
+    }
+
+    public ParticlesProps withFlags(int nextFlags) {
+        return copyWith(this.mode, nextFlags, this.burstSeq);
+    }
+
+    public ParticlesProps withMode(int nextMode) {
+        return copyWith(nextMode, this.flags, this.burstSeq);
+    }
+
+    private ParticlesProps copyWith(int nextMode, int nextFlags, int nextBurstSeq) {
+        final float radToDeg = (float) (180.0 / Math.PI);
+        return new ParticlesProps(
+                this.shape,
+                this.emitterShape,
+                nextMode,
+                nextFlags,
+                nextBurstSeq,
+                this.count,
+                this.birthRate,
+                Math.round(this.lifetimeS * 1000.0f),
+                this.velocity,
+                this.spreadRad * radToDeg,
+                this.directionRad * radToDeg,
+                this.gravity,
+                this.drag,
+                this.spinSpeedRad * radToDeg,
+                this.scale,
+                this.originX,
+                this.originY,
+                this.paletteLen,
+                this.palette);
     }
 
     public static ParticlesProps decode(TableReader table, int row) {

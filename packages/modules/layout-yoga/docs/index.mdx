@@ -10,7 +10,7 @@ order: 0
 `nativeview-layout-yoga` provides `YogaLayoutEngine`, an opt-in [`StoreLayoutEngine`] backed by Meta's React Native Yoga C++20 flexbox engine. It plugs into `RuntimeBuilder::layout(...)` or `LaidOutScene::new(...)` as a drop-in alternative to the default `TaffyStoreLayout` in `nativeview-layout`.
 
 <Callout kind="info" title="Rust-only crate">
-`nativeview-layout-yoga` is a **Rust-only** engine crate with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. Layout runs inside the Rust runtime before scene publication; native host shells read the published `LayoutRect` values directly without calling Yoga. See [Layout Engines](/architecture/layout-engines) and [Language SDKs](/sdks).
+`nativeview-layout-yoga` is a **Rust-only** engine crate with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. Layout runs inside the Rust runtime before scene publication; native host shells read the published `LayoutRect` values directly without calling Yoga. See [Language SDKs](/sdks).
 </Callout>
 
 Use `nativeview-layout-yoga` when you want exact React Native Yoga flexbox parity or side-by-side comparison against Yoga on native targets. Stick with the default `TaffyStoreLayout` when you need Web (`wasm32`) support, `@media` / `@container` responsive rules (`Responsive` table), or a pure-Rust build with no C++20 toolchain.

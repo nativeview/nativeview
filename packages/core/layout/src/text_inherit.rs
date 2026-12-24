@@ -11,7 +11,7 @@ use nativeview_store::{
 };
 use nativeview_tables::tables::{Typography, VerticalAlign};
 
-use crate::measure::{ResolvedStr, ResolvedTextStyle};
+use crate::measure::ResolvedTextStyle;
 
 /// The explicit `Typography` fields of one cascade step.
 pub(crate) trait TypographyFields {
@@ -63,15 +63,21 @@ impl TypographyFields for RowFields<'_> {
     }
 }
 
-impl TypographyFields for RowPatchView<'_> {
+/// Palette-aware [`RowPatchView`] adapter for [`fold_typography`].
+pub(crate) struct PatchTypographyFields<'a> {
+    pub(crate) patch: RowPatchView<'a>,
+    pub(crate) palette: Option<&'a [nativeview_abi::ColorRgba; nativeview_store::SEMANTIC_COLOR_COUNT]>,
+}
+
+impl TypographyFields for PatchTypographyFields<'_> {
     #[inline]
     fn prop<V: ScalarField>(&self, prop: Prop<Typography, V>) -> Option<V> {
-        self.get_prop(prop)
+        self.patch.get_prop_with_palette(prop, self.palette)
     }
 
     #[inline]
     fn res<R: FlatResource>(&self, prop: ResProp<Typography, R>) -> Option<ResourceId> {
-        self.get_res_id(prop)
+        self.patch.get_res_id(prop)
     }
 }
 
@@ -118,6 +124,7 @@ pub(crate) fn fold_typography(style: &mut ResolvedTextStyle, src: &impl Typograp
         overflow_wrap = OVERFLOW_WRAP,
         text_align = TEXT_ALIGN,
         text_decoration = TEXT_DECORATION,
+        text_decoration_style = TEXT_DECORATION_STYLE,
         text_transform = TEXT_TRANSFORM,
     );
     if let Some(mode) = src.prop(Typography::TEXT_OVERFLOW) {
@@ -131,11 +138,17 @@ pub(crate) fn fold_typography(style: &mut ResolvedTextStyle, src: &impl Typograp
             style.font_size = parent_font_size * VerticalAlign::SCRIPT_FONT_SCALE;
         }
     }
+    if let Some(fam) = src.res(Typography::FONT_FAMILY) {
+        style.font_family = fam;
+    }
     if let Some(fv) = src.res(Typography::FONT_VARIATIONS) {
         style.font_variations = fv;
     }
     if let Some(ff) = src.res(Typography::FONT_FEATURES) {
         style.font_features = ff;
+    }
+    if let Some(tok) = src.res(Typography::TEXT_OVERFLOW_TOKEN) {
+        style.text_overflow.token = tok;
     }
 }
 
@@ -155,12 +168,6 @@ pub fn resolve_inherited_text(
     let Some(t) = store.try_row::<Typography>(id) else {
         return parent;
     };
-    if t.is_font_family_explicit() {
-        parent.font_family = ResolvedStr::new(store, t.font_family_span());
-    }
-    if t.is_text_overflow_token_explicit() {
-        parent.text_overflow.token = ResolvedStr::new(store, t.text_overflow_token_span());
-    }
     parent.list.inherit(store, &t);
     parent
 }

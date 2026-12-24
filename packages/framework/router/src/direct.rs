@@ -305,32 +305,18 @@ impl DirectRouterEngine {
 }
 
 #[inline]
-fn map_nav_action_from_core(a: CoreNavAction) -> NavigationAction {
-    match a {
-        CoreNavAction::Snapshot => NavigationAction::Snapshot,
-        CoreNavAction::Push => NavigationAction::Push,
-        CoreNavAction::Replace => NavigationAction::Replace,
-        CoreNavAction::Pop => NavigationAction::Pop,
-        CoreNavAction::PopToRoot => NavigationAction::PopToRoot,
-        CoreNavAction::SwitchTab => NavigationAction::SwitchTab,
-        CoreNavAction::DeepLink => NavigationAction::DeepLink,
-        CoreNavAction::OpenModal => NavigationAction::OpenModal,
-        CoreNavAction::DismissModal => NavigationAction::DismissModal,
+const fn map_nav_action_from_core(a: CoreNavAction) -> NavigationAction {
+    match NavigationAction::try_from_u32(a.as_u8() as u32) {
+        Some(v) => v,
+        None => NavigationAction::Snapshot,
     }
 }
 
 #[inline]
-fn map_nav_action_to_core(a: NavigationAction) -> CoreNavAction {
-    match a {
-        NavigationAction::Snapshot => CoreNavAction::Snapshot,
-        NavigationAction::Push => CoreNavAction::Push,
-        NavigationAction::Replace => CoreNavAction::Replace,
-        NavigationAction::Pop => CoreNavAction::Pop,
-        NavigationAction::PopToRoot => CoreNavAction::PopToRoot,
-        NavigationAction::SwitchTab => CoreNavAction::SwitchTab,
-        NavigationAction::DeepLink => CoreNavAction::DeepLink,
-        NavigationAction::OpenModal => CoreNavAction::OpenModal,
-        NavigationAction::DismissModal => CoreNavAction::DismissModal,
+const fn map_nav_action_to_core(a: NavigationAction) -> CoreNavAction {
+    match CoreNavAction::try_from_u8(a as u8) {
+        Some(v) => v,
+        None => CoreNavAction::Snapshot,
     }
 }
 

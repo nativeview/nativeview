@@ -13,17 +13,23 @@ use nativeview_view::{
 };
 
 use crate::layout::{CellCoord, CellPin};
+use crate::recycle::SlotId;
 use crate::view::aria::AriaConfig;
 use crate::view::grid2d::controller::VirtualGrid2DController;
 use crate::view::grid2d::engine::{CellBand, CellSignals};
+use crate::view::measure::{LayoutMark, measured};
+use crate::view::slot::{SlotBinding, SlotContent};
 
 #[derive(Clone, Copy)]
 pub(crate) struct CellRenderContext {
     pub ctrl: VirtualGrid2DController,
     pub render_cell: Option<Callback<(CellCoord, CellPin), AnyView>>,
+    pub render_placeholder: Option<Callback<(CellCoord, CellPin), AnyView>>,
     pub auto_measure_rows: bool,
     pub auto_measure_from_row: usize,
     pub auto_measure_cols: bool,
+    /// Set when rows or columns are measured.
+    pub measure: Option<LayoutMark>,
     pub selected_read: Option<ReadSignal<Option<CellCoord>>>,
     pub local_selected: LocalSignal<Option<CellCoord>>,
     pub on_select_cell: Option<Callback<CellCoord>>,
@@ -32,85 +38,122 @@ pub(crate) struct CellRenderContext {
 
 pub(crate) fn build_cell_band(
     band: CellBand,
-    keys_sig: LocalSignal<Vec<CellCoord>>,
     ctx: CellRenderContext,
     aria: &AriaConfig,
     base_id: Option<Arc<str>>,
 ) -> AnyView {
-    let aria_cfg = aria.clone();
-    ForKeyed::new(
-        move || keys_sig.get(),
-        move |coord: CellCoord| {
-            let (rx, ry, rw, rh, pin) = ctx.ctrl.initial_cell_geometry(coord);
-            let cell_sigs = CellSignals {
-                x: LocalSignal::new(rx),
-                y: LocalSignal::new(ry),
-                width: LocalSignal::new(rw),
-                height: LocalSignal::new(rh),
-            };
-            ctx.ctrl.register_cell(band, coord, cell_sigs);
-            on_cleanup(move || ctx.ctrl.unregister_cell(band, coord));
-
-            let content = match ctx.render_cell {
-                Some(cb) => cb.call((coord, pin)),
-                None => Node::new().into_any_view(),
-            };
-
-            let cell_aria = build_cell_aria(&aria_cfg, coord, pin, ctx.selected_read);
-            let mut node = Node::new();
-            if let Some(ref base) = base_id {
-                node = node.test_id(format!("{base}-cell-{}-{}", coord.row, coord.col));
-            }
-            let auto_r = ctx.auto_measure_rows && coord.row >= ctx.auto_measure_from_row;
-            let auto_c = ctx.auto_measure_cols;
-            node = node.with(cell_aria).style(move || {
-                let mut s = TypedStyle::new()
-                    .position(Position::Absolute)
-                    .inset_left_px(cell_sigs.x.get())
-                    .inset_top_px(cell_sigs.y.get())
-                    .flex_col()
-                    .align_items(FlexAlign::Stretch)
-                    .pointer_events(PointerEvents::Auto);
-                if auto_c {
-                    s = s.min_width_px(cell_sigs.width.get());
-                } else {
-                    s = s.width_px(cell_sigs.width.get());
-                }
-                if auto_r {
-                    s = s.min_height_px(cell_sigs.height.get());
-                } else {
-                    s = s.height_px(cell_sigs.height.get());
-                }
-                s
-            });
-
-            if auto_r || auto_c {
-                node = node.on_resize(move |cx| {
-                    let (w, h) = (cx.event().width(), cx.event().height());
-                    if let Some(measured_h) =
-                        ctx.ctrl.on_cell_layout(coord, w, h, auto_r, auto_c, |id| {
-                            cx.mark_post_dispatch(id)
-                        })
-                        && let Some(cb) = ctx.on_row_measured
-                    {
-                        let _ = cb.try_call((coord.row, measured_h));
-                    }
-                });
-            }
-
-            if let Some(on_sel) = ctx.on_select_cell {
-                node = node.on_press(move |_| {
-                    if untrack(|| ctx.local_selected.get()) != Some(coord) {
-                        ctx.local_selected.set(Some(coord));
-                    }
-                    let _ = on_sel.try_call(coord);
-                });
-            }
-
-            node.child(content)
-        },
-    )
+    let aria = aria.clone();
+    let order = ctx.ctrl.signals().slot_orders[band as usize];
+    ForKeyed::from_signal(order.read_only(), move |id: SlotId| {
+        let slot = ctx.ctrl.initial_cell(band, id);
+        ctx.ctrl.register_cell(band, id, slot);
+        on_cleanup(move || ctx.ctrl.unregister_cell(band, id));
+        build_cell(band, slot, ctx, &aria, base_id.as_ref())
+    })
     .into_any_view()
+}
+
+fn build_cell(
+    band: CellBand,
+    slot: CellSignals,
+    ctx: CellRenderContext,
+    aria: &AriaConfig,
+    base_id: Option<&Arc<str>>,
+) -> AnyView {
+    let measures = move |cell: CellCoord| {
+        (ctx.auto_measure_rows && cell.row >= ctx.auto_measure_from_row, ctx.auto_measure_cols)
+    };
+    let content = slot.binding.content(SlotContent {
+        mode: ctx.ctrl.row_content(),
+        render: move |cell| match ctx.render_cell {
+            Some(cb) => cb.render((cell, band.pin())),
+            None => Node::new().into_any_view(),
+        },
+        placeholder: move |cell| match ctx.render_placeholder {
+            Some(cb) => cb.render((cell, band.pin())),
+            None => Node::new().into_any_view(),
+        },
+        has_placeholder: move |_| ctx.render_placeholder.is_some(),
+        on_show: move |_, waits: bool| {
+            if !waits {
+                slot.stale.set(false);
+            }
+        },
+    });
+
+    let mut node = Node::new();
+    if let Some(base) = base_id.cloned() {
+        node = node.test_id(move || {
+            slot.binding.presented().map_or_else(
+                || format!("{base}-pooled"),
+                |cell| format!("{base}-cell-{}-{}", cell.row, cell.col),
+            )
+        });
+    }
+    node = node
+        .with(build_cell_aria(aria, slot.binding, band.pin(), ctx.selected_read))
+        .style(move || {
+            let Some(cell) = slot.binding.assigned.get() else {
+                return TypedStyle::new().display(Display::None);
+            };
+            let (auto_r, auto_c) = measures(cell);
+            // A slot of fixed size looks the same whatever it shows.
+            let stale = (auto_r || auto_c) && slot.stale.get();
+            let mut s = TypedStyle::new()
+                .position(Position::Absolute)
+                .inset_left_px(slot.x.get())
+                .inset_top_px(slot.y.get())
+                .flex_col()
+                .align_items(FlexAlign::Stretch)
+                .pointer_events(PointerEvents::Auto);
+            if stale {
+                s = s.overflow_clip();
+            }
+            s = if auto_c && !stale {
+                s.min_width_px(slot.width.get())
+            } else {
+                s.width_px(slot.width.get())
+            };
+            if auto_r && !stale {
+                s.min_height_px(slot.height.get())
+            } else {
+                s.height_px(slot.height.get())
+            }
+        });
+
+    if let Some(mark) = ctx.measure {
+        let subject = move || {
+            slot.binding.settled().filter(|&cell| {
+                let (rows, cols) = measures(cell);
+                rows || cols
+            })
+        };
+        node = measured(node, mark, subject, move |&cell, size| {
+            let (rows, cols) = measures(cell);
+            let (w, h) = (size.width, size.height);
+            let hook = |id| size.mark_post_dispatch(id);
+            if let Some(measured_h) = ctx.ctrl.on_cell_layout(cell, w, h, rows, cols, hook)
+                && let Some(cb) = ctx.on_row_measured
+            {
+                let _ = cb.try_call((cell.row, measured_h));
+            }
+        });
+    }
+
+    if let Some(on_select) = ctx.on_select_cell {
+        node = node.on_press(move |_| {
+            // The cell the user sees and presses, also while another one is due in this place.
+            let Some(cell) = untrack(|| slot.binding.presented()) else {
+                return;
+            };
+            if untrack(|| ctx.local_selected.get()) != Some(cell) {
+                ctx.local_selected.set(Some(cell));
+            }
+            let _ = on_select.try_call(cell);
+        });
+    }
+
+    node.child(content).into_any_view()
 }
 
 pub(crate) fn build_frozen_overlays(
@@ -124,21 +167,18 @@ pub(crate) fn build_frozen_overlays(
 
     let fr_cells = build_cell_band(
         CellBand::FrozenRow,
-        signals.frozen_row_keys,
         ctx,
         aria,
         base_id.clone(),
     );
     let fc_cells = build_cell_band(
         CellBand::FrozenCol,
-        signals.frozen_col_keys,
         ctx,
         aria,
         base_id.clone(),
     );
     let corner_cells = build_cell_band(
         CellBand::FrozenCorner,
-        signals.frozen_corner_keys,
         ctx,
         aria,
         base_id.clone(),
@@ -181,7 +221,7 @@ pub(crate) fn build_frozen_overlays(
             let sx = signals.scroll_x.get() as f32;
             let sy = signals.scroll_y.get() as f32;
             let vp_w = signals.viewport_width.get();
-            let has_fr = signals.frozen_row_keys.with(|k| !k.is_empty());
+            let has_fr = signals.occupied[CellBand::FrozenRow as usize].get();
             let band_top = (pad_t - sy).max(0.0);
             let clip_left = if fc_ext > 0.0 {
                 (pad_l - sx).max(0.0) + fc_ext
@@ -242,7 +282,7 @@ pub(crate) fn build_frozen_overlays(
             let sx = signals.scroll_x.get() as f32;
             let sy = signals.scroll_y.get() as f32;
             let vp_h = signals.viewport_height.get();
-            let has_fc = signals.frozen_col_keys.with(|k| !k.is_empty());
+            let has_fc = signals.occupied[CellBand::FrozenCol as usize].get();
             let band_left = (pad_l - sx).max(0.0);
             let clip_top = if fr_ext > 0.0 {
                 (pad_t - sy).max(0.0) + fr_ext
@@ -277,7 +317,7 @@ pub(crate) fn build_frozen_overlays(
             let h = signals.frozen_rows_extent.get();
             let sx = signals.scroll_x.get() as f32;
             let sy = signals.scroll_y.get() as f32;
-            let has_corner = signals.frozen_corner_keys.with(|k| !k.is_empty());
+            let has_corner = signals.occupied[CellBand::FrozenCorner as usize].get();
             let band_top = (pad_t - sy).max(0.0);
             let band_left = (pad_l - sx).max(0.0);
             let base = TypedStyle::new()
@@ -302,7 +342,7 @@ pub(crate) fn build_frozen_overlays(
 
 fn build_cell_aria(
     config: &AriaConfig,
-    coord: CellCoord,
+    binding: SlotBinding<CellCoord>,
     pin: CellPin,
     selected_sig: Option<ReadSignal<Option<CellCoord>>>,
 ) -> ModifierList {
@@ -318,7 +358,7 @@ fn build_cell_aria(
             && matches!(item_role, AriaRole::GridCell | AriaRole::Option)
         {
             aria = aria.selected(move || {
-                Some(if sel.get() == Some(coord) {
+                Some(if sel.get().is_some_and(|cell| binding.presented() == Some(cell)) {
                     AriaTriState::True
                 } else {
                     AriaTriState::False
@@ -330,7 +370,7 @@ fn build_cell_aria(
     if let Some(sel) = selected_sig {
         mods.push(table_effect(
             move || {
-                Some(if sel.get() == Some(coord) {
+                Some(if sel.get().is_some_and(|cell| binding.presented() == Some(cell)) {
                     0i16
                 } else {
                     -1i16

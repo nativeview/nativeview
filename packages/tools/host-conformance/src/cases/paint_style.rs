@@ -3,10 +3,11 @@
 use nativeview_abi::ColorRgba;
 use nativeview_store::{Length, Rgba, RowPatch};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    ContainerType, FlexDirection, Interaction, Layout, Overflow, Responsive, StateRules, Visual,
+    ContainerType, FlexDirection, Interaction, Layout, Overflow, Responsive, Visual,
 };
 
 use super::{BG, BLUE, GREEN, H, RED, W, WHITE, absolute, background, pad, sized};
@@ -180,11 +181,12 @@ fn responsive_container_query_visual_override() -> CaseVector {
         tx.edit::<Layout>(container).container_type(ContainerType::InlineSize);
         let child = sized(tx, 120.0, 60.0);
         tx.edit::<Visual>(child).background(BLUE);
-        tx.edit::<Responsive>(child).container_rules(Some(&ContainerRules::new(vec![ContainerRule {
-            name: None,
-            query: ContainerQuery::max_width(160),
-            patch: RowPatch::new().bg(ColorRgba::from(RED)),
-        }])));
+        tx.edit::<Responsive>(child).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::container(
+                ContainerQuery::max_width(160),
+                RowPatch::new().bg(ColorRgba::from(RED)),
+            ),
+        ])));
         tx.set_children(container, &[child]);
         background(tx, &[container]);
         (container, child)
@@ -214,11 +216,9 @@ fn responsive_container_query_layout_reflow() -> CaseVector {
             .width(Length::percent(100.0))
             .height(Length::percent(100.0))
             .flex_direction(FlexDirection::Row);
-        tx.edit::<Responsive>(stack).container_rules(Some(&ContainerRules::new(vec![ContainerRule {
-            name: None,
-            query: ContainerQuery::max_width(160),
-            patch: RowPatch::new().flex_col(),
-        }])));
+        tx.edit::<Responsive>(stack).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::container(ContainerQuery::max_width(160), RowPatch::new().flex_col()),
+        ])));
         let a = sized(tx, 80.0, 40.0);
         tx.edit::<Visual>(a).background(BLUE);
         let b = sized(tx, 80.0, 40.0);
@@ -249,14 +249,12 @@ fn state_focus_visual_override() -> CaseVector {
         let field = sized(tx, 120.0, 44.0);
         tx.edit::<Visual>(field).background(BLUE);
         tx.edit::<Interaction>(field).focusable(true);
-        tx.set_resource(
-            field,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
+        tx.edit::<Responsive>(field).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::state(
                 InteractionState::FOCUS,
                 RowPatch::new().bg(ColorRgba::from(GREEN)),
-            )])),
-        );
+            ),
+        ])));
         let other = sized(tx, 120.0, 44.0);
         tx.edit::<Visual>(other).background(RED);
         tx.edit::<Interaction>(other).focusable(true);

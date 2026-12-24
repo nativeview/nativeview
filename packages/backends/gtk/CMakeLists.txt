@@ -12,7 +12,9 @@ if(NOT TARGET nv_backend_gtk)
     Input.cpp
     A11y.cpp
     Style.cpp
+    Borders.cpp
     ClipFade.cpp
+    BlendMask.cpp
     Reconciler.cpp
     Bindings.cpp
     DropTarget.cpp

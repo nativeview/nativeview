@@ -7,7 +7,7 @@ func runQuickstart() throws -> SplashState {
     let splash = SplashClient()
     try splash.preventAutoHide()
     if try splash.metrics().visible {
-        try splash.hide(SplashExit(kind: .fade, durationMs: 240, scaleX1000: 1000))
+        try splash.hide(SplashExit(kind: .fade, durationMs: SplashAppleConfig.defaultExitDurationMs, scaleX1000: 1000))
     }
     let state = try splash.state()
     // #endregion quickstart

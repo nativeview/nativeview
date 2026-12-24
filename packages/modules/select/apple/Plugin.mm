@@ -112,7 +112,7 @@ bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &
 @implementation NvMacPopUpButton
 
 - (BOOL)nvOwnsNativePointer {
-  return self.enabled;
+  return self.enabled && self.superview != nil && !self.hidden;
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
@@ -126,6 +126,19 @@ bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &
 
 - (BOOL)resignFirstResponder {
   return nv::apple::notify_responder_focus([super resignFirstResponder], self.nvFocusHost, self.nvNodeId, NO);
+}
+
+@end
+#else
+/// Native `UIButton` subclass owning primary touches directly when enabled so
+/// `NvAppleTopLayerPressRecognizer` lets UIKit menu presentation through.
+@interface NvUiSelectButton : UIButton <NvNativePointerView>
+@end
+
+@implementation NvUiSelectButton
+
+- (BOOL)nvOwnsNativePointer {
+  return self.enabled && self.userInteractionEnabled && self.superview != nil && !self.hidden;
 }
 
 @end
@@ -428,7 +441,7 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
     popUp.wantsLayer = YES;
     return popUp;
 #else
-    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    NvUiSelectButton *btn = [NvUiSelectButton buttonWithType:UIButtonTypeSystem];
     btn.tag = static_cast<NSInteger>(ctx.node_id);
     btn.userInteractionEnabled = YES;
     if (@available(iOS 14.0, *)) {
@@ -533,8 +546,8 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
       apply_select_accessibility(popUp, sem, props, interactive);
     }
 #else
-    if ([view isKindOfClass:[UIButton class]]) {
-      UIButton *btn = (UIButton *)view;
+    if ([view isKindOfClass:[NvUiSelectButton class]]) {
+      NvUiSelectButton *btn = (NvUiSelectButton *)view;
       btn.tag = static_cast<NSInteger>(ctx.node_id);
       btn.enabled = interactive ? YES : NO;
       btn.semanticContentAttribute = is_rtl ? UISemanticContentAttributeForceRightToLeft
@@ -577,8 +590,8 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
       }
 #else
-      if ([view isKindOfClass:[UIButton class]]) {
-        UIButton *btn = (UIButton *)view;
+      if ([view isKindOfClass:[NvUiSelectButton class]]) {
+        NvUiSelectButton *btn = (NvUiSelectButton *)view;
         if (@available(iOS 14.0, *)) btn.menu = nil;
       } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
         ((NvAppleContainerView *)view).nvFocusHost = nil;

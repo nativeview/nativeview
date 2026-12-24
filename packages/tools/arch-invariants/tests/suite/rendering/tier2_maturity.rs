@@ -63,9 +63,11 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
                 panic!("[INV:golden-artifacts-out-of-tree] tracked golden reference {rel} is missing: {e}")
             })
             .len();
+        let allowed_ext = rel.ends_with(".png")
+            || (rel.starts_with("packages/backends/svg/tests/goldens/") && rel.ends_with(".svg"));
         assert!(
-            rel.ends_with(".png") && bytes <= MAX_REFERENCE_BYTES,
-            "[INV:golden-artifacts-out-of-tree] golden reference {rel} must be a .png <= {MAX_REFERENCE_BYTES} bytes (got {bytes})"
+            allowed_ext && bytes <= MAX_REFERENCE_BYTES,
+            "[INV:golden-artifacts-out-of-tree] golden reference {rel} must be a .png (or .svg under packages/backends/svg/tests/goldens/) <= {MAX_REFERENCE_BYTES} bytes (got {bytes})"
         );
     }
 

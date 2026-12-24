@@ -26,6 +26,8 @@
   "include": [
     "index.ts",
     "web.ts",
+    "component.ts",
+    "react.ts",
     "../ts/nv_camera_tables.generated.ts",
     "../web/ts/camera_hybrid.generated.ts",
     "../web/js/host.js",

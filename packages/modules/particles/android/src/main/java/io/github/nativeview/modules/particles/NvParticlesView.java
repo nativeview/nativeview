@@ -7,15 +7,16 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
 
 import io.github.nativeview.modules.particles.generated.NvParticlesTables;
 
 /**
- * Android Views {@code nv.particles} overlay rendering {@link ParticlePool} directly on
+ * Standalone Android Views {@code nv.particles} overlay rendering {@link ParticlePool} directly on
  * {@link Canvas}, with touch pass-through ({@code setClickable(false)}, {@code onTouchEvent -> false})
- * and 0 Hz idle when no particles are active.
+ * and 0 Hz idle when no particles are active. Works with or without an {@code NvSurface}.
  */
 public final class NvParticlesView extends View {
     private final ParticlePool pool;
@@ -25,10 +26,30 @@ public final class NvParticlesView extends View {
     private ParticlesProps props;
     private float density = 1.0f;
     private long lastTickNanos = 0L;
+    private boolean wasActive = false;
+    private Runnable onBurstCompleteListener;
+
+    public NvParticlesView(Context context) {
+        this(context, null, 0);
+    }
+
+    public NvParticlesView(Context context, AttributeSet attrs) {
+        this(context, attrs, 0);
+    }
 
     public NvParticlesView(Context context, int nodeId) {
-        super(context);
-        this.pool = new ParticlePool(nodeId);
+        this(context, null, nodeId);
+    }
+
+    private NvParticlesView(Context context, AttributeSet attrs, int salt) {
+        super(context, attrs);
+        this.pool = new ParticlePool(salt);
+        if (context != null && context.getResources() != null && context.getResources().getDisplayMetrics() != null) {
+            final float d = context.getResources().getDisplayMetrics().density;
+            if (Float.isFinite(d) && d > 0.0f) {
+                this.density = d;
+            }
+        }
         fillPaint.setStyle(Paint.Style.FILL);
         strokePaint.setStyle(Paint.Style.STROKE);
         setClickable(false);
@@ -46,9 +67,25 @@ public final class NvParticlesView extends View {
         return pool.activeCount();
     }
 
+    public void setOnBurstCompleteListener(Runnable listener) {
+        this.onBurstCompleteListener = listener;
+    }
+
+    public void setProps(ParticlesProps next) {
+        applyProps(next, this.density);
+    }
+
+    /** Triggers a new one-shot burst on the current props (or {@link ParticlesProps#confetti()}). */
+    public void fireBurst() {
+        final ParticlesProps base = this.props != null ? this.props : ParticlesProps.confetti();
+        final int nextSeq = Math.max(base.burstSeq, pool.lastBurstSeq()) + 1;
+        setProps(base.withBurstSeq(nextSeq));
+    }
+
     public void detach() {
         pool.reset();
         lastTickNanos = 0L;
+        wasActive = false;
     }
 
     private boolean isSystemReducedMotion() {
@@ -94,6 +131,15 @@ public final class NvParticlesView extends View {
         final boolean active = pool.step(p, dtS, w, h, isSystemReducedMotion());
         if (!active) {
             lastTickNanos = 0L;
+            if (wasActive && !p.isPaused() && !p.isStream()) {
+                wasActive = false;
+                final Runnable cb = onBurstCompleteListener;
+                if (cb != null) {
+                    cb.run();
+                }
+            }
+        } else {
+            wasActive = true;
         }
 
         final int count = pool.activeCount();

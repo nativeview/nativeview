@@ -12,6 +12,9 @@
 globalThis.__rt.offset = (p, count, size) => {
   if (typeof p === "number") return (p + count * size) >>> 0;
   if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: (p.off + count * size) >>> 0 };
+  if (typeof p.off === "string") {
+    return { buf: p.buf, off: p.off, sc: p.sc, bo: (p.bo | 0) + count * size };
+  }
   if (p.sc === undefined) return { buf: p.buf, off: p.off + count };
   return { buf: p.buf, off: p.off + count, sc: p.sc };
 };
@@ -38,6 +41,15 @@ globalThis.__rt._run = (p, count, op) => {
   let off = p.off;
   let n = count;
   if (p.sc !== undefined) {
+    if (typeof off !== "number") {
+      if ((p.bo | 0) !== 0 || n !== p.sc) {
+        throw new Error(
+          "rustc_codegen_js: `" + op + "` over " + n + " bytes at field `" + off +
+            "` of " + p.sc + "-byte element",
+        );
+      }
+      return { buf: p.buf, off: off, n: 1 };
+    }
     if (off % p.sc !== 0 || n % p.sc !== 0) {
       throw new Error(
         "rustc_codegen_js: `" + op + "` over " + n + " bytes at byte offset " + off +
@@ -80,16 +92,30 @@ globalThis.__rt._scales = (a, b, op) => {
 // and handles the overlap itself. Otherwise the loop runs away from the
 // overlap: upwards when the destination is below the source, downwards when it
 // is above.
-globalThis.__rt.copy = (dst, src, count, clone) => {
+globalThis.__rt.copy = (dst, src, count, clone, stride) => {
+  if (count === 0) return;
+  if (typeof dst === "number" && typeof src === "number") {
+    return globalThis.__rt.lin_copy(dst, src, count * (stride || 1));
+  }
+  if (
+    dst && src && typeof dst === "object" && typeof src === "object" &&
+    dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8
+  ) {
+    return globalThis.__rt.lin_copy(dst.off, src.off, count * (stride || 1));
+  }
   globalThis.__rt._scales(dst, src, "copy");
   const d = globalThis.__rt._run(dst, count, "copy");
   const s = globalThis.__rt._run(src, count, "copy");
-  if (clone === undefined && d.buf === s.buf && Array.isArray(d.buf)) {
+  if (clone === undefined && d.buf === s.buf && (Array.isArray(d.buf) || ArrayBuffer.isView(d.buf))) {
     d.buf.copyWithin(d.off, s.off, s.off + s.n);
     return;
   }
   const each = clone === undefined ? (v) => v : clone;
   const put = globalThis.__rt._put;
+  if (typeof d.off !== "number" || typeof s.off !== "number") {
+    put(d.buf, d.off, each(s.buf[s.off]));
+    return;
+  }
   if (d.buf === s.buf && d.off > s.off) {
     for (let i = s.n - 1; i >= 0; i--) put(d.buf, d.off + i, each(s.buf[s.off + i]));
   } else {
@@ -113,7 +139,10 @@ globalThis.__rt.copy = (dst, src, count, clone) => {
 // and is nobody's alias.
 globalThis.__rt._put = (buf, off, value) => {
   const old = buf[off];
-  if (old !== null && typeof old === "object" && value !== null && typeof value === "object") {
+  if (
+    globalThis.__rt._boxed.has(buf) &&
+    old !== null && typeof old === "object" && value !== null && typeof value === "object"
+  ) {
     globalThis.__rt.overwrite(old, value);
     return;
   }
@@ -135,6 +164,23 @@ globalThis.__rt._put = (buf, off, value) => {
   }
 };
 
+// swap(x, y, clone): exchanges the values of two places (`mem::swap`).
+//
+// A boxed place keeps its object and takes over the other one's contents (see
+// `_put`), so what moves *out* of it has to be a copy: the other place would
+// otherwise hold the very object that is about to be overwritten, and the two
+// would be one object from then on. Any other place gives its object away.
+globalThis.__rt.swap = (x, y, clone) => {
+  const out = (p) => {
+    const v = p.buf[p.off];
+    return clone !== undefined && globalThis.__rt._boxed.has(p.buf) ? clone(v) : v;
+  };
+  const vx = out(x);
+  const vy = out(y);
+  globalThis.__rt._put(x.buf, x.off, vy);
+  globalThis.__rt._put(y.buf, y.off, vx);
+};
+
 // copy_nonoverlapping(dst, src, count, clone, kind): the same move, without the
 // overlap, so the direction never matters. When `kind` names a multi-byte scalar
 // (`u16`, `i16`, `u32`, `i32`, `f32`, `u64`, `i64`, `f64`) and one side is in
@@ -150,11 +196,11 @@ globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
   }
   if (typeof dst === "number") dst = { buf: globalThis.__rt.U8, off: dst >>> 0 };
   if (typeof src === "number") src = { buf: globalThis.__rt.U8, off: src >>> 0 };
+  if (dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8) {
+    return globalThis.__rt.lin_copy(dst.off, src.off, count * (kind ? strideOf(kind) : 1));
+  }
   if (kind && (dst.buf === globalThis.__rt.U8 || src.buf === globalThis.__rt.U8)) {
     const stride = strideOf(kind);
-    if (dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8) {
-      return globalThis.__rt.lin_copy(dst.off, src.off, count * stride);
-    }
     const dv = globalThis.__rt.DV;
     if (src.buf === globalThis.__rt.U8) {
       const base = src.off >>> 0;
@@ -162,7 +208,10 @@ globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
       for (let i = 0; i < count; i++) {
         const o = (base + i * stride) >>> 0;
         let v;
-        if (kind === "u32") v = dv.getUint32(o, true);
+        if (kind === "u8") v = dv.getUint8(o);
+        else if (kind === "i8") v = dv.getInt8(o);
+        else if (kind === "bool") v = dv.getUint8(o) !== 0;
+        else if (kind === "u32") v = dv.getUint32(o, true);
         else if (kind === "i32") v = dv.getInt32(o, true);
         else if (kind === "f32") v = dv.getFloat32(o, true);
         else if (kind === "u16") v = dv.getUint16(o, true);
@@ -179,7 +228,10 @@ globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
     for (let i = 0; i < count; i++) {
       const o = (base + i * stride) >>> 0;
       const v = sBuf[sOff + i];
-      if (kind === "u32") dv.setUint32(o, v, true);
+      if (kind === "u8") dv.setUint8(o, v & 0xff);
+      else if (kind === "i8") dv.setInt8(o, v);
+      else if (kind === "bool") dv.setUint8(o, v ? 1 : 0);
+      else if (kind === "u32") dv.setUint32(o, v, true);
       else if (kind === "i32") dv.setInt32(o, v, true);
       else if (kind === "f32") dv.setFloat32(o, v, true);
       else if (kind === "u16") dv.setUint16(o, v, true);
@@ -255,6 +307,10 @@ globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
   const d = globalThis.__rt._run(dst, count, "copy_nonoverlapping");
   const s = globalThis.__rt._run(src, count, "copy_nonoverlapping");
   const each = clone === undefined ? (v) => v : clone;
+  if (typeof d.off !== "number" || typeof s.off !== "number") {
+    globalThis.__rt._put(d.buf, d.off, each(s.buf[s.off]));
+    return;
+  }
   for (let i = 0; i < s.n; i++) globalThis.__rt._put(d.buf, d.off + i, each(s.buf[s.off + i]));
 };
 
@@ -333,7 +389,11 @@ globalThis.__rt.read_array = (p, n) => {
   if (p === null || typeof p !== "object") {
     throw new Error("rustc_codegen_js: cannot read through this pointer");
   }
-  if (p.w === undefined) return p.buf[p.off];
+  if (p.w === undefined) {
+    const v = p.buf[p.off];
+    if (globalThis.__rt._elem_views.has(v)) return Array.prototype.slice.call(v);
+    return v;
+  }
   return Array.prototype.slice.call(p.buf, p.off, p.off + n);
 };
 
@@ -373,6 +433,7 @@ globalThis.__rt.array_ref = (p, n) => {
 // so that two references to the same `n` elements are the same object and pointer
 // identity holds across them.
 globalThis.__rt._views = new WeakMap();
+globalThis.__rt._elem_views = new WeakSet();
 
 // _element_view(buf, off, n): an array of `n` accessors onto `buf[off .. off + n]`.
 globalThis.__rt._element_view = (buf, off, n) => {
@@ -381,7 +442,7 @@ globalThis.__rt._element_view = (buf, off, n) => {
   }
   // The buffer already is that array, which is the common case: a window over the
   // whole of what it was cast from.
-  if (off === 0 && buf.length === n) return buf;
+  if (Array.isArray(buf) && off === 0 && buf.length === n) return buf;
 
   let views = globalThis.__rt._views.get(buf);
   if (views === undefined) {
@@ -394,15 +455,17 @@ globalThis.__rt._element_view = (buf, off, n) => {
 
   const view = new Array(n);
   for (let i = 0; i < n; i++) {
+    const slotKey = typeof off === "number" ? off + i : off;
     Object.defineProperty(view, i, {
-      get: () => buf[off + i],
+      get: () => buf[slotKey],
       set: (value) => {
-        buf[off + i] = value;
+        buf[slotKey] = value;
       },
       enumerable: true,
       configurable: true,
     });
   }
+  globalThis.__rt._elem_views.add(view);
   views.set(key, view);
   return view;
 };
@@ -415,6 +478,12 @@ globalThis.__rt.write_array = (p, values) => {
     throw new Error("rustc_codegen_js: cannot write through this pointer");
   }
   if (p.w === undefined) {
+    const meta = globalThis.__rt._chunk_meta && globalThis.__rt._chunk_meta.get(p.buf);
+    if (meta !== undefined) {
+      const start = meta.off + (p.off | 0) * meta.w;
+      for (let i = 0; i < meta.w; i++) meta.buf[start + i] = values[i];
+      return;
+    }
     // `_put` rather than `overwrite`: the one place a plain slot names may hold
     // no array yet, which is what a fresh heap block is (`Box::new([1, 2, 3])`).
     globalThis.__rt._put(p.buf, p.off, values);

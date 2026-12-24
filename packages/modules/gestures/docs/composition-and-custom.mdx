@@ -17,6 +17,8 @@ Combine recognizers on a single node using four composition operators (`Composit
 
 ### Recipe: Drag-to-Reorder & Swipe-to-Dismiss
 
+<LangTabs>
+
 ```rust
 use nativeview_gestures::view::{Gesture, NodeGestureExt};
 use nativeview_view::Node;
@@ -45,6 +47,235 @@ fn main() {
 }
 ```
 
+```swift
+let gestures = GesturesClient()
+let arena = try gestures.createArena(viewportW: 800, viewportH: 600)
+let filter = PointerFilter(pointerKindsMask: 7, buttonMask: 1, minPointers: 1, maxPointers: 10)
+
+// Hold to lift, then drag on the same finger:
+let reorderSpec = GestureSpecNode.group(
+    composition: .sequenced,
+    children: [
+        .longPress(
+            config: LongPressConfig(minDurationMs: 350, maxDistanceDp: 0, filter: filter),
+            handleId: 0,
+            relations: []
+        ),
+        .pan(
+            config: PanConfig(
+                minDistanceDp: 0, activeOffsetX: nil, activeOffsetY: nil,
+                failOffsetX: nil, failOffsetY: nil, activateAfterLongPressMs: nil,
+                manualActivation: false, filter: filter
+            ),
+            handleId: 0,
+            relations: []
+        ),
+    ],
+    handleId: 0,
+    relations: []
+)
+let reorderTarget = try gestures.addTarget(arena: arena, parentTarget: nil, priority: .default, spec: reorderSpec)
+
+// Swipe-to-dismiss inside a vertical scroll view:
+let dismissSpec = GestureSpecNode.pan(
+    config: PanConfig(
+        minDistanceDp: 0,
+        activeOffsetX: OffsetRange(min: -12, max: 12),
+        activeOffsetY: nil,
+        failOffsetX: nil,
+        failOffsetY: OffsetRange(min: -6, max: 6),
+        activateAfterLongPressMs: nil,
+        manualActivation: false,
+        filter: filter
+    ),
+    handleId: 0,
+    relations: []
+)
+let dismissTarget = try gestures.addTarget(arena: arena, parentTarget: nil, priority: .default, spec: dismissSpec)
+```
+
+```kotlin
+GesturesClient().use { gestures ->
+    gestures.createArena(800f, 600f).use { arena ->
+        val filter = PointerFilter(7, 1, 1, 10)
+
+        // Hold to lift, then drag on the same finger:
+        val reorderSpec = GestureSpecNode.Group(
+            composition = Composition.Sequenced,
+            children = listOf(
+                GestureSpecNode.LongPress(LongPressConfig(350, 0f, filter), 0, emptyList()),
+                GestureSpecNode.Pan(
+                    PanConfig(0f, null, null, null, null, null, false, filter),
+                    0,
+                    emptyList(),
+                ),
+            ),
+            handleId = 0,
+            relations = emptyList(),
+        )
+        val reorderTarget = gestures.addTarget(arena, null, TreePriority.Default, reorderSpec)
+
+        // Swipe-to-dismiss inside a vertical scroll view:
+        val dismissSpec = GestureSpecNode.Pan(
+            PanConfig(
+                minDistanceDp = 0f,
+                activeOffsetX = OffsetRange(-12f, 12f),
+                activeOffsetY = null,
+                failOffsetX = null,
+                failOffsetY = OffsetRange(-6f, 6f),
+                activateAfterLongPressMs = null,
+                manualActivation = false,
+                filter = filter,
+            ),
+            handleId = 0,
+            relations = emptyList(),
+        )
+        val dismissTarget = gestures.addTarget(arena, null, TreePriority.Default, dismissSpec)
+    }
+}
+```
+
+```dart
+final gestures = GesturesClient();
+final arena = gestures.createArena(800, 600);
+try {
+  const filter = PointerFilter(pointerKindsMask: 7, buttonMask: 1, minPointers: 1, maxPointers: 10);
+
+  // Hold to lift, then drag on the same finger:
+  const reorderSpec = GestureSpecNodeGroup(
+    composition: Composition.sequenced,
+    children: <GestureSpecNode>[
+      GestureSpecNodeLongPress(
+        config: LongPressConfig(minDurationMs: 350, maxDistanceDp: 0, filter: filter),
+        handleId: 0,
+        relations: <GestureRelation>[],
+      ),
+      GestureSpecNodePan(
+        config: PanConfig(
+          minDistanceDp: 0, activeOffsetX: null, activeOffsetY: null,
+          failOffsetX: null, failOffsetY: null, activateAfterLongPressMs: null,
+          manualActivation: false, filter: filter,
+        ),
+        handleId: 0,
+        relations: <GestureRelation>[],
+      ),
+    ],
+    handleId: 0,
+    relations: <GestureRelation>[],
+  );
+  final reorderTarget = gestures.addTarget(arena, null, TreePriority.defaultValue, reorderSpec);
+
+  // Swipe-to-dismiss inside a vertical scroll view:
+  const dismissSpec = GestureSpecNodePan(
+    config: PanConfig(
+      minDistanceDp: 0,
+      activeOffsetX: OffsetRange(min: -12, max: 12),
+      activeOffsetY: null,
+      failOffsetX: null,
+      failOffsetY: OffsetRange(min: -6, max: 6),
+      activateAfterLongPressMs: null,
+      manualActivation: false,
+      filter: filter,
+    ),
+    handleId: 0,
+    relations: <GestureRelation>[],
+  );
+  final dismissTarget = gestures.addTarget(arena, null, TreePriority.defaultValue, dismissSpec);
+} finally {
+  arena.close();
+}
+```
+
+```cpp
+nv::hybrid::GesturesClient gestures;
+auto arena = gestures.create_arena(800.0f, 600.0f).value();
+const nv::hybrid::PointerFilter filter{7u, 1u, 1u, 10u};
+
+// Hold to lift, then drag on the same finger:
+const nv::hybrid::GestureSpecNode reorder_spec{nv::hybrid::GestureSpecNode::Group{
+    nv::hybrid::Composition::Sequenced,
+    {
+        nv::hybrid::GestureSpecNode{nv::hybrid::GestureSpecNode::LongPress{
+            nv::hybrid::LongPressConfig{350u, 0.0f, filter}, 0u, {}}},
+        nv::hybrid::GestureSpecNode{nv::hybrid::GestureSpecNode::Pan{
+            nv::hybrid::PanConfig{
+                0.0f, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                std::nullopt, false, filter},
+            0u, {}}},
+    },
+    0u,
+    {},
+}};
+auto reorder_target = gestures.add_target(arena, std::nullopt, nv::hybrid::TreePriority::Default, reorder_spec).value();
+
+// Swipe-to-dismiss inside a vertical scroll view:
+const nv::hybrid::GestureSpecNode dismiss_spec{nv::hybrid::GestureSpecNode::Pan{
+    nv::hybrid::PanConfig{
+        0.0f,
+        nv::hybrid::OffsetRange{-12.0f, 12.0f},
+        std::nullopt,
+        std::nullopt,
+        nv::hybrid::OffsetRange{-6.0f, 6.0f},
+        std::nullopt,
+        false,
+        filter,
+    },
+    0u,
+    {},
+}};
+auto dismiss_target = gestures.add_target(arena, std::nullopt, nv::hybrid::TreePriority::Default, dismiss_spec).value();
+```
+
+```typescript
+const gestures = new GesturesClient();
+const arena = gestures.createArena(800, 600);
+try {
+  const filter = { pointerKindsMask: 7, buttonMask: 1, minPointers: 1, maxPointers: 10 };
+
+  // Hold to lift, then drag on the same finger:
+  const reorderTarget = gestures.addTarget(arena, null, TreePriority.Default, {
+    tag: 'Group',
+    composition: Composition.Sequenced,
+    children: [
+      { tag: 'LongPress', config: { minDurationMs: 350, maxDistanceDp: 0, filter }, handleId: 0, relations: [] },
+      {
+        tag: 'Pan',
+        config: {
+          minDistanceDp: 0, activeOffsetX: null, activeOffsetY: null,
+          failOffsetX: null, failOffsetY: null, activateAfterLongPressMs: null,
+          manualActivation: false, filter,
+        },
+        handleId: 0,
+        relations: [],
+      },
+    ],
+    handleId: 0,
+    relations: [],
+  });
+
+  // Swipe-to-dismiss inside a vertical scroll view:
+  const dismissTarget = gestures.addTarget(arena, null, TreePriority.Default, {
+    tag: 'Pan',
+    config: {
+      minDistanceDp: 0,
+      activeOffsetX: { min: -12, max: 12 },
+      activeOffsetY: null,
+      failOffsetX: null,
+      failOffsetY: { min: -6, max: 6 },
+      activateAfterLongPressMs: null,
+      manualActivation: false,
+      filter,
+    },
+    handleId: 0,
+    relations: [],
+  });
+} finally {
+  arena.close();
+}
+```
+
+</LangTabs>
+
 ## Cross-Node Priority and `GestureHandle` Relations
 
 When contacts land inside nested gesture nodes, the **innermost node wins ties by default** (`TreePriority::Default`). Two node-level modifiers override tree order:
@@ -57,6 +288,8 @@ For targeted coordination between specific gestures on different nodes (includin
 - `simultaneous_with(handle)`: both gestures may be active at once.
 - `require_to_fail(handle)`: this gesture activates only after `handle`'s gesture fails.
 - `blocks(handle)`: `handle`'s gesture waits for this gesture to fail.
+
+<LangTabs>
 
 ```rust
 use nativeview_gestures::GestureHandle;
@@ -82,6 +315,149 @@ fn main() {
 }
 ```
 
+```swift
+let gestures = GesturesClient()
+let arena = try gestures.createArena(viewportW: 800, viewportH: 600)
+let filter = PointerFilter(pointerKindsMask: 7, buttonMask: 1, minPointers: 1, maxPointers: 10)
+let doubleTapHandle: UInt32 = 1
+
+let outerTarget = try gestures.addTarget(
+    arena: arena,
+    parentTarget: nil,
+    priority: .default,
+    spec: .tap(
+        config: TapConfig(count: 1, maxDurationMs: 0, maxDelayMs: 0, maxDistanceDp: 0, maxSpacingDp: 0, filter: filter),
+        handleId: 0,
+        relations: [GestureRelation(kind: .requireToFail, targetHandleId: doubleTapHandle)]
+    )
+)
+
+let innerTarget = try gestures.addTarget(
+    arena: arena,
+    parentTarget: outerTarget,
+    priority: .default,
+    spec: .tap(
+        config: TapConfig(count: 2, maxDurationMs: 0, maxDelayMs: 0, maxDistanceDp: 0, maxSpacingDp: 0, filter: filter),
+        handleId: doubleTapHandle,
+        relations: []
+    )
+)
+```
+
+```kotlin
+GesturesClient().use { gestures ->
+    gestures.createArena(800f, 600f).use { arena ->
+        val filter = PointerFilter(7, 1, 1, 10)
+        val doubleTapHandle = 1
+
+        val outerTarget = gestures.addTarget(
+            arena,
+            parentTarget = null,
+            priority = TreePriority.Default,
+            spec = GestureSpecNode.Tap(
+                TapConfig(1, 0, 0, 0f, 0f, filter),
+                handleId = 0,
+                relations = listOf(GestureRelation(RelationKind.RequireToFail, doubleTapHandle)),
+            ),
+        )
+
+        val innerTarget = gestures.addTarget(
+            arena,
+            parentTarget = outerTarget,
+            priority = TreePriority.Default,
+            spec = GestureSpecNode.Tap(
+                TapConfig(2, 0, 0, 0f, 0f, filter),
+                handleId = doubleTapHandle,
+                relations = emptyList(),
+            ),
+        )
+    }
+}
+```
+
+```dart
+final gestures = GesturesClient();
+final arena = gestures.createArena(800, 600);
+try {
+  const filter = PointerFilter(pointerKindsMask: 7, buttonMask: 1, minPointers: 1, maxPointers: 10);
+  const doubleTapHandle = 1;
+
+  final outerTarget = gestures.addTarget(
+    arena,
+    null,
+    TreePriority.defaultValue,
+    const GestureSpecNodeTap(
+      config: TapConfig(count: 1, maxDurationMs: 0, maxDelayMs: 0, maxDistanceDp: 0, maxSpacingDp: 0, filter: filter),
+      handleId: 0,
+      relations: <GestureRelation>[
+        GestureRelation(kind: RelationKind.requireToFail, targetHandleId: doubleTapHandle),
+      ],
+    ),
+  );
+
+  final innerTarget = gestures.addTarget(
+    arena,
+    outerTarget,
+    TreePriority.defaultValue,
+    const GestureSpecNodeTap(
+      config: TapConfig(count: 2, maxDurationMs: 0, maxDelayMs: 0, maxDistanceDp: 0, maxSpacingDp: 0, filter: filter),
+      handleId: doubleTapHandle,
+      relations: <GestureRelation>[],
+    ),
+  );
+} finally {
+  arena.close();
+}
+```
+
+```cpp
+nv::hybrid::GesturesClient gestures;
+auto arena = gestures.create_arena(800.0f, 600.0f).value();
+const nv::hybrid::PointerFilter filter{7u, 1u, 1u, 10u};
+constexpr uint32_t kDoubleTapHandle = 1u;
+
+const nv::hybrid::GestureSpecNode outer_spec{nv::hybrid::GestureSpecNode::Tap{
+    nv::hybrid::TapConfig{1u, 0u, 0u, 0.0f, 0.0f, filter},
+    0u,
+    {nv::hybrid::GestureRelation{nv::hybrid::RelationKind::RequireToFail, kDoubleTapHandle}},
+}};
+auto outer_target = gestures.add_target(arena, std::nullopt, nv::hybrid::TreePriority::Default, outer_spec).value();
+
+const nv::hybrid::GestureSpecNode inner_spec{nv::hybrid::GestureSpecNode::Tap{
+    nv::hybrid::TapConfig{2u, 0u, 0u, 0.0f, 0.0f, filter},
+    kDoubleTapHandle,
+    {},
+}};
+auto inner_target = gestures.add_target(arena, outer_target, nv::hybrid::TreePriority::Default, inner_spec).value();
+```
+
+```typescript
+const gestures = new GesturesClient();
+const arena = gestures.createArena(800, 600);
+try {
+  const filter = { pointerKindsMask: 7, buttonMask: 1, minPointers: 1, maxPointers: 10 };
+  const doubleTapHandle = 1;
+
+  const outerTarget = gestures.addTarget(arena, null, TreePriority.Default, {
+    tag: 'Tap',
+    config: { count: 1, maxDurationMs: 0, maxDelayMs: 0, maxDistanceDp: 0, maxSpacingDp: 0, filter },
+    handleId: 0,
+    relations: [{ kind: RelationKind.RequireToFail, targetHandleId: doubleTapHandle }],
+  });
+
+  const innerTarget = gestures.addTarget(arena, outerTarget, TreePriority.Default, {
+    tag: 'Tap',
+    config: { count: 2, maxDurationMs: 0, maxDelayMs: 0, maxDistanceDp: 0, maxSpacingDp: 0, filter },
+    handleId: doubleTapHandle,
+    relations: [],
+  });
+} finally {
+  arena.close();
+}
+```
+
+</LangTabs>
+
 ## Scroll and Context-Menu Arbitration
 
 When the gesture engine runs inside a host scene (`install_gestures` on Skia / `LaidOutScene`, or `install_gestures_web` on Web), it arbitrates directly with the scene's scrolling and context menus:
@@ -93,7 +469,9 @@ When the gesture engine runs inside a host scene (`install_gestures` on Skia / `
 
 ## Manual Gestures
 
-Use `Gesture::manual()` (or `PanConfig::new().manual_activation(true)` with `on_state`) when your app wants raw contact snapshots and explicit state transitions via `GestureStateManager` (`begin`, `activate`, `fail`, `end`):
+Use a manual recognizer (`Gesture::manual()` in Rust `view!`, or `GestureSpecNode::Manual` + `send_command` / `sendCommand` on `GesturesClient`) when your app wants explicit state transitions (`Begin`, `Activate`, `Fail`, `End`):
+
+<LangTabs>
 
 ```rust
 use nativeview_gestures::view::{Gesture, NodeGestureExt};
@@ -115,9 +493,111 @@ fn main() {
 }
 ```
 
+```swift
+let gestures = GesturesClient()
+let arena = try gestures.createArena(viewportW: 800, viewportH: 600)
+let filter = PointerFilter(pointerKindsMask: 7, buttonMask: 1, minPointers: 1, maxPointers: 10)
+
+let knobTarget = try gestures.addTarget(
+    arena: arena,
+    parentTarget: nil,
+    priority: .default,
+    spec: .manual(config: ManualConfig(filter: filter), handleId: 0, relations: [])
+)
+
+// When two contacts are active, transition slot 0 explicitly:
+_ = try gestures.sendCommand(arena: arena, target: knobTarget, slot: 0, action: .activate)
+// Complete the manual gesture on contact release:
+_ = try gestures.sendCommand(arena: arena, target: knobTarget, slot: 0, action: .end)
+```
+
+```kotlin
+GesturesClient().use { gestures ->
+    gestures.createArena(800f, 600f).use { arena ->
+        val filter = PointerFilter(7, 1, 1, 10)
+        val knobTarget = gestures.addTarget(
+            arena,
+            parentTarget = null,
+            priority = TreePriority.Default,
+            spec = GestureSpecNode.Manual(ManualConfig(filter), 0, emptyList()),
+        )
+
+        // When two contacts are active, transition slot 0 explicitly:
+        gestures.sendCommand(arena, knobTarget, slot = 0, action = GestureCommandAction.Activate)
+        // Complete the manual gesture on contact release:
+        gestures.sendCommand(arena, knobTarget, slot = 0, action = GestureCommandAction.End)
+    }
+}
+```
+
+```dart
+final gestures = GesturesClient();
+final arena = gestures.createArena(800, 600);
+try {
+  const filter = PointerFilter(pointerKindsMask: 7, buttonMask: 1, minPointers: 1, maxPointers: 10);
+  final knobTarget = gestures.addTarget(
+    arena,
+    null,
+    TreePriority.defaultValue,
+    const GestureSpecNodeManual(
+      config: ManualConfig(filter: filter),
+      handleId: 0,
+      relations: <GestureRelation>[],
+    ),
+  );
+
+  // When two contacts are active, transition slot 0 explicitly:
+  gestures.sendCommand(arena, knobTarget, 0, GestureCommandAction.activate);
+  // Complete the manual gesture on contact release:
+  gestures.sendCommand(arena, knobTarget, 0, GestureCommandAction.end);
+} finally {
+  arena.close();
+}
+```
+
+```cpp
+nv::hybrid::GesturesClient gestures;
+auto arena = gestures.create_arena(800.0f, 600.0f).value();
+const nv::hybrid::PointerFilter filter{7u, 1u, 1u, 10u};
+
+const nv::hybrid::GestureSpecNode manual_spec{nv::hybrid::GestureSpecNode::Manual{
+    nv::hybrid::ManualConfig{filter}, 0u, {}}};
+auto knob_target = gestures.add_target(arena, std::nullopt, nv::hybrid::TreePriority::Default, manual_spec).value();
+
+// When two contacts are active, transition slot 0 explicitly:
+(void)gestures.send_command(arena, knob_target, 0u, nv::hybrid::GestureCommandAction::Activate);
+// Complete the manual gesture on contact release:
+(void)gestures.send_command(arena, knob_target, 0u, nv::hybrid::GestureCommandAction::End);
+```
+
+```typescript
+const gestures = new GesturesClient();
+const arena = gestures.createArena(800, 600);
+try {
+  const filter = { pointerKindsMask: 7, buttonMask: 1, minPointers: 1, maxPointers: 10 };
+  const knobTarget = gestures.addTarget(arena, null, TreePriority.Default, {
+    tag: 'Manual',
+    config: { filter },
+    handleId: 0,
+    relations: [],
+  });
+
+  // When two contacts are active, transition slot 0 explicitly:
+  gestures.sendCommand(arena, knobTarget, 0, GestureCommandAction.Activate);
+  // Complete the manual gesture on contact release:
+  gestures.sendCommand(arena, knobTarget, 0, GestureCommandAction.End);
+} finally {
+  arena.close();
+}
+```
+
+</LangTabs>
+
 `GestureStateManager` pushes commands into the engine's fixed-capacity `GestureCommandQueue` (`MAX_PENDING_COMMANDS = 16`); each method returns `false` if the ring is full.
 
 ## Custom Recognizers
+
+<LangOnly lang="rust">
 
 Implement the `GestureRecognizer` trait to add domain-specific recognizers with zero steady-state allocations. Register your factory on `GestureEngineState::registry_mut()` before running the scene; `RecognizerRegistry::register` preallocates `CUSTOM_INSTANCES_PER_KIND` (`4`) instances per kind up to `MAX_CUSTOM_KINDS` (`8`) kinds and returns `Result<RecognizerKindId, RegistryError>` (`RegistryError::Full` or `RegistryError::Duplicate`).
 
@@ -181,3 +661,11 @@ fn main() -> Result<(), RegistryError> {
     Ok(())
 }
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+The `GestureRecognizer` trait and `RecognizerRegistry` are Rust-only extension points for embedding custom state machines directly inside the compiled recognizer arena. In Swift, Kotlin, Dart, C++, and TypeScript apps, implement custom gesture logic by registering a `Manual` recognizer node on `GesturesClient` and driving its lifecycle with `sendCommand` / `send_command` (`Begin`, `Activate`, `Fail`, `End`) alongside the arena's built-in composition and arbitration rules.
+
+</LangOnly>

@@ -86,7 +86,7 @@ impl TypedViewPatch {
             target: &'a ViewAnchorTarget,
             row_patch: RowPatch,
             has_row_patch: bool,
-            text_updates: Vec<(usize, String)>,
+            text_updates: Vec<(u32, String)>,
             text_replacements: Vec<(String, String)>,
         }
 

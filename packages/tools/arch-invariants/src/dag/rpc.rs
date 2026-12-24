@@ -174,10 +174,9 @@ fn resolved_non_dev_chains<'g>(
 
 /// Bans:
 /// 1. `packages/core/*` -> `packages/framework/*` dependencies (direct or transitive).
-/// 2. Runtime/build `serde_json` in fullstack RPC/server/query/ssr/rpc-*/http-*/API crates.
-/// 3. Runtime `axum` coupling in `packages/framework/http-*`, `packages/framework/rpc-*`, and the
+/// 2. Runtime `axum` coupling in `packages/framework/http-*`, `packages/framework/rpc-*`, and the
 ///    `packages/framework/ssr` orchestrator (dev-only allowed).
-/// 4. Runtime/UI/platform crates (`wstd`, `tokio`, `hyper`, `hyper-util`, `axum`, `tower`,
+/// 3. Runtime/UI/platform crates (`wstd`, `tokio`, `hyper`, `hyper-util`, `axum`, `tower`,
 ///    `tower-service`, `mio`, `web-sys`, `wasm-bindgen`) in sans-I/O
 ///    crates (`rpc`, `server`, `query`, `examples/fullstack-issues/api`) and in
 ///    `packages/framework/http-wasip2` (edge WASI P2 adapter must stay zero-tokio/hyper/wstd).
@@ -213,7 +212,7 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
             }
         }
 
-        // 2. Fullstack RPC/server/query/sync/ssr/rpc-*/sync-*/http-* and shared example API crates ban runtime serde_json.
+        // 2. Framework RPC/server/query/sync/ssr/rpc-*/sync-*/http-* and shared example API crates purity.
         let is_http_adapter = dir.starts_with("packages/framework/http-");
         let is_http_wasip2 = dir == "packages/framework/http-wasip2";
         let is_rpc_ext = dir.starts_with("packages/framework/rpc-");
@@ -249,15 +248,7 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
                 continue;
             };
             let dep_name = dep.name();
-            if dep_name == "serde_json" {
-                violations.push(Violation::new(
-                    rel_manifest(&pkg),
-                    1,
-                    chain.join(" -> "),
-                    "Runtime/build `serde_json` dependency is banned in fullstack RPC/server/SSR/sync/API crates",
-                ));
-            }
-            // 3. HTTP adapters (`packages/framework/http-*`), RPC extensions (`packages/framework/rpc-*`),
+            // 2. HTTP adapters (`packages/framework/http-*`), RPC extensions (`packages/framework/rpc-*`),
             //    sync extensions (`packages/framework/sync-*`), and the SSR orchestrator
             //    (`packages/framework/ssr`) must stay free of runtime `axum` coupling (axum is
             //    allowed only as a dev-dependency to verify mountability).

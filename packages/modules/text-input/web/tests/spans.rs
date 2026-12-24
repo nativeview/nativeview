@@ -60,7 +60,7 @@ fn spans_ssr_attrs_inline_css_password_suppression_and_xss_escaping() {
         tx.edit::<Typography>(b)
             .color(Rgba::rgb(15, 23, 42))
             .font_size(14.0)
-            .font_family("Inter, sans-serif");
+            .font_family(Some(&nativeview_store::TextRes::from("Inter, sans-serif")));
         tx.edit::<TextInput>(b)
             .multiline(true)
             .value(xss_text)
@@ -72,7 +72,8 @@ fn spans_ssr_attrs_inline_css_password_suppression_and_xss_escaping() {
             .spans(Some(&spans));
 
         // Spanned input already using a monospace family -> no forced font-family override needed.
-        tx.edit::<Typography>(b3).font_family("\"JetBrains Mono\", ui-monospace, monospace");
+        tx.edit::<Typography>(b3)
+            .font_family(Some(&nativeview_store::TextRes::from("\"JetBrains Mono\", ui-monospace, monospace")));
         tx.edit::<TextInput>(b3)
             .multiline(true)
             .value("fn main() {}")

@@ -10,7 +10,7 @@ import java.util.Locale;
 
 /**
  * Zero-copy {@link ByteBuffer} ({@link ByteOrder#LITTLE_ENDIAN}) reader for binary
- * {@code assets.nvmanifest} ({@code NVAM0001}) using the shared {@link Xxh64} (zero FNV-1a).
+ * {@code assets.nvmanifest} ({@code NVAM0001}) using the shared {@link Xxh64}.
  *
  * <p>Matches {@code packages/modules/assets/src/manifest.rs} and
  * {@code packages/modules/assets/cxx/include/nv/assets/manifest.h} bit-for-bit.

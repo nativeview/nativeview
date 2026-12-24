@@ -3,7 +3,9 @@
 
 #[cfg(not(feature = "web-dom"))]
 use nativeview_abi::ColorRgba;
-use nativeview_mdx::{HighlightLine, HighlightSpan, LinkedRun, overlay_code_refs};
+use nativeview_mdx::{
+    HighlightLine, HighlightSpan, HighlightedCode, LinkedRun, overlay_code_refs,
+};
 use nativeview_style::{StyleEnv, ThemeValues, TypedStyle};
 use nativeview_tables::tables::{AriaRole, OverflowWrap, TextContent, UserSelect, WhiteSpace};
 use nativeview_ui::{Syntax, Theme};
@@ -68,9 +70,9 @@ impl ResolvedCodeLineStyles {
             .user_select(UserSelect::None);
         let paragraph = TypedStyle::new()
             .color(theme.syntax.plain)
-            .font_size(theme.typography.code.size)
+            .font_size(14.0 * theme.text_scale)
             .font_family(theme.typography.code.family.css())
-            .line_height_ratio(theme.typography.code.line_height)
+            .line_height_ratio(1.6)
             .font_weight(theme.typography.body.weight)
             .overflow_wrap(OverflowWrap::BreakWord)
             .white_space(WhiteSpace::Pre)
@@ -98,10 +100,11 @@ pub(super) struct CodeLines {
 }
 
 impl CodeLines {
-    /// Rows of `lines`, wrapping the tokens each of `refs` covers in its host link chrome.
+    /// Rows of `highlighted`, wrapping the tokens each of `refs` covers in its host link chrome.
     pub(super) fn render(
         &self,
-        lines: &[HighlightLine],
+        code: &str,
+        highlighted: &HighlightedCode,
         refs: &[CodeReference],
         resolved: &ResolvedCodeLineStyles,
     ) -> AnyView {
@@ -111,16 +114,20 @@ impl CodeLines {
         // coalesced runs. This eliminates 3 wrapper `NodeId`s per line plus adjacent same-color
         // token nodes while preserving exact syntax colors, line height, and cross-line selection.
         #[cfg(not(feature = "web-dom"))]
-        if !self.line_numbers && refs.is_empty() && !lines.iter().any(|l| l.highlighted) {
-            return self.render_compact_block(lines, resolved);
+        if !self.line_numbers
+            && refs.is_empty()
+            && !highlighted.lines.iter().any(|l| l.highlighted)
+        {
+            return self.render_compact_block(code, highlighted, resolved);
         }
 
         let ranges: Vec<_> = refs.iter().map(|r| r.range.clone()).collect();
-        let runs = overlay_code_refs(lines, &ranges);
-        let rows: Vec<AnyView> = lines
+        let runs = overlay_code_refs(highlighted, &ranges);
+        let rows: Vec<AnyView> = highlighted
+            .lines
             .iter()
             .zip(runs)
-            .map(|(line, runs)| self.row(line, runs, refs, resolved))
+            .map(|(line, runs)| self.row(code, line, runs, refs, resolved))
             .collect();
         AnyView::new(rows)
     }
@@ -128,11 +135,12 @@ impl CodeLines {
     #[cfg(not(feature = "web-dom"))]
     fn render_compact_block(
         &self,
-        lines: &[HighlightLine],
+        code: &str,
+        highlighted: &HighlightedCode,
         resolved: &ResolvedCodeLineStyles,
     ) -> AnyView {
         let mut coalesced: Vec<(String, ColorRgba)> = Vec::new();
-        for (idx, line) in lines.iter().enumerate() {
+        for (idx, (_, line_spans)) in highlighted.iter_lines().enumerate() {
             if idx > 0 {
                 if let Some((prev_text, _)) = coalesced.last_mut() {
                     prev_text.push('\n');
@@ -140,7 +148,7 @@ impl CodeLines {
                     coalesced.push(("\n".to_owned(), resolved.syntax.plain));
                 }
             }
-            if line.tokens.is_empty() {
+            if line_spans.is_empty() {
                 if let Some((prev_text, prev_color)) = coalesced.last_mut()
                     && *prev_color == resolved.syntax.plain
                 {
@@ -149,14 +157,15 @@ impl CodeLines {
                     coalesced.push((" ".to_owned(), resolved.syntax.plain));
                 }
             } else {
-                for span in &line.tokens {
+                for span in line_spans {
                     let color = syntax_color(&resolved.syntax, span.kind);
+                    let text = span.text(code);
                     if let Some((prev_text, prev_color)) = coalesced.last_mut()
                         && *prev_color == color
                     {
-                        prev_text.push_str(&span.text);
+                        prev_text.push_str(text);
                     } else {
-                        coalesced.push((span.text.clone(), color));
+                        coalesced.push((text.to_owned(), color));
                     }
                 }
             }
@@ -175,6 +184,7 @@ impl CodeLines {
 
     fn row(
         &self,
+        code: &str,
         line: &HighlightLine,
         runs: Vec<LinkedRun>,
         refs: &[CodeReference],
@@ -186,7 +196,7 @@ impl CodeLines {
             let spans: Vec<AnyView> = runs
                 .into_iter()
                 .map(|run| {
-                    let tokens = render_run_tokens(run.spans, &resolved.syntax);
+                    let tokens = render_run_tokens(code, run.spans, &resolved.syntax);
                     // Every piece of one reference sits inside a single link.
                     match run.link.and_then(|i| refs.get(i)) {
                         Some(reference) => (reference.wrap)(tokens),
@@ -231,7 +241,7 @@ impl CodeLines {
 /// effects). On non-`web-dom` targets (where `data-token` attributes are not emitted), adjacent
 /// tokens sharing the same resolved color are coalesced into a single `Text` run to cut `NodeId`
 /// count.
-fn render_run_tokens(spans: Vec<HighlightSpan>, syntax: &Syntax) -> AnyView {
+fn render_run_tokens(code: &str, spans: Vec<HighlightSpan>, syntax: &Syntax) -> AnyView {
     #[cfg(feature = "web-dom")]
     {
         let tokens: Vec<AnyView> = spans
@@ -240,7 +250,7 @@ fn render_run_tokens(spans: Vec<HighlightSpan>, syntax: &Syntax) -> AnyView {
                 let kind = span.kind;
                 let color = syntax_color(syntax, kind);
                 AnyView::new(
-                    Text(span.text)
+                    Text(span.text(code).to_owned())
                         .with(html_data_attrs_static(&[("data-token", kind.as_str())]))
                         .style(TypedStyle::new().color(color)),
                 )
@@ -253,12 +263,13 @@ fn render_run_tokens(spans: Vec<HighlightSpan>, syntax: &Syntax) -> AnyView {
         let mut coalesced: Vec<(String, ColorRgba)> = Vec::with_capacity(spans.len());
         for span in spans {
             let color = syntax_color(syntax, span.kind);
+            let text = span.text(code);
             if let Some((prev_text, prev_color)) = coalesced.last_mut()
                 && *prev_color == color
             {
-                prev_text.push_str(&span.text);
+                prev_text.push_str(text);
             } else {
-                coalesced.push((span.text, color));
+                coalesced.push((text.to_owned(), color));
             }
         }
         let tokens: Vec<AnyView> = coalesced

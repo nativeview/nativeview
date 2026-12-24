@@ -362,7 +362,7 @@ impl ParagraphStore {
         vars: Span<NvFontSetting>,
     ) -> NvTextParagraphView {
         let text_bytes = self.slab_bytes(store, span, span.text_off.as_usize(), span.text_len.as_usize());
-        let families = store.text_slab();
+        let families = nativeview_store::words_as_le_bytes(store.resources().word_slab());
         let runs = self.runs.get(runs);
         let vars = self.font_settings.get(vars);
         NvTextParagraphView {

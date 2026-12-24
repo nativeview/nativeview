@@ -1,5 +1,5 @@
 use crate::TaffyStoreLayout;
-use nativeview_tables::tables::{Display, FlexDirection, Layout, Position, Visual};
+use nativeview_tables::tables::{Display, FlexDirection, Layout, Overlay, OverlayFlags, OverlayLayer, Position, Visual};
 use nativeview_engine::Viewport;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 
@@ -96,6 +96,46 @@ fn empty_tree_and_dead_root_hoist_nothing() {
     assert_eq!(layout.hoisted.pool_len(), 0);
     layout.compute_layout(&store, NodeId::ROOT, VP);
     assert_matches_fresh_layout(&store, &layout);
+}
+
+/// The top layer does not change the containing block: a fixed box in an open overlay is placed and
+/// sized in the viewport, however small the overlay is.
+#[test]
+fn fixed_box_in_an_open_overlay_is_laid_out_in_the_viewport() {
+    let mut store = NodeStore::new();
+    let mut layout = TaffyStoreLayout::new();
+    let mut changes = ChangeSet::default();
+    let (overlay, fixed) = {
+        let mut tx = store.tx();
+        let [overlay, fixed] = [(); 2].map(|_| tx.create());
+        tx.set_children(NodeId::ROOT, &[overlay]);
+        tx.set_children(overlay, &[fixed]);
+        tx.edit::<Overlay>(overlay).layer(OverlayLayer::Menu).options(OverlayFlags::OPEN);
+        tx.edit::<Layout>(overlay)
+            .position(Position::Fixed)
+            .inset_left(Length::points(30.0))
+            .inset_top(Length::points(40.0))
+            .width(Length::points(0.0))
+            .height(Length::points(0.0));
+        tx.edit::<Layout>(fixed)
+            .position(Position::Fixed)
+            .inset_left(Length::points(10.0))
+            .inset_top(Length::points(20.0))
+            .width(Length::percent(50.0))
+            .height(Length::points(8.0));
+        tx.commit_into(&mut changes);
+        (overlay, fixed)
+    };
+    layout_once(&mut store, &changes, &mut layout);
+    let r = layout.layout_of(fixed).expect("fixed laid out");
+    assert_eq!((r.x, r.y, r.width), (10.0, 20.0, 200.0));
+
+    // A transform (an entrance animation) makes the overlay the containing block, as in CSS.
+    let mut tx = store.tx();
+    tx.edit::<nativeview_tables::tables::Transform>(overlay).translate_x(4.0);
+    tx.commit_into(&mut changes);
+    layout_once(&mut store, &changes, &mut layout);
+    assert_eq!(layout.layout_of(fixed).expect("fixed laid out").width, 0.0);
 }
 
 #[test]
@@ -387,4 +427,131 @@ fn repeated_relayouts_reach_a_fixed_point_and_skip_clean_frames() {
     // Viewport change forces a pass even with no store changes.
     layout.compute_layout(&store, NodeId::ROOT, Viewport { width: 320.0, ..VP });
     assert_ne!(layout.layout_gen, pass);
+}
+
+#[test]
+fn hidden_display_none_subtree_mutation_does_not_clear_ancestor_caches() {
+    use nativeview_tables::tables::{Display, TextContent};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (article, hidden_wrap, hidden_leaf, sibling_box) = {
+        let mut tx = store.tx();
+        let article = tx.create();
+        let hidden_wrap = tx.create();
+        let hidden_leaf = tx.create();
+        let sibling_box = tx.create();
+        tx.edit::<Layout>(article)
+            .width(Length::points(600.0))
+            .height(Length::points(400.0));
+        tx.edit::<Layout>(hidden_wrap).display(Display::None);
+        tx.edit::<Layout>(sibling_box)
+            .width(Length::points(600.0))
+            .height(Length::points(200.0));
+        tx.set_str(hidden_leaf, TextContent::TEXT, "initial");
+        tx.set_children(hidden_wrap, &[hidden_leaf]);
+        tx.set_children(article, &[hidden_wrap, sibling_box]);
+        tx.set_children(NodeId::ROOT, &[article]);
+        tx.commit_into(&mut changes);
+        (article, hidden_wrap, hidden_leaf, sibling_box)
+    };
+    let mut layout = TaffyStoreLayout::new();
+    layout_once(&mut store, &changes, &mut layout);
+    assert!(!layout.caches[article.index()].is_empty());
+    assert!(!layout.caches[sibling_box.index()].is_empty());
+
+    // Mutate inside the already-hidden `display: none` subtree: ancestor `article` and sibling
+    // caches must stay intact.
+    {
+        let mut tx = store.tx();
+        tx.set_str(hidden_leaf, TextContent::TEXT, "updated heading title");
+        tx.commit_into(&mut changes);
+    }
+    layout.sync_changes(&store, &changes);
+    assert!(
+        !layout.caches[article.index()].is_empty(),
+        "mutation inside display:none subtree must not clear ancestor cache"
+    );
+    assert!(!layout.caches[sibling_box.index()].is_empty());
+    layout.compute_layout(&store, NodeId::ROOT, VP);
+    assert_matches_fresh_layout(&store, &layout);
+
+    // Flipping `hidden_wrap` visible must still invalidate `article` and lay out accurately.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(hidden_wrap)
+            .display(Display::Flex)
+            .height(Length::points(40.0));
+        tx.commit_into(&mut changes);
+    }
+    layout_once(&mut store, &changes, &mut layout);
+    assert_eq!(layout.layout_of(hidden_wrap).map(|r| r.height), Some(40.0));
+    assert_matches_fresh_layout(&store, &layout);
+}
+
+#[test]
+fn localized_responsive_edit_does_not_clear_untouched_sibling_paragraph_caches() {
+    use nativeview_store::RowPatch;
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::{Responsive, TextContent, Typography, Visual};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (toc_items, article_para) = {
+        let mut tx = store.tx();
+        let toc = tx.create();
+        let mut toc_items = Vec::new();
+        for _ in 0..20 {
+            let item = tx.create();
+            let mut p = RowPatch::new();
+            p.set(Visual::OPACITY, 0.8);
+            tx.set_resource(
+                item,
+                Responsive::STYLE_RULES,
+                Some(&StyleRules::new(vec![StyleRule::new(
+                    RulePredicate::state(InteractionState::HOVER),
+                    p,
+                )])),
+            );
+            toc_items.push(item);
+        }
+        let article_para = tx.create();
+        tx.set_str(article_para, TextContent::TEXT, "Untouched long article paragraph.");
+        tx.set_children(toc, &toc_items);
+        tx.set_children(NodeId::ROOT, &[toc, article_para]);
+        tx.commit_into(&mut changes);
+        (toc_items, article_para)
+    };
+    let mut layout = TaffyStoreLayout::new();
+    layout_once(&mut store, &changes, &mut layout);
+    assert!(!layout.caches[article_para.index()].is_empty());
+
+    // Edit > MAX_INHERIT_DIRTY_ROOTS (16) toc items' `Responsive` + `Typography` rows to force an
+    // `inherit_full` walk: the untouched `article_para` must keep its layout cache.
+    {
+        let mut tx = store.tx();
+        for &item in &toc_items {
+            let mut p = RowPatch::new();
+            p.set(Visual::OPACITY, 0.9);
+            tx.set_resource(
+                item,
+                Responsive::STYLE_RULES,
+                Some(&StyleRules::new(vec![StyleRule::new(
+                    RulePredicate::state(InteractionState::HOVER),
+                    p,
+                )])),
+            );
+            tx.edit::<Typography>(item).font_weight(500);
+        }
+        tx.commit_into(&mut changes);
+    }
+    layout.sync_changes(&store, &changes);
+    layout.propagate_inheritance(&store, NodeId::ROOT, None);
+    assert!(
+        !layout.caches[article_para.index()].is_empty(),
+        "localized Responsive edit must not wipe untouched sibling paragraph cache during inherit_full"
+    );
+    layout.compute_layout(&store, NodeId::ROOT, VP);
+    assert_matches_fresh_layout(&store, &layout);
 }

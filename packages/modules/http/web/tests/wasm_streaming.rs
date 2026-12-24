@@ -79,7 +79,11 @@ export function next_macrotask() {
 }
 ")]
 extern "C" {
-    fn install_mock_fetch_and_set_spy(chunk_count: u32, chunk_bytes: u32, use_stream: bool) -> JsValue;
+    fn install_mock_fetch_and_set_spy(
+        chunk_count: u32,
+        chunk_bytes: u32,
+        use_stream: bool,
+    ) -> JsValue;
     fn restore_mock_fetch_and_read_spy(state: &JsValue) -> u32;
     fn next_macrotask() -> Promise;
 }
@@ -89,8 +93,7 @@ async fn multi_chunk_stream_performs_zero_js_concat_copies() {
     let client = BrowserHttpClient::new();
     let spy = install_mock_fetch_and_set_spy(16, 4096, true);
 
-    let result: Arc<Mutex<Option<Result<HttpResponse, NvModStatus>>>> =
-        Arc::new(Mutex::new(None));
+    let result: Arc<Mutex<Option<Result<HttpResponse, NvModStatus>>>> = Arc::new(Mutex::new(None));
     let res_cb = Arc::clone(&result);
     let _id = client.send(
         HttpRequest::get("https://example.com/multi-chunk"),
@@ -134,8 +137,7 @@ async fn multi_chunk_stream_enforces_max_response_bytes() {
     let client = BrowserHttpClient::new();
     let spy = install_mock_fetch_and_set_spy(4, 1024, true);
 
-    let result: Arc<Mutex<Option<Result<HttpResponse, NvModStatus>>>> =
-        Arc::new(Mutex::new(None));
+    let result: Arc<Mutex<Option<Result<HttpResponse, NvModStatus>>>> = Arc::new(Mutex::new(None));
     let res_cb = Arc::clone(&result);
     let mut req = HttpRequest::get("https://example.com/too-big");
     req.max_response_bytes = 2048;
@@ -161,5 +163,8 @@ async fn multi_chunk_stream_enforces_max_response_bytes() {
         .expect("fetch callback must resolve")
         .expect_err("oversized body must fail");
     assert_eq!(err, NvModStatus::IoError);
-    assert_eq!(js_set_calls, 0, "oversized body must copy 0 bytes into WASM");
+    assert_eq!(
+        js_set_calls, 0,
+        "oversized body must copy 0 bytes into WASM"
+    );
 }

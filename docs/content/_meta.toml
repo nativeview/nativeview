@@ -1,9 +1,7 @@
 index = "Overview"
-getting-started = { title = "Getting Started" }
-architecture = { title = "Architecture" }
+getting-started = { title = "Get started" }
 guides = { title = "Guides" }
-hosts = { title = "Platform Hosts" }
-sdks = { title = "Language SDKs" }
-interop = { title = "Interop & Codegen" }
+hosts = { title = "Platforms" }
+sdks = { title = "SDKs" }
 reference = { title = "Reference" }
 modules = { title = "Modules" }

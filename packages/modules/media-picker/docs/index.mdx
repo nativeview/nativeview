@@ -6,13 +6,15 @@ order: 0
 
 # Media Picker (`nativeview-media-picker`)
 
-`nativeview-media-picker` lets apps select photos and videos or capture new media through OS-owned pickers without requesting broad photo-library permissions. Raw media bytes are never copied across FFI; every selected item arrives as a [`PickedMedia`] record with a scoped file path, `content://` URI, or `blob:` URL.
+`nativeview-media-picker` lets apps select photos and videos or capture new media through OS-owned pickers without requesting broad photo-library permissions across Rust, Swift, Kotlin, Dart, C++, and TypeScript. Raw media bytes are never copied across FFI; every selected item arrives as a [`PickedMedia`] record with a scoped file path, `content://` URI, or `blob:` URL.
 
 Use `nativeview-media-picker` when users choose existing photos/videos or take a single photo/video via the OS camera sheet. If your app needs a live inline camera viewfinder with manual lens/frame control, pair it with `nativeview-camera` (see [Progressive Camera Upgrade](/modules/media-picker/progressive-camera-upgrade)).
 
 ## Quickstart
 
-Paste this into `fn main()` to query capabilities and run a modal pick against the built-in `MemoryMediaPicker` backend (swap in a host-provided `DirectMediaPickerClient` in production):
+Query picker capabilities and run a modal zero-permission photo and video pick:
+
+<LangTabs>
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -62,6 +64,29 @@ fn main() {
 }
 ```
 
+```swift file=../examples/swift/Sources/MediaPickerSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example above runs against the built-in `MemoryMediaPicker` backend; swap in a host-provided `DirectMediaPickerClient` in production.
+
+</LangOnly>
+
 ## Two Tiers of Media Selection
 
 1. **Tier 1 — Modal pick and system camera capture**:
@@ -77,7 +102,7 @@ Check `capabilities()` at runtime before showing optional controls. Desktop host
 
 | Platform             | Modal Pick (`pick_media`)                                                                      | System Camera Sheet (`capture_media`)                                                     | Embedded Inline Grid (`open_embedded`)                                      |
 | :------------------- | :--------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------- |
-| **iOS (16+ / 17+)**  | `PHPickerViewController` (no photo-library prompt)                                             | `UIImagePickerController` (requires `NSCameraUsageDescription`)                           | `PHPickerViewController` `.continuous` (iOS 17+)                            |
+| **iOS (16+ / 17+)**  | `PHPickerViewController` (no photo-library prompt)                                             | `UIImagePickerController` (`NSCameraUsageDescription` added automatically)                | `PHPickerViewController` `.continuous` (iOS 17+)                            |
 | **macOS**            | `NSOpenPanel` filtered to images/videos                                                        | Not supported (`Unsupported`)                                                             | Not supported; fall back to `pick_media`                                    |
 | **Android**          | `MediaStore.ACTION_PICK_IMAGES` (no storage permission)                                        | `ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE` via `FileProvider` (no camera permission) | `EmbeddedPhotoPickerRegistry` (`SurfaceView`, Android 14+/15+)              |
 | **Web**              | `<input type="file">`                                                                          | `<input type="file" capture="environment\|user">`                                         | Interactive drag-and-drop / click dropzone (`nativeview-media-picker-web`)  |

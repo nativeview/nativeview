@@ -38,12 +38,21 @@ void WinContextMenuComponent::sync_batch(nv::win::WinNativeSyncContext& ctx, con
                                          std::span<const uint32_t> detached_owners) {
   host_ = ctx.host;
   for (const uint32_t id : detached_owners) {
+    if (active_menu_node_id_ == id) dismiss_active_menu();
     cache_.erase(id);
     entries_.erase(id);
   }
+  nv::context_menu::ContextMenuResolvedState next;
   for (const auto& it : items) {
     Entry& e = entries_[it.id];
-    (void)nv::context_menu::resolve_state(scene, tables, table, it.index, cache_.find(it.id), e.state);
+    if (nv::context_menu::resolve_state(scene, tables, table, it.index, cache_.find(it.id), next)) {
+      const bool dismiss_bumped = e.synced && e.state.dismiss_revision != next.dismiss_revision;
+      e.state = std::move(next);
+      e.synced = true;
+      if (active_menu_node_id_ == it.id && (e.state.effective_disabled() || dismiss_bumped)) {
+        dismiss_active_menu();
+      }
+    }
     if (const NvLayoutRect* rect = scene.rect(it.index)) {
       e.x = rect->x;
       e.y = rect->y;
@@ -56,12 +65,14 @@ void WinContextMenuComponent::sync_batch(nv::win::WinNativeSyncContext& ctx, con
 void WinContextMenuComponent::unmount_batch(nv::win::WinNativeSyncContext&,
                                             std::span<host::UnmountItem<nv::win::WinNativeViewHandle>> items) {
   for (const auto& it : items) {
+    if (active_menu_node_id_ == it.id) dismiss_active_menu();
     cache_.erase(it.id);
     entries_.erase(it.id);
   }
 }
 
 void WinContextMenuComponent::clear() noexcept {
+  dismiss_active_menu();
   cache_.clear();
   entries_.clear();
   paint_order_.clear();
@@ -93,6 +104,7 @@ void WinContextMenuComponent::sync_native_children(nv::win::WinNativeSyncContext
 }
 
 void WinContextMenuComponent::detach_native_children() noexcept {
+  dismiss_active_menu();
   paint_order_.clear();
   tree_ = nullptr;
 }
@@ -120,6 +132,12 @@ bool WinContextMenuComponent::handle_parent_message(nv::win::WinNativeSyncContex
 }
 void WinContextMenuComponent::present_popup(nv::win::WinNativeSyncContext&, uint32_t, int, int) {}
 void WinContextMenuComponent::present_popup_logical(nv::win::WinNativeSyncContext&, uint32_t, float, float) {}
+void WinContextMenuComponent::present_accessories(nv::win::WinNativeSyncContext&, uint32_t, int, int) {}
+void WinContextMenuComponent::dismiss_accessories() noexcept { active_accessories_.clear(); }
+void WinContextMenuComponent::dismiss_active_menu() noexcept {
+  dismiss_accessories();
+  active_menu_node_id_ = 0u;
+}
 #endif
 
 std::unique_ptr<nv::win::WinNativeViewComponent> make_context_menu_native_component() {

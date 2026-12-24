@@ -5,8 +5,8 @@ import NativeViewHost
 import NativeViewHostAbi
 import NativeViewShowcase
 import NativeViewShaderApple
-import NativeViewShaderSwiftUI
-import NativeViewSwiftUI
+import NativeViewShaderWatchOS
+import NativeViewWatchOS
 
 /// In-memory scene backing `NvSceneCanvasView` + `NvShaderSwiftUIPaintComponent` without requiring
 /// an external `libnv_runtime` dynamic library.

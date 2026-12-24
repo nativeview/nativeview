@@ -197,6 +197,15 @@ impl CellGrid {
                     (false, true) => out.push_str(" text-decoration=\"line-through\""),
                     (false, false) => {}
                 }
+                if attrs.contains(CellAttrs::UNDERLINE) {
+                    match attrs.underline_style_raw() {
+                        1 => out.push_str(" text-decoration-style=\"double\""),
+                        2 => out.push_str(" text-decoration-style=\"dotted\""),
+                        3 => out.push_str(" text-decoration-style=\"dashed\""),
+                        4 => out.push_str(" text-decoration-style=\"wavy\""),
+                        _ => {}
+                    }
+                }
                 out.push('>');
                 push_xml_escaped(&mut out, &run);
                 out.push_str("</text>\n");

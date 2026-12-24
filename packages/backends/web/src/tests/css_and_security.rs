@@ -27,22 +27,17 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
             .background(Rgba::rgb(15, 23, 42))
             .border_radius(8.0);
     }
-    tx.edit::<Interaction>(card1)
-        .cursor(CursorKind::Pointer)
-        .state_rules(Some(&StateRules(
-            vec![StateStyleRule::new(
-                InteractionState::HOVER,
-                RowPatch::new().bg(ColorRgba::rgb(30, 64, 175)),
-            )]
-            .into(),
-        )));
-    tx.edit::<Responsive>(card1).rules(Some(&ResponsiveRules(
-        vec![ResponsiveRule::new(
-            MediaQuery::expanded(),
+    tx.edit::<Interaction>(card1).cursor(CursorKind::Pointer);
+    tx.edit::<Responsive>(card1).style_rules(Some(&StyleRules::new(vec![
+        StyleRule::new(
+            RulePredicate::state(InteractionState::HOVER),
+            RowPatch::new().bg(ColorRgba::rgb(30, 64, 175)),
+        ),
+        StyleRule::new(
+            RulePredicate::media(MediaQuery::expanded()),
             RowPatch::new().gap(24.0),
-        )]
-        .into(),
-    )));
+        ),
+    ])));
     tx.edit::<Accessibility>(heading)
         .role(Some(AriaRole::Heading))
         .level(Some(1));
@@ -174,7 +169,7 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
     assert!(!css.contains("}a.nv{"));
     assert!(!css.contains("}button.nv{"));
     assert!(css.starts_with(
-        "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4,nv-st5,nv-st6,nv-st7,nv-st8;"
+        "@layer nv-base,nv-s,nv-m,nv-cq,nv-mcq,nv-st0,nv-st0-m,nv-st0-cq,nv-st0-mcq,nv-st1,nv-st1-m,nv-st1-cq,nv-st1-mcq,nv-st2,nv-st2-m,nv-st2-cq,nv-st2-mcq,nv-st3,nv-st3-m,nv-st3-cq,nv-st3-mcq,nv-st4,nv-st4-m,nv-st4-cq,nv-st4-mcq,nv-st5,nv-st5-m,nv-st5-cq,nv-st5-mcq,nv-st6,nv-st6-m,nv-st6-cq,nv-st6-mcq,nv-st7,nv-st7-m,nv-st7-cq,nv-st7-mcq,nv-st8,nv-st8-m,nv-st8-cq,nv-st8-mcq;"
     ));
 
     // A regular `view` with `overflow-x: auto` gets `.nv-sx` (without `.nv-s`) so nested
@@ -374,7 +369,7 @@ fn ssr_sanitizes_font_family_and_clamps_lines() {
     tx.set_children(NodeId::ROOT, &[txt, txt_clamped, txt_ellipsis]);
     tx.edit::<TextContent>(txt).text("safe");
     tx.edit::<Typography>(txt)
-        .font_family("Inter;}</style><script>alert(1)</script>")
+        .font_family(Some(&nativeview_store::TextRes::from("Inter;}</style><script>alert(1)</script>")))
         .max_lines(core::num::NonZeroU16::new(0));
     tx.edit::<TextContent>(txt_clamped).text("clamped");
     tx.edit::<Typography>(txt_clamped).max_lines(core::num::NonZeroU16::new(3));
@@ -413,7 +408,8 @@ fn ssr_sanitizes_font_family_and_clamps_lines() {
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
         tx.edit::<Layout>(n).flex_grow(f32::NAN);
-        tx.edit::<Typography>(n).font_family("Inter /* comment */");
+        tx.edit::<Typography>(n)
+            .font_family(Some(&nativeview_store::TextRes::from("Inter /* comment */")));
         tx.commit_into(&mut changes2);
         n
     };
@@ -423,7 +419,8 @@ fn ssr_sanitizes_font_family_and_clamps_lines() {
     assert!(!css2.contains("/*"), "CSS comment in font_family leaked: {css2}");
     {
         let mut tx = store2.tx();
-        tx.edit::<Typography>(n2).font_family("'Unclosed");
+        tx.edit::<Typography>(n2)
+            .font_family(Some(&nativeview_store::TextRes::from("'Unclosed")));
         tx.commit_into(&mut changes2);
     }
     web2.commit(&store2, &changes2).unwrap();
@@ -446,12 +443,12 @@ fn web_typography_explicit_default_color_and_empty_font_family_reset_emit_css() 
 
     tx.edit::<Typography>(parent)
         .color(Rgba::WHITE)
-        .font_family("Inter");
+        .font_family(Some(&nativeview_store::TextRes::from("Inter")));
     tx.edit::<TextContent>(child).text("reset");
     // Explicitly write table-default BLACK color and empty font-family to override parent!
     tx.edit::<Typography>(child)
         .color(Rgba::BLACK)
-        .font_family("");
+        .font_family(None);
     tx.commit_into(&mut changes);
 
     web.commit(&store, &changes).unwrap();
@@ -647,43 +644,39 @@ fn base_compositor_moves_to_stylesheet_when_layered_rules_override_compositor() 
         // Group container + child card with base rotate(1deg) and group-hover rotate(5deg).
         tx.edit::<Interaction>(group).is_group(true);
         tx.edit::<Transform>(card).rotate_deg(1.0);
-        tx.edit::<Interaction>(card).state_rules(Some(&StateRules(
-            vec![StateStyleRule::new(
-                InteractionState::GROUP_HOVER,
+        tx.edit::<Responsive>(card).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::state(InteractionState::GROUP_HOVER),
                 RowPatch::new().rotate(5.0),
-            )]
-            .into(),
-        )));
+            ),
+        ])));
 
         // Node with base opacity(0.6) and :hover opacity(1.0).
         tx.edit::<Visual>(hover_fade).opacity(0.6);
-        tx.edit::<Interaction>(hover_fade).state_rules(Some(&StateRules(
-            vec![StateStyleRule::new(
-                InteractionState::HOVER,
+        tx.edit::<Responsive>(hover_fade).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 RowPatch::new().opacity(1.0),
-            )]
-            .into(),
-        )));
+            ),
+        ])));
 
         // Node with base translate_x(4) and @media translate_x(20).
         tx.edit::<Transform>(media_shift).translate_x(4.0);
-        tx.edit::<Responsive>(media_shift).rules(Some(&ResponsiveRules(
-            vec![ResponsiveRule::new(
-                MediaQuery::expanded(),
+        tx.edit::<Responsive>(media_shift).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::media(MediaQuery::expanded()),
                 RowPatch::new().translate_x(20.0),
-            )]
-            .into(),
-        )));
+            ),
+        ])));
 
         // Plain node with base rotate(2deg) and NO compositor override stays inline for 120 Hz fast lane.
         tx.edit::<Transform>(plain).rotate_deg(2.0);
-        tx.edit::<Interaction>(plain).state_rules(Some(&StateRules(
-            vec![StateStyleRule::new(
-                InteractionState::HOVER,
+        tx.edit::<Responsive>(plain).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 RowPatch::new().bg(ColorRgba::rgb(10, 20, 30)),
-            )]
-            .into(),
-        )));
+            ),
+        ])));
 
         tx.commit_into(&mut changes);
         (group, card, hover_fade, media_shift, plain)

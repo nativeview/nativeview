@@ -1,18 +1,21 @@
 //! Little-endian binary [`ApiIndex`] encoder and bounds-checked decoder with an XXH64 trailer.
 
 use std::fmt;
+use std::sync::Arc;
 
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES, NvDecode, NvEncode};
 use nativeview_hash::xxh64;
 
 use crate::api::{
     ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
+    stored::StoredCrate,
 };
+use crate::page_codec::PageCodecError;
 
 /// 16-byte ASCII magic header identifying a binary [`ApiIndex`] artifact.
 pub const API_INDEX_MAGIC: &[u8; 16] = b"NV_API_INDEX\0\0\0\0";
 /// Current binary [`ApiIndex`] wire format version.
-pub const API_INDEX_VERSION: u16 = 2;
+pub const API_INDEX_VERSION: u16 = 3;
 /// Canonical static-site filename for the full cached binary API reference index.
 pub const API_INDEX_FILE_NAME: &str = "api.nv-api";
 /// Canonical static-site filename for the slim API manifest (crates + item/member names & short
@@ -62,6 +65,14 @@ pub enum ApiIndexError {
     },
     /// Unexpected bytes remained after the decoded payload.
     TrailingBytes(usize),
+    /// Stored analysis of a crate was malformed.
+    Stored(PageCodecError),
+}
+
+impl From<PageCodecError> for ApiIndexError {
+    fn from(err: PageCodecError) -> Self {
+        Self::Stored(err)
+    }
 }
 
 impl From<CodecError> for ApiIndexError {
@@ -97,6 +108,7 @@ impl fmt::Display for ApiIndexError {
                 crate_count,
             } => write!(f, "invalid crate index {crate_idx} (crate_count={crate_count})"),
             Self::TrailingBytes(n) => write!(f, "trailing bytes in api index: {n}"),
+            Self::Stored(err) => write!(f, "invalid stored api analysis: {err}"),
         }
     }
 }
@@ -141,6 +153,16 @@ pub(crate) fn encode_api_index(index: &ApiIndex) -> Result<Vec<u8>, ApiIndexErro
             w.write_str(&member.summary)?;
             w.write_str(&member.docs)?;
         }
+    }
+
+    let stored = index
+        .stored
+        .iter()
+        .flat_map(|(name, all)| all.iter().map(move |one| (name, one)));
+    w.write_len(stored.clone().count())?;
+    for (name, one) in stored {
+        w.write_str(name)?;
+        one.encode(&mut w, &index.stored_keys(name))?;
     }
 
     let checksum = xxh64(w.as_slice(), 0);
@@ -241,8 +263,15 @@ pub(crate) fn decode_api_index(bytes: &[u8]) -> Result<ApiIndex, ApiIndexError> 
         });
     }
 
+    let mut index = ApiIndex::new(crates, items);
+    for _ in 0..r.read_u32()? {
+        let name = r.read_string(DEFAULT_MAX_BYTES)?;
+        let stored = StoredCrate::decode(&mut r, &index.stored_keys(&name))?;
+        index.stored.entry(name).or_default().push(Arc::new(stored));
+    }
+
     r.finish()?;
-    Ok(ApiIndex::new(crates, items))
+    Ok(index)
 }
 
 #[cfg(test)]

@@ -13,6 +13,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// forwarding and optional OS-module hooks.
 @interface NvUiKitSurfaceView : NvAppleComponentViewBase
 
+/// Seeds initial safe-area insets from the owning `UIWindow` before the first frame attaches so
+/// cold-start layout avoids a zero-inset initial frame when window geometry is already known.
+- (void)seedInitialSafeAreaInsets:(UIEdgeInsets)insets;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -298,6 +298,8 @@ pub(super) fn generate_typestate_builder(
             for #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#set_args,)* #(#consts_arg,)*>
             #where_clause
         {
+            const IS_STATIC: bool = <#struct_name #orig_ty_generics as #view::View>::IS_STATIC;
+
             fn mount(
                 self,
                 cx: &mut #view::MountCx<'_>,

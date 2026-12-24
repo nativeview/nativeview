@@ -7,8 +7,8 @@ use nativeview_reactive::SharedSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
-    ThemeConfig, ThemeProvider,
+    use_theme, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Skin,
+    TenantBrand, ThemeConfig, ThemeProvider,
 };
 use nativeview_view::{component, view, AnyView, View};
 
@@ -92,7 +92,9 @@ pub fn NativeComponentShowcaseApp() -> impl View {
     let snap_events_txt = snap.clone();
     let snap_op_txt = snap.clone();
 
-    let theme = ThemeConfig::new(AppBrand::Docs).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision)
+        .with_tenant(TenantBrand::DOCS)
+        .resolve(Appearance::DARK);
 
     view! {
         ThemeProvider(theme: theme) {

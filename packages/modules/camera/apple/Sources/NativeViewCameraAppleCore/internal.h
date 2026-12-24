@@ -28,6 +28,7 @@
 #pragma clang module import CameraPolicyAbi
 #endif
 #else
+#include <nv/host/private_api.h>
 #include <nv/camera/CameraHybridWire.generated.h>
 #include <nv/camera/nv_camera_barcode_policy.generated.h>
 #include <nv/camera/nv_camera_policy.generated.h>

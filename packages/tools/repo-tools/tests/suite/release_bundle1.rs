@@ -20,7 +20,7 @@ const WAVE1_SWIFT_PRODUCTS: [&str; 33] = [
     "NativeViewHost",
     "NativeViewHostAbi",
     "NativeViewAppleCore",
-    "NativeViewSwiftUI",
+    "NativeViewWatchOS",
     "NativeViewAppSceneApple",
     "NativeViewAppleImageCore",
     "NativeViewCameraApple",
@@ -33,7 +33,7 @@ const WAVE1_SWIFT_PRODUCTS: [&str; 33] = [
     "NativeViewGaugeApple",
     "NativeViewHapticsApple",
     "NativeViewImageApple",
-    "NativeViewImageSwiftUI",
+    "NativeViewImageWatchOS",
     "NativeViewLinkingApple",
     "NativeViewLinkingTables",
     "NativeViewMediaFit",
@@ -41,10 +41,10 @@ const WAVE1_SWIFT_PRODUCTS: [&str; 33] = [
     "NativeViewSecureStoreApple",
     "NativeViewSvgApple",
     "NativeViewSvgAppleCore",
-    "NativeViewSvgSwiftUI",
+    "NativeViewSvgWatchOS",
     "NativeViewSystemEnvApple",
     "NativeViewTextInputApple",
-    "NativeViewTextInputSwiftUI",
+    "NativeViewTextInputWatchOS",
     "NativeViewToggleApple",
     "NativeViewWidgetsHostApple",
     "NativeViewWidgetsProviderApple",
@@ -138,10 +138,10 @@ fn mock_swift_repo(root: &Path) {
         "packages/core/host-swift/Sources/NativeViewHost",
         "packages/core/host-swift/Sources/NativeViewHostAbi",
         "packages/backends/apple/Sources/NativeViewAppleCore/include",
-        "packages/backends/swiftui/Sources/NativeViewSwiftUI",
+        "packages/backends/watchos/Sources/NativeViewWatchOS",
         "packages/modules/svg/apple/Sources/NativeViewSvgAppleCore/include",
         "packages/modules/svg/apple/Sources/NativeViewSvgApple",
-        "packages/modules/svg/swiftui/Sources/NativeViewSvgSwiftUI",
+        "packages/modules/svg/watchos/Sources/NativeViewSvgWatchOS",
         "packages/modules/widgets/apple/Sources/NativeViewWidgetsHostApple",
         "packages/modules/widgets/apple/Sources/NativeViewWidgetsProviderApple",
         "packages/modules/adaptive-paint/apple/Sources/NativeViewAdaptivePaintApple",
@@ -149,9 +149,9 @@ fn mock_swift_repo(root: &Path) {
         "packages/modules/media-fit/apple/Sources/NativeViewMediaFit",
         "packages/modules/image/apple/Sources/NativeViewAppleImageCore/include",
         "packages/modules/image/apple/Sources/NativeViewImageApple",
-        "packages/modules/image/swiftui/Sources/NativeViewImageSwiftUI",
+        "packages/modules/image/watchos/Sources/NativeViewImageWatchOS",
         "packages/modules/text-input/apple/Sources/NativeViewTextInputApple",
-        "packages/modules/text-input/swiftui/Sources/NativeViewTextInputSwiftUI",
+        "packages/modules/text-input/watchos/Sources/NativeViewTextInputWatchOS",
         "packages/packs/standard-swift/Sources/NativeViewStandardSwift",
     ]
     .iter()
@@ -174,7 +174,7 @@ fn mock_swift_repo(root: &Path) {
     }
     for (m, p) in [("charts", "Charts"), ("date-text", "DateText"), ("gauge", "Gauge"), ("progress", "Progress"), ("toggle", "Toggle")] {
         dirs.push(format!("packages/modules/{m}/apple/Sources/NativeView{p}Apple"));
-        dirs.push(format!("packages/modules/{m}/swiftui/Sources/NativeView{p}SwiftUI"));
+        dirs.push(format!("packages/modules/{m}/watchos/Sources/NativeView{p}WatchOS"));
     }
     for d in &dirs {
         if let Some(parent) = d.strip_suffix("/include") {
@@ -352,10 +352,10 @@ fn swift_mirror_fails_loudly_on_missing_required_hybrid_or_m6_targets() {
     assert!(r2.stderr.contains("CNvWidgetsScene"), "{}", r2.stderr);
 
     std::fs::write(&scene, "#pragma once\n").expect("restore");
-    std::fs::remove_dir_all(repo.join("packages/modules/image/swiftui/Sources/NativeViewImageSwiftUI")).expect("rm");
+    std::fs::remove_dir_all(repo.join("packages/modules/image/watchos/Sources/NativeViewImageWatchOS")).expect("rm");
     let r3 = swift_mirror(&repo, &d.path().join("o3"), "0.1.0", &src);
     assert_ne!(r3.code, 0);
-    assert!(r3.stderr.contains("NativeViewImageSwiftUI"), "{}", r3.stderr);
+    assert!(r3.stderr.contains("NativeViewImageWatchOS"), "{}", r3.stderr);
 }
 
 // ---------------------------------------------------------------- package-sdk + installers

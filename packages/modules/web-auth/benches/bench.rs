@@ -15,7 +15,7 @@ mod native {
     use nativeview_host_services::ServiceSlotsBuilder;
     use nativeview_web_auth::{
         box_web_auth_host_ops, extract_query_param, validate_auth_url, validate_callback_scheme,
-        validate_web_auth_request, DirectWebAuthClient, MemoryWebAuth, WebAuthBackend as _,
+        validate_web_auth_request, DirectWebAuthClient, MemoryWebAuth,
         WebAuthRequest, WebAuthService,
     };
 

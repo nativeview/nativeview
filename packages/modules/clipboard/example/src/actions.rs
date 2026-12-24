@@ -2,9 +2,8 @@
 
 use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
-use nativeview_clipboard::spec::ClipboardBackend as _;
 use nativeview_clipboard::{
-    ClipboardAsyncBackend as _, DirectClipboardClient, RichClipboardPayload,
+    DirectClipboardClient, RichClipboardPayload,
 };
 use nativeview_reactive::{SharedSignal, SharedSignalHandle};
 

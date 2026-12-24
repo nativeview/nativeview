@@ -1,4 +1,5 @@
 #import "nv/glass/apple/core.h"
+#include "nv/glass/nv_glass_policy.generated.h"
 
 #include <math.h>
 
@@ -183,7 +184,7 @@ NS_ASSUME_NONNULL_BEGIN
     _nvGlassCornerRadius = 0.0;
     _continuousCorners = NO;
     _nvGlassContinuousCorners = NO;
-    _nvGlassMergeSpacing = 24.0;
+    _nvGlassMergeSpacing = (CGFloat)NV_GLASS_DEFAULT_MERGE_SPACING_PX;
   }
   return self;
 }

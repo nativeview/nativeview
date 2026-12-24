@@ -364,3 +364,60 @@ fn presence_exit_ticks_are_zero_alloc() {
     });
     assert_eq!(stats.allocs, 0, "exiting MotionDriver ticks allocate");
 }
+
+#[test]
+fn motion_style_cascade_resolve_table_and_fast_skip_are_zero_alloc() {
+    use nativeview_engine::InteractionTracker;
+    use nativeview_layout::{NoResponsivePatches, StyleCascade};
+    use nativeview_store::NvTable;
+    use nativeview_style::{tw, StyleEnv, ThemeValues};
+
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    nativeview_motion::register_motion_style_hook();
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (motion_node, plain_node) = {
+        let mut tx = store.tx();
+        let m = tx.create();
+        let p = tx.create();
+        tx.set_children(NodeId::ROOT, &[m, p]);
+        tw!("hover:transition-colors hover:duration-200 hover:animate-pulse")
+            .resolve(&theme, &env)
+            .apply_to_tx(&mut tx, m);
+        tw!("hover:bg-[#3b82f6]")
+            .resolve(&theme, &env)
+            .apply_to_tx(&mut tx, p);
+        tx.commit_into(&mut changes);
+        (m, p)
+    };
+
+    let mut tracker = InteractionTracker::default();
+    let _ = tracker.pointer_move_with(nativeview_engine::tracker::PointerKey::MOUSE, Some(motion_node), |id| store.parent(id));
+    let cascade = StyleCascade {
+        responsive: &NoResponsivePatches,
+        interaction: Some(&tracker),
+        inert: None,
+    };
+
+    const WORDS: usize = Motion::DESC.words();
+    let mut buf = [0u32; WORDS];
+    assert!(cascade.resolve_table::<Motion>(&store, motion_node, &mut buf));
+    assert!(!Motion::TRANSITIONS.get(&buf).is_none());
+    assert!(!Motion::ANIMATIONS.get(&buf).is_none());
+    assert!(!cascade.resolve_table::<Motion>(&store, plain_node, &mut buf));
+
+    let ((), stats) = measure_allocs(|| {
+        for _ in 0..256 {
+            black_box(cascade.resolve_table::<Motion>(&store, motion_node, &mut buf));
+            black_box(cascade.resolve_table::<Motion>(&store, plain_node, &mut buf));
+        }
+    });
+    assert_eq!(
+        (stats.allocs, stats.bytes),
+        (0, 0),
+        "warm StyleCascade::resolve_table::<Motion> must be strictly 0-alloc"
+    );
+}

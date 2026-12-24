@@ -121,4 +121,33 @@ final class FontSettingsWideColorTests: XCTestCase {
 
         XCTAssertNil(NvBackgroundFillView.decode(Array(enc.prefix(20))))
     }
+
+    func testTextResRoundTripZeroCopyAndRejection() {
+        for s in ["", "a", "ab", "abc", "abcd", "JetBrains Mono, monospace", "日本語🚀"] {
+            guard let enc = NvTextRes.encode(s) else {
+                return XCTFail("encode failed for \(s)")
+            }
+            XCTAssertEqual(enc.count & 3, 0)
+            XCTAssertEqual(NvTextRes.decode(enc), s)
+            enc.withUnsafeBytes { raw in
+                let slice = NvTextRes.decodeBytes(raw)
+                XCTAssertNotNil(slice)
+                if !s.isEmpty {
+                    XCTAssertEqual(slice?.baseAddress, raw.baseAddress?.advanced(by: 4))
+                }
+            }
+        }
+        XCTAssertNil(NvTextRes.decode([]))
+        XCTAssertNil(NvTextRes.decode([1, 0, 0, 0, 0x61]))
+        XCTAssertNil(NvTextRes.decode([8, 0, 0, 0, 0x61, 0x62, 0x63, 0x64]))
+        XCTAssertNil(NvTextRes.decode([0, 0, 0, 0, 0, 0, 0, 0]))
+        XCTAssertNil(NvTextRes.decode([1, 0, 0, 0, 0x61, 0xFF, 0, 0]))
+        XCTAssertNil(NvTextRes.decode([1, 0, 0, 0, 0x80, 0, 0, 0]))
+        XCTAssertNil(NvTextRes.decode([2, 0, 0, 0, 0xC0, 0xAF, 0, 0]))
+        var huge = [UInt8](repeating: 0x61, count: 4 + NvTextRes.maxBytes + 4)
+        let over = UInt32(NvTextRes.maxBytes + 1)
+        huge[0] = UInt8(over & 0xFF); huge[1] = UInt8((over >> 8) & 0xFF)
+        huge[2] = UInt8((over >> 16) & 0xFF); huge[3] = UInt8((over >> 24) & 0xFF)
+        XCTAssertNil(NvTextRes.decode(huge))
+    }
 }

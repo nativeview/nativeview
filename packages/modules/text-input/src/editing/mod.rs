@@ -5,6 +5,7 @@
 //! retained backends without duplicating UAX #29 editing, selection, IME composition, clipboard,
 //! or accessibility edit logic.
 
+pub mod field;
 pub mod geometry;
 mod handler;
 mod key;
@@ -13,32 +14,22 @@ pub mod ops;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nativeview_engine::editing::{
-    clamp_grapheme_boundary, paragraph_bounds_at, word_bounds_at, TextFocusState,
-};
-use nativeview_engine::{LayoutRect, TextExchange};
-use nativeview_layout::{
-    A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
-    TextMeasurer,
-};
+use nativeview_abi::NodeId;
+use nativeview_engine::editing::{clamp_grapheme_boundary, TextFocusState};
+use nativeview_engine::LayoutRect;
+use nativeview_layout::{EditOutcome, TextMeasurer};
 use nativeview_store::NodeStore;
-use nativeview_abi::a11y_action::char_index_to_byte_offset;
 
-use crate::{TextInput, TextInputEvent, TextInputEventBufExt, TextSelection};
+use crate::TextInput;
 
-use geometry::{
-    compute_ime_cursor_rect, compute_text_input_inner_rect_for_measurer, is_multiline_node,
-    is_read_only_node, is_secure_node, is_text_input_node, max_length_of, raw_text_input_value,
-    resolved_typography,
+use field::FieldText;
+use geometry::raw_text_input_value;
+use ops::{effective_value, effective_value_str};
+
+pub use ops::{
+    classify_edit_key, delete_backward, delete_forward, is_printable_text, CaretStep, DeleteStep,
+    FocusedKeyAction,
 };
-use ops::{
-    apply_text_change, cancel_preedit_and_emit, clamp_to_max_length, cursor_index_at_point_inner,
-    cursor_index_at_x_inner, effective_value, effective_value_str, insert_text_at,
-    sanitize_pasted_multiline, sanitize_pasted_single_line,
-};
-
-pub use ops::{classify_edit_key, delete_backward, delete_forward, is_printable_text, FocusedKeyAction};
 
 /// Controlled `selection_gen` request that arrived while an IME preedit was active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +48,8 @@ pub(crate) struct TextInputEditState {
     pub(crate) last_selection_gens: HashMap<NodeId, u32>,
     pub(crate) pending_selection: Option<PendingSelection>,
     pub(crate) dragging_node: Option<NodeId>,
+    /// Viewport x that moving up and down keeps to across shorter lines.
+    pub(crate) goal_x: Option<f32>,
 }
 
 impl TextInputEditState {
@@ -163,51 +156,20 @@ impl TextInputEditController {
         effective_value(&self.lock_state(), store, node)
     }
 
-    /// Caret byte index corresponding to viewport logical `logical_x` inside `node`.
-    pub fn cursor_index_at_x(
+    /// Lays out the text of `node` as it stands on the screen: caret, selection boxes, hits.
+    /// `None` when `node` is no text input.
+    pub fn with_field_text<R>(
         &self,
         store: &NodeStore,
         measurer: &dyn TextMeasurer,
         node: NodeId,
         visual_rect: LayoutRect,
-        logical_x: f32,
-    ) -> Option<usize> {
-        cursor_index_at_x_inner(&self.lock_state(), store, measurer, node, visual_rect, logical_x)
-    }
-
-    /// Logical viewport rectangle of the live caret or active IME preedit span.
-    pub fn ime_cursor_rect_for(
-        &self,
-        store: &NodeStore,
-        measurer: &dyn TextMeasurer,
-        node: NodeId,
-        visual_rect: LayoutRect,
-        scale_factor: f32,
-    ) -> Option<LayoutRect> {
+        read: impl FnOnce(&FieldText<'_>) -> R,
+    ) -> Option<R> {
         let st = self.lock_state();
-        if st.focus.focused_node != Some(node) {
-            return None;
-        }
-        let committed = effective_value_str(&st, store, node)?;
-        let (font_size, font_weight) = resolved_typography(store, node);
-        let text_rect = compute_text_input_inner_rect_for_measurer(
-            measurer,
-            store,
-            node,
-            visual_rect,
-            font_size,
-        );
-        Some(compute_ime_cursor_rect(
-            measurer,
-            committed,
-            st.focus.caret_byte_index,
-            st.focus.ime_preedit.as_deref(),
-            font_size,
-            font_weight,
-            is_secure_node(store, node),
-            text_rect,
-            scale_factor,
-        ))
+        let value = effective_value_str(&st, store, node)?;
+        let focus = (st.focus.focused_node == Some(node)).then_some(&st.focus);
+        Some(read(&FieldText::new(store, measurer, node, visual_rect, value, focus)))
     }
 
     /// Programmatically updates caret and selection anchor (clamped to UAX #29 grapheme bounds).

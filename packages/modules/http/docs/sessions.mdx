@@ -1,0 +1,79 @@
+---
+title: "Sessions"
+description: "Give an account or a service its own cookies, cache, proxy, TLS settings, and default headers, and see which engine supports what."
+type: how-to
+order: 4
+---
+
+# Separate requests with sessions
+
+A session has its own cookies, cache, connections, and settings. Create one per account or service, so that signing out of one leaves the others alone.
+
+## Create a session
+
+<LangTabs>
+
+```rust file=../tests/guide.rs region=session
+```
+
+```swift file=../apple/Tests/NativeViewHttpDirectTests/Guide.swift region=session
+```
+
+```kotlin file=../android/src/test/kotlin/io/github/nativeview/http/GuideExampleTest.kt region=session
+```
+
+```dart file=../dart/test/guide_test.dart region=session
+```
+
+```cpp file=../cxx/tests/guide.cpp region=session
+```
+
+```typescript file=../js/test/guide.test.ts region=session
+```
+
+</LangTabs>
+
+Pass this configuration to `createSession`. The ID you get back goes into `sendWithSession` and into every call that starts a stream or a transfer. The ID `0` stands for the default session, which always exists.
+
+## Refused settings
+
+`createSession` fails with `Unsupported` when the engine cannot honor a setting. A certificate pin or a network restriction is never dropped silently.
+
+| Setting | Rust engine | Apple | Android | Browser |
+| :--- | :--- | :--- | :--- | :--- |
+| `engine` | Both | `Platform` | `Platform` | `Platform` |
+| Blocking private addresses (`ssrfPolicy`) | Yes | Refused | Refused | Refused |
+| Certificate pins | Refused | Yes | Yes | Refused |
+| Own certificate authorities | Yes | Yes | Yes | Refused |
+| Client certificates | Refused | Yes | Yes | Refused |
+| TLS 1.3 as the minimum | Refused | Yes | Android 10 and later | Refused |
+| TLS 1.2 as the maximum | Refused | Yes | Yes | Refused |
+| System proxy | Linux | Yes | Yes | Yes |
+| No proxy (`Direct`) | Yes | Yes | Yes | Refused |
+| Manual proxy | Yes, but not together with `ssrfPolicy` | Yes | Yes | Refused |
+| Network constraints | Refused | Yes | Yes | Refused |
+| Cookies of the session's own | Yes | Yes | Yes | Refused |
+| No cookies | Yes | Yes | Yes | Yes |
+| Cookies shared with web views | Refused | Yes | Names and values only | Yes, those of the page |
+| `userAgent` | Yes | Yes | Yes | Refused |
+| Redirect limit | Yes | Yes | Yes | The browser decides |
+
+`HardenedRust` stands for the Rust engine with its address checks, so other engines refuse it. `Platform` means the best engine of the platform, which is the Rust engine unless you passed another one.
+
+`createSession` fails with `InvalidArg` when a value is malformed, such as a certificate that cannot be read, a pin that is not a SHA-256 digest, or a client certificate without its private key. On Apple platforms and Android, a client certificate can come from the system's key store, a PKCS#12 archive, or PEM text with an unencrypted key.
+
+In the browser, cookies and the cache belong to the page, and all sessions share them. Methods that read or clear them fail with `Unsupported`.
+
+`capabilities` tells you at run time what the current engine can do.
+
+## Proxies
+
+A manual proxy is given as `http://host:port` or `socks5://host:port`. Loopback addresses are never sent to it. Hosts in `bypassHosts` are reached directly.
+
+- `https://` proxies are refused.
+- Apple refuses entries in `bypassHosts` that contain a port.
+- Android refuses SOCKS proxies with a user name.
+
+## Compressed responses
+
+Responses are decompressed for you. If you set `Accept-Encoding` yourself, you get the body as the server sent it. Apple and browsers decompress it in any case.

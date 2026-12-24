@@ -138,6 +138,7 @@ desktop = [
     "dep:nativeview-gestures",
     "nativeview-gestures/layout",
     "dep:nativeview-scroll-physics",
+    "dep:nativeview-text-input",
     "dep:nativeview-text-input-skia",
     "dep:nativeview-button",
     "nativeview-button/layout",
@@ -490,12 +491,12 @@ nativeview-backend-web = { workspace = true, optional = true }
 nativeview-backend-web-runtime = { workspace = true, optional = true }
 
 # Framework
-nativeview-docs = { version = "=0.1.0", path = "../framework/docs", default-features = false, optional = true }
+nativeview-docs = { version = "=0.1.0", path = "../framework/docs", default-features = false, features = ["compile", "highlight-core"], optional = true }
 nativeview-http-hyper = { workspace = true, optional = true }
 nativeview-http-wasip2 = { workspace = true, optional = true }
 nativeview-http-web = { version = "=0.1.0", path = "../framework/http-web", default-features = false, optional = true }
 nativeview-i18n = { version = "=0.1.0", path = "../framework/i18n", default-features = false, features = ["builtin-fallback"], optional = true }
-nativeview-markdown = { version = "=0.1.0", path = "../framework/markdown", default-features = false, features = ["highlight-core"], optional = true }
+nativeview-markdown = { version = "=0.1.0", path = "../framework/markdown", default-features = false, features = ["compile", "highlight-core"], optional = true }
 nativeview-math = { workspace = true, optional = true }
 nativeview-mdx = { workspace = true, optional = true }
 nativeview-query = { workspace = true, optional = true }

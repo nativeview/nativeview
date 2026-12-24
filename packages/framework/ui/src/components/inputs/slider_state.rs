@@ -315,6 +315,32 @@ impl SliderRange {
         };
         if s == "-0" { "0".to_owned() } else { s }
     }
+
+    /// Formats `value` for human-readable UI display (`show_value`).
+    ///
+    /// Stepped sliders (`step > 0`) delegate to [`Self::format`]. Continuous sliders (`step == 0`)
+    /// round to a span-appropriate precision (`0` decimals for `span >= 100`, `1` for `10..100`,
+    /// `2` for `1..10`, up to `6` for tiny spans) with trailing fractional zeros trimmed, avoiding
+    /// 13-digit floating-point noise like `-31.6339111328125` on continuous drags.
+    pub fn format_display(&self, value: f64) -> String {
+        if self.step.is_some() || !value.is_finite() {
+            return self.format(value);
+        }
+        let span = self.span();
+        let places = if !span.is_finite() || span >= 100.0 || span <= 0.0 {
+            0usize
+        } else {
+            ((-span.log10()).ceil() as i32 + 2).clamp(0, 6) as usize
+        };
+        let v = positive_zero(value);
+        let s = if places == 0 {
+            format!("{v:.0}")
+        } else {
+            let s = format!("{v:.places$}");
+            s.trim_end_matches('0').trim_end_matches('.').to_owned()
+        };
+        if s == "-0" { "0".to_owned() } else { s }
+    }
 }
 
 /// Picks which thumb (`0 = low`, `1 = high`) of a range slider a press at `target` grabs.
@@ -488,6 +514,29 @@ mod tests {
         assert_eq!(large_decimal.places, None);
         let large_irrational = SliderRange::new(0.0, 1e14, 2.0 / 3.0);
         assert_eq!(large_irrational.places, None);
+    }
+
+    #[test]
+    fn continuous_format_display_bounds_float_noise() {
+        let balance = SliderRange::new(-50.0, 50.0, 0.0);
+        assert_eq!(balance.format_display(-31.6339111328125), "-32");
+        assert_eq!(balance.format_display(-0.0001), "0");
+        assert_eq!(balance.format_display(15.0), "15");
+
+        let vol = SliderRange::new(0.0, 100.0, 0.0);
+        assert_eq!(vol.format_display(64.28571428571429), "64");
+
+        let unit = SliderRange::new(0.0, 1.0, 0.0);
+        assert_eq!(unit.format_display(0.654321), "0.65");
+        assert_eq!(unit.format_display(0.5), "0.5");
+        assert_eq!(unit.format_display(1.0), "1");
+
+        let ten = SliderRange::new(0.0, 10.0, 0.0);
+        assert_eq!(ten.format_display(3.456), "3.5");
+        assert_eq!(ten.format_display(4.0), "4");
+
+        let stepped = SliderRange::new(0.0, 10.0, 0.25);
+        assert_eq!(stepped.format_display(2.25), "2.25");
     }
 
     #[test]

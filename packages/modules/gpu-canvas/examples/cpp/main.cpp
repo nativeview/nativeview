@@ -37,7 +37,7 @@ class DemoGpuSurfaceProvider final : public GpuSurfaceProvider {
 
   void publishCpuFrame(NvSurfaceToken,
                        const CpuFrameDescriptor& frame,
-                       std::span<const uint8_t>) override {
+                       nv::host::ByteView) override {
     frames[frame.surfaceId] = frame;
   }
 

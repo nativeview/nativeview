@@ -33,25 +33,92 @@
     return toWasmRet(encodeToWasm(toDesc, jsVal));
   };
 
-  // Evaluates an `inline_js` ES module snippet into a plain namespace object.
-  const evalInlineJs = (src) => {
-    const names = [];
-    const body = src
+  // Evaluates an `inline_js` or `local_modules` ES module snippet into a plain namespace object.
+  const localModCache = new Map();
+  const resolveRelPath = (baseId, spec) => {
+    const parts = baseId.split("/");
+    parts.pop();
+    for (const seg of spec.split("/")) {
+      if (seg === "." || seg === "") continue;
+      if (seg === "..") parts.pop();
+      else parts.push(seg);
+    }
+    return parts.join("/");
+  };
+
+  const evalModuleJs = (src, baseId) => {
+    const exportsList = [];
+    let body = src;
+    // Rewrite relative ES imports (`import { a, b as c } from "./x.js"`, `import * as ns from "./x.js"`).
+    body = body.replace(
+      /\bimport\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["']\s*;?/g,
+      (_, ns, spec) => {
+        const target = baseId ? resolveRelPath(baseId, spec) : spec;
+        return `const ${ns} = __loadLocal(${JSON.stringify(target)});`;
+      },
+    );
+    body = body.replace(
+      /\bimport\s*\{([^}]*)\}\s*from\s+["']([^"']+)["']\s*;?/g,
+      (_, list, spec) => {
+        const target = baseId ? resolveRelPath(baseId, spec) : spec;
+        const bindings = list
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((s) => {
+            const m = s.match(/^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/);
+            return m ? `${m[1]}: ${m[2]}` : s;
+          })
+          .join(", ");
+        return `const { ${bindings} } = __loadLocal(${JSON.stringify(target)});`;
+      },
+    );
+    body = body
       .replace(/\bexport\s+(async\s+)?function\s+([A-Za-z_$][\w$]*)/g, (_, a, n) => {
-        names.push(n);
+        exportsList.push(`${n}: ${n}`);
         return (a || "") + "function " + n;
       })
       .replace(/\bexport\s+class\s+([A-Za-z_$][\w$]*)/g, (_, n) => {
-        names.push(n);
+        exportsList.push(`${n}: ${n}`);
         return "class " + n;
       })
       .replace(/\bexport\s+(const|let|var)\s+([A-Za-z_$][\w$]*)/g, (_, kw, n) => {
-        names.push(n);
+        exportsList.push(`${n}: ${n}`);
         return kw + " " + n;
+      })
+      .replace(/\bexport\s*\{([^}]*)\}\s*;?/g, (_, list) => {
+        for (const item of list.split(",").map((s) => s.trim()).filter(Boolean)) {
+          const m = item.match(/^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/);
+          exportsList.push(m ? `${m[2]}: ${m[1]}` : `${item}: ${item}`);
+        }
+        return "";
       });
-    const retObj = names.length ? "return { " + names.join(", ") + " };" : "return {};";
-    return new Function(body + "\n" + retObj)();
+    const retObj = exportsList.length ? "return { " + exportsList.join(", ") + " };" : "return {};";
+    return new Function("__loadLocal", body + "\n" + retObj)(loadLocalMod);
   };
+
+  const loadLocalMod = (id) => {
+    if (localModCache.has(id)) return localModCache.get(id);
+    const mods = globalThis.__wbg_local_modules || {};
+    let src = mods[id];
+    if (src === undefined) {
+      // Fallback: match by suffix when crate hash differs.
+      const slash = id.indexOf("/");
+      const suffix = slash >= 0 ? id.slice(slash) : id;
+      for (const k of Object.keys(mods)) {
+        if (k.endsWith(suffix)) {
+          src = mods[k];
+          break;
+        }
+      }
+    }
+    if (src === undefined) return {};
+    const ns = evalModuleJs(src, id);
+    localModCache.set(id, ns);
+    return ns;
+  };
+
+  const evalInlineJs = (src) => evalModuleJs(src, null);
 
   const resolveNs = (base, ns) => {
     let cur = base;
@@ -105,26 +172,18 @@
       };
     }
     if (shim.startsWith("__wbg___wbindgen_number_get_")) {
-      return (retPtr, _r2, _r3, _r4, idx) => {
+      return (idx) => {
         const v = getObject(idx >>> 0);
-        const dv = globalThis.__rt.DV;
         const ok = typeof v === "number";
-        dv.setFloat64((retPtr >>> 0) + 8, ok ? v : 0, true);
-        dv.setInt32(retPtr >>> 0, ok ? 1 : 0, true);
+        return toWasmRet([ok ? 1 : 0, ok ? v : 0]);
       };
     }
     if (shim.startsWith("__wbg___wbindgen_string_get_")) {
-      return (retPtr, _r2, _r3, _r4, idx) => {
+      return (idx) => {
         const v = getObject(idx >>> 0);
-        const dv = globalThis.__rt.DV;
-        if (typeof v !== "string") {
-          dv.setInt32((retPtr >>> 0) + 4, 0, true);
-          dv.setInt32(retPtr >>> 0, 0, true);
-          return;
-        }
+        if (typeof v !== "string") return toWasmRet([0, 0]);
         const [ptr, len] = writeString(v);
-        dv.setInt32((retPtr >>> 0) + 4, len, true);
-        dv.setInt32(retPtr >>> 0, ptr, true);
+        return toWasmRet([ptr, len]);
       };
     }
     if (shim.startsWith("__wbg___wbindgen_throw_")) {
@@ -138,11 +197,9 @@
       };
     }
     if (shim.startsWith("__wbg___wbindgen_debug_string_")) {
-      return (retPtr, _r2, _r3, _r4, idx) => {
+      return (idx) => {
         const [ptr, len] = writeString(String(getObject(idx >>> 0)));
-        const dv = globalThis.__rt.DV;
-        dv.setInt32((retPtr >>> 0) + 4, len, true);
-        dv.setInt32(retPtr >>> 0, ptr, true);
+        return toWasmRet([ptr, len]);
       };
     }
     if (shim.startsWith("__wbg___wbindgen_copy_to_typed_array_")) {
@@ -152,7 +209,7 @@
     }
     if (shim.startsWith("__wbg__wbg_cb_unref_")) {
       return (idx) => {
-        const fn = takeObject(idx >>> 0);
+        const fn = getObject(idx >>> 0);
         if (fn && typeof fn._wbg_cb_unref === "function") fn._wbg_cb_unref();
       };
     }
@@ -178,7 +235,9 @@
     const modBase =
       imp.module && imp.module.inline !== undefined
         ? inlineMods[imp.module.inline]
-        : globalThis;
+        : imp.module && imp.module.named !== undefined
+          ? loadLocalMod(imp.module.named)
+          : globalThis;
 
     if (imp.kind === "string") {
       return () => toWasmRet([addHeapObject(imp.value)]);
@@ -193,7 +252,7 @@
         } catch (_) {
           ok = false;
         }
-        return toWasmRet([ok ? 1 : 0]);
+        return ok ? 1 : 0;
       };
     }
     if (imp.kind === "static") {
@@ -210,10 +269,18 @@
     const retDesc = fnDesc ? fnDesc.ret : { tag: T.UNIT };
 
     const invoke = (...rawArgs) => {
+      const writebacks = [];
       const jsArgs = new Array(argDescs.length);
       for (let i = 0; i < argDescs.length; i++) {
         const b = i * 4;
-        jsArgs[i] = decodeFromWasm(argDescs[i], rawArgs[b], rawArgs[b + 1], rawArgs[b + 2], rawArgs[b + 3]);
+        jsArgs[i] = decodeFromWasm(
+          argDescs[i],
+          rawArgs[b],
+          rawArgs[b + 1],
+          rawArgs[b + 2],
+          rawArgs[b + 3],
+          writebacks,
+        );
       }
       let res;
       if (imp.op === "constructor") {
@@ -247,9 +314,18 @@
           res = fn.apply(self, jsArgs.slice(1));
         }
       } else {
-        const fn = resolveNs(modBase, imp.ns)?.[imp.name];
-        res = fn(...jsArgs);
+        let target = resolveNs(modBase, imp.ns);
+        let fn = target?.[imp.name];
+        if (typeof fn !== "function" && imp.name && imp.name.includes(".")) {
+          const segs = imp.name.split(".");
+          for (let k = 0; k < segs.length - 1 && target != null; k++) {
+            target = target[segs[k]];
+          }
+          fn = target?.[segs[segs.length - 1]];
+        }
+        res = fn.apply(target, jsArgs);
       }
+      for (let i = 0; i < writebacks.length; i++) writebacks[i]();
       if (retDesc.tag === T.UNIT) return undefined;
       return toWasmRet(encodeToWasm(retDesc, res));
     };
@@ -267,7 +343,8 @@
 
   const wrapExportFn = (exp, isMethod) => {
     const fnDesc = exp.desc ? parseFnDesc(captureDesc(exp.desc)) : null;
-    const argDescs = fnDesc ? (isMethod ? fnDesc.args.slice(1) : fnDesc.args) : [];
+    // wasm-bindgen describes the declared arguments only: `self` is not among them.
+    const argDescs = fnDesc ? fnDesc.args : [];
     const retDesc = fnDesc ? fnDesc.ret : { tag: T.UNIT };
     return function (...jsArgs) {
       const flat = isMethod ? [this.__wbg_ptr >>> 0] : [];
@@ -280,43 +357,96 @@
     };
   };
 
-  globalThis.__rt.initWbg = () => {
-    const programs = globalThis.__wbg_programs || [];
-    const exports = {};
-    for (const prog of programs) {
+  globalThis.__rt.__nv_split_table =
+    globalThis.__rt.__nv_split_table || Object.create(null);
+
+  globalThis.__rt.bindWbgChunk = (programs, localMods, stringEnums) => {
+    if (localMods) {
+      globalThis.__wbg_local_modules = Object.assign(
+        globalThis.__wbg_local_modules || {},
+        localMods,
+      );
+    }
+    if (stringEnums) {
+      globalThis.__wbg_string_enums = Object.assign(
+        globalThis.__wbg_string_enums || {},
+        stringEnums,
+      );
+    }
+    const exports = globalThis.__wbg_exports || (globalThis.__wbg_exports = {});
+    const getOrCreateClass = (name, freeFn) => {
+      let Cls = exportedClasses.get(name);
+      if (!Cls) {
+        Cls = class {
+          static __wrap(ptr) {
+            const obj = Object.create(Cls.prototype);
+            obj.__wbg_ptr = ptr >>> 0;
+            return obj;
+          }
+          free() {
+            const ptr = this.__wbg_ptr;
+            this.__wbg_ptr = 0;
+            if (ptr !== 0 && freeFn) freeFn(ptr);
+          }
+        };
+        Object.defineProperty(Cls, "name", { value: name });
+        exportedClasses.set(name, Cls);
+        exports[name] = Cls;
+      }
+      return Cls;
+    };
+    const starts = [];
+    for (const prog of programs || []) {
       const inlineMods = (prog.inline_js || []).map(evalInlineJs);
       for (const imp of prog.imports || []) {
         globalThis.__rt[imp.shim] = bindImport(imp, inlineMods);
       }
+      for (const st of prog.structs || []) {
+        const Cls = getOrCreateClass(st.name, st.free);
+        if (st.new_shim) {
+          globalThis.__rt[st.new_shim] = (ptr) => addHeapObject(Cls.__wrap(ptr >>> 0));
+        }
+      }
       for (const exp of prog.exports || []) {
         if (!exp.fn) continue;
         if (exp.class) {
-          let Cls = exportedClasses.get(exp.class);
-          if (!Cls) {
-            const freeFn = exp.free;
-            Cls = class {
-              static __wrap(ptr) {
-                const obj = Object.create(Cls.prototype);
-                obj.__wbg_ptr = ptr >>> 0;
-                return obj;
-              }
-              free() {
-                const ptr = this.__wbg_ptr;
-                this.__wbg_ptr = 0;
-                if (ptr !== 0 && freeFn) freeFn(ptr);
-              }
-            };
-            Object.defineProperty(Cls, "name", { value: exp.class });
-            exportedClasses.set(exp.class, Cls);
-            exports[exp.class] = Cls;
+          const Cls = getOrCreateClass(exp.class, exp.free);
+          const target = exp.is_static ? Cls : Cls.prototype;
+          if (exp.op === "getter") {
+            const prop = exp.prop || exp.name;
+            const prev = Object.getOwnPropertyDescriptor(target, prop);
+            Object.defineProperty(target, prop, {
+              get: wrapExportFn(exp, !exp.is_static),
+              set: prev?.set,
+              enumerable: true,
+              configurable: true,
+            });
+          } else if (exp.op === "setter") {
+            const prop = exp.prop || exp.name;
+            const prev = Object.getOwnPropertyDescriptor(target, prop);
+            Object.defineProperty(target, prop, {
+              get: prev?.get,
+              set: wrapExportFn(exp, !exp.is_static),
+              enumerable: true,
+              configurable: true,
+            });
+          } else {
+            target[exp.name] = wrapExportFn(exp, !exp.is_static);
           }
-          Cls.prototype[exp.name] = wrapExportFn(exp, true);
         } else {
           exports[exp.name] = wrapExportFn(exp, false);
         }
       }
+      if (typeof prog.start === "function") {
+        starts.push(prog.start);
+      }
     }
-    globalThis.__wbg_exports = exports;
+    for (const startFn of starts) {
+      startFn();
+    }
     return exports;
   };
+
+  globalThis.__rt.initWbg = () =>
+    globalThis.__rt.bindWbgChunk(globalThis.__wbg_programs || [], null, null);
 })();

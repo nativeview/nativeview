@@ -5,77 +5,18 @@
 //! One neutral hue plus per-[`Accent`] hue/chroma feed the same per-mode profile, so every
 //! preset (Light / Dark / High-Contrast × brand) derives from one base scale.
 
-use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
+use nativeview_abi::ColorRgba;
+pub use nativeview_abi::Polarity;
 
 use super::lch::{best_foreground, Oklch, MAX_CHROMA};
 use super::platform_look::NeutralTint;
 
-/// One of the four supported appearance modes.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Polarity {
-    /// Standard-contrast light mode.
-    Light,
-    /// Standard-contrast dark mode.
-    Dark,
-    /// High-contrast light mode.
-    HighContrastLight,
-    /// High-contrast dark mode.
-    HighContrastDark,
-}
-
-impl Polarity {
-    /// All four polarities in index order.
-    pub const ALL: [Self; 4] = [
-        Self::Light,
-        Self::Dark,
-        Self::HighContrastLight,
-        Self::HighContrastDark,
-    ];
-
-    /// Dense index into per-polarity tables (the order of [`Self::ALL`]).
-    pub const fn index(self) -> usize {
-        self as usize
-    }
-
-    /// Combines a [`ColorScheme`] and [`ContrastLevel`] into a [`Polarity`].
-    pub const fn new(scheme: ColorScheme, contrast: ContrastLevel) -> Self {
-        match (scheme, contrast) {
-            (ColorScheme::Light, ContrastLevel::Standard) => Self::Light,
-            (ColorScheme::Dark, ContrastLevel::Standard) => Self::Dark,
-            (ColorScheme::Light, ContrastLevel::High) => Self::HighContrastLight,
-            (ColorScheme::Dark, ContrastLevel::High) => Self::HighContrastDark,
-        }
-    }
-
-    /// Returns the underlying light or dark [`ColorScheme`].
-    pub const fn scheme(self) -> ColorScheme {
-        [ColorScheme::Light, ColorScheme::Dark, ColorScheme::Light, ColorScheme::Dark][self as usize]
-    }
-
-    /// Returns the underlying [`ContrastLevel`].
-    pub const fn contrast(self) -> ContrastLevel {
-        [ContrastLevel::Standard, ContrastLevel::Standard, ContrastLevel::High, ContrastLevel::High]
-            [self as usize]
-    }
-
-    /// Returns `true` for dark and high-contrast dark modes.
-    pub const fn is_dark(self) -> bool {
-        matches!(self, Self::Dark | Self::HighContrastDark)
-    }
-
-    /// Returns `true` for high-contrast light and dark modes.
-    pub const fn is_high_contrast(self) -> bool {
-        matches!(self, Self::HighContrastLight | Self::HighContrastDark)
-    }
-
-    pub(crate) const fn profile(self) -> &'static ModeProfile {
-        match self {
-            Self::Light => &LIGHT,
-            Self::Dark => &DARK,
-            Self::HighContrastLight => &HC_LIGHT,
-            Self::HighContrastDark => &HC_DARK,
-        }
+pub(crate) const fn polarity_profile(p: Polarity) -> &'static ModeProfile {
+    match p {
+        Polarity::Light => &LIGHT,
+        Polarity::Dark => &DARK,
+        Polarity::HighContrastLight => &HC_LIGHT,
+        Polarity::HighContrastDark => &HC_DARK,
     }
 }
 
@@ -252,7 +193,7 @@ impl Scale {
     /// The neutral scale for `polarity` re-tinted by `tint` (same lightness steps, so the same
     /// contrast ladder).
     pub(crate) const fn neutral_tinted(polarity: Polarity, tint: NeutralTint) -> Self {
-        let p = polarity.profile();
+        let p = polarity_profile(polarity);
         let mut steps = [ColorRgba::TRANSPARENT; 12];
         let mut i = 0;
         while i < 12 {
@@ -264,7 +205,7 @@ impl Scale {
 }
 
 const fn solid_lightness(polarity: Polarity, accent: Accent) -> f32 {
-    match polarity.profile().solid_l {
+    match polarity_profile(polarity).solid_l {
         Some(l) => l,
         None => accent.solid_l,
     }
@@ -298,7 +239,7 @@ impl Tone {
 
     /// Derives all five tone roles for `accent` in `polarity`.
     pub const fn derive(polarity: Polarity, accent: Accent) -> Self {
-        let p = polarity.profile();
+        let p = polarity_profile(polarity);
         const fn at(role: (f32, f32), accent: Accent) -> ColorRgba {
             Oklch::new(role.0, accent.chroma * role.1, accent.hue).to_srgb()
         }
@@ -314,7 +255,7 @@ impl Tone {
 
     /// Focus-ring color for this hue (WCAG 2.4.11 ≥ 3:1 against every surface).
     pub const fn focus(polarity: Polarity, accent: Accent) -> ColorRgba {
-        let role = polarity.profile().tone_focus;
+        let role = polarity_profile(polarity).tone_focus;
         Oklch::new(role.0, accent.chroma * role.1, accent.hue).to_srgb()
     }
 }

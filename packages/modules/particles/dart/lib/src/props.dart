@@ -13,6 +13,14 @@ double _clampFinite(double v, double lo, double hi, double fallback) {
   return v;
 }
 
+/// Built-in particle emitter presets matching Rust `ParticleSpec`.
+enum NvParticlesPreset {
+  confetti,
+  sparkles,
+  celebrationBurst,
+  coinBurst,
+}
+
 /// Decoded `nv.particles` row backed by single-source [NvParticlesPolicy] bounds and defaults.
 final class ParticlesProps {
   ParticlesProps({
@@ -111,15 +119,185 @@ final class ParticlesProps {
   bool get paused => (flags & NvParticlesPolicy.particlesFlagPaused) != 0;
   bool get clipToBounds => (flags & NvParticlesPolicy.particlesFlagClipToBounds) != 0;
 
-  static Uint32List defaultPalette() {
+  static Uint32List _fromPolicyPalette(List<int> raw) {
     final out = Uint32List(NvParticlesPolicy.particlesMaxPaletteColors);
-    out[0] = 0xFF5E3FF4;
-    out[1] = 0xFF24BFFB;
-    out[2] = 0xFF81B910;
-    out[3] = 0xFFF8BD38;
-    out[4] = 0xFFF755A8;
-    out[5] = 0xFF1673F9;
+    final n = raw.length < out.length ? raw.length : out.length;
+    for (var i = 0; i < n; i++) {
+      out[i] = raw[i] & 0xFFFFFFFF;
+    }
     return out;
+  }
+
+  static Uint32List confettiPalette() =>
+      _fromPolicyPalette(NvParticlesPolicy.particlesConfettiPaletteRgba);
+
+  static Uint32List sparklePalette() =>
+      _fromPolicyPalette(NvParticlesPolicy.particlesSparklePaletteRgba);
+
+  static Uint32List coinPalette() =>
+      _fromPolicyPalette(NvParticlesPolicy.particlesCoinPaletteRgba);
+
+  static Uint32List defaultPalette() => confettiPalette();
+
+  factory ParticlesProps.confetti({
+    int burstSeq = 0,
+    int count = 72,
+    int mode = NvEmissionMode.burst,
+    int flags = 0,
+  }) =>
+      ParticlesProps(
+        shape: NvParticleShape.confetti,
+        emitterShape: NvEmitterShape.line,
+        mode: mode,
+        flags: flags,
+        burstSeq: burstSeq,
+        count: count,
+        birthRate: 28.0,
+        lifetimeMs: 1700,
+        velocity: 380.0,
+        spreadDeg: 72.0,
+        directionDeg: -90.0,
+        gravity: 460.0,
+        drag: 1.35,
+        spinSpeedDeg: 300.0,
+        scale: 1.05,
+        originX: 0.5,
+        originY: 0.72,
+        paletteLen: NvParticlesPolicy.particlesMaxPaletteColors,
+        palette: confettiPalette(),
+      );
+
+  factory ParticlesProps.sparkles({
+    int burstSeq = 0,
+    int count = 48,
+    int mode = NvEmissionMode.burst,
+    int flags = 0,
+  }) =>
+      ParticlesProps(
+        shape: NvParticleShape.sparkle,
+        emitterShape: NvEmitterShape.circle,
+        mode: mode,
+        flags: flags,
+        burstSeq: burstSeq,
+        count: count,
+        birthRate: 20.0,
+        lifetimeMs: 1250,
+        velocity: 110.0,
+        spreadDeg: 360.0,
+        directionDeg: -90.0,
+        gravity: -25.0,
+        drag: 1.8,
+        spinSpeedDeg: 140.0,
+        scale: 1.15,
+        originX: 0.5,
+        originY: 0.5,
+        paletteLen: NvParticlesPolicy.particlesMaxPaletteColors,
+        palette: sparklePalette(),
+      );
+
+  factory ParticlesProps.celebrationBurst({
+    int burstSeq = 0,
+    int count = 96,
+    int mode = NvEmissionMode.burst,
+    int flags = 0,
+  }) =>
+      ParticlesProps(
+        shape: NvParticleShape.star,
+        emitterShape: NvEmitterShape.point,
+        mode: mode,
+        flags: flags,
+        burstSeq: burstSeq,
+        count: count,
+        birthRate: 36.0,
+        lifetimeMs: 1600,
+        velocity: 340.0,
+        spreadDeg: 360.0,
+        directionDeg: -90.0,
+        gravity: 300.0,
+        drag: 1.1,
+        spinSpeedDeg: 260.0,
+        scale: 1.1,
+        originX: 0.5,
+        originY: 0.48,
+        paletteLen: NvParticlesPolicy.particlesMaxPaletteColors,
+        palette: confettiPalette(),
+      );
+
+  factory ParticlesProps.coinBurst({
+    int burstSeq = 0,
+    int count = 40,
+    int mode = NvEmissionMode.burst,
+    int flags = 0,
+  }) =>
+      ParticlesProps(
+        shape: NvParticleShape.circle,
+        emitterShape: NvEmitterShape.point,
+        mode: mode,
+        flags: flags,
+        burstSeq: burstSeq,
+        count: count,
+        birthRate: 18.0,
+        lifetimeMs: 1450,
+        velocity: 420.0,
+        spreadDeg: 56.0,
+        directionDeg: -90.0,
+        gravity: 680.0,
+        drag: 0.65,
+        spinSpeedDeg: 220.0,
+        scale: 1.15,
+        originX: 0.5,
+        originY: 0.75,
+        paletteLen: NvParticlesPolicy.particlesMaxPaletteColors,
+        palette: coinPalette(),
+      );
+
+  factory ParticlesProps.preset(
+    NvParticlesPreset preset, {
+    int burstSeq = 0,
+    int mode = NvEmissionMode.burst,
+    int flags = 0,
+  }) {
+    switch (preset) {
+      case NvParticlesPreset.confetti:
+        return ParticlesProps.confetti(burstSeq: burstSeq, mode: mode, flags: flags);
+      case NvParticlesPreset.sparkles:
+        return ParticlesProps.sparkles(burstSeq: burstSeq, mode: mode, flags: flags);
+      case NvParticlesPreset.celebrationBurst:
+        return ParticlesProps.celebrationBurst(burstSeq: burstSeq, mode: mode, flags: flags);
+      case NvParticlesPreset.coinBurst:
+        return ParticlesProps.coinBurst(burstSeq: burstSeq, mode: mode, flags: flags);
+    }
+  }
+
+  ParticlesProps copyWith({
+    int? mode,
+    int? flags,
+    int? burstSeq,
+    int? count,
+    int? lifetimeMs,
+  }) {
+    const radToDeg = 180.0 / math.pi;
+    return ParticlesProps(
+      shape: shape,
+      emitterShape: emitterShape,
+      mode: mode ?? this.mode,
+      flags: flags ?? this.flags,
+      burstSeq: burstSeq ?? this.burstSeq,
+      count: count ?? this.count,
+      birthRate: birthRate,
+      lifetimeMs: lifetimeMs ?? (lifetimeS * 1000.0).round(),
+      velocity: velocity,
+      spreadDeg: spreadRad * radToDeg,
+      directionDeg: directionRad * radToDeg,
+      gravity: gravity,
+      drag: drag,
+      spinSpeedDeg: spinSpeedRad * radToDeg,
+      scale: scale,
+      originX: originX,
+      originY: originY,
+      paletteLen: paletteLen,
+      palette: palette,
+    );
   }
 
   static ParticlesProps decode(TableReader table, int row) {

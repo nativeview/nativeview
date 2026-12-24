@@ -2,13 +2,16 @@ package io.github.nativeview.compose
 
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.nativeview.host.BackgroundFill
+import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.FilterStages
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.FontSettings
+import io.github.nativeview.host.MaskImage
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.SharedTransitions
+import io.github.nativeview.host.TextRes
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
@@ -193,7 +196,8 @@ object NvSceneCapture {
                 if (resId != 0 && (resId == into.rootBox.clipPathResId
                         || resId == into.rootBox.backgroundFillResId
                         || resId == into.rootBox.borderShapeResId
-                        || resId == into.rootBox.boxShadowsResId)) {
+                        || resId == into.rootBox.boxShadowsResId
+                        || resId == into.rootBox.boxBordersResId)) {
                     rootDirty = true
                 }
                 for (id in into.usersOf(resId).toList()) {
@@ -355,16 +359,19 @@ object NvSceneCapture {
                     if (ps.isTruncated(pSlot)) accessibilityText = ps.fullText(pSlot)
                     val rOff = ps.runOffset(pSlot)
                     val rLen = ps.runCount(pSlot)
-                    val firstFamily = if (rLen > 0) ps.runFontFamily(rOff) else ""
+                    val firstFamilyResId = if (rLen > 0) ps.runFontFamily(rOff) else 0
+                    val firstFamily = decodeTextRes(firstFamilyResId, resources)
                     textStyle = textStyle.copy(
                         align = ps.textAlign(pSlot),
                         baseDirection = ps.baseDirection(pSlot),
                         fontFamily = firstFamily,
+                        fontFamilyResId = firstFamilyResId,
                     )
                     if (rLen > 0) {
                         runs = List(rLen) { k ->
                             val idx = rOff + k
                             val fs = ps.runFontSize(idx)
+                            val runFamilyResId = ps.runFontFamily(idx)
                             val runFvResId = ps.runFontVariations(idx)
                             val runFfResId = ps.runFontFeatures(idx)
                             NvTextRun(
@@ -377,12 +384,14 @@ object NvSceneCapture {
                                 letterSpacing = SceneSemantics.finite(ps.runLetterSpacing(idx), 0f),
                                 decoration = ps.runTextDecoration(idx),
                                 hidden = (ps.runFlags(idx) and NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0,
-                                fontFamily = ps.runFontFamily(idx),
+                                fontFamily = decodeTextRes(runFamilyResId, resources),
+                                fontFamilyResId = runFamilyResId,
                                 fontVariations = decodeFontSettings(runFvResId, false, resources),
                                 fontVariationsResId = runFvResId,
                                 fontFeatures = decodeFontSettings(runFfResId, true, resources),
                                 fontFeaturesResId = runFfResId,
                                 baselineShift = SceneSemantics.finite(ps.runBaselineShift(idx), 0f),
+                                decorationStyle = ps.runTextDecorationStyle(idx),
                             )
                         }
                     }
@@ -495,43 +504,39 @@ object NvSceneCapture {
             else -> boxShape(resources, borderShapeResId)
         }
         val boxShadowsResId = v.u32(r, NvTables.Visual.BOX_SHADOWS)
-        val boxShadows = when {
-            boxShadowsResId == 0 -> null
-            prevBox != null && prevBox.boxShadowsResId == boxShadowsResId && reusable(boxShadowsResId) -> prevBox.boxShadows
-            else -> resources.resource(boxShadowsResId)
-                ?.takeIf { it.kind == BoxShadows.KIND }
-                ?.let { BoxShadows.decode(it.bytes) }
-        }
+        val boxShadows = if (boxShadowsResId == 0) null
+            else if (prevBox != null && prevBox.boxShadowsResId == boxShadowsResId && reusable(boxShadowsResId)) prevBox.boxShadows
+            else resources.resource(boxShadowsResId)?.takeIf { it.kind == BoxShadows.KIND }?.let { BoxShadows.decode(it.bytes) }
         val filterResId = v.u32(r, NvTables.Visual.FILTER)
-        val filter = when {
-            filterResId == 0 -> null
-            prevBox != null && prevBox.filterResId == filterResId && reusable(filterResId) -> prevBox.filter
-            else -> resources.resource(filterResId)
-                ?.takeIf { it.kind == FilterStages.KIND }
-                ?.let { FilterStages.decode(it.bytes) }
-        }
+        val filter = if (filterResId == 0) null
+            else if (prevBox != null && prevBox.filterResId == filterResId && reusable(filterResId)) prevBox.filter
+            else resources.resource(filterResId)?.takeIf { it.kind == FilterStages.KIND }?.let { FilterStages.decode(it.bytes) }
+        val boxBordersResId = v.u32(r, NvTables.Visual.BOX_BORDERS)
+        val boxBorders = if (boxBordersResId == 0) null
+            else if (prevBox != null && prevBox.boxBordersResId == boxBordersResId && reusable(boxBordersResId)) prevBox.boxBorders
+            else resources.resource(boxBordersResId)?.takeIf { it.kind == BoxBorders.KIND }?.let { BoxBorders.decode(it.bytes) }
+        val maskImageResId = v.u32(r, NvTables.Visual.MASK_IMAGE)
+        val maskImage = if (maskImageResId == 0) null else if (prevBox != null && prevBox.maskImageResId == maskImageResId && reusable(maskImageResId)) prevBox.maskImage else resources.resource(maskImageResId)?.takeIf { it.kind == MaskImage.KIND }?.let { MaskImage.decode(it.bytes) }
+        val mixBlendMode = v.u32(r, NvTables.Visual.MIX_BLEND_MODE).let { if (MaskImage.isValidBlendMode(it)) it else NvTables.Values.BlendMode.NORMAL }
         val clipsOverflow = v.u32(r, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
             || v.u32(r, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE
         return NvBox(
-            background = v.color(r, NvTables.Visual.BACKGROUND),
-            backgroundFill = bgFill,
-            backgroundFillResId = bgFillResId,
+            background = v.color(r, NvTables.Visual.BACKGROUND), backgroundFill = bgFill, backgroundFillResId = bgFillResId,
             borderColor = v.color(r, NvTables.Visual.BORDER_COLOR),
             borderWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.BORDER_WIDTH), 0f)),
+            borderStyle = v.u32(r, NvTables.Visual.BORDER_STYLE),
+            boxBorders = boxBorders, boxBordersResId = boxBordersResId,
+            isRtl = s.facts().layoutDirectionAt(i) == NvRuntimeAbi.LAYOUT_DIR_RTL,
             radius = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.BORDER_RADIUS), 0f)),
             continuousCorners = v.u32(r, NvTables.Visual.CORNER_CURVE) == NvTables.Values.CornerCurve.CONTINUOUS,
-            clipsOverflow = clipsOverflow,
-            clipPath = clipPath,
-            clipPathResId = clipResId,
-            borderShape = borderShape,
-            borderShapeResId = borderShapeResId,
-            boxShadows = boxShadows,
-            boxShadowsResId = boxShadowsResId,
-            filter = filter,
-            filterResId = filterResId,
+            clipsOverflow = clipsOverflow, clipPath = clipPath, clipPathResId = clipResId,
+            borderShape = borderShape, borderShapeResId = borderShapeResId,
+            boxShadows = boxShadows, boxShadowsResId = boxShadowsResId, filter = filter, filterResId = filterResId,
+            mixBlendMode = mixBlendMode, maskImage = maskImage, maskImageResId = maskImageResId,
             outlineColor = v.color(r, NvTables.Visual.OUTLINE_COLOR),
             outlineWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_WIDTH), 0f)),
             outlineOffset = SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_OFFSET), 0f),
+            outlineStyle = v.u32(r, NvTables.Visual.OUTLINE_STYLE),
             opacity = SceneSemantics.finite(v.f32(r, NvTables.Visual.OPACITY), 1f).coerceIn(0f, 1f),
             zIndex = v.i32(r, NvTables.Visual.Z_INDEX), visible = !hidden,
         )
@@ -557,15 +562,34 @@ object NvSceneCapture {
             prevId == resId && reusable(resId) -> prevValue
             else -> decodeFontSettings(resId, features, resources)
         }
+        val fontFamily = when {
+            st.fontFamily == 0 -> ""
+            prev?.fontFamilyResId == st.fontFamily && reusable(st.fontFamily) -> prev.fontFamily
+            else -> decodeTextRes(st.fontFamily, resources)
+        }
         return NvTextStyle(
             color = st.color, fontSize = st.fontSize, fontWeight = st.fontWeight, italic = st.italic,
-            align = st.align, baseDirection = baseDir, userSelect = st.userSelect, letterSpacing = st.letterSpacing,
+            align = st.align, baseDirection = baseDir, fontFamily = fontFamily, fontFamilyResId = st.fontFamily,
+            userSelect = st.userSelect, letterSpacing = st.letterSpacing,
             fontVariations = settings(st.fontVariations, false, prev?.fontVariationsResId, prev?.fontVariations),
             fontVariationsResId = st.fontVariations,
             fontFeatures = settings(st.fontFeatures, true, prev?.fontFeaturesResId, prev?.fontFeatures),
             fontFeaturesResId = st.fontFeatures,
+            decoration = st.textDecoration,
+            decorationStyle = st.textDecorationStyle,
         )
     }
+
+    /** Resource [resId] of `nv.res.text`, `""` when none or malformed. */
+    private fun decodeTextRes(resId: Int, resources: NvResourceLookup): String =
+        if (resId == 0) {
+            ""
+        } else {
+            resources.resource(resId)
+                ?.takeIf { it.kind == TextRes.KIND }
+                ?.let { TextRes.decode(it.bytes) }
+                ?: ""
+        }
 
     /** Resource [resId] of `nv.res.font_variations` / (`features`) `nv.res.font_features`, `null` when none. */
     private fun decodeFontSettings(resId: Int, features: Boolean, resources: NvResourceLookup): FontSettings? =

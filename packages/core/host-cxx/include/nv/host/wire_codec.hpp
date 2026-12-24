@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+#include "byte_view.hpp"
 #include "utf8.h"
 
 namespace nv::host {
@@ -166,14 +167,14 @@ class WireWriter {
     put_u32(static_cast<uint32_t>(n));
   }
 
-  void put_bytes(std::span<const uint8_t> data) {
+  void put_bytes(ByteView data) {
     if (!ok()) return;
     if (data.size() > kWireDefaultMaxBytes) {
       err_ = WireError::LenOverflow;
       return;
     }
     put_len(data.size());
-    put_raw(data);
+    put_raw(data.as_span());
   }
 
   void put_str(std::string_view s) {
@@ -384,14 +385,13 @@ class WireReader {
 }
 
 /// Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`) into `w` (stack-first <= 255 B).
-inline void encode_opt_raw_bytes_into(
-    const std::optional<std::span<const uint8_t>>& value, WireWriter& w) {
+inline void encode_opt_raw_bytes_into(const std::optional<ByteView>& value, WireWriter& w) {
   if (!value.has_value()) {
     w.put_u8(0u);
     return;
   }
   w.put_u8(1u);
-  if (!value->empty()) w.put_raw(*value);
+  if (!value->empty()) w.put_raw(value->as_span());
 }
 
 /// Encodes an `OptRawStr` payload (`[0]` or `[1, utf8...]`).
@@ -407,8 +407,7 @@ inline void encode_opt_raw_bytes_into(
 }
 
 /// Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`).
-[[nodiscard]] inline std::vector<uint8_t> encode_opt_raw_bytes(
-    const std::optional<std::span<const uint8_t>>& value) {
+[[nodiscard]] inline std::vector<uint8_t> encode_opt_raw_bytes(const std::optional<ByteView>& value) {
   if (!value.has_value()) return {0u};
   std::vector<uint8_t> out;
   out.reserve(1u + value->size());

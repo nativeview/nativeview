@@ -170,12 +170,12 @@ public final class NvWindowInsetsBridge {
         applyImeApi30(v, insets, 0);
     }
 
-    /** Finishes an IME {@link WindowInsetsAnimation} and latches the settled insets. */
+    /** Finishes an IME {@link WindowInsetsAnimation} and latches only the settled IME insets. */
     public void onImeAnimationEnded(WindowInsets latest) {
         imeAnimating = false;
         activeImeDurationMs = 0;
         if (latest != null) {
-            applyInsetsApi30(target, latest, 0);
+            applyImeApi30(target, latest, 0);
         }
     }
 

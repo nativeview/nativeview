@@ -8,7 +8,9 @@ order: 3
 
 `nativeview-app-scene` ships a deterministic in-memory backend for unit tests, a shared host coordinator for native shells, single-source ingress validation limits, and platform leaves across desktop, mobile, and web.
 
-## Deterministic Testing with `MemoryAppScene`
+## Deterministic Testing
+
+<LangOnly lang="rust">
 
 `MemoryAppScene` implements `AppSceneBackend` on top of the same `WindowManager` and `ToggleDebounce` logic used by production hosts, without creating OS windows. Use its test helpers to drive synthetic clocks, display layouts, capabilities, and event assertions:
 
@@ -124,6 +126,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+To unit-test multi-surface flows without opening OS windows, register a test `AppSceneProvider` (or `AppSceneLocalProvider` in Dart) on `NvServiceRegistry` and drive your code through `AppSceneClient`, then clear the registry in teardown. For live host integration, register the platform adapter (`NvAppSceneAppleHost` on Apple, `AndroidAppSceneHost` on Android, `createAppSceneHost` in TypeScript, or the generated `dart:ffi` host in Dart) and verify capability checks against real OS surfaces.
+
+</LangOnly>
 
 ## Validation & Policy Limits
 

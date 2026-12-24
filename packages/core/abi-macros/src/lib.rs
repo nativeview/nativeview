@@ -405,7 +405,7 @@ fn respan(stream: TokenStream, span: Span) -> TokenStream {
 ///     pub count: u32,
 /// }
 /// ```
-#[proc_macro_derive(NvTable, attributes(nv_table, effect, default, bits, no_inherit))]
+#[proc_macro_derive(NvTable, attributes(nv_table, effect, default, bits, no_inherit, witness))]
 pub fn derive_nv_table(input: TokenStream) -> TokenStream {
     run_derive(input, "NvTable", table::derive_tokens)
 }

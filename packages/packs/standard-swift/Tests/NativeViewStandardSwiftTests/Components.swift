@@ -2,45 +2,41 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewButtonApple
-import NativeViewButtonSwiftUI
+import NativeViewButtonWatchOS
 import NativeViewCanvasApple
-import NativeViewCanvasSwiftUI
+import NativeViewCanvasWatchOS
 import NativeViewChartsApple
-import NativeViewChartsSwiftUI
+import NativeViewChartsWatchOS
 import NativeViewContextMenuApple
 import NativeViewCheckboxApple
-import NativeViewCheckboxSwiftUI
-import NativeViewDatePickerApple
-import NativeViewDatePickerSwiftUI
+import NativeViewCheckboxWatchOS
 import NativeViewDateTextApple
-import NativeViewDateTextSwiftUI
+import NativeViewDateTextWatchOS
 import NativeViewGaugeApple
-import NativeViewGaugeSwiftUI
+import NativeViewGaugeWatchOS
 import NativeViewGlassApple
-import NativeViewGlassSwiftUI
+import NativeViewGlassWatchOS
 import NativeViewHost
 import NativeViewImageApple
-import NativeViewImageSwiftUI
+import NativeViewImageWatchOS
 import NativeViewMediaFit
-import NativeViewNativeComponentApple
-import NativeViewNativeComponentSwiftUI
 import NativeViewProgressApple
-import NativeViewProgressSwiftUI
+import NativeViewProgressWatchOS
 import NativeViewSelectApple
-import NativeViewSelectSwiftUI
+import NativeViewSelectWatchOS
 import NativeViewShaderApple
-import NativeViewShaderSwiftUI
+import NativeViewShaderWatchOS
 import NativeViewSliderApple
-import NativeViewSliderSwiftUI
+import NativeViewSliderWatchOS
 import NativeViewStandardSwift
 import NativeViewSvgApple
-import NativeViewSvgSwiftUI
-import NativeViewSwiftUI
-import NativeViewSwiftUITestSupport
+import NativeViewSvgWatchOS
+import NativeViewWatchOS
+import NativeViewWatchOSTestSupport
 import NativeViewTextInputApple
-import NativeViewTextInputSwiftUI
+import NativeViewTextInputWatchOS
 import NativeViewToggleApple
-import NativeViewToggleSwiftUI
+import NativeViewToggleWatchOS
 import XCTest
 
 final class NvStandardComponentsTests: XCTestCase {
@@ -49,17 +45,17 @@ final class NvStandardComponentsTests: XCTestCase {
         NvSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllTwentyFiveComponents() {
+    func testStandardComponentsRegistersAllTwentyWatchOSComponents() {
         let registry = NvStandardComponents.makeRegistry()
         XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 18)
-        XCTAssertEqual(registry.count, 25)
+        XCTAssertEqual(registry.overlayCount, 13)
+        XCTAssertEqual(registry.count, 20)
         XCTAssertTrue(registry.realizedTableKeys.contains(NvContextMenuTables.ContextMenu.key),
                       "the pack presents OS context menus, so the host declares nv.context_menu")
         NvStandardComponents.register(on: registry)
         XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 18)
-        XCTAssertEqual(registry.count, 25)
+        XCTAssertEqual(registry.overlayCount, 13)
+        XCTAssertEqual(registry.count, 20)
     }
 
     @MainActor
@@ -95,42 +91,11 @@ final class NvStandardComponentsTests: XCTestCase {
     }
 
     @MainActor
-    func testStandardComponentsMountsNativeComponentEndToEnd() throws {
+    func testStandardComponentsMountsAndPaintsSelectEndToEnd() throws {
         let d = NvSwiftUISceneDouble.shared
-        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 220, height: 80))
-        let nc = d.addNode(parent: root, rect: CGRect(x: 10, y: 10, width: 200, height: 60))
-        d.setChildren(root, [nc])
-        let propsBytes = try XCTUnwrap(NvNativeComponentPropsCodec.encodeWords(
-            try NvBinValue.map([("title", .string("Hello"))]).encode()
-        ))
-        d.resources[77] = (NvNativeComponentPropsCodec.resourceKind.value, propsBytes)
-        let nameSpan = d.intern("StandardMapView")
-        d.edit(
-            NvNativeComponentTables.NativeComponent.key,
-            words: NvNativeComponentTables.NativeComponent.words,
-            sparse: true,
-            defaults: NvNativeComponentTables.NativeComponent.defaults,
-            nc,
-            primary: true
-        ) {
-            NvSwiftUISceneDouble.putStr(&$0, NvNativeComponentTables.NativeComponent.component, nameSpan)
-            NvSwiftUISceneDouble.put(&$0, NvNativeComponentTables.NativeComponent.props, 77)
-        }
-        let controller = try d.makeController(surfaceId: 61, components: NvStandardComponents.makeRegistry())
-        controller.store.sync()
-        let mounted = controller.store.nativeComponents()
-        XCTAssertEqual(mounted.count, 1)
-        XCTAssertEqual(mounted[0].model.component, "StandardMapView")
-        XCTAssertFalse(mounted[0].model.props.isEmpty)
-    }
-
-    @MainActor
-    func testStandardComponentsMountsAndPaintsSelectAndDatePickerEndToEnd() throws {
-        let d = NvSwiftUISceneDouble.shared
-        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 380, height: 60))
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 200, height: 60))
         let sel = d.addNode(parent: root, rect: CGRect(x: 10, y: 12, width: 170, height: 36))
-        let dp = d.addNode(parent: root, rect: CGRect(x: 196, y: 12, width: 170, height: 36))
-        d.setChildren(root, [sel, dp])
+        d.setChildren(root, [sel])
         let optBytes = try XCTUnwrap(NvSelectOptionsCodec.encode([
             NvSelectOption(value: "a", label: "Alpha"),
             NvSelectOption(value: "b", label: "Beta"),
@@ -141,21 +106,13 @@ final class NvStandardComponentsTests: XCTestCase {
             NvSwiftUISceneDouble.put(&$0, NvSelectTables.Select.selectedIndex, UInt32(bitPattern: 1))
             NvSwiftUISceneDouble.put(&$0, NvSelectTables.Select.tint, Rgba.pack(30, 190, 90))
         }
-        d.edit(NvDatePickerTables.DatePicker.key, words: NvDatePickerTables.DatePicker.words, sparse: true, defaults: NvDatePickerTables.DatePicker.defaults, dp, primary: true) {
-            NvSwiftUISceneDouble.put(&$0, NvDatePickerTables.DatePicker.value, UInt32(bitPattern: 20261207))
-            NvSwiftUISceneDouble.put(&$0, NvDatePickerTables.DatePicker.tint, Rgba.pack(30, 120, 240))
-        }
         let controller = try d.makeController(surfaceId: 60, components: NvStandardComponents.makeRegistry())
         controller.store.sync()
         XCTAssertEqual(controller.store.selects().count, 1)
         XCTAssertEqual(controller.store.selects()[0].model.displayText, "Beta")
-        XCTAssertEqual(controller.store.datePickers().count, 1)
-        XCTAssertEqual(controller.store.datePickers()[0].model.displayText, "2026-12-07")
-        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 380, height: 60))
+        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 200, height: 60))
         let greenPx = nvCountPixels(cg, in: CGRect(x: 10, y: 12, width: 170, height: 36)) { r, g, b, _ in g > 130 && r < 100 && b < 130 }
-        let bluePx = nvCountPixels(cg, in: CGRect(x: 196, y: 12, width: 170, height: 36)) { r, _, b, _ in b > 170 && r < 100 }
         XCTAssertGreaterThan(greenPx, 30)
-        XCTAssertGreaterThan(bluePx, 30)
     }
 
     @MainActor

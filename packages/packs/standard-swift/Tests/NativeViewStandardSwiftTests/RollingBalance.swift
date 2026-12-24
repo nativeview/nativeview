@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 import NativeViewHost
 import NativeViewStandardSwift
-@testable import NativeViewSwiftUI
+@testable import NativeViewWatchOS
 import SwiftUI
 import XCTest
 
@@ -100,9 +100,9 @@ final class NvRollingBalanceTests: XCTestCase {
             return nil
         } ?? nil
         let addNode = try XCTUnwrap(add, "the +£2.50 button is mounted")
-        controller.dispatchEvent(NvEvent(
-            surfaceId: controller.surfaceId, nodeId: addNode.raw, timestampUs: NvEvent.nowUs(), kind: .press,
-            payload: .point(x: 4, y: 4)))
+        controller.dispatchBatch {
+            $0.pushPress(surface: controller.surfaceId, node: addNode.raw, timestamp: EventRecord.nowUs(), x: 4, y: 4)
+        }
         frames(0.02)
         // £32.50 → £35.00: the leaving 2s and the arriving 5s are mounted together and moving.
         XCTAssertEqual(glyphs("2"), 2, "the leaving 2s are still rolling out")

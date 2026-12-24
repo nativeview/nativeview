@@ -4,9 +4,9 @@ import Foundation
 import NativeViewHost
 import NativeViewHostAbi
 import NativeViewShaderApple
-import NativeViewShaderSwiftUI
-import NativeViewSwiftUI
-import NativeViewSwiftUITestSupport
+import NativeViewShaderWatchOS
+import NativeViewWatchOS
+import NativeViewWatchOSTestSupport
 @testable import ShowcaseKit
 import SwiftUI
 import XCTest

@@ -8,7 +8,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Position;
 use nativeview_tables::FlexWrap;
-use nativeview_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
+use nativeview_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Theme};
 use nativeview_view::{component, view, View};
 
 use crate::i18n_copy::copy;
@@ -119,8 +119,8 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
                                         .justify_content(FlexJustify::SpaceBetween)
                                         .padding(14.0)
                                         .radius(14.0)
-                                        .bg(ColorRgba::rgb(29, 78, 216))
-                                        .border(2.0, ColorRgba::rgb(147, 197, 253))
+                                        .bg(Theme::DARK.status.accent.solid)
+                                        .border(2.0, Theme::DARK.status.accent.border)
                                         .backface_hidden();
                                     if reduced {
                                         s = s.opacity(if show_front { 1.0 } else { 0.0 });
@@ -140,7 +140,7 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
                                 }
                                 Text(
                                     "backface-hidden · clickable only when facing forward",
-                                    style: TypedStyle::new().font_size(11.0).color(ColorRgba::rgba(255, 255, 255, 215)),
+                                    style: TypedStyle::new().font_size(11.0).color(Theme::DARK.status.accent.on_solid.with_alpha(215)),
                                 )
                                 Button(
                                     test_id: "ks-3d-front-action",
@@ -168,8 +168,8 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
                                         .justify_content(FlexJustify::SpaceBetween)
                                         .padding(14.0)
                                         .radius(14.0)
-                                        .bg(ColorRgba::rgb(5, 122, 85))
-                                        .border(2.0, ColorRgba::rgb(110, 231, 183))
+                                        .bg(Theme::DARK.status.success.solid)
+                                        .border(2.0, Theme::DARK.status.success.border)
                                         .backface_hidden();
                                     if reduced {
                                         s = s.opacity(if show_back { 1.0 } else { 0.0 });
@@ -191,7 +191,7 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
                                 }
                                 Text(
                                     "rotateY(180deg) · front face culled so this button receives clicks",
-                                    style: TypedStyle::new().font_size(11.0).color(ColorRgba::rgba(255, 255, 255, 215)),
+                                    style: TypedStyle::new().font_size(11.0).color(Theme::DARK.status.accent.on_solid.with_alpha(215)),
                                 )
                                 Button(
                                     test_id: "ks-3d-back-action",
@@ -285,8 +285,8 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
                                     .justify_content(FlexJustify::SpaceBetween)
                                     .padding(14.0)
                                     .radius(14.0)
-                                    .bg(ColorRgba::rgb(79, 70, 229))
-                                    .border(2.0, ColorRgba::rgb(199, 210, 254));
+                                    .bg(Theme::DARK.status.info.solid)
+                                    .border(2.0, Theme::DARK.status.info.border);
                                 if !reduced {
                                     s = s
                                         .perspective(persp_px.get())
@@ -307,7 +307,7 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
                                     tilt_rx.get(), tilt_ry.get(), tilt_tz.get(), persp_px.get()
                                 ),
                                 test_id: "ks-3d-tilt-readout",
-                                style: TypedStyle::new().font_size(11.0).color(ColorRgba::rgba(255, 255, 255, 220)),
+                                style: TypedStyle::new().font_size(11.0).color(Theme::DARK.status.info.on_solid.with_alpha(220)),
                             )
                         }
                     }

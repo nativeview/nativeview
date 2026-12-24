@@ -18,33 +18,16 @@ use nativeview_view::{component, Show, View};
 use crate::state::{navigate_to, use_docs_state, DocsLanguage, DocsState};
 
 /// MDX tag of [`LangTabs`].
-pub const LANG_TABS_TAG: &str = "LangTabs";
+pub const LANG_TABS_TAG: &str = nativeview_mdx::LANG_TABS_COMPONENT;
 
 /// MDX tag of [`LangOnly`]: renders its markdown children only when the active [`DocsLanguage`]
 /// matches one of the comma-separated tokens in its `lang` prop (e.g. `lang="rust"`).
-pub const LANG_ONLY_TAG: &str = "LangOnly";
+pub const LANG_ONLY_TAG: &str = nativeview_mdx::LANG_ONLY_COMPONENT;
 
 /// Parses the comma-separated `lang` attribute of `<LangOnly lang="rust,cpp">`.
 pub fn parse_lang_only_list(raw: &str) -> Result<Vec<DocsLanguage>, String> {
-    let mut out = Vec::new();
-    for part in raw.split(',') {
-        let token = part.trim();
-        if token.is_empty() {
-            continue;
-        }
-        let Some(lang) = DocsLanguage::parse(token) else {
-            return Err(format!(
-                "unknown SDK language `{token}` in <{LANG_ONLY_TAG} lang=...> (expected rust, swift, kotlin, dart, cpp, or typescript)"
-            ));
-        };
-        if !out.contains(&lang) {
-            out.push(lang);
-        }
-    }
-    if out.is_empty() {
-        return Err(format!("<{LANG_ONLY_TAG}> requires a non-empty `lang` attribute"));
-    }
-    Ok(out)
+    nativeview_mdx::parse_lang_only_languages(raw)
+        .map(|langs| langs.into_iter().map(DocsLanguage::from_api).collect())
 }
 
 /// Returns `true` when `comp` (`<LangOnly>`) is visible for `active`.
@@ -200,7 +183,7 @@ mod tests {
             live: false,
             meta: meta.to_owned(),
             code: String::new(),
-            highlighted: Vec::new(),
+            highlighted: nativeview_mdx::HighlightedCode::new(),
             line: 1,
         };
         assert_eq!(code_block_language(&block("yaml", "title=\"pubspec.yaml\" sdk=dart")), Some(DocsLanguage::Dart));

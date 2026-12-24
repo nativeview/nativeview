@@ -6,6 +6,14 @@ order: 3
 
 # Testing & Platform Behavior
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming images from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps render `nv.image` nodes from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or image module leaves—see [Using from Other Languages](/modules/image/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the headless `ImageCache` test snippet below.
+</Callout>
+
+</LangOnly>
+
 `nativeview-image` can be tested deterministically in pure Rust without a GPU, window system, or network access.
 
 ## Deterministic Headless Testing
@@ -19,6 +27,8 @@ Key testing controls on `ImageCache`:
 - **`hold_workers(true)` / `drain_workers()`**: Pauses the native worker pool to assert `ImageLookup::Pending` (and placeholder retention) deterministically, then drains completions before asserting `ImageLookup::Hit`.
 - **`set_clock` + `notify_clock_advanced()`**: Drives failure-backoff expiry (`FAILED_DECODE_RETRY_MS` = 2000 ms) without sleeping.
 - **Mock `HttpImageTransport`**: Tests `HttpImageAssetSource` and `CachingAssetSource` completely offline.
+
+<LangOnly lang="rust">
 
 ```rust
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -71,6 +81,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+</LangOnly>
 
 <Callout kind="tip" title="Zero-allocation warm-frame checks">
 `ImageCache::is_handle_live(handle)` performs a single lock-free atomic `Acquire` load and sets the CLOCK referenced bit.

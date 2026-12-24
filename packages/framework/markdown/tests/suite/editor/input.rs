@@ -319,9 +319,13 @@ fn controlled_value_syncs_both_ways_and_reverts_rejected_edits() {
     let (val, s, value_gen, _) = h.row();
     assert_eq!((val.as_str(), s), ("Reset", caret(5)));
     assert!(value_gen > echo_gen);
-    // Undo reaches the pre-reset text.
+    // Nobody typed that here, so it is no step to undo, and neither is what it replaced.
     h.press("ed-undo");
-    assert_eq!(h.run(|| sig.peek()), "# Doc and 🚀");
+    assert_eq!(h.run(|| sig.peek()), "Reset");
+    h.type_text("Reset by app", caret(12));
+    h.press("ed-undo");
+    assert_eq!(h.run(|| sig.peek()), "Reset");
+    h.type_text("# Doc and 🚀", caret(14));
 
     // A parent that rejects the edit keeps the editor on its value.
     *accept.borrow_mut() = false;

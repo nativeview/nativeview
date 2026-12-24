@@ -6,9 +6,19 @@ order: 3
 
 # Testing & Platform Details
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Hosting native components from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps register named host view factories and mount `nv.native_component` nodes via the standard host packs or native-component module leaves—see [Host Registries, Props & Events](/modules/native-component/host-registries) and [Using from Other Languages](/modules/native-component/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the Rust headless test snippets below.
+</Callout>
+
+</LangOnly>
+
 ## 1. Unit Testing Props and Rows Without a Host
 
-Because `NativeComponent` and `NativeComponentProps` live in the platform-independent `nativeview-native-component` crate, you can test prop encoding, `NvBinValue` decoding, and row updates directly against `NodeStore` with no OS window or browser:
+Because `NativeComponent` and `NativeComponentProps` live in the platform-independent `nativeview-native-component` crate, you can test prop encoding, `NvBinValue` decoding, and row updates directly against `NodeStore` with no OS window or browser.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::BinValueView;
@@ -47,11 +57,17 @@ fn main() -> Result<(), nativeview_abi::DecodeError> {
 }
 ```
 
+</LangOnly>
+
 ## 2. Headless Reactive UI, SSR, and Skia Tests
 
 For end-to-end verification in CI without launching a native window or browser:
 
-- **Headless reactive roundtrip** (`HeadlessBackend`): Mount your `view!` component in `ReactiveRuntimeApp`, inspect the committed `NativeComponent` row and `NativeComponentProps` via `BinValueView::parse`, and simulate host events with `EventBatchBuf::push_custom_with_flags`:
+- **Headless reactive roundtrip** (`HeadlessBackend`): Mount your `view!` component in `ReactiveRuntimeApp`, inspect the committed `NativeComponent` row and `NativeComponentProps` via `BinValueView::parse`, and simulate host events with `EventBatchBuf::push_custom_with_flags`.
+- **Web SSR verification** (`WebBackend`): Register `NativeComponentWebSystem` on `WebBackend`, commit a frame, and call `web.render_ssr_document(...)`. Verify that registered components emit `<your-tag data-nv-component="RatingCard">` and unregistered names emit `data-nv-unregistered=""`, inline placeholder CSS (`placeholder_css()`), and `placeholder_label(name)`.
+- **CPU Skia verification** (`SkiaBackend`): Register `NativeComponentSkiaSystem` on `SkiaBackend`, render the component's interior region, and assert that mutating props changes the rendered pixels while unregistered nodes paint the magenta placeholder fill.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_abi::{BinWriter, EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
@@ -82,8 +98,7 @@ assert!(app.surface_mut().dispatch_events(batch.as_validated()));
 app.surface_mut().commit_to(FrameId(2), &mut headless).unwrap();
 ```
 
-- **Web SSR verification** (`WebBackend`): Register `NativeComponentWebSystem` on `WebBackend`, commit a frame, and call `web.render_ssr_document(...)`. Verify that registered components emit `<your-tag data-nv-component="RatingCard">` and unregistered names emit `data-nv-unregistered=""`, inline placeholder CSS (`placeholder_css()`), and `placeholder_label(name)`.
-- **CPU Skia verification** (`SkiaBackend`): Register `NativeComponentSkiaSystem` on `SkiaBackend`, render the component's interior region, and assert that mutating props changes the rendered pixels while unregistered nodes paint the magenta placeholder fill.
+</LangOnly>
 
 See `packages/modules/native-component/example/tests/headless.rs` and `packages/modules/native-component/example/tests/skia.rs` for full runnable test suites.
 

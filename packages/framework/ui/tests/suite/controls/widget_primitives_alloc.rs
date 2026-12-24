@@ -140,3 +140,75 @@ fn modifier_list_allocates_zero_when_empty_and_stays_inline_up_to_two() {
     );
     drop(two);
 }
+
+#[test]
+fn docked_sheet_morph_and_spring_step_allocate_zero() {
+    use nativeview_tables::tables::Side;
+    use nativeview_tables::LayoutDirection;
+    use nativeview_ui::{SheetDetent, SheetDockRect, SheetEdge, SheetSnapOutcome, SheetState};
+
+    let open_rect = SheetDockRect::for_open_edge(Side::Bottom, 390.0, 844.0, 776.0, 20.0);
+    let dock_rect = SheetDockRect::new(16.0, 770.0, 358.0, 52.0, 26.0);
+
+    let (frames, allocs) = count_allocs(|| {
+        let mut st = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Full], 0, 844.0)
+            .with_dockable(true)
+            .with_open_immediate(true);
+        st.begin_drag(true);
+        let _ = black_box(st.update_drag_2d(LayoutDirection::Ltr, 0.0, 280.0, 0.0));
+        let out = black_box(st.end_drag_2d(LayoutDirection::Ltr, 0.0, 850.0, true));
+        assert_eq!(out, SheetSnapOutcome::Docked);
+
+        let mut evaluated = 0usize;
+        for _ in 0..120 {
+            if let Some(f) = st.morph_frame(LayoutDirection::Ltr, open_rect, dock_rect) {
+                black_box(f);
+                evaluated += 1;
+            }
+            if !st.step(1.0 / 60.0) {
+                break;
+            }
+        }
+        st.open_from_dock(0, true);
+        for _ in 0..120 {
+            if let Some(f) = st.morph_frame(LayoutDirection::Ltr, open_rect, dock_rect) {
+                black_box(f);
+                evaluated += 1;
+            }
+            if !st.step(1.0 / 60.0) {
+                break;
+            }
+        }
+        // Bidirectional interactive drag-up from dock + mid-flight catch reversal = 0 allocs.
+        st.dock(false, 0.0);
+        st.set_dock_extent_px(dock_rect.height);
+        st.begin_drag_from_dock(0);
+        let _ = black_box(st.update_drag_2d(LayoutDirection::Ltr, 0.0, -240.0, 0.0));
+        if let Some(f) = st.morph_frame(LayoutDirection::Ltr, open_rect, dock_rect) {
+            black_box(f);
+            evaluated += 1;
+        }
+        let snapped = black_box(st.end_drag_2d(LayoutDirection::Ltr, 0.0, -750.0, true));
+        assert!(matches!(snapped, SheetSnapOutcome::Snapped { .. }));
+        for _ in 0..8 {
+            if let Some(f) = st.morph_frame(LayoutDirection::Ltr, open_rect, dock_rect) {
+                black_box(f);
+                evaluated += 1;
+            }
+            let _ = st.step(1.0 / 60.0);
+        }
+        // Mid-flight catch while docking back down.
+        st.dock(true, 400.0);
+        let _ = st.step(1.0 / 60.0);
+        st.begin_drag(true);
+        let _ = black_box(st.update_drag_2d(LayoutDirection::Ltr, 0.0, -180.0, 0.0));
+        let _ = black_box(st.end_drag_2d(LayoutDirection::Ltr, 0.0, -600.0, true));
+        let _ = black_box(nativeview_ui::SheetDockMetrics::from_theme(&nativeview_ui::Theme::DARK));
+        evaluated
+    });
+    assert!(frames >= 20, "expected animated morph frames, got {frames}");
+    assert_eq!(
+        allocs, 0,
+        "SheetState bidirectional drag-to-dock, drag-up, mid-flight catch, SheetDockMetrics, and morph_frame must allocate zero heap memory"
+    );
+}

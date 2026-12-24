@@ -4,7 +4,6 @@ import Foundation
 import NativeViewHost
 import NativeViewWebViewApple
 import NativeViewWebViewAppleCore
-import NativeViewWebViewSwiftUI
 import ShowcaseKit
 import WebKit
 import XCTest
@@ -102,7 +101,7 @@ final class WebViewShowcaseTests: XCTestCase {
         let sid = try XCTUnwrap(controller.createSession(initialUrl: "about:blank"))
         XCTAssertTrue(pumpRunLoopUntil { controller.events.contains(where: { $0.kind == .loadEnd }) })
 
-        // Mount into a real NSWindow using NativeViewWebViewSwiftUI's NvWebViewHostView.
+        // Mount into a real NSWindow using ShowcaseKit's NvWebViewHostView.
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 220),
             styleMask: [.titled],

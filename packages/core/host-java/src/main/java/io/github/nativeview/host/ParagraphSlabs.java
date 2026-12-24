@@ -112,14 +112,6 @@ public final class ParagraphSlabs {
                         throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
                                 "paragraph " + p + " run " + k + " splits UTF-8 code point");
                     }
-                    final int ffOff = runLe.getInt(rat + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_OFF);
-                    final int ffLen = runLe.getInt(rat + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_LEN);
-                    if (ffOff < 0 || ffLen < 0 || ffOff > tSlabN || ffLen > tSlabN - ffOff
-                            || !isBoundary(tSlabBuf, tSlabBase, tSlabN, ffOff)
-                            || !isBoundary(tSlabBuf, tSlabBase, tSlabN, ffOff + ffLen)) {
-                        throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
-                                "paragraph " + p + " run " + k + " font_family [" + ffOff + ", +" + ffLen + ")");
-                    }
                 }
                 if (cursor != tLen) {
                     throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
@@ -295,18 +287,9 @@ public final class ParagraphSlabs {
         return runs.getFloat(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_LINE_HEIGHT));
     }
 
-    public int runFontFamilyOffset(int runIndex) {
-        return runs.getInt(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_OFF));
-    }
-
-    public int runFontFamilyLen(int runIndex) {
-        return runs.getInt(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_LEN));
-    }
-
-    public String runFontFamily(int runIndex) {
-        final int off = runFontFamilyOffset(runIndex);
-        final int len = runFontFamilyLen(runIndex);
-        return len == 0 ? "" : decodeSlice(textSlab, textSlabBase, textSlabLen, off, len);
+    /** {@code nv.res.text} resource id of the run's {@code font_family} ({@code 0} = host default). */
+    public int runFontFamily(int runIndex) {
+        return runs.getInt(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY));
     }
 
     public int runFontWeight(int runIndex) {
@@ -323,6 +306,10 @@ public final class ParagraphSlabs {
 
     public int runTextDecoration(int runIndex) {
         return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION)) & 0xFF;
+    }
+
+    public int runTextDecorationStyle(int runIndex) {
+        return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION_STYLE)) & 0xFF;
     }
 
     public int runFlags(int runIndex) {

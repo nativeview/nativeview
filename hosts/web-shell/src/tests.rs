@@ -466,7 +466,8 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     });
     session.pump_events().unwrap().expect("palette submit");
     assert!(session.store().find_by_test_id("command-palette").is_none());
-    assert!(session.render_html().contains("Accent -&gt; Violet"));
+    // Shorter labels rank first: Cyan, Green, Amber, Violet.
+    assert!(session.render_html().contains("Accent -&gt; Green"));
 
     assert!(session.dispatch_keydown("k", false, true).unwrap().is_some());
     assert!(session.store().find_by_test_id("command-palette").is_some());
@@ -543,6 +544,32 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     assert!(session.resize_viewport(desktop_vp).unwrap().is_some());
     assert!(session.store().find_by_test_id("desktop-sidebar").is_some());
     assert!(session.store().find_by_test_id("mobile-top-bar").is_none());
+}
+
+#[cfg(all(
+    feature = "app-studio",
+    feature = "app-kitchen-sink",
+    feature = "dev",
+    not(target_arch = "wasm32")
+))]
+#[test]
+fn web_shell_registers_context_menu_leaf_for_dev_and_kitchen_sink() {
+    use nativeview_context_menu::ContextMenu;
+    use nativeview_store::NvTable;
+
+    let mut dev_backend = WebBackend::new();
+    crate::register_dev_web_systems(&mut dev_backend);
+    assert!(
+        dev_backend.table_registry().contains(ContextMenu::slot()),
+        "register_dev_web_systems must register nv.context_menu"
+    );
+
+    let session =
+        WebAppSession::new_kitchen_sink(SurfaceId::ROOT, WebBackend::new(), Viewport::default());
+    assert!(
+        session.backend().table_registry().contains(ContextMenu::slot()),
+        "Kitchen Sink web session must realize nv.context_menu"
+    );
 }
 
 #[cfg(feature = "ssr")]

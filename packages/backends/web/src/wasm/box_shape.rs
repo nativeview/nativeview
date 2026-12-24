@@ -407,7 +407,7 @@ fn render_entry_at_size(
                 let _ = chrome.set_attribute(SHAPE_CHROME_ATTR, "1");
                 let _ = chrome.set_attribute("aria-hidden", "true");
                 let _ = path.set_attribute("fill", "none");
-                let _ = path.set_attribute("style", STROKE_STYLE);
+                crate::events::wasm_helpers::set_style_text(&path, STROKE_STYLE);
                 let _ = path.set_attribute("stroke-linejoin", "round");
                 let _ = chrome.append_child(&path);
                 let _ = entry.el.append_child(&chrome);
@@ -427,7 +427,7 @@ fn render_entry_at_size(
         style_scratch.push_str("px;height:");
         write_f32(style_scratch, h);
         style_scratch.push_str("px;pointer-events:none;overflow:visible");
-        let _ = chrome.set_attribute("style", style_scratch);
+        crate::events::wasm_helpers::set_style_text(&chrome, style_scratch);
 
         style_scratch.clear();
         style_scratch.push_str("0 0 ");

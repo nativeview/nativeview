@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::highlight::HighlightLine;
+use crate::highlight::HighlightedCode;
 use crate::nav::{NavTree, PrevNext};
 use crate::search::SearchIndex;
 
@@ -61,6 +61,12 @@ impl Frontmatter {
     #[must_use]
     pub fn stage(&self) -> Option<&str> {
         self.meta.get("stage").map(|s| s.trim()).filter(|s| !s.is_empty())
+    }
+
+    /// Documentation page type declared in frontmatter (`type: tutorial | how-to | reference | explanation`).
+    #[must_use]
+    pub fn page_type(&self) -> Option<&str> {
+        self.meta.get("type").map(|s| s.trim()).filter(|s| !s.is_empty())
     }
 }
 
@@ -157,8 +163,8 @@ pub struct CodeBlock {
     pub meta: String,
     /// Raw unhighlighted source code.
     pub code: String,
-    /// Pre-tokenized syntax highlighting lines.
-    pub highlighted: Vec<HighlightLine>,
+    /// Pre-tokenized syntax highlighting table referencing byte ranges in [`Self::code`].
+    pub highlighted: HighlightedCode,
     /// 1-based starting line number in the document.
     pub line: usize,
 }
@@ -554,6 +560,8 @@ pub struct CompiledPage {
     pub live_blocks: Vec<LiveBlock>,
     /// Concatenated plain text for excerpts and search.
     pub plain_text: String,
+    /// Links of the page's code, stored for browsers (`None` resolves them live).
+    pub code_refs: Option<crate::api::StoredCodeRefs>,
 }
 
 /// Full compiled documentation site.
@@ -567,7 +575,9 @@ pub struct CompiledSite {
     pub prev_next: BTreeMap<String, PrevNext>,
     /// Built full-text search index.
     pub search_index: SearchIndex,
+    #[cfg(feature = "compile")]
     pub(crate) lazy_pages: BTreeMap<String, crate::LazyCompiledPage>,
+    pub(crate) remote_pages: BTreeMap<String, crate::RemotePageSlot>,
 }
 
 /// GitHub-style deterministic heading slugifier.

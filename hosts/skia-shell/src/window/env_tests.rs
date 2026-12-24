@@ -43,13 +43,19 @@ fn skia_shell_reports_its_registered_tables_and_native_gets_only_those_leaves() 
 
     let session = host.session();
     let registered = RealizedTables::from_keys(
-        session.backend().table_registry().order_slots().iter().map(|&s| nativeview_store::desc(s).key.0),
+        session.backend().table_registry().retained().order_slots().iter().map(|&s| nativeview_store::desc(s).key.0),
     );
     let traits = session.app().app().traits();
     assert_eq!(traits.peek::<HostToolkit>(), HostToolkit::Skia);
     assert_eq!(traits.peek::<RealizedTables>(), registered, "the report is the registry, nothing more or less");
     let select_key = <nativeview_select::Select as NvTable>::DESC.key.0;
     assert_eq!(registered.realizes(select_key), Some(true), "the shell registers the Skia select leaf");
+    let cm_key = <nativeview_context_menu::ContextMenu as NvTable>::DESC.key.0;
+    assert_eq!(
+        registered.realizes(cm_key),
+        Some(true),
+        "skia-shell registers ContextMenuSkiaSystem with right-click, Shift+F10, and top-layer overlay paint hooks"
+    );
 
     host.session_mut().render_and_rasterize().expect("render");
     let store = host.session().app().app().surface().store();

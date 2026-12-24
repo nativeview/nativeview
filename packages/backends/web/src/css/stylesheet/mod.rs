@@ -18,12 +18,15 @@ use std::rc::Rc;
 
 use nativeview_abi::hash::HashSet;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Interaction, Responsive};
+use nativeview_tables::rules::{LAYER_COUNT, LAYER_NAMES};
+use nativeview_tables::tables::Responsive;
 
 use crate::css::CssClassNaming;
 pub use super::resolved_style::ResolvedNodeStyle;
-use crate::media_css::{CompiledConditionalRule, ConditionalTier, ConditionalTierCss};
-use crate::state_css::CompiledStateRule;
+use crate::media_css::{CompiledConditionalRule, ConditionalTier};
+#[cfg(target_arch = "wasm32")]
+use crate::media_css::ConditionalTierCss;
+use crate::state_css::CompiledStyleRule;
 use crate::table_system::WebTableRegistry;
 
 /// Maximum number of deduplicated dynamic CSS rules emitted before falling back to inline styles.
@@ -34,7 +37,7 @@ pub const STATE_TIER_COUNT: usize = 9;
 pub const INCREMENTAL_RULE_BATCH_THRESHOLD: usize = 32;
 
 /// Registration position in a [`StyleSheetCache`] ([`StyleSheetCache::watermark`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CssWatermark {
     keyframes: usize,
     /// [`StyleSheetCache::token_gen`] at the mark.
@@ -42,7 +45,20 @@ pub struct CssWatermark {
     base: usize,
     structural: usize,
     media: usize,
-    state: [usize; STATE_TIER_COUNT],
+    layered: [usize; LAYER_COUNT],
+}
+
+impl Default for CssWatermark {
+    fn default() -> Self {
+        Self {
+            keyframes: 0,
+            tokens: 0,
+            base: 0,
+            structural: 0,
+            media: 0,
+            layered: [0; LAYER_COUNT],
+        }
+    }
 }
 
 /// Number of distinct structural style mutations on a single node without state/responsive rules
@@ -57,7 +73,6 @@ pub(crate) struct NodeStyleChurn {
 }
 
 /// Content-addressed CSS stylesheet cache shared between SSR and live `wasm32` DOM.
-#[derive(Default)]
 pub struct StyleSheetCache {
     memo: memo::Memo,
     /// Optional per-surface ID/anchor scope (`data-nv-scope` on non-root island mounts).
@@ -66,6 +81,9 @@ pub struct StyleSheetCache {
     pub(crate) naming_explicit: bool,
     /// Named `@keyframes` rules emitted at top level (`(name, body)`).
     pub(crate) keyframes: Vec<(Rc<str>, String)>,
+    /// Registered CSS `@property` rules from `NodeStore::tokens()`, emitted at top level before
+    /// `@layer nv-base` in both `PaletteSheet` and SSR stylesheets.
+    pub(crate) property_rules: Vec<crate::css::tokens::TokenRule>,
     /// Live store-native semantic token palette rules (`:root` / `[data-nv-scope]` /
     /// `[data-nv-theme]`), one per selector, emitted into `@layer nv-base` before structural rules.
     pub(crate) token_rules: Vec<crate::css::tokens::TokenRule>,
@@ -83,12 +101,17 @@ pub struct StyleSheetCache {
     pub(crate) structural_known: HashSet<Rc<str>>,
     pub(crate) media: Vec<CompiledConditionalRule>,
     pub(crate) media_seen: HashSet<String>,
-    pub(crate) state: [Vec<CompiledStateRule>; STATE_TIER_COUNT],
-    pub(crate) state_seen: HashSet<String>,
+    /// Unified Option-5 `@layer` buckets (`0..LAYER_COUNT` matching [`LAYER_NAMES`]).
+    pub(crate) layered: [Vec<CompiledStyleRule>; LAYER_COUNT],
+    pub(crate) layered_seen: HashSet<String>,
     /// Per-node structural style churn tracker indexed by `NodeId::index()` to route continuously
     /// mutating layout dimensions (virtual-list spacers/offsets, sliders, progress bars) to inline
     /// `style` instead of invalidating the document stylesheet via `insertRule`.
     pub(crate) node_style_churn: Vec<NodeStyleChurn>,
+    /// See [`Self::live`].
+    live: bool,
+    /// SSR classes were seeded: hydrated nodes keep them.
+    ssr_seeded: bool,
     /// Pending top-level blocks ([`ResolvedNodeStyle::push_at_rule`] / `@keyframes`), each one or
     /// more complete rules; the only cascade input split into rules by the browser's parser.
     #[cfg(target_arch = "wasm32")]
@@ -107,10 +130,57 @@ pub struct StyleSheetCache {
     pub(crate) palette_sheet: Option<crate::document_host::PaletteSheet>,
 }
 
+impl Default for StyleSheetCache {
+    fn default() -> Self {
+        Self {
+            memo: memo::Memo::default(),
+            id_scope: None,
+            class_naming: CssClassNaming::default(),
+            naming_explicit: false,
+            keyframes: Vec::new(),
+            property_rules: Vec::new(),
+            token_rules: Vec::new(),
+            token_gen: 0,
+            token_epoch: 0,
+            base: Vec::new(),
+            structural: Vec::new(),
+            structural_known: HashSet::default(),
+            media: Vec::new(),
+            media_seen: HashSet::default(),
+            layered: core::array::from_fn(|_| Vec::new()),
+            layered_seen: HashSet::default(),
+            node_style_churn: Vec::new(),
+            live: false,
+            ssr_seeded: false,
+            #[cfg(target_arch = "wasm32")]
+            pending_blocks: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            pending_structural: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            pending_media: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            pending_state: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            pending_palette: None,
+            #[cfg(target_arch = "wasm32")]
+            palette_sheet: None,
+        }
+    }
+}
+
 impl StyleSheetCache {
-    /// Creates an empty [`StyleSheetCache`] with default class naming.
+    /// Creates an empty [`StyleSheetCache`] with default class naming for serialized documents
+    /// (SSR, snapshots): every structural declaration is in a class, so the markup needs no
+    /// inline `style` under a strict CSP.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates the cache of a live document. Absolutely positioned boxes keep their own place and
+    /// size inline: virtualized cells mount at a new position on every scroll step, and a rule
+    /// per position would grow the sheet and invalidate the document's style each time.
+    pub fn live() -> Self {
+        Self { live: true, ..Self::default() }
     }
 
     /// Sets the surface's optional CSS anchor-name scope (`None` for the root page surface).
@@ -144,6 +214,7 @@ impl StyleSheetCache {
     /// live palette sheet).
     pub fn clear(&mut self) {
         self.keyframes.clear();
+        self.property_rules.clear();
         self.token_rules.clear();
         self.token_epoch = 0;
         self.base.clear();
@@ -151,10 +222,11 @@ impl StyleSheetCache {
         self.structural_known.clear();
         self.media.clear();
         self.media_seen.clear();
-        for tier in &mut self.state { tier.clear(); }
-        self.state_seen.clear();
+        for bucket in &mut self.layered { bucket.clear(); }
+        self.layered_seen.clear();
         self.memo.clear();
         self.node_style_churn.clear();
+        self.ssr_seeded = false;
         #[cfg(target_arch = "wasm32")]
         { self.pending_blocks.clear(); self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); self.pending_palette = None; self.palette_sheet = None; }
     }
@@ -163,7 +235,7 @@ impl StyleSheetCache {
     pub fn rule_count(&self) -> usize {
         self.structural_known.len()
             + self.media.len()
-            + self.state.iter().map(Vec::len).sum::<usize>()
+            + self.layered.iter().map(Vec::len).sum::<usize>()
     }
 
     /// Pre-seeds known SSR class hashes so live hydration never re-inserts rules already in
@@ -176,7 +248,8 @@ impl StyleSheetCache {
             && self.base.is_empty()
             && self.structural.is_empty()
             && self.media.is_empty()
-            && self.state.iter().all(Vec::is_empty);
+            && self.layered.iter().all(Vec::is_empty);
+        self.memo.clear();
         let (mut saw_compact, mut saw_readable) = (false, false);
         for h in hashes {
             let trimmed = h.trim();
@@ -188,11 +261,12 @@ impl StyleSheetCache {
                         None => {}
                     }
                 }
+                self.ssr_seeded = true;
                 if !self.structural_known.contains(trimmed) {
                     self.structural_known.insert(Rc::from(trimmed));
                 }
                 self.media_seen.insert(trimmed.to_owned());
-                self.state_seen.insert(trimmed.to_owned());
+                self.layered_seen.insert(trimmed.to_owned());
             }
         }
         if can_infer {
@@ -231,10 +305,7 @@ impl StyleSheetCache {
         systems: &WebTableRegistry,
         active: u128,
     ) -> Rc<AppliedStyle> {
-        let has_layered_overrides = store.has::<Responsive>(id)
-            || store
-                .try_row::<Interaction>(id)
-                .is_some_and(|i| !i.state_rules().is_none());
+        let has_layered_overrides = store.has::<Responsive>(id);
         let idx = id.index();
         let raw_id = id.raw();
         let is_churning = !has_layered_overrides
@@ -276,17 +347,22 @@ impl StyleSheetCache {
                 self.media.push(mr);
             }
         }
-        for sr in std::mem::take(&mut resolved.state_rules) {
-            if self.state_seen.insert(sr.class_name.clone()) {
-                let tier = sr
-                    .state
-                    .cascade_tier()
-                    .unwrap_or(0)
-                    .min(STATE_TIER_COUNT - 1);
+        for rule in std::mem::take(&mut resolved.style_rules) {
+            if self.layered_seen.insert(rule.class_name.clone()) {
+                let rank = usize::from(rule.layer_rank).min(LAYER_COUNT - 1);
                 #[cfg(target_arch = "wasm32")]
-                self.pending_state[tier]
-                    .push(format!("@layer nv-st{tier}{{{}}}", sr.to_css_rule()));
-                self.state[tier].push(sr);
+                {
+                    let wrapped = format!("@layer {}{{{}}}", LAYER_NAMES[rank], rule.css_rule);
+                    if rank == 0 {
+                        self.pending_structural.push(wrapped);
+                    } else if rank < 4 {
+                        self.pending_media.push(wrapped);
+                    } else {
+                        let tier = ((rank - 4) / 4).min(STATE_TIER_COUNT - 1);
+                        self.pending_state[tier].push(wrapped);
+                    }
+                }
+                self.layered[rank].push(rule);
             }
         }
     }
@@ -325,13 +401,13 @@ impl StyleSheetCache {
             base: self.base.len(),
             structural: self.structural.len(),
             media: self.media.len(),
-            state: core::array::from_fn(|t| self.state[t].len()),
+            layered: core::array::from_fn(|r| self.layered[r].len()),
         }
     }
 
-    /// Serializes all accumulated rules (keyframes, structural, `@media`, ordered state tiers)
-    /// into CSS Cascade Layers so SSR `<style data-nv-ssr>` and live `adoptedStyleSheets`
-    /// maintain identical tier ordering (`nv-base < nv-s < nv-m < nv-cq < nv-st0..8`).
+    /// Serializes all accumulated rules (keyframes, structural, `@media`, `@container`, and
+    /// compound/state tiers) into the deterministic Option-5 CSS Cascade Layers ladder so SSR
+    /// `<style data-nv-ssr>` and live `adoptedStyleSheets` maintain identical total order.
     pub fn serialize_css(&self) -> (String, Vec<String>) { self.serialize_css_since(CssWatermark::default()) }
 
     /// [`Self::serialize_css`] restricted to rules registered after `mark`: O(new rules),
@@ -343,6 +419,10 @@ impl StyleSheetCache {
         for (key, rule_css) in self.keyframes.get(mark.keyframes..).unwrap_or_default() {
             css.push_str(rule_css);
             hashes.push(String::from(&**key));
+        }
+        for rule in self.property_rules_since(mark.tokens) {
+            css.push_str(&rule.rule);
+            hashes.push(String::from(&*rule.key));
         }
         let tok_rules = self.token_rules_since(mark.tokens);
         if !tok_rules.is_empty() {
@@ -366,18 +446,29 @@ impl StyleSheetCache {
             css.push('}');
         }
         let conditional = self.media.get(mark.media..).unwrap_or_default();
-        for tier in [ConditionalTier::Media, ConditionalTier::Container] {
-            let mut rules = conditional.iter().filter(|r| r.tier == tier).peekable();
-            if rules.peek().is_none() { continue; }
-            let _ = write!(css, "@layer {}{{", tier.layer());
-            for mr in rules { mr.write_css_rule_into(&mut css); hashes.push(mr.class_name.clone()); }
-            css.push('}');
-        }
-        for (tier_idx, tier) in self.state.iter().enumerate() {
-            let tier = tier.get(mark.state[tier_idx]..).unwrap_or_default();
-            if tier.is_empty() { continue; }
-            let _ = write!(css, "@layer nv-st{tier_idx}{{");
-            for sr in tier { sr.write_css_rule_into(&mut css); hashes.push(sr.class_name.clone()); }
+        for rank in 0..LAYER_COUNT {
+            let cond_tier = match rank {
+                1 => Some(ConditionalTier::Media),
+                2 => Some(ConditionalTier::Container),
+                _ => None,
+            };
+            let has_cond = cond_tier
+                .is_some_and(|t| conditional.iter().any(|r| r.tier == t));
+            let rules = self.layered[rank].get(mark.layered[rank]..).unwrap_or_default();
+            if !has_cond && rules.is_empty() {
+                continue;
+            }
+            let _ = write!(css, "@layer {}{{", LAYER_NAMES[rank]);
+            if let Some(t) = cond_tier {
+                for mr in conditional.iter().filter(|r| r.tier == t) {
+                    mr.write_css_rule_into(&mut css);
+                    hashes.push(mr.class_name.clone());
+                }
+            }
+            for sr in rules {
+                sr.write_css_rule_into(&mut css);
+                hashes.push(sr.class_name.clone());
+            }
             css.push('}');
         }
         (css, hashes)
@@ -389,4 +480,97 @@ impl StyleSheetCache {
 #[inline]
 fn is_wrapped_rule(decls: &str) -> bool {
     decls.starts_with('@')
+}
+
+#[cfg(test)]
+mod style_rule_cascade_tests {
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::{NodeId, NodeStore, RowPatch};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
+    use nativeview_tables::StylePatchExt;
+
+    use super::StyleSheetCache;
+    use crate::table_system::WebTableRegistry;
+
+    #[test]
+    fn coalesced_hover_rule_wins_even_when_registered_before_accent_in_stylesheet() {
+        nativeview_tables::tables::register_core_tables();
+        let subtle = ColorRgba::rgba(15, 23, 42, 16);
+        let accent = ColorRgba::rgb(99, 102, 241);
+        let ink = ColorRgba::rgb(17, 24, 39);
+
+        let mut store = NodeStore::new();
+        let (navbar_node, tabs_recipe_node, coalesced_trigger_node) = {
+            let mut tx = store.tx();
+            let a = tx.create();
+            let b = tx.create();
+            let c = tx.create();
+            tx.set_children(NodeId::ROOT, &[a, b, c]);
+
+            // Node A (Navbar): registers hover:bg-subtle FIRST in stylesheet insertion order.
+            let nav_rules = StyleRules::new(vec![StyleRule::state(
+                InteractionState::HOVER,
+                RowPatch::new().bg(subtle),
+            )]);
+            tx.edit::<Responsive>(a).style_rules(Some(&nav_rules));
+
+            // Node B (TabsRecipe): registers hover:bg-accent SECOND in stylesheet insertion order.
+            let recipe_rules = StyleRules::new(vec![StyleRule::state(
+                InteractionState::HOVER,
+                RowPatch::new().bg(accent),
+            )]);
+            tx.edit::<Responsive>(b).style_rules(Some(&recipe_rules));
+
+            // Node C (TabTrigger merging TabsRecipe + hover:bg-subtle overlay): after TypedStyle
+            // coalescing, carries ONE HOVER rule with bg=subtle (plus preserved non-overlapping
+            // properties like color).
+            let mut merged_patch = RowPatch::new().bg(accent).color(ink);
+            merged_patch.merge(&RowPatch::new().bg(subtle));
+            let coalesced_rules =
+                StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, merged_patch)]);
+            tx.edit::<Responsive>(c).style_rules(Some(&coalesced_rules));
+            (a, b, c)
+        };
+
+        let mut cache = StyleSheetCache::new();
+        let systems = WebTableRegistry::default();
+        let _ = cache.resolve_node(&store, navbar_node, &systems);
+        let _ = cache.resolve_node(&store, tabs_recipe_node, &systems);
+        let resolved_c = cache.resolve_node(&store, coalesced_trigger_node, &systems);
+
+        // Node C must emit ONE `:hover` class (never two competing `:hover` classes where
+        // stylesheet insertion order would let `bg-accent` override `bg-subtle`).
+        let hover_classes: Vec<&str> = resolved_c
+            .classes
+            .split_whitespace()
+            .filter(|cls| cls.starts_with("nv-s-"))
+            .collect();
+        assert_eq!(
+            hover_classes.len(),
+            1,
+            "expected exactly one :hover class on coalesced node, got {hover_classes:?} (classes: {})",
+            resolved_c.classes
+        );
+
+        let (css, _) = cache.serialize_css();
+        let cls = hover_classes[0];
+        let rule_start = css.find(cls).expect("coalesced class present in stylesheet");
+        let rule_slice = &css[rule_start..];
+        let rule_end = rule_slice.find('}').expect("closing brace");
+        let decl = &rule_slice[..rule_end];
+        assert!(
+            decl.contains("rgba(15,23,42,") || decl.contains("rgba(15, 23, 42,"),
+            "expected subtle hover bg in `{decl}`"
+        );
+        assert!(
+            !decl.contains("rgb(99,102,241)") && !decl.contains("#6366f1"),
+            "accent hover bg must not leak into `{decl}`"
+        );
+        assert!(
+            decl.contains("color:"),
+            "non-overlapping hover text color must be preserved in `{decl}`"
+        );
+    }
 }

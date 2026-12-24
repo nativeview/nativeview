@@ -9,7 +9,7 @@ use nativeview_backend_tui::terminal::input::{
     KeyMods, KeyPhase, MouseKind, ProbeReply, TerminalInput,
 };
 use nativeview_backend_tui::terminal::probe::color_scheme_from_bg;
-use nativeview_backend_tui::{EditKeyInput, EditKeyOutcome, TuiBackend};
+use nativeview_backend_tui::{EditKeyInput, EditKeyOutcome, RetainedEditHost, TuiBackend};
 use nativeview_clipboard::osc52::target_matches;
 use nativeview_clipboard::Osc52Transport;
 use nativeview_store::NodeStore;

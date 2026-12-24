@@ -10,10 +10,13 @@
 // - Visual children guard + dynamic child removal and `display: none` swaps (`NvAppleContainerView`
 //   <-> `NSSlider`), and clean target detachment on teardown with zero UAF.
 
+#import <QuartzCore/QuartzCore.h>
 #import <nv/macos_shell/testing/harness.hpp>
 #import <nv/slider/apple/plugin.h>
+#import "../MacViews.h"
 
 #include <nv/slider/nv_slider_tables.generated.h>
+#include <nv/slider/state.hpp>
 
 #include <algorithm>
 #include <array>
@@ -550,6 +553,241 @@ void test_live_slider_events_quantize_disabled_and_child_swaps() {
   window.contentView = nil;
 }
 
+struct FluidApp {
+  static constexpr uint32_t kTickedDefault = 2u;
+  static constexpr uint32_t kFluid = 3u;
+
+  static inline FluidApp *current = nullptr;
+  static inline std::vector<RecordedSliderEvent> events;
+
+  bool dirty = true;
+  bool initialized = false;
+  bool swap_to_default = false;
+  bool disable_fluid = false;
+  uint32_t default_ticks = 5u;
+  float fluid_val = 50.0f;
+  std::vector<uint8_t> frame;
+
+  static const void *get_interface(uint32_t id) {
+    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch, nullptr, nullptr};
+    return id == NV_IFACE_SURFACE ? &kSurface : nullptr;
+  }
+  static NvAppHandle create(uint32_t) {
+    auto *app = new FluidApp();
+    current = app;
+    return app;
+  }
+  static void destroy(NvAppHandle h) {
+    auto *app = static_cast<FluidApp *>(h);
+    if (current == app) current = nullptr;
+    delete app;
+  }
+  static NvBufferSlice render(NvAppHandle h, uint64_t frame_id) {
+    auto *app = static_cast<FluidApp *>(h);
+    if (!app->dirty) return NvBufferSlice{nullptr, 0u};
+    app->dirty = false;
+    Nv02FrameBuilder b(frame_id);
+    if (!app->initialized) {
+      app->initialized = true;
+      declare_tables_with_slider(b);
+      b.create_nodes({1u, kTickedDefault, kFluid});
+
+      std::array<uint32_t, NV_TABLE_SLIDER_WORDS> def_row{};
+      std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), def_row.begin());
+      def_row[NV_TABLE_SLIDER_EVENTS_WORD] =
+          NV_SLIDER_EVENT_SET_CHANGE | NV_SLIDER_EVENT_SET_COMMIT | NV_SLIDER_EVENT_SET_STRETCH;
+      const uint32_t dm = (1u << NV_TABLE_SLIDER_EVENTS_WORD) |
+                          set_field(def_row, NV_TABLE_SLIDER_VALUE, f32_bits(25.0f)) |
+                          set_field(def_row, NV_TABLE_SLIDER_MIN, f32_bits(0.0f)) |
+                          set_field(def_row, NV_TABLE_SLIDER_MAX, f32_bits(100.0f)) |
+                          set_field(def_row, NV_TABLE_SLIDER_TICK_COUNT, 5u) |
+                          set_field(def_row, NV_TABLE_SLIDER_SNAP_TO_TICKS, 1u);
+      b.patch(kSliderSlot, kTickedDefault, dm, def_row);
+
+      std::array<uint32_t, NV_TABLE_SLIDER_WORDS> fl_row{};
+      std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), fl_row.begin());
+      fl_row[NV_TABLE_SLIDER_EVENTS_WORD] =
+          NV_SLIDER_EVENT_SET_CHANGE | NV_SLIDER_EVENT_SET_COMMIT | NV_SLIDER_EVENT_SET_STRETCH;
+      const uint32_t fm = (1u << NV_TABLE_SLIDER_EVENTS_WORD) |
+                          set_field(fl_row, NV_TABLE_SLIDER_VALUE, f32_bits(app->fluid_val)) |
+                          set_field(fl_row, NV_TABLE_SLIDER_MIN, f32_bits(0.0f)) |
+                          set_field(fl_row, NV_TABLE_SLIDER_MAX, f32_bits(100.0f)) |
+                          set_field(fl_row, NV_TABLE_SLIDER_STYLE, NV_SLIDER_STYLE_FLUID) |
+                          set_field(fl_row, NV_TABLE_SLIDER_NEUTRAL_VALUE, f32_bits(50.0f)) |
+                          set_field(fl_row, NV_TABLE_SLIDER_TICK_COUNT, 5u) |
+                          set_field(fl_row, NV_TABLE_SLIDER_SNAP_TO_TICKS, 1u) |
+                          set_field(fl_row, NV_TABLE_SLIDER_TINT, 0xFF5A901Eu);
+      b.patch(kSliderSlot, kFluid, fm, fl_row);
+      b.set_string(kSliderSlot, kFluid, NV_TABLE_SLIDER_LABEL.word, "Balance");
+      b.set_children(1u, {kTickedDefault, kFluid});
+    } else {
+      std::array<uint32_t, NV_TABLE_SLIDER_WORDS> def_row{};
+      std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), def_row.begin());
+      def_row[NV_TABLE_SLIDER_EVENTS_WORD] =
+          NV_SLIDER_EVENT_SET_CHANGE | NV_SLIDER_EVENT_SET_COMMIT | NV_SLIDER_EVENT_SET_STRETCH;
+      const uint32_t dm = (1u << NV_TABLE_SLIDER_EVENTS_WORD) |
+                          set_field(def_row, NV_TABLE_SLIDER_VALUE, f32_bits(25.0f)) |
+                          set_field(def_row, NV_TABLE_SLIDER_TICK_COUNT, app->default_ticks) |
+                          set_field(def_row, NV_TABLE_SLIDER_SNAP_TO_TICKS, 1u);
+      b.patch(kSliderSlot, kTickedDefault, dm, def_row);
+
+      std::array<uint32_t, NV_TABLE_SLIDER_WORDS> fl_row{};
+      std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), fl_row.begin());
+      fl_row[NV_TABLE_SLIDER_EVENTS_WORD] =
+          NV_SLIDER_EVENT_SET_CHANGE | NV_SLIDER_EVENT_SET_COMMIT | NV_SLIDER_EVENT_SET_STRETCH;
+      const uint32_t fm =
+          (1u << NV_TABLE_SLIDER_EVENTS_WORD) |
+          set_field(fl_row, NV_TABLE_SLIDER_VALUE, f32_bits(app->fluid_val)) |
+          set_field(fl_row, NV_TABLE_SLIDER_DISABLED, app->disable_fluid ? 1u : 0u) |
+          set_field(fl_row, NV_TABLE_SLIDER_STYLE, app->swap_to_default ? NV_SLIDER_STYLE_DEFAULT : NV_SLIDER_STYLE_FLUID) |
+          set_field(fl_row, NV_TABLE_SLIDER_NEUTRAL_VALUE, f32_bits(50.0f)) |
+          set_field(fl_row, NV_TABLE_SLIDER_TICK_COUNT, 5u) |
+          set_field(fl_row, NV_TABLE_SLIDER_SNAP_TO_TICKS, 1u);
+      b.patch(kSliderSlot, kFluid, fm, fl_row);
+    }
+    app->frame = b.finish();
+    return NvBufferSlice{app->frame.data(), app->frame.size()};
+  }
+  static uint32_t dispatch(NvAppHandle h, NvEventBatch batch) {
+    auto *app = static_cast<FluidApp *>(h);
+    for (const NvEvent &ev : nv::host::batch_events(batch)) {
+      if (ev.table == NV_TABLE_SLIDER_KEY) {
+        const uint32_t nid = ev.node & 0x00FFFFFFu;
+        const float val = bits_f32(ev.payload[0]);
+        events.push_back(RecordedSliderEvent{nid, ev.event, val});
+        if (nid == kFluid && ev.event == NV_SLIDER_EVENT_COMMIT) {
+          app->fluid_val = val;
+          app->dirty = true;
+        }
+      }
+    }
+    return app->dirty ? 1u : 0u;
+  }
+};
+
+void test_fluid_slider_ticks_neutral_stretch_and_style_swap() {
+
+  FluidApp::events.clear();
+  RCTNvMacComponentView *v = make_slider_view();
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 320.0, 200.0)
+                                                 styleMask:NSWindowStyleMaskTitled
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+  v.frame = NSMakeRect(0.0, 0.0, 320.0, 200.0);
+  window.contentView = v;
+  EXPECT([v attachNvInterface:&FluidApp::get_interface surfaceId:96u]);
+  [v.nvHost updateSurfaceWidth:320.0f height:200.0f scaleFactor:1.0f];
+
+  // 1. Default NSSlider gets numberOfTickMarks & allowsTickMarkValuesOnly and snaps to ticks.
+  NSSlider *ticked = (NSSlider *)[v nativeViewForNodeId:FluidApp::kTickedDefault];
+  EXPECT([ticked isKindOfClass:[NSSlider class]]);
+  EXPECT(ticked.numberOfTickMarks == 5);
+  EXPECT(ticked.allowsTickMarkValuesOnly == YES);
+  ticked.doubleValue = 63.0;
+  EXPECT([ticked sendAction:ticked.action to:ticked.target]);
+  EXPECT(FluidApp::events.size() == 2u && std::abs(FluidApp::events[0].value - 75.0f) < 1e-4f);
+
+  // 2. Fluid style mounts real NSSlider (NvMacSlider + NvMacSliderCell) with neutral_value,
+  // ticks, a11y, and edge-to-edge drag stretch.
+  NSView *fluidRaw = [v nativeViewForNodeId:FluidApp::kFluid];
+  EXPECT([fluidRaw isKindOfClass:[NSSlider class]]);
+  EXPECT([fluidRaw isKindOfClass:[NvMacSlider class]]);
+  NvMacSlider *fluid = (NvMacSlider *)fluidRaw;
+  EXPECT([fluid.cell isKindOfClass:[NvMacSliderCell class]]);
+  NvMacSliderCell *fluidCell = (NvMacSliderCell *)fluid.cell;
+  fluid.frame = NSMakeRect(20.0, 20.0, 160.0, 28.0);
+  EXPECT(fluid.nvFluid == YES);
+  EXPECT(fluid.nvHasNeutralValue == YES && std::abs(fluid.nvNeutralValue - 50.0f) < 1e-4f);
+  EXPECT(fluid.nvFluidTickCount == 5u && fluid.nvFluidSnapToTicks == YES);
+  EXPECT(fluid.numberOfTickMarks == 0);
+  EXPECT([fluid.accessibilityRole isEqualToString:NSAccessibilitySliderRole]);
+  EXPECT([fluid.accessibilityLabel isEqualToString:@"Balance"]);
+
+  // Drag past max (+20px overscroll past fluid.bounds.size.width) via NvMacSliderCell tracking,
+  // then release.
+  FluidApp::events.clear();
+  const CGFloat fw = fluid.bounds.size.width;
+  const CGFloat fh = fluid.bounds.size.height;
+  EXPECT(fw > 0.0 && fh > 0.0);
+  [fluid display];
+  EXPECT(fluid.subviews.count == 0u);
+  const NSRect barRect = [fluidCell barRectFlipped:fluid.isFlipped];
+  EXPECT(std::abs(barRect.size.width - fw) < 1e-3);
+  EXPECT(fluidCell.knobThickness == 0.0);
+
+  EXPECT([fluidCell startTrackingAt:NSMakePoint(fw * 0.5, fh * 0.5) inView:fluid]);
+  EXPECT([fluidCell continueTracking:NSMakePoint(fw * 0.5, fh * 0.5)
+                                  at:NSMakePoint(fw + 20.0, fh * 0.5)
+                              inView:fluid]);
+  EXPECT(fluid.layer != nil && !CATransform3DIsIdentity(fluid.layer.transform));
+  [fluidCell stopTracking:NSMakePoint(fw + 20.0, fh * 0.5)
+                       at:NSMakePoint(fw + 20.0, fh * 0.5)
+                   inView:fluid
+                mouseIsUp:YES];
+
+  bool sawPosStretch = false;
+  bool sawZeroStretch = false;
+  bool sawCommitMax = false;
+  for (const auto &e : FluidApp::events) {
+    if (e.node_id == FluidApp::kFluid && e.event_id == NV_SLIDER_EVENT_STRETCH) {
+      if (e.value > 0.0f && e.value < nv::slider::policy_fluid_stretch_limit_px()) sawPosStretch = true;
+      if (std::abs(e.value) < 1e-5f) sawZeroStretch = true;
+    }
+    if (e.node_id == FluidApp::kFluid && e.event_id == NV_SLIDER_EVENT_COMMIT && std::abs(e.value - 100.0f) < 1e-4f) {
+      sawCommitMax = true;
+    }
+  }
+  EXPECT(sawPosStretch);
+  EXPECT(sawZeroStretch);
+  EXPECT(sawCommitMax);
+
+  // Accessibility decrement snaps from 100 -> 75.
+  FluidApp::events.clear();
+  EXPECT([fluid accessibilityPerformDecrement]);
+  EXPECT(FluidApp::events.size() == 2u && std::abs(FluidApp::events[0].value - 75.0f) < 1e-4f);
+
+  // 2b. Mid-drag layer transform + disabling mid-drag emits Stretch(0.0f) settle instead of
+  // dropping it, and tick_count=65535 caps to 128.
+  fluid.frame = NSMakeRect(20.0, 20.0, 160.0, 28.0);
+  FluidApp::events.clear();
+  EXPECT([fluidCell startTrackingAt:NSMakePoint(fw * 0.5, fh * 0.5) inView:fluid]);
+  EXPECT([fluidCell continueTracking:NSMakePoint(fw * 0.5, fh * 0.5)
+                                  at:NSMakePoint(fw + 20.0, fh * 0.5)
+                              inView:fluid]);
+  EXPECT(fluid.layer != nil && !CATransform3DIsIdentity(fluid.layer.transform));
+  EXPECT(fluid.currentStretchPx > 0.0f);
+  FluidApp::current->disable_fluid = true;
+  FluidApp::current->default_ticks = 65535u;
+  FluidApp::current->dirty = true;
+  [v.nvHost dispatchCustomEvent:@"disable_mid_drag" onNodeId:1u];
+  __block bool mainQDrained = false;
+  dispatch_async(dispatch_get_main_queue(), ^{ mainQDrained = true; });
+  for (int i = 0; i < 20 && !mainQDrained; ++i) {
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+  }
+  bool sawDisableZeroStretch = false;
+  for (const auto &e : FluidApp::events) {
+    if (e.node_id == FluidApp::kFluid && e.event_id == NV_SLIDER_EVENT_STRETCH && std::abs(e.value) < 1e-5f) {
+      sawDisableZeroStretch = true;
+    }
+  }
+  EXPECT(sawDisableZeroStretch);
+  EXPECT(ticked.numberOfTickMarks == static_cast<NSInteger>(NV_SLIDER_MAX_RENDERED_TICKS));
+
+  // 3. Dynamic style swap Fluid -> Default keeps the same NSSlider instance with nvFluid == NO.
+  FluidApp::current->disable_fluid = false;
+  FluidApp::current->swap_to_default = true;
+  FluidApp::current->dirty = true;
+  [v.nvHost dispatchCustomEvent:@"swap" onNodeId:1u];
+  NSView *afterSwap = [v nativeViewForNodeId:FluidApp::kFluid];
+  EXPECT(afterSwap == fluid);
+  EXPECT([afterSwap isKindOfClass:[NSSlider class]]);
+  EXPECT(fluid.nvFluid == NO);
+
+  [v.nvHost clearNativeNodeViews];
+  window.contentView = nil;
+}
+
 }  // namespace
 
 int main() {
@@ -557,6 +795,7 @@ int main() {
     [NSApplication sharedApplication];
     test_native_slider_props_vertical_opacity_focusable_and_a11y();
     test_live_slider_events_quantize_disabled_and_child_swaps();
+    test_fluid_slider_ticks_neutral_stretch_and_style_swap();
     std::printf("apple_slider_plugin_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

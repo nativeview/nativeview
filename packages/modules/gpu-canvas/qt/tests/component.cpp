@@ -43,22 +43,17 @@ struct FakeGpuSurfaceScene {
   static constexpr uint32_t kCap = 8u;
   std::array<NvNodeRow, kCap> rows{};
   std::array<NvLayoutRect, kCap> rects{};
-  std::array<uint8_t, kCap> top_layer{};
-  std::array<uint8_t, kCap> box_kinds{};
-  std::array<uint8_t, kCap> focusable{};
-  std::array<uint8_t, kCap> layout_direction{};
-  std::array<uint8_t, 4u> zero_scalar{};
   std::array<uint32_t, 1u> dir{{0u}};
   std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> page{};
   std::vector<uint32_t> owners;
   std::vector<uint32_t> words;
   NvTableView tbl{};
-  std::array<NvSceneFact, 7u> facts{};
+  nv::host::SceneFactsTable facts;
   NvSceneView view{};
 
   FakeGpuSurfaceScene() {
-    box_kinds.fill(NV_BOX_KIND_BOX);
-    top_layer.fill(NV_TOP_LAYER_STATE_NONE);
+    facts.box_kinds.assign(kCap, NV_BOX_KIND_BOX);
+    facts.top_layer_states.assign(kCap, NV_TOP_LAYER_STATE_NONE);
     rows[0].flags = NV_NODE_ROW_FLAG_LIVE;
     rows[0].generation = 1u;
   }
@@ -94,15 +89,6 @@ struct FakeGpuSurfaceScene {
     tbl.row_index_pages = page.data();
     tbl.row_index_page_count = 1u;
 
-    facts = {{
-        {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, kCap, top_layer.data()},
-        {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
-        {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
-        {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, kCap, box_kinds.data()},
-        {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, kCap, focusable.data()},
-        {nv::host::SCENE_FACT_LAYOUT_DIRECTION_ID, 1u, kCap, layout_direction.data()},
-        {nv::host::SCENE_FACT_BACK_HANDLER_ID, 4u, 1u, zero_scalar.data()},
-    }};
     view = {};
     view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
     view.frame_id = 1u;
@@ -112,8 +98,7 @@ struct FakeGpuSurfaceScene {
     view.rects = rects.data();
     view.table_count = 1u;
     view.tables = &tbl;
-    view.fact_count = static_cast<uint32_t>(facts.size());
-    view.facts = facts.data();
+    facts.bind(view);
 
     auto opened = nv::host::SceneReader::open(&view);
     CHECK(opened.has_value());

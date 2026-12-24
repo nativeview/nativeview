@@ -39,9 +39,9 @@ pub use nativeview_virtual_list::{
     sticky_specs_from_indices, use_recycling_state, AnchorConfig, AriaConfig, Axis, InlineDirection,
     EdgeLatchConfig, EdgeThreshold, FenwickSizeTree, Grid2DConfig, Grid2DControllerConfig,
     Grid2DLayout, GridColumns, GridLayout, GridLayoutConfig, InitialAnchor, ItemKey,
-    ItemLoadState, ItemType, LifecycleMode, LinearLayout, LinearLayoutConfig, MasonryLayout,
+    ItemLoadState, ItemType, LinearLayout, LinearLayoutConfig, MasonryLayout,
     MasonryLayoutConfig, MasonryPlacement, MvcpConfig, NavDirection, OverscanConfig,
-    PositioningMode, PrefetchConfig, Px16, Px16Sum, RecycleMode, RecyclePoolConfig,
+    PositioningMode, PrefetchConfig, Px16, Px16Sum, RecyclePoolConfig, RowContent, ScrollEdge,
     RecycledSlot, RevealPhase, ScrollAlign, SizeModel, SizeModelConfig, Sliver,
     SliverController, SliverControllerConfig, SliverCoordinator, SliverScrollView,
     StickToEndConfig, StickyHeaderEngine, StickyHeaderPlacement, StickyMode, StickySpec,
@@ -57,16 +57,19 @@ pub use crate::components::Combobox;
 #[cfg(feature = "overlays")]
 pub use crate::components::{
     add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
-    days_in_month, default_combobox_filter, end_of_week, start_of_week, use_sheet_presenter,
-    use_toast, BottomSheet, CalendarCell, CalendarMonthGrid, ComboboxAction, ComboboxOption,
-    ComboboxState, DateConstraints, DatePicker, DatePickerAction, DatePickerState, DateRange,
-    DateRangeAction, DateRangePicker, DateRangePickerState, DateSegment, DateSegmentInput,
-    DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff, DropdownMenu, HourCycle,
-    HoverCard, MenuItem, Modal, Popover, PresenterEffectConfig, PresenterTransform, RangeEndpoint,
-    SegmentKeyOutcome, Select, SelectAction, SelectState, Sheet, SheetConfig, SheetDetent,
-    IslandToastViewport, SheetEdge, SheetHost, SheetLifecycleState, SheetPresenter,
-    SheetPresenterContext, SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken,
-    SheetVariant, TimeOfDay, ToastAction, ToastController, ToastItem, ToastLive, ToastMeta,
+    days_in_month, default_combobox_filter, end_of_week, host_supports_native_docked_sheet,
+    start_of_week, use_sheet_dock, use_sheet_presenter, use_toast, BottomSheet, CalendarCell,
+    CalendarMonthGrid, ComboboxAction, ComboboxOption, ComboboxState, DateConstraints, DatePicker,
+    DatePickerAction, DatePickerState, DateRange, DateRangeAction, DateRangePicker,
+    DateRangePickerState, DateSegment, DateSegmentInput, DateSegmentOrder, Dialog,
+    DisabledDatePredicate, DragHandoff, DropdownMenu, HeroTransitionMode, HourCycle, HoverCard,
+    MenuItem, Modal, Popover, PresenterEffectConfig, PresenterTransform, RangeEndpoint,
+    SegmentKeyOutcome, Select, SelectAction, SelectState, Sheet, SheetCloseKind, SheetConfig,
+    SheetDetent, SheetDock, SheetDockHandle, SheetDockMetrics, SheetDockRect, IslandToastViewport,
+    SheetEdge,
+    SheetHost, SheetLifecycleState, SheetMorphFrame, SheetPresenter, SheetPresenterContext,
+    SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, SheetVariant, TimeOfDay,
+    ToastAction, ToastController, ToastItem, ToastLive, ToastMeta,
     ToastOptions, ToastPresentation, ToastProvider, ToastQueue, ToastSurface, ToastVariant,
     ToastViewport, Tooltip, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
 };
@@ -93,7 +96,7 @@ pub use crate::components::{
     PalmRejectionConfig, PalmRejectionFilter, PdfFont, PredictedStylusSample, PressAction,
     PressActivationKeys, PrintPreview, RangeSlider, RotaryDial, RotaryDialVariant, Row, SafeArea,
     SafeAreaEdges,
-    SafeAreaInsets, ScaledRow, Separator, SinglePaneMode, Slider, SliderRange, Spacer, SpanIndicator,
+    SafeAreaInsets, ScaledRow, Separator, SinglePaneMode, Slider, SliderRange, SliderStyle, Spacer, SpanIndicator,
     SplitBound, SplitPane, SplitPaneState, Stack, StylusEventDecision, StylusPredictorConfig,
     StylusSample, StylusStrokePredictor, StylusTracker, Table, TableAlign, TableBody,
     TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope, TableRow, TextSpan,
@@ -227,9 +230,9 @@ pub use crate::recipes::{
     ComboboxRecipeProps, ComboboxSlots, ContextMenuRecipe, ContextMenuRecipeProps,
     ContextMenuSlots, DropdownMenuRecipe, DropdownMenuRecipeProps, DropdownMenuSlots,
     HoverCardRecipe, HoverCardRecipeProps, HoverCardSlots, PopoverRecipe, PopoverRecipeProps,
-    PopoverSlots, SelectRecipe, SelectRecipeProps, SelectSlots, SheetRecipe, SheetRecipeProps,
-    SheetSlots, ToastRecipe, ToastRecipeProps, ToastSlots, TooltipRecipe, TooltipRecipeProps,
-    TooltipSlots,
+    PopoverSlots, SelectRecipe, SelectRecipeProps, SelectSlots, SheetDockRecipe,
+    SheetDockRecipeProps, SheetDockSlots, SheetRecipe, SheetRecipeProps, SheetSlots, ToastRecipe,
+    ToastRecipeProps, ToastSlots, TooltipRecipe, TooltipRecipeProps, TooltipSlots,
 };
 #[cfg(feature = "button")]
 pub use crate::recipes::{ButtonRecipe, ButtonRecipeProps, ButtonSlots};
@@ -243,7 +246,7 @@ pub use crate::recipes::{
     InputRecipeProps, InputSlots, NavbarRecipe, NavbarRecipeProps, NavbarSlots, ProgressRecipe,
     ProgressRecipeProps, ProgressSlots, RadioGroupRecipe, RadioGroupRecipeProps,
     RadioGroupSlots, RecipeTheme, RecipeThemeProvider, SeparatorRecipe, SeparatorRecipeProps,
-    SeparatorSlots, SliderRecipe, SliderRecipeProps, SliderSlots, StylePreset, SwitchRecipe,
+    SeparatorSlots, SliderRecipe, SliderRecipeProps, SliderSlots, SwitchRecipe,
     SwitchRecipeProps, SwitchSlots, TableRecipe, TableRecipeProps, TableSlots, TabsRecipe,
     TabsRecipeProps, TabsSlots, ToolbarRecipe, ToolbarRecipeProps, ToolbarSlots,
 };
@@ -261,7 +264,7 @@ pub use crate::provider::UiProvider;
 #[cfg(feature = "charts")]
 pub use crate::theme::ChartPalette;
 pub use crate::theme::{
-    use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance,
-    ChromeMaterial, ColorHex, FontStack, PlatformLook, PresentationPresetKey, PresetCodeError,
-    Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider,
+    use_system_appearance, use_theme, use_theme_signal, Accent, Appearance, ChromeMaterial,
+    ColorHex, FontStack, PlatformLook, Polarity, PresentationPresetKey, PresetCodeError, Skin,
+    TenantBrand, Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider,
 };

@@ -1,17 +1,25 @@
-//! Safe-polygon hover corridor wiring for [`super::state::MenuLevelContext`].
+//! Row highlight: hover, keyboard and scrub handling of a row, and the safe-polygon hover corridor
+//! of [`super::state::MenuLevelContext`].
 
-use nativeview_reactive::{untrack, Callback};
+#[cfg(feature = "overlays")]
+use std::cell::Cell;
+use std::rc::Rc;
+
+use nativeview_abi::InteractionEvent;
 #[cfg(feature = "overlays")]
 use nativeview_engine::LayoutRect;
 #[cfg(feature = "overlays")]
 use nativeview_reactive::ReadSignal;
+use nativeview_reactive::{untrack, Callback};
+use nativeview_tables::tables::Interaction;
+use nativeview_view::{table_effect, AnyModifier, ModifierList, Prop, TypedEventModifier};
 
 #[cfg(feature = "overlays")]
 use crate::hover_corridor::{layout_to_rect, CorridorDecision, PointerSample};
 #[cfg(feature = "overlays")]
 use crate::positioning::Rect;
 
-use super::state::MenuLevelContext;
+use super::state::{handle_menu_keydown, MenuLevelContext};
 
 #[derive(Clone)]
 pub(super) struct PendingHover {
@@ -37,11 +45,9 @@ impl MenuLevelContext {
         &self,
         trigger_rect: ReadSignal<Option<LayoutRect>>,
         content_rect: ReadSignal<Option<LayoutRect>>,
-        child_level: MenuLevelContext,
     ) {
         *self.active_sub_trigger_rect.borrow_mut() = Some(trigger_rect);
         *self.active_sub_content_rect.borrow_mut() = Some(content_rect);
-        *self.active_sub_level.borrow_mut() = Some(child_level);
     }
 
     #[cfg(feature = "overlays")]
@@ -169,4 +175,90 @@ impl MenuLevelContext {
             self.pending_hover.borrow_mut().take();
         }
     }
+}
+
+/// Keyboard and pointer handling of one enabled row: hovering (or scrubbing) highlights it.
+pub(super) fn attach_item_interactions(
+    mods: &mut ModifierList,
+    level: Option<MenuLevelContext>,
+    item_id: String,
+    submenu_id: Option<String>,
+    open_sub_on_hover: Option<Callback<()>>,
+    #[cfg(feature = "overlays")] opened_on_down: Option<Rc<Cell<bool>>>,
+) {
+    if let Some(lvl) = level.clone() {
+        let id_key = item_id.clone();
+        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::KeyDown,
+            listener: Rc::new(move |cx| {
+                #[cfg(feature = "overlays")]
+                lvl.handle_key_preempt();
+                handle_menu_keydown(cx, &lvl, Some(&id_key));
+            }),
+        }));
+    }
+    if let Some(lvl) = level {
+        let hover_enter = PendingHover {
+            item_id: item_id.clone(),
+            submenu_id: submenu_id.clone(),
+            open_sub_on_hover,
+        };
+        let lvl_enter = lvl.clone();
+        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::PointerEnter,
+            listener: Rc::new(move |cx| {
+                #[cfg(feature = "overlays")]
+                {
+                    let sample = PointerSample::from_event(cx.event());
+                    lvl_enter.handle_item_pointer_enter(sample, hover_enter.clone());
+                }
+                #[cfg(not(feature = "overlays"))]
+                {
+                    let _ = cx;
+                    lvl_enter.commit_hover(hover_enter.clone());
+                }
+            }),
+        }));
+        // A submenu's row stays highlighted while its submenu is open.
+        if open_sub_on_hover.is_none() {
+            let (lvl_leave, id_leave) = (lvl.clone(), item_id.clone());
+            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::PointerLeave,
+                listener: Rc::new(move |_| lvl_leave.clear_active_of(&id_leave)),
+            }));
+        }
+        #[cfg(feature = "overlays")]
+        {
+            let lvl_move = lvl.clone();
+            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::PointerMove,
+                listener: Rc::new(move |cx| {
+                    lvl_move.handle_panel_pointer_move(PointerSample::from_event(cx.event()));
+                }),
+            }));
+            let hover_down = PendingHover {
+                item_id,
+                submenu_id,
+                open_sub_on_hover,
+            };
+            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::PointerDown,
+                listener: Rc::new(move |cx| {
+                    if lvl.handle_item_pointer_down(cx.event().pointer_id(), hover_down.clone())
+                        && let Some(flag) = opened_on_down.as_ref()
+                    {
+                        flag.set(true);
+                    }
+                }),
+            }));
+        }
+    }
+}
+
+/// Moves the host's real focus to the node while `holds` is true: styles read it as `:focus`, and
+/// the next key goes there.
+pub(super) fn follow_focus(holds: impl Fn() -> bool + 'static) -> AnyModifier {
+    AnyModifier::new(table_effect(Prop::Derived(Box::new(holds)), |tx, node, holds: &bool| {
+        tx.edit::<Interaction>(node).autofocus(*holds);
+    }))
 }

@@ -85,7 +85,7 @@ let _tag = Tag64::keyed("ping", 1u64);
 - [`Transport`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Transport), [`call`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=call), [`call_with_codec`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=call_with_codec), and [`classify_http_reply`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=classify_http_reply): Bytes-only async
   transport seam portable across multi-threaded native runtimes and single-threaded `wasm32`.
 - [`RpcStatus`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=RpcStatus), [`RpcError`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=RpcError), [`DomainStatus`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=DomainStatus), and [`TransportError`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=TransportError): HTTP-native status
-  classification and Connect-compatible JSON protocol errors without `serde_json`.
+  classification and Connect-compatible JSON protocol errors.
 - [`FormDecode`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=FormDecode), [`FormPairs`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=FormPairs), and [`FieldErrors`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=FieldErrors): Bounded `application/x-www-form-urlencoded`
   decoding for progressive zero-JS HTML forms.
 

@@ -53,7 +53,7 @@ void AppleSecureStoreHost::set(
     NvSurfaceToken /*surface*/,
     std::string_view service,
     std::string_view account,
-    std::span<const uint8_t> secret) {
+    nv::host::ByteView secret) {
   int32_t os_status = 0;
   const int32_t rc = nv_secure_store_apple_set(
       service.empty() ? nullptr : reinterpret_cast<const uint8_t *>(service.data()),

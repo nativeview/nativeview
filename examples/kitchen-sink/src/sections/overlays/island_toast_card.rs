@@ -8,15 +8,15 @@
 //! rapid mid-flight spring retargeting, Liquid Glass (`ToastSurface::Glass`), swipe-up / tap
 //! dismiss, and `ReducedMotion` cross-fade.
 
-use nativeview_abi::{ColorRgba, DisplayCutout, FlexAlign, FlexJustify};
+use nativeview_abi::{DisplayCutout, FlexAlign, FlexJustify};
 use nativeview_interop::traits::{use_trait, ContainerSize, ReducedMotion};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, Position};
 use nativeview_ui::{
     use_display_cutout, use_toast, use_window_display_cutout, use_window_safe_area_insets, Badge,
-    BadgeVariant, Button, ButtonSize, ButtonVariant, IslandToastViewport, Layer, ToastOptions,
-    ToastProvider, ToastSurface, ToastVariant,
+    BadgeVariant, Button, ButtonSize, ButtonVariant, IslandToastViewport, Layer, Theme,
+    ToastOptions, ToastProvider, ToastSurface, ToastVariant,
 };
 use nativeview_view::{component, view, Prop, Show, TraitValueScope, View};
 
@@ -162,8 +162,8 @@ fn IslandToastShowcaseInner(
                                 .width_px(r.width)
                                 .height_px(r.height)
                                 .border_radius(r.corner_radius)
-                                .bg(ColorRgba::rgba(8, 8, 12, 245))
-                                .border(1.0, ColorRgba::rgba(255, 255, 255, 36))
+                                .bg(Theme::DARK.surface.canvas.with_alpha(245))
+                                .border(1.0, Theme::DARK.border.subtle)
                                 .z_index(Layer::Toast.z() - 1)
                         } else {
                             TypedStyle::new()

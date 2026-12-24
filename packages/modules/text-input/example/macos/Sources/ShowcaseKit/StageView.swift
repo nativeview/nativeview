@@ -1,6 +1,6 @@
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import NativeViewTextInputApple
-import NativeViewTextInputSwiftUI
+import NativeViewTextInputWatchOS
 import SwiftUI
 
 public struct TextInputShowcaseView: View {

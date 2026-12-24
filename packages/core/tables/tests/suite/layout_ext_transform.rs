@@ -298,3 +298,170 @@ fn sticky_offset_clamps_before_during_and_after_containing_block() {
         (0.0, 340.0)
     );
 }
+
+#[test]
+fn transform2d_skew_math_singularity_clamping_and_3d_unprojection() {
+    use nativeview_store::{FlatResource, NvTable, RowPatchView};
+    use nativeview_tables::tables::{Transform, Typography, TRANSFORM_WORDS};
+    use nativeview_tables::transform::{safe_skew_deg, safe_skew_tan, Mat4, MAX_SKEW_DEG};
+
+    assert_eq!(TRANSFORM_WORDS, 16, "Transform table must fit within 16 words");
+    assert!(
+        <Typography as NvTable>::DESC.words() <= 17,
+        "TextDecorationStyle must add 0 extra words to Typography"
+    );
+
+    // 1. Safe skew clamping away from +/-90 deg singularities & non-finite inputs.
+    assert_close(safe_skew_deg(0.0), 0.0, 1e-6, "0 deg");
+    assert_close(safe_skew_deg(45.0), 45.0, 1e-6, "45 deg");
+    assert_close(safe_skew_deg(-45.0), -45.0, 1e-6, "-45 deg");
+    assert_close(safe_skew_deg(90.0), MAX_SKEW_DEG, 1e-5, "+90 clamped");
+    assert_close(safe_skew_deg(-90.0), -MAX_SKEW_DEG, 1e-5, "-90 wraps/clamps safely");
+    assert_close(safe_skew_deg(270.0), MAX_SKEW_DEG, 1e-5, "270 clamps safely");
+    assert_eq!(safe_skew_deg(f32::NAN), 0.0);
+    assert_eq!(safe_skew_deg(f32::INFINITY), 0.0);
+    for deg in [-90.0_f32, -89.99, 89.99, 90.0, 270.0, -270.0, f32::NAN, f32::INFINITY] {
+        assert!(safe_skew_tan(deg).is_finite(), "tan({deg}) must stay finite");
+    }
+
+    // 2. Pure skewX(45) around top-left origin (0, 0): (x, y) -> (x + y, y).
+    let sx45 = Transform2D::skew_x(45.0).with_origin(0.0, 0.0);
+    assert!(!sx45.is_identity());
+    assert!(sx45.has_transform_ops());
+    assert!(sx45.establishes_containing_block());
+    assert!(!sx45.has_3d());
+    let (mx, my) = sx45.map_point(10.0, 20.0, 100.0, 100.0);
+    assert_close(mx, 30.0, 1e-4, "skewX(45) x");
+    assert_close(my, 20.0, 1e-4, "skewX(45) y");
+    let (ix, iy) = sx45.inverse_map_point(mx, my, 100.0, 100.0).unwrap();
+    assert_close(ix, 10.0, 1e-4, "inv skewX(45) x");
+    assert_close(iy, 20.0, 1e-4, "inv skewX(45) y");
+
+    // 3. Combined skewX(20) * skewY(-15) + scale + rotate + perspective roundtrips in 2D and 3D.
+    let combo = Transform2D::translate(15.0, -8.0)
+        .with_scale_xy(1.2, 0.9)
+        .with_rotate(12.0)
+        .with_skew(20.0, -15.0)
+        .with_perspective(600.0)
+        .with_rotate_y(25.0);
+    let m3 = combo.to_surface_matrix_3d(50.0, 40.0, 200.0, 100.0);
+    for (lx, ly) in [(60.0, 50.0), (150.0, 90.0), (240.0, 130.0)] {
+        let (sx, sy) = m3.map_point_2d(lx, ly).expect("in front of camera");
+        let (ux, uy) = m3.unproject_point_2d(sx, sy).expect("invertible");
+        assert_close(ux, lx, 1e-3, "3d skew unproject x");
+        assert_close(uy, ly, 1e-3, "3d skew unproject y");
+    }
+
+    // 4. Mat4::skew_x and Mat4::skew_y match 2D shear formulas.
+    let msx = Mat4::skew_x(45.0);
+    let (px, py) = msx.map_point_2d(5.0, 10.0).unwrap();
+    assert_close(px, 15.0, 1e-4, "Mat4::skew_x x");
+    assert_close(py, 10.0, 1e-4, "Mat4::skew_x y");
+    let msy = Mat4::skew_y(45.0);
+    let (qx, qy) = msy.map_point_2d(5.0, 10.0).unwrap();
+    assert_close(qx, 5.0, 1e-4, "Mat4::skew_y x");
+    assert_close(qy, 15.0, 1e-4, "Mat4::skew_y y");
+
+    // 5. RowPatch roundtrip for skew_x/skew_y + TextDecorationStyle.
+    let mut store = NodeStore::new();
+    let mut changes = nativeview_store::ChangeSet::default();
+    let mut words = Vec::new();
+    let patch = RowPatch::new()
+        .skew(18.0, -7.5)
+        .decoration_wavy();
+    assert!(patch.write_words(&mut words));
+    let n = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.apply_row_patch(n, RowPatchView::from_words(&words).unwrap());
+        tx.commit_into(&mut changes);
+        n
+    };
+    let tf = Transform2D::from_ref(store.row::<Transform>(n));
+    assert_close(tf.skew_x, 18.0, 1e-5, "patched skew_x");
+    assert_close(tf.skew_y, -7.5, 1e-5, "patched skew_y");
+    assert_eq!(
+        store.row::<Typography>(n).text_decoration_style(),
+        nativeview_tables::tables::TextDecorationStyle::Wavy
+    );
+}
+
+#[test]
+fn conic_background_fill_res_roundtrip_and_strict_ingress_validation() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::FlatResource;
+    use nativeview_tables::paint::{BackgroundFill, ConicGradient, GradientStop};
+    use nativeview_tables::tables::{BackgroundFillRes, BackgroundFillView};
+
+    let conic = BackgroundFillRes(BackgroundFill::conic_deg(
+        0.25,
+        0.75,
+        90.0,
+        vec![
+            GradientStop::new(0.0, ColorRgba::rgb(255, 0, 0)),
+            GradientStop::new(0.5, ColorRgba::rgb(0, 255, 0)),
+            GradientStop::new(1.0, ColorRgba::rgb(0, 0, 255)),
+        ],
+    ));
+    let mut words = Vec::new();
+    assert!(conic.write_words(&mut words));
+    assert!(BackgroundFillRes::validate(&words));
+
+    let mut store = NodeStore::new();
+    let mut changes = nativeview_store::ChangeSet::default();
+    let n = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.edit::<nativeview_tables::tables::Visual>(n).background_fill(Some(&conic));
+        tx.commit_into(&mut changes);
+        n
+    };
+    let id = store.row::<nativeview_tables::tables::Visual>(n).background_fill();
+    match store.resource::<BackgroundFillRes>(id).expect("conic resource") {
+        BackgroundFillView::Conic { center_x, center_y, start_angle_rad, stops } => {
+            assert_close(center_x, 0.25, 1e-6, "cx");
+            assert_close(center_y, 0.75, 1e-6, "cy");
+            assert_close(start_angle_rad.to_degrees(), 90.0, 1e-4, "start deg");
+            assert_eq!(stops.len(), 3);
+            assert_eq!(stops.get(1).unwrap().color, ColorRgba::rgb(0, 255, 0));
+        }
+        other => panic!("expected Conic view, got {other:?}"),
+    }
+
+    // Strict ingress rejections: <2 stops, non-finite fields, out-of-range/unsorted stops, huge count.
+    let single_stop = BackgroundFillRes(BackgroundFill::Conic(ConicGradient::from_deg(
+        0.5,
+        0.5,
+        0.0,
+        vec![GradientStop::new(0.0, ColorRgba::WHITE)],
+    )));
+    let mut bad_buf = Vec::new();
+    assert!(!single_stop.write_words(&mut bad_buf));
+    assert!(bad_buf.is_empty(), "invalid conic must not reserve or push words");
+    assert_eq!(bad_buf.capacity(), 0, "zero-reserve-on-invalid");
+
+    // Non-finite center_x
+    let mut non_finite = words.clone();
+    non_finite[1] = f32::NAN.to_bits();
+    assert!(!BackgroundFillRes::validate(&non_finite));
+
+    // Non-finite start_angle_rad
+    let mut bad_angle = words.clone();
+    bad_angle[3] = f32::INFINITY.to_bits();
+    assert!(!BackgroundFillRes::validate(&bad_angle));
+
+    // Unsorted stops (0.0, 0.8, 0.5)
+    let mut unsorted = words.clone();
+    unsorted[5 + 2] = 0.8_f32.to_bits();
+    unsorted[5 + 4] = 0.5_f32.to_bits();
+    assert!(!BackgroundFillRes::validate(&unsorted));
+
+    // Out-of-range stop (> 1.0)
+    let mut oor = words.clone();
+    oor[5 + 4] = 1.2_f32.to_bits();
+    assert!(!BackgroundFillRes::validate(&oor));
+
+    // Bogus huge count (DoS guard)
+    let huge = [4u32, 0.5_f32.to_bits(), 0.5_f32.to_bits(), 0.0_f32.to_bits(), u32::MAX];
+    assert!(!BackgroundFillRes::validate(&huge));
+}

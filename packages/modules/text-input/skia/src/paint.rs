@@ -9,18 +9,17 @@ use nativeview_backend_skia::{
     RemovedNodeCursor, RemovedNodeLog, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR,
     IME_PREEDIT_UNDERLINE_COLOR,
 };
-use nativeview_engine::editing::{clamp_grapheme_boundary, grapheme_count, TextFocusState};
+use nativeview_engine::editing::TextFocusState;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore, Rgba};
 use nativeview_text_input::{InputKind, TextInput, TextInputSpansView, painted_spans};
 use skia_safe::{ClipOp, Paint, PaintStyle, Picture, RRect, Rect};
 
 use crate::geometry::{
-    compute_caret_raw_rect, compute_text_input_inner_rect, compute_text_input_scroll_x,
-    is_multiline_node, is_secure_node, measure_caret_advance, raw_text_input_value,
-    resolved_font_family, sanitize_scale, selection_rects_for_range, snap_caret_rect,
+    is_secure_node, raw_text_input_value, resolved_font_family, sanitize_scale, snap_caret_rect,
+    FieldText,
 };
-use crate::spans_paint::draw_spanned_text;
+use crate::spans_paint::draw_field_text;
 
 const PLACEHOLDER_FALLBACK_COLOR: Rgba = Rgba::new(148, 163, 184, 180);
 
@@ -247,43 +246,26 @@ fn draw_text_input_direct(
     let font_family = resolved_font_family(store, id);
 
     let is_focused = focus.focused_node == Some(id);
-    let text_rect = compute_text_input_inner_rect(store, id, rect, font_size);
-    let is_secure = is_secure_node(store, id);
-    let is_multiline = is_multiline_node(store, id);
-
-    let committed = if is_focused {
-        focus
-            .uncontrolled_value
-            .as_deref()
-            .unwrap_or_else(|| raw_text_input_value(store, id))
-    } else {
-        raw_text_input_value(store, id)
-    };
-    let preedit = if is_focused {
-        focus.ime_preedit.as_deref().filter(|p| !p.is_empty())
-    } else {
-        None
-    };
+    let value = focus
+        .uncontrolled_value
+        .as_deref()
+        .filter(|_| is_focused)
+        .unwrap_or_else(|| raw_text_input_value(store, id));
+    let field = FieldText::new(
+        store,
+        ctx.text_engine(),
+        id,
+        rect,
+        value,
+        is_focused.then_some(focus),
+    );
+    let text_rect = field.rect();
+    let origin = field.origin();
+    let preedit = field.preedit();
 
     if is_focused {
         stroke_rrect(ctx.target(), rect, radius, 2.0, FOCUS_RING_COLOR);
     }
-
-    let placeholder = ti.placeholder();
-    let caret_byte = clamp_grapheme_boundary(committed, focus.caret_byte_index);
-    let scroll_x = if is_focused {
-        compute_text_input_scroll_x(
-            ctx.text_engine(),
-            committed,
-            caret_byte,
-            font_size,
-            font_weight,
-            is_secure,
-            text_rect.width,
-        )
-    } else {
-        0.0
-    };
 
     let saved = ctx.target().save();
     let clip_sk = Rect::from_xywh(text_rect.x, text_rect.y, text_rect.width, text_rect.height);
@@ -291,159 +273,59 @@ fn draw_text_input_direct(
 
     if is_focused
         && preedit.is_none()
-        && let Some((sel_start, sel_end)) = focus.selection_range()
+        && let Some((start, end)) = focus.selection_range()
     {
-        for sel_rect in selection_rects_for_range(
-            ctx.text_engine(),
-            committed,
-            sel_start,
-            sel_end,
-            font_size,
-            font_weight,
-            is_secure,
-            text_rect,
-            scroll_x,
-        ) {
-            fill_rrect(ctx.target(), sel_rect, 2.0, FOCUS_SELECTION_COLOR);
+        for selected in field.boxes(start..end) {
+            fill_rrect(ctx.target(), selected, 2.0, FOCUS_SELECTION_COLOR);
         }
     }
 
-    let wrap_width = is_multiline.then_some(text_rect.width);
-    if committed.is_empty() && preedit.is_none() {
+    let style = |color| PluginTextStyle {
+        font_size,
+        font_weight,
+        color,
+        monospace: false,
+    };
+    let shown = field.shown();
+    if shown.is_empty() {
+        let placeholder = ti.placeholder();
         if !placeholder.is_empty() {
+            let color = ti
+                .placeholder_color()
+                .unwrap_or_else(|| placeholder_color_for(text_color));
             ctx.draw_text_styled(
                 placeholder,
-                text_rect.x,
-                text_rect.y,
-                PluginTextStyle {
-                    font_size,
-                    font_weight,
-                    color: placeholder_color_for(text_color),
-                    monospace: false,
-                },
+                origin.0,
+                origin.1,
+                style(color),
                 font_family,
-                wrap_width,
+                field.wrap_width(),
             );
         }
     } else {
-        let style = PluginTextStyle {
-            font_size,
-            font_weight,
-            color: text_color,
-            monospace: false,
-        };
-        let active_spans = painted_spans(store, ti, is_secure);
-        if is_secure {
-            let mut s = "•".repeat(grapheme_count(committed));
-            if let Some(p) = preedit {
-                s.push_str(p);
-            }
-            ctx.draw_text_styled(&s, text_rect.x - scroll_x, text_rect.y, style, font_family, None);
-        } else if let Some(p) = preedit {
-            let mut s = String::with_capacity(committed.len() + p.len());
-            s.push_str(&committed[..caret_byte]);
-            s.push_str(p);
-            s.push_str(&committed[caret_byte..]);
-            let preedit_origin_x = if is_multiline { text_rect.x } else { text_rect.x - scroll_x };
-            let drew_spans = active_spans.is_some_and(|sv| {
-                draw_spanned_text(
-                    ctx,
-                    &s,
-                    Some((caret_byte, caret_byte + p.len())),
-                    sv,
-                    preedit_origin_x,
-                    text_rect.y,
-                    wrap_width,
-                    font_size,
-                    font_weight,
-                    font_family,
-                    text_color,
-                )
-            });
-            if !drew_spans {
-                ctx.draw_text_styled(&s, preedit_origin_x, text_rect.y, style, font_family, wrap_width);
-            }
-
-            let x0 =
-                measure_caret_advance(ctx.text_engine(), committed, caret_byte, font_size, font_weight);
-            let mut combined = String::with_capacity(committed.len() + p.len());
-            combined.push_str(&committed[..caret_byte]);
-            combined.push_str(p);
-            let x1 = measure_caret_advance(
-                ctx.text_engine(),
-                &combined,
-                combined.len(),
-                font_size,
-                font_weight,
-            );
-            let underline_w = (x1 - x0).max(4.0);
-            fill_rrect(
-                ctx.target(),
-                LayoutRect {
-                    x: text_rect.x + x0 - scroll_x,
-                    y: text_rect.y + (font_size * 1.25).min(text_rect.height - 2.0),
-                    width: underline_w,
-                    height: 2.0,
-                },
-                0.0,
-                IME_PREEDIT_UNDERLINE_COLOR,
-            );
-        } else if let Some(sv) = active_spans
-            && draw_spanned_text(
-                ctx,
-                committed,
-                None,
-                sv,
-                if is_multiline { text_rect.x } else { text_rect.x - scroll_x },
-                text_rect.y,
-                wrap_width,
-                font_size,
-                font_weight,
-                font_family,
-                text_color,
-            )
-        {
-            // Styled spans painted directly into the clipped text rect.
-        } else if is_multiline {
-            // Multiline (`TextArea`): wrap cleanly within `text_rect.width` and preserve explicit `\n`.
+        let spans = painted_spans(store, ti, is_secure_node(store, id));
+        if !draw_field_text(ctx, &field, spans, text_color) {
             ctx.draw_text_styled(
-                committed,
-                text_rect.x,
-                text_rect.y,
-                style,
+                shown,
+                origin.0,
+                origin.1,
+                style(text_color),
                 font_family,
-                Some(text_rect.width),
+                field.wrap_width(),
             );
-        } else {
-            // Zero-allocation warm path: borrow `committed` straight from `NodeStore`.
-            ctx.draw_text_styled(
-                committed,
-                text_rect.x - scroll_x,
-                text_rect.y,
-                style,
-                font_family,
-                None,
-            );
+        }
+        for composed in field.preedit_boxes() {
+            let underline = LayoutRect {
+                y: composed.y + composed.height - 2.0,
+                height: 2.0,
+                ..composed
+            };
+            fill_rrect(ctx.target(), underline, 0.0, IME_PREEDIT_UNDERLINE_COLOR);
         }
     }
 
     if is_focused {
-        let (caret_raw, has_preedit) = compute_caret_raw_rect(
-            ctx.text_engine(),
-            committed,
-            caret_byte,
-            preedit,
-            font_size,
-            font_weight,
-            is_secure,
-            text_rect,
-            scroll_x,
-        );
-        let caret = if has_preedit {
-            caret_raw
-        } else {
-            snap_caret_rect(caret_raw, text_rect, scale)
-        };
+        let caret = snap_caret_rect(field.caret(focus.caret_byte_index), text_rect, scale);
         fill_rrect(ctx.target(), caret, 0.0, FOCUS_RING_COLOR);
     }
 

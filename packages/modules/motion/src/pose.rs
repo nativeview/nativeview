@@ -112,8 +112,8 @@ impl MotionPose {
 }
 
 /// Words of an encoded [`StartingPose`]:
-/// `[mask, background, border_color, border_radius, opacity, text_color, tx, ty, sx, sy, rot, ox, oy, rx, ry, tz, persp, pox, poy, tf_flags]`.
-pub(crate) const POSE_WORDS: usize = 20;
+/// `[mask, background, border_color, border_radius, opacity, text_color, tx, ty, sx, sy, rot, ox, oy, rx, ry, tz, persp, pox, poy, tf_flags, skew_x, skew_y]`.
+pub(crate) const POSE_WORDS: usize = 22;
 
 /// A node's mount entry pose (`nv.res.starting_pose`, CSS `@starting-style`): when a node is
 /// created with this pose on [`crate::Motion`], its first frame shows the pose and every set
@@ -159,6 +159,8 @@ pub(crate) fn decode_pose(w: &[u32]) -> MotionPose {
             perspective: f(16),
             perspective_origin_x: f(17),
             perspective_origin_y: f(18),
+            skew_x: f(20),
+            skew_y: f(21),
             transform_style: if (w[19] & 1) != 0 {
                 TransformStyle::Preserve3d
             } else {
@@ -173,7 +175,7 @@ pub(crate) fn decode_pose(w: &[u32]) -> MotionPose {
     }
 }
 
-/// Encodes `pose` as 20 words (an empty pose has `mask == 0`).
+/// Encodes `pose` as 22 words (an empty pose has `mask == 0`).
 pub(crate) fn encode_pose(pose: &MotionPose) -> [u32; POSE_WORDS] {
     let (mask, v) = pose.split(ChannelValues::default());
     let tf = v.transform;
@@ -200,6 +202,8 @@ pub(crate) fn encode_pose(pose: &MotionPose) -> [u32; POSE_WORDS] {
         tf.perspective_origin_x.to_bits(),
         tf.perspective_origin_y.to_bits(),
         tf_flags,
+        tf.skew_x.to_bits(),
+        tf.skew_y.to_bits(),
     ]
 }
 
@@ -209,7 +213,7 @@ pub(crate) fn validate_pose_words(words: &[u32]) -> bool {
         return false;
     }
     let finite = |i: usize| f32::from_bits(words[i]).is_finite();
-    (3..=4).chain(6..19).all(finite)
+    (3..=4).chain(6..19).chain(20..22).all(finite)
 }
 
 impl StartingPose {

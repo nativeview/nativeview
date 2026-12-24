@@ -11,124 +11,10 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
 
 import 'adapter.dart';
+import 'file_io.dart';
 import 'filesystem_hybrid.generated.dart';
 
-/// Maps a `dart:io` [FileSystemException] onto the closest Direct-FFI [ModStatus].
-ModStatus mapFileSystemExceptionStatus(FileSystemException error) {
-  final code = error.osError?.errorCode;
-  // POSIX ENOENT (2) / Windows ERROR_FILE_NOT_FOUND (2) / ERROR_PATH_NOT_FOUND (3)
-  if (code == 2 || code == 3) {
-    return ModStatus.notFound;
-  }
-  // POSIX EACCES (13) / EPERM (1) / Windows ERROR_ACCESS_DENIED (5)
-  if (code == 1 || code == 5 || code == 13) {
-    return ModStatus.permissionDenied;
-  }
-  return ModStatus.ioError;
-}
-
-/// Resolves [kind] using native OS conventions and `dart:io` environment / `Directory.systemTemp`.
-String resolveNativeStandardPath(
-  StandardPathKind kind, {
-  String? operatingSystem,
-  Map<String, String>? environment,
-  String? tempDirectoryPath,
-}) {
-  final os = operatingSystem ?? Platform.operatingSystem;
-  final env = environment ?? Platform.environment;
-
-  String nonEmptyEnv(String key) => (env[key] ?? '').trim();
-
-  if (kind == StandardPathKind.temp) {
-    final tmp = normalizeDirectoryPath(tempDirectoryPath ?? Directory.systemTemp.path);
-    if (tmp.isEmpty) {
-      throw DirectException(ModStatus.ioError.code, 'temporary directory unavailable');
-    }
-    return tmp;
-  }
-
-  if (os == 'windows') {
-    final localAppData = nonEmptyEnv('LOCALAPPDATA');
-    final appData = nonEmptyEnv('APPDATA');
-    final userProfile = nonEmptyEnv('USERPROFILE');
-    final resolved = switch (kind) {
-      StandardPathKind.data => localAppData.isNotEmpty ? localAppData : appData,
-      StandardPathKind.cache =>
-        localAppData.isNotEmpty ? '$localAppData\\Temp' : (tempDirectoryPath ?? Directory.systemTemp.path),
-      StandardPathKind.config => appData.isNotEmpty ? appData : localAppData,
-      StandardPathKind.documents => userProfile.isNotEmpty ? '$userProfile\\Documents' : '',
-      StandardPathKind.downloads => userProfile.isNotEmpty ? '$userProfile\\Downloads' : '',
-      StandardPathKind.temp => tempDirectoryPath ?? Directory.systemTemp.path,
-    };
-    final clean = normalizeDirectoryPath(resolved);
-    if (clean.isEmpty) {
-      throw DirectException(ModStatus.ioError.code, 'Windows standard path unavailable for ${kind.name}');
-    }
-    return clean;
-  }
-
-  if (os == 'macos') {
-    final home = normalizeDirectoryPath(nonEmptyEnv('HOME'));
-    if (home.isEmpty) {
-      throw DirectException(ModStatus.ioError.code, 'HOME environment variable is unset');
-    }
-    return switch (kind) {
-      StandardPathKind.data => '$home/Library/Application Support',
-      StandardPathKind.cache => '$home/Library/Caches',
-      StandardPathKind.config => '$home/Library/Preferences',
-      StandardPathKind.documents => '$home/Documents',
-      StandardPathKind.downloads => '$home/Downloads',
-      StandardPathKind.temp => normalizeDirectoryPath(tempDirectoryPath ?? Directory.systemTemp.path),
-    };
-  }
-
-  if (os == 'ios') {
-    if (kind == StandardPathKind.downloads) {
-      throw DirectException(ModStatus.unsupported.code, 'iOS does not expose a shared downloads directory');
-    }
-    final home = normalizeDirectoryPath(nonEmptyEnv('HOME'));
-    if (home.isEmpty) {
-      throw DirectException(ModStatus.unsupported.code, 'iOS standard path requires a platform resolver');
-    }
-    return switch (kind) {
-      StandardPathKind.data => '$home/Library/Application Support',
-      StandardPathKind.cache => '$home/Library/Caches',
-      StandardPathKind.config => '$home/Library/Preferences',
-      StandardPathKind.documents => '$home/Documents',
-      StandardPathKind.downloads => throw DirectException(ModStatus.unsupported.code, 'unsupported'),
-      StandardPathKind.temp => normalizeDirectoryPath(tempDirectoryPath ?? Directory.systemTemp.path),
-    };
-  }
-
-  if (os == 'android') {
-    throw DirectException(
-      ModStatus.unsupported.code,
-      'Android standard path ${kind.name} requires a platform resolver',
-    );
-  }
-
-  // Linux & other POSIX systems: follow the XDG Base Directory Specification.
-  final home = normalizeDirectoryPath(nonEmptyEnv('HOME'));
-  String xdgOr(String envKey, String fallbackSuffix) {
-    final explicit = normalizeDirectoryPath(nonEmptyEnv(envKey));
-    if (explicit.isNotEmpty) {
-      return explicit;
-    }
-    if (home.isEmpty) {
-      throw DirectException(ModStatus.ioError.code, 'HOME and $envKey are unset');
-    }
-    return '$home/$fallbackSuffix';
-  }
-
-  return switch (kind) {
-    StandardPathKind.data => xdgOr('XDG_DATA_HOME', '.local/share'),
-    StandardPathKind.cache => xdgOr('XDG_CACHE_HOME', '.cache'),
-    StandardPathKind.config => xdgOr('XDG_CONFIG_HOME', '.config'),
-    StandardPathKind.documents => xdgOr('XDG_DOCUMENTS_DIR', 'Documents'),
-    StandardPathKind.downloads => xdgOr('XDG_DOWNLOAD_DIR', 'Downloads'),
-    StandardPathKind.temp => normalizeDirectoryPath(tempDirectoryPath ?? Directory.systemTemp.path),
-  };
-}
+export 'file_io.dart' show mapFileSystemExceptionStatus, resolveNativeStandardPath;
 
 /// Dart Direct-FFI [FilesystemProvider] with real `dart:io` paths/files and cancellable pickers.
 final class DartFilesystemHost extends FilesystemProvider {
@@ -155,6 +41,21 @@ final class DartFilesystemHost extends FilesystemProvider {
 
   /// Number of in-flight async picker operations currently tracked by `requestId`.
   int get pendingRequestCount => _pendingCancels.length;
+
+  @override
+  FilesystemCapabilities capabilities(NvSurfaceToken surface) {
+    final hasPicker = _pickerDelegate != null;
+    return FilesystemCapabilities(
+      supportsAppStorage: true,
+      supportsUserDirs: !Platform.isIOS,
+      supportsPickFiles: hasPicker,
+      supportsPickDirectories: hasPicker,
+      supportsSaveInPlace: hasPicker,
+      supportsFileIo: true,
+      supportsPersistableGrants: true,
+      supportsRawPaths: true,
+    );
+  }
 
   @override
   String standardPath(NvSurfaceToken surface, StandardPathKind kind) {
@@ -309,6 +210,154 @@ final class DartFilesystemHost extends FilesystemProvider {
     return completer.future;
   }
 
+  Future<T> _runCancellableIo<T>(int requestId, Future<T> Function() work) {
+    if (requestId != 0 && _cancelledTombstones.remove(requestId)) {
+      return Future<T>.error(DirectException(ModStatus.cancelled.code, 'filesystem request cancelled'));
+    }
+    final completer = Completer<T>();
+    void cancelOp() {
+      if (!completer.isCompleted) {
+        completer.completeError(
+          DirectException(ModStatus.cancelled.code, 'filesystem request cancelled'),
+        );
+      }
+    }
+
+    if (requestId != 0) {
+      _pendingCancels.remove(requestId)?.call();
+      _pendingCancels[requestId] = cancelOp;
+    }
+
+    Future<T>.sync(work).then(
+      (value) {
+        if (requestId != 0 && identical(_pendingCancels[requestId], cancelOp)) {
+          _pendingCancels.remove(requestId);
+        }
+        if (!completer.isCompleted) {
+          completer.complete(value);
+        }
+      },
+      onError: (Object err, StackTrace st) {
+        if (requestId != 0 && identical(_pendingCancels[requestId], cancelOp)) {
+          _pendingCancels.remove(requestId);
+        }
+        if (!completer.isCompleted) {
+          completer.completeError(_normalizeError(err), st);
+        }
+      },
+    );
+    return completer.future;
+  }
+
+  @override
+  Future<Uint8List> readFile(NvSurfaceToken surface, String uri, {int requestId = 0}) =>
+      _runCancellableIo<Uint8List>(requestId, () async {
+        final path = normalizeUriToPath(uri);
+        final type = await FileSystemEntity.type(path);
+        if (type == FileSystemEntityType.notFound) {
+          throw DirectException(ModStatus.notFound.code, 'file not found: $path');
+        }
+        if (type == FileSystemEntityType.directory) {
+          throw DirectException(ModStatus.ioError.code, 'cannot read directory as file: $path');
+        }
+        try {
+          return await File(path).readAsBytes();
+        } on FileSystemException catch (e) {
+          throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+        }
+      });
+
+  @override
+  Future<void> writeFile(NvSurfaceToken surface, String uri, Uint8List data, {int requestId = 0}) =>
+      _runCancellableIo<void>(requestId, () async {
+        final path = normalizeUriToPath(uri);
+        final type = await FileSystemEntity.type(path);
+        if (type == FileSystemEntityType.directory) {
+          throw DirectException(ModStatus.ioError.code, 'cannot write directory as file: $path');
+        }
+        try {
+          await File(path).writeAsBytes(data, flush: true);
+        } on FileSystemException catch (e) {
+          throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+        }
+      });
+
+  @override
+  Future<void> deleteFile(NvSurfaceToken surface, String uri, {int requestId = 0}) =>
+      _runCancellableIo<void>(requestId, () async {
+        final path = normalizeUriToPath(uri);
+        final type = await FileSystemEntity.type(path, followLinks: false);
+        if (type == FileSystemEntityType.notFound) {
+          throw DirectException(ModStatus.notFound.code, 'file not found: $path');
+        }
+        if (type == FileSystemEntityType.directory) {
+          throw DirectException(ModStatus.ioError.code, 'cannot delete directory with deleteFile: $path');
+        }
+        try {
+          if (type == FileSystemEntityType.link) {
+            await Link(path).delete();
+          } else {
+            await File(path).delete();
+          }
+        } on FileSystemException catch (e) {
+          throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+        }
+      });
+
+  @override
+  Future<String> persistGrant(NvSurfaceToken surface, String uri, AccessMode mode, {int requestId = 0}) =>
+      _runCancellableIo<String>(requestId, () async {
+        final path = normalizeUriToPath(uri);
+        final type = await FileSystemEntity.type(path);
+        if (type == FileSystemEntityType.notFound) {
+          throw DirectException(ModStatus.notFound.code, 'path not found: $path');
+        }
+        if (await checkPathGrantAsync(path, mode) != GrantState.granted) {
+          throw DirectException(ModStatus.permissionDenied.code, 'permission denied: $path');
+        }
+        try {
+          return type == FileSystemEntityType.directory
+              ? await Directory(path).resolveSymbolicLinks()
+              : await File(path).resolveSymbolicLinks();
+        } on FileSystemException catch (e) {
+          throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+        }
+      });
+
+  @override
+  Future<String> resolveGrant(NvSurfaceToken surface, String token, {int requestId = 0}) =>
+      _runCancellableIo<String>(requestId, () async {
+        final path = normalizeUriToPath(token);
+        final type = await FileSystemEntity.type(path);
+        if (type == FileSystemEntityType.notFound) {
+          throw DirectException(ModStatus.notFound.code, 'grant target not found: $path');
+        }
+        try {
+          return type == FileSystemEntityType.directory
+              ? await Directory(path).resolveSymbolicLinks()
+              : await File(path).resolveSymbolicLinks();
+        } on FileSystemException catch (e) {
+          throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+        }
+      });
+
+  @override
+  Future<GrantState> checkGrant(NvSurfaceToken surface, String uri, AccessMode mode, {int requestId = 0}) =>
+      _runCancellableIo<GrantState>(requestId, () async {
+        final path = normalizeUriToPath(uri);
+        return checkPathGrantAsync(path, mode);
+      });
+
+  @override
+  Future<GrantState> requestGrant(NvSurfaceToken surface, String uri, AccessMode mode, {int requestId = 0}) =>
+      checkGrant(surface, uri, mode, requestId: requestId);
+
+  @override
+  Future<void> releaseGrant(NvSurfaceToken surface, String token, {int requestId = 0}) =>
+      _runCancellableIo<void>(requestId, () async {
+        normalizeUriToPath(token);
+      });
+
   @override
   void cancel(int requestId) {
     if (requestId == 0) {
@@ -409,11 +458,7 @@ final class DartFilesystemHost extends FilesystemProvider {
     }
   }
 
-  static void _requireNonEmptyPath(String path) {
-    if (path.isEmpty || path.contains('\u0000')) {
-      throw DirectException(ModStatus.invalidArg.code, 'filesystem path must be non-empty without NUL');
-    }
-  }
+  static void _requireNonEmptyPath(String path) => requireNonEmptyPath(path);
 
   static Object _normalizeError(Object err) {
     if (err is DirectException) {
@@ -443,25 +488,60 @@ final class _DartHostLocalProvider implements FilesystemLocalProvider {
   int _nextReqId = 1;
 
   @override
+  FilesystemCapabilities capabilities() => _host.capabilities(nvSurfaceToken());
+
+  @override
   String standardPath(StandardPathKind kind) => _host.standardPath(nvSurfaceToken(), kind);
 
-  @override
-  Future<List<String>> pickFiles(FilePickerOptions opts, {NvCancelToken? cancelToken}) {
+  Future<T> _dispatch<T>(
+    NvCancelToken? cancelToken,
+    Future<T> Function(int reqId) call,
+  ) {
     if (cancelToken?.isCancelled ?? false) {
-      return Future<List<String>>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
+      return Future<T>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
     }
     final reqId = _nextReqId++;
     final unreg = cancelToken?.onCancel(() => _host.cancel(reqId));
-    return _host.pickFiles(nvSurfaceToken(), opts, requestId: reqId).whenComplete(() => unreg?.call());
+    return call(reqId).whenComplete(() => unreg?.call());
   }
 
   @override
-  Future<String?> saveFile(SaveFileOptions opts, {NvCancelToken? cancelToken}) {
-    if (cancelToken?.isCancelled ?? false) {
-      return Future<String?>.error(DirectException(ModStatus.cancelled.code, 'cancelled'));
-    }
-    final reqId = _nextReqId++;
-    final unreg = cancelToken?.onCancel(() => _host.cancel(reqId));
-    return _host.saveFile(nvSurfaceToken(), opts, requestId: reqId).whenComplete(() => unreg?.call());
-  }
+  Future<List<String>> pickFiles(FilePickerOptions opts, {NvCancelToken? cancelToken}) =>
+      _dispatch(cancelToken, (reqId) => _host.pickFiles(nvSurfaceToken(), opts, requestId: reqId));
+
+  @override
+  Future<String?> saveFile(SaveFileOptions opts, {NvCancelToken? cancelToken}) =>
+      _dispatch(cancelToken, (reqId) => _host.saveFile(nvSurfaceToken(), opts, requestId: reqId));
+
+  @override
+  Future<Uint8List> readFile(String uri, {NvCancelToken? cancelToken}) =>
+      _dispatch(cancelToken, (reqId) => _host.readFile(nvSurfaceToken(), uri, requestId: reqId));
+
+  @override
+  Future<void> writeFile(String uri, Uint8List data, {NvCancelToken? cancelToken}) =>
+      _dispatch(cancelToken, (reqId) => _host.writeFile(nvSurfaceToken(), uri, data, requestId: reqId));
+
+  @override
+  Future<void> deleteFile(String uri, {NvCancelToken? cancelToken}) =>
+      _dispatch(cancelToken, (reqId) => _host.deleteFile(nvSurfaceToken(), uri, requestId: reqId));
+
+  @override
+  Future<String> persistGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) =>
+      _dispatch(cancelToken, (reqId) => _host.persistGrant(nvSurfaceToken(), uri, mode, requestId: reqId));
+
+  @override
+  Future<String> resolveGrant(String token, {NvCancelToken? cancelToken}) =>
+      _dispatch(cancelToken, (reqId) => _host.resolveGrant(nvSurfaceToken(), token, requestId: reqId));
+
+  @override
+  Future<GrantState> checkGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) =>
+      _dispatch(cancelToken, (reqId) => _host.checkGrant(nvSurfaceToken(), uri, mode, requestId: reqId));
+
+  @override
+  Future<GrantState> requestGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) =>
+      _dispatch(cancelToken, (reqId) => _host.requestGrant(nvSurfaceToken(), uri, mode, requestId: reqId));
+
+  @override
+  Future<void> releaseGrant(String token, {NvCancelToken? cancelToken}) =>
+      _dispatch(cancelToken, (reqId) => _host.releaseGrant(nvSurfaceToken(), token, requestId: reqId));
 }

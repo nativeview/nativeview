@@ -29,6 +29,7 @@ mod engine;
 mod geometry;
 mod gesture;
 mod resolve;
+mod scrub;
 mod scrollbar;
 mod trackpad;
 
@@ -278,6 +279,10 @@ impl PointerProbe {
         {
             // On hovering scrollbar drag release, resolve `hit` so `:hover` re-syncs immediately.
             if owns_scrollbar && phase == InteractionEvent::PointerUp && probe.button == 0 && key.kind.hovers() {
+                probe.hit = hit.hit_interaction(store, x, y);
+            }
+            // A long press that opened a menu scrubs it with the same contact.
+            if scene.scrub_trigger.is_some() && scene.interaction.scrub().owns(key) {
                 probe.hit = hit.hit_interaction(store, x, y);
             }
             // An overlay scrollbar drag or core gesture owns the contact: no capture or top-layer press.

@@ -18,8 +18,6 @@
 //!   `let` declarations of the same name in different cases are a JavaScript syntax error.
 //! * Arrows with an expression body print on one line. Prefer them for the accessor objects
 //!   described by the contract; [`accessor`] builds one.
-//! * [`Expr::Raw`] is the escape hatch. A raw expression is parenthesized whenever it appears
-//!   inside another expression, since its precedence is unknown.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -97,7 +95,6 @@ pub enum BinOp {
     Mul,
     Div,
     Rem,
-    Eq,
     StrictEq,
     StrictNe,
     Lt,
@@ -123,7 +120,6 @@ impl BinOp {
             BinOp::Mul => "*",
             BinOp::Div => "/",
             BinOp::Rem => "%",
-            BinOp::Eq => "==",
             BinOp::StrictEq => "===",
             BinOp::StrictNe => "!==",
             BinOp::Lt => "<",
@@ -148,7 +144,7 @@ impl BinOp {
             BinOp::Add | BinOp::Sub => PREC_ADD,
             BinOp::Shl | BinOp::Shr | BinOp::UShr => PREC_SHIFT,
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => PREC_REL,
-            BinOp::Eq | BinOp::StrictEq | BinOp::StrictNe => PREC_EQ,
+            BinOp::StrictEq | BinOp::StrictNe => PREC_EQ,
             BinOp::BitAnd => PREC_BIT_AND,
             BinOp::BitXor => PREC_BIT_XOR,
             BinOp::BitOr => PREC_BIT_OR,
@@ -213,8 +209,6 @@ pub enum Expr {
     Arrow(Vec<String>, ArrowBody),
     /// A comma expression.
     Seq(Vec<Expr>),
-    /// Verbatim JavaScript. Parenthesized whenever it is nested in another expression.
-    Raw(String),
 }
 
 impl Expr {
@@ -250,7 +244,6 @@ impl Expr {
             Expr::Assign(..) | Expr::Arrow(..) => PREC_ASSIGN,
             Expr::Cond(..) => PREC_COND,
             Expr::Seq(_) => PREC_SEQ,
-            Expr::Raw(_) => PREC_SEQ,
         }
     }
 
@@ -379,6 +372,7 @@ impl fmt::Display for Stmt {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ImportSpecifiers {
     /// `* as name`: the module's namespace object under one name.
+    #[allow(dead_code)]
     Namespace(String),
     /// `{ exported as local, .. }`: one binding per exported name. The `as` clause is left out
     /// where the two names are equal, so `("insert", "insert")` prints as `insert`.

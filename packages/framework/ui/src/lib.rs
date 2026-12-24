@@ -69,9 +69,9 @@
 //! densities, or Dynamic Type scales performs zero heap allocations:
 //!
 //! ```rust
-//! use nativeview_ui::{Accent, Appearance, AppBrand, FormState, ThemeConfig, ThemeMode, UiDensity};
+//! use nativeview_ui::{Accent, Appearance, FormState, Skin, ThemeConfig, ThemeMode, UiDensity};
 //!
-//! let mut cfg = ThemeConfig::new(AppBrand::Default);
+//! let mut cfg = ThemeConfig::new(Skin::Precision);
 //! cfg.mode = ThemeMode::Dark;
 //! cfg.accent = Some(Accent::CYAN);
 //! cfg.density = UiDensity::Compact;
@@ -127,6 +127,8 @@
 //!   (`ShortcutProvider`, `ShortcutScope`, `use_shortcut`, `ShortcutHint`).
 //! - [`surface`] — Zero-allocation atomic [`TypedSurfaceStyle`] and [`TypedTextStyle`] helpers on
 //!   [`TypedStyle`].
+//! - `text_editing` (`feature = "text-input"`) — What every editor on a native text input shares:
+//!   selection, undo steps, IME and key guards, input rules, and mentions (`TextEditorState`).
 //! - [`undo_redo`] — Bounded, coalescing, transactional [`UndoRedoStack`] and reactive
 //!   [`use_undo_redo`] / [`UndoRedoHandle`].
 //! - [`audit`] — Rendered-tree WCAG contrast and Forced Colors accessibility audits.
@@ -164,6 +166,8 @@ pub mod spatial_focus {
     };
 }
 pub mod surface;
+#[cfg(feature = "text-input")]
+pub mod text_editing;
 pub mod theme;
 pub mod typeahead;
 pub mod undo_redo;
@@ -226,9 +230,9 @@ pub use nativeview_virtual_list::{
     sticky_specs_from_indices, use_recycling_state, AnchorConfig, AriaConfig, Axis, InlineDirection,
     EdgeLatchConfig, EdgeThreshold, FenwickSizeTree, Grid2DConfig, Grid2DControllerConfig,
     Grid2DLayout, GridColumns, GridLayout, GridLayoutConfig, InitialAnchor, ItemKey, ItemLoadState,
-    ItemType, LifecycleMode, LinearLayout, LinearLayoutConfig, MasonryLayout, MasonryLayoutConfig,
+    ItemType, LinearLayout, LinearLayoutConfig, MasonryLayout, MasonryLayoutConfig,
     MasonryPlacement, MvcpConfig, NavDirection, OverscanConfig, PositioningMode, PrefetchConfig,
-    Px16, Px16Sum, RecycleMode, RecyclePoolConfig, RecycledSlot, RevealPhase, ScrollAlign,
+    Px16, Px16Sum, RecyclePoolConfig, RecycledSlot, RevealPhase, RowContent, ScrollAlign, ScrollEdge,
     SizeModel, SizeModelConfig, Sliver, SliverController, SliverControllerConfig,
     SliverCoordinator, SliverScrollView, StickToEndConfig, StickyHeaderEngine,
     StickyHeaderPlacement, StickyMode, StickySpec, UserScrollState, ViewabilityConfig,
@@ -243,16 +247,19 @@ pub use components::Combobox;
 #[cfg(feature = "overlays")]
 pub use components::{
     add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
-    days_in_month, default_combobox_filter, enabled_index_of, end_of_week, start_of_week,
-    use_sheet_presenter, use_toast, BottomSheet, CalendarCell, CalendarMonthGrid, ComboboxAction,
-    ComboboxOption, ComboboxState, ContextMenu, DateConstraints, DatePicker, DatePickerAction,
-    DatePickerState, DateRange, DateRangeAction, DateRangePicker, DateRangePickerState,
-    DateSegment, DateSegmentInput, DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff,
-    DropdownMenu, HourCycle, HoverCard, MenuItem, Modal, Popover, PresenterEffectConfig,
+    days_in_month, default_combobox_filter, enabled_index_of, end_of_week,
+    host_supports_native_docked_sheet, start_of_week, use_sheet_dock, use_sheet_presenter,
+    use_toast, BottomSheet, CalendarCell, CalendarMonthGrid, ComboboxAction, ComboboxOption,
+    ComboboxState, ContextMenu, DateConstraints, DatePicker, DatePickerAction, DatePickerState,
+    DateRange, DateRangeAction, DateRangePicker, DateRangePickerState, DateSegment,
+    DateSegmentInput, DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff, DropdownMenu,
+    HeroTransitionMode, HourCycle, HoverCard, MenuItem, Modal, Popover, PresenterEffectConfig,
     PresenterTransform, RangeEndpoint, SegmentKeyOutcome, Select, SelectAction, SelectState, Sheet,
-    SheetConfig, SheetDetent, SheetEdge, SheetHost, SheetLifecycleState, SheetPresenter,
-    SheetPresenterContext, SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken,
-    IslandToastViewport, SheetVariant, TimeOfDay, ToastAction, ToastController, ToastItem,
+    SheetCloseKind, SheetConfig, SheetDetent, SheetDock, SheetDockHandle, SheetDockMetrics,
+    SheetDockRect, SheetEdge,
+    SheetHost, SheetLifecycleState, SheetMorphFrame, SheetPresenter, SheetPresenterContext,
+    SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, IslandToastViewport,
+    SheetVariant, TimeOfDay, ToastAction, ToastController, ToastItem,
     ToastLive, ToastMeta, ToastOptions, ToastPresentation, ToastProvider, ToastQueue, ToastSurface,
     ToastVariant, ToastViewport, Tooltip, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
     SELECT_PAGE_STEP,
@@ -284,6 +291,7 @@ pub use components::{
     PressAction, PressActivationKeys, PrintPreview, RangeSlider, RotaryDial, RotaryDialVariant, Row,
     SafeArea, SafeAreaEdges,
     SafeAreaInsets, ScaledRow, Separator, SinglePaneMode, Slider, SliderKeyStep, SliderRange,
+    SliderStyle,
     Spacer, SpanIndicator, SplitBound, SplitPane, SplitPaneState, Stack, StylusEventDecision,
     StylusPredictorConfig, StylusSample, StylusStrokePredictor, StylusTracker, Table, TableAlign,
     TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope, TableRow,
@@ -424,8 +432,10 @@ pub use recipes::{
     DropdownMenuSlots, HoverCardRecipe, HoverCardRecipeProps, HoverCardRecipeResolved,
     HoverCardRecipeSlots, HoverCardSlots, PopoverRecipe, PopoverRecipeProps, PopoverRecipeResolved,
     PopoverRecipeSlots, PopoverSlots, SelectRecipe, SelectRecipeProps, SelectRecipeResolved,
-    SelectRecipeSlots, SelectSlots, SheetRecipe, SheetRecipeProps, SheetRecipeResolved,
-    SheetRecipeSlots, SheetSlots, ToastRecipe, ToastRecipeProps, ToastRecipeResolved,
+    SelectRecipeSlots, SelectSlots, SheetDockRecipe, SheetDockRecipeProps,
+    SheetDockRecipeResolved, SheetDockRecipeSlots, SheetDockSlots, SheetRecipe, SheetRecipeProps,
+    SheetRecipeResolved, SheetRecipeSlots, SheetSlots, ToastRecipe, ToastRecipeProps,
+    ToastRecipeResolved,
     ToastRecipeSlots, ToastSlots, TooltipRecipe, TooltipRecipeProps, TooltipRecipeResolved,
     TooltipRecipeSlots, TooltipSlots,
 };
@@ -451,7 +461,7 @@ pub use recipes::{
     RadioGroupRecipeResolved, RadioGroupRecipeSlots, RadioGroupSlots, RecipeResolver, RecipeTheme,
     RecipeThemeProvider, SeparatorRecipe, SeparatorRecipeProps, SeparatorRecipeResolved,
     SeparatorRecipeSlots, SeparatorSlots, SliderRecipe, SliderRecipeProps, SliderRecipeResolved,
-    SliderRecipeSlots, SliderSlots, StylePreset, SwitchRecipe, SwitchRecipeProps,
+    SliderRecipeSlots, SliderSlots, SwitchRecipe, SwitchRecipeProps,
     SwitchRecipeResolved, SwitchRecipeSlots, SwitchSlots, TableRecipe, TableRecipeProps,
     TableRecipeResolved, TableRecipeSlots, TableSlots, TabsRecipe, TabsRecipeProps,
     TabsRecipeResolved, TabsRecipeSlots, TabsSlots, ToolbarRecipe, ToolbarRecipeProps,
@@ -460,13 +470,13 @@ pub use recipes::{
 #[cfg(feature = "charts")]
 pub use theme::ChartPalette;
 pub use theme::{
-    apca_contrast, composite, relative_luminance, use_system_appearance, use_theme,
-    use_theme_signal, wcag_contrast, with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint,
-    ColorHex, ChromeMaterial, CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch,
-    PlatformLook, Polarity,
-    PresentationPresetKey, PresetCodeError, Radius, Scale, Spacing, SpringSpec, StateLayer, Status,
-    Surface, Syntax, Text, Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider, Tone,
-    TypeStyle, Typography,
+    apca_contrast, cached_theme_style, clear_ui_style_cache, composite, relative_luminance,
+    ui_preset_key, use_system_appearance, use_theme, use_theme_signal, wcag_contrast, with_alpha,
+    Accent, Appearance, Border, Breakpoint, ChromeMaterial, ColorHex, CubicBezier, Elevation,
+    FontStack, Hex, Layer, Motion, Oklch, PlatformLook, Polarity, PresentationPresetKey,
+    PresetCodeError, Radius, Scale, Skin, Spacing, SpringSpec, StateLayer, Status, Surface,
+    Syntax, TenantBrand, Text, Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider,
+    Tone, TypeStyle, Typography, UiStyleCache,
 };
 
 pub mod prelude;

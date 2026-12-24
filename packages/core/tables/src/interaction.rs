@@ -4,18 +4,24 @@
 //! deterministic cascade resolution.
 
 use nativeview_abi::define_bitflags;
-use nativeview_store::{NodeId, NodeStore, RowPatch, RowPatchView};
+use nativeview_store::{NodeId, NodeStore, RowPatchView};
 
 use crate::tables::{
-    ContainerRules, Display, Interaction, Layout, Responsive, ResponsiveRules, StateRules,
-    StateRulesView,
+    Display, Layout, NodeSelectors, NodeSelectorsView, Responsive, StyleRules, StyleRulesView,
 };
 
-/// Returns the authored state rules for a node without matching any pseudo-state.
+/// Returns the authored unified [`StyleRulesView`] for a node without matching any predicate.
 #[inline]
-pub fn state_rules_of(store: &NodeStore, id: NodeId) -> Option<StateRulesView<'_>> {
-    let rules = store.try_row::<Interaction>(id)?.state_rules();
-    store.resource::<StateRules>(rules)
+pub fn style_rules_of(store: &NodeStore, id: NodeId) -> Option<StyleRulesView<'_>> {
+    let rules = store.try_row::<Responsive>(id)?.style_rules();
+    store.resource::<StyleRules>(rules)
+}
+
+/// Returns the sparse [`NodeSelectorsView`] for a node (`group/<name>`, `peer/<name>`, `data-*`).
+#[inline]
+pub fn node_selectors_of(store: &NodeStore, id: NodeId) -> Option<NodeSelectorsView<'_>> {
+    let meta = store.try_row::<Responsive>(id)?.selector_meta();
+    store.resource::<NodeSelectors>(meta)
 }
 
 /// Iterates over all authored conditional patches, independent of which rules currently match.
@@ -23,23 +29,9 @@ pub fn state_rules_of(store: &NodeStore, id: NodeId) -> Option<StateRulesView<'_
 /// Use this for stylesheet emission and candidate indexing. Resolve values with the scene
 /// cascade or the browser's computed style.
 pub fn conditional_patches(store: &NodeStore, id: NodeId) -> impl Iterator<Item = RowPatchView<'_>> {
-    let responsive = store.try_row::<Responsive>(id);
-    let media = responsive.and_then(|row| store.resource::<ResponsiveRules>(row.rules()));
-    let containers =
-        responsive.and_then(|row| store.resource::<ContainerRules>(row.container_rules()));
-    media
+    style_rules_of(store, id)
         .into_iter()
-        .flat_map(|rules| rules.iter().map(|(_, patch)| patch))
-        .chain(
-            containers
-                .into_iter()
-                .flat_map(|rules| rules.iter_named().map(|rule| rule.patch)),
-        )
-        .chain(
-            state_rules_of(store, id)
-                .into_iter()
-                .flat_map(|rules| rules.iter().map(|(_, patch)| patch)),
-        )
+        .flat_map(|rules| rules.iter().map(|r| r.patch))
 }
 
 /// Returns `true` when `id` has any authored responsive (`show_on`, `@media`, `@container`) or
@@ -88,31 +80,41 @@ define_bitflags! {
 
         /// Node is marked read-only (`read-only:` / `aria-readonly="true"`).
         const READ_ONLY = 1 << 8;
+        /// Node requires user input (`required:` / `aria-required="true"`).
+        const REQUIRED = 1 << 9;
+        /// Node is busy (`aria-busy="true"`).
+        const BUSY = 1 << 10;
+        /// Node triggers a popup (`aria-haspopup` != `false`/unset).
+        const HAS_POPUP = 1 << 11;
+        /// Node marks the current item in a set (`aria-current`).
+        const CURRENT = 1 << 12;
+        /// Node is pressed (`aria-pressed="true"`).
+        const PRESSED = 1 << 13;
         /// Node is checked (`checked:` / `aria-checked="true"`).
-        const CHECKED = 1 << 9;
+        const CHECKED = 1 << 14;
         /// Node is in mixed/indeterminate state (`indeterminate:` / `aria-checked="mixed"`).
-        const INDETERMINATE = 1 << 10;
+        const INDETERMINATE = 1 << 15;
         /// Node is selected (`selected:` / `aria-selected="true"`).
-        const SELECTED = 1 << 11;
+        const SELECTED = 1 << 16;
         /// Node is expanded/open (`open:` / `aria-expanded="true"`).
-        const OPEN = 1 << 12;
+        const OPEN = 1 << 17;
         /// Node failed validation (`invalid:` / `aria-invalid="true"`).
-        const INVALID = 1 << 13;
+        const INVALID = 1 << 18;
 
         /// Node or any descendant holds focus (`:focus-within`).
-        const FOCUS_WITHIN = 1 << 16;
+        const FOCUS_WITHIN = 1 << 20;
         /// Pointer is hovering over the node (`:hover`).
-        const HOVER = 1 << 17;
+        const HOVER = 1 << 21;
         /// Node holds keyboard/accessibility focus (`:focus`).
-        const FOCUS = 1 << 18;
+        const FOCUS = 1 << 22;
         /// Node holds visible focus ring (`:focus-visible`).
-        const FOCUS_VISIBLE = 1 << 19;
+        const FOCUS_VISIBLE = 1 << 23;
         /// Primary pointer or activation key is pressed (`:active`).
-        const ACTIVE = 1 << 20;
+        const ACTIVE = 1 << 24;
         /// Active drag session is hovering over this drop target (`:drag-over`).
-        const DRAG_OVER = 1 << 21;
+        const DRAG_OVER = 1 << 25;
         /// Node or an ancestor is disabled (`:disabled`).
-        const DISABLED = 1 << 22;
+        const DISABLED = 1 << 26;
     }
 }
 
@@ -131,6 +133,11 @@ impl InteractionState {
     /// Bitmask covering all semantic UI states driven by `Accessibility` attributes.
     pub const SEMANTIC_MASK: Self = Self::from_bits_truncate(
         Self::READ_ONLY.bits()
+            | Self::REQUIRED.bits()
+            | Self::BUSY.bits()
+            | Self::HAS_POPUP.bits()
+            | Self::CURRENT.bits()
+            | Self::PRESSED.bits()
             | Self::CHECKED.bits()
             | Self::INDETERMINATE.bits()
             | Self::SELECTED.bits()
@@ -355,44 +362,37 @@ pub const fn resolve_focus_visible(
     }
 }
 
-/// One conditional interactive pseudo-state style rule pairing an [`InteractionState`] bitmask
-/// with a table-generic [`RowPatch`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct StateStyleRule {
-    /// Required [`InteractionState`] bitmask that must all be active for this rule to match.
-    pub state: InteractionState,
-    /// Table-generic style patch applied when [`Self::state`] matches.
-    pub patch: RowPatch,
-}
-
-impl StateStyleRule {
-    /// Creates a new pseudo-state rule pairing `state` with `patch`.
-    #[inline]
-    pub const fn new(state: InteractionState, patch: RowPatch) -> Self {
-        Self { state, patch }
-    }
-}
-
-/// Visits every matching [`RowPatchView`] in `rules` in deterministic cascade order
-/// (`Hover < Focus < FocusVisible < Active < Disabled`, preserving declaration order for ties)
-/// with zero heap allocations for up to 16 matching rules.
-pub fn visit_state_rules_in_cascade<'a>(
-    rules: StateRulesView<'a>,
+/// Visits every pure-state [`RowPatchView`] in `rules` matching `state` in deterministic
+/// `(layer_rank, cascade_sub_order)` order (preserving declaration order for ties) with zero heap
+/// allocations for up to 16 matching rules.
+pub fn visit_state_style_rules_in_cascade<'a>(
+    rules: StyleRulesView<'a>,
     state: InteractionState,
     mut f: impl FnMut(RowPatchView<'a>),
 ) {
     if rules.is_empty() || state.is_empty() {
         return;
     }
-    let mut stack = [(0u32, RowPatchView::EMPTY); STACK_RULE_CAP];
+    let mut stack = [(0u64, RowPatchView::EMPTY); STACK_RULE_CAP];
     let mut count = 0usize;
-    let mut overflow: Option<Vec<(u32, RowPatchView<'a>)>> = None;
+    let mut overflow: Option<Vec<(u64, RowPatchView<'a>)>> = None;
 
-    for (rule_state, patch) in rules.iter() {
-        if patch.is_empty() || !rule_state.matches(state) {
+    for rv in rules.iter() {
+        let p = rv.predicate;
+        if rv.patch.is_empty()
+            || p.media.is_some()
+            || p.container_count > 0
+            || p.group.is_some()
+            || p.peer.is_some()
+            || p.attr_count > 0
+            || p.has_child.is_some()
+            || !p.structural.is_empty()
+            || !p.self_mask.matches(state)
+        {
             continue;
         }
-        let item = (rule_state.cascade_order(), patch);
+        let key = p.cascade_sort_key();
+        let item = (key, rv.patch);
         if let Some(ref mut vec) = overflow {
             vec.push(item);
         } else if count < STACK_RULE_CAP {

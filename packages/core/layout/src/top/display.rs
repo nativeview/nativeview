@@ -13,7 +13,8 @@ use crate::scene::{EffectiveBox, ResponsivePatches, StyleCascade};
 use crate::responsive::scope::{
     ContainerRecord, ContainerScope, GenSlots, committed_container_scope,
 };
-use crate::responsive::{is_node_show_on_hidden, visit_node_responsive_patches};
+use crate::responsive::{is_node_show_on_hidden, visit_node_style_rules};
+use nativeview_tables::rules::RuleSummaryMask;
 
 /// Committed cascade inputs. `Default` resolves the static rows only (engines without
 /// responsive support, store-only callers).
@@ -25,7 +26,7 @@ pub struct DisplayEnv<'a> {
     pub(crate) container_scopes: Option<&'a GenSlots<ContainerScope>>,
     /// Committed per-container records of the last pass (for named `@container <name>` queries).
     pub(crate) container_records: Option<&'a GenSlots<ContainerRecord>>,
-    /// Live pseudo-state for `StateRules` patches.
+    /// Live pseudo-state for `StyleRules` patches.
     pub interaction: Option<&'a InteractionTracker>,
 }
 
@@ -77,23 +78,56 @@ impl<'a> DisplayEnv<'a> {
     pub fn own_direction(&self, store: &NodeStore, id: NodeId) -> Direction {
         self.cascade().own_direction(store, id)
     }
+
+    /// Active viewport height in logical pixels (`0.0` when no `MediaEnv` is bound).
+    #[inline]
+    pub fn viewport_height_px(&self) -> f32 {
+        self.media.map_or(0.0, MediaEnv::viewport_height_px)
+    }
+
+    /// Effective dynamic viewport height (`100dvh`), falling back to viewport height.
+    #[inline]
+    pub fn dvh_px(&self) -> f32 {
+        self.media.map_or(0.0, MediaEnv::resolved_dvh_px)
+    }
+
+    /// Effective small viewport height (`100svh`), falling back to viewport height.
+    #[inline]
+    pub fn svh_px(&self) -> f32 {
+        self.media.map_or(0.0, MediaEnv::resolved_svh_px)
+    }
+
+    /// Effective large viewport height (`100lvh`), falling back to viewport height.
+    #[inline]
+    pub fn lvh_px(&self) -> f32 {
+        self.media.map_or(0.0, MediaEnv::resolved_lvh_px)
+    }
 }
 
 impl ResponsivePatches for DisplayEnv<'_> {
     #[inline]
-    fn visit_responsive_patches<'a>(
+    fn visit_style_rules<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+        interaction: Option<&InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
-        let Some(media) = self.media else { return };
         let scope = self
             .container_scopes
             .map_or(ContainerScope::default(), |scopes| {
                 committed_container_scope(scopes, id)
             });
-        visit_node_responsive_patches(store, id, media, scope, self.container_records, f);
+        visit_node_style_rules(
+            store,
+            id,
+            self.media,
+            scope,
+            self.container_records,
+            interaction,
+            RuleSummaryMask::NONE,
+            f,
+        );
     }
 
     #[inline]

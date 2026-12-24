@@ -1,6 +1,7 @@
 // `nv.shader` Qt 6 `PaintComponent`: cached `QImage::Format_RGBA8888_Premultiplied` surfaces
 // evaluated via `nv::shader_cxx` and painted with `QPainter::drawImage` + rounded/squircle clip.
 #include <nv/shader/qt/paint_component.hpp>
+#include <nv/shader/qt/shader_widget.hpp>
 
 #include <nv/host/clock.hpp>
 #include <nv/host/core_resources.hpp>
@@ -194,6 +195,78 @@ void QtShaderPaintComponent::on_memory_pressure(NvMemoryPressureLevel level) noe
 
 std::unique_ptr<nv::qt::QtPaintComponent> make_shader_paint_component() {
   return std::make_unique<QtShaderPaintComponent>();
+}
+
+ShaderWidget::ShaderWidget(QWidget* parent) : QWidget(parent), start_ms_(host::steady_now_ms()) {
+  timer_.setTimerType(Qt::PreciseTimer);
+  timer_.setInterval(16);
+  connect(&timer_, &QTimer::timeout, this, [this]() {
+    if (!props_.is_running()) {
+      timer_.stop();
+      return;
+    }
+    update();
+  });
+}
+
+void ShaderWidget::set_props(shader_cxx::ShaderProps props) {
+  props_ = std::move(props);
+  start_ms_ = host::steady_now_ms();
+  sync_timer();
+  update();
+}
+
+void ShaderWidget::set_time_s(float time_s) {
+  props_.time_s = shader_cxx::sanitize_f32(time_s);
+  start_ms_ = host::steady_now_ms();
+  update();
+}
+
+void ShaderWidget::sync_timer() {
+  if (isVisible() && props_.is_running()) {
+    if (!timer_.isActive()) timer_.start();
+  } else if (timer_.isActive()) {
+    timer_.stop();
+  }
+}
+
+void ShaderWidget::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  sync_timer();
+}
+
+void ShaderWidget::hideEvent(QHideEvent* event) {
+  QWidget::hideEvent(event);
+  timer_.stop();
+}
+
+void ShaderWidget::paintEvent(QPaintEvent*) {
+  const int w = width();
+  const int h = height();
+  if (w <= 0 || h <= 0) return;
+  float t = props_.time_s;
+  if (props_.is_running()) {
+    const uint64_t now = host::steady_now_ms();
+    if (now >= start_ms_) {
+      t = shader_cxx::sanitize_f32(t + static_cast<float>(now - start_ms_) * 0.001f);
+    }
+  }
+  QImage img(w, h, QImage::Format_RGBA8888_Premultiplied);
+  if (img.isNull() || img.bits() == nullptr || img.bytesPerLine() <= 0) return;
+  const auto uniforms = props_.decoded_uniforms();
+  if (!shader_cxx::render_preset_rgba_strided(props_.preset, static_cast<uint32_t>(w), static_cast<uint32_t>(h), t,
+                                              uniforms ? &*uniforms : nullptr, img.bits(),
+                                              static_cast<size_t>(img.bytesPerLine()))) {
+    return;
+  }
+  QPainter p(this);
+  p.setRenderHint(QPainter::Antialiasing, true);
+  if (props_.clip_to_bounds) {
+    const float r = props_.clamped_radius(static_cast<float>(w), static_cast<float>(h));
+    p.setClipPath(build_clip_path(QRectF(0, 0, w, h), r,
+                                  props_.continuous_corners ? NV_CORNER_CURVE_CONTINUOUS : NV_CORNER_CURVE_CIRCULAR));
+  }
+  p.drawImage(rect(), img);
 }
 
 }  // namespace nv::shader_qt

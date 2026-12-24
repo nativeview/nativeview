@@ -3,17 +3,17 @@
 //! `nv.res.filter_list` resources behind the node's published `Visual` words (typed functions and
 //! lowered stages), and settles back to the authored resources.
 
-use crate::common::{make_runtime, read_table_row, submit_delta};
+use crate::common::{attach_declarative_motion, make_runtime, read_table_row, submit_delta, CAbiRuntime};
 use nativeview_abi::NvSceneView;
 use nativeview_motion::{
-    DeclarativeMotionTickHook, EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions,
+    EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions,
 };
 use nativeview_store::wire::WireEncoder;
-use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, NvTable, ResourceId};
+use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, ResourceId};
 use nativeview_tables::filter::{Filter, FilterList, FilterListRes, FilterListView, FilterStage};
 use nativeview_tables::tables::{Layout, Visual, VisualMut};
 use nativeview_test_support::count_allocs;
-use nv_runtime::{SurfaceRuntime, TickDemand, TickPriority};
+use nv_runtime::{SurfaceRuntime, TickDemand};
 
 struct Harness {
     rt: SurfaceRuntime,
@@ -31,10 +31,7 @@ fn res(l: &[Filter]) -> Option<FilterListRes> {
 impl Harness {
     fn new(specs: &[TransitionSpec], init: impl FnOnce(VisualMut<'_>)) -> Self {
         let mut rt = make_runtime();
-        let hook = DeclarativeMotionTickHook::new();
-        let handle = hook.handle();
-        let (_id, waker) = rt.add_tick_hook_with_priority(TickPriority::MOTION, Box::new(hook)).expect("hook");
-        handle.bind_waker(waker);
+        let _ = attach_declarative_motion(&mut rt);
         let mut src = NodeStore::new();
         let mut changes = ChangeSet::default();
         let node = {
@@ -68,7 +65,7 @@ impl Harness {
         let id = ResourceId(row[usize::from(word)]);
         let list = guard.resource_payload(id).map(|(kind, bytes)| {
             assert_eq!(kind, FilterListRes::KIND);
-            let words: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            let words: Vec<u32> = bytes.as_chunks::<4>().0.iter().map(|&c| u32::from_le_bytes(c)).collect();
             let view = FilterListView::new(&words).expect("valid published payload");
             (view.functions(), view.stages().as_slice().to_vec())
         });
@@ -76,12 +73,10 @@ impl Harness {
     }
 
     fn settle(&mut self, from_ms: u64) {
-        for step in 0..120 {
-            if self.rt.tick_ex(1.0 / 60.0, from_ms + step * 16).expect("settle").demand == TickDemand::Idle {
-                return;
-            }
-        }
-        panic!("did not settle");
+        let settled = (0..120).any(|step| {
+            self.rt.tick_ex(1.0 / 60.0, from_ms + step * 16).expect("settle").demand == TickDemand::Idle
+        });
+        assert!(settled, "did not settle");
     }
 }
 
@@ -214,7 +209,6 @@ fn steady_filter_frames_do_not_allocate() {
 /// override the runtime publishes.
 #[test]
 fn c_abi_hook_publishes_filter_lists_through_resource_payload() {
-    use crate::c_abi_declarative_runtime::CAbiRuntime;
     let rt = CAbiRuntime::new();
     rt.install_motion();
     let mut src = NodeStore::new();

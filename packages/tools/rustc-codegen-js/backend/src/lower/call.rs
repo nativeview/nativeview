@@ -5,10 +5,10 @@ use crate::ir::{TypeId, TypeKind};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
-use super::cast::lower_transmute;
-use super::mem::{addr_offset, is_linear_aggregate, load_linear, store_linear};
+use super::mem::{addr_offset, is_linear_aggregate};
 use super::operand::lower_operand;
 use super::place::write_place;
+use super::transmute::lower_transmute;
 
 pub(super) fn lower_call(
     cx: &LowerCx<'_>,
@@ -20,6 +20,45 @@ pub(super) fn lower_call(
     caller_loc: Option<&(String, u32, u32)>,
 ) -> Vec<Stmt> {
     let mut out = Vec::new();
+    if let IrCallee::Marker { section, type_args } = callee
+        && section == "rcgjs.transmute_copy"
+        && type_args.len() == 2
+    {
+        let (src_ty, dst_ty) = (type_args[0], type_args[1]);
+        let val = match args.first() {
+            Some(IrOperand::Copy(p) | IrOperand::Move(p)) => {
+                let mut deref = p.clone();
+                deref.projections.push(IrPlaceElem::Deref);
+                let (mut pre, v) = super::place::read_place(cx, &deref);
+                out.append(&mut pre);
+                v
+            }
+            Some(op) => {
+                let (mut pre, raw) = lower_operand(cx, op);
+                out.append(&mut pre);
+                if cx.byte_set.contains(src_ty)
+                    || cx.types.get(src_ty).is_some_and(|i| i.is_indirect_js)
+                {
+                    raw
+                } else {
+                    let (bind, tmp) = cx.temp(raw);
+                    out.push(bind);
+                    let is_num =
+                        jsast::method_call(jsast::id("Number"), "isInteger", vec![tmp.clone()]);
+                    jsast::cond(
+                        is_num,
+                        cx.load_linear(src_ty, tmp.clone()),
+                        jsast::index(jsast::member(tmp.clone(), "buf"), jsast::member(tmp, "off")),
+                    )
+                }
+            }
+            None => jsast::undefined(),
+        };
+        let (mut pre, transmuted) = lower_transmute(cx, src_ty, dst_ty, val);
+        out.append(&mut pre);
+        out.extend(write_place(cx, dest, transmuted));
+        return out;
+    }
     let mut arg_exprs = Vec::with_capacity(args.len() + 1);
     let last_idx = args.len().saturating_sub(1);
     for (idx, arg) in args.iter().enumerate() {
@@ -41,12 +80,7 @@ pub(super) fn lower_call(
                     let (bind, base) = cx.temp(e);
                     out.push(bind);
                     for f in fields {
-                        arg_exprs.push(load_linear(
-                            cx.types,
-                            cx.byte_set,
-                            f.ty,
-                            addr_offset(base.clone(), f.offset),
-                        ));
+                        arg_exprs.push(cx.load_linear(f.ty, addr_offset(base.clone(), f.offset)));
                     }
                 } else {
                     let tup = if fields.len() > 1 && !matches!(e, Expr::Ident(_)) {
@@ -67,14 +101,40 @@ pub(super) fn lower_call(
                 continue;
             }
         }
-        arg_exprs.push(e);
+        if let IrOperand::Const(IrConst::RawAlloc { ty, .. }) = arg
+            && is_linear_aggregate(cx.types, cx.byte_set, *ty)
+        {
+            let size = cx.type_size(*ty).max(1);
+            let align = cx.type_align(*ty).max(1);
+            let (bind, tmp) = cx.temp(jsast::rt_call(
+                "sp_alloc",
+                vec![jsast::num(size as f64), jsast::num(align as f64)],
+            ));
+            out.push(bind);
+            out.push(jsast::expr_stmt(jsast::rt_call(
+                "lin_copy",
+                vec![tmp.clone(), e, jsast::num(size as f64)],
+            )));
+            arg_exprs.push(tmp);
+        } else {
+            arg_exprs.push(e);
+        }
     }
     if let Some((file, line, col)) = caller_loc {
-        arg_exprs.push(jsast::object_of(vec![
-            ("file", jsast::string(file.clone())),
-            ("line", jsast::num(*line as f64)),
-            ("col", jsast::num(*col as f64)),
-        ]));
+        if crate::opts::get().strip_locations {
+            arg_exprs.push(cx.lin_statics.borrow_mut().intern_empty_loc());
+        } else {
+            arg_exprs.push(jsast::object(vec![
+                (crate::naming::Namer::field_ident("filename"), jsast::string(file.clone())),
+                (crate::naming::Namer::field_ident("line"), jsast::num(*line as f64)),
+                (crate::naming::Namer::field_ident("col"), jsast::num(*col as f64)),
+            ]));
+        }
+    }
+
+    if let IrCallee::Marker { section, type_args } = callee {
+        out.extend(super::marker::lower_marker(cx, section, type_args, arg_exprs, dest));
+        return out;
     }
 
     if let IrCallee::Intrinsic { name, type_args } = callee {
@@ -112,12 +172,14 @@ pub(super) fn lower_call(
             )
         }
         IrCallee::Unsupported(msg) => cx.zombie(msg.clone()),
-        IrCallee::Intrinsic { .. } => unreachable!(),
+        IrCallee::Intrinsic { .. } | IrCallee::Marker { .. } => unreachable!(),
     };
 
     if diverges {
         out.push(jsast::expr_stmt(call));
-        out.push(jsast::throw_error("rustc_codegen_js: diverging call returned"));
+        if !crate::opts::get().minify {
+            out.push(jsast::throw_error("rustc_codegen_js: diverging call returned"));
+        }
     } else if cx.is_zst(cx.local_info(dest.local).ty) && dest.projections.is_empty() {
         out.push(jsast::expr_stmt(call));
     } else {
@@ -169,7 +231,7 @@ fn lower_intrinsic(
         "read_via_copy" | "volatile_load" | "unaligned_volatile_load" => {
             let ty = t0?;
             let p = args.into_iter().next()?;
-            let expr = load_linear(cx.types, cx.byte_set, ty, p);
+            let expr = cx.load_linear(ty, p);
             Some(write_place(cx, dest, expr))
         }
         "write_via_move" | "volatile_store" | "unaligned_volatile_store" => {
@@ -177,7 +239,7 @@ fn lower_intrinsic(
             let mut it = args.into_iter();
             let p = it.next()?;
             let v = it.next()?;
-            Some(store_linear(cx.types, cx.byte_set, ty, p, v))
+            Some(cx.store_linear(ty, p, v))
         }
         "copy" | "copy_nonoverlapping" => {
             let ty = t0?;
@@ -186,12 +248,36 @@ fn lower_intrinsic(
             let dst = it.next()?;
             let count = it.next()?;
             let stride = cx.type_size(ty);
-            let bytes = if stride <= 1 {
-                count
+            if cx.byte_set.contains(ty) {
+                let bytes = if stride <= 1 {
+                    count
+                } else {
+                    jsast::binary(BinOp::Mul, count, jsast::num(stride as f64))
+                };
+                Some(vec![jsast::expr_stmt(jsast::rt_call("lin_copy", vec![dst, src, bytes]))])
             } else {
-                jsast::binary(BinOp::Mul, count, jsast::num(stride as f64))
-            };
-            Some(vec![jsast::expr_stmt(jsast::rt_call("lin_copy", vec![dst, src, bytes]))])
+                let helper = if name == "copy" { "copy" } else { "copy_nonoverlapping" };
+                let mut call_args = vec![dst, src, count];
+                let clone_arg = if cx.types.get(ty).is_some_and(|i| i.is_indirect_js) {
+                    Some(jsast::member(jsast::id("__rt"), "shallow_copy"))
+                } else {
+                    None
+                };
+                if stride > 1 {
+                    if name == "copy" {
+                        call_args.push(clone_arg.unwrap_or_else(jsast::undefined));
+                        call_args.push(jsast::num(stride as f64));
+                    } else if let Some(kind) = super::operand::scalar_slot_kind(cx.types, ty) {
+                        call_args.push(clone_arg.unwrap_or_else(jsast::undefined));
+                        call_args.push(jsast::string(kind));
+                    } else if let Some(c) = clone_arg {
+                        call_args.push(c);
+                    }
+                } else if let Some(c) = clone_arg {
+                    call_args.push(c);
+                }
+                Some(vec![jsast::expr_stmt(jsast::rt_call(helper, call_args))])
+            }
         }
         "write_bytes" | "volatile_set_memory" => {
             let ty = t0?;
@@ -377,7 +463,16 @@ fn lower_intrinsic(
             let mut it = args.into_iter();
             let a = it.next()?;
             let b = it.next()?;
-            let expr = super::operand::mask_int(cx.types, t0?, jsast::binary(BinOp::BitOr, a, b));
+            let ty = t0?;
+            let raw = jsast::binary(BinOp::BitOr, a, b);
+            let expr = if matches!(
+                cx.types.get(ty).map(|i| &i.kind),
+                Some(TypeKind::Scalar(crate::ir::types::ScalarKind::Bool))
+            ) {
+                jsast::binary(BinOp::StrictNe, raw, jsast::num(0))
+            } else {
+                super::operand::mask_int(cx.types, ty, raw)
+            };
             Some(write_place(cx, dest, expr))
         }
         "exact_div" | "unchecked_div" => {
@@ -391,11 +486,13 @@ fn lower_intrinsic(
         "caller_location" => {
             let loc_expr = if cx.ir_fn.tracks_caller {
                 jsast::id("$caller")
+            } else if crate::opts::get().strip_locations {
+                cx.lin_statics.borrow_mut().intern_empty_loc()
             } else {
-                jsast::object_of(vec![
-                    ("file", jsast::string("<inlined>")),
-                    ("line", jsast::num(0)),
-                    ("col", jsast::num(0)),
+                jsast::object(vec![
+                    (crate::naming::Namer::field_ident("filename"), jsast::string("<inlined>")),
+                    (crate::naming::Namer::field_ident("line"), jsast::num(0)),
+                    (crate::naming::Namer::field_ident("col"), jsast::num(0)),
                 ])
             };
             Some(write_place(cx, dest, loc_expr))
@@ -407,12 +504,37 @@ fn lower_intrinsic(
             Some(write_place(cx, dest, expr))
         }
         "type_id_eq" => {
-            let a = args.first().cloned().unwrap_or_else(jsast::undefined);
-            let b = args.get(1).cloned().unwrap_or_else(jsast::undefined);
-            let expr = jsast::cond(
+            let a_in = args.first().cloned().unwrap_or_else(jsast::undefined);
+            let b_in = args.get(1).cloned().unwrap_or_else(jsast::undefined);
+            let a = jsast::id("$a");
+            let b = jsast::id("$b");
+            let ad = jsast::member(a.clone(), "data");
+            let bd = jsast::member(b.clone(), "data");
+            let word_eq = |i: u32| {
+                jsast::binary(
+                    BinOp::StrictEq,
+                    jsast::index(ad.clone(), jsast::num(i)),
+                    jsast::index(bd.clone(), jsast::num(i)),
+                )
+            };
+            let words_eq = jsast::binary(
+                BinOp::And,
+                jsast::binary(BinOp::And, word_eq(0), word_eq(1)),
+                jsast::binary(BinOp::And, word_eq(2), word_eq(3)),
+            );
+            let obj_eq = jsast::binary(
+                BinOp::Or,
+                jsast::binary(BinOp::StrictEq, a.clone(), b.clone()),
+                jsast::binary(BinOp::And, jsast::binary(BinOp::And, ad, bd), words_eq),
+            );
+            let body = jsast::cond(
                 jsast::method_call(jsast::id("Number"), "isInteger", vec![a.clone()]),
-                jsast::rt_call("lin_eq", vec![a.clone(), b.clone(), jsast::num(16)]),
-                jsast::binary(BinOp::StrictEq, a, b),
+                jsast::rt_call("lin_eq", vec![a, b, jsast::num(16)]),
+                obj_eq,
+            );
+            let expr = jsast::call(
+                jsast::arrow(vec!["$a".to_owned(), "$b".to_owned()], body),
+                vec![a_in, b_in],
             );
             Some(write_place(cx, dest, expr))
         }

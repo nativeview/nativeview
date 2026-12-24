@@ -15,7 +15,7 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
-use super::super::codec_emitter::{swift_default_value, swift_type};
+use super::super::codec_emitter::{emit_swift_borrowing_method_open, swift_default_value, swift_param_type, swift_type};
 use super::super::swift_label;
 use super::super::types_emitter::swift_type_has_default;
 use super::batch::{emit_swift_batch_builder, emit_swift_direct_client_submit_batch};
@@ -169,7 +169,12 @@ pub(crate) fn swift_direct_sync_sig(method: &HybridMethodSpec, with_surface: boo
         params.push("surface: NvSurfaceToken".to_owned());
     }
     for p in &method.params {
-        params.push(format!("{}: {}", swift_ident(&p.name), swift_type(&p.ty)));
+        let pty = if with_surface {
+            swift_type(&p.ty)
+        } else {
+            swift_param_type(&p.ty)
+        };
+        params.push(format!("{}: {pty}", swift_ident(&p.name)));
     }
     let ret = swift_type(&method.return_type);
     let ret_part = if ret == "Void" {
@@ -188,7 +193,12 @@ pub(crate) fn swift_direct_async_sig(method: &HybridMethodSpec, with_surface: bo
     }
     params.push("requestId: UInt64".to_owned());
     for p in &method.params {
-        params.push(format!("{}: {}", swift_ident(&p.name), swift_type(&p.ty)));
+        let pty = if with_surface {
+            swift_type(&p.ty)
+        } else {
+            swift_param_type(&p.ty)
+        };
+        params.push(format!("{}: {pty}", swift_ident(&p.name)));
     }
     let ok_ty = swift_type(&method.return_type);
     params.push(format!("completion: @escaping @Sendable (Result<{ok_ty}, DirectError>) -> Void"));
@@ -399,7 +409,7 @@ fn emit_swift_direct_client_method(
         return;
     }
 
-    writeln!(out, "    public {} {{", swift_direct_sync_sig(method, false));
+    emit_swift_borrowing_method_open(out, &swift_direct_sync_sig(method, false), &method.params, false, true);
     let mut base_args = Vec::new();
     if !m.stateless {
         writeln!(out, "        guard let _h = self.handle else {{ throw DirectError.status(ModStatus.nullHandle.rawValue) }}");
@@ -590,7 +600,7 @@ fn emit_swift_direct_invoke(
                 args.push(format!("_b{idx}.count"));
             }
             DirectParamKind::Bytes => {
-                writeln!(out, "{cur_indent}{ret_kw}{try_kw}{pn}.withUnsafeBufferPointer {{ _b{idx} in");
+                writeln!(out, "{cur_indent}{ret_kw}{try_kw}{pn}.withWireByteBuffer {{ _b{idx} in");
                 cur_indent.push_str("    ");
                 closes.push(cur_indent.len() - 4);
                 args.push(format!("_b{idx}.isEmpty ? nil : _b{idx}.baseAddress"));

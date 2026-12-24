@@ -48,6 +48,14 @@ impl Family {
             Lang::CSharp => Self::CSharp,
         }
     }
+
+    /// Whether one scope may hold several functions of one name with a body each.
+    pub const fn has_overloading(self) -> bool {
+        match self {
+            Self::C | Self::Swift | Self::Kotlin | Self::Java | Self::CSharp => true,
+            Self::Rust | Self::Script | Self::Dart => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -218,9 +226,32 @@ fn binding_slot<'a>(order: &mut Vec<&'a str>, name: &'a str) -> u32 {
     }) as u32
 }
 
-/// The alpha-renamed hash of `def`'s body; `buf` is scratch space.
-pub fn body_hash(lang: Lang, t: &Tokens<'_>, def: &FnDef, declared: &[&str], buf: &mut Vec<u8>) -> u64 {
+/// One body token as [`super::near`] shingles it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NormToken {
+    /// Hash of the text kept verbatim (a renamed binding keeps none).
+    pub text: u64,
+    /// The binding's first-use index in the body, or [`NO_SLOT`].
+    pub slot: u32,
+}
+
+pub const NO_SLOT: u32 = u32::MAX;
+
+/// The alpha-renamed hash of `def`'s body; `buf` is scratch space and `norm` receives one
+/// [`NormToken`] per body token.
+pub fn body_hash(
+    lang: Lang,
+    t: &Tokens<'_>,
+    def: &FnDef,
+    declared: &[&str],
+    buf: &mut Vec<u8>,
+    mut norm: Option<&mut Vec<NormToken>>,
+) -> u64 {
     buf.clear();
+    if let Some(norm) = norm.as_deref_mut() {
+        norm.clear();
+        norm.reserve(def.end - def.body + 1);
+    }
     let mut order: Vec<&str> = Vec::with_capacity(declared.len());
     let mut frames: Vec<Frame> = Vec::with_capacity(8);
     for k in def.body..=def.end {
@@ -232,18 +263,23 @@ pub fn body_hash(lang: Lang, t: &Tokens<'_>, def: &FnDef, declared: &[&str], buf
         } else {
             IdentHash::Verbatim
         };
+        let slot = if mode == IdentHash::Verbatim { NO_SLOT } else { binding_slot(&mut order, tok.text) };
         match mode {
             IdentHash::Verbatim => buf.extend_from_slice(tok.text.as_bytes()),
             IdentHash::Renamed => {
                 buf.push(0x01);
-                buf.extend_from_slice(&binding_slot(&mut order, tok.text).to_le_bytes());
+                buf.extend_from_slice(&slot.to_le_bytes());
             }
             IdentHash::Shorthand => {
                 buf.push(0x02);
                 buf.extend_from_slice(tok.text.as_bytes());
                 buf.push(0x00);
-                buf.extend_from_slice(&binding_slot(&mut order, tok.text).to_le_bytes());
+                buf.extend_from_slice(&slot.to_le_bytes());
             }
+        }
+        if let Some(norm) = norm.as_deref_mut() {
+            let text = if mode == IdentHash::Renamed { 0 } else { xxh64(tok.text.as_bytes(), 0) };
+            norm.push(NormToken { text, slot });
         }
         buf.push(0x00);
 

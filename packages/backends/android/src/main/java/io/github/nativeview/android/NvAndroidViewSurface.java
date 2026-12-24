@@ -303,6 +303,13 @@ public final class NvAndroidViewSurface extends FrameLayout {
         return destroyed ? null : backend.measureSurface(minW, minH, maxW, maxH, flags);
     }
     public View findNativeViewForNodeId(int nodeId) { return renderer.viewOf(nodeId); }
+    /** While {@code hosted}, a component shows the node's view in a window of its own: it is neither parented nor placed here. */
+    public void setHostedElsewhere(int nodeId, boolean hosted) { renderer.setHostedElsewhere(nodeId, hosted); }
+    /** The node {@code view} is the native view of, or 0. */
+    public int nodeIdForNativeView(View view) {
+        final NvViewNode n = renderer.nodeOfView(view);
+        return n == null ? 0 : n.id;
+    }
     NvSceneRenderer renderer() { return renderer; }
     NvTextMeasurer textMeasurer() { return textMeasurer; }
 

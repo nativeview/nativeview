@@ -25,23 +25,23 @@ use InteractionEvent::{
     PointerUp as Up, Press,
 };
 
-const S: SurfaceId = SurfaceId::new(1, 0);
+pub(crate) const S: SurfaceId = SurfaceId::new(1, 0);
 
-struct Fx {
-    store: NodeStore,
-    scene: LaidOutScene<TaffyStoreLayout>,
+pub(crate) struct Fx {
+    pub(crate) store: NodeStore,
+    pub(crate) scene: LaidOutScene<TaffyStoreLayout>,
     /// `(0, 0) .. (100, 50)`.
-    a: NodeId,
+    pub(crate) a: NodeId,
     /// `(200, 0) .. (300, 50)`.
-    b: NodeId,
+    pub(crate) b: NodeId,
     /// `capture_on_primary_down` owner `(0, 100) .. (200, 150)` holding `thumb` `(0, 100) .. (20, 150)`.
-    slider: NodeId,
-    thumb: NodeId,
+    pub(crate) slider: NodeId,
+    pub(crate) thumb: NodeId,
     /// Optional overlay `(400, 0) .. (500, 100)` holding `ov_btn`.
-    overlay: NodeId,
-    ov_btn: NodeId,
-    out: EventBatchBuf,
-    raw: EventBatchBuf,
+    pub(crate) overlay: NodeId,
+    pub(crate) ov_btn: NodeId,
+    pub(crate) out: EventBatchBuf,
+    pub(crate) raw: EventBatchBuf,
 }
 
 fn all_pointer_events() -> EventSet<InteractionEvent> {
@@ -64,7 +64,7 @@ fn boxed(tx: &mut nativeview_store::Transaction<'_>, x: f32, y: f32, w: f32, h: 
 
 impl Fx {
     /// `overlay`: `None` (closed), `Some(layer, flags)` opens it.
-    fn new(open: Option<(OverlayLayer, OverlayFlags)>) -> Self {
+    pub(crate) fn new(open: Option<(OverlayLayer, OverlayFlags)>) -> Self {
         let mut store = NodeStore::new();
         store.set_realization_order(core_realization_order());
         let mut changes = ChangeSet::default();
@@ -104,7 +104,7 @@ impl Fx {
         }
     }
 
-    fn send(&mut self, kind: InteractionEvent, ty: u8, id: u32, button: u8, x: f32, y: f32) -> PointerResolution {
+    pub(crate) fn send(&mut self, kind: InteractionEvent, ty: u8, id: u32, button: u8, x: f32, y: f32) -> PointerResolution {
         self.raw.clear();
         self.out.clear();
         let flags = EventFlags::EMPTY.with_pointer_button(button);
@@ -113,11 +113,11 @@ impl Fx {
         self.scene.resolve_pointer(&self.store, &ev, &mut self.out).expect("raw pointer sample")
     }
 
-    fn mouse(&mut self, kind: InteractionEvent, x: f32, y: f32) -> PointerResolution {
+    pub(crate) fn mouse(&mut self, kind: InteractionEvent, x: f32, y: f32) -> PointerResolution {
         self.send(kind, NV_POINTER_TYPE_MOUSE, 1, 0, x, y)
     }
 
-    fn touch(&mut self, kind: InteractionEvent, id: u32, x: f32, y: f32) -> PointerResolution {
+    pub(crate) fn touch(&mut self, kind: InteractionEvent, id: u32, x: f32, y: f32) -> PointerResolution {
         self.send(kind, NV_POINTER_TYPE_TOUCH, id, 0, x, y)
     }
 
@@ -126,11 +126,11 @@ impl Fx {
         self.out.as_validated().iter().map(row).collect()
     }
 
-    fn kinds(&self) -> Vec<(Option<InteractionEvent>, NodeId)> {
+    pub(crate) fn kinds(&self) -> Vec<(Option<InteractionEvent>, NodeId)> {
         self.out.as_validated().iter().map(|e| (e.interaction(), e.node())).collect()
     }
 
-    fn state(&self, id: NodeId) -> InteractionState {
+    pub(crate) fn state(&self, id: NodeId) -> InteractionState {
         self.scene.interaction_state(id)
     }
 }

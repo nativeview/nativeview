@@ -17,7 +17,10 @@ fn main() {
         source: "apple/Sources/NativeViewFilesystemAppleCore/core.m",
         header: "apple/Sources/NativeViewFilesystemAppleCore/include/nv/filesystem/apple/core.h",
         include_dir: "apple/Sources/NativeViewFilesystemAppleCore/include",
-        extra_files: &["apple/Sources/NativeViewFilesystemAppleCore/dialogs.m"],
+        extra_files: &[
+            "apple/Sources/NativeViewFilesystemAppleCore/dialogs.m",
+            "apple/Sources/NativeViewFilesystemAppleCore/io.m",
+        ],
         extra_includes: &[std::path::Path::new("apple/Sources/NativeViewFilesystemAppleCore")],
         defines: &[("NV_FILESYSTEM_APPLE_RUST_BUILD", "1")],
         lib_name: "nv_filesystem_apple_core",

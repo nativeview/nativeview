@@ -122,6 +122,8 @@ assert_eq!(format_axis_value(2048.0, AxisFormat::Bytes), "2KB");
 
 </LangTabs>
 
+<LangOnly lang="rust">
+
 ## Installation (UI Component & Host Renderers)
 
 Add `nativeview-charts` to your `Cargo.toml`, along with the host adapter crates your targets use:
@@ -209,6 +211,8 @@ pub fn RevenueChart() -> impl View {
 Always give a chart `Node` explicit dimensions via `TypedStyle` (or flex sizing from a parent container). Both `ChartSkiaSystem` and native paint components paint inside the node's resolved layout rect; zero-size nodes are skipped.
 </Callout>
 
+</LangOnly>
+
 ## Registering Host Renderers
 
 `nativeview-charts` is decoupled from backends. Register the platform's table system or paint component when initializing your host surface:
@@ -217,6 +221,8 @@ Always give a chart `Node` explicit dimensions via `TypedStyle` (or flex sizing 
   <Tab label="Web">
 
 Register `ChartWebSystem` on `WebTableRegistry` inside your `#[cfg(target_arch = "wasm32")]` mount entrypoint:
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 #[cfg(target_arch = "wasm32")]
@@ -237,10 +243,14 @@ pub fn mount(container_id: &str) -> Result<WebSurfaceController, wasm_bindgen::J
 }
 ```
 
+</LangOnly>
+
   </Tab>
   <Tab label="Desktop Skia">
 
 Register `ChartSkiaSystem` in `DesktopHostBridge::configure_backend`:
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use std::sync::Arc;
@@ -264,6 +274,8 @@ impl DesktopHostBridge for ChartDesktopBridge {
 }
 ```
 
+</LangOnly>
+
   </Tab>
   <Tab label="Native Host Leaves">
 
@@ -285,6 +297,8 @@ Native shells register their language-specific paint component or view for the `
 Treemap tiles and heatmap cells support selection via `ChartSelection` (`group_idx` / `item_idx` for treemaps, or `row` / `col` for heatmaps) and `ChartEvent::Select`.
 
 On hosts that emit `ChartEvent::Select` (such as Web and native interactive hosts), decode incoming events with `chart_select_event` or `decode_chart_selection`, and mirror the active selection back onto the `Chart` row with `ChartValue::with_selection` or `selected_group` / `selected_item`:
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -313,6 +327,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 On paint-only hosts (such as Desktop Skia), pass chart-local pointer coordinates directly into `hit_test_chart(&spec, width, height, x, y)` to resolve the `Option<ChartSelection>`.
 
 ## Standalone & Web SVG Export
@@ -321,6 +337,8 @@ You can render any `ChartSpec` to SVG without a running UI runtime:
 
 - `render_standalone_svg(&spec, &palette, width, height)` returns a self-contained `<svg ...>...</svg>` string with resolved hex/`rgba(...)` colors, safe for Markdown, reports, or email.
 - `write_web_svg_inner_with_options(&spec, title, aria_label, width, height, opts, &mut out)` writes CSP-safe inner SVG markup referencing `var(--nv-chart-*)` CSS custom properties, with optional `WebSvgOptions { interactive, selected }` attributes for keyboard and screen-reader selection.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_charts::{
@@ -357,6 +375,8 @@ fn main() {
     assert!(inner.contains("aria-pressed=\"true\""));
 }
 ```
+
+</LangOnly>
 
 ## Using from Other Languages
 

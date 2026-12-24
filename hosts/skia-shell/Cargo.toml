@@ -35,6 +35,8 @@ nativeview-checkbox = { workspace = true, features = ["layout"] }
 nativeview-checkbox-skia = { workspace = true }
 nativeview-color-picker = { workspace = true, features = ["layout"] }
 nativeview-color-picker-skia = { workspace = true }
+nativeview-context-menu = { workspace = true }
+nativeview-context-menu-skia = { workspace = true }
 nativeview-date-picker = { workspace = true, features = ["layout"] }
 nativeview-date-picker-skia = { workspace = true }
 nativeview-gauge-skia = { workspace = true }

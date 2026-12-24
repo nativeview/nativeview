@@ -227,7 +227,11 @@ fn context_menu_falls_back_to_anchored_popover_menu_without_native_backend() {
     assert_eq!(h.raw_str(menu, "accessibilityRole"), Some("menu"));
     assert_eq!(h.raw_str(h.find("fb-item-rename"), "accessibilityRole"), Some("menuitem"));
 
-    // ArrowDown skips the disabled item and selects "delete" on Enter.
+    // Opens without a highlight, so Enter picks nothing yet.
+    h.keydown("fb-menu", "Enter", false);
+    assert_eq!(h.text_of("picked"), "none");
+    // The first ArrowDown highlights "rename", the next skips the disabled item to "delete".
+    h.keydown("fb-menu", "ArrowDown", false);
     h.keydown("fb-menu", "ArrowDown", false);
     h.keydown("fb-menu", "Enter", false);
     assert_eq!(h.text_of("picked"), "delete");

@@ -1,16 +1,22 @@
 //! `view! { ... }` proc-macro lowering powered by `nativeview-view-syntax`.
 
+mod args;
 mod control;
 pub(crate) mod flat_tokens;
 mod interp;
+mod template;
 
 use nativeview_view_syntax::{
     assign_anchors, parse_view_body, AnchorKey, ElementNode, TextLitNode, ViewArg, ViewBlock,
     ViewNode,
 };
-use proc_macro2::{Ident, TokenStream};
+use proc_macro2::TokenStream;
 use quote::quote;
 
+use self::args::{
+    apply_named_args, build_element_path, is_static_named_arg, lower_named_arg_value, split_args,
+    LoweredNamedArg,
+};
 use crate::anchors::resolve_view_site;
 pub(crate) use flat_tokens::{make_ident, FlatTokens};
 
@@ -45,22 +51,21 @@ pub(crate) fn expand_view(input: TokenStream, call_span: proc_macro::Span) -> To
     }
 }
 
-/// Lowers a `ViewBlock` into a single `View` expression (0 children -> `()`, 1 child without
-/// attributes -> child directly, >1 children or attributed children -> flat `AnyView::from_vec`
-/// so multi-child blocks never monomorphize per-call-site `(T0, ..., Tn)` tuple vtables).
+/// Lowers a `ViewBlock` into a single `View` expression: pure-static runs lower into a
+/// `const StaticTemplate` + `ViewFn`, multi-child dynamic blocks lower into a direct `ViewFn`
+/// (zero `Vec<AnyView>` or per-child `AnyView::new` boxing), and `#[cfg]`-attributed blocks fall
+/// back to `AnyView::from_vec`.
 pub(crate) fn lower_block(
     block: &ViewBlock,
     flat: &FlatTokens,
     mut hoist: Option<&mut HoistCtx>,
 ) -> syn::Result<TokenStream> {
-    if block.children.is_empty() {
-        return Ok(quote! { () });
-    }
-    if block.children.len() == 1 && block.children[0].attrs().is_empty() {
-        return lower_node(&block.children[0], flat, hoist);
+    if let Some(ts) = template::try_lower_block_template(block, flat, hoist.as_deref_mut())? {
+        return Ok(ts);
     }
     let view = &flat.view_root;
     let count = block.children.len();
+    let has_child_attrs = block.children.iter().any(|c| !c.attrs().is_empty());
     let mut pushes = Vec::with_capacity(count);
     for child in &block.children {
         let attrs = flat.attr_tokens(child.attrs());
@@ -70,18 +75,40 @@ pub(crate) fn lower_block(
             None
         };
         let expr = lower_node(child, flat, child_hoist)?;
-        pushes.push(quote! {
-            #(#attrs)*
-            __nv_children.push(#view::AnyView::new(#expr));
-        });
-    }
-    Ok(quote! {
-        {
-            let mut __nv_children = ::std::vec::Vec::with_capacity(#count);
-            #(#pushes)*
-            #view::AnyView::from_vec(__nv_children)
+        if has_child_attrs {
+            pushes.push(quote! {
+                #(#attrs)*
+                __nv_children.push(#view::AnyView::new(#expr));
+            });
+        } else {
+            pushes.push(quote! {
+                let __nv_child = #expr;
+                let __nv_w = #view::__macro_support::and_witness(
+                    __nv_w,
+                    #view::__macro_support::view_witness(&__nv_child),
+                );
+                __nv_children.push(#view::AnyView::new(__nv_child));
+            });
         }
-    })
+    }
+    if has_child_attrs {
+        Ok(quote! {
+            {
+                let mut __nv_children = ::std::vec::Vec::with_capacity(#count);
+                #(#pushes)*
+                #view::AnyView::from_vec(__nv_children)
+            }
+        })
+    } else {
+        Ok(quote! {
+            {
+                let mut __nv_children = ::std::vec::Vec::with_capacity(#count);
+                let __nv_w = #view::__macro_support::StaticTrue;
+                #(#pushes)*
+                #view::__macro_support::tag_static(#view::AnyView::from_vec(__nv_children), __nv_w)
+            }
+        })
+    }
 }
 
 pub(crate) fn lower_node(
@@ -105,7 +132,7 @@ pub(crate) fn lower_node(
     Ok(maybe_wrap_anchor(node, expr, &flat.view_root))
 }
 
-fn maybe_wrap_anchor(node: &ViewNode, expr: TokenStream, view: &TokenStream) -> TokenStream {
+pub(crate) fn maybe_wrap_anchor(node: &ViewNode, expr: TokenStream, view: &TokenStream) -> TokenStream {
     if !node.is_direct_root_patchable() {
         return expr;
     }
@@ -136,8 +163,18 @@ fn lower_text_lit(
 ) -> syn::Result<TokenStream> {
     let view = &flat.view_root;
     let span = flat.first_span(lit.span);
+    let is_static = matches!(lit.analysis, nativeview_view_syntax::StringAnalysis::Static(_));
     let prop_expr = interp::lower_string_analysis(&lit.analysis, span, hoist, view)?;
-    Ok(quote! { #view::Text(#prop_expr) })
+    if is_static {
+        Ok(quote! {
+            #view::__macro_support::tag_static(
+                #view::Text(#prop_expr),
+                #view::__macro_support::StaticTrue,
+            )
+        })
+    } else {
+        Ok(quote! { #view::Text(#prop_expr) })
+    }
 }
 
 fn lower_element(
@@ -318,6 +355,29 @@ fn lower_text_element(
     }
 
     let view = &flat.view_root;
+    let all_named_static = named_args.iter().all(is_static_named_arg);
+    let can_witness = all_named_static
+        && lowered_pos.len() <= 1
+        && lowered_pos.iter().all(|(a, _)| a.is_empty());
+
+    if can_witness {
+        if lowered_pos.is_empty() {
+            let applied = apply_named_args(quote! { #view::Text("") }, named_args)?;
+            return Ok(quote! {
+                #view::__macro_support::tag_static(#applied, #view::__macro_support::StaticTrue)
+            });
+        }
+        let (_, val) = lowered_pos.into_iter().next().unwrap();
+        let applied = apply_named_args(quote! { __nv_el }, named_args)?;
+        return Ok(quote! {
+            {
+                let (__nv_el, __nv_tw) = #view::__macro_support::text_with_witness(#val);
+                let __nv_el = #applied;
+                #view::__macro_support::tag_static(__nv_el, __nv_tw)
+            }
+        });
+    }
+
     let init_expr = if lowered_pos.is_empty() {
         quote! { #view::Text("") }
     } else {
@@ -340,12 +400,20 @@ fn lower_leaf_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenS
     }
     let view = &flat.view_root;
     let (pos_args, named_args) = split_args(el.args.as_deref(), flat)?;
+    let is_static = pos_args.is_empty() && named_args.iter().all(is_static_named_arg);
     let init_expr = if pos_args.is_empty() {
         quote! { #view::LeafNode::new() }
     } else {
         quote! { #view::LeafNode::new(#(#pos_args),*) }
     };
-    apply_named_args(init_expr, named_args)
+    let applied = apply_named_args(init_expr, named_args)?;
+    if is_static {
+        Ok(quote! {
+            #view::__macro_support::tag_static(#applied, #view::__macro_support::StaticTrue)
+        })
+    } else {
+        Ok(applied)
+    }
 }
 
 fn lower_node_element(
@@ -397,139 +465,76 @@ fn lower_node_element(
                 __nv_el
             }
         })
+    } else if pos_args.is_empty() && named_args.iter().all(is_static_named_arg) {
+        let prop_chain = named_args.into_iter().map(|a| {
+            let m = a.method;
+            let v = a.value;
+            quote! { .#m(#v) }
+        });
+        if children.is_empty() {
+            Ok(quote! {
+                #view::__macro_support::tag_static(
+                    #init_expr #(#prop_chain)*,
+                    #view::__macro_support::StaticTrue,
+                )
+            })
+        } else {
+            let children_view = template::lower_children_direct(children, flat, hoist)?;
+            Ok(quote! {
+                {
+                    let __nv_node = #init_expr #(#prop_chain)*;
+                    let __nv_children = #children_view;
+                    let __nv_w = #view::__macro_support::view_witness(&__nv_children);
+                    #view::__macro_support::tag_static(
+                        #view::ViewFn::new(
+                            move |__nv_cx: &mut #view::MountCx<'_>,
+                                  __nv_target: &mut #view::ChildTarget<'_>| {
+                                #view::__macro_support::mount_node_with_children(
+                                    __nv_cx,
+                                    __nv_target,
+                                    __nv_node,
+                                    move |__nv_cx, __nv_target| {
+                                        #view::View::mount(__nv_children, __nv_cx, __nv_target);
+                                    },
+                                );
+                            },
+                        ),
+                        __nv_w,
+                    )
+                }
+            })
+        }
     } else {
         let prop_chain = named_args.into_iter().map(|a| {
             let m = a.method;
             let v = a.value;
             quote! { .#m(#v) }
         });
-        let mut child_chain = Vec::with_capacity(children.len());
-        for child in children {
-            let child_expr = lower_node(child, flat, hoist.as_deref_mut())?;
-            child_chain.push(quote! { .child(#child_expr) });
-        }
-        Ok(quote! { #init_expr #(#prop_chain)* #(#child_chain)* })
-    }
-}
-
-struct LoweredNamedArg {
-    attrs: Vec<TokenStream>,
-    method: Ident,
-    value: TokenStream,
-}
-
-fn split_args(
-    args: Option<&[ViewArg]>,
-    flat: &FlatTokens,
-) -> syn::Result<(Vec<TokenStream>, Vec<LoweredNamedArg>)> {
-    let mut pos = Vec::new();
-    let mut named = Vec::new();
-    let Some(args) = args else {
-        return Ok((pos, named));
-    };
-    for arg in args {
-        match arg {
-            ViewArg::Positional { attrs, value } => {
-                let attr_ts = flat.attr_tokens(attrs);
-                let val_ts = flat.expr_tokens(value);
-                pos.push(quote! { #(#attr_ts)* #val_ts });
-            }
-            ViewArg::Named {
-                attrs,
-                name,
-                name_span,
-                value,
-            } => {
-                let attr_ts = flat.attr_tokens(attrs);
-                let method = make_ident(name, flat.first_span(*name_span));
-                let val_ts = lower_named_arg_value(name, flat.expr_tokens(value), &flat.view_root)?;
-                named.push(LoweredNamedArg {
-                    attrs: attr_ts,
-                    method,
-                    value: val_ts,
-                });
-            }
+        if children.is_empty() {
+            Ok(quote! { #init_expr #(#prop_chain)* })
+        } else {
+            let children_view = template::lower_children_direct(children, flat, hoist)?;
+            Ok(quote! {
+                {
+                    let __nv_node = #init_expr #(#prop_chain)*;
+                    let __nv_children = #children_view;
+                    #view::ViewFn::new(
+                        move |__nv_cx: &mut #view::MountCx<'_>,
+                              __nv_target: &mut #view::ChildTarget<'_>| {
+                            #view::__macro_support::mount_node_with_children(
+                                __nv_cx,
+                                __nv_target,
+                                __nv_node,
+                                move |__nv_cx, __nv_target| {
+                                    #view::View::mount(__nv_children, __nv_cx, __nv_target);
+                                },
+                            );
+                        },
+                    )
+                }
+            })
         }
     }
-    Ok((pos, named))
-}
-
-/// Compiles string-literal `class: "..."` named args into `#view::__macro_support::style::tw!(...)`
-/// while rejecting `{expr}` string interpolation and forwarding dynamic `class: expr` arguments
-/// untouched.
-fn lower_named_arg_value(
-    name: &str,
-    val_ts: TokenStream,
-    view: &TokenStream,
-) -> syn::Result<TokenStream> {
-    if name == "class"
-        && let Ok(lit) = syn::parse2::<syn::LitStr>(val_ts.clone())
-    {
-        return match nativeview_view_syntax::analyze_unescaped_template(&lit.value()) {
-            Ok(nativeview_view_syntax::StringAnalysis::Static(_)) => {
-                Ok(quote! { #view::__macro_support::style::tw!(#lit) })
-            }
-            Ok(nativeview_view_syntax::StringAnalysis::Dynamic(_)) => Err(syn::Error::new(
-                lit.span(),
-                "`class: \"...\"` string literals are compiled at build time and do not support `{expr}` interpolation; compose dynamic styles with a tuple instead, e.g. `class: (tw!(\"p-4\"), dynamic)`",
-            )),
-            Err(_) => Err(syn::Error::new(
-                lit.span(),
-                "`class: \"...\"` string literals are compiled at build time and cannot contain `{` or `}` interpolation braces; compose dynamic styles with a tuple instead, e.g. `class: (tw!(\"p-4\"), dynamic)`",
-            )),
-        };
-    }
-    Ok(val_ts)
-}
-
-fn apply_named_args(
-    init_expr: TokenStream,
-    named_args: Vec<LoweredNamedArg>,
-) -> syn::Result<TokenStream> {
-    if named_args.is_empty() {
-        return Ok(init_expr);
-    }
-    if named_args.iter().any(|a| !a.attrs.is_empty()) {
-        let stmts = named_args.into_iter().map(|a| {
-            let attrs = a.attrs;
-            let m = a.method;
-            let v = a.value;
-            quote! {
-                #(#attrs)*
-                { __nv_el = __nv_el.#m(#v); }
-            }
-        });
-        Ok(quote! {
-            {
-                #[allow(unused_mut)]
-                let mut __nv_el = #init_expr;
-                #(#stmts)*
-                __nv_el
-            }
-        })
-    } else {
-        let chain = named_args.into_iter().map(|a| {
-            let m = a.method;
-            let v = a.value;
-            quote! { .#m(#v) }
-        });
-        Ok(quote! { #init_expr #(#chain)* })
-    }
-}
-
-fn build_element_path(el: &ElementNode, flat: &FlatTokens) -> TokenStream {
-    let span = flat.first_span(el.tag_span);
-    let leading = el.leading_colon.then(|| quote! { :: });
-    let segments: Vec<Ident> = el
-        .path_segments
-        .iter()
-        .map(|seg| make_ident(seg, span))
-        .collect();
-    let generics = el.generics.as_ref().map(|g| {
-        let g_ts = flat.expr_tokens(g);
-        quote! { :: #g_ts }
-    });
-    quote! { #leading #(#segments)::* #generics }
 }
 
 #[cfg(test)]

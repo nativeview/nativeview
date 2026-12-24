@@ -15,26 +15,21 @@ void GtkParticlesPaintComponent::prepare_batch(
   state_.prepare_batch(scene, table, dirty_owners, detached_owners, invalidator, full);
 }
 
-bool GtkParticlesPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t node_id,
-                                       const NvLayoutRect& content_rect) {
-  const float w = content_rect.width;
-  const float h = content_rect.height;
-  if (ctx.snapshot == nullptr || w <= 0.0f || h <= 0.0f) return false;
-  auto* entry = state_.step_for_paint(node_id, w, h);
-  if (entry == nullptr || entry->pool.active_count() == 0u) return false;
+bool paint_particles_cairo(cairo_t* cr, const particles_cxx::ParticlePool& pool,
+                           const particles_cxx::ParticleConfig& config, float x, float y, float w,
+                           float h) noexcept {
+  if (cr == nullptr || w <= 0.0f || h <= 0.0f || pool.active_count() == 0u) return false;
 
-  const graphene_rect_t bounds = GRAPHENE_RECT_INIT(content_rect.x, content_rect.y, w, h);
-  cairo_t* cr = gtk_snapshot_append_cairo(ctx.snapshot, &bounds);
-  if (cr == nullptr) return false;
-
-  cairo_translate(cr, content_rect.x, content_rect.y);
-  if (entry->config.clip_to_bounds()) {
+  cairo_save(cr);
+  cairo_new_path(cr);
+  cairo_translate(cr, x, y);
+  if (config.clip_to_bounds()) {
     cairo_rectangle(cr, 0.0, 0.0, w, h);
     cairo_clip(cr);
   }
 
-  const size_t n = entry->pool.active_count();
-  const particles_cxx::Particle* pts = entry->pool.data();
+  const size_t n = pool.active_count();
+  const particles_cxx::Particle* pts = pool.data();
   for (size_t i = 0; i < n; ++i) {
     const auto& p = pts[i];
     const double alpha = static_cast<double>(p.alpha()) * (static_cast<double>(p.color.a()) / 255.0);
@@ -87,8 +82,18 @@ bool GtkParticlesPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t n
     cairo_restore(cr);
   }
 
-  cairo_destroy(cr);
+  cairo_restore(cr);
   return true;
+}
+
+bool GtkParticlesPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t node_id,
+                                       const NvLayoutRect& content_rect) {
+  const float w = content_rect.width;
+  const float h = content_rect.height;
+  if (ctx.cr == nullptr || w <= 0.0f || h <= 0.0f) return false;
+  auto* entry = state_.step_for_paint(node_id, w, h);
+  if (entry == nullptr) return false;
+  return paint_particles_cairo(ctx.cr, entry->pool, entry->config, content_rect.x, content_rect.y, w, h);
 }
 
 std::unique_ptr<nv::gtk::GtkPaintComponent> make_particles_paint_component() {

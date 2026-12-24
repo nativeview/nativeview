@@ -2,6 +2,7 @@
 // becomes its layer's `transform`, expressed around the layer's anchor point, while the view's
 // frame stays its untransformed layout box.
 #import <nv/apple/support.h>
+#import "LayerStyle.h"
 
 #include <nv/host/transform.hpp>
 
@@ -225,6 +226,7 @@ void set_view_transform(NvPlatformView *view, const nv::host::Transform2D &trans
 }
 
 void sync_sublayer_transform_on_attach(NvPlatformView *view) {
+  sync_blend_mode_superview(view);
   CALayer *sub_layer = view != nil ? view.layer : nil;
   if (sub_layer == nil || objc_getAssociatedObject(sub_layer, &kPreserve3dFlagKey) == nil) return;
   NSValue *own_val = objc_getAssociatedObject(sub_layer, &kOwnMat3dKey);

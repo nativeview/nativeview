@@ -169,6 +169,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
     let mac_plan = ResolvedBuildPlan {
         target: BuildTarget::Macos,
         shell: resolve_companion_shell(BuildTarget::Macos, None, &manifest).unwrap(),
+        web_engine: nativeview_cli::manifest::WebEngine::Wasm,
         out_dir: PathBuf::from("/tmp/nv-companion-out/macos"),
         release: true,
         profile: BuildProfile::Release,
@@ -223,6 +224,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
     let ios_plan = ResolvedBuildPlan {
         target: BuildTarget::Ios,
         shell: None,
+        web_engine: nativeview_cli::manifest::WebEngine::Wasm,
         out_dir: PathBuf::from("/tmp/nv-companion-out/ios"),
         release: true,
         profile: BuildProfile::Release,
@@ -302,6 +304,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
     let android_plan = ResolvedBuildPlan {
         target: BuildTarget::Android,
         shell: Some(HostShell::Compose),
+        web_engine: nativeview_cli::manifest::WebEngine::Wasm,
         out_dir: PathBuf::from("/tmp/nv-companion-out/android"),
         release: true,
         profile: BuildProfile::Release,
@@ -361,6 +364,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
     let win_plan = ResolvedBuildPlan {
         target: BuildTarget::Windows,
         shell: Some(HostShell::Windows),
+        web_engine: nativeview_cli::manifest::WebEngine::Wasm,
         out_dir: PathBuf::from("/tmp/nv-companion-out/windows"),
         release: true,
         profile: BuildProfile::Release,
@@ -432,6 +436,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
     let linux_plan = ResolvedBuildPlan {
         target: BuildTarget::Linux,
         shell: Some(HostShell::Gtk),
+        web_engine: nativeview_cli::manifest::WebEngine::Wasm,
         out_dir: PathBuf::from("/tmp/nv-companion-out/linux"),
         release: true,
         profile: BuildProfile::Release,

@@ -8,7 +8,8 @@ use nativeview_abi::ColorRgba;
 use nativeview_store::Rgba;
 #[cfg(feature = "overlays")]
 use nativeview_tables::tables::{
-    Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, DEFAULT_OVERLAY_BACKDROP,
+    Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
+    DEFAULT_OVERLAY_BACKDROP,
 };
 #[cfg(any(feature = "overlays", feature = "web-html"))]
 use nativeview_view::{table_effect, ModifierList, Prop};
@@ -38,6 +39,7 @@ pub(crate) struct OverlaySpec {
     pub offset_px: f32,
     pub viewport_padding_px: f32,
     pub options: OverlayFlags,
+    pub presentation: OverlayPresentation,
     pub backdrop_color: Rgba,
 }
 
@@ -63,8 +65,15 @@ impl OverlaySpec {
             offset_px: 0.0,
             viewport_padding_px: 8.0,
             options,
+            presentation: OverlayPresentation::Inline,
             backdrop_color: Rgba::from(scrim),
         }
+    }
+
+    /// Sets the surface presentation mode (`Inline` top-layer vs `Native` OS popover/sheet).
+    pub(crate) fn with_presentation(mut self, presentation: OverlayPresentation) -> Self {
+        self.presentation = presentation;
+        self
     }
 
     /// Sets the explicit return-focus target (`Overlay::return_focus_id`) honored by shared
@@ -75,7 +84,6 @@ impl OverlaySpec {
     }
 
     /// Manual (`popover="manual"`) top-layer region: no light dismiss, never a close-request target.
-    #[cfg(test)]
     pub(crate) fn manual_popover(open: bool) -> Self {
         let mut options = OverlayFlags::MANUAL;
         if open {
@@ -89,6 +97,7 @@ impl OverlaySpec {
             offset_px: 0.0,
             viewport_padding_px: 8.0,
             options,
+            presentation: OverlayPresentation::Inline,
             backdrop_color: DEFAULT_OVERLAY_BACKDROP,
         }
     }
@@ -125,6 +134,7 @@ impl OverlaySpec {
             offset_px: opts.offset,
             viewport_padding_px: opts.viewport_padding,
             options,
+            presentation: OverlayPresentation::Inline,
             backdrop_color: DEFAULT_OVERLAY_BACKDROP,
         }
     }
@@ -168,7 +178,7 @@ impl OverlaySpec {
         }
     }
 
-    fn apply(&self, tx: &mut nativeview_store::Transaction<'_>, node: nativeview_store::NodeId) {
+    pub(crate) fn apply(&self, tx: &mut nativeview_store::Transaction<'_>, node: nativeview_store::NodeId) {
         tx.edit::<Overlay>(node)
             .layer(self.layer)
             .anchor_id(&self.anchor_id)
@@ -177,6 +187,7 @@ impl OverlaySpec {
             .offset_px(self.offset_px)
             .viewport_padding_px(self.viewport_padding_px)
             .options(self.options)
+            .presentation(self.presentation)
             .backdrop_color(self.backdrop_color);
     }
 }
@@ -365,6 +376,9 @@ pub(crate) fn html_dialog_mod(
                     .element(Some(SemanticElement::Dialog))
                     .open(*open)
                     .closed_by(Some(overlay.html_closed_by()));
+                if *open {
+                    tx.mark_table_paint_dirty::<HtmlSemantics>(node);
+                }
             }
             #[cfg(not(feature = "web-html"))]
             let _ = (open, data_pairs);

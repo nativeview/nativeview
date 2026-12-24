@@ -4,8 +4,8 @@ import Foundation
 import NativeViewHost
 import NativeViewHostAbi
 import NativeViewSvgApple
-import NativeViewSvgSwiftUI
-import NativeViewSwiftUI
+import NativeViewSvgWatchOS
+import NativeViewWatchOS
 @testable import ShowcaseKit
 import SwiftUI
 import XCTest

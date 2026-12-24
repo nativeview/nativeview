@@ -376,6 +376,7 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
                 radius: f32::NAN,
                 width: 2.0,
                 color: ColorRgba::WHITE,
+                border_style: nativeview_tables::tables::BorderStyle::Solid,
             },
             PaintOp::DrawText {
                 rect: all_nan_rect,
@@ -419,6 +420,7 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
                 radius: f32::NAN,
                 width: f32::INFINITY,
                 color: ColorRgba::WHITE,
+                border_style: nativeview_tables::tables::BorderStyle::Solid,
             },
             PaintOp::FillRoundedRectGradient {
                 rect: nan_rect,
@@ -565,31 +567,18 @@ fn plugin_cache_honors_watches_slot_children_invalidation_and_time_varying_bypas
     }
 
     impl SkiaTableSystem for ReactivePluginSystem {
-        fn slot(&self) -> TableSlot {
-            ParityPlugin::slot()
-        }
-
+        fn slot(&self) -> TableSlot { ParityPlugin::slot() }
         fn watched_slots(&self) -> nativeview_store::TableSet {
             nativeview_store::TableSet(Typography::slot().bit())
         }
-
-        fn invalidates_on_children(&self) -> bool {
-            true
-        }
-
-        fn may_be_time_varying(&self) -> bool {
-            true
-        }
-
+        fn invalidates_on_children(&self) -> bool { true }
+        fn may_be_time_varying(&self) -> bool { true }
         fn is_time_varying(&self, _store: &NodeStore, _node: NodeId) -> bool {
             self.time_varying.load(Ordering::Relaxed)
         }
-
         fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
             self.calls.fetch_add(1, Ordering::Relaxed);
-            let color = store
-                .try_row::<Typography>(node)
-                .map_or(ColorRgba::WHITE, |t| ColorRgba::from(t.color()));
+            let color = store.try_row::<Typography>(node).map_or(ColorRgba::WHITE, |t| ColorRgba::from(t.color()));
             fill_test_rect(target, (0.0, 0.0, target.width(), target.height()), color);
             true
         }
@@ -601,31 +590,19 @@ fn plugin_cache_honors_watches_slot_children_invalidation_and_time_varying_bypas
     let mut changes = ChangeSet::default();
     let (node, child) = {
         let mut tx = store.tx();
-        let n = tx.create();
-        let c = tx.create();
+        let (n, c) = (tx.create(), tx.create());
         tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Layout>(n)
-            .width(Length::points(32.0))
-            .height(Length::points(32.0));
+        tx.edit::<Layout>(n).width(Length::points(32.0)).height(Length::points(32.0));
         tx.edit::<ParityPlugin>(n).color_rgba(0xFF00_00FF);
         tx.edit::<Typography>(n).color(Rgba::rgb(255, 0, 0));
         tx.commit_into(&mut changes);
         (n, c)
     };
-
     let mut backend = SkiaBackend::new();
     backend.register_table_system(ReactivePluginSystem {
-        calls: Arc::clone(&calls),
-        time_varying: Arc::clone(&time_varying),
+        calls: Arc::clone(&calls), time_varying: Arc::clone(&time_varying),
     });
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 64.0,
-            height: 64.0,
-            scale_factor: 1.0,
-        },
-    );
+    backend.set_viewport(SurfaceId::ROOT, Viewport { width: 64.0, height: 64.0, scale_factor: 1.0 });
     backend.commit(&store, &changes).unwrap();
 
     let mut surface = CpuSkiaSurface::new(64, 64).unwrap();

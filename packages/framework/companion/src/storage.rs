@@ -66,7 +66,7 @@ pub struct RecentPairEntry {
     pub quic_port: u16,
     /// WSS TCP port (0 if unspecified).
     pub wss_port: u16,
-    /// Display label (e.g. `192.168.1.42:8091`).
+    /// Display label (e.g. `192.0.2.42:8091`).
     pub label: String,
     /// Wall-clock milliseconds (Unix epoch) when last connected.
     pub last_connected_ms: u64,

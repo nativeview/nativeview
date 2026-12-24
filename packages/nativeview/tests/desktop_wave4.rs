@@ -3,7 +3,7 @@
 //! End-to-end headless desktop render verification for Wave 4:
 //! - `nativeview::desktop::render_headless_screenshot` registers `TextInputSkiaSystem` via
 //!   `StandardSkiaDesktopBridge`, so `Input` value & placeholder paint on frame 1.
-//! - `DesktopPreviewOptions::initial_color_scheme` drives `ThemeProvider(config: ThemeConfig::new(AppBrand::Editorial))`
+//! - `DesktopPreviewOptions::initial_color_scheme` drives `ThemeProvider(config: ThemeConfig::new(Skin::Editorial))`
 //!   deterministically into Warm Alabaster (`Light`) and Archival Obsidian (`Dark`).
 
 use nativeview::abi::ColorScheme;
@@ -15,7 +15,7 @@ use nativeview::view::{component, view, View};
 #[component]
 fn EditorialFormApp() -> impl View {
     view! {
-        ThemeProvider(config: ThemeConfig::new(AppBrand::Editorial)) {
+        ThemeProvider(config: ThemeConfig::new(Skin::Editorial)) {
             Node(
                 style: move || {
                     let t = use_theme();

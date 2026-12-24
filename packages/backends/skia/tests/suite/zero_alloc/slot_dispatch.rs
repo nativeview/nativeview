@@ -200,7 +200,7 @@ fn skia_ten_plugins_warm_commit_and_paint_zero_allocs_and_before_borders_order()
         batch_detached: Arc::clone(&batch_detached),
         paint_calls: Arc::clone(&batch_paints),
     });
-    assert_eq!(backend.table_registry().len(), 10);
+    assert_eq!(backend.table_registry().retained().len(), 10);
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -494,10 +494,10 @@ fn skia_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
     use nativeview_backend_skia::SkiaTableRegistry;
 
     let mut reg = SkiaTableRegistry::new();
-    assert!(reg.get(TableSlot::NONE).is_none());
-    assert_eq!(reg.watchers_of(TableSlot::NONE), 0);
-    assert!(reg.get(TableSlot(128)).is_none());
-    assert_eq!(reg.watchers_of(TableSlot(128)), 0);
+    assert!(reg.retained().get(TableSlot::NONE).is_none());
+    assert_eq!(reg.retained().watchers_of(TableSlot::NONE), 0);
+    assert!(reg.retained().get(TableSlot(128)).is_none());
+    assert_eq!(reg.retained().watchers_of(TableSlot(128)), 0);
 
     struct BroadSys(Arc<AtomicU32>);
     impl SkiaTableSystem for BroadSys {
@@ -523,29 +523,29 @@ fn skia_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
     let narrow_removals = Arc::new(AtomicU32::new(0));
     let bit = Plug0::slot().bit();
     reg.register(BroadSys(Arc::clone(&broad_removals)));
-    assert_eq!(reg.before_borders_mask() & bit, bit);
+    assert_eq!(reg.retained().before_borders_mask() & bit, bit);
     assert_eq!(reg.external_texture_mask() & bit, bit);
-    assert_eq!(reg.invalidates_on_children_mask() & bit, bit);
+    assert_eq!(reg.retained().invalidates_on_children_mask() & bit, bit);
     assert_eq!(reg.may_be_time_varying_mask() & bit, bit);
-    assert_eq!(reg.remove_node_mask() & bit, bit);
-    assert_eq!(reg.watchers_of(Typography::slot()) & bit, bit);
+    assert_eq!(reg.retained().remove_node_mask() & bit, bit);
+    assert_eq!(reg.retained().watchers_of(Typography::slot()) & bit, bit);
     reg.remove_node(NodeId::new(1, 0));
     assert_eq!(broad_removals.load(Ordering::Relaxed), 1);
 
     // Replace same slot with narrower caps -> every stale bit and watcher clears, stateless remove skips.
     reg.register(NarrowSys(Arc::clone(&narrow_removals)));
-    assert_eq!(reg.len(), 1);
-    assert_eq!(reg.before_borders_mask() & bit, 0);
-    assert_eq!(reg.foreground_mask() & bit, bit);
+    assert_eq!(reg.retained().len(), 1);
+    assert_eq!(reg.retained().before_borders_mask() & bit, 0);
+    assert_eq!(reg.retained().foreground_mask() & bit, bit);
     assert_eq!(reg.external_texture_mask() & bit, 0);
-    assert_eq!(reg.invalidates_on_children_mask() & bit, 0);
+    assert_eq!(reg.retained().invalidates_on_children_mask() & bit, 0);
     assert_eq!(reg.may_be_time_varying_mask() & bit, 0);
-    assert_eq!(reg.remove_node_mask() & bit, 0);
-    assert_eq!(reg.watchers_of(Typography::slot()) & bit, 0);
+    assert_eq!(reg.retained().remove_node_mask() & bit, 0);
+    assert_eq!(reg.retained().watchers_of(Typography::slot()) & bit, 0);
     reg.remove_node(NodeId::new(2, 0));
     assert_eq!(narrow_removals.load(Ordering::Relaxed), 0, "stateless plugin must be skipped on remove_node");
-    assert!(reg.get(TableSlot::NONE).is_none());
-    assert_eq!(reg.watchers_of(TableSlot::NONE), 0);
+    assert!(reg.retained().get(TableSlot::NONE).is_none());
+    assert_eq!(reg.retained().watchers_of(TableSlot::NONE), 0);
 }
 
 #[test]

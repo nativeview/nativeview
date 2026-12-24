@@ -22,7 +22,8 @@ nativeview_abi_macros::abi_consts! {
     #[nativeview_abi(hex)]
     pub const NV_INPUT_DISPOSITION_MASK: u32 = 0xFF;
     /// A raw pointer sample of the batch reached an NV node (hit or capture target): the host
-    /// must not hand the gesture to its own toolkit.
+    /// must not hand the gesture to its own toolkit. For a scrub sample (`NV_EVENT_FLAG_SCRUB`):
+    /// its target is highlighted, or on release activated.
     #[nativeview_abi(hex)]
     pub const NV_POINTER_OUTCOME_TARGETED: u32 = 1 << 8;
     /// A raw pointer of the batch is captured by an NV node (implicit touch / pen or explicit).
@@ -47,6 +48,12 @@ nativeview_abi_macros::abi_consts! {
     /// A primary `PointerUp` synthesized an `InteractionEvent::Press` onto the press target.
     #[nativeview_abi(hex)]
     pub const NV_POINTER_OUTCOME_PRESSED: u32 = 1 << 14;
+    /// A scrub sample entered a target: the host performs its OS selection haptic.
+    #[nativeview_abi(hex)]
+    pub const NV_POINTER_OUTCOME_HAPTIC_SELECTION: u32 = 1 << 15;
+    /// A scrub release activated a target: the host performs its OS light impact haptic.
+    #[nativeview_abi(hex)]
+    pub const NV_POINTER_OUTCOME_HAPTIC_IMPACT: u32 = 1 << 16;
 }
 
 crate::define_bitflags! {
@@ -68,6 +75,10 @@ crate::define_bitflags! {
         const CONSUMED = NV_POINTER_OUTCOME_CONSUMED;
         /// Primary `PointerUp` synthesized an `InteractionEvent::Press` ([`NV_POINTER_OUTCOME_PRESSED`]).
         const PRESSED = NV_POINTER_OUTCOME_PRESSED;
+        /// A scrub entered a target ([`NV_POINTER_OUTCOME_HAPTIC_SELECTION`]).
+        const HAPTIC_SELECTION = NV_POINTER_OUTCOME_HAPTIC_SELECTION;
+        /// A scrub release activated a target ([`NV_POINTER_OUTCOME_HAPTIC_IMPACT`]).
+        const HAPTIC_IMPACT = NV_POINTER_OUTCOME_HAPTIC_IMPACT;
     }
 }
 

@@ -2,9 +2,11 @@
 
 mod anchor;
 mod class;
+mod data;
 mod fast_lanes;
 mod fast_ops;
 mod list;
+pub(crate) mod template;
 
 use core::mem::ManuallyDrop;
 use core::ptr::NonNull;
@@ -25,6 +27,7 @@ use crate::view::{AnyView, View};
 
 #[doc(hidden)]
 pub use self::fast_ops::FastOp;
+pub use self::data::NodeDataExt;
 pub use self::list::{ListItem, ListMarker, OrderedList, UnorderedList};
 use self::fast_ops::{flush_reactive_fast_batch, ElementOp, ReactiveFastBatch};
 
@@ -328,7 +331,7 @@ impl ElementCore {
 #[derive(Default)]
 pub struct Node {
     pub(crate) core: ElementCore,
-    children: SmallVec<[AnyView; 4]>,
+    pub(crate) children: SmallVec<[AnyView; 4]>,
 }
 
 impl Node {

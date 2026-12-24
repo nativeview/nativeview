@@ -1,6 +1,8 @@
 package io.github.nativeview.host;
 
 import io.github.nativeview.host.generated.NvAbi;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /** Unit tests for WireCodec security caps (16 MiB, depth 64, patchU32) and Phase 5 batch helpers. */
@@ -127,5 +129,134 @@ final class DirectBatchTest {
         }
         c.that(BatchRuntime.isBatchProtocolStatus(WireCodec.ModStatus.CODEC.code), "protocol status true");
         c.that(!BatchRuntime.isBatchProtocolStatus(WireCodec.ModStatus.NOT_FOUND.code), "protocol status false");
+
+        // 6. Strings as bytes: Writer.putBytes / rawBytes / encodeOptRawBytes / DirectArgs
+        final String ascii = "account:alice";
+        final String utf8Emoji = "hello 🌍 café 日本語";
+        final String embeddedNul = "a\u0000b";
+        final String[] samples = new String[] { "", ascii, utf8Emoji, embeddedNul };
+
+        final WireCodec.Writer sw = new WireCodec.Writer(256);
+        for (String s : samples) {
+            sw.putBytes(s);
+        }
+        final byte[] rawArr = new byte[] { 1, 2, 3, 4 };
+        sw.putBytes(rawArr);
+        final WireCodec.Reader sr = new WireCodec.Reader(sw.toByteArray());
+        for (String s : samples) {
+            final byte[] expected = s.getBytes(StandardCharsets.UTF_8);
+            c.that(Arrays.equals(sr.readBytes(), expected), "putBytes(String) matches UTF-8 for: " + s.length());
+        }
+        c.that(Arrays.equals(sr.readBytes(), rawArr), "putBytes(byte[]) round-trip");
+        sr.requireEnd();
+
+        c.that(WireCodec.rawBytes(rawArr) == rawArr, "rawBytes(byte[]) zero-copy identity");
+        for (String s : samples) {
+            c.that(Arrays.equals(WireCodec.rawBytes(s), s.getBytes(StandardCharsets.UTF_8)), "rawBytes(CharSequence)");
+            final byte[] opt = WireCodec.encodeOptRawBytes(s);
+            final byte[] expected = s.getBytes(StandardCharsets.UTF_8);
+            c.eq(opt.length, 1 + expected.length, "encodeOptRawBytes(String) len");
+            c.eq(opt[0], (byte) 1, "encodeOptRawBytes(String) tag");
+            c.that(Arrays.equals(Arrays.copyOfRange(opt, 1, opt.length), expected), "encodeOptRawBytes payload");
+        }
+        c.that(Arrays.equals(WireCodec.encodeOptRawBytes((String) null), new byte[] { 0 }), "encodeOptRawBytes(null)");
+
+        // A lone surrogate is rejected, never folded into U+FFFD or '?': two keys must not collide.
+        for (String bad : new String[] { "\uD800", "x\uDC00", "\uDC00\uD800" }) {
+            c.throwsA(BinCodecException.class, () -> new WireCodec.Writer(16).putBytes(bad), "putBytes lone surrogate");
+            c.throwsA(BinCodecException.class, () -> WireCodec.rawBytes(bad), "rawBytes lone surrogate");
+            c.throwsA(BinCodecException.class, () -> DirectArgs.current().stage(bad), "stage lone surrogate");
+        }
+        DirectArgs.current().release(0);
+
+        final DirectArgs args = DirectArgs.current();
+        final int outer = args.mark();
+        final String big = "é".repeat(DirectScratch.MAX_RETAINED_BYTES); // over the retained cap
+        for (String s : new String[] { "", ascii, utf8Emoji, embeddedNul, big }) {
+            final byte[] expected = s.getBytes(StandardCharsets.UTF_8);
+            final ByteBuffer fromStr = args.stage(s);
+            final ByteBuffer fromBytes = args.stage(expected);
+            c.that(fromStr.isDirect() && fromStr.position() == 0, "stage(String) is a direct buffer at 0");
+            c.eq(fromStr.limit(), expected.length, "stage(String) limit");
+            c.that(Arrays.equals(WireCodec.copyRemaining(fromStr), expected), "stage(String) content");
+            c.that(Arrays.equals(WireCodec.copyRemaining(fromBytes), expected), "stage(byte[]) content");
+            args.release(outer);
+        }
+        // Every length and width, through both the roomy one-pass path and the measured growth path,
+        // for String and for any other CharSequence.
+        for (String unit : new String[] { "a", "é", "世", "🚀", "a世🚀é" }) {
+            for (int n : new int[] { 1, 7, 16, 33, 200, 5000 }) {
+                final String text = unit.repeat(n);
+                final byte[] expected = text.getBytes(StandardCharsets.UTF_8);
+                final WireCodec.Writer grow = new WireCodec.Writer(16);
+                for (CharSequence s : new CharSequence[] { text, text, new StringBuilder(text) }) {
+                    grow.clear();
+                    grow.putU32(0xDECAFBAD);
+                    grow.putStr(s);
+                    grow.putU8(7);
+                    final WireCodec.Reader back = new WireCodec.Reader(grow.toByteArray());
+                    c.eq(back.readU32(), 0xDECAFBAD, "putStr leaves earlier bytes");
+                    c.that(Arrays.equals(back.readBytes(), expected), "putStr content");
+                    c.eq(back.readU8(), 7, "putStr leaves the end in place");
+                    c.that(Arrays.equals(WireCodec.copyRemaining(args.stage(s)), expected), "stage content");
+                    args.release(outer);
+                }
+            }
+        }
+        // A nested call (synchronous callback) stages above the outer call's borrowed bytes.
+        final ByteBuffer outerKey = args.stage("outer-key");
+        for (int depth = 0; depth < 12; depth++) args.stage("nested-" + depth);
+        c.that(Arrays.equals(WireCodec.copyRemaining(outerKey), "outer-key".getBytes(StandardCharsets.UTF_8)),
+                "nested stages leave the outer argument intact");
+        args.release(outer);
+        c.that(args.stage("reused") == outerKey, "release makes the first buffer reusable");
+        args.release(outer);
+
+        // Zero-allocation steady-state guard on JVM (0 bytes allocated in both Writer and DirectArgs).
+        if (Alloc.supported()) {
+            final WireCodec.Writer reuse = new WireCodec.Writer(512);
+            final byte[] asciiBytes = ascii.getBytes(StandardCharsets.UTF_8);
+            // Warm up JIT + scratch buffers
+            for (int i = 0; i < 2000; i++) {
+                reuse.clear();
+                reuse.putBytes(asciiBytes);
+                reuse.putBytes(ascii);
+                reuse.putBytes(utf8Emoji);
+                args.stage(asciiBytes);
+                args.stage(ascii);
+                args.stage(utf8Emoji);
+                args.release(outer);
+            }
+            final long writerBytesAlloc = Alloc.bytes(() -> {
+                for (int i = 0; i < 512; i++) {
+                    reuse.clear();
+                    reuse.putBytes(asciiBytes);
+                }
+            });
+            final long writerStrAlloc = Alloc.bytes(() -> {
+                for (int i = 0; i < 512; i++) {
+                    reuse.clear();
+                    reuse.putBytes(ascii);
+                    reuse.putBytes(utf8Emoji);
+                }
+            });
+            final long scratchBytesAlloc = Alloc.bytes(() -> {
+                for (int i = 0; i < 512; i++) {
+                    args.stage(asciiBytes);
+                    args.release(outer);
+                }
+            });
+            final long scratchStrAlloc = Alloc.bytes(() -> {
+                for (int i = 0; i < 512; i++) {
+                    args.stage(ascii);
+                    args.stage(utf8Emoji);
+                    args.release(outer);
+                }
+            });
+            c.eq(writerBytesAlloc, 0L, "WireCodec.Writer.putBytes(byte[]) steady-state 0 alloc");
+            c.eq(writerStrAlloc, 0L, "WireCodec.Writer.putBytes(String) steady-state 0 alloc");
+            c.eq(scratchBytesAlloc, 0L, "DirectArgs.stage(byte[]) steady-state 0 alloc");
+            c.eq(scratchStrAlloc, 0L, "DirectArgs.stage(String) steady-state 0 alloc");
+        }
     }
 }

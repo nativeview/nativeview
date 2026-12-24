@@ -1,5 +1,5 @@
-//! Curated [`StylePreset`] design-system presets, compile-time multi-part `recipe!` definitions
-//! for core controls, and swappable [`RecipeTheme`] subtree context.
+//! Compile-time multi-part `recipe!` definitions for core controls and swappable [`RecipeTheme`]
+//! subtree context tuned by [`crate::Skin`] and [`crate::PlatformLook`].
 
 mod base_resolve;
 mod controls;
@@ -58,12 +58,13 @@ pub use overlays::{
     DropdownMenuSlots, HoverCardRecipe, HoverCardRecipeProps, HoverCardRecipeResolved,
     HoverCardRecipeSlots, HoverCardSlots, PopoverRecipe, PopoverRecipeProps, PopoverRecipeResolved,
     PopoverRecipeSlots, PopoverSlots, SelectRecipe, SelectRecipeProps, SelectRecipeResolved,
-    SelectRecipeSlots, SelectSlots, SheetRecipe, SheetRecipeProps, SheetRecipeResolved,
-    SheetRecipeSlots, SheetSlots, ToastRecipe, ToastRecipeProps, ToastRecipeResolved,
+    SelectRecipeSlots, SelectSlots, SheetDockRecipe, SheetDockRecipeProps,
+    SheetDockRecipeResolved, SheetDockRecipeSlots, SheetDockSlots, SheetRecipe, SheetRecipeProps,
+    SheetRecipeResolved, SheetRecipeSlots, SheetSlots, ToastRecipe, ToastRecipeProps,
+    ToastRecipeResolved,
     ToastRecipeSlots, ToastSlots, TooltipRecipe, TooltipRecipeProps, TooltipRecipeResolved,
     TooltipRecipeSlots, TooltipSlots,
 };
-pub use crate::theme::style_presets::StylePreset;
 pub use theme::{RecipeResolver, RecipeTheme};
 
 /// Installs a `LocalSignal<T>` in the current reactive scope and keeps it synced when `prop` is

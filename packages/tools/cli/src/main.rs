@@ -20,7 +20,7 @@
 
 mod build;
 mod cache;
-mod cli_args;
+mod args;
 mod debug;
 mod dev;
 mod docs;
@@ -37,7 +37,7 @@ pub(crate) use nativeview_cli::{add, cargo_env, codegen, hot_diff, manifest, sha
 
 use clap::{Parser, Subcommand};
 
-pub(crate) use crate::cli_args::{
+pub(crate) use crate::args::{
     BuildArgs, DebugArgs, DevArgs, InitArgs, McpArgs, PairArgs, RunArgs, ServeArgs, XcframeworkArgs,
 };
 
@@ -271,12 +271,12 @@ fn main() {
             dylib, package, host, udp_port, ws_port, token, width, height, fps,
         }),
         Commands::Build(BuildArgs {
-            app_path, package, target, shell, kit, platforms, release, out, sdk_root,
+            app_path, package, target, shell, web_engine, kit, platforms, release, out, sdk_root,
             team, pair_only, xcode_only, open, dmg, dry_run, companion, app_clip,
             build_number, archive, export, upload, submit, asc_key_path, asc_key_id, asc_issuer_id,
             profile_args, signing,
         }) => build::cmd_build(AppBuildOptions {
-            app_path, package, target, shell, kit, platforms, release, out, sdk_root,
+            app_path, package, target, shell, web_engine, kit, platforms, release, out, sdk_root,
             team, pair_only, xcode_only, open, dmg, dry_run, companion, app_clip,
             build_number, archive, export, upload, submit, asc_key_path, asc_key_id, asc_issuer_id,
             profile_args, signing,

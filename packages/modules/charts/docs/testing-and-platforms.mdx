@@ -10,6 +10,8 @@ Because `ChartSpec`, `ChartPalette`, `axes`, `geometry`, `treemap`, and `svg` ar
 
 ## Headless Geometry & Hit-Test Verification
 
+<LangOnly lang="rust">
+
 Use `compute_chart_frame`, `compute_value_axis`, `compute_bar_rects`, `compute_line_series`, `compute_heatmap_layout`, `compute_treemap_for_spec`, and `hit_test_chart` to assert layout invariants directly:
 
 ```rust
@@ -104,6 +106,14 @@ fn main() {
     }
 }
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+`ChartsClient` is stateless and runs without a GPU or windowing server. In unit tests, invoke `renderStandaloneSvgThemed`, `renderWebSvg`, `layoutTreemap`, `hitTestChart`, and `computeNiceAxis` directly against the loaded `ChartsModule` (or a mock `NvServiceTransport` registered on `NvServiceRegistry`) to assert SVG output, treemap tile coordinates, and hit-test selections deterministically.
+
+</LangOnly>
 
 ## Concurrency & Threading
 

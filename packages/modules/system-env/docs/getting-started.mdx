@@ -137,6 +137,8 @@ override fun onConfigurationChanged(newConfig: Configuration) {
   <Tab label="Web">
 Import `SystemEnvClient` from `@nativeview/system-env` — importing the package registers a lazy browser `SystemEnvProvider` and `NvLocalEventHub` watching `matchMedia`, DPR, font scale, and `languagechange`. For Rust `wasm32` hosts, add `nativeview-system-env-web` to your crate, box `WebSystemEnv` into Direct-FFI ops, and subscribe `WebSystemEnvHost` to your surface's event sink:
 
+<LangOnly lang="rust">
+
 ```rust,ignore
 use std::sync::Arc;
 use nativeview_abi::SurfaceToken;
@@ -149,6 +151,8 @@ let direct = WebDirectState::new(surface, ops);
 let _sub = WebSystemEnvHost::subscribe(direct.event_sink(), surface)
     .expect("subscribe browser system-env events");
 ```
+
+</LangOnly>
 
 For standalone browser apps without a Direct-FFI event queue, use `nativeview_system_env_web::observe` (covered in [Live Events, Theme & Locale](/modules/system-env/events-and-styling#wasm32-vs-native-wiring)).
   </Tab>

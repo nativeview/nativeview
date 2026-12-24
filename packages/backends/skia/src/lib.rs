@@ -76,7 +76,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
-pub mod font;
+pub use nativeview_text::bitmap_font as font;
 pub mod frame_hook;
 pub mod gpu;
 mod hit_test;
@@ -86,12 +86,12 @@ mod scroll;
 mod scroll_physics;
 pub mod table_system;
 pub mod text;
-pub(crate) use text::cache as text_cache;
+pub(crate) use nativeview_text::cache as text_cache;
 pub use nativeview_engine::TextExchange;
 pub use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
 };
-pub use text::paragraph as text_paragraph;
+pub use nativeview_text::paragraph as text_paragraph;
 
 #[cfg(test)] mod tests;
 
@@ -112,7 +112,8 @@ pub(crate) use nativeview_compositor::next_plugin_epoch;
 
 pub use font::{bitmap_font_metrics, BitmapFontMetrics, BitmapFontTextMeasurer};
 pub use nativeview_compositor::{
-    CompositorFrameHook, CompositorFrameHookList, NodeTargets, TargetsOf,
+    AppTickHooksCompositorHook, CompositorFrameHook, CompositorFrameHookList, NodeTargets,
+    RetainedEditHost, TargetsOf,
 };
 pub use gpu::d3d12::D3D12SwapchainConfig;
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
@@ -135,7 +136,8 @@ pub use gpu::{
 };
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub use gpu::{GaneshPresenter, NativeSwapchain};
-pub use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
+pub use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState};
+pub use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 pub use nativeview_tables::layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
     GridTrackPlacement, GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges,
@@ -164,7 +166,9 @@ pub use table_system::{
 };
 pub use text::{
     line_height_for, parse_font_weight, sanitize_font_weight, CosmicFontSource, CosmicTextEngine,
-    TextAlign, DEFAULT_FONT_WEIGHT,
+    GenericFamily, GlyphOutline, OutlineCommand, ParagraphGlyph, ShapedGlyph, ShapedParagraph,
+    TextDecorStroke,
+    ShapedRuns, TextAlign, DEFAULT_FONT_WEIGHT,
 };
 pub use nativeview_engine::editing::{
     clamp_grapheme_boundary, grapheme_boundaries, grapheme_count, is_grapheme_boundary,
@@ -298,7 +302,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// `LaidOutScene` with `table_registry.foreground_mask()` without overwriting or removing
     /// caller-owned custom hooks (`user_hit_test_mask`).
     pub(crate) fn sync_table_hit_test_hooks(&mut self) {
-        let cur = self.table_registry.foreground_mask();
+        let cur = self.table_registry.retained().foreground_mask();
         let prev = self.synced_plugin_fg_mask;
         let added = (cur & !prev) & !self.user_hit_test_mask;
         let removed = prev & !cur;
@@ -338,7 +342,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// This host's `NV_EVENT_WINDOW_HOST_ENVIRONMENT` batch: the Skia toolkit and the tables of
     /// every registered [`SkiaTableSystem`] (send it again after registering more).
     pub fn host_environment_batch(&self) -> Vec<u8> {
-        nativeview_engine::ext::slot_registry::host_environment_batch(nativeview_abi::NV_HOST_TOOLKIT_SKIA, self.table_registry.order_slots())
+        nativeview_engine::ext::slot_registry::host_environment_batch(nativeview_abi::NV_HOST_TOOLKIT_SKIA, self.table_registry.retained().order_slots())
     }
     /// Returns mutable access to [`SkiaTableRegistry`] and invalidates cached plugin epochs.
     #[inline] pub fn table_registry_mut(&mut self) -> &mut SkiaTableRegistry { self.base_plugin_epoch = next_plugin_epoch(); self.plugin_base_epoch_dirty = true; &mut self.table_registry }

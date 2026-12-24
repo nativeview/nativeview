@@ -1,4 +1,4 @@
-//! Guest-side [`WasmGuestApp`] lifecycle wrapper, owned [`GuestTickHook`] container, and
+//! Guest-side [`WasmGuestApp`] lifecycle wrapper, owned tick hooks, and
 //! `NV_IFACE_HOST` / `NV_IFACE_DIRECT_HOST` trampolines backing `export_nv_wasm_app!`.
 
 use core::ffi::c_void;
@@ -12,8 +12,8 @@ use nativeview_abi::{
     poll_registered_guest_timers, set_runtime_color_scheme, set_runtime_dpr,
     set_runtime_platform_kind_raw, set_runtime_platform_os_raw, BinValueView, ColorScheme,
     DirectHostRegistry, DispatchResult, EventBatchBuf, FrameId, GuestTickResult,
-    HostServiceId, InterfaceId, NodeId, NvBufferSlice, NvDirectHostEnv, NvHostCallbacks,
-    NvHostEventBatchRef, NvPointerCaptureRequest, NvPropsRef, NvPublishOverride,
+    HostServiceId, InterfaceId, NvBufferSlice, NvDirectHostEnv, NvHostCallbacks,
+    NvHostEventBatchRef, NvPointerCaptureRequest, NvPropsRef,
     NvTickHookRegistrar, NvValueTag, NvValueTree, SurfaceId, SurfaceToken, TimestampMs,
     ValidatedEvents, WasmHostTransport, MAX_HOST_RPC_PAYLOAD_BYTES, NV_DIRECT_ABI_VERSION,
     NV_GUEST_DIRECT_MSG_COMPLETION, NV_GUEST_DIRECT_MSG_EVENT, NV_GUEST_DIRECT_MSG_HOST_BATCH,
@@ -21,8 +21,9 @@ use nativeview_abi::{
     NV_GUEST_TICK_PHASE_FRAME, NV_GUEST_TICK_PHASE_POLL_ASYNC,
 };
 
-use super::hooks::{registrar_add_guest_hook, GuestTickHook};
+use super::hooks::{registrar_add_guest_hook, GuestOverrides};
 
+use crate::app::raw_tick_hook::{tick_hook_priority, RawTickHook};
 use crate::app::tick_hooks::TickHookRegistrar;
 use crate::ext::frame::{FrameClock, TickDemand};
 use crate::tracker::MAX_ACTIVE_POINTERS;
@@ -134,16 +135,13 @@ impl Drop for PinnedTransport {
 #[doc(hidden)]
 pub struct WasmGuestApp<A: NvApp> {
     // Drop order: `hooks` -> `wake` -> `app` -> `ctx_transport`.
-    hooks: Vec<GuestTickHook>,
+    hooks: Vec<RawTickHook>,
     wake: AppWake,
     clock: FrameClock,
     last_hooks_tick_ms: Option<TimestampMs>,
     capture_buf: Vec<u8>,
     override_buf: Vec<u8>,
-    override_scratch: Vec<NvPublishOverride>,
-    settled_scratch: Vec<(NodeId, u32)>,
-    resource_scratch: Vec<nativeview_abi::ResourceOverrideRecord>,
-    resource_words: Vec<u32>,
+    overrides: GuestOverrides,
     event_scratch: EventBatchBuf,
     emitted_buf: Vec<u8>,
     app: A,
@@ -235,7 +233,7 @@ impl<A: NvApp> WasmGuestApp<A> {
             wake: Some(wasm_direct_wake),
         }));
 
-        let mut hooks: Vec<GuestTickHook> = Vec::new();
+        let mut hooks: Vec<RawTickHook> = Vec::new();
         let raw_registrar = NvTickHookRegistrar {
             ctx: core::ptr::from_mut(&mut hooks).cast::<c_void>(),
             add: registrar_add_guest_hook,
@@ -243,9 +241,10 @@ impl<A: NvApp> WasmGuestApp<A> {
         // SAFETY: `raw_registrar` is valid for the duration of `install_tick_hooks`.
         let mut registrar = unsafe { TickHookRegistrar::from_raw(&raw_registrar) };
         app.install_tick_hooks(&mut registrar);
-        hooks.sort_by_key(|h| h.vtable.priority);
+        hooks.sort_by_key(|h| tick_hook_priority(&h.vtable));
         for hook in &mut hooks {
-            hook.bind_waker(wasm_direct_wake, ctx_ptr);
+            // SAFETY: `ctx_ptr` is the pinned transport, which drops after `hooks`.
+            unsafe { hook.bind_waker(wasm_direct_wake, ctx_ptr) };
         }
 
         Self {
@@ -255,10 +254,7 @@ impl<A: NvApp> WasmGuestApp<A> {
             last_hooks_tick_ms: None,
             capture_buf: Vec::new(),
             override_buf: Vec::new(),
-            override_scratch: Vec::new(),
-            settled_scratch: Vec::new(),
-            resource_scratch: Vec::new(),
-            resource_words: Vec::new(),
+            overrides: GuestOverrides::default(),
             event_scratch: EventBatchBuf::new(),
             emitted_buf: Vec::new(),
             app,
@@ -363,7 +359,7 @@ impl<A: NvApp> WasmGuestApp<A> {
     }
 
     fn hooks_have_publish_overrides(&self) -> bool {
-        self.hooks.iter().any(GuestTickHook::has_publish_overrides)
+        self.hooks.iter().any(RawTickHook::has_publish_overrides)
     }
 
     /// Runs requested `phase_flags` (`POLL_ASYNC`, `FRAME`) at `now_ms`, returning lossless
@@ -417,32 +413,24 @@ impl<A: NvApp> WasmGuestApp<A> {
         if self.last_hooks_tick_ms != Some(TimestampMs(now_ms)) {
             let _ = self.tick_hooks_at(now_ms);
         }
-        self.override_scratch.clear();
-        self.settled_scratch.clear();
-        self.resource_scratch.clear();
-        self.resource_words.clear();
+        self.overrides.clear();
         for hook in &mut self.hooks {
             if hook.has_publish_overrides() {
-                hook.collect_publish_overrides(
-                    &mut self.override_scratch,
-                    &mut self.settled_scratch,
-                    &mut self.resource_scratch,
-                    &mut self.resource_words,
-                );
+                hook.collect_publish_overrides(&mut self.overrides);
             }
             let _ = hook.take_publish_dirty();
         }
         if self.hooks_demand().is_idle() {
             self.clock.reset();
         }
-        if self.override_scratch.is_empty() && self.settled_scratch.is_empty() && self.resource_scratch.is_empty() {
+        if self.overrides.is_empty() {
             self.override_buf.clear();
             return &[];
         }
         if encode_publish_overrides(
-            &self.override_scratch,
-            &self.settled_scratch,
-            nativeview_abi::ResourceOverrideSlice { records: &self.resource_scratch, words: &self.resource_words },
+            &self.overrides.overrides,
+            &self.overrides.settled,
+            self.overrides.resources(),
             &mut self.override_buf,
         )
         .is_err()

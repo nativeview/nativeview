@@ -6,6 +6,14 @@ order: 2
 
 # Styling, Layout & Semantics
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming buttons from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps render `nv.button` and `nv.pressable` nodes from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or button module leaves—see [Using from Other Languages](/modules/button/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the Rust policy and `ButtonMeasureHook` snippets below.
+</Callout>
+
+</LangOnly>
+
 `nativeview-button` keeps default styling, layout measurement, and accessibility rules consistent across every host while letting explicit styles and children override defaults cleanly.
 
 ## Variants, Sizes, and Policy Tokens
@@ -21,6 +29,8 @@ Default geometry and variant colors are defined once in `nativeview_button::poli
 | `ButtonRole` | `Button`, `Submit`, `Reset` | `Button` | Maps to HTML `<button type="...">` and Win32 `BS_DEFPUSHBUTTON` for `Submit` |
 
 </ApiTable>
+
+<LangOnly lang="rust">
 
 You can read the policy values directly in Rust:
 
@@ -60,6 +70,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 The color scheme comes from the surface: Skia reads the node's resolved `ColorSchemeHint`, and on Web the variant colors are emitted as `light-dark(<light>,<dark>)`, which follows the inherited CSS `color-scheme`. Hover and press draw a translucent `currentColor` layer over the fill in both schemes.
 
 ### Custom Accent `tint`
@@ -97,6 +109,8 @@ A `Button` node with **no visual children** (children with `Display::None` are i
 ## Intrinsic Layout Measurement (`ButtonMeasureHook`)
 
 With the `layout` feature enabled, `ButtonMeasureHook` implements `nativeview_layout::LeafMeasureHook` for standalone `Button` nodes. It measures `label` using the scene's `TextMeasurer`, tops up policy padding without double-padding explicit `Layout` padding, preserves at least the label's width while `loading` is `true` (zero layout shift), wraps under `AvailableSpace::Definite`, and returns `None` when visual children exist.
+
+<LangOnly lang="rust">
 
 ```rust
 use std::sync::Arc;
@@ -153,3 +167,5 @@ fn main() {
     assert!(r_lg_loading.width >= r_lg.width - 0.01);
 }
 ```
+
+</LangOnly>

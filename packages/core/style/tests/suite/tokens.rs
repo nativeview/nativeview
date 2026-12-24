@@ -22,7 +22,6 @@ use nativeview_tables::tables::{
     PointerEvents, Responsive, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
-use nativeview_tables::StylePatchExt;
 use nativeview_test_support::measure_allocs;
 
 #[test]
@@ -350,8 +349,8 @@ fn packed_style_matches_typed_style_rows_and_ring_maps_to_outline() {
         .bg(ColorRgba::rgb(24, 24, 27))
         .border(1.0, ColorRgba::rgb(63, 63, 70))
         .radius(8.0)
-        .ring(2.0, ColorRgba::rgb(59, 130, 246))
-        .ring_offset(2.0)
+        .outline(2.0, ColorRgba::rgb(59, 130, 246))
+        .outline_offset(2.0)
         .opacity(0.95)
         .overflow(Overflow::Hidden)
         .color(ColorRgba::WHITE)
@@ -393,11 +392,25 @@ fn packed_style_matches_typed_style_rows_and_ring_maps_to_outline() {
         store.row::<Responsive>(n_packed).show_on_widths()
     );
 
-    // ring_none clears outline cleanly; PendingStylePatch::ring sets outline in state rules.
-    let cleared = rich_scalar.clone().ring_none();
-    assert_eq!(cleared.style().outline_width, 0.0);
-    assert_eq!(cleared.style().outline_color, ColorRgba::TRANSPARENT);
-    assert_eq!(cleared.style().outline_offset, 0.0);
+    // Decoupled ring lives on BoxBorders without colliding with outline; ring_none zeroes ring only.
+    let with_ring = rich_scalar
+        .clone()
+        .ring(3.0, ColorRgba::rgb(14, 165, 233))
+        .ring_offset(2.0)
+        .ring_offset_color(ColorRgba::WHITE)
+        .ring_inset(true);
+    let bb = with_ring.box_borders_value().expect("ring populates BoxBorders");
+    assert_eq!(bb.ring_width, 3.0);
+    assert_eq!(bb.ring_offset_width, 2.0);
+    assert!(bb.ring_inset);
+    assert_eq!(with_ring.style().outline_width, 2.0, "ring must not clobber outline");
+
+    let cleared = with_ring.ring_none();
+    assert_eq!(cleared.style().outline_width, 2.0, "ring_none must not clobber outline");
+    let cleared_bb = cleared.box_borders_value().expect("ring_none stages cleared BoxBorders");
+    assert_eq!(cleared_bb.ring_width, 0.0);
+    assert_eq!(cleared_bb.ring_offset_width, 0.0);
+    assert!(!cleared_bb.ring_inset);
 
     let with_rules = TypedStyle::new()
         .box_shadows([BoxShadow::new(0.0, 2.0, 4.0, Rgba::BLACK)])
@@ -552,20 +565,13 @@ fn hot_token_resolution_cache_hit_and_packed_apply_are_zero_alloc() {
     const CUSTOM_L: TokenId = TokenId::of("perf.custom_len");
 
     let theme = ThemeValues::light().with_override(
-        &ThemeOverride::new()
-            .custom_color(CUSTOM_C, ColorRgba::rgb(42, 84, 126))
-            .custom_length(CUSTOM_L, 200.0),
+        &ThemeOverride::new().custom_color(CUSTOM_C, ColorRgba::rgb(42, 84, 126)).custom_length(CUSTOM_L, 200.0),
     );
     let env = StyleEnv {
-        platform: PlatformKind::Ios,
-        safe_insets: [44.0, 0.0, 34.0, 0.0],
-        keyboard_bottom: 260.0,
-        dpr: 2.0,
-        text_scale: 1.1,
-        density_scale: 1.0,
+        platform: PlatformKind::Ios, safe_insets: [44.0, 0.0, 34.0, 0.0],
+        keyboard_bottom: 260.0, dpr: 2.0, text_scale: 1.1, density_scale: 1.0,
         ..StyleEnv::default()
     };
-
     let color_exprs = [
         ColorExpr::Base(ColorRef::Fixed(ColorRgba::WHITE)),
         ColorExpr::Base(ColorRef::Semantic(SemanticColor::Primary)),
@@ -574,17 +580,13 @@ fn hot_token_resolution_cache_hit_and_packed_apply_are_zero_alloc() {
         ColorRef::Semantic(SemanticColor::Accent).alpha(0.75),
         ColorRef::Semantic(SemanticColor::Primary).mix(ColorRef::Fixed(ColorRgba::WHITE), 0.6),
         ColorRef::Semantic(SemanticColor::Destructive).mix_srgb(ColorRef::Fixed(ColorRgba::BLACK), 0.4),
+        ColorRef::Semantic(SemanticColor::Primary).lighten(0.08),
     ];
     let length_exprs = [
-        LengthExpr::Px(12.0),
-        LengthExpr::Pct(50.0),
-        LengthExpr::Rem(1.25),
-        LengthExpr::SpaceStep(4.0),
-        LengthExpr::Radius(SemanticRadius::Lg),
-        LengthExpr::TextSize(SemanticTextSize::Base),
-        LengthExpr::SafeArea(SafeAreaEdge::Top),
-        LengthExpr::KeyboardBottom,
-        LengthExpr::Hairline,
+        LengthExpr::Px(12.0), LengthExpr::Pct(50.0), LengthExpr::Rem(1.25),
+        LengthExpr::SpaceStep(4.0), LengthExpr::Radius(SemanticRadius::Lg),
+        LengthExpr::TextSize(SemanticTextSize::Base), LengthExpr::SafeArea(SafeAreaEdge::Top),
+        LengthExpr::KeyboardBottom, LengthExpr::Hairline,
         LengthExpr::Custom { id: CUSTOM_L, fallback_px: 16.0 },
         LengthExpr::CalcAdd { base_safe: SafeAreaEdge::Bottom, offset_px: 8.0 },
     ];

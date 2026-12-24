@@ -4,11 +4,11 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::{NvTextParagraphView, xxh64};
-use nativeview_store::{Length, NodeId, NodeStore, ResourceId, Rgba, StrSpan};
+use nativeview_abi::NvTextParagraphView;
+use nativeview_store::{Length, NodeId, NodeStore, ResourceId, Rgba};
 use nativeview_tables::tables::{
-    FontStyle, OverflowWrap, TextAlign, TextDecoration, TextOverflow, TextTransform,
-    WhiteSpace, WordBreak,
+    FontStyle, OverflowWrap, TextAlign, TextDecoration, TextDecorationStyle, TextOverflow,
+    TextTransform, WhiteSpace, WordBreak,
 };
 
 use crate::paragraph::marker::ResolvedListStyle;
@@ -16,13 +16,14 @@ use crate::paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
     heuristic_paragraph_run_bounds,
 };
+use crate::text_layout::{StyledRange, TextLayout};
 use crate::text_metrics::{
     CaretRect, TextHitPosition, TextMetrics, default_measure_metrics, heuristic_caret_rect,
     heuristic_hit_test_offset,
 };
 
 /// Fully resolved, inherited typography of one node: everything a host needs to measure text
-/// exactly as it paints it. `F` is the family: a [`ResolvedStr`] into the store while layout
+/// exactly as it paints it. `F` is the family: a [`ResourceId`] (`nv.res.text`) while layout
 /// keeps it per node ([`ResolvedTextStyle`]), a borrowed `&str` when handed to a [`TextMeasurer`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextStyle<F> {
@@ -50,6 +51,8 @@ pub struct TextStyle<F> {
     pub text_align: TextAlign,
     /// Text decoration flags (underline, line-through, etc.).
     pub text_decoration: TextDecoration,
+    /// Decoration line stroke pattern (`Solid`, `Double`, `Dotted`, `Dashed`, `Wavy`).
+    pub text_decoration_style: TextDecorationStyle,
     /// Text case transformation (`None`, `Uppercase`, `Lowercase`, `Capitalize`).
     pub text_transform: TextTransform,
     /// Maximum painted lines (`0` = unlimited); measured height never exceeds them.
@@ -66,45 +69,18 @@ pub struct TextStyle<F> {
     pub text_overflow: ResolvedTextOverflow,
 }
 
-/// A node's resolved inherited `text-overflow`: the mode plus its token string.
+/// A node's resolved inherited `text-overflow`: the mode plus its token string resource.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ResolvedTextOverflow {
     /// What marks the cut.
     pub mode: TextOverflow,
-    /// The string [`TextOverflow::Token`] draws (unused by the other modes).
-    pub token: ResolvedStr,
+    /// The [`nativeview_store::TextRes`] resource [`TextOverflow::Token`] draws (`ResourceId::NONE` = empty).
+    pub token: ResourceId,
 }
 
-/// A resolved inherited string (font family, marker template, overflow token): where it lives in
-/// the store plus the `xxh64` of its text. Equality is by content hash alone, so an in-place
-/// `StrArena` replace that keeps the span (`"Arial"` → `"Inter"`) still compares unequal, while
-/// the same string at another span does not.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ResolvedStr {
-    /// Span pointing to the string inside `NodeStore::text_slab()`.
-    pub span: StrSpan,
-    /// `xxh64` content hash of the string (`0` for the empty string).
-    pub hash: u64,
-}
-
-impl ResolvedStr {
-    /// The string at `span` of `store`, hashed now (`0` for the empty string).
-    #[inline]
-    pub fn new(store: &NodeStore, span: StrSpan) -> Self {
-        let text = store.text(span);
-        Self { span, hash: if text.is_empty() { 0 } else { xxh64(text.as_bytes(), 0) } }
-    }
-}
-
-impl PartialEq for ResolvedStr {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.hash == other.hash
-    }
-}
-
-/// Inherited typography kept per node during a layout pass.
-pub type ResolvedTextStyle = TextStyle<ResolvedStr>;
+/// Inherited typography kept per node during a layout pass (`font_family` is a `nv.res.text`
+/// [`ResourceId`], `NONE` = host default).
+pub type ResolvedTextStyle = TextStyle<ResourceId>;
 
 impl<F: Default> Default for TextStyle<F> {
     fn default() -> Self {
@@ -121,6 +97,7 @@ impl<F: Default> Default for TextStyle<F> {
             overflow_wrap: OverflowWrap::Normal,
             text_align: TextAlign::Start,
             text_decoration: TextDecoration::EMPTY,
+            text_decoration_style: TextDecorationStyle::Solid,
             text_transform: TextTransform::None,
             max_lines: 0,
             font_variations: ResourceId::NONE,
@@ -149,6 +126,7 @@ impl<F> TextStyle<F> {
             overflow_wrap: self.overflow_wrap,
             text_align: self.text_align,
             text_decoration: self.text_decoration,
+            text_decoration_style: self.text_decoration_style,
             text_transform: self.text_transform,
             max_lines: self.max_lines,
             font_variations: self.font_variations,
@@ -206,6 +184,7 @@ impl<F: PartialEq> TextStyle<F> {
             && self.color == other.color
             && self.text_align == other.text_align
             && self.text_decoration == other.text_decoration
+            && self.text_decoration_style == other.text_decoration_style
             && self.baseline_shift.to_bits() == other.baseline_shift.to_bits()
             && self.list.color == other.list.color
             && self.text_overflow == other.text_overflow
@@ -231,10 +210,10 @@ impl TextStyle<&str> {
 }
 
 impl ResolvedTextStyle {
-    /// The measurer view of this style, its family read from `store`.
+    /// The measurer view of this style, its family read zero-copy from `store`.
     #[inline]
     pub fn in_store<'a>(&self, store: &'a NodeStore) -> TextStyle<&'a str> {
-        self.map_family(|family| store.text(family.span))
+        self.map_family(|&id| store.text_res(id))
     }
 }
 
@@ -287,6 +266,19 @@ pub trait TextMeasurer: Send + Sync {
         local_y: f32,
     ) -> TextHitPosition {
         heuristic_hit_test_offset(text, style, max_width, local_x, local_y)
+    }
+
+    /// Lays `text` out once, with `ranges` (in order, without overlaps) in their own weight,
+    /// slant, or family: caret, pointer hits, selection boxes, and lines are read from the result.
+    fn text_layout(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        ranges: &[StyledRange],
+        max_width: Option<f32>,
+    ) -> TextLayout {
+        let _ = ranges;
+        TextLayout::from_carets(self, text, style, max_width)
     }
 
     /// Measures a compiled multi-run paragraph (`NvTextParagraphView`) under optional `max_width`.
@@ -514,6 +506,16 @@ impl<T: TextMeasurer + ?Sized> TextMeasurer for Arc<T> {
         local_y: f32,
     ) -> TextHitPosition {
         (**self).hit_test_offset(text, style, max_width, local_x, local_y)
+    }
+
+    fn text_layout(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        ranges: &[StyledRange],
+        max_width: Option<f32>,
+    ) -> TextLayout {
+        (**self).text_layout(text, style, ranges, max_width)
     }
 
     fn measure_paragraph(

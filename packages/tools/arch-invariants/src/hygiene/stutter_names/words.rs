@@ -150,6 +150,8 @@ pub fn canon(word: &str) -> String {
 const TOOL_NAMES: &[&str] = &[
     // Dart analyzer configuration.
     "analysis_options.yaml",
+    // Dart test runner configuration.
+    "dart_test.yaml",
     // Android Gradle plugin: consumer / app ProGuard rules.
     "consumer-rules.pro",
     "proguard-rules.pro",

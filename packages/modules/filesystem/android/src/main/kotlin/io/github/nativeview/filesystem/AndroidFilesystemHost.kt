@@ -15,14 +15,20 @@ import androidx.activity.result.contract.ActivityResultContracts
 import io.github.nativeview.host.HybridRuntime
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.host.DirectException
+import io.github.nativeview.hybrid.AccessMode
 import io.github.nativeview.hybrid.FileFilter
 import io.github.nativeview.hybrid.FilePickerOptions
+import io.github.nativeview.hybrid.FilesystemCapabilities
 import io.github.nativeview.hybrid.FilesystemProvider
+import io.github.nativeview.hybrid.GrantState
 import io.github.nativeview.hybrid.SaveFileOptions
 import io.github.nativeview.hybrid.StandardPathKind
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Non-blocking Activity Result document picker delegate for [AndroidFilesystemHost].
@@ -121,10 +127,12 @@ class AndroidFilesystemHost(
     private val mainExecutor: Executor = Handler(Looper.getMainLooper()).let { h ->
         HybridRuntime.sameThreadOrPost({ Looper.myLooper() == h.looper }) { h.post(it) }
     },
+    private val ioExecutor: Executor = defaultIoExecutor,
 ) : FilesystemProvider {
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
     private val activeCancel = HashMap<Long, () -> Unit>()
+    private val activeIoCancel = HashMap<Long, AtomicBoolean>()
 
     fun attachPicker(delegate: DocumentPickerDelegate?) {
         val prevDelegate: DocumentPickerDelegate?
@@ -142,6 +150,20 @@ class AndroidFilesystemHost(
         }
         prevDelegate?.clearCallbacks()
         for (cb in toCancel) cb()
+    }
+
+    override fun capabilities(surfaceToken: Long): FilesystemCapabilities {
+        val hasPicker = synchronized(lock) { pickerDelegate != null }
+        return FilesystemCapabilities(
+            supportsAppStorage = true,
+            supportsUserDirs = true,
+            supportsPickFiles = hasPicker,
+            supportsPickDirectories = hasPicker,
+            supportsSaveInPlace = hasPicker,
+            supportsFileIo = true,
+            supportsPersistableGrants = true,
+            supportsRawPaths = false,
+        )
     }
 
     override fun standardPath(surfaceToken: Long, kind: StandardPathKind): String {
@@ -259,12 +281,124 @@ class AndroidFilesystemHost(
         }
     }
 
+    private fun runIoRequest(
+        requestId: Long,
+        onCancelled: () -> Unit,
+        work: () -> Unit,
+    ) {
+        val cancelFlag = AtomicBoolean(false)
+        if (requestId != 0L) {
+            synchronized(lock) { activeIoCancel[requestId] = cancelFlag }
+        }
+        ioExecutor.execute {
+            val cancelled = if (requestId != 0L) {
+                synchronized(lock) { activeIoCancel.remove(requestId) }
+                cancelFlag.get()
+            } else {
+                false
+            }
+            if (cancelled) {
+                onCancelled()
+            } else {
+                work()
+            }
+        }
+    }
+
+    override fun readFile(
+        surfaceToken: Long,
+        requestId: Long,
+        uri: String,
+        onDone: (Int, ByteArray?) -> Unit,
+    ) = runIoRequest(requestId, { onDone(WireCodec.ModStatus.CANCELLED.code, null) }) {
+        AndroidFileIo.readFile(appContext, uri, onDone)
+    }
+
+    override fun writeFile(
+        surfaceToken: Long,
+        requestId: Long,
+        uri: String,
+        data: ByteArray,
+        onDone: (Int) -> Unit,
+    ) = runIoRequest(requestId, { onDone(WireCodec.ModStatus.CANCELLED.code) }) {
+        AndroidFileIo.writeFile(appContext, uri, data, onDone)
+    }
+
+    override fun deleteFile(
+        surfaceToken: Long,
+        requestId: Long,
+        uri: String,
+        onDone: (Int) -> Unit,
+    ) = runIoRequest(requestId, { onDone(WireCodec.ModStatus.CANCELLED.code) }) {
+        AndroidFileIo.deleteFile(appContext, uri, onDone)
+    }
+
+    override fun persistGrant(
+        surfaceToken: Long,
+        requestId: Long,
+        uri: String,
+        mode: AccessMode,
+        onDone: (Int, String?) -> Unit,
+    ) = runIoRequest(requestId, { onDone(WireCodec.ModStatus.CANCELLED.code, null) }) {
+        AndroidFileIo.persistGrant(appContext, uri, mode, onDone)
+    }
+
+    override fun resolveGrant(
+        surfaceToken: Long,
+        requestId: Long,
+        token: String,
+        onDone: (Int, String?) -> Unit,
+    ) = runIoRequest(requestId, { onDone(WireCodec.ModStatus.CANCELLED.code, null) }) {
+        AndroidFileIo.resolveGrant(appContext, token, onDone)
+    }
+
+    override fun checkGrant(
+        surfaceToken: Long,
+        requestId: Long,
+        uri: String,
+        mode: AccessMode,
+        onDone: (Int, GrantState?) -> Unit,
+    ) = runIoRequest(requestId, { onDone(WireCodec.ModStatus.CANCELLED.code, null) }) {
+        AndroidFileIo.checkGrant(appContext, uri, mode, onDone)
+    }
+
+    override fun requestGrant(
+        surfaceToken: Long,
+        requestId: Long,
+        uri: String,
+        mode: AccessMode,
+        onDone: (Int, GrantState?) -> Unit,
+    ) = runIoRequest(requestId, { onDone(WireCodec.ModStatus.CANCELLED.code, null) }) {
+        AndroidFileIo.requestGrant(appContext, uri, mode, onDone)
+    }
+
+    override fun releaseGrant(
+        surfaceToken: Long,
+        requestId: Long,
+        token: String,
+        onDone: (Int) -> Unit,
+    ) = runIoRequest(requestId, { onDone(WireCodec.ModStatus.CANCELLED.code) }) {
+        AndroidFileIo.releaseGrant(appContext, token, onDone)
+    }
+
     override fun cancel(surfaceToken: Long, requestId: Long) {
-        val cancelAction = synchronized(lock) { activeCancel.remove(requestId) }
+        val cancelAction: (() -> Unit)?
+        val ioFlag: AtomicBoolean?
+        synchronized(lock) {
+            cancelAction = activeCancel.remove(requestId)
+            ioFlag = activeIoCancel[requestId]
+        }
+        ioFlag?.set(true)
         cancelAction?.invoke()
     }
 
     companion object {
+        private val ioThreadSeq = AtomicInteger(1)
+        private val defaultIoExecutor: Executor = Executors.newCachedThreadPool { r ->
+            Thread(r, "nv-filesystem-io-${ioThreadSeq.getAndIncrement()}").apply {
+                isDaemon = true
+            }
+        }
         fun sanitizeExtension(raw: String): String? {
             var ext = raw.trim()
             if (ext.startsWith("*.")) ext = ext.substring(2)

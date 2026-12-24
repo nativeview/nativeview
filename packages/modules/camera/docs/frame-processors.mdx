@@ -10,6 +10,8 @@ When `CameraSessionConfig::enable_frame_processor` is enabled, live frames arriv
 
 ## Implementing `CameraFrameProcessor`
 
+<LangOnly lang="rust">
+
 Implement `CameraFrameProcessor` (or pass any `Fn(&FrameLease) + Send + Sync` closure). Read frame metadata from `frame.frame()` without copying, and map CPU planes on demand with `frame.map_cpu()` only when your algorithm needs raw bytes:
 
 ```rust
@@ -73,6 +75,14 @@ assert_eq!(gate.in_flight(), 0);
 let _ = processor;
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In-process `CameraFrameProcessor` callbacks and `FrameLease` CPU plane mapping are Rust host/app APIs. From Swift, Kotlin, Dart, C++, and TypeScript, enable `enableFrameProcessor` and `barcodeScan` on `CameraSessionConfig` in `CameraClient.openSession(...)` to run built-in QR and barcode scanning and receive `barcodeDetected` events.
+
+</LangOnly>
+
 ## Pixel Formats & Color Metadata
 
 | `FramePixelFormat` | Planes | Typical Sources |
@@ -109,6 +119,8 @@ Enable live QR and barcode detection directly on a session through `CameraSessio
 - **Windows, Linux & Skia desktop**: Pure-Rust `rqrr` QR decoding running off the UI thread over mapped `FrameLease` luma planes.
 - **Web**: Browser `BarcodeDetector` API with graceful no-op fallback when unsupported.
 
+<LangTabs>
+
 ```rust
 use nativeview_camera::{
     BarcodeDetected, BarcodeFormat, BarcodeScanConfig, CameraSessionConfig, MemoryCameraBackend,
@@ -141,3 +153,130 @@ camera
     .expect("emit barcode");
 camera.close_session(session_id).expect("close");
 ```
+
+```swift
+let camera = CameraClient()
+let sessionId = try await camera.openSession(
+    CameraSessionConfig(
+        deviceId: "",
+        position: .back,
+        lensKind: .wide,
+        formatId: nil,
+        constraints: [],
+        enablePhoto: false,
+        enableVideo: false,
+        enableAudio: false,
+        enableFrameProcessor: true,
+        targetFps: 30,
+        zoom: 1,
+        torch: .off,
+        stabilization: .off,
+        active: true,
+        enableHdr: false,
+        enableMultiCam: false,
+        photoQualityPrioritization: .balanced,
+        maxPhotoDimensions: nil,
+        barcodeScan: BarcodeScanConfig(enabled: true, formats: [.qr], throttleMs: 250)
+    )
+)
+// Receive decoded QR payloads via `barcodeDetected` events, then close when done.
+try camera.closeSession(sessionId)
+```
+
+```kotlin
+val camera = CameraClient()
+val sessionId = camera.openSession(
+    CameraSessionConfig(
+        position = CameraPosition.Back,
+        enableFrameProcessor = true,
+        active = true,
+        barcodeScan = BarcodeScanConfig(
+            enabled = true,
+            formats = listOf(BarcodeFormat.Qr),
+            throttleMs = 250,
+        ),
+    ),
+)
+// Receive decoded QR payloads via `barcodeDetected` events, then close when done.
+camera.closeSession(sessionId)
+```
+
+```dart
+final camera = CameraClient();
+final sessionId = await camera.openSession(
+  const CameraSessionConfig(
+    deviceId: '',
+    position: CameraPosition.back,
+    lensKind: CameraLensKind.wide,
+    formatId: null,
+    constraints: <CameraConstraint>[],
+    enablePhoto: false,
+    enableVideo: false,
+    enableAudio: false,
+    enableFrameProcessor: true,
+    targetFps: 30.0,
+    zoom: 1.0,
+    torch: CameraTorchMode.off,
+    stabilization: CameraStabilizationMode.off,
+    active: true,
+    enableHdr: false,
+    enableMultiCam: false,
+    photoQualityPrioritization: CameraPhotoQualityPrioritization.balanced,
+    maxPhotoDimensions: null,
+    barcodeScan: BarcodeScanConfig(
+      enabled: true,
+      formats: <BarcodeFormat>[BarcodeFormat.qr],
+      throttleMs: 250,
+    ),
+  ),
+);
+// Receive decoded QR payloads via `barcodeDetected` events, then close when done.
+camera.closeSession(sessionId);
+```
+
+```cpp
+nv::hybrid::CameraClient camera;
+
+nv::hybrid::CameraSessionConfig cfg{};
+cfg.position = nv::hybrid::CameraPosition::Back;
+cfg.enableFrameProcessor = true;
+cfg.active = true;
+cfg.barcodeScan = nv::hybrid::BarcodeScanConfig{
+    true, {nv::hybrid::BarcodeFormat::Qr}, 250u};
+
+uint32_t session_id = 0u;
+(void)camera.open_session(cfg, [&](auto res) {
+  if (res) session_id = *res;
+});
+// Receive decoded QR payloads via `barcodeDetected` events, then close when done.
+if (session_id != 0u) (void)camera.close_session(session_id);
+```
+
+```typescript
+const camera = new CameraClient();
+const sessionId = await camera.openSession({
+  deviceId: '',
+  position: CameraPosition.Back,
+  lensKind: CameraLensKind.Wide,
+  formatId: null,
+  constraints: [],
+  enablePhoto: false,
+  enableVideo: false,
+  enableAudio: false,
+  enableFrameProcessor: true,
+  targetFps: 30,
+  zoom: 1,
+  torch: CameraTorchMode.Off,
+  stabilization: CameraStabilizationMode.Off,
+  active: true,
+  enableHdr: false,
+  enableMultiCam: false,
+  photoQualityPrioritization: CameraPhotoQualityPrioritization.Balanced,
+  maxPhotoDimensions: null,
+  barcodeScan: { enabled: true, formats: [BarcodeFormat.Qr], throttleMs: 250 },
+});
+// Receive decoded QR payloads via `barcodeDetected` events, then close when done.
+camera.closeSession(sessionId);
+```
+
+</LangTabs>

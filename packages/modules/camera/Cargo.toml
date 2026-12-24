@@ -63,6 +63,8 @@ workspace = true
 spec = "src/spec.rs"
 swift_target = "NativeViewCameraApple"
 host_module = "camera"
+# Apps linking the camera get these `[permissions]` (opt out per key, e.g. `microphone = false`).
+permissions = { camera = true, microphone = true }
 tables = ["CameraPreviewTable"]
 java_package = "io.github.nativeview.camera"
 

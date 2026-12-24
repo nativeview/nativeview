@@ -104,65 +104,6 @@ class NvQtGlassRimLayer final : public QWidget {
   glass_cxx::GlassSurfaceState state_{};
 };
 
-class NvQtGlassWidget final : public QWidget {
- public:
-  explicit NvQtGlassWidget(uint32_t id, QWidget* parent = nullptr) : QWidget(parent) {
-    setAttribute(Qt::WA_NoSystemBackground, true);
-    setAttribute(Qt::WA_TranslucentBackground, true);
-    setProperty("nvNodeId", QVariant::fromValue<qulonglong>(id));
-    backdrop_ = new NvQtGlassBackdrop(this);
-    rim_ = new NvQtGlassRimLayer(this);
-    content_ = new QWidget(this);
-    content_->setAttribute(Qt::WA_NoSystemBackground, true);
-    content_->setAttribute(Qt::WA_TranslucentBackground, true);
-    backdrop_->lower();
-    rim_->stackUnder(content_);
-    content_->raise();
-    sync_child_geometries();
-  }
-
-  [[nodiscard]] QWidget* content_container() const noexcept { return content_; }
-
-  void sync_state(const glass_cxx::GlassSurfaceState& next) {
-    if (synced_ && state_ == next) return;
-    state_ = next;
-    synced_ = true;
-    auto* opacity_fx = qobject_cast<QGraphicsOpacityEffect*>(graphicsEffect());
-    if (state_.opacity >= 0.999f) {
-      if (opacity_fx != nullptr) setGraphicsEffect(nullptr);
-    } else {
-      if (opacity_fx == nullptr) {
-        opacity_fx = new QGraphicsOpacityEffect(this);
-        setGraphicsEffect(opacity_fx);
-      }
-      opacity_fx->setOpacity(static_cast<qreal>(state_.opacity));
-    }
-    backdrop_->sync_state(state_);
-    rim_->sync_state(state_);
-    update();
-  }
-
- protected:
-  void resizeEvent(QResizeEvent* event) override {
-    QWidget::resizeEvent(event);
-    sync_child_geometries();
-  }
-
- private:
-  void sync_child_geometries() {
-    const QRect r = rect();
-    if (backdrop_ != nullptr) backdrop_->setGeometry(r);
-    if (rim_ != nullptr) rim_->setGeometry(r);
-    if (content_ != nullptr) content_->setGeometry(r);
-  }
-
-  NvQtGlassBackdrop* backdrop_ = nullptr;
-  NvQtGlassRimLayer* rim_ = nullptr;
-  QWidget* content_ = nullptr;
-  bool synced_ = false;
-  glass_cxx::GlassSurfaceState state_{};
-};
-
 class QtWidgetGlassComponent final : public nv::qt::QtWidgetNativeViewComponent {
  public:
   ~QtWidgetGlassComponent() override { clear(); }
@@ -171,14 +112,15 @@ class QtWidgetGlassComponent final : public nv::qt::QtWidgetNativeViewComponent 
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }
 
   [[nodiscard]] QWidget* child_container(QWidget* const& widget) const noexcept override {
-    if (auto* gw = dynamic_cast<NvQtGlassWidget*>(widget)) return gw->content_container();
+    if (auto* gw = dynamic_cast<GlassWidget*>(widget)) return gw->content_container();
     return nullptr;
   }
 
   void mount_batch(nv::qt::QtWidgetSyncContext&, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<QWidget*>> items, host::ResourceLookup) override {
     for (auto& it : items) {
-      auto* w = new NvQtGlassWidget(it.id);
+      auto* w = new GlassWidget();
+      w->setProperty("nvNodeId", QVariant::fromValue<qulonglong>(it.id));
       widgets_[it.id] = w;
       *it.handle = w;
     }
@@ -190,12 +132,12 @@ class QtWidgetGlassComponent final : public nv::qt::QtWidgetNativeViewComponent 
     for (const uint32_t id : detached_owners) widgets_.erase(id);
     for (const auto& it : items) {
       QWidget* raw = it.handle != nullptr ? *it.handle : nullptr;
-      auto* gw = dynamic_cast<NvQtGlassWidget*>(raw);
+      auto* gw = dynamic_cast<GlassWidget*>(raw);
       if (gw == nullptr) continue;
       const auto row_idx = table.row_of_node(it.index);
       if (!row_idx) continue;
       const auto next = glass_cxx::GlassSurfaceState::read_node(scene, tables, table, it.index, *row_idx);
-      if (next) gw->sync_state(*next);
+      if (next) gw->set_state(*next);
     }
   }
 
@@ -206,10 +148,55 @@ class QtWidgetGlassComponent final : public nv::qt::QtWidgetNativeViewComponent 
   void clear() noexcept override { widgets_.clear(); }
 
  private:
-  std::unordered_map<uint32_t, QPointer<NvQtGlassWidget>> widgets_;
+  std::unordered_map<uint32_t, QPointer<GlassWidget>> widgets_;
 };
 
 }  // namespace
+
+GlassWidget::GlassWidget(QWidget* parent) : QWidget(parent) {
+  setAttribute(Qt::WA_NoSystemBackground, true);
+  setAttribute(Qt::WA_TranslucentBackground, true);
+  backdrop_ = new NvQtGlassBackdrop(this);
+  rim_ = new NvQtGlassRimLayer(this);
+  content_ = new QWidget(this);
+  content_->setAttribute(Qt::WA_NoSystemBackground, true);
+  content_->setAttribute(Qt::WA_TranslucentBackground, true);
+  backdrop_->lower();
+  rim_->stackUnder(content_);
+  content_->raise();
+  sync_child_geometries();
+}
+
+void GlassWidget::set_state(const glass_cxx::GlassSurfaceState& next) {
+  if (synced_ && state_ == next) return;
+  state_ = next;
+  synced_ = true;
+  auto* opacity_fx = qobject_cast<QGraphicsOpacityEffect*>(graphicsEffect());
+  if (state_.opacity >= 0.999f) {
+    if (opacity_fx != nullptr) setGraphicsEffect(nullptr);
+  } else {
+    if (opacity_fx == nullptr) {
+      opacity_fx = new QGraphicsOpacityEffect(this);
+      setGraphicsEffect(opacity_fx);
+    }
+    opacity_fx->setOpacity(static_cast<qreal>(state_.opacity));
+  }
+  if (auto* b = static_cast<NvQtGlassBackdrop*>(backdrop_)) b->sync_state(state_);
+  if (auto* r = static_cast<NvQtGlassRimLayer*>(rim_)) r->sync_state(state_);
+  update();
+}
+
+void GlassWidget::resizeEvent(QResizeEvent* event) {
+  QWidget::resizeEvent(event);
+  sync_child_geometries();
+}
+
+void GlassWidget::sync_child_geometries() {
+  const QRect r = rect();
+  if (backdrop_ != nullptr) backdrop_->setGeometry(r);
+  if (rim_ != nullptr) rim_->setGeometry(r);
+  if (content_ != nullptr) content_->setGeometry(r);
+}
 
 std::unique_ptr<nv::qt::QtWidgetNativeViewComponent> make_widget_glass_component() {
   return std::make_unique<QtWidgetGlassComponent>();

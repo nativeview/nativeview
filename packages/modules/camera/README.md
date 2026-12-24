@@ -14,9 +14,9 @@ preview snapshots, pausable video recording, optical and manual 3A controls, OS 
 effects, frame processing, and hardware-free testing.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/bento/camera-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/bento/camera-light.png">
-  <img alt="nativeview-camera feature bento" src="https://nativeview.org/assets/docs/bento/camera-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/bento/camera-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/bento/camera-light.svg">
+  <img alt="nativeview-camera feature bento" src="https://nativeview.org/assets/docs/bento/camera-light.svg">
 </picture>
 
 ## Quick Start

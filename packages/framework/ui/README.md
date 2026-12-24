@@ -73,9 +73,9 @@ fn profile_card() -> impl nativeview_view::View {
 densities, or Dynamic Type scales performs zero heap allocations:
 
 ```rust
-use nativeview_ui::{Accent, Appearance, AppBrand, FormState, ThemeConfig, ThemeMode, UiDensity};
+use nativeview_ui::{Accent, Appearance, FormState, Skin, ThemeConfig, ThemeMode, UiDensity};
 
-let mut cfg = ThemeConfig::new(AppBrand::Default);
+let mut cfg = ThemeConfig::new(Skin::Precision);
 cfg.mode = ThemeMode::Dark;
 cfg.accent = Some(Accent::CYAN);
 cfg.density = UiDensity::Compact;
@@ -131,6 +131,8 @@ All optional widget crates are strictly opt-in behind individual features (e.g. 
   (`ShortcutProvider`, `ShortcutScope`, `use_shortcut`, `ShortcutHint`).
 - [`surface`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=surface) — Zero-allocation atomic [`TypedSurfaceStyle`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=TypedSurfaceStyle) and [`TypedTextStyle`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=TypedTextStyle) helpers on
   [`TypedStyle`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=TypedStyle).
+- `text_editing` (`feature = "text-input"`) — What every editor on a native text input shares:
+  selection, undo steps, IME and key guards, input rules, and mentions (`TextEditorState`).
 - [`undo_redo`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=undo_redo) — Bounded, coalescing, transactional [`UndoRedoStack`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=UndoRedoStack) and reactive
   [`use_undo_redo`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=use_undo_redo) / [`UndoRedoHandle`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=UndoRedoHandle).
 - [`audit`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=audit) — Rendered-tree WCAG contrast and Forced Colors accessibility audits.

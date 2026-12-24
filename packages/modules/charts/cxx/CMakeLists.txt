@@ -40,7 +40,7 @@ if(NV_CHARTS_CXX_BUILD_TESTS)
     LIB_STEM nativeview_charts
   )
 
-  add_executable(nv_charts_client_test tests/client_test.cpp)
+  add_executable(nv_charts_client_test tests/client.cpp)
   set_target_properties(nv_charts_client_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   if(MSVC)
     target_compile_options(nv_charts_client_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX)

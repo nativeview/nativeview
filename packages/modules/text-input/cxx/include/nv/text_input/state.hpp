@@ -79,6 +79,7 @@ struct TextInputSnapshot {
   uint32_t selection_end = 0u;    // programmatic selection focus / active caret (UTF-8 byte offset)
   uint32_t selection_gen = 0u;    // `0` = host-owned; bump to apply `(selection_start, selection_end)`
   uint32_t conversation_context_res = 0u;  // `nv.res.conversation_context` resource ID (`0` = none)
+  std::optional<uint32_t> placeholder_color_rgba;  // `std::nullopt` = platform default / muted text ink
 
   [[nodiscard]] constexpr bool wants(NvTextInputEvent ev) const noexcept {
     return (events & event_set_bit(ev)) != 0u;
@@ -133,6 +134,7 @@ struct TextInputSnapshot {
   out.selection_end = r.bits(NV_TABLE_TEXT_INPUT_SELECTION_END);
   out.selection_gen = r.bits(NV_TABLE_TEXT_INPUT_SELECTION_GEN);
   out.conversation_context_res = r.bits(NV_TABLE_TEXT_INPUT_CONVERSATION_CONTEXT);
+  out.placeholder_color_rgba = r.opt_u32(NV_TABLE_TEXT_INPUT_PLACEHOLDER_COLOR);
   return true;
 }
 

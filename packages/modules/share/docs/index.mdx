@@ -6,11 +6,13 @@ order: 0
 
 # Share (`nativeview-share`)
 
-`nativeview-share` presents the platform's native share sheet (or the browser Web Share API) to share plain text, links, and files from a NativeView app. Use it whenever you want users to send content to Mail, Messages, AirDrop, Nearby Share, or any other target installed on their device without integrating per-app SDKs.
+`nativeview-share` presents the platform's native share sheet (or the browser Web Share API) to share plain text, links, and files across Rust, Swift, Kotlin, Dart, C++, and TypeScript. Use it whenever you want users to send content to Mail, Messages, AirDrop, Nearby Share, or any other target installed on their device without integrating per-app SDKs.
 
 ## Quickstart
 
-Paste this into `main.rs` with `nativeview-share` in your dependencies to build a validated `SharePayload`, check capability support, and run a share request against the built-in `MemoryShare` backend:
+Check capability support, build a validated share payload, and present the platform share sheet:
+
+<LangTabs>
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -42,7 +44,28 @@ fn main() {
 }
 ```
 
-Inside a live NativeView UI component, replace `MemoryShare` with `DirectShareClient` resolved from the active host environment (see [Getting Started & Sharing](/modules/share/getting-started)).
+```swift file=../examples/swift/Sources/ShareSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example runs against the built-in `MemoryShare` backend. Inside a live NativeView UI component, replace `MemoryShare` with `DirectShareClient` resolved from the active host environment (see [Getting Started & Sharing](/modules/share/getting-started)).
+
+</LangOnly>
 
 ## Capabilities
 

@@ -6,16 +6,23 @@ order: 0
 
 # App Scene (`nativeview-app-scene`)
 
-`nativeview-app-scene` manages the lifecycle of multiple surfaces in a Native View Engine application: primary and secondary windows, floating panels, anchored flyouts and popovers, parent-owned modal sheets, and Picture-in-Picture scenes. It also controls process presence (`Standard`, `Accessory`, `Adaptive`), OS app badges, close-request vetoes, and display work-area discovery.
+`nativeview-app-scene` manages the lifecycle of multiple surfaces across Rust, Swift, Kotlin, Dart, C++, and TypeScript: primary and secondary windows, floating panels, anchored flyouts and popovers, parent-owned modal sheets, and Picture-in-Picture scenes. It also controls process presence (`Standard`, `Accessory`, `Adaptive`), OS app badges, close-request vetoes, and display work-area discovery.
 
 Use `nativeview-app-scene` when your app opens more than one window or surface, runs as a menu-bar / system-tray utility that stays alive with zero visible windows, presents anchored popovers or modal sheets, or inspects display bounds and scale factors.
 
-- Pair with `nativeview-desktop-menu` when anchoring a flyout to a macOS status item, Windows notification-area icon, or Linux tray icon via `SurfaceOpenSpec::status_flyout`.
+- Pair with `nativeview-desktop-menu` when anchoring a flyout to a macOS status item, Windows notification-area icon, or Linux tray icon.
+
+<LangOnly lang="rust">
+
 - Use `nativeview-app-scene` together with `nativeview-view` (`view!`) to render each surface's UI and react to lifecycle, bounds, state, display, and presence events.
+
+</LangOnly>
 
 ## Quickstart
 
-Run this directly in `fn main()` against the built-in `MemoryAppScene` backend to open a singleton window, toggle a status-item flyout, and inspect display metrics:
+Open and control surfaces, configure process presence and badges, and query connected display metrics:
+
+<LangTabs>
 
 ```rust
 use nativeview_app_scene::{
@@ -55,6 +62,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/AppSceneSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example above runs directly against the built-in `MemoryAppScene` backend; in a running host, call the same `AppSceneBackend` methods on `DirectAppSceneClient` or `AppSceneService`.
+
+</LangOnly>
 
 ## Capabilities
 

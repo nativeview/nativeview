@@ -3,110 +3,8 @@
 use crate::emit::quote_str;
 use crate::tok::render_expr_tokens;
 
+use super::defaults::emit_field_default;
 use super::{upper, Class, Field, Table, S};
-
-/// Encodes an already type-checked local/const identifier `val` of declared scalar type `short_ty`
-/// into `(default_lo, default_hi)` raw words.
-fn encode_typed_scalar(short_ty: &str, val: &str) -> (String, String) {
-    match short_ty {
-        "f32" => (format!("f32::to_bits({val})"), "0u32".into()),
-        "f64" => (
-            format!("(f64::to_bits({val}) as u32)"),
-            format!("((f64::to_bits({val}) >> 32) as u32)"),
-        ),
-        "u64" => (format!("({val} as u32)"), format!("(({val} >> 32) as u32)")),
-        "i64" => (
-            format!("(({val} as u64) as u32)"),
-            format!("((({val} as u64) >> 32) as u32)"),
-        ),
-        "u32" | "u16" | "u8" | "i32" | "bool" => (format!("({val} as u32)"), "0u32".into()),
-        "i16" => (format!("(({val} as u16) as u32)"), "0u32".into()),
-        "i8" => (format!("(({val} as u8) as u32)"), "0u32".into()),
-        "NodeId" | "SurfaceId" => (format!("{val}.raw()"), "0u32".into()),
-        _ => (format!("{val}.to_word()"), "0u32".into()),
-    }
-}
-
-fn is_wide_opt_inner(inner_short: &str) -> bool {
-    matches!(inner_short, "f32" | "u32" | "i32" | "Rgba")
-}
-
-fn narrow_opt_default_expr(inner_short: &str, inner_full: &str, opt_ident: &str) -> String {
-    match inner_short {
-        "bool" => format!("{S}::__private::opt_bool_to_word({opt_ident})"),
-        "u8" => format!("{S}::__private::opt_u8_to_word({opt_ident})"),
-        "i8" => format!("{S}::__private::opt_i8_to_word({opt_ident})"),
-        "u16" => format!("{S}::__private::opt_u16_to_word({opt_ident})"),
-        "i16" => format!("{S}::__private::opt_i16_to_word({opt_ident})"),
-        "NonZeroU8" | "NonZero<u8>" => format!("{S}::__private::opt_nz_u8_to_word({opt_ident})"),
-        "NonZeroU16" | "NonZero<u16>" => format!("{S}::__private::opt_nz_u16_to_word({opt_ident})"),
-        "NonZeroU32" | "NonZero<u32>" => format!("{S}::__private::opt_nz_u32_to_word({opt_ident})"),
-        "NodeId" => format!("{S}::__private::opt_node_to_word({opt_ident})"),
-        "SurfaceId" => format!("{S}::__private::opt_surf_to_word({opt_ident})"),
-        _ => format!("<{inner_full}>::opt_to_word({opt_ident})"),
-    }
-}
-
-/// Emits a single-evaluated, concretely typed `const __NV_DEF_{idx}_{FIELD}: {ty} = ...;` binding
-/// (plus a compile-time narrowed `#[bits(N)]` range assertion naming the field) and returns
-/// `(default_lo, default_hi, default_present)`.
-fn emit_field_default(idx: usize, f: &Field, def_consts: &mut String) -> (String, String, String) {
-    let Some(toks) = f.default_toks.as_deref() else {
-        return ("0u32".into(), "0u32".into(), "false".into());
-    };
-    let expr = render_expr_tokens(toks);
-    let ty = &f.ty;
-    let fname = &f.name;
-    let ident = format!("__NV_DEF_{idx}_{}", upper(fname));
-    def_consts.push_str(&format!("const {ident}: {ty} = ({expr});\n"));
-
-    if let Some(n) = f.bits {
-        match f.short_ty.as_str() {
-            "u8" | "u16" | "u32" => {
-                def_consts.push_str(&format!(
-                    "const _: () = assert!(({ident} as u64) < (1u64 << {n}), \"default for `{fname}` overflows #[bits({n})] unsigned range\");\n"
-                ));
-            }
-            "i8" | "i16" | "i32" => {
-                def_consts.push_str(&format!(
-                    "const _: () = assert!(({ident} as i64) >= -(1i64 << ({n} - 1)) && ({ident} as i64) < (1i64 << ({n} - 1)), \"default for `{fname}` overflows #[bits({n})] signed range\");\n"
-                ));
-            }
-            _ => {}
-        }
-    }
-
-    if let (Some(inner_short), Some(inner_full)) =
-        (f.inner_opt_short.as_deref(), f.inner_opt_full.as_deref())
-    {
-        if is_wide_opt_inner(inner_short) {
-            let (some_lo, _) = encode_typed_scalar(inner_short, "__nv_v");
-            let lo = format!(
-                "match {ident} {{ ::core::option::Option::Some(__nv_v) => {some_lo}, ::core::option::Option::None => 0u32 }}"
-            );
-            let present = format!("::core::option::Option::is_some(&{ident})");
-            return (lo, "0u32".into(), present);
-        }
-        return (
-            narrow_opt_default_expr(inner_short, inner_full, &ident),
-            "0u32".into(),
-            "false".into(),
-        );
-    }
-
-    if f.short_ty == "f32" {
-        def_consts.push_str(&format!(
-            "const _: () = assert!((f32::to_bits({ident}) & 0x7F80_0000) != 0x7F80_0000, \"default for `{fname}` must be finite (NaN/Inf sentinels are forbidden; use `Option<f32>`)\");\n"
-        ));
-    } else if f.short_ty == "f64" {
-        def_consts.push_str(&format!(
-            "const _: () = assert!((f64::to_bits({ident}) & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000, \"default for `{fname}` must be finite (NaN/Inf sentinels are forbidden; use `Option<f64>`)\");\n"
-        ));
-    }
-
-    let (lo, hi) = encode_typed_scalar(&f.short_ty, &ident);
-    (lo, hi, "false".into())
-}
 
 fn docs(f: &Field) -> String {
     if f.doc.is_empty() {
@@ -167,16 +65,20 @@ pub(super) fn emit(t: &Table) -> String {
                 {S}::EventSet::from_raw(self.0.word(__W)) \
             }}"
         ));
+        let ev_witness_set = t.events_witness.as_deref().map_or_else(String::new, |w| format!("{w}(v);"));
+        let ev_witness_one = t.events_witness.as_deref().map_or_else(String::new, |w| format!("{w}({S}::EventSet::one(ev));"));
         setters.push_str(&format!(
             "#[doc = \"Replaces the subscribed `{ev_ty}` listener bitset on this row.\"] \
             #[inline(always)] pub fn listeners(mut self, v: {S}::EventSet<{ev_ty}>) -> Self {{ \
                 const __W: usize = <{id} as {S}::NvTable>::DESC.events_word as usize; \
+                {ev_witness_set} \
                 self.0.put(__W, 0, u32::MAX, v.raw()); \
                 self \
             }} \
             #[doc = \"Adds one `{ev_ty}` listener bit to this row.\"] \
             #[inline(always)] pub fn listen(mut self, ev: {ev_ty}) -> Self {{ \
                 const __W: usize = <{id} as {S}::NvTable>::DESC.events_word as usize; \
+                {ev_witness_one} \
                 let __cur = self.0.as_row_ref().word(__W); \
                 self.0.put(__W, 0, u32::MAX, __cur | <{ev_ty} as {S}::EventEnum>::bit(ev)); \
                 self \
@@ -332,10 +234,21 @@ pub(super) fn emit(t: &Table) -> String {
                         <{ty} as {S}::ScalarField>::read_ref(self.0, __F.word as usize, __F.shift as u32, __MASK, __F.val_word as usize) \
                     }}"
                 ));
+                let scalar_witness_stmt = match f.witness.as_deref() {
+                    Some(w) => {
+                        let def_cmp = match f.default_toks.as_deref() {
+                            Some(toks) => format!("({})", render_expr_tokens(toks)),
+                            None => format!("<{ty} as ::core::default::Default>::default()"),
+                        };
+                        format!("if v != {def_cmp} {{ {w}.mark(); }}")
+                    }
+                    None => String::new(),
+                };
                 setters.push_str(&format!(
                     "{d} #[inline(always)] pub fn {fname}(mut self, v: {ty}) -> Self {{ \
                         const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         const __MASK: u32 = if __F.bits >= 32 {{ u32::MAX }} else {{ ((1u32 << __F.bits) - 1) << __F.shift }}; \
+                        {scalar_witness_stmt} \
                         <{ty} as {S}::ScalarField>::write_row(v, &mut self.0, __F.word as usize, __F.shift as u32, __MASK, __F.val_word as usize); \
                         {set_explicit_stmt} \
                         self \
@@ -379,9 +292,14 @@ pub(super) fn emit(t: &Table) -> String {
                         self.0.str_span_at(__W) \
                     }}"
                 ));
+                let str_witness_stmt = match f.witness.as_deref() {
+                    Some(w) => format!("if !v.is_empty() {{ {w}.mark(); }}"),
+                    None => String::new(),
+                };
                 setters.push_str(&format!(
-                    "{d} #[inline] pub fn {fname}(mut self, v: &str) -> Self {{ \
+                    "{d} #[inline(always)] pub fn {fname}(mut self, v: &str) -> Self {{ \
                         const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
+                        {str_witness_stmt} \
                         self.0.put_str(__F.word as usize, v); \
                         {set_explicit_stmt} \
                         self \
@@ -415,16 +333,26 @@ pub(super) fn emit(t: &Table) -> String {
                         {S}::ResourceId(self.0.word(__W)) \
                     }}"
                 ));
+                let (res_w_opt, res_w_id, res_w_uncond) = match f.witness.as_deref() {
+                    Some(w) => (
+                        format!("if v.is_some() {{ {w}.mark(); }}"),
+                        format!("if !rid.is_none() {{ {w}.mark(); }}"),
+                        format!("{w}.mark();"),
+                    ),
+                    None => (String::new(), String::new(), String::new()),
+                };
                 setters.push_str(&format!(
-                    "{d} #[inline] pub fn {fname}(mut self, v: ::core::option::Option<&{r}>) -> Self {{ \
+                    "{d} #[inline(always)] pub fn {fname}(mut self, v: ::core::option::Option<&{r}>) -> Self {{ \
                         const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
+                        {res_w_opt} \
                         self.0.put_resource(__F.word as usize, v); \
                         {set_explicit_stmt} \
                         self \
                     }} \
                     #[doc = \"Assigns an already-interned `{r}` `ResourceId` (or `ResourceId::NONE` to clear). Ignores stale/dead or wrong-kind ids.\"] \
-                    #[inline] pub fn {fname}_id(mut self, rid: {S}::ResourceId) -> Self {{ \
+                    #[inline(always)] pub fn {fname}_id(mut self, rid: {S}::ResourceId) -> Self {{ \
                         const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
+                        {res_w_id} \
                         if self.0.put_resource_id::<{r}>(__F.word as usize, rid) {{ \
                             {set_explicit_stmt} \
                         }} \
@@ -433,6 +361,7 @@ pub(super) fn emit(t: &Table) -> String {
                     #[doc = \"Zero-alloc scratch writer for `{fname}` (`FlatResource` words written directly into `ResourceStore`).\"] \
                     #[inline] pub fn {fname}_with(mut self, f: impl ::core::ops::FnOnce(&mut ::std::vec::Vec<u32>) -> bool) -> Self {{ \
                         const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
+                        {res_w_uncond} \
                         self.0.put_resource_with::<{r}>(__F.word as usize, f); \
                         {set_explicit_stmt} \
                         self \
@@ -440,6 +369,7 @@ pub(super) fn emit(t: &Table) -> String {
                     #[doc = \"Ephemeral (in-place, non-deduplicated) write; for per-frame blobs.\"] \
                     #[inline] pub fn {fname}_ephemeral(mut self, v: &{r}) -> Self {{ \
                         const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
+                        {res_w_uncond} \
                         self.0.put_resource_ephemeral(__F.word as usize, v); \
                         {set_explicit_stmt} \
                         self \
@@ -447,6 +377,7 @@ pub(super) fn emit(t: &Table) -> String {
                     #[doc = \"Zero-alloc ephemeral (in-place, non-deduplicated) scratch writer.\"] \
                     #[inline] pub fn {fname}_ephemeral_with(mut self, f: impl ::core::ops::FnOnce(&mut ::std::vec::Vec<u32>) -> bool) -> Self {{ \
                         const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
+                        {res_w_uncond} \
                         self.0.put_resource_ephemeral_with::<{r}>(__F.word as usize, f); \
                         {set_explicit_stmt} \
                         self \
@@ -527,6 +458,10 @@ pub(super) fn emit(t: &Table) -> String {
         |role| format!("::core::option::Option::Some(({role}).to_word())"),
     );
     let has_events_impl = if let Some(ev_ty) = &t.events_ty {
+        let mark_events_body = t.events_witness.as_deref().map_or_else(
+            String::new,
+            |w| format!("#[doc(hidden)] #[inline(always)] fn mark_events(set: {S}::EventSet<Self::Event>) {{ {w}(set); }}"),
+        );
         format!(
             r#"
     unsafe impl {S}::HasEvents for {id} {{
@@ -539,6 +474,7 @@ pub(super) fn emit(t: &Table) -> String {
                 {S}::__private::NO_VAL_WORD,
             )
         }};
+        {mark_events_body}
     }}
 "#
         )
@@ -611,6 +547,11 @@ const _: () = {{
                 {S}::__private::register_static(&DESC, &CELL)
             }}
         }}
+        #[doc(hidden)]
+        const WRITE_WITNESS: &'static {S}::UsageWitness = {{
+            static W: {S}::UsageWitness = {S}::UsageWitness::new();
+            &W
+        }};
     }}
     {inherited_impl}
     {has_events_impl}

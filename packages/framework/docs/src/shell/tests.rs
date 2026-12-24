@@ -4,7 +4,7 @@ use std::sync::Arc;
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_mdx::{
-    compile_site, highlight_lines_from_tokens, CodeHighlighter, CompileOptions, HighlightLine,
+    compile_site, highlight_lines_from_tokens, CodeHighlighter, CompileOptions, HighlightedCode,
     HighlightTokenRef, MdxTokenKind, SiteSource,
 };
 use nativeview_reactive::provide_context;
@@ -25,7 +25,7 @@ impl CodeHighlighter for TestCounterHighlighter {
         lang_tag: Option<&str>,
         code: &str,
         highlight_lines: &[usize],
-    ) -> Option<Vec<HighlightLine>> {
+    ) -> Option<HighlightedCode> {
         self.0.fetch_add(1, Ordering::Relaxed);
         if lang_tag != Some("rust") {
             return None;
@@ -224,7 +224,7 @@ fn markdown_view_none_highlighter_isolated_from_outer_mutable_ambient_swap() {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let outer = crate::render::code_block::provide_mutable_ambient_code_highlighter(None, true);
         *slot_for_mount.borrow_mut() = Some(outer);
-        let theme = nativeview_ui::ThemeConfig::new(nativeview_ui::AppBrand::Default)
+        let theme = nativeview_ui::ThemeConfig::new(nativeview_ui::Skin::Precision)
             .resolve(nativeview_ui::Appearance::DARK);
         let src_sub = source_for_view.subscribe();
         let callbacks = crate::MarkdownCallbacks::new().with_custom_block(|block| {
@@ -243,7 +243,7 @@ fn markdown_view_none_highlighter_isolated_from_outer_mutable_ambient_swap() {
                             show_line_numbers: false,
                             live: false,
                             meta: String::new(),
-                            highlighted: Vec::new(),
+                            highlighted: nativeview_mdx::HighlightedCode::new(),
                             line: 1,
                         },
                         "md-none-iso-cb".to_owned(),

@@ -69,9 +69,12 @@ for arg in "$@"; do
 done
 
 target=wasm32-unknown-unknown
-stdlib="$root/build/stdlib"
-sysroot="$root/build/sysroot"
+stdlib="${NV_CODEGEN_JS_STDLIB_OUT:-$root/build/stdlib}"
+sysroot="${NV_CODEGEN_JS_SYSROOT_OUT:-$root/build/sysroot}"
 libdir="$sysroot/lib/rustlib/$target/lib"
+if [ -n "${NV_CODEGEN_JS_DYLIB:-}" ]; then
+	dylib="$NV_CODEGEN_JS_DYLIB"
+fi
 
 # ---------------------------------------------------------------------------
 # 0. the backend itself
@@ -92,7 +95,7 @@ fi
 # 1. a private copy of the standard library sources
 # ---------------------------------------------------------------------------
 
-src_root=$(rustc "+$channel" --print sysroot)/lib/rustlib/src/rust
+src_root=$(rustup run "$channel" rustc --print sysroot)/lib/rustlib/src/rust
 if [ ! -d "$src_root/library/core" ]; then
 	echo "build_sysroot.sh: no rust-src for $channel at $src_root" >&2
 	echo "build_sysroot.sh: run  rustup component add rust-src --toolchain $channel" >&2
@@ -128,6 +131,37 @@ else
 			exit 1
 		fi
 	done
+fi
+
+if [ -d "$root/patches/btree" ]; then
+	echo "==> installing JS-native BTreeMap kernel"
+	rm -rf \
+		"$stdlib/library/alloc/src/collections/btree/map" \
+		"$stdlib/library/alloc/src/collections/btree/map.rs" \
+		"$stdlib/library/alloc/src/collections/btree/mod.rs" \
+		"$stdlib/library/alloc/src/collections/btree/append.rs" \
+		"$stdlib/library/alloc/src/collections/btree/borrow.rs" \
+		"$stdlib/library/alloc/src/collections/btree/fix.rs" \
+		"$stdlib/library/alloc/src/collections/btree/mem.rs" \
+		"$stdlib/library/alloc/src/collections/btree/navigate.rs" \
+		"$stdlib/library/alloc/src/collections/btree/node" \
+		"$stdlib/library/alloc/src/collections/btree/node.rs" \
+		"$stdlib/library/alloc/src/collections/btree/remove.rs" \
+		"$stdlib/library/alloc/src/collections/btree/search.rs" \
+		"$stdlib/library/alloc/src/collections/btree/split.rs"
+	cp -R "$root/patches/btree/." "$stdlib/library/alloc/src/collections/btree/"
+fi
+
+if [ -f "$root/patches/raw_vec/mod.rs" ]; then
+	echo "==> installing per-type JS-native RawVec kernel"
+	cp "$root/patches/raw_vec/mod.rs" "$stdlib/library/alloc/src/raw_vec/mod.rs"
+fi
+
+if [ -d "$root/patches/hash" ]; then
+	echo "==> installing JS-native HashMap/HashSet kernel"
+	rm -rf "$stdlib/library/std/src/collections/hash"
+	mkdir -p "$stdlib/library/std/src/collections/hash"
+	cp -R "$root/patches/hash/." "$stdlib/library/std/src/collections/hash/"
 fi
 
 # ---------------------------------------------------------------------------
@@ -170,8 +204,11 @@ export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="\
 # quite all: compiler-builtins pulls cfg-if from crates.io. A machine that has
 # never built a stdlib has an empty registry cache, so those few are fetched
 # while the network is still allowed. With a warm cache this is a no-op.
+cargo_fetch() {
+	rustup run "$channel" cargo fetch "$@"
+}
 echo "==> fetching stdlib dependencies"
-cargo "+$channel" fetch --manifest-path "$stdlib/library/std/Cargo.toml"
+cargo_fetch --manifest-path "$stdlib/library/std/Cargo.toml"
 
 # Offline from here on, so the builds below cannot drift from what was just
 # fetched by reaching crates.io to refresh the index mid-build.
@@ -201,7 +238,7 @@ start=$(date +%s)
 artifacts="$stdlib/.artifacts"
 : >"$artifacts"
 cargo_build() {
-	cargo "+$channel" build --release --target "$target" --message-format=json-render-diagnostics "$@" |
+	rustup run "$channel" cargo build --release --target "$target" --message-format=json-render-diagnostics "$@" |
 		node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const l of d.split("\n")){if(!l.startsWith("{"))continue;const m=JSON.parse(l);if(m.reason==="compiler-artifact")for(const f of m.filenames)if(f.endsWith(".rlib")||f.endsWith(".rmeta"))console.log(f)}})' >>"$artifacts"
 }
 

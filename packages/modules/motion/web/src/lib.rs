@@ -96,7 +96,7 @@ use nativeview_motion::{
     read_presence_motion, resolve_transition_for, Animations, Motion, MotionChannel, ScrollAnimations,
     StartingPose, TransitionProperty, Transitions,
 };
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, RowPatchView, TableSlot};
 use nativeview_tables::tables::{Overlay, Responsive, Transform};
 use nativeview_tables::transform::Transform2D;
 
@@ -135,14 +135,14 @@ const MAX_CACHED_RULES: usize = 512;
 struct ScrollAnimCacheKey {
     naming: u8,
     words: Box<[u32]>,
-    authored_tf: Option<[u32; 5]>,
+    authored_tf: Option<[u32; 7]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct AnimationCacheKey {
     naming: u8,
     words: Box<[u32]>,
-    authored_tf: Option<[u32; 5]>,
+    authored_tf: Option<[u32; 7]>,
 }
 
 #[inline]
@@ -159,13 +159,15 @@ fn authored_transform(store: &NodeStore, node: NodeId) -> Option<Transform2D> {
 }
 
 #[inline]
-fn transform_key(tf: &Transform2D) -> [u32; 5] {
+fn transform_key(tf: &Transform2D) -> [u32; 7] {
     [
         canonical_f32_bits(tf.translate_x),
         canonical_f32_bits(tf.translate_y),
         canonical_f32_bits(tf.scale_x),
         canonical_f32_bits(tf.scale_y),
         canonical_f32_bits(tf.rotate_deg),
+        canonical_f32_bits(tf.skew_x),
+        canonical_f32_bits(tf.skew_y),
     ]
 }
 
@@ -209,6 +211,34 @@ impl MotionWebSystem {
         Self::default()
     }
 
+    fn compile_cached_animations(
+        &self,
+        store: &NodeStore,
+        node: Option<NodeId>,
+        naming: CssClassNaming,
+        anims: nativeview_motion::AnimationsView<'_>,
+    ) -> Option<Arc<CompiledAnimationRule>> {
+        let uses_tf = anims.iter().any(|a| {
+            MotionChannel::ALL
+                .into_iter()
+                .any(|ch| ch.is_transform() && a.channel_mask() & ch.bit() != 0)
+        });
+        let authored_tf = if uses_tf {
+            node.and_then(|n| authored_transform(store, n))
+        } else {
+            None
+        }
+        .unwrap_or(Transform2D::IDENTITY);
+        let key = AnimationCacheKey {
+            naming: naming_tag(naming),
+            words: anims.words().into(),
+            authored_tf: uses_tf.then(|| transform_key(&authored_tf)),
+        };
+        memoized(&self.compiled_animations, key, || {
+            compile_animations(anims, authored_tf, naming).map(Arc::new)
+        })
+    }
+
     /// Scrubs or releases a shared-element flight between commits: the running projection
     /// animations are replaced from the engine's state (read back through `currentTime`).
     /// Returns `false` when the element has no flight yet; the next commit (within
@@ -232,7 +262,82 @@ impl WebTableSystem for MotionWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::STYLE.union(WebTableCaps::STYLE_BY_ROW).union(WebTableCaps::REMOVE_NODE).union(WebTableCaps::FRAME_HOOKS)
+        WebTableCaps::STYLE
+            .union(WebTableCaps::STYLE_BY_ROW)
+            .union(WebTableCaps::PATCH_CSS)
+            .union(WebTableCaps::REMOVE_NODE)
+            .union(WebTableCaps::FRAME_HOOKS)
+    }
+
+    fn write_patch_css(
+        &self,
+        store: &NodeStore,
+        node: Option<NodeId>,
+        naming: CssClassNaming,
+        patch: RowPatchView<'_>,
+        out: &mut String,
+    ) {
+        if let Some(rid) = patch.get_res_id(Motion::TRANSITIONS) {
+            if rid.is_none() {
+                out.push_str("transition:none;");
+            } else if let Some(specs) = store.resource::<Transitions>(rid)
+                && let Some((decls, _)) = compile_transition_decls(specs.iter())
+            {
+                out.push_str(&decls);
+            }
+        }
+        if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS) {
+            if rid.is_none() {
+                out.push_str("animation:none;");
+            } else if let Some(anims) = store.resource::<Animations>(rid)
+                && let Some(rule) = self.compile_cached_animations(store, node, naming, anims)
+            {
+                out.push_str(&rule.decls);
+            }
+        }
+    }
+
+    fn write_patch_reduced_anim_css(
+        &self,
+        store: &NodeStore,
+        node: Option<NodeId>,
+        naming: CssClassNaming,
+        patch: RowPatchView<'_>,
+        out: &mut String,
+    ) {
+        if let Some(rid) = patch.get_res_id(Motion::TRANSITIONS)
+            && !rid.is_none()
+            && let Some(specs) = store.resource::<Transitions>(rid)
+            && let Some((_, Some(rm_decls))) = compile_transition_decls(specs.iter())
+        {
+            out.push_str(&rm_decls);
+        }
+        if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS)
+            && !rid.is_none()
+            && let Some(anims) = store.resource::<Animations>(rid)
+            && let Some(rule) = self.compile_cached_animations(store, node, naming, anims)
+            && let Some(ref rm) = rule.reduced_motion_rule
+        {
+            out.push_str(&rm.decls);
+        }
+    }
+
+    fn resolve_patch_resources(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        patch: RowPatchView<'_>,
+        out: &mut ResolvedNodeStyle,
+    ) {
+        if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS)
+            && !rid.is_none()
+            && let Some(anims) = store.resource::<Animations>(rid)
+            && let Some(rule) = self.compile_cached_animations(store, Some(node), out.class_naming(), anims)
+        {
+            for (name, body) in &rule.keyframes {
+                out.push_keyframes(name.clone(), body.clone());
+            }
+        }
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -342,30 +447,15 @@ impl WebTableSystem for MotionWebSystem {
                 }
             }
         }
-        if let Some(anims) = store.resource::<Animations>(row.animations()) {
-            let uses_tf = anims.iter().any(|a| {
-                MotionChannel::ALL
-                    .into_iter()
-                    .any(|ch| ch.is_transform() && a.channel_mask() & ch.bit() != 0)
-            });
-            let authored_tf = if uses_tf { authored_transform(store, node) } else { None }
-                .unwrap_or(Transform2D::IDENTITY);
-            let key = AnimationCacheKey {
-                naming: naming_tag(naming),
-                words: anims.words().into(),
-                authored_tf: uses_tf.then(|| transform_key(&authored_tf)),
-            };
-            let rule = memoized(&self.compiled_animations, key, || {
-                compile_animations(anims, authored_tf, naming).map(Arc::new)
-            });
-            if let Some(rule) = rule {
-                for (name, body) in &rule.keyframes {
-                    out.push_keyframes(name.clone(), body.clone());
-                }
-                out.push_class_rule(rule.class_name.clone(), rule.decls.clone());
-                if let Some(ref rm) = rule.reduced_motion_rule {
-                    out.push_media_rule(rm.clone());
-                }
+        if let Some(anims) = store.resource::<Animations>(row.animations())
+            && let Some(rule) = self.compile_cached_animations(store, Some(node), naming, anims)
+        {
+            for (name, body) in &rule.keyframes {
+                out.push_keyframes(name.clone(), body.clone());
+            }
+            out.push_class_rule(rule.class_name.clone(), rule.decls.clone());
+            if let Some(ref rm) = rule.reduced_motion_rule {
+                out.push_media_rule(rm.clone());
             }
         }
         // A presence `enter` spec plays the entry as a WAAPI animation instead.

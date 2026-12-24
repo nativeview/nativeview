@@ -19,7 +19,7 @@ use crate::spec::{
     RoomDirtyEvent, RoomStatus, SyncHybrid, SyncListItem, SyncOpId, SyncRoomHandle, SyncValue,
 };
 use crate::wire::{
-    SyncBody, SyncFrame, MAX_PRESENCE_FRAME_BYTES, SYNC_FLAG_FULL_SNAPSHOT,
+    SyncBody, SyncFrame, MAX_PRESENCE_FRAME_BYTES,
 };
 
 /// Maximum sync frame payload bytes accepted when decoding inbound sync frames (`4 MiB`).
@@ -43,9 +43,9 @@ impl RoomEntry {
 
     fn record_key_name(&mut self, key_str: &str) -> StateKey {
         let sk = StateKey::of(key_str);
-        if !self.key_names.contains_key(&sk) {
-            self.key_names.insert(sk, key_str.to_owned());
-        }
+        self.key_names
+            .entry(sk)
+            .or_insert_with(|| key_str.to_owned());
         sk
     }
 
@@ -128,6 +128,7 @@ fn map_status(st: CoreRoomStatus) -> RoomStatus {
         CoreRoomStatus::Connecting => RoomStatus::Connecting,
         CoreRoomStatus::Syncing => RoomStatus::Syncing,
         CoreRoomStatus::Connected => RoomStatus::Connected,
+        CoreRoomStatus::Refused => RoomStatus::Refused,
     }
 }
 
@@ -180,7 +181,6 @@ fn map_sync_error(err: SyncError) -> NvModStatus {
         | SyncError::RoomMismatch { .. }
         | SyncError::EpochMismatch { .. }
         | SyncError::PeerSpoofing { .. }
-        | SyncError::ClockDriftExceeded { .. }
         | SyncError::UnsupportedVersion(_)
         | SyncError::InvalidOp(_)
         | SyncError::InvalidRole(_)
@@ -528,7 +528,7 @@ impl SyncHybrid for DirectSyncEngine {
     fn export_snapshot(&mut self, room: SyncRoomHandle) -> Result<Vec<u8>, NvModStatus> {
         let st = self.lock_inner();
         let entry = st.rooms.get(&room.raw()).ok_or(NvModStatus::NullHandle)?;
-        let delta = entry.client.doc().delta_since(&VersionVector::new());
+        let delta = entry.client.doc().full_delta_since(&VersionVector::new());
         let frame = SyncFrame::new(
             entry.client.room_id(),
             SyncBody::SyncDelta {
@@ -536,7 +536,7 @@ impl SyncHybrid for DirectSyncEngine {
                 delta,
             },
         )
-        .with_flags(SYNC_FLAG_FULL_SNAPSHOT);
+        .as_catch_up(VersionVector::new());
         frame.encode().map_err(map_sync_error)
     }
 
@@ -546,19 +546,17 @@ impl SyncHybrid for DirectSyncEngine {
         bytes: &[u8],
         now_ms: u64,
     ) -> Result<(), NvModStatus> {
-        let frame = SyncFrame::decode(bytes, MAX_INBOUND_SYNC_FRAME_BYTES).map_err(map_sync_error)?;
-        let (changed_keys, prev_status, new_status, has_outbound) = {
+        let (res, changed_keys, prev_status, new_status, has_outbound) = {
             let mut st = self.lock_inner();
             let entry = st.rooms.get_mut(&room.raw()).ok_or(NvModStatus::NullHandle)?;
             let prev = map_status(entry.client.status());
-            entry
+            let res = entry
                 .client
-                .handle_sync_frame(frame, now_ms)
-                .map_err(map_sync_error)?;
+                .handle_sync_bytes(bytes, MAX_INBOUND_SYNC_FRAME_BYTES, now_ms);
             let keys = entry.drain_dirty_key_names();
             let next = map_status(entry.client.status());
             let has_out = !entry.client.sync_outbox.is_empty();
-            (keys, prev, next, has_out)
+            (res, keys, prev, next, has_out)
         };
         if !changed_keys.is_empty() || prev_status != new_status {
             let _ = push_sync_doc_changed(RoomDirtyEvent {
@@ -570,7 +568,7 @@ impl SyncHybrid for DirectSyncEngine {
         if has_outbound {
             let _ = push_sync_outbound_ready(room.raw(), false);
         }
-        Ok(())
+        res.map_err(map_sync_error)
     }
 
     fn ingest_presence_frame(

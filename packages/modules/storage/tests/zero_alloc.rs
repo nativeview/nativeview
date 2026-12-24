@@ -116,4 +116,16 @@ fn storage_batch_framing_lookup_and_reply_writer_are_zero_alloc() {
         reuse_encode_allocs, 0,
         "reusable StorageBatch::reset_batch + encode must do 0 heap allocs"
     );
+
+    // 4. Strings are borrowed as their UTF-8 bytes: same command buffer as bytes, 0 allocs.
+    let text = String::from("héllo 世界 🚀 a\0b");
+    let mut from_bytes = StorageBatch::with_capacity(512);
+    from_bytes.put("ns", b"account:alice", text.as_bytes()).put("ns", text.as_bytes(), b"");
+    let (_, str_allocs) = count_allocs(|| {
+        reusable.reset_batch();
+        reusable.put("ns", black_box("account:alice"), black_box(&text)).put("ns", black_box(&text), "");
+        black_box(reusable.batch_bytes().unwrap().len())
+    });
+    assert_eq!(str_allocs, 0, "string keys and values must be borrowed, not copied");
+    assert_eq!(reusable.batch_bytes().unwrap(), from_bytes.batch_bytes().unwrap());
 }

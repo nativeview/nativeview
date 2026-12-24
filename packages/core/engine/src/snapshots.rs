@@ -8,8 +8,8 @@ use nativeview_store::{prop_written, NvTable, RowPatch, RowPatchView, Word};
 
 use nativeview_tables::layout_ext::{LayoutDirection, LayoutExt, LogicalInlineEdges};
 use nativeview_tables::tables::{
-    generates_box, AlignSelf, ColorSchemeHint, CornerCurve, Direction, GridItem, Layout,
-    Transform, Typography, Visual,
+    generates_box, AlignSelf, BlendMode, BorderStyle, ColorSchemeHint, CornerCurve,
+    CornerShapeKind, Direction, GridItem, Layout, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -29,6 +29,14 @@ pub struct VisualSnapshot {
     pub border_radius: f32,
     /// Corner curve geometry (`Circular` arc vs `Continuous` G2 squircle).
     pub corner_curve: CornerCurve,
+    /// Composable uniform corner shape (`Round`, `Squircle`, `Bevel`, `Scoop`, `Notch`, `Square`).
+    pub corner_shape: CornerShapeKind,
+    /// Uniform border stroke style (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
+    pub border_style: BorderStyle,
+    /// Outline stroke style (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
+    pub outline_style: BorderStyle,
+    /// When `true`, `border_shape` `BoxShape::Rect` corners encode logical `[SS, SE, EE, ES]`.
+    pub corners_logical: bool,
     /// Per-subtree color-scheme hint for native OS controls and scrollbars.
     pub color_scheme: ColorSchemeHint,
     /// Layout-neutral outline color.
@@ -39,6 +47,8 @@ pub struct VisualSnapshot {
     pub outline_offset: f32,
     /// Element opacity (`0.0..=1.0`).
     pub opacity: f32,
+    /// CSS `mix-blend-mode` compositing mode (`BlendMode::Normal` = default).
+    pub mix_blend_mode: BlendMode,
     /// Effective font size in logical points.
     pub font_size: f32,
     /// Optional explicit stacking context `z-index`.
@@ -66,11 +76,16 @@ impl Default for VisualSnapshot {
             border_width: 0.0,
             border_radius: 0.0,
             corner_curve: CornerCurve::Circular,
+            corner_shape: CornerShapeKind::Round,
+            border_style: BorderStyle::Solid,
+            outline_style: BorderStyle::Solid,
+            corners_logical: false,
             color_scheme: ColorSchemeHint::Auto,
             outline_color: ColorRgba::TRANSPARENT,
             outline_width: 0.0,
             outline_offset: 0.0,
             opacity: 1.0,
+            mix_blend_mode: BlendMode::Normal,
             font_size: 16.0,
             z_index: None,
         }
@@ -159,6 +174,18 @@ fn apply_visual_and_typo_words(
         if prop_written(v_mask, Visual::CORNER_CURVE) {
             style.corner_curve = Visual::CORNER_CURVE.get(v_words);
         }
+        if prop_written(v_mask, Visual::CORNER_SHAPE) {
+            style.corner_shape = Visual::CORNER_SHAPE.get(v_words);
+        }
+        if prop_written(v_mask, Visual::BORDER_STYLE) {
+            style.border_style = Visual::BORDER_STYLE.get(v_words);
+        }
+        if prop_written(v_mask, Visual::OUTLINE_STYLE) {
+            style.outline_style = Visual::OUTLINE_STYLE.get(v_words);
+        }
+        if prop_written(v_mask, Visual::CORNERS_LOGICAL) {
+            style.corners_logical = Visual::CORNERS_LOGICAL.get(v_words);
+        }
         if prop_written(v_mask, Visual::COLOR_SCHEME) {
             style.color_scheme = Visual::COLOR_SCHEME.get(v_words);
         }
@@ -173,6 +200,9 @@ fn apply_visual_and_typo_words(
         }
         if prop_written(v_mask, Visual::OPACITY) {
             style.opacity = Visual::OPACITY.get(v_words);
+        }
+        if prop_written(v_mask, Visual::MIX_BLEND_MODE) {
+            style.mix_blend_mode = Visual::MIX_BLEND_MODE.get(v_words);
         }
         if prop_written(v_mask, Visual::Z_INDEX) {
             style.z_index = Visual::Z_INDEX.get(v_words).map(ZIndex);
@@ -357,7 +387,7 @@ fn apply_layout_ext_words(
 /// Stack buffer size for one `Visual` row (and its write mask) in patch snapshots.
 pub const VISUAL_WORDS_MAX: usize = 24;
 /// Stack buffer size for one `Typography` row (and its write mask) in patch snapshots.
-pub const TYPOGRAPHY_WORDS_MAX: usize = 17;
+pub const TYPOGRAPHY_WORDS_MAX: usize = 14;
 
 const _: () = {
     assert!(Visual::DESC.words() <= VISUAL_WORDS_MAX);
@@ -372,6 +402,12 @@ const _: () = {
 trait PatchSource {
     fn apply_table<T: NvTable>(&self, words: &mut [Word]) -> bool;
     fn apply_table_with_mask<T: NvTable>(&self, words: &mut [Word], mask: &mut [u32]) -> bool;
+    fn apply_table_with_mask_and_palette<T: NvTable>(
+        &self,
+        palette: Option<&[nativeview_abi::ColorRgba; nativeview_store::SEMANTIC_COLOR_COUNT]>,
+        words: &mut [Word],
+        mask: &mut [u32],
+    ) -> bool;
 }
 
 impl PatchSource for RowPatch {
@@ -383,6 +419,16 @@ impl PatchSource for RowPatch {
     #[inline(always)]
     fn apply_table_with_mask<T: NvTable>(&self, words: &mut [Word], mask: &mut [u32]) -> bool {
         RowPatch::apply_table_with_mask::<T>(self, words, mask)
+    }
+
+    #[inline(always)]
+    fn apply_table_with_mask_and_palette<T: NvTable>(
+        &self,
+        palette: Option<&[nativeview_abi::ColorRgba; nativeview_store::SEMANTIC_COLOR_COUNT]>,
+        words: &mut [Word],
+        mask: &mut [u32],
+    ) -> bool {
+        RowPatch::apply_table_with_mask_and_palette::<T>(self, palette, words, mask)
     }
 }
 
@@ -396,19 +442,33 @@ impl PatchSource for RowPatchView<'_> {
     fn apply_table_with_mask<T: NvTable>(&self, words: &mut [Word], mask: &mut [u32]) -> bool {
         RowPatchView::apply_table_with_mask::<T>(*self, words, mask)
     }
+
+    #[inline(always)]
+    fn apply_table_with_mask_and_palette<T: NvTable>(
+        &self,
+        palette: Option<&[nativeview_abi::ColorRgba; nativeview_store::SEMANTIC_COLOR_COUNT]>,
+        words: &mut [Word],
+        mask: &mut [u32],
+    ) -> bool {
+        RowPatchView::apply_table_with_mask_and_palette::<T>(*self, palette, words, mask)
+    }
 }
 
-fn apply_to_visual<P: PatchSource>(patch: &P, style: &mut VisualSnapshot) {
+fn apply_to_visual<P: PatchSource>(
+    patch: &P,
+    palette: Option<&[nativeview_abi::ColorRgba; nativeview_store::SEMANTIC_COLOR_COUNT]>,
+    style: &mut VisualSnapshot,
+) {
     let vn = Visual::DESC.words();
     let tn = Typography::DESC.words();
     let mut vw = [0u32; VISUAL_WORDS_MAX];
     let mut vm = [0u32; VISUAL_WORDS_MAX];
     vw[..vn].copy_from_slice(Visual::DESC.defaults);
-    let has_v = patch.apply_table_with_mask::<Visual>(&mut vw[..vn], &mut vm[..vn]);
+    let has_v = patch.apply_table_with_mask_and_palette::<Visual>(palette, &mut vw[..vn], &mut vm[..vn]);
     let mut tw = [0u32; TYPOGRAPHY_WORDS_MAX];
     let mut tm = [0u32; TYPOGRAPHY_WORDS_MAX];
     tw[..tn].copy_from_slice(Typography::DESC.defaults);
-    let has_t = patch.apply_table_with_mask::<Typography>(&mut tw[..tn], &mut tm[..tn]);
+    let has_t = patch.apply_table_with_mask_and_palette::<Typography>(palette, &mut tw[..tn], &mut tm[..tn]);
     apply_visual_and_typo_words(&vw[..vn], &vm[..vn], has_v, &tw[..tn], &tm[..tn], has_t, style);
 }
 
@@ -448,7 +508,18 @@ fn transform_from<P: PatchSource>(patch: &P) -> Option<Transform2D> {
 /// Applies all present visual + typography overrides from `patch` onto `style`.
 #[inline]
 pub fn apply_patch_view_to_visual(patch: RowPatchView<'_>, style: &mut VisualSnapshot) {
-    apply_to_visual(&patch, style);
+    apply_to_visual(&patch, None, style);
+}
+
+/// Palette-aware counterpart to [`apply_patch_view_to_visual`], resolving
+/// `WordOpKind::SemanticColor` ops against `palette` with zero allocations.
+#[inline]
+pub fn apply_patch_view_to_visual_with_palette(
+    patch: RowPatchView<'_>,
+    palette: Option<&[nativeview_abi::ColorRgba; nativeview_store::SEMANTIC_COLOR_COUNT]>,
+    style: &mut VisualSnapshot,
+) {
+    apply_to_visual(&patch, palette, style);
 }
 
 /// Applies all present layout overrides from `patch` onto `layout`.
@@ -472,7 +543,17 @@ pub fn transform_from_patch_view(patch: RowPatchView<'_>) -> Option<Transform2D>
 /// Applies all present visual + typography overrides from owned `patch` onto `style`.
 #[inline]
 pub fn apply_patch_to_visual(patch: &RowPatch, style: &mut VisualSnapshot) {
-    apply_to_visual(patch, style);
+    apply_to_visual(patch, None, style);
+}
+
+/// Palette-aware counterpart to [`apply_patch_to_visual`].
+#[inline]
+pub fn apply_patch_to_visual_with_palette(
+    patch: &RowPatch,
+    palette: Option<&[nativeview_abi::ColorRgba; nativeview_store::SEMANTIC_COLOR_COUNT]>,
+    style: &mut VisualSnapshot,
+) {
+    apply_to_visual(patch, palette, style);
 }
 
 /// Applies all present layout overrides from owned `patch` onto `layout`.

@@ -47,7 +47,6 @@ impl IntoStyleSpecProp<OptStyleSpecMarker> for OptProp<StyleSpec> {
             OptProp::Static(Some(spec)) => Prop::Static(spec),
             OptProp::Static(None) => Prop::Static(StyleSpec::Empty),
             OptProp::SignalSome(sig) => Prop::Signal(sig),
-            OptProp::MemoSome(memo) => Prop::Memo(memo),
             reactive => Prop::Derived(Box::new(move || reactive.get().unwrap_or(StyleSpec::Empty))),
         }
     }
@@ -77,7 +76,7 @@ impl IntoStyleSpecProp<ReadSignalMarker> for ReadSignal<StyleSpec> {
 impl IntoStyleSpecProp<MemoMarker> for Memo<StyleSpec> {
     #[inline]
     fn into_style_spec_prop(self) -> Prop<StyleSpec> {
-        Prop::Memo(self)
+        Prop::Signal(self.read_only())
     }
 }
 

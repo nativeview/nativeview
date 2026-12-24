@@ -5,7 +5,7 @@ use nativeview_store::{Length, NodeId, NodeStore, NvTable, Res, WordEnum};
 pub use nativeview_abi::{FlexAlign as AlignItems, FlexDirection, FlexJustify as JustifyContent};
 pub use nativeview_store::GridLine;
 
-use super::resources::GridTracks;
+use super::resources::{CalcTable, GridTracks};
 
 /// Per-item cross-axis alignment override (CSS `align-self`); `Auto` defers to the parent's `align-items`.
 #[repr(u8)]
@@ -185,7 +185,8 @@ pub enum ScrollSnapStop {
     name = "nv.layout",
     storage = "dense",
     flags = "publish",
-    events = nativeview_abi::LayoutEvent
+    events = nativeview_abi::LayoutEvent,
+    events_witness = crate::usage::mark_layout_events
 )]
 pub struct Layout {
     /// Preferred box width (`Length::AUTO` by default).
@@ -239,11 +240,13 @@ pub struct Layout {
     #[effect(layout)]
     #[default(1.0)]
     pub flex_shrink: f32,
-    /// Vertical gap between flex lines or grid rows (`row-gap`).
+    /// Vertical gap between flex lines or grid rows (`row-gap`, `Length::AUTO` = CSS `normal`).
     #[effect(layout)]
+    #[default(Length::AUTO)]
     pub row_gap: Length,
-    /// Horizontal gap between flex items or grid columns (`column-gap`).
+    /// Horizontal gap between flex items or grid columns (`column-gap`, `Length::AUTO` = CSS `normal`).
     #[effect(layout)]
+    #[default(Length::AUTO)]
     pub column_gap: Length,
     /// Top inner padding (`padding-top`).
     #[effect(layout)]
@@ -325,9 +328,28 @@ pub struct Layout {
     /// `padding-inline-*` when `direction == Inherit`).
     #[effect(layout)]
     pub padding_phys_right: f32,
+    /// Keyed RPN `calc()` expression table (`nv.res.calc_table`), referenced by `Length::calc(slot)`.
+    #[effect(layout)]
+    #[witness(crate::usage::CALC_EXPRS)]
+    pub calc_exprs: Res<CalcTable>,
 }
 
-/// CSS Grid container templates (gaps live in `Layout`).
+/// CSS `grid-auto-flow` placement algorithm for auto-placed grid items.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, WordEnum)]
+pub enum GridAutoFlow {
+    /// Place items by filling each row in turn (`row`).
+    #[default]
+    Row = 0,
+    /// Place items by filling each column in turn (`column`).
+    Column = 1,
+    /// Row placement with dense hole-filling (`row dense`).
+    RowDense = 2,
+    /// Column placement with dense hole-filling (`column dense`).
+    ColumnDense = 3,
+}
+
+/// CSS Grid container templates and auto-placement settings (gaps live in `Layout`).
 #[derive(NvTable)]
 #[nv_table(name = "nv.grid", storage = "sparse", flags = "publish")]
 pub struct GridLayout {
@@ -337,6 +359,15 @@ pub struct GridLayout {
     /// Row track definitions (`grid-template-rows`).
     #[effect(layout)]
     pub template_rows: Res<GridTracks>,
+    /// Implicit column track sizing (`grid-auto-columns`).
+    #[effect(layout)]
+    pub auto_columns: Res<GridTracks>,
+    /// Implicit row track sizing (`grid-auto-rows`).
+    #[effect(layout)]
+    pub auto_rows: Res<GridTracks>,
+    /// Auto-placement flow direction and density (`grid-auto-flow`).
+    #[effect(layout)]
+    pub auto_flow: GridAutoFlow,
 }
 
 /// CSS Grid item placement.
@@ -399,6 +430,6 @@ pub fn is_node_rtl(store: &NodeStore, node: NodeId) -> bool {
 pub const LAYOUT_WORDS: usize = Layout::DESC.defaults.len();
 
 const _: () = {
-    assert!(LAYOUT_WORDS == 29);
+    assert!(LAYOUT_WORDS == 30);
     assert!(GridItem::DESC.defaults.len() == 2);
 };

@@ -3,6 +3,7 @@
 
 #import "OsModules.h"
 #import "RCTNvComponentView.h"
+#import "SceneDelegate.h"
 #import <nv/apple/component_host.h>
 #import <nv/apple/text_layout.h>
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
@@ -41,15 +42,6 @@ void register_companion_plugins(void *view, void *) {
 
 std::atomic<uint32_t> gNextIosSurfaceId{1u};
 
-uint32_t NvAllocateIosSurfaceId(void) {
-  uint32_t id = gNextIosSurfaceId.fetch_add(1u, std::memory_order_relaxed);
-#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
-  while (id == 0u || id == NV_COMPANION_APPLE_DEV_SHEET_SURFACE_ID)
-    id = gNextIosSurfaceId.fetch_add(1u, std::memory_order_relaxed);
-#endif
-  return id;
-}
-
 NSString * _Nullable NvResolveAppDylibPath(void) { return nv::ios::resolve_app_dylib_path(); }
 
 struct NvIosPairConfig {
@@ -86,14 +78,6 @@ bool NvIsE2EProbeEnabled(void) noexcept {
 #endif
 }
 
-[[maybe_unused]] bool NvShouldUseCompanionForLaunch(void) {
-#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
-  return !kStaticAppLinked && !NvIsE2EProbeEnabled() && NvResolveAppDylibPath().length == 0;
-#else
-  return false;
-#endif
-}
-
 NvIosPairConfig NvResolveLaunchPairConfig(void) {
   // In Companion or static-app mode never fall back to stale saved `NvLastPairURI` in `NSUserDefaults`.
   const bool allowSaved =
@@ -103,39 +87,24 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 
 }  // namespace
 
-@class NvIosAppDelegate;
+uint32_t NvAllocateIosSurfaceId(void) {
+  uint32_t id = gNextIosSurfaceId.fetch_add(1u, std::memory_order_relaxed);
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+  while (id == 0u || id == NV_COMPANION_APPLE_DEV_SHEET_SURFACE_ID)
+    id = gNextIosSurfaceId.fetch_add(1u, std::memory_order_relaxed);
+#endif
+  return id;
+}
 
-@interface NvIosRootViewController : UIViewController
-@property (nonatomic, assign) uint32_t surfaceId;
-@property (nonatomic, strong) RCTNvComponentView *componentView;
-@property (nonatomic, strong, nullable) UIStackView *errorStack;
-@property (nonatomic, strong, nullable) UITextView *errorTextView;
-@property (nonatomic, copy, nullable) NSString *pairEndpoint;
-@property (nonatomic, copy, nullable) NSString *pairToken;
-@property (nonatomic, copy, nullable) NSString *pairTransport;
-@property (nonatomic, assign) CGSize initialViewportSize;
-@property (nonatomic, assign) CGFloat initialDisplayScale;
-@property (nonatomic, assign) BOOL initialDarkMode;
-@property (nonatomic, copy, nullable) NSString *initialContentSizeCategory;
-@property (nonatomic, assign) BOOL didAttemptLoad;
-- (instancetype)initWithSurfaceId:(uint32_t)surfaceId;
-- (void)applyPairURL:(NSURL *)url;
-- (void)disconnectPairedIfNeeded;
-- (void)saveFrame0IfNeeded;
-- (void)teardownSurface;
-@end
+bool NvIsPairURL(NSURL * _Nullable url) { return NvParsePairURL(url).endpoint.length > 0; }
 
-@class NvIosSceneDelegate;
-
-@interface NvIosAppDelegate : UIResponder <UIApplicationDelegate>
-@property (nonatomic, readonly) NSUInteger activeSceneCount;
-- (uint32_t)registerSceneDelegate:(NvIosSceneDelegate *)sceneDelegate
-                       forSession:(UISceneSession *)session;
-- (void)unregisterSceneForSurfaceId:(uint32_t)surfaceId session:(UISceneSession *)session;
-- (nullable NvIosSceneDelegate *)sceneDelegateForSurfaceId:(uint32_t)surfaceId;
-- (NSArray<NSNumber *> *)activeSurfaceIds;
-- (nullable NvModuleHandle)resolvePreloadedModule;
-@end
+bool NvShouldUseCompanionForLaunch(void) {
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+  return !kStaticAppLinked && !NvIsE2EProbeEnabled() && NvResolveAppDylibPath().length == 0;
+#else
+  return false;
+#endif
+}
 
 @implementation NvIosRootViewController
 
@@ -186,6 +155,7 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   if (!NvIsE2EProbeEnabled() && CGRectGetWidth(initialFrame) > 0.0 && CGRectGetHeight(initialFrame) > 0.0) {
     const CGFloat scale = self.initialDisplayScale > 0.0 ? self.initialDisplayScale
                                                          : [componentView nvCurrentDisplayScale];
+    [componentView seedInitialSafeAreaInsets:self.initialSafeAreaInsets];
     [componentView.nvHost updateSurfaceWidth:static_cast<float>(CGRectGetWidth(initialFrame))
                                       height:static_cast<float>(CGRectGetHeight(initialFrame))
                                  scaleFactor:static_cast<float>(scale)];
@@ -390,133 +360,6 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   }
 }
 #endif
-
-@end
-
-@interface NvIosSceneDelegate : UIResponder <UIWindowSceneDelegate>
-@property (nonatomic, strong, nullable) UIWindow *window;
-@property (nonatomic, assign, readonly) uint32_t surfaceId;
-@end
-
-@implementation NvIosSceneDelegate
-
-- (void)_handleIncomingURL:(nullable NSURL *)url rootVC:(nullable NvIosRootViewController *)rootVC {
-  if (url == nil) {
-    return;
-  }
-#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
-  const bool preAttach = (rootVC == nil || !rootVC.didAttemptLoad) && NvShouldUseCompanionForLaunch();
-  if (nv_companion_apple_route_url(url.absoluteString, preAttach)) return;
-#endif
-  // `nv://pair?...` configures the thin-client pairing session; it is never an app deep link.
-  if (NvParsePairURL(url).endpoint.length > 0) {
-    [rootVC applyPairURL:url];
-    return;
-  }
-#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
-  const uint32_t targetSurfaceId =
-      (rootVC != nil && rootVC.surfaceId != 0u) ? rootVC.surfaceId : _surfaceId;
-  nv::ios::notify_incoming_url(url.absoluteString, NvSurfaceToken{targetSurfaceId, 0u});
-#endif
-}
-
-- (void)_handleUserActivity:(nullable NSUserActivity *)activity
-                     rootVC:(nullable NvIosRootViewController *)rootVC {
-  if (activity == nil || ![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb]) {
-    return;
-  }
-  [self _handleIncomingURL:activity.webpageURL rootVC:rootVC];
-}
-
-- (nullable NvIosRootViewController *)_currentRootViewController {
-  UIViewController *root = self.window.rootViewController;
-  return [root isKindOfClass:[NvIosRootViewController class]]
-             ? (NvIosRootViewController *)root
-             : nil;
-}
-
-- (void)scene:(UIScene *)scene
-    willConnectToSession:(UISceneSession *)session
-                 options:(UISceneConnectionOptions *)connectionOptions {
-  if (![scene isKindOfClass:[UIWindowScene class]]) {
-    return;
-  }
-
-  id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
-  if ([appDelegate isKindOfClass:[NvIosAppDelegate class]]) {
-    _surfaceId = [(NvIosAppDelegate *)appDelegate registerSceneDelegate:self forSession:session];
-  } else {
-    _surfaceId = NvAllocateIosSurfaceId();
-  }
-
-  UIWindowScene *windowScene = (UIWindowScene *)scene;
-  UIWindow *window = [[UIWindow alloc] initWithWindowScene:windowScene];
-  window.backgroundColor = UIColor.systemBackgroundColor;
-  NvIosRootViewController *rootVC = [[NvIosRootViewController alloc] initWithSurfaceId:_surfaceId];
-  rootVC.initialViewportSize = windowScene.coordinateSpace.bounds.size;
-  rootVC.initialDisplayScale = windowScene.screen.scale > 0.0 ? windowScene.screen.scale : 2.0;
-  rootVC.initialDarkMode = windowScene.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-  rootVC.initialContentSizeCategory = windowScene.traitCollection.preferredContentSizeCategory;
-  for (UIOpenURLContext *ctx in connectionOptions.URLContexts) {
-    [self _handleIncomingURL:ctx.URL rootVC:rootVC];
-  }
-  for (NSUserActivity *activity in connectionOptions.userActivities) {
-    [self _handleUserActivity:activity rootVC:rootVC];
-  }
-  if (connectionOptions.URLContexts.count == 0 && connectionOptions.userActivities.count == 0) {
-    NSString *clipUrlEnv = NSProcessInfo.processInfo.environment[@"_XCAppClipURL"];
-    if (clipUrlEnv.length > 0) {
-      NSURL *clipUrl = [NSURL URLWithString:clipUrlEnv];
-      if (clipUrl != nil) {
-        [self _handleIncomingURL:clipUrl rootVC:rootVC];
-      }
-    }
-  }
-  window.rootViewController = rootVC;
-  self.window = window;
-  [window makeKeyAndVisible];
-#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
-  nv::ios::attach_splash_window((__bridge void *)window);
-#endif
-}
-
-- (void)sceneDidEnterBackground:(UIScene *)scene {
-  (void)scene;
-  [[self _currentRootViewController] saveFrame0IfNeeded];
-}
-
-- (void)sceneDidDisconnect:(UIScene *)scene {
-  @autoreleasepool {
-    UIViewController *root = self.window.rootViewController;
-    if ([root isKindOfClass:[NvIosRootViewController class]]) {
-      [(NvIosRootViewController *)root saveFrame0IfNeeded];
-      [(NvIosRootViewController *)root teardownSurface];
-    }
-    self.window.rootViewController = nil;
-    self.window = nil;
-  }
-#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
-  // Undrained deep links targeted at this scene's surface can never be delivered.
-  nv::ios::discard_surface_urls(_surfaceId);
-#endif
-  id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
-  if ([appDelegate isKindOfClass:[NvIosAppDelegate class]] && _surfaceId != 0u) {
-    [(NvIosAppDelegate *)appDelegate unregisterSceneForSurfaceId:_surfaceId session:scene.session];
-  }
-}
-
-- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
-  (void)scene;
-  NvIosRootViewController *rootVC = [self _currentRootViewController];
-  for (UIOpenURLContext *ctx in URLContexts) {
-    [self _handleIncomingURL:ctx.URL rootVC:rootVC];
-  }
-}
-
-- (void)scene:(UIScene *)scene continueUserActivity:(NSUserActivity *)userActivity {
-  (void)scene;
-  [self _handleUserActivity:userActivity rootVC:[self _currentRootViewController]];
-}
 
 @end
 

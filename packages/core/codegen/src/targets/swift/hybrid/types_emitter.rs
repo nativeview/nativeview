@@ -6,7 +6,7 @@ use crate::schema::hybrid::{HybridAliasSpec, HybridTaggedEnumSpec, HybridTaggedV
 use crate::writer::CodeWriter;
 
 use super::codec_emitter::{
-    emit_swift_bin_read, emit_swift_bin_write, swift_default_value, swift_type,
+    emit_swift_bin_codec, swift_default_value, swift_type,
 };
 use super::direct::codec::{
     emit_swift_struct_wire_methods, emit_swift_wire_read, emit_swift_wire_write,
@@ -322,42 +322,9 @@ pub(super) fn emit_swift_struct(
     }
 
     if all_fields_have_default && crate::targets::struct_supports_bin_codec(s, spec) {
-        // `NvBinValue` map codec (field names reach the codec only through `self.` / `_nvOut.`).
         writeln!(out);
-        writeln!(out, "    public func encodeBin(into w: inout BinWriter) throws(BinError) {{");
-        writeln!(out, "        let _nvMap = w.beginMap({})", s.fields.len());
-        for f in &s.fields {
-            let fname = swift_ident(&f.name);
-            let key_lit = escape_c_like_string(&f.name);
-            writeln!(out, "        try w.writeMapKey(\"{key_lit}\")");
-            emit_swift_bin_write(out, "        ", "w", &format!("self.{fname}"), &f.ty, 0);
-        }
-        writeln!(out, "        try w.end(_nvMap)");
-        writeln!(out, "    }}");
-        writeln!(out);
-
-        writeln!(
-            out,
-            "    public static func decodeBin(from r: inout BinReader) throws -> {} {{",
-            s.name
-        );
-        // Open the map first: malformed input throws before any default (e.g. `[T; N]`) is built.
-        writeln!(out, "        let _nvCount = try r.beginMap()");
-        writeln!(out, "        var _nvOut = {}()", s.name);
-        writeln!(out, "        for _ in 0..<_nvCount {{");
-        writeln!(out, "            switch try r.readMapKey() {{");
-        for f in &s.fields {
-            let fname = swift_ident(&f.name);
-            let key_lit = escape_c_like_string(&f.name);
-            writeln!(out, "            case \"{key_lit}\":");
-            emit_swift_bin_read(out, "                ", "r", &format!("_nvOut.{fname}"), &f.ty, 0);
-        }
-        writeln!(out, "            default:");
-        writeln!(out, "                try r.skipValue()");
-        writeln!(out, "            }}");
-        writeln!(out, "        }}");
-        writeln!(out, "        return _nvOut");
-        writeln!(out, "    }}");
+        let fields: Vec<_> = s.fields.iter().map(|f| (f.name.as_str(), swift_ident(&f.name), &f.ty)).collect();
+        emit_swift_bin_codec(out, &s.name, &fields);
     }
     if spec_has_direct_modules(spec) {
         emit_swift_struct_wire_methods(out, s, spec);

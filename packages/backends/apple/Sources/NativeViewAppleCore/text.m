@@ -366,6 +366,16 @@ static CTWritingDirection nv_ct_dir(uint8_t dir) {
   return dir == NV_BASE_DIR_LTR ? kCTWritingDirectionLeftToRight : (dir == NV_BASE_DIR_RTL ? kCTWritingDirectionRightToLeft : kCTWritingDirectionNatural);
 }
 
+static CTUnderlineStyle nv_ct_underline_style(uint8_t style) {
+  switch (style) {
+    case NV_TEXT_DECORATION_STYLE_DOUBLE: return kCTUnderlineStyleDouble;
+    case NV_TEXT_DECORATION_STYLE_DOTTED: return kCTUnderlineStyleSingle | kCTUnderlinePatternDot;
+    case NV_TEXT_DECORATION_STYLE_DASHED: return kCTUnderlineStyleSingle | kCTUnderlinePatternDash;
+    case NV_TEXT_DECORATION_STYLE_WAVY: return kCTUnderlineStyleSingle | kCTUnderlinePatternDashDot;
+    default: return kCTUnderlineStyleSingle;
+  }
+}
+
 CTParagraphStyleRef nv_apple_text_create_paragraph_style(const NvAppleTextSpec *s, bool forMin) {
   CTLineBreakMode lb = nv_ct_lb(s->white_space, s->word_break, s->overflow_wrap, forMin);
   CTTextAlignment al = nv_ct_align(s->text_align, s->base_direction);
@@ -394,7 +404,9 @@ CFAttributedStringRef nv_apple_text_create_attributed_string(
     CFRelease(ps);
     if (isfinite(s->letter_spacing) && s->letter_spacing != 0.0) a[(__bridge NSString *)kCTKernAttributeName] = @(s->letter_spacing);
     if (color) a[(__bridge NSString *)kCTForegroundColorAttributeName] = (__bridge id)color;
-    if (s->text_decoration & NV_TEXT_DECORATION_UNDERLINE) a[(__bridge NSString *)kCTUnderlineStyleAttributeName] = @(kCTUnderlineStyleSingle);
+    if ((s->text_decoration & NV_TEXT_DECORATION_UNDERLINE) && s->text_decoration_style != NV_TEXT_DECORATION_STYLE_WAVY) {
+      a[(__bridge NSString *)kCTUnderlineStyleAttributeName] = @(nv_ct_underline_style(s->text_decoration_style));
+    }
     if (isfinite(s->baseline_shift) && s->baseline_shift != 0.0) a[(__bridge NSString *)kCTBaselineOffsetAttributeName] = @(s->baseline_shift);
     NSString *ns = [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding] ?: @"";
     CFAttributedStringRef res = CFAttributedStringCreate(kCFAllocatorDefault, (__bridge CFStringRef)ns, (__bridge CFDictionaryRef)a);
@@ -430,6 +442,16 @@ static NSMutableParagraphStyle *nv_ns_pstyle(uint32_t align, uint8_t dir, uint8_
   return ps;
 }
 
+static NSUnderlineStyle nv_ns_underline_style(uint8_t style) {
+  switch (style) {
+    case NV_TEXT_DECORATION_STYLE_DOUBLE: return NSUnderlineStyleDouble;
+    case NV_TEXT_DECORATION_STYLE_DOTTED: return NSUnderlineStyleSingle | NSUnderlineStylePatternDot;
+    case NV_TEXT_DECORATION_STYLE_DASHED: return NSUnderlineStyleSingle | NSUnderlineStylePatternDash;
+    case NV_TEXT_DECORATION_STYLE_WAVY: return NSUnderlineStyleSingle | NSUnderlineStylePatternDashDot;
+    default: return NSUnderlineStyleSingle;
+  }
+}
+
 NSDictionary<NSAttributedStringKey, id> *nv_apple_text_ns_attributes(const NvAppleTextSpec *s, uint32_t rgba, bool includeColor, bool forMin) {
   const CGFloat fs = (isfinite(s->font_size) && s->font_size > 0.0) ? s->font_size : 16.0;
   CTFontRef f = nv_apple_text_copy_font_with_settings(
@@ -439,8 +461,10 @@ NSDictionary<NSAttributedStringKey, id> *nv_apple_text_ns_attributes(const NvApp
   if (f) { a[NSFontAttributeName] = (__bridge_transfer id)f; }
   a[NSParagraphStyleAttributeName] = nv_ns_pstyle(s->text_align, s->base_direction, s->white_space, s->word_break, s->overflow_wrap, forMin, lh);
   if (isfinite(s->letter_spacing) && s->letter_spacing != 0.0) a[NSKernAttributeName] = @(s->letter_spacing);
-  if (s->text_decoration & NV_TEXT_DECORATION_UNDERLINE) a[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
-  if (s->text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) a[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
+  const NSUnderlineStyle uStyle = nv_ns_underline_style(s->text_decoration_style);
+  if (s->text_decoration != 0u) a[@"nv.text.deco"] = @(((uint32_t)s->text_decoration << 8u) | (uint32_t)s->text_decoration_style);
+  if ((s->text_decoration & NV_TEXT_DECORATION_UNDERLINE) && s->text_decoration_style != NV_TEXT_DECORATION_STYLE_WAVY) a[NSUnderlineStyleAttributeName] = @(uStyle);
+  if (s->text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) a[NSStrikethroughStyleAttributeName] = @(uStyle);
   if (isfinite(s->baseline_shift) && s->baseline_shift != 0.0) a[NSBaselineOffsetAttributeName] = @(s->baseline_shift);
   if (includeColor) a[NSForegroundColorAttributeName] = nv_ui_color(rgba);
   return a;
@@ -477,8 +501,10 @@ NSMutableAttributedString *nv_apple_text_ns_paragraph(
       if (paint) {
         a[NSForegroundColorAttributeName] = nv_ui_color(hidden ? 0u : r->color);
         if (!hidden && (r->background >> 24u) != 0u) a[NSBackgroundColorAttributeName] = nv_ui_color(r->background);
-        if (r->text_decoration & NV_TEXT_DECORATION_UNDERLINE) a[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
-        if (r->text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) a[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
+        const NSUnderlineStyle rStyle = nv_ns_underline_style(r->text_decoration_style);
+        if (r->text_decoration != 0u) a[@"nv.text.deco"] = @(((uint32_t)r->text_decoration << 8u) | (uint32_t)r->text_decoration_style);
+        if ((r->text_decoration & NV_TEXT_DECORATION_UNDERLINE) && r->text_decoration_style != NV_TEXT_DECORATION_STYLE_WAVY) a[NSUnderlineStyleAttributeName] = @(rStyle);
+        if (r->text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) a[NSStrikethroughStyleAttributeName] = @(rStyle);
       }
       const NSUInteger u0 = out.length;
       [out appendAttributedString:[[NSAttributedString alloc] initWithString:piece attributes:a]];
@@ -599,14 +625,14 @@ void nv_apple_text_ct_measure_paragraph(const NvTextParagraphView *p, float maxW
                               ? (const char *)(p->font_families_slab.ptr + r->font_family_off) : NULL;
         NvAppleTextSpec s = {fam, fam ? r->font_family_len : 0u, (r->font_size > 0.0f && isfinite(r->font_size)) ? (CGFloat)r->font_size : 16.0,
                               isfinite(r->letter_spacing) ? (CGFloat)r->letter_spacing : 0.0, r->font_weight, r->font_style != NV_FONT_STYLE_NORMAL,
-                              r->line_height_unit, p->base_direction, p->white_space, p->word_break, p->overflow_wrap,
+                              r->line_height_unit, p->base_direction, p->white_space, p->word_break, p->overflow_wrap, r->text_decoration_style,
                               isfinite(r->line_height) ? r->line_height : 0.0f, p->max_lines, p->text_align, 0u,
                               nv_apple_text_run_font_settings(p, r), isfinite(r->baseline_shift) ? r->baseline_shift : 0.0};
         CFAttributedStringRef piece = nv_apple_text_create_attributed_string((const char *)(p->text.ptr + r->text_off), r->text_len, &s, NULL, isMin, NULL);
         if (piece) { [attr appendAttributedString:(__bridge NSAttributedString *)piece]; CFRelease(piece); }
       }
     } else {
-      NvAppleTextSpec s = {NULL, 0u, 16.0, 0.0, 400u, false, NV_LINE_HEIGHT_AUTO, p->base_direction, p->white_space, p->word_break, p->overflow_wrap, 0.0f, p->max_lines, p->text_align, 0u, {NULL, 0u, NULL, 0u}, 0.0};
+      NvAppleTextSpec s = {NULL, 0u, 16.0, 0.0, 400u, false, NV_LINE_HEIGHT_AUTO, p->base_direction, p->white_space, p->word_break, p->overflow_wrap, NV_TEXT_DECORATION_STYLE_SOLID, 0.0f, p->max_lines, p->text_align, 0u, {NULL, 0u, NULL, 0u}, 0.0};
       CFAttributedStringRef single = nv_apple_text_create_attributed_string((const char *)p->text.ptr, p->text.len, &s, NULL, isMin, NULL);
       if (single) { [attr appendAttributedString:(__bridge NSAttributedString *)single]; CFRelease(single); }
     }

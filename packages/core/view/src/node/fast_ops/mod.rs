@@ -10,8 +10,11 @@
 
 mod payloads;
 
+#[cfg(not(target_arch = "wasm32"))]
 use core::cell::UnsafeCell;
+#[cfg(not(target_arch = "wasm32"))]
 use core::marker::PhantomData;
+#[cfg(not(target_arch = "wasm32"))]
 use core::mem::{align_of, needs_drop, size_of, MaybeUninit};
 use std::borrow::Cow;
 
@@ -25,13 +28,18 @@ use crate::prop::{OptProp, OptTextProp, Prop, TextProp};
 
 use self::payloads::*;
 
+#[cfg(not(target_arch = "wasm32"))]
 const INLINE_WORDS: usize = 5;
+#[cfg(not(target_arch = "wasm32"))]
 const INLINE_BYTES: usize = INLINE_WORDS * size_of::<u64>();
+#[cfg(not(target_arch = "wasm32"))]
 const INLINE_ALIGN: usize = align_of::<InlineStorage>();
 
+#[cfg(not(target_arch = "wasm32"))]
 #[repr(C, align(8))]
 struct InlineStorage(UnsafeCell<[MaybeUninit<u64>; INLINE_WORDS]>);
 
+#[cfg(not(target_arch = "wasm32"))]
 struct FastOpVtable {
     apply: unsafe fn(*const u8, &mut Transaction<'_>, NodeId),
     drop: Option<unsafe fn(*mut u8)>,
@@ -43,17 +51,33 @@ pub(super) trait FastPayload: 'static {
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId);
 }
 
+#[cfg(target_arch = "wasm32")]
+trait DynFastPayload: 'static {
+    fn apply(&self, tx: &mut Transaction<'_>, node: NodeId);
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<P: FastPayload> DynFastPayload for P {
+    #[inline]
+    fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        FastPayload::apply(self, tx, node);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 unsafe fn apply_inline<P: FastPayload>(ptr: *const u8, tx: &mut Transaction<'_>, node: NodeId) {
     // SAFETY: `ptr` points to a live, properly aligned `P` written into `InlineStorage` by `FastOp::from_payload`.
     let payload = unsafe { &*ptr.cast::<P>() };
     payload.apply(tx, node);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 unsafe fn drop_inline<P: FastPayload>(ptr: *mut u8) {
     // SAFETY: `ptr` points to a live, properly aligned `P` in `InlineStorage`, dropped exactly once in `FastOp::drop`.
     unsafe { core::ptr::drop_in_place(ptr.cast::<P>()) };
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 unsafe fn apply_boxed<P: FastPayload>(ptr: *const u8, tx: &mut Transaction<'_>, node: NodeId) {
     // SAFETY: `ptr` holds a non-null `*mut P` produced by `Box::into_raw` in `FastOp::from_payload`.
     let raw = unsafe { *ptr.cast::<*mut P>() };
@@ -62,6 +86,7 @@ unsafe fn apply_boxed<P: FastPayload>(ptr: *const u8, tx: &mut Transaction<'_>, 
     payload.apply(tx, node);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 unsafe fn drop_boxed<P: FastPayload>(ptr: *mut u8) {
     // SAFETY: `ptr` holds a non-null `*mut P` produced by `Box::into_raw`, reclaimed once on drop.
     let raw = unsafe { *ptr.cast::<*mut P>() };
@@ -71,6 +96,7 @@ unsafe fn drop_boxed<P: FastPayload>(ptr: *mut u8) {
 
 /// Inline type-erased fast-lane `NodeStore` property operation stored directly inside
 /// `ElementCore` with zero megamorphic enum dispatch.
+#[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub struct FastOp {
     storage: InlineStorage,
@@ -80,6 +106,17 @@ pub struct FastOp {
     _not_send_sync: PhantomData<*const ()>,
 }
 
+/// Type-erased fast-lane `NodeStore` property operation on `wasm32`: stores a boxed trait object
+/// directly without byte-punned `InlineStorage` casts while preserving dead-code elimination,
+/// zero steady-state tick allocations, and `!Send`/`!Sync`.
+#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub struct FastOp {
+    payload: Box<dyn DynFastPayload>,
+    is_reactive: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for FastOp {
     #[inline]
     fn drop(&mut self) {
@@ -91,6 +128,7 @@ impl Drop for FastOp {
 }
 
 impl FastOp {
+    #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     fn from_payload<P: FastPayload>(payload: P) -> Self {
         let mut storage = InlineStorage(UnsafeCell::new([MaybeUninit::uninit(); INLINE_WORDS]));
@@ -144,6 +182,15 @@ impl FastOp {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    fn from_payload<P: FastPayload>(payload: P) -> Self {
+        Self {
+            payload: Box::new(payload),
+            is_reactive: P::IS_REACTIVE,
+        }
+    }
+
     #[inline]
     pub(crate) fn static_copy<T: Copy + 'static>(
         val: T,
@@ -158,14 +205,6 @@ impl FastOp {
         write: fn(&mut Transaction<'_>, NodeId, T),
     ) -> Self {
         Self::from_payload(SourceCopy(sig, write))
-    }
-
-    #[inline]
-    pub(crate) fn memo_copy<T: Copy + 'static>(
-        memo: Memo<T>,
-        write: fn(&mut Transaction<'_>, NodeId, T),
-    ) -> Self {
-        Self::from_payload(SourceCopy(memo, write))
     }
 
     #[inline]
@@ -201,22 +240,6 @@ impl FastOp {
         write: fn(&mut Transaction<'_>, NodeId, Option<T>),
     ) -> Self {
         Self::from_payload(SourceSomeCopy(sig, write))
-    }
-
-    #[inline]
-    pub(crate) fn memo_opt_copy<T: Copy + 'static>(
-        memo: Memo<Option<T>>,
-        write: fn(&mut Transaction<'_>, NodeId, Option<T>),
-    ) -> Self {
-        Self::from_payload(SourceCopy(memo, write))
-    }
-
-    #[inline]
-    pub(crate) fn memo_some_copy<T: Copy + 'static>(
-        memo: Memo<T>,
-        write: fn(&mut Transaction<'_>, NodeId, Option<T>),
-    ) -> Self {
-        Self::from_payload(SourceSomeCopy(memo, write))
     }
 
     #[inline]
@@ -380,25 +403,41 @@ impl FastOp {
     /// Applies immediately onto `tx` when static (returning `None`), or returns `Some(self)` when
     /// reactive so the caller can batch it into a single per-node effect.
     pub(crate) fn apply_if_static(
-        mut self,
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))] mut self,
         tx: &mut Transaction<'_>,
         node: NodeId,
     ) -> Option<Self> {
-        if self.vtable.is_reactive {
-            return Some(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.vtable.is_reactive {
+                return Some(self);
+            }
+            // SAFETY: `self.storage` holds the initialized payload matching `self.vtable`.
+            unsafe {
+                (self.vtable.apply)(self.storage.0.get_mut().as_mut_ptr().cast::<u8>(), tx, node)
+            };
+            None
         }
-        // SAFETY: `self.storage` holds the initialized payload matching `self.vtable`.
-        unsafe {
-            (self.vtable.apply)(self.storage.0.get_mut().as_mut_ptr().cast::<u8>(), tx, node)
-        };
-        None
+        #[cfg(target_arch = "wasm32")]
+        {
+            if self.is_reactive {
+                return Some(self);
+            }
+            self.payload.apply(tx, node);
+            None
+        }
     }
 
     /// Evaluates a reactive fast-lane op (subscribing the active effect) and writes to `tx`.
     #[inline]
     pub(crate) fn apply_reactive(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        #[cfg(not(target_arch = "wasm32"))]
         // SAFETY: `self.storage` holds the initialized payload matching `self.vtable`.
-        unsafe { (self.vtable.apply)(self.storage.0.get().cast::<u8>(), tx, node) };
+        unsafe {
+            (self.vtable.apply)(self.storage.0.get().cast::<u8>(), tx, node)
+        };
+        #[cfg(target_arch = "wasm32")]
+        self.payload.apply(tx, node);
     }
 }
 

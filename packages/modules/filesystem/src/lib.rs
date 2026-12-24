@@ -64,7 +64,10 @@
 pub mod asset_source;
 #[cfg(feature = "devtools")]
 pub mod devtools;
+#[cfg(feature = "native")]
+mod io;
 pub mod spec;
+mod uri;
 #[cfg(feature = "native")]
 pub mod native;
 
@@ -73,11 +76,12 @@ use std::sync::Mutex;
 
 pub use asset_source::{register_standard_path_assets, StandardPathAssetSource, DEFAULT_ASSET_PATH_KINDS};
 
+pub use uri::uri_file_name;
 pub use spec::{
-    box_filesystem_host_ops, DirectFilesystemClient, FileFilter, FilePickerOptions,
-    FilesystemAsyncBackend, FilesystemBackend, FilesystemContract, FilesystemProvider,
-    FilesystemService, NvModFilesystemHostOps, SaveFileOptions, StandardPathKind,
-    NV_MOD_FILESYSTEM_SCHEMA_HASH, NV_MOD_FILESYSTEM_SERVICE_ID,
+    box_filesystem_host_ops, AccessMode, DirectFilesystemClient, FileFilter, FilePickerOptions,
+    FilesystemAsyncBackend, FilesystemBackend, FilesystemCapabilities, FilesystemContract,
+    FilesystemProvider, FilesystemService, GrantState, NvModFilesystemHostOps, SaveFileOptions,
+    StandardPathKind, NV_MOD_FILESYSTEM_SCHEMA_HASH, NV_MOD_FILESYSTEM_SERVICE_ID,
 };
 use nativeview_abi::NvModStatus;
 use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_FILESYSTEM};
@@ -91,9 +95,18 @@ pub use devtools::{
     DEFAULT_FS_LOG_CAPACITY, FILESYSTEM_DEVTOOLS_PLUGIN_ID,
 };
 
+pub const METHOD_CAPABILITIES: u32 = spec::NV_MOD_FILESYSTEM_METHOD_CAPABILITIES;
 pub const METHOD_STANDARD_PATH: u32 = spec::NV_MOD_FILESYSTEM_METHOD_STANDARD_PATH;
 pub const METHOD_PICK_FILES: u32 = spec::NV_MOD_FILESYSTEM_METHOD_PICK_FILES;
 pub const METHOD_SAVE_FILE: u32 = spec::NV_MOD_FILESYSTEM_METHOD_SAVE_FILE;
+pub const METHOD_READ_FILE: u32 = spec::NV_MOD_FILESYSTEM_METHOD_READ_FILE;
+pub const METHOD_WRITE_FILE: u32 = spec::NV_MOD_FILESYSTEM_METHOD_WRITE_FILE;
+pub const METHOD_DELETE_FILE: u32 = spec::NV_MOD_FILESYSTEM_METHOD_DELETE_FILE;
+pub const METHOD_PERSIST_GRANT: u32 = spec::NV_MOD_FILESYSTEM_METHOD_PERSIST_GRANT;
+pub const METHOD_RESOLVE_GRANT: u32 = spec::NV_MOD_FILESYSTEM_METHOD_RESOLVE_GRANT;
+pub const METHOD_CHECK_GRANT: u32 = spec::NV_MOD_FILESYSTEM_METHOD_CHECK_GRANT;
+pub const METHOD_REQUEST_GRANT: u32 = spec::NV_MOD_FILESYSTEM_METHOD_REQUEST_GRANT;
+pub const METHOD_RELEASE_GRANT: u32 = spec::NV_MOD_FILESYSTEM_METHOD_RELEASE_GRANT;
 
 impl FileFilter {
     pub fn new(
@@ -112,9 +125,28 @@ impl ServiceSlot for FilesystemService {
 }
 
 struct MemoryFilesystemState {
+    capabilities: FilesystemCapabilities,
     standard_paths: BTreeMap<u8, String>,
     pick_files_result: Result<Vec<String>, NvModStatus>,
     save_file_result: Result<Option<String>, NvModStatus>,
+    files: BTreeMap<String, Vec<u8>>,
+    grants: BTreeMap<String, (String, AccessMode)>,
+    grant_overrides: BTreeMap<(String, u8), GrantState>,
+    next_grant_id: u64,
+}
+
+fn validate_mem_arg(value: &str) -> Result<(), NvModStatus> {
+    if value.is_empty() || value.contains('\0') {
+        return Err(NvModStatus::InvalidArg);
+    }
+    Ok(())
+}
+
+const fn mode_covers(granted: AccessMode, requested: AccessMode) -> bool {
+    matches!(
+        (granted, requested),
+        (AccessMode::ReadWrite, _) | (AccessMode::Read, AccessMode::Read)
+    )
 }
 
 /// Deterministic in-memory [`FilesystemBackend`] for tests and headless environments.
@@ -139,11 +171,32 @@ impl MemoryFilesystem {
         standard_paths.insert(StandardPathKind::Downloads as u8, "/mem/downloads".into());
         Self {
             state: Mutex::new(MemoryFilesystemState {
+                capabilities: FilesystemCapabilities {
+                    supports_app_storage: true,
+                    supports_user_dirs: true,
+                    supports_pick_files: true,
+                    supports_pick_directories: true,
+                    supports_save_in_place: true,
+                    supports_file_io: true,
+                    supports_persistable_grants: true,
+                    supports_raw_paths: true,
+                },
                 standard_paths,
                 pick_files_result: Ok(vec!["/mem/documents/sample.txt".into()]),
                 save_file_result: Ok(Some("/mem/documents/output.bin".into())),
+                files: BTreeMap::new(),
+                grants: BTreeMap::new(),
+                grant_overrides: BTreeMap::new(),
+                next_grant_id: 1,
             }),
         }
+    }
+
+    pub fn set_capabilities(&self, capabilities: FilesystemCapabilities) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .capabilities = capabilities;
     }
 
     pub fn set_standard_path(&self, kind: StandardPathKind, path: impl Into<String>) {
@@ -167,9 +220,42 @@ impl MemoryFilesystem {
             .unwrap_or_else(|e| e.into_inner())
             .save_file_result = res;
     }
+
+    pub fn set_file(&self, uri: impl Into<String>, data: impl Into<Vec<u8>>) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .files
+            .insert(uri.into(), data.into());
+    }
+
+    pub fn file_bytes(&self, uri: &str) -> Option<Vec<u8>> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .files
+            .get(uri)
+            .cloned()
+    }
+
+    pub fn set_grant_state(&self, uri: impl Into<String>, mode: AccessMode, state: GrantState) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .grant_overrides
+            .insert((uri.into(), mode as u8), state);
+    }
 }
 
 impl FilesystemBackend for MemoryFilesystem {
+    fn capabilities(&self) -> Result<FilesystemCapabilities, NvModStatus> {
+        Ok(self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .capabilities)
+    }
+
     fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
         self.state
             .lock()
@@ -208,6 +294,183 @@ impl FilesystemAsyncBackend for MemoryFilesystem {
             .unwrap_or_else(|e| e.into_inner())
             .save_file_result
             .clone();
+        on_done(res);
+        None
+    }
+
+    fn read_file(
+        &self,
+        uri: &str,
+        on_done: Box<dyn FnOnce(Result<Vec<u8>, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let res = validate_mem_arg(uri).and_then(|()| {
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .files
+                .get(uri)
+                .cloned()
+                .ok_or(NvModStatus::NotFound)
+        });
+        on_done(res);
+        None
+    }
+
+    fn write_file(
+        &self,
+        uri: &str,
+        data: &[u8],
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let res = validate_mem_arg(uri).map(|()| {
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .files
+                .insert(uri.to_owned(), data.to_vec());
+        });
+        on_done(res);
+        None
+    }
+
+    fn delete_file(
+        &self,
+        uri: &str,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let res = validate_mem_arg(uri).and_then(|()| {
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .files
+                .remove(uri)
+                .map(|_| ())
+                .ok_or(NvModStatus::NotFound)
+        });
+        on_done(res);
+        None
+    }
+
+    fn persist_grant(
+        &self,
+        uri: &str,
+        mode: AccessMode,
+        on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let res = validate_mem_arg(uri).map(|()| {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let id = guard.next_grant_id;
+            guard.next_grant_id = id.wrapping_add(1).max(1);
+            let token = format!("mem-grant-{id}");
+            guard
+                .grants
+                .insert(token.clone(), (uri.to_owned(), mode));
+            token
+        });
+        on_done(res);
+        None
+    }
+
+    fn resolve_grant(
+        &self,
+        token: &str,
+        on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let res = validate_mem_arg(token).and_then(|()| {
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .grants
+                .get(token)
+                .map(|(uri, _)| uri.clone())
+                .ok_or(NvModStatus::NotFound)
+        });
+        on_done(res);
+        None
+    }
+
+    fn check_grant(
+        &self,
+        uri: &str,
+        mode: AccessMode,
+        on_done: Box<dyn FnOnce(Result<GrantState, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let res = validate_mem_arg(uri).map(|()| {
+            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(&state) = guard.grant_overrides.get(&(uri.to_owned(), mode as u8)) {
+                return state;
+            }
+            if mode == AccessMode::Read
+                && guard
+                    .grant_overrides
+                    .get(&(uri.to_owned(), AccessMode::ReadWrite as u8))
+                    == Some(&GrantState::Granted)
+            {
+                return GrantState::Granted;
+            }
+            for (stored_uri, stored_mode) in guard.grants.values() {
+                if stored_uri == uri && mode_covers(*stored_mode, mode) {
+                    return GrantState::Granted;
+                }
+            }
+            GrantState::Prompt
+        });
+        on_done(res);
+        None
+    }
+
+    fn request_grant(
+        &self,
+        uri: &str,
+        mode: AccessMode,
+        on_done: Box<dyn FnOnce(Result<GrantState, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let res = validate_mem_arg(uri).map(|()| {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(&state) = guard.grant_overrides.get(&(uri.to_owned(), mode as u8))
+                && matches!(
+                    state,
+                    GrantState::Granted | GrantState::Denied | GrantState::Unsupported
+                )
+            {
+                return state;
+            }
+            if mode == AccessMode::Read
+                && guard
+                    .grant_overrides
+                    .get(&(uri.to_owned(), AccessMode::ReadWrite as u8))
+                    == Some(&GrantState::Granted)
+            {
+                return GrantState::Granted;
+            }
+            for (stored_uri, stored_mode) in guard.grants.values() {
+                if stored_uri == uri && mode_covers(*stored_mode, mode) {
+                    return GrantState::Granted;
+                }
+            }
+            guard
+                .grant_overrides
+                .insert((uri.to_owned(), mode as u8), GrantState::Granted);
+            GrantState::Granted
+        });
+        on_done(res);
+        None
+    }
+
+    fn release_grant(
+        &self,
+        token: &str,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        let res = validate_mem_arg(token).and_then(|()| {
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .grants
+                .remove(token)
+                .map(|_| ())
+                .ok_or(NvModStatus::NotFound)
+        });
         on_done(res);
         None
     }

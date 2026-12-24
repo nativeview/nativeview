@@ -18,6 +18,8 @@ order: 5
 
 ## Register and Receive
 
+<LangTabs>
+
 ```rust
 use nativeview_notifications::{
     DirectNotificationsClient, NotificationsAsyncBackend as _, PushRegisterConfig,
@@ -37,9 +39,70 @@ pub fn register_for_push(client: &DirectNotificationsClient) {
 }
 ```
 
+```swift
+func registerForPush(client: NotificationsClient) async throws {
+    let config = PushRegisterConfig(
+        vapidPublicKey: nil,      // Web Push and Linux UnifiedPush
+        serviceWorkerPath: nil,   // Web Push only
+        requestProvisional: false // Apple only: quiet provisional authorization
+    )
+    let registration = try await client.registerPush(config)
+    uploadToken(registration.transport, registration.token)
+}
+```
+
+```kotlin
+suspend fun registerForPush(client: NotificationsClient) {
+    val config = PushRegisterConfig(
+        vapidPublicKey = null,      // Web Push and Linux UnifiedPush
+        serviceWorkerPath = null,   // Web Push only
+        requestProvisional = false, // Apple only: quiet provisional authorization
+    )
+    val registration = client.registerPush(config)
+    uploadToken(registration.transport, registration.token)
+}
+```
+
+```dart
+Future<void> registerForPush(NotificationsClient client) async {
+  final config = pushRegisterConfig(
+    vapidPublicKey: null,      // Web Push and Linux UnifiedPush
+    serviceWorkerPath: null,   // Web Push only
+    requestProvisional: false, // Apple only: quiet provisional authorization
+  );
+  final registration = await client.registerPush(config);
+  uploadToken(registration.transport, registration.token);
+}
+```
+
+```cpp
+auto call = client.register_push(
+    nv::hybrid::PushRegisterConfig{std::nullopt, std::nullopt, false},
+    [](nv::host::Expected<nv::hybrid::PushRegistration, nv::host::DirectError> res) {
+      if (res.has_value()) {
+        upload_token(res->transport, res->token);
+      }
+    });
+```
+
+```typescript
+async function registerForPush(client: NotificationsClient): Promise<void> {
+  const registration = await client.registerPush({
+    vapidPublicKey: null,     // Web Push and Linux UnifiedPush
+    serviceWorkerPath: null,  // Web Push only
+    requestProvisional: false, // Apple only: quiet provisional authorization
+  });
+  uploadToken(registration.transport, registration.token);
+}
+```
+
+</LangTabs>
+
 On Apple platforms and the Web, `register_push` also asks for notification permission when it has not been decided yet. `current_push_registration()` returns the cached registration and `unregister_push(callback)` removes it.
 
 Tokens can rotate. Subscribe to `EVENT_PUSH_TOKEN_CHANGED`, a retained event that is delivered immediately when you subscribe after a token already arrived, and to `EVENT_PUSH_RECEIVED` for incoming messages:
+
+<LangTabs>
 
 ```rust,ignore
 use nativeview_app::{DirectHostHandle, use_direct_event};
@@ -65,6 +128,82 @@ pub fn use_push_events(host: &DirectHostHandle) {
     });
 }
 ```
+
+```swift
+Task {
+    for try await ev in client.pushTokenChanged {
+        uploadToken(ev.registration.transport, ev.registration.token)
+    }
+}
+Task {
+    for try await _ in client.pushReceived {
+        for message in try client.pollPushMessages() {
+            print("push \(message.id): \(message.title ?? "") (silent: \(message.silent))")
+        }
+    }
+}
+```
+
+```kotlin
+launch {
+    client.pushTokenChanged.collect { ev ->
+        uploadToken(ev.registration.transport, ev.registration.token)
+    }
+}
+launch {
+    client.pushReceived.collect {
+        for (message in client.pollPushMessages()) {
+            println("push ${message.id}: ${message.title} (silent: ${message.silent})")
+        }
+    }
+}
+```
+
+```dart
+final tokenSub = client.pushTokenChanged.listen((ev) {
+  uploadToken(ev.registration.transport, ev.registration.token);
+});
+final pushSub = client.pushReceived.listen((_) {
+  for (final message in client.pollPushMessages()) {
+    print('push ${message.id}: ${message.title} (silent: ${message.silent})');
+  }
+});
+```
+
+```cpp
+auto token_sub = client.on_push_token_changed(
+    [](const nv::hybrid::NotificationsPushTokenChangedEvent& ev) {
+      upload_token(ev.registration.transport, ev.registration.token);
+    });
+auto push_sub = client.on_push_received(
+    [&](const nv::hybrid::NotificationsPushReceivedEvent&) {
+      if (auto messages = client.poll_push_messages()) {
+        for (const auto& message : *messages) {
+          // handle message.id, message.title, message.silent
+        }
+      }
+    });
+```
+
+```typescript
+const ac = new AbortController();
+
+(async () => {
+  for await (const ev of client.pushTokenChanged(ac.signal)) {
+    uploadToken(ev.registration.transport, ev.registration.token);
+  }
+})();
+
+(async () => {
+  for await (const _ of client.pushReceived(ac.signal)) {
+    for (const message of client.pollPushMessages()) {
+      console.log(`push ${message.id}: ${message.title} (silent: ${message.silent})`);
+    }
+  }
+})();
+```
+
+</LangTabs>
 
 A `PushMessageRecord` has `id`, `title`, `body`, `url`, `silent`, `data`, and `received_unix_ms`. Messages are queued like interaction events (newest 64), so drain them with `poll_push_messages()`. Taps on notifications created from a push arrive through `poll_events()` with `is_remote = true` (see [Deep Links](/modules/notifications/deep-links#remote-notifications)).
 
@@ -196,6 +335,8 @@ Two data keys map onto notification fields: `nv_id` sets the notification id (de
 
 Web Push needs a Service Worker and your server's VAPID public key (base64url, 65-byte uncompressed P-256 point). `PushRegisterConfig::web_push(key)` fills in the default worker path `/nv-notifications-sw.js`:
 
+<LangTabs>
+
 ```rust
 use nativeview_notifications::{DirectNotificationsClient, NotificationsAsyncBackend as _, PushRegisterConfig};
 # fn upload_subscription(_: &str, _: Option<&str>, _: Option<&str>) {}
@@ -213,6 +354,71 @@ pub fn register_web_push(client: &DirectNotificationsClient, vapid_public_key: &
 }
 ```
 
+```swift
+func registerWebPush(client: NotificationsClient, vapidPublicKey: String) async throws {
+    let reg = try await client.registerPush(PushRegisterConfig(
+        vapidPublicKey: vapidPublicKey,
+        serviceWorkerPath: "/nv-notifications-sw.js",
+        requestProvisional: false
+    ))
+    // Your server encrypts messages for this subscription with these values.
+    uploadSubscription(reg.token, reg.webPushP256dh, reg.webPushAuth)
+}
+```
+
+```kotlin
+suspend fun registerWebPush(client: NotificationsClient, vapidPublicKey: String) {
+    val reg = client.registerPush(
+        PushRegisterConfig(
+            vapidPublicKey = vapidPublicKey,
+            serviceWorkerPath = "/nv-notifications-sw.js",
+            requestProvisional = false,
+        ),
+    )
+    // Your server encrypts messages for this subscription with these values.
+    uploadSubscription(reg.token, reg.webPushP256dh, reg.webPushAuth)
+}
+```
+
+```dart
+Future<void> registerWebPush(NotificationsClient client, String vapidPublicKey) async {
+  final reg = await client.registerPush(pushRegisterConfig(
+    vapidPublicKey: vapidPublicKey,
+    serviceWorkerPath: '/nv-notifications-sw.js',
+  ));
+  // Your server encrypts messages for this subscription with these values.
+  uploadSubscription(reg.token, reg.webPushP256dh, reg.webPushAuth);
+}
+```
+
+```cpp
+auto call = client.register_push(
+    nv::hybrid::PushRegisterConfig{vapid_public_key, "/nv-notifications-sw.js", false},
+    [](nv::host::Expected<nv::hybrid::PushRegistration, nv::host::DirectError> res) {
+      if (res.has_value()) {
+        // Your server encrypts messages for this subscription with these values.
+        upload_subscription(res->token, res->webPushP256dh, res->webPushAuth);
+      }
+    });
+```
+
+```typescript
+async function registerWebPush(
+  client: NotificationsClient,
+  vapidPublicKey: string,
+): Promise<void> {
+  const reg = await client.registerPush({
+    vapidPublicKey,
+    serviceWorkerPath: '/nv-notifications-sw.js',
+    requestProvisional: false,
+  });
+  // Your server encrypts messages for this subscription with these values.
+  uploadSubscription(reg.token, reg.webPushP256dh, reg.webPushAuth);
+}
+```
+
+</LangTabs>
+
 Serve `nativeview_notifications_web::SERVICE_WORKER_JS` at that path, or add `importScripts('/nv-notifications-sw.js')` to an existing worker. `register_push` asks for permission if needed, registers the worker (or reuses the page's registration), and subscribes with `userVisibleOnly: true`. Subscribing again with the same key reuses the subscription.
 
 Push payloads are JSON: `{ "id", "title", "body", "url", "silent", "data", "actions", "image", "icon", "badge" }`. `data` is an object of strings or a `[{ "key", "value" }]` list, `actions` is `[{ "id", "label" }]`, and `image` / `icon` must be `https:` or same-origin URLs. A plain-text payload becomes the body. Every payload reaches open pages as `push_received`; a payload with a `title` that is not `silent` is also shown.
@@ -222,6 +428,8 @@ Limitations: browsers require a visible notification for every push, so silent p
 ## Windows: Toasts and WNS
 
 The Windows host starts in balloon mode, which works in any executable but supports no actions or schedules. Call `configure_windows_toasts` once at startup on the `NativeNotifications` instance your host owns:
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_notifications::{NativeNotifications, NotificationsBackend as _, WindowsToastConfig};
@@ -236,6 +444,8 @@ notifications.configure_windows_toasts(&WindowsToastConfig {
 })?;
 assert!(notifications.capabilities()?.supports_action_buttons);
 ```
+
+</LangOnly>
 
 For unpackaged apps this writes `HKCU\Software\Classes\AppUserModelId\<aumid>` and `HKCU\Software\Classes\CLSID\<clsid>\LocalServer32`, so a toast clicked in Action Center after the app exited relaunches it with `-Embedding`. No Start Menu shortcut is created. `unregister_windows_toasts(Some(&config))` deletes both keys, also from an uninstaller that never configured toasts. Packaged (MSIX) apps use their package identity; set `activator_clsid` to the manifest's `ToastNotificationActivation` CLSID. C++ hosts call `WindowsNotificationsHost::configureToasts` with the same values.
 

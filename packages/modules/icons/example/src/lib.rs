@@ -2,6 +2,7 @@
 //! `OwnedIconPack`, `IconRegistry`, `IconFlags::MIRROR_RTL`, and `IconPack::suggest` across Skia
 //! desktop and Web/WASM.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 pub mod app;
 pub mod state;
 

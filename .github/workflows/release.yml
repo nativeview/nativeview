@@ -204,7 +204,6 @@ jobs:
             nativeview-abi-macros \
             nativeview-hash \
             nativeview-i18n \
-            nativeview-module-build \
             nativeview-physics \
             nativeview-timer; do
             echo "Packaging Layer-0 crate: $crate"

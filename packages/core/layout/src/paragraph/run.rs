@@ -59,6 +59,7 @@ pub fn style_text_run<F>(
         line_height_unit,
         font_style: style.font_style as u8,
         text_decoration: style.text_decoration.bits(),
+        text_decoration_style: style.text_decoration_style as u8,
         run_flags,
         font_variations: style.font_variations.raw(),
         font_var_off: fonts.var_off,

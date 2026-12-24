@@ -8,7 +8,7 @@
 //!   globals, trampolines, and lazy chunk instantiation.
 //! - Full `pack_web_bundle` integration: `AssetManifest.wasm_chunks`, `.br`/`.gz`/SRI, non-preload
 //!   guarantee in `WebBootPlan::head_link_entries()`, and live Node.js execution of the emitted
-//!   `__nvHost.loadWasmChunk` helper with in-flight promise deduplication.
+//!   `__nvHost.loadChunk` helper with in-flight promise deduplication, `prefetchChunk`, and SRI.
 #![cfg(test)]
 
 use std::borrow::Cow;
@@ -346,14 +346,28 @@ fn multi_chunk_split_validates_partitions_and_executes_live_in_node() {
         .validate_all(&beta.wasm)
         .expect("chunk_beta must validate");
 
-    // 2. Partitioning invariants: zero duplication, exclusive functions dropped from Primary.
+    // 2. Partitioning invariants: zero duplication, exclusive functions AND cross-chunk shared
+    //    functions (unreachable from Primary) are dropped from Primary into lazy chunks / shared.wasm.
+    let shared = out
+        .shared
+        .as_ref()
+        .expect("cross_chunk_shared must be extracted into shared.wasm");
+    Validator::new_with_features(WasmFeatures::default())
+        .validate_all(&shared.wasm)
+        .expect("shared.wasm must validate");
     assert_eq!(out.total_defined_funcs, 8);
-    assert_eq!(out.primary_defined_funcs, 6); // 8 - alpha_exclusive - beta_exclusive
-    assert_eq!(count_defined_funcs(&out.primary), 6);
+    assert_eq!(out.primary_defined_funcs, 5); // 8 - alpha_exclusive - beta_exclusive - cross_chunk_shared
+    assert_eq!(count_defined_funcs(&out.primary), 5);
+    assert_eq!(shared.shared_funcs, 1); // cross_chunk_shared
+    assert_eq!(count_defined_funcs(&shared.wasm), 1);
     assert_eq!(alpha.exclusive_funcs, 2); // __nv_split_alpha + alpha_exclusive
     assert_eq!(count_defined_funcs(&alpha.wasm), 2);
+    assert_eq!(alpha.imported_shared_funcs, 1);
+    assert!(alpha.depends_on_shared);
     assert_eq!(beta.exclusive_funcs, 2); // __nv_split_beta + beta_exclusive
     assert_eq!(count_defined_funcs(&beta.wasm), 2);
+    assert_eq!(beta.imported_shared_funcs, 1);
+    assert!(beta.depends_on_shared);
     assert!(
         out.primary.len() < input.len(),
         "Primary ({} B) should be strictly smaller than input ({} B)",
@@ -366,9 +380,11 @@ fn multi_chunk_split_validates_partitions_and_executes_live_in_node() {
     // 3. Live Node.js WebAssembly.instantiate verification!
     let tmp = tempfile::tempdir().expect("tempdir");
     let primary_path = tmp.path().join("primary.wasm");
+    let shared_path = tmp.path().join("shared.wasm");
     let alpha_path = tmp.path().join("chunk_alpha.wasm");
     let beta_path = tmp.path().join("chunk_beta.wasm");
     fs::write(&primary_path, &out.primary).expect("write primary");
+    fs::write(&shared_path, &shared.wasm).expect("write shared");
     fs::write(&alpha_path, &alpha.wasm).expect("write alpha");
     fs::write(&beta_path, &beta.wasm).expect("write beta");
 
@@ -376,6 +392,7 @@ fn multi_chunk_split_validates_partitions_and_executes_live_in_node() {
         r#"
 import fs from "node:fs";
 const pBytes = fs.readFileSync({primary:?});
+const sBytes = fs.readFileSync({shared:?});
 const aBytes = fs.readFileSync({alpha:?});
 const bBytes = fs.readFileSync({beta:?});
 
@@ -395,8 +412,9 @@ try {{
   trappedBeforeLoad = e instanceof WebAssembly.RuntimeError;
 }}
 
-// Lazy-instantiate chunk_alpha against Primary's shared memory, table, globals & helpers.
-await WebAssembly.instantiate(aBytes, {{ __nv_split_env: primary.exports }});
+// Lazy-instantiate shared.wasm once against Primary, then alpha + beta against Primary + Shared.
+const {{ instance: shared }} = await WebAssembly.instantiate(sBytes, {{ __nv_split_env: primary.exports }});
+await WebAssembly.instantiate(aBytes, {{ __nv_split_env: primary.exports, __nv_split_shared: shared.exports }});
 // alpha_exclusive(10): mem[68] = 121; global0 becomes 1005; returns mem[64](30) + 100 + 3 = 133
 // shared_helper(10): global0(1005) + 20 = 1025
 // cross_chunk_shared(10): 60
@@ -404,8 +422,8 @@ await WebAssembly.instantiate(aBytes, {{ __nv_split_env: primary.exports }});
 const alphaRes = primary.exports.__nv_split_alpha(10);
 const mem68 = mem[68 / 4];
 
-// Lazy-instantiate chunk_beta against the SAME Primary exports.
-await WebAssembly.instantiate(bBytes, {{ __nv_split_env: primary.exports }});
+// Lazy-instantiate chunk_beta against the SAME Primary + Shared exports.
+await WebAssembly.instantiate(bBytes, {{ __nv_split_env: primary.exports, __nv_split_shared: shared.exports }});
 // beta_exclusive(3): mem[68](121) * 3 + shared_helper(1)(1005 + 2 = 1007) = 363 + 1007 = 1370; mem[72] = 1370
 // shared_helper(3): 1005 + 6 = 1011
 // cross_chunk_shared(3): 53
@@ -418,6 +436,7 @@ console.log(JSON.stringify({{
 }}));
 "#,
         primary = primary_path.to_string_lossy(),
+        shared = shared_path.to_string_lossy(),
         alpha = alpha_path.to_string_lossy(),
         beta = beta_path.to_string_lossy(),
     );
@@ -514,11 +533,14 @@ fn pack_web_bundle_emits_lazy_wasm_chunks_manifest_and_working_js_loader() {
 export function wasmUrl() {
   return new URL("app_bg.wasm", import.meta.url).href;
 }
+let wasm;
 async function __wbg_init(moduleOrPath) {
+  if (wasm !== undefined) return wasm;
   const url = moduleOrPath ?? new URL("app_bg.wasm", import.meta.url);
   const res = await fetch(url);
   const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
-  return instance.exports;
+  wasm = instance.exports;
+  return wasm;
 }
 export { __wbg_init as default };
 "#,
@@ -536,13 +558,17 @@ export { __wbg_init as default };
     let res = pack_web_bundle(&BundleInput::single_wasm_bindgen(entry_js, wasm_path), &opts)
         .expect("pack_web_bundle");
 
-    // 1. Manifest records primary wasm + lazy wasm_chunks with SRI and .br/.gz sidecars.
+    // 1. Manifest records primary wasm + lazy shared.wasm + lazy wasm_chunks with SRI and .br/.gz sidecars.
     let manifest_raw = fs::read_to_string(out_dir.join("assets.manifest.json")).expect("manifest");
     let manifest = decode_asset_manifest(&manifest_raw).expect("parse manifest");
-    assert_eq!(manifest.wasm_chunks.len(), 2);
-    for id in ["alpha", "beta"] {
+    assert_eq!(manifest.wasm_chunks.len(), 3);
+    for (id, prefix) in [
+        ("__shared", "assets/shared."),
+        ("alpha", "assets/chunk_alpha."),
+        ("beta", "assets/chunk_beta."),
+    ] {
         let rec = &manifest.wasm_chunks[id];
-        assert!(rec.path.starts_with(&format!("assets/chunk_{id}.")));
+        assert!(rec.path.starts_with(prefix), "unexpected path {}", rec.path);
         assert!(rec.path.ends_with(".wasm"));
         assert!(rec.integrity.as_deref().unwrap_or("").starts_with("sha384-"));
         assert!(rec.br_bytes.is_some());
@@ -552,7 +578,7 @@ export { __wbg_init as default };
         assert!(out_dir.join(format!("{}.gz", rec.path)).is_file());
     }
 
-    // 2. Lazy wasm_chunks MUST NOT be eagerly preloaded by WebBootPlan or AssetManifest!
+    // 2. Lazy wasm_chunks (including shared.wasm) MUST NOT be eagerly preloaded!
     let boot_plan = WebBootPlan::from_manifest(&manifest, "/");
     let head_links = boot_plan
         .head_link_entries()
@@ -561,17 +587,21 @@ export { __wbg_init as default };
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        !head_links.contains("chunk_alpha") && !head_links.contains("chunk_beta"),
+        !head_links.contains("chunk_alpha")
+            && !head_links.contains("chunk_beta")
+            && !head_links.contains("shared."),
         "WebBootPlan::head_link_entries() must NOT preload lazy wasm_chunks:\n{head_links}"
     );
     let early_hints = manifest.early_hints_link_header("/");
     assert!(
-        !early_hints.contains("chunk_alpha") && !early_hints.contains("chunk_beta"),
+        !early_hints.contains("chunk_alpha")
+            && !early_hints.contains("chunk_beta")
+            && !early_hints.contains("shared."),
         "early_hints_link_header must NOT preload lazy wasm_chunks:\n{early_hints}"
     );
 
     // 3. Live Node.js execution of the emitted JS bundle + automatic `__nvHost` capture via
-    //    `await init()` + `__nvHost.loadWasmChunk` deduplication!
+    //    `await init()` + `__nvHost.loadChunk` / `prefetchChunk` deduplication & SRI!
     let entry_out = out_dir.join(&res.manifest.entry.path);
     let entry_url = format!("file://{}", entry_out.display());
 
@@ -580,11 +610,13 @@ export { __wbg_init as default };
 import fs from "node:fs";
 import {{ fileURLToPath }} from "node:url";
 
-// Polyfill fetch for file:// URLs and count calls per URL to verify deduplication.
+// Polyfill fetch for file:// URLs and count calls + capture SRI options per URL.
 const fetchCounts = {{}};
-globalThis.fetch = async (url) => {{
+const fetchSri = {{}};
+globalThis.fetch = async (url, init) => {{
   const p = fileURLToPath(url);
   fetchCounts[p] = (fetchCounts[p] || 0) + 1;
+  if (init && init.integrity) fetchSri[p] = init.integrity;
   const buf = fs.readFileSync(p);
   return {{
     ok: true,
@@ -602,20 +634,35 @@ const host = globalThis.__nvHost;
 const primaryExports = await mod.default();
 
 const mainRes = primaryExports.main(10);
-// Concurrent loadWasmChunk("alpha") must deduplicate into a single fetch.
-await Promise.all([host.loadWasmChunk("alpha"), host.loadWasmChunk("alpha")]);
+// Before any lazy chunk is loaded, shared.wasm must NOT have been fetched (0 bytes for Primary routes).
+const fetchesBeforeLazy = Object.values(fetchCounts).reduce((a, b) => a + b, 0);
+const sharedLoadedBeforeLazy = host.isChunkLoaded("__shared");
+// Prefetching beta twice must deduplicate into a single fetch (+ shared) reused by loadChunk("beta").
+host.prefetchChunk("beta");
+host.prefetchChunk("beta");
+// Concurrent loadChunk("alpha") must deduplicate both alpha and shared.wasm into a single fetch each.
+await Promise.all([host.loadChunk("alpha"), host.loadChunk("alpha")]);
+const alphaLoaded = host.isChunkLoaded("alpha");
+const sharedLoadedAfterAlpha = host.isChunkLoaded("__shared");
 const alphaRes = primaryExports.__nv_split_alpha(10);
 // Second load after completion is cached (0 additional fetches).
-await host.loadWasmChunk("alpha");
-await host.loadWasmChunk("beta");
+await host.loadChunk("alpha");
+await host.loadChunk("beta");
+const betaLoaded = host.isChunkLoaded("beta");
 const betaRes = primaryExports.__nv_split_beta(3);
 
 console.log(JSON.stringify({{
   wasmUrl: mod.wasmUrl(),
   mainRes,
+  fetchesBeforeLazy,
+  sharedLoadedBeforeLazy,
+  sharedLoadedAfterAlpha,
   alphaRes,
   betaRes,
+  alphaLoaded,
+  betaLoaded,
   totalFetches: Object.values(fetchCounts).reduce((a, b) => a + b, 0),
+  sriCount: Object.keys(fetchSri).length,
 }}));
 "#,
         entry_url = entry_url,
@@ -623,9 +670,56 @@ console.log(JSON.stringify({{
 
     let val = run_node_json(&script);
     assert_eq!(val["mainRes"], 1037);
+    assert_eq!(val["fetchesBeforeLazy"], 1); // only primary.wasm
+    assert_eq!(val["sharedLoadedBeforeLazy"], false);
+    assert_eq!(val["sharedLoadedAfterAlpha"], true);
     assert_eq!(val["alphaRes"], 1218);
     assert_eq!(val["betaRes"], 2434);
-    assert_eq!(val["totalFetches"], 3); // 1 primary + 1 alpha (deduped + cached) + 1 beta
+    assert_eq!(val["alphaLoaded"], true);
+    assert_eq!(val["betaLoaded"], true);
+    assert_eq!(val["totalFetches"], 4); // 1 primary + 1 shared (deduped) + 1 alpha + 1 beta
+    assert_eq!(val["sriCount"], 3); // shared + alpha + beta all passed SRI integrity to fetch()
+
+    // 4. `init()` alone loads chunks declared in `_initialChunks` (and ignores unknown ids), so a
+    //    page can hydrate synchronously after it, including when `init()` runs a second time.
+    let val = run_node_json(&format!(
+        r#"
+import fs from "node:fs";
+import {{ fileURLToPath }} from "node:url";
+globalThis.fetch = async (url) => {{
+  const buf = fs.readFileSync(fileURLToPath(url));
+  return {{
+    ok: true,
+    status: 200,
+    headers: new Headers({{ "content-type": "application/wasm" }}),
+    arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+  }};
+}};
+WebAssembly.instantiateStreaming = undefined;
+globalThis.__nvHost = {{ _initialChunks: ["alpha", "unknown_chunk"] }};
+const mod = await import({entry_url:?});
+const exports = await mod.default();
+const host = globalThis.__nvHost;
+const alphaAfterInit = host.isChunkLoaded("alpha");
+const betaAfterInit = host.isChunkLoaded("beta");
+const mainRes = exports.main(10);
+const alphaRes = exports.__nv_split_alpha(10);
+host._initialChunks = ["beta"];
+await mod.default();
+console.log(JSON.stringify({{
+  alphaAfterInit,
+  betaAfterInit,
+  mainRes,
+  alphaRes,
+  betaAfterReinit: host.isChunkLoaded("beta"),
+}}));
+"#
+    ));
+    assert_eq!(val["alphaAfterInit"], true);
+    assert_eq!(val["betaAfterInit"], false);
+    assert_eq!(val["mainRes"], 1037);
+    assert_eq!(val["alphaRes"], 1218);
+    assert_eq!(val["betaAfterReinit"], true);
 }
 
 fn push_uleb(buf: &mut Vec<u8>, mut val: u64) {
@@ -933,23 +1027,34 @@ fn indirect_table_slot_partitioning_moves_chunk_exclusive_closures_and_vtables_l
         };
 
         // Total 8 funcs:
-        // Primary keeps: primary_cb (0), shared_cb (3), main (5), __nv_split_alpha trampoline (6),
-        //                __nv_split_beta trampoline (7) => 5 funcs!
+        // Primary keeps: primary_cb (0), main (5), __nv_split_alpha trampoline (6),
+        //                __nv_split_beta trampoline (7) => 4 funcs!
+        // shared gets: shared_cb (3) + slot 3 => 1 func!
         // alpha gets: __nv_split_alpha (6), alpha_closure (1), alpha_closure_helper (2) => 3 funcs!
         // beta gets:  __nv_split_beta (7), beta_direct_cb (4) => 2 funcs!
+        let shared = out
+            .shared
+            .as_ref()
+            .expect("shared_cb (slot 3) must move to shared.wasm");
         assert_eq!(out.total_defined_funcs, 8);
         assert_eq!(
-            out.primary_defined_funcs, 5,
-            "include_reloc_code={include_reloc_code}: alpha_closure, alpha_closure_helper, and beta_direct_cb must leave Primary"
+            out.primary_defined_funcs, 4,
+            "include_reloc_code={include_reloc_code}: alpha_closure, alpha_closure_helper, beta_direct_cb, and shared_cb must leave Primary"
         );
+        assert_eq!(shared.shared_funcs, 1);
+        assert_eq!(shared.shared_table_slots, 1);
         assert_eq!(out.chunks["alpha"].exclusive_funcs, 3);
+        assert!(out.chunks["alpha"].depends_on_shared);
         assert_eq!(out.chunks["beta"].exclusive_funcs, 2);
+        assert!(out.chunks["beta"].depends_on_shared);
 
         let tmp = tempfile::tempdir().expect("tempdir");
         let p_path = tmp.path().join("primary.wasm");
+        let s_path = tmp.path().join("shared.wasm");
         let a_path = tmp.path().join("chunk_alpha.wasm");
         let b_path = tmp.path().join("chunk_beta.wasm");
         fs::write(&p_path, &out.primary).expect("write primary");
+        fs::write(&s_path, &shared.wasm).expect("write shared");
         fs::write(&a_path, &out.chunks["alpha"].wasm).expect("write alpha");
         fs::write(&b_path, &out.chunks["beta"].wasm).expect("write beta");
 
@@ -962,28 +1067,32 @@ const tbl = p.exports.__indirect_function_table;
 const mainRes = p.exports.main(7); // primary_cb(7) = 17
 const slot1Before = tbl.get(1) !== null;
 const slot2Before = tbl.get(2) === null; // chunk-exclusive vtable closure -> null before load!
-const slot3Before = tbl.get(3) !== null; // shared_cb stays in Primary!
+const slot3Before = tbl.get(3) === null; // shared_cb moved to shared.wasm -> null before load!
 const slot4Before = tbl.get(4) === null; // chunk-exclusive beta cb -> null before load!
 
 let alphaTrappedBefore = false;
 try {{ p.exports.__nv_split_alpha(5); }} catch (e) {{ alphaTrappedBefore = e instanceof WebAssembly.RuntimeError; }}
 
-await WebAssembly.instantiate(fs.readFileSync({a:?}), {{ __nv_split_env: p.exports }});
+const {{ instance: s }} = await WebAssembly.instantiate(fs.readFileSync({s:?}), {{ __nv_split_env: p.exports }});
+const slot3AfterShared = tbl.get(3) !== null;
+
+await WebAssembly.instantiate(fs.readFileSync({a:?}), {{ __nv_split_env: p.exports, __nv_split_shared: s.exports }});
 const slot2AfterAlpha = tbl.get(2) !== null;
 // alpha(5): alpha_closure(5) = (5 * 40) + 1 = 201; shared_cb(5) = 35 => 236
 const alphaRes = p.exports.__nv_split_alpha(5);
 
-await WebAssembly.instantiate(fs.readFileSync({b:?}), {{ __nv_split_env: p.exports }});
+await WebAssembly.instantiate(fs.readFileSync({b:?}), {{ __nv_split_env: p.exports, __nv_split_shared: s.exports }});
 const slot4AfterBeta = tbl.get(4) !== null;
 // beta(6): beta_direct_cb(6) = 300; shared_cb(6) = 36 => 336
 const betaRes = p.exports.__nv_split_beta(6);
 
 console.log(JSON.stringify({{
   mainRes, slot1Before, slot2Before, slot3Before, slot4Before,
-  alphaTrappedBefore, slot2AfterAlpha, alphaRes, slot4AfterBeta, betaRes
+  alphaTrappedBefore, slot3AfterShared, slot2AfterAlpha, alphaRes, slot4AfterBeta, betaRes
 }}));
 "#,
             p = p_path.to_string_lossy(),
+            s = s_path.to_string_lossy(),
             a = a_path.to_string_lossy(),
             b = b_path.to_string_lossy(),
         );
@@ -995,9 +1104,299 @@ console.log(JSON.stringify({{
         assert_eq!(val["slot3Before"], true);
         assert_eq!(val["slot4Before"], true);
         assert_eq!(val["alphaTrappedBefore"], true);
+        assert_eq!(val["slot3AfterShared"], true);
         assert_eq!(val["slot2AfterAlpha"], true);
         assert_eq!(val["alphaRes"], 236);
         assert_eq!(val["slot4AfterBeta"], true);
         assert_eq!(val["betaRes"], 336);
     }
+}
+
+#[test]
+fn data_section_partitioning_moves_chunk_exclusive_rodata_out_of_primary_and_intact_after_load() {
+    // Active memory-0 data segment at addr 64 containing 3 disjoint SYMTAB_DATA objects:
+    //   [64..96)  primary_rodata ("PRIMARY_BANNER_0123456789ABCDEF!") — referenced by main
+    //   [96..160) alpha_rodata   ("ALPHA_EXCLUSIVE_RODATA_PAYLOAD_0123456789_UNIQUE_MARKER_BYTES!!!") — ONLY __nv_split_alpha
+    //   [160..192) shared_rodata ("SHARED_RODATA_USED_BY_BOTH_CHUNK") — referenced by alpha AND beta
+    let primary_bytes = b"PRIMARY_BANNER_0123456789ABCDEF!";
+    let alpha_bytes = b"ALPHA_EXCLUSIVE_RODATA_PAYLOAD_0123456789_UNIQUE_MARKER_BYTES!!!";
+    let shared_bytes = b"SHARED_RODATA_USED_BY_BOTH_CHUNK";
+    assert_eq!(primary_bytes.len(), 32);
+    assert_eq!(alpha_bytes.len(), 64);
+    assert_eq!(shared_bytes.len(), 32);
+
+    let mut seg_bytes = Vec::new();
+    seg_bytes.extend_from_slice(primary_bytes);
+    seg_bytes.extend_from_slice(alpha_bytes);
+    seg_bytes.extend_from_slice(shared_bytes);
+
+    let mut m = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([], [ValType::I32]);
+    m.section(&types);
+
+    let mut funcs = FunctionSection::new();
+    for _ in 0..3 {
+        funcs.function(0);
+    }
+    m.section(&funcs);
+
+    let mut mems = MemorySection::new();
+    mems.memory(MemoryType {
+        minimum: 1,
+        maximum: Some(2),
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    m.section(&mems);
+
+    let mut exports = ExportSection::new();
+    exports.export("main", ExportKind::Func, 0);
+    exports.export("__nv_split_alpha", ExportKind::Func, 1);
+    exports.export("__nv_split_beta", ExportKind::Func, 2);
+    m.section(&exports);
+
+    let byte_memarg = || wasm_encoder::MemArg {
+        offset: 0,
+        align: 0,
+        memory_index: 0,
+    };
+
+    let mut code = CodeSection::new();
+    // 0: main() -> loads byte from primary_rodata[0] (addr 64)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::I32Const(64));
+        f.instruction(&Instruction::I32Load8U(byte_memarg()));
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 1: __nv_split_alpha() -> loads byte from alpha_rodata[0] (addr 96) + shared_rodata[0] (addr 160)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::I32Const(96));
+        f.instruction(&Instruction::I32Load8U(byte_memarg()));
+        f.instruction(&Instruction::I32Const(160));
+        f.instruction(&Instruction::I32Load8U(byte_memarg()));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 2: __nv_split_beta() -> loads byte from shared_rodata[0] (addr 160)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::I32Const(160));
+        f.instruction(&Instruction::I32Load8U(byte_memarg()));
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    m.section(&code);
+
+    let mut datas = DataSection::new();
+    datas.active(0, &ConstExpr::i32_const(64), seg_bytes.iter().copied());
+    m.section(&datas);
+
+    // `linking` v2 custom section with 3 SYMTAB_DATA symbols.
+    let mut symtab = Vec::new();
+    push_uleb(&mut symtab, 3);
+    for (name, off, sz) in [
+        (b"primary_rodata".as_slice(), 0u64, 32u64),
+        (b"alpha_rodata".as_slice(), 32u64, 64u64),
+        (b"shared_rodata".as_slice(), 96u64, 32u64),
+    ] {
+        symtab.push(1); // SYMTAB_DATA
+        push_uleb(&mut symtab, 0);
+        push_uleb(&mut symtab, name.len() as u64);
+        symtab.extend_from_slice(name);
+        push_uleb(&mut symtab, 0); // seg_idx = 0
+        push_uleb(&mut symtab, off);
+        push_uleb(&mut symtab, sz);
+    }
+    let mut linking = Vec::new();
+    push_uleb(&mut linking, 2);
+    linking.push(8); // WASM_SYMBOL_TABLE
+    push_uleb(&mut linking, symtab.len() as u64);
+    linking.extend_from_slice(&symtab);
+    m.section(&CustomSection {
+        name: Cow::Borrowed("linking"),
+        data: Cow::Borrowed(&linking),
+    });
+
+    // Empty `reloc.DATA` custom section + exact `reloc.CODE` entries for `i32.const 64/96/160`
+    // (matching standard `wasm-ld --emit-relocs` output).
+    let mut reloc_data = Vec::new();
+    push_uleb(&mut reloc_data, 11);
+    push_uleb(&mut reloc_data, 0);
+    m.section(&CustomSection {
+        name: Cow::Borrowed("reloc.DATA"),
+        data: Cow::Borrowed(&reloc_data),
+    });
+
+    let pre = m.clone().finish();
+    let mut code_sec_start = 0usize;
+    let mut code_sec_bytes: Vec<u8> = Vec::new();
+    let mut body_ranges: Vec<(usize, usize)> = Vec::new();
+    for payload in Parser::new(0).parse_all(&pre) {
+        match payload.expect("parse") {
+            Payload::CodeSectionStart { range, .. } => {
+                code_sec_start = range.start;
+                code_sec_bytes = pre[range].to_vec();
+            }
+            Payload::CodeSectionEntry(body) => {
+                let r = body.range();
+                body_ranges.push((r.start - code_sec_start, r.end - code_sec_start));
+            }
+            _ => {}
+        }
+    }
+    let find_i32_const = |def_idx: usize, val: i32| -> usize {
+        let mut needle = vec![0x41u8];
+        let mut v = i64::from(val);
+        loop {
+            let byte = (v & 0x7f) as u8;
+            v >>= 7;
+            let done = (v == 0 && (byte & 0x40) == 0) || (v == -1 && (byte & 0x40) != 0);
+            if done {
+                needle.push(byte);
+                break;
+            }
+            needle.push(byte | 0x80);
+        }
+        let (s, e) = body_ranges[def_idx];
+        let pos = code_sec_bytes[s..e]
+            .windows(needle.len())
+            .position(|w| w == needle.as_slice())
+            .expect("find i32.const in body");
+        s + pos + 1
+    };
+    let reloc_entries = [
+        (find_i32_const(0, 64), 0u64),  // main -> primary_rodata
+        (find_i32_const(1, 96), 1u64),  // alpha -> alpha_rodata
+        (find_i32_const(1, 160), 2u64), // alpha -> shared_rodata
+        (find_i32_const(2, 160), 2u64), // beta -> shared_rodata
+    ];
+    let mut reloc_code = Vec::new();
+    push_uleb(&mut reloc_code, 10);
+    push_uleb(&mut reloc_code, reloc_entries.len() as u64);
+    for (off, sym_idx) in reloc_entries {
+        reloc_code.push(4); // R_WASM_MEMORY_ADDR_SLEB
+        push_uleb(&mut reloc_code, off as u64);
+        push_uleb(&mut reloc_code, sym_idx);
+        reloc_code.push(0); // addend = 0
+    }
+    m.section(&CustomSection {
+        name: Cow::Borrowed("reloc.CODE"),
+        data: Cow::Borrowed(&reloc_code),
+    });
+
+    let input = m.finish();
+    Validator::new_with_features(WasmFeatures::default())
+        .validate_all(&input)
+        .expect("input rodata wasm validates");
+
+    let SplitResult::Split(out) = split_wasm_module(&input).expect("split rodata wasm") else {
+        panic!("expected Split");
+    };
+
+    // 1. Chunk-exclusive `.rodata` AND cross-chunk shared `.rodata` MUST be absent from Primary's
+    //    binary and placed into chunk_alpha / shared.wasm respectively!
+    let shared = out
+        .shared
+        .as_ref()
+        .expect("shared .rodata (used by alpha and beta, not Primary) must move to shared.wasm");
+    assert!(
+        !out.primary
+            .windows(alpha_bytes.len())
+            .any(|w| w == alpha_bytes),
+        "alpha_exclusive .rodata must be stripped out of Primary binary"
+    );
+    assert!(
+        out.primary
+            .windows(primary_bytes.len())
+            .any(|w| w == primary_bytes),
+        "primary .rodata must remain in Primary binary"
+    );
+    assert!(
+        !out.primary
+            .windows(shared_bytes.len())
+            .any(|w| w == shared_bytes),
+        "cross-chunk shared .rodata must be stripped out of Primary binary into shared.wasm"
+    );
+    assert_eq!(shared.shared_data_bytes, shared_bytes.len());
+    assert!(
+        shared
+            .wasm
+            .windows(shared_bytes.len())
+            .any(|w| w == shared_bytes),
+        "cross-chunk shared .rodata must be present in shared.wasm"
+    );
+    assert_eq!(out.chunks["alpha"].exclusive_data_bytes, alpha_bytes.len());
+    assert!(out.chunks["alpha"].depends_on_shared);
+    assert_eq!(out.chunks["beta"].exclusive_data_bytes, 0);
+    assert!(out.chunks["beta"].depends_on_shared);
+    assert!(
+        out.chunks["alpha"]
+            .wasm
+            .windows(alpha_bytes.len())
+            .any(|w| w == alpha_bytes),
+        "alpha_exclusive .rodata must be present in chunk_alpha binary"
+    );
+
+    // 2. Verify live in Node.js: before loading shared.wasm + chunk_alpha, memory[96..192) is zero;
+    //    after instantiating shared.wasm + chunk_alpha, both payloads are intact at their original
+    //    addresses and `__nv_split_alpha()` / `__nv_split_beta()` read the exact expected bytes!
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let p_path = tmp.path().join("primary.wasm");
+    let s_path = tmp.path().join("shared.wasm");
+    let a_path = tmp.path().join("chunk_alpha.wasm");
+    let b_path = tmp.path().join("chunk_beta.wasm");
+    fs::write(&p_path, &out.primary).expect("write primary");
+    fs::write(&s_path, &shared.wasm).expect("write shared");
+    fs::write(&a_path, &out.chunks["alpha"].wasm).expect("write alpha");
+    fs::write(&b_path, &out.chunks["beta"].wasm).expect("write beta");
+
+    let script = format!(
+        r#"
+import fs from "node:fs";
+const {{ instance: p }} = await WebAssembly.instantiate(fs.readFileSync({p:?}), {{}});
+const mem = new Uint8Array(p.exports.memory.buffer);
+const td = new TextDecoder();
+const primaryBefore = td.decode(mem.slice(64, 96));
+const alphaZeroBefore = mem.slice(96, 160).every((b) => b === 0);
+const sharedZeroBefore = mem.slice(160, 192).every((b) => b === 0);
+const mainRes = p.exports.main();
+
+const {{ instance: s }} = await WebAssembly.instantiate(fs.readFileSync({s:?}), {{ __nv_split_env: p.exports }});
+const sharedAfter = td.decode(mem.slice(160, 192));
+
+await WebAssembly.instantiate(fs.readFileSync({a:?}), {{ __nv_split_env: p.exports, __nv_split_shared: s.exports }});
+const alphaAfter = td.decode(mem.slice(96, 160));
+const alphaRes = p.exports.__nv_split_alpha();
+
+await WebAssembly.instantiate(fs.readFileSync({b:?}), {{ __nv_split_env: p.exports, __nv_split_shared: s.exports }});
+const betaRes = p.exports.__nv_split_beta();
+
+console.log(JSON.stringify({{
+  primaryBefore, alphaZeroBefore, sharedZeroBefore, sharedAfter, alphaAfter, mainRes, alphaRes, betaRes
+}}));
+"#,
+        p = p_path.to_string_lossy(),
+        s = s_path.to_string_lossy(),
+        a = a_path.to_string_lossy(),
+        b = b_path.to_string_lossy(),
+    );
+
+    let val = run_node_json(&script);
+    assert_eq!(val["primaryBefore"], "PRIMARY_BANNER_0123456789ABCDEF!");
+    assert_eq!(val["alphaZeroBefore"], true);
+    assert_eq!(val["sharedZeroBefore"], true);
+    assert_eq!(val["sharedAfter"], "SHARED_RODATA_USED_BY_BOTH_CHUNK");
+    assert_eq!(
+        val["alphaAfter"],
+        "ALPHA_EXCLUSIVE_RODATA_PAYLOAD_0123456789_UNIQUE_MARKER_BYTES!!!"
+    );
+    assert_eq!(val["mainRes"], i64::from(b'P'));
+    assert_eq!(val["alphaRes"], i64::from(b'A') + i64::from(b'S'));
+    assert_eq!(val["betaRes"], i64::from(b'S'));
 }

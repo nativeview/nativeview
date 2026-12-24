@@ -135,54 +135,14 @@ unsafe extern "C" fn mock_report_completion(ctx: *mut c_void, gen_num: u32, loca
 
 const CDYLIB_BODY: &str = r#"
 #[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SurfaceToken { pub surface_id: u32, pub reload_gen: u32 }
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct DirectOpsHeader {
-    pub abi_version: u32,
-    pub struct_size: u32,
-    pub interface_id: u32,
-    pub reserved: u32,
-    pub schema_hash: u64,
-}
-
-type NvAsyncBytesDone = unsafe extern "C" fn(*mut c_void, u64, i32, *const u8, usize);
-type NvDirectCancelFn = unsafe extern "C" fn(*mut c_void, SurfaceToken, u64);
-
-#[repr(C)]
 struct MockAsyncHostOps {
-    header: DirectOpsHeader,
+    header: NvDirectOpsHeader,
     host_ctx: *mut c_void,
-    start_async: unsafe extern "C" fn(*mut c_void, SurfaceToken, u64, NvAsyncBytesDone, *mut c_void) -> i32,
+    start_async: unsafe extern "C" fn(*mut c_void, NvSurfaceToken, u64, NvAsyncBytesDone, *mut c_void) -> i32,
     cancel: NvDirectCancelFn,
     report_destroyed: unsafe extern "C" fn(*mut c_void, u32),
     report_event_received: unsafe extern "C" fn(*mut c_void, u32, u32),
     report_completion_received: unsafe extern "C" fn(*mut c_void, u32, u64),
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct NvDirectHostEnv {
-    pub abi_version: u32,
-    pub struct_size: u32,
-    pub surface: SurfaceToken,
-    pub env_ctx: *mut c_void,
-    pub get_host_ops: Option<unsafe extern "C" fn(*mut c_void, u32, u64, usize) -> *const c_void>,
-    pub alloc_async_slot: Option<unsafe extern "C" fn(*mut c_void, SurfaceToken, u64, Option<NvDirectCancelFn>, *mut c_void) -> u64>,
-    pub cancel_async_slot: Option<unsafe extern "C" fn(*mut c_void, u64) -> i32>,
-    pub async_done: Option<NvAsyncBytesDone>,
-    pub wake: Option<unsafe extern "C" fn(*mut c_void)>,
-}
-
-#[repr(C)]
-pub struct NvDirectHostApi {
-    pub bind_direct_host: unsafe extern "C" fn(*mut c_void, *const NvDirectHostEnv),
-    pub dispatch_direct_completion:
-        unsafe extern "C" fn(*mut c_void, u64, i32, *const u8, usize) -> u32,
-    pub dispatch_direct_event:
-        unsafe extern "C" fn(*mut c_void, u32, u32, u32, *const u8, usize) -> u32,
 }
 
 struct App {
@@ -215,7 +175,7 @@ unsafe extern "C" fn bind_direct_host(h: *mut c_void, env_ptr: *const NvDirectHo
         return;
     }
     let env = unsafe { *env_ptr };
-    assert_eq!(env.abi_version, 1, "NvDirectHostEnv abi_version mismatch");
+    assert_eq!(env.abi_version, NV_DIRECT_ABI_VERSION, "NvDirectHostEnv abi_version mismatch");
     assert!(
         (env.struct_size as usize) >= core::mem::size_of::<NvDirectHostEnv>(),
         "NvDirectHostEnv struct_size too small"

@@ -20,6 +20,7 @@ macro_rules! font_feature_builders {
             /// inherited as a whole: a descendant that sets features replaces it, so an empty
             /// list resets descendants to `normal`.
             pub fn font_features(mut self, features: FontFeatures) -> Self {
+                nativeview_tables::usage::FONT_SETTINGS.mark();
                 *self.font_features_mut() = Some(features);
                 self
             }
@@ -28,6 +29,7 @@ macro_rules! font_feature_builders {
             /// `u16::MAX` are ignored.
             pub fn font_feature(mut self, tag: FontTag, value: u32) -> Self {
                 if let Some(feature) = FontFeature::new(tag, value) {
+                    nativeview_tables::usage::FONT_SETTINGS.mark();
                     edit(self.font_features_mut(), |f| f.with(feature));
                 }
                 self
@@ -35,6 +37,7 @@ macro_rules! font_feature_builders {
 
             /// Applies one `font-variant-numeric` keyword.
             pub fn numeric(mut self, keyword: FontNumeric) -> Self {
+                nativeview_tables::usage::FONT_SETTINGS.mark();
                 edit(self.font_features_mut(), |f| keyword.apply(f));
                 self
             }

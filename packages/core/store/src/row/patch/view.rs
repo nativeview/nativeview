@@ -2,14 +2,19 @@
 //! and the [`FlatResource`] implementation for [`RowPatch`].
 
 use nativeview_abi::table::{TableKey, Word, MAX_TABLE_WORDS};
-use nativeview_abi::Key64;
+use nativeview_abi::{ColorRgba, Key64};
 
 use crate::id::ResourceId;
 use crate::resource::FlatResource;
-use crate::resource::ingress::ValidatedWords;
 use crate::table::{NvTable, Prop, ResProp, ScalarField};
+use crate::tokens::{SemanticColorSlot, SEMANTIC_COLOR_COUNT};
+use crate::value::Rgba;
 
-use super::{RowPatch, WordMask, WordOp, WordOpKind, MAX_PATCH_TABLES, WORD_OP_RESOURCE};
+use super::validate::table_color_words_mask;
+use super::{
+    RowPatch, WordMask, WordOp, WordOpKind, WORD_OP_RESOURCE, WORD_OP_SCALAR,
+    WORD_OP_SEMANTIC_COLOR,
+};
 
 /// Zero-copy borrowed view over flat `RowPatch` `u32` words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,10 +84,21 @@ impl<'a> RowPatchView<'a> {
     /// Branchless masked apply onto `out` for table `T`. Returns `true` if `T` was present.
     #[inline]
     pub fn apply_table<T: NvTable>(self, out: &mut [Word]) -> bool {
+        self.apply_table_with_palette::<T>(None, out)
+    }
+
+    /// Palette-aware masked apply onto `out` for table `T`, resolving [`WordOpKind::SemanticColor`]
+    /// ops against `palette` in O(1) with zero heap allocations. Returns `true` if `T` was present.
+    #[inline]
+    pub fn apply_table_with_palette<T: NvTable>(
+        self,
+        palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+        out: &mut [Word],
+    ) -> bool {
         let Some(t) = self.table_ops(T::DESC.key) else {
             return false;
         };
-        t.apply_checked::<T>(out, None);
+        t.apply_checked::<T>(palette, out, None);
         true
     }
 
@@ -93,25 +109,63 @@ impl<'a> RowPatchView<'a> {
         out: &mut [Word],
         written_masks: &mut [u32],
     ) -> bool {
+        self.apply_table_with_mask_and_palette::<T>(None, out, written_masks)
+    }
+
+    /// Palette-aware masked apply onto `out` for table `T`, recording every written bit in
+    /// `written_masks` with zero heap allocations.
+    #[inline]
+    pub fn apply_table_with_mask_and_palette<T: NvTable>(
+        self,
+        palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+        out: &mut [Word],
+        written_masks: &mut [u32],
+    ) -> bool {
         let Some(t) = self.table_ops(T::DESC.key) else {
             return false;
         };
-        t.apply_checked::<T>(out, Some(written_masks));
+        t.apply_checked::<T>(palette, out, Some(written_masks));
         true
     }
 
     /// Reads `prop` directly from this flat view if all its words/bits are patched.
     pub fn get_prop<T: NvTable, V: ScalarField>(self, prop: Prop<T, V>) -> Option<V> {
+        self.get_prop_with_palette(prop, None)
+    }
+
+    /// Palette-aware counterpart to [`Self::get_prop`]: resolves [`WordOpKind::SemanticColor`]
+    /// ops against `palette` in O(1) with zero heap allocations.
+    pub fn get_prop_with_palette<T: NvTable, V: ScalarField>(
+        self,
+        prop: Prop<T, V>,
+        palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+    ) -> Option<V> {
         let t = self.table_ops(T::DESC.key)?;
         let mut row = [0u32; MAX_TABLE_WORDS];
         let mut masks = [0u32; MAX_TABLE_WORDS];
         let n = T::DESC.words();
         row[..n].copy_from_slice(T::DESC.defaults);
-        t.apply_checked::<T>(&mut row[..n], Some(&mut masks[..n]));
+        t.apply_checked::<T>(palette, &mut row[..n], Some(&mut masks[..n]));
         if !prop_written(&masks[..n], prop) {
             return None;
         }
         Some(prop.get(&row[..n]))
+    }
+
+    /// Reads the live [`SemanticColorSlot`] bound to `prop` in this view, if present.
+    #[inline]
+    pub fn get_semantic_color<T: NvTable>(self, prop: Prop<T, Rgba>) -> Option<SemanticColorSlot> {
+        let t = self.table_ops(T::DESC.key)?;
+        t.ops()
+            .find(|op| op.word == prop.word)
+            .and_then(WordOp::semantic_color_slot)
+    }
+
+    /// Returns `true` if any operation in this patch encodes a [`WordOpKind::SemanticColor`].
+    #[inline]
+    pub fn has_semantic_colors(self) -> bool {
+        self.tables()
+            .any(|t| t.ops().any(WordOp::is_semantic_color))
     }
 
     /// Reads the patched [`ResourceId`] for `prop`, if set.
@@ -178,10 +232,11 @@ impl<'a> TableOpsView<'a> {
     #[inline]
     fn apply_checked<T: NvTable>(
         self,
+        palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
         out: &mut [Word],
         written_masks: Option<&mut [u32]>,
     ) {
-        apply_ops_iter::<T>(self.ops(), out, written_masks);
+        apply_ops_iter_with_palette::<T>(self.ops(), palette, out, written_masks);
     }
 }
 
@@ -234,13 +289,14 @@ impl Iterator for WordOpsIter<'_> {
         self.pos += 3;
         let word = wf & 0xFFFF;
         let flags = (wf >> 16) as u16;
-        if word as usize >= MAX_TABLE_WORDS || flags > WORD_OP_RESOURCE {
+        if word as usize >= MAX_TABLE_WORDS {
             return None;
         }
-        let kind = if flags == WORD_OP_RESOURCE {
-            WordOpKind::Resource
-        } else {
-            WordOpKind::Scalar
+        let kind = match flags {
+            WORD_OP_SCALAR => WordOpKind::Scalar,
+            WORD_OP_RESOURCE => WordOpKind::Resource,
+            WORD_OP_SEMANTIC_COLOR => WordOpKind::SemanticColor,
+            _ => return None,
         };
         Some(WordOp::from_validated_raw(
             word as u8,
@@ -252,13 +308,19 @@ impl Iterator for WordOpsIter<'_> {
 }
 
 #[inline]
-fn apply_ops_iter<T: NvTable>(
+fn apply_ops_iter_with_palette<T: NvTable>(
     ops: impl Iterator<Item = WordOp>,
+    palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
     out: &mut [Word],
     mut written_masks: Option<&mut [u32]>,
 ) {
     let str_mask = T::DESC.str_words | (T::DESC.str_words << 1);
     let res_mask = T::DESC.resource_words;
+    let color_mask = const { table_color_words_mask(&T::DESC) };
+    let inherited = T::DESC.inherited;
+    let mut explicit_op: Option<WordOp> = None;
+    let mut skipped_words_mask = 0u32;
+    let mut applied_masks = [0u32; MAX_TABLE_WORDS];
     for op in ops {
         let w = op.word() as usize;
         if w >= out.len() || w >= MAX_TABLE_WORDS {
@@ -266,16 +328,69 @@ fn apply_ops_iter<T: NvTable>(
         }
         let bit = 1u32 << w;
         if (str_mask & bit) != 0 {
+            skipped_words_mask |= bit;
             continue;
         }
-        if op.is_resource() != ((res_mask & bit) != 0) {
+        if inherited && w == 0 {
+            if op.kind() == WordOpKind::Scalar {
+                explicit_op = Some(op);
+            } else {
+                skipped_words_mask |= 1;
+            }
             continue;
         }
-        out[w] = op.clear_mask().apply(out[w], op.set_bits());
+        match op.kind() {
+            WordOpKind::Scalar => {
+                if (res_mask & bit) != 0 {
+                    skipped_words_mask |= bit;
+                    continue;
+                }
+                out[w] = op.clear_mask().apply(out[w], op.set_bits());
+            }
+            WordOpKind::Resource => {
+                if (res_mask & bit) == 0 {
+                    skipped_words_mask |= bit;
+                    continue;
+                }
+                out[w] = op.clear_mask().apply(out[w], op.set_bits());
+            }
+            WordOpKind::SemanticColor => {
+                if (color_mask & bit) == 0 || (res_mask & bit) != 0 {
+                    skipped_words_mask |= bit;
+                    continue;
+                }
+                let Some(pal) = palette else {
+                    skipped_words_mask |= bit;
+                    continue;
+                };
+                let Some(color) = op.semantic_color_slot().and_then(|slot| slot.resolve(pal)) else {
+                    skipped_words_mask |= bit;
+                    continue;
+                };
+                out[w] = Rgba::from(color).0;
+            }
+        }
+        let m = op.clear_mask().raw();
+        applied_masks[w] |= m;
         if let Some(wm) = written_masks.as_deref_mut()
             && w < wm.len()
         {
-            wm[w] |= op.clear_mask().raw();
+            wm[w] |= m;
+        }
+    }
+    if let Some(op) = explicit_op
+        && !out.is_empty()
+    {
+        let effective_clear =
+            effective_inherited_explicit_clear(&T::DESC, op, skipped_words_mask, &applied_masks);
+        if effective_clear != 0 {
+            let effective_set = op.set_bits() & effective_clear;
+            out[0] = WordMask(effective_clear).apply(out[0], effective_set);
+            if let Some(wm) = written_masks.as_deref_mut()
+                && !wm.is_empty()
+            {
+                wm[0] |= effective_clear;
+            }
         }
     }
 }
@@ -283,10 +398,11 @@ fn apply_ops_iter<T: NvTable>(
 #[inline]
 pub(super) fn apply_ops_checked<T: NvTable>(
     ops: &[WordOp],
+    palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
     out: &mut [Word],
     written_masks: Option<&mut [u32]>,
 ) {
-    apply_ops_iter::<T>(ops.iter().copied(), out, written_masks);
+    apply_ops_iter_with_palette::<T>(ops.iter().copied(), palette, out, written_masks);
 }
 
 /// Returns `true` iff every word/bit required by `prop` is covered by `written_masks`.
@@ -363,105 +479,4 @@ pub(crate) fn effective_inherited_explicit_clear(
         }
     }
     op.clear_mask().raw() & valid_field_bits & !masked_explicit_bits
-}
-
-impl FlatResource for RowPatch {
-    const KIND: Key64 = Key64::of("nv.res.row_patch");
-    type View<'a> = RowPatchView<'a>;
-
-    fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        if self.tables.len() > MAX_PATCH_TABLES {
-            return false;
-        }
-        let mut needed = 1usize;
-        for tp in &self.tables {
-            if tp.ops.is_empty() || tp.ops.len() > MAX_TABLE_WORDS {
-                return false;
-            }
-            needed += 3 + tp.ops.len() * 3;
-        }
-        out.reserve(needed);
-        out.push(self.tables.len() as u32);
-        for tp in &self.tables {
-            out.push(tp.key.lo());
-            out.push(tp.key.hi());
-            out.push(tp.ops.len() as u32);
-            for op in &tp.ops {
-                out.push(u32::from(op.word()) | (u32::from(op.kind() as u16) << 16));
-                out.push(op.clear_mask().raw());
-                out.push(op.set_bits());
-            }
-        }
-        true
-    }
-
-    fn validate(words: &[u32]) -> bool {
-        let Some(&table_count_u32) = words.first() else {
-            return false;
-        };
-        let table_count = table_count_u32 as usize;
-        if table_count > MAX_PATCH_TABLES {
-            return false;
-        }
-        let mut pos = 1usize;
-        let mut prev_key: Option<u64> = None;
-        for _ in 0..table_count {
-            let Some(&key_lo) = words.get(pos) else {
-                return false;
-            };
-            let Some(&key_hi) = words.get(pos + 1) else {
-                return false;
-            };
-            let Some(&op_count_u32) = words.get(pos + 2) else {
-                return false;
-            };
-            let key = Key64::from_halves(key_lo, key_hi).0;
-            if prev_key.is_some_and(|pk| key <= pk) {
-                return false;
-            }
-            prev_key = Some(key);
-            let op_count = op_count_u32 as usize;
-            if op_count == 0 || op_count > MAX_TABLE_WORDS {
-                return false;
-            }
-            pos += 3;
-            let Some(ops_end) = op_count.checked_mul(3).and_then(|n| pos.checked_add(n)) else {
-                return false;
-            };
-            if ops_end > words.len() {
-                return false;
-            }
-            let mut prev_word: Option<u32> = None;
-            for _ in 0..op_count {
-                let wf = words[pos];
-                let clear_mask = words[pos + 1];
-                let set_bits = words[pos + 2];
-                pos += 3;
-                let word_idx = wf & 0xFFFF;
-                let flags = (wf >> 16) as u16;
-                if word_idx as usize >= MAX_TABLE_WORDS
-                    || prev_word.is_some_and(|pw| word_idx <= pw)
-                {
-                    return false;
-                }
-                prev_word = Some(word_idx);
-                if flags > WORD_OP_RESOURCE || clear_mask == 0 || (set_bits & !clear_mask) != 0 {
-                    return false;
-                }
-                if flags == WORD_OP_RESOURCE && clear_mask != u32::MAX {
-                    return false;
-                }
-            }
-        }
-        pos == words.len()
-    }
-
-    #[inline(always)]
-    fn view<'a>(words: ValidatedWords<'a, Self>) -> Self::View<'a> {
-        RowPatchView(words.as_slice())
-    }
-
-    fn child_resources(words: &[u32], visit: &mut dyn FnMut(ResourceId)) {
-        RowPatchView(words).visit_resources(visit);
-    }
 }

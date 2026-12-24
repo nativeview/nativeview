@@ -7,7 +7,8 @@
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
-use std::any::Any;
+use core::panic::Location;
+use std::any::{Any, TypeId};
 use std::rc::Rc;
 
 use crate::ids::{FieldId, ReactiveError, RuntimeId, ScopeId};
@@ -24,8 +25,23 @@ pub trait ReactiveStore: Sized + 'static {
 
 type FieldVisitFn<F> = Box<dyn Fn(&mut dyn FnMut(&F))>;
 
+pub(crate) trait ErasedFieldReader: Any {
+    fn value_type_id(&self) -> TypeId;
+    fn with_field_erased(&self, f: &mut dyn FnMut(*const ()));
+}
+
 struct TypedFieldReader<F: 'static> {
     read: FieldVisitFn<F>,
+}
+
+impl<F: 'static> ErasedFieldReader for TypedFieldReader<F> {
+    fn value_type_id(&self) -> TypeId {
+        TypeId::of::<F>()
+    }
+
+    fn with_field_erased(&self, f: &mut dyn FnMut(*const ())) {
+        (self.read)(&mut |val: &F| f(core::ptr::from_ref(val).cast::<()>()));
+    }
 }
 
 pub(crate) struct FieldEntry {
@@ -33,7 +49,91 @@ pub(crate) struct FieldEntry {
     pub(crate) live: bool,
     pub(crate) owner_scope: ScopeId,
     pub(crate) trigger: Trigger,
-    pub(crate) reader: Option<Rc<dyn Any>>,
+    pub(crate) reader: Option<Rc<dyn ErasedFieldReader>>,
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn register_field_entry(
+    scope: ScopeId,
+    trigger: Trigger,
+    reader: Rc<dyn ErasedFieldReader>,
+) -> (FieldId, RuntimeId) {
+    with_pinned_runtime(|rt| {
+        let mut core = rt.core.borrow_mut();
+        assert!(
+            core.scopes.is_alive(scope),
+            "cannot create FieldSignal on disposed scope"
+        );
+        let id = if let Some(idx) = core.free_fields.pop_front() {
+            let e = &mut core.fields[idx as usize];
+            let generation = e.generation;
+            e.live = true;
+            e.owner_scope = scope;
+            e.trigger = trigger;
+            e.reader = Some(reader);
+            FieldId::new(idx, generation)
+        } else {
+            let idx = u32::try_from(core.fields.len()).expect("FieldSignal limit exceeded");
+            core.fields.push(FieldEntry {
+                generation: 1,
+                live: true,
+                owner_scope: scope,
+                trigger,
+                reader: Some(reader),
+            });
+            FieldId::new(idx, 1)
+        };
+        core.scopes.records[scope.index as usize]
+            .owned_fields
+            .push(id);
+        (id, rt.id)
+    })
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn field_is_alive(runtime_id: RuntimeId, index: u32, generation: u32) -> bool {
+    try_with_owned_runtime(runtime_id, |rt| {
+        let core = rt.core.borrow();
+        core.fields
+            .get(index as usize)
+            .is_some_and(|e| e.live && e.generation == generation && e.trigger.is_alive())
+    })
+    .unwrap_or(false)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn read_field_erased(
+    runtime_id: RuntimeId,
+    index: u32,
+    generation: u32,
+    expected_type: TypeId,
+    caller: &'static Location<'static>,
+    f: &mut dyn FnMut(*const ()),
+) -> Result<(), ReactiveError> {
+    let (trigger, reader) = try_with_owned_runtime(runtime_id, |rt| {
+        let core = rt.core.borrow();
+        let entry = core
+            .fields
+            .get(index as usize)
+            .filter(|e| e.live && e.generation == generation)
+            .ok_or(ReactiveError::Disposed)?;
+        let reader = entry.reader.as_ref().ok_or(ReactiveError::Disposed)?;
+        if reader.value_type_id() != expected_type {
+            return Err(ReactiveError::TypeMismatch);
+        }
+        Ok((entry.trigger, Rc::clone(reader)))
+    })??;
+    trigger.track_at(caller);
+    let mut visited = false;
+    reader.with_field_erased(&mut |ptr| {
+        visited = true;
+        f(ptr);
+    });
+    if visited {
+        Ok(())
+    } else {
+        Err(ReactiveError::Disposed)
+    }
 }
 
 /// Owner-qualified `Copy` reactive field handle bound to a single per-field [`Trigger`].
@@ -108,40 +208,11 @@ impl<F: 'static> FieldSignal<F> {
         trigger: Trigger,
         with_field: impl Fn(&mut dyn FnMut(&F)) + 'static,
     ) -> Self {
-        with_pinned_runtime(|rt| {
-            let mut core = rt.core.borrow_mut();
-            assert!(
-                core.scopes.is_alive(scope),
-                "cannot create FieldSignal on disposed scope"
-            );
-            let reader: Rc<TypedFieldReader<F>> = Rc::new(TypedFieldReader {
-                read: Box::new(with_field),
-            });
-            let erased: Rc<dyn Any> = reader;
-            let id = if let Some(idx) = core.free_fields.pop_front() {
-                let e = &mut core.fields[idx as usize];
-                let generation = e.generation;
-                e.live = true;
-                e.owner_scope = scope;
-                e.trigger = trigger;
-                e.reader = Some(erased);
-                FieldId::new(idx, generation)
-            } else {
-                let idx = u32::try_from(core.fields.len()).expect("FieldSignal limit exceeded");
-                core.fields.push(FieldEntry {
-                    generation: 1,
-                    live: true,
-                    owner_scope: scope,
-                    trigger,
-                    reader: Some(erased),
-                });
-                FieldId::new(idx, 1)
-            };
-            core.scopes.records[scope.index as usize]
-                .owned_fields
-                .push(id);
-            Self::from_raw(id, rt.id)
-        })
+        let reader: Rc<dyn ErasedFieldReader> = Rc::new(TypedFieldReader {
+            read: Box::new(with_field),
+        });
+        let (id, runtime_id) = register_field_entry(scope, trigger, reader);
+        Self::from_raw(id, runtime_id)
     }
 
     /// Convenience constructor projecting a field `&F` out of a [`LocalSignal<S>`] gated by its
@@ -160,41 +231,30 @@ impl<F: 'static> FieldSignal<F> {
     }
 
     /// Returns `true` if this field handle and its trigger are still alive on its owning runtime.
-    #[inline]
+    #[inline(always)]
     pub fn is_alive(self) -> bool {
-        try_with_owned_runtime(self.runtime_id, |rt| {
-            let core = rt.core.borrow();
-            core.fields
-                .get(self.index as usize)
-                .is_some_and(|e| e.live && e.generation == self.generation && e.trigger.is_alive())
-        })
-        .unwrap_or(false)
+        field_is_alive(self.runtime_id, self.index, self.generation)
     }
 
     /// Tracks the field's dedicated [`Trigger`] and borrows `&F` inside `f` (zero clone!).
     #[track_caller]
+    #[inline(always)]
     pub fn try_with<R>(self, f: impl FnOnce(&F) -> R) -> Result<R, ReactiveError> {
-        let (trigger, reader) = try_with_owned_runtime(self.runtime_id, |rt| {
-            let core = rt.core.borrow();
-            let entry = core
-                .fields
-                .get(self.index as usize)
-                .filter(|e| e.live && e.generation == self.generation)
-                .ok_or(ReactiveError::Disposed)?;
-            let any = entry.reader.as_ref().ok_or(ReactiveError::Disposed)?;
-            let typed = Rc::clone(any)
-                .downcast::<TypedFieldReader<F>>()
-                .map_err(|_| ReactiveError::TypeMismatch)?;
-            Ok((entry.trigger, typed))
-        })??;
-        trigger.track();
-        let mut f_opt = Some(f);
+        let mut f = Some(f);
         let mut out: Option<R> = None;
-        (reader.read)(&mut |val| {
-            if let Some(func) = f_opt.take() {
-                out = Some(func(val));
-            }
-        });
+        read_field_erased(
+            self.runtime_id,
+            self.index,
+            self.generation,
+            TypeId::of::<F>(),
+            Location::caller(),
+            &mut |ptr| {
+                if let Some(func) = f.take() {
+                    // SAFETY: `read_field_erased` verified `TypeId::of::<F>()`.
+                    out = Some(func(unsafe { &*ptr.cast::<F>() }));
+                }
+            },
+        )?;
         out.ok_or(ReactiveError::Disposed)
     }
 

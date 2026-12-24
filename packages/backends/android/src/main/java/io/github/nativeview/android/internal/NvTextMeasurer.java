@@ -263,9 +263,8 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
         }
         final int wrapPx = (int) Math.max(1f, Math.min(MAX_WRAP, (float) Math.ceil(wrapAtPx)));
         final TextPaint layoutPaint = (key != null && !isMin) ? new TextPaint(paint) : paint;
-        final StaticLayout layout = StaticLayout.Builder.obtain(text, 0, text.length(), layoutPaint, wrapPx)
-                .setIncludePad(false)
-                .build();
+        final StaticLayout layout = NvViewText.configureLayoutBuilder(
+                StaticLayout.Builder.obtain(text, 0, text.length(), layoutPaint, wrapPx)).build();
         float widestPx = 0f;
         for (int i = 0; i < layout.getLineCount(); i++) widestPx = Math.max(widestPx, layout.getLineWidth(i));
         out[0] = ceilWidthDp(widestPx, d);
@@ -345,10 +344,10 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
     /** A {@link StaticLayout} of {@code sb} with paragraph alignment/direction wrapped at {@code wrapPx}. */
     private static StaticLayout paragraphLayout(
             int textAlign, int baseDirection, int maxLines, SpannableStringBuilder sb, TextPaint paint, int wrapPx) {
-        final StaticLayout.Builder b = StaticLayout.Builder.obtain(sb, 0, sb.length(), paint, wrapPx)
+        final StaticLayout.Builder b = NvViewText.configureLayoutBuilder(
+                StaticLayout.Builder.obtain(sb, 0, sb.length(), paint, wrapPx))
                 .setAlignment(NvTextView.layoutAlignment(textAlign, baseDirection))
-                .setTextDirection(NvTextView.textDirection(baseDirection))
-                .setIncludePad(false);
+                .setTextDirection(NvTextView.textDirection(baseDirection));
         if (maxLines > 0) b.setMaxLines(maxLines);
         return b.build();
     }

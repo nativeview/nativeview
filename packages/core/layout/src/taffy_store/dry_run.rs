@@ -21,12 +21,14 @@ use crate::{
     TextMeasurer, TopLayerIndex, resolve_inherited_text,
 };
 
+use super::calc::{CalcContext, CalcScratch};
 use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
 use super::flex1d::FlexScratch;
+use super::subgrid::SubgridScratch;
 use super::view::{LayoutView, tid_from_nv};
 use super::responsive::{MediaBreakpoints, RespMemo, RespMemoSlot, SyncOnlyMut};
-use super::responsive::sync::{NodeStyleFlags, SUBTREE_CQ_UNIT, SUBTREE_RESPONSIVE};
+use super::responsive::sync::{NodeStyleFlags, SUBTREE_CQ_UNIT, SUBTREE_RESPONSIVE, SUBTREE_VP_UNIT};
 use super::responsive::text::{
     MeasureParagraphs, node_has_own_responsive_typo, paragraph_has_inline_responsive_typo,
 };
@@ -107,6 +109,8 @@ pub(super) struct DryRunScratch {
     resp_memo_len: usize,
     resp_pass_gen: u64,
     flex_scratch: FlexScratch,
+    subgrid_scratch: SubgridScratch,
+    calc_scratch: SyncOnlyMut<RefCell<CalcScratch>>,
 }
 
 impl DryRunScratch {
@@ -141,6 +145,8 @@ impl DryRunScratch {
         self.resp_memo_len = 0;
         self.resp_pass_gen = 0;
         self.flex_scratch.reset();
+        self.subgrid_scratch.reset();
+        self.calc_scratch.get_mut().get_mut().reset();
     }
 
     #[inline]
@@ -192,7 +198,9 @@ impl DryRunScratch {
             self.style_flags[idx] = flags;
             self.responsive_node_count += u32::from(
                 flags.contains(NodeStyleFlags::RESPONSIVE)
-                    || flags.contains(NodeStyleFlags::HAS_CQ_UNIT),
+                    || flags.contains(NodeStyleFlags::LAYOUT_RULES)
+                    || flags.contains(NodeStyleFlags::HAS_CQ_UNIT)
+                    || flags.contains(NodeStyleFlags::HAS_VP_UNIT),
             );
             self.container_node_count += u32::from(flags.contains(NodeStyleFlags::CONTAINER));
             self.resp_order.push(id);
@@ -245,7 +253,7 @@ impl DryRunScratch {
             self.has_responsive_typo[..cap].fill(false);
             for &id in &self.resp_order {
                 let idx = id.index();
-                if store.has::<Responsive>(id) {
+                if self.style_flags[idx].contains(NodeStyleFlags::LAYOUT_RULES) {
                     let slot = self.resp_memo_len;
                     self.resp_memo_len += 1;
                     self.resp_memo_slot[idx] = RespMemoSlot::new(slot);
@@ -275,6 +283,9 @@ impl DryRunScratch {
                 if self.style_flags[idx].contains(NodeStyleFlags::HAS_CQ_UNIT) {
                     bits |= SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT;
                 }
+                if self.style_flags[idx].contains(NodeStyleFlags::HAS_VP_UNIT) {
+                    bits |= SUBTREE_RESPONSIVE | SUBTREE_VP_UNIT;
+                }
                 if !store.is_inline_context_root(id) {
                     for &c in store.children(id) {
                         bits |= self
@@ -282,7 +293,7 @@ impl DryRunScratch {
                             .get(c.index())
                             .copied()
                             .unwrap_or(0);
-                        if bits == (SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT) {
+                        if bits == (SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT | SUBTREE_VP_UNIT) {
                             break;
                         }
                     }
@@ -327,28 +338,34 @@ impl DryRunScratch {
             Some(c) => c.media_signature,
             None => self.media_breakpoints.signature(&media_env),
         };
-        let key_with = |has_cq_unit: bool| {
+        let key_with = |subtree_bits: u8| {
             let mut hash = signature;
-            if has_cq_unit {
+            if (subtree_bits & (SUBTREE_CQ_UNIT | SUBTREE_VP_UNIT)) != 0 {
                 let vw = u64::from(media_env.width_pt.to_bits());
                 let vh = u64::from(media_env.height_pt.to_bits());
                 hash = super::responsive::mix64(hash, vw | (vh << 32));
+                if (subtree_bits & SUBTREE_VP_UNIT) != 0 {
+                    let dvh = u64::from(media_env.resolved_dvh_px().to_bits());
+                    let svh = u64::from(media_env.resolved_svh_px().to_bits());
+                    let lvh = u64::from(media_env.resolved_lvh_px().to_bits());
+                    let kb = u64::from(media_env.kb_bottom_px.to_bits());
+                    let st = u64::from(media_env.safe_top_px.to_bits());
+                    let sr = u64::from(media_env.safe_right_px.to_bits());
+                    let sb = u64::from(media_env.safe_bottom_px.to_bits());
+                    let sl = u64::from(media_env.safe_left_px.to_bits());
+                    hash = super::responsive::mix64(hash, dvh | (svh << 32));
+                    hash = super::responsive::mix64(hash, lvh | (kb << 32));
+                    hash = super::responsive::mix64(hash, st | (sr << 32));
+                    hash = super::responsive::mix64(hash, sb | (sl << 32));
+                }
             }
             DryMeasureKey::new(root, constraints, ideal, hash)
         };
-        let pre_cq_unit = committed_inherit.map_or_else(
-            || {
-                (self.subtree_has_responsive.get(root.index()).copied().unwrap_or(0)
-                    & SUBTREE_CQ_UNIT)
-                    != 0
-            },
-            |c| {
-                (c.subtree_has_responsive.get(root.index()).copied().unwrap_or(0)
-                    & SUBTREE_CQ_UNIT)
-                    != 0
-            },
+        let pre_bits = committed_inherit.map_or_else(
+            || self.subtree_has_responsive.get(root.index()).copied().unwrap_or(0),
+            |c| c.subtree_has_responsive.get(root.index()).copied().unwrap_or(0),
         );
-        let pre_key = key_with(pre_cq_unit);
+        let pre_key = key_with(pre_bits);
         if let Some((_, hit)) = self.root_results.iter().flatten().find(|(k, _)| *k == pre_key) {
             return *hit;
         }
@@ -396,6 +413,14 @@ impl DryRunScratch {
             self.resp_pass_gen = 1;
         }
         self.flex_scratch.clear();
+        self.subgrid_scratch.clear();
+        let calc_scratch = self.calc_scratch.get_mut();
+        calc_scratch.get_mut().clear();
+        let calc_ctx = CalcContext::new(
+            (media_env.width_pt, media_env.height_pt),
+            &media_env,
+            calc_scratch,
+        );
         let mut view = LayoutView {
             store,
             root_index: root.index() as u32,
@@ -433,20 +458,20 @@ impl DryRunScratch {
             measurer,
             measure_hooks,
             flex_scratch: &mut self.flex_scratch,
+            subgrid_scratch: &mut self.subgrid_scratch,
+            calc_ctx: &calc_ctx,
             #[cfg(test)]
             force_taffy_flexbox,
             #[cfg(test)]
             flex1d_hits,
         };
         let measured = measure_root_dry_run(&mut view, root, constraints, ideal);
-        let has_cq_unit = (inherit
+        let post_bits = inherit
             .subtree_has_responsive
             .get(root.index())
             .copied()
-            .unwrap_or(0)
-            & SUBTREE_CQ_UNIT)
-            != 0;
-        let key = key_with(has_cq_unit);
+            .unwrap_or(0);
+        let key = key_with(post_bits);
         if let Some((_, final_gen)) = view.cache_gen {
             self.pass_gen = final_gen;
         }

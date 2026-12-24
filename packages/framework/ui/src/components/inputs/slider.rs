@@ -7,17 +7,23 @@
 use std::borrow::Cow;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{untrack, Callback, CopyProp};
+use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, LocalSignal};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaOrientation, AriaRole};
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
-    component, AnyView, AriaProps, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show,
-    Text, TextProp, View,
+    component, AnyView, AriaProps, ModifierFn, Node, OptProp, OptTextProp, Prop, Show, Text,
+    TextProp, View,
 };
 
 #[cfg(feature = "slider")]
 use crate::components::native_slider::NativeSlider;
+#[cfg(feature = "slider")]
+use nativeview_slider::{quantize_slider_ticks, slider_fill_span, slider_neutral_fraction};
+use crate::components::inputs::slider_fluid::{
+    apply_fluid_rail_style, fluid_stretch_for_norm, slider_neutral_marker_layer,
+    slider_ticks_layer, step_by_ticks, wrap_flanking_slots, SliderStyle,
+};
 use crate::presentation::PresentationPolicy;
 
 use crate::components::control_chrome::{
@@ -54,6 +60,13 @@ pub fn Slider(
     #[prop(default = 10)] page_steps: Prop<i32>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<f64>>,
     #[prop(optional, strip_option, into)] on_commit: Option<Callback<f64>>,
+    #[prop(optional, strip_option, into)] on_stretch: Option<Callback<f64>>,
+    #[prop(default)] style: Prop<SliderStyle>,
+    #[prop(default)] neutral_value: OptProp<f64>,
+    #[prop(default = 0u16)] tick_count: Prop<u16>,
+    #[prop(default = false)] snap_to_ticks: Prop<bool>,
+    #[prop(optional, strip_option)] leading: Option<AnyView>,
+    #[prop(optional, strip_option)] trailing: Option<AnyView>,
     #[prop(default)] label: OptTextProp,
     #[prop(default)] value_text: OptTextProp,
     #[prop(default = false)] show_value: Prop<bool>,
@@ -93,6 +106,32 @@ pub fn Slider(
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
     let presentation = presentation.into_copy();
+    let style_copy = style.into_copy();
+    let neutral_copy = neutral_value.into_copy();
+    let tick_count_copy = tick_count.into_copy();
+    let snap_to_ticks_copy = snap_to_ticks.into_copy();
+    let stretch_sig = LocalSignal::new(0.0f32);
+    let dragging_sig = LocalSignal::new(false);
+    let has_flanking = leading.is_some() || trailing.is_some();
+
+    let reset_fluid_interaction = move || {
+        if untrack(|| dragging_sig.get()) {
+            dragging_sig.set(false);
+        }
+        if untrack(|| stretch_sig.get()).abs() > 1e-4 {
+            stretch_sig.set(0.0);
+            if let Some(cb) = on_stretch {
+                let _ = cb.try_call(0.0);
+            }
+        }
+    };
+    create_effect(move || {
+        let is_dis = disabled_copy.get();
+        let is_fluid = style_copy.get() == SliderStyle::Fluid;
+        if is_dis || !is_fluid {
+            reset_fluid_interaction();
+        }
+    });
 
     let recipe_theme = try_use_recipe_theme();
     let resolve_slider = move || {
@@ -108,46 +147,34 @@ pub fn Slider(
     let range = CopyProp::from_derived(move || {
         SliderRange::new(min_copy.get(), max_copy.get(), step_copy.get())
     });
-    let current = CopyProp::from_derived(move || range.get().quantize(value_copy.get()));
+    let quantize_input = move |raw: f64| -> f64 {
+        let r = range.get();
+        let tc = tick_count_copy.get();
+        #[cfg(feature = "slider")]
+        if snap_to_ticks_copy.get() && tc >= 2 {
+            return f64::from(quantize_slider_ticks(
+                raw as f32,
+                r.min() as f32,
+                r.max() as f32,
+                r.step().unwrap_or(0.0) as f32,
+                tc,
+                true,
+            ));
+        }
+        #[cfg(not(feature = "slider"))]
+        let _ = tc;
+        r.quantize(raw)
+    };
+    let current = CopyProp::from_derived(move || quantize_input(value_copy.get()));
     let field_text = move || {
         FieldText::new(&field_base_id("nv-slider", id_copy, tid_copy), label_copy, a11y_copy)
             .with_messages(helper_copy, error_copy)
-    };
-    let chrome = {
-        let slots = slots.clone();
-        // `drawn`: the root carries the control's base test id (a native leaf carries it itself).
-        move |field: &FieldText, control: AnyView, with: ModifierList, drawn: bool| {
-            let SliderSlots { root, label, value, helper, error, .. } = slots.clone();
-            let value_tid = format!("{}-value", field.base_id());
-            field_root(
-                "slider",
-                move || merge_slot_and_class(resolve_slider().root, root.clone(), class_copy.get()),
-                nv_style_copy,
-            )
-            .test_id(drawn.then(|| field.base_id().to_owned()))
-            .with(with)
-                .child(slider_header(
-                    field,
-                    show_value_copy,
-                    move || value_text_copy.get().unwrap_or_else(|| Cow::Owned(range.get().format(current.get()))),
-                    value_tid,
-                    move || resolve_slider().label.merge(label.clone()),
-                    move || resolve_slider().value.merge(value.clone()),
-                ))
-                .child(control)
-                .child(field.message_view(
-                    ["slider-error", "slider-helper"],
-                    move || resolve_slider().error.merge(error.clone()),
-                    move || resolve_slider().helper.merge(helper.clone()),
-                ))
-        }
     };
 
     #[cfg(feature = "slider")]
     let native = {
         let name = name.clone();
         let with = with.clone();
-        let chrome = chrome.clone();
         move || {
             let field = field_text();
             let mut mods = with.call();
@@ -163,6 +190,10 @@ pub fn Slider(
                 .disabled(disabled_copy)
                 .label(label_copy)
                 .value_text(value_text_copy)
+                .style(style_copy)
+                .neutral_value(neutral_copy)
+                .tick_count(tick_count_copy)
+                .snap_to_ticks(snap_to_ticks_copy)
                 .id(id_copy)
                 .aria_describedby(field.described_by(Some(aria_desc_copy), None))
                 .accessibility_label(a11y_copy)
@@ -182,15 +213,23 @@ pub fn Slider(
             if let Some(cb) = on_commit {
                 native = native.on_commit(cb);
             }
-            chrome(&field, AnyView::new(native.build()), ModifierList::new(), false)
+            if has_flanking || on_stretch.is_some() {
+                native = native.on_stretch(Callback::new(move |s: f64| {
+                    stretch_sig.set(s as f32);
+                    if let Some(cb) = on_stretch {
+                        let _ = cb.try_call(s);
+                    }
+                }));
+            }
+            native.build()
         }
     };
 
+    let drawn_slots = slots.clone();
     let drawn = move || {
         let SliderSlots { track: slot_track, rail: slot_rail, fill: slot_fill, thumb: slot_thumb, .. } =
-            slots.clone();
+            drawn_slots.clone();
         let name = name.clone();
-        let with = with.call();
         let tip_ctx = use_tooltip_trigger();
         let field = field_text();
         let base_id = field.base_id().to_owned();
@@ -208,7 +247,7 @@ pub fn Slider(
                 if let Ok(v) = draft.trim().parse::<f64>()
                     && let Some(handler) = on_change
                 {
-                    let q = untrack(|| range.get().quantize(v));
+                    let q = untrack(|| quantize_input(v));
                     let _ = handler.try_call(q);
                 }
             },
@@ -234,8 +273,20 @@ pub fn Slider(
             let invert_axis = is_vertical || is_rtl;
             let norm = if is_vertical { norm_y } else { norm_x };
             if let Some(n) = norm {
-                let next = untrack(|| range.get().value_from_norm(n, invert_axis));
+                let next = untrack(|| {
+                    let raw = range.get().value_from_norm(n, invert_axis);
+                    quantize_input(raw)
+                });
                 emit(next);
+                if untrack(|| style_copy.get()) == SliderStyle::Fluid {
+                    let st = fluid_stretch_for_norm(n, invert_axis);
+                    if (st - untrack(|| stretch_sig.get())).abs() > 1e-4 {
+                        stretch_sig.set(st);
+                        if let Some(cb) = on_stretch {
+                            let _ = cb.try_call(f64::from(st));
+                        }
+                    }
+                }
             }
         };
 
@@ -302,21 +353,32 @@ pub fn Slider(
                     .on_focus(move |_| {
                         TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
                     })
-                    .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx))
+                    .on_blur(move |_| {
+                        TooltipTriggerContext::notify_blur(tip_ctx);
+                        reset_fluid_interaction();
+                    })
                     .on_pan(move |pan| {
                         if untrack(|| disabled_copy.get()) {
+                            reset_fluid_interaction();
                             return;
                         }
                         match pan.phase {
-                            PanPhase::Start | PanPhase::Move => apply_norm(pan.norm_x, pan.norm_y),
-                            PanPhase::End | PanPhase::Cancel => commit(untrack(|| current.get())),
+                            PanPhase::Start => {
+                                dragging_sig.set(true);
+                                apply_norm(pan.norm_x, pan.norm_y);
+                            }
+                            PanPhase::Move => apply_norm(pan.norm_x, pan.norm_y),
+                            PanPhase::End | PanPhase::Cancel => {
+                                reset_fluid_interaction();
+                                commit(untrack(|| current.get()));
+                            }
                         }
                     })
                     .on_custom("setnumericvalue", move |cx| {
                         if !untrack(|| disabled_copy.get())
                             && let Some(v) = custom_event_f64(cx.event())
                         {
-                            let q = untrack(|| range.get().quantize(v));
+                            let q = untrack(|| quantize_input(v));
                             emit(q);
                             commit(q);
                         }
@@ -339,8 +401,15 @@ pub fn Slider(
                             let next = untrack(|| {
                                 let r = range.get();
                                 let cur = current.get();
+                                let tc = tick_count_copy.get();
                                 match action {
-                                    SliderKeyStep::Steps(d) => r.step_by(cur, d),
+                                    SliderKeyStep::Steps(d) => {
+                                        if snap_to_ticks_copy.get() && tc >= 2 {
+                                            step_by_ticks(cur, r.min(), r.max(), tc, d)
+                                        } else {
+                                            r.step_by(cur, d)
+                                        }
+                                    }
                                     SliderKeyStep::ToMin => r.min(),
                                     SliderKeyStep::ToMax => r.max(),
                                 }
@@ -357,7 +426,18 @@ pub fn Slider(
                                 let theme = use_theme();
                                 let m = SliderMetrics::new(&theme);
                                 let is_vertical = orientation_copy.get() == Orientation::Vertical;
-                                slider_rail_style(&theme, m, is_vertical)
+                                let mut s = slider_rail_style(&theme, m, is_vertical);
+                                if style_copy.get() == SliderStyle::Fluid {
+                                    s = apply_fluid_rail_style(
+                                        s,
+                                        &theme,
+                                        is_vertical,
+                                        use_is_rtl(direction_copy.get()),
+                                        dragging_sig.get(),
+                                        stretch_sig.get(),
+                                    );
+                                }
+                                s
                             })
                             .child(
                                 Node::new()
@@ -368,47 +448,125 @@ pub fn Slider(
                                         let is_vertical =
                                             orientation_copy.get() == Orientation::Vertical;
                                         let is_rtl = use_is_rtl(direction_copy.get());
-                                        let pct = range.get().percent(current.get());
-                                        slider_fill_style(&theme, 0.0, pct, is_vertical, is_rtl)
+                                        let r = range.get();
+                                        let pct = r.percent(current.get());
+                                        #[cfg(feature = "slider")]
+                                        let (start_pct, len_pct) = {
+                                            let nf = slider_neutral_fraction(
+                                                neutral_copy.get().map(|v| v as f32),
+                                                r.min() as f32,
+                                                r.max() as f32,
+                                            );
+                                            let (s0, s1) = slider_fill_span(pct / 100.0, nf);
+                                            (s0 * 100.0, (s1 - s0) * 100.0)
+                                        };
+                                        #[cfg(not(feature = "slider"))]
+                                        let (start_pct, len_pct) = (0.0, pct);
+                                        slider_fill_style(&theme, start_pct, len_pct, is_vertical, is_rtl)
                                     }),
-                            ),
+                            )
+                            .child(slider_ticks_layer(
+                                tick_count_copy,
+                                range,
+                                current,
+                                neutral_copy,
+                                orientation_copy,
+                                direction_copy,
+                            ))
+                            .child(slider_neutral_marker_layer(
+                                range,
+                                neutral_copy,
+                                orientation_copy,
+                                direction_copy,
+                            )),
                     )
-                    .child(
-                        Node::new()
-                            .test_id(thumb_tid)
-                            .data_slot("slider-thumb")
-                            .class(move || resolve_slider().thumb.merge(slot_thumb.clone()))
-                            .style(move || {
-                                let theme = use_theme();
-                                let m = SliderMetrics::new(&theme);
-                                let is_vertical = orientation_copy.get() == Orientation::Vertical;
-                                let is_rtl = use_is_rtl(direction_copy.get());
-                                let pct = range.get().percent(current.get());
-                                slider_thumb_style(
-                                    &theme,
-                                    m,
-                                    pct,
-                                    is_vertical,
-                                    is_rtl,
-                                    disabled_copy.get(),
-                                    tip_ctx,
-                                )
-                            }),
-                    );
-        AnyView::new(chrome(&field, AnyView::new((track, hidden_field)), with, true))
+                    .child(Show::new(
+                        CopyProp::from_derived(move || style_copy.get() != SliderStyle::Fluid),
+                        move || {
+                            let thumb_tid = thumb_tid.clone();
+                            let slot_thumb = slot_thumb.clone();
+                            Node::new()
+                                .test_id(thumb_tid)
+                                .data_slot("slider-thumb")
+                                .class(move || resolve_slider().thumb.merge(slot_thumb.clone()))
+                                .style(move || {
+                                    let theme = use_theme();
+                                    let m = SliderMetrics::new(&theme);
+                                    let is_vertical = orientation_copy.get() == Orientation::Vertical;
+                                    let is_rtl = use_is_rtl(direction_copy.get());
+                                    let pct = range.get().percent(current.get());
+                                    slider_thumb_style(
+                                        &theme,
+                                        m,
+                                        pct,
+                                        is_vertical,
+                                        is_rtl,
+                                        disabled_copy.get(),
+                                        tip_ctx,
+                                    )
+                                })
+                        },
+                    ));
+        AnyView::new((track, hidden_field))
     };
 
     #[cfg(feature = "slider")]
-    return AnyView::new(crate::presentation::leaf_presentation::<nativeview_slider::Slider, _, _>(
-        presentation,
-        native,
-        drawn,
-    ));
+    let (is_native, control) = (
+        crate::presentation::native_leaf_when::<nativeview_slider::Slider>(presentation),
+        AnyView::new(crate::presentation::leaf_presentation::<nativeview_slider::Slider, _, _>(
+            presentation,
+            native,
+            drawn,
+        )),
+    );
     #[cfg(not(feature = "slider"))]
-    {
+    let (is_native, control) = {
         let _ = presentation;
-        drawn()
-    }
+        (|| false, drawn())
+    };
+
+    let field = field_text();
+    let SliderSlots { root, label, value, helper, error, .. } = slots;
+    let base_id = field.base_id().to_owned();
+    let value_tid = format!("{base_id}-value");
+    let control = wrap_flanking_slots(
+        control,
+        leading,
+        trailing,
+        stretch_sig,
+        orientation_copy,
+        direction_copy,
+    );
+    // `drawn`: the root carries the control's base test id and `with` (a native leaf carries them itself).
+    AnyView::new(
+        field_root(
+            "slider",
+            move || merge_slot_and_class(resolve_slider().root, root.clone(), class_copy.get()),
+            nv_style_copy,
+        )
+        .test_id(OptTextProp::Derived(Box::new(move || {
+            (!is_native()).then(|| Cow::Owned(base_id.clone()))
+        })))
+        .when(Prop::Derived(Box::new(move || !is_native())), move || with.call())
+        .child(slider_header(
+            &field,
+            show_value_copy,
+            move || {
+                value_text_copy
+                    .get()
+                    .unwrap_or_else(|| Cow::Owned(range.get().format_display(current.get())))
+            },
+            value_tid,
+            move || resolve_slider().label.merge(label.clone()),
+            move || resolve_slider().value.merge(value.clone()),
+        ))
+        .child(control)
+        .child(field.message_view(
+            ["slider-error", "slider-helper"],
+            move || resolve_slider().error.merge(error.clone()),
+            move || resolve_slider().helper.merge(helper.clone()),
+        )),
+    )
 }
 
 /// The label and, with `show_value`, the current value above a slider. Both are hidden from

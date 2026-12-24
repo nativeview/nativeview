@@ -594,19 +594,20 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
         Some((37, 99, 235)),
         "earlier valid Frame 1 must still be rasterized when Frame 2 fails"
     );
-    let recv_non_ack = |timeout: Duration| {
+    // The client also acknowledges frames and mirrors its window environment.
+    let recv_request = |timeout: Duration| {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             let rem = deadline.saturating_duration_since(Instant::now());
             match server.recv_inbound_timeout(rem) {
-                Some(m) if m.frame.kind == NvWireKind::FrameAck => continue,
+                Some(m) if matches!(m.frame.kind, NvWireKind::FrameAck | NvWireKind::HostEvents) => continue,
                 other => return other,
             }
         }
         None
     };
 
-    let req = recv_non_ack(Duration::from_secs(2))
+    let req = recv_request(Duration::from_secs(2))
         .expect("server receives KeyframeRequest after corrupt Frame 2");
     assert_eq!(req.frame.kind, NvWireKind::KeyframeRequest);
 
@@ -620,7 +621,7 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
         .render_and_rasterize()
         .expect("corrupt keyframe must not abort");
     assert!(
-        recv_non_ack(Duration::from_millis(150)).is_none(),
+        recv_request(Duration::from_millis(150)).is_none(),
         "must not spam duplicate KeyframeRequests in the same resync epoch"
     );
 
@@ -674,7 +675,7 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
     session
         .render_and_rasterize()
         .expect("mid-frame corrupt delta must recover, not return Err");
-    let req2 = recv_non_ack(Duration::from_secs(2))
+    let req2 = recv_request(Duration::from_secs(2))
         .expect("server receives KeyframeRequest after mid-frame corrupt delta");
     assert_eq!(req2.frame.kind, NvWireKind::KeyframeRequest);
 

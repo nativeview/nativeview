@@ -6,14 +6,15 @@ use std::rc::Rc;
 use nativeview_reactive::{LocalSignal, Memo};
 use nativeview_style::StyleSpec;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction};
+use nativeview_ui::text_editing::{TextEditorState, TextSnapshot};
+use nativeview_ui::undo_redo::{UndoRedoKeyAction, UndoRedoStack};
 use nativeview_ui::{Button, ButtonSize, ButtonVariant};
 use nativeview_view::{AnyView, AriaProps, ModifierList, Node, Text, View, table_fn};
 
 use super::MarkdownInputMode;
 use super::actions::MarkdownFormatAction;
 use super::formats::ActiveMarkdownFormats;
-use super::history::MarkdownEditorHistory;
-use super::state::EditorState;
+use super::keys::format;
 
 /// `(label, test-id slug, accessibility label, action)` for every formatting button.
 const FORMAT_BUTTONS: [(&str, &str, &str, MarkdownFormatAction); 12] = [
@@ -97,7 +98,7 @@ fn keep_focus() -> ModifierList {
 
 /// Builds the toolbar.
 pub(crate) fn toolbar<T, G, M>(
-    state: EditorState,
+    state: TextEditorState,
     active: Memo<ActiveMarkdownFormats>,
     mode: LocalSignal<MarkdownInputMode>,
     prefix: Rc<str>,
@@ -124,7 +125,7 @@ where
                 .test_id(format!("{prefix}-fmt-{slug}"))
                 .accessibility_label(a11y)
                 .with(keep_focus)
-                .on_press(move |()| state.format(action));
+                .on_press(move |()| format(state, action));
             if toggle {
                 button = button.aria_pressed(move || pressed(active.get().is_active(action)));
             }
@@ -132,11 +133,19 @@ where
         })
         .collect();
 
-    for (redo, label, slug, a11y) in [
-        (false, "Undo", "undo", "Undo (Cmd/Ctrl+Z)"),
-        (true, "Redo", "redo", "Redo (Cmd/Ctrl+Shift+Z)"),
+    for (step, label, slug, a11y) in [
+        (UndoRedoKeyAction::Undo, "Undo", "undo", "Undo (Cmd/Ctrl+Z)"),
+        (
+            UndoRedoKeyAction::Redo,
+            "Redo",
+            "redo",
+            "Redo (Cmd/Ctrl+Shift+Z)",
+        ),
     ] {
-        let can = move |h: &MarkdownEditorHistory| if redo { h.can_redo() } else { h.can_undo() };
+        let can = move |h: &UndoRedoStack<TextSnapshot>| match step {
+            UndoRedoKeyAction::Undo => h.can_undo(),
+            UndoRedoKeyAction::Redo => h.can_redo(),
+        };
         actions.push(AnyView::new(
             Button::new()
                 .variant(ButtonVariant::Ghost)
@@ -144,8 +153,8 @@ where
                 .test_id(format!("{prefix}-{slug}"))
                 .accessibility_label(a11y)
                 .with(keep_focus)
-                .disabled(move || !state.history.with(can))
-                .on_press(move |()| state.undo_redo(redo))
+                .disabled(move || !state.with_history(can))
+                .on_press(move |()| state.step(step))
                 .children(Text(label)),
         ));
     }

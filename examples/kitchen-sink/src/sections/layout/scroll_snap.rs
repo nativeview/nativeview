@@ -7,20 +7,30 @@ use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{tw, TypedStyle};
 use nativeview_tables::tables::{FlexWrap, Overflow, ScrollSnapStop, ScrollSnapStrictness};
-use nativeview_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
+use nativeview_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Theme};
 use nativeview_view::{component, view, AnyView, Node, Prop, Text, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::{caption_muted_style, ui_bold_style, ui_muted_style, ui_text_style, DemoStage};
 
-const CAROUSEL_CARDS: [(&str, &str, ColorRgba); 6] = [
-    ("01 · Momentum", "Native platform deceleration", ColorRgba::rgb(37, 99, 235)),
-    ("02 · Centering", "Snap-center aligns midpoints", ColorRgba::rgb(13, 148, 136)),
-    ("03 · Barriers", "Snap-always stops fast flings", ColorRgba::rgb(124, 58, 237)),
-    ("04 · Proximity", "Free scroll outside capture zone", ColorRgba::rgb(217, 119, 6)),
-    ("05 · RTL Aware", "Start and end flip automatically", ColorRgba::rgb(225, 29, 72)),
-    ("06 · Index Event", "0-based index via on_scroll_snap", ColorRgba::rgb(5, 150, 105)),
+const CAROUSEL_CARDS: [(&str, &str); 6] = [
+    ("01 · Momentum", "Native platform deceleration"),
+    ("02 · Centering", "Snap-center aligns midpoints"),
+    ("03 · Barriers", "Snap-always stops fast flings"),
+    ("04 · Proximity", "Free scroll outside capture zone"),
+    ("05 · RTL Aware", "Start and end flip automatically"),
+    ("06 · Index Event", "0-based index via on_scroll_snap"),
 ];
+
+fn carousel_card_tone(theme: Theme, idx: usize) -> nativeview_ui::Tone {
+    match idx % 5 {
+        0 => theme.status.accent,
+        1 => theme.status.success,
+        2 => theme.status.info,
+        3 => theme.status.warning,
+        _ => theme.status.danger,
+    }
+}
 
 const PICKER_SLOTS: [&str; 8] = [
     "08:00 AM", "09:00 AM", "10:00 AM", "11:00 AM",
@@ -38,8 +48,7 @@ pub fn ScrollSnapShowcase(pseudo: Prop<bool>) -> impl View {
     let carousel_items: Vec<AnyView> = CAROUSEL_CARDS
         .iter()
         .enumerate()
-        .map(|(idx, (title, subtitle, accent))| {
-            let accent = *accent;
+        .map(|(idx, (title, subtitle))| {
             let title = *title;
             let subtitle = *subtitle;
             AnyView::new(
@@ -47,6 +56,7 @@ pub fn ScrollSnapShowcase(pseudo: Prop<bool>) -> impl View {
                     .test_id(format!("ks-snap-card-{idx}"))
                     .style(move || {
                         let theme = use_theme();
+                        let tone = carousel_card_tone(theme, idx);
                         let selected = active_card.get() == idx;
                         TypedStyle::new()
                             .width_px(210.0)
@@ -56,8 +66,8 @@ pub fn ScrollSnapShowcase(pseudo: Prop<bool>) -> impl View {
                             .justify_content(FlexJustify::SpaceBetween)
                             .padding(14.0)
                             .radius(12.0)
-                            .bg(if selected { accent } else { theme.surface.base })
-                            .border(if selected { 2.0 } else { 1.0 }, if selected { accent } else { theme.border.default })
+                            .bg(if selected { tone.solid } else { theme.surface.base })
+                            .border(if selected { 2.0 } else { 1.0 }, if selected { tone.border } else { theme.border.default })
                             .snap_center()
                             .scroll_snap_stop(if always_stop.get() {
                                 ScrollSnapStop::Always
@@ -68,21 +78,23 @@ pub fn ScrollSnapShowcase(pseudo: Prop<bool>) -> impl View {
                     .child(
                         Text(title).style(move || {
                             let theme = use_theme();
+                            let tone = carousel_card_tone(theme, idx);
                             let selected = active_card.get() == idx;
                             TypedStyle::new()
                                 .font_size(14.0)
                                 .font_weight(600)
-                                .color(if selected { ColorRgba::WHITE } else { theme.text.primary })
+                                .color(if selected { tone.on_solid } else { theme.text.primary })
                         }),
                     )
                     .child(
                         Text(subtitle).style(move || {
                             let theme = use_theme();
+                            let tone = carousel_card_tone(theme, idx);
                             let selected = active_card.get() == idx;
                             TypedStyle::new()
                                 .font_size(12.0)
                                 .color(if selected {
-                                    ColorRgba::rgba(255, 255, 255, 220)
+                                    tone.on_solid.with_alpha(220)
                                 } else {
                                     theme.text.secondary
                                 })

@@ -39,6 +39,7 @@ pub(super) fn emit_cpp20_spec(
     writeln!(out, "#include <vector>");
     writeln!(out, "#include \"{abi_header}\"");
     writeln!(out, "#include <nv/host/bin_codec.hpp>");
+    writeln!(out, "#include <nv/host/byte_view.hpp>");
     if spec_has_direct_modules(spec) {
         writeln!(out, "#include <nv/host/direct_hybrid.hpp>");
         writeln!(out, "#include <nv/host/service_transport.hpp>");
@@ -188,6 +189,7 @@ pub(super) fn emit_cpp_bin_codec(out: &mut CodeWriter, has_direct: bool) {
     writeln!(out, "#define NV_HYBRID_CPP_COMMON_DEFINED 1");
     writeln!(out, "using nv::host::BinReader;");
     writeln!(out, "using nv::host::BinWriter;");
+    writeln!(out, "using nv::host::ByteView;");
     writeln!(out, "using nv::host::DynamicValue;");
     writeln!(out, "using nv::host::NvValueTree;");
     writeln!(out);

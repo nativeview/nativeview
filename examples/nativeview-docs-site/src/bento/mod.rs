@@ -18,7 +18,7 @@ use nativeview_docs::{
 };
 use nativeview_store::Rgba;
 use nativeview_ui::{Theme, with_alpha};
-use nativeview_view::AnyView;
+use nativeview_view::{AnyView, define_split_view};
 
 use crate::bento::primitives::TileGlow;
 
@@ -423,30 +423,53 @@ pub fn render_module_bento(id: &str, mode: BentoMode) -> Option<AnyView> {
     }
 }
 
+const PG_BENTO_OVERVIEW: u8 = 0;
+const PG_BENTO_DIRECTORY: u8 = 1;
+
+define_split_view!(
+    pg_bento_split,
+    "pg_bento",
+    |kind: u8| match kind {
+        PG_BENTO_OVERVIEW => AnyView::new(overview::ModulesOverviewBento::new(
+            BentoMode::DocsEmbedded
+        )),
+        PG_BENTO_DIRECTORY => AnyView::new(overview::ModulesDirectory::new()),
+        _ => AnyView::new(()),
+    },
+    setup: |cx| {
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_bento", |reg| {
+            reg.register(nativeview_charts_web::ChartWebSystem)
+                .register(nativeview_canvas_web::CanvasWebSystem::new());
+        });
+        let _ = cx;
+    }
+);
+
 /// Registers the page-embedded module bentos (`bento-<id>`) in [`PlaygroundRegistry`] so
 /// `<ModuleBento>` hydrates and validates identically to `<LiveDemo>`.
 pub fn register_bento_playgrounds(reg: &mut PlaygroundRegistry) {
     // Only the overview mosaic is embedded in a page (`/docs/modules`); the camera bento is a
     // PNG / OpenGraph export.
     let spec = find_module_bento(overview::OVERVIEW_BENTO_ID).expect("overview bento spec");
-    reg.register(
+    reg.register_split(
         PlaygroundMeta::new(
             format!("{MODULE_BENTO_REGISTRY_PREFIX}{}", spec.id),
             spec.title,
             "",
         )
         .with_description(spec.description),
-        || AnyView::new(overview::ModulesOverviewBento::new(BentoMode::DocsEmbedded)),
+        || pg_bento_split(PG_BENTO_OVERVIEW),
     );
 
-    reg.register(
+    reg.register_split(
         PlaygroundMeta::new(
             format!("{MODULE_BENTO_REGISTRY_PREFIX}{}", overview::DIRECTORY_BENTO_ID),
             "Module directory",
             "",
         )
         .with_description("Every module by category, with search by name, crate, or capability."),
-        || AnyView::new(overview::ModulesDirectory::new()),
+        || pg_bento_split(PG_BENTO_DIRECTORY),
     );
 }
 

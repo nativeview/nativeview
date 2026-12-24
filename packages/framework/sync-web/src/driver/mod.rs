@@ -8,7 +8,7 @@ mod lifecycle;
 pub use lifecycle::RoomDriverAdapter;
 
 use nativeview_sync::{
-    PeerId, PresenceOp, RoomStatus, SyncBody, SyncClient, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    PeerId, PresenceOp, RoomStatus, SyncBody, SyncClient, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 use nativeview_wire_core::{
     NvWireChannel, NvWireClientSession, NvWireError, NvWireHeader, NvWireIngestRef,
@@ -385,8 +385,7 @@ impl WebSyncDriver {
                 Ok(DriverIngestResult::HandshakeRejected { reason, detail })
             }
             NvWireIngestRef::CrdtDelta(payload) => {
-                let frame = SyncFrame::decode(payload, self.config.max_delta_bytes)?;
-                client.handle_sync_frame(frame, now_ms)?;
+                client.handle_sync_bytes(payload, self.config.max_delta_bytes, now_ms)?;
                 Ok(DriverIngestResult::SyncApplied)
             }
             NvWireIngestRef::Presence(payload) => {

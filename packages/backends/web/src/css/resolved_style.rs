@@ -7,8 +7,16 @@ use nativeview_store::{NodeId, NodeStore};
 
 use crate::css::{CssClassNaming, format_plugin_class};
 use crate::media_css::{CompiledConditionalRule, ConditionalTier};
-use crate::state_css::CompiledStateRule;
+use crate::state_css::CompiledStyleRule;
 use crate::table_system::WebTableRegistry;
+
+/// Byte spans of the box geometry (sizes, insets) in the declarations
+/// [`super::write_store_node_css_scoped_opts`] wrote.
+#[derive(Default)]
+pub(crate) struct GeometrySpans {
+    pub(crate) size: core::ops::Range<usize>,
+    pub(crate) inset: core::ops::Range<usize>,
+}
 
 /// Resolved class list + newly generated rules for a single `NodeStore` node. Through
 /// [`super::stylesheet::StyleSheetCache::resolve_node`] the sheet consumes these rules and returns
@@ -17,7 +25,8 @@ use crate::table_system::WebTableRegistry;
 pub struct ResolvedNodeStyle {
     /// Space-separated CSS class list attached to the element.
     pub classes: String,
-    /// Inline CSS declarations used when the dynamic rule cache hits `MAX_DYNAMIC_RULES`.
+    /// Structural CSS declarations that go inline: a positioned box's own geometry in the live
+    /// document, or everything once the rule cache hits `MAX_DYNAMIC_RULES`.
     pub inline_fallback: String,
     /// Optional `(class_name, decls)` structural base rule for this node.
     pub structural_rule: Option<(String, String)>,
@@ -28,10 +37,10 @@ pub struct ResolvedNodeStyle {
     pub base_class_rules: Vec<(Cow<'static, str>, Cow<'static, str>)>,
     /// Plugin class rules (`class`, `decls`) contributed via `WebTableSystem::resolve_style`.
     pub class_rules: Vec<(String, String)>,
-    /// Compiled `@media` and `@container` conditional rules attached to this node.
+    /// Compiled `@media` and `@container` conditional rules (from `show_on` and plugins).
     pub media_rules: Vec<CompiledConditionalRule>,
-    /// Compiled interactive pseudo-state rules (`:hover`, `:focus`, etc.) attached to this node.
-    pub state_rules: Vec<CompiledStateRule>,
+    /// Compiled unified `StyleRules` targeting exact Option-5 `@layer` ranks (`0..40`).
+    pub style_rules: Vec<CompiledStyleRule>,
     /// Top-level CSS at-rules (`(dedup_key, full_rule_css)` such as `@keyframes` / `@property`).
     pub keyframes_rules: Vec<(Cow<'static, str>, Cow<'static, str>)>,
     /// `true` when base compositor properties (`opacity`, `z-index`, `isolation`, `transform`,
@@ -129,6 +138,49 @@ impl ResolvedNodeStyle {
 
     fn push_class(&mut self, class: &str) {
         super::class_tokens::append(&mut self.classes, class);
+    }
+
+    /// Moves the box geometry of the structural rule inline and renames the class after what is
+    /// left, so nodes that differ only in place and size share one rule. A rule `keep` accepts
+    /// stays whole.
+    pub(crate) fn move_geometry_inline(
+        &mut self,
+        spans: &GeometrySpans,
+        keep: impl Fn(&str) -> bool,
+    ) {
+        let (size, inset) = (spans.size.clone(), spans.inset.clone());
+        if size.is_empty() && inset.is_empty() {
+            return;
+        }
+        let Some((cls, mut decls)) = self.structural_rule.take_if(|(cls, _)| !keep(cls)) else {
+            return;
+        };
+        let mut geometry = String::with_capacity(size.len() + inset.len());
+        geometry.push_str(&decls[size.clone()]);
+        geometry.push_str(&decls[inset.clone()]);
+        // Insets are written after sizes.
+        decls.replace_range(inset, "");
+        decls.replace_range(size, "");
+        // `resolve` appended ` <cls>` once.
+        let token = self.classes.rfind(cls.as_str()).expect("the structural class is applied");
+        if decls.is_empty() {
+            self.classes.replace_range(token - 1..token + cls.len(), "");
+        } else {
+            let shared = super::format_content_class_with(self.naming, "n", "_n", &[decls.as_bytes()]);
+            self.classes.replace_range(token..token + cls.len(), &shared);
+            self.structural_rule = Some((shared, decls));
+        }
+        self.inline_fallback.insert_str(0, &geometry);
+    }
+
+    /// Moves the whole structural rule inline when the sheet neither has it nor takes new ones.
+    pub(crate) fn inline_unknown_structural_rule(&mut self, has_rule: impl Fn(&str) -> bool) {
+        let Some((cls, decls)) = self.structural_rule.take_if(|(cls, _)| !has_rule(cls)) else {
+            return;
+        };
+        let token = self.classes.rfind(cls.as_str()).expect("the structural class is applied");
+        self.classes.replace_range(token - 1..token + cls.len(), "");
+        self.inline_fallback.insert_str(0, &decls);
     }
 
     /// Resolve stylesheet providers before merging any attribute-only tokens.

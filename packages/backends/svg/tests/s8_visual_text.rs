@@ -1,0 +1,142 @@
+//! SVG export tests for Style IR v2 Slice S8 (`BackgroundFill::Conic`, `Transform::{skew_x, skew_y}`,
+//! and `TextDecorationStyle` underline rendering).
+
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_svg::SvgBackend;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::paint::{BackgroundFill, GradientStop};
+use nativeview_tables::tables::{
+    BackgroundFillRes, FlexDirection, Layout, TextContent, TextDecoration, TextDecorationStyle,
+    Transform, Typography, Visual,
+};
+
+#[test]
+fn svg_exports_conic_wedges_skew_transform_and_decoration_styles() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(320.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::rgb(12, 12, 16));
+
+        let conic = BackgroundFillRes(BackgroundFill::conic_deg(
+            0.5,
+            0.5,
+            45.0,
+            vec![
+                GradientStop::new(0.0, ColorRgba::rgb(255, 0, 0)),
+                GradientStop::new(0.5, ColorRgba::rgb(0, 255, 0)),
+                GradientStop::new(1.0, ColorRgba::rgb(0, 0, 255)),
+            ],
+        ));
+        let card = tx.create();
+        tx.edit::<Layout>(card)
+            .width(Length::points(80.0))
+            .height(Length::points(80.0));
+        tx.edit::<Visual>(card)
+            .background_fill(Some(&conic))
+            .border_radius(12.0);
+        tx.edit::<Transform>(card).skew_x(12.0).skew_y(-4.0);
+
+        let mut children = vec![card];
+        for (style, label) in [
+            (TextDecorationStyle::Double, "Double"),
+            (TextDecorationStyle::Dotted, "Dotted"),
+            (TextDecorationStyle::Dashed, "Dashed"),
+            (TextDecorationStyle::Wavy, "Wavy"),
+        ] {
+            let t = tx.create();
+            tx.edit::<Layout>(t)
+                .width(Length::points(180.0))
+                .height(Length::points(24.0));
+            tx.edit::<Typography>(t)
+                .color(Rgba::WHITE)
+                .font_size(14.0)
+                .text_decoration(TextDecoration::UNDERLINE)
+                .text_decoration_style(style);
+            tx.edit::<TextContent>(t).text(label);
+            children.push(t);
+        }
+        tx.set_children(NodeId::ROOT, &children);
+        tx.commit_into(&mut changes);
+    }
+
+    let mut backend = SvgBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 320.0, height: 200.0, scale_factor: 1.0 },
+    );
+    backend.commit(&store, &changes).expect("commit");
+    let svg = backend.export_svg(&store);
+
+    // Must parse cleanly via usvg and stay GitHub-safe.
+    assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+    assert!(svg.ends_with("</svg>"));
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &usvg::Resolvers::default())
+        .unwrap_or_else(|e| panic!("usvg failed: {e}\n{svg}"));
+    assert!(tree.size().width() > 0.0);
+
+    // Conic gradient renders clipped wedge fan (`<clipPath` + multiple `<path d="M...L...Z"`).
+    assert!(svg.contains("<clipPath"), "conic must clip its wedge fan: {svg}");
+    assert!(svg.matches(" Z\"").count() >= 36 || svg.matches("Z\"").count() >= 36, "expected conic wedge paths");
+    // Skew transform appears in matrix(...)
+    assert!(svg.contains("transform=\"matrix("), "skewed box must emit transform matrix");
+    // Dotted/dashed/wavy decoration markers when system fonts are available.
+    if nativeview_text::CosmicTextEngine::shared().has_system_fonts() {
+        assert!(svg.contains("stroke-dasharray="), "dotted/dashed underline must emit stroke-dasharray");
+        assert!(svg.contains("<path d=\"M") && svg.contains("Q"), "wavy underline must emit quadratic wave path");
+    }
+}
+
+#[test]
+fn svg_translucent_conic_wedges_do_not_overlap_adjacent_seams() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        let conic = BackgroundFillRes(BackgroundFill::conic_deg(
+            0.5,
+            0.5,
+            0.0,
+            vec![
+                GradientStop::new(0.0, ColorRgba::rgba(255, 0, 0, 128)),
+                GradientStop::new(1.0, ColorRgba::rgba(0, 0, 255, 128)),
+            ],
+        ));
+        tx.edit::<Visual>(NodeId::ROOT).background_fill(Some(&conic));
+        tx.commit_into(&mut changes);
+    }
+    let mut backend = SvgBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 100.0, height: 100.0, scale_factor: 1.0 },
+    );
+    backend.commit(&store, &changes).expect("commit");
+    let svg = backend.export_svg(&store);
+
+    // Every translucent wedge's end vertex (x1, y1) must match the next wedge's start vertex (x0, y0)
+    // exactly (zero angular overlap, preventing double-blended dark radial seams).
+    let mut wedges: Vec<(String, String)> = Vec::new();
+    for seg in svg.split("<path d=\"M50 50L").skip(1) {
+        if let Some(body) = seg.split("Z\"").next() {
+            if let Some((p0, p1)) = body.split_once('L') {
+                wedges.push((p0.to_owned(), p1.to_owned()));
+            }
+        }
+    }
+    assert!(wedges.len() >= 36, "expected >=36 translucent conic wedges, got {}", wedges.len());
+    for win in wedges.windows(2) {
+        assert_eq!(
+            win[0].1, win[1].0,
+            "adjacent translucent wedges must share exact boundary without overlap: {:?}",
+            win
+        );
+    }
+}

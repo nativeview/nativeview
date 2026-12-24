@@ -45,8 +45,7 @@ test('multi-run paragraphs and ingress rejections', () => {
   rd.setUint32(NV_TEXT_RUN_LAYOUT.textLen, 3, true);
   rd.setUint32(NV_TEXT_RUN_LAYOUT.nodeId, owner2, true);
   rd.setFloat32(NV_TEXT_RUN_LAYOUT.fontSize, 16, true);
-  rd.setUint32(NV_TEXT_RUN_LAYOUT.fontFamilyOff, 0, true);
-  rd.setUint32(NV_TEXT_RUN_LAYOUT.fontFamilyLen, 3, true); // "hé" from TEXT
+  rd.setUint32(NV_TEXT_RUN_LAYOUT.fontFamily, 77, true);
   rd.setUint16(NV_TEXT_RUN_LAYOUT.fontWeight, 400, true);
 
   const r1 = NV_TEXT_RUN_LAYOUT.size;
@@ -85,7 +84,8 @@ test('multi-run paragraphs and ingress rejections', () => {
   const runs = s.paragraphRuns(0);
   assert.equal(runs.length, 2);
   assert.equal(s.runText(0, runs[0]!), 'hé');
-  assert.equal(s.runFontFamily(runs[0]!), 'hé');
+  assert.equal(runs[0]!.fontFamily, 77);
+  assert.equal(runs[1]!.fontFamily, 0);
   assert.equal(s.runText(0, runs[1]!), ' bold');
   assert.equal(runs[1]!.fontWeight, 700);
   assert.equal(runs[1]!.fontSize, 20);
@@ -127,11 +127,6 @@ test('multi-run paragraphs and ingress rejections', () => {
   gapped.setUint32(r1 + NV_TEXT_RUN_LAYOUT.textOff, 4, true);
   gapped.setUint32(r1 + NV_TEXT_RUN_LAYOUT.textLen, 4, true);
   expectScene('invalidParagraph', () => new SceneReader(mkSlabs({ paragraphRuns: gapped })), 'gapped run');
-
-  const badFf = new DataView(runsBuf.slice(0));
-  badFf.setUint32(NV_TEXT_RUN_LAYOUT.fontFamilyOff, 2, true);
-  badFf.setUint32(NV_TEXT_RUN_LAYOUT.fontFamilyLen, 1, true);
-  expectScene('invalidParagraph', () => new SceneReader(mkSlabs({ paragraphRuns: badFf })), 'mid-utf8 fontFamily');
 
   const emptyWithRuns = new DataView(spanBuf.slice(0));
   emptyWithRuns.setUint32(NV_PARAGRAPH_SPAN_LAYOUT.textLen, 0, true);

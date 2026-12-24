@@ -100,20 +100,20 @@ pub mod table;
 pub mod wasm;
 
 pub use css::{layout_ext as layout_ext_css, media as media_css, patch as patch_css, state as state_css, stylesheet};
-pub use events::{keys as key_events, replay as event_replay};
+pub use events::{keys as key_events, replay as event_replay, MenuInput};
 #[cfg(target_arch = "wasm32")]
 pub use events::native as native_events;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use events::{dom as events_dom, drag as drag_dom, drag_targets as drag_dom_targets, pointer as pointer_dom};
-/// Pen / touch `NvPointerExt` of a DOM `PointerEvent` (`None` for mice), as the backend reports it.
 #[cfg(target_arch = "wasm32")]
-pub use events::pointer::pointer_ext as pointer_event_ext;
+pub use events::pointer::{hold as menu_request, pointer_ext as pointer_event_ext, scrub as menu_scrub};
 #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
 pub(crate) use hydrate::{native as hydrate_native, native_parse as hydrate_native_parse};
 #[cfg(feature = "ssr")]
 pub use ssr::{
-    NV_VIEW_TRANSITION_CSS, VIEW_TRANSITION_SCRIPT_FN, view_transition_script_tag,
-    ssg, stream as ssr_stream, streaming, variants as ssr_variants,
+    decode_island_props, encode_island_props, view_transition_script_tag, DiscoveredIsland,
+    SsrIslandMode, SsrRenderOptions, NV_VIEW_TRANSITION_CSS, VIEW_TRANSITION_SCRIPT_FN,
+    islands as ssr_islands, ssg, stream as ssr_stream, streaming, variants as ssr_variants,
 };
 pub use table as table_system;
 #[cfg(target_arch = "wasm32")]
@@ -172,6 +172,7 @@ pub use events::{
 #[cfg(target_arch = "wasm32")]
 pub use events::{
     collect_ancestors, find_owned_by_id, node_element_target, now_us, owned_child_index, owned_target,
+    project_active,
     root_active_element, target_to_element, DomListenerGuard,
 };
 #[cfg(target_arch = "wasm32")]
@@ -212,7 +213,7 @@ pub use ssg::{
     prerender_nv_app_frame0, WebSsgDocumentOptions,
 };
 #[cfg(feature = "ssr")]
-pub use ssr::{minify_css, SsrDocumentOptions, SsrHydrationMode, SsrOutput};
+pub use ssr::{ExternalSsrStylesheet, minify_css, SsrDocumentOptions, SsrHydrationMode, SsrOutput};
 #[cfg(feature = "ssr")]
 pub use ssr_stream::{
     PendingStreamSlot, SsrDeltaChunk, SsrStyleTracker, StreamSlotState, StreamingShellOutput,
@@ -229,8 +230,9 @@ pub use streaming::{
 pub use stylesheet::{ResolvedNodeStyle, StyleSheetCache, MAX_DYNAMIC_RULES};
 pub use nativeview_abi::MemoryPressureLevel;
 pub use table_system::{
-    is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, RealizedWebNode, WebStoreRenderer,
-    WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem, DECORATION_ATTR,
+    is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, register_lazy_web_systems,
+    RealizedWebNode, WebStoreRenderer, WebSystemCommitCtx, WebTableCaps, WebTableRegistry,
+    WebTableSystem, DECORATION_ATTR,
 };
 pub use caps::{ProbeTarget, WebCap, WebCapProbe, WebCaps};
 #[cfg(target_arch = "wasm32")]
@@ -245,24 +247,21 @@ pub struct WebBackend {
     pub(crate) viewport: Viewport,
     pub(crate) id_scope: Option<String>,
     pub(crate) renderer: WebStoreRenderer,
-    pub(crate) stylesheet: StyleSheetCache,
+    #[cfg(not(target_arch = "wasm32"))] pub(crate) stylesheet: StyleSheetCache,
+    #[cfg(target_arch = "wasm32")] pub(crate) stylesheet: Option<Box<dyn wasm::hooks::StyleSheetHook>>,
+    #[cfg(target_arch = "wasm32")] pub(crate) class_naming: CssClassNaming,
+    #[cfg(target_arch = "wasm32")] pub(crate) naming_explicit: bool,
     pub(crate) pending_events: Rc<RefCell<EventBatchBuf>>,
     pub(crate) event_state: Rc<RefCell<WebEventState>>,
     pub(crate) drag_contributors: nativeview_engine::drag::DragPayloadRegistry,
     pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
     pub(crate) key_hooks: Rc<key_events::WebKeyHooks>,
-    #[cfg(feature = "hydrate")]
-    pub(crate) hydration_report: HydrationReport,
-    #[cfg(feature = "hydrate")]
-    pub(crate) pre_hydration_events: Vec<CapturedPreHydrationEvent>,
-    #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
-    pub(crate) native_dom: Option<hydrate_native::NativeDom>,
-    #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-    pub(crate) hydrate_root: Option<web_sys::Element>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) mount_root: Option<web_sys::Element>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) live_elements: HashMap<NodeId, web_sys::Element>,
+    #[cfg(feature = "hydrate")] pub(crate) hydration_report: HydrationReport,
+    #[cfg(feature = "hydrate")] pub(crate) pre_hydration_events: Vec<CapturedPreHydrationEvent>,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))] pub(crate) native_dom: Option<hydrate_native::NativeDom>,
+    #[cfg(all(target_arch = "wasm32", feature = "hydrate"))] pub(crate) hydrate_root: Option<web_sys::Element>,
+    #[cfg(target_arch = "wasm32")] pub(crate) mount_root: Option<web_sys::Element>,
+    #[cfg(target_arch = "wasm32")] pub(crate) live_elements: HashMap<NodeId, web_sys::Element>,
     /// The own text node of each element the sync wrote text into (`wasm/inline.rs`).
     #[cfg(target_arch = "wasm32")]
     pub(crate) own_text: wasm::inline::OwnTextNodes,
@@ -272,11 +271,11 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) doc: Option<web_sys::Document>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) document_color_scheme: wasm::theme_color::DocumentColorScheme,
+    pub(crate) document_color_scheme: Option<Box<dyn wasm::hooks::ThemeColorHook>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) delegated_events: Option<events::RootEventDelegator>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) layout_observer: wasm::layout_observer::LayoutObserver,
+    pub(crate) layout_observer: Option<Box<dyn wasm::hooks::LayoutObserverHook>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) dropped_files: Rc<RefCell<nativeview_engine::drag::DroppedFileLru<web_sys::File>>>,
     #[cfg(target_arch = "wasm32")]
@@ -289,10 +288,9 @@ pub struct WebBackend {
     pub(crate) last_requested_scroll_seq: Vec<(NodeId, u32)>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_scroll_sync: Vec<NodeId>,
+    #[cfg(target_arch = "wasm32")] pub(crate) held_scrolls: wasm::held_scroll::HeldScrolls,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) maintain_scroll_nodes: Vec<(NodeId, Option<NodeId>)>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) captured_maintain_anchors: Vec<wasm::scroll_dom::WebCapturedScrollAnchor>,
+    pub(crate) maintain_scroll: Option<Box<dyn wasm::hooks::MaintainScrollHook>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_autofocus: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
@@ -305,10 +303,10 @@ pub struct WebBackend {
     pub(crate) last_input_modality: nativeview_tables::FocusModality,
     #[cfg(target_arch = "wasm32")] pub(crate) programmatic_scroll_guard: Rc<RefCell<events::ProgrammaticScrollGuard>>,
     #[cfg(target_arch = "wasm32")] pub(crate) programmatic_snap_guard: Rc<RefCell<events::ProgrammaticScrollGuard>>,
-    #[cfg(target_arch = "wasm32")] pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
-    #[cfg(target_arch = "wasm32")] pub(crate) overlay_anchor_targets: HashMap<NodeId, NodeId>,
-    #[cfg(target_arch = "wasm32")] pub(crate) box_shapes: wasm::box_shape::BoxShapeOverlayManager,
-    #[cfg(target_arch = "wasm32")] pub(crate) view_transition_names: HashMap<NodeId, String>,
+    #[cfg(target_arch = "wasm32")] pub(crate) anchor_fallback: Option<Box<dyn wasm::hooks::AnchorFallbackHook>>,
+    #[cfg(target_arch = "wasm32")] pub(crate) box_shapes: Option<Box<dyn wasm::hooks::BoxShapeHook>>,
+    #[cfg(target_arch = "wasm32")] pub(crate) view_transitions: Option<Box<dyn wasm::hooks::ViewTransitionHook>>,
+    #[cfg(target_arch = "wasm32")] pub(crate) transition_suppress_epoch: Rc<Cell<u64>>,
     pub(crate) overlay_layer: Option<Box<table_system::OverlaySlot>>,
 }
 
@@ -368,36 +366,35 @@ impl WebBackend {
             viewport: Viewport::default(),
             id_scope: None,
             renderer: WebStoreRenderer::new(),
-            stylesheet: StyleSheetCache::new(),
+            #[cfg(not(target_arch = "wasm32"))] stylesheet: StyleSheetCache::new(),
+            #[cfg(target_arch = "wasm32")] stylesheet: None,
+            #[cfg(target_arch = "wasm32")] class_naming: CssClassNaming::default(),
+            #[cfg(target_arch = "wasm32")] naming_explicit: false,
             pending_events: Rc::new(RefCell::new(EventBatchBuf::new())),
             event_state: Rc::new(RefCell::new(WebEventState::new())),
             drag_contributors: nativeview_engine::drag::DragPayloadRegistry::new(),
             on_event: Rc::new(RefCell::new(None)),
             key_hooks: Rc::default(),
-            #[cfg(feature = "hydrate")]
-            hydration_report: HydrationReport::default(),
-            #[cfg(feature = "hydrate")]
-            pre_hydration_events: Vec::new(),
-            #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
-            native_dom: None,
-            #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-            hydrate_root: None,
+            #[cfg(feature = "hydrate")] hydration_report: HydrationReport::default(),
+            #[cfg(feature = "hydrate")] pre_hydration_events: Vec::new(),
+            #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))] native_dom: None,
+            #[cfg(all(target_arch = "wasm32", feature = "hydrate"))] hydrate_root: None,
             #[cfg(target_arch = "wasm32")] mount_root: None,
             #[cfg(target_arch = "wasm32")] live_elements: HashMap::default(),
             #[cfg(target_arch = "wasm32")] own_text: Default::default(),
             #[cfg(target_arch = "wasm32")] text_lane: Default::default(),
             #[cfg(target_arch = "wasm32")] doc: None,
-            #[cfg(target_arch = "wasm32")] document_color_scheme: Default::default(),
+            #[cfg(target_arch = "wasm32")] document_color_scheme: None,
             #[cfg(target_arch = "wasm32")] delegated_events: None,
-            #[cfg(target_arch = "wasm32")] layout_observer: wasm::layout_observer::LayoutObserver::default(),
+            #[cfg(target_arch = "wasm32")] layout_observer: None,
             #[cfg(target_arch = "wasm32")] dropped_files: Rc::new(RefCell::new(nativeview_engine::drag::DroppedFileLru::new())),
             #[cfg(target_arch = "wasm32")] native_event_bridges: native_events::NativeEventBridges::default(),
             #[cfg(target_arch = "wasm32")] created_scratch: nativeview_abi::hash::HashSet::default(),
             #[cfg(target_arch = "wasm32")] retagged_scratch: Vec::new(),
             #[cfg(target_arch = "wasm32")] last_requested_scroll_seq: Vec::new(),
             #[cfg(target_arch = "wasm32")] pending_scroll_sync: Vec::new(),
-            #[cfg(target_arch = "wasm32")] maintain_scroll_nodes: Vec::new(),
-            #[cfg(target_arch = "wasm32")] captured_maintain_anchors: Vec::new(),
+            #[cfg(target_arch = "wasm32")] held_scrolls: wasm::held_scroll::HeldScrolls::default(),
+            #[cfg(target_arch = "wasm32")] maintain_scroll: None,
             #[cfg(target_arch = "wasm32")] pending_autofocus: Vec::new(),
             #[cfg(target_arch = "wasm32")] pending_roving_focus: Vec::new(),
             #[cfg(target_arch = "wasm32")] focus_anchor: nativeview_engine::FocusAnchor::default(),
@@ -405,10 +402,10 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")] last_input_modality: nativeview_tables::FocusModality::Pointer,
             #[cfg(target_arch = "wasm32")] programmatic_scroll_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
             #[cfg(target_arch = "wasm32")] programmatic_snap_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
-            #[cfg(target_arch = "wasm32")] overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager::default(),
-            #[cfg(target_arch = "wasm32")] overlay_anchor_targets: HashMap::default(),
-            #[cfg(target_arch = "wasm32")] box_shapes: wasm::box_shape::BoxShapeOverlayManager::default(),
-            #[cfg(target_arch = "wasm32")] view_transition_names: HashMap::default(),
+            #[cfg(target_arch = "wasm32")] anchor_fallback: None,
+            #[cfg(target_arch = "wasm32")] box_shapes: None,
+            #[cfg(target_arch = "wasm32")] view_transitions: None,
+            #[cfg(target_arch = "wasm32")] transition_suppress_epoch: Rc::new(Cell::new(0)),
             overlay_layer: None,
         }
     }
@@ -424,7 +421,10 @@ impl WebBackend {
     /// Sets or clears the optional DOM `id` / ARIA IDREF / CSS anchor scope prefix.
     pub fn set_id_scope(&mut self, scope: Option<String>) {
         let norm = scope.filter(|s| !s.trim().is_empty());
+        #[cfg(not(target_arch = "wasm32"))]
         self.stylesheet.set_id_scope(norm.clone());
+        #[cfg(target_arch = "wasm32")]
+        if let Some(sheet) = self.stylesheet.as_deref_mut() { sheet.set_id_scope(norm.clone()); }
         self.id_scope = norm;
     }
 
@@ -442,13 +442,19 @@ impl WebBackend {
 
     /// Overrides generated CSS class naming (`Readable` vs `Compact`).
     pub fn set_css_class_naming(&mut self, naming: CssClassNaming) {
-        self.stylesheet.set_class_naming(naming);
+        #[cfg(not(target_arch = "wasm32"))] self.stylesheet.set_class_naming(naming);
+        #[cfg(target_arch = "wasm32")] {
+            self.class_naming = naming;
+            self.naming_explicit = true;
+            if let Some(sheet) = self.stylesheet.as_deref_mut() { sheet.set_class_naming(naming); }
+        }
     }
 
     /// Active generated CSS class naming style.
     #[inline]
     pub fn css_class_naming(&self) -> CssClassNaming {
-        self.stylesheet.class_naming()
+        #[cfg(not(target_arch = "wasm32"))] { self.stylesheet.class_naming() }
+        #[cfg(target_arch = "wasm32")] { self.stylesheet.as_deref().map_or(self.class_naming, |s| s.class_naming()) }
     }
 
     /// Registers a [`WebTableSystem`] plugin onto this backend's [`WebTableRegistry`].
@@ -459,7 +465,7 @@ impl WebBackend {
     }
 
     /// Registers a drag-payload contributor for table `slot`.
-    #[inline] pub fn register_drag_contributor(&mut self, slot: nativeview_store::TableSlot, contributor: std::sync::Arc<dyn nativeview_engine::drag::DragPayloadContributor>) -> bool { self.drag_contributors.register(slot, contributor) }
+    #[inline] pub fn register_drag_contributor(&mut self, slot: nativeview_store::TableSlot, contributor: std::sync::Arc<dyn nativeview_engine::drag::DragPayloadContributor>) -> bool { nativeview_tables::usage::DRAG_CONTRIBUTOR.mark(); self.drag_contributors.register(slot, contributor) }
     /// Unregisters any drag-payload contributor registered for `slot`.
     #[inline] pub fn unregister_drag_contributor(&mut self, slot: nativeview_store::TableSlot) -> bool { self.drag_contributors.unregister(slot) }
     /// Returns the registered drag-payload contributor registry.
@@ -557,20 +563,23 @@ impl WebBackend {
     #[inline]
     pub fn renderer_mut(&mut self) -> &mut WebStoreRenderer { &mut self.renderer }
     /// Returns a shared reference to the deduplicated [`StyleSheetCache`].
+    #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     pub fn stylesheet(&self) -> &StyleSheetCache { &self.stylesheet }
+    /// Returns the number of cached CSS rules currently held by this backend's stylesheet.
+    #[inline]
+    pub fn stylesheet_rule_count(&self) -> usize {
+        #[cfg(not(target_arch = "wasm32"))] { self.stylesheet.rule_count() }
+        #[cfg(target_arch = "wasm32")] { self.stylesheet.as_deref().map_or(0, |s| s.rule_count()) }
+    }
     /// Returns the active surface [`Viewport`].
-    #[inline]
-    pub fn viewport(&self) -> Viewport { self.viewport }
+    #[inline] pub fn viewport(&self) -> Viewport { self.viewport }
     /// Returns this backend instance's unique monotonic identifier.
-    #[inline]
-    pub fn instance_id(&self) -> u64 { self.instance_id }
+    #[inline] pub fn instance_id(&self) -> u64 { self.instance_id }
     /// Returns a weak liveness token invalidated when this [`WebBackend`] is dropped.
-    #[inline]
-    pub fn liveness_token(&self) -> Weak<()> { Rc::downgrade(&self.liveness) }
+    #[inline] pub fn liveness_token(&self) -> Weak<()> { Rc::downgrade(&self.liveness) }
     /// Returns the active [`SurfaceId`].
-    #[inline]
-    pub fn surface_id(&self) -> SurfaceId { self.surface_id.get() }
+    #[inline] pub fn surface_id(&self) -> SurfaceId { self.surface_id.get() }
     /// Mutably accesses the backend's pending [`EventBatchBuf`] inside `f`.
     #[inline]
     pub fn with_pending_events<R>(&mut self, f: impl FnOnce(&mut EventBatchBuf) -> R) -> R {
@@ -584,14 +593,17 @@ impl WebBackend {
     pub fn full_style_rebuilds(&self) -> u64 { self.renderer.full_style_rebuilds }
 
     pub(crate) fn warm_stylesheet(&mut self, store: &NodeStore, changes: &ChangeSet) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let sheet = Some(&mut self.stylesheet);
+        #[cfg(target_arch = "wasm32")]
+        let sheet = crate::wasm::hooks::ensure_stylesheet(&mut self.stylesheet, self.id_scope.as_deref(), self.class_naming, self.naming_explicit);
+        let Some(sheet) = sheet else { return };
         for &id in &changes.created {
-            if store.is_live(id) {
-                let _ = self.stylesheet.resolve_node(store, id, self.renderer.registry());
-            }
+            if store.is_live(id) { let _ = sheet.resolve_node(store, id, self.renderer.registry()); }
         }
         for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {
             if store.is_live(id) && (fx & !(nativeview_abi::table::effect::COMPOSITE | nativeview_abi::table::effect::SEMANTICS)) != 0 {
-                let _ = self.stylesheet.resolve_node(store, id, self.renderer.registry());
+                let _ = sheet.resolve_node(store, id, self.renderer.registry());
             }
         }
     }
@@ -625,6 +637,7 @@ impl WebBackend {
     /// capture: `gotpointercapture` / `lostpointercapture` then deliver `GotPointerCapture` /
     /// `LostPointerCapture`. No-op off `wasm32` or before mount.
     pub fn request_pointer_capture(&mut self, req: nativeview_engine::tracker::PointerCaptureRequest) {
+        nativeview_tables::usage::POINTER_EVENTS.mark();
         #[cfg(target_arch = "wasm32")]
         if let Some(delegator) = self.delegated_events.as_ref() {
             delegator.request_pointer_capture(&self.event_state.borrow(), self.live_elements.get(&req.node), req);

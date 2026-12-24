@@ -8,7 +8,9 @@ order: 2
 
 This guide shows how to test haptic flows deterministically without hardware and documents platform-specific OS behaviors and gotchas.
 
-## Headless Testing with `MemoryHaptics`
+## Headless Testing
+
+<LangOnly lang="rust">
 
 `MemoryHaptics` implements `HapticsBackend` in memory and records every `impact`, `notification`, `selection`, `interaction`, `prepare`, and `execute_batch` call in order.
 
@@ -92,6 +94,14 @@ fn main() {
 ```
 
 For full `SurfaceRuntime` integration tests (including gesture-arena tap vs. drag-cancel and scroll-snap physics), install `MemoryHaptics` via `install_haptics_runtime(&mut runtime, Arc::clone(&mem))` and assert on `mem.log()`.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript tests, register a recording `HapticsProvider` (or `HapticsLocalProvider` in Dart) with `NvServiceRegistry` (or pass it directly to `HapticsClient`) to capture `prepare`, `impact`, `notification`, `selection`, and `interaction` calls in order without hardware. You can also return `Unsupported` or `PermissionDenied` from your test provider to verify graceful fallback behavior on desktop and restricted mobile devices.
+
+</LangOnly>
 
 ## Platform Caveats
 

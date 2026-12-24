@@ -3,126 +3,87 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_hash::Xxh64Hasher;
+use nativeview_crdt::text::{IdSpan, TextOp, TextSeq};
 use nativeview_crdt::{CrdtRecord, CrdtValue, NvCrdtDelta, OpId, PeerId, VersionVector};
 
 use super::{SyncDoc, SyncSlotData, SyncSlotKind, SLOT_FLAG_HAS_VALUE};
 use crate::error::SyncError;
 use crate::handles::{StateKey, SyncSlotId};
 
-/// Extracts `(state_key, slot_kind, namespace, wire_entity_id, field_id, op_id)` from any
-/// [`CrdtRecord`] in one canonical match table.
+/// Slot a record belongs to: `(state_key, slot_kind, namespace, wire_entity_id, field_id)`.
+/// `None` for [`CrdtRecord::Skipped`], which touches no slot.
 #[inline]
-pub(crate) fn record_slot_spec(rec: &CrdtRecord) -> (StateKey, SyncSlotKind, u16, u64, u16, OpId) {
+pub(crate) fn record_slot_spec(
+    rec: &CrdtRecord,
+) -> Option<(StateKey, SyncSlotKind, u16, u64, u16)> {
+    let scoped = |kind, namespace: u16, entity: u64, field: u16| {
+        let key = StateKey::scoped(namespace, entity, field);
+        Some((key, kind, namespace, entity, field))
+    };
     match rec {
         CrdtRecord::LwwSet {
             namespace,
             entity_id,
             field_id,
-            op_id,
             ..
-        } => (
-            StateKey::scoped(*namespace, *entity_id, *field_id),
-            SyncSlotKind::Lww,
-            *namespace,
-            *entity_id,
-            *field_id,
-            *op_id,
-        ),
+        } => scoped(SyncSlotKind::Lww, *namespace, *entity_id, *field_id),
         CrdtRecord::GCounterSet {
             namespace,
             entity_id,
-            op_id,
             ..
-        } => (
-            StateKey::scoped(*namespace, *entity_id, 0),
-            SyncSlotKind::GCounter,
-            *namespace,
-            *entity_id,
-            0,
-            *op_id,
-        ),
+        } => scoped(SyncSlotKind::GCounter, *namespace, *entity_id, 0),
         CrdtRecord::PnCounterSet {
             namespace,
             entity_id,
-            op_id,
             ..
-        } => (
-            StateKey::scoped(*namespace, *entity_id, 0),
-            SyncSlotKind::PnCounter,
-            *namespace,
-            *entity_id,
-            0,
-            *op_id,
-        ),
-        CrdtRecord::OrSetAddU64 {
-            namespace, op_id, ..
-        }
-        | CrdtRecord::OrSetAddString {
-            namespace, op_id, ..
-        } => (
+        } => scoped(SyncSlotKind::PnCounter, *namespace, *entity_id, 0),
+        CrdtRecord::OrSetAddU64 { namespace, .. }
+        | CrdtRecord::OrSetAddString { namespace, .. }
+        | CrdtRecord::OrSetRemove { namespace, .. } => Some((
             StateKey::orset(*namespace),
             SyncSlotKind::OrSet,
             *namespace,
             0,
             0,
-            *op_id,
-        ),
-        CrdtRecord::OrSetRemove {
-            namespace,
-            remove_op,
-            ..
-        } => (
-            StateKey::orset(*namespace),
-            SyncSlotKind::OrSet,
-            *namespace,
-            0,
-            0,
-            *remove_op,
-        ),
+        )),
         CrdtRecord::RgaInsert {
-            namespace,
-            list_id,
-            id,
-            ..
-        } => (
-            StateKey::scoped(*namespace, *list_id, 0),
-            SyncSlotKind::RgaList,
-            *namespace,
-            *list_id,
-            0,
-            *id,
-        ),
-        CrdtRecord::RgaDelete {
-            namespace,
-            list_id,
-            remove_op,
-            ..
-        } => (
-            StateKey::scoped(*namespace, *list_id, 0),
-            SyncSlotKind::RgaList,
-            *namespace,
-            *list_id,
-            0,
-            *remove_op,
-        ),
+            namespace, list_id, ..
+        }
+        | CrdtRecord::RgaDelete {
+            namespace, list_id, ..
+        } => scoped(SyncSlotKind::RgaList, *namespace, *list_id, 0),
+        CrdtRecord::Text {
+            namespace, text_id, ..
+        } => scoped(SyncSlotKind::Text, *namespace, *text_id, 0),
+        CrdtRecord::Skipped { .. } => None,
     }
 }
 
+/// State key of the slot a record belongs to.
 #[inline]
-pub(crate) fn record_state_key(rec: &CrdtRecord) -> StateKey {
-    record_slot_spec(rec).0
-}
-
-/// Extracts the canonical [`OpId`] carried by any [`CrdtRecord`].
-#[inline]
-pub fn record_op_id(rec: &CrdtRecord) -> OpId {
-    record_slot_spec(rec).5
+pub(crate) fn record_state_key(rec: &CrdtRecord) -> Option<StateKey> {
+    record_slot_spec(rec).map(|spec| spec.0)
 }
 
 impl SyncDoc {
     /// Extracts a minimal causal [`NvCrdtDelta`] containing all slot state not yet observed
-    /// by `remote_vv`.
+    /// by `remote_vv`, for a participant: deleted text comes without what it said
+    /// ([`TextSeq::delta_since`]). To store a document, use [`Self::full_delta_since`].
     pub fn delta_since(&self, remote_vv: &VersionVector) -> NvCrdtDelta {
+        self.delta_with(remote_vv, TextSeq::delta_since)
+    }
+
+    /// [`Self::delta_since`] with the text of deleted characters, so that they can be brought back:
+    /// for a store or another server of the same room, never for participants.
+    pub fn full_delta_since(&self, remote_vv: &VersionVector) -> NvCrdtDelta {
+        self.delta_with(remote_vv, TextSeq::full_delta_since)
+    }
+
+    fn delta_with(
+        &self,
+        remote_vv: &VersionVector,
+        text_delta: impl Fn(&TextSeq, &VersionVector) -> Vec<TextOp>,
+    ) -> NvCrdtDelta {
         let mut records = Vec::new();
         for (idx, meta) in self.meta.iter().enumerate() {
             let payload = &self.payloads[idx];
@@ -222,15 +183,24 @@ impl SyncDoc {
                         }
                     }
                 }
+                SyncSlotData::Text(text) => {
+                    records.extend(text_delta(&text.seq, remote_vv).into_iter().map(|op| {
+                        CrdtRecord::Text {
+                            namespace: meta.namespace,
+                            text_id: payload.wire_entity_id,
+                            op,
+                        }
+                    }));
+                }
             }
         }
         NvCrdtDelta::new(self.local_peer, self.version_vector.clone(), records)
     }
 
-    /// Extracts a causal catch-up [`NvCrdtDelta`] restricted strictly to records authored by
+    /// Extracts a full causal catch-up [`NvCrdtDelta`] restricted strictly to records authored by
     /// `author` that are not yet observed by `remote_vv`, with a single-peer `VersionVector`.
     pub fn delta_since_for_peer(&self, author: PeerId, remote_vv: &VersionVector) -> NvCrdtDelta {
-        let full = self.delta_since(remote_vv);
+        let full = self.full_delta_since(remote_vv);
         let records = full
             .records
             .into_iter()
@@ -338,6 +308,26 @@ impl SyncDoc {
                         h.update_u64(count);
                     }
                 }
+                SyncSlotData::Text(text) => {
+                    if text.seq.is_empty() {
+                        continue;
+                    }
+                    h.update_u64(key.raw());
+                    h.update(&[meta.kind as u8]);
+                    h.update_u64(text.seq.len() as u64);
+                    h.update(text.seq.as_str().as_bytes());
+                    for span in text.seq.visible_spans() {
+                        h.update_u64(span.id.peer.as_u64());
+                        h.update_u64(span.id.seq);
+                        h.update_u32(span.len);
+                    }
+                    for mark in text.seq.mark_spans() {
+                        h.update_u64(mark.start as u64);
+                        h.update_u64(mark.end as u64);
+                        h.update(&mark.kind.to_le_bytes());
+                        hash_crdt_value(&mut h, &mark.value);
+                    }
+                }
             }
         }
         h.digest()
@@ -362,6 +352,7 @@ impl SyncDoc {
         now_ms: u64,
         is_causal_catchup: bool,
     ) -> Result<usize, SyncError> {
+        self.returned_text.clear();
         let causal_cover = is_causal_catchup.then_some(&delta.version_vector);
         if delta.records.is_empty() {
             if let Some(cover) = causal_cover {
@@ -373,15 +364,15 @@ impl SyncDoc {
         self.validate_delta_slots_preflight(&delta.records)?;
 
         if let [rec] = delta.records.as_slice() {
-            let op = [record_op_id(rec)];
-            self.validate_batch_gap_budget_multi(&op, causal_cover)?;
+            let op = [rec.op_ids()];
+            self.validate_gap_budget(&op, causal_cover)?;
             let changed = self.apply_record_data(rec, now_ms)?;
             self.observe_ops_batch(&op, causal_cover);
             return Ok(usize::from(changed));
         }
 
-        let ops: Vec<OpId> = delta.records.iter().map(record_op_id).collect();
-        self.validate_batch_gap_budget_multi(&ops, causal_cover)?;
+        let ops: Vec<IdSpan> = delta.records.iter().map(CrdtRecord::op_ids).collect();
+        self.validate_gap_budget(&ops, causal_cover)?;
 
         let rga_count = delta
             .records
@@ -512,13 +503,7 @@ fn is_authored_by(rec: &CrdtRecord, author: PeerId) -> bool {
         } => op_id.peer == author && timestamp.peer_id == author,
         CrdtRecord::GCounterSet { peer, op_id, .. }
         | CrdtRecord::PnCounterSet { peer, op_id, .. } => *peer == author && op_id.peer == author,
-        CrdtRecord::OrSetAddU64 { op_id, .. } | CrdtRecord::OrSetAddString { op_id, .. } => {
-            op_id.peer == author
-        }
-        CrdtRecord::OrSetRemove { remove_op, .. } | CrdtRecord::RgaDelete { remove_op, .. } => {
-            remove_op.peer == author
-        }
-        CrdtRecord::RgaInsert { id, .. } => id.peer == author,
+        _ => rec.op_ids().id.peer == author,
     }
 }
 

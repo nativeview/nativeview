@@ -203,6 +203,11 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         if (!placeholder.contentEquals(hint == null ? "" : hint)) {
             edit.setHint(placeholder.isEmpty() ? null : placeholder);
         }
+        if (table.isPresent(row, TextInput.PLACEHOLDER_COLOR)) {
+            final int rgba = table.u32(row, TextInput.PLACEHOLDER_COLOR);
+            final int argb = (rgba & 0xFF000000) | ((rgba & 0xFF) << 16) | (rgba & 0xFF00) | ((rgba >>> 16) & 0xFF);
+            edit.setHintTextColor(argb);
+        }
 
         final boolean secure = table.bool(row, TextInput.SECURE);
         final boolean multiline = table.bool(row, TextInput.MULTILINE);

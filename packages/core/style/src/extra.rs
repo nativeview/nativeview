@@ -11,14 +11,15 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
-    AnchorPlacement, AnchorSizeMatch, BoxShadow, Isolation, OverflowAnchor, OverscrollBehavior,
-    HitOutset, PointerCaptureMode, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
-    ScrollSnapStrictness, TouchAction,
+    AnchorPlacement, AnchorSizeMatch, BlendMode, BoxBorders, BoxShadow, CalcTable, HitOutset,
+    Isolation, MaskImage, OverflowAnchor, OverscrollBehavior, PointerCaptureMode, ScrollSnapAlign,
+    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, TouchAction,
 };
+use nativeview_tables::rules::NodeSelectors;
 use nativeview_tables::transform::Transform2D;
 
 use crate::apply::{ApplyLayoutExtFn, ApplyRulesFn};
-use crate::pending_patch::{PendingContainerRule, PendingResponsiveRule, PendingStateRule};
+use crate::pending_patch::PendingRule;
 use crate::TextExt;
 
 /// Boxed optional element-anchoring style properties (`anchor-name`, `anchor-scope`,
@@ -107,6 +108,8 @@ pub struct TypedStyleExtra {
     /// Child item scroll-snap stop behavior (`scroll-snap-stop`).
     pub scroll_snap_stop: Option<ScrollSnapStop>,
     pub(crate) layout_ext: Option<Arc<LayoutExt>>,
+    /// Keyed RPN `calc()` expressions (`nv.res.calc_table`) referenced by `Dimension::Calc(slot)`.
+    pub calc_exprs: Option<CalcTable>,
     /// Explicit 2D affine transform (translate, scale, rotate, origin).
     pub transform: Option<Transform2D>,
     /// Gradient or multi-layer background fill overriding flat color.
@@ -115,6 +118,8 @@ pub struct TypedStyleExtra {
     pub clip_path: Option<BoxShape>,
     /// Typed unified box shape (`border-shape` / per-corner `corner-shape` / cutouts).
     pub border_shape: Option<BoxShape>,
+    /// Per-side border overrides and decoupled layout-neutral focus ring (`Visual::box_borders`).
+    pub box_borders: Option<BoxBorders>,
     /// Responsive visibility media query (`show_on`).
     pub show_on: Option<MediaQuery>,
     /// CSS `container-name` for named `@container` queries.
@@ -124,8 +129,10 @@ pub struct TypedStyleExtra {
     /// Out-of-line inherited typography: list markers (`list-style-*`, `::marker`), the line
     /// clamp (`line-clamp`) and its `text-overflow` mark.
     pub text_ext: Option<Box<TextExt>>,
-    pub(crate) responsive: Option<Arc<Vec<PendingResponsiveRule>>>,
-    pub(crate) container_rules: Option<Arc<Vec<PendingContainerRule>>>,
+    /// Unified staged conditional style rules committed into `Responsive::style_rules`.
+    pub(crate) style_rules: Option<Arc<Vec<PendingRule>>>,
+    /// Sparse per-node selector metadata (`group/<name>`, `peer/<name>`, custom `data-*`).
+    pub selector_meta: Option<Arc<NodeSelectors>>,
     /// Automatic pointer-capture policy on press.
     pub capture_mode: Option<PointerCaptureMode>,
     /// CSS `touch-action` gesture handoff mask.
@@ -134,9 +141,14 @@ pub struct TypedStyleExtra {
     pub hit_outset: Option<HitOutset>,
     /// Marks this node as a `group` ancestor for descendant `group-*` state rules.
     pub is_group: Option<bool>,
+    /// Marks this node as a `peer` preceding sibling for sibling `peer-*` state rules.
+    pub is_peer: Option<bool>,
     /// CSS `isolation` stacking context policy (`Auto`, `Isolate`).
     pub isolation: Option<Isolation>,
-    pub(crate) state_rules: Option<Arc<Vec<PendingStateRule>>>,
+    /// CSS `mix-blend-mode` compositing mode (`BlendMode`).
+    pub mix_blend_mode: Option<BlendMode>,
+    /// Optional CSS `mask-image` + `mask-mode` (`Some(None)` = explicit `mask-none`).
+    pub mask_image: Option<Option<MaskImage>>,
     pub(crate) layout_ext_hook: ApplyHook<ApplyLayoutExtFn>,
     pub(crate) rules_hook: ApplyHook<ApplyRulesFn>,
 }
@@ -162,22 +174,26 @@ impl TypedStyleExtra {
             && self.scroll_snap_align.is_none()
             && self.scroll_snap_stop.is_none()
             && self.layout_ext.is_none()
+            && self.calc_exprs.is_none()
             && self.transform.is_none()
             && self.background_fill.is_none()
             && self.clip_path.is_none()
             && self.border_shape.is_none()
+            && self.box_borders.is_none()
             && self.show_on.is_none()
             && self.container_name.is_none()
             && self.anchor.is_none()
             && self.text_ext.is_none()
-            && self.responsive.is_none()
-            && self.container_rules.is_none()
+            && self.style_rules.is_none()
+            && self.selector_meta.is_none()
             && self.capture_mode.is_none()
             && self.touch_action.is_none()
             && self.hit_outset.is_none()
             && self.is_group.is_none()
+            && self.is_peer.is_none()
             && self.isolation.is_none()
-            && self.state_rules.is_none()
+            && self.mix_blend_mode.is_none()
+            && self.mask_image.is_none()
     }
 }
 

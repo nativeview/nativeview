@@ -71,8 +71,9 @@ class DirectWriteTextMeasurer {
     const DWRITE_TEXT_RANGE all{0u, static_cast<UINT32>(w.size())};
     (void)layout->SetWordWrapping(bounded_w ? word_wrapping(style.wrap()) : DWRITE_WORD_WRAPPING_NO_WRAP);
     (void)layout->SetTextAlignment(alignment(style.text_align));
-    if ((style.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) (void)layout->SetUnderline(TRUE, all);
-    if ((style.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) (void)layout->SetStrikethrough(TRUE, all);
+    const bool solid_deco = style.text_decoration_style == NV_TEXT_DECORATION_STYLE_SOLID;
+    if (solid_deco && (style.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) (void)layout->SetUnderline(TRUE, all);
+    if (solid_deco && (style.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) (void)layout->SetStrikethrough(TRUE, all);
     if (style.letter_spacing != 0.0f) {
       IDWriteTextLayout1* l1 = nullptr;
       if (SUCCEEDED(layout->QueryInterface(__uuidof(IDWriteTextLayout1), reinterpret_cast<void**>(&l1)))) {
@@ -110,8 +111,9 @@ class DirectWriteTextMeasurer {
                                      : run.font_style == NV_FONT_STYLE_OBLIQUE ? DWRITE_FONT_STYLE_OBLIQUE
                                                                                 : DWRITE_FONT_STYLE_NORMAL;
         (void)layout->SetFontStyle(st, range);
-        (void)layout->SetUnderline((run.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u ? TRUE : FALSE, range);
-        (void)layout->SetStrikethrough((run.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u ? TRUE : FALSE,
+        const bool solid_deco = run.text_decoration_style == NV_TEXT_DECORATION_STYLE_SOLID;
+        (void)layout->SetUnderline(solid_deco && (run.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u ? TRUE : FALSE, range);
+        (void)layout->SetStrikethrough(solid_deco && (run.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u ? TRUE : FALSE,
                                        range);
         if (l1 != nullptr && run.letter_spacing != 0.0f) (void)l1->SetCharacterSpacing(0.0f, run.letter_spacing, 0.0f, range);
         if (l4 != nullptr && para.font_settings != nullptr) apply_run_variations(l4, host::run_variations(para, run), range);
@@ -145,8 +147,9 @@ class DirectWriteTextMeasurer {
                                      : run.font_style == NV_FONT_STYLE_OBLIQUE ? DWRITE_FONT_STYLE_OBLIQUE
                                                                                 : DWRITE_FONT_STYLE_NORMAL;
         (void)layout->SetFontStyle(st, range);
-        (void)layout->SetUnderline((run.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u ? TRUE : FALSE, range);
-        (void)layout->SetStrikethrough((run.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u ? TRUE : FALSE,
+        const bool solid_deco = run.text_decoration_style == NV_TEXT_DECORATION_STYLE_SOLID;
+        (void)layout->SetUnderline(solid_deco && (run.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u ? TRUE : FALSE, range);
+        (void)layout->SetStrikethrough(solid_deco && (run.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u ? TRUE : FALSE,
                                        range);
         if (l1 != nullptr && run.letter_spacing != 0.0f) (void)l1->SetCharacterSpacing(0.0f, run.letter_spacing, 0.0f, range);
         if (l4 != nullptr) apply_run_variations(l4, run.font_variations, range);

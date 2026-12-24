@@ -56,10 +56,18 @@ fn truncate_is_a_one_line_ellipsis_clamp() {
 }
 
 #[test]
-fn clamp_and_mode_travel_in_patches_but_tokens_do_not() {
-    let s = resolve(tw!("line-clamp-2 md:line-clamp-4 hover:text-clip"));
-    assert_eq!(s.responsive_rules().len(), 1);
-    assert_eq!(s.state_rules().len(), 1);
+fn clamp_mode_and_tokens_travel_in_patches() {
+    let s = resolve(tw!("line-clamp-2 md:line-clamp-4 hover:text-clip hover:text-overflow-[…_more]"));
+    let rules = s.style_rules();
+    assert_eq!(rules.len(), 2);
+    let hover = rules
+        .iter()
+        .find(|r| r.predicate.state.self_mask == nativeview_tables::interaction::InteractionState::HOVER)
+        .expect("hover rule");
+    assert_eq!(
+        hover.patch.text_overflow_token.as_deref(),
+        Some("… more")
+    );
 }
 
 #[test]
@@ -79,7 +87,7 @@ fn clamp_and_token_round_trip_through_the_store_and_clear_when_dropped() {
     let t = store.row::<Typography>(node);
     assert_eq!(t.max_lines(), NonZeroU16::new(2));
     assert_eq!(t.text_overflow(), TextOverflow::Token);
-    assert_eq!(t.text_overflow_token(), "… more");
+    assert_eq!(store.text_res(t.text_overflow_token()), "… more");
 
     let next = resolve(tw!("text-clip"));
     let mut tx = store.tx();

@@ -227,12 +227,12 @@ fn mixed_logical_and_bitwise_precedence() {
     );
     // Equality binds tighter than bitwise and.
     assert_eq!(
-        p(binary(BinOp::BitAnd, binary(BinOp::Eq, a(), b()), c())),
-        "a == b & c"
+        p(binary(BinOp::BitAnd, binary(BinOp::StrictEq, a(), b()), c())),
+        "a === b & c"
     );
     assert_eq!(
-        p(binary(BinOp::Eq, binary(BinOp::BitAnd, a(), b()), c())),
-        "(a & b) == c"
+        p(binary(BinOp::StrictEq, binary(BinOp::BitAnd, a(), b()), c())),
+        "(a & b) === c"
     );
     // Shifts bind looser than addition, which is the classic trap.
     assert_eq!(
@@ -280,7 +280,7 @@ fn unary_minus_never_forms_a_decrement() {
     assert_eq!(p(member(id("a"), "b")), "a.b");
     assert_eq!(p(binary(BinOp::Mul, num(-1), id("b"))), "-1 * b");
     assert_eq!(p(neg(binary(BinOp::Add, id("a"), id("b")))), "-(a + b)");
-    assert_eq!(p(not(binary(BinOp::Eq, id("a"), id("b")))), "!(a == b)");
+    assert_eq!(p(not(binary(BinOp::StrictEq, id("a"), id("b")))), "!(a === b)");
     assert_eq!(p(bit_not(id("a"))), "~a");
 }
 
@@ -417,15 +417,12 @@ fn new_expressions() {
 }
 
 #[test]
-fn sequences_and_raw() {
+fn sequences() {
     assert_eq!(p(seq(vec![num(1), num(2), num(3)])), "1, 2, 3");
     assert_eq!(
         p(binary(BinOp::Add, seq(vec![num(1), num(2)]), num(3))),
         "(1, 2) + 3"
     );
-    assert_eq!(p(raw_expr("a ?? b")), "a ?? b");
-    // Raw is always parenthesized when nested, since its precedence is unknown.
-    assert_eq!(p(binary(BinOp::Add, raw_expr("a ?? b"), num(1))), "(a ?? b) + 1");
 }
 
 #[test]
@@ -441,15 +438,58 @@ fn rt_calls_use_the_shim_namespace() {
 }
 
 #[test]
+fn a_shallow_copy_of_a_fresh_value_is_the_value() {
+    let shallow = |value| p(rt_call("shallow_copy", vec![value]));
+    // The outermost object is new, whatever the entries are.
+    assert_eq!(shallow(array(vec![id("a"), id("b")])), "[a, b]");
+    assert_eq!(shallow(array(vec![])), "[]");
+    assert_eq!(shallow(object_of(vec![("x", id("a"))])), "{ x: a }");
+    assert_eq!(shallow(rt_call("shallow_copy", vec![id("a")])), "__rt.shallow_copy(a)");
+    assert_eq!(shallow(rt_call("clone_val", vec![id("a")])), "__rt.clone_val(a)");
+    // Anything else may be reachable from somewhere else.
+    for (value, printed) in [
+        (id("a"), "a"),
+        (member(id("a"), "x"), "a.x"),
+        (index(id("a"), num(0)), "a[0]"),
+        (call(id("f"), vec![]), "f()"),
+        (cond(id("c"), array(vec![]), id("a")), "c ? [] : a"),
+    ] {
+        assert_eq!(shallow(value), format!("__rt.shallow_copy({printed})"));
+    }
+}
+
+#[test]
+fn a_deep_copy_folds_only_when_every_level_is_fresh() {
+    let deep = |value| p(rt_call("clone_val", vec![value]));
+    assert_eq!(deep(array(vec![num(1), string("s"), undefined()])), "[1, \"s\", undefined]");
+    assert_eq!(
+        deep(object_of(vec![("x", array(vec![rt_call("clone_val", vec![id("a")])]))])),
+        "{ x: [__rt.clone_val(a)] }"
+    );
+    assert_eq!(deep(rt_call("clone_val", vec![id("a")])), "__rt.clone_val(a)");
+    // `a` may be an aggregate, and a shallow copy shares its children.
+    assert_eq!(deep(array(vec![id("a")])), "__rt.clone_val([a])");
+    assert_eq!(
+        deep(rt_call("shallow_copy", vec![id("a")])),
+        "__rt.clone_val(__rt.shallow_copy(a))"
+    );
+}
+
+#[test]
+fn only_the_copy_helpers_fold() {
+    assert_eq!(p(rt_call("box", vec![array(vec![])])), "__rt.box([])");
+    assert_eq!(
+        p(rt_call("shallow_copy", vec![array(vec![]), num(1)])),
+        "__rt.shallow_copy([], 1)"
+    );
+}
+
+#[test]
 fn statement_position_hazards_get_parentheses() {
     // An expression statement that starts with a brace reads as a block.
     assert_eq!(
         stmt_to_string(&expr_stmt(object_of(vec![("a", num(1))]))),
         "({ a: 1 });\n"
-    );
-    assert_eq!(
-        stmt_to_string(&expr_stmt(raw_expr("function () {}"))),
-        "(function () {});\n"
     );
     // An arrow starts with a paren, so it is already fine.
     assert_eq!(
@@ -545,7 +585,7 @@ fn while_loops_nest_and_indent() {
         vec![
             assign_stmt(id("i"), binary(BinOp::Add, id("i"), num(1))),
             if_(
-                binary(BinOp::Eq, id("i"), num(5)),
+                binary(BinOp::StrictEq, id("i"), num(5)),
                 vec![Stmt::Break(None)],
             ),
         ],
@@ -555,7 +595,7 @@ fn while_loops_nest_and_indent() {
         "\
 while (i < 10) {
   i = i + 1;
-  if (i == 5) {
+  if (i === 5) {
     break;
   }
 }
@@ -1290,7 +1330,7 @@ fn compact_and_readable_programs_evaluate_the_same() {
                         binary(BinOp::Lt, id("c"), num(30)),
                         vec![
                             Stmt::If(
-                                binary(BinOp::Eq, id("c"), num(25)),
+                                binary(BinOp::StrictEq, id("c"), num(25)),
                                 vec![Stmt::Break(Some("outer".to_string()))],
                                 None,
                             ),

@@ -16,7 +16,7 @@ pub use focus::TextFocusState;
 pub use grapheme::{
     clamp_grapheme_boundary, grapheme_boundaries, grapheme_boundaries_into, grapheme_count, grapheme_prefix, is_grapheme_boundary,
     next_grapheme_boundary, normalize_line_endings, paragraph_bounds_at, prev_grapheme_boundary,
-    word_bounds_at,
+    next_word_end, prev_word_start, word_bounds_at,
 };
 pub use text_exchange::{default_text_exchange, InMemoryTextExchange, TextExchange};
 

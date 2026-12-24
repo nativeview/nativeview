@@ -61,9 +61,7 @@ bool WinSliderComponent::handle_a11y_action(WinNativeSyncContext& ctx, uint32_t 
     return true;
   }
   const auto comp_alive = alive_;
-  const auto [lo, hi] = it->second.state.normalized_bounds();
-  const float qv = nv::slider::quantize_slider_value(static_cast<float>(action.numeric_value), lo, hi,
-                                                     it->second.state.step);
+  const float qv = it->second.state.quantize(static_cast<float>(action.numeric_value));
   const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
   nv::win::NvWinHost* const host = host_;
   (void)host->dispatch_table_event(NV_TABLE_SLIDER_KEY, node_id, NV_SLIDER_EVENT_CHANGE, words);

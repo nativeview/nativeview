@@ -6,7 +6,7 @@ order: 2
 
 # Chart Types, Axes & Palettes
 
-Every visualization in `nativeview-charts` is described by a `ChartSpec` paired with a 14-slot `ChartPalette`. Both types implement `nativeview_store::FlatResource`, so they serialize into compact flat `u32` word buffers without `serde_json`.
+Every visualization in `nativeview-charts` is described by a `ChartSpec` paired with a 14-slot `ChartPalette`. Both types implement `nativeview_store::FlatResource`, so they serialize directly into compact flat `u32` word buffers.
 
 ## Cartesian & Sparkline Charts
 
@@ -19,6 +19,8 @@ Every visualization in `nativeview-charts` is described by a `ChartSpec` paired 
 - `ChartSpec::sparkline()` — Compact trendline with `show_axes(false)` and `show_grid(false)` by default.
 
 Use `ChartSeries::from_ys` for sequential category data (`x = 0, 1, 2, ...`), or `ChartSeries::new` + `.points(Vec<ChartPoint>)` when you need explicit coordinates or per-point tooltip labels. Add horizontal or vertical markers with `ChartReferenceLine::y_threshold`:
+
+<LangTabs>
 
 ```rust
 use nativeview_charts::{
@@ -65,6 +67,272 @@ fn main() {
 }
 ```
 
+```swift
+let charts = ChartsClient()
+
+let spec = ChartSpec(
+    kind: .line,
+    horizontal: false,
+    showGrid: true,
+    showAxes: true,
+    showLegend: true,
+    yScale: .log10,
+    yFormat: .durationNs,
+    weighting: .sqrt,
+    yMin: nil,
+    yMax: nil,
+    xTitle: "Time of Day",
+    yTitle: "Latency",
+    xLabels: ["00:00", "06:00", "12:00", "18:00"],
+    yLabels: [],
+    series: [
+        ChartSeries(
+            name: "p99 Latency",
+            colorSlot: .series0,
+            areaFill: true,
+            dashed: false,
+            points: [
+                ChartPoint(x: 0, y: 180_000, label: "00:00"),
+                ChartPoint(x: 1, y: 420_000, label: "06:00"),
+                ChartPoint(x: 2, y: 1_850_000, label: "12:00"),
+                ChartPoint(x: 3, y: 610_000, label: "18:00"),
+            ]
+        ),
+        ChartSeries(
+            name: "p50 Latency",
+            colorSlot: .series1,
+            areaFill: false,
+            dashed: true,
+            points: [
+                ChartPoint(x: 0, y: 95_000, label: ""),
+                ChartPoint(x: 1, y: 110_000, label: ""),
+                ChartPoint(x: 2, y: 240_000, label: ""),
+                ChartPoint(x: 3, y: 130_000, label: ""),
+            ]
+        ),
+    ],
+    referenceLines: [
+        ChartReferenceLine(axis: .y, value: 1_000_000, colorSlot: .threshold, dashed: true, label: "1ms SLO"),
+    ],
+    treemapGroups: [],
+    heatmapCells: []
+)
+
+let svg = try charts.renderStandaloneSvgThemed(spec: spec, theme: .dark, width: 640, height: 280)
+```
+
+```kotlin
+val charts = ChartsClient()
+
+val spec = ChartSpec(
+    kind = ChartKind.Line,
+    horizontal = false,
+    showGrid = true,
+    showAxes = true,
+    showLegend = true,
+    yScale = AxisScale.Log10,
+    yFormat = AxisFormat.DurationNs,
+    weighting = TreemapWeighting.Sqrt,
+    yMin = null,
+    yMax = null,
+    xTitle = "Time of Day",
+    yTitle = "Latency",
+    xLabels = listOf("00:00", "06:00", "12:00", "18:00"),
+    yLabels = emptyList(),
+    series = listOf(
+        ChartSeries(
+            name = "p99 Latency",
+            colorSlot = ChartColorSlot.Series0,
+            areaFill = true,
+            dashed = false,
+            points = listOf(
+                ChartPoint(0f, 180_000f, "00:00"),
+                ChartPoint(1f, 420_000f, "06:00"),
+                ChartPoint(2f, 1_850_000f, "12:00"),
+                ChartPoint(3f, 610_000f, "18:00"),
+            ),
+        ),
+        ChartSeries(
+            name = "p50 Latency",
+            colorSlot = ChartColorSlot.Series1,
+            areaFill = false,
+            dashed = true,
+            points = listOf(
+                ChartPoint(0f, 95_000f, ""),
+                ChartPoint(1f, 110_000f, ""),
+                ChartPoint(2f, 240_000f, ""),
+                ChartPoint(3f, 130_000f, ""),
+            ),
+        ),
+    ),
+    referenceLines = listOf(
+        ChartReferenceLine(ChartAxis.Y, 1_000_000f, ChartColorSlot.Threshold, true, "1ms SLO"),
+    ),
+    treemapGroups = emptyList(),
+    heatmapCells = emptyList(),
+)
+
+val svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.Dark, 640f, 280f)
+```
+
+```dart
+final charts = ChartsClient();
+
+const spec = ChartSpec(
+  kind: ChartKind.line,
+  horizontal: false,
+  showGrid: true,
+  showAxes: true,
+  showLegend: true,
+  yScale: AxisScale.log10,
+  yFormat: AxisFormat.durationNs,
+  weighting: TreemapWeighting.sqrt,
+  yMin: null,
+  yMax: null,
+  xTitle: 'Time of Day',
+  yTitle: 'Latency',
+  xLabels: <String>['00:00', '06:00', '12:00', '18:00'],
+  yLabels: <String>[],
+  series: <ChartSeries>[
+    ChartSeries(
+      name: 'p99 Latency',
+      colorSlot: ChartColorSlot.series0,
+      areaFill: true,
+      dashed: false,
+      points: <ChartPoint>[
+        ChartPoint(x: 0, y: 180000, label: '00:00'),
+        ChartPoint(x: 1, y: 420000, label: '06:00'),
+        ChartPoint(x: 2, y: 1850000, label: '12:00'),
+        ChartPoint(x: 3, y: 610000, label: '18:00'),
+      ],
+    ),
+    ChartSeries(
+      name: 'p50 Latency',
+      colorSlot: ChartColorSlot.series1,
+      areaFill: false,
+      dashed: true,
+      points: <ChartPoint>[
+        ChartPoint(x: 0, y: 95000, label: ''),
+        ChartPoint(x: 1, y: 110000, label: ''),
+        ChartPoint(x: 2, y: 240000, label: ''),
+        ChartPoint(x: 3, y: 130000, label: ''),
+      ],
+    ),
+  ],
+  referenceLines: <ChartReferenceLine>[
+    ChartReferenceLine(
+      axis: ChartAxis.y,
+      value: 1000000,
+      colorSlot: ChartColorSlot.threshold,
+      dashed: true,
+      label: '1ms SLO',
+    ),
+  ],
+  treemapGroups: <ChartTreemapGroup>[],
+  heatmapCells: <ChartHeatmapCell>[],
+);
+
+final svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.dark, 640, 280);
+```
+
+```cpp
+nv::hybrid::ChartsClient charts;
+
+nv::hybrid::ChartSpec spec{};
+spec.kind = nv::hybrid::ChartKind::Line;
+spec.showGrid = true;
+spec.showAxes = true;
+spec.showLegend = true;
+spec.yScale = nv::hybrid::AxisScale::Log10;
+spec.yFormat = nv::hybrid::AxisFormat::DurationNs;
+spec.xTitle = "Time of Day";
+spec.yTitle = "Latency";
+spec.xLabels = {"00:00", "06:00", "12:00", "18:00"};
+spec.series.push_back({
+    "p99 Latency",
+    nv::hybrid::ChartColorSlot::Series0,
+    true,
+    false,
+    {{0.0f, 180'000.0f, "00:00"}, {1.0f, 420'000.0f, "06:00"},
+     {2.0f, 1'850'000.0f, "12:00"}, {3.0f, 610'000.0f, "18:00"}},
+});
+spec.series.push_back({
+    "p50 Latency",
+    nv::hybrid::ChartColorSlot::Series1,
+    false,
+    true,
+    {{0.0f, 95'000.0f, ""}, {1.0f, 110'000.0f, ""},
+     {2.0f, 240'000.0f, ""}, {3.0f, 130'000.0f, ""}},
+});
+spec.referenceLines.push_back({
+    nv::hybrid::ChartAxis::Y, 1'000'000.0f, nv::hybrid::ChartColorSlot::Threshold, true, "1ms SLO",
+});
+
+auto svg = charts.render_standalone_svg_themed(spec, nv::hybrid::ChartTheme::Dark, 640.0f, 280.0f);
+```
+
+```typescript
+const charts = new ChartsClient();
+
+const spec: ChartSpec = {
+  kind: ChartKind.Line,
+  horizontal: false,
+  showGrid: true,
+  showAxes: true,
+  showLegend: true,
+  yScale: AxisScale.Log10,
+  yFormat: AxisFormat.DurationNs,
+  weighting: TreemapWeighting.Sqrt,
+  yMin: null,
+  yMax: null,
+  xTitle: 'Time of Day',
+  yTitle: 'Latency',
+  xLabels: ['00:00', '06:00', '12:00', '18:00'],
+  yLabels: [],
+  series: [
+    {
+      name: 'p99 Latency',
+      colorSlot: ChartColorSlot.Series0,
+      areaFill: true,
+      dashed: false,
+      points: [
+        { x: 0, y: 180_000, label: '00:00' },
+        { x: 1, y: 420_000, label: '06:00' },
+        { x: 2, y: 1_850_000, label: '12:00' },
+        { x: 3, y: 610_000, label: '18:00' },
+      ],
+    },
+    {
+      name: 'p50 Latency',
+      colorSlot: ChartColorSlot.Series1,
+      areaFill: false,
+      dashed: true,
+      points: [
+        { x: 0, y: 95_000, label: '' },
+        { x: 1, y: 110_000, label: '' },
+        { x: 2, y: 240_000, label: '' },
+        { x: 3, y: 130_000, label: '' },
+      ],
+    },
+  ],
+  referenceLines: [
+    {
+      axis: ChartAxis.Y,
+      value: 1_000_000,
+      colorSlot: ChartColorSlot.Threshold,
+      dashed: true,
+      label: '1ms SLO',
+    },
+  ],
+  treemapGroups: [],
+  heatmapCells: [],
+};
+
+const svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.Dark, 640, 280);
+```
+
+</LangTabs>
+
 ## Treemaps
 
 `ChartSpec::treemap()` lays out a 2-level hierarchy (`ChartTreemapGroup` containing `ChartTreemapItem` tiles) using the Bruls–Huizing–van Wijk squarified algorithm.
@@ -76,6 +344,8 @@ Choose a `TreemapWeighting` strategy with `.weighting(...)`:
 - `TreemapWeighting::Equal` — Every positive-weight tile receives equal area.
 
 Individual tiles support `.detail(...)` for a secondary caption (automatically hidden when a tile is too small) and `.hatched(true)` for a diagonal hatch overlay:
+
+<LangTabs>
 
 ```rust
 use nativeview_charts::{
@@ -112,9 +382,213 @@ fn main() {
 }
 ```
 
+```swift
+let charts = ChartsClient()
+
+let spec = ChartSpec(
+    kind: .treemap,
+    horizontal: false,
+    showGrid: false,
+    showAxes: false,
+    showLegend: false,
+    yScale: .linear,
+    yFormat: .auto,
+    weighting: .sqrt,
+    yMin: nil,
+    yMax: nil,
+    xTitle: "",
+    yTitle: "",
+    xLabels: [],
+    yLabels: [],
+    series: [],
+    referenceLines: [],
+    treemapGroups: [
+        ChartTreemapGroup(
+            label: "Compute",
+            colorSlot: .series0,
+            items: [
+                ChartTreemapItem(label: "API Nodes", detail: "480 GiB", weight: 480, colorSlot: .series0, hatched: false),
+                ChartTreemapItem(label: "Workers", detail: "210 GiB", weight: 210, colorSlot: .series1, hatched: true),
+            ]
+        ),
+        ChartTreemapGroup(
+            label: "Storage",
+            colorSlot: .series2,
+            items: [
+                ChartTreemapItem(label: "Postgres", detail: "320 GiB", weight: 320, colorSlot: .series2, hatched: false),
+            ]
+        ),
+    ],
+    heatmapCells: []
+)
+
+let svg = try charts.renderStandaloneSvgThemed(spec: spec, theme: .light, width: 640, height: 360)
+let hit = try charts.hitTestChart(spec: spec, width: 640, height: 360, x: 120, y: 120)
+```
+
+```kotlin
+val charts = ChartsClient()
+
+val spec = ChartSpec(
+    kind = ChartKind.Treemap,
+    horizontal = false,
+    showGrid = false,
+    showAxes = false,
+    showLegend = false,
+    yScale = AxisScale.Linear,
+    yFormat = AxisFormat.Auto,
+    weighting = TreemapWeighting.Sqrt,
+    yMin = null,
+    yMax = null,
+    xTitle = "",
+    yTitle = "",
+    xLabels = emptyList(),
+    yLabels = emptyList(),
+    series = emptyList(),
+    referenceLines = emptyList(),
+    treemapGroups = listOf(
+        ChartTreemapGroup(
+            label = "Compute",
+            colorSlot = ChartColorSlot.Series0,
+            items = listOf(
+                ChartTreemapItem("API Nodes", "480 GiB", 480f, ChartColorSlot.Series0, false),
+                ChartTreemapItem("Workers", "210 GiB", 210f, ChartColorSlot.Series1, true),
+            ),
+        ),
+        ChartTreemapGroup(
+            label = "Storage",
+            colorSlot = ChartColorSlot.Series2,
+            items = listOf(
+                ChartTreemapItem("Postgres", "320 GiB", 320f, ChartColorSlot.Series2, false),
+            ),
+        ),
+    ),
+    heatmapCells = emptyList(),
+)
+
+val svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.Light, 640f, 360f)
+val hit = charts.hitTestChart(spec, 640f, 360f, 120f, 120f)
+```
+
+```dart
+final charts = ChartsClient();
+
+const spec = ChartSpec(
+  kind: ChartKind.treemap,
+  horizontal: false,
+  showGrid: false,
+  showAxes: false,
+  showLegend: false,
+  yScale: AxisScale.linear,
+  yFormat: AxisFormat.auto,
+  weighting: TreemapWeighting.sqrt,
+  yMin: null,
+  yMax: null,
+  xTitle: '',
+  yTitle: '',
+  xLabels: <String>[],
+  yLabels: <String>[],
+  series: <ChartSeries>[],
+  referenceLines: <ChartReferenceLine>[],
+  treemapGroups: <ChartTreemapGroup>[
+    ChartTreemapGroup(
+      label: 'Compute',
+      colorSlot: ChartColorSlot.series0,
+      items: <ChartTreemapItem>[
+        ChartTreemapItem(label: 'API Nodes', detail: '480 GiB', weight: 480, colorSlot: ChartColorSlot.series0, hatched: false),
+        ChartTreemapItem(label: 'Workers', detail: '210 GiB', weight: 210, colorSlot: ChartColorSlot.series1, hatched: true),
+      ],
+    ),
+    ChartTreemapGroup(
+      label: 'Storage',
+      colorSlot: ChartColorSlot.series2,
+      items: <ChartTreemapItem>[
+        ChartTreemapItem(label: 'Postgres', detail: '320 GiB', weight: 320, colorSlot: ChartColorSlot.series2, hatched: false),
+      ],
+    ),
+  ],
+  heatmapCells: <ChartHeatmapCell>[],
+);
+
+final svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.light, 640, 360);
+final hit = charts.hitTestChart(spec, 640, 360, 120, 120);
+```
+
+```cpp
+nv::hybrid::ChartsClient charts;
+
+nv::hybrid::ChartSpec spec{};
+spec.kind = nv::hybrid::ChartKind::Treemap;
+spec.weighting = nv::hybrid::TreemapWeighting::Sqrt;
+spec.treemapGroups.push_back({
+    "Compute",
+    nv::hybrid::ChartColorSlot::Series0,
+    {
+        {"API Nodes", "480 GiB", 480.0f, nv::hybrid::ChartColorSlot::Series0, false},
+        {"Workers", "210 GiB", 210.0f, nv::hybrid::ChartColorSlot::Series1, true},
+    },
+});
+spec.treemapGroups.push_back({
+    "Storage",
+    nv::hybrid::ChartColorSlot::Series2,
+    {{"Postgres", "320 GiB", 320.0f, nv::hybrid::ChartColorSlot::Series2, false}},
+});
+
+auto svg = charts.render_standalone_svg_themed(spec, nv::hybrid::ChartTheme::Light, 640.0f, 360.0f);
+auto hit = charts.hit_test_chart(spec, 640.0f, 360.0f, 120.0f, 120.0f);
+```
+
+```typescript
+const charts = new ChartsClient();
+
+const spec: ChartSpec = {
+  kind: ChartKind.Treemap,
+  horizontal: false,
+  showGrid: false,
+  showAxes: false,
+  showLegend: false,
+  yScale: AxisScale.Linear,
+  yFormat: AxisFormat.Auto,
+  weighting: TreemapWeighting.Sqrt,
+  yMin: null,
+  yMax: null,
+  xTitle: '',
+  yTitle: '',
+  xLabels: [],
+  yLabels: [],
+  series: [],
+  referenceLines: [],
+  treemapGroups: [
+    {
+      label: 'Compute',
+      colorSlot: ChartColorSlot.Series0,
+      items: [
+        { label: 'API Nodes', detail: '480 GiB', weight: 480, colorSlot: ChartColorSlot.Series0, hatched: false },
+        { label: 'Workers', detail: '210 GiB', weight: 210, colorSlot: ChartColorSlot.Series1, hatched: true },
+      ],
+    },
+    {
+      label: 'Storage',
+      colorSlot: ChartColorSlot.Series2,
+      items: [
+        { label: 'Postgres', detail: '320 GiB', weight: 320, colorSlot: ChartColorSlot.Series2, hatched: false },
+      ],
+    },
+  ],
+  heatmapCells: [],
+};
+
+const svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.Light, 640, 360);
+const hit = charts.hitTestChart(spec, 640, 360, 120, 120);
+```
+
+</LangTabs>
+
 ## Heatmaps
 
 `ChartSpec::heatmap()` renders a 2D matrix of `ChartHeatmapCell` entries indexed by `(row, col)` with optional `x_labels` (columns) and `y_labels` (rows). Each cell chooses a semantic `ChartColorSlot` and an optional short text `.label(...)`.
+
+<LangTabs>
 
 ```rust
 use nativeview_charts::{
@@ -138,6 +612,159 @@ fn main() {
 }
 ```
 
+```swift
+let charts = ChartsClient()
+
+let spec = ChartSpec(
+    kind: .heatmap,
+    horizontal: false,
+    showGrid: false,
+    showAxes: true,
+    showLegend: false,
+    yScale: .linear,
+    yFormat: .auto,
+    weighting: .sqrt,
+    yMin: nil,
+    yMax: nil,
+    xTitle: "",
+    yTitle: "",
+    xLabels: ["US-East", "EU-West"],
+    yLabels: ["Auth", "Billing"],
+    series: [],
+    referenceLines: [],
+    treemapGroups: [],
+    heatmapCells: [
+        ChartHeatmapCell(row: 0, col: 0, value: 99.9, colorSlot: .series1, label: "99.9%"),
+        ChartHeatmapCell(row: 0, col: 1, value: 99.4, colorSlot: .series0, label: "99.4%"),
+        ChartHeatmapCell(row: 1, col: 0, value: 97.2, colorSlot: .series2, label: "97.2%"),
+        ChartHeatmapCell(row: 1, col: 1, value: 94.1, colorSlot: .series4, label: "94.1%"),
+    ]
+)
+
+let svg = try charts.renderStandaloneSvgThemed(spec: spec, theme: .dark, width: 480, height: 220)
+let hit = try charts.hitTestChart(spec: spec, width: 480, height: 220, x: 200, y: 100)
+```
+
+```kotlin
+val charts = ChartsClient()
+
+val spec = ChartSpec(
+    kind = ChartKind.Heatmap,
+    horizontal = false,
+    showGrid = false,
+    showAxes = true,
+    showLegend = false,
+    yScale = AxisScale.Linear,
+    yFormat = AxisFormat.Auto,
+    weighting = TreemapWeighting.Sqrt,
+    yMin = null,
+    yMax = null,
+    xTitle = "",
+    yTitle = "",
+    xLabels = listOf("US-East", "EU-West"),
+    yLabels = listOf("Auth", "Billing"),
+    series = emptyList(),
+    referenceLines = emptyList(),
+    treemapGroups = emptyList(),
+    heatmapCells = listOf(
+        ChartHeatmapCell(0, 0, 99.9f, ChartColorSlot.Series1, "99.9%"),
+        ChartHeatmapCell(0, 1, 99.4f, ChartColorSlot.Series0, "99.4%"),
+        ChartHeatmapCell(1, 0, 97.2f, ChartColorSlot.Series2, "97.2%"),
+        ChartHeatmapCell(1, 1, 94.1f, ChartColorSlot.Series4, "94.1%"),
+    ),
+)
+
+val svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.Dark, 480f, 220f)
+val hit = charts.hitTestChart(spec, 480f, 220f, 200f, 100f)
+```
+
+```dart
+final charts = ChartsClient();
+
+const spec = ChartSpec(
+  kind: ChartKind.heatmap,
+  horizontal: false,
+  showGrid: false,
+  showAxes: true,
+  showLegend: false,
+  yScale: AxisScale.linear,
+  yFormat: AxisFormat.auto,
+  weighting: TreemapWeighting.sqrt,
+  yMin: null,
+  yMax: null,
+  xTitle: '',
+  yTitle: '',
+  xLabels: <String>['US-East', 'EU-West'],
+  yLabels: <String>['Auth', 'Billing'],
+  series: <ChartSeries>[],
+  referenceLines: <ChartReferenceLine>[],
+  treemapGroups: <ChartTreemapGroup>[],
+  heatmapCells: <ChartHeatmapCell>[
+    ChartHeatmapCell(row: 0, col: 0, value: 99.9, colorSlot: ChartColorSlot.series1, label: '99.9%'),
+    ChartHeatmapCell(row: 0, col: 1, value: 99.4, colorSlot: ChartColorSlot.series0, label: '99.4%'),
+    ChartHeatmapCell(row: 1, col: 0, value: 97.2, colorSlot: ChartColorSlot.series2, label: '97.2%'),
+    ChartHeatmapCell(row: 1, col: 1, value: 94.1, colorSlot: ChartColorSlot.series4, label: '94.1%'),
+  ],
+);
+
+final svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.dark, 480, 220);
+final hit = charts.hitTestChart(spec, 480, 220, 200, 100);
+```
+
+```cpp
+nv::hybrid::ChartsClient charts;
+
+nv::hybrid::ChartSpec spec{};
+spec.kind = nv::hybrid::ChartKind::Heatmap;
+spec.showAxes = true;
+spec.xLabels = {"US-East", "EU-West"};
+spec.yLabels = {"Auth", "Billing"};
+spec.heatmapCells = {
+    {0u, 0u, 99.9f, nv::hybrid::ChartColorSlot::Series1, "99.9%"},
+    {0u, 1u, 99.4f, nv::hybrid::ChartColorSlot::Series0, "99.4%"},
+    {1u, 0u, 97.2f, nv::hybrid::ChartColorSlot::Series2, "97.2%"},
+    {1u, 1u, 94.1f, nv::hybrid::ChartColorSlot::Series4, "94.1%"},
+};
+
+auto svg = charts.render_standalone_svg_themed(spec, nv::hybrid::ChartTheme::Dark, 480.0f, 220.0f);
+auto hit = charts.hit_test_chart(spec, 480.0f, 220.0f, 200.0f, 100.0f);
+```
+
+```typescript
+const charts = new ChartsClient();
+
+const spec: ChartSpec = {
+  kind: ChartKind.Heatmap,
+  horizontal: false,
+  showGrid: false,
+  showAxes: true,
+  showLegend: false,
+  yScale: AxisScale.Linear,
+  yFormat: AxisFormat.Auto,
+  weighting: TreemapWeighting.Sqrt,
+  yMin: null,
+  yMax: null,
+  xTitle: '',
+  yTitle: '',
+  xLabels: ['US-East', 'EU-West'],
+  yLabels: ['Auth', 'Billing'],
+  series: [],
+  referenceLines: [],
+  treemapGroups: [],
+  heatmapCells: [
+    { row: 0, col: 0, value: 99.9, colorSlot: ChartColorSlot.Series1, label: '99.9%' },
+    { row: 0, col: 1, value: 99.4, colorSlot: ChartColorSlot.Series0, label: '99.4%' },
+    { row: 1, col: 0, value: 97.2, colorSlot: ChartColorSlot.Series2, label: '97.2%' },
+    { row: 1, col: 1, value: 94.1, colorSlot: ChartColorSlot.Series4, label: '94.1%' },
+  ],
+};
+
+const svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.Dark, 480, 220);
+const hit = charts.hitTestChart(spec, 480, 220, 200, 100);
+```
+
+</LangTabs>
+
 ## Axes, Scales & Tick Formatting
 
 The `axes` module exposes the same layout helpers used by every renderer:
@@ -146,6 +773,8 @@ The `axes` module exposes the same layout helpers used by every renderer:
 - `AxisFormat::Auto`, `Number`, `Percent`, `DurationNs`, and `Bytes`.
 - `.y_bounds(Some(min), Some(max))` on `ChartSpec` to pin explicit lower and/or upper bounds instead of auto-ranging.
 - `compute_nice_axis`, `format_axis_value`, `select_x_tick_indices`, and `truncate_label` for custom tooltips or host overlays.
+
+<LangTabs>
 
 ```rust
 use nativeview_charts::{
@@ -170,6 +799,69 @@ fn main() {
 }
 ```
 
+```swift
+let charts = ChartsClient()
+
+let axis = try charts.computeNiceAxis(
+    dataMin: 0,
+    dataMax: 84,
+    scale: .linear,
+    format: .percent,
+    maxTicks: 5,
+    forcedMin: nil,
+    forcedMax: nil
+)
+precondition(axis.max >= 84)
+
+let bytesLabel = try charts.formatAxisValue(value: 2048.0, format: .bytes)
+let durLabel = try charts.formatAxisValue(value: 1_500_000.0, format: .durationNs)
+let visibleX = try charts.selectXTickIndices(count: 24, availableWidth: 300, minSlotPx: 60)
+```
+
+```kotlin
+val charts = ChartsClient()
+
+val axis = charts.computeNiceAxis(0f, 84f, AxisScale.Linear, AxisFormat.Percent, 5, null, null)
+check(axis.max >= 84f)
+
+val bytesLabel = charts.formatAxisValue(2048.0, AxisFormat.Bytes)
+val durLabel = charts.formatAxisValue(1_500_000.0, AxisFormat.DurationNs)
+val visibleX = charts.selectXTickIndices(24, 300f, 60f)
+```
+
+```dart
+final charts = ChartsClient();
+
+final axis = charts.computeNiceAxis(0, 84, AxisScale.linear, AxisFormat.percent, 5, null, null);
+assert(axis.max >= 84);
+
+final bytesLabel = charts.formatAxisValue(2048.0, AxisFormat.bytes);
+final durLabel = charts.formatAxisValue(1500000.0, AxisFormat.durationNs);
+final visibleX = charts.selectXTickIndices(24, 300, 60);
+```
+
+```cpp
+nv::hybrid::ChartsClient charts;
+
+auto axis = charts.compute_nice_axis(
+    0.0f, 84.0f, nv::hybrid::AxisScale::Linear, nv::hybrid::AxisFormat::Percent, 5u,
+    std::nullopt, std::nullopt);
+auto bytes_label = charts.format_axis_value(2048.0, nv::hybrid::AxisFormat::Bytes);
+auto dur_label = charts.format_axis_value(1'500'000.0, nv::hybrid::AxisFormat::DurationNs);
+auto visible_x = charts.select_x_tick_indices(24u, 300.0f, 60.0f);
+```
+
+```typescript
+const charts = new ChartsClient();
+
+const axis = charts.computeNiceAxis(0, 84, AxisScale.Linear, AxisFormat.Percent, 5, null, null);
+const bytesLabel = charts.formatAxisValue(2048.0, AxisFormat.Bytes);
+const durLabel = charts.formatAxisValue(1_500_000.0, AxisFormat.DurationNs);
+const visibleX = charts.selectXTickIndices(24, 300, 60);
+```
+
+</LangTabs>
+
 ## Palettes & Semantic Color Slots
 
 Charts never embed hardcoded RGB values inside `ChartSpec`. Instead, series, tiles, cells, and reference lines reference one of 14 `ChartColorSlot` variants:
@@ -178,6 +870,8 @@ Charts never embed hardcoded RGB values inside `ChartSpec`. Instead, series, til
 - `Bg`, `Surface`, `Grid`, `Axis`, `Text`, `TextMuted`, `Focus`, `Threshold` — Chrome and semantic highlight slots.
 
 Start from `ChartPalette::DEFAULT_DARK` or `ChartPalette::DEFAULT_LIGHT` and override any `Rgba` fields to match your brand:
+
+<LangTabs>
 
 ```rust
 use nativeview_charts::{ChartColorSlot, ChartPalette};
@@ -194,6 +888,74 @@ fn main() {
     assert_eq!(ChartColorSlot::series(6), ChartColorSlot::Series0);
 }
 ```
+
+```swift
+let charts = ChartsClient()
+var ocean = try charts.defaultPalette(.dark)
+ocean.bg = 0x0b1320ff
+ocean.series0 = 0x22d3eeff
+ocean.threshold = 0xf43f5eff
+
+let svg = try charts.renderStandaloneSvg(spec: spec, palette: ocean, width: 640, height: 280)
+```
+
+```kotlin
+val charts = ChartsClient()
+val ocean = charts.defaultPalette(ChartTheme.Dark).copy(
+    bg = 0x0b1320ff.toInt(),
+    series0 = 0x22d3eeff.toInt(),
+    threshold = 0xf43f5eff.toInt(),
+)
+
+val svg = charts.renderStandaloneSvg(spec, ocean, 640f, 280f)
+```
+
+```dart
+final charts = ChartsClient();
+final base = charts.defaultPalette(ChartTheme.dark);
+final ocean = ChartPalette(
+  bg: 0x0b1320ff,
+  surface: base.surface,
+  grid: base.grid,
+  axis: base.axis,
+  text: base.text,
+  textMuted: base.textMuted,
+  focus: base.focus,
+  threshold: 0xf43f5eff,
+  series0: 0x22d3eeff,
+  series1: base.series1,
+  series2: base.series2,
+  series3: base.series3,
+  series4: base.series4,
+  series5: base.series5,
+);
+
+final svg = charts.renderStandaloneSvg(spec, ocean, 640, 280);
+```
+
+```cpp
+nv::hybrid::ChartsClient charts;
+auto ocean = charts.default_palette(nv::hybrid::ChartTheme::Dark).value();
+ocean.bg = 0x0b1320ffu;
+ocean.series0 = 0x22d3eeffu;
+ocean.threshold = 0xf43f5effu;
+
+auto svg = charts.render_standalone_svg(spec, ocean, 640.0f, 280.0f);
+```
+
+```typescript
+const charts = new ChartsClient();
+const ocean = {
+  ...charts.defaultPalette(ChartTheme.Dark),
+  bg: 0x0b1320ff,
+  series0: 0x22d3eeff,
+  threshold: 0xf43f5eff,
+};
+
+const svg = charts.renderStandaloneSvg(spec, ocean, 640, 280);
+```
+
+</LangTabs>
 
 On Web, `ChartWebSystem` writes each slot's resolved color onto the chart host element as `--nv-chart-bg`, `--nv-chart-s0`..`--nv-chart-s5`, and so on, allowing light/dark/high-contrast CSS transitions without re-emitting SVG nodes.
 

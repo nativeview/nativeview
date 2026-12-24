@@ -7,8 +7,8 @@ use nativeview_ui::{ColorHex, Theme, ThemeMode};
 use wasm_bindgen::prelude::JsValue;
 
 use crate::{LANGUAGE_STORAGE_KEY, THEME_MODE_STORAGE_KEY};
-use crate::site::{custom_route_meta, embedded_compiled_site, nv_docs_site_config};
-use crate::host::{APPEARANCE_STYLE_ATTR, appearance_token};
+use crate::site::{custom_route_meta, nv_docs_site_config};
+use crate::host::{APPEARANCE_STYLE_ATTR, DocsHost, appearance_token};
 
 fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
@@ -104,14 +104,17 @@ pub(super) fn remove_ssr_appearance_overrides() {
     }
 }
 
-pub(super) fn sync_document_title(route: &str, base_path: &str) {
-    let site = embedded_compiled_site();
+pub(super) fn sync_document_title(route: &str, base_path: &str, host: &DocsHost) {
     let cfg = nv_docs_site_config(base_path);
     let title = if let Some(meta) = custom_route_meta(route) {
         meta.title.to_owned()
     } else if let Some(cr) = cfg.content_route_for(route) {
-        if let Some(page) = site.page(&cr) {
-            format!("{} — {}", page.title, cfg.site_title)
+        let page_title = host
+            .state_handle()
+            .read_with(|s| s.site.page(&cr).map(|p| p.title.clone()))
+            .flatten();
+        if let Some(pt) = page_title {
+            format!("{pt} — {}", cfg.site_title)
         } else if nativeview_docs::is_api_content_route(&cr) {
             format!("API Reference — {}", cfg.site_title)
         } else {

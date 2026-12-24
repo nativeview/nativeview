@@ -151,7 +151,7 @@ void main() {
           ])
           ..f32(typographyShape, dpMain, TypographyTable.fontSize, 17.0)
           ..bits(typographyShape, dpMain, TypographyTable.fontWeight, 600)
-          ..str(typographyShape, dpMain, TypographyTable.fontFamily, 'JetBrainsMono')
+          ..bits(typographyShape, dpMain, TypographyTable.fontFamily, 12)
           ..primarySlot(dpMain, 24);
       } else {
         b.pinSlot(_datePickerShape, 24);
@@ -170,6 +170,7 @@ void main() {
     }
 
     final controller = FakeNvCanvasController(buildScene(mainDisabled: false, includeMain: true));
+    controller.payloads[12] = (nvTextResKind, encodeTextRes('JetBrainsMono'));
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(
@@ -245,6 +246,7 @@ void main() {
 
     // Bare tree without Navigator / MaterialLocalizations renders and ignores taps without crashing.
     final bareController = FakeNvCanvasController(buildScene(mainDisabled: false, includeMain: true));
+    bareController.payloads[12] = (nvTextResKind, encodeTextRes('JetBrainsMono'));
     addTearDown(bareController.dispose);
     await tester.pumpWidget(
       Directionality(

@@ -254,7 +254,7 @@ fn hover_card_opens_on_hover_bridges_grace_and_handles_inner_actions_and_escape(
             .store()
             .try_row::<Overlay>(content)
             .map(|o| o.layer()),
-        Some(OverlayLayer::Popover)
+        Some(OverlayLayer::Hint)
     );
     assert!(h.raw_str(content, "data-placement").is_some());
 
@@ -432,12 +432,12 @@ fn text_span_hover_underline_has_zero_layout_jitter_and_web_css_parity() {
     let strike = h.find("s-strike");
     let none = h.find("s-none");
 
-    // Helper: inspect the `:hover` TextDecoration patched on a node's StateRules.
+    // Helper: inspect the `:hover` TextDecoration patched on a node's StyleRules.
     let hover_dec_of = |store: &nativeview_store::NodeStore, id: nativeview_abi::NodeId| {
-        let rid = store.try_row::<Interaction>(id)?.state_rules();
-        let rules = store.resource::<nativeview_tables::tables::StateRules>(rid)?;
+        let rid = store.try_row::<nativeview_tables::tables::Responsive>(id)?.style_rules();
+        let rules = store.resource::<nativeview_tables::rules::StyleRules>(rid)?;
         let mut found = None;
-        nativeview_tables::interaction::visit_state_rules_in_cascade(
+        nativeview_tables::interaction::visit_state_style_rules_in_cascade(
             rules,
             InteractionState::HOVER,
             |pv| {

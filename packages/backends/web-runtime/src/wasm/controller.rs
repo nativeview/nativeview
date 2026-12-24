@@ -169,7 +169,7 @@ impl WebSurfaceController {
     }
 
     pub fn stylesheet_rule_count(&self) -> usize {
-        self.session.borrow().backend().stylesheet().rule_count()
+        self.session.borrow().backend().stylesheet_rule_count()
     }
 
     pub fn hydration_replayed_events(&self) -> usize {

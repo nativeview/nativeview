@@ -25,9 +25,17 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.frame_hooks.needs_next_frame() || self.has_active_scroll_physics()
     }
 
-    /// Applies the reduce-animations preference to every hook, incrementally updating the retained
+    /// Applies the reduce-animations preference to every hook and updates `MediaEnv::reduced_motion`,
+    /// re-evaluating conditional `motion-reduce:` / `motion-safe:` rules and updating the retained
     /// scene when values changed.
     pub fn set_reduce_animations(&mut self, store: &NodeStore, reduced: bool) {
+        let mut env = self.layout_tree.scene().media_env();
+        let media_changed = env.reduced_motion != reduced;
+        if media_changed {
+            env.reduced_motion = reduced;
+            self.layout_tree.set_media_env(env);
+            self.viewport_dirty = true;
+        }
         if self
             .layout_tree
             .scene_mut()
@@ -41,13 +49,32 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         composite_dirty.clear();
         paint_dirty.clear();
         rect_dirty.clear();
-        let (changed, needs_full) = self.frame_hooks.set_reduce_animations_collecting(
+        let (mut changed, mut needs_full) = self.frame_hooks.set_reduce_animations_collecting(
             store,
             reduced,
             &mut composite_dirty,
             &mut paint_dirty,
             &mut rect_dirty,
         );
+        if media_changed && !self.frame_hooks.is_empty() {
+            let before_epoch = self.frame_hooks.overrides_epoch();
+            let scene = self.layout_tree.scene();
+            let targets = |id| node_targets(scene, store, id);
+            let cascade = scene.style_cascade();
+            let erased: nativeview_compositor::StyleCascade<'_> =
+                nativeview_compositor::StyleCascade {
+                    responsive: cascade.responsive,
+                    interaction: cascade.interaction,
+                    inert: cascade.inert,
+                };
+            let empty = nativeview_store::ChangeSet::default();
+            self.frame_hooks
+                .after_commit_with_cascade(store, &empty, &targets, &erased);
+            if self.frame_hooks.overrides_epoch() != before_epoch {
+                changed = true;
+                needs_full = true;
+            }
+        }
         if changed {
             if needs_full {
                 self.sync_full_scene(store);
@@ -192,6 +219,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
         let scene = self.layout_tree.scene();
         let targets = |id| node_targets(scene, store, id);
-        self.frame_hooks.sync_nodes(store, dirty, &targets);
+        let cascade = scene.style_cascade();
+        let erased: nativeview_compositor::StyleCascade<'_> = nativeview_compositor::StyleCascade {
+            responsive: cascade.responsive,
+            interaction: cascade.interaction,
+            inert: cascade.inert,
+        };
+        self.frame_hooks
+            .sync_nodes_with_cascade(store, dirty, &targets, &erased);
     }
 }

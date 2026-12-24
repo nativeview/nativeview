@@ -23,7 +23,7 @@ if(PROJECT_IS_TOP_LEVEL)
     LIB_STEM nativeview_router
   )
 
-  add_executable(nv_router_client_test tests/client_test.cpp)
+  add_executable(nv_router_client_test tests/client.cpp)
   if(MSVC)
     target_compile_options(nv_router_client_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX)
   else()

@@ -474,4 +474,183 @@ void main() {
     final thumbAlpha = rgbaDis.getUint8(((14 * 160) + 80) * 4 + 3);
     expect(thumbAlpha, inInclusiveRange(120, 136));
   });
+
+  test('NvSliderTablePainter renders thumbless fluid capsule with bidirectional neutral fill and ticks',
+      () async {
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvSliderTablePainter()]);
+    addTearDown(painter.dispose);
+
+    final activeColor = packRgba(37, 99, 235);
+    final trackColor = packRgba(210, 140, 60);
+    final b = SceneBuilder();
+    final r = b.node(const Rect.fromLTWH(0, 0, 160, 28));
+    final sl = b.node(const Rect.fromLTWH(0, 0, 160, 28), parent: r);
+    b
+      ..pinSlot(_sliderShape, 24)
+      ..f32(_sliderShape, sl, SliderTable.value, 75)
+      ..f32(_sliderShape, sl, SliderTable.min, 0)
+      ..f32(_sliderShape, sl, SliderTable.max, 100)
+      ..bits(_sliderShape, sl, SliderTable.style, NvSliderStyle.fluid)
+      ..optBits(_sliderShape, sl, SliderTable.neutralValue, f32ToBits(50.0))
+      ..bits(_sliderShape, sl, SliderTable.tickCount, 5)
+      ..optBits(_sliderShape, sl, SliderTable.tint, activeColor)
+      ..bits(visualShape, sl, VisualTable.background, trackColor)
+      ..primarySlot(sl, 24);
+
+    final rgba = await _renderRgba(b.tree(), painter, 160, 28);
+    // At x=30 (below neutral 50%): inactive track color.
+    final leftOff = ((14 * 160) + 30) * 4;
+    expect(
+      (rgba.getUint8(leftOff), rgba.getUint8(leftOff + 1), rgba.getUint8(leftOff + 2)),
+      (210, 140, 60),
+      reason: 'below neutral anchor stays inactive track color',
+    );
+    // At x=100 (between neutral 50% and value 75%): active fill color.
+    final midOff = ((14 * 160) + 100) * 4;
+    expect(
+      (rgba.getUint8(midOff), rgba.getUint8(midOff + 1), rgba.getUint8(midOff + 2)),
+      (37, 99, 235),
+      reason: 'between neutral and value is active fill color',
+    );
+    // At x=145 (above value 75%): inactive track color.
+    final rightOff = ((14 * 160) + 145) * 4;
+    expect(
+      (rgba.getUint8(rightOff), rgba.getUint8(rightOff + 1), rgba.getUint8(rightOff + 2)),
+      (210, 140, 60),
+      reason: 'above value stays inactive track color',
+    );
+    // Thumbless: top of box at y=2 above the 7px resting capsule is transparent (no 20px thumb).
+    expect(rgba.getUint8(((2 * 160) + 120) * 4 + 3), 0);
+  });
+
+  testWidgets(
+      'NvSliderFlutterOverlay fluid slider dispatches Stretch + tick-snapped Change/Commit across LTR, RTL, vertical, and Semantics',
+      (tester) async {
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 260, 220));
+    final slHoriz = b.node(const Rect.fromLTWH(20, 10, 160, 36), parent: root);
+    final slVert = b.node(const Rect.fromLTWH(200, 10, 40, 160), parent: root);
+    final slRtl = b.node(const Rect.fromLTWH(20, 64, 160, 36), parent: root);
+    b
+      ..pinSlot(_sliderShape, 24)
+      ..f32(_sliderShape, slHoriz, SliderTable.value, 50)
+      ..f32(_sliderShape, slHoriz, SliderTable.min, 0)
+      ..f32(_sliderShape, slHoriz, SliderTable.max, 100)
+      ..bits(_sliderShape, slHoriz, SliderTable.style, NvSliderStyle.fluid)
+      ..optBits(_sliderShape, slHoriz, SliderTable.neutralValue, f32ToBits(50.0))
+      ..bits(_sliderShape, slHoriz, SliderTable.tickCount, 5)
+      ..bits(_sliderShape, slHoriz, SliderTable.snapToTicks, 1)
+      ..str(_sliderShape, slHoriz, SliderTable.label, 'Fluid Balance')
+      ..primarySlot(slHoriz, 24)
+      ..f32(_sliderShape, slVert, SliderTable.value, 25)
+      ..f32(_sliderShape, slVert, SliderTable.min, 0)
+      ..f32(_sliderShape, slVert, SliderTable.max, 100)
+      ..bits(_sliderShape, slVert, SliderTable.vertical, 1)
+      ..bits(_sliderShape, slVert, SliderTable.style, NvSliderStyle.fluid)
+      ..primarySlot(slVert, 24)
+      ..f32(_sliderShape, slRtl, SliderTable.value, 20)
+      ..f32(_sliderShape, slRtl, SliderTable.min, 0)
+      ..f32(_sliderShape, slRtl, SliderTable.max, 100)
+      ..bits(_sliderShape, slRtl, SliderTable.style, NvSliderStyle.fluid)
+      ..layoutDirection(slRtl, nvLayoutDirRtl)
+      ..primarySlot(slRtl, 24);
+
+    final controller = _FakeCanvasController(b.build());
+    addTearDown(controller.dispose);
+
+    final semHandle = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: SizedBox(
+            width: 260,
+            height: 220,
+            child: NvCanvasView(
+              controller: controller,
+              tablePainters: <NvTablePainter>[NvSliderTablePainter()],
+              overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvSliderFlutterOverlay()],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Fluid sliders render thumbless CustomPaint instead of Material Slider.
+      expect(find.byType(Slider), findsNothing);
+
+      final semFinder = find.bySemanticsLabel('Fluid Balance');
+      expect(semFinder, findsOneWidget);
+      final semData = tester.getSemantics(semFinder).getSemanticsData();
+      expect(semData.value, '50');
+      expect(semData.increasedValue, '75');
+      expect(semData.decreasedValue, '25');
+
+      // Drag horizontal fluid slider past right edge -> positive STRETCH then 0.0 on release + COMMIT 100.
+      final gesture = await tester.startGesture(const Offset(100, 28));
+      await gesture.moveTo(const Offset(215, 28));
+      await tester.pump(const Duration(milliseconds: 50));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      final horizStretch = controller.dispatched
+          .where((e) => e.nodeId == slHoriz && e.table == SliderTable.key && e.event == SliderTable.eventStretch)
+          .map((e) => decodeSliderValueBits(e.rawPayload![0])!)
+          .toList();
+      expect(horizStretch.length, greaterThanOrEqualTo(2));
+      expect(horizStretch.first, greaterThan(0.0));
+      expect(horizStretch.last, closeTo(0.0, 1e-4));
+
+      final horizCommit = controller.dispatched
+          .lastWhere((e) => e.nodeId == slHoriz && e.table == SliderTable.key && e.event == SliderTable.eventCommit);
+      expect(decodeSliderValueBits(horizCommit.rawPayload![0]), closeTo(100.0, 1e-4));
+
+      // Drag past left edge and cancel -> negative STRETCH then 0.0 on cancel, no COMMIT.
+      controller.dispatched.clear();
+      final cancelGesture = await tester.startGesture(const Offset(40, 28));
+      await cancelGesture.moveTo(const Offset(-15, 28));
+      await tester.pump(const Duration(milliseconds: 50));
+      await cancelGesture.cancel();
+      await tester.pumpAndSettle();
+
+      final cancelStretch = controller.dispatched
+          .where((e) => e.nodeId == slHoriz && e.table == SliderTable.key && e.event == SliderTable.eventStretch)
+          .map((e) => decodeSliderValueBits(e.rawPayload![0])!)
+          .toList();
+      expect(cancelStretch.any((v) => v < 0.0), isTrue);
+      expect(cancelStretch.last, closeTo(0.0, 1e-4));
+      expect(
+        controller.dispatched.any((e) => e.nodeId == slHoriz && e.event == SliderTable.eventCommit),
+        isFalse,
+      );
+
+      // Vertical fluid slider overscroll past top -> positive STRETCH.
+      controller.dispatched.clear();
+      final vertGesture = await tester.startGesture(const Offset(220, 90));
+      await vertGesture.moveTo(const Offset(220, -20));
+      await vertGesture.up();
+      await tester.pumpAndSettle();
+      final vertStretch = controller.dispatched
+          .where((e) => e.nodeId == slVert && e.table == SliderTable.key && e.event == SliderTable.eventStretch)
+          .map((e) => decodeSliderValueBits(e.rawPayload![0])!)
+          .toList();
+      expect(vertStretch.any((v) => v > 0.0), isTrue);
+      expect(vertStretch.last, closeTo(0.0, 1e-4));
+
+      // RTL fluid slider overscroll past left -> positive STRETCH toward max.
+      controller.dispatched.clear();
+      final rtlGesture = await tester.startGesture(const Offset(100, 82));
+      await rtlGesture.moveTo(const Offset(-20, 82));
+      await rtlGesture.up();
+      await tester.pumpAndSettle();
+      final rtlStretch = controller.dispatched
+          .where((e) => e.nodeId == slRtl && e.table == SliderTable.key && e.event == SliderTable.eventStretch)
+          .map((e) => decodeSliderValueBits(e.rawPayload![0])!)
+          .toList();
+      expect(rtlStretch.any((v) => v > 0.0), isTrue);
+      expect(rtlStretch.last, closeTo(0.0, 1e-4));
+    } finally {
+      semHandle.dispose();
+    }
+  });
 }

@@ -20,6 +20,7 @@ hyper = ["dep:nativeview-http-hyper", "dep:tokio"]
 wasip2 = ["dep:nativeview-http-wasip2"]
 
 [dependencies]
+nativeview-style = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-interop = { workspace = true, features = ["reactive"] }
 nativeview-reactive = { workspace = true }
@@ -49,7 +50,6 @@ nativeview-backend-web-runtime = { workspace = true, features = ["ssr"] }
 nativeview-engine = { workspace = true }
 nativeview-primitives = { workspace = true }
 nativeview-rpc = { workspace = true }
-nativeview-style = { workspace = true }
 nativeview-toggle-web = { workspace = true }
 nativeview-ui = { workspace = true, features = ["toggle"] }
 nativeview-web-html-web = { workspace = true }

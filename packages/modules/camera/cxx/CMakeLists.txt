@@ -45,7 +45,7 @@ if(PROJECT_IS_TOP_LEVEL)
   target_link_libraries(nv_camera_test PRIVATE nv_camera_cxx)
   add_test(NAME camera_test COMMAND nv_camera_test)
 
-  add_executable(nv_camera_client_test tests/client_test.cpp)
+  add_executable(nv_camera_client_test tests/client.cpp)
   if(MSVC)
     target_compile_options(nv_camera_client_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX /DNOMINMAX /DWIN32_LEAN_AND_MEAN)
   else()

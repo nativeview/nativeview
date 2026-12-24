@@ -10,7 +10,7 @@ use nativeview_markdown::{
     StreamingMarkdownHandle, StreamingMarkdownView,
 };
 use nativeview_mdx::{
-    highlight_lines_from_tokens, Block, CodeHighlighter, HighlightLine, HighlightTokenRef,
+    highlight_lines_from_tokens, Block, CodeHighlighter, HighlightTokenRef, HighlightedCode,
     MdxTokenKind,
 };
 use nativeview_store::NodeStore;
@@ -18,7 +18,7 @@ use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{Direction, Layout, TextContent, Typography};
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::text::{subtree_texts, TextScope};
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Skin, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{AnyView, Node, ReactiveSurface, Text};
 
 fn find_link_node(store: &NodeStore, href: &str) -> NodeId {
@@ -92,7 +92,7 @@ Works outside DocsShell.
 "#;
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
         let cbs = MarkdownCallbacks::new()
             .with_on_link({
                 let l = Rc::clone(&links_cb);
@@ -143,7 +143,7 @@ Works outside DocsShell.
     assert_eq!(copied_code.borrow().as_slice(), &["fn hello() -> u32 { 42 }"]);
     assert!(subtree_texts(surface.store(), NodeId::ROOT, TextScope::All)
         .join("\n")
-        .contains("✓ Copied"));
+        .contains("Copied to clipboard"));
 
     let link_node = find_link_node(surface.store(), "https://nativeview.org");
     press_node(&mut surface, link_node);
@@ -156,7 +156,7 @@ fn streaming_markdown_view_updates_tail_without_rebuilding_committed_prefix() {
     let handle_for_view = handle.clone();
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
         ThemeProvider::new().theme(theme).children(
             StreamingMarkdownView::new(handle_for_view.clone())
                 .test_id(Some("stream-article".to_owned()))
@@ -221,7 +221,7 @@ fn markdown_view_supports_rtl_dynamic_type_scaling_and_link_context_menu() {
     let src = "## Section One\n\nRead [Guide](https://nativeview.org/guide) or <https://nativeview.org/auto> with `inline_code`.\n\n> Quoted note\n";
 
     let mut base_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
         ThemeProvider::new()
             .theme(theme)
             .children(MarkdownView::new(src.to_owned()))
@@ -237,7 +237,7 @@ fn markdown_view_supports_rtl_dynamic_type_scaling_and_link_context_menu() {
     let ctx_events: Rc<RefCell<Vec<MarkdownLinkContext>>> = Rc::new(RefCell::new(Vec::new()));
     let ctx_cb = Rc::clone(&ctx_events);
     let mut rtl_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default)
+        let theme = ThemeConfig::new(Skin::Precision)
             .resolve(Appearance::LIGHT)
             .with_text_scale(1.5);
         let cbs = MarkdownCallbacks::new().with_on_link_context_menu({
@@ -269,7 +269,7 @@ fn markdown_view_supports_rtl_dynamic_type_scaling_and_link_context_menu() {
         Direction::Rtl
     );
 
-    let scaled_theme = ThemeConfig::new(AppBrand::Default)
+    let scaled_theme = ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::LIGHT)
         .with_text_scale(1.5);
     let scaled_heading_px = find_text_font_size(rtl_surface.store(), "Section One");
@@ -328,7 +328,7 @@ fn markdown_view_pluggable_code_highlighter_overrides_and_falls_back() {
             lang_tag: Option<&str>,
             code: &str,
             highlight_lines: &[usize],
-        ) -> Option<Vec<HighlightLine>> {
+        ) -> Option<HighlightedCode> {
             if lang_tag != Some("mydsl") {
                 return None;
             }
@@ -353,7 +353,7 @@ let fallback_var = 42;
 ```
 ";
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
         let callbacks = MarkdownCallbacks::new().with_code_highlighter(CustomDslHighlighter);
         ThemeProvider::new().theme(theme).children(
             MarkdownView::new(src.to_owned())
@@ -367,7 +367,7 @@ let fallback_var = 42;
         .commit_to(FrameId(1), &mut backend)
         .expect("commit MarkdownView with custom CodeHighlighter");
 
-    let expected_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let expected_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let macro_color = syntax_color(&expected_theme.syntax, MdxTokenKind::Macro);
     // Without `highlight-core` the built-in fallback renders the whole line as one plain run.
     let (fallback_text, fallback_color) = if cfg!(feature = "highlight-core") {
@@ -411,7 +411,7 @@ fn ambient_highlighter_cache_hits_and_evicts_at_cap() {
             lang_tag: Option<&str>,
             code: &str,
             highlight_lines: &[usize],
-        ) -> Option<Vec<HighlightLine>> {
+        ) -> Option<HighlightedCode> {
             self.0.fetch_add(1, Ordering::Relaxed);
             if lang_tag != Some("rust") {
                 return None;

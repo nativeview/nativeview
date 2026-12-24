@@ -327,7 +327,12 @@ void test_typography_parity() {
   std::memcpy(&sz_bits, &sz, sizeof sz_bits);
   std::memcpy(&ls_bits, &ls, sizeof ls_bits);
   std::memcpy(&lh_bits, &lh, sizeof lh_bits);
+  const auto fam_bytes = nv::host::encode_text_res("NonexistentNvFont, Menlo, monospace");
+  CHECK(fam_bytes.has_value());
+  constexpr uint32_t kFontFamilyRes = 9001u;
+  tb.define_resource(kFontFamilyRes, nv::host::kTextResKind, *fam_bytes);
   const uint32_t mask =
+      set_field(trow, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, kFontFamilyRes) |
       set_field(trow, NV_TABLE_TYPOGRAPHY_FONT_SIZE, sz_bits) |
       set_field(trow, NV_TABLE_TYPOGRAPHY_FONT_WEIGHT, 700u) |
       set_field(trow, NV_TABLE_TYPOGRAPHY_LETTER_SPACING, ls_bits) |
@@ -337,7 +342,6 @@ void test_typography_parity() {
                 NV_TEXT_DECORATION_UNDERLINE | NV_TEXT_DECORATION_LINE_THROUGH | NV_TEXT_DECORATION_OVERLINE);
   trow[0] |= uint32_t{1} << NV_TABLE_TYPOGRAPHY_FONT_FAMILY.explicit_bit;
   tb.patch(slot(NV_TABLE_TYPOGRAPHY_KEY), 2u, mask | 1u, trow);
-  tb.set_string(slot(NV_TABLE_TYPOGRAPHY_KEY), 2u, NV_TABLE_TYPOGRAPHY_FONT_FAMILY.word, "NonexistentNvFont, Menlo, monospace");
 
   std::array<uint32_t, NV_TABLE_TYPOGRAPHY_WORDS> preRow{};
   std::copy(std::begin(NV_TABLE_TYPOGRAPHY_DEFAULTS), std::end(NV_TABLE_TYPOGRAPHY_DEFAULTS), preRow.begin());
@@ -359,11 +363,20 @@ void test_typography_parity() {
   CHECK(ps != nil && near(ps.minimumLineHeight, 36.0));
   CHECK([attrs[NSUnderlineStyleAttributeName] integerValue] != 0);
   CHECK([attrs[NSStrikethroughStyleAttributeName] integerValue] != 0);
-  // Overline paints a crisp, pixel-aligned 1 pt line over the label's top point at every backing
-  // scale: every device row of that point is inked, independent of the main screen's scale.
+  // The overline is one crisp 1 pt rule on the font's ascent line: `scale` fully inked, opaque
+  // device rows with clear rows around them, and nothing at the top of the taller 36 pt line box.
   for (const NSInteger scale : {NSInteger{1}, NSInteger{2}, NSInteger{3}}) {
     NSBitmapImageRep *lblRep = render_view(lbl, scale);
-    for (NSInteger row = 0; row < scale; ++row) CHECK(inked_pixels(lblRep, scale, row, 4, 60) > 10 * scale);
+    const int full = static_cast<int>(56 * scale);  // columns 4..60 pt, inside the text
+    NSInteger top = 0;
+    while (top < lblRep.pixelsHigh && inked_pixels(lblRep, scale, top, 4, 60) == 0) ++top;
+    CHECK(top >= 4 * scale && top < 18 * scale);
+    for (NSInteger row = top; row < top + scale; ++row) {
+      CHECK(inked_pixels(lblRep, scale, row, 4, 60) == full);
+      CHECK([lblRep colorAtX:30 * scale y:row].alphaComponent > 0.95);
+    }
+    CHECK([lblRep colorAtX:30 * scale y:top - 1].alphaComponent < 0.02);
+    CHECK(inked_pixels(lblRep, scale, top + scale, 4, 60) < full);
   }
 
   // `white_space: pre` must NOT force single-line mode or 1-line cap!

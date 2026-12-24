@@ -126,7 +126,7 @@ fn ssr_marker_style_inherits_position_color_and_template_through_custom_properti
         tx.edit::<Typography>(list)
             .list_style_type(ListStyleType::UpperRoman)
             .list_style_position(ListStylePosition::Inside)
-            .list_marker("Part {n} — ")
+            .list_marker(Some(&nativeview_store::TextRes::from("Part {n} — ")))
             .marker_color(Some(nativeview_store::Rgba(0xff00_00ff)));
         // A nested override on one marker: only the type changes, the template stays.
         tx.edit::<Typography>(markers[1]).list_style_type(ListStyleType::LowerAlpha);
@@ -140,17 +140,18 @@ fn ssr_marker_style_inherits_position_color_and_template_through_custom_properti
 #[cfg(feature = "ssr")]
 #[test]
 fn ssr_patch_css_switches_marker_type_and_position_responsively() {
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::{Responsive, ResponsiveRules};
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
     let (doc, _, _) = list_doc(|tx, list, _| {
         tx.edit::<Typography>(list).list_style_type(ListStyleType::Disc);
-        let rules = ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(768),
-            patch: RowPatch::new()
+        let rules = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(768)),
+            RowPatch::new()
                 .list_style_type(ListStyleType::Decimal)
                 .list_style_position(ListStylePosition::Inside),
-        }]);
-        tx.edit::<Responsive>(list).rules(Some(&rules));
+        )]);
+        tx.edit::<Responsive>(list).style_rules(Some(&rules));
     });
     assert!(doc.contains("--nv-mkc:counter(nv-li,decimal) \". \";"), "{doc}");
     assert!(doc.contains("--nv-mkp:static;"), "{doc}");

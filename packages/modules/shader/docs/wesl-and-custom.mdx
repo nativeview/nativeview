@@ -6,6 +6,14 @@ order: 2
 
 # WESL & Custom Shaders
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming custom shaders from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps render compiled `nv.shader` targets (MSL, AGSL/SkSL, GLSL ES 3.00, HLSL, SPIR-V, WGSL) from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or shader module leaves—see [Quickstart](/modules/shader#quickstart). Switch the language selector to **Rust** to inspect the `shader!`, `include_shader!`, and `ShaderSource` Rust snippets below.
+</Callout>
+
+</LangOnly>
+
 When the 5 built-in presets are not enough, write a single portable WESL or WGSL fragment shader and lower it to all 6 backend targets: `SkSL` (Skia / Android AGSL), `GLSL ES 3.00` (WebGL2 / GTK / Qt), `WGSL` (WebGPU), `MSL` (Apple Metal), `HLSL` (Windows Direct3D / Direct2D), and aligned binary `SPIR-V`.
 
 ## Portable Fragment Shader Contract
@@ -35,6 +43,8 @@ Declare any of these optional built-in fields in your uniform struct and hosts b
 ## Compile-Time Macros (`nativeview-shader-macros`)
 
 For production apps, compile shaders at build time with `shader!` (inline) or `include_shader!` (multi-file WESL with automatic Cargo rebuild tracking). There is zero runtime shader parsing or linking cost, and the macro generates a typed `<Name>Builder` from your uniform struct.
+
+<LangOnly lang="rust">
 
 <Tabs>
   <Tab label="Inline shader!">
@@ -100,6 +110,8 @@ let view = PrismShader::view()
   </Tab>
 </Tabs>
 
+</LangOnly>
+
 Each generated struct exposes:
 - Static target constants: `SKSL`, `GLSL_ES300`, `WGSL`, `MSL`, `HLSL` (`Option<&'static str>`), `SPIRV` (`Option<&'static [u32]>`), `ENTRY_POINT`, and `STD140_SIZE_BYTES`.
 - `source() -> ShaderSource` and `view() -> <Name>Builder` (converting camelCase uniforms like `uColorA` to `u_color_a([f32; 4])` plus `u_color_a_color(ColorRgba)` for `vec4<f32>` fields).
@@ -107,7 +119,9 @@ Each generated struct exposes:
 
 ## Runtime / Build-Time Compiler (`nativeview-shader-compiler`)
 
-If your app compiles user-edited shaders at runtime (including on `wasm32`) or in a `build.rs` script, call `nativeview-shader-compiler` directly:
+If your app compiles user-edited shaders at runtime (including on `wasm32`) or in a `build.rs` script, call `nativeview-shader-compiler` directly.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_shader_compiler::{CompileOptions, TargetMask, compile_wgsl};
@@ -130,11 +144,15 @@ assert!(compiled.reflection.uses_resolution);
 assert!(compiled.reflection.uses_time);
 ```
 
+</LangOnly>
+
 For multi-module WESL in memory (also `wasm32`-clean), use `compile_wesl_virtual(entry, &modules, &opts)`. For filesystem WESL with transitive dependency paths (non-`wasm32` only), use `compile_wesl_file(entry_path, root_dir, &opts)`.
 
 ## Manual `ShaderSource` Bundles
 
-You can also attach hand-written or externally compiled target sources directly to `ShaderSource` and resolve them through `PortableShader`:
+You can also attach hand-written or externally compiled target sources directly to `ShaderSource` and resolve them through `PortableShader`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_shader::{
@@ -180,3 +198,5 @@ fn main() {
     assert!(PortableShader::resolve_source(row.preset(), src_view, ShaderLanguage::Msl).is_none());
 }
 ```
+
+</LangOnly>

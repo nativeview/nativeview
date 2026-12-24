@@ -253,6 +253,7 @@ pub struct Scroll {
     pub bounce: bool,
     /// Enables synchronous pre-paint `maintainVisibleContentPosition` anchor preservation.
     #[effect(composite)]
+    #[witness(crate::usage::MAINTAIN_SCROLL)]
     pub maintain_visible_content_position: bool,
     /// Minimum child index eligible for `maintainVisibleContentPosition` anchoring.
     #[effect(composite)]
@@ -300,6 +301,11 @@ pub struct Scroll {
     /// applies `(requested_scroll_x, requested_scroll_y)` exactly once, including repeat jumps).
     #[effect(composite)]
     pub requested_scroll_seq: u32,
+    /// The request with this sequence number is kept while the content is too small for it: the
+    /// container follows the content as it grows until the offset is reached, the user scrolls, or
+    /// another request is made (`0` = none).
+    #[effect(composite)]
+    pub requested_scroll_held_seq: u32,
     /// Scroll container fading-edge length in logical pixels (`0.0` = disabled, RN `fadingEdgeLength`).
     #[effect(paint)]
     pub fading_edge_length: f32,
@@ -423,4 +429,4 @@ pub fn fading_edge_mask_stops(
     Some(([0.0, s, 1.0 - e, 1.0], [start_alpha, 1.0, 1.0, end_alpha]))
 }
 
-const _: () = assert!(Scroll::DESC.defaults.len() == 15);
+const _: () = assert!(Scroll::DESC.defaults.len() == 16);

@@ -30,6 +30,7 @@ if(NOT TARGET nv_backend_windows)
       HostWindowMessages.cpp
       HostWindowPointer.cpp
       D2DRenderer.cpp
+      D2DBlendMask.cpp
       D2DShadow.cpp
       D2DPaintCache.cpp
       OffscreenCapture.cpp

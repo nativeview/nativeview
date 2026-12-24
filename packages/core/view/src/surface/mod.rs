@@ -6,8 +6,11 @@ use core::cell::Cell;
 use core::ptr::NonNull;
 use core::task::Waker;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
+
+use rustc_hash::FxHashSet;
 
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend, WakeBridge, WakeCallback};
@@ -37,7 +40,9 @@ use smallvec::SmallVec;
 
 #[cfg(any(test, feature = "probe"))]
 use crate::context::RenderProbe;
-use crate::context::{ChildTarget, MountCx, NodeRectRegistry, PayloadCarrier, PostMountEntry};
+use crate::context::{
+    ChildTarget, MountCx, NodeRectRegistry, PayloadCarrier, PendingExtension, PostMountEntry,
+};
 #[cfg(feature = "devtools")]
 use crate::devtools::ComponentTrace;
 use crate::events::EventRegistry;
@@ -101,6 +106,9 @@ pub struct ReactiveSurface {
     node_scopes: NodeSlotTable<ScopeId>,
     post_mount: Vec<PostMountEntry>,
     node_rects: NodeRectRegistry,
+    pub(super) pending_extensions: Vec<PendingExtension>,
+    applied_extension_keys: FxHashSet<&'static str>,
+    pub(super) mounted_split_chunks: BTreeSet<&'static str>,
     #[cfg(feature = "hot-reload")]
     hot_patches: HotPatchIndex,
     #[cfg(feature = "hot-reload")]
@@ -146,6 +154,12 @@ impl ReactiveSurface {
         // without requiring a prior `poll_work()` call.
         runtime.set_external_dirty(true);
 
+        let events = EventRegistry::new();
+        {
+            let _enter = runtime.enter();
+            nativeview_reactive::provide_context_in_scope(ScopeId::ROOT, events.frame_jobs.clone());
+        }
+
         let ptr_for_eow = Rc::clone(&active_cx_ptr);
         runtime.set_end_of_wave_hook(Some(Rc::new(RefCell::new(move || {
             if let Some(mut ptr) = ptr_for_eow.get() {
@@ -165,11 +179,14 @@ impl ReactiveSurface {
             memory_pressure_bridge,
             memory_pressure_bus,
             regions: ChildGroupTree::new(),
-            events: EventRegistry::new(),
+            events,
             style_overrides: NodeSlotTable::new(),
             node_scopes: NodeSlotTable::new(),
             post_mount: Vec::new(),
             node_rects: NodeRectRegistry::default(),
+            pending_extensions: Vec::new(),
+            applied_extension_keys: FxHashSet::default(),
+            mounted_split_chunks: BTreeSet::new(),
             #[cfg(feature = "hot-reload")]
             hot_patches: HotPatchIndex::new(),
             #[cfg(feature = "hot-reload")]
@@ -223,6 +240,7 @@ impl ReactiveSurface {
             surface.shared_bridge.clear_for_drop();
             surface.root_factory = None;
             surface.post_mount.clear();
+            surface.pending_extensions.clear();
             dispose_scope(ScopeId::ROOT);
         }
         *core::mem::replace(&mut surface.store, Box::new(NodeStore::new()))
@@ -302,6 +320,7 @@ impl ReactiveSurface {
             || !self.post_mount.is_empty()
             || self.has_pending_hot_patches()
             || self.memory_pressure_bridge.has_pending()
+            || self.has_ready_frame_jobs()
             || self.runtime.has_dirty_work()
     }
 
@@ -384,6 +403,7 @@ impl ReactiveSurface {
             || self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
             || self.has_pending_hot_patches()
+            || self.has_ready_frame_jobs()
             || drained_pressure;
         self.runtime.set_external_dirty(external);
         self.runtime.poll_work(waker)
@@ -394,6 +414,12 @@ impl ReactiveSurface {
     #[inline]
     pub fn wait_for_work(&self) -> WaitForWork {
         self.runtime.wait_for_work()
+    }
+
+    #[inline]
+    fn has_ready_frame_jobs(&self) -> bool {
+        let _enter = self.runtime.enter();
+        self.events.frame_jobs.has_ready()
     }
 
     #[inline]
@@ -412,6 +438,7 @@ impl ReactiveSurface {
     /// connected `on_post_mount` hooks inside a single `NodeStore` `Transaction`.
     pub fn reconcile(&mut self, _frame_id: FrameId) -> &ChangeSet {
         let _enter = self.runtime.enter();
+        self.events.frame_jobs.begin();
         self.runtime.flush_drain_hooks();
         let _ = self.shared_bridge.sync_dirty();
         if let Some(level) = self.memory_pressure_bridge.take_pending() {
@@ -427,6 +454,9 @@ impl ReactiveSurface {
             node_scopes: &mut self.node_scopes,
             post_mount: &mut self.post_mount,
             node_rects: &mut self.node_rects,
+            pending_extensions: &mut self.pending_extensions,
+            applied_extension_keys: &mut self.applied_extension_keys,
+            mounted_split_chunks: &mut self.mounted_split_chunks,
             #[cfg(feature = "hot-reload")]
             hot_patches: &mut self.hot_patches,
             #[cfg(feature = "devtools")]
@@ -486,6 +516,17 @@ impl ReactiveSurface {
                 .apply_all(mount_cx.hot_patches, &mut mount_cx.tx);
         }
 
+        // The effects above settled what changed; spend the rest of the frame's budget on queued
+        // `FrameJob`s, settling each step before the next.
+        let jobs = mount_cx.events.frame_jobs.clone();
+        let (runtime, active_cx_ptr) = (&self.runtime, &self.active_cx_ptr);
+        jobs.run(&mut mount_cx, &mut |cx| {
+            if runtime.has_dirty_work() {
+                let _ = flush_mount_cx(active_cx_ptr, cx);
+            }
+        });
+        mount_cx.commit_dirty_parents();
+
         // Drain post-mount hooks and flush any cascading signal/parent updates up to `MAX_FLUSH_PASSES`.
         let mut pass = 0usize;
         while pass < MAX_FLUSH_PASSES {
@@ -516,6 +557,7 @@ impl ReactiveSurface {
         mount_cx.tx.commit_into(&mut self.last_changes);
         let remaining_external = self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
+            || self.has_ready_frame_jobs()
             || self.has_pending_hot_patches();
         self.runtime.set_external_dirty(remaining_external);
         &self.last_changes
@@ -535,6 +577,7 @@ impl ReactiveSurface {
         backend: &mut B,
     ) -> Result<BackendApplyStats, BackendError> {
         let _ = self.reconcile(frame_id);
+        self.flush_pending_extensions(backend);
         let stats = backend.commit(&self.store, &self.last_changes)?;
         if !self.ever_polled_work && !self.warned_unpolled_work {
             self.check_unpolled_work_warning();
@@ -566,6 +609,7 @@ impl Drop for ReactiveSurface {
         self.shared_bridge.clear_for_drop();
         self.root_factory = None;
         self.post_mount.clear();
+        self.pending_extensions.clear();
         let tx = self.store.tx();
         let mut mount_cx = MountCx {
             tx,
@@ -575,6 +619,9 @@ impl Drop for ReactiveSurface {
             node_scopes: &mut self.node_scopes,
             post_mount: &mut self.post_mount,
             node_rects: &mut self.node_rects,
+            pending_extensions: &mut self.pending_extensions,
+            applied_extension_keys: &mut self.applied_extension_keys,
+            mounted_split_chunks: &mut self.mounted_split_chunks,
             #[cfg(feature = "hot-reload")]
             hot_patches: &mut self.hot_patches,
             #[cfg(feature = "devtools")]

@@ -1,12 +1,11 @@
-//! Renderer-neutral geometry, hit-testing, horizontal scroll, and caret/IME rect helpers for
-//! `nv.text_input` over [`nativeview_layout::TextMeasurer`].
+//! The text box of an `nv.text_input` field inside border and padding, and the values and styles
+//! its text is drawn with. Where the letters stand in it, [`super::field::FieldText`] knows.
 
-use nativeview_engine::editing::{clamp_grapheme_boundary, grapheme_boundaries, grapheme_count};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{TextMeasurer, TextStyle};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    resolve_inherited_font, Layout, OverflowWrap, TextContent, Typography, Visual, WhiteSpace,
+    resolve_inherited_font, Layout, TextContent, Typography, Visual, WhiteSpace,
 };
 
 use crate::{effective_multiline, is_password_input, InputKind, TextInput};
@@ -26,19 +25,6 @@ pub fn single_line_text_style(font_size: f32, font_weight: u16) -> TextStyle<&'s
         font_size,
         font_weight,
         white_space: WhiteSpace::NoWrap,
-        ..TextStyle::default()
-    }
-}
-
-/// Constructs a wrapping multiline [`TextStyle`] (`WhiteSpace::PreWrap`, `OverflowWrap::BreakWord`)
-/// matching multiline text-input paint layout.
-#[inline]
-pub fn multiline_text_style(font_size: f32, font_weight: u16) -> TextStyle<&'static str> {
-    TextStyle {
-        font_size,
-        font_weight,
-        white_space: WhiteSpace::PreWrap,
-        overflow_wrap: OverflowWrap::BreakWord,
         ..TextStyle::default()
     }
 }
@@ -129,7 +115,7 @@ pub fn resolved_font_family(store: &NodeStore, id: NodeId) -> &str {
         if let Some(typo) = store.try_row::<Typography>(nid)
             && typo.is_font_family_explicit()
         {
-            let fam = typo.font_family().trim();
+            let fam = store.text_res(typo.font_family()).trim();
             if !fam.is_empty() {
                 return fam;
             }
@@ -147,22 +133,6 @@ pub fn sanitize_scale(scale: f32) -> f32 {
     } else {
         1.0
     }
-}
-
-/// Measures the horizontal caret advance (in logical pixels) at UTF-8 `byte_index` within `text`.
-pub fn measure_caret_advance(
-    measurer: &dyn TextMeasurer,
-    text: &str,
-    byte_index: usize,
-    font_size: f32,
-    font_weight: u16,
-) -> f32 {
-    if text.is_empty() {
-        return 0.0;
-    }
-    let idx = clamp_grapheme_boundary(text, byte_index);
-    let style = single_line_text_style(font_size, font_weight);
-    measurer.caret_rect(text, &style, None, idx).x
 }
 
 /// Computes the padded, vertically centered inner text box for `id` inside its outer `rect`.
@@ -305,241 +275,6 @@ pub fn compute_text_input_inner_rect_for_measurer(
         y: (y0 + f32::from(inner_y_off)) * ch,
         width: f32::from(inner_w) * cw,
         height: f32::from(inner_h) * ch,
-    }
-}
-
-/// Hit-tests `(local_x, local_y)` inside a multiline wrapping text box (accounting for vertical
-/// caret scroll) to the nearest UAX #29 UTF-8 byte boundary.
-#[allow(clippy::too_many_arguments)]
-pub fn cursor_byte_index_at_multiline_point(
-    measurer: &dyn TextMeasurer,
-    committed: &str,
-    caret_byte: usize,
-    font_size: f32,
-    font_weight: u16,
-    inner_width: f32,
-    inner_height: f32,
-    local_x: f32,
-    local_y: f32,
-) -> usize {
-    if committed.is_empty() || !local_x.is_finite() || !local_y.is_finite() {
-        return 0;
-    }
-    let style = multiline_text_style(font_size, font_weight);
-    let max_w = Some(inner_width.max(1.0));
-    let caret_r = measurer.caret_rect(
-        committed,
-        &style,
-        max_w,
-        clamp_grapheme_boundary(committed, caret_byte),
-    );
-    let line_h = caret_r.height.max(1.0);
-    let visible_h = inner_height.max(line_h);
-    let caret_bottom = caret_r.y + line_h;
-    let scroll_y = if caret_bottom > visible_h {
-        caret_bottom - visible_h
-    } else {
-        0.0
-    };
-    let raw = measurer
-        .hit_test_offset(
-            committed,
-            &style,
-            max_w,
-            local_x.max(0.0),
-            (local_y + scroll_y).max(0.0),
-        )
-        .byte_offset;
-    clamp_grapheme_boundary(committed, raw)
-}
-
-/// Hit-tests `local_x` (in scrolled text coordinates) to the nearest UAX #29 UTF-8 byte boundary.
-pub fn cursor_byte_index_at_local_x(
-    measurer: &dyn TextMeasurer,
-    committed: &str,
-    font_size: f32,
-    font_weight: u16,
-    is_secure: bool,
-    local_x: f32,
-) -> usize {
-    if committed.is_empty() || !local_x.is_finite() {
-        return 0;
-    }
-    let style = single_line_text_style(font_size, font_weight);
-    if is_secure {
-        let boundaries = grapheme_boundaries(committed);
-        let bullet_count = boundaries.len().saturating_sub(1);
-        if bullet_count == 0 {
-            return 0;
-        }
-        let bullets = "•".repeat(bullet_count);
-        let bullet_byte = measurer
-            .hit_test_offset(&bullets, &style, None, local_x, 0.0)
-            .byte_offset;
-        let slot = bullets[..bullet_byte].chars().count().min(bullet_count);
-        return boundaries[slot];
-    }
-    let raw = measurer
-        .hit_test_offset(committed, &style, None, local_x, 0.0)
-        .byte_offset;
-    clamp_grapheme_boundary(committed, raw)
-}
-
-/// Computes the horizontal scroll offset required to keep the caret visible inside `inner_width`.
-pub fn compute_text_input_scroll_x(
-    measurer: &dyn TextMeasurer,
-    committed: &str,
-    caret_byte: usize,
-    font_size: f32,
-    font_weight: u16,
-    is_secure: bool,
-    inner_width: f32,
-) -> f32 {
-    let caret_byte = clamp_grapheme_boundary(committed, caret_byte);
-    let caret_advance = if is_secure {
-        let bullets = "•".repeat(grapheme_count(committed));
-        let before_bullets = "•".repeat(grapheme_count(&committed[..caret_byte]));
-        measure_caret_advance(
-            measurer,
-            &bullets,
-            before_bullets.len(),
-            font_size,
-            font_weight,
-        )
-    } else {
-        measure_caret_advance(measurer, committed, caret_byte, font_size, font_weight)
-    };
-    let usable = if let Some((cw, _)) = measurer.cell_grid_size()
-        && cw.is_finite()
-        && cw > 0.0
-    {
-        let visible_cols = (inner_width / cw).round().max(1.0);
-        (visible_cols - 1.0).max(0.0) * cw
-    } else {
-        (inner_width - CARET_WIDTH - 2.0).max(1.0)
-    };
-    if caret_advance > usable {
-        caret_advance - usable
-    } else {
-        0.0
-    }
-}
-
-/// Computes the unsnapped logical caret or IME preedit rectangle and returns `(rect, has_preedit)`.
-#[allow(clippy::too_many_arguments)]
-pub fn compute_caret_raw_rect(
-    measurer: &dyn TextMeasurer,
-    committed: &str,
-    caret_byte: usize,
-    preedit: Option<&str>,
-    font_size: f32,
-    font_weight: u16,
-    is_secure: bool,
-    text_rect: LayoutRect,
-    scroll_x: f32,
-) -> (LayoutRect, bool) {
-    let preedit = preedit.filter(|p| !p.is_empty());
-    let has_preedit = preedit.is_some();
-    let (caret_x, width) = if is_secure {
-        let bullets = "•".repeat(grapheme_count(committed));
-        let before = "•".repeat(grapheme_count(&committed[..caret_byte]));
-        (
-            measure_caret_advance(measurer, &bullets, before.len(), font_size, font_weight),
-            CARET_WIDTH,
-        )
-    } else if let Some(pre) = preedit {
-        let mut combined = String::with_capacity(committed.len() + pre.len());
-        combined.push_str(&committed[..caret_byte]);
-        combined.push_str(pre);
-        combined.push_str(&committed[caret_byte..]);
-        let start_x =
-            measure_caret_advance(measurer, &combined, caret_byte, font_size, font_weight);
-        let end_x = measure_caret_advance(
-            measurer,
-            &combined,
-            caret_byte + pre.len(),
-            font_size,
-            font_weight,
-        );
-        (start_x.min(end_x), (end_x - start_x).abs().max(CARET_WIDTH))
-    } else {
-        (
-            measure_caret_advance(measurer, committed, caret_byte, font_size, font_weight),
-            CARET_WIDTH,
-        )
-    };
-    if !text_rect.x.is_finite()
-        || !text_rect.y.is_finite()
-        || !text_rect.width.is_finite()
-        || !text_rect.height.is_finite()
-        || !caret_x.is_finite()
-        || !scroll_x.is_finite()
-        || !font_size.is_finite()
-    {
-        return (LayoutRect::default(), has_preedit);
-    }
-    let min_x = text_rect.x;
-    let max_x = text_rect.x + text_rect.width.max(0.0);
-    let raw_x = (text_rect.x + caret_x - scroll_x).max(min_x).min(max_x);
-    let raw_h = (font_size.max(0.0) * 1.35).min(text_rect.height.max(0.0));
-    (
-        LayoutRect {
-            x: raw_x,
-            y: text_rect.y,
-            width,
-            height: raw_h,
-        },
-        has_preedit,
-    )
-}
-
-/// Computes the device-pixel-snapped caret (or unsnapped IME preedit) rectangle in viewport coordinates.
-#[allow(clippy::too_many_arguments)]
-pub fn compute_ime_cursor_rect(
-    measurer: &dyn TextMeasurer,
-    committed: &str,
-    caret_byte: usize,
-    preedit: Option<&str>,
-    font_size: f32,
-    font_weight: u16,
-    is_secure: bool,
-    text_rect: LayoutRect,
-    scale_factor: f32,
-) -> LayoutRect {
-    if !text_rect.x.is_finite()
-        || !text_rect.y.is_finite()
-        || !text_rect.width.is_finite()
-        || !text_rect.height.is_finite()
-        || !font_size.is_finite()
-    {
-        return LayoutRect::default();
-    }
-    let scale = sanitize_scale(scale_factor);
-    let caret_byte = clamp_grapheme_boundary(committed, caret_byte);
-    let scroll_x = compute_text_input_scroll_x(
-        measurer,
-        committed,
-        caret_byte,
-        font_size,
-        font_weight,
-        is_secure,
-        text_rect.width,
-    );
-    let (raw, has_preedit) = compute_caret_raw_rect(
-        measurer,
-        committed,
-        caret_byte,
-        preedit,
-        font_size,
-        font_weight,
-        is_secure,
-        text_rect,
-        scroll_x,
-    );
-    if has_preedit {
-        raw
-    } else {
-        snap_caret_rect(raw, text_rect, scale)
     }
 }
 

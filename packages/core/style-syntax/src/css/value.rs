@@ -136,6 +136,8 @@ pub(crate) fn parse_css_length(raw: &str) -> Option<CssLength> {
         "lvh" => LengthUnit::Lvh,
         "dvw" => LengthUnit::Dvw,
         "dvh" => LengthUnit::Dvh,
+        "vmin" => LengthUnit::Vmin,
+        "vmax" => LengthUnit::Vmax,
         "cqw" => LengthUnit::Cqw,
         "cqh" => LengthUnit::Cqh,
         "cqi" => LengthUnit::Cqi,

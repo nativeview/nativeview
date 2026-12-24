@@ -158,11 +158,13 @@ pub trait EditHandler: Send + Sync + 'static {
         event: EditImeEvent<'_>,
     ) -> EditOutcome;
 
-    /// Handles a keyboard input event for the focused `node`.
+    /// Handles a keyboard input event for the focused `node`, which stands at `visual_rect`: moving
+    /// by lines depends on where its text wraps.
     fn handle_key(
         &self,
         ctx: &mut EditCtx<'_>,
         node: NodeId,
+        visual_rect: LayoutRect,
         key: EditKeyInput<'_>,
         clipboard: &mut dyn TextExchange,
     ) -> EditKeyOutcome;

@@ -25,9 +25,32 @@ use nativeview_backend_tui::{
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_slider::policy::{slider_default_length, slider_fill_color};
-use nativeview_slider::{slider_fraction, Slider};
+use nativeview_slider::{
+    Slider, SliderStyle, quantize_slider_ticks, slider_fill_span, slider_fraction,
+    slider_neutral_fraction, slider_tick_fraction,
+};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{has_visual_children, Interaction};
+
+#[inline]
+fn cell_off(frac: f32, span: u16, invert: bool) -> u16 {
+    let clamped = if frac.is_finite() { frac.clamp(0.0, 1.0) } else { 0.0 };
+    let raw = (f32::from(span) * clamped).round() as u16;
+    let bounded = raw.min(span);
+    if invert { span.saturating_sub(bounded) } else { bounded }
+}
+
+#[inline]
+fn is_tick_cell(off: u16, span: u16, tick_count: u16, invert: bool) -> bool {
+    if tick_count < 2 || span == 0 {
+        return false;
+    }
+    let logical_off = if invert { span.saturating_sub(off) } else { off };
+    let f = f32::from(logical_off) / f32::from(span);
+    let intervals = f32::from(tick_count - 1);
+    let idx = (f * intervals).round().clamp(0.0, intervals) as u16;
+    cell_off(slider_tick_fraction(idx, tick_count), span, invert) == off
+}
 
 /// Converts a node-local cell coordinate `(local_col, local_row)` inside a `width × height`
 /// slider track into a normalized `0.0..=1.0` fraction matching the painted thumb geometry.
@@ -163,9 +186,23 @@ impl TuiTableSystem for SliderTuiSystem {
         let active = painter.is_active();
         let hovered = painter.is_hovered();
         let emphasized = (focused || active) && !disabled;
-        let frac = slider_fraction(row.value(), row.min(), row.max());
+        let qv = quantize_slider_ticks(
+            row.value(),
+            row.min(),
+            row.max(),
+            row.step(),
+            row.tick_count(),
+            row.snap_to_ticks(),
+        );
+        let frac = slider_fraction(qv, row.min(), row.max());
+        let is_fluid = row.style() == SliderStyle::Fluid;
+        let neutral_frac = slider_neutral_fraction(row.neutral_value(), row.min(), row.max());
+        let (fill_f0, fill_f1) = slider_fill_span(frac, neutral_frac);
+        let has_fill = (fill_f1 - fill_f0) > 1e-6;
+        let tick_count = row.tick_count();
         let vertical = row.vertical();
         let is_rtl = !vertical && painter.is_rtl(store, node);
+        let invert = vertical || is_rtl;
 
         let sample_y = inner.y.saturating_add(inner.height.saturating_sub(1) / 2);
         let cell_bg = painter.bg_rgba_at(inner.x, sample_y);
@@ -201,43 +238,67 @@ impl TuiTableSystem for SliderTuiSystem {
             CellAttrs::NONE
         };
 
-        if vertical {
-            let col_x = inner.x.saturating_add(inner.width.saturating_sub(1) / 2);
-            let span = inner.height.saturating_sub(1);
-            let thumb_off = (f32::from(span) * (1.0 - frac)).round() as u16;
-            let thumb_y = inner.y.saturating_add(thumb_off.min(span));
-
-            for dy in 0..inner.height {
-                let y = inner.y.saturating_add(dy);
-                if y == thumb_y {
-                    painter.put_char(col_x, y, thumb_glyph, thumb_fg, thumb_bg, thumb_attrs);
-                } else if y > thumb_y {
-                    painter.put_char(col_x, y, '┃', fill_fg, None, fill_attrs);
-                } else {
-                    painter.put_char(col_x, y, '│', track_fg, None, track_attrs);
-                }
-            }
+        let len = if vertical { inner.height } else { inner.width };
+        let span = len.saturating_sub(1);
+        let thumb_off = cell_off(frac, span, invert);
+        let neutral_off = neutral_frac.map(|nf| cell_off(nf, span, invert));
+        let fill_a = cell_off(fill_f0, span, invert);
+        let fill_b = cell_off(fill_f1, span, invert);
+        let (fill_lo, fill_hi) = if fill_a <= fill_b { (fill_a, fill_b) } else { (fill_b, fill_a) };
+        let fixed_coord = if vertical {
+            inner.x.saturating_add(inner.width.saturating_sub(1) / 2)
         } else {
-            let row_y = inner.y.saturating_add(inner.height.saturating_sub(1) / 2);
-            let span = inner.width.saturating_sub(1);
-            let thumb_off = (f32::from(span) * frac).round() as u16;
-            let thumb_x = if is_rtl {
-                inner.x.saturating_add(span.saturating_sub(thumb_off.min(span)))
-            } else {
-                inner.x.saturating_add(thumb_off.min(span))
-            };
+            inner.y.saturating_add(inner.height.saturating_sub(1) / 2)
+        };
 
-            for dx in 0..inner.width {
-                let x = inner.x.saturating_add(dx);
-                if x == thumb_x {
-                    painter.put_char(x, row_y, thumb_glyph, thumb_fg, thumb_bg, thumb_attrs);
-                } else {
-                    let is_filled = if is_rtl { x > thumb_x } else { x < thumb_x };
-                    if is_filled {
-                        painter.put_char(x, row_y, '━', fill_fg, None, fill_attrs);
+        for d in 0..len {
+            let (x, y) = if vertical {
+                (fixed_coord, inner.y.saturating_add(d))
+            } else {
+                (inner.x.saturating_add(d), fixed_coord)
+            };
+            let is_neutral = neutral_off == Some(d);
+            let is_tick = is_tick_cell(d, span, tick_count, invert);
+            let in_fill = has_fill && d >= fill_lo && d <= fill_hi;
+
+            if is_fluid {
+                if is_neutral {
+                    let fg = if in_fill && !disabled { contrasting_ink(accent) } else { fill_fg };
+                    let bg = if in_fill && !disabled { Some(accent) } else { None };
+                    painter.put_char(x, y, '◆', fg, bg, fill_attrs);
+                } else if in_fill {
+                    if is_tick && !disabled {
+                        painter.put_char(x, y, '▪', contrasting_ink(accent), Some(accent), fill_attrs);
                     } else {
-                        painter.put_char(x, row_y, '─', track_fg, None, track_attrs);
+                        let glyph = if disabled { '▓' } else { '█' };
+                        painter.put_char(x, y, glyph, fill_fg, None, fill_attrs);
                     }
+                } else if is_tick {
+                    painter.put_char(x, y, '▪', track_fg, None, track_attrs);
+                } else {
+                    let glyph = if emphasized || (hovered && !disabled) { '▒' } else { '░' };
+                    painter.put_char(x, y, glyph, track_fg, None, track_attrs);
+                }
+            } else if d == thumb_off {
+                painter.put_char(x, y, thumb_glyph, thumb_fg, thumb_bg, thumb_attrs);
+            } else if is_neutral {
+                painter.put_char(x, y, '◆', fill_fg, None, fill_attrs);
+            } else {
+                let is_filled = if neutral_frac.is_some() {
+                    in_fill
+                } else if invert {
+                    d > thumb_off
+                } else {
+                    d < thumb_off
+                };
+                if is_filled {
+                    let glyph = if vertical { '┃' } else { '━' };
+                    painter.put_char(x, y, glyph, fill_fg, None, fill_attrs);
+                } else if is_tick {
+                    painter.put_char(x, y, '┼', track_fg, None, track_attrs);
+                } else {
+                    let glyph = if vertical { '│' } else { '─' };
+                    painter.put_char(x, y, glyph, track_fg, None, track_attrs);
                 }
             }
         }
@@ -478,5 +539,86 @@ mod tests {
         };
         assert_eq!(probe(2), 0.0, "leftmost content cell must map to 0.0");
         assert_eq!(probe(7), 1.0, "rightmost content cell must map to 1.0");
+    }
+
+    #[test]
+    fn fluid_capsule_neutral_anchor_and_ticks_render_without_thumb() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (fluid_id, neutral_id, ticks_id);
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(16.0 * 8.0))
+                .height(Length::points(6.0 * 16.0));
+
+            fluid_id = tx.create();
+            tx.edit::<Layout>(fluid_id)
+                .width(Length::points(11.0 * 8.0))
+                .height(Length::points(16.0));
+            SliderValue {
+                value: 50.0,
+                min: 0.0,
+                max: 100.0,
+                style: SliderStyle::Fluid,
+                ..Default::default()
+            }
+            .write(&mut tx, fluid_id);
+
+            neutral_id = tx.create();
+            tx.edit::<Layout>(neutral_id)
+                .width(Length::points(11.0 * 8.0))
+                .height(Length::points(16.0));
+            SliderValue {
+                value: -50.0,
+                min: -100.0,
+                max: 100.0,
+                style: SliderStyle::Fluid,
+                neutral_value: Some(0.0),
+                ..Default::default()
+            }
+            .write(&mut tx, neutral_id);
+
+            ticks_id = tx.create();
+            tx.edit::<Layout>(ticks_id)
+                .width(Length::points(11.0 * 8.0))
+                .height(Length::points(16.0));
+            SliderValue {
+                value: 0.0,
+                min: 0.0,
+                max: 100.0,
+                style: SliderStyle::Fluid,
+                tick_count: 3,
+                snap_to_ticks: true,
+                ..Default::default()
+            }
+            .write(&mut tx, ticks_id);
+
+            tx.set_children(NodeId::ROOT, &[fluid_id, neutral_id, ticks_id]);
+            tx.commit_into(&mut changes);
+        }
+
+        let mut backend = TuiBackend::new(16, 6);
+        register_on(&mut backend);
+        backend.commit(&store, &changes).expect("commit");
+        let text = backend.snapshot_text();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines[0].starts_with("██████░░░░░"),
+            "fluid 50% capsule must be thumbless solid bar, got: {:?}",
+            lines[0]
+        );
+        assert!(!lines[0].contains('●') && !lines[0].contains('◉'));
+        assert!(
+            lines[1].contains('◆') && lines[1].contains('█') && lines[1].contains('░'),
+            "fluid neutral slider must render bidirectional fill and ◆ anchor, got: {:?}",
+            lines[1]
+        );
+        assert!(
+            lines[2].starts_with("▪░░░░▪░░░░▪"),
+            "fluid slider with 3 ticks at 0% must render tick markers, got: {:?}",
+            lines[2]
+        );
     }
 }

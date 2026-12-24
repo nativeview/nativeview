@@ -381,6 +381,36 @@ void test_dirty_resource_updates_its_clean_users() {
   w.set(3u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_RELATIONS, 9u);
   CHECK(h.submit());
   (void)h.sync();
+
+  // Regression: republishing a TextRes bound only on an inline child's paragraph run must
+  // invalidate the clean paragraph root view (`bind_core_extras` tracks paragraph run resources).
+  {
+    w.create(6u);
+    w.create(7u);
+    const std::array<uint32_t, 4u> with_para{3u, 4u, 5u, 6u};
+    const std::array<uint32_t, 1u> inline_kid{7u};
+    w.set_children(2u, with_para);
+    w.set_children(6u, inline_kid);
+    w.set_str(6u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "hello ");
+    w.set(7u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_INLINE);
+    w.set_str(7u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "world");
+    w.set_text_res(7u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, 77u, "Inter");
+    CHECK(h.submit());
+    (void)h.sync();
+    const int before6 = v[6].updates;
+    const auto updated_fam = encode_text_res("Menlo, monospace");
+    CHECK(updated_fam.has_value());
+    w.define_resource(77u, kTextResKind, *updated_fam);
+    CHECK(h.submit());
+    CHECK(h.sync() >= 1u);
+    CHECK(v[6].updates == before6 + 1);
+    // Clean up nodes 6 & 7 so the rest of this test sees the original children.
+    const std::array<uint32_t, 3u> orig_kids{3u, 4u, 5u};
+    w.set_children(2u, orig_kids);
+    w.remove(6u);
+    CHECK(h.submit());
+    (void)h.sync();
+  }
   w.define_resource(7u, kAriaRelationsKind, rel("panel-d"));
   CHECK(h.submit());
   before = updates();

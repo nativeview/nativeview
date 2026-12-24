@@ -6,11 +6,13 @@ order: 0
 
 # Media Fit (`nativeview-media-fit`)
 
-`nativeview-media-fit` provides the shared `ImageFit` and `ImageSampling` enums, the `Framing` of content inside a box (fit, `ObjectPosition`, `ViewBox` crop — CSS `object-fit`, `object-position`, `object-view-box`), and pure, stateless placement, downscaling, and resampling math used by `nativeview-image`, `nativeview-video`, `nativeview-camera`, and every native rendering host.
+`nativeview-media-fit` provides the shared `ImageFit` and `ImageSampling` enums, the `Framing` of content inside a box (fit, `ObjectPosition`, `ViewBox` crop — CSS `object-fit`, `object-position`, `object-view-box`), and stateless placement, downscaling, and resampling math across Rust, Swift, Kotlin, Dart, C++, and TypeScript, shared by `nativeview-image`, `nativeview-video`, `nativeview-camera`, and every native rendering host.
 
-Use the higher-level media crates (`nativeview-image`, `nativeview-video`, `nativeview-camera`) for standard UI elements. Depend on `nativeview-media-fit` directly when you build custom `Canvas` renderers, media crop editors, thumbnail decode caches, or host renderers that must match engine framing pixel-for-pixel.
+Use the higher-level media modules (`nativeview-image`, `nativeview-video`, `nativeview-camera`) for standard UI elements. Use `nativeview-media-fit` directly when you build custom `Canvas` renderers, media crop editors, thumbnail decode caches, or host renderers that must match engine framing pixel-for-pixel.
 
 ## Quickstart
+
+<LangOnly lang="rust">
 
 Add `nativeview-media-fit` to `Cargo.toml` (enable the optional `serde` feature if you serialize `ImageFit` or `ImageSampling`):
 
@@ -21,7 +23,11 @@ nativeview-media-fit = "0.1"
 # nativeview-media-fit = { version = "0.1", features = ["serde"] }
 ```
 
-Compute a `Cover` source crop, cap decoded texture dimensions, and resolve a resampling policy in plain Rust with zero OS or GPU setup:
+</LangOnly>
+
+Compute a `Cover` source crop, cap decoded texture dimensions, and resolve a resampling policy with zero OS or GPU setup:
+
+<LangTabs>
 
 ```rust
 use nativeview_media_fit::{
@@ -47,6 +53,23 @@ fn main() {
 }
 ```
 
+```swift file=../examples/swift/Sources/MediaFitSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
 ## Fit Modes (`ImageFit`)
 
 `ImageFit` matches CSS `object-fit` semantics and defaults to `ImageFit::Cover`. All variants implement `WordEnum` for direct `NodeStore` storage and can be parsed from trimmed, case-insensitive strings via `ImageFit::parse`.
@@ -58,6 +81,8 @@ fn main() {
 | `ImageFit::Fill` | No | `"fill"`, `"stretch"` | Stretches independently along X and Y to match the destination box exactly. |
 | `ImageFit::None` | No | `"none"`, `"center"` | Keeps natural pixel dimensions centered in the destination box; crops if larger than the box. |
 | `ImageFit::ScaleDown` | No | `"scale-down"`, `"scaledown"` | Acts like `Contain` when `img_w > dst_w \|\| img_h > dst_h`, and like `None` otherwise. |
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_media_fit::{compute_placement, ImageFit};
@@ -81,6 +106,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Framing: Position and View Box
 
 `compute_placement` takes anything that converts into a `Framing`: a bare `ImageFit`, or a `Framing` that also sets
@@ -89,6 +116,8 @@ fn main() {
 - **`view_box: ViewBox`** (CSS `object-view-box`): which part of the content is framed, as fractions of its natural size (`x`, `y`, `w`, `h`). The fit then scales that part instead of the whole image. `ViewBox::FULL` (`0 0 1 1`) frames everything. Build one from pixels with `ViewBox::from_px`, from CSS-style insets with `ViewBox::inset`, or pick a sprite-sheet cell with `ViewBox::grid_cell`.
 
 A view box may reach past the image (negative `x`, or `x + w > 1`); that area stays transparent, as in CSS. A view box whose `w` or `h` is not positive frames nothing (`compute_placement` returns `None`), and one with a non-finite component frames the whole image.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_media_fit::{compute_placement, Framing, ImageFit, ObjectPosition, ViewBox};
@@ -111,6 +140,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 `ImagePlacement` describes the result two ways, so every renderer can use the one it supports:
 
 - `src_*` → `dst_*`: the source sub-rectangle (in image pixels) and the visible destination rectangle (always inside the box). Canvas and GPU renderers sample `src_*` into `dst_*`.
@@ -123,6 +154,8 @@ Hosts that decode images to the displayed size should ask for `view_box.decode_t
 ### Downscaled Decode Caches Without Layout Shift
 
 When an image loader decodes a 4000x2000 photo into a smaller texture (for example, capped at 512px) to save memory, evaluating `ImageFit::None` or `ImageFit::ScaleDown` directly against the decoded size would shrink the rendered image. Use `compute_scaled_dimensions` to pick the decode target and `compute_placement_scaled` to compute layout against natural `(nat_w, nat_h)` while projecting `src_*` into decoded `(dec_w, dec_h)` texture coordinates:
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_media_fit::{compute_placement_scaled, compute_scaled_dimensions, ImageFit};
@@ -140,13 +173,17 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 <Callout kind="info" title="Never Upscales">
 `compute_scaled_dimensions` never enlarges an image smaller than `max_edge`, returns `(nat_w, nat_h)` when `max_edge == 0`, and clamps extreme aspect ratios to at least `1` pixel on the minor axis.
 </Callout>
 
 ### Whole-Image Hosts (`image_*`)
 
-Retained-mode hosts (such as `CALayer`, `ImageView` with an image matrix, or a GTK texture node) place a whole image and clip it. Draw it at `image_*` and clip to `dst_*`:
+Retained-mode hosts (such as `CALayer`, `ImageView` with an image matrix, or a GTK texture node) place a whole image and clip it. Draw it at `image_*` and clip to `dst_*`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_media_fit::{compute_placement, ImageFit};
@@ -159,6 +196,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ### Resolving GPU Resampling from a Transform Matrix
 
 `ImageSampling` captures author intent (`Auto`, `Nearest`, `Linear`, `High`) and parses CSS `image-rendering` tokens (`"auto"`, `"nearest"`/`"pixelated"`/`"crisp-edges"`, `"linear"`/`"smooth"`, `"high"`/`"high-quality"`). Combine `compute_matrix_sampling_flags` with `resolve_sampling_mode` to select a concrete `ResolvedSampling` filter (`Nearest`, `Linear`, `Trilinear`, or `Cubic`) from your local-to-device 4x4 matrix:
@@ -169,6 +208,8 @@ fn main() {
 | `Nearest` | `Nearest` | `Nearest` | `Nearest` |
 | `Linear` | `Linear` | `Linear` | `Linear` |
 | `High` | `Nearest` | `Trilinear` | `Cubic` |
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_media_fit::{
@@ -214,6 +255,8 @@ let placement = Memo::new(move || {
 });
 ```
 
+</LangOnly>
+
 ## Supported Platforms
 
 All Rust functions are pure and stateless and carry no `#[cfg]` target gates — they run identically on desktop, mobile, `wasm32`, and headless CI from any thread. Native host leaves mirror the same math using generated `ImageFit` and `ImageSampling` constants:
@@ -229,6 +272,8 @@ All Rust functions are pure and stateless and carry no `#[cfg]` target gates —
 Every mirror replays the same placement cases (`packages/modules/media-fit/tests/golden/framing.txt`, written by the Rust tests) in its own test suite, so a change to the math in one language fails the others until they match.
 
 ## Testing & Benchmarks
+
+<LangOnly lang="rust">
 
 Because `nativeview-media-fit` has no OS or GPU dependencies, test custom placement and framing logic directly in standard `cargo test` unit tests by asserting geometric invariants across all 5 fit modes:
 
@@ -259,6 +304,8 @@ fn main() {
     }
 }
 ```
+
+</LangOnly>
 
 - **Micro-benchmarks**: `packages/modules/media-fit/benches/bench.rs` benchmarks `compute_placement`, `compute_placement_scaled`, and `compute_matrix_sampling_flags` via Criterion (`cargo bench -p nativeview-media-fit`).
 - **Interactive showcase**: `packages/modules/media-fit/example/` renders a live viewport, source-crop mini-map, position (anchor) controls, decode caps, and sampling inspector across Skia desktop and Web.

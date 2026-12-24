@@ -32,6 +32,10 @@ swift_target = "NativeViewMediaPickerApple"
 java_package = "io.github.nativeview.mediapicker"
 host_module = "media_picker"
 tables = ["MediaPicker"]
+# iOS `capture_media` (`UIImagePickerController`) aborts without the usage descriptions. Android's
+# `ACTION_IMAGE_CAPTURE` needs no permission, and declaring `CAMERA` would make it throw
+# `SecurityException` until the user grants it, so the request stays Apple-only.
+permissions = { camera = ["apple"], microphone = ["apple"] }
 
 [package.metadata.nativeview.component]
 optional = true

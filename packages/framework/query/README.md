@@ -8,7 +8,7 @@
 
 Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-query) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/query)
+[Docs](https://nativeview.org/docs/modules/query) · [API Reference](https://docs.rs/nativeview-query) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/query)
 
 Runtime-agnostic, sans-I/O data-oriented query & mutation cache with `Tag64` invalidation,
 in-flight deduplication, rebaseable optimistic layers, and `NV0Q` v2 streaming SSR hydration.
@@ -18,7 +18,7 @@ in-flight deduplication, rebaseable optimistic layers, and `NV0Q` v2 streaming S
 slabs, indexes cache tags in a flat doubly-linked edge pool for O(k) invalidation and O(1)
 wildcard `*` invalidation, separates server-committed truth from ordered optimistic patch
 layers, and serializes settled or streaming-pending entries into compact binary `NV0Q` v2
-snapshots without `serde_json`.
+snapshots.
 
 Most fullstack applications access this crate through the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `query`, `ssr`, or

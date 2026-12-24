@@ -70,6 +70,19 @@ impl ChannelValues {
         if let Some(t) = store.try_row::<Typography>(id) {
             out.text_color = ColorRgba::from(t.color());
         }
+        if store.tokens().has_any_palette()
+            && let Some(bindings) = store.semantic_color_bindings(id)
+        {
+            if let Some(c) = store.resolve_semantic_color(id, bindings.background) {
+                out.background = c;
+            }
+            if let Some(c) = store.resolve_semantic_color(id, bindings.border_color) {
+                out.border_color = c;
+            }
+            if let Some(c) = store.resolve_semantic_color(id, bindings.text_color) {
+                out.text_color = c;
+            }
+        }
         if let Some(t) = store.try_row::<Transform>(id) {
             out.transform = Transform2D::from_ref(t);
         }

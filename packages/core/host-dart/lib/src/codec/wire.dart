@@ -6,7 +6,11 @@ import 'dart:typed_data';
 
 import 'bin.dart' show BinCodecException;
 import 'utf8.dart'
-    show decodeUtf8PreserveBom, encodeUtf8CodePointAt, utf16UnitsAt, utf8EncodedLength;
+    show
+        decodeUtf8PreserveBom,
+        encodeUtf8Into,
+        encodeUtf8Strict,
+        utf8EncodedLength;
 
 /// Shared immutable empty wire buffer (zero allocations for empty requests/replies).
 final Uint8List emptyWireBytes = Uint8List(0);
@@ -66,6 +70,9 @@ int canonicalF64Hi(double v) {
 }
 
 final class WireWriter {
+  /// Strings up to this many UTF-16 units get worst-case room instead of a measuring pass.
+  static const int _singlePassUnits = 64 * 1024 ~/ 3;
+
   WireWriter([int initialCapacity = 64])
       : _buf = Uint8List(initialCapacity < 16 ? 16 : initialCapacity);
 
@@ -157,7 +164,14 @@ final class WireWriter {
     putU32(canonicalF64Hi(v));
   }
 
-  void putBytes(Uint8List bytes) {
+  /// Writes a length-prefixed byte payload from raw bytes ([Uint8List] / [List<int>]) or a strict
+  /// UTF-8 [String], which is encoded once into this writer's buffer.
+  void putBytes(Object data) {
+    if (data is String) {
+      putStr(data);
+      return;
+    }
+    final bytes = nvRawBytes(data);
     if (bytes.length > maxWireBytes) {
       throw WireCodecException('bytes length ${bytes.length} exceeds cap', WireCodecErrorKind.lenOverflow);
     }
@@ -166,6 +180,25 @@ final class WireWriter {
   }
 
   void putStr(String s) {
+    final units = s.length;
+    if (units <= _singlePassUnits || (units <= maxWireBytes ~/ 3 && 4 + units * 3 <= _buf.length - _len)) {
+      // Room for the worst case: encode in one pass, then fill in the length.
+      _ensure(4 + units * 3);
+      final start = _len + 4;
+      final int end;
+      try {
+        end = encodeUtf8Into(s, _buf, start);
+      } on BinCodecException catch (e) {
+        throw WireCodecException('invalid UTF-8: ${e.message}', WireCodecErrorKind.invalidUtf8);
+      }
+      final byteLen = end - start;
+      _buf[_len] = byteLen & 0xFF;
+      _buf[_len + 1] = (byteLen >>> 8) & 0xFF;
+      _buf[_len + 2] = (byteLen >>> 16) & 0xFF;
+      _buf[_len + 3] = (byteLen >>> 24) & 0xFF;
+      _len = end;
+      return;
+    }
     final int byteLen;
     try {
       byteLen = utf8EncodedLength(s);
@@ -180,17 +213,7 @@ final class WireWriter {
     _buf[_len++] = (byteLen >>> 8) & 0xFF;
     _buf[_len++] = (byteLen >>> 16) & 0xFF;
     _buf[_len++] = (byteLen >>> 24) & 0xFF;
-    if (byteLen == s.length) {
-      for (var i = 0; i < byteLen; i++) {
-        _buf[_len++] = s.codeUnitAt(i);
-      }
-    } else {
-      var o = _len;
-      for (var i = 0; i < s.length; i += utf16UnitsAt(s, i)) {
-        o = encodeUtf8CodePointAt(s, i, _buf, o);
-      }
-      _len = o;
-    }
+    _len = encodeUtf8Into(s, _buf, _len);
   }
 }
 
@@ -376,26 +399,33 @@ Uint8List nvEncodeOptRawStr(String? value) {
   final byteLen = utf8EncodedLength(value);
   final out = Uint8List(1 + byteLen);
   out[0] = 1;
-  if (byteLen == value.length) {
-    for (var i = 0; i < byteLen; i++) {
-      out[i + 1] = value.codeUnitAt(i);
-    }
-  } else {
-    var o = 1;
-    for (var i = 0; i < value.length; i += utf16UnitsAt(value, i)) {
-      o = encodeUtf8CodePointAt(value, i, out, o);
-    }
-  }
+  encodeUtf8Into(value, out, 1);
   return out;
 }
 
-/// Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`).
-Uint8List nvEncodeOptRawBytes(Uint8List? value) {
+/// The non-string half of a bytes argument: [data] itself, or an [ArgumentError] when it is not a
+/// byte list. [Uint8List] is tested first because its type check is the cheapest.
+List<int> nvRawBytes(Object data) {
+  if (data is Uint8List) return data;
+  if (data is List<int>) return data;
+  throw ArgumentError.value(data, 'data', 'expected String, Uint8List, or List<int>');
+}
+
+/// A bytes argument as [Uint8List]: identity for [Uint8List], one encode for a [String], one copy
+/// for any other [List<int>].
+Uint8List nvWireBytes(Object data) {
+  if (data is Uint8List) return data;
+  if (data is String) return encodeUtf8Strict(data);
+  return Uint8List.fromList(nvRawBytes(data));
+}
+
+/// Encodes an `OptRawBytes` payload (`[0]` or `[1, bytes...]`) from a nullable bytes argument.
+Uint8List nvEncodeOptRawBytes(Object? value) {
   if (value == null) return _optNoneBytes;
-  final out = Uint8List(1 + value.length);
+  if (value is String) return nvEncodeOptRawStr(value);
+  final bytes = nvRawBytes(value);
+  final out = Uint8List(1 + bytes.length);
   out[0] = 1;
-  if (value.isNotEmpty) {
-    out.setRange(1, 1 + value.length, value);
-  }
+  out.setRange(1, out.length, bytes);
   return out;
 }

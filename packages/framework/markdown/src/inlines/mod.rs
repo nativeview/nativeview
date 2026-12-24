@@ -113,9 +113,12 @@ pub fn InlinesView(
     /// Base font size in points.
     #[prop(default = 15)]
     font_size: Prop<u32>,
-    /// Whether text defaults to bold weight (`700`).
+    /// Whether text defaults to bold weight (host-controlled: `700` by default, `600` in docs).
     #[prop(default = false)]
     bold: bool,
+    /// Optional explicit base font weight overriding `bold` (e.g. `500` or `600`).
+    #[prop(default)]
+    font_weight: Option<u16>,
     /// Optional explicit foreground color override.
     #[prop(default)]
     color_override: Option<ColorRgba>,
@@ -128,7 +131,8 @@ pub fn InlinesView(
     let has_code = host.is_some() && inlines.iter().any(has_overridable_code);
     let font_size = font_size.into_copy();
     let line_height = line_height.into_copy();
-    let base_weight = if bold { 700 } else { 400 };
+    let strong_weight = host.as_ref().map_or(700, MarkdownHostContext::bold_weight);
+    let base_weight = font_weight.unwrap_or(if bold { strong_weight } else { 400 });
     let prose = use_prose_cx();
     let prefix = test_id_prefix();
     let selectable = MarkdownSelectable::ambient();
@@ -172,6 +176,7 @@ pub fn InlinesView(
                     theme: key.theme,
                     font_size: key.font_size,
                     base_weight,
+                    strong_weight,
                     color_override,
                     inline_code_slot,
                     link_slot,

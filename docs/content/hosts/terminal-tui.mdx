@@ -69,13 +69,17 @@ cargo run -p nativeview-tui-shell -- --dylib target/debug/libnativeview_studio_w
 
 `TuiBackend` lays out in logical points using cell-multiple viewports (`cols * cell_width` by `rows * cell_height`, default `8×16` logical points per cell, with aspect ratio adjusted from probed `CSI 16 t` or `TIOCGWINSZ` cell pixels). `CellTextMeasurer` and TUI control measure hooks return exact cell multiples, box edges snap cumulatively so adjacent surfaces meet without gaps, and any positive `border_width` clamps to at least one cell using box-drawing characters (`┌┐└┘`, `╭╮╰╯`, `┏┓┗┛`).
 
-Apply `PlatformLook::Terminal` on any `Theme` to opt into sharp zero-radius corners, flat elevation, crisp border contrast, compact cell-aligned spacing (`Spacing::TERMINAL`), and instant transitions:
+Apply `PlatformLook::Terminal` on any `Theme` to opt into sharp zero-radius corners, flat elevation, crisp border contrast, compact cell-aligned spacing (`Spacing::TERMINAL`), and instant transitions.
+
+<LangOnly lang="rust">
 
 ```rust title="Apply PlatformLook::Terminal in a view! app"
 use nativeview::prelude::*;
 
 let theme = Theme::DARK.with_platform_look(PlatformLook::Terminal);
 ```
+
+</LangOnly>
 
 ## Terminal Capabilities
 
@@ -142,7 +146,9 @@ In inline mode:
 - On clean exit or suspend, `TuiBackend::finish_inline` moves the cursor below the last rendered inline row and emits `\r\n` so the shell prompt never overwrites lower UI rows.
 - When emitting inline Sixel graphics into a view shorter than the terminal height, `AnsiFlusher` reserves a spare row before the Sixel payload so the terminal does not scroll inline row 0 out of place.
 
-When embedding `TuiBackend` directly, configure inline mode via `ScreenMode`, measure intrinsic height with `measure_inline_rows`, switch between alt-screen and inline at runtime with `transition_screen_mode` (which pops and re-pushes the per-screen Kitty keyboard stack around `\x1b[?1049h`/`l`), and print persistent log lines into scrollback above the live region with `write_above_inline`:
+When embedding `TuiBackend` directly, configure inline mode via `ScreenMode`, measure intrinsic height with `measure_inline_rows`, switch between alt-screen and inline at runtime with `transition_screen_mode` (which pops and re-pushes the per-screen Kitty keyboard stack around `\x1b[?1049h`/`l`), and print persistent log lines into scrollback above the live region with `write_above_inline`.
+
+<LangOnly lang="rust">
 
 ```rust title="Configure ScreenMode::Inline and print scrollback lines above the live UI"
 use nativeview_backend_tui::{ScreenMode, TuiBackend};
@@ -154,6 +160,8 @@ let mut out = Vec::new();
 backend.write_above_inline("Build finished in 420 ms", &mut out);
 ```
 
+</LangOnly>
+
 ## Declarative Terminal Chrome and `TuiAppScene`
 
 `TuiBackend` maintains declarative, dirty-masked `TerminalChrome` state flushed alongside cell diffs (or standalone via `flush_pending_chrome` when `has_pending_chrome()` is true) so unchanged steady-state frames emit zero chrome bytes and allocate nothing:
@@ -162,6 +170,8 @@ backend.write_above_inline("Build finished in 420 ms", &mut out);
 - **Taskbar / tab indicator (`OSC 9;4`)**: `backend.set_indicator(Some(Osc94Indicator::Normal(45)))` supports `Normal(u8)`, `Error(u8)`, `Warning(u8)` (percentages clamped to `0..=100`), and `Indeterminate`, and clears via `OSC 9;4;0 ST` on `None`, suspend, and teardown.
 - **Program status (`OSC 7501`)**: `backend.set_program_status(Some(ProgramStatus::working().with_percent(60).with_message("Indexing")))` reports structured lifecycle states (`Idle`, `Working`, `Done`, `Blocked(Option<ProgramStatusKind::{Permission, Question, Auth}>)`, `Error`, `Clear`). On clean exit, `flush_exit_chrome` clears transient `Working`/`Blocked`/`Idle` states while preserving `Done` and `Error`.
 - **Program resume (`OSC 7577`)**: `backend.set_program_resume(Some(ProgramResume::new(["my-cli", "--resume"]).with_dir("/workspace")))` emits a SHA-256–authenticated resume descriptor whenever the terminal exports `OSC7577_TOKEN` (no-op when unset) and preserves active resume descriptors on exit.
+
+<LangOnly lang="rust">
 
 ```rust title="Update declarative terminal chrome on TuiBackend"
 use nativeview_backend_tui::{Osc94Indicator, ProgramResume, ProgramStatus, TuiBackend};
@@ -177,6 +187,8 @@ backend.set_program_status(Some(
 backend.set_program_resume(Some(ProgramResume::new(["monitor", "--attach"])));
 ```
 
+</LangOnly>
+
 On interactive startup, `nativeview-tui-shell` registers `TuiAppScene` globally as the `AppSceneBackend` Direct-FFI provider:
 
 - `set_surface_title(SurfaceId::ROOT.raw(), title)` updates `TerminalChrome`'s `OSC 0` window title and wakes the frame loop.
@@ -187,7 +199,9 @@ On interactive startup, `nativeview-tui-shell` registers `TuiAppScene` globally 
 
 - **Unix `Ctrl+Z` / `SIGTSTP` / `SIGCONT`**: Because raw mode clears `ISIG`, `nativeview-tui-shell` handles `Ctrl+Z` outside editable text inputs (and inside editable inputs when not consumed by undo), as well as external `SIGTSTP` signals. Before stopping, the shell finishes any inline region, calls `TtyDriver::park`, restores `SIGTSTP` to default, and suspends. When resumed with `fg` (`SIGCONT`), it reinstalls the handler, calls `TtyDriver::unpark`, re-reads window size, re-probes cell pixel dimensions (`CSI 16t`/`14t`), calls `TuiBackend::invalidate_for_resume()`, and forces a full repaint.
 - **`TtyDriver::park` and `TtyDriver::unpark`**: Non-destructively restores original cooked `termios` (Unix) or console modes (Windows), pops Kitty keyboard mode, emits teardown escapes, drains in-flight queries, and disarms the global panic teardown guard while parked—without consuming saved terminal state so `unpark` can re-enter raw mode and re-enable negotiated modes cleanly.
-- **Interactive subprocess handoff (`TtyDriver::exec_interactive`)**: Parks the TTY, optionally removes `OSC7577_TOKEN` from the child environment (`strip_resume_token = true`) so the child cannot clobber the parent's resume slot, isolates parent interrupt signals while waiting on the child, and restores raw mode via an RAII unpark guard even if spawning fails or panics:
+- **Interactive subprocess handoff (`TtyDriver::exec_interactive`)**: Parks the TTY, optionally removes `OSC7577_TOKEN` from the child environment (`strip_resume_token = true`) so the child cannot clobber the parent's resume slot, isolates parent interrupt signals while waiting on the child, and restores raw mode via an RAII unpark guard even if spawning fails or panics.
+
+<LangOnly lang="rust">
 
 ```rust title="Hand the terminal to an interactive child process"
 use std::process::Command;
@@ -205,6 +219,8 @@ fn launch_editor(
     tty.exec_interactive(&mut cmd, tty.is_alt_screen(), caps, decoder, true)
 }
 ```
+
+</LangOnly>
 
 ## Bandwidth, Cursor Fidelity, and Idle Efficiency
 
@@ -253,6 +269,16 @@ linux = "tui"
 windows = "tui"
 ```
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust-only in-process TuiBackend embedding">
+Packaging and running via `cargo nv build/run --shell tui` and `nativeview-tui-shell` works for any compiled Native View app `cdylib`. Direct in-process embedding of `TuiBackend` is a Rust API — switch the language selector to **Rust** to inspect the `Cargo.toml` and `register_standard_tui_systems` snippets.
+</Callout>
+
+</LangOnly>
+
+<LangOnly lang="rust">
+
 ### Embedding `TuiBackend` in a Rust Binary
 
 Enable the `tui` feature on the `nativeview` umbrella crate and register the 20 standard TUI control/graphics leaves and motion hooks onto a `TuiBackend`:
@@ -271,3 +297,5 @@ register_standard_tui_systems(&mut backend);
 ```
 
 `nativeview-glass-tui`, `nativeview-camera-tui`, and `nativeview-video-tui` are separate opt-in crates not included in `nativeview`'s `tui` feature or `register_standard_tui_systems`; `nativeview-tui-shell` registers them automatically, and custom binaries embedding `TuiBackend` can add them directly via each crate's `register_on(&mut backend)` helper.
+
+</LangOnly>

@@ -36,26 +36,59 @@ mod collections;
 mod copy_prop;
 mod handles;
 mod local;
+mod stored;
 mod views;
 
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use core::panic::Location;
+use std::any::TypeId;
+use std::cell::RefCell;
 
 use crate::ids::{pack_tagged, DepId, ReactiveError, RuntimeId, ScopeId, SlotId};
 use crate::runtime::{
     try_with_owned_runtime, try_with_pinned_owned_runtime, with_pinned_runtime,
 };
 use crate::state_slab::{
-    callsite_slot_key, slot_key, FlatState, FlatStateOwned, SLOT_PERSIST, SLOT_VOLATILE,
+    callsite_slot_key, slot_key, FlatState, FlatStateOwned, StateSlab, SLOT_PERSIST, SLOT_VOLATILE,
 };
 
 pub use copy_prop::CopyProp;
 pub use handles::{Callback, Trigger};
-pub use local::{LocalSignal, StoredValue};
-pub use views::{ReadSignal, WriteSignal};
+pub use local::LocalSignal;
+pub use stored::StoredValue;
+pub use views::{ErasedReadHandle, ReadSignal, WriteSignal};
 pub(crate) use views::{fmt_display_with, READ_KIND_FLAT, WRITE_KIND_FLAT};
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn flat_is_alive(runtime_id: RuntimeId, id: SlotId) -> bool {
+    try_with_owned_runtime(runtime_id, |rt| {
+        rt.state_slab.try_borrow().is_ok_and(|s| s.is_alive(id))
+    })
+    .unwrap_or(false)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn read_flat_erased(
+    runtime_id: RuntimeId,
+    id: SlotId,
+    expected_type: TypeId,
+    caller: &'static Location<'static>,
+    f: &mut dyn FnMut(*const ()),
+) -> Result<(), ReactiveError> {
+    try_with_pinned_owned_runtime(runtime_id, |rt| {
+        let reader = {
+            let slab = rt
+                .state_slab
+                .try_borrow()
+                .map_err(|_| ReactiveError::BorrowConflict)?;
+            slab.get_with_erased(id, expected_type)?
+        };
+        rt.maybe_track_read(DepId::Flat(id), caller);
+        reader(&rt.state_slab, id, f)
+    })?
+}
 
 /// Owner-qualified `Copy` reactive signal storing `T: FlatState` directly inside [`crate::StateSlab`].
 #[repr(C)]
@@ -207,6 +240,7 @@ impl<T: FlatState> Signal<T> {
                 flags,
                 &initial,
                 None,
+                None,
                 scoped_snap_idx,
             );
             let mut core = rt.core.borrow_mut();
@@ -256,6 +290,7 @@ impl<T: FlatState> Signal<T> {
                 flags,
                 &initial,
                 Some(materialize_flat_owned::<T>),
+                Some(with_flat_owned::<T>),
                 scoped_snap_idx,
             );
             let mut core = rt.core.borrow_mut();
@@ -268,6 +303,17 @@ impl<T: FlatState> Signal<T> {
                 _marker: PhantomData,
             }
         })
+    }
+
+    /// Key under which snapshots keep this signal: the same for the same call site at the same place
+    /// of the scope tree, also in another run of the program.
+    #[inline]
+    pub fn persistent_key(self) -> Option<u64> {
+        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
+            rt.state_slab.borrow().key_of(self.slot_id())
+        })
+        .ok()
+        .flatten()
     }
 
     /// Attaches `SLOT_PERSIST` and an explicit stable key `slot_key(name)` for cold persistence,
@@ -310,14 +356,9 @@ impl<T: FlatState> Signal<T> {
     }
 
     /// Returns `true` if this signal's backing slab slot is still alive on its owning runtime.
-    #[inline]
+    #[inline(always)]
     pub fn is_alive(self) -> bool {
-        try_with_owned_runtime(self.runtime_id, |rt| {
-            rt.state_slab
-                .try_borrow()
-                .is_ok_and(|s| s.is_alive(self.slot_id()))
-        })
-        .unwrap_or(false)
+        flat_is_alive(self.runtime_id, self.slot_id())
     }
 
     /// Tracks this signal and passes its zero-copy `T::View<'_>` into `f`, panicking if disposed.
@@ -520,7 +561,7 @@ impl<T: FlatStateOwned> Signal<T> {
                 .try_borrow()
                 .is_ok_and(|s| s.is_alive(id) && !s.has_materialize(id));
             if needs && let Ok(mut slab) = rt.state_slab.try_borrow_mut() {
-                slab.ensure_materialize::<T>(id, materialize_flat_owned::<T>);
+                slab.ensure_materialize::<T>(id, materialize_flat_owned::<T>, with_flat_owned::<T>);
             }
         });
     }
@@ -557,13 +598,31 @@ impl<T: FlatStateOwned> Signal<T> {
 }
 
 unsafe fn materialize_flat_owned<U: FlatStateOwned>(
-    slab: &crate::state_slab::StateSlab,
+    slab: &StateSlab,
     slot_idx: u32,
     out: *mut (),
 ) {
     let val = U::from_slab(slab.slot_data(slot_idx));
     // SAFETY: Caller verified `rust_type_id == TypeId::of::<U>()` and `out` is aligned `MaybeUninit<U>`.
     unsafe { out.cast::<U>().write(val) };
+}
+
+fn with_flat_owned<U: FlatStateOwned>(
+    slab_cell: &RefCell<StateSlab>,
+    id: SlotId,
+    f: &mut dyn FnMut(*const ()),
+) -> Result<(), ReactiveError> {
+    let val = {
+        let slab = slab_cell
+            .try_borrow()
+            .map_err(|_| ReactiveError::BorrowConflict)?;
+        if !slab.is_alive(id) {
+            return Err(ReactiveError::Disposed);
+        }
+        U::from_slab(slab.slot_data(id.index))
+    };
+    f(core::ptr::from_ref(&val).cast::<()>());
+    Ok(())
 }
 
 impl<T: FlatStateOwned + fmt::Display> fmt::Display for Signal<T> {

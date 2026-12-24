@@ -235,7 +235,7 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
                 "id": "path+file:///repo/packages/core/core-macro#0.1.0", "name": "nv-core-macro", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/core-macro/Cargo.toml", "targets": {t_cmacro}, "features": {{}},
                 "dependencies": [
-                    {{"name": "serde_json", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
+                    {{"name": "memmap2", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
                 ]
             }},
             {{
@@ -255,7 +255,6 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
                 ]
             }},
             {{"id": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "name": "memmap2", "version": "0.7.0", "manifest_path": "/cargo/memmap2/Cargo.toml", "targets": {t_mmap_macro}, "features": {{}}, "dependencies": []}},
-            {{"id": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "name": "serde_json", "version": "1.0.0", "manifest_path": "/cargo/serde_json/Cargo.toml", "targets": {t_sj}, "features": {{}}, "dependencies": []}},
             {{
                 "id": "registry+https://github.com/rust-lang/crates.io-index#getrandom@0.3.0", "name": "getrandom", "version": "0.3.0",
                 "manifest_path": "/cargo/getrandom/Cargo.toml", "targets": {t_getrand}, "features": {{}},
@@ -270,8 +269,8 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
             "nodes": [
                 {{
                     "id": "path+file:///repo/packages/core/core-macro#0.1.0",
-                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"],
-                    "deps": [{{"name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0"],
+                    "deps": [{{"name": "memmap2", "pkg": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
                 }},
                 {{
                     "id": "path+file:///repo/packages/core/core-app#0.1.0",
@@ -292,7 +291,6 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
                     "deps": [{{"name": "web_sys", "pkg": "registry+https://github.com/rust-lang/crates.io-index#web-sys@0.3.0", "dep_kinds": [{{"kind": null, "target": "cfg(target_arch = \"wasm32\")"}}]}}]
                 }},
                 {{"id": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "dependencies": [], "deps": []}},
-                {{"id": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dependencies": [], "deps": []}},
                 {{
                     "id": "registry+https://github.com/rust-lang/crates.io-index#getrandom@0.3.0",
                     "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#wasm-bindgen@0.2.0"],
@@ -307,23 +305,20 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
         t_capp = lib_target("nv_core_app", "/repo/packages/core/core-app"),
         t_chelper = lib_target("nv_core_helper", "/repo/packages/core/core-helper"),
         t_mmap_macro = proc_macro_target("memmap2", "/cargo/memmap2"),
-        t_sj = lib_target("serde_json", "/cargo/serde_json"),
         t_getrand = lib_target("getrandom", "/cargo/getrandom"),
         t_websys = lib_target("web_sys", "/cargo/web-sys"),
         t_wbg = lib_target("wasm_bindgen", "/cargo/wasm-bindgen"),
     );
     let graph = PackageGraph::from_json(&json).expect("valid proc-macro + wasm32 graph");
 
-    // 1. Proc-macro core crate depending on banned `serde_json` must be caught.
-    let v_sj = dag::check_zero_serde_json(&graph);
-    assert!(
-        v_sj.iter()
-            .any(|v| v.snippet.contains("nv-core-macro -> serde_json")),
-        "proc-macro core crate dep on serde_json must be caught: {v_sj:?}"
-    );
-
-    // 2. Normal core crate depending on a banned proc-macro crate must be caught.
+    // 1. Proc-macro core crate depending on banned `memmap2` must be caught, and normal core
+    //    crate depending on a banned proc-macro crate must be caught.
     let v_dx = dag::check_no_memmap2_dep(&graph);
+    assert!(
+        v_dx.iter()
+            .any(|v| v.snippet.contains("nv-core-macro -> memmap2")),
+        "proc-macro core crate dep on memmap2 must be caught: {v_dx:?}"
+    );
     assert!(
         v_dx.iter()
             .any(|v| v.snippet.contains("nv-core-app -> memmap2")),
@@ -368,7 +363,7 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
                 "id": "path+file:///repo/packages/core/core-derive#0.1.0", "name": "nv-core-derive", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/core-derive/Cargo.toml", "targets": {t_derive}, "features": {{}},
                 "dependencies": [
-                    {{"name": "serde_json", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
+                    {{"name": "memmap2", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
                 ]
             }},
             {{
@@ -378,7 +373,6 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
                     {{"name": "memmap2", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
                 ]
             }},
-            {{"id": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "name": "serde_json", "version": "1.0.0", "manifest_path": "/cargo/serde_json/Cargo.toml", "targets": {t_sj}, "features": {{}}, "dependencies": []}},
             {{"id": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "name": "memmap2", "version": "0.7.0", "manifest_path": "/cargo/memmap2/Cargo.toml", "targets": {t_mmap}, "features": {{}}, "dependencies": []}}
         ],
         "resolve": {{
@@ -396,15 +390,14 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
                 }},
                 {{
                     "id": "path+file:///repo/packages/core/core-derive#0.1.0",
-                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"],
-                    "deps": [{{"name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0"],
+                    "deps": [{{"name": "memmap2", "pkg": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
                 }},
                 {{
                     "id": "path+file:///repo/packages/tools/build-helper#0.1.0",
                     "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0"],
                     "deps": [{{"name": "memmap2", "pkg": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
                 }},
-                {{"id": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dependencies": [], "deps": []}},
                 {{"id": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "dependencies": [], "deps": []}}
             ]
         }}
@@ -412,19 +405,16 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
         t_app = lib_target("nv_core_app", "/repo/packages/core/core-app"),
         t_derive = proc_macro_target("nv_core_derive", "/repo/packages/core/core-derive"),
         t_helper = lib_target("nv_build_helper", "/repo/packages/tools/build-helper"),
-        t_sj = lib_target("serde_json", "/cargo/serde_json"),
         t_mmap = lib_target("memmap2", "/cargo/memmap2"),
     );
     let graph = PackageGraph::from_json(&json).expect("valid iterative workspace chain graph");
 
-    let v_sj = dag::check_zero_serde_json(&graph);
-    assert!(
-        v_sj.iter()
-            .any(|v| v.snippet == "nv-core-app -> nv-core-derive -> serde_json"),
-        "expected full workspace proc-macro chain `nv-core-app -> nv-core-derive -> serde_json`: {v_sj:?}"
-    );
-
     let v_dx = dag::check_no_memmap2_dep(&graph);
+    assert!(
+        v_dx.iter()
+            .any(|v| v.snippet == "nv-core-app -> nv-core-derive -> memmap2"),
+        "expected full workspace proc-macro chain `nv-core-app -> nv-core-derive -> memmap2`: {v_dx:?}"
+    );
     assert!(
         v_dx.iter()
             .any(|v| v.snippet == "nv-core-app -> nv-build-helper -> memmap2"),

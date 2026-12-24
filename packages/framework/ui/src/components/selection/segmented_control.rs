@@ -21,7 +21,7 @@ use crate::components::listbox::{
 #[cfg(feature = "segmented-control")]
 use crate::components::native_segmented_control::NativeSegmentedControl;
 use crate::presentation::PresentationPolicy;
-use crate::theme::use_theme;
+use crate::theme::{cached_theme_style, ui_preset_key, use_theme};
 
 /// Adaptive segmented control for selecting one option from a small inline set.
 #[component]
@@ -153,31 +153,37 @@ pub fn SegmentedControl(
                                 })
                             }),
                     )
-                    .style(move || {
+                    .class(move || {
                         let theme = use_theme();
                         let sel = is_selected();
                         let dis = is_opt_disabled();
-                        let base = TypedStyle::new()
-                            .flex_grow(1.0)
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                            .justify_content(FlexJustify::Center)
-                            .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                            .radius(theme.radius.sm)
-                            .border(1.0, nativeview_abi::ColorRgba::TRANSPARENT)
-                            .cursor(if dis {
-                                CursorKind::Default
+                        let key = ui_preset_key(
+                            "nv.ui.segmented.opt",
+                            (sel as u64) | ((dis as u64) << 1),
+                        );
+                        cached_theme_style(&theme, key, |theme| {
+                            let base = TypedStyle::new()
+                                .flex_grow(1.0)
+                                .flex_row()
+                                .align_items(FlexAlign::Center)
+                                .justify_content(FlexJustify::Center)
+                                .padding_xy(theme.spacing.sm, theme.spacing.xs)
+                                .radius(theme.radius.sm)
+                                .border(1.0, nativeview_abi::ColorRgba::TRANSPARENT)
+                                .cursor(if dis {
+                                    CursorKind::Default
+                                } else {
+                                    CursorKind::Pointer
+                                })
+                                .opacity(if dis { 0.5 } else { 1.0 });
+                            if sel {
+                                base.bg(theme.surface.raised)
+                                    .border(1.0, theme.border.strong)
+                                    .color(theme.text.primary)
                             } else {
-                                CursorKind::Pointer
-                            })
-                            .opacity(if dis { 0.5 } else { 1.0 });
-                        if sel {
-                            base.bg(theme.surface.raised)
-                                .border(1.0, theme.border.strong)
-                                .color(theme.text.primary)
-                        } else {
-                            base.color(theme.text.secondary)
-                        }
+                                base.color(theme.text.secondary)
+                            }
+                        })
                     })
                     .on_press(move |_| {
                         if !untrack(is_opt_disabled)
@@ -250,17 +256,24 @@ pub fn SegmentedControl(
                             }
                         }
                     })
-                    .child(Text(move || row.with(|o| o.label.clone())).style(move || {
+                    .child(Text(move || row.with(|o| o.label.clone())).class(move || {
                         let theme = use_theme();
-                        let color = if is_selected() {
-                            theme.text.primary
-                        } else {
-                            theme.text.secondary
-                        };
-                        TypedStyle::new()
-                            .font_size(theme.typography.label.size)
-                            .font_weight(500)
-                            .color(color)
+                        let sel = is_selected();
+                        cached_theme_style(
+                            &theme,
+                            ui_preset_key("nv.ui.segmented.label", sel as u64),
+                            |theme| {
+                                let color = if sel {
+                                    theme.text.primary
+                                } else {
+                                    theme.text.secondary
+                                };
+                                TypedStyle::new()
+                                    .font_size(theme.typography.label.size)
+                                    .font_weight(500)
+                                    .color(color)
+                            },
+                        )
                     }))
             },
         );
@@ -276,20 +289,26 @@ pub fn SegmentedControl(
                         .label(OptTextProp::Derived(Box::new(move || a11y_copy.get())))
                         .described_by(aria_describedby),
                 )
-                .class(class_copy)
-                .style(move || {
+                .class(move || {
                     let theme = use_theme();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .align_items(FlexAlign::Center)
-                        .gap(2.0)
-                        .padding(2.0)
-                        .radius(theme.radius.md)
-                        .bg(theme.surface.sunken)
-                        .border(1.0, theme.border.subtle)
-                        .merge_opt(nv_style_copy.get().as_ref())
+                    let base = cached_theme_style(
+                        &theme,
+                        ui_preset_key("nv.ui.segmented.root", 0),
+                        |theme| {
+                            TypedStyle::new()
+                                .width_pct(100.0)
+                                .flex_row()
+                                .align_items(FlexAlign::Center)
+                                .gap(2.0)
+                                .padding(2.0)
+                                .radius(theme.radius.md)
+                                .bg(theme.surface.sunken)
+                                .border(1.0, theme.border.subtle)
+                        },
+                    );
+                    base.merge(class_copy.get())
                 })
+                .style_opt(nv_style_copy)
                 .with(with)
                 .child(segments),
         )

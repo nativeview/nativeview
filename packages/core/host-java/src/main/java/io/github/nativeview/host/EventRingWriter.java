@@ -336,6 +336,21 @@ public final class EventRingWriter {
     }
 
     /**
+     * Press-drag-release scrub sample ({@code SCRUB}, Rust {@code push_pointer_scrub}) of the contact
+     * that opened a menu: {@code POINTER_DOWN} starts where it rests, {@code POINTER_MOVE} highlights,
+     * {@code POINTER_UP} activates, {@code POINTER_CANCEL} ends. The host-tested target is {@code
+     * nodeId}, or the host-owned row {@code hostRow} (nonzero token) when {@code nodeId} is 0; both 0:
+     * over nothing.
+     */
+    public EventRingWriter pointerScrub(
+            int interactionEvent, long timestampUs, float x, float y, int pointerId, int pointerType,
+            int nodeId, int hostRow) {
+        return writeEvent(TABLE_INTERACTION, interactionEvent, nodeId, timestampUs, NvAbi.EVENT_FLAG_SCRUB,
+                Float.floatToRawIntBits(x), Float.floatToRawIntBits(y), pointerId,
+                pointerWord3(0, pointerType, true), nodeId == 0 ? hostRow : 0, 0, 0, 0);
+    }
+
+    /**
      * Untargeted OS trackpad sample ({@code RAW_POINTER}, Rust {@code try_push_trackpad_raw}) the core
      * hit-tests at its focal point: {@code delta} is the scale multiplier of a {@code Magnify}
      * ({@code > 0}, 1 = no change) or the clockwise radians of a {@code Rotate}; {@code phase} is a
@@ -378,9 +393,10 @@ public final class EventRingWriter {
                 | (isPrimary ? NvAbi.POINTER_PRIMARY_BIT : 0);
     }
 
-    /** Flags only the pointer builders set (norm, raw sample, extension record). */
+    /** Flags only the pointer builders set (norm, raw sample, extension record, scrub). */
     private static final int POINTER_BUILDER_BITS =
-            NvAbi.EVENT_FLAG_TARGET_LOCAL_NORM | NvAbi.EVENT_FLAG_RAW_POINTER | NvAbi.EVENT_FLAG_POINTER_EXT;
+            NvAbi.EVENT_FLAG_TARGET_LOCAL_NORM | NvAbi.EVENT_FLAG_RAW_POINTER | NvAbi.EVENT_FLAG_POINTER_EXT
+                    | NvAbi.EVENT_FLAG_SCRUB;
 
     public EventRingWriter wheel(int nodeId, long timestampUs, float deltaX, float deltaY, int flags) {
         return writeEvent(TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_WHEEL, nodeId, timestampUs, flags & ~INTERNAL_FRAMING_MASK,

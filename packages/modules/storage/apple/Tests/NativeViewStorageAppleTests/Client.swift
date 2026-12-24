@@ -69,7 +69,7 @@ private final class MemoryStorageTransport: NvServiceTransport, @unchecked Senda
 final class StorageClientTests: XCTestCase {
     func testStorageClientOverWireTransportRoundTripsBinaryPayloadsAndErrors() throws {
         let client = StorageClient(transport: MemoryStorageTransport())
-        let key = Array("prefs:binary".utf8)
+        let key = "prefs:binary"
         let payload: [UInt8] = [0x00, 0x01, 0x7F, 0x80, 0xFE, 0xFF]
 
         XCTAssertNil(try client.get(namespace: "app", key: key))
@@ -86,6 +86,18 @@ final class StorageClientTests: XCTestCase {
                 return
             }
             XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        }
+    }
+
+    func testStringsAreTheirUTF8BytesInKeysAndValues() throws {
+        let client = StorageClient(transport: MemoryStorageTransport())
+        for text in ["account:alice", "héllo 世界 🚀", "a\0b"] {
+            let bytes = Array(text.utf8)
+            try client.put(namespace: "app", key: text, value: text.dropFirst())
+            XCTAssertEqual(try client.get(namespace: "app", key: bytes), Array(text.dropFirst().utf8))
+            try client.put(namespace: "app", key: bytes, value: "")
+            XCTAssertEqual(try client.get(namespace: "app", key: text), [])
+            XCTAssertTrue(try client.delete(namespace: "app", key: text))
         }
     }
 
@@ -146,7 +158,7 @@ final class StorageClientTests: XCTestCase {
         let client = StorageClient(transport: router)
 
         // 1. Verify load-time auto-registration works immediately with zero manual register calls.
-        let autoKey = Array("swift_autoload".utf8)
+        let autoKey = "swift_autoload"
         let autoVal = Array("ok".utf8)
         try client.put(namespace: "autoload_ns", key: autoKey, value: autoVal)
         XCTAssertEqual(try client.get(namespace: "autoload_ns", key: autoKey), autoVal)
@@ -154,7 +166,7 @@ final class StorageClientTests: XCTestCase {
         // 2. Point the auto-registered module at a fresh WAL directory and verify persistence.
         try storageMod.setDataDir(walDir.path)
 
-        let key = Array("swift_router_key".utf8)
+        let key = "swift_router_key"
         let val: [UInt8] = [0x00, 0xDE, 0xAD, 0xBE, 0xEF, 0x42]
         XCTAssertNil(try client.get(namespace: "swift_ns", key: key))
         try client.put(namespace: "swift_ns", key: key, value: val)

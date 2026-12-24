@@ -19,10 +19,11 @@ use super::keyboard::{
 };
 use super::reveal::reveal_focused_field;
 use super::{
-    color_scheme_from_dark_match, encode_inset_changes, parse_css_px, EnvSignals, WindowEnv,
+    color_scheme_from_dark_match, encode_env_changes, parse_css_px, EnvSignals, WindowEnv,
 };
 use crate::session::WebAppSession;
 use crate::wasm_wake::AsyncWakeHandle;
+use nativeview_interop::traits::PointerKind;
 
 /// Hidden fixed element whose padding resolves `env(safe-area-inset-*)` and whose height resolves
 /// `100dvh`, the layout height surfaces are sized by. `innerHeight` is not: iOS Safari 27 shrinks
@@ -33,6 +34,9 @@ const PROBE_STYLE: &str = "position:fixed;top:0;left:0;width:0;height:100dvh;vis
 
 /// OS/browser dark appearance preference.
 const PREFERS_DARK_MEDIA_QUERY: &str = "(prefers-color-scheme: dark)";
+
+/// Matches while the primary pointer is a finger; changes when e.g. a mouse is connected.
+const COARSE_POINTER_MEDIA_QUERY: &str = "(pointer: coarse)";
 
 /// Window events that change only the safe area.
 const SAFE_AREA_EVENTS: &[(EnvEventSource, &str)] =
@@ -46,6 +50,7 @@ struct EnvState {
     /// `navigator.virtualKeyboard`.
     virtual_keyboard: Option<web_sys::EventTarget>,
     dark_query: Option<web_sys::MediaQueryList>,
+    coarse_query: Option<web_sys::MediaQueryList>,
     keyboard: RefCell<KeyboardTracker>,
     last: Cell<WindowEnv>,
     /// Signals whose events arrived while the session was borrowed.
@@ -176,6 +181,11 @@ impl EnvState {
         {
             next.color_scheme = Some(color_scheme_from_dark_match(q.matches()));
         }
+        if signals.contains(EnvSignals::POINTER)
+            && let Some(q) = self.coarse_query.as_ref()
+        {
+            next.pointer_kind = Some(if q.matches() { PointerKind::Coarse } else { PointerKind::Fine });
+        }
         (next, follow_up)
     }
 
@@ -220,7 +230,7 @@ impl EnvState {
 
 /// Seeds the changes before Frame 1; afterwards commits them in one frame.
 fn deliver(session: &mut WebAppSession, prev: &WindowEnv, next: &WindowEnv) {
-    let mut changed = encode_inset_changes(prev, next).is_some_and(|batch| session.seed_host_events(&batch));
+    let mut changed = encode_env_changes(prev, next).is_some_and(|batch| session.seed_host_events(&batch));
     if next.color_scheme != prev.color_scheme
         && let Some(scheme) = next.color_scheme
     {
@@ -326,6 +336,7 @@ impl WindowEnvGuard {
             visual_viewport: window.visual_viewport(),
             virtual_keyboard,
             dark_query: window.match_media(PREFERS_DARK_MEDIA_QUERY).ok().flatten(),
+            coarse_query: window.match_media(COARSE_POINTER_MEDIA_QUERY).ok().flatten(),
             keyboard: RefCell::new(KeyboardTracker::new(
                 keyboard_tier(caps, KeyboardMode::Auto),
                 caps.has(WebCap::Touch),
@@ -363,6 +374,7 @@ impl WindowEnvGuard {
             }
         }
         route(state.dark_query.clone().map(Into::into), "change", EnvSignals::COLOR_SCHEME);
+        route(state.coarse_query.clone().map(Into::into), "change", EnvSignals::POINTER);
 
         let listeners = routes
             .into_iter()

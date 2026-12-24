@@ -1,12 +1,12 @@
 import AppKit
 import NativeViewShowcase
 import NativeViewSvgApple
-import NativeViewSvgSwiftUI
-import NativeViewSwiftUI
+import NativeViewSvgWatchOS
+import NativeViewWatchOS
 import SwiftUI
 
 /// Interactive macOS SwiftUI showcase rendering live `nv.svg` scenes through
-/// `NvSvgPaintComponent` (`NativeViewSvgSwiftUI`) and `NativeViewSvgAppleCore` (CoreGraphics).
+/// `NvSvgPaintComponent` (`NativeViewSvgWatchOS`) and `NativeViewSvgAppleCore` (CoreGraphics).
 public struct SvgShowcaseView: View {
     @State private var config: SvgShowcaseConfig
     @StateObject private var bridge: SvgShowcaseSceneBridge

@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt};
 use serde::{Deserialize, Serialize};
 
-use crate::value::{enum_repr, EnumRepr, TAG};
+use crate::value::{enum_repr, tag_key, use_int_tags, EnumRepr};
 
 /// How deep a type is followed before it is called opaque. A type that nests further than this is
 /// not one an island entry point takes.
@@ -213,7 +213,7 @@ fn ts_enum<'tcx>(
         // that integer a move with no shape change. There is no narrower type for it.
         EnumRepr::Number => return "number".to_owned(),
         // A coroutine's states have no names to spell, so its tag is an index.
-        EnumRepr::State => return format!("{{ {TAG}: number }}"),
+        EnumRepr::State => return format!("{{ {}: number }}", tag_key()),
         EnumRepr::Tag { .. } => {}
     }
     if def.variants().is_empty() {
@@ -227,17 +227,24 @@ fn ts_enum<'tcx>(
     types.insert(name.clone(), "unknown".to_owned());
 
     let fieldless = matches!(repr, EnumRepr::Tag { fieldless: true });
+    let tk = tag_key();
+    let int_tags = use_int_tags();
     let arms: Vec<String> = def
         .variants()
-        .iter()
-        .map(|variant| {
-            // A wholly fieldless enum is the bare string; a mixed one keeps the object form even
+        .iter_enumerated()
+        .map(|(idx, variant)| {
+            let tag_ts = if int_tags {
+                idx.as_u32().to_string()
+            } else {
+                format!("\"{}\"", variant.name)
+            };
+            // A wholly fieldless enum is the bare tag; a mixed one keeps the object form even
             // for its empty variants, because such a value has to have an identity to write
             // through.
             if fieldless {
-                return format!("\"{}\"", variant.name);
+                return tag_ts;
             }
-            let mut members = vec![format!("{TAG}: \"{}\"", variant.name)];
+            let mut members = vec![format!("{tk}: {tag_ts}")];
             members.extend(variant.fields.iter().map(|field| {
                 let field_ty = ts_type(tcx, tcx.normalize_erasing_regions(crate::value::typing_env(), field.ty(tcx, args)), types, depth + 1);
                 format!("{}: {field_ty}", field.name)
@@ -307,8 +314,7 @@ pub(crate) fn module_dts(label: &str, items: &[&crate::item::LinkItem]) -> Strin
         }
     }
 
-    // What the module reaches out to. A consumer needs this to build an import map, and it is the
-    // declared-interface surface: every `#[js_extern]` that named a module is one of these.
+    // What the module reaches out to. A consumer needs this to build an import map.
     let mut modules: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for item in items {
         if item.kind != ItemKind::Import {

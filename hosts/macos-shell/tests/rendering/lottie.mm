@@ -2,6 +2,7 @@
 // CoreGraphics `CGContext` + `CVDisplayLink`): mounting, 0%/50%/100% scrub producing distinct
 // CoreGraphics bitmaps with 0 Hz idle, free-running playback + Once completion callback returning
 // to 0 Hz idle, Reduced Motion poster frame, and leak-free ARC teardown.
+#include <nv/lottie/nv_lottie_format_policy.generated.h>
 #include <nv/lottie/nv_lottie_policy.generated.h>
 #include <nv/lottie/nv_lottie_tables.generated.h>
 

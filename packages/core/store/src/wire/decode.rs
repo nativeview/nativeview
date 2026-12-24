@@ -8,6 +8,7 @@ use nativeview_abi::table::{MAX_TABLE_SLOTS, Storage, table_flags};
 use crate::id::{NodeId, ResourceId};
 use crate::store::NodeStore;
 use crate::table::{self, OwnedTableDesc, TableSlot};
+use crate::tokens::TokenPaletteId;
 use crate::tx::Transaction;
 
 use super::budget::{MAX_RESOURCE_SLOTS, SessionBudget};
@@ -25,6 +26,7 @@ pub struct WireDecoder {
     next_dynamic_slot: TableSlot,
     dynamic_exhausted: bool,
     kids_scratch: Vec<NodeId>,
+    scopes_scratch: Vec<(NodeId, TokenPaletteId)>,
     budget: SessionBudget,
     res_children_scratch: Vec<ResourceId>,
     /// Bounds the CPU of resource-graph cycle checks per frame (hostile deep child chains).
@@ -39,6 +41,7 @@ impl Default for WireDecoder {
             next_dynamic_slot: TableSlot((MAX_TABLE_SLOTS - 1) as u8),
             dynamic_exhausted: false,
             kids_scratch: Vec::new(),
+            scopes_scratch: Vec::new(),
             budget: SessionBudget::default(),
             res_children_scratch: Vec::new(),
             cycle_budget: 0,
@@ -89,6 +92,7 @@ impl WireDecoder {
         self.next_dynamic_slot = TableSlot((MAX_TABLE_SLOTS - 1) as u8);
         self.dynamic_exhausted = false;
         self.kids_scratch.clear();
+        self.scopes_scratch.clear();
         self.res_children_scratch.clear();
         self.budget.reset();
     }
@@ -162,7 +166,12 @@ impl WireDecoder {
     }
 
     /// Applies one `NV02` frame to the replica behind `tx`; returns the frame number.
+    ///
+    /// Callers decoding core `nativeview-tables` schemas should call
+    /// `nativeview_tables::tables::register_core_tables()` once up front so core tables bind to
+    /// their static slots.
     pub fn apply(&mut self, tx: &mut Transaction<'_>, bytes: &[u8]) -> Result<u64, WireError> {
+        crate::WIRE_DECODER_WITNESS.mark();
         let (frame, ops) = Self::validate_header(bytes)?;
         let fresh_store = tx.store().frame() == 0
             && tx.store().capacity() <= 1
@@ -451,6 +460,17 @@ impl WireDecoder {
                 for _ in 0..count {
                     r.u32()?;
                 }
+            }
+            Op::SyncTokens => {
+                let consumed = super::tokens::decode_tokens(
+                    tx,
+                    table,
+                    count,
+                    &r.b[r.at..],
+                    &mut self.scopes_scratch,
+                    &mut self.budget,
+                )?;
+                r.at += consumed;
             }
         }
         Ok(())

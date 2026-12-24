@@ -55,19 +55,25 @@ pub fn has_layout_listener(store: &NodeStore, id: NodeId) -> bool {
         .contains(LayoutEvent::Layout)
 }
 
-/// `start` or an ancestor listens for `ev` (a bubbling event reaches a listener).
-pub fn has_ancestor_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent) -> bool {
+/// The nearest node from `start` up that listens for `ev`: the first one a bubbling event reaches.
+pub fn nearest_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent) -> Option<NodeId> {
     let mut cur = start;
     for _ in 0..nativeview_store::MAX_TREE_DEPTH {
         if has_direct_listener(store, cur, ev) {
-            return true;
+            return Some(cur);
         }
         match store.parent(cur) {
             Some(p) if p != cur => cur = p,
-            _ => return false,
+            _ => return None,
         }
     }
-    false
+    None
+}
+
+/// `start` or an ancestor listens for `ev` (a bubbling event reaches a listener).
+#[inline]
+pub fn has_ancestor_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent) -> bool {
+    nearest_listener(store, start, ev).is_some()
 }
 
 #[inline]

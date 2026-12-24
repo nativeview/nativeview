@@ -8,7 +8,10 @@ use nativeview_engine::LayoutRect;
 use nativeview_store::Rgba;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::BoxShape;
-use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents, TextAlign};
+use nativeview_tables::tables::{
+    BlendMode, BorderStyle, CornerCurve, FadingEdgeExtents, MaskImage, ResolvedBoxBorders,
+    ResolvedRing, TextAlign,
+};
 
 use crate::paragraph_arena::SceneParagraph;
 
@@ -19,6 +22,19 @@ pub enum PaintOp {
     SaveOpacity(f32),
     /// Restores the most recently saved opacity layer.
     Restore,
+    /// Pushes a CSS `mix-blend-mode` compositing group layer.
+    PushBlendMode(BlendMode),
+    /// Pops the most recently pushed `mix-blend-mode` compositing layer.
+    PopBlendMode,
+    /// Begins a CSS `mask-image` / `mask-mode` layer anchored to `rect`.
+    PushMaskImage {
+        /// World-space reference border box.
+        rect: LayoutRect,
+        /// Resolved mask image and mask mode.
+        mask: MaskImage,
+    },
+    /// Completes and composites the most recently pushed `mask-image` layer.
+    PopMaskImage,
     /// Pushes a world-space rounded rectangle clip region.
     PushClip {
         /// World-space clip bounds.
@@ -129,6 +145,8 @@ pub enum PaintOp {
         width: f32,
         /// Stroke RGBA color.
         color: ColorRgba,
+        /// Stroke pattern (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
+        border_style: BorderStyle,
     },
     /// Fills a solid-color continuous squircle rounded rectangle (`CornerCurve::Continuous`).
     FillContinuousRoundedRect {
@@ -151,6 +169,8 @@ pub enum PaintOp {
         width: f32,
         /// Stroke RGBA color.
         color: ColorRgba,
+        /// Stroke pattern (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
+        border_style: BorderStyle,
     },
     /// Fills a solid-color [`BoxShape`].
     FillShape {
@@ -182,6 +202,34 @@ pub enum PaintOp {
         inset_px: f32,
         /// Stroke RGBA color.
         color: ColorRgba,
+        /// Stroke pattern (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
+        border_style: BorderStyle,
+    },
+    /// Strokes per-side borders (`Top`/`Right`/`Bottom`/`Left` widths, colors, styles).
+    StrokeBoxBorders {
+        /// World-space box bounds.
+        rect: LayoutRect,
+        /// Fallback corner radius in logical pixels.
+        radius: f32,
+        /// Resolved per-side borders.
+        borders: ResolvedBoxBorders,
+        /// Optional unified box shape (`Rect`, `Inset`, etc.).
+        shape: Option<BoxShape>,
+        /// Corner curve geometry (`Circular` vs `Continuous`).
+        corner_curve: CornerCurve,
+    },
+    /// Draws a decoupled layout-neutral focus ring with optional offset band and inset mode.
+    DrawFocusRing {
+        /// World-space box bounds.
+        rect: LayoutRect,
+        /// Fallback corner radius in logical pixels.
+        radius: f32,
+        /// Resolved ring geometry and colors.
+        ring: ResolvedRing,
+        /// Optional unified box shape.
+        shape: Option<BoxShape>,
+        /// Corner curve geometry (`Circular` vs `Continuous`).
+        corner_curve: CornerCurve,
     },
     /// Draws an outset or inset CSS box shadow matching a [`BoxShape`].
     DrawShapeShadow {

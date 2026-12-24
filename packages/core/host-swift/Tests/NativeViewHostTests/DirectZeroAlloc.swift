@@ -442,11 +442,65 @@ final class DirectZeroAllocTests: XCTestCase {
         XCTAssertEqual(afterOptAllocs, 0)
         XCTAssertEqual(afterSinkAllocs, 0)
         XCTAssertEqual(afterAsyncAllocs, 0)
+
+        // 6. WireBytes zero-copy + zero-alloc guard & string-vs-bytes latency benchmark.
+        let keyBytes: [UInt8] = Array("account:alice:session:0123456789abcdef".utf8)
+        let keyString = String(repeating: "a", count: 16) + ":alice:session:0123456789abcdef" // heap-backed native UTF-8 String
+        let keySub: Substring = keyString.dropFirst(4)
+        let keyData = Data(keyBytes)
+
+        var wbWriter = WireWriter(capacity: 1024)
+        let wireBytesAllocs = try measureAllocs {
+            for _ in 0..<256 {
+                wbWriter.clear()
+                try wbWriter.putBytes(keyBytes)
+                try wbWriter.putBytes(keyString)
+                try wbWriter.putBytes(keySub)
+                try wbWriter.putBytes(keyData)
+                sinkSum &+= UInt64(wbWriter.bytes.count)
+            }
+        }
+        XCTAssertEqual(wireBytesAllocs, 0, "WireWriter.putBytes([UInt8]/String/Substring/Data) into pre-reserved buffer must do 0 heap allocs")
+
+        let borrowBytesAllocs = measureAllocs {
+            for _ in 0..<256 {
+                let n1 = keyBytes.withWireByteBuffer { $0.count }
+                let n2 = keyString.withWireByteBuffer { $0.count }
+                let n3 = keySub.withWireByteBuffer { $0.count }
+                sinkSum &+= UInt64(n1 + n2 + n3)
+            }
+        }
+        XCTAssertEqual(borrowBytesAllocs, 0, "withWireByteBuffer on [UInt8]/String/Substring must do 0 heap allocs")
+
+        t0 = DispatchTime.now().uptimeNanoseconds
+        let putBytesArrAllocs = try measureAllocs {
+            for _ in 0..<benchIters {
+                wbWriter.clear()
+                try wbWriter.putBytes(keyBytes)
+                sinkSum &+= UInt64(wbWriter.bytes.count)
+            }
+        } ?? -1
+        let putBytesArrNs = Double(DispatchTime.now().uptimeNanoseconds - t0) / Double(benchIters)
+
+        t0 = DispatchTime.now().uptimeNanoseconds
+        let putBytesStrAllocs = try measureAllocs {
+            for _ in 0..<benchIters {
+                wbWriter.clear()
+                try wbWriter.putBytes(keyString)
+                sinkSum &+= UInt64(wbWriter.bytes.count)
+            }
+        } ?? -1
+        let putBytesStrNs = Double(DispatchTime.now().uptimeNanoseconds - t0) / Double(benchIters)
+
+        XCTAssertEqual(putBytesArrAllocs, 0)
+        XCTAssertEqual(putBytesStrAllocs, 0)
+
         print(
             """
             [S6-BENCH] #14a OptRawStr(128B): before=\(beforeOptAllocs)/\(benchIters) allocs (\(String(format: "%.1f", beforeOptNs)) ns/op) -> after=\(afterOptAllocs)/\(benchIters) allocs (\(String(format: "%.1f", afterOptNs)) ns/op)
             [S6-BENCH] #14b SyncSink+OptFrame(128B): before=\(beforeSinkAllocs)/\(benchIters) allocs (\(String(format: "%.1f", beforeSinkNs)) ns/op) -> after=\(afterSinkAllocs)/\(benchIters) allocs (\(String(format: "%.1f", afterSinkNs)) ns/op)
             [S6-BENCH] #36 AsyncOptFrame(128B): before=\(beforeAsyncAllocs)/\(benchIters) allocs (\(String(format: "%.1f", beforeAsyncNs)) ns/op) -> after=\(afterAsyncAllocs)/\(benchIters) allocs (\(String(format: "%.1f", afterAsyncNs)) ns/op)
+            [WIREBYTES-BENCH] WireWriter.putBytes([UInt8] \(keyBytes.count)B): \(putBytesArrAllocs)/\(benchIters) allocs (\(String(format: "%.1f", putBytesArrNs)) ns/op) vs String(\(keyString.utf8.count)B): \(putBytesStrAllocs)/\(benchIters) allocs (\(String(format: "%.1f", putBytesStrNs)) ns/op)
             """
         )
         #endif

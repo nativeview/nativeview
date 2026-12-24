@@ -190,9 +190,9 @@ void _runParagraphs(Check c, _Frame f) {
     ..[9] = paraText.length;
   final runs = Uint32List(2 * textRunWords);
   final runsF = Float32List.sublistView(runs);
-  // run 0: "hé" (0..3), fontFamily "Inter" (0..5), 16pt, weight 400
+  // run 0: "hé" (0..3), fontFamily resource 77, 16pt, weight 400
   runs[0] = 0; runs[1] = 3; runs[2] = owner2; runs[3] = 0xFF112233;
-  runsF[5] = 16.0; runs[8] = 0; runs[9] = 5; runs[10] = 400;
+  runsF[5] = 16.0; runs[10] = 400; runs[17] = 77;
   // run 1: " bold" (3..8), 20pt, weight 700, italic, underline
   runs[textRunWords + 0] = 3; runs[textRunWords + 1] = 5; runs[textRunWords + 2] = owner2; runs[textRunWords + 3] = 0xFF0000FF;
   runsF[textRunWords + 5] = 20.0; runs[textRunWords + 10] = 700 | (1 << 24); runs[textRunWords + 11] = 1;
@@ -207,7 +207,7 @@ void _runParagraphs(Check c, _Frame f) {
   final rs = s.paragraphRuns(0);
   c.eq(rs.length, 2, 'run count');
   c.eq(s.runText(0, rs[0]), 'hé', 'run 0 text');
-  c.eq(s.runFontFamily(rs[0]), 'Inter', 'run 0 fontFamily');
+  c.eq(rs[0].fontFamily, 77, 'run 0 fontFamily res id');
   c.eq(s.runText(0, rs[1]), ' bold', 'run 1 text');
   c.that(rs[1].fontSize == 20.0 && rs[1].fontWeight == 700 && rs[1].fontStyle == 1 && rs[1].textDecoration == 1, 'run 1 style');
   c.that(!sp.truncated && !s.paragraphTruncated(0) && s.paragraphFullText(0) == 'hé bold', 'uncut: full = painted');
@@ -253,10 +253,6 @@ void _runParagraphs(Check c, _Frame f) {
   expectScene(c, SceneErrorKind.invalidParagraph,
       () => f.open(text: fontText, nodeToParagraph: n2p, paragraphs: spans, paragraphRuns: gapRun, paragraphText: paraText),
       'gapped run');
-  final badFf = Uint32List.fromList(runs)..[8] = 8..[9] = 1;
-  expectScene(c, SceneErrorKind.invalidParagraph,
-      () => f.open(text: fontText, nodeToParagraph: n2p, paragraphs: spans, paragraphRuns: badFf, paragraphText: paraText),
-      'mid-utf8 fontFamily');
   final emptyWithRuns = Uint32List.fromList(spans)..[2] = 0;
   expectScene(c, SceneErrorKind.invalidParagraph,
       () => f.open(text: fontText, nodeToParagraph: n2p, paragraphs: emptyWithRuns, paragraphRuns: runs, paragraphText: paraText),

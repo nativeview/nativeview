@@ -1,5 +1,7 @@
 //! Layout, positioning, flex, grid, sizing, aspect-ratio, and spacing value types.
 
+use nativeview_tables::tables::CalcOp;
+
 use crate::css::CssLength;
 
 /// Container query declaration mode (`@container` vs `@container-size`).
@@ -177,6 +179,24 @@ pub enum GridTemplate {
     Arbitrary(String),
 }
 
+/// CSS `grid-auto-columns` / `grid-auto-rows` utility value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GridAutoTrack {
+    /// `auto-cols-auto` / `auto-rows-auto` (`auto`).
+    Auto,
+    /// `auto-cols-min` / `auto-rows-min` (`min-content`).
+    Min,
+    /// `auto-cols-max` / `auto-rows-max` (`max-content`).
+    Max,
+    /// `auto-cols-fr` / `auto-rows-fr` (`minmax(0, 1fr)`).
+    Fr,
+    /// Arbitrary track list (`auto-cols-[minmax(0,2fr)]`).
+    Arbitrary(String),
+}
+
+/// CSS `grid-auto-flow` utility keyword (alias of canonical [`nativeview_tables::tables::GridAutoFlow`]).
+pub use nativeview_tables::tables::GridAutoFlow as GridAutoFlowKind;
+
 /// CSS grid item span value (`col-span-*` / `row-span-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GridSpan {
@@ -287,8 +307,22 @@ pub enum SizeValue {
     Auto,
     /// `screen` (`100vw` / `100vh`).
     Screen,
+    /// `dvh` (`100dvh`).
+    Dvh,
+    /// `svh` (`100svh`).
+    Svh,
+    /// `lvh` (`100lvh`).
+    Lvh,
+    /// `dvw` (`100dvw` -> `100vw`).
+    Dvw,
+    /// `svw` (`100svw` -> `100vw`).
+    Svw,
+    /// `lvw` (`100lvw` -> `100vw`).
+    Lvw,
     /// `fit` (`fit-content`).
     Fit,
+    /// `fit-content(<length>)` (`w-[fit-content(240px)]`).
+    FitContent(CssLength),
     /// `min` (`min-content`).
     Min,
     /// `max` (`max-content`).
@@ -301,8 +335,10 @@ pub enum SizeValue {
     Named(NamedSizeToken),
     /// Percentage fraction (`1/2`, `2/3`, `3/4`).
     Fraction(u16, u16),
-    /// Arbitrary CSS length (`[280px]`, `[50%]`, `[10rem]`, `[25cqw]`).
+    /// Arbitrary CSS length (`[280px]`, `[50%]`, `[10rem]`, `[25cqw]`, `[100vw]`, `[50dvh]`).
     Length(CssLength),
+    /// Arbitrary CSS math expression compiled to RPN (`[calc(100%-24px)]`, `[clamp(12px,4vw,32px)]`).
+    Calc(Vec<CalcOp>),
     /// Arbitrary custom variable (`[--panel-w]`).
     CustomVar(String),
 }
@@ -361,6 +397,8 @@ pub enum SpacingValue {
     Keyboard,
     /// Arbitrary CSS length (`[13px]`, `[1.5rem]`, `[5%]`).
     Length(CssLength),
+    /// Arbitrary CSS math expression compiled to RPN (`[calc(100%-24px)]`, `[clamp(8px,2vw,24px)]`).
+    Calc(Vec<CalcOp>),
     /// Arbitrary custom variable (`[--gutter]`, `-m-[--gutter]`).
     CustomVar {
         /// Custom property name including leading `--`.

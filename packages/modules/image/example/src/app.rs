@@ -7,7 +7,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Image,
+    Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Image,
     ThemeConfig, ThemeProvider, use_theme,
 };
 use nativeview_view::{AnyView, View, component, view};
@@ -202,7 +202,7 @@ pub fn ShowcaseApp() -> impl View {
         })
         .collect();
 
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
 
     view! {
         ThemeProvider(theme: theme) {

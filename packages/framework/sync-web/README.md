@@ -25,8 +25,7 @@ Browser WebTransport / WebSocket sync driver and `wasm32` bindings for
 browser client and a `nativeview-sync-server` room. Its protocol core —
 [`WebSyncDriver`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=WebSyncDriver), [`RoomDriverAdapter`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=RoomDriverAdapter), [`WireStreamDeframer`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=WireStreamDeframer), and
 [`ReconnectBackoff`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=ReconnectBackoff) — is completely sans-I/O so it compiles, benchmarks,
-and tests deterministically on native hosts with zero `tokio`, `hyper`, or
-`serde_json` dependencies.
+and tests deterministically on native hosts with zero `tokio` or `hyper` dependencies.
 
 On `wasm32-unknown-unknown`, [`BrowserSyncClient`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=BrowserSyncClient) connects a
 [`nativeview_sync::RoomHandle`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=RoomHandle) directly to `WebTransport` (with automatic

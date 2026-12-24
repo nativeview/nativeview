@@ -143,6 +143,18 @@ test('SyncClient.fromWasm + WasmServiceRouter run live CRDT, SyncValue tagged un
       assert.deepEqual(presenceEvents[0]?.peers[0]?.meta, metaBytes);
       assert.equal(client.peers(bob).length, 1);
 
+      // A refused join is reported. Header and refusal keep their layout in every version: the
+      // header of the join with operation 7, no operation id, one id, reason, reserved, detail.
+      client.connect(alice);
+      assert.equal(client.status(alice), RoomStatus.Connecting);
+      const refusal = new Uint8Array(38);
+      refusal.set(client.popSyncOutbound(alice)!.subarray(0, 12));
+      refusal[1] = 7;
+      refusal[28] = 1;
+      refusal[32] = 8;
+      client.ingestSyncFrame(alice, refusal, 3_020n);
+      assert.equal(client.status(alice), RoomStatus.Refused);
+
       // 5. EXT-4 RAII handle close, double-close, use-after-close, Symbol.dispose.
       alice.close();
       assert.throws(

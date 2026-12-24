@@ -17,6 +17,14 @@
 @interface NvAppleComponentHost (RawPointerTesting)
 - (BOOL)_forwardMouseEvent:(NSEvent *)event;
 - (BOOL)_consumeRawPointerRelease;
+- (uint32_t)_dispatchPointerRawKind:(NvInteractionEvent)kind
+                              point:(CGPoint)point
+                          pointerId:(uint32_t)pointerId
+                        pointerType:(uint8_t)pointerType
+                             button:(uint8_t)button
+                            buttons:(uint16_t)buttons
+                           pressure:(float)pressure
+                        timestampUs:(uint64_t)timestampUs;
 @end
 
 namespace {
@@ -212,6 +220,20 @@ int main() {
     }
     const std::vector<uint16_t> expected_masks{1u, 3u, 2u, 0u};
     CHECK(masks == expected_masks);
+
+    // 7. A touch cancelled while views reconcile ends before the next one, which stays primary and presses.
+    RawPointerTestApp::g_events.clear();
+    auto touch = [&](NvInteractionEvent kind, uint32_t id, uint16_t buttons, uint64_t ts) {
+      (void)[host _dispatchPointerRawKind:kind point:CGPointMake(25, 75) pointerId:id pointerType:NV_POINTER_TYPE_TOUCH
+                                   button:0u buttons:buttons pressure:0.0f timestampUs:ts];
+    };
+    touch(NV_INTERACTION_EVENT_POINTER_DOWN, 41u, 1u, 5000000u);
+    [host setValue:@YES forKey:@"reconciling"];
+    touch(NV_INTERACTION_EVENT_POINTER_CANCEL, 41u, 0u, 5010000u);
+    [host setValue:@NO forKey:@"reconciling"];
+    touch(NV_INTERACTION_EVENT_POINTER_DOWN, 42u, 1u, 5020000u);
+    touch(NV_INTERACTION_EVENT_POINTER_UP, 42u, 0u, 5060000u);
+    CHECK(count_events(NV_INTERACTION_EVENT_PRESS, kButton) == 1u);
 
     std::printf("macos_raw_pointer_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }

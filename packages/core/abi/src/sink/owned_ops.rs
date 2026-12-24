@@ -2,12 +2,12 @@
 //! ([`OwnedHostOps`]) shared between [`DirectHostRegistry`] and generated `box_<snake>_host_ops`.
 
 use core::ffi::c_void;
-use core::mem::{align_of, size_of};
+use core::mem::{align_of, offset_of, size_of};
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use super::direct::{DirectOpsHeader, NvModStatus};
+use super::direct::{DirectOpsHeader, NvDirectSurfaceTeardownFn, NvModStatus};
 use super::registry::{DirectHostRegistry, HostOpsKeepAlive, HostOpsLease};
 use super::SurfaceToken;
 use crate::id::InterfaceId;
@@ -18,8 +18,41 @@ pub(super) struct OwnedOpsPin {
     pub(super) drop_all: unsafe fn(*const c_void, *mut c_void),
 }
 
+/// Structural prefix matching the leading `DirectOpsHeader` + `host_ctx` fields of every
+/// `NvMod<Name>HostOps` and `RustServiceOps` table.
+#[repr(C)]
+struct DirectOpsHostCtxPrefix {
+    abi_version: u32,
+    struct_size: u32,
+    interface_id: InterfaceId,
+    reserved: u32,
+    schema_hash: u64,
+    host_ctx: *mut c_void,
+}
+
+/// Structural prefix matching `DirectOpsHeader` + `host_ctx` + `on_surface_teardown` for
+/// `surface_scoped = true` host-ops tables.
+#[repr(C)]
+struct DirectOpsTeardownPrefix {
+    abi_version: u32,
+    struct_size: u32,
+    interface_id: InterfaceId,
+    reserved: u32,
+    schema_hash: u64,
+    host_ctx: *mut c_void,
+    on_surface_teardown: Option<NvDirectSurfaceTeardownFn>,
+}
+
+const _: () = {
+    assert!(offset_of!(DirectOpsHostCtxPrefix, host_ctx) == size_of::<DirectOpsHeader>());
+    assert!(
+        offset_of!(DirectOpsTeardownPrefix, on_surface_teardown)
+            == size_of::<DirectOpsHeader>() + size_of::<*const c_void>()
+    );
+};
+
 /// Extracts `ops.host_ctx` at offset `size_of::<DirectOpsHeader>()` (24 bytes) when `ops` is
-/// non-null, `ops_size` covers the pointer field, and the address is pointer-aligned.
+/// non-null, `ops_size` covers the pointer field, and the address is header-aligned.
 ///
 /// # Safety
 /// If `ops` is non-null, it must be readable for `ops_size` bytes.
@@ -28,13 +61,35 @@ pub(super) unsafe fn extract_ops_host_ctx(ops: *const c_void, ops_size: usize) -
     if ops.is_null() || ops_size < size_of::<DirectOpsHeader>() + size_of::<*mut c_void>() {
         return None;
     }
-    // SAFETY: Caller guarantees non-null `ops` is readable for `ops_size` bytes.
-    let ctx_ptr = unsafe { ops.cast::<u8>().add(size_of::<DirectOpsHeader>()) }.cast::<*mut c_void>();
-    if !ctx_ptr.is_aligned() {
+    let prefix = ops.cast::<DirectOpsHostCtxPrefix>();
+    if !prefix.is_aligned() {
         return None;
     }
-    // SAFETY: Bounds and alignment verified above.
-    Some(unsafe { *ctx_ptr })
+    // SAFETY: Bounds and alignment verified above; `host_ctx` sits at offset 24.
+    Some(unsafe { (*prefix).host_ctx })
+}
+
+/// Extracts `ops.on_surface_teardown` at offset `24 + size_of::<*const c_void>()` when `ops` is
+/// non-null, `ops_size` covers the callback slot, and the address is header-aligned.
+///
+/// # Safety
+/// `ops` must be non-null, aligned to `DirectOpsHeader`, and readable for `ops_size` bytes.
+#[inline]
+pub(super) unsafe fn extract_ops_teardown_fn(
+    ops: *const c_void,
+    ops_size: usize,
+) -> Option<Option<NvDirectSurfaceTeardownFn>> {
+    let min_size =
+        size_of::<DirectOpsHeader>() + size_of::<*const c_void>() + size_of::<Option<NvDirectSurfaceTeardownFn>>();
+    if ops.is_null() || ops_size < min_size {
+        return None;
+    }
+    let prefix = ops.cast::<DirectOpsTeardownPrefix>();
+    if !prefix.is_aligned() {
+        return None;
+    }
+    // SAFETY: Bounds and alignment verified above; `on_surface_teardown` sits at `24 + PTR`.
+    Some(unsafe { (*prefix).on_surface_teardown })
 }
 
 // SAFETY: `OwnedHostOps::new` guarantees `ops` is an immutable `Send + Sync` C fn-pointer table

@@ -29,6 +29,10 @@ use nativeview_clipboard_web::{WebClipboard, web_clipboard, web_clipboard_host_o
 use nativeview_desktop_menu::{DesktopMenuService, box_desktop_menu_host_ops};
 #[cfg(feature = "host-desktop-menu")]
 use nativeview_desktop_menu_web::WebDesktopMenu;
+#[cfg(feature = "host-filesystem")]
+use nativeview_filesystem::FilesystemService;
+#[cfg(feature = "host-filesystem")]
+use nativeview_filesystem_web::{web_filesystem, web_filesystem_host_ops};
 #[cfg(feature = "host-haptics")]
 use nativeview_haptics::{HapticsService, box_haptics_host_ops};
 #[cfg(feature = "host-haptics")]
@@ -140,6 +144,8 @@ impl WebHostServices {
         { let l = Arc::new(WebLinking::default()); ops.push(Box::new(web_linking_host_ops(Arc::clone(&l)))); slots = slots.set_value(LinkingService::new(l)); }
         #[cfg(feature = "host-share")]
         { let s = web_share(); ops.push(Box::new(web_share_host_ops(Arc::clone(&s)))); slots = slots.set::<ShareService>(Arc::new(ShareService::new(s))); }
+        #[cfg(feature = "host-filesystem")]
+        { let f = web_filesystem(); ops.push(Box::new(web_filesystem_host_ops(Arc::clone(&f)))); slots = slots.set_value(FilesystemService::new(f)); }
         #[cfg(feature = "host-splash")]
         { let s = web_splash(); ops.push(Box::new(web_splash_host_ops(Arc::clone(&s)))); slots = slots.set::<SplashService>(Arc::new(SplashService::new(s))); }
         #[cfg(feature = "host-haptics")]

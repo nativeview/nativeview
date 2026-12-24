@@ -294,4 +294,59 @@ impl CompositorScene {
             }
         }
     }
+
+    pub(super) fn enqueue_dirty_with_divide_children(
+        &mut self,
+        store: &nativeview_store::NodeStore,
+        target: NodeId,
+    ) {
+        self.enqueue_dirty(target);
+        let has_divide = |nid: NodeId| {
+            store
+                .try_row::<nativeview_tables::tables::Responsive>(nid)
+                .and_then(|r| {
+                    store.resource::<nativeview_tables::rules::StyleRules>(r.style_rules())
+                })
+                .is_some_and(|sr| {
+                    sr.summary_mask()
+                        .contains(nativeview_tables::rules::RuleSummaryMask::HAS_CHILD_DIVIDE)
+                })
+        };
+        if has_divide(target) {
+            for &child in store.children(target) {
+                if store.is_connected(child) {
+                    self.enqueue_dirty(child);
+                }
+            }
+        }
+        if let Some(parent) = store.parent(target).filter(|&p| p != target)
+            && has_divide(parent)
+        {
+            for &sib in store.children(parent) {
+                if store.is_connected(sib) {
+                    self.enqueue_dirty(sib);
+                }
+            }
+        }
+    }
+}
+
+/// Whether `next` differs from the filter chains `eff` currently holds.
+#[inline]
+pub(super) fn self_filters_differ(
+    props: &crate::property_tree::PropertyTrees,
+    eff: &crate::property_tree::EffectNode,
+    next: &crate::property_tree::FilterSlot,
+) -> bool {
+    props.filters(eff).map_or(!next.is_empty(), |cur| cur != next)
+}
+
+/// Whether `next` differs from the `mask-image` `eff` currently holds.
+#[inline]
+pub(super) fn self_masks_differ(
+    props: &crate::property_tree::PropertyTrees,
+    eff: &crate::property_tree::EffectNode,
+    next: Option<&nativeview_tables::tables::MaskImage>,
+) -> bool {
+    props.mask_image(eff) != next
 }

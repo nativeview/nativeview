@@ -1,18 +1,13 @@
-//! Strictly typed CSS `@container` size queries ([`ContainerQuery`]), live query container
-//! dimensions ([`ContainerEnv`]), and the zero-copy [`ContainerRules`] [`nativeview_store::FlatResource`].
+//! Strictly typed CSS `@container` size queries ([`ContainerQuery`]) and live query container
+//! dimensions ([`ContainerEnv`]) embedded inside [`crate::rules::StyleRules`].
 //!
 //! Zero arbitrary strings and 0% CSS injection surface: [`ContainerQuery`] is a compact 12-byte
 //! `#[repr(C)]` `Copy` struct supporting `min-width`, `max-width`, `min-height`, and `max-height`
-//! with half-open `min <= v < max + 1` evaluation (CSS range syntax `(width < {max + 1}px)`).
+//! with half-open `min <= v < max + 1` evaluation (CSS range syntax `({feature} < {max + 1}px)`).
 
 mod name;
-mod rules;
 pub use name::{
     ContainerNameBuf, MAX_CONTAINER_NAME_BYTES, container_name_key, is_valid_container_name,
-};
-pub use rules::{
-    ContainerRule, ContainerRules, ContainerRulesIter, ContainerRulesView, NamedContainerRule,
-    NamedContainerRulesIter,
 };
 
 use crate::media::px_range_matches;

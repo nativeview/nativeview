@@ -10,6 +10,8 @@ Rendering a `GpuScene2D` inside a Native View Engine UI separates **scene state*
 
 ## Declarative `GpuSurface` in `view!`
 
+<LangOnly lang="rust">
+
 With the default `view` feature enabled, `GpuSurface` (`nv.gpu_surface` sparse `NvTable`) binds a UI node directly to a live external-texture `surface_id` without going through `Image` or `ImageCache`.
 
 Use `gpu_surface_view` for a full-bleed viewport, or attach `GpuSurfaceModifier` to any styled `Node`:
@@ -68,6 +70,14 @@ pub fn CanvasPanel(surface_id: u32) -> impl View {
 }
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+`gpu_surface_view` and `GpuSurfaceModifier` are Rust `view!` bindings for `nv.gpu_surface` nodes. In Swift, Kotlin, Dart, C++, and TypeScript apps, bind your host's external-surface view to a non-zero `surfaceId`, publish GPU or CPU frames with `GpuSurfaceClient`, and call `removeSurface` / `remove_surface` when the view unmounts.
+
+</LangOnly>
+
 ## `wgpu` Pipelines & Shaders
 
 `nativeview-gpu-canvas` exports four portable WGSL shaders in `nativeview_gpu_canvas::shaders`:
@@ -78,6 +88,8 @@ pub fn CanvasPanel(surface_id: u32) -> impl View {
 - `LABELS_WGSL` — R8/SDF glyph quads sampled from `GlyphAtlas`.
 
 `nativeview-gpu-canvas-wgpu` wraps these four pipelines in `GpuCanvasRenderer`, drawing in painter order (`edges` → `rects` → `circles` → `labels`) in at most **4 instanced draw calls per frame**. Its grow-only GPU vertex buffers upload only when `scene.geometry_generation()` or `scene.glyphs_generation()` advances, so pan/zoom frames update only the `CameraUniform`.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_gpu_canvas::GpuScene2D;
@@ -100,13 +112,17 @@ let config = RendererConfig::new(wgpu::TextureFormat::Bgra8UnormSrgb);
 let _ = config;
 ```
 
+</LangOnly>
+
 ## Frame Publishing, Pools, and Host Fallback
 
 `GpuSurfaceFrameHub` holds the latest `ExternalFrameLease` per non-zero `surface_id` (mapped via `gpu_surface_texture_id`). Every `publish_surface` call:
 
 1. Updates the local `ExternalFrameHub` (used by Skia desktop, Web, and headless tests) and invokes any bound `FrameWakeFn`.
-2. Forwards the frame to a bound Direct-FFI host (`bind_direct_host_env` or `bind_direct_client`) or the global Direct-FFI registry when present.
+2. Forwards the frame to a bound host service when present.
 3. For GPU-backed leases, sends a `GpuFrameDescriptor` via `publish_gpu_frame`. If the host does not advertise support for that backing (or returns `NvModStatus::Unsupported`), the hub automatically maps CPU pixels and falls back to `publish_cpu_frame`.
+
+<LangTabs>
 
 ```rust
 use nativeview_gpu_canvas::{cpu_rgba_lease, GpuSurfaceFrameHub};
@@ -136,6 +152,133 @@ fn publish_solid_frame(hub: &GpuSurfaceFrameHub, surface_id: u32) -> Result<(), 
 publish_solid_frame(&GpuSurfaceFrameHub::new(), 1).expect("frame lifecycle");
 ```
 
+```swift
+let gpu = GpuSurfaceClient()
+let width: UInt32 = 4
+let height: UInt32 = 4
+var pixels = [UInt8]()
+pixels.reserveCapacity(Int(width * height * 4))
+for _ in 0..<(width * height) {
+    pixels.append(contentsOf: [56, 189, 248, 255])
+}
+
+let frame = CpuFrameDescriptor(
+    surfaceId: 1,
+    width: width,
+    height: height,
+    strideBytes: width * 4,
+    pixelFormat: .rgba8,
+    frameSeq: 1
+)
+try gpu.publishCpuFrame(frame: frame, pixels: pixels)
+try gpu.removeSurface(1)
+```
+
+```kotlin
+val gpu = GpuSurfaceClient()
+val width = 4
+val height = 4
+val pixels = ByteArray(width * height * 4)
+for (i in 0 until width * height) {
+    val base = i * 4
+    pixels[base] = 56
+    pixels[base + 1] = 189.toByte()
+    pixels[base + 2] = 248.toByte()
+    pixels[base + 3] = 255.toByte()
+}
+
+val frame = CpuFrameDescriptor(
+    surfaceId = 1,
+    width = width,
+    height = height,
+    strideBytes = width * 4,
+    pixelFormat = GpuSurfacePixelFormat.Rgba8,
+    frameSeq = 1L,
+)
+gpu.publishCpuFrame(frame, pixels)
+gpu.removeSurface(1)
+```
+
+```dart
+final gpu = GpuSurfaceClient();
+const width = 4;
+const height = 4;
+final pixels = Uint8List(width * height * 4);
+for (var i = 0; i < width * height; i++) {
+  final base = i * 4;
+  pixels[base] = 56;
+  pixels[base + 1] = 189;
+  pixels[base + 2] = 248;
+  pixels[base + 3] = 255;
+}
+
+const frame = CpuFrameDescriptor(
+  surfaceId: 1,
+  width: width,
+  height: height,
+  strideBytes: width * 4,
+  pixelFormat: GpuSurfacePixelFormat.rgba8,
+  reserved0: 0,
+  reserved1: 0,
+  reserved2: 0,
+  frameSeq: 1,
+);
+gpu.publishCpuFrame(frame, pixels);
+gpu.removeSurface(1);
+```
+
+```cpp
+nv::hybrid::GpuSurfaceClient gpu;
+constexpr uint32_t width = 4u;
+constexpr uint32_t height = 4u;
+std::vector<uint8_t> pixels(width * height * 4u);
+for (uint32_t i = 0; i < width * height; ++i) {
+  pixels[i * 4u + 0u] = 56u;
+  pixels[i * 4u + 1u] = 189u;
+  pixels[i * 4u + 2u] = 248u;
+  pixels[i * 4u + 3u] = 255u;
+}
+
+nv::hybrid::CpuFrameDescriptor frame{};
+frame.surfaceId = 1u;
+frame.width = width;
+frame.height = height;
+frame.strideBytes = width * 4u;
+frame.pixelFormat = nv::hybrid::GpuSurfacePixelFormat::Rgba8;
+frame.frameSeq = 1u;
+
+(void)gpu.publish_cpu_frame(frame, pixels);
+(void)gpu.remove_surface(1u);
+```
+
+```typescript
+const gpu = new GpuSurfaceClient();
+const width = 4;
+const height = 4;
+const pixels = new Uint8Array(width * height * 4);
+for (let i = 0; i < width * height; i++) {
+  pixels.set([56, 189, 248, 255], i * 4);
+}
+
+gpu.publishCpuFrame(
+  {
+    surfaceId: 1,
+    width,
+    height,
+    strideBytes: width * 4,
+    pixelFormat: GpuSurfacePixelFormat.Rgba8,
+    reserved0: 0,
+    reserved1: 0,
+    reserved2: 0,
+    frameSeq: 1n,
+  },
+  pixels,
+);
+gpu.removeSurface(1);
+```
+
+</LangTabs>
+
 ### Ring Pools (`nativeview-gpu-canvas-wgpu`)
 
 On native desktop targets, `nativeview-gpu-canvas-wgpu` provides triple-buffered render-target pools backed by OS-shared GPU surfaces (`SurfaceRingState`):
@@ -153,6 +296,8 @@ On native desktop targets, `nativeview-gpu-canvas-wgpu` provides triple-buffered
 </Callout>
 
 ## Platform Wiring (`wasm32` vs Native)
+
+<LangOnly lang="rust">
 
 Register the matching backend table system once when configuring your host runtime:
 
@@ -187,5 +332,13 @@ Register the matching backend table system once when configuring your host runti
 
 </Tab>
 </Tabs>
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Native hosts register their platform `GpuSurfaceProvider` automatically when linked (`nv_gpu_canvas_apple`, `nv_gpu_canvas_gtk`, `nv_gpu_canvas_qt`, `nv_gpu_canvas_windows`, Android/Compose `GpuSurfaceFrameStore`, or a custom `GpuSurfaceLocalProvider` in Dart). Query `GpuSurfaceClient.capabilities()` at startup to check whether GPU handle import (`supportsIosurface`, `supportsD3d11SharedHandle`, `supportsDmabuf`, `supportsAhardwareBuffer`) or CPU pixel upload (`supportsCpuFallback`) is available on the active host.
+
+</LangOnly>
 
 On `wasm32`, `GpuSurfaceWebSystem` uploads CPU-mappable RGBA8/BGRA8 frames into an HTML5 `<canvas>` via Canvas 2D `putImageData` with `object-fit:contain`. If you prefer vector Canvas 2D drawing on Web without CPU pixel upload, you can also project `scene.cull_visible(...)` into a `nativeview-canvas` `DrawList` (as `packages/modules/gpu-canvas/example/src/web.rs` demonstrates).

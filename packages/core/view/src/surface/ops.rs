@@ -1,8 +1,10 @@
 //! Wire encoding, event/tick dispatch, `StateSlab` snapshot helpers, and input interceptor
 //! methods for [`ReactiveSurface`].
 
+use std::collections::BTreeSet;
+
 use nativeview_abi::FrameId;
-use nativeview_engine::LayoutRect;
+use nativeview_engine::{LayoutRect, StoreBackend};
 use nativeview_reactive::{SlabConflictPolicy, SnapshotError, StateSlab};
 use nativeview_store::{NodeId, ValidatedEvents};
 
@@ -51,22 +53,21 @@ impl ReactiveSurface {
     }
 
     /// Runs the surface's frame-clock work due at frame-clock `now_ms` (registered
-    /// [`crate::ViewFrameTick`]s, such as the Stage 3 gesture engine's deadlines); returns `true`
-    /// when it ran app callbacks. Hosts call it on the frame [`Self::tick_demand`] asked for.
+    /// [`crate::ViewFrameTick`]s, such as the Stage 3 gesture engine's deadlines) and lets the
+    /// queued [`crate::FrameJob`]s run in the next [`Self::reconcile`]; returns `true` when it
+    /// ran app callbacks or a job is ready. Hosts call it on the frame [`Self::tick_demand`] asked for.
     ///
     /// It never mounts the root or flushes effects: a surface that was never
     /// [`Self::reconcile`]d has no frame-clock work, so `tick` returns `false` and the store stays
     /// empty. Mount with `reconcile(FrameId)` first.
     pub fn tick(&mut self, now_ms: u64) -> bool {
-        if !self.events.has_frame_ticks() {
-            return false;
-        }
         let _enter = self.runtime.enter();
         self.events.tick_frame(&self.store, self.surface_id, now_ms)
     }
 
     /// The frame the surface's frame-clock work needs next at `now_ms` (`Idle` without any).
     pub fn tick_demand(&self, now_ms: u64) -> nativeview_engine::ext::frame::TickDemand {
+        let _enter = self.runtime.enter();
         self.events.frame_demand(now_ms)
     }
 
@@ -152,6 +153,44 @@ impl ReactiveSurface {
     ) -> nativeview_engine::ext::input::InputHookId {
         self.events
             .add_input_interceptor_with_priority(kinds, priority, interceptor)
+    }
+
+    /// Drains any pending backend extensions queued during reconciliation into `backend` via
+    /// [`StoreBackend::apply_extension`], returning the number of extensions applied.
+    ///
+    /// Fast-paths to zero allocations and zero dynamic calls when no extensions are pending.
+    #[inline]
+    pub fn flush_pending_extensions<B: StoreBackend>(&mut self, backend: &mut B) -> usize {
+        if self.pending_extensions.is_empty() {
+            return 0;
+        }
+        let mut applied = 0usize;
+        for ext in self.pending_extensions.drain(..) {
+            let mut slot = Some(ext);
+            backend.apply_extension(&mut |any| {
+                if let Some(f) = slot.take() {
+                    f(any);
+                }
+            });
+            applied += 1;
+        }
+        applied
+    }
+
+    /// Returns `true` if any backend extension callbacks are waiting to be flushed before the
+    /// next [`StoreBackend::commit`].
+    #[inline]
+    #[must_use]
+    pub fn has_pending_extensions(&self) -> bool {
+        !self.pending_extensions.is_empty()
+    }
+
+    /// Returns the sorted set of split chunk IDs recorded via [`crate::MountCx::record_split_chunk`]
+    /// during reconciliation on this surface (used by SSR/SSG to emit route-scoped preloads).
+    #[inline]
+    #[must_use]
+    pub fn mounted_split_chunks(&self) -> &BTreeSet<&'static str> {
+        &self.mounted_split_chunks
     }
 
     /// Removes a previously registered [`crate::events::ViewInputInterceptor`] from this surface.

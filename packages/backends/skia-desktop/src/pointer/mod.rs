@@ -6,7 +6,7 @@ use nativeview_abi::{
     EventBatchBuf, EventFlags, EventValidationError, InteractionEvent, NvPointerExt, RawPointerInput, TimestampUs,
     NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH,
 };
-use nativeview_backend_skia::{FocusModality, InteractionState};
+use nativeview_backend_skia::{FocusModality, InteractionState, RetainedEditHost};
 use nativeview_layout::PointerResolution;
 use winit::keyboard::ModifiersState;
 
@@ -14,7 +14,11 @@ use crate::input::press_focus_at;
 pub(crate) use crate::pointer_helpers::pointer_btn_code;
 
 pub(crate) mod helpers;
+mod overlay_scrub;
+use overlay_scrub::MOUSE;
 pub(crate) mod trackpad;
+#[cfg(test)]
+mod click_count_tests;
 #[cfg(test)]
 mod focus_tests;
 #[cfg(test)]
@@ -57,8 +61,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.resolve_raw_sample(events, |raw| raw.try_push_pointer_raw_ext(input, ext, &[]))
     }
 
-    /// Resolves the one raw sample `push` appends (a pointer through the core pointer stage, a
-    /// `Magnify` / `Rotate` through the trackpad stage); a refused sample resolves to nothing. A
+    /// Resolves the one raw sample `push` appends (a pointer or scrub through the core pointer
+    /// stage, a `Magnify` / `Rotate` through the trackpad stage); a refused sample resolves to nothing. A
     /// sample that moved a scroll container repaints and resyncs its semantics.
     pub(crate) fn resolve_raw_sample(
         &mut self,
@@ -73,6 +77,8 @@ impl<A: DesktopApp> DesktopSession<A> {
                 let (store, backend) = self.replica.store_and_backend_mut();
                 let r = if ev.is_raw_trackpad() {
                     backend.resolve_trackpad(store, &ev, events)
+                } else if ev.is_scrub_pointer() {
+                    Some(backend.resolve_scrub_pointer(store, &ev, events))
                 } else {
                     backend.resolve_pointer(store, &ev, events)
                 };
@@ -205,9 +211,54 @@ impl<A: DesktopApp> DesktopSession<A> {
 
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
+        let ts = TimestampUs(now_us());
+        let mut visual_changed = false;
+
+        if self.is_scrubbing_overlay() {
+            // Another button joins the held one: no longer a press-drag-release.
+            visual_changed |= self.cancel_overlay_scrub(&mut events);
+        }
+        if self.transient_overlay.as_ref().is_some_and(|o| o.is_open()) {
+            if button == 2 {
+                if let Some(ov) = self.transient_overlay.as_mut() {
+                    visual_changed |= ov.dismiss(self.surface_id, ts, Some(&mut events));
+                }
+            } else if let Some(ov) = self.transient_overlay.as_mut() {
+                let outcome = ov.handle_pointer_down(x, y, button, self.surface_id, ts, &mut events);
+                if outcome.consumed {
+                    self.transient_overlay_suppress_up = true;
+                    let res = self.finalize_input_turn(&mut events, visual_changed || outcome.visual_changed);
+                    self.event_batch_scratch = events;
+                    return res;
+                }
+                visual_changed |= outcome.visual_changed;
+            }
+        }
+
         let r = self.resolve_mouse(&mut events, InteractionEvent::PointerDown, x, y, button, modifiers);
-        let mut visual_changed = r.changed || r.scrolled;
-        if button == 0 && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
+        visual_changed |= r.changed || r.scrolled;
+        if button == 2
+            && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED)
+            && !events.as_validated().iter().any(|ev| ev.interaction() == Some(InteractionEvent::ContextMenu))
+            && let Some(hit) = self.replica.backend().hit_test_any(self.replica.store(), x, y)
+            && let Some(ov) = self.transient_overlay.as_mut()
+            && ov.try_open_at(
+                self.replica.store(),
+                hit,
+                x,
+                y,
+                self.viewport.width,
+                self.viewport.height,
+                self.surface_id,
+                ts,
+                &mut events,
+                false,
+            )
+        {
+            self.transient_overlay_suppress_up = true;
+            let _ = self.scrub_overlay(&mut events, InteractionEvent::PointerDown, MOUSE, x, y);
+            visual_changed = true;
+        } else if button == 0 && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
             visual_changed |= self.apply_press_focus(&mut events, &r, x, y);
             if r.capture.is_none() && !self.replica.backend().is_dragging_selection() {
                 self.maybe_begin_pending_drag(x, y);
@@ -240,6 +291,21 @@ impl<A: DesktopApp> DesktopSession<A> {
             let prev = self.debug_overlay.hovered_node();
             let next = self.debug_overlay_pick_at(x, y);
             return Ok(next != prev);
+        }
+        if let Some(ov) = self.transient_overlay.as_mut()
+            && ov.is_open()
+        {
+            let mut outcome = ov.handle_pointer_move(x, y);
+            if self.is_scrubbing_overlay() {
+                outcome.visual_changed |= self.move_overlay_scrub(x, y)?;
+            }
+            if outcome.visual_changed {
+                self.pixel_buffer_dirty = true;
+                self.rasterize_current();
+            }
+            if outcome.consumed {
+                return Ok(outcome.visual_changed);
+            }
         }
         if let Some(changed) = self.handle_drag_pointer_move(x, y, modifiers)? {
             return Ok(changed);
@@ -311,8 +377,19 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Cancels every active pointer and hover on OS window unfocus (`WindowEvent::Focused(false)`).
     pub fn handle_window_unfocus(&mut self) -> Result<bool, DesktopHostError> {
+        let mut events = std::mem::take(&mut self.event_batch_scratch);
+        events.clear();
+        let transient_closed = self.transient_overlay.as_mut().is_some_and(|ov| {
+            ov.dismiss(self.surface_id, TimestampUs(now_us()), Some(&mut events))
+        });
+        let transient_changed = if transient_closed {
+            self.finalize_input_turn(&mut events, true)?
+        } else {
+            false
+        };
+        self.event_batch_scratch = events;
         let overlay_changed = self.debug_overlay_clear_hover();
-        Ok(self.cancel_active_pointer_for_picker()? || overlay_changed)
+        Ok(self.cancel_active_pointer_for_picker()? || overlay_changed || transient_changed)
     }
 
     /// Releases a pointer button through the core pointer stage (`PointerUp` to the capture or
@@ -328,6 +405,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.modifiers = modifiers;
         self.pointer_buttons &= !pointer_btn_mask(button);
 
+        if self.transient_overlay_suppress_up {
+            self.transient_overlay_suppress_up = false;
+            if self.is_scrubbing_overlay() {
+                return self.release_overlay_scrub(x, y, button);
+            }
+            return Ok(false);
+        }
         if button == 0 && self.picker_suppress_up {
             self.picker_suppress_up = false;
             return Ok(false);
@@ -374,6 +458,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         // winit ids are per-contact and small; fold them into the 32-bit ABI id space, keeping
         // `NV_POINTER_ID_ALL` reserved.
         let pid = (id as u32 ^ (id >> 32) as u32).min(NV_POINTER_ID_ALL - 1);
+        if let Some(res) = self.touch_overlay(kind, pid, x, y) {
+            return res;
+        }
         let ext = pressure
             .filter(|p| p.is_finite())
             .map(|p| NvPointerExt { pressure: p.clamp(0.0, 1.0), ..NvPointerExt::default() });

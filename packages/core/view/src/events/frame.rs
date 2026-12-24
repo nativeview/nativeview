@@ -34,25 +34,20 @@ impl EventRegistry {
         true
     }
 
-    /// Whether any [`ViewFrameTick`] is registered.
-    #[inline]
-    pub(crate) fn has_frame_ticks(&self) -> bool {
-        !self.frame_ticks.0.is_empty()
-    }
-
-    /// Runs every [`ViewFrameTick`] at `now_ms`; `true` when one ran app callbacks.
+    /// Runs every [`ViewFrameTick`] at `now_ms` and opens a frame for the queued
+    /// [`super::FrameJob`]s; `true` when one ran app callbacks or a job is ready.
     pub(crate) fn tick_frame(&mut self, store: &NodeStore, surface: SurfaceId, now_ms: u64) -> bool {
         self.frame_ticks
             .0
             .iter_mut()
-            .fold(false, |ran, (_, t)| t.tick(store, surface, now_ms) | ran)
+            .fold(self.frame_jobs.tick(), |ran, (_, t)| t.tick(store, surface, now_ms) | ran)
     }
 
-    /// The merged demand of every [`ViewFrameTick`] at `now_ms`.
+    /// The merged demand of every [`ViewFrameTick`] and queued [`super::FrameJob`] at `now_ms`.
     pub(crate) fn frame_demand(&self, now_ms: u64) -> TickDemand {
         self.frame_ticks
             .0
             .iter()
-            .fold(TickDemand::Idle, |d, (_, t)| d.merge(t.demand(now_ms)))
+            .fold(self.frame_jobs.demand(), |d, (_, t)| d.merge(t.demand(now_ms)))
     }
 }

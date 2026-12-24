@@ -49,10 +49,48 @@ pub struct DictionaryRecord {
     pub dcb_bytes: u64,
 }
 
+/// Zero-WASM JS fallback assets (`rustc-codegen-js` runtime shim + compiled app fallback script
+/// or ESM primary + optional lazy split chunks) loaded exclusively when `WebAssembly` is
+/// unavailable (e.g. Safari Lockdown Mode).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JsFallbackAssets {
+    /// Content-hashed runtime shim (`assets/shim.<12hex>.js`).
+    pub shim: AssetRecord,
+    /// Content-hashed compiled app fallback script or primary ES module
+    /// (`assets/<stem>.fallback.<12hex>.js`).
+    pub app: AssetRecord,
+    /// Optional content-hashed shared ES module chunk (`assets/shared.<12hex>.js`) holding items
+    /// shared across `>= 2` lazy JS split chunks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<AssetRecord>,
+    /// Lazy split JS ES module chunks keyed by `chunk_id` (`assets/chunk_<id>.<12hex>.js`),
+    /// loaded on demand via `document.__nvHost.loadChunk(chunkId)`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chunks: BTreeMap<String, AssetRecord>,
+}
+
+impl JsFallbackAssets {
+    /// Returns `true` when this fallback uses ES modules (dynamic ESM split with `shared` or
+    /// lazy `chunks`).
+    #[must_use]
+    pub fn is_esm_split(&self) -> bool {
+        !self.chunks.is_empty() || self.shared.is_some()
+    }
+
+    /// Iterates over every asset record in this fallback (`shim`, `app`, optional `shared`, and
+    /// all lazy `chunks`).
+    pub fn all_records(&self) -> impl Iterator<Item = &AssetRecord> {
+        [Some(&self.shim), Some(&self.app), self.shared.as_ref()]
+            .into_iter()
+            .flatten()
+            .chain(self.chunks.values())
+    }
+}
+
 /// Canonical web bundle asset manifest (`assets.manifest.json`, schema v1).
 ///
 /// Designed to be backend-agnostic across `wasm-bindgen` single-entry builds, multi-chunk ESM
-/// splits, and future `mires` / JS-only outputs.
+/// splits, and zero-WASM JS fallback outputs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetManifest {
     pub schema_version: u32,
@@ -67,6 +105,10 @@ pub struct AssetManifest {
     /// Lazy split `.wasm` chunks keyed by `chunk_id` (loaded on demand, never eagerly preloaded).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wasm_chunks: BTreeMap<String, AssetRecord>,
+    /// Optional zero-WASM JS fallback bundle (`shim` + compiled `app`), excluded from
+    /// `code_records()` and `head_preload_entries()` so WASM browsers never preload or budget it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub js_fallback: Option<JsFallbackAssets>,
     /// Extra content-hashed static assets keyed by logical source path (e.g. `"styles/app.css"`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub assets: BTreeMap<String, AssetRecord>,
@@ -112,10 +154,18 @@ impl AssetManifest {
             chunks: Vec::new(),
             wasm: None,
             wasm_chunks: BTreeMap::new(),
+            js_fallback: None,
             assets: BTreeMap::new(),
             dictionaries: Vec::new(),
             fonts: Vec::new(),
         }
+    }
+
+    /// Returns `true` when both a `.wasm` binary and a zero-WASM JS fallback are present (dual
+    /// mode: WASM in normal browsers, zero-WASM JS in Lockdown / `--jitless` browsers).
+    #[must_use]
+    pub fn is_dual_engine(&self) -> bool {
+        self.wasm.is_some() && self.js_fallback.is_some()
     }
 
     /// Iterates over every code asset in the bundle (`entry`, `chunks`, and optional `wasm`).
@@ -175,6 +225,11 @@ impl AssetManifest {
 
     /// Returns `(raw_href, escaped_href, link_tag_html)` tuples for preload links in order.
     /// When `include_non_critical` is `false`, secondary chunks and external fonts are omitted.
+    ///
+    /// In dual-engine mode (`wasm` + `js_fallback`), static `<link rel="preload">` tags for
+    /// `.wasm` and WASM-only entry chunks are omitted so Lockdown Mode (`--jitless`) browsers
+    /// never fetch `.wasm` via the HTML preload scanner; [`crate::boot_plan::WebBootPlan`] gates
+    /// them behind a runtime `typeof WebAssembly === "object"` check instead.
     pub(crate) fn head_preload_entries(
         &self,
         base_prefix: &str,
@@ -184,13 +239,15 @@ impl AssetManifest {
             1 + self.chunks.len() + usize::from(self.wasm.is_some()) + self.fonts.len(),
         );
         entries.push(format_modulepreload(base_prefix, &self.entry));
-        if include_non_critical {
-            for chunk in &self.chunks {
-                entries.push(format_modulepreload(base_prefix, chunk));
+        if !self.is_dual_engine() {
+            if include_non_critical {
+                for chunk in &self.chunks {
+                    entries.push(format_modulepreload(base_prefix, chunk));
+                }
             }
-        }
-        if let Some(wasm) = &self.wasm {
-            entries.push(format_wasm_preload(base_prefix, wasm));
+            if let Some(wasm) = &self.wasm {
+                entries.push(format_wasm_preload(base_prefix, wasm));
+            }
         }
         if include_non_critical {
             for preload in self.font_preloads(base_prefix) {
@@ -283,17 +340,19 @@ impl AssetManifest {
         if let Some(uri) = format_link_target_uri(base_path, &self.entry.path) {
             entries.push(format!("<{uri}>; rel=modulepreload; crossorigin"));
         }
-        if include_non_critical {
-            for chunk in &self.chunks {
-                if let Some(uri) = format_link_target_uri(base_path, &chunk.path) {
-                    entries.push(format!("<{uri}>; rel=modulepreload; crossorigin"));
+        if !self.is_dual_engine() {
+            if include_non_critical {
+                for chunk in &self.chunks {
+                    if let Some(uri) = format_link_target_uri(base_path, &chunk.path) {
+                        entries.push(format!("<{uri}>; rel=modulepreload; crossorigin"));
+                    }
                 }
             }
-        }
-        if let Some(wasm) = &self.wasm
-            && let Some(uri) = format_link_target_uri(base_path, &wasm.path)
-        {
-            entries.push(format!("<{uri}>; rel=preload; as=fetch; crossorigin"));
+            if let Some(wasm) = &self.wasm
+                && let Some(uri) = format_link_target_uri(base_path, &wasm.path)
+            {
+                entries.push(format!("<{uri}>; rel=preload; as=fetch; crossorigin"));
+            }
         }
         if include_non_critical {
             for font in self.fonts.iter().filter(|f| f.needs_critical_preload()) {
@@ -366,6 +425,16 @@ impl AssetManifest {
         }
         for record in self.wasm_chunks.values() {
             rows.push((record.path.clone(), record));
+        }
+        if let Some(fb) = &self.js_fallback {
+            rows.push((fb.shim.path.clone(), &fb.shim));
+            rows.push((fb.app.path.clone(), &fb.app));
+            if let Some(shared) = &fb.shared {
+                rows.push((shared.path.clone(), shared));
+            }
+            for chunk in fb.chunks.values() {
+                rows.push((chunk.path.clone(), chunk));
+            }
         }
         for record in self.assets.values() {
             rows.push((record.path.clone(), record));
@@ -447,157 +516,17 @@ impl AssetManifest {
     }
 }
 
-/// Joins `base_prefix` with a slash-separated relative asset path (`"assets/app.abc123.js"`).
-pub fn resolve_asset_url(base_prefix: &str, rel_path: &str) -> String {
-    let rel = rel_path.trim_start_matches('/');
-    let trimmed = base_prefix.trim();
-    if trimmed.is_empty() || trimmed == "/" {
-        format!("/{rel}")
-    } else if trimmed == "." || trimmed == "./" {
-        format!("./{rel}")
-    } else {
-        format!("{}/{rel}", trimmed.trim_end_matches('/'))
-    }
-}
+#[path = "manifest_url.rs"]
+mod url_helpers;
 
-fn format_modulepreload(base_prefix: &str, record: &AssetRecord) -> (String, String, String) {
-    format_modulepreload_tag(base_prefix, &record.path, record.integrity.as_deref())
-}
-
-pub(crate) fn format_modulepreload_tag(
-    base_prefix: &str,
-    rel_path: &str,
-    integrity: Option<&str>,
-) -> (String, String, String) {
-    let href = resolve_asset_url(base_prefix, rel_path);
-    let escaped = escape_attr(&href);
-    let tag = match integrity {
-        Some(sri) => format!(
-            "<link rel=\"modulepreload\" href=\"{escaped}\" integrity=\"{}\" crossorigin=\"anonymous\">",
-            escape_attr(sri),
-        ),
-        None => format!("<link rel=\"modulepreload\" href=\"{escaped}\">"),
-    };
-    (href, escaped, tag)
-}
-
-fn format_wasm_preload(base_prefix: &str, record: &AssetRecord) -> (String, String, String) {
-    format_wasm_preload_tag(base_prefix, &record.path, record.integrity.as_deref())
-}
-
-pub(crate) fn format_wasm_preload_tag(
-    base_prefix: &str,
-    rel_path: &str,
-    integrity: Option<&str>,
-) -> (String, String, String) {
-    let href = resolve_asset_url(base_prefix, rel_path);
-    let escaped = escape_attr(&href);
-    let tag = match integrity {
-        Some(sri) => format!(
-            "<link rel=\"preload\" href=\"{escaped}\" as=\"fetch\" integrity=\"{}\" crossorigin>",
-            escape_attr(sri),
-        ),
-        None => format!("<link rel=\"preload\" href=\"{escaped}\" as=\"fetch\" crossorigin>"),
-    };
-    (href, escaped, tag)
-}
-
-pub(crate) fn escape_attr(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-/// Returns `true` if `value` contains any ASCII control byte (`< 0x20` or `0x7f`), including
-/// `\r` and `\n`, which must never appear in HTTP headers or `_headers` files.
-#[must_use]
-pub fn contains_header_control_chars(value: &str) -> bool {
-    value.bytes().any(|b| b < 0x20 || b == 0x7f)
-}
-
-/// Normalizes a public URL `base_path` into a root-relative prefix (either `""` for root or
-/// `"/<segment/path>"` without a trailing slash), stripping leading `.` / `./` and ensuring a
-/// leading `/`.
-pub fn normalize_root_base_path(base_path: &str) -> String {
-    let mut s = base_path.trim();
-    while let Some(rest) = s.strip_prefix("./") {
-        s = rest;
-    }
-    if s == "." {
-        s = "";
-    }
-    let trimmed = s.trim_matches('/');
-    if trimmed.is_empty() {
-        String::new()
-    } else {
-        format!("/{trimmed}")
-    }
-}
-
-/// Joins a normalized root-relative `base_path` with `rel_path`, always starting with `/`.
-pub fn resolve_root_asset_url(base_path: &str, rel_path: &str) -> String {
-    let base = normalize_root_base_path(base_path);
-    let rel = rel_path.trim_start_matches('/');
-    if rel.is_empty() {
-        if base.is_empty() {
-            "/".to_owned()
-        } else {
-            format!("{base}/")
-        }
-    } else {
-        format!("{base}/{rel}")
-    }
-}
-
-pub(crate) fn format_link_target_uri(base_path: &str, rel_path: &str) -> Option<String> {
-    if contains_header_control_chars(base_path) || contains_header_control_chars(rel_path) {
-        return None;
-    }
-    let trimmed = base_path.trim();
-    let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        resolve_asset_url(trimmed, rel_path)
-    } else {
-        resolve_root_asset_url(trimmed, rel_path)
-    };
-    if contains_header_control_chars(&url) {
-        return None;
-    }
-    let mut escaped = String::with_capacity(url.len());
-    for ch in url.chars() {
-        match ch {
-            '<' => escaped.push_str("%3C"),
-            '>' => escaped.push_str("%3E"),
-            ' ' => escaped.push_str("%20"),
-            _ => escaped.push(ch),
-        }
-    }
-    Some(escaped)
-}
-
-fn escape_rfc8941_string(value: &str) -> Option<String> {
-    if contains_header_control_chars(value) {
-        return None;
-    }
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            _ => out.push(ch),
-        }
-    }
-    Some(out)
-}
-
-fn fmt_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else {
-        format!("{:.1} KiB", bytes as f64 / 1024.0)
-    }
-}
+pub(crate) use self::url_helpers::{
+    escape_attr, escape_rfc8941_string, fmt_bytes, format_link_target_uri, format_modulepreload,
+    format_modulepreload_tag, format_wasm_preload, format_wasm_preload_tag,
+};
+pub use self::url_helpers::{
+    contains_header_control_chars, normalize_root_base_path, resolve_asset_url,
+    resolve_root_asset_url,
+};
 
 #[cfg(test)]
 #[path = "manifest_tests.rs"]

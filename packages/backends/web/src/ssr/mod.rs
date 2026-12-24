@@ -2,10 +2,18 @@
 //! (`render_ssr`, `render_ssr_document`, `render_html`) directly over `NodeStore` + `WebTableRegistry`,
 //! sharing one recursive emitter with streaming shells and slot deltas (`crate::ssr_stream`).
 
+pub mod islands;
+mod minify;
 pub mod ssg;
 pub mod stream;
 pub mod streaming;
 pub mod variants;
+
+pub use minify::minify_css;
+
+pub use islands::{
+    decode_island_props, encode_island_props, DiscoveredIsland, SsrIslandMode, SsrRenderOptions,
+};
 
 use core::fmt::Write as _;
 
@@ -45,9 +53,18 @@ pub struct SsrOutput {
     pub html: String,
     /// Deterministic XXH64 structural tree hash (`data-nv-ssr-hash`).
     pub root_hash: u64,
+    /// Discovered or explicit interactive island roots (populated when rendered with
+    /// [`SsrIslandMode::Auto`]; empty for full-hydration or purely static pages).
+    pub discovered_islands: Vec<DiscoveredIsland>,
 }
 
 impl SsrOutput {
+    /// Returns `true` when at least one interactive island boundary was discovered or emitted.
+    #[inline]
+    pub fn has_islands(&self) -> bool {
+        !self.discovered_islands.is_empty()
+    }
+
     /// Serializes this output's `<style data-nv-ssr[ nonce] data-nv-hashes="...">...</style>`
     /// tag with `</style` breakout escaping (reused by embedded island Frame-0 SSR).
     pub fn style_tag(&self, nonce: Option<&str>) -> String {
@@ -70,6 +87,22 @@ pub enum SsrHydrationMode {
     Static,
 }
 
+/// External content-hashed stylesheet emitted by build-time static CSS extraction
+/// (`nativeview_web_pack::css::emit_static_css_asset`) and linked via `<link rel="stylesheet">`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalSsrStylesheet {
+    /// Public URL of the extracted `.css` asset (e.g. `"/assets/app.a1b2c3d4e5f6.css"`).
+    pub href: String,
+    /// Optional `sha384-...` Subresource Integrity digest.
+    pub integrity: Option<String>,
+    /// Content-addressed CSS class hashes covered by this external stylesheet (stamped on
+    /// `data-nv-hashes="..."` so `WebBackend::hydrate_into` seeds them with zero duplicates).
+    pub rule_hashes: Vec<String>,
+    /// When `true`, `NV_BASE_RESET_CSS` (and view-transition CSS) are already bundled in `href`,
+    /// so inline `<style data-nv-base>` is omitted.
+    pub includes_base_css: bool,
+}
+
 /// Options for [`WebBackend::render_ssr_document`] standalone HTML5 document emission.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SsrDocumentOptions {
@@ -87,6 +120,9 @@ pub struct SsrDocumentOptions {
     pub lang: Option<String>,
     /// External stylesheets in cascade order, before `head_extra`.
     pub stylesheet_links: Vec<String>,
+    /// Optional build-time extracted external static stylesheet replacing inline `<style data-nv-base>`
+    /// and/or `<style data-nv-ssr>` (with `data-nv-ssr` + `data-nv-hashes` for hydration seeding).
+    pub external_ssr_css: Option<ExternalSsrStylesheet>,
     /// Optional raw HTML appended inside `<head>`.
     pub head_extra: Option<String>,
     /// Optional raw HTML `<script>` tags appended before `</body>`.
@@ -129,6 +165,15 @@ impl SsrDocumentOptions {
     /// Sets an opt-in per-request CSP `nonce` stamped onto emitted `<style>` elements.
     pub fn with_style_nonce(mut self, nonce: impl Into<String>) -> Self {
         self.style_nonce = non_empty_string(nonce);
+        self
+    }
+
+    /// Attaches a build-time extracted external static `.css` stylesheet linked via
+    /// `<link rel="stylesheet" data-nv-ssr ...>`.
+    pub fn with_external_ssr_css(mut self, sheet: ExternalSsrStylesheet) -> Self {
+        if !sheet.href.trim().is_empty() {
+            self.external_ssr_css = Some(sheet);
+        }
         self
     }
 }
@@ -180,81 +225,6 @@ pub(crate) fn push_hashes_csv(hashes: &[String], out: &mut String) {
         }
         push_attr_escaped(h, out);
     }
-}
-
-/// Spec-safe CSS minifier: strips comments outside strings, collapses whitespace, and trims
-/// redundant spaces around structural punctuation while preserving UTF-8, descendant
-/// pseudo-selectors (`div :hover`), and `calc(...)` arithmetic spacing.
-pub fn minify_css(css: &str) -> String {
-    let bytes = css.as_bytes();
-    let mut out = String::with_capacity(css.len());
-    let mut i = 0;
-    let mut quote: Option<u8> = None;
-    let mut pending_space = false;
-
-    while i < bytes.len() {
-        let b = bytes[i];
-        if !b.is_ascii() {
-            if pending_space && !out.is_empty() {
-                let prev = out.as_bytes()[out.len() - 1];
-                if !matches!(prev, b'{' | b'}' | b';' | b':' | b',' | b'>' | b'~' | b'(') {
-                    out.push(' ');
-                }
-            }
-            pending_space = false;
-            let Some(ch) = css[i..].chars().next() else { break };
-            out.push(ch);
-            i += ch.len_utf8();
-            continue;
-        }
-        if let Some(q) = quote {
-            out.push(b as char);
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 1;
-                let Some(ch) = css[i..].chars().next() else { break };
-                out.push(ch);
-                i += ch.len_utf8();
-                continue;
-            }
-            if b == q {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            continue;
-        }
-        if b.is_ascii_whitespace() {
-            pending_space = true;
-            i += 1;
-            continue;
-        }
-        let no_space_before = matches!(b, b'{' | b'}' | b';' | b',' | b'>' | b'~' | b')');
-        if b == b'}' && out.ends_with(';') {
-            out.pop();
-        }
-        if pending_space && !out.is_empty() && !no_space_before {
-            let prev = out.as_bytes()[out.len() - 1];
-            let no_space_after_prev =
-                matches!(prev, b'{' | b'}' | b';' | b':' | b',' | b'>' | b'~' | b'(');
-            if !no_space_after_prev {
-                out.push(' ');
-            }
-        }
-        pending_space = false;
-        if b == b'\'' || b == b'"' {
-            quote = Some(b);
-        }
-        out.push(b as char);
-        i += 1;
-    }
-    out
 }
 
 /// Cross-document Web View Transitions CSS emitted inside `<style data-nv-base>` unless
@@ -360,21 +330,35 @@ impl WebBackend {
     /// Emits Semantic HTML5 + deduplicated CSS (`SsrOutput`) directly from `store` + registered
     /// `WebTableSystem` plugins.
     pub fn render_ssr(&self, store: &NodeStore) -> SsrOutput {
+        self.render_ssr_with_options(store, &SsrRenderOptions::default())
+    }
+
+    /// Emits Semantic HTML5 + deduplicated CSS (`SsrOutput`) with configurable
+    /// [`SsrRenderOptions`] (full hydration, automatic island partitioning, or pure static HTML).
+    pub fn render_ssr_with_options(
+        &self,
+        store: &NodeStore,
+        opts: &SsrRenderOptions,
+    ) -> SsrOutput {
         let root_hash = self.compute_ssr_tree_hash(store);
+        let discovery = islands::discover_islands(store, self.renderer.registry(), opts);
         let mut sheet = StyleSheetCache::new();
         sheet.set_id_scope(self.id_scope.clone());
         sheet.set_class_naming(self.css_class_naming());
         sheet.sync_token_palettes(store);
         let mut html = String::with_capacity(1024);
         let mut vt_names = ViewTransitionNameScope::new();
+        let emit_ids = opts.island_mode == SsrIslandMode::Full;
         // Infallible: streaming-slot validation only runs with a `StreamShellState`.
-        let _ = self.emit_ssr_node(
+        let _ = self.emit_ssr_node_with_islands(
             store,
             NodeId::ROOT,
             root_hash,
             &mut sheet,
             &mut vt_names,
             false,
+            emit_ids,
+            &discovery,
             &mut html,
             None,
         );
@@ -385,6 +369,7 @@ impl WebBackend {
             rule_hashes,
             html,
             root_hash,
+            discovered_islands: discovery.islands,
         }
     }
 
@@ -418,8 +403,40 @@ impl WebBackend {
             }
         }
         push_favicon_link_tag(opts.favicon.as_deref(), &mut doc);
-        push_base_style_tag_with_vt(ssr, nonce, !opts.disable_view_transitions, &mut doc);
-        push_ssr_style_tag(ssr, nonce, &mut doc);
+        if let Some(ref ext) = opts.external_ssr_css {
+            if !ext.includes_base_css {
+                push_base_style_tag_with_vt(ssr, nonce, !opts.disable_view_transitions, &mut doc);
+            }
+            doc.push_str("<link rel=\"stylesheet\" href=\"");
+            push_attr_escaped(&ext.href, &mut doc);
+            doc.push('"');
+            if let Some(ref sri) = ext.integrity
+                && !sri.is_empty()
+            {
+                doc.push_str(" integrity=\"");
+                push_attr_escaped(sri, &mut doc);
+                doc.push_str("\" crossorigin=\"anonymous\"");
+            }
+            doc.push_str(" data-nv-ssr");
+            if !ext.rule_hashes.is_empty() {
+                doc.push_str(" data-nv-hashes=\"");
+                push_hashes_csv(&ext.rule_hashes, &mut doc);
+                doc.push('"');
+            }
+            doc.push('>');
+            if !ssr.style_css.is_empty() {
+                doc.push_str("<style data-nv-ssr-chunk");
+                write_style_nonce_attr(nonce, &mut doc);
+                doc.push_str(" data-nv-hashes=\"");
+                push_hashes_csv(&ssr.rule_hashes, &mut doc);
+                doc.push_str("\">");
+                push_style_css_escaped(&ssr.style_css, &mut doc);
+                doc.push_str("</style>");
+            }
+        } else {
+            push_base_style_tag_with_vt(ssr, nonce, !opts.disable_view_transitions, &mut doc);
+            push_ssr_style_tag(ssr, nonce, &mut doc);
+        }
         push_stylesheet_links(&opts.stylesheet_links, &mut doc);
         if let Some(ref extra) = opts.head_extra {
             doc.push_str(extra);
@@ -463,11 +480,42 @@ impl WebBackend {
         vt_names: &mut ViewTransitionNameScope,
         ancestor_hidden: bool,
         out: &mut String,
+        stream: Option<&mut StreamShellState<'s>>,
+    ) -> Result<(), StreamingError> {
+        let empty = islands::IslandDiscovery::default();
+        self.emit_ssr_node_with_islands(
+            store,
+            id,
+            root_hash,
+            sheet,
+            vt_names,
+            ancestor_hidden,
+            true,
+            &empty,
+            out,
+            stream,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_ssr_node_with_islands<'s>(
+        &self,
+        store: &'s NodeStore,
+        id: NodeId,
+        root_hash: u64,
+        sheet: &mut StyleSheetCache,
+        vt_names: &mut ViewTransitionNameScope,
+        ancestor_hidden: bool,
+        in_hydrated_subtree: bool,
+        discovery: &islands::IslandDiscovery,
+        out: &mut String,
         mut stream: Option<&mut StreamShellState<'s>>,
     ) -> Result<(), StreamingError> {
         if !store.is_live(id) {
             return Ok(());
         }
+        let island_root = discovery.root_for(id);
+        let emit_hydration_id = in_hydrated_subtree || island_root.is_some();
         let node_hidden = ancestor_hidden || is_node_display_none(store, id);
         let registry = self.renderer.registry();
         let active = registry.active_mask(store, id);
@@ -480,9 +528,20 @@ impl WebBackend {
 
         out.push('<');
         out.push_str(tag);
-        let _ = write!(out, " data-nv-id=\"{}\"", id.raw());
-        if id == NodeId::ROOT {
-            let _ = write!(out, " data-nv-ssr-hash=\"{root_hash:016x}\"");
+        if emit_hydration_id {
+            let _ = write!(out, " data-nv-id=\"{}\"", id.raw());
+            if id == NodeId::ROOT {
+                let _ = write!(out, " data-nv-ssr-hash=\"{root_hash:016x}\"");
+            }
+        }
+        if let Some(island) = island_root {
+            if !island.explicit {
+                write_attr("data-nv-island", &island.id, out);
+                write_attr("data-nv-hydrate", &island.trigger, out);
+            }
+            if let Some(ref props_b64) = island.props_b64 {
+                write_attr("data-nv-props", props_b64, out);
+            }
         }
         if !resolved.classes.is_empty() {
             write_attr("class", &resolved.classes, out);
@@ -547,13 +606,15 @@ impl WebBackend {
                     push_text_escaped(tc.text(), out);
                 }
                 for &cid in store.children(id) {
-                    self.emit_ssr_node(
+                    self.emit_ssr_node_with_islands(
                         store,
                         cid,
                         root_hash,
                         sheet,
                         vt_names,
                         node_hidden,
+                        emit_hydration_id,
+                        discovery,
                         out,
                         stream.as_deref_mut(),
                     )?;

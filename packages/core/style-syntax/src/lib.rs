@@ -2,9 +2,8 @@
 //! `@theme` / `@variant` CSS stylesheet parser with exact byte spans and bounded edit-distance
 //! error suggestions.
 //!
-//! `nativeview-style-syntax` depends only on `nativeview-hash` (no `syn`, `proc-macro2`, or
-//! `serde_json`), making it reusable across compile-time proc-macros, CLI/hot-reload tooling, and
-//! build scripts.
+//! `nativeview-style-syntax` depends only on `nativeview-hash` (no `syn` or `proc-macro2`),
+//! making it reusable across compile-time proc-macros, CLI/hot-reload tooling, and build scripts.
 //!
 //! ## Quick Start
 //!
@@ -76,33 +75,44 @@ pub mod span;
 
 /// Filter function values carried by [`UtilityDecl::Filter`].
 pub use nativeview_tables::filter::Filter;
+/// RPN `calc()` instruction carried by [`SizeValue::Calc`] / [`SpacingValue::Calc`].
+pub use nativeview_tables::tables::CalcOp;
 pub use classes::color::{
     classify_static_color, ColorAlpha, ColorSpec, ColorValue, PaletteFamily, PaletteShade,
     SemanticColor,
 };
 pub use classes::suggest::{KNOWN_UTILITIES, KNOWN_VARIANTS};
+pub use classes::calc_rpn::{is_css_math_call, parse_css_math_rpn};
 pub use classes::utility::{
-    AlignItemsKind, AlignSelfKind, AnimationPreset, AspectValue, Axis2D, ContainerKind, Corner,
-    CornerCurveKind,
-    CursorValue, DisplayKind, EasingKind, FlexDir, FlexShorthand, FlexWrapKind, FontFamilyKind,
-    FontSizeValue, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
-    LineHeightValue, NamedSizeToken, OverflowKind, OverscrollKind, PositionKind, RadiusValue,
-    ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
-    ShadowKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue, StrokeWidth, TextAlignKind,
-    TextDecorationKind, TextOverflowValue, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
+    AlignItemsKind, AlignSelfKind, AnimationPreset, AspectValue, Axis2D, BgConicSpec,
+    BlendModeKind, BorderSide, BorderStyleKind, ConicGradientStopSpec, ContainerKind, Corner,
+    CornerCurveKind, CursorValue, DisplayKind, EasingKind, FlexDir, FlexShorthand, FlexWrapKind,
+    FontFamilyKind, FontSizeValue, GradientStopDecl, GradientStopSlot, GridAutoFlowKind,
+    GridAutoTrack, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
+    LineHeightValue, MaskEdge, MaskModeKind, MaskStopBound, MaskStopValue, NamedSizeToken,
+    OverflowKind,
+    OverscrollKind, PositionKind, RadiusValue, RoundedSideTarget, ScrollSnapAlign, ScrollSnapAxis,
+    ScrollSnapStop, ScrollSnapStrictness, ShadowKind, SizeProperty, SizeValue, SpacingEdge,
+    SpacingValue, StrokeWidth, TextAlignKind, TextDecorationKind, TextDecorationStyleKind,
+    TextOverflowValue, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
     TransitionPreset, UserSelectKind, UtilityDecl, VisibilityKind, WhiteSpaceKind, WordBreakKind,
     ZIndexValue,
 };
 pub use classes::variant::{
-    classify_static_variant, AnchoredFallback, BreakpointVariant, ColorSchemeVariant,
-    ContainerSizeQuery, ContainerVariant, EnvironmentVariant, GroupState, GroupVariant,
-    InteractiveVariant, ParsedVariant, PlatformVariant, SemanticStateVariant, Variant,
+    classify_static_variant, parse_custom_variant_condition, AnchoredFallback, BreakpointVariant,
+    ColorSchemeVariant, ContainerSizeQuery, ContainerVariant, DataAttrVariant, EnvironmentVariant,
+    GroupState, GroupVariant, HasStateKind, HasVariant, InteractiveVariant, ParsedVariant,
+    PeerState, PeerVariant, PlatformVariant, SemanticStateVariant, Variant,
 };
-pub use classes::{iter_whitespace_tokens, parse_class_token, parse_classes, ParsedClass, ParsedClassList};
+pub use classes::{
+    iter_whitespace_tokens, parse_class_token, parse_class_token_with_custom_variants,
+    parse_classes, parse_classes_with_custom_variants, ParsedClass, ParsedClassList,
+};
 pub use css::{
     parse_color_expr, parse_css_theme, parse_css_value, ColorMixStop, CssColorExpr,
-    CssColorMixSpace, CssLength, CssThemeSheet, CssValue, CustomVariantDecl, HueInterpolation,
-    LengthUnit, Rgba8, ThemeDecl, ThemePropKind, ThemeRule, ThemeScope,
+    CssColorMixSpace, CssLength, CssPropertyRule, CssPropertySyntax, CssThemeSheet, CssValue,
+    CustomVariantDecl, HueInterpolation, LengthUnit, OklchChannel, Polarity, RelativeChannelExpr,
+    Rgba8, ThemeDecl, ThemePropKind, ThemeRule, ThemeScope,
 };
 pub use error::{bounded_edit_distance, closest_match, CssParseError, StyleSyntaxError};
 pub use span::{hash_style_key, line_col_at, ByteSpan, LineCol};

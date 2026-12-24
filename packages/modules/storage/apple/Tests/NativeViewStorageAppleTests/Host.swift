@@ -62,30 +62,30 @@ final class AppleStorageHostTests: XCTestCase {
         }
 
         let ns = "showcase_kv"
-        XCTAssertNil(try host.get(namespace: ns, key: Array("missing".utf8)))
-        XCTAssertFalse(try host.delete(namespace: ns, key: Array("missing".utf8)))
+        XCTAssertNil(try host.get(namespace: ns, key: "missing"))
+        XCTAssertFalse(try host.delete(namespace: ns, key: "missing"))
 
-        try host.put(namespace: ns, key: Array("theme_pref".utf8), value: Array("dark-ocean".utf8))
-        try host.put(namespace: ns, key: Array("draft_note".utf8), value: Array("café 🚀".utf8))
-        try host.put(namespace: ns, key: Array("counter_bytes".utf8), value: [0x01, 0x00, 0x00, 0x00])
-        try host.put(namespace: ns, key: Array("empty_val".utf8), value: [])
+        try host.put(namespace: ns, key: "theme_pref", value: "dark-ocean")
+        try host.put(namespace: ns, key: "draft_note", value: "café 🚀")
+        try host.put(namespace: ns, key: "counter_bytes", value: [0x01, 0x00, 0x00, 0x00])
+        try host.put(namespace: ns, key: "empty_val", value: [])
 
-        XCTAssertEqual(try host.get(namespace: ns, key: Array("theme_pref".utf8)), Array("dark-ocean".utf8))
-        XCTAssertEqual(try host.get(namespace: ns, key: Array("draft_note".utf8)), Array("café 🚀".utf8))
-        XCTAssertEqual(try host.get(namespace: ns, key: Array("counter_bytes".utf8)), [0x01, 0x00, 0x00, 0x00])
-        XCTAssertEqual(try host.get(namespace: ns, key: Array("empty_val".utf8)), [])
+        XCTAssertEqual(try host.get(namespace: ns, key: "theme_pref"), Array("dark-ocean".utf8))
+        XCTAssertEqual(try host.get(namespace: ns, key: "draft_note"), Array("café 🚀".utf8))
+        XCTAssertEqual(try host.get(namespace: ns, key: "counter_bytes"), [0x01, 0x00, 0x00, 0x00])
+        XCTAssertEqual(try host.get(namespace: ns, key: "empty_val"), [])
 
         // Prefix scan returns entries in lexicographical byte order.
-        let prefixed = try host.scanPrefix(namespace: ns, prefix: Array("d".utf8), limit: 16)
+        let prefixed = try host.scanPrefix(namespace: ns, prefix: "d", limit: 16)
         XCTAssertEqual(prefixed.map(\.key), [Array("draft_note".utf8)])
 
         // Namespace isolation.
-        try host.put(namespace: "other_ns", key: Array("theme_pref".utf8), value: Array("light-sand".utf8))
-        XCTAssertEqual(try host.get(namespace: ns, key: Array("theme_pref".utf8)), Array("dark-ocean".utf8))
+        try host.put(namespace: "other_ns", key: "theme_pref", value: "light-sand")
+        XCTAssertEqual(try host.get(namespace: ns, key: "theme_pref"), Array("dark-ocean".utf8))
 
         // Reload via fresh host instance sharing the same isolated suite verifies real persistence.
         let reloaded = try AppleStorageHost(suiteName: suite)
-        XCTAssertEqual(try reloaded.get(namespace: ns, key: Array("draft_note".utf8)), Array("café 🚀".utf8))
+        XCTAssertEqual(try reloaded.get(namespace: ns, key: "draft_note"), Array("café 🚀".utf8))
         XCTAssertEqual(try reloaded.listKeys(namespace: ns).count, 4)
 
         // Atomic batch commit.
@@ -93,13 +93,13 @@ final class AppleStorageHostTests: XCTestCase {
             .put(key: Array("theme_pref".utf8), value: Array("high-contrast".utf8)),
             .delete(key: Array("empty_val".utf8)),
         ])
-        XCTAssertEqual(try reloaded.get(namespace: ns, key: Array("theme_pref".utf8)), Array("high-contrast".utf8))
-        XCTAssertNil(try reloaded.get(namespace: ns, key: Array("empty_val".utf8)))
+        XCTAssertEqual(try reloaded.get(namespace: ns, key: "theme_pref"), Array("high-contrast".utf8))
+        XCTAssertNil(try reloaded.get(namespace: ns, key: "empty_val"))
 
         // Clear affects only the target namespace.
         XCTAssertEqual(try reloaded.clear(namespace: ns), 3)
         XCTAssertTrue(try reloaded.listKeys(namespace: ns).isEmpty)
-        XCTAssertEqual(try reloaded.get(namespace: "other_ns", key: Array("theme_pref".utf8)), Array("light-sand".utf8))
+        XCTAssertEqual(try reloaded.get(namespace: "other_ns", key: "theme_pref"), Array("light-sand".utf8))
     }
 
     func testUserDefaultsHostStrictlyIsolatesFromGlobalAndArgumentDomains() throws {
@@ -134,7 +134,7 @@ final class AppleStorageHostTests: XCTestCase {
 
         // Writing a real key to this suite works and clear only counts suite-owned entries.
         let ownKey = Array("suite_owned".utf8)
-        try host.put(namespace: ns, key: ownKey, value: Array("ok".utf8))
+        try host.put(namespace: ns, key: ownKey, value: "ok")
         XCTAssertEqual(try host.get(namespace: ns, key: ownKey), Array("ok".utf8))
         XCTAssertEqual(try host.scanPrefix(namespace: ns, prefix: [], limit: 16).map(\.key), [ownKey])
         XCTAssertEqual(try host.clear(namespace: ns), 1)
@@ -195,7 +195,7 @@ final class AppleStorageHostTests: XCTestCase {
         XCTAssertEqual(try host.get(namespace: ns, key: keyMax), valMax)
 
         // Prefix scan returns both in lexicographical order.
-        let scanned = try host.scanPrefix(namespace: ns, prefix: Array("long_prefix:".utf8), limit: 16)
+        let scanned = try host.scanPrefix(namespace: ns, prefix: "long_prefix:", limit: 16)
         XCTAssertEqual(scanned.count, 2)
         XCTAssertEqual(scanned[0], StorageEntry(key: keyMax, value: valMax)) // 0x00 < 0xAB
         XCTAssertEqual(scanned[1], StorageEntry(key: key256, value: val256))
@@ -224,8 +224,8 @@ final class AppleStorageHostTests: XCTestCase {
         let insertedKey = Array("new_insert".utf8)
         let failingKey = Array("boom_key".utf8)
 
-        try host.put(namespace: ns, key: existingKey, value: Array("original-v1".utf8))
-        try host.put(namespace: ns, key: deletedKey, value: Array("keep-me".utf8))
+        try host.put(namespace: ns, key: existingKey, value: "original-v1")
+        try host.put(namespace: ns, key: deletedKey, value: "keep-me")
 
         // Force failure at op index 3 AFTER ops 0 (overwrite), 1 (delete), and 2 (new insert) hit disk.
         var executedOps: [Int] = []
@@ -329,7 +329,7 @@ final class AppleStorageHostTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: slot1URL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: slot2URL.path))
 
-        let remaining = try host.scanPrefix(namespace: ns, prefix: Array("colliding_".utf8), limit: 16)
+        let remaining = try host.scanPrefix(namespace: ns, prefix: "colliding_", limit: 16)
         XCTAssertEqual(remaining, [
             StorageEntry(key: keyA, value: valA),
             StorageEntry(key: keyC, value: valC),

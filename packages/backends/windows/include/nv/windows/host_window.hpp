@@ -124,6 +124,15 @@ class D2DPaintCache {
                             std::span<const host::FilterStage> stages, ID2D1Image* input, const Rect* crop);
   /// Composites a recorded command list through `CLSID_D2D13DTransform` using the 4x4 matrix `mat`.
   void draw_3d_transform(ID2D1DeviceContext* dc, ID2D1CommandList* list, const host::Mat4& mat);
+  /// Cached factory-owned stroke style for dotted (`dotted=true`) or dashed text decorations.
+  ID2D1StrokeStyle* decoration_stroke(ID2D1Factory* factory, bool dotted) noexcept;
+  /// Cached factory-owned stroke style for `BorderStyle` (`Dashed`, `Dotted`, or `Solid`+round).
+  ID2D1StrokeStyle* border_stroke(ID2D1Factory* factory, uint8_t style, bool round_join = false) noexcept;
+  /// Cached unit-radius conic wedge path geometry (`opaque=true` adds +0.004 rad seam overlap).
+  ID2D1PathGeometry* conic_wedge(ID2D1Factory* factory, bool opaque) noexcept;
+  /// Bounded 32-entry LRU lookup/insert for decoded `Visual::mask_image` `ID2D1Bitmap`s on `rt`.
+  ID2D1Bitmap* cached_mask_bitmap(ID2D1RenderTarget* rt, std::string_view uri, bool& hit) noexcept;
+  void store_mask_bitmap(ID2D1RenderTarget* rt, std::string_view uri, ID2D1Bitmap* bmp);
   /// After the frame's `EndDraw`: unhooks the recordings from the filter graphs (so the cache does
   /// not keep them alive) and starts the next frame's graph uses.
   void end_frame() noexcept;
@@ -188,6 +197,16 @@ class D2DPaintCache {
   std::unordered_map<uint32_t, NodeFilters> filters_;
   std::vector<Microsoft::WRL::ComPtr<ID2D1DeviceContext>> recorders_;  // per recording depth
   std::vector<Microsoft::WRL::ComPtr<ID2D1CommandList>> recording_;    // open list per depth
+  Microsoft::WRL::ComPtr<ID2D1StrokeStyle> dot_stroke_;
+  Microsoft::WRL::ComPtr<ID2D1StrokeStyle> dash_stroke_;
+  Microsoft::WRL::ComPtr<ID2D1StrokeStyle> border_strokes_[6];  // [round_join ? 3 : 0] + {solid_round, dashed, dotted}
+  struct MaskBitmapEntry {
+    std::string uri;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+  };
+  std::vector<MaskBitmapEntry> mask_bitmaps_;
+  Microsoft::WRL::ComPtr<ID2D1PathGeometry> conic_wedge_opaque_;
+  Microsoft::WRL::ComPtr<ID2D1PathGeometry> conic_wedge_alpha_;
 };
 
 /// Paints `tree` (one `BeginDraw` / `EndDraw`) onto any render target: the window's

@@ -23,13 +23,15 @@ use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
 const AUDITED_DIR: &str = "packages/framework/ui/src";
 
 /// Widget-internal key policies that consume a close key themselves.
-pub const WIDGET_KEY_POLICY_FILES: [&str; 3] = [
+pub const WIDGET_KEY_POLICY_FILES: [&str; 4] = [
     // Collapsible listbox: `Escape` collapses the popup and keeps focus in the input.
     "packages/framework/ui/src/components/selection/combobox_state.rs",
     // Select listbox: `Escape` collapses the popup and keeps focus on the trigger.
     "packages/framework/ui/src/components/selection/select_state.rs",
     // Tooltip trigger: `Escape` hides the hint while focus stays on its trigger.
     "packages/framework/ui/src/components/feedback/tooltip.rs",
+    // Mention suggestions: `Escape` dismisses them and keeps focus in the editor.
+    "packages/framework/ui/src/text_editing/mentions.rs",
 ];
 
 /// Reports every close-key string literal outside test code in `rel`.

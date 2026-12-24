@@ -1,7 +1,8 @@
 //! Clean, human-first Hero section with live interactive Spring & Controls demo.
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_docs::{DocsRoute, navigate_to, use_docs_state};
+use nativeview_docs::tokens::{card_radius, control_radius};
+use nativeview_docs::{DocsRoute, focusable_mod, navigate_to, use_docs_state};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
@@ -10,7 +11,7 @@ use nativeview_ui::{link_href_modifier, with_pressable_states};
 use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
 use crate::landing::hero_card::HeroInteractiveCard;
-use crate::landing::{hard_nav_link_mod, resolve_example_app_href};
+use crate::landing::{hard_nav_link_mod, resolve_example_app_href, typo};
 
 const CLI_DEV_CMD: &str = "cargo nv dev";
 const CLI_COPY_KEY: &str = "landing-cli-cmd";
@@ -21,9 +22,9 @@ pub fn LandingHero() -> impl View {
     let state = use_docs_state();
     let config = state.config();
 
-    let camera_href = config.resolve_href("/docs/modules/camera");
+    let quickstart_href = config.resolve_href("/docs/getting-started/quickstart");
     let modules_href = config.resolve_href("/docs/modules");
-    let shell_href = resolve_example_app_href(&config.base_path, "/examples/studio");
+    let workspace_href = resolve_example_app_href(&config.base_path, "/examples/studio");
 
     let hero_style = TypedStyle::new()
         .width_pct(100.0)
@@ -79,29 +80,15 @@ pub fn LandingHero() -> impl View {
                         .test_id("landing-hero-h1")
                         .aria(AriaProps::new().role(AriaRole::Heading).level(1))
                         .style(TypedStyle::new().width_pct(100.0).flex_col())
-                        .child(Text("Real native views.\nOne Rust codebase.").style(move || {
-                            TypedStyle::new()
-                                .font_size(46.0)
-                                .font_weight(750)
-                                .letter_spacing(-1.2)
-                                .line_height_ratio(1.08)
-                                .color(state.theme().text.primary)
-                                .at(
-                                    MediaQuery::max_width(959),
-                                    RowPatch::new().font_size(34.0),
-                                )
-                        })),
+                        .child(
+                            Text("Real native views.\nOne Rust codebase.")
+                                .style(move || typo::h1(&state.theme())),
+                        ),
                 )
                 .child(
                     Text("Build apps with platform-native controls, GPU canvas, and opt-in OS modules from a single Rust UI tree across Apple, Android, Windows, Linux, and Web.")
                         .test_id("landing-hero-subtitle")
-                        .style(move || {
-                            TypedStyle::new()
-                                .font_size(16.0)
-                                .color(state.theme().text.secondary)
-                                .line_height_ratio(1.6)
-                                .at(MediaQuery::max_width(959), RowPatch::new().font_size(15.0))
-                        }),
+                        .style(move || typo::body(&state.theme())),
                 )
                 .child(
                     Node::new()
@@ -113,9 +100,10 @@ pub fn LandingHero() -> impl View {
                                 .aria(
                                     AriaProps::new()
                                         .role(AriaRole::Link)
-                                        .label("Explore Camera Guide"),
+                                        .label("Get started"),
                                 )
-                                .with(link_href_modifier(camera_href))
+                                .with(focusable_mod())
+                                .with(link_href_modifier(quickstart_href))
                                 .style(move || {
                                     let theme = state.theme();
                                     let fill = theme.status.accent.solid;
@@ -125,7 +113,7 @@ pub fn LandingHero() -> impl View {
                                             .justify_content(FlexJustify::Center)
                                             .align_items(FlexAlign::Center)
                                             .padding_xy(16.0, 10.0)
-                                            .radius(8.0)
+                                            .radius(control_radius(&theme))
                                             .bg(fill)
                                             .border(1.0, ColorRgba::TRANSPARENT),
                                         &theme,
@@ -134,13 +122,16 @@ pub fn LandingHero() -> impl View {
                                     )
                                 })
                                 .on_press(move |_| {
-                                    navigate_to(state, DocsRoute::new("/docs/modules/camera"));
+                                    navigate_to(
+                                        state,
+                                        DocsRoute::new("/docs/getting-started/quickstart"),
+                                    );
                                 })
-                                .child(Text("Explore Camera Guide →").style(move || {
-                                    TypedStyle::new()
-                                        .font_size(14.0)
-                                        .font_weight(650)
-                                        .color(state.theme().text.on_accent)
+                                .child(Text("Get started →").style(move || {
+                                    let theme = state.theme();
+                                    typo::small(&theme)
+                                        .font_weight(600)
+                                        .color(theme.text.on_accent)
                                 })),
                         )
                         .child(
@@ -149,8 +140,9 @@ pub fn LandingHero() -> impl View {
                                 .aria(
                                     AriaProps::new()
                                         .role(AriaRole::Link)
-                                        .label("Browse Modules"),
+                                        .label("Browse modules"),
                                 )
+                                .with(focusable_mod())
                                 .with(link_href_modifier(modules_href))
                                 .style(move || {
                                     let theme = state.theme();
@@ -160,7 +152,7 @@ pub fn LandingHero() -> impl View {
                                             .justify_content(FlexJustify::Center)
                                             .align_items(FlexAlign::Center)
                                             .padding_xy(16.0, 10.0)
-                                            .radius(8.0)
+                                            .radius(control_radius(&theme))
                                             .bg(theme.surface.base)
                                             .border(1.0, theme.border.default),
                                         &theme,
@@ -171,11 +163,11 @@ pub fn LandingHero() -> impl View {
                                 .on_press(move |_| {
                                     navigate_to(state, DocsRoute::new("/docs/modules"));
                                 })
-                                .child(Text("Browse Modules").style(move || {
-                                    TypedStyle::new()
-                                        .font_size(14.0)
+                                .child(Text("Browse modules").style(move || {
+                                    let theme = state.theme();
+                                    typo::small(&theme)
                                         .font_weight(600)
-                                        .color(state.theme().text.primary)
+                                        .color(theme.text.primary)
                                 })),
                         )
                         .child(
@@ -184,9 +176,10 @@ pub fn LandingHero() -> impl View {
                                 .aria(
                                     AriaProps::new()
                                         .role(AriaRole::Link)
-                                        .label("Open Native Shell Studio"),
+                                        .label("Open Workspace example"),
                                 )
-                                .with(hard_nav_link_mod(shell_href))
+                                .with(focusable_mod())
+                                .with(hard_nav_link_mod(workspace_href))
                                 .style(move || {
                                     let theme = state.theme();
                                     with_pressable_states(
@@ -195,7 +188,7 @@ pub fn LandingHero() -> impl View {
                                             .justify_content(FlexJustify::Center)
                                             .align_items(FlexAlign::Center)
                                             .padding_xy(14.0, 10.0)
-                                            .radius(8.0)
+                                            .radius(control_radius(&theme))
                                             .bg(ColorRgba::TRANSPARENT)
                                             .border(1.0, theme.border.default),
                                         &theme,
@@ -203,11 +196,9 @@ pub fn LandingHero() -> impl View {
                                         false,
                                     )
                                 })
-                                .child(Text("Native Shell").style(move || {
-                                    TypedStyle::new()
-                                        .font_size(14.0)
-                                        .font_weight(500)
-                                        .color(state.theme().text.secondary)
+                                .child(Text("Workspace").style(move || {
+                                    let theme = state.theme();
+                                    typo::small(&theme).font_weight(500)
                                 })),
                         ),
                 )
@@ -224,7 +215,7 @@ pub fn LandingHero() -> impl View {
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(10.0)
                                 .padding_xy(12.0, 8.0)
-                                .radius(8.0)
+                                .radius(card_radius(&theme))
                                 .bg(theme.surface.sunken)
                                 .border(1.0, theme.border.default)
                         })
@@ -233,8 +224,7 @@ pub fn LandingHero() -> impl View {
                                 .test_id("landing-cli-text")
                                 .style(move || {
                                     let theme = state.theme();
-                                    TypedStyle::new()
-                                        .font_size(12.5)
+                                    typo::small(&theme)
                                         .font_family(theme.typography.code.family.css())
                                         .color(theme.text.primary)
                                 }),
@@ -247,12 +237,13 @@ pub fn LandingHero() -> impl View {
                                         .role(AriaRole::Button)
                                         .label("Copy CLI command"),
                                 )
+                                .with(focusable_mod())
                                 .style(move || {
                                     let theme = state.theme();
                                     with_pressable_states(
                                         TypedStyle::new()
                                             .padding_xy(8.0, 3.0)
-                                            .radius(6.0)
+                                            .radius(control_radius(&theme))
                                             .bg(theme.surface.base)
                                             .border(1.0, theme.border.default),
                                         &theme,
@@ -264,14 +255,13 @@ pub fn LandingHero() -> impl View {
                                     state.copy_code(CLI_COPY_KEY, CLI_DEV_CMD);
                                 })
                                 .child(
-                                    Text(move || if copied() { "Copied" } else { "Copy" }).style(
+                                    Text(move || if copied() { "✓ Copied" } else { "Copy" }).style(
                                         move || {
                                             let theme = state.theme();
-                                            TypedStyle::new()
-                                                .font_size(11.5)
+                                            typo::small(&theme)
                                                 .font_weight(600)
                                                 .color(if copied() {
-                                                    theme.status.success.text
+                                                    theme.text.link
                                                 } else {
                                                     theme.text.secondary
                                                 })

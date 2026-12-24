@@ -6,6 +6,7 @@
 //! [`nativeview_media_fit::compute_matrix_sampling_flags`], and
 //! [`nativeview_media_fit::resolve_sampling_mode`] across Skia desktop and Web/WASM.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 pub mod app;
 pub mod pattern;
 pub mod state;

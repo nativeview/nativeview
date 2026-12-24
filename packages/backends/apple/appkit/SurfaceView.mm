@@ -1,3 +1,5 @@
+#import <TargetConditionals.h>
+#if TARGET_OS_OSX
 #import "SurfaceViewInternal.h"
 #import "../component/HostInternal.h"
 #import <nv/apple/component_host.h>
@@ -203,30 +205,52 @@ using nv::apple::NodeView;
   return [super intrinsicContentSize];
 }
 
+- (BOOL)propagateBoundsToNvHost {
+  const BOOL rendered = [super propagateBoundsToNvHost];
+  if (rendered) _viewportRenderedInPass = YES;
+  return rendered;
+}
+
 - (void)viewDidMoveToWindow {
-  [super viewDidMoveToWindow];
   NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
   [nc removeObserver:self name:NSWindowDidChangeScreenNotification object:nil];
   [nc removeObserver:self name:NSWindowDidResizeNotification object:nil];
   [nc removeObserver:self name:NSWindowDidMoveNotification object:nil];
+  _viewportRenderedInPass = NO;
+  const BOOL cutoutChanged = self.window != nil ? [self _pushMacDisplayCutout] : NO;
+  [super viewDidMoveToWindow];
   if (self.window != nil) {
     for (NSNotificationName name in @[NSWindowDidChangeScreenNotification, NSWindowDidResizeNotification, NSWindowDidMoveNotification]) {
       [nc addObserver:self selector:@selector(_syncMacDisplayCutout) name:name object:self.window];
     }
-    [self _syncMacDisplayCutout];
+    if (cutoutChanged && !_viewportRenderedInPass &&
+        (self.nvHost.isAppAttached || self.nvHost.isPaired) && !self.nvHost.isReconciling) {
+      [self.nvHost renderFrame];
+    }
   }
 }
 
 - (void)layout {
   [super layout];
-  [self propagateBoundsToNvHost];
-  [self _syncMacDisplayCutout];
+  const BOOL cutoutChanged = [self _pushMacDisplayCutout];
+  const BOOL viewportRendered = [self propagateBoundsToNvHost];
+  if (cutoutChanged && !viewportRendered &&
+      (self.nvHost.isAppAttached || self.nvHost.isPaired) && !self.nvHost.isReconciling) {
+    [self.nvHost renderFrame];
+  }
 }
 
 - (void)_syncMacDisplayCutout {
+  if ([self _pushMacDisplayCutout] &&
+      (self.nvHost.isAppAttached || self.nvHost.isPaired) && !self.nvHost.isReconciling) {
+    [self.nvHost renderFrame];
+  }
+}
+
+- (BOOL)_pushMacDisplayCutout {
   NvAppleComponentHost *host = self.nvHost;
   NSWindow *win = self.window;
-  if (host == nil || win == nil) return;
+  if (host == nil || win == nil) return NO;
   NSScreen *screen = win.screen;
   CGRect auxLeft = CGRectZero, auxRight = CGRectZero;
   CGFloat safeTop = 0.0;
@@ -242,11 +266,14 @@ using nv::apple::NodeView;
   uint8_t buf[NV_DISPLAY_CUTOUT_MAX_BYTES];
   const size_t len = nv::apple::encode_macos_notch_cutout_le(
       screen != nil ? screen.frame : CGRectZero, auxLeft, auxRight, safeTop, inScreen, buf);
-  if (_hasLastCutout && _lastCutoutLen == len && std::memcmp(_lastCutout, buf, len) == 0) return;
+  if (_hasLastCutout && _lastCutoutLen == len && std::memcmp(_lastCutout, buf, len) == 0) return NO;
+  if (![host pushHostEvent:NV_EVENT_WINDOW_DISPLAY_CUTOUT serviceId:NV_SERVICE_WINDOW bytes:buf length:len]) {
+    return NO;
+  }
   std::memcpy(_lastCutout, buf, len);
   _lastCutoutLen = len;
   _hasLastCutout = YES;
-  (void)[host pushHostEvent:NV_EVENT_WINDOW_DISPLAY_CUTOUT serviceId:NV_SERVICE_WINDOW bytes:buf length:len];
+  return YES;
 }
 
 #pragma mark - NvAppleComponentViewAdapter (AppKit)
@@ -254,15 +281,14 @@ using nv::apple::NodeView;
 - (NSView *)nvCreateNativeViewForNode:(const NodeView &)node {
   switch (node.kind) {
     case NodeKind::Text: {
-      const bool selectable = (node.style.user_select == NV_USER_SELECT_TEXT ||
-                               node.style.user_select == NV_USER_SELECT_ALL);
-      return selectable ? [[NvLabelTextField alloc] initWithFrame:NSZeroRect]
-                        : [[NvAppleStaticTextView alloc] initWithFrame:NSZeroRect];
+      return [[NvAppleStaticTextView alloc] initWithFrame:NSZeroRect];
     }
     case NodeKind::Scroll: {
       NvMacScrollView *scroll = [[NvMacScrollView alloc] initWithFrame:NSZeroRect];
       scroll.hasVerticalScroller = YES;
       scroll.drawsBackground = NO;
+      scroll.automaticallyAdjustsContentInsets = NO;
+      scroll.contentInsets = NSEdgeInsetsZero;
       scroll.wantsLayer = YES;
       NvMacScrollDocumentView *doc = [[NvMacScrollDocumentView alloc] initWithFrame:NSZeroRect];
       doc.nvNodeId = node.node_id;
@@ -307,46 +333,15 @@ using nv::apple::NodeView;
   if ([view isKindOfClass:[NvAppleStaticTextView class]]) {
     NvAppleStaticTextView *lbl = (NvAppleStaticTextView *)view;
     const nv::apple::TextSpec spec = nv::apple::text_spec_from_style(node.style);
-    lbl.nvMaxLines = node.style.max_lines;
-    const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
-    NSColor *nextOverlineColor = overline ? nv::apple::color_from_rgba(node.style.text_rgba) : nil;
-    const BOOL overlineColorChanged =
-        overline && (lbl.nvOverlineColor == nil || ![lbl.nvOverlineColor isEqual:nextOverlineColor]);
-    if (lbl.nvOverline != overline || overlineColorChanged) {
-      lbl.nvOverline = overline;
-      lbl.nvOverlineColor = nextOverlineColor;
-      [lbl setNeedsDisplay:YES];
-    }
-    NSAttributedString *attributed =
-        node.attributed_text != nil ? node.attributed_text : nv::apple::attributed_text(node.text, spec);
-    if (![lbl.attributedStringValue isEqualToAttributedString:attributed]) {
-      lbl.attributedStringValue = attributed;
-    }
-  } else if ([view isKindOfClass:[NvLabelTextField class]]) {
-    NvLabelTextField *lbl = (NvLabelTextField *)view;
-    NSColor *color = nv::apple::color_from_rgba(node.style.text_rgba);
-    // A label draws its attributed string (font, color, alignment, wrap mode, line height all in
-    // its attributes) through `NvLabelCell`; field-level font / color / alignment setters would
-    // only rewrite that string on every update. Wrapping still steers the field editor.
-    const nv::apple::TextSpec spec = nv::apple::text_spec_from_style(node.style);
-    const BOOL singleLineNoWrap = node.style.white_space == NV_WHITE_SPACE_NO_WRAP ? YES : NO;
-    const BOOL wraps = (node.style.white_space == NV_WHITE_SPACE_NO_WRAP ||
-                        node.style.white_space == NV_WHITE_SPACE_PRE) ? NO : YES;
     const BOOL selectable = (node.style.user_select == NV_USER_SELECT_TEXT ||
                              node.style.user_select == NV_USER_SELECT_ALL) ? YES : NO;
-    if (lbl.usesSingleLineMode != singleLineNoWrap) lbl.usesSingleLineMode = singleLineNoWrap;
-    if (lbl.cell.wraps != wraps) lbl.cell.wraps = wraps;
-    if (lbl.selectable != selectable) lbl.selectable = selectable;
+    lbl.nvSelectable = selectable;
+    lbl.nvSelectAll = (node.style.user_select == NV_USER_SELECT_ALL) ? YES : NO;
+    lbl.nvNoWrap = (node.style.white_space == NV_WHITE_SPACE_NO_WRAP ||
+                    node.style.white_space == NV_WHITE_SPACE_PRE) ? YES : NO;
+    lbl.nvVisibilityHidden = !node.style.visible ? YES : NO;
+    lbl.nvPointerEventsNone = node.style.pointer_events_none ? YES : NO;
     lbl.nvMaxLines = node.style.max_lines;
-    const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
-    NSColor *nextOverlineColor = overline ? color : nil;
-    const BOOL overlineColorChanged =
-        overline && (lbl.nvOverlineColor == nil || ![lbl.nvOverlineColor isEqual:nextOverlineColor]);
-    if (lbl.nvOverline != overline || overlineColorChanged) {
-      lbl.nvOverline = overline;
-      lbl.nvOverlineColor = nextOverlineColor;
-      [lbl setNeedsDisplay:YES];
-    }
     NSAttributedString *attributed =
         node.attributed_text != nil ? node.attributed_text : nv::apple::attributed_text(node.text, spec);
     if (![lbl.attributedStringValue isEqualToAttributedString:attributed]) {
@@ -489,7 +484,9 @@ using nv::apple::NodeView;
       [(NvMacScrollDocumentView *)scroll.documentView nvResetLastPreparedRect];
     }
   }
-  if ([scroll isKindOfClass:[NvMacScrollView class]]) [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  if ([scroll isKindOfClass:[NvMacScrollView class]] && ((NvMacScrollView *)scroll).nvFadingEdgeLength > 0.0f) {
+    [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  }
 }
 
 - (BOOL)nvUpdateScrollView:(NSView *)scrollView
@@ -517,7 +514,9 @@ using nv::apple::NodeView;
   [scroll.contentView scrollToPoint:target];
   [scroll reflectScrolledClipView:scroll.contentView];
   _updatingScrollFrame = NO;
-  if ([scroll isKindOfClass:[NvMacScrollView class]]) [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  if ([scroll isKindOfClass:[NvMacScrollView class]] && ((NvMacScrollView *)scroll).nvFadingEdgeLength > 0.0f) {
+    [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  }
   return YES;
 }
 
@@ -528,7 +527,9 @@ using nv::apple::NodeView;
   NSClipView *clip = (NSClipView *)note.object;
   if (![clip.superview isKindOfClass:[NSScrollView class]]) return;
   NSScrollView *scroll = (NSScrollView *)clip.superview;
-  if ([scroll isKindOfClass:[NvMacScrollView class]]) [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  if ([scroll isKindOfClass:[NvMacScrollView class]] && ((NvMacScrollView *)scroll).nvFadingEdgeLength > 0.0f) {
+    [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  }
   const uint32_t nodeId = [self.nvHost nodeIdForNativeView:scroll];
   if (nodeId == 0u) return;
   const NSSize doc = scroll.documentView != nil ? scroll.documentView.frame.size : NSZeroSize;
@@ -611,6 +612,10 @@ using nv::apple::NodeView;
 
 - (void)_handleNodeClick:(NvAppleNodePressRecognizer *)recognizer {
   if (recognizer.view == nil || [self.nvHost _consumeRawPointerRelease]) return;
+  if ([recognizer.view isKindOfClass:[NvAppleStaticTextView class]] &&
+      ((NvAppleStaticTextView *)recognizer.view).nvActiveSelectionEditor != nil) {
+    return;
+  }
   const uint32_t nodeId = [recognizer.view isKindOfClass:[NvAppleContainerView class]]
                               ? ((NvAppleContainerView *)recognizer.view).nvNodeId
                               : [self.nvHost nodeIdForNativeView:recognizer.view];
@@ -637,3 +642,4 @@ using nv::apple::NodeView;
 }
 
 @end
+#endif

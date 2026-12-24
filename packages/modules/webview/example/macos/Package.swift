@@ -18,7 +18,6 @@ let package = Package(
             dependencies: [
                 .product(name: "NativeViewWebViewApple", package: "webview"),
                 .product(name: "NativeViewWebViewAppleCore", package: "webview"),
-                .product(name: "NativeViewWebViewSwiftUI", package: "webview"),
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
@@ -38,7 +37,6 @@ let package = Package(
                 "ShowcaseKit",
                 .product(name: "NativeViewWebViewApple", package: "webview"),
                 .product(name: "NativeViewWebViewAppleCore", package: "webview"),
-                .product(name: "NativeViewWebViewSwiftUI", package: "webview"),
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],

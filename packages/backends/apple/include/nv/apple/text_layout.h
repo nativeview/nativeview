@@ -19,6 +19,10 @@ namespace nv::apple {
 /// most that many lines, the last one ending in an ellipsis as `-webkit-line-clamp` does.
 void configure_css_text_container(NSTextContainer *container, uint32_t max_lines);
 
+/// Returns `true` when every paragraph in `text` is left-anchored (explicit left alignment, or
+/// natural alignment with non-RTL base direction and no strong RTL characters).
+bool text_is_left_anchored(NSAttributedString *_Nullable text);
+
 /// Idempotently prewarms CoreText system font descriptors and `CTFramesetter` on a
 /// user-initiated-QoS background queue without touching main-thread-only AppKit/UIKit objects.
 void prewarm_text_stack_async() noexcept;
@@ -68,6 +72,13 @@ bool is_text_stack_prewarmed() noexcept;
 /// UTF-16 index of the character whose glyph box holds `point` (layout coordinates, top-left
 /// origin), or `NSNotFound` outside every glyph (between lines, past a line's end, trailing spaces).
 - (NSUInteger)characterIndexAtPoint:(CGPoint)point;
+
+/// Zero-based laid-out line index containing UTF-16 `index` (clamped to last line).
+- (NSInteger)lineIndexForCharacterIndex:(NSUInteger)index;
+/// UTF-16 character range of `lineIndex`, or `{NSNotFound, 0}` if out of bounds.
+- (NSRange)characterRangeForLineIndex:(NSInteger)lineIndex;
+/// Bounding rect (layout coordinates, top-left origin) covering UTF-16 `range`, or `CGRectZero`.
+- (CGRect)boundingRectForCharacterRange:(NSRange)range;
 
 @end
 

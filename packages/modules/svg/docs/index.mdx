@@ -9,15 +9,23 @@ stage: module-svg
 
 `nativeview-svg` renders resolution-independent vector graphics across every Native View Engine host. You author or bake an immutable, content-hashed `SvgPicture` once, attach it to a node through the `Svg` table (`nv.svg`), and each platform leaf replays the same validated flat op-stream onto its native vector API.
 
-Use `nativeview-svg` for icons, brand marks, and vector illustrations. For curated icon packs built on top of `SvgPicture`, see `nativeview-icons`; for bitmaps (PNG, JPEG, WebP), see `nativeview-image`; for frame-by-frame imperative 2D drawing, see `nativeview-canvas`.
-
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-svg` is a UI component crate: foreign-language apps render `nv.svg` by embedding a NativeView surface (with the standard host pack or `svg` paint leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. Unlike callable service SDKs (`<Name>Client`, such as `IconsClient` for binary icon pack lookup) or Rust-only engine crates, `nativeview-svg` ships no standalone RPC client. See [Getting Started](/modules/svg/getting-started#using-from-other-languages) for per-language wiring.
-</Callout>
+Use `nativeview-svg` for icons, brand marks, and vector illustrations. Foreign-language apps can mount standalone `NvSvg` views (paired with `SvgClient` for runtime `<svg>` XML compilation into `nv.res.svg_picture` bytes) across SwiftUI, Jetpack Compose, Android Views, Flutter, C++20 (GTK4, Qt 6, Windows Direct2D), and Web (`@nativeview/svg`), or register the thin scene adapters on a Native View surface. For curated icon packs built on top of `SvgPicture`, see `nativeview-icons`; for bitmaps (PNG, JPEG, WebP), see `nativeview-image`; for frame-by-frame imperative 2D drawing, see `nativeview-canvas`.
 
 ## Quickstart
 
+<LangOnly lang="rust">
+
 Build an `SvgPicture` from SVG path data, attach it to an `Svg` node in `NodeStore` with a `currentColor` tint, and emit an inline `<svg>` fragment:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Mount `NvSvg` directly as a standalone UI component (using precompiled `nv.res.svg_picture` bytes or compiling `<svg>` markup via `SvgClient`) with no `NvSurfaceController` required, or register the thin scene adapter on a Native View host surface:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
@@ -43,6 +51,98 @@ fn main() {
 }
 ```
 
+```swift title="SwiftUI (standalone NvSvg + SvgClient)"
+import NativeViewSvgApple
+import NativeViewSvgDirect
+import SwiftUI
+
+struct CheckBadge: View {
+    private let markup = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+          <path d="M5 13l4 4L19 7" fill="none" stroke="currentColor" stroke-width="2"/>
+        </svg>
+        """
+
+    var body: some View {
+        NvSvg(markup: markup, fit: .contain, tint: .green)
+            .frame(width: 24, height: 24)
+    }
+}
+// Scene adapter: register NvSvgPaintComponent() from NativeViewSvgSwiftUI.
+```
+
+```kotlin title="Kotlin (Jetpack Compose & Android Views)"
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import io.github.nativeview.modules.svg.compose.NvSvg
+
+@Composable
+fun CheckBadge(svgMarkup: String) {
+    NvSvg(
+        markup = svgMarkup,
+        tint = Color(0xFF22C55E),
+        contentDescription = "Verified",
+        modifier = Modifier.size(24.dp),
+    )
+}
+// Android Views: instantiate NvSvgView(context) and call setMarkup(...) or setPictureBytes(...).
+// Scene adapters: NvSvgComposeComponent() / NvSvgAndroidComponent().
+```
+
+```dart title="Dart / Flutter (standalone NvSvg)"
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
+
+Widget buildCheckBadge(String svgMarkup) => NvSvg.markup(
+  markup: svgMarkup,
+  fit: BoxFit.contain,
+  tint: const Color(0xFF22C55E),
+  width: 24,
+  height: 24,
+  semanticsLabel: 'Verified',
+);
+// Scene adapter: NvSvgTablePainter().
+```
+
+```cpp title="C++20 (standalone SvgWidget / SvgView)"
+#include <nv/svg/gtk/svg_widget.hpp>
+// Qt 6:    #include <nv/svg/qt/svg_widget.hpp>      (nv::svg_qt::SvgWidget)
+// Windows: #include <nv/svg/windows/svg_view.hpp>   (nv::svg_windows::SvgView)
+// Shared:  #include <nv/svg/player.hpp>             (nv::svg_cxx::SvgPicturePlayer)
+
+void bind_icon(nv::svg_gtk::SvgWidget& widget, std::span<const uint8_t> picture_bytes) {
+  widget.set_picture(picture_bytes);
+  widget.set_tint(0xFF5EC522u);
+}
+// Scene adapters: nv::svg_{gtk,qt,windows}::make_svg_paint_component().
+```
+
+```typescript title="TypeScript (Web Custom Element, React & SvgClient)"
+import * as React from 'react';
+import { createNvSvg, loadSvgWasm, setDefaultSvgClient } from '@nativeview/svg';
+
+// Compile <svg> markup once via the Direct-FFI SvgClient WASM module:
+// const { client } = await loadSvgWasm(wasmBytes);
+// setDefaultSvgClient(client);
+
+export const NvSvg = createNvSvg(React);
+
+// Light-DOM HTML:
+// <nv-svg fit="contain" tint="#22c55e"></nv-svg>
+export function CheckBadge({ picture }: { picture: Uint8Array }) {
+  return React.createElement(NvSvg, {
+    picture,
+    fit: 'contain',
+    tint: '#22c55e',
+    ariaLabel: 'Verified',
+  });
+}
+```
+
+</LangTabs>
+
 ## Capabilities
 
 - **Compile-time SVG baking** (`nativeview-svg-macros::svg_picture!`): lowers `.svg` files at build time into `const` `SvgPicture` values, so no XML is parsed at runtime.
@@ -59,14 +159,14 @@ Every host replays the same canonical flat word stream (`SVG_PICTURE_CODEC_DESC`
 | Platform / Host | Leaf Package / Target | Native Rendering API | Notes |
 | :--- | :--- | :--- | :--- |
 | **Skia Desktop** | `nativeview-svg-skia` (`SvgSkiaSystem`) | `skia-safe` `Picture` + `SvgCache` | Records resolution-independent `Picture`s in viewBox space; auto-registers `SvgCache::global()` with `MemoryPressureHub`. |
-| **Web & SSR** | `nativeview-svg-web` (`SvgWebSystem`) | Inline `<svg>` DOM + `--nv-svg-tint` | Updates tint via CSS variable without rewriting `<svg>` inner HTML; prefixes `<defs>` IDs per node to prevent DOM collisions. |
-| **macOS & iOS** | `NativeViewSvgApple` / `NativeViewSvgAppleCore` / `NativeViewSvgSwiftUI` | CoreGraphics + CoreImage filters (`NvSvgPictureRenderer`, `NvSvgPathView`) | Shared CoreGraphics renderer used by both AppKit/UIKit and SwiftUI (`GraphicsContext.withCGContext`). |
-| **Android Views** | `io.github.nativeview.modules.svg` (`NvSvgAndroidComponent`) | `android.graphics.Path` & `Canvas` | Supports `EVEN_ODD` / `WINDING` fills, gradients, dashes, clips, and offscreen filter layers. |
-| **Jetpack Compose** | `io.github.nativeview.modules.svg.compose` (`NvSvgComposeComponent`) | Compose `DrawScope` (`NvSvgPainter`) | Captures immutable `NvSvgSnapshot` per frame and delegates path replay to the shared Android decoder. |
-| **Windows** | `nv::svg_windows` (`make_svg_paint_component`) | Direct2D 1.1 (`ID2D1PathGeometry` + D2D effects) | Hardware-accelerated geometry, gradients, custom dashes, clips, and blur/drop-shadow effects. |
-| **Linux (GTK4)** | `nv::svg_gtk` (`make_svg_paint_component`) | Cairo (`cairo_t`) | Raises quadratic curves to exact cubics; supports gradients, dashes, nested clips, and isolated filter layers. |
-| **Linux (Qt 6)** | `nv::svg_qt` (`make_svg_paint_component`) | `QPainterPath` & `QPainter` | Shared across Qt Widgets and Qt Quick. |
-| **Dart & Flutter** | `nativeview_svg_dart` + `nativeview_svg_flutter` | `dart:ui` `Path` & `Canvas` (`NvSvgPicturePainter`) | Pure-Dart streaming decoder paired with a reusable Flutter `CustomPainter` / table painter. |
+| **Web & SSR** | `@nativeview/svg`, `nativeview-svg-web` (`SvgWebSystem`) | Standalone Light-DOM `<nv-svg>` + React `NvSvg` + `SvgClient` (`Canvas2D`); Rust WASM inline `<svg>` DOM + `--nv-svg-tint` | Standalone `@nativeview/svg` renders compiled `nv.res.svg_picture` bytes on Canvas2D; WASM scene adapter updates tint via CSS variable without rewriting `<svg>` inner HTML. |
+| **macOS & iOS** | `NativeViewSvgApple` / `NativeViewSvgDirect` / `NativeViewSvgAppleCore` / `NativeViewSvgSwiftUI` | CoreGraphics + CoreImage filters (`NvSvg`, `SvgClient`, `NvSvgPictureRenderer`, `NvSvgPathView`) | Standalone SwiftUI `NvSvg` view and `SvgClient` share the CoreGraphics renderer with the AppKit/UIKit and SwiftUI scene adapters. |
+| **Android Views** | `io.github.nativeview.modules.svg` (`NvSvgView`, `NvSvgAndroidComponent`) | `android.graphics.Path` & `Canvas` | Standalone `NvSvgView` and scene adapter share `EVEN_ODD` / `WINDING` fills, gradients, dashes, clips, and offscreen filter layers. |
+| **Jetpack Compose** | `io.github.nativeview.modules.svg.compose` (`NvSvg`, `NvSvgComposeComponent`) | Compose `DrawScope` (`NvSvgPainter`) | Standalone `@Composable fun NvSvg` (bytes or `SvgClient`-compiled markup) and thin `NvSvgComposeComponent` scene adapter share `NvSvgPainter`. |
+| **Windows** | `nv::svg_windows` (`SvgView`, `make_svg_paint_component`) | Direct2D 1.1 (`ID2D1PathGeometry` + D2D effects) | Standalone `nv::svg_windows::SvgView` backed by `nv::svg_cxx::SvgPicturePlayer` and Direct2D geometry, gradients, dashes, clips, and effects. |
+| **Linux (GTK4)** | `nv::svg_gtk` (`SvgWidget`, `make_svg_paint_component`) | Cairo (`cairo_t`) | Standalone `nv::svg_gtk::SvgWidget` and scene adapter raise quadratic curves to exact cubics and support gradients, dashes, nested clips, and filter layers. |
+| **Linux (Qt 6)** | `nv::svg_qt` (`SvgWidget`, `make_svg_paint_component`) | `QPainterPath` & `QPainter` | Standalone `nv::svg_qt::SvgWidget` and scene adapter shared across Qt Widgets and Qt Quick. |
+| **Dart & Flutter** | `nativeview_svg_dart` + `nativeview_svg_flutter` (`NvSvg`, `NvSvgTablePainter`) | `dart:ui` `Path` & `Canvas` (`NvSvgPicturePainter`) | Pure-Dart streaming decoder and `SvgClient` paired with standalone `NvSvg` (`NvSvg.new` / `NvSvg.markup`) and thin `NvSvgTablePainter` scene adapter. |
 | **Headless / Tests** | `nativeview-svg` (+ `nativeview-svg-skia`) | `NodeStore`, `FlatResource`, CPU Skia | Validate flat streams, test `Paint::resolve` and `from_markup` errors, or render headless RGBA buffers in `cargo test`. |
 
 ## Guides

@@ -2,8 +2,6 @@ package io.github.nativeview.modules.charts.compose
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeComponentPainter
 import io.github.nativeview.compose.NvComposePaintComponent
@@ -142,15 +140,7 @@ class NvChartsComposeComponent : NvComposePaintComponent {
                 }
             }
             val model = cachedModel ?: return
-            scope.drawIntoCanvas { canvas ->
-                painter.draw(
-                    canvas.nativeCanvas,
-                    model,
-                    scope.size.width,
-                    scope.size.height,
-                    scope.density,
-                )
-            }
+            drawNvChart(scope, painter, model)
         }
     }
 }

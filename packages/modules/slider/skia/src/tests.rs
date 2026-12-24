@@ -279,3 +279,239 @@ fn slider_skia_mirrors_rtl_zero_stub_at_extremes_tiny_bounds_and_zero_alloc_disa
     let tiny_target = PluginCanvas::new(tiny_surf.canvas(), 1.0, 1.0, Rgba::WHITE);
     assert!(SliderSkiaSystem.paint(&store, at_max, &tiny_target));
 }
+
+#[test]
+fn slider_skia_fluid_capsule_expands_on_press_and_has_no_thumb() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let rest = tx.create();
+    let pressed = tx.create();
+    let vert = tx.create();
+    let rtl = tx.create();
+
+    tx.edit::<Slider>(rest)
+        .value(50.0)
+        .min(0.0)
+        .max(100.0)
+        .style(SliderStyle::Fluid)
+        .tint(Some(Rgba::rgb(0, 180, 0)));
+
+    tx.edit::<Slider>(pressed)
+        .value(50.0)
+        .min(0.0)
+        .max(100.0)
+        .style(SliderStyle::Fluid)
+        .tint(Some(Rgba::rgb(0, 180, 0)));
+    tx.edit::<Accessibility>(pressed).pressed(Some(AriaTriState::True));
+
+    tx.edit::<Slider>(vert)
+        .value(75.0)
+        .min(0.0)
+        .max(100.0)
+        .vertical(true)
+        .style(SliderStyle::Fluid)
+        .tint(Some(Rgba::rgb(0, 120, 240)));
+
+    tx.edit::<Slider>(rtl)
+        .value(25.0)
+        .min(0.0)
+        .max(100.0)
+        .style(SliderStyle::Fluid)
+        .tint(Some(Rgba::rgb(0, 180, 0)));
+    tx.edit::<Layout>(rtl).direction(Direction::Rtl);
+
+    tx.set_children(NodeId::ROOT, &[rest, pressed, vert, rtl]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut surf = CpuSkiaSurface::new_with_scale(160, 28, 1.0).expect("cpu surface");
+    let mut buf = PixelBuffer::new(160, 28);
+
+    // Rest fluid capsule (7px tall centered at y=14 -> y in 10.5..17.5):
+    // no circular white thumb at x=80, and y=8 stays black (clear).
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    let (drew, allocs) =
+        nativeview_test_support::count_allocs(|| SliderSkiaSystem.paint(&store, rest, &target));
+    assert!(drew);
+    assert_eq!(allocs, 0, "fluid slider paint must be 0-alloc");
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let left_fill = buf.get_rgb(30, 14).unwrap();
+    let right_track = buf.get_rgb(130, 14).unwrap();
+    let above_rest = buf.get_rgb(30, 8).unwrap();
+    assert!(left_fill.1 > 160 && left_fill.0 < 30, "fluid active fill green: {left_fill:?}");
+    assert!(right_track.0 > 180 && right_track.1 > 180, "fluid inactive track gray: {right_track:?}");
+    assert_eq!(above_rest, (0, 0, 0), "rest fluid capsule (7px) must not reach y=8: {above_rest:?}");
+    // No white thumb at center (x=80, y=6 is outside 7px capsule).
+    assert_eq!(buf.get_rgb(80, 6).unwrap(), (0, 0, 0), "thumbless fluid slider has no thumb at y=6");
+
+    // Pressed fluid capsule (14px tall centered at y=14 -> y in 7..21): y=9 is now green active fill.
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    let (drew_p, allocs_p) =
+        nativeview_test_support::count_allocs(|| SliderSkiaSystem.paint(&store, pressed, &target));
+    assert!(drew_p);
+    assert_eq!(allocs_p, 0);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let expanded_px = buf.get_rgb(30, 9).unwrap();
+    assert!(
+        expanded_px.1 > 160 && expanded_px.0 < 30,
+        "pressed fluid capsule (14px) expands to y=9: {expanded_px:?}"
+    );
+
+    // RTL fluid slider at 25%: active green fill on right (x=140), inactive track on left (x=30).
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    assert!(SliderSkiaSystem.paint(&store, rtl, &target));
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert!(buf.get_rgb(140, 14).unwrap().1 > 160, "RTL fluid fill on right");
+    assert!(buf.get_rgb(30, 14).unwrap().0 > 180, "RTL fluid track on left");
+
+    // Dark mode fluid slider uses dark track color instead of light gray.
+    surf.canvas().clear(Color::BLACK);
+    let dark_target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE)
+        .with_dark_color_scheme(true);
+    assert!(SliderSkiaSystem.paint(&store, rest, &dark_target));
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let dark_track = buf.get_rgb(130, 14).unwrap();
+    assert!(dark_track.0 < 80 && dark_track.2 > 60, "dark mode fluid track: {dark_track:?}");
+
+    // Vertical fluid slider at 75%: blue fill on bottom (y=120), inactive track on top (y=15).
+    let mut vsurf = CpuSkiaSurface::new_with_scale(28, 160, 1.0).expect("vertical surface");
+    let mut vbuf = PixelBuffer::new(28, 160);
+    vsurf.canvas().clear(Color::BLACK);
+    let vtarget = PluginCanvas::new(vsurf.canvas(), 28.0, 160.0, Rgba::WHITE);
+    let (drew_v, allocs_v) =
+        nativeview_test_support::count_allocs(|| SliderSkiaSystem.paint(&store, vert, &vtarget));
+    assert!(drew_v);
+    assert_eq!(allocs_v, 0);
+    vsurf.copy_to_pixel_buffer(&mut vbuf).expect("readback");
+    assert!(vbuf.get_rgb(14, 120).unwrap().2 > 200, "vertical fluid fill blue on bottom");
+    assert!(vbuf.get_rgb(14, 15).unwrap().0 > 180, "vertical fluid track gray on top");
+}
+
+#[test]
+fn slider_skia_bidirectional_neutral_fill_and_ticks_zero_alloc() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let fluid_neutral = tx.create();
+    let default_neutral = tx.create();
+    let fluid_ticks = tx.create();
+
+    // Bidirectional fluid slider: range [-100, 100], neutral=0 (50%), value=-50 (25%).
+    // Active fill must cover [25%, 50%] (x=40..80), while [0..25%] (x=15) and [50..100%] (x=130) stay track.
+    tx.edit::<Slider>(fluid_neutral)
+        .value(-50.0)
+        .min(-100.0)
+        .max(100.0)
+        .neutral_value(Some(0.0))
+        .style(SliderStyle::Fluid)
+        .tint(Some(Rgba::rgb(0, 180, 0)));
+
+    // Bidirectional default slider: range [-100, 100], neutral=0 (50%), value=50 (75%).
+    tx.edit::<Slider>(default_neutral)
+        .value(50.0)
+        .min(-100.0)
+        .max(100.0)
+        .neutral_value(Some(0.0))
+        .tick_count(5)
+        .tint(Some(Rgba::rgb(0, 180, 0)));
+
+    // Fluid slider with 5 ticks at 50%.
+    tx.edit::<Slider>(fluid_ticks)
+        .value(50.0)
+        .min(0.0)
+        .max(100.0)
+        .tick_count(5)
+        .style(SliderStyle::Fluid)
+        .tint(Some(Rgba::rgb(0, 180, 0)));
+
+    tx.set_children(NodeId::ROOT, &[fluid_neutral, default_neutral, fluid_ticks]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut surf = CpuSkiaSurface::new_with_scale(160, 28, 1.0).expect("cpu surface");
+    let mut buf = PixelBuffer::new(160, 28);
+
+    // Fluid bidirectional fill.
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    let (drew, allocs) = nativeview_test_support::count_allocs(|| {
+        SliderSkiaSystem.paint(&store, fluid_neutral, &target)
+    });
+    assert!(drew);
+    assert_eq!(allocs, 0);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let before_val = buf.get_rgb(15, 14).unwrap();
+    let active_mid = buf.get_rgb(60, 14).unwrap();
+    let after_neutral = buf.get_rgb(130, 14).unwrap();
+    let neutral_mark = buf.get_rgb(80, 14).unwrap();
+    assert!(before_val.0 > 180 && before_val.1 > 180, "below value stays inactive: {before_val:?}");
+    assert!(active_mid.1 > 160 && active_mid.0 < 30, "between value and neutral is active: {active_mid:?}");
+    assert!(after_neutral.0 > 180 && after_neutral.1 > 180, "above neutral stays inactive: {after_neutral:?}");
+    assert!(
+        neutral_mark != after_neutral && neutral_mark != active_mid,
+        "neutral anchor marker visible at x=80: {neutral_mark:?}"
+    );
+
+    // Default bidirectional fill + ticks (0-alloc).
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    let (drew_d, allocs_d) = nativeview_test_support::count_allocs(|| {
+        SliderSkiaSystem.paint(&store, default_neutral, &target)
+    });
+    assert!(drew_d);
+    assert_eq!(allocs_d, 0);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let left_inactive = buf.get_rgb(30, 14).unwrap();
+    let right_active = buf.get_rgb(98, 14).unwrap();
+    assert!(left_inactive.0 > 180 && left_inactive.1 > 180, "default neutral left stays inactive: {left_inactive:?}");
+    assert!(right_active.1 > 140 && right_active.0 < 60, "default neutral right active: {right_active:?}");
+
+    // Fluid ticks (0-alloc) draw visible dots on inactive side (tick 3 at 75% -> x ~ 118).
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    let (drew_t, allocs_t) = nativeview_test_support::count_allocs(|| {
+        SliderSkiaSystem.paint(&store, fluid_ticks, &target)
+    });
+    assert!(drew_t);
+    assert_eq!(allocs_t, 0);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let plain_track = buf.get_rgb(100, 14).unwrap();
+    let tick_dot = buf.get_rgb(118, 14).unwrap();
+    assert!(
+        tick_dot.0 < plain_track.0 - 20,
+        "tick dot at 75% darker than inactive track: dot={tick_dot:?} track={plain_track:?}"
+    );
+
+    // Huge tick_count is capped to `slider_max_rendered_ticks()` (128) and stays 0-alloc.
+    let mut tx2 = store.tx();
+    let many_ticks_fluid = tx2.create();
+    let many_ticks_default = tx2.create();
+    tx2.edit::<Slider>(many_ticks_fluid)
+        .value(50.0)
+        .tick_count(u16::MAX)
+        .style(SliderStyle::Fluid);
+    tx2.edit::<Slider>(many_ticks_default)
+        .value(50.0)
+        .tick_count(u16::MAX);
+    tx2.set_children(
+        NodeId::ROOT,
+        &[fluid_neutral, default_neutral, fluid_ticks, many_ticks_fluid, many_ticks_default],
+    );
+    tx2.commit_into(&mut ChangeSet::default());
+
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    let (drew_mf, allocs_mf) = nativeview_test_support::count_allocs(|| {
+        SliderSkiaSystem.paint(&store, many_ticks_fluid, &target)
+    });
+    assert!(drew_mf);
+    assert_eq!(allocs_mf, 0);
+
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+    let (drew_md, allocs_md) = nativeview_test_support::count_allocs(|| {
+        SliderSkiaSystem.paint(&store, many_ticks_default, &target)
+    });
+    assert!(drew_md);
+    assert_eq!(allocs_md, 0);
+}

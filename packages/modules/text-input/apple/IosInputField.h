@@ -12,8 +12,11 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 /// Multiline `nv.text_input` UIKit text view: text and placeholder start at the CSS content box's top-left.
+/// Uses UIKit's `setAttributedPlaceholder:` when `NV_ALLOW_PRIVATE_APIS` is enabled (default), and
+/// falls back cleanly to zero-subview `drawRect:` placeholder rendering when disabled
+/// (`-DNV_ALLOW_PRIVATE_APIS=0` or `NV_ALLOW_PRIVATE_APIS=0`) or unavailable.
 @interface NvIosTextView : UITextView <NvContentBoxView>
-@property (nonatomic, readonly) UILabel *nvPlaceholderLabel;
+@property (nonatomic, readonly) BOOL nvUsingPrivatePlaceholderApi;
 - (void)setNvPlaceholder:(nullable NSString *)placeholder font:(UIFont *)font color:(UIColor *)color;
 - (void)updateNvPlaceholderVisibility;
 @end

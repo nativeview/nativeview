@@ -10,7 +10,7 @@ use nativeview_tables::TestIdExt;
 use nativeview_test_support::count_allocs;
 use nativeview_view::{IntoAnyView, Node, Text};
 use nativeview_virtual_list::{
-    ItemLoadState, LifecycleMode, OverscanConfig, PositioningMode, Px16, RecyclePoolConfig,
+    ItemLoadState, OverscanConfig, PositioningMode, Px16, RowContent,
     RecycledSlot, VirtualList, VirtualListController, VirtualListControllerConfig,
 };
 use nv_runtime::{RuntimeBuilder, TickDemand};
@@ -30,7 +30,7 @@ fn fling_1m_items_zero_blanking_latency_and_steady_allocs() {
             item_count: 1_000_000,
             fixed_item_size: Some(40.0),
             positioning: PositioningMode::PositionedCanvas,
-            lifecycle: LifecycleMode::Recycled(RecyclePoolConfig::default()),
+            row_content: RowContent::Exact,
             overscan: OverscanConfig {
                 base_px16: Px16::from_px_u32(120),
                 trailing_px16: Px16::from_px_u32(80),

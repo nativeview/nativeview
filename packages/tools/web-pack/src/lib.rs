@@ -30,14 +30,17 @@ pub mod cache;
 #[cfg(feature = "bundle")]
 pub mod compress;
 #[cfg(feature = "bundle")]
+pub mod css;
+#[cfg(feature = "bundle")]
 pub mod dictionary;
 #[cfg(feature = "bundle")]
 pub mod html;
 #[cfg(feature = "bundle")]
 pub mod js_bundle;
 #[cfg(feature = "bundle")]
-mod pack;
+pub mod js_codegen;
 #[cfg(feature = "bundle")]
+mod pack;
 #[cfg(feature = "bundle")]
 pub mod wasm_split;
 

@@ -1,68 +1,25 @@
 //! Generic budgeted progressive mounting ([`ProgressiveMount`], [`Deferred`], [`MountBudget`],
 //! and [`ProgressiveHandle`]).
 //!
-//! Splits large view lists across frames using a single lazily-registered surface-wide
-//! [`ViewFrameTick`] scheduler so Frame 1 stays under `< 16 ms` on every platform without any
-//! backend or ABI changes. When [`MountBudget::EAGER`] is provided in context (e.g. during SSR
+//! Splits large view lists across frames as [`FrameJob`]s of the surface, so Frame 1 stays under
+//! `< 16 ms` on every platform without any backend or ABI changes. When [`MountBudget::EAGER`] is provided in context (e.g. during SSR
 //! or [`crate::ReactiveSurface::render_to_store`]), all items mount synchronously on Frame 1.
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use nativeview_abi::{xxh64, SurfaceId};
-use nativeview_engine::ext::frame::TickDemand;
 use nativeview_reactive::{
-    create_child_scope, create_effect_with_payload_in_scope, current_scope_id,
-    current_surface_waker, in_scope, is_scope_active, on_activate_in_scope, on_cleanup_in_scope,
-    on_deactivate_in_scope, try_use_context, untrack, ScopeId, Signal,
+    create_child_scope, current_scope_id, in_scope, on_cleanup, try_use_context, ScopeId, Signal,
 };
-use nativeview_store::NodeStore;
+use nativeview_store::{NodeId, TokenPaletteId};
 use nativeview_style::TypedStyle;
 
-use crate::context::{with_mount_cx, ChildTarget, MountCx};
-use crate::events::ViewFrameTick;
+use crate::context::{ChildTarget, MountCx};
+use crate::events::{register_frame_job, FrameJob, FrameJobHandle, FrameRank, FrameShare, FrameStep};
 use crate::node::Node;
 use crate::region::RegionId;
 use crate::view::View;
-
-const PROGRESSIVE_SCHEDULER_KEY: u64 = xxh64(b"nv.view.progressive_mount_scheduler", 0);
-
-// ===========================================================================
-// Wasm32-safe monotonic frame clock
-// ===========================================================================
-
-#[cfg(not(target_arch = "wasm32"))]
-struct FrameClock(std::time::Instant);
-
-#[cfg(not(target_arch = "wasm32"))]
-impl FrameClock {
-    #[inline]
-    fn start() -> Self {
-        Self(std::time::Instant::now())
-    }
-
-    #[inline]
-    fn elapsed_us(&self) -> u64 {
-        self.0.elapsed().as_micros().min(u128::from(u64::MAX)) as u64
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-struct FrameClock;
-
-#[cfg(target_arch = "wasm32")]
-impl FrameClock {
-    #[inline]
-    fn start() -> Self {
-        Self
-    }
-
-    #[inline]
-    fn elapsed_us(&self) -> u64 {
-        0
-    }
-}
 
 // ===========================================================================
 // MountBudget
@@ -75,8 +32,7 @@ pub struct MountBudget {
     pub initial_count: usize,
     /// Maximum items mounted per incremental frame tick.
     pub max_items_per_frame: usize,
-    /// Soft per-frame time budget in microseconds (enforced on native targets; wasm32 falls back
-    /// cleanly to `max_items_per_frame`).
+    /// Per-frame time budget in microseconds, shared with the surface's other [`FrameJob`]s.
     pub frame_budget_us: u64,
     /// When `true` (e.g. SSR), mount every item synchronously on Frame 1 with zero deferred work.
     pub eager: bool,
@@ -113,12 +69,12 @@ impl Default for MountBudget {
 
 #[derive(Default)]
 struct HandleState {
-    mounted: Rc<Cell<usize>>,
-    requested: Rc<Cell<usize>>,
+    mounted: Cell<usize>,
     /// `None` until the bound [`ProgressiveMount`] mounts and reports its item count.
     total: Cell<Option<usize>>,
     sync_floor: Cell<usize>,
-    target_signal: Cell<Option<Signal<u64>>>,
+    /// Set while items remain.
+    job: RefCell<Option<FrameJobHandle>>,
 }
 
 /// Imperative handle for inspecting progress or synchronously raising the mount floor of a
@@ -150,11 +106,8 @@ impl ProgressiveHandle {
         }
         let next_floor = self.inner.sync_floor.get().max(wanted);
         self.inner.sync_floor.set(next_floor);
-        if let Some(sig) = self.inner.target_signal.get()
-            && next_floor > self.inner.requested.get()
-        {
-            self.inner.requested.set(next_floor);
-            let _ = sig.try_set(next_floor as u64);
+        if let Some(job) = &*self.inner.job.borrow() {
+            job.request();
         }
     }
 
@@ -183,113 +136,6 @@ impl ProgressiveHandle {
     }
 }
 
-// ===========================================================================
-// Surface-wide ProgressiveMountScheduler (ViewFrameTick)
-// ===========================================================================
-
-struct ScheduledJob {
-    alive: Rc<Cell<bool>>,
-    active: Rc<Cell<bool>>,
-    mounted: Rc<Cell<usize>>,
-    requested: Rc<Cell<usize>>,
-    total: usize,
-    max_items_per_frame: usize,
-    target_signal: Signal<u64>,
-}
-
-#[derive(Default)]
-struct ProgressiveMountScheduler {
-    jobs: RefCell<Vec<ScheduledJob>>,
-}
-
-impl ProgressiveMountScheduler {
-    fn new() -> Self {
-        Self::default()
-    }
-
-    fn register(&self, job: ScheduledJob) {
-        self.jobs.borrow_mut().push(job);
-    }
-}
-
-struct SchedulerTick(Rc<ProgressiveMountScheduler>);
-
-impl ViewFrameTick for SchedulerTick {
-    fn tick(&mut self, _store: &NodeStore, _surface: SurfaceId, _now_ms: u64) -> bool {
-        let to_advance: Vec<(Signal<u64>, Rc<Cell<usize>>, usize)> = {
-            let mut jobs = self.0.jobs.borrow_mut();
-            jobs.retain(|j| j.alive.get() && j.mounted.get() < j.total);
-            jobs.iter()
-                .filter(|j| j.active.get() && j.mounted.get() < j.total)
-                .map(|j| {
-                    let next = j
-                        .mounted
-                        .get()
-                        .saturating_add(j.max_items_per_frame.max(1))
-                        .min(j.total);
-                    (j.target_signal, Rc::clone(&j.requested), next)
-                })
-                .collect()
-        };
-
-        let mut ran = false;
-        for (sig, requested, next) in to_advance {
-            if next > requested.get() {
-                requested.set(next);
-                if sig.try_set(next as u64).is_ok() {
-                    ran = true;
-                }
-            }
-        }
-        ran
-    }
-
-    fn demand(&self, _now_ms: u64) -> TickDemand {
-        let jobs = self.0.jobs.borrow();
-        if jobs
-            .iter()
-            .any(|j| j.alive.get() && j.active.get() && j.mounted.get() < j.total)
-        {
-            TickDemand::NextFrame
-        } else {
-            TickDemand::Idle
-        }
-    }
-}
-
-fn register_scheduler_job(cx: &mut MountCx<'_>, scope: ScopeId, job: ScheduledJob) {
-    let Some(scheduler) = cx.surface_state(PROGRESSIVE_SCHEDULER_KEY, ProgressiveMountScheduler::new)
-    else {
-        return;
-    };
-    let tick_sched = Rc::clone(&scheduler);
-    cx.ensure_frame_tick(PROGRESSIVE_SCHEDULER_KEY, move || {
-        Box::new(SchedulerTick(tick_sched))
-    });
-
-    let alive_cleanup = Rc::clone(&job.alive);
-    on_cleanup_in_scope(scope, move || {
-        alive_cleanup.set(false);
-    });
-
-    let active_deact = Rc::clone(&job.active);
-    on_deactivate_in_scope(scope, move || {
-        active_deact.set(false);
-    });
-
-    let active_act = Rc::clone(&job.active);
-    let mounted_act = Rc::clone(&job.mounted);
-    let total = job.total;
-    on_activate_in_scope(scope, move || {
-        active_act.set(true);
-        if mounted_act.get() < total {
-            current_surface_waker().wake();
-        }
-    });
-
-    scheduler.register(job);
-}
-
 #[inline]
 fn resolve_budget(explicit: Option<MountBudget>) -> MountBudget {
     explicit
@@ -304,8 +150,8 @@ fn resolve_budget(explicit: Option<MountBudget>) -> MountBudget {
 /// Mounts a sequence of items progressively across frames into a zero-wrapper [`RegionId`].
 ///
 /// Frame 1 mounts `initial_count` items synchronously (or all items when [`MountBudget::EAGER`]
-/// is active). Remaining items mount on subsequent frames via the surface-wide
-/// [`ViewFrameTick`] scheduler while the owning scope is alive and active.
+/// is active). Remaining items mount on subsequent frames as a [`FrameJob`] while the owning
+/// scope is alive and active.
 pub struct ProgressiveMount<I, V, F> {
     items: Vec<I>,
     render: F,
@@ -386,6 +232,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
         };
 
         let parent = target.parent();
+        let palette = target.token_palette();
         let items_group = target.push_group(cx);
         let owner_scope = current_scope_id();
         let render = self.render;
@@ -393,26 +240,23 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
         let mut iter = self.items.into_iter().enumerate();
         let mut mounted_now = 0usize;
         {
-            let mut sub = ChildTarget::region(parent, items_group);
+            let mut sub = ChildTarget::region(parent, items_group, palette);
             for (idx, item) in iter.by_ref().take(initial) {
                 (render)(item, idx).mount(cx, &mut sub);
                 mounted_now = idx + 1;
             }
         }
         handle.inner.mounted.set(mounted_now);
-        handle.inner.requested.set(mounted_now);
 
         if mounted_now >= total {
             return;
         }
 
         // Collect remaining items for incremental mounting across subsequent frames.
-        let mut remaining: Vec<Option<I>> = iter.map(|(_, item)| Some(item)).collect();
-        let base_idx = mounted_now;
+        let remaining: Vec<I> = iter.map(|(_, item)| item).collect();
 
         // Optional single tail spacer to preserve scroll height until complete.
-        let spacer_state: Option<(RegionId, ScopeId, Signal<f32>, f32)> =
-            self.estimated_item_height.and_then(|item_h| {
+        let spacer = self.estimated_item_height.and_then(|item_h| {
                 let spacer_group = target.push_group(cx);
                 let spacer_scope = create_child_scope(owner_scope)?;
                 let height_sig = Signal::new_in_scope(
@@ -420,7 +264,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
                     (total - mounted_now) as f32 * item_h,
                 );
                 in_scope(spacer_scope, || {
-                    let mut sub = ChildTarget::region(parent, spacer_group);
+                    let mut sub = ChildTarget::region(parent, spacer_group, palette);
                     Node::new()
                         .style(move || {
                             TypedStyle::new()
@@ -430,69 +274,96 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
                         })
                         .mount(cx, &mut sub);
                 });
-                Some((spacer_group, spacer_scope, height_sig, item_h))
+                Some(TailSpacer { group: spacer_group, scope: spacer_scope, height: height_sig, item_h })
             });
 
-        let target_signal = Signal::new_in_scope(owner_scope, mounted_now as u64);
-        handle.inner.target_signal.set(Some(target_signal));
-
-        let alive = Rc::new(Cell::new(true));
-        let active = Rc::new(Cell::new(is_scope_active(owner_scope)));
-        register_scheduler_job(
-            cx,
-            owner_scope,
-            ScheduledJob {
-                alive: Rc::clone(&alive),
-                active: Rc::clone(&active),
-                mounted: Rc::clone(&handle.inner.mounted),
-                requested: Rc::clone(&handle.inner.requested),
-                total,
-                max_items_per_frame: budget.max_items_per_frame.max(1),
-                target_signal,
-            },
-        );
-
-        let handle_eff = handle;
-        let mut spacer_slot = spacer_state;
-        let budget_us = budget.frame_budget_us;
-
-        create_effect_with_payload_in_scope(owner_scope, move |payload| {
-            let requested = (target_signal.get() as usize).min(total);
-            let floor = handle_eff.inner.sync_floor.get().min(total);
-            let goal = requested.max(floor);
-            let mut cur = handle_eff.inner.mounted.get();
-            if cur >= goal || cur >= total {
-                return;
-            }
-
-            untrack(|| {
-                let _ = with_mount_cx(payload, |cx| {
-                    let clock = FrameClock::start();
-                    let mut mounted_this_pass = 0usize;
-                    let mut sub = ChildTarget::region(parent, items_group);
-                    while cur < goal && cur < total {
-                        if mounted_this_pass > 0 && cur >= floor && clock.elapsed_us() >= budget_us {
-                            break;
-                        }
-                        if let Some(item) = remaining[cur - base_idx].take() {
-                            (render)(item, cur).mount(cx, &mut sub);
-                        }
-                        cur += 1;
-                        mounted_this_pass += 1;
-                    }
-                    handle_eff.inner.mounted.set(cur);
-
-                    if cur >= total {
-                        if let Some((spacer_group, spacer_scope, _, _)) = spacer_slot.take() {
-                            cx.dispose_scope(spacer_scope);
-                            cx.regions.clear_region(spacer_group);
-                        }
-                    } else if let Some((_, _, height_sig, item_h)) = spacer_slot {
-                        let _ = height_sig.try_set((total - cur) as f32 * item_h);
-                    }
-                });
-            });
+        let job = register_frame_job(ProgressiveJob {
+            slot: RegionSlot { parent, group: items_group, palette },
+            remaining: RefCell::new(remaining.into_iter()),
+            render,
+            total,
+            budget,
+            spacer: Cell::new(spacer),
+            state: Rc::clone(&handle.inner),
+            _marker: PhantomData,
         });
+        if let Some(job) = job {
+            job.request_next_frame();
+            handle.inner.job.replace(Some(job));
+            // The job owns the state its handle points at.
+            on_cleanup(move || drop(handle.inner.job.take()));
+        }
+    }
+}
+
+/// Where a job mounts: a region of `parent`.
+#[derive(Clone, Copy)]
+struct RegionSlot {
+    parent: NodeId,
+    group: RegionId,
+    palette: Option<TokenPaletteId>,
+}
+
+impl RegionSlot {
+    fn target(&self) -> ChildTarget<'static> {
+        ChildTarget::region(self.parent, self.group, self.palette)
+    }
+}
+
+/// The node standing in for the items not mounted yet.
+#[derive(Clone, Copy)]
+struct TailSpacer {
+    group: RegionId,
+    scope: ScopeId,
+    height: Signal<f32>,
+    item_h: f32,
+}
+
+struct ProgressiveJob<I, V, F> {
+    slot: RegionSlot,
+    remaining: RefCell<std::vec::IntoIter<I>>,
+    render: F,
+    total: usize,
+    budget: MountBudget,
+    spacer: Cell<Option<TailSpacer>>,
+    state: Rc<HandleState>,
+    _marker: PhantomData<fn() -> V>,
+}
+
+impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> FrameJob
+    for ProgressiveJob<I, V, F>
+{
+    fn share(&self) -> FrameShare {
+        FrameShare {
+            budget_us: self.budget.frame_budget_us,
+            max_steps: self.budget.max_items_per_frame,
+        }
+    }
+
+    fn is_urgent(&self) -> bool {
+        self.state.mounted.get() < self.state.sync_floor.get().min(self.total)
+    }
+
+    fn step(&self, cx: &mut MountCx<'_>) -> FrameStep {
+        let idx = self.state.mounted.get();
+        let item = self.remaining.borrow_mut().next();
+        if let Some(item) = item {
+            (self.render)(item, idx).mount(cx, &mut self.slot.target());
+            self.state.mounted.set(idx + 1);
+        }
+        let left = self.total.saturating_sub(self.state.mounted.get());
+        if left > 0 {
+            if let Some(spacer) = self.spacer.get() {
+                let _ = spacer.height.try_set(left as f32 * spacer.item_h);
+            }
+            return FrameStep::More;
+        }
+        if let Some(spacer) = self.spacer.take() {
+            cx.dispose_scope(spacer.scope);
+            cx.regions.clear_region(spacer.group);
+        }
+        drop(self.state.job.take());
+        FrameStep::Done
     }
 }
 
@@ -560,58 +431,54 @@ where
         }
 
         let parent = target.parent();
+        let palette = target.token_palette();
         let group = target.push_group(cx);
         let owner_scope = current_scope_id();
 
-        let mut fallback_scope: Option<ScopeId> = None;
-        if let Some(fb) = self.fallback
-            && let Some(fb_scope) = create_child_scope(owner_scope)
-        {
-            fallback_scope = Some(fb_scope);
-            in_scope(fb_scope, || {
-                let mut sub = ChildTarget::region(parent, group);
-                fb().mount(cx, &mut sub);
+        let fallback_scope = self.fallback.and_then(|fallback| {
+            let scope = create_child_scope(owner_scope)?;
+            in_scope(scope, || {
+                let mut sub = ChildTarget::region(parent, group, palette);
+                fallback().mount(cx, &mut sub);
             });
-        }
-
-        let mounted = Rc::new(Cell::new(0usize));
-        let requested = Rc::new(Cell::new(0usize));
-        let target_signal = Signal::new_in_scope(owner_scope, 0u64);
-        let alive = Rc::new(Cell::new(true));
-        let active = Rc::new(Cell::new(is_scope_active(owner_scope)));
-        register_scheduler_job(
-            cx,
-            owner_scope,
-            ScheduledJob {
-                alive,
-                active,
-                mounted: Rc::clone(&mounted),
-                requested,
-                total: 1,
-                max_items_per_frame: 1,
-                target_signal,
-            },
-        );
-
-        let mut render_slot = Some(self.render);
-        create_effect_with_payload_in_scope(owner_scope, move |payload| {
-            if target_signal.get() == 0 || mounted.get() >= 1 {
-                return;
-            }
-            let Some(render_fn) = render_slot.take() else {
-                return;
-            };
-            untrack(|| {
-                let _ = with_mount_cx(payload, |cx| {
-                    if let Some(old_fb) = fallback_scope.take() {
-                        cx.dispose_scope(old_fb);
-                        cx.regions.clear_region(group);
-                    }
-                    let mut sub = ChildTarget::region(parent, group);
-                    render_fn().mount(cx, &mut sub);
-                    mounted.set(1);
-                });
-            });
+            Some(scope)
         });
+        let job = register_frame_job(DeferredJob {
+            slot: RegionSlot { parent, group, palette },
+            fallback_scope: Cell::new(fallback_scope),
+            render: Cell::new(Some(self.render)),
+            budget_us: budget.frame_budget_us,
+        });
+        if let Some(job) = job {
+            job.request_next_frame();
+        }
+    }
+}
+
+struct DeferredJob<F> {
+    slot: RegionSlot,
+    fallback_scope: Cell<Option<ScopeId>>,
+    render: Cell<Option<F>>,
+    budget_us: u64,
+}
+
+impl<V: View + 'static, F: FnOnce() -> V + 'static> FrameJob for DeferredJob<F> {
+    fn rank(&self) -> FrameRank {
+        FrameRank::NearScreen
+    }
+
+    fn share(&self) -> FrameShare {
+        FrameShare { budget_us: self.budget_us, max_steps: 1 }
+    }
+
+    fn step(&self, cx: &mut MountCx<'_>) -> FrameStep {
+        if let Some(render) = self.render.take() {
+            if let Some(fallback) = self.fallback_scope.take() {
+                cx.dispose_scope(fallback);
+                cx.regions.clear_region(self.slot.group);
+            }
+            render().mount(cx, &mut self.slot.target());
+        }
+        FrameStep::Done
     }
 }

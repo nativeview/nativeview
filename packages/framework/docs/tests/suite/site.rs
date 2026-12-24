@@ -16,7 +16,7 @@ use nativeview_clipboard::ClipboardBackend;
 use nativeview_host_services::ServiceSlots;
 use nativeview_interop::ContrastLevel;
 use nativeview_mdx::{CalloutKind, MdxTokenKind};
-use nativeview_ui::{AppBrand, Appearance, Polarity, Theme, ThemeMode, relative_luminance, wcag_contrast};
+use nativeview_ui::{Appearance, Polarity, Skin, TenantBrand, Theme, ThemeMode, relative_luminance, wcag_contrast};
 use nativeview_router::Routable;
 use nativeview_system_env::{ColorScheme, MemorySystemEnv, SystemEnvService, ThemeSnapshot};
 
@@ -58,11 +58,11 @@ fn route_normalization_and_routable_roundtrip() {
 fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
     let dark = docs_theme_config(ThemeMode::System).resolve(Appearance::DARK);
     let light = docs_theme_config(ThemeMode::System).resolve(Appearance::LIGHT);
-    assert_eq!(dark, Theme::preset(Polarity::Dark, AppBrand::Docs));
-    assert_eq!(light, Theme::preset(Polarity::Light, AppBrand::Docs));
+    assert_eq!(dark, Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS));
+    assert_eq!(light, Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS));
     assert_eq!(dark.surface.canvas, ColorRgba::rgb(0x09, 0x09, 0x0b));
     assert_eq!(light.surface.base, ColorRgba::WHITE);
-    assert_ne!(dark.status.accent.solid, Theme::preset(Polarity::Dark, AppBrand::Studio).status.accent.solid);
+    assert_ne!(dark.status.accent.solid, Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::STUDIO).status.accent.solid);
     // An explicit user mode overrides the OS.
     assert!(!docs_theme_config(ThemeMode::Light).resolve(Appearance::DARK).is_dark());
 
@@ -83,7 +83,7 @@ fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
     // Light elevation reads canvas (tinted) → base (white card).
     assert!(relative_luminance(light.surface.canvas) < relative_luminance(light.surface.base));
     for p in Polarity::ALL {
-        let theme = Theme::preset(p, AppBrand::Docs);
+        let theme = Theme::preset(p, Skin::Precision).with_tenant(TenantBrand::DOCS);
         let min = if theme.is_high_contrast() { 7.0 } else { 4.5 };
         for kind in all_kinds {
             let c = syntax_color(&theme.syntax, kind);
@@ -379,7 +379,7 @@ fn cmd_k_search_modal_filters_search_index_and_navigates() {
     h.press("docs-search-trigger");
     // The dialog owns its elevated overlay surface (no shell override).
     let dialog = h.find("docs-search-dialog");
-    assert_eq!(h.bg(dialog), Theme::preset(Polarity::Light, AppBrand::Docs).surface.overlay);
+    assert_eq!(h.bg(dialog), Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS).surface.overlay);
 
     // Type unique query present only in /guides/components
     h.type_text("docs-search-input", "quantum-flux-capacitor");
@@ -404,7 +404,7 @@ fn cmd_k_search_modal_filters_search_index_and_navigates() {
     h.set_os_theme(ColorScheme::Dark, ContrastLevel::Standard);
     h.press("docs-search-trigger");
     let dialog = h.find("docs-search-dialog");
-    let dark = Theme::preset(Polarity::Dark, AppBrand::Docs);
+    let dark = Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS);
     assert_eq!(h.bg(dialog), dark.surface.overlay);
     assert_ne!(dark.surface.overlay, dark.surface.base, "overlay elevation is distinct in Dark");
 }
@@ -425,7 +425,7 @@ fn live_os_appearance_changes_rethemes_mounted_docs_until_user_pins_a_mode() {
         h.set_os_theme(scheme, contrast);
         let root = h.find("docs-root");
         assert_eq!(h.raw_str(root, "data-theme").as_deref(), Some(attr), "{polarity:?}");
-        assert_eq!(h.bg(root), Theme::preset(polarity, AppBrand::Docs).surface.canvas, "{polarity:?}");
+        assert_eq!(h.bg(root), Theme::preset(polarity, Skin::Precision).with_tenant(TenantBrand::DOCS).surface.canvas, "{polarity:?}");
     }
 
     // The user pins Dark via Workbench Appearance; later OS changes no longer override it.
@@ -435,7 +435,7 @@ fn live_os_appearance_changes_rethemes_mounted_docs_until_user_pins_a_mode() {
     let root = h.find("docs-root");
     assert_eq!(h.raw_str(root, "data-theme").as_deref(), Some("dark"));
     assert_eq!(h.raw_str(root, "data-theme-mode").as_deref(), Some("dark"));
-    assert_eq!(h.bg(root), Theme::preset(Polarity::Dark, AppBrand::Docs).surface.canvas);
+    assert_eq!(h.bg(root), Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS).surface.canvas);
 
     // Back to System: the OS appearance applies again immediately.
     h.press("docs-theme-mode-option-system");
@@ -548,8 +548,8 @@ fn every_rendered_text_run_is_readable_in_all_four_polarities() {
 fn theme_follows_os_then_toggle_pins_canvas_and_surface_colors() {
     // The harness host reports a light OS appearance: System mode follows it on mount.
     let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
-    let dark = Theme::preset(Polarity::Dark, AppBrand::Docs);
-    let light = Theme::preset(Polarity::Light, AppBrand::Docs);
+    let dark = Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS);
+    let light = Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS);
     let root_id = h.find("docs-root");
     let nav_id = h.find("docs-navbar");
     assert_eq!(h.raw_str(root_id, "data-theme").as_deref(), Some("light"));
@@ -563,7 +563,7 @@ fn theme_follows_os_then_toggle_pins_canvas_and_surface_colors() {
     h.set_os_theme(ColorScheme::Light, ContrastLevel::High);
     let root_id = h.find("docs-root");
     assert_eq!(h.raw_str(root_id, "data-theme").as_deref(), Some("dark"));
-    assert_eq!(h.bg(root_id), Theme::preset(Polarity::HighContrastDark, AppBrand::Docs).surface.canvas);
+    assert_eq!(h.bg(root_id), Theme::preset(Polarity::HighContrastDark, Skin::Precision).with_tenant(TenantBrand::DOCS).surface.canvas);
     h.set_os_theme(ColorScheme::Light, ContrastLevel::Standard);
     let root_id = h.find("docs-root");
     let nav_id = h.find("docs-navbar");
@@ -580,9 +580,18 @@ fn theme_follows_os_then_toggle_pins_canvas_and_surface_colors() {
 
 #[test]
 fn code_block_copy_writes_exact_snippet_to_clipboard() {
+    use nativeview_tables::tables::Accessibility;
+
     let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
     let copy_btn = h.find_prefix("docs-code-copy-");
-    assert_eq!(h.collect_text(copy_btn), "Copy");
+    let aria_label = |h: &DocsHarness, id| {
+        h.surface
+            .store()
+            .try_row::<Accessibility>(id)
+            .map(|a| a.label().to_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(aria_label(&h, copy_btn), "Copy code to clipboard");
 
     h.press_id(copy_btn);
 
@@ -594,7 +603,7 @@ fn code_block_copy_writes_exact_snippet_to_clipboard() {
     assert_eq!(copied, RUST_SNIPPET);
 
     let copy_btn_after = h.find_prefix("docs-code-copy-");
-    assert_eq!(h.collect_text(copy_btn_after), "✓ Copied");
+    assert_eq!(aria_label(&h, copy_btn_after), "Copied to clipboard");
     let root = h.find("docs-root");
     assert_eq!(h.raw_str(root, "data-copied-seq").as_deref(), Some("1"));
 }
@@ -709,13 +718,17 @@ fn sidebar_folder_chevron_toggles_and_theme_and_tabs_support_arrow_keys() {
     let panel_after = h.find_prefix("docs-tab-panel-");
     assert!(h.collect_text(panel_after).contains("ctest --test-dir cxx/build"));
 
-    // Mobile ToC disclosure renders with headings and jumps + collapses on press.
+    // Mobile ToC disclosure renders H2 headings only and jumps + collapses on press.
     h.press("docs-toc-mobile-summary");
-    let mob_link = h.find("docs-toc-mobile-binary-pipeline");
+    assert!(
+        h.maybe_find("docs-toc-mobile-binary-pipeline").is_none(),
+        "On this page ToC must show H2 headings only (omitting H3)"
+    );
+    let mob_link = h.find("docs-toc-mobile-architecture-overview");
     h.press_id(mob_link);
     assert_eq!(
         h.raw_str(h.find("docs-root"), "data-anchor").as_deref(),
-        Some("binary-pipeline")
+        Some("architecture-overview")
     );
 }
 
@@ -937,8 +950,8 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
         "expected docs-page-description at 200% (32px), got {desc_200}"
     );
     assert!(
-        (toc_200 - 24.0).abs() < 0.1,
-        "expected docs-toc-title (token typography) at 200% (24px), got {toc_200}"
+        (toc_200 - 26.0).abs() < 0.1,
+        "expected docs-toc-title (token typography) at 200% (26px), got {toc_200}"
     );
 
     // Browser / OS returns to 100% via TypedEventBus ONLY (simulating the web system-env host):
@@ -963,7 +976,7 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
         "expected docs-page-description back at 100% (16px), got {desc_100}"
     );
     assert!(
-        (toc_100 - 12.0).abs() < 0.1,
-        "expected docs-toc-title back at 100% (12px), got {toc_100}"
+        (toc_100 - 13.0).abs() < 0.1,
+        "expected docs-toc-title back at 100% (13px), got {toc_100}"
     );
 }

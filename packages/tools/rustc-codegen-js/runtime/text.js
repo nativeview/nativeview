@@ -29,6 +29,7 @@ globalThis.__rt.str_bytes = (s) => {
     if (memo[i].s === s) return memo[i].r;
   }
   const bytes = Array.prototype.slice.call(globalThis.__rt._encoder.encode(s));
+  bytes._strMemo = true;
   const record = { buf: bytes, off: 0, len: bytes.length };
   memo[globalThis.__rt._strBytesNext] = { s: s, r: record };
   globalThis.__rt._strBytesNext = (globalThis.__rt._strBytesNext + 1) % 4;
@@ -69,6 +70,10 @@ globalThis.__rt.bytes_str = (buf, off, len) => {
   // all: `let none: [u8; 0] = []` is a zero sized place, whose JavaScript value
   // is `undefined`.
   if (len === 0) return "";
+  if (typeof buf === "number") {
+    off = (buf + (off | 0)) >>> 0;
+    buf = globalThis.__rt.U8;
+  }
   if (len <= globalThis.__rt._ASCII_CHUNK) {
     let ascii = true;
     for (let i = 0; i < len; i++) {
@@ -96,4 +101,47 @@ globalThis.__rt.as_str = (v) => {
     return globalThis.__rt.bytes_str(v.buf, v.off, v.len);
   }
   return "";
+};
+
+// ---------------------------------------------------------------------------
+// JS-native dual-state String helpers (`rcgjs.str.*` markers)
+// ---------------------------------------------------------------------------
+
+globalThis.__rt.str_as_str = (s) => (typeof s === "string" ? s : "");
+
+globalThis.__rt.str_from_str = (s) => globalThis.__rt.as_str(s);
+
+globalThis.__rt.str_push_str = (a, b) =>
+  (typeof a === "string" ? a : "") + globalThis.__rt.as_str(b);
+
+globalThis.__rt.str_push_char = (a, ch) =>
+  (typeof a === "string" ? a : "") + String.fromCodePoint(ch >>> 0);
+
+globalThis.__rt.str_into_raw = (s, capHint) => {
+  const str = typeof s === "string" ? s : "";
+  const capReq = capHint >>> 0;
+  if (str.length === 0) {
+    if (capReq === 0) return [globalThis.__rt._dangling(1), 0, 0];
+    return [{ buf: new Array(capReq), off: 0 }, 0, capReq];
+  }
+  let ascii = true;
+  for (let i = 0; i < str.length; i++) {
+    if (str.charCodeAt(i) > 0x7f) {
+      ascii = false;
+      break;
+    }
+  }
+  if (ascii) {
+    const len = str.length;
+    const cap = len > capReq ? len : capReq;
+    const arr = new Array(cap);
+    for (let i = 0; i < len; i++) arr[i] = str.charCodeAt(i);
+    return [{ buf: arr, off: 0 }, len, cap];
+  }
+  const encoded = globalThis.__rt._encoder.encode(str);
+  const len = encoded.length;
+  const cap = len > capReq ? len : capReq;
+  const arr = new Array(cap);
+  for (let i = 0; i < len; i++) arr[i] = encoded[i];
+  return [{ buf: arr, off: 0 }, len, cap];
 };

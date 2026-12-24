@@ -6,7 +6,8 @@ use std::cell::RefCell;
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::tables::{
-    AnchorSizeMatch, Layout as NvLayout, Overlay, ResolvedAnchorFallback, Responsive,
+    AnchorSizeMatch, CalcEvalEnv, CalcTable, CalcTableView, Layout as NvLayout, Overlay,
+    ResolvedAnchorFallback, Responsive,
 };
 use taffy::geometry::Size as TaffySize;
 use taffy::style::AvailableSpace;
@@ -20,12 +21,24 @@ use super::super::super::TaffyStoreLayout;
 use super::super::super::view::LayoutView;
 
 #[inline]
-fn resolve_constraint(len: Length, ref_size: f32, cq: (f32, f32)) -> Option<f32> {
-    if len.is_auto() {
+fn resolve_constraint(
+    len: Length,
+    ref_size: f32,
+    cq: (f32, f32),
+    env: &CalcEvalEnv,
+    calc_table: Option<CalcTableView<'_>>,
+) -> Option<f32> {
+    if len.is_auto() || len.is_intrinsic_keyword() {
         return None;
     }
-    len.resolve_with_container(ref_size, cq.0, cq.1)
-        .filter(|v| v.is_finite() && *v >= 0.0)
+    let resolved = if let Some(slot) = len.calc_slot() {
+        calc_table.and_then(|t| t.get(slot)).map(|e| e.eval(ref_size, env))
+    } else if let Some(v) = len.resolve_viewport(env.vw, env.vh, env.dvh, env.svh, env.lvh) {
+        Some(v)
+    } else {
+        len.resolve_with_container(ref_size, cq.0, cq.1)
+    };
+    resolved.filter(|v| v.is_finite() && *v >= 0.0)
 }
 
 #[inline]
@@ -65,12 +78,32 @@ impl TaffyStoreLayout {
             env.size_pt.map_or(viewport.height, |(_, h)| h),
         );
         let layout = store.try_row::<NvLayout>(id);
+        let calc_table = layout
+            .as_ref()
+            .and_then(|l| store.resource::<CalcTable>(l.calc_exprs()));
+        let m = &self.media_env;
+        let clean = |v: f32| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+        let vh = clean(viewport.height);
+        let calc_env = CalcEvalEnv {
+            vw: clean(viewport.width),
+            vh,
+            dvh: if m.dvh_px.is_finite() && m.dvh_px > 0.0 { m.dvh_px } else { vh },
+            svh: if m.svh_px.is_finite() && m.svh_px > 0.0 { m.svh_px } else { vh },
+            lvh: if m.lvh_px.is_finite() && m.lvh_px > 0.0 { m.lvh_px } else { vh },
+            cq_w: clean(cq.0),
+            cq_h: clean(cq.1),
+            safe_top: clean(m.safe_top_px),
+            safe_right: clean(m.safe_right_px),
+            safe_bottom: clean(m.safe_bottom_px),
+            safe_left: clean(m.safe_left_px),
+            kb_bottom: clean(m.kb_bottom_px),
+        };
         let kw = if size_match.matches_width() {
             raw_w.map(|w| {
                 let (mn, mx) = layout.as_ref().map_or((None, None), |l| {
                     (
-                        resolve_constraint(l.min_width(), viewport.width, cq),
-                        resolve_constraint(l.max_width(), viewport.width, cq),
+                        resolve_constraint(l.min_width(), viewport.width, cq, &calc_env, calc_table),
+                        resolve_constraint(l.max_width(), viewport.width, cq, &calc_env, calc_table),
                     )
                 });
                 clamp_axis(w, mn, mx)
@@ -82,8 +115,8 @@ impl TaffyStoreLayout {
             raw_h.map(|h| {
                 let (mn, mx) = layout.as_ref().map_or((None, None), |l| {
                     (
-                        resolve_constraint(l.min_height(), viewport.height, cq),
-                        resolve_constraint(l.max_height(), viewport.height, cq),
+                        resolve_constraint(l.min_height(), viewport.height, cq, &calc_env, calc_table),
+                        resolve_constraint(l.max_height(), viewport.height, cq, &calc_env, calc_table),
                     )
                 });
                 clamp_axis(h, mn, mx)
@@ -370,6 +403,14 @@ impl TaffyStoreLayout {
         };
         self.caches[id.index()].clear();
         self.flex_scratch.clear();
+        self.subgrid_scratch.clear();
+        let calc_scratch = self.calc_scratch.get_mut();
+        calc_scratch.get_mut().clear();
+        let calc_ctx = super::super::super::calc::CalcContext::new(
+            (viewport.width, viewport.height),
+            &self.media_env,
+            calc_scratch,
+        );
         let resp_memo = &self.resp_memo.get_mut()[..self.resp_memo_len.0];
         let mut view = LayoutView {
             store,
@@ -410,6 +451,8 @@ impl TaffyStoreLayout {
             measurer: &*self.measurer,
             measure_hooks: &self.measure_hooks,
             flex_scratch: &mut self.flex_scratch,
+            subgrid_scratch: &mut self.subgrid_scratch,
+            calc_ctx: &calc_ctx,
             #[cfg(test)]
             force_taffy_flexbox: self.force_taffy_flexbox,
             #[cfg(test)]
@@ -428,8 +471,8 @@ impl TaffyStoreLayout {
                 height: known_h.is_some(),
             },
             parent_size: TaffySize {
-                width: Some(known_w.unwrap_or(viewport.width)),
-                height: Some(known_h.unwrap_or(viewport.height)),
+                width: Some(viewport.width),
+                height: Some(viewport.height),
             },
             available_space: TaffySize {
                 width: AvailableSpace::Definite(known_w.unwrap_or(viewport.width)),

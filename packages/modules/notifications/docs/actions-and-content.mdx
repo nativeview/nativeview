@@ -17,7 +17,19 @@ A request carries up to 4 `NotificationAction`s. The host renders at most `capab
 | `NotificationAction::destructive_button(id, label)` | Shown in the destructive style where available (red on Apple) |
 | `NotificationAction::text_input(id, label, placeholder)` | Inline text reply, handled without opening the app; the submit button reads "Send" |
 
+<LangOnly lang="rust">
+
 Adjust them with `.foreground(bool)`, `.destructive(bool)`, `.input_placeholder(text)`, and `.with_submit_label(text)`:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Construct `NotificationAction` entries directly (in Dart, use the `notificationButton` and `notificationTextInput` helpers) and attach them to `NotificationRequest`:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_notifications::{NotificationAction, NotificationRequest};
@@ -37,6 +49,195 @@ pub fn message_notification(thread_id: u64, sender: &str, text: &str) -> Notific
 }
 ```
 
+```swift
+func messageNotification(threadId: UInt64, sender: String, text: String) -> NotificationRequest {
+    NotificationRequest(
+        id: "message-\(threadId)",
+        title: sender,
+        body: text,
+        tag: "thread-\(threadId)",
+        url: "myapp://chats/\(threadId)",
+        actions: [
+            NotificationAction(
+                id: "reply",
+                label: "Reply",
+                kind: .textInput,
+                destructive: false,
+                foreground: false,
+                inputPlaceholder: "Write a message",
+                submitLabel: "Send"
+            ),
+            NotificationAction(
+                id: "mark-read",
+                label: "Mark as read",
+                kind: .button,
+                destructive: false,
+                foreground: false
+            ),
+            NotificationAction(
+                id: "mute",
+                label: "Mute",
+                kind: .button,
+                destructive: true,
+                foreground: true
+            ),
+        ],
+        data: [NotificationDataEntry(key: "thread", value: "\(threadId)")]
+    )
+}
+```
+
+```kotlin
+fun messageNotification(threadId: Long, sender: String, text: String): NotificationRequest =
+    NotificationRequest(
+        id = "message-$threadId",
+        title = sender,
+        body = text,
+        tag = "thread-$threadId",
+        url = "myapp://chats/$threadId",
+        actions = listOf(
+            NotificationAction(
+                id = "reply",
+                label = "Reply",
+                kind = NotificationActionKind.TextInput,
+                destructive = false,
+                foreground = false,
+                inputPlaceholder = "Write a message",
+                submitLabel = "Send",
+            ),
+            NotificationAction(
+                id = "mark-read",
+                label = "Mark as read",
+                kind = NotificationActionKind.Button,
+                destructive = false,
+                foreground = false,
+            ),
+            NotificationAction(
+                id = "mute",
+                label = "Mute",
+                kind = NotificationActionKind.Button,
+                destructive = true,
+                foreground = true,
+            ),
+        ),
+        data = listOf(NotificationDataEntry(key = "thread", value = "$threadId")),
+    )
+```
+
+```dart
+NotificationRequest messageNotification(int threadId, String sender, String text) =>
+    notificationRequest(
+      'message-$threadId',
+      sender,
+      body: text,
+      tag: 'thread-$threadId',
+      url: 'myapp://chats/$threadId',
+      actions: <NotificationAction>[
+        notificationTextInput(
+          'reply',
+          'Reply',
+          placeholder: 'Write a message',
+          submitLabel: 'Send',
+        ),
+        notificationButton('mark-read', 'Mark as read', foreground: false),
+        notificationButton('mute', 'Mute', destructive: true),
+      ],
+      data: <NotificationDataEntry>[
+        NotificationDataEntry(key: 'thread', value: '$threadId'),
+      ],
+    );
+```
+
+```cpp
+nv::hybrid::NotificationRequest message_notification(
+    uint64_t thread_id, std::string sender, std::string text) {
+  const auto tid = std::to_string(thread_id);
+  nv::hybrid::NotificationRequest req{};
+  req.id = "message-" + tid;
+  req.title = std::move(sender);
+  req.body = std::move(text);
+  req.tag = "thread-" + tid;
+  req.url = "myapp://chats/" + tid;
+  req.data.push_back(nv::hybrid::NotificationDataEntry{"thread", tid});
+
+  nv::hybrid::NotificationAction reply{};
+  reply.id = "reply";
+  reply.label = "Reply";
+  reply.kind = nv::hybrid::NotificationActionKind::TextInput;
+  reply.foreground = false;
+  reply.inputPlaceholder = "Write a message";
+  reply.submitLabel = "Send";
+
+  nv::hybrid::NotificationAction mark_read{};
+  mark_read.id = "mark-read";
+  mark_read.label = "Mark as read";
+  mark_read.kind = nv::hybrid::NotificationActionKind::Button;
+  mark_read.foreground = false;
+
+  nv::hybrid::NotificationAction mute{};
+  mute.id = "mute";
+  mute.label = "Mute";
+  mute.kind = nv::hybrid::NotificationActionKind::Button;
+  mute.destructive = true;
+  mute.foreground = true;
+
+  req.actions = {std::move(reply), std::move(mark_read), std::move(mute)};
+  return req;
+}
+```
+
+```typescript
+function messageNotification(threadId: number, sender: string, text: string): NotificationRequest {
+  return {
+    id: `message-${threadId}`,
+    title: sender,
+    body: text,
+    subtitle: null,
+    tag: `thread-${threadId}`,
+    channelId: null,
+    urgency: NotificationUrgency.Normal,
+    silent: false,
+    badge: null,
+    url: `myapp://chats/${threadId}`,
+    trigger: null,
+    actions: [
+      {
+        id: 'reply',
+        label: 'Reply',
+        kind: NotificationActionKind.TextInput,
+        destructive: false,
+        foreground: false,
+        inputPlaceholder: 'Write a message',
+        submitLabel: 'Send',
+      },
+      {
+        id: 'mark-read',
+        label: 'Mark as read',
+        kind: NotificationActionKind.Button,
+        destructive: false,
+        foreground: false,
+        inputPlaceholder: null,
+        submitLabel: null,
+      },
+      {
+        id: 'mute',
+        label: 'Mute',
+        kind: NotificationActionKind.Button,
+        destructive: true,
+        foreground: true,
+        inputPlaceholder: null,
+        submitLabel: null,
+      },
+    ],
+    attachments: [],
+    data: [{ key: 'thread', value: String(threadId) }],
+    live: null,
+  };
+}
+```
+
+</LangTabs>
+
 When the user presses a button, the app receives `NotificationEvent::Clicked` with `action_id` and `action_index` set; a body tap has both set to `None`. An inline reply arrives as `NotificationEvent::Replied` with `reply_text` (at most 1024 bytes, control characters removed). Both carry the notification's `url`, `data`, `is_remote`, and `foreground`. `foreground` is `true` when the interaction opened the app: body taps and foreground actions. It is `false` for background buttons, inline replies handled without opening the app, and dismissals. For notifications the app did not post itself (remote push with app-defined categories), the host cannot tell and reports `true`.
 
 Platform differences:
@@ -50,6 +251,8 @@ Platform differences:
 
 `NotificationAttachment::image(uri)`, `::audio(uri)`, and `::video(uri)` accept `file://`, `asset://`, and `https://` URIs; `.with_mime_type("image/png")` adds a type hint. A request carries up to 4 attachments; how many are shown is reported by `capabilities().max_attachments`.
 
+<LangTabs>
+
 ```rust
 use nativeview_notifications::{NotificationAttachment, NotificationRequest};
 
@@ -58,6 +261,88 @@ pub fn photo_notification(path: &str) -> NotificationRequest {
         .attachment(NotificationAttachment::image(format!("file://{path}")).with_mime_type("image/jpeg"))
 }
 ```
+
+```swift
+func photoNotification(path: String) -> NotificationRequest {
+    NotificationRequest(
+        id: "photo-ready",
+        title: "Your photo is ready",
+        attachments: [
+            NotificationAttachment(uri: "file://\(path)", kind: .image, mimeType: "image/jpeg"),
+        ]
+    )
+}
+```
+
+```kotlin
+fun photoNotification(path: String): NotificationRequest =
+    NotificationRequest(
+        id = "photo-ready",
+        title = "Your photo is ready",
+        attachments = listOf(
+            NotificationAttachment(
+                uri = "file://$path",
+                kind = NotificationAttachmentKind.Image,
+                mimeType = "image/jpeg",
+            ),
+        ),
+    )
+```
+
+```dart
+NotificationRequest photoNotification(String path) => notificationRequest(
+      'photo-ready',
+      'Your photo is ready',
+      attachments: <NotificationAttachment>[
+        NotificationAttachment(
+          uri: 'file://$path',
+          kind: NotificationAttachmentKind.image,
+          mimeType: 'image/jpeg',
+        ),
+      ],
+    );
+```
+
+```cpp
+nv::hybrid::NotificationRequest photo_notification(const std::string& path) {
+  nv::hybrid::NotificationRequest req{};
+  req.id = "photo-ready";
+  req.title = "Your photo is ready";
+  req.attachments.push_back(nv::hybrid::NotificationAttachment{
+      "file://" + path, nv::hybrid::NotificationAttachmentKind::Image, "image/jpeg"});
+  return req;
+}
+```
+
+```typescript
+function photoNotification(path: string): NotificationRequest {
+  return {
+    id: 'photo-ready',
+    title: 'Your photo is ready',
+    body: '',
+    subtitle: null,
+    tag: null,
+    channelId: null,
+    urgency: NotificationUrgency.Normal,
+    silent: false,
+    badge: null,
+    url: null,
+    trigger: null,
+    actions: [],
+    attachments: [
+      {
+        uri: `file://${path}`,
+        kind: NotificationAttachmentKind.Image,
+        mimeType: 'image/jpeg',
+      },
+    ],
+    data: [],
+    live: null,
+  };
+}
+```
+
+</LangTabs>
 
 | Platform | What is shown |
 | :--- | :--- |
@@ -70,6 +355,8 @@ pub fn photo_notification(path: &str) -> NotificationRequest {
 ## Channels (Android)
 
 Android 8 (API 26) and later group notifications into channels that the user can configure in system settings. Create a channel with `upsert_channel` and post to it with `.channel_id(...)`:
+
+<LangTabs>
 
 ```rust
 use nativeview_notifications::{
@@ -93,6 +380,129 @@ pub fn post_order_update(client: &DirectNotificationsClient) {
 }
 ```
 
+```swift
+func postOrderUpdate(client: NotificationsClient) throws {
+    if try client.capabilities().supportsChannels {
+        try client.upsertChannel(NotificationChannelSpec(
+            id: "orders",
+            name: "Order updates",
+            description: "Shipping and delivery status",
+            urgency: .critical,
+            silent: false,
+            vibration: true,
+            showBadge: true
+        ))
+    }
+    try client.scheduleOrShow(NotificationRequest(
+        id: "order-42",
+        title: "Order shipped",
+        channelId: "orders"
+    ))
+}
+```
+
+```kotlin
+fun postOrderUpdate(client: NotificationsClient) {
+    if (client.capabilities().supportsChannels) {
+        client.upsertChannel(
+            NotificationChannelSpec(
+                id = "orders",
+                name = "Order updates",
+                description = "Shipping and delivery status",
+                urgency = NotificationUrgency.Critical,
+                silent = false,
+                vibration = true,
+                showBadge = true,
+            ),
+        )
+    }
+    client.scheduleOrShow(
+        NotificationRequest(
+            id = "order-42",
+            title = "Order shipped",
+            channelId = "orders",
+        ),
+    )
+}
+```
+
+```dart
+void postOrderUpdate(NotificationsClient client) {
+  if (client.capabilities().supportsChannels) {
+    client.upsertChannel(notificationChannel(
+      'orders',
+      'Order updates',
+      description: 'Shipping and delivery status',
+      urgency: NotificationUrgency.critical,
+      vibration: true,
+      showBadge: true,
+    ));
+  }
+  client.scheduleOrShow(notificationRequest(
+    'order-42',
+    'Order shipped',
+    channelId: 'orders',
+  ));
+}
+```
+
+```cpp
+void post_order_update(nv::hybrid::NotificationsClient& client) {
+  auto caps = client.capabilities();
+  if (caps && caps->supportsChannels) {
+    nv::hybrid::NotificationChannelSpec channel{};
+    channel.id = "orders";
+    channel.name = "Order updates";
+    channel.description = "Shipping and delivery status";
+    channel.urgency = nv::hybrid::NotificationUrgency::Critical;
+    channel.vibration = true;
+    channel.showBadge = true;
+    (void)client.upsert_channel(channel);
+  }
+  nv::hybrid::NotificationRequest req{};
+  req.id = "order-42";
+  req.title = "Order shipped";
+  req.channelId = "orders";
+  (void)client.schedule_or_show(req);
+}
+```
+
+```typescript
+function postOrderUpdate(client: NotificationsClient): void {
+  if (client.capabilities().supportsChannels) {
+    client.upsertChannel({
+      id: 'orders',
+      name: 'Order updates',
+      description: 'Shipping and delivery status',
+      urgency: NotificationUrgency.Critical,
+      silent: false,
+      vibration: true,
+      showBadge: true,
+      groupId: null,
+    });
+  }
+  client.scheduleOrShow({
+    id: 'order-42',
+    title: 'Order shipped',
+    body: '',
+    subtitle: null,
+    tag: null,
+    channelId: 'orders',
+    urgency: NotificationUrgency.Normal,
+    silent: false,
+    badge: null,
+    url: null,
+    trigger: null,
+    actions: [],
+    attachments: [],
+    data: [],
+    live: null,
+  });
+}
+```
+
+</LangTabs>
+
 After a channel is created, Android only lets the app change its name, description, and group; importance, sound, and vibration belong to the user from then on. `delete_channel(id)` removes it. Posting to an unknown or deleted `channel_id` fails with `NvModStatus::NotFound`. Requests without `channel_id` go to built-in channels chosen by `urgency` and `silent`. On every other platform `upsert_channel` and `delete_channel` return `Unsupported`, and `channel_id` does not change how a notification is shown.
 
 ## App Badge
@@ -109,6 +519,8 @@ After a channel is created, Android only lets the app change its name, descripti
 
 By default notifications are presented normally while your app is in the foreground. `set_foreground_presentation` changes that:
 
+<LangTabs>
+
 ```rust
 use nativeview_notifications::{DirectNotificationsClient, ForegroundPresentation, NotificationsBackend as _};
 
@@ -117,5 +529,67 @@ pub fn quiet_while_open(client: &DirectNotificationsClient) {
     let _ = client.set_foreground_presentation(ForegroundPresentation::silent_banner());
 }
 ```
+
+```swift
+func quietWhileOpen(client: NotificationsClient) throws {
+    // Banner and list entry, no sound.
+    try client.setForegroundPresentation(ForegroundPresentation(
+        showBanner: true,
+        playSound: false,
+        updateBadge: true,
+        addToList: true
+    ))
+}
+```
+
+```kotlin
+fun quietWhileOpen(client: NotificationsClient) {
+    // Banner and list entry, no sound.
+    client.setForegroundPresentation(
+        ForegroundPresentation(
+            showBanner = true,
+            playSound = false,
+            updateBadge = true,
+            addToList = true,
+        ),
+    )
+}
+```
+
+```dart
+void quietWhileOpen(NotificationsClient client) {
+  // Banner and list entry, no sound.
+  client.setForegroundPresentation(
+    const ForegroundPresentation(
+      showBanner: true,
+      playSound: false,
+      updateBadge: true,
+      addToList: true,
+    ),
+  );
+}
+```
+
+```cpp
+void quiet_while_open(nv::hybrid::NotificationsClient& client) {
+  // Banner and list entry, no sound.
+  nv::hybrid::ForegroundPresentation policy{true, false, true, true};
+  (void)client.set_foreground_presentation(policy);
+}
+```
+
+```typescript
+function quietWhileOpen(client: NotificationsClient): void {
+  // Banner and list entry, no sound.
+  client.setForegroundPresentation({
+    showBanner: true,
+    playSound: false,
+    updateBadge: true,
+    addToList: true,
+  });
+}
+```
+
+</LangTabs>
 
 `ForegroundPresentation::all()` restores the default and `ForegroundPresentation::suppressed()` hides foreground notifications entirely; set the four fields (`show_banner`, `play_sound`, `update_badge`, `add_to_list`) for other combinations. Apple and Android apply the policy while the app is in the foreground, the Web host while the page is visible (the Service Worker also applies it to incoming pushes). Windows and Linux return `Unsupported`.

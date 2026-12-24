@@ -9,9 +9,10 @@ use nativeview_abi::SurfaceId;
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    DragAcceptMask, DragDrop, Interaction, Layout as LayoutTable, StateRules, Visual,
+    DragAcceptMask, DragDrop, Layout as LayoutTable, Responsive, Visual,
 };
 
 use nativeview_test_support::count_allocs;
@@ -33,7 +34,7 @@ fn set_drag_over_with_state_rules_zero_alloc_guard() {
     // so this guard also enforces `NodeChunkMeta::op_cap` slot reuse across asymmetric op counts.
     drag_patch.set(Visual::BORDER_WIDTH, 2.0f32);
     drag_patch.set(Visual::BORDER_COLOR, Rgba::rgb(56, 189, 248));
-    let rules = StateRules::new(vec![StateStyleRule::new(
+    let rules = StyleRules::new(vec![StyleRule::state(
         InteractionState::DRAG_OVER,
         drag_patch,
     )]);
@@ -49,7 +50,7 @@ fn set_drag_over_with_state_rules_zero_alloc_guard() {
             if with_bg {
                 tx.edit::<Visual>(id).background(Rgba::rgb(30, 41, 59));
             }
-            tx.edit::<Interaction>(id).state_rules(Some(&rules));
+            tx.edit::<Responsive>(id).style_rules(Some(&rules));
             tx.edit::<DragDrop>(id).accept(DragAcceptMask::INTERNAL | DragAcceptMask::FILES);
             id
         };

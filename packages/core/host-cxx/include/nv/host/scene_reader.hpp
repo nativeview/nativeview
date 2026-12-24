@@ -17,6 +17,7 @@
 #include "../generated/nv_runtime_abi.generated.h"
 #include "../generated/nv_scene_facts.generated.hpp"
 #include "table_reader.hpp"
+#include "text_res.hpp"
 #include "top_layer_policy.hpp"
 #include "utf8.h"
 #include "xxh64.hpp"
@@ -98,6 +99,45 @@ class SceneReader {
   /// Monotonic paragraph slab epoch (`0` = uncached).
   [[nodiscard]] uint64_t paragraph_epoch() const noexcept { return paragraph_epoch_; }
   [[nodiscard]] uint32_t node_capacity() const noexcept { return static_cast<uint32_t>(rows_.size()); }
+
+  /// Non-owning callback signature for resolving published resource bytes on a borrowed scene.
+  using ResourceLookupFn = std::span<const uint8_t> (*)(const void* ctx, uint32_t id, Key64 kind) noexcept;
+
+  /// Binds a live runtime session (`NvRuntimeApi::resource_payload`) for zero-copy resource reads
+  /// valid while the owning `RuntimeSceneGuard` is held.
+  void set_runtime_resources(const NvRuntimeApi* api, NvRuntimeHandle handle) noexcept {
+    res_api_ = api;
+    res_handle_ = handle;
+  }
+
+  /// Binds a custom non-owning resource lookup callback (used by offline tests / fixtures).
+  void set_resource_lookup(ResourceLookupFn fn, const void* ctx) noexcept {
+    res_fn_ = fn;
+    res_ctx_ = ctx;
+  }
+
+  /// Zero-copy borrowed bytes for published resource `id` matching `kind` (empty if absent/wrong kind).
+  [[nodiscard]] std::span<const uint8_t> resource_bytes(uint32_t id, Key64 kind) const noexcept {
+    if (id == 0u) return {};
+    if (res_api_ != nullptr && res_handle_ != nullptr && res_api_->resource_payload != nullptr) {
+      uint64_t got_kind = 0u;
+      NvBufferSlice payload{nullptr, 0u};
+      if (static_cast<NvRuntimeStatus>(res_api_->resource_payload(res_handle_, id, &got_kind, &payload)) ==
+              NV_RUNTIME_OK &&
+          got_kind == kind.value && (payload.ptr != nullptr || payload.len == 0u)) {
+        return std::span<const uint8_t>(payload.ptr, payload.len);
+      }
+      return {};
+    }
+    if (res_fn_ != nullptr) return res_fn_(res_ctx_, id, kind);
+    return {};
+  }
+
+  /// Zero-copy borrowed UTF-8 view of an `nv.res.text` resource (`""` if `id == 0`, absent, or invalid).
+  [[nodiscard]] std::string_view text_res(uint32_t id) const noexcept {
+    if (id == 0u) return {};
+    return decode_text_res(resource_bytes(id, kTextResKind)).value_or(std::string_view{});
+  }
   [[nodiscard]] std::span<const NvNodeRow> rows() const noexcept { return rows_; }
   [[nodiscard]] std::span<const NvLayoutRect> rects() const noexcept { return rects_; }
   /// Live nodes whose content (row, tables, children) changed or that were created.
@@ -201,7 +241,7 @@ class SceneReader {
         span->flags,
         0u,
         NvStrSlice{txt.empty() ? nullptr : reinterpret_cast<const uint8_t*>(txt.data()), txt.size()},
-        NvStrSlice{text_.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text_.data()), text_.size()},
+        NvStrSlice{nullptr, 0u},
         runs.empty() ? nullptr : runs.data(),
         nullptr,
         0u,
@@ -455,14 +495,6 @@ class SceneReader {
           if (!is_utf8_boundary(slab, slab_len, static_cast<size_t>(span.text_off) + cursor)) {
             return SceneError::InvalidParagraph;
           }
-          if (r.font_family_off > v->text_slab_len || r.font_family_len > v->text_slab_len - r.font_family_off) {
-            return SceneError::InvalidParagraph;
-          }
-          if (!is_utf8_boundary(v->text_slab, v->text_slab_len, r.font_family_off) ||
-              !is_utf8_boundary(v->text_slab, v->text_slab_len,
-                                static_cast<size_t>(r.font_family_off) + r.font_family_len)) {
-            return SceneError::InvalidParagraph;
-          }
         }
         if (cursor != span.text_len) return SceneError::InvalidParagraph;
       }
@@ -547,6 +579,10 @@ class SceneReader {
   std::span<const NvCompositorAnimation> compositor_animations_;
   std::span<const NvAnimKeyframe> anim_keyframes_;
   SceneFacts facts_;
+  const NvRuntimeApi* res_api_ = nullptr;
+  NvRuntimeHandle res_handle_ = nullptr;
+  ResourceLookupFn res_fn_ = nullptr;
+  const void* res_ctx_ = nullptr;
 };
 
 /// Returns `v` if finite and strictly positive, else `fallback`.

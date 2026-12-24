@@ -47,7 +47,14 @@ impl<T: PaintCss> WebTableSystem for PaintEffectSystem<T> {
         }
     }
 
-    fn write_patch_css(&self, store: &NodeStore, patch: RowPatchView<'_>, out: &mut String) {
+    fn write_patch_css(
+        &self,
+        store: &NodeStore,
+        _node: Option<NodeId>,
+        _naming: nativeview_backend_web::css::CssClassNaming,
+        patch: RowPatchView<'_>,
+        out: &mut String,
+    ) {
         if !patch.has_table::<T>() {
             return;
         }

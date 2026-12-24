@@ -6,6 +6,10 @@ order: 5
 
 # Headless Testing
 
+You can test playback state machines, URI policy enforcement, and event handling deterministically in CI without a GPU window or OS media codecs.
+
+<LangOnly lang="rust">
+
 `MemoryVideo` implements `VideoBackend` completely in memory with no OS window, GPU context, or media codecs. Use it in unit tests, reactive UI tests, and CI pipelines to verify playback state machines, event handling, and policy enforcement deterministically.
 
 ## Simulating Playback Lifecycle & Events
@@ -161,3 +165,19 @@ fn main() -> Result<(), NvModStatus> {
 
 - Use `MemoryVideo::with_policy(MediaUriSchemePolicy::Web)` to test `blob:` URI acceptance without a browser.
 - Call `backend.set_capabilities(...)` before boxing `MemoryVideo` to verify how your UI behaves when `supported`, `supports_rate_control`, or `supports_pip` is `false`.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Headless Testing Across SDKs
+
+Every SDK lets you register an in-memory or fake `VideoProvider` on the service registry (or pass a custom transport directly to `VideoClient`) so unit tests run deterministically without a real media player or display:
+
+- **Swift (`NativeViewVideoApple`)**: Register `AppleVideoHost(isolated: true)` (or a custom `VideoProvider`) on `NvServiceRegistry.shared` for `VideoDirectConstants.serviceId`, or construct `VideoClient(transport: ...)` with a mock `NvServiceTransport` to emit `VideoProgressEvent` / `VideoStateChangedEvent` bursts.
+- **Kotlin (`io.github.nativeview.hybrid`)**: Register a fake `VideoProvider` via `NvServiceRegistry.registerProvider(VideoDirectConstants.SERVICE_ID, provider)` (or pass an `NvTransport` to `VideoClient(transport)` to test Kotlin `Flow` collectors such as `client.progress` and `client.stateChanged`).
+- **Dart (`nativeview_video_dart`)**: Construct `InMemoryVideoBackend()`, wrap it in `NvVideoHost(backend: backend)`, call `host.registerDefault()`, and use `backend.simulatePrepared(sid, durationMs: ..., width: ..., height: ...)` to drive deterministic playback states in `dart test`.
+- **C++ (`nv::hybrid::VideoClient`)**: Implement `nv::hybrid::VideoProvider` and register it with `nv::hybrid::VideoClient::register_provider(provider)` (or pass a custom `nv::host::ServiceTransport` to `VideoClient(transport)` to test `on_progress`, `on_state_changed`, `on_ready`, `on_ended`, and `on_error` RAII subscriptions).
+- **TypeScript (`@nativeview/video`)**: Register a fake `VideoProvider` (or `createVideoHost(...)`) via `NvServiceRegistry.registerProvider(VideoClient.SERVICE_ID, provider)`, or use `VideoClient.fromTransport(tx)` to test `for await` event streams and `AbortSignal` cleanup.
+
+</LangOnly>

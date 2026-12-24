@@ -6,7 +6,11 @@ order: 3
 
 # Testing & Platforms
 
-## Headless Scene Testing
+## Headless Testing & Host Fallback
+
+<LangOnly lang="rust">
+
+### Headless Scene Testing
 
 `GpuScene2D`, `Camera2D`, `SpatialGrid2D`, `LodPolicy`, and `GlyphAtlas` have zero GPU or window dependencies. You can verify geometry determinism, camera invariance, picking accuracy, and label placement in standard `cargo test` unit tests:
 
@@ -40,7 +44,7 @@ let hit = scene.pick_world([10.0, -15.0], 1.0).expect("hit circle");
 assert_eq!(hit.id, PrimitiveId(42));
 ```
 
-## Testing Direct-FFI Forwarding & Error Handling
+### Testing Host Forwarding & Error Handling
 
 Use `GpuSurfaceBackend`, `box_gpu_surface_host_ops`, and `DirectGpuSurfaceClient::from_owned_ops` to test frame forwarding, capability probing, `NvModStatus` error paths, and `remove_surface` cleanup without a native host window:
 
@@ -115,6 +119,14 @@ assert_eq!(host.cpu_frames.lock().unwrap().len(), 1);
 assert!(hub.remove_surface(5));
 assert_eq!(*host.removed.lock().unwrap(), vec![5]);
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript tests, register an in-memory recording `GpuSurfaceProvider` (or `GpuSurfaceLocalProvider` in Dart) with `NvServiceRegistry` to simulate any `GpuSurfaceCapabilities` profile without a GPU or window. Verify that your rendering loop probes `capabilities()`, publishes `CpuFrameDescriptor` or `GpuFrameDescriptor` frames with monotonically increasing `frameSeq` / `frame_seq`, handles `Unsupported` fallback paths cleanly, and calls `removeSurface` / `remove_surface` on teardown.
+
+</LangOnly>
 
 ## Platform Leaf Reference
 

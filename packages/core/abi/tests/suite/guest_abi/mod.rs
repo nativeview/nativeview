@@ -11,12 +11,14 @@ use nativeview_abi::{
     NvPointerCaptureRequest, NvPublishOverride, NV_GUEST_ABI_INFO_BYTES, NV_GUEST_ABI_VERSION,
     NV_GUEST_POINTER_CAPTURE_RECORD_BYTES, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
     NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT,
-    NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X,
+    NV_OVERRIDE_MIX_BLEND_MODE, NV_OVERRIDE_MIX_BLEND_MODE_SHIFT, NV_OVERRIDE_OPACITY,
+    NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X,
     NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TOP_LAYER_PROMOTE,
     NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSLATE_X, NV_OVERRIDE_TRANSLATE_Y,
     NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH, NV_SETTLED_ALL_MASK,
     NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
-    NV_OVERRIDE_RES_BORDER_SHAPE, NV_OVERRIDE_RES_FIELDS, NV_OVERRIDE_RES_FILTER, NV_OVERRIDE_RES_MAX_WORDS,
+    NV_OVERRIDE_RES_BORDER_SHAPE, NV_OVERRIDE_RES_FIELDS, NV_OVERRIDE_RES_FILTER,
+    NV_OVERRIDE_RES_MASK_IMAGE, NV_OVERRIDE_RES_MAX_WORDS,
     ResourceOverrideRecord, ResourceOverrideSlice,
 };
 use nativeview_test_support::count_allocs;
@@ -294,7 +296,8 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
             | NV_OVERRIDE_TRANSFORM
             | NV_OVERRIDE_RECT
             | NV_OVERRIDE_CLIP_RECT
-            | NV_OVERRIDE_TOP_LAYER_PROMOTE,
+            | NV_OVERRIDE_TOP_LAYER_PROMOTE
+            | NV_OVERRIDE_MIX_BLEND_MODE,
         background: 0xFF11_2233,
         border_color: 0xAABB_CCDD,
         border_radius: 12.0,
@@ -322,7 +325,9 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         perspective: 800.0,
         perspective_origin_x: 0.25,
         perspective_origin_y: 0.75,
-        transform_flags: 3,
+        transform_flags: 3 | (16 << NV_OVERRIDE_MIX_BLEND_MODE_SHIFT),
+        skew_x: 12.5,
+        skew_y: -6.0,
     };
     let settled = vec![
         (NodeId::new(20, 1), NV_SETTLED_VISUAL | NV_SETTLED_TRANSFORM),
@@ -332,7 +337,8 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
     let words: Vec<u32> = (0..30).map(|i| 0x1000 + i).collect();
     let records = [
         ResourceOverrideRecord { node: NodeId::new(12, 3), field: NV_OVERRIDE_RES_BORDER_SHAPE, kind: 7, start: 0, len: 17 },
-        ResourceOverrideRecord { node: NodeId::new(13, 1), field: NV_OVERRIDE_RES_FILTER, kind: 9, start: 17, len: 13 },
+        ResourceOverrideRecord { node: NodeId::new(13, 1), field: NV_OVERRIDE_RES_FILTER, kind: 9, start: 17, len: 9 },
+        ResourceOverrideRecord { node: NodeId::new(14, 1), field: NV_OVERRIDE_RES_MASK_IMAGE, kind: 11, start: 26, len: 4 },
     ];
     let resources = ResourceOverrideSlice { records: &records, words: &words };
     encode_publish_overrides(&[per_channel_neg_zero, full_all], &settled, resources, &mut buf).unwrap();

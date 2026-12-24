@@ -8,7 +8,9 @@ order: 2
 
 ## Headless Testing Recipe
 
-Because `BundleAssetSource::from_dir` and `BundleFontSource::new` accept any directory without touching `NSBundle` or `AssetSourceChain::global()`, you can test asset and font loading deterministically in parallel `cargo test` runs:
+Point an isolated asset source at a temporary directory (without relying on `NSBundle` or global singletons) to test asset loading, size caps, and path-traversal rejection deterministically across parallel test runs:
+
+<LangTabs>
 
 ```rust
 use std::sync::Arc;
@@ -42,6 +44,110 @@ assert_eq!(&*face.bytes, &[0x00, 0x01, 0x00, 0x00]);
 let _ = std::fs::remove_dir_all(&root);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+```swift
+let assets = AssetsClient()
+let source = try assets.openSource(
+    AssetSourceConfig(
+        rootDir: tempBundleDir,
+        cacheDir: nil,
+        cacheMaxBytes: 0,
+        maxAssetBytes: 64 * 1024,
+        allowLoopback: false
+    )
+)
+defer { try? source.close() }
+
+let hero = try assets.load(source: source, uri: "asset://images/hero.bin", maxBytes: 0)
+precondition(hero.bytes == Array("hero-bytes".utf8))
+
+do {
+    try assets.validateRelPath("../escape.bin")
+    preconditionFailure("traversal path must fail")
+} catch {
+    // Rejected by traversal policy
+}
+```
+
+```kotlin
+AssetsClient().use { assets ->
+    assets.openSource(
+        AssetSourceConfig(rootDir = tempBundleDir, maxAssetBytes = 64 * 1024)
+    ).use { source ->
+        val hero = assets.load(source, "asset://images/hero.bin", 0)
+        check(hero.bytes.contentEquals("hero-bytes".toByteArray()))
+
+        val rejected = runCatching { assets.validateRelPath("../escape.bin") }.isFailure
+        check(rejected)
+    }
+}
+```
+
+```dart
+final assets = AssetsClient();
+final source = assets.openSource(
+  AssetSourceConfig(
+    rootDir: tempBundleDir,
+    cacheDir: null,
+    cacheMaxBytes: 0,
+    maxAssetBytes: 64 * 1024,
+    allowLoopback: false,
+  ),
+);
+try {
+  final hero = assets.load(source, 'asset://images/hero.bin', 0);
+  if (utf8.decode(hero.bytes) != 'hero-bytes') {
+    throw StateError('payload mismatch');
+  }
+
+  final webUrl = assets.assetWebUrl('asset://images/hero.bin', null);
+  assert(webUrl == 'assets/images/hero.bin');
+} finally {
+  source.close();
+}
+```
+
+```cpp
+nv::hybrid::AssetsClient assets;
+
+nv::hybrid::AssetSourceConfig cfg{};
+cfg.rootDir = temp_bundle_dir;
+cfg.maxAssetBytes = 64u * 1024u;
+auto source = assets.open_source(cfg);
+if (!source) return;
+
+auto hero = assets.load(*source, "asset://images/hero.bin", 0u);
+auto escaped = assets.validate_rel_path("../escape.bin");
+assert(hero.has_value() && !escaped.has_value());
+```
+
+```typescript
+const assets = new AssetsClient();
+
+assets.validateRelPath('images/hero.bin');
+const webUrl = assets.assetWebUrl('asset://images/hero.bin', null);
+if (webUrl !== 'assets/images/hero.bin') {
+  throw new Error(`unexpected web url: ${webUrl}`);
+}
+
+const source = assets.openSource({
+  rootDir: null,
+  cacheDir: null,
+  cacheMaxBytes: 0n,
+  maxAssetBytes: 64 * 1024,
+  allowLoopback: false,
+});
+try {
+  const entry = assets.lookupManifest(source, 'images/hero.bin');
+  if (entry !== null && entry.relPath !== 'images/hero.bin') {
+    throw new Error('unexpected manifest entry');
+  }
+} finally {
+  source.close();
+}
+```
+
+</LangTabs>
 
 ## Platform Caveats & Bundle Layouts
 

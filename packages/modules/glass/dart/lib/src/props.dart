@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'nv_glass_optics_policy.generated.dart';
 import 'nv_glass_policy.generated.dart';
 import 'nv_glass_tables.generated.dart';
 
@@ -42,15 +43,42 @@ final class GlassOptics {
 /// Decoded `nv.glass` row paired with resolved optics.
 final class GlassProps {
   const GlassProps({
-    required this.variant,
-    required this.flags,
-    required this.tint,
-    required this.refraction,
-    required this.specular,
-    required this.cornerRadiusOverride,
-    required this.mergeGroup,
-    required this.mergeSpacing,
+    this.variant = NvGlassVariant.regular,
+    this.flags = 0,
+    this.tint,
+    this.refraction = -1.0,
+    this.specular = -1.0,
+    this.cornerRadiusOverride = -1.0,
+    this.mergeGroup = 0,
+    this.mergeSpacing = 24.0,
   });
+
+  /// Constructs [GlassProps] from ergonomic typed options without a [TableReader].
+  factory GlassProps.fromOptions({
+    int variant = NvGlassVariant.regular,
+    Rgba? tint,
+    double cornerRadius = -1.0,
+    bool continuousCorners = true,
+    double refraction = -1.0,
+    double specular = -1.0,
+    bool interactive = false,
+    int mergeGroup = 0,
+    double mergeSpacing = -1.0,
+  }) {
+    var flags = 0;
+    if (interactive) flags |= NvGlassPolicy.glassFlagInteractive;
+    if (continuousCorners) flags |= NvGlassPolicy.glassFlagContinuousCorners;
+    return GlassProps(
+      variant: sanitizeGlassVariant(variant),
+      flags: flags,
+      tint: tint,
+      refraction: refraction,
+      specular: specular,
+      cornerRadiusOverride: cornerRadius,
+      mergeGroup: mergeGroup,
+      mergeSpacing: sanitizeGlassSpacing(mergeSpacing),
+    );
+  }
 
   final int variant;
   final int flags;
@@ -105,6 +133,31 @@ final class GlassProps {
       mergeSpacing: mergeSpacing,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GlassProps &&
+          variant == other.variant &&
+          flags == other.flags &&
+          tint == other.tint &&
+          refraction == other.refraction &&
+          specular == other.specular &&
+          cornerRadiusOverride == other.cornerRadiusOverride &&
+          mergeGroup == other.mergeGroup &&
+          mergeSpacing == other.mergeSpacing;
+
+  @override
+  int get hashCode => Object.hash(
+        variant,
+        flags,
+        tint,
+        refraction,
+        specular,
+        cornerRadiusOverride,
+        mergeGroup,
+        mergeSpacing,
+      );
 }
 
 int sanitizeGlassVariant(int raw) {
@@ -150,24 +203,24 @@ GlassOptics resolveGlassOptics(
   final double ca;
   switch (v) {
     case NvGlassVariant.clear:
-      blur = NvGlassPolicy.glassClearBlurPx.toDouble();
-      sat = NvGlassPolicy.glassClearSaturationPct / 100.0;
-      defRef = NvGlassPolicy.glassClearRefractionPct / 100.0;
-      defSpec = NvGlassPolicy.glassClearSpecularPct / 100.0;
+      blur = NvGlassOpticsPolicy.glassClearBlurPx.toDouble();
+      sat = NvGlassOpticsPolicy.glassClearSaturationPct / 100.0;
+      defRef = NvGlassOpticsPolicy.glassClearRefractionPct / 100.0;
+      defSpec = NvGlassOpticsPolicy.glassClearSpecularPct / 100.0;
       wash = 0.06;
       ca = 0.09;
     case NvGlassVariant.tinted:
-      blur = NvGlassPolicy.glassTintedBlurPx.toDouble();
-      sat = NvGlassPolicy.glassTintedSaturationPct / 100.0;
-      defRef = NvGlassPolicy.glassTintedRefractionPct / 100.0;
-      defSpec = NvGlassPolicy.glassTintedSpecularPct / 100.0;
+      blur = NvGlassOpticsPolicy.glassTintedBlurPx.toDouble();
+      sat = NvGlassOpticsPolicy.glassTintedSaturationPct / 100.0;
+      defRef = NvGlassOpticsPolicy.glassTintedRefractionPct / 100.0;
+      defSpec = NvGlassOpticsPolicy.glassTintedSpecularPct / 100.0;
       wash = 0.26;
       ca = 0.05;
     default:
-      blur = NvGlassPolicy.glassRegularBlurPx.toDouble();
-      sat = NvGlassPolicy.glassRegularSaturationPct / 100.0;
-      defRef = NvGlassPolicy.glassRegularRefractionPct / 100.0;
-      defSpec = NvGlassPolicy.glassRegularSpecularPct / 100.0;
+      blur = NvGlassOpticsPolicy.glassRegularBlurPx.toDouble();
+      sat = NvGlassOpticsPolicy.glassRegularSaturationPct / 100.0;
+      defRef = NvGlassOpticsPolicy.glassRegularRefractionPct / 100.0;
+      defSpec = NvGlassOpticsPolicy.glassRegularSpecularPct / 100.0;
       wash = 0.14;
       ca = 0.07;
   }
@@ -178,7 +231,7 @@ GlassOptics resolveGlassOptics(
     saturation: sat,
     brightness: interactive ? 1.07 : 1.04,
     refraction: ref,
-    displacementPx: ref * NvGlassPolicy.glassMaxDisplacementPx,
+    displacementPx: ref * NvGlassOpticsPolicy.glassMaxDisplacementPx,
     specular: spec,
     baseTintAlpha: wash,
     chromaticAberration: ca,

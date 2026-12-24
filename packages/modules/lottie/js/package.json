@@ -1,0 +1,43 @@
+{
+  "name": "@nativeview/lottie",
+  "version": "0.1.0",
+  "description": "NativeView Lottie TypeScript bindings: LottieClient (.fromWasm and .fromTransport), zero-alloc Canvas2D player over flat nv.res.lottie words, <nv-lottie> custom element, and typed React wrapper.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./dist/js/index.js",
+  "types": "./dist/js/index.d.ts",
+  "sideEffects": ["./dist/js/web.js", "./dist/js/index.js"],
+  "exports": {
+    ".": {
+      "types": "./dist/js/index.d.ts",
+      "import": "./dist/js/index.js"
+    },
+    "./web": {
+      "types": "./dist/js/web.d.ts",
+      "import": "./dist/js/web.js"
+    },
+    "./player": {
+      "types": "./dist/js/player.d.ts",
+      "import": "./dist/js/player.js"
+    },
+    "./element": {
+      "types": "./dist/js/element.d.ts",
+      "import": "./dist/js/element.js"
+    },
+    "./react": {
+      "types": "./dist/js/react.d.ts",
+      "import": "./dist/js/react.js"
+    }
+  },
+  "dependencies": {
+    "@nativeview/host": "0.1.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "node --import ../../../core/host-ts/test/resolve_source.mjs --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

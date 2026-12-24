@@ -1,5 +1,4 @@
-//! The resolved [`Theme`], brand presets, OS-following [`ThemeConfig`], and compile-time preset
-//! table (4 polarities × 4 brands, all `const`).
+//! The resolved [`Theme`] and compile-time preset table (4 polarities × 4 skins, all `const`).
 
 use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
 #[cfg(feature = "charts")]
@@ -11,169 +10,12 @@ use nativeview_interop::traits::{TextScale, UiDensity};
 
 use super::lch::{with_alpha, Oklch};
 use super::platform_look::{ChromeMaterial, NeutralTint, PlatformLook};
-use super::scale::{Accent, Polarity, Scale, Tone};
+use super::scale::{polarity_profile, Accent, Polarity, Scale, Tone};
+use super::skin::{build_shadcn, soft_neutral_tint, Skin, TenantBrand};
 use super::tokens::{
     Border, Elevation, Motion, Radius, Spacing, StateLayer, Status, Surface, Syntax, Text,
     Typography,
 };
-
-/// Product family member; each brand derives its accent (and for [`AppBrand::Editorial`], warm
-/// alabaster / archival obsidian surfaces and editorial typography) at compile time.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum AppBrand {
-    /// Standard NativeView Cobalt brand preset.
-    #[default]
-    Default,
-    /// Documentation site brand preset.
-    Docs,
-    /// Studio IDE brand preset (Cyan accent).
-    Studio,
-    /// Swiss Editorial / Warm Alabaster (Light) and Archival Obsidian (Dark) palette with
-    /// serif-paired typography and restrained archival status tones.
-    Editorial,
-}
-
-impl AppBrand {
-    /// All built-in brand presets in declaration order.
-    pub const ALL: [Self; 4] = [Self::Default, Self::Docs, Self::Studio, Self::Editorial];
-
-    /// Returns the default [`Accent`] hue for this brand.
-    pub const fn accent(self) -> Accent {
-        match self {
-            Self::Default => Accent::COBALT,
-            Self::Docs => Accent::COBALT,
-            Self::Studio => Accent::CYAN,
-            Self::Editorial => Accent::new(72.0, 0.008, 0.20),
-        }
-    }
-
-    /// Brand corner-radius scale before Dynamic Type (Docs: 6 / 8 / 12 / 16 for rows, controls,
-    /// cards, and sheets).
-    pub const fn base_radius(self) -> Radius {
-        match self {
-            Self::Docs => Radius { sm: 6.0, md: 8.0, lg: 12.0, xl: 16.0, full: 999.0 },
-            Self::Default | Self::Studio | Self::Editorial => Radius::DEFAULT,
-        }
-    }
-
-    pub(crate) const fn base_typography(self) -> Typography {
-        match self {
-            Self::Editorial => Typography::EDITORIAL,
-            Self::Default | Self::Docs | Self::Studio => Typography::DEFAULT,
-        }
-    }
-}
-
-/// User color-scheme preference; [`ThemeMode::System`] follows the OS.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
-#[repr_enum(fallback = System)]
-pub enum ThemeMode {
-    /// Follow the operating system's light/dark preference.
-    #[default]
-    System = 0,
-    /// Force light appearance.
-    Light = 1,
-    /// Force dark appearance.
-    Dark = 2,
-}
-
-impl ThemeMode {
-    /// Resolves this mode against the host `os` color scheme.
-    pub const fn resolve(self, os: ColorScheme) -> ColorScheme {
-        match self {
-            Self::System => os,
-            Self::Light => ColorScheme::Light,
-            Self::Dark => ColorScheme::Dark,
-        }
-    }
-
-    /// Stable token for persistence and DOM attributes (`system` / `light` / `dark`).
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Light => "light",
-            Self::Dark => "dark",
-        }
-    }
-
-    /// Inverse of [`Self::as_str`].
-    pub fn parse(token: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|m| m.as_str() == token)
-    }
-
-    /// Short control label (`Auto` / `Light` / `Dark`).
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::System => "Auto",
-            Self::Light => "Light",
-            Self::Dark => "Dark",
-        }
-    }
-}
-
-/// The host's current appearance (`nativeview-system-env` / trait environment).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Appearance {
-    /// Host light or dark color scheme.
-    pub scheme: ColorScheme,
-    /// Host standard or high contrast preference.
-    pub contrast: ContrastLevel,
-}
-
-impl Appearance {
-    /// Standard-contrast light appearance.
-    pub const LIGHT: Self = Self { scheme: ColorScheme::Light, contrast: ContrastLevel::Standard };
-    /// Standard-contrast dark appearance.
-    pub const DARK: Self = Self { scheme: ColorScheme::Dark, contrast: ContrastLevel::Standard };
-}
-
-/// Unresolved theme preferences: resolved against the OS [`Appearance`] by [`Self::resolve`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ThemeConfig {
-    /// Light, dark, or OS-following mode preference.
-    pub mode: ThemeMode,
-    /// `None` follows the OS contrast preference.
-    pub contrast: Option<ContrastLevel>,
-    /// Product brand preset.
-    pub brand: AppBrand,
-    /// Runtime accent override (e.g. Studio's per-workspace accent).
-    pub accent: Option<Accent>,
-    /// Spacing density preset.
-    pub density: UiDensity,
-    /// Floating chrome surface material preference (`Platform` / `Glass` / `Flat`).
-    pub chrome_material: ChromeMaterial,
-}
-
-impl ThemeConfig {
-    /// Creates a system-following [`ThemeConfig`] for `brand` at comfortable density.
-    pub const fn new(brand: AppBrand) -> Self {
-        Self {
-            mode: ThemeMode::System,
-            contrast: None,
-            brand,
-            accent: None,
-            density: UiDensity::Comfortable,
-            chrome_material: ChromeMaterial::Platform,
-        }
-    }
-
-    /// Resolves these preferences against the host `os` appearance into a [`Theme`].
-    pub const fn resolve(self, os: Appearance) -> Theme {
-        let contrast = match self.contrast {
-            Some(c) => c,
-            None => os.contrast,
-        };
-        let theme = Theme::preset(Polarity::new(self.mode.resolve(os.scheme), contrast), self.brand)
-            .with_density(self.density)
-            .with_chrome_material(self.chrome_material);
-        match self.accent {
-            Some(accent) => theme.with_accent(accent),
-            None => theme,
-        }
-    }
-}
 
 /// Complete resolved design-token set consumed by every `nativeview-ui` component, `nativeview-docs`, and
 /// Studio. `Copy`: reading it from context never allocates.
@@ -193,8 +35,8 @@ impl ThemeConfig {
 pub struct Theme {
     /// Resolved light/dark and contrast polarity.
     pub polarity: Polarity,
-    /// Brand family that seeded this theme.
-    pub brand: AppBrand,
+    /// Aesthetic skin that seeded this theme (`Precision`, `Shadcn`, `Editorial`, `Soft`).
+    pub skin: Skin,
     /// Operating-system design language applied by [`Self::with_platform_look`].
     pub look: PlatformLook,
     /// Material preference for floating chrome surfaces (`Platform`, `Glass`, or `Flat`).
@@ -232,8 +74,8 @@ pub struct Theme {
     pub density: UiDensity,
     /// Active sanitized Dynamic Type scale multiplier (`[0.5, 3.5]`, default `1.0`).
     pub text_scale: f32,
-    explicit_text_scale: bool,
-    base_radius: Radius,
+    pub(super) explicit_text_scale: bool,
+    pub(super) base_radius: Radius,
 }
 
 impl Default for Theme {
@@ -248,7 +90,7 @@ const DANGER: Accent = Accent::RED;
 const INFO: Accent = Accent::new(245.0, 0.16, 0.53);
 
 pub(super) const fn syntax_hue(p: Polarity, hue: f32) -> ColorRgba {
-    let (l, c) = p.profile().syntax;
+    let (l, c) = polarity_profile(p).syntax;
     Oklch::new(l, c, hue).to_srgb()
 }
 
@@ -259,22 +101,22 @@ pub(super) const fn to_rgba(c: ColorRgba) -> Rgba {
 }
 
 impl Theme {
-    /// Default standard-contrast light theme preset.
-    pub const LIGHT: Self = Self::build(Polarity::Light, AppBrand::Default);
-    /// Default standard-contrast dark theme preset.
-    pub const DARK: Self = Self::build(Polarity::Dark, AppBrand::Default);
-    /// Default high-contrast light theme preset.
-    pub const HIGH_CONTRAST_LIGHT: Self = Self::build(Polarity::HighContrastLight, AppBrand::Default);
-    /// Default high-contrast dark theme preset.
-    pub const HIGH_CONTRAST_DARK: Self = Self::build(Polarity::HighContrastDark, AppBrand::Default);
+    /// Default standard-contrast light theme preset (`Precision × Light`).
+    pub const LIGHT: Self = Self::build(Polarity::Light, Skin::Precision);
+    /// Default standard-contrast dark theme preset (`Precision × Dark`).
+    pub const DARK: Self = Self::build(Polarity::Dark, Skin::Precision);
+    /// Default high-contrast light theme preset (`Precision × HighContrastLight`).
+    pub const HIGH_CONTRAST_LIGHT: Self = Self::build(Polarity::HighContrastLight, Skin::Precision);
+    /// Default high-contrast dark theme preset (`Precision × HighContrastDark`).
+    pub const HIGH_CONTRAST_DARK: Self = Self::build(Polarity::HighContrastDark, Skin::Precision);
 
     const PRESETS: [[Self; 4]; 4] = {
         const fn row(p: Polarity) -> [Theme; 4] {
             [
-                Theme::build(p, AppBrand::Default),
-                Theme::build(p, AppBrand::Docs),
-                Theme::build(p, AppBrand::Studio),
-                Theme::build(p, AppBrand::Editorial),
+                Theme::build(p, Skin::Precision),
+                Theme::build(p, Skin::Shadcn),
+                Theme::build(p, Skin::Editorial),
+                Theme::build(p, Skin::Soft),
             ]
         }
         [
@@ -285,22 +127,26 @@ impl Theme {
         ]
     };
 
-    /// Compile-time preset lookup (a table index; no color math at runtime).
-    pub const fn preset(polarity: Polarity, brand: AppBrand) -> Self {
-        Self::PRESETS[polarity as usize][brand as usize]
+    /// Compile-time preset lookup (a 2D table index over `Polarity × Skin`; zero runtime math).
+    pub const fn preset(polarity: Polarity, skin: Skin) -> Self {
+        Self::PRESETS[polarity as usize][skin as usize]
     }
 
-    /// Generates every token for `polarity` and `brand` from the shared base scales.
-    pub const fn build(polarity: Polarity, brand: AppBrand) -> Self {
-        if matches!(brand, AppBrand::Editorial) { return super::editorial::build_editorial(polarity); }
-        Self::build_on(polarity, brand, NeutralTint::DEFAULT)
+    /// Generates every token for `(polarity, skin)` from the shared base scales.
+    pub const fn build(polarity: Polarity, skin: Skin) -> Self {
+        match skin {
+            Skin::Precision => Self::build_on(polarity, Skin::Precision, NeutralTint::DEFAULT),
+            Skin::Shadcn => build_shadcn(polarity),
+            Skin::Editorial => super::editorial::build_editorial(polarity),
+            Skin::Soft => Self::build_on(polarity, Skin::Soft, soft_neutral_tint(polarity)),
+        }
     }
 
-    /// Generates every token for `polarity` and `brand` on the neutral scale tinted by `tint`
+    /// Generates every token for `(polarity, skin)` on the neutral scale tinted by `tint`
     /// (tertiary text included).
-    pub(super) const fn build_on(polarity: Polarity, brand: AppBrand, tint: NeutralTint) -> Self {
+    pub(super) const fn build_on(polarity: Polarity, skin: Skin, tint: NeutralTint) -> Self {
         let n = Scale::neutral_tinted(polarity, tint);
-        let p = polarity.profile();
+        let p = polarity_profile(polarity);
         let dark = polarity.is_dark();
         let hc = polarity.is_high_contrast();
         let ink = n.step::<12>();
@@ -327,10 +173,10 @@ impl Theme {
         let danger = Tone::derive(polarity, DANGER);
         let theme = Self {
             polarity,
-            brand,
+            skin,
             look: PlatformLook::Auto,
             chrome_material: ChromeMaterial::Platform,
-            accent: brand.accent(),
+            accent: skin.default_accent(),
             surface: Surface { canvas: n.step::<1>(), base, raised, overlay, sunken, subtle },
             state: StateLayer {
                 hover: with_alpha(ink, hover_a),
@@ -351,7 +197,7 @@ impl Theme {
                 focus: ColorRgba::TRANSPARENT,
             },
             status: Status {
-                // Derived once by the trailing `with_accent(brand.accent())`.
+                // Derived once by the trailing `with_accent(skin.default_accent())`.
                 accent: Tone::UNSET,
                 success,
                 warning,
@@ -403,16 +249,16 @@ impl Theme {
             } else {
                 Elevation::LIGHT
             },
-            typography: Typography::DEFAULT,
-            spacing: Spacing::for_density(UiDensity::Comfortable),
-            radius: brand.base_radius(),
+            typography: skin.base_typography(),
+            spacing: skin.base_spacing(UiDensity::Comfortable),
+            radius: skin.base_radius(),
             motion: Motion::DEFAULT,
             density: UiDensity::Comfortable,
             text_scale: TextScale::DEFAULT,
             explicit_text_scale: false,
-            base_radius: brand.base_radius(),
+            base_radius: skin.base_radius(),
         };
-        theme.with_accent(brand.accent())
+        theme.with_accent(skin.default_accent())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -437,10 +283,10 @@ impl Theme {
     ) -> Self {
         Self {
             polarity,
-            brand: AppBrand::Editorial,
+            skin: Skin::Editorial,
             look: PlatformLook::Auto,
             chrome_material: ChromeMaterial::Platform,
-            accent: AppBrand::Editorial.accent(),
+            accent: Skin::Editorial.default_accent(),
             surface,
             state,
             text,
@@ -460,6 +306,33 @@ impl Theme {
             explicit_text_scale: false,
             base_radius: radius,
         }
+    }
+
+    /// Layers a contrast-clamped runtime [`TenantBrand`] override onto this theme (accent roles,
+    /// optional corner-radius scale, and optional neutral surface hue tint in standard contrast).
+    pub const fn with_tenant(mut self, tenant: TenantBrand) -> Self {
+        if let Some(hue) = tenant.neutral_hue
+            && !self.polarity.is_high_contrast()
+        {
+            let tinted = Self::build_on(
+                self.polarity,
+                self.skin,
+                NeutralTint {
+                    hue,
+                    chroma_scale: 1.0,
+                    chroma_add: 0.004,
+                },
+            );
+            self = self.with_neutral_roles(&tinted);
+        }
+        self = self.with_accent(tenant.primary);
+        if let Some(r) = tenant.radius {
+            self = self.with_radius(r);
+        }
+        if let Some(el) = tenant.elevation {
+            self.elevation = el;
+        }
+        self
     }
 
     /// Re-derives every accent-bound role (tone, link, focus ring, selection layer) for `accent`.
@@ -508,11 +381,11 @@ impl Theme {
         self.base_radius
     }
 
-    /// Unscaled base spacing scale for this theme's active look and density.
+    /// Unscaled base spacing scale for this theme's active look, skin, and density.
     pub(super) const fn base_spacing(&self) -> Spacing {
         match self.look.spacing_override() {
             Some(sp) => sp,
-            None => Spacing::for_density(self.density),
+            None => self.skin.base_spacing(self.density),
         }
     }
 
@@ -538,7 +411,7 @@ impl Theme {
         if explicit {
             self.explicit_text_scale = true;
         }
-        self.typography = Typography::scaled_from(self.brand.base_typography(), s);
+        self.typography = Typography::scaled_from(self.skin.base_typography(), s);
         self.spacing = self.base_spacing().scaled(s);
         self.radius = self.base_radius.scaled(s);
         self
@@ -597,12 +470,12 @@ impl Theme {
     }
 
     /// Maps an island/host [`ThemeContext`] (scheme with OS fallback, contrast, accent RGBA).
-    pub const fn from_theme_context(ctx: &ThemeContext, os: ColorScheme, brand: AppBrand) -> Self {
+    pub const fn from_theme_context(ctx: &ThemeContext, os: ColorScheme, skin: Skin) -> Self {
         let scheme = match ctx.color_scheme {
             Some(s) => s,
             None => os,
         };
-        let theme = Self::preset(Polarity::new(scheme, ctx.contrast), brand);
+        let theme = Self::preset(Polarity::new(scheme, ctx.contrast), skin);
         if ctx.accent_rgba == 0 {
             theme
         } else {

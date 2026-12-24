@@ -20,7 +20,6 @@ const AVAIL_AVAILABLE = /** @type {AiAvailability} */ (0);
 const AVAIL_DOWNLOADABLE = /** @type {AiAvailability} */ (1);
 const AVAIL_DOWNLOADING = /** @type {AiAvailability} */ (2);
 const AVAIL_UNAVAILABLE = /** @type {AiAvailability} */ (3);
-const AVAIL_UNSUPPORTED = /** @type {AiAvailability} */ (4);
 
 const LOCALITY_REMOTE_ONLY = 3;
 

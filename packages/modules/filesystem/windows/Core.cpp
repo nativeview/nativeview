@@ -27,6 +27,10 @@ WinFilesystemHost::WinFilesystemHost(void* owner_hwnd)
 
 WinFilesystemHost::~WinFilesystemHost() { state_->pool->shutdown(); }
 
+nv::hybrid::FilesystemCapabilities WinFilesystemHost::capabilities(NvSurfaceToken /*surface*/) {
+  return nv::filesystem_cxx::make_desktop_capabilities();
+}
+
 std::string WinFilesystemHost::standardPath(
     NvSurfaceToken /*surface*/, nv::hybrid::StandardPathKind kind) {
   std::string out;
@@ -97,6 +101,74 @@ void WinFilesystemHost::saveFile(
         cb(collected.status, std::move(collected.path));
       },
       [&](int32_t st) { on_done(st, std::nullopt); });
+}
+
+void WinFilesystemHost::readFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::function<void(int32_t, std::vector<uint8_t>)> on_done) {
+  nv::filesystem_cxx::dispatch_local_read_file(uri, on_done);
+}
+
+void WinFilesystemHost::writeFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::host::ByteView data,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_write_file(uri, data, on_done);
+}
+
+void WinFilesystemHost::deleteFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_delete_file(uri, on_done);
+}
+
+void WinFilesystemHost::persistGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, std::string)> on_done) {
+  nv::filesystem_cxx::dispatch_local_persist_grant(uri, mode, on_done);
+}
+
+void WinFilesystemHost::resolveGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view token,
+    std::function<void(int32_t, std::string)> on_done) {
+  nv::filesystem_cxx::dispatch_local_resolve_grant(token, on_done);
+}
+
+void WinFilesystemHost::checkGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
+  nv::filesystem_cxx::dispatch_local_check_grant(uri, mode, on_done);
+}
+
+void WinFilesystemHost::requestGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
+  nv::filesystem_cxx::dispatch_local_check_grant(uri, mode, on_done);
+}
+
+void WinFilesystemHost::releaseGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view token,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_release_grant(token, on_done);
 }
 
 void WinFilesystemHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {

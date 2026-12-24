@@ -1,6 +1,8 @@
 #import "IosInputField.h"
 
 #if !TARGET_OS_OSX
+#import <objc/message.h>
+#include <nv/host/private_api.h>
 
 @implementation NvIosTextField {
   UIEdgeInsets _nvContentInsets;
@@ -37,25 +39,16 @@
 @end
 
 @implementation NvIosTextView {
-  NSLayoutConstraint *_placeholderTop;
-  NSLayoutConstraint *_placeholderLeading;
-  NSLayoutConstraint *_placeholderTrailing;
+  NSAttributedString *_nvPlaceholderAttr;
+  BOOL _usingPrivatePlaceholder;
 }
+
+- (BOOL)nvUsingPrivatePlaceholderApi { return _usingPrivatePlaceholder; }
 
 - (instancetype)initWithFrame:(CGRect)frame textContainer:(NSTextContainer *)textContainer {
   if ((self = [super initWithFrame:frame textContainer:textContainer])) {
     self.textContainerInset = UIEdgeInsetsZero;
     self.textContainer.lineFragmentPadding = 0.0;  // CSS text starts at the content edge
-    _nvPlaceholderLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _nvPlaceholderLabel.numberOfLines = 0;
-    _nvPlaceholderLabel.userInteractionEnabled = NO;
-    _nvPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:_nvPlaceholderLabel];
-    _placeholderTop = [_nvPlaceholderLabel.topAnchor constraintEqualToAnchor:self.topAnchor];
-    _placeholderLeading = [_nvPlaceholderLabel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor];
-    _placeholderTrailing =
-        [_nvPlaceholderLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.frameLayoutGuide.trailingAnchor];
-    [NSLayoutConstraint activateConstraints:@[ _placeholderTop, _placeholderLeading, _placeholderTrailing ]];
   }
   return self;
 }
@@ -69,20 +62,63 @@
                                                      size.width - CGRectGetMaxX(contentBox));
   if (UIEdgeInsetsEqualToEdgeInsets(self.textContainerInset, insets)) return;
   self.textContainerInset = insets;
-  _placeholderTop.constant = insets.top;
-  _placeholderLeading.constant = insets.left;
-  _placeholderTrailing.constant = -insets.right;
+  if (!_usingPrivatePlaceholder) [self setNeedsDisplay];
 }
 
 - (void)setNvPlaceholder:(nullable NSString *)placeholder font:(UIFont *)font color:(UIColor *)color {
-  _nvPlaceholderLabel.text = placeholder;
-  _nvPlaceholderLabel.font = font;
-  _nvPlaceholderLabel.textColor = [color colorWithAlphaComponent:0.45];
-  [self updateNvPlaceholderVisibility];
+  NSAttributedString *attr = nil;
+  if (placeholder != nil && placeholder.length > 0u) {
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+    ps.alignment = self.textAlignment;
+    attr = [[NSAttributedString alloc]
+        initWithString:placeholder
+            attributes:@{
+              NSFontAttributeName: font,
+              NSForegroundColorAttributeName: color,
+              NSParagraphStyleAttributeName: ps,
+            }];
+  }
+#if NV_ALLOW_PRIVATE_APIS
+  SEL privSel = NSSelectorFromString(@"setAttributedPlaceholder:");
+  if (nv_private_apis_allowed() && [self respondsToSelector:privSel]) {
+    _usingPrivatePlaceholder = YES;
+    _nvPlaceholderAttr = nil;
+    ((void (*)(id, SEL, NSAttributedString *_Nullable))objc_msgSend)(self, privSel, attr);
+    [self setNeedsDisplay];
+    return;
+  }
+  if (_usingPrivatePlaceholder && [self respondsToSelector:privSel]) {
+    ((void (*)(id, SEL, NSAttributedString *_Nullable))objc_msgSend)(self, privSel, nil);
+  }
+#endif
+  _usingPrivatePlaceholder = NO;
+  if ((_nvPlaceholderAttr == nil && attr == nil) ||
+      (_nvPlaceholderAttr != nil && attr != nil && [_nvPlaceholderAttr isEqualToAttributedString:attr])) {
+    return;
+  }
+  _nvPlaceholderAttr = attr;
+  [self setNeedsDisplay];
 }
 
 - (void)updateNvPlaceholderVisibility {
-  _nvPlaceholderLabel.hidden = (self.text.length > 0u) || (_nvPlaceholderLabel.text.length == 0u);
+  if (!_usingPrivatePlaceholder) [self setNeedsDisplay];
+}
+
+- (void)drawRect:(CGRect)rect {
+  [super drawRect:rect];
+  if (_usingPrivatePlaceholder || _nvPlaceholderAttr.length == 0u || self.text.length > 0u ||
+      self.attributedText.length > 0u) {
+    return;
+  }
+  const UIEdgeInsets ins = self.textContainerInset;
+  const CGFloat pad = self.textContainer.lineFragmentPadding;
+  const CGRect box = UIEdgeInsetsInsetRect(
+      self.bounds, UIEdgeInsetsMake(ins.top, ins.left + pad, ins.bottom, ins.right + pad));
+  if (box.size.width > 0.0 && box.size.height > 0.0) {
+    [_nvPlaceholderAttr drawWithRect:box
+                             options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                             context:nil];
+  }
 }
 
 @end

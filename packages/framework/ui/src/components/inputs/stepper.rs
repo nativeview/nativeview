@@ -18,7 +18,7 @@ use crate::components::interactive::{use_instance_id, InteractionProps};
 #[cfg(feature = "stepper")]
 use crate::components::native_stepper::NativeStepper;
 use crate::presentation::PresentationPolicy;
-use crate::theme::use_theme;
+use crate::theme::{cached_theme_style, ui_preset_key, use_theme};
 
 fn step_value(cur: f64, min: f64, max: f64, step: f64, wraps: bool, delta: f64) -> f64 {
     let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
@@ -153,24 +153,26 @@ pub fn Stepper(
             }
         };
 
-        let btn_style = move || {
+        let btn_class = move || {
             let theme = use_theme();
             let dis = disabled_copy.get();
-            TypedStyle::new()
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::Center)
-                .min_width_px(theme.scaled_control_px(28.0))
-                .min_height_px(theme.scaled_control_px(28.0))
-                .radius(theme.radius.sm)
-                .bg(theme.surface.raised)
-                .border(1.0, theme.border.default)
-                .cursor(if dis {
-                    CursorKind::Default
-                } else {
-                    CursorKind::Pointer
-                })
-                .opacity(if dis { 0.5 } else { 1.0 })
+            cached_theme_style(&theme, ui_preset_key("nv.ui.stepper.btn", dis as u64), |theme| {
+                TypedStyle::new()
+                    .flex_row()
+                    .align_items(FlexAlign::Center)
+                    .justify_content(FlexJustify::Center)
+                    .min_width_px(theme.scaled_control_px(28.0))
+                    .min_height_px(theme.scaled_control_px(28.0))
+                    .radius(theme.radius.sm)
+                    .bg(theme.surface.raised)
+                    .border(1.0, theme.border.default)
+                    .cursor(if dis {
+                        CursorKind::Default
+                    } else {
+                        CursorKind::Pointer
+                    })
+                    .opacity(if dis { 0.5 } else { 1.0 })
+            })
         };
 
         let dec_btn = Node::new()
@@ -178,7 +180,7 @@ pub fn Stepper(
             .data_slot("stepper-decrement")
             .aria(AriaProps::new().role(AriaRole::Button).label("Decrement"))
             .with(InteractionProps::new().disabled(disabled_copy).focusable(true))
-            .style(btn_style)
+            .class(btn_class)
             .on_press(move |_| emit(-1.0))
             .child(Text("\u{2212}"));
 
@@ -187,7 +189,7 @@ pub fn Stepper(
             .data_slot("stepper-increment")
             .aria(AriaProps::new().role(AriaRole::Button).label("Increment"))
             .with(InteractionProps::new().disabled(disabled_copy).focusable(true))
-            .style(btn_style)
+            .class(btn_class)
             .on_press(move |_| emit(1.0))
             .child(Text("+"));
 

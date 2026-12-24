@@ -49,9 +49,9 @@ dependencies {
     implementation("androidx.startup:startup-runtime:1.2.0")
 
     testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))
-    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
     testImplementation("junit:junit:4.13.2")
-    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.14.5")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }

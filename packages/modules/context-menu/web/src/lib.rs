@@ -4,7 +4,7 @@
 //! children:
 //! - Emits `data-nv-context-menu=""`, `aria-haspopup="menu"`, `data-nv-context-menu-disabled`,
 //!   and fallback `aria-label` in both SSR and live DOM commits.
-//! - On `wasm32`, installs root `contextmenu` + touch long-press (`CONTEXT_MENU_LONG_PRESS_MS`)
+//! - On `wasm32`, installs root `contextmenu` + touch long-press (`LONG_PRESS_MS`)
 //!   listeners and renders a top-layer `popover="manual"` `role="menu"` surface with roving focus,
 //!   nested submenus, tri-state `menuitemcheckbox`, `data-destructive`, viewport-clamped `(x, y)`
 //!   positioning, and live `ContextMenuDeferred` updates.
@@ -12,12 +12,14 @@
 #![warn(missing_docs)]
 
 pub mod cascade;
+pub mod css;
+pub mod html;
+pub mod icons;
 pub mod menu;
 pub mod panel;
+pub mod stack;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
-#[cfg(target_arch = "wasm32")]
-mod wasm_cascade;
 
 use std::sync::{Arc, Mutex};
 
@@ -33,16 +35,23 @@ use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_engine::semantics::is_subtree_disabled;
 use nativeview_tables::tables::{Accessibility, Interaction};
 
+pub use css::build_popover_css;
+pub use icons::{render_icon_html, unpack_rgba_css};
 pub use menu::{
-    CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, flatten_level,
+    CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, flatten_level, flatten_level_sized,
     render_menu_html,
 };
-pub use panel::PanelHit;
+pub use panel::{PanelChild, PanelHit};
+pub use stack::{
+    StackAnchor, WebStackSizes, accessory_transition_css, dismiss_revision_changed,
+    layout_web_stack, preview_background_css, preview_border_radius, resolved_accessory_edge,
+};
 
 const CM_SPEC_MASK: u32 =
     (1u32 << ContextMenu::SPEC.word()) | (1u32 << ContextMenu::DEFERRED_RESOLUTION.word());
 const CM_DISABLED_MASK: u32 = 1u32 << ContextMenu::DISABLED.word();
 const CM_LABEL_MASK: u32 = 1u32 << ContextMenu::LABEL.word();
+const CM_DISMISS_MASK: u32 = 1u32 << ContextMenu::DISMISS_REVISION.word();
 
 struct CoreAttrs {
     effective_disabled: bool,
@@ -94,6 +103,16 @@ impl ContextMenuWebSystem {
             .unwrap_or_else(|e| e.into_inner())
             .get(&node)
             .map(|(s, _)| s.clone())
+    }
+
+    /// Returns the last committed `dismiss_revision` for `node`, if mounted.
+    #[inline]
+    pub fn dismiss_revision(&self, node: NodeId) -> Option<u32> {
+        self.active_specs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&node)
+            .map(|(s, _)| s.dismiss_revision)
     }
 }
 
@@ -156,29 +175,42 @@ impl WebTableSystem for ContextMenuWebSystem {
         let watched_only = dirty_words == 0 && !ctx.is_retagged();
         let sync_all = ctx.is_retagged() || dirty_words == u32::MAX;
 
+        let dismiss_rev = row.dismiss_revision();
         let spec_dirty = sync_all || (dirty_words & CM_SPEC_MASK) != 0;
-        let cached = if spec_dirty || watched_only {
+        let dismiss_dirty = sync_all || (dirty_words & CM_DISMISS_MASK) != 0;
+        let (cached, dismiss_bumped) = if spec_dirty || watched_only {
             let resolved = read_context_menu_spec(store, row.spec())
                 .map(|s| {
                     let def = read_context_menu_deferred(store, row.deferred_resolution());
-                    CachedMenuSpec::from_views(s, def)
+                    CachedMenuSpec::from_views(s, def).with_dismiss_revision(dismiss_rev)
                 })
-                .unwrap_or_default();
+                .unwrap_or_else(|| CachedMenuSpec::default().with_dismiss_revision(dismiss_rev));
             let mut map = self
                 .active_specs
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
+            let prev_rev = map.get(&node).map(|(s, _)| s.dismiss_revision);
+            let bumped = dismiss_revision_changed(prev_rev, dismiss_rev);
             map.insert(node, (resolved.clone(), core.effective_disabled));
-            Some(resolved)
+            (Some(resolved), bumped)
         } else {
             let mut map = self
                 .active_specs
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if let Some(entry) = map.get_mut(&node) {
+            let bumped = if let Some(entry) = map.get_mut(&node) {
                 entry.1 = core.effective_disabled;
-            }
-            None
+                if dismiss_dirty {
+                    let prev = entry.0.dismiss_revision;
+                    entry.0.dismiss_revision = dismiss_rev;
+                    prev != dismiss_rev
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            (None, bumped)
         };
 
         if sync_all || watched_only {
@@ -204,13 +236,13 @@ impl WebTableSystem for ContextMenuWebSystem {
         }
 
         #[cfg(target_arch = "wasm32")]
-        if core.effective_disabled {
+        if core.effective_disabled || dismiss_bumped {
             wasm::close_open_popover_if_matching(node, true);
         } else if let Some(ref resolved) = cached {
             wasm::refresh_open_popover_if_matching(node, resolved);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let _ = cached;
+        let _ = (cached, dismiss_bumped);
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {

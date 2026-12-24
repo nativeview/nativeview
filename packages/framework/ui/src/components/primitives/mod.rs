@@ -49,7 +49,7 @@ use nativeview_style::TypedStyle;
 #[cfg(any(feature = "linking", feature = "image", feature = "charts"))]
 use nativeview_tables::tables::AriaRole;
 #[cfg(feature = "linking")]
-use nativeview_tables::tables::CursorKind;
+use crate::theme::style_cache::cursor_pointer_spec;
 #[cfg(feature = "linking")]
 use nativeview_view::{table_fn, AnyModifier, AnyView, Node, TextProp};
 #[cfg(feature = "image")]
@@ -204,11 +204,8 @@ pub fn Link(
         )
         .with(InteractionProps::new().focusable(true))
         .with(table_value::<LinkValue, _>(link_prop))
-        .style(move || {
-            TypedStyle::new()
-                .cursor(CursorKind::Pointer)
-                .merge_opt(nv_style.get().as_ref())
-        })
+        .class(cursor_pointer_spec())
+        .style_opt(nv_style)
         .with(with);
 
     if let Some(cb) = on_press {

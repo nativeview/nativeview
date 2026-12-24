@@ -76,7 +76,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             // saved locals sit beside the tag and outlive the state change.
             crate::value::EnumRepr::Tag { fieldless: false } | crate::value::EnumRepr::State => {
                 vec![jsast::assign_stmt(
-                    jsast::member(self.read(&target), crate::value::TAG),
+                    jsast::member(self.read(&target), crate::value::tag_key()),
                     tag,
                 )]
             }
@@ -191,10 +191,10 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             // A trait object's glue is slot 0 of the receiver's vtable, called with the data
             // pointer and skipped when the slot is null. `&*place` on an unsized pointee is the
             // fat pointer itself, metadata included.
-            return self.codegen_dyn_drop(self.codegen_ref(place));
+            return self.codegen_dyn_drop(self.codegen_ref(place, true));
         }
 
-        let argument = self.codegen_ref(place);
+        let argument = self.codegen_ref(place, true);
         let glue_name = self.cgu.namer.fn_name(glue).into_string();
         vec![jsast::expr_stmt(jsast::call(jsast::id(glue_name), vec![argument]))]
     }

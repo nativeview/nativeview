@@ -277,6 +277,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         run(dir.clone()).expect("generate host fixtures");
 
+        nativeview_tables::tables::register_core_tables();
         let mut replica = NodeStore::replica();
         let mut dec = WireDecoder::default();
         for name in [

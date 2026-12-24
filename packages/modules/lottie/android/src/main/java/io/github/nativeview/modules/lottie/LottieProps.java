@@ -6,6 +6,19 @@ import io.github.nativeview.modules.lottie.generated.NvLottieTables;
 
 /** Immutable decoded {@code nv.lottie} table row using single-source generated constants. */
 public final class LottieProps {
+    public static final LottieProps DEFAULTS = new LottieProps(
+            0,
+            true,
+            NvLottieTables.Values.LottieLoopMode.LOOP,
+            NvLottieTables.Values.LottieFit.CONTAIN,
+            0,
+            1f,
+            -1f,
+            -1f,
+            -1f,
+            -1f,
+            0);
+
     public final int assetId;
     public final boolean playing;
     public final int loopMode;
@@ -17,6 +30,31 @@ public final class LottieProps {
     public final float endFrame;
     public final float reducedMotionFrame;
     public final int playSeq;
+
+    public LottieProps(
+            boolean playing,
+            int loopMode,
+            int fit,
+            int flags,
+            float speed,
+            float progress,
+            float startFrame,
+            float endFrame,
+            float reducedMotionFrame,
+            int playSeq) {
+        this(
+                0,
+                playing,
+                loopMode,
+                fit,
+                flags,
+                speed,
+                progress,
+                startFrame,
+                endFrame,
+                reducedMotionFrame,
+                playSeq);
+    }
 
     public LottieProps(
             int assetId,

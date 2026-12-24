@@ -1,5 +1,5 @@
 use nativeview_app::use_direct_host;
-use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient};
+use nativeview_clipboard::DirectClipboardClient;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, AriaRole, OverflowWrap};

@@ -54,7 +54,12 @@ test('field specs, lengths, colors', () => {
   assert.deepEqual(decodeLength(0x41c8_000a), { unit: LengthUnit.Cqh, value: 25 });
   assert.deepEqual(decodeLength(0x4120_000e), { unit: LengthUnit.Cqi, value: 10 });
   assert.deepEqual(decodeLength(0x4296_0012), { unit: LengthUnit.Cqb, value: 75 });
-  assert.deepEqual(decodeLength(0x4248_0016), { unit: LengthUnit.Auto, value: 0 });
+  assert.deepEqual(decodeLength(0x4248_0016), { unit: LengthUnit.Vw, value: 50 });
+  assert.deepEqual(decodeLength(0x42c8_001e), { unit: LengthUnit.Dvh, value: 100 });
+  assert.deepEqual(decodeLength(0x0000_0032), { unit: LengthUnit.MinContent, value: 0 });
+  assert.deepEqual(decodeLength(0x0000_0036), { unit: LengthUnit.MaxContent, value: 0 });
+  assert.deepEqual(decodeLength(0x43a0_003a), { unit: LengthUnit.FitContent, value: 320 });
+  assert.deepEqual(decodeLength(0x0003_003e), { unit: LengthUnit.Calc, value: 0 });
   assert.deepEqual(rgba(0x8040_2010), { r: 0x10, g: 0x20, b: 0x40, a: 0x80 });
 });
 

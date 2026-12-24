@@ -7,13 +7,13 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, SurfaceToken, TimestampUs};
 use nativeview_backend_skia::gpu::{FrameTelemetry, MemoryPressureLevel};
-use nativeview_backend_skia::{GpuSurface, PixelBuffer, SkiaBackend};
-use nativeview_engine::{StoreBackend, StoreWireReplica, Viewport};
+use nativeview_backend_skia::{AppTickHooksCompositorHook, GpuSurface, PixelBuffer, SkiaBackend};
+use nativeview_engine::{SharedTickHooks, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_layout::DynLayoutEngine;
 use nativeview_store::ChangeSet;
 use nativeview_tables::tables::{core_realization_order, register_core_tables};
 
-use crate::debug_overlay::{DebugOverlayHost, NoopDebugOverlay};
+use crate::debug_overlay::{DebugOverlayHost, NoopDebugOverlay, TransientOverlayHost};
 use crate::host_bridge::{DesktopHostBridge, DesktopHostEvent};
 pub use crate::session_raster::prewarm_frame0_into_replica;
 
@@ -101,6 +101,10 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) latched_scroll_target: Option<NodeId>,
     pub(crate) drag: crate::drag::DragSession,
     pub(crate) debug_overlay: Box<dyn DebugOverlayHost>,
+    pub(crate) transient_overlay: Option<Box<dyn TransientOverlayHost>>,
+    pub(crate) transient_overlay_suppress_up: bool,
+    /// The touch contact the open overlay took on its down: the scene never hears of it.
+    pub(crate) transient_overlay_touch: Option<u32>,
     #[cfg(feature = "devtools")]
     pub(crate) devtools: nativeview_layout::DevToolsAgent,
     pub(crate) picker_suppress_up: bool,
@@ -119,6 +123,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) monotonic_origin: Instant,
     pub(crate) tick_wake_bridge: Arc<nativeview_engine::WakeBridge>,
     pub(crate) tick_hooks: nativeview_engine::FrameTickRegistry,
+    pub(crate) app_tick_hooks: SharedTickHooks,
     /// When the app's own frame-clock work ([`DesktopApp::tick`]) is due, on the tick clock.
     pub(crate) app_deadline: nativeview_engine::FrameDeadline,
     /// Reusable event batch scratch buffer for zero-alloc keydown, scroll, & focus dispatch.
@@ -197,17 +202,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(session)
     }
 
-    /// Records the [`LayoutEngineChoice`] associated with this session's replica.
-    pub fn with_layout_choice(mut self, layout_choice: LayoutEngineChoice) -> Self {
-        self.layout_choice = layout_choice;
-        self
-    }
-
     /// Attaches `bridge` (overlay, text exchange, and host-bridge slot) without re-running
     /// [`DesktopHostBridge::configure_backend`] — for replicas already configured via
     /// [`new_shell_skia_replica_with_bridge`] or [`prewarm_frame0_into_replica`].
     pub fn attach_configured_host_bridge(&mut self, bridge: Arc<dyn DesktopHostBridge>) {
         self.debug_overlay = bridge.create_debug_overlay();
+        let overlay = bridge.create_transient_overlay(self.replica.backend_mut());
+        self.set_transient_overlay(overlay);
         self.text_exchange = bridge.create_text_exchange();
         self.host_bridge = Some(bridge);
     }
@@ -246,10 +247,15 @@ impl<A: DesktopApp> DesktopSession<A> {
                 ((viewport.height * viewport.scale_factor).round() as u32).max(1),
             )
         };
-        let (tick_wake_bridge, tick_hooks) = {
+        let (tick_wake_bridge, tick_hooks, app_tick_hooks) = {
             let b = Arc::new(nativeview_engine::WakeBridge::new());
-            let w = Arc::clone(&b);
-            (b, nativeview_engine::FrameTickRegistry::with_on_wake(Arc::new(move || w.trigger())))
+            let w1 = Arc::clone(&b);
+            let w2 = Arc::clone(&b);
+            (
+                b,
+                nativeview_engine::FrameTickRegistry::with_on_wake(Arc::new(move || w1.trigger())),
+                SharedTickHooks::with_on_wake(Arc::new(move || w2.trigger())),
+            )
         };
         let mut session = Self {
             app,
@@ -270,6 +276,9 @@ impl<A: DesktopApp> DesktopSession<A> {
             latched_scroll_target: None,
             drag: crate::drag::DragSession::default(),
             debug_overlay: Box::new(NoopDebugOverlay),
+            transient_overlay: None,
+            transient_overlay_suppress_up: false,
+            transient_overlay_touch: None,
             #[cfg(feature = "devtools")]
             devtools: nativeview_layout::DevToolsAgent::new(),
             picker_suppress_up: false,
@@ -287,6 +296,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             monotonic_origin: Instant::now(),
             tick_wake_bridge,
             tick_hooks,
+            app_tick_hooks,
             app_deadline: nativeview_engine::FrameDeadline::default(),
             event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
             scroll_changed_scratch: Vec::with_capacity(4),
@@ -297,6 +307,13 @@ impl<A: DesktopApp> DesktopSession<A> {
             gpu_surface: None,
             last_font_scale_x1000: None,
         };
+        session
+            .replica
+            .backend_mut()
+            .register_frame_hook(AppTickHooksCompositorHook::new(
+                session.app_tick_hooks.clone(),
+            ));
+        let _ = session.app.bind_tick_hooks(Some(session.app_tick_hooks.clone()));
         let _ = session.report_host_environment();
         session
     }
@@ -573,6 +590,9 @@ impl<A: DesktopApp> DesktopSession<A> {
                             self.a11y_synced_wire_frame = 0;
                             self.latched_scroll_target = None;
                             self.debug_overlay.reset();
+                            if let Some(ov) = self.transient_overlay.as_mut() {
+                                let _ = ov.dismiss(self.surface_id, TimestampUs(now_us()), None);
+                            }
                         }
                         self.debug_overlay.record_commit(self.replica.backend(), self.replica.store(), self.replica.last_changes());
                         self.tick_hooks.refresh_active_with_store(self.replica.store(), self.replica.last_changes(), self.monotonic_now_ms());
@@ -603,6 +623,9 @@ impl<A: DesktopApp> DesktopSession<A> {
                         self.a11y_synced_wire_frame = 0;
                         self.latched_scroll_target = None;
                         self.debug_overlay.reset();
+                        if let Some(ov) = self.transient_overlay.as_mut() {
+                            let _ = ov.dismiss(self.surface_id, TimestampUs(now_us()), None);
+                        }
                     }
                     self.debug_overlay.record_commit(self.replica.backend(), self.replica.store(), self.replica.last_changes());
                     self.tick_hooks.refresh_active_with_store(self.replica.store(), self.replica.last_changes(), self.monotonic_origin.elapsed().as_millis() as u64);

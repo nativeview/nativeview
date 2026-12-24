@@ -36,7 +36,46 @@ steady-state scroll, measurement, anchoring, recycling, and sticky-header paths.
   headers ([`StickyHeaderEngine`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=StickyHeaderEngine)).
 - **Headless reactive views (`view`, default feature)**: unstyled `nativeview-view` components
   (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`) with
-  `.on_resize` auto-measurement, keyed or recycled row lifecycles, and ARIA set semantics.
+  `.on_resize` auto-measurement, reused row slots, and ARIA set semantics.
+
+## Fast scrolling
+
+Every virtualized view reuses the slots of rows that scrolled away. Two options decide what a slot
+shows when a scroll brings in more rows than one frame has time for.
+
+`RowContent` sets what a slot shows while its row waits:
+
+- `RowContent::Exact` mounts every row in the frame that scrolls to it. No slot shows another row,
+  and a frame takes as long as its rows need. This is the default outside the web.
+- `RowContent::Stale` keeps the row the slot showed before until the new one fits into a frame.
+  Rows on screen come first, and rows that already left are not mounted. A scroll that fits its
+  frame shows no old row. This is the default on the web.
+- `RowContent::Placeholder` works like `Stale`, but a waiting slot shows the view from
+  `render_placeholder`, which receives the row's index. Without `render_placeholder`, and with
+  `render_recycled_item`, it behaves like `Stale`.
+
+`ScrollEdge` sets what the browser shows when it scrolls past the last rendered row before the next
+frame is ready:
+
+- `ScrollEdge::Free` scrolls the rows with the page and leaves the space behind them empty. This is
+  the default.
+- `ScrollEdge::Hold` keeps the last rendered rows in the viewport until the next frame. The scroll
+  position, the scrollbar, and momentum are not affected. In a grid with frozen rows or columns,
+  the cells move together with the frozen ones in the app's frames. `Hold` has an effect on the web
+  only; other platforms scroll and render in the same frame.
+
+```rust
+use nativeview_virtual_list::{RowContent, ScrollEdge, VirtualListControllerConfig};
+
+let config = VirtualListControllerConfig {
+    item_count: 10_000,
+    fixed_item_size: Some(44.0),
+    row_content: RowContent::Placeholder,
+    scroll_edge: ScrollEdge::Hold,
+    ..VirtualListControllerConfig::default()
+};
+assert_eq!(config.row_content, RowContent::Placeholder);
+```
 
 ## Example
 

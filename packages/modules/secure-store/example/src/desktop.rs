@@ -15,7 +15,7 @@ use nativeview_backend_skia_desktop::{
 use nativeview_secure_store::{
     box_secure_store_host_ops, MemorySecureStore, NvModSecureStoreHostOps,
 };
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Skin, Appearance, ThemeConfig};
 use nv_runtime::direct::DirectHostPump;
 
 use crate::app::SecureStoreShowcaseApp;
@@ -96,7 +96,7 @@ pub fn secure_store_window_options() -> DesktopPreviewOptions {
 pub fn run_secure_store_smoke(
     screenshot_path: Option<&Path>,
 ) -> Result<SecureStoreSmokeReport, String> {
-    let clear = ThemeConfig::new(AppBrand::Default)
+    let clear = ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::DARK)
         .surface
         .base;

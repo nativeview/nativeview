@@ -8,7 +8,7 @@
 
 Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-sync) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/sync)
+[Docs](https://nativeview.org/docs/modules/sync) · [API Reference](https://docs.rs/nativeview-sync) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/sync)
 
 Sans-I/O unified Server-Driven UI (SDUI) and multiplayer room engine for
 Native View Engine.
@@ -24,7 +24,7 @@ Native View Engine.
 `nativeview-sync` is the portable protocol and state core shared across
 native desktop/mobile clients, `wasm32-unknown-unknown` browsers,
 `wasm32-wasip2` edge hosts, and authoritative servers. It has zero async
-runtime, UI, browser, or `serde_json` dependencies.
+runtime, UI, or browser dependencies.
 
 Rooms combine convergent CRDT state in [`SyncDoc`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncDoc) (64-byte cache-line
 aligned hot metadata paired with cold CRDT payloads) with hard-bounded,
@@ -37,6 +37,11 @@ Most applications interact with this layer via `nativeview-sync-view`
 (`RoomProvider`, `use_synced_state`, `use_presence`), `nativeview-sync-web`
 (`BrowserSyncClient`), `nativeview-sync-server` (`SyncWireServer`,
 `RoomRegistry`), or the top-level `nativeview` umbrella crate.
+
+Texts that several people edit at once live in slots of their own
+([`SyncTextKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncTextKey), [`TextCommand`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=TextCommand)): typing merges by character, observers
+read changes as ranges, and a refused edit is taken back without touching
+what was typed around it.
 
 ## Quick Start
 
@@ -68,7 +73,7 @@ assert_eq!(bob_title, Some("Launch Plan"));
 
 - **Typed Handles & Values**: Compile-time `XXH64` keys ([`RoomId`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=RoomId),
   [`StateKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=StateKey), [`SyncKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncKey), [`SyncListKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncListKey), [`SyncCounterKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncCounterKey),
-  [`SyncKeyScope`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncKeyScope)) and zero-overhead primitive or bounded-CBOR [`SyncValue`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncValue)
+  [`SyncKeyScope`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncKeyScope)) and primitive or bounded-CBOR [`SyncValue`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncValue)
   encoding ([`CborSync`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=CborSync), [`impl_sync_value_cbor!`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=impl_sync_value_cbor)).
 - **CRDT Document**: [`SyncDoc`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncDoc) stores LWW registers, RGA ordered lists,
   OR-Sets, and PN/G-Counters with CSPRNG-seeded lookup maps and O(changed)

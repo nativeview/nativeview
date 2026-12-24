@@ -11,6 +11,7 @@ pub(crate) struct FuncSummary {
     pub called_funcs: Vec<u32>,
     pub used_globals: Vec<u32>,
     pub uses_memory: bool,
+    pub uses_data_segment_ops: bool,
     pub must_stay_primary: bool,
 }
 
@@ -115,9 +116,11 @@ pub(crate) fn scan_function_body(
                     summary.must_stay_primary = true;
                 }
             }
-            Operator::MemoryInit { .. }
-            | Operator::DataDrop { .. }
-            | Operator::TableInit { .. }
+            Operator::MemoryInit { .. } | Operator::DataDrop { .. } => {
+                summary.uses_data_segment_ops = true;
+                summary.must_stay_primary = true;
+            }
+            Operator::TableInit { .. }
             | Operator::ElemDrop { .. }
             | Operator::Throw { .. }
             | Operator::Try { .. }

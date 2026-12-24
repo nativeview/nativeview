@@ -11,7 +11,13 @@ stage: module-progress
 
 Use `nativeview-progress` for read-only progress feedback: file transfers, determinate task steps, indeterminate loading states, and wall-clock countdown or elapsed timers. For user-editable ranges or scrubbing, use an interactive slider control instead; for custom progress chrome, attach visual children to the node and every host defers its native indicator to your child subtree.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-progress` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.progress` (via the standard host packs or individual leaves) or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
 ## Quickstart
+
+<LangOnly lang="rust">
 
 Add `nativeview-progress` to your `Cargo.toml` (enable the `layout` feature if you also register `ProgressMeasureHook` with `LaidOutScene`):
 
@@ -23,6 +29,16 @@ nativeview-store = "0.1"
 ```
 
 Author a determinate `ProgressValue` into a `NodeStore`, evaluate its fraction, and check `ProgressTickHook`:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Mount a NativeView surface with the standard host pack or progress leaf to render `nv.progress` indicators natively:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_engine::{FrameTickHook, TickDemand};
@@ -58,6 +74,60 @@ fn main() {
 }
 ```
 
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewProgressSwiftUI and call registry.register(NvProgressOverlayComponent()).
+// NativeViewProgressApple also exports NvProgressView and NvProgressModel.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-progress-compose / nativeview-progress-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.progress.compose.NvProgressComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.progress.NvProgressAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_progress_flutter/nativeview_progress_flutter.dart
+// provides NvProgressTablePainter() and NvProgressFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/progress/gtk/component.hpp>      // nv::progress_gtk::make_progress_component()
+// #include <nv/progress/qt/component.hpp>    // nv::progress_qt::make_progress_component()
+// #include <nv/progress/windows/component.hpp> // nv::progress_windows::make_progress_component()
+
+void register_progress(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::progress_gtk::make_progress_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-progress` has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
+// Web renders `<progress>` via `nativeview-progress-web`.
+export {};
+```
+
+</LangTabs>
+
 ## Capabilities & Evaluation Precedence
 
 A `Progress` row supports three modes. `Progress::compute_fraction` (also called by `ProgressRef::fraction_at` and `ProgressValue::fraction_at`) resolves them in strict order:
@@ -76,6 +146,8 @@ A `Progress` row supports three modes. `Progress::compute_fraction` (also called
 | `timer_start_s` | `i64` | `0` | Inclusive Unix-epoch start timestamp in seconds. |
 | `timer_end_s` | `i64` | `0` | Exclusive Unix-epoch end timestamp in seconds (active when `> timer_start_s`). |
 | `tint` | `Option<Rgba>` | `None` | Optional fill/accent color; falls back to inherited text color or platform accent. |
+
+<LangOnly lang="rust">
 
 ## Recipes
 
@@ -247,6 +319,8 @@ nativeview_progress_skia::register(skia_backend.table_registry_mut());
 scene.register_measure_hook(Progress::slot(), Arc::new(ProgressMeasureHook));
 ```
 
+</LangOnly>
+
 ## Supported Platforms
 
 Every host leaf consumes the `nv.progress` table schema directly, evaluates identical fraction/countdown rules, and defers its native indicator whenever a node has visual children.
@@ -269,6 +343,8 @@ Every host leaf consumes the `nv.progress` table schema directly, evaluates iden
 <Callout kind="info">
 Circular spinners are chosen automatically on macOS (`NSProgressIndicatorStyleSpinning`), iOS/visionOS (`UIActivityIndicatorView`), and SwiftUI (`ProgressView()`) when `indeterminate: true` and the layout box is square or tall (`width <= height * 1.5 && height >= 16`). Linear hosts (Web, Skia, Android, Compose, GTK4, Qt, Windows, Flutter) render linear indeterminate tracks.
 </Callout>
+
+<LangOnly lang="rust">
 
 ## Headless Testing
 
@@ -317,6 +393,8 @@ fn main() {
 
 For snapshot and SSR tests in host adapters, use the deterministic clock constructors: `ProgressWebSystem::with_fixed_now(epoch_s)`, `ProgressSkiaSystem::with_fixed_now(epoch_s)`, `NvProgressAndroidComponent.withFixedNow(epochSeconds)`, and `NvProgressFlutterOverlay.fixedNow(epochSeconds)`.
 
+</LangOnly>
+
 ## Troubleshooting
 
 - **`ProgressTickHook::new()` does not compile on `wasm32`**: `new()` and `Default` are gated with `#[cfg(not(target_arch = "wasm32"))]`. Construct with `ProgressTickHook::with_wall_clock` or `ProgressTickHook::with_epoch_offset_ms` on `wasm32`.
@@ -324,79 +402,3 @@ For snapshot and SSR tests in host adapters, use the deterministic clock constru
 - **`counts_down: true` produces `0.0` instead of `1.0`**: When `total <= 0.0` or either `value`/`total` is `NaN`/infinite, `Progress::compute_fraction` returns `Some(0.0)` as a safety guard even when `counts_down` is `true`. Ensure `total > 0.0` and both values are finite.
 - **Native progress bar disappears when children are added**: Every host adapter and `ProgressMeasureHook` intentionally defers to visual children so you can build custom progress indicators. Mark non-visual helper children `Display::None` if you want to keep the native control.
 - **`ProgressMeasureHook` is not found**: Enable the optional `layout` feature on `nativeview-progress` (`features = ["layout"]`).
-
-## Using from Other Languages
-
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-progress` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.progress` (via the standard host packs or individual leaves) or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
-</Callout>
-
-<LangTabs>
-
-```rust title="Rust (view! component)"
-use nativeview_ui::prelude::*;
-
-pub fn UploadBar(percent: LocalSignal<f32>) -> impl View {
-    view! {
-        NativeProgress(
-            value: move || percent.get(),
-            total: 100.0,
-            accessibility_label: "Upload progress",
-        )
-    }
-}
-```
-
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewProgressSwiftUI and call registry.register(NvProgressOverlayComponent()).
-// NativeViewProgressApple also exports NvProgressView and NvProgressModel.
-
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-progress-compose / nativeview-progress-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.progress.compose.NvProgressComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.progress.NvProgressAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_progress_flutter/nativeview_progress_flutter.dart
-// provides NvProgressTablePainter() and NvProgressFlutterOverlay().
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-  overlays: standardFlutterOverlays(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/progress/gtk/component.hpp>      // nv::progress_gtk::make_progress_component()
-// #include <nv/progress/qt/component.hpp>    // nv::progress_qt::make_progress_component()
-// #include <nv/progress/windows/component.hpp> // nv::progress_windows::make_progress_component()
-
-void register_progress(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::progress_gtk::make_progress_component());
-}
-```
-
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-progress` has no standalone TS wrapper package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
-// Web renders `<progress>` via `nativeview-progress-web`.
-export {};
-```
-
-</LangTabs>

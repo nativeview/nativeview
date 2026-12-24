@@ -444,7 +444,8 @@ fn sanitizer_https_image_src_and_font_family_fast_path_is_zero_alloc() {
     let mut tx = store.tx();
     let root = tx.create();
     tx.edit::<TestImgTable>(root).src(Some(&TestImgUrl("https://cdn.example.com/hero.png")));
-    tx.edit::<Typography>(root).font_family("Inter, -apple-system, sans-serif");
+    tx.edit::<Typography>(root)
+        .font_family(Some(&nativeview_store::TextRes::from("Inter, -apple-system, sans-serif")));
     tx.commit_into(&mut changes);
 
     let mut enc = WireEncoder::default();

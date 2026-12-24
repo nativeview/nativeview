@@ -6,6 +6,8 @@ order: 6
 
 # Testing
 
+<LangOnly lang="rust">
+
 `MemoryNotifications` implements the same `NotificationsBackend` and `NotificationsAsyncBackend` traits as the OS hosts, validates requests with the same rules, and keeps everything in memory. Use it in unit tests, UI tests, and CI, where no notification permission prompt can be answered.
 
 ## Set Up
@@ -103,6 +105,22 @@ fn tapping_a_message_opens_the_chat() {
 ```
 
 `app_root()` is the `RouterProvider` from [Deep Links](/modules/notifications/deep-links). Read the current route inside the render closure (or with `use_route()`) to assert where the tap navigated.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Headless SDK Testing
+
+Every language SDK lets you run notification flows without OS permission prompts by registering an in-memory provider or mock transport before constructing `NotificationsClient`:
+
+- **Swift**: conform a test double to `NotificationsProvider` and register it with `NvServiceRegistry.shared.registerProvider(provider, for: NotificationsDirectConstants.serviceId)`, or pass a custom `NvServiceTransport` to `NotificationsClient(transport:)`.
+- **Kotlin / Android**: pass an `NvTransport` test double to `NotificationsClient(transport)`, or run Robolectric unit tests against `AndroidNotificationsHost`.
+- **Dart / Flutter**: call `InMemoryNotificationsAdapter().registerDefault()` before `NotificationsClient()`, or use `MemoryNotificationsHost` / `InMemoryNotificationsChannel` in Flutter widget tests.
+- **C++20**: register a `std::shared_ptr<NotificationsProvider>` with `NotificationsClient::register_provider(provider)`, or construct `NotificationsClient(transport)` with a mock `NvServiceTransport`.
+- **TypeScript**: register a `NotificationsProvider` or mock `NvServiceTransport` via `NvServiceRegistry.setDefaultTransport(transport)` before constructing `new NotificationsClient()`.
+
+</LangOnly>
 
 ## Platform Test Doubles
 

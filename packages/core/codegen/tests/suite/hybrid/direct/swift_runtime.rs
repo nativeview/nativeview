@@ -32,10 +32,10 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use direct_services::{
-    ClipboardBackend, ColorScheme, DialogError, DirectClipboardClient, DirectCounterHybrid,
-    DirectFileDialogClient, DirectMathHybrid, DirectSystemThemeClient, FileDialogAsyncBackend,
+    ColorScheme, DialogError, DirectClipboardClient, DirectCounterHybrid,
+    DirectFileDialogClient, DirectMathHybrid, DirectSystemThemeClient,
     FileFilter, FilePickerOptions, MotionPreference, NvModClipboardHostOps,
-    NvModFileDialogHostOps, NvModSystemThemeHostOps, PickedFile, SystemThemeBackend,
+    NvModFileDialogHostOps, NvModSystemThemeHostOps, PickedFile,
     ThemeSnapshot, decode_clipboard_on_changed, decode_system_theme_on_theme_changed,
 };
 use nativeview_abi::{
@@ -349,6 +349,11 @@ let math = try DirectMathDirectClient()
 check(try math.add(a: 17, b: 25) == 42, "add")
 check(try math.formatLabel(prefix: "sw", value: -3) == "sw:-3", "formatLabel")
 check(try math.xorBytes(data: [0x10, 0xFF], key: 0xAA) == [0xBA, 0x55], "xorBytes")
+// A string argument is its UTF-8 bytes: empty, emoji, embedded NUL, Substring, and a large string.
+for s in ["", "account:alice", "é世🚀", "a\0b", String(repeating: "é世🚀", count: 20_000)] {
+    check(try math.xorBytes(data: s, key: 0) == Array(s.utf8), "xorBytes(String)")
+    check(try math.xorBytes(data: s.dropFirst(), key: 0) == Array(s.dropFirst().utf8), "xorBytes(Substring)")
+}
 check(try math.checkedDiv(a: 84, b: 2) == 42, "checkedDiv")
 var caughtZero = false
 do { _ = try math.checkedDiv(a: 1, b: 0) } catch let e as DirectError {

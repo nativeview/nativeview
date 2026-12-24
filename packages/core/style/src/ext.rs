@@ -7,7 +7,7 @@
 use std::any::{Any, TypeId};
 use std::sync::Arc;
 
-use nativeview_store::{NodeId, Transaction};
+use nativeview_store::{NodeId, RowPatch, TempResources, Transaction};
 
 use crate::mask::overrides::color_channels_from_style_mask;
 use crate::TypedStyle;
@@ -83,6 +83,17 @@ pub trait StyleExtension: Any + core::fmt::Debug + Send + Sync {
     /// [`TypedStyle`]. Channels present in `override_color_channels` (`STYLE_COLOR_*`) must stay
     /// intact on the node.
     fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId, override_color_channels: u8);
+
+    /// Lowers this extension into table-generic [`RowPatch`] operations for a conditional
+    /// `StyleRules` patch (`base` is the matching concrete extension on the base [`TypedStyle`],
+    /// if any). Defaults to a no-op for extensions that only live on base rows.
+    fn lower_into_patch(
+        &self,
+        _base: Option<&dyn StyleExtension>,
+        _patch: &mut RowPatch,
+        _scope: &mut TempResources<'_>,
+    ) {
+    }
 }
 
 /// Thin cloneable, comparable wrapper around `Arc<dyn StyleExtension>`.
@@ -211,6 +222,64 @@ impl StyleExtensions {
     }
 
     #[inline]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "generic style extension lookup shared by TypedStyle and PendingStylePatch"
+    )]
+    pub(crate) fn get<T: StyleExtension>(&self) -> Option<&T> {
+        self.find_by_type_id(TypeId::of::<T>())?
+            .0
+            .as_any()
+            .downcast_ref::<T>()
+    }
+
+    pub(crate) fn get_or_default<T: StyleExtension + Default>(&mut self) -> &mut T {
+        let tid = TypeId::of::<T>();
+        match &*self {
+            Self::Empty => {
+                *self = Self::One(StyleExtensionBox(Arc::new(T::default())));
+            }
+            Self::One(existing) if existing.ext_type_id() != tid => {
+                let prev = match core::mem::take(self) {
+                    Self::One(b) => b,
+                    _ => unreachable!(),
+                };
+                let next = StyleExtensionBox(Arc::new(T::default()));
+                let pair = if prev.ext_type_id() < tid {
+                    vec![prev, next]
+                } else {
+                    vec![next, prev]
+                };
+                *self = Self::Many(Arc::new(pair));
+            }
+            Self::One(_) | Self::Many(_) => {}
+        }
+        match self {
+            Self::One(b) => b
+                .make_mut()
+                .as_any_mut()
+                .downcast_mut::<T>()
+                .unwrap_or_else(|| unreachable!()),
+            Self::Many(arc_v) => {
+                let v = Arc::make_mut(arc_v);
+                let pos = match v.binary_search_by_key(&tid, StyleExtensionBox::ext_type_id) {
+                    Ok(i) => i,
+                    Err(i) => {
+                        v.insert(i, StyleExtensionBox(Arc::new(T::default())));
+                        i
+                    }
+                };
+                v[pos]
+                    .make_mut()
+                    .as_any_mut()
+                    .downcast_mut::<T>()
+                    .unwrap_or_else(|| unreachable!())
+            }
+            Self::Empty => unreachable!(),
+        }
+    }
+
+    #[inline]
     fn from_vec(mut v: Vec<StyleExtensionBox>) -> Self {
         match v.len() {
             0 => Self::Empty,
@@ -255,65 +324,15 @@ impl TypedStyle {
 
     /// Borrows the attached [`StyleExtension`] of concrete type `T`, if present.
     #[inline]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "generic TypedStyle extension accessor: runs only when a style carries an opt-in module extension"
-    )]
     pub fn extension<T: StyleExtension>(&self) -> Option<&T> {
-        self.extension
-            .find_by_type_id(TypeId::of::<T>())?
-            .0
-            .as_any()
-            .downcast_ref::<T>()
+        self.extension.get::<T>()
     }
 
     /// Mutably borrows (or default-inserts) the attached [`StyleExtension`] of concrete type `T`
     /// without disturbing other attached extension types.
+    #[inline]
     pub fn extension_mut<T: StyleExtension + Default>(&mut self) -> &mut T {
-        let tid = TypeId::of::<T>();
-        let extension = &mut self.extension;
-        match &*extension {
-            StyleExtensions::Empty => {
-                *extension = StyleExtensions::One(StyleExtensionBox(Arc::new(T::default())));
-            }
-            StyleExtensions::One(existing) if existing.ext_type_id() != tid => {
-                let prev = match core::mem::take(extension) {
-                    StyleExtensions::One(b) => b,
-                    _ => unreachable!(),
-                };
-                let next = StyleExtensionBox(Arc::new(T::default()));
-                let pair = if prev.ext_type_id() < tid {
-                    vec![prev, next]
-                } else {
-                    vec![next, prev]
-                };
-                *extension = StyleExtensions::Many(Arc::new(pair));
-            }
-            StyleExtensions::One(_) | StyleExtensions::Many(_) => {}
-        }
-        match extension {
-            StyleExtensions::One(b) => b
-                .make_mut()
-                .as_any_mut()
-                .downcast_mut::<T>()
-                .unwrap_or_else(|| unreachable!()),
-            StyleExtensions::Many(arc_v) => {
-                let v = Arc::make_mut(arc_v);
-                let pos = match v.binary_search_by_key(&tid, StyleExtensionBox::ext_type_id) {
-                    Ok(i) => i,
-                    Err(i) => {
-                        v.insert(i, StyleExtensionBox(Arc::new(T::default())));
-                        i
-                    }
-                };
-                v[pos]
-                    .make_mut()
-                    .as_any_mut()
-                    .downcast_mut::<T>()
-                    .unwrap_or_else(|| unreachable!())
-            }
-            StyleExtensions::Empty => unreachable!(),
-        }
+        self.extension.get_or_default::<T>()
     }
 
     /// Removes the attached [`StyleExtension`] of concrete type `T`, returning `true` if present.
@@ -374,56 +393,62 @@ impl TypedStyle {
         }
     }
 
-    pub(crate) fn merge_extension(&mut self, other: &TypedStyle, other_sm: u16) {
-        let self_empty = self.extension.is_empty();
-        let other_empty = other.extension.is_empty();
+    pub(crate) fn merge_extension(&mut self, other: &TypedStyle, other_sm: u32) {
+        self.extension
+            .merge_from(&other.extension, color_channels_from_style_mask(other_sm));
+    }
+}
+
+impl StyleExtensions {
+    /// Merges `other` onto `self` with `channels` (`STYLE_COLOR_*`) marking core color channels
+    /// overwritten by the incoming style/patch.
+    pub(crate) fn merge_from(&mut self, other: &Self, channels: u8) {
+        let self_empty = self.is_empty();
+        let other_empty = other.is_empty();
         if self_empty && other_empty {
             return;
         }
-        let channels = color_channels_from_style_mask(other_sm);
         if self_empty {
-            self.extension = other.extension.clone();
+            *self = other.clone();
             return;
         }
-        let self_ext = &mut self.extension;
         if other_empty {
             if channels == 0 {
                 return;
             }
-            match self_ext {
-                StyleExtensions::Empty => {}
-                StyleExtensions::One(dst) => {
+            match self {
+                Self::Empty => {}
+                Self::One(dst) => {
                     if !dst.make_mut().merge_from(None, channels) {
-                        *self_ext = StyleExtensions::Empty;
+                        *self = Self::Empty;
                     }
                 }
-                StyleExtensions::Many(arc_v) => {
+                Self::Many(arc_v) => {
                     let v = Arc::make_mut(arc_v);
                     v.retain_mut(|dst| dst.make_mut().merge_from(None, channels));
-                    self_ext.normalize_many();
+                    self.normalize_many();
                 }
             }
             return;
         }
-        let other_ext = &other.extension;
         // Single-slot same-type fast path: zero Vec allocation.
-        if let (StyleExtensions::One(dst), StyleExtensions::One(src)) = (&mut *self_ext, other_ext)
+        if let (Self::One(dst), Self::One(src)) = (&mut *self, other)
             && dst.ext_type_id() == src.ext_type_id()
         {
             if !dst.make_mut().merge_from(Some(src.0.as_ref()), channels) {
-                *self_ext = StyleExtensions::Empty;
+                *self = Self::Empty;
             }
             return;
         }
         // Multi-extension merge: preserve distinct extension types and merge matching TypeIds.
-        let mut merged = match core::mem::take(self_ext) {
-            StyleExtensions::Empty => Vec::new(),
-            StyleExtensions::One(b) => {
-                let mut v = Vec::with_capacity(1 + other_ext.len());
+        let mut merged = match core::mem::take(self) {
+            Self::Empty => Vec::new(),
+            Self::One(b) => {
+                let mut v = Vec::with_capacity(1 + other.len());
                 v.push(b);
                 v
             }
-            StyleExtensions::Many(arc_v) => match Arc::try_unwrap(arc_v) {
+            Self::Many(arc_v) => match Arc::try_unwrap(arc_v) {
                 Ok(v) => v,
                 Err(arc) => (*arc).clone(),
             },
@@ -433,7 +458,7 @@ impl TypedStyle {
         let mut pruned_overflow = Vec::new();
         merged.retain_mut(|dst| {
             let tid = dst.ext_type_id();
-            let other_match = other_ext.find_by_type_id(tid).map(|b| b.0.as_ref());
+            let other_match = other.find_by_type_id(tid).map(|b| b.0.as_ref());
             if other_match.is_none() && channels == 0 {
                 return true;
             }
@@ -448,7 +473,7 @@ impl TypedStyle {
             }
             keep
         });
-        for src in other_ext.as_slice() {
+        for src in other.as_slice() {
             let tid = src.ext_type_id();
             let was_pruned = pruned_inline[..pruned_len].contains(&Some(tid))
                 || pruned_overflow.contains(&tid);
@@ -456,6 +481,6 @@ impl TypedStyle {
                 merged.push(src.clone());
             }
         }
-        *self_ext = StyleExtensions::from_vec(merged);
+        *self = Self::from_vec(merged);
     }
 }

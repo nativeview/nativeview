@@ -113,25 +113,24 @@ public final class StorageShowcaseController: ObservableObject {
 
     public func reload(label: String = "Reloaded") {
         do {
-            let prefixBytes = Array(prefixFilter.utf8)
             let scanned = try activeStore.scanPrefix(
                 namespace: namespace,
-                prefix: prefixBytes,
+                prefix: prefixFilter,
                 limit: Self.defaultScanLimit
             )
 
             // Read preset keys directly via O(1) get() so >256 entries never hide them.
             let themeRaw = try activeStore.get(
                 namespace: namespace,
-                key: Array(ShowcasePresets.keyThemePref.utf8)
+                key: ShowcasePresets.keyThemePref
             )
             let draftRaw = try activeStore.get(
                 namespace: namespace,
-                key: Array(ShowcasePresets.keyDraftNote.utf8)
+                key: ShowcasePresets.keyDraftNote
             )
             let counterBytes = try activeStore.get(
                 namespace: namespace,
-                key: Array(ShowcasePresets.keyCounterBytes.utf8)
+                key: ShowcasePresets.keyCounterBytes
             )
             themePref = themeRaw.map { String(decoding: $0, as: UTF8.self) }
             draftNote = draftRaw.map { String(decoding: $0, as: UTF8.self) }
@@ -167,18 +166,18 @@ public final class StorageShowcaseController: ObservableObject {
 
     public func saveThemePref() {
         let next = ShowcasePresets.nextCycleValue(current: themePref, cycle: ShowcasePresets.themePrefCycle)
-        putRaw(key: Array(ShowcasePresets.keyThemePref.utf8), value: Array(next.utf8), label: "Saved theme_pref")
+        putRaw(key: ShowcasePresets.keyThemePref, value: next, label: "Saved theme_pref")
     }
 
     public func saveDraftNote() {
         let next = ShowcasePresets.nextCycleValue(current: draftNote, cycle: ShowcasePresets.draftNoteCycle)
-        putRaw(key: Array(ShowcasePresets.keyDraftNote.utf8), value: Array(next.utf8), label: "Saved draft_note")
+        putRaw(key: ShowcasePresets.keyDraftNote, value: next, label: "Saved draft_note")
     }
 
     public func incrementCounter() {
         let next = counterValue &+ 1
         let bytes = ShowcasePresets.encodeCounterBytes(next)
-        putRaw(key: Array(ShowcasePresets.keyCounterBytes.utf8), value: bytes, label: "Incremented counter_bytes")
+        putRaw(key: ShowcasePresets.keyCounterBytes, value: bytes, label: "Incremented counter_bytes")
     }
 
     public func batchSeed() {
@@ -197,18 +196,18 @@ public final class StorageShowcaseController: ObservableObject {
     }
 
     public func putUtf8() {
-        putRaw(key: Array(keyText.utf8), value: Array(valueText.utf8), label: "Put '\(keyText)'")
+        putRaw(key: keyText, value: valueText, label: "Put '\(keyText)'")
     }
 
     public func putBinarySample() {
-        putRaw(key: Array(keyText.utf8), value: ShowcasePresets.binarySample, label: "Put Binary '\(keyText)'")
+        putRaw(key: keyText, value: ShowcasePresets.binarySample, label: "Put Binary '\(keyText)'")
     }
 
-    public func putRaw(key: [UInt8], value: [UInt8], label: String) {
+    public func putRaw(key: some WireBytes, value: some WireBytes, label: String) {
         do {
             try activeStore.put(namespace: namespace, key: key, value: value)
-            lastReadBytes = value
-            lastReadKey = String(decoding: key, as: UTF8.self)
+            lastReadBytes = value.copyWireBytes()
+            lastReadKey = String(decoding: key.copyWireBytes(), as: UTF8.self)
             reload(label: label)
         } catch {
             recordError(op: label, error: error)
@@ -217,14 +216,14 @@ public final class StorageShowcaseController: ObservableObject {
 
     @discardableResult
     public func getValue() -> [UInt8]? {
-        getRaw(key: Array(keyText.utf8))
+        getRaw(key: keyText)
     }
 
     @discardableResult
-    public func getRaw(key: [UInt8]) -> [UInt8]? {
+    public func getRaw(key: some WireBytes) -> [UInt8]? {
         do {
             let value = try activeStore.get(namespace: namespace, key: key)
-            let keyStr = String(decoding: key, as: UTF8.self)
+            let keyStr = String(decoding: key.copyWireBytes(), as: UTF8.self)
             lastReadBytes = value
             lastReadKey = value == nil ? nil : keyStr
             clearError()
@@ -245,18 +244,18 @@ public final class StorageShowcaseController: ObservableObject {
 
     @discardableResult
     public func deleteKey() -> Bool {
-        deleteRaw(key: Array(keyText.utf8))
+        deleteRaw(key: keyText)
     }
 
     @discardableResult
-    public func deleteRaw(key: [UInt8]) -> Bool {
+    public func deleteRaw(key: some WireBytes) -> Bool {
         do {
             let removed = try activeStore.delete(namespace: namespace, key: key)
             if removed {
                 lastReadBytes = nil
                 lastReadKey = nil
             }
-            let keyLabel = String(decoding: key, as: UTF8.self)
+            let keyLabel = String(decoding: key.copyWireBytes(), as: UTF8.self)
             reload(label: removed ? "Deleted '\(keyLabel)'" : "Delete Absent '\(keyLabel)'")
             return removed
         } catch {

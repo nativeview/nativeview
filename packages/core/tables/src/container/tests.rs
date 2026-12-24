@@ -64,14 +64,14 @@ fn container_rules_validation_rejects_corrupt_and_empty_queries() {
 
     // Producer rejects invalid queries without allocating/mutating `out`.
     let mut empty_buf = Vec::new();
-    let bad_rules = ContainerRules::new(vec![ContainerRule::new(
+    let bad_rules = crate::rules::StyleRules::new(vec![crate::rules::StyleRule::container(
         ContainerQuery::EMPTY,
         RowPatch::new().opacity(0.5),
     )]);
     assert!(!bad_rules.write_words(&mut empty_buf));
     assert_eq!(empty_buf.capacity(), 0);
 
-    let inverted = ContainerRules::new(vec![ContainerRule::new(
+    let inverted = crate::rules::StyleRules::new(vec![crate::rules::StyleRule::container(
         ContainerQuery::width_range(600, 300),
         RowPatch::new().opacity(0.5),
     )]);
@@ -79,36 +79,43 @@ fn container_rules_validation_rejects_corrupt_and_empty_queries() {
     assert_eq!(empty_buf.capacity(), 0);
 
     // Wire validation rejects empty slice, huge count, unknown flags, non-zero pad, empty query, inverted range.
-    assert!(!ContainerRules::validate(&[]));
-    assert!(!ContainerRules::validate(&[0x7FFF_FFFF]));
+    assert!(!crate::rules::StyleRules::validate(&[]));
+    assert!(!crate::rules::StyleRules::validate(&[0x7FFF_FFFF, 0]));
     let mut patch_words = Vec::new();
     assert!(RowPatch::new().opacity(0.5).write_words(&mut patch_words));
+    let summary = (crate::rules::RuleSummaryMask::HAS_CONTAINER
+        | crate::rules::RuleSummaryMask::AFFECTS_VISUAL)
+        .bits();
     let make_raw = |w0: u32, w1: u32, w2: u32| -> Vec<u32> {
-        let mut v = vec![1, w0, w1, w2, patch_words.len() as u32];
+        let mut v = vec![1, summary, 1 << 1, w0, w1, w2, patch_words.len() as u32];
         v.extend_from_slice(&patch_words);
         v
     };
-    assert!(!ContainerRules::validate(&make_raw(0, 0, 0))); // empty query
-    assert!(!ContainerRules::validate(&make_raw(0, 0, 1 << 4))); // HAS_NAME with empty query + no name words
-    assert!(!ContainerRules::validate(&make_raw(400, 0, u32::from(CONTAINER_FLAG_HAS_MIN_WIDTH) | (1 << 5)))); // unknown flag bit
-    assert!(!ContainerRules::validate(&make_raw(
+    assert!(!crate::rules::StyleRules::validate(&make_raw(0, 0, 0))); // empty query
+    assert!(!crate::rules::StyleRules::validate(&make_raw(0, 0, 1 << 4))); // HAS_NAME with empty query + no name words
+    assert!(!crate::rules::StyleRules::validate(&make_raw(
         400,
         0,
-        u32::from(CONTAINER_FLAG_HAS_MIN_WIDTH) | (1 << 8),
+        u32::from(CONTAINER_FLAG_HAS_MIN_WIDTH) | (1 << 5)
+    ))); // anchored_fallback flag with 0 discriminant
+    assert!(!crate::rules::StyleRules::validate(&make_raw(
+        400,
+        0,
+        u32::from(CONTAINER_FLAG_HAS_MIN_WIDTH) | (1 << 16),
     ))); // non-zero _pad
-    assert!(!ContainerRules::validate(&make_raw(
+    assert!(!crate::rules::StyleRules::validate(&make_raw(
         500 | (400 << 16),
         0,
         u32::from(CONTAINER_FLAG_HAS_MIN_WIDTH | CONTAINER_FLAG_HAS_MAX_WIDTH),
     ))); // min_w > max_w
-    assert!(!ContainerRules::validate(&make_raw(
+    assert!(!crate::rules::StyleRules::validate(&make_raw(
         0,
         500 | (400 << 16),
         u32::from(CONTAINER_FLAG_HAS_MIN_HEIGHT | CONTAINER_FLAG_HAS_MAX_HEIGHT),
     ))); // min_h > max_h
 
     // `@container` may not switch a node into `display: contents` (producer and wire).
-    let contents = ContainerRules::new(vec![ContainerRule::new(
+    let contents = crate::rules::StyleRules::new(vec![crate::rules::StyleRule::container(
         ContainerQuery::min_width(1),
         RowPatch::new().display(Display::Contents),
     )]);
@@ -117,34 +124,49 @@ fn container_rules_validation_rejects_corrupt_and_empty_queries() {
     assert!(cbuf.is_empty());
     let mut contents_patch = Vec::new();
     assert!(RowPatch::new().display(Display::Contents).write_words(&mut contents_patch));
-    let mut raw = vec![1, 1, 0, u32::from(CONTAINER_FLAG_HAS_MIN_WIDTH), contents_patch.len() as u32];
+    let raw_summary = (crate::rules::RuleSummaryMask::HAS_CONTAINER
+        | crate::rules::RuleSummaryMask::AFFECTS_LAYOUT
+        | crate::rules::RuleSummaryMask::AFFECTS_BOX)
+        .bits();
+    let mut raw = vec![
+        1,
+        raw_summary,
+        1 << 1,
+        1,
+        0,
+        u32::from(CONTAINER_FLAG_HAS_MIN_WIDTH),
+        contents_patch.len() as u32,
+    ];
     raw.extend_from_slice(&contents_patch);
-    assert!(!ContainerRules::validate(&raw));
+    assert!(!crate::rules::StyleRules::validate(&raw));
     let mut grid = Vec::new();
-    assert!(ContainerRules::new(vec![ContainerRule::new(
+    assert!(crate::rules::StyleRules::new(vec![crate::rules::StyleRule::container(
         ContainerQuery::min_width(1),
         RowPatch::new().display(Display::Grid),
     )])
     .write_words(&mut grid));
-    assert!(ContainerRules::validate(&grid));
+    assert!(crate::rules::StyleRules::validate(&grid));
 
     // Valid roundtrip + child resource visitation.
     let child_id = ResourceId::new(77, 1);
-    let valid = ContainerRules::new(vec![ContainerRule::new(
+    let valid = crate::rules::StyleRules::new(vec![crate::rules::StyleRule::container(
         ContainerQuery::min_width(400).and_max_height(800),
         RowPatch::new().opacity(0.75).grid_cols_id(child_id),
     )]);
     let mut buf = Vec::new();
     assert!(valid.write_words(&mut buf));
-    assert!(ContainerRules::validate(&buf));
-    let vw = ValidatedWords::<ContainerRules>::try_new(&buf).unwrap();
-    let view = ContainerRules::view(vw);
+    assert!(crate::rules::StyleRules::validate(&buf));
+    let vw = ValidatedWords::<crate::rules::StyleRules>::try_new(&buf).unwrap();
+    let view = crate::rules::StyleRules::view(vw);
     assert_eq!(view.len(), 1);
-    let (q, pv) = view.iter().next().unwrap();
-    assert_eq!(q, ContainerQuery::min_width(400).and_max_height(800));
-    assert_eq!(pv.get_prop(Visual::OPACITY), Some(0.75));
+    let rv = view.iter().next().unwrap();
+    assert_eq!(
+        rv.predicate.containers[0].unwrap().query,
+        ContainerQuery::min_width(400).and_max_height(800)
+    );
+    assert_eq!(rv.patch.get_prop(Visual::OPACITY), Some(0.75));
     let mut visited = Vec::new();
-    ContainerRules::child_resources(&buf, &mut |id| visited.push(id));
+    crate::rules::StyleRules::child_resources(&buf, &mut |id| visited.push(id));
     assert_eq!(visited, vec![child_id]);
 }
 
@@ -187,7 +209,7 @@ fn container_name_validation_and_named_rule_wire_roundtrip() {
 
     // Producer rejects invalid names without mutating `out`.
     let mut bad_buf = Vec::new();
-    let bad = ContainerRules::new(vec![ContainerRule::named(
+    let bad = crate::rules::StyleRules::new(vec![crate::rules::StyleRule::named_container(
         "foo;color:red",
         ContainerQuery::min_width(400),
         RowPatch::new().opacity(0.5),
@@ -197,48 +219,52 @@ fn container_name_validation_and_named_rule_wire_roundtrip() {
 
     // Mixed named + unnamed roundtrip through flat words.
     let child_id = ResourceId::new(88, 2);
-    let rules = ContainerRules::new(vec![
-        ContainerRule::named(
+    let rules = crate::rules::StyleRules::new(vec![
+        crate::rules::StyleRule::named_container(
             "sidebar",
             ContainerQuery::min_width(480),
             RowPatch::new().opacity(0.6).grid_cols_id(child_id),
         ),
-        ContainerRule::new(ContainerQuery::max_width(300), RowPatch::new().opacity(0.4)),
+        crate::rules::StyleRule::container(
+            ContainerQuery::max_width(300),
+            RowPatch::new().opacity(0.4),
+        ),
     ]);
     let mut buf = Vec::new();
     assert!(rules.write_words(&mut buf));
-    assert!(ContainerRules::validate(&buf));
-    let vw = ValidatedWords::<ContainerRules>::try_new(&buf).unwrap();
-    let view = ContainerRules::view(vw);
+    assert!(crate::rules::StyleRules::validate(&buf));
+    let vw = ValidatedWords::<crate::rules::StyleRules>::try_new(&buf).unwrap();
+    let view = crate::rules::StyleRules::view(vw);
     assert_eq!(view.len(), 2);
-    let items: Vec<_> = view.iter_named().collect();
+    let items: Vec<_> = view.iter().collect();
     assert_eq!(items.len(), 2);
-    assert_eq!(items[0].name.as_ref().map(ContainerNameBuf::as_str), Some("sidebar"));
-    assert_eq!(items[0].name_key, container_name_key("sidebar"));
-    assert!(items[0].query.has_name());
+    let c0 = items[0].predicate.containers[0].unwrap();
+    let c1 = items[1].predicate.containers[0].unwrap();
+    assert_eq!(c0.name, Some("sidebar"));
+    assert_eq!(c0.name_key, container_name_key("sidebar"));
+    assert!(c0.query.has_name());
     assert_eq!(items[0].patch.get_prop(Visual::OPACITY), Some(0.6));
-    assert_eq!(items[1].name, None);
-    assert_eq!(items[1].name_key, Key64(0));
-    assert!(!items[1].query.has_name());
+    assert_eq!(c1.name, None);
+    assert_eq!(c1.name_key, Key64(0));
+    assert!(!c1.query.has_name());
     assert_eq!(items[1].patch.get_prop(Visual::OPACITY), Some(0.4));
 
     let mut visited = Vec::new();
-    ContainerRules::child_resources(&buf, &mut |id| visited.push(id));
+    crate::rules::StyleRules::child_resources(&buf, &mut |id| visited.push(id));
     assert_eq!(visited, vec![child_id]);
 
-    // Corrupting hash, pad byte, or name byte fails wire validation.
+    // Corrupting hash, pad byte, or truncating fails wire validation.
     let mut bad_hash = buf.clone();
-    bad_hash[4] ^= 1;
-    assert!(!ContainerRules::validate(&bad_hash));
+    bad_hash[6] ^= 1;
+    assert!(!crate::rules::StyleRules::validate(&bad_hash));
 
     let mut bad_pad = buf.clone();
-    // "sidebar" is 7 bytes -> 2 words at indices 7, 8; top byte of word 8 is a pad byte.
-    bad_pad[8] |= 0xFF00_0000;
-    assert!(!ContainerRules::validate(&bad_pad));
+    // [count, summary, hdr, w0, w1, w2, key_lo, key_hi, len, word0, word1] -> word1 is index 10.
+    bad_pad[10] |= 0xFF00_0000;
+    assert!(!crate::rules::StyleRules::validate(&bad_pad));
 
-    let mut truncated = buf[..6].to_vec();
-    assert!(!ContainerRules::validate(&truncated));
-    truncated.clear();
+    let truncated = buf[..8].to_vec();
+    assert!(!crate::rules::StyleRules::validate(&truncated));
 }
 
 #[test]
@@ -332,34 +358,34 @@ fn anchored_fallback_query_classification_matching_and_wire_roundtrip() {
     stray_payload.anchored_fallback = AnchoredFallbackQuery::FlipBlock as u8;
     assert!(!stray_payload.is_valid());
 
-    // Wire roundtrip through ContainerRules.
-    let rules = ContainerRules::new(vec![
-        ContainerRule::new(
+    // Wire roundtrip through StyleRules.
+    let rules = crate::rules::StyleRules::new(vec![
+        crate::rules::StyleRule::container(
             ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
             RowPatch::new().opacity(0.5),
         ),
-        ContainerRule::new(
+        crate::rules::StyleRule::container(
             ContainerQuery::anchored_side(Side::Top),
             RowPatch::new().opacity(0.75),
         ),
     ]);
     let mut words = Vec::new();
     assert!(rules.write_words(&mut words));
-    assert!(ContainerRules::validate(&words));
-    let vw = ValidatedWords::<ContainerRules>::try_new(&words).unwrap();
-    let decoded: Vec<_> = ContainerRules::view(vw).iter().collect();
+    assert!(crate::rules::StyleRules::validate(&words));
+    let vw = ValidatedWords::<crate::rules::StyleRules>::try_new(&words).unwrap();
+    let decoded: Vec<_> = crate::rules::StyleRules::view(vw).iter().collect();
     assert_eq!(decoded.len(), 2);
     assert_eq!(
-        decoded[0].0.anchored_fallback_opt(),
+        decoded[0].predicate.containers[0].unwrap().query.anchored_fallback_opt(),
         Some(AnchoredFallbackQuery::FlipBlock)
     );
     assert_eq!(
-        decoded[1].0.anchored_fallback_opt(),
+        decoded[1].predicate.containers[0].unwrap().query.anchored_fallback_opt(),
         Some(AnchoredFallbackQuery::SideTop)
     );
 
     // Corrupting anchored_fallback discriminant to out-of-range value fails validate().
     let mut corrupted = words.clone();
-    corrupted[3] = (corrupted[3] & !0x0000_FF00) | (42u32 << 8);
-    assert!(!ContainerRules::validate(&corrupted));
+    corrupted[5] = (corrupted[5] & !0x0000_FF00) | (42u32 << 8);
+    assert!(!crate::rules::StyleRules::validate(&corrupted));
 }

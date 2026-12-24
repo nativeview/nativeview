@@ -1,11 +1,16 @@
 //! Colors, borders, radius, outline, ring, and typography utility parsers.
 
+use crate::classes::borders::{
+    try_parse_border, try_parse_corner_shape, try_parse_divide, try_parse_outline, try_parse_ring,
+    try_parse_rounded,
+};
 use crate::classes::color::{looks_like_arbitrary_color, split_color_alpha, try_parse_color_spec};
 use crate::classes::parse_util::parse_strict_non_neg_f32;
 use crate::classes::utility::{
-    Corner, CornerCurveKind, FontFamilyKind, FontSizeValue, LineHeightValue, RadiusValue,
-    StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind, TrackingValue,
-    TextOverflowValue, UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
+    Axis2D, BorderSide, BorderStyleKind, Corner, CornerCurveKind, FontFamilyKind, FontSizeValue,
+    LineHeightValue, RadiusValue, RoundedSideTarget, StrokeWidth, TextAlignKind,
+    TextDecorationKind, TextDecorationStyleKind, TextOverflowValue, TextTransformKind,
+    TrackingValue, UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
 };
 use nativeview_tables::font_settings::{FontFeature, FontNumeric, FontTag};
 use nativeview_tables::tables::{ListStylePosition, ListStyleType, VerticalAlign};
@@ -70,9 +75,14 @@ pub(crate) fn try_parse_visual(
         return try_parse_text(rest, raw, span);
     }
 
-    // Border (`border-*`: width or color)
+    // Border (`border-*`: style, per-side width/color/style, uniform width, or color)
     if let Some(rest) = raw.strip_prefix("border-") {
         return try_parse_border(rest, span);
+    }
+
+    // Child divider (`divide-{x,y}[-*|-reverse]`, `divide-{solid,dashed,dotted,double,none}`, `divide-<color>`)
+    if let Some(rest) = raw.strip_prefix("divide-") {
+        return try_parse_divide(rest, span);
     }
 
     // Border radius (`rounded-*`, `rounded-{tl,tr,br,bl}-*`)
@@ -149,7 +159,39 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
     let d = match raw {
         // Border & radius defaults
         "border" => UtilityDecl::BorderWidth(StrokeWidth::Px(1.0)),
+        "border-solid" => UtilityDecl::BorderStyle(BorderStyleKind::Solid),
+        "border-dashed" => UtilityDecl::BorderStyle(BorderStyleKind::Dashed),
+        "border-dotted" => UtilityDecl::BorderStyle(BorderStyleKind::Dotted),
+        "border-double" => UtilityDecl::BorderStyle(BorderStyleKind::Double),
+        "border-none" => UtilityDecl::BorderStyle(BorderStyleKind::None),
+        "border-t" => UtilityDecl::SideBorderWidth { side: BorderSide::Top, width: StrokeWidth::Px(1.0) },
+        "border-r" => UtilityDecl::SideBorderWidth { side: BorderSide::Right, width: StrokeWidth::Px(1.0) },
+        "border-b" => UtilityDecl::SideBorderWidth { side: BorderSide::Bottom, width: StrokeWidth::Px(1.0) },
+        "border-l" => UtilityDecl::SideBorderWidth { side: BorderSide::Left, width: StrokeWidth::Px(1.0) },
+        "border-x" => UtilityDecl::SideBorderWidth { side: BorderSide::X, width: StrokeWidth::Px(1.0) },
+        "border-y" => UtilityDecl::SideBorderWidth { side: BorderSide::Y, width: StrokeWidth::Px(1.0) },
+        "border-s" => UtilityDecl::SideBorderWidth { side: BorderSide::Start, width: StrokeWidth::Px(1.0) },
+        "border-e" => UtilityDecl::SideBorderWidth { side: BorderSide::End, width: StrokeWidth::Px(1.0) },
+        "divide-x" => UtilityDecl::DivideWidth { axis: Axis2D::X, width: StrokeWidth::Px(1.0) },
+        "divide-y" => UtilityDecl::DivideWidth { axis: Axis2D::Y, width: StrokeWidth::Px(1.0) },
+        "divide-x-reverse" => UtilityDecl::DivideReverse(Axis2D::X),
+        "divide-y-reverse" => UtilityDecl::DivideReverse(Axis2D::Y),
+        "divide-solid" => UtilityDecl::DivideStyle(BorderStyleKind::Solid),
+        "divide-dashed" => UtilityDecl::DivideStyle(BorderStyleKind::Dashed),
+        "divide-dotted" => UtilityDecl::DivideStyle(BorderStyleKind::Dotted),
+        "divide-double" => UtilityDecl::DivideStyle(BorderStyleKind::Double),
+        "divide-none" => UtilityDecl::DivideStyle(BorderStyleKind::None),
         "rounded" => UtilityDecl::BorderRadius(RadiusValue::Md),
+        "rounded-t" => UtilityDecl::SideBorderRadius { target: RoundedSideTarget::Top, value: RadiusValue::Md },
+        "rounded-r" => UtilityDecl::SideBorderRadius { target: RoundedSideTarget::Right, value: RadiusValue::Md },
+        "rounded-b" => UtilityDecl::SideBorderRadius { target: RoundedSideTarget::Bottom, value: RadiusValue::Md },
+        "rounded-l" => UtilityDecl::SideBorderRadius { target: RoundedSideTarget::Left, value: RadiusValue::Md },
+        "rounded-s" => UtilityDecl::SideBorderRadius { target: RoundedSideTarget::Start, value: RadiusValue::Md },
+        "rounded-e" => UtilityDecl::SideBorderRadius { target: RoundedSideTarget::End, value: RadiusValue::Md },
+        "rounded-ss" => UtilityDecl::SideBorderRadius { target: RoundedSideTarget::StartStart, value: RadiusValue::Md },
+        "rounded-se" => UtilityDecl::SideBorderRadius { target: RoundedSideTarget::StartEnd, value: RadiusValue::Md },
+        "rounded-ee" => UtilityDecl::SideBorderRadius { target: RoundedSideTarget::EndEnd, value: RadiusValue::Md },
+        "rounded-es" => UtilityDecl::SideBorderRadius { target: RoundedSideTarget::EndStart, value: RadiusValue::Md },
         "rounded-tl" => UtilityDecl::CornerBorderRadius { corner: Corner::TopLeft, value: RadiusValue::Md },
         "rounded-tr" => UtilityDecl::CornerBorderRadius { corner: Corner::TopRight, value: RadiusValue::Md },
         "rounded-br" => UtilityDecl::CornerBorderRadius { corner: Corner::BottomRight, value: RadiusValue::Md },
@@ -159,10 +201,16 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
         "corner-bevel" => UtilityDecl::CornerCurve(CornerCurveKind::Bevel),
         "corner-scoop" => UtilityDecl::CornerCurve(CornerCurveKind::Scoop),
         "corner-notch" => UtilityDecl::CornerCurve(CornerCurveKind::Notch),
+        "corner-square" => UtilityDecl::CornerCurve(CornerCurveKind::Square),
         // Outline & ring defaults
         "outline" => UtilityDecl::OutlineWidth(StrokeWidth::Px(1.0)),
         "outline-none" => UtilityDecl::OutlineWidth(StrokeWidth::None),
+        "outline-solid" => UtilityDecl::OutlineStyle(BorderStyleKind::Solid),
+        "outline-dashed" => UtilityDecl::OutlineStyle(BorderStyleKind::Dashed),
+        "outline-dotted" => UtilityDecl::OutlineStyle(BorderStyleKind::Dotted),
+        "outline-double" => UtilityDecl::OutlineStyle(BorderStyleKind::Double),
         "ring" => UtilityDecl::RingWidth(StrokeWidth::Px(1.0)),
+        "ring-inset" => UtilityDecl::RingInset,
         // Font weights
         "font-thin" => UtilityDecl::FontWeight(100),
         "font-extralight" => UtilityDecl::FontWeight(200),
@@ -185,6 +233,12 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
         "line-through" => UtilityDecl::TextDecoration(TextDecorationKind::LineThrough),
         "no-underline" => UtilityDecl::TextDecoration(TextDecorationKind::None),
         "overline" => UtilityDecl::TextDecoration(TextDecorationKind::Overline),
+        // Text decoration style
+        "decoration-solid" => UtilityDecl::TextDecorationStyle(TextDecorationStyleKind::Solid),
+        "decoration-double" => UtilityDecl::TextDecorationStyle(TextDecorationStyleKind::Double),
+        "decoration-dotted" => UtilityDecl::TextDecorationStyle(TextDecorationStyleKind::Dotted),
+        "decoration-dashed" => UtilityDecl::TextDecorationStyle(TextDecorationStyleKind::Dashed),
+        "decoration-wavy" => UtilityDecl::TextDecorationStyle(TextDecorationStyleKind::Wavy),
         // Text transform
         "uppercase" => UtilityDecl::TextTransform(TextTransformKind::Uppercase),
         "lowercase" => UtilityDecl::TextTransform(TextTransformKind::Lowercase),
@@ -298,122 +352,7 @@ fn try_parse_text(
     Ok(None)
 }
 
-fn try_parse_border(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
-    if rest == "hairline" {
-        return Ok(Some(UtilityDecl::BorderWidth(StrokeWidth::Hairline)));
-    }
-    if let Some(px) = parse_stroke_width_keyword(rest) {
-        return Ok(Some(UtilityDecl::BorderWidth(StrokeWidth::Px(px))));
-    }
-    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
-        && !looks_like_arbitrary_color(inner)
-        && let Some(len) = try_parse_arbitrary_non_neg_length(inner, rest, span)?
-    {
-        return Ok(Some(UtilityDecl::BorderWidth(StrokeWidth::Length(len))));
-    }
-    if let Some(spec) = try_parse_color_spec(rest, span)? {
-        return Ok(Some(UtilityDecl::BorderColor(spec)));
-    }
-    Ok(None)
-}
-
-fn parse_radius_value(rest: &str, full_prefix: &str, span: ByteSpan) -> Result<Option<RadiusValue>, StyleSyntaxError> {
-    let val = match rest {
-        "none" => RadiusValue::None,
-        "xs" => RadiusValue::Xs,
-        "sm" => RadiusValue::Sm,
-        "md" => RadiusValue::Md,
-        "lg" => RadiusValue::Lg,
-        "xl" => RadiusValue::Xl,
-        "2xl" => RadiusValue::TwoXl,
-        "3xl" => RadiusValue::ThreeXl,
-        "full" => RadiusValue::Full,
-        _ => {
-            if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-                let len = parse_css_length(inner).filter(|l| l.value >= 0.0).ok_or_else(|| {
-                    StyleSyntaxError::new(
-                        span,
-                        format!("invalid border radius `{full_prefix}-[{inner}]`"),
-                    )
-                })?;
-                RadiusValue::Length(len)
-            } else {
-                return Ok(None);
-            }
-        }
-    };
-    Ok(Some(val))
-}
-
-fn strip_corner_prefix(rest: &str) -> Option<(Corner, &'static str, &str)> {
-    const PREFIXES: [(&str, Corner, &str); 4] = [
-        ("tl-", Corner::TopLeft, "rounded-tl"),
-        ("tr-", Corner::TopRight, "rounded-tr"),
-        ("br-", Corner::BottomRight, "rounded-br"),
-        ("bl-", Corner::BottomLeft, "rounded-bl"),
-    ];
-    for (p, corner, label) in PREFIXES {
-        if let Some(tail) = rest.strip_prefix(p) {
-            return Some((corner, label, tail));
-        }
-    }
-    None
-}
-
-fn try_parse_rounded(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
-    if let Some((corner, prefix, val_str)) = strip_corner_prefix(rest) {
-        return Ok(parse_radius_value(val_str, prefix, span)?
-            .map(|value| UtilityDecl::CornerBorderRadius { corner, value }));
-    }
-    Ok(parse_radius_value(rest, "rounded", span)?.map(UtilityDecl::BorderRadius))
-}
-
-fn try_parse_corner_shape(rest: &str) -> Option<UtilityDecl> {
-    let (corner, _, kind_str) = strip_corner_prefix(rest)?;
-    let kind = match kind_str {
-        "round" => CornerCurveKind::Round,
-        "squircle" => CornerCurveKind::Squircle,
-        "bevel" => CornerCurveKind::Bevel,
-        "scoop" => CornerCurveKind::Scoop,
-        "notch" => CornerCurveKind::Notch,
-        _ => return None,
-    };
-    Some(UtilityDecl::CornerShape { corner, kind })
-}
-
-fn try_parse_outline(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
-    if let Some(px) = parse_stroke_width_keyword(rest) {
-        return Ok(Some(UtilityDecl::OutlineWidth(StrokeWidth::Px(px))));
-    }
-    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
-        && !looks_like_arbitrary_color(inner)
-        && let Some(len) = try_parse_arbitrary_non_neg_length(inner, rest, span)?
-    {
-        return Ok(Some(UtilityDecl::OutlineWidth(StrokeWidth::Length(len))));
-    }
-    if let Some(spec) = try_parse_color_spec(rest, span)? {
-        return Ok(Some(UtilityDecl::OutlineColor(spec)));
-    }
-    Ok(None)
-}
-
-fn try_parse_ring(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
-    if let Some(px) = parse_stroke_width_keyword(rest) {
-        return Ok(Some(UtilityDecl::RingWidth(StrokeWidth::Px(px))));
-    }
-    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
-        && !looks_like_arbitrary_color(inner)
-        && let Some(len) = try_parse_arbitrary_non_neg_length(inner, rest, span)?
-    {
-        return Ok(Some(UtilityDecl::RingWidth(StrokeWidth::Length(len))));
-    }
-    if let Some(spec) = try_parse_color_spec(rest, span)? {
-        return Ok(Some(UtilityDecl::RingColor(spec)));
-    }
-    Ok(None)
-}
-
-fn try_parse_arbitrary_non_neg_length(
+pub(crate) fn try_parse_arbitrary_non_neg_length(
     inner: &str,
     context: &str,
     span: ByteSpan,
@@ -446,7 +385,7 @@ fn try_parse_arbitrary_non_neg_length(
     Ok(None)
 }
 
-fn parse_stroke_width_keyword(s: &str) -> Option<f32> {
+pub(crate) fn parse_stroke_width_keyword(s: &str) -> Option<f32> {
     if s.bytes().all(|b| b.is_ascii_digit()) && !s.is_empty() {
         s.parse::<f32>().ok()
     } else {

@@ -1,6 +1,7 @@
 //! Block-level CSS parser for `@theme`, `@theme inline`, `:root`, `.dark`,
 //! `[data-theme="..."]`, `@layer theme`, and nested `@variant <name>` blocks.
 
+use crate::css::property::{parse_compound_selector, parse_property_at_rule};
 use crate::css::scanner::CssScanner;
 use crate::css::value::parse_value;
 use crate::css::{
@@ -98,6 +99,11 @@ fn parse_top_at_rule(
         "variant" => {
             let rule = parse_variant_at_rule(sc, start, 0)?;
             sheet.rules.push(rule);
+            Ok(())
+        }
+        "property" => {
+            let prop = parse_property_at_rule(sc, start)?;
+            sheet.properties.push(prop);
             Ok(())
         }
         "" => Err(sc.err_at(start, start + 1, "expected at-rule name after `@`")),
@@ -288,44 +294,7 @@ fn parse_single_selector(
     sel: &str,
     start: usize,
 ) -> Result<ThemeScope, CssParseError> {
-    if sel == ":root" {
-        return Ok(ThemeScope::Root);
-    }
-    if sel == ".light" || sel == ":root.light" {
-        return Ok(ThemeScope::LightClass);
-    }
-    if sel == ".dark" || sel == ":root.dark" {
-        return Ok(ThemeScope::DarkClass);
-    }
-    let attr = sel.strip_prefix(":root").unwrap_or(sel);
-    if let Some(inner) = attr.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        let inner = inner.trim();
-        if let Some(rhs) = inner.strip_prefix("data-theme") {
-            let rhs = rhs.trim_start();
-            if let Some(val_raw) = rhs.strip_prefix('=') {
-                let val_raw = val_raw.trim();
-                let theme_name = if (val_raw.starts_with('"')
-                    && val_raw.ends_with('"')
-                    && val_raw.len() >= 2)
-                    || (val_raw.starts_with('\'') && val_raw.ends_with('\'') && val_raw.len() >= 2)
-                {
-                    &val_raw[1..val_raw.len() - 1]
-                } else {
-                    val_raw
-                };
-                if !theme_name.is_empty() {
-                    return Ok(ThemeScope::DataTheme(theme_name.to_owned()));
-                }
-            }
-        }
-    }
-    Err(sc.err_at(
-        start,
-        start.saturating_add(sel.len()),
-        format!(
-            "unsupported theme selector `{sel}` (expected `:root`, `.light`, `.dark`, or `[data-theme=\"...\"]`)"
-        ),
-    ))
+    parse_compound_selector(sc, sel, start)
 }
 
 fn parse_rule_body(

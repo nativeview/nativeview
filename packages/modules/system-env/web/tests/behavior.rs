@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use nativeview_abi::SurfaceToken;
-use nativeview_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
 use nativeview_system_env::{parse_locale_tag, DirectSystemEnvClient, ThemeSnapshot};
 use nativeview_system_env_web::{web_system_env_host_ops, WebSystemEnv};
 

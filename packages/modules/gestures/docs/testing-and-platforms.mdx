@@ -21,6 +21,8 @@ order: 3
 
 ## Platform Wiring
 
+<LangOnly lang="rust">
+
 <Tabs>
   <Tab label="Skia / LaidOutScene">
 
@@ -54,9 +56,19 @@ fn setup_web_gestures(backend: &mut nativeview_backend_web::WebBackend) {
   </Tab>
 </Tabs>
 
-## Decoding Raw `NV_TABLE_GESTURE` Events
+</LangOnly>
 
-When consuming events outside `view!` (for example, in a custom `LaidOutScene` loop), decode each `ValidatedEvent` with `GestureEvent::decode`:
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript hosts, create an arena with `GesturesClient` (`createArena` / `create_arena`), register each interactive view or hit-test region via `addTarget` / `add_target`, and forward native pointer and trackpad samples through `onPointer` / `on_pointer` and `onTrackpad` / `on_trackpad`. Inspect `nextDemand` / `next_demand` on every `GestureStepResult` to schedule `tick` only when a long-press or multi-tap deadline is pending, and call `onHostTakeover` / `on_host_takeover` whenever a native scroll view claims a contact.
+
+</LangOnly>
+
+## Decoding Gesture Outcomes
+
+<LangOnly lang="rust">
+
+When consuming raw `NV_TABLE_GESTURE` events outside `view!` (for example, in a custom `LaidOutScene` loop), decode each `ValidatedEvent` with `GestureEvent::decode`:
 
 ```rust
 use nativeview_abi::ValidatedEvent;
@@ -78,6 +90,14 @@ fn handle_event(ev: &ValidatedEvent<'_>) {
 
 `ValidatedEvent::gesture_slot()` returns the recognizer's 0-based leaf index in the order the node's `GestureSpec` listed it.
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Calls to `onPointer` / `on_pointer`, `onTrackpad` / `on_trackpad`, `tick`, and `sendCommand` / `send_command` return a `GestureStepResult` containing strongly typed `GestureOutcome` variants (`Tap`, `LongPress`, `Pan`, `Swipe`, `Pinch`, `Rotate`, `StateChange`), each carrying `target`, 0-based recognizer leaf `slot`, `phase`, coordinates, and gesture-specific metrics alongside `cancelledScroll` / `cancelled_scroll` and `takenOverPointers` / `taken_over_pointers`.
+
+</LangOnly>
+
 ## Pool Limits
 
 Nodes without gestures carry no `nv.gesture` row. Recognition uses fixed-capacity pools with the following limits:
@@ -92,7 +112,11 @@ Nodes without gestures carry no `nv.gesture` row. Recognition uses fixed-capacit
 
 ## Deterministic Headless Testing
 
-You can test gesture flows deterministically without a window or GPU by pairing `ReactiveSurface` with `LaidOutScene` (`TaffyStoreLayout`) and feeding synthetic `RawPointerInput` batches and frame ticks:
+You can test gesture flows deterministically without a window or GPU by feeding synthetic pointer samples and timestamps into the gesture engine:
+
+<LangOnly lang="rust">
+
+Pair `ReactiveSurface` with `LaidOutScene` (`TaffyStoreLayout`) and feed synthetic `RawPointerInput` batches and frame ticks:
 
 ```rust
 use std::cell::Cell;
@@ -170,3 +194,11 @@ fn main() {
 ```
 
 To verify both execution paths in your own integration tests (as `packages/modules/gestures/tests/suite/view/` does), run each scenario twice: once with `install_gestures(&mut scene)` and once without it (calling `scene.tick_gestures(...)` or `surface.tick(now_ms)` when `tick_demand` is non-idle). To guard hot-path dispatch against accidental heap allocations, wrap the `dispatch_events` call with `nativeview_test_support::CountingAlloc`.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Create an isolated arena via `GesturesClient.createArena` / `create_arena`, register targets with `addTarget` / `add_target`, feed synthetic `PointerInput` sequences with explicit `timestampUs` / `timestamp_us` values into `onPointer` / `on_pointer`, advance timers via `tick`, and assert on the returned `GestureStepResult.outcomes`, `stateOf` / `state_of`, `demand`, and `isIdle` / `is_idle`. Call `resetArena` / `reset_arena` between test cases or close the arena handle when finished.
+
+</LangOnly>

@@ -118,6 +118,30 @@ pub fn word_bounds_at(s: &str, byte_index: usize) -> (usize, usize) {
     (idx, next)
 }
 
+fn is_word(segment: &str) -> bool {
+    segment.chars().any(char::is_alphanumeric)
+}
+
+/// The start of the word before `byte_index`, over spaces and punctuation between: where
+/// Option/Ctrl + Backspace deletes to. `0` when no word is left.
+pub fn prev_word_start(s: &str, byte_index: usize) -> usize {
+    let at = clamp_grapheme_boundary(s, byte_index);
+    s[..at]
+        .split_word_bound_indices()
+        .rfind(|(_, segment)| is_word(segment))
+        .map_or(0, |(start, _)| start)
+}
+
+/// The end of the word after `byte_index`, over spaces and punctuation between. The end of `s`
+/// when no word is left.
+pub fn next_word_end(s: &str, byte_index: usize) -> usize {
+    let at = clamp_grapheme_boundary(s, byte_index);
+    s[at..]
+        .split_word_bound_indices()
+        .find(|(_, segment)| is_word(segment))
+        .map_or(s.len(), |(start, segment)| at + start + segment.len())
+}
+
 /// Computes the `(start, end)` UTF-8 byte range of the line/paragraph containing `byte_index`
 /// for triple-click selection. Excludes trailing `\r\n` / `\n` / `\r` line breaks when selecting
 /// within a multi-line string, and selects `(0, s.len())` for single-line text.

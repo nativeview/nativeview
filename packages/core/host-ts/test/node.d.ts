@@ -14,6 +14,11 @@ declare module 'node:test' {
     name: string,
     fn: (t: TestContext) => void | Promise<void>,
   ): Promise<void>;
+  export function test(
+    name: string,
+    options: { skip?: boolean | string; timeout?: number },
+    fn: (t: TestContext) => void | Promise<void>,
+  ): Promise<void>;
   export default test;
 }
 
@@ -25,6 +30,7 @@ declare module 'node:assert/strict' {
     notEqual(actual: unknown, expected: unknown, message?: string): void;
     deepEqual<T>(actual: unknown, expected: T, message?: string): asserts actual is T;
     ok(value: unknown, message?: string): asserts value;
+    match(value: string, pattern: RegExp, message?: string): void;
     throws(
       fn: () => unknown,
       expected?: ((err: unknown) => boolean) | (abstract new (...args: never[]) => Error),
@@ -65,7 +71,9 @@ declare module 'node:http' {
   }
   export interface ServerResponse {
     writeHead(statusCode: number, headers?: Record<string, string>): this;
+    write(chunk: string | Uint8Array, callback?: () => void): boolean;
     end(chunk?: string | Uint8Array): this;
+    destroy(): this;
   }
   export interface AddressInfo {
     readonly address: string;

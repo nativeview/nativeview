@@ -12,7 +12,7 @@ use core::pin::Pin;
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
+    ChildPlace, create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
     spawn_in_scope, throw_ui_error, try_use_context, untrack, ScopeId, SuspendGuard,
     SuspenseContext, Trigger,
 };
@@ -396,6 +396,7 @@ fn mount_oneshot_async(
     target: &mut ChildTarget<'_>,
 ) {
     let parent = target.parent();
+    let palette = target.token_palette();
     let group = target.push_group(cx);
     let parent_scope = current_scope_id();
     let Some(lazy_scope) = create_child_scope(parent_scope) else {
@@ -423,6 +424,7 @@ fn mount_oneshot_async(
         // content in the same reconcile flush where `LazyView` mounts the resolved view.
     });
 
+    let place = ChildPlace::reserve(lazy_scope);
     let mut mounted_phase: u8 = 0; // 0 = none, 1 = pending/fallback, 2 = resolved/error
     let mut branch_scope: Option<ScopeId> = None;
 
@@ -448,18 +450,18 @@ fn mount_oneshot_async(
                     let Some(ref fb) = fallback else {
                         return;
                     };
-                    let Some(cs) = create_child_scope(lazy_scope) else {
+                    let Some(cs) = place.create_scope() else {
                         return;
                     };
                     branch_scope = Some(cs);
                     in_scope(cs, || {
-                        let mut sub = ChildTarget::region(parent, group);
+                        let mut sub = ChildTarget::region(parent, group, palette);
                         fb().mount(cx, &mut sub);
                     });
                     return;
                 }
 
-                let Some(cs) = create_child_scope(lazy_scope) else {
+                let Some(cs) = place.create_scope() else {
                     return;
                 };
                 branch_scope = Some(cs);
@@ -472,7 +474,7 @@ fn mount_oneshot_async(
                     }
                 };
                 in_scope(cs, || {
-                    let mut sub = ChildTarget::region(parent, group);
+                    let mut sub = ChildTarget::region(parent, group, palette);
                     match resolved {
                         Ok(Some(view)) => view.mount(cx, &mut sub),
                         Ok(None) => {}
@@ -495,21 +497,29 @@ fn mount_cached_async(
     target: &mut ChildTarget<'_>,
 ) {
     let parent = target.parent();
+    let palette = target.token_palette();
     let group = target.push_group(cx);
     let parent_scope = current_scope_id();
     let Some(lazy_scope) = create_child_scope(parent_scope) else {
         return;
     };
 
+    let place = ChildPlace::reserve(lazy_scope);
     let trigger = Trigger::new_in_scope(lazy_scope);
     let mut suspend_guard = acquire_suspend_guard(fallback.is_some(), suspend_enclosing);
     if let Some(immediate) = cache.subscribe_and_start(lazy_scope, trigger) {
         drop(suspend_guard);
-        let mut sub = ChildTarget::region(parent, group);
-        match immediate {
-            Ok(children) => children.call().mount(cx, &mut sub),
-            Err(msg) => mount_error_outcome(msg, error_fallback.as_deref(), cx, &mut sub),
-        }
+        // The same place as when it had to load first, so its state is found again.
+        let Some(content_scope) = place.create_scope() else {
+            return;
+        };
+        in_scope(content_scope, || {
+            let mut sub = ChildTarget::region(parent, group, palette);
+            match immediate {
+                Ok(children) => children.call().mount(cx, &mut sub),
+                Err(msg) => mount_error_outcome(msg, error_fallback.as_deref(), cx, &mut sub),
+            }
+        });
         return;
     }
 
@@ -537,10 +547,10 @@ fn mount_cached_async(
                 cx.regions.clear_region(group);
 
                 if let Some(res) = outcome {
-                    if let Some(cs) = create_child_scope(lazy_scope) {
+                    if let Some(cs) = place.create_scope() {
                         branch_scope = Some(cs);
                         in_scope(cs, || {
-                            let mut sub = ChildTarget::region(parent, group);
+                            let mut sub = ChildTarget::region(parent, group, palette);
                             match res {
                                 Ok(children) => children.call().mount(cx, &mut sub),
                                 Err(msg) => {
@@ -557,11 +567,11 @@ fn mount_cached_async(
                     // Release suspense guard after mounting the resolved view.
                     drop(suspend_guard.take());
                 } else if let Some(ref fb) = fallback
-                    && let Some(cs) = create_child_scope(lazy_scope)
+                    && let Some(cs) = place.create_scope()
                 {
                     branch_scope = Some(cs);
                     in_scope(cs, || {
-                        let mut sub = ChildTarget::region(parent, group);
+                        let mut sub = ChildTarget::region(parent, group, palette);
                         fb().mount(cx, &mut sub);
                     });
                 }

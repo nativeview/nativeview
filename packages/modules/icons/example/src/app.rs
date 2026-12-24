@@ -10,7 +10,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Icon, IconSource,
+    Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Icon, IconSource,
     NativeTextInput, ThemeConfig, ThemeProvider, provide_icon_registry, use_theme,
 };
 use nativeview_view::{AnyView, Show, View, component, view};
@@ -298,7 +298,7 @@ pub fn ShowcaseApp() -> impl View {
         },
     );
 
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
 
     view! {
         ThemeProvider(theme: theme) {

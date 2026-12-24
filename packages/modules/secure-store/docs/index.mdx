@@ -6,7 +6,7 @@ order: 0
 
 # Secure Store (`nativeview-secure-store`)
 
-`nativeview-secure-store` stores small, sensitive byte payloads—such as OAuth tokens, refresh tokens, API keys, and local encryption keys—in each operating system's credential vault, keyed by a `(service, account)` pair.
+`nativeview-secure-store` stores small, sensitive byte payloads—such as OAuth tokens, refresh tokens, API keys, and local encryption keys—in each operating system's credential vault, keyed by a `(service, account)` pair across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
 <Callout kind="info" title="When to use nativeview-storage instead">
   Use `nativeview-secure-store` for credentials and cryptographic material only. For non-secret preferences, caches, or bulk application state, use `nativeview-storage` instead—OS credential vaults enforce strict payload size limits (2,560 bytes on Windows) and are not designed for large or frequent writes.
@@ -14,7 +14,9 @@ order: 0
 
 ## Quickstart
 
-Add `nativeview-secure-store` to your crate and store, read, and delete a secret. The example below uses `MemorySecureStore` so you can paste and run it anywhere; in production host binaries, swap in `NativeSecureStore::new()` (with the `native` feature) or resolve a host-bound `DirectSecureStoreClient`.
+Store, read, and delete a secret keyed by service and account:
+
+<LangTabs>
 
 ```rust
 use nativeview_secure_store::{MemorySecureStore, SecureStoreBackend};
@@ -33,6 +35,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/SecureStoreSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example uses `MemorySecureStore` so you can paste and run it anywhere; in production host binaries, swap in `NativeSecureStore::new()` (with the `native` feature) or resolve a host-bound `DirectSecureStoreClient`.
+
+</LangOnly>
 
 ## Capabilities
 

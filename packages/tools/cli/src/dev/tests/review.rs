@@ -173,6 +173,7 @@ service_worker = "background.js"
         has_wasm_guest_feature: false,
         has_lockfile: false,
         host_modules: Vec::new(),
+        module_permissions: Vec::new(),
         path_deps: Vec::new(),
     };
     let topo = DevWebTopology::StandaloneApp {

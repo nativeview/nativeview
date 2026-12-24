@@ -50,35 +50,6 @@ public enum NvMenuItemState: Hashable, Sendable {
     }
 }
 
-/// Preview commit animation style (`UIContextMenuInteractionCommitStyle`).
-public enum NvContextMenuPreviewCommitStyle: UInt8, Hashable, Sendable {
-    case dismiss = 0
-    case pop = 1
-}
-
-/// Preview configuration for iOS `UIContextMenuInteraction` / SwiftUI `.contextMenu(preview:)`.
-public struct NvContextMenuPreviewConfig: Hashable, Sendable {
-    public let customNodeId: UInt32
-    public let width: Float
-    public let height: Float
-    public let borderRadius: Float
-    public let commitStyle: NvContextMenuPreviewCommitStyle
-
-    public init(
-        customNodeId: UInt32 = 0,
-        width: Float = 0,
-        height: Float = 0,
-        borderRadius: Float = -1,
-        commitStyle: NvContextMenuPreviewCommitStyle = .dismiss
-    ) {
-        self.customNodeId = customNodeId
-        self.width = width
-        self.height = height
-        self.borderRadius = borderRadius
-        self.commitStyle = commitStyle
-    }
-}
-
 /// One element inside a decoded `ContextMenuSpec` or `ContextMenuDeferred` tree.
 public indirect enum NvContextMenuItem: Hashable, Sendable {
     case action(
@@ -86,6 +57,8 @@ public indirect enum NvContextMenuItem: Hashable, Sendable {
         title: String,
         subtitle: String?,
         icon: String?,
+        iconColor: UInt32? = nil,
+        iconRendering: NvMenuIconRenderingMode = .automatic,
         attributes: NvMenuActionAttributes,
         state: NvMenuItemState
     )
@@ -94,30 +67,36 @@ public indirect enum NvContextMenuItem: Hashable, Sendable {
         title: String,
         subtitle: String?,
         icon: String?,
+        iconColor: UInt32? = nil,
+        iconRendering: NvMenuIconRenderingMode = .automatic,
         options: NvMenuSubmenuOptions,
+        preferredElementSize: NvMenuElementSize = .default,
         children: [NvContextMenuItem]
     )
     case separator
     case deferred(deferredId: UInt32)
 }
 
-/// Decoded `nv.res.context_menu_spec` flat-word resource.
+/// Decoded `nv.res.context_menu_spec` flat-word resource (wire v3).
 public struct NvContextMenuSpec: Hashable, Sendable {
     public let title: String
     public let items: [NvContextMenuItem]
     public let preview: NvContextMenuPreviewConfig?
-    public let auxiliaryPreviewNodeId: UInt32?
+    public let accessories: [NvContextMenuAccessory]
+    public let preferredElementSize: NvMenuElementSize
 
     public init(
         title: String = "",
         items: [NvContextMenuItem] = [],
         preview: NvContextMenuPreviewConfig? = nil,
-        auxiliaryPreviewNodeId: UInt32? = nil
+        accessories: [NvContextMenuAccessory] = [],
+        preferredElementSize: NvMenuElementSize = .default
     ) {
         self.title = title
         self.items = items
         self.preview = preview
-        self.auxiliaryPreviewNodeId = auxiliaryPreviewNodeId
+        self.accessories = accessories
+        self.preferredElementSize = preferredElementSize
     }
 }
 
@@ -133,7 +112,7 @@ public struct NvContextMenuDeferred: Hashable, Sendable {
 }
 
 /// Strict little-endian flat-word codec for `nv.res.context_menu_spec` and
-/// `nv.res.context_menu_deferred`.
+/// `nv.res.context_menu_deferred` (wire v3).
 public enum NvContextMenuCodec {
     public static let specResourceKind: Key64 = NvContextMenuTables.ContextMenu.specResourceKind
     public static let deferredResourceKind: Key64 = NvContextMenuTables.ContextMenu.deferredResolutionResourceKind
@@ -142,9 +121,13 @@ public enum NvContextMenuCodec {
     public static let maxDepth = NvContextMenuWirePolicy.contextMenuMaxDepth
     public static let maxStrBytes = NvContextMenuWirePolicy.contextMenuMaxStrBytes
     public static let maxDeferredEntries = NvContextMenuWirePolicy.contextMenuMaxDeferredEntries
+    public static let maxAccessories = NvContextMenuWirePolicy.contextMenuMaxAccessories
+    public static let maxTransitionDelayMs = UInt32(NvContextMenuWirePolicy.contextMenuMaxTransitionDelayMs)
+    public static let accessoryWords = NvContextMenuWirePolicy.contextMenuAccessoryWords
     public static let specHeaderWords = NvContextMenuWirePolicy.contextMenuSpecHeaderWords
     public static let specFlagHasPreview = UInt32(NvContextMenuWirePolicy.contextMenuSpecFlagHasPreview)
-    public static let specFlagHasAuxPreview = UInt32(NvContextMenuWirePolicy.contextMenuSpecFlagHasAuxPreview)
+    public static let specFlagHasAccessories = UInt32(NvContextMenuWirePolicy.contextMenuSpecFlagHasAccessories)
+    public static let specFlagHasPreviewBgColor = UInt32(NvContextMenuWirePolicy.contextMenuSpecFlagHasPreviewBgColor)
     static let elementAction = UInt32(NvContextMenuWirePolicy.contextMenuElementAction)
     static let elementSubmenu = UInt32(NvContextMenuWirePolicy.contextMenuElementSubmenu)
     static let elementSeparator = UInt32(NvContextMenuWirePolicy.contextMenuElementSeparator)
@@ -155,26 +138,82 @@ public enum NvContextMenuCodec {
         let wc = bytes.count / 4
         guard readU32(bytes, 0) == wireVersion else { return nil }
         let flags = readU32(bytes, 1)
-        guard (flags & ~(specFlagHasPreview | specFlagHasAuxPreview)) == 0 else { return nil }
-        let auxRaw = readU32(bytes, 2)
-        if (flags & specFlagHasAuxPreview) == 0 && auxRaw != 0 { return nil }
+        let allFlags = specFlagHasPreview | specFlagHasAccessories | specFlagHasPreviewBgColor
+        guard (flags & ~allFlags) == 0 else { return nil }
+        let hasPreview = (flags & specFlagHasPreview) != 0
+        let hasAcc = (flags & specFlagHasAccessories) != 0
+        let hasPvBg = (flags & specFlagHasPreviewBgColor) != 0
+        guard !hasPvBg || hasPreview else { return nil }
+        let accCount = Int(readU32(bytes, 2))
+        guard accCount <= maxAccessories,
+              (!hasAcc && accCount == 0) || (hasAcc && accCount > 0)
+        else { return nil }
+        guard let preferredSize = NvMenuElementSize(wire: readU32(bytes, 3)) else { return nil }
 
-        let pvNode = readU32(bytes, 3)
-        let pvW = Float(bitPattern: readU32(bytes, 4))
-        let pvH = Float(bitPattern: readU32(bytes, 5))
-        let pvR = Float(bitPattern: readU32(bytes, 6))
-        let commitRaw = readU32(bytes, 7)
+        let pvNode = readU32(bytes, 4)
+        let pvTarget = readU32(bytes, 5)
+        let pvW = Float(bitPattern: readU32(bytes, 6))
+        let pvH = Float(bitPattern: readU32(bytes, 7))
+        let pvR = Float(bitPattern: readU32(bytes, 8))
+        let pvBg = readU32(bytes, 9)
+        let pvMeta = readU32(bytes, 10)
         guard pvW.isFinite, pvW >= 0, pvH.isFinite, pvH >= 0, pvR.isFinite,
-              let commit = NvContextMenuPreviewCommitStyle(rawValue: UInt8(truncatingIfNeeded: commitRaw)),
-              commitRaw <= 1
+              (pvMeta >> 16) == 0,
+              let commit = NvContextMenuPreviewCommitStyle(wire: pvMeta & 0xFF),
+              let sizeMode = NvContextMenuPreviewSize(wire: (pvMeta >> 8) & 0xFF)
         else { return nil }
 
-        let preview: NvContextMenuPreviewConfig? = (flags & specFlagHasPreview) != 0
-            ? NvContextMenuPreviewConfig(customNodeId: pvNode, width: pvW, height: pvH, borderRadius: pvR, commitStyle: commit)
+        let preview: NvContextMenuPreviewConfig? = hasPreview
+            ? NvContextMenuPreviewConfig(
+                customNodeId: pvNode,
+                targetNodeId: pvTarget,
+                width: pvW,
+                height: pvH,
+                borderRadius: pvR,
+                backgroundColor: hasPvBg ? pvBg : nil,
+                commitStyle: commit,
+                sizeMode: sizeMode
+            )
             : nil
-        let auxId: UInt32? = ((flags & specFlagHasAuxPreview) != 0 && auxRaw != 0) ? auxRaw : nil
 
         var pos = specHeaderWords
+        let accWords = accCount * accessoryWords
+        guard pos + accWords + 2 <= wc else { return nil }
+        var accessories: [NvContextMenuAccessory] = []
+        accessories.reserveCapacity(accCount)
+        for _ in 0..<accCount {
+            let nodeId = readU32(bytes, pos)
+            let packed = readU32(bytes, pos + 1)
+            let ox = Float(bitPattern: readU32(bytes, pos + 2))
+            let oy = Float(bitPattern: readU32(bytes, pos + 3))
+            let packedTr = readU32(bytes, pos + 4)
+            pos += accessoryWords
+            let interactiveRaw = (packed >> 24) & 0xFF
+            let trReserved = (packedTr >> 8) & 0xFF
+            let delayMs = (packedTr >> 16) & 0xFFFF
+            guard nodeId != 0,
+                  interactiveRaw <= 1,
+                  ox.isFinite, oy.isFinite,
+                  trReserved == 0,
+                  delayMs <= maxTransitionDelayMs,
+                  let loc = NvContextMenuAccessoryLocation(wire: packed & 0xFF),
+                  let edge = NvContextMenuAccessoryEdge(wire: (packed >> 8) & 0xFF),
+                  let align = NvContextMenuAccessoryAlignment(wire: (packed >> 16) & 0xFF),
+                  let transition = NvContextMenuAccessoryTransition(wire: packedTr & 0xFF)
+            else { return nil }
+            accessories.append(NvContextMenuAccessory(
+                nodeId: nodeId,
+                location: loc,
+                edge: edge,
+                alignment: align,
+                offsetX: ox,
+                offsetY: oy,
+                interactive: interactiveRaw != 0,
+                transition: transition,
+                transitionDelayMs: UInt16(delayMs)
+            ))
+        }
+
         guard let title = readStr(bytes, wc, &pos), pos < wc else { return nil }
         let count = Int(readU32(bytes, pos))
         pos += 1
@@ -182,7 +221,13 @@ public enum NvContextMenuCodec {
         guard let items = decodeItems(bytes, wc, &pos, count: count, depth: 0, total: &total, allowDeferred: true), pos == wc else {
             return nil
         }
-        return NvContextMenuSpec(title: title, items: items, preview: preview, auxiliaryPreviewNodeId: auxId)
+        return NvContextMenuSpec(
+            title: title,
+            items: items,
+            preview: preview,
+            accessories: accessories,
+            preferredElementSize: preferredSize
+        )
     }
 
     public static func decodeDeferred(bytes: [UInt8]) -> NvContextMenuDeferred? {
@@ -220,18 +265,42 @@ public enum NvContextMenuCodec {
                 return nil
             }
             flags |= specFlagHasPreview
+            if pv.backgroundColor != nil { flags |= specFlagHasPreviewBgColor }
         }
-        let auxRaw = spec.auxiliaryPreviewNodeId ?? 0
-        if auxRaw != 0 { flags |= specFlagHasAuxPreview }
+        guard spec.accessories.count <= maxAccessories else { return nil }
+        for acc in spec.accessories {
+            guard acc.nodeId != 0,
+                  acc.offsetX.isFinite,
+                  acc.offsetY.isFinite,
+                  UInt32(acc.transitionDelayMs) <= maxTransitionDelayMs
+            else { return nil }
+        }
+        if !spec.accessories.isEmpty { flags |= specFlagHasAccessories }
 
+        let pvMeta = pv.commitStyle.wire | (pv.sizeMode.wire << 8)
         pushU32(&out, wireVersion)
         pushU32(&out, flags)
-        pushU32(&out, auxRaw)
+        pushU32(&out, UInt32(spec.accessories.count))
+        pushU32(&out, spec.preferredElementSize.wire)
         pushU32(&out, pv.customNodeId)
+        pushU32(&out, pv.targetNodeId)
         pushU32(&out, pv.width.bitPattern)
         pushU32(&out, pv.height.bitPattern)
         pushU32(&out, pv.borderRadius.bitPattern)
-        pushU32(&out, UInt32(pv.commitStyle.rawValue))
+        pushU32(&out, pv.backgroundColor ?? 0)
+        pushU32(&out, pvMeta)
+        for acc in spec.accessories {
+            let packed = acc.location.wire
+                | (acc.edge.wire << 8)
+                | (acc.alignment.wire << 16)
+                | ((acc.interactive ? UInt32(1) : UInt32(0)) << 24)
+            let packedTr = acc.transition.wire | (UInt32(acc.transitionDelayMs) << 16)
+            pushU32(&out, acc.nodeId)
+            pushU32(&out, packed)
+            pushU32(&out, acc.offsetX.bitPattern)
+            pushU32(&out, acc.offsetY.bitPattern)
+            pushU32(&out, packedTr)
+        }
         guard pushStr(&out, spec.title) else { return nil }
         pushU32(&out, UInt32(spec.items.count))
         var total = 0
@@ -300,14 +369,19 @@ public enum NvContextMenuCodec {
             pos += 1
             switch kind {
             case elementAction:
-                guard pos + 3 <= wc else { return nil }
+                guard pos + 4 <= wc else { return nil }
                 let id = readU32(bytes, pos)
                 let attrsRaw = readU32(bytes, pos + 1)
-                let stateRaw = readU32(bytes, pos + 2)
+                let packed = readU32(bytes, pos + 2)
+                let rawColor = readU32(bytes, pos + 3)
+                let hasColor = (packed >> 16) & 0xFF
+                let reserved = (packed >> 24) & 0xFF
                 guard (attrsRaw & ~NvMenuActionAttributes.allBits) == 0,
-                      let st = NvMenuItemState(wire: stateRaw)
+                      hasColor <= 1, reserved == 0, (hasColor != 0 || rawColor == 0),
+                      let st = NvMenuItemState(wire: packed & 0xFF),
+                      let rendering = NvMenuIconRenderingMode(wire: (packed >> 8) & 0xFF)
                 else { return nil }
-                pos += 3
+                pos += 4
                 guard let title = readStr(bytes, wc, &pos),
                       let sub = readStr(bytes, wc, &pos),
                       let icon = readStr(bytes, wc, &pos)
@@ -317,16 +391,26 @@ public enum NvContextMenuCodec {
                     title: title,
                     subtitle: sub.isEmpty ? nil : sub,
                     icon: icon.isEmpty ? nil : icon,
+                    iconColor: hasColor != 0 ? rawColor : nil,
+                    iconRendering: rendering,
                     attributes: NvMenuActionAttributes(rawValue: attrsRaw),
                     state: st
                 ))
             case elementSubmenu:
-                guard pos + 3 <= wc, depth + 1 <= maxDepth else { return nil }
+                guard pos + 5 <= wc, depth + 1 <= maxDepth else { return nil }
                 let id = readU32(bytes, pos)
                 let optsRaw = readU32(bytes, pos + 1)
                 let childCount = Int(readU32(bytes, pos + 2))
-                guard (optsRaw & ~NvMenuSubmenuOptions.allBits) == 0 else { return nil }
-                pos += 3
+                let packed = readU32(bytes, pos + 3)
+                let rawColor = readU32(bytes, pos + 4)
+                let hasColor = (packed >> 16) & 0xFF
+                let reserved = (packed >> 24) & 0xFF
+                guard (optsRaw & ~NvMenuSubmenuOptions.allBits) == 0,
+                      hasColor <= 1, reserved == 0, (hasColor != 0 || rawColor == 0),
+                      let elemSize = NvMenuElementSize(wire: packed & 0xFF),
+                      let rendering = NvMenuIconRenderingMode(wire: (packed >> 8) & 0xFF)
+                else { return nil }
+                pos += 5
                 guard let title = readStr(bytes, wc, &pos),
                       let sub = readStr(bytes, wc, &pos),
                       let icon = readStr(bytes, wc, &pos),
@@ -337,7 +421,10 @@ public enum NvContextMenuCodec {
                     title: title,
                     subtitle: sub.isEmpty ? nil : sub,
                     icon: icon.isEmpty ? nil : icon,
+                    iconColor: hasColor != 0 ? rawColor : nil,
+                    iconRendering: rendering,
                     options: NvMenuSubmenuOptions(rawValue: optsRaw),
+                    preferredElementSize: elemSize,
                     children: kids
                 ))
             case elementSeparator:
@@ -365,19 +452,28 @@ public enum NvContextMenuCodec {
             total += 1
             guard total <= maxItems else { return false }
             switch item {
-            case let .action(id, title, sub, icon, attrs, state):
+            case let .action(id, title, sub, icon, iconColor, iconRendering, attrs, state):
                 guard (attrs.rawValue & ~NvMenuActionAttributes.allBits) == 0 else { return false }
+                let packed = state.wire
+                    | (iconRendering.wire << 8)
+                    | ((iconColor != nil ? UInt32(1) : UInt32(0)) << 16)
                 pushU32(&out, elementAction)
                 pushU32(&out, id)
                 pushU32(&out, attrs.rawValue)
-                pushU32(&out, state.wire)
+                pushU32(&out, packed)
+                pushU32(&out, iconColor ?? 0)
                 guard pushStr(&out, title), pushStr(&out, sub ?? ""), pushStr(&out, icon ?? "") else { return false }
-            case let .submenu(id, title, sub, icon, opts, kids):
+            case let .submenu(id, title, sub, icon, iconColor, iconRendering, opts, elemSize, kids):
                 guard (opts.rawValue & ~NvMenuSubmenuOptions.allBits) == 0, depth + 1 <= maxDepth else { return false }
+                let packed = elemSize.wire
+                    | (iconRendering.wire << 8)
+                    | ((iconColor != nil ? UInt32(1) : UInt32(0)) << 16)
                 pushU32(&out, elementSubmenu)
                 pushU32(&out, id)
                 pushU32(&out, opts.rawValue)
                 pushU32(&out, UInt32(kids.count))
+                pushU32(&out, packed)
+                pushU32(&out, iconColor ?? 0)
                 guard pushStr(&out, title), pushStr(&out, sub ?? ""), pushStr(&out, icon ?? "") else { return false }
                 guard encodeItems(kids, depth: depth + 1, total: &total, out: &out) else { return false }
             case .separator:
@@ -397,20 +493,22 @@ public struct NvContextMenuModel: Hashable, Sendable {
     public let deferred: NvContextMenuDeferred
     public let disabled: Bool
     public let label: String
+    public let dismissRevision: UInt32
 
     public init(
         spec: NvContextMenuSpec = NvContextMenuSpec(),
         deferred: NvContextMenuDeferred = NvContextMenuDeferred(),
         disabled: Bool = false,
-        label: String = ""
+        label: String = "",
+        dismissRevision: UInt32 = 0
     ) {
         self.spec = spec
         self.deferred = deferred
         self.disabled = disabled
         self.label = label
+        self.dismissRevision = dismissRevision
     }
 
-    /// Single-source `CONTEXT_MENU_POLICY` constants.
     public static var minWidthPx: Double { Double(NvContextMenuPolicy.contextMenuMinWidthPx) }
     public static var maxWidthPx: Double { Double(NvContextMenuPolicy.contextMenuMaxWidthPx) }
     public static var cornerRadiusPx: Double { Double(NvContextMenuPolicy.contextMenuCornerRadiusPx) }
@@ -433,11 +531,13 @@ public struct NvContextMenuModel: Hashable, Sendable {
         var out: [NvContextMenuItem] = []
         for item in items {
             switch item {
-            case let .action(_, _, _, _, attrs, _):
+            case let .action(_, _, _, _, _, _, attrs, _):
                 if !attrs.contains(.hidden) { out.append(item) }
-            case let .submenu(id, title, sub, icon, opts, kids):
+            case let .submenu(id, title, sub, icon, iconColor, iconRendering, opts, elemSize, kids):
                 out.append(.submenu(
-                    id: id, title: title, subtitle: sub, icon: icon, options: opts,
+                    id: id, title: title, subtitle: sub, icon: icon,
+                    iconColor: iconColor, iconRendering: iconRendering,
+                    options: opts, preferredElementSize: elemSize,
                     children: resolve(kids, deferred: deferred, depth: depth + 1, visited: &visited)
                 ))
             case .separator:
@@ -484,6 +584,13 @@ public struct NvContextMenuModel: Hashable, Sendable {
             deferred = NvContextMenuDeferred()
         }
         let label = table.str(row, NvContextMenuTables.ContextMenu.label).flatMap(resolveText) ?? ""
-        return Self(spec: spec, deferred: deferred, disabled: disabled, label: label)
+        let dismissRevision = table.u32(row, NvContextMenuTables.ContextMenu.dismissRevision) ?? 0
+        return Self(
+            spec: spec,
+            deferred: deferred,
+            disabled: disabled,
+            label: label,
+            dismissRevision: dismissRevision
+        )
     }
 }

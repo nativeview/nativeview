@@ -15,7 +15,7 @@ use nativeview_store::{Length, NodeStore};
 use nativeview_style::{tw, SemanticRadius};
 use nativeview_tables::tables::{DebugId, Layout, Visual};
 use nativeview_tables::TestIdExt;
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Skin, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{AnyView, Node, Prop, ReactiveSurface, Text};
 
 fn collect_slots(store: &NodeStore) -> Vec<String> {
@@ -65,7 +65,7 @@ Styled via CalloutRecipe.
 ";
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
         let md_theme = MarkdownRecipeTheme::new()
             .extend_prose(|_, slots| {
                 slots.blockquote = core::mem::take(&mut slots.blockquote).merge(tw!("rounded-2xl"));
@@ -110,9 +110,6 @@ Styled via CalloutRecipe.
         "md-list-marker",
         "md-thematic-break",
         "md-code-block",
-        "md-code-header",
-        "md-code-title",
-        "md-code-lang",
         "md-code-copy",
         "md-code-copy-label",
         "md-code-body",
@@ -142,7 +139,7 @@ Styled via CalloutRecipe.
     assert_eq!(para_layout.padding_left(), Length::points(12.0));
 
     // `MarkdownRecipeTheme::extend_code_block` applied rounded-2xl (overriding default 10px).
-    let expected_2xl = ThemeConfig::new(AppBrand::Default)
+    let expected_2xl = ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::DARK)
         .to_theme_values()
         .radius(SemanticRadius::Xl2);
@@ -155,9 +152,9 @@ Styled via CalloutRecipe.
 #[test]
 fn code_block_and_markdown_input_accept_class_and_slots_overrides() {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
         let cb_slots = CodeBlockSlots {
-            header: tw!("p-4"),
+            body: tw!("p-6"),
             ..Default::default()
         };
         let input_slots = MarkdownInputSlots {
@@ -174,7 +171,7 @@ fn code_block_and_markdown_input_accept_class_and_slots_overrides() {
                     show_line_numbers: true,
                     live: false,
                     meta: String::new(),
-                    highlighted: Vec::new(),
+                    highlighted: nativeview_mdx::HighlightedCode::new(),
                     line: 1,
                 },
                 "cb-slot".to_owned(),
@@ -194,10 +191,10 @@ fn code_block_and_markdown_input_accept_class_and_slots_overrides() {
     surface.commit_to(FrameId(1), &mut backend).expect("commit");
 
     let store = surface.store();
-    let cb_header = find_by_slot(store, "md-code-header");
+    let cb_body = find_by_slot(store, "md-code-body");
     assert_eq!(
-        store.try_row::<Layout>(cb_header).unwrap().padding_left(),
-        Length::points(16.0)
+        store.try_row::<Layout>(cb_body).unwrap().padding_left(),
+        Length::points(24.0)
     );
 
     let input_root = store.get_by_test_id("styled-ed-root").expect("input root");
@@ -291,7 +288,7 @@ let n = 7;
 ";
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
         provide_markdown_host_context(MarkdownHostContext::new(TestHost {
             links: Rc::clone(&links_c),
             copies: Rc::clone(&copies_c),

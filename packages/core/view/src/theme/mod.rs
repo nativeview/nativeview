@@ -398,17 +398,6 @@ impl View for ScopedTheme {
                 });
                 Some(ScopedEnvSource::Always(sig))
             }
-            OptProp::MemoSome(src) => {
-                let initial = in_scope(effect_scope, || untrack(|| src.get()));
-                let sig = LocalSignal::new_in_scope(effect_scope, initial);
-                create_effect_in_scope(effect_scope, move || {
-                    let next = src.get();
-                    if sig.with_untracked(|cur| !style_env_bits_eq(cur, &next)) {
-                        let _ = sig.try_set(next);
-                    }
-                });
-                Some(ScopedEnvSource::Always(sig))
-            }
             reactive_env => {
                 let parent_env = parent_scope.as_ref().and_then(|p| p.env);
                 let initial = in_scope(effect_scope, || {
@@ -445,10 +434,17 @@ impl View for ScopedTheme {
                 cx.tx.set_root_token_palette(initial_colors)
             };
             if !is_static_palette {
+                let mut initialized = false;
+                let mut prev_epoch = 0u64;
                 create_effect_with_payload_in_scope(effect_scope, move |payload| {
-                    let colors = theme_sig.with(|t| t.colors);
+                    let (colors, epoch) = theme_sig.with(|t| (t.colors, t.epoch));
                     let _ = with_mount_cx(payload, |cx| {
-                        cx.tx.update_token_palette(pid, colors);
+                        let changed = cx.tx.update_token_palette(pid, colors);
+                        if initialized && (changed || epoch != prev_epoch) {
+                            cx.tx.suppress_transitions();
+                        }
+                        prev_epoch = epoch;
+                        initialized = true;
                     });
                 });
             }
@@ -476,15 +472,11 @@ impl View for ScopedTheme {
             && parent_scope.is_some()
             && let Some(pid) = palette_id
         {
-            let mut scope_anchor = None;
-            target.with_anchor_capture(&mut scope_anchor, |sub| {
+            target.with_token_palette(pid, |sub| {
                 in_scope(child_scope, || {
                     self.children.mount(cx, sub);
                 });
             });
-            if let Some(anchor) = scope_anchor {
-                cx.tx.bind_node_token_palette(anchor, pid);
-            }
         } else {
             in_scope(child_scope, || {
                 self.children.mount(cx, target);

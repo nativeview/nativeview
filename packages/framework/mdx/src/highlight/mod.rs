@@ -8,7 +8,13 @@
 //! - `highlight-full`: full `limn::lang::all()` grammar registry including mobile/JVM/Dart (`lang-app`), JS/TS/JSX/TSX (`lang-js`), and scripting (`lang-scripting`).
 //! - `--no-default-features`: falls back to zero-alloc plain text spans with zero grammar tables.
 
+mod builder;
+#[cfg(feature = "highlight-core")]
 mod grammar;
+mod incremental;
+
+pub use builder::{highlight_lines_from_tokens, highlight_lines_from_tokens_into};
+pub use incremental::IncrementalHighlighter;
 
 /// Common syntax highlighting languages recognized by [`Language::from_tag`].
 ///
@@ -220,24 +226,111 @@ impl MdxTokenKind {
     }
 }
 
-/// Single highlighted token span within a line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Single syntax-highlighted token span referencing a UTF-8 byte range inside the source string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HighlightSpan {
     /// Semantic syntax token category.
     pub kind: MdxTokenKind,
-    /// Source slice belonging to this token.
-    pub text: String,
+    /// Inclusive start byte offset in the source string.
+    pub start: u32,
+    /// Exclusive end byte offset in the source string.
+    pub end: u32,
 }
 
-/// Single highlighted source line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl HighlightSpan {
+    /// Returns the borrowed source slice for this token, or `""` if out of bounds.
+    #[inline]
+    #[must_use]
+    pub fn text<'a>(&self, code: &'a str) -> &'a str {
+        code.get(self.start as usize..self.end as usize)
+            .unwrap_or("")
+    }
+
+    /// Byte length of this token span.
+    #[inline]
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.end.saturating_sub(self.start) as usize
+    }
+
+    /// Returns `true` if this span covers zero bytes.
+    #[inline]
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.start >= self.end
+    }
+}
+
+/// Single highlighted source line referencing a contiguous slice of spans in [`HighlightedCode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HighlightLine {
     /// 1-based line number.
-    pub line_no: usize,
+    pub line_no: u32,
     /// Whether this line was flagged via fence highlight metadata.
     pub highlighted: bool,
-    /// Ordered token spans covering this line.
-    pub tokens: Vec<HighlightSpan>,
+    /// Inclusive start index into [`HighlightedCode::spans`].
+    pub span_start: u32,
+    /// Exclusive end index into [`HighlightedCode::spans`].
+    pub span_end: u32,
+}
+
+/// Flat, zero-per-token-`String` syntax highlight table referencing byte ranges in a source string.
+///
+/// Stores all line metadata in [`Self::lines`] and all token spans contiguously in [`Self::spans`]
+/// (2 heap buffers total instead of one `Vec` per line and one `String` per token).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HighlightedCode {
+    /// Ordered 1-based line descriptors.
+    pub lines: Vec<HighlightLine>,
+    /// Flat array of token spans referenced by each [`HighlightLine`].
+    pub spans: Vec<HighlightSpan>,
+}
+
+impl HighlightedCode {
+    /// Creates an empty highlight table.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            lines: Vec::new(),
+            spans: Vec::new(),
+        }
+    }
+
+    /// Clears lines and spans while retaining allocated capacity for zero-alloc reuse.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.lines.clear();
+        self.spans.clear();
+    }
+
+    /// Returns `true` when no lines are present.
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// Number of highlighted lines.
+    #[inline]
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// Returns the slice of [`HighlightSpan`]s belonging to `line`.
+    #[inline]
+    #[must_use]
+    pub fn line_spans(&self, line: &HighlightLine) -> &[HighlightSpan] {
+        let start = line.span_start as usize;
+        let end = line.span_end as usize;
+        self.spans.get(start..end).unwrap_or(&[])
+    }
+
+    /// Iterates `(line, spans)` pairs across all lines without allocating.
+    #[inline]
+    pub fn iter_lines(&self) -> impl ExactSizeIterator<Item = (&HighlightLine, &[HighlightSpan])> {
+        self.lines.iter().map(|line| (line, self.line_spans(line)))
+    }
 }
 
 /// Zero-copy borrowed syntax token yielded by [`each_highlight_token`].
@@ -292,11 +385,9 @@ pub fn each_highlight_token<'a>(
         let is_rust = name == "rs";
         let is_swift = name == "swift";
         let is_objc = name == "objc" || name == "objcpp";
+        let reg = grammar::embedded_registry(grammar);
 
-        // Pass `None` for the embedded sub-language registry so highlighting never triggers
-        // eager all-grammar registry compilation or `>32`-byte lowercase heap allocations inside
-        // embedded Markdown/HTML fences.
-        limn::each_token(code, Some(grammar), None, |tok| {
+        limn::each_token(code, Some(grammar), reg, |tok| {
             let start = tok.start as usize;
             let end = tok.end as usize;
             if start >= end {
@@ -339,7 +430,7 @@ pub trait CodeHighlighter: Send + Sync {
         lang_tag: Option<&str>,
         code: &str,
         highlight_lines: &[usize],
-    ) -> Option<Vec<HighlightLine>>;
+    ) -> Option<HighlightedCode>;
 }
 
 /// Default [`CodeHighlighter`] backed by [`highlight_code`] (`limn-hl`).
@@ -353,116 +444,8 @@ impl CodeHighlighter for LimnHighlighter {
         lang_tag: Option<&str>,
         code: &str,
         highlight_lines: &[usize],
-    ) -> Option<Vec<HighlightLine>> {
+    ) -> Option<HighlightedCode> {
         Some(highlight_code(lang_tag, code, highlight_lines))
-    }
-}
-
-/// Builds line-oriented [`HighlightLine`] output from either a contiguous or sparse token stream
-/// (such as `limn-hl`, `tree-sitter`, or LSP semantic tokens).
-///
-/// Tracks a byte cursor against `code` via `tok.start..tok.end`:
-/// - Auto-fills unstyled leading, intermediate, and trailing gaps as [`MdxTokenKind::Plain`].
-/// - Skips non-monotonic, overlapping, out-of-bounds, or non-UTF-8-boundary spans safely without
-///   panicking or duplicating text.
-/// - Splits `\n` and `\r\n` (including `\r\n` split across token boundaries) while preserving bare
-///   `\r` characters not followed by `\n`.
-/// - Coalesces adjacent spans of the same [`MdxTokenKind`] within each line and flags 1-based
-///   `highlight_lines`.
-pub fn highlight_lines_from_tokens<'a>(
-    code: &'a str,
-    highlight_lines: &[usize],
-    stream: impl FnOnce(&mut dyn FnMut(HighlightTokenRef<'a>)),
-) -> Vec<HighlightLine> {
-    if code.is_empty() {
-        return Vec::new();
-    }
-
-    let line_count = code.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1;
-    let mut builder = LineTokenBuilder {
-        lines_out: Vec::with_capacity(line_count),
-        cur_line_no: 1,
-        cur_tokens: Vec::new(),
-        pending_cr: None,
-        highlight_lines,
-    };
-    let mut cursor = 0usize;
-
-    let mut emit = |tok: HighlightTokenRef<'a>| {
-        if tok.start >= tok.end || tok.start < cursor || tok.end > code.len() {
-            return;
-        }
-        let Some(slice) = code.get(tok.start..tok.end) else {
-            return;
-        };
-        if tok.start > cursor {
-            builder.push_slice(MdxTokenKind::Plain, &code[cursor..tok.start]);
-        }
-        builder.push_slice(tok.kind, slice);
-        cursor = tok.end;
-    };
-    stream(&mut emit);
-
-    if cursor < code.len() {
-        builder.push_slice(MdxTokenKind::Plain, &code[cursor..]);
-    }
-    builder.finish()
-}
-
-struct LineTokenBuilder<'h> {
-    lines_out: Vec<HighlightLine>,
-    cur_line_no: usize,
-    cur_tokens: Vec<HighlightSpan>,
-    pending_cr: Option<MdxTokenKind>,
-    highlight_lines: &'h [usize],
-}
-
-impl LineTokenBuilder<'_> {
-    fn finish_line(&mut self) {
-        self.lines_out.push(HighlightLine {
-            line_no: self.cur_line_no,
-            highlighted: self.highlight_lines.contains(&self.cur_line_no),
-            tokens: std::mem::take(&mut self.cur_tokens),
-        });
-        self.cur_line_no += 1;
-    }
-
-    fn push_slice(&mut self, kind: MdxTokenKind, mut slice: &str) {
-        if slice.is_empty() {
-            return;
-        }
-        if let Some(cr_kind) = self.pending_cr.take() {
-            if let Some(after_nl) = slice.strip_prefix('\n') {
-                self.finish_line();
-                slice = after_nl;
-            } else {
-                push_span(&mut self.cur_tokens, cr_kind, "\r");
-            }
-        }
-
-        let mut rest = slice;
-        while let Some(nl) = rest.find('\n') {
-            let before = &rest[..nl];
-            let seg = before.strip_suffix('\r').unwrap_or(before);
-            push_span(&mut self.cur_tokens, kind, seg);
-            self.finish_line();
-            rest = &rest[nl + 1..];
-        }
-
-        if let Some(before_cr) = rest.strip_suffix('\r') {
-            push_span(&mut self.cur_tokens, kind, before_cr);
-            self.pending_cr = Some(kind);
-        } else {
-            push_span(&mut self.cur_tokens, kind, rest);
-        }
-    }
-
-    fn finish(mut self) -> Vec<HighlightLine> {
-        if let Some(cr_kind) = self.pending_cr.take() {
-            push_span(&mut self.cur_tokens, cr_kind, "\r");
-        }
-        self.finish_line();
-        self.lines_out
     }
 }
 
@@ -473,51 +456,51 @@ pub fn highlight_code_with(
     lang_tag: Option<&str>,
     code: &str,
     highlight_lines: &[usize],
-) -> Vec<HighlightLine> {
+) -> HighlightedCode {
     if code.is_empty() {
-        return Vec::new();
+        return HighlightedCode::new();
     }
-    if let Some(lines) = highlighter.and_then(|h| h.highlight(lang_tag, code, highlight_lines)) {
-        return lines;
+    if let Some(highlighted) = highlighter.and_then(|h| h.highlight(lang_tag, code, highlight_lines))
+    {
+        return highlighted;
     }
     highlight_code(lang_tag, code, highlight_lines)
 }
 
-/// Highlight `code` for `lang_tag`, flagging 1-based lines present in `highlight_lines`.
+/// Highlight `code` for `lang_tag` into a flat [`HighlightedCode`] table, flagging 1-based lines
+/// present in `highlight_lines`.
 ///
 /// # Examples
 ///
 /// ```rust
 /// use nativeview_mdx::{MdxTokenKind, highlight_code};
 ///
-/// let lines = highlight_code(Some("rust"), "let x = 42;", &[1]);
-/// assert_eq!(lines.len(), 1);
-/// assert!(lines[0].highlighted);
+/// let code = "let x = 42;";
+/// let highlighted = highlight_code(Some("rust"), code, &[1]);
+/// assert_eq!(highlighted.len(), 1);
+/// assert!(highlighted.lines[0].highlighted);
 /// #[cfg(feature = "highlight-core")]
-/// assert_eq!(lines[0].tokens[0].kind, MdxTokenKind::Keyword);
+/// assert_eq!(highlighted.line_spans(&highlighted.lines[0])[0].kind, MdxTokenKind::Keyword);
 /// ```
 pub fn highlight_code(
     lang_tag: Option<&str>,
     code: &str,
     highlight_lines: &[usize],
-) -> Vec<HighlightLine> {
+) -> HighlightedCode {
     highlight_lines_from_tokens(code, highlight_lines, |emit| {
         each_highlight_token(lang_tag, code, emit);
     })
 }
 
-fn push_span(out: &mut Vec<HighlightSpan>, kind: MdxTokenKind, text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    if let Some(last) = out.last_mut()
-        && last.kind == kind
-    {
-        last.text.push_str(text);
-        return;
-    }
-    out.push(HighlightSpan {
-        kind,
-        text: text.to_string(),
+/// Reuses `out`'s buffers to highlight `code` for `lang_tag` with zero steady-state heap
+/// allocations once `out` has capacity and [`warm_highlighter`] has been called.
+pub fn highlight_code_into(
+    lang_tag: Option<&str>,
+    code: &str,
+    highlight_lines: &[usize],
+    out: &mut HighlightedCode,
+) {
+    highlight_lines_from_tokens_into(code, highlight_lines, out, |emit| {
+        each_highlight_token(lang_tag, code, emit);
     });
 }

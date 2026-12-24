@@ -1,0 +1,145 @@
+--- a/library/std/src/sync/lazy_lock.rs
++++ b/library/std/src/sync/lazy_lock.rs
+@@ -1,19 +1,17 @@
+ use super::once::OnceExclusiveState;
+ use crate::cell::UnsafeCell;
+-use crate::mem::ManuallyDrop;
++use crate::fmt;
++use crate::mem;
+ use crate::ops::{Deref, DerefMut};
+ use crate::panic::{RefUnwindSafe, UnwindSafe};
+ use crate::sync::Once;
+-use crate::{fmt, ptr};
+ 
+-// We use the state of a Once as discriminant value. Upon creation, the state is
+-// "incomplete" and `f` contains the initialization closure. In the first call to
+-// `call_once`, `f` is taken and run. If it succeeds, `value` is set and the state
+-// is changed to "complete". If it panics, the Once is poisoned, so none of the
+-// two fields is initialized.
+-union Data<T, F> {
+-    value: ManuallyDrop<T>,
+-    f: ManuallyDrop<F>,
++// rustc_codegen_js: use a tagged enum instead of a multi-field union so
++// `LazyLock<T, F>` stays in the Object model without seeding `ByteSet` for `T`.
++enum Data<T, F> {
++    Value(T),
++    Init(F),
++    Empty,
+ }
+ 
+ /// A value which is initialized on the first access.
+@@ -102,7 +100,7 @@
+     #[stable(feature = "lazy_cell", since = "1.80.0")]
+     #[rustc_const_stable(feature = "lazy_cell", since = "1.80.0")]
+     pub const fn new(f: F) -> LazyLock<T, F> {
+-        LazyLock { once: Once::new(), data: UnsafeCell::new(Data { f: ManuallyDrop::new(f) }) }
++        LazyLock { once: Once::new(), data: UnsafeCell::new(Data::Init(f)) }
+     }
+ 
+     /// Consumes this `LazyLock` returning the stored value.
+@@ -132,17 +130,13 @@
+         let state = this.once.state();
+         match state {
+             OnceExclusiveState::Poisoned => panic_poisoned(),
+-            state => {
+-                let this = ManuallyDrop::new(this);
+-                let data = unsafe { ptr::read(&this.data) }.into_inner();
+-                match state {
+-                    OnceExclusiveState::Incomplete => {
+-                        Err(ManuallyDrop::into_inner(unsafe { data.f }))
+-                    }
+-                    OnceExclusiveState::Complete => {
+-                        Ok(ManuallyDrop::into_inner(unsafe { data.value }))
+-                    }
+-                    OnceExclusiveState::Poisoned => unreachable!(),
++            _ => {
++                let data = mem::replace(this.data.get_mut(), Data::Empty);
++                this.once.set_state(OnceExclusiveState::Poisoned);
++                match data {
++                    Data::Init(f) => Err(f),
++                    Data::Value(v) => Ok(v),
++                    Data::Empty => unreachable!(),
+                 }
+             }
+         }
+@@ -189,11 +183,14 @@
+ 
+             // SAFETY: We always poison if the initializer panics (then we never check the data),
+             // or set the data on success.
+-            let f = unsafe { ManuallyDrop::take(&mut this.data.get_mut().f) };
++            let f = match mem::replace(this.data.get_mut(), Data::Empty) {
++                Data::Init(f) => f,
++                _ => unsafe { crate::hint::unreachable_unchecked() },
++            };
+             // INVARIANT: Initiated from mutable reference, don't drop because we read it.
+             let guard = PoisonOnPanic(this);
+             let data = f();
+-            guard.0.data.get_mut().value = ManuallyDrop::new(data);
++            *guard.0.data.get_mut() = Data::Value(data);
+             guard.0.once.set_state(OnceExclusiveState::Complete);
+             core::mem::forget(guard);
+             // SAFETY: We put the value there above.
+@@ -246,9 +243,12 @@
+ 
+             // SAFETY: `call_once` only runs this closure once, ever.
+             let data = unsafe { &mut *this.data.get() };
+-            let f = unsafe { ManuallyDrop::take(&mut data.f) };
++            let f = match mem::replace(data, Data::Empty) {
++                Data::Init(f) => f,
++                _ => unsafe { crate::hint::unreachable_unchecked() },
++            };
+             let value = f();
+-            data.value = ManuallyDrop::new(value);
++            *data = Data::Value(value);
+         });
+ 
+         // SAFETY:
+@@ -345,7 +345,10 @@
+     #[unstable(feature = "once_lazy_lock_get_unchecked", issue = "162716")]
+     pub unsafe fn get_unchecked(this: &LazyLock<T, F>) -> &T {
+         debug_assert!(this.once.is_completed());
+-        unsafe { &(*this.data.get()).value }
++        match unsafe { &*this.data.get() } {
++            Data::Value(v) => v,
++            _ => unsafe { crate::hint::unreachable_unchecked() },
++        }
+     }
+ 
+     /// Returns a mutable reference to the value stored in the `LazyLock` without
+@@ -376,22 +379,17 @@
+     #[unstable(feature = "once_lazy_lock_get_unchecked", issue = "162716")]
+     pub unsafe fn get_unchecked_mut(this: &mut LazyLock<T, F>) -> &mut T {
+         debug_assert!(this.once.is_completed());
+-        unsafe { &mut this.data.get_mut().value }
++        match this.data.get_mut() {
++            Data::Value(v) => v,
++            _ => unsafe { crate::hint::unreachable_unchecked() },
++        }
+     }
+ }
+ 
+ #[stable(feature = "lazy_cell", since = "1.80.0")]
+ impl<T, F> Drop for LazyLock<T, F> {
+     fn drop(&mut self) {
+-        match self.once.state() {
+-            OnceExclusiveState::Incomplete => unsafe {
+-                ManuallyDrop::drop(&mut self.data.get_mut().f)
+-            },
+-            OnceExclusiveState::Complete => unsafe {
+-                ManuallyDrop::drop(&mut self.data.get_mut().value)
+-            },
+-            OnceExclusiveState::Poisoned => {}
+-        }
++        // `Data<T, F>` is a tagged enum, so field drop glue drops the active variant.
+     }
+ }
+ 
+@@ -464,7 +462,7 @@
+     fn from(value: T) -> Self {
+         LazyLock {
+             once: Once::new_complete(),
+-            data: UnsafeCell::new(Data { value: ManuallyDrop::new(value) }),
++            data: UnsafeCell::new(Data::Value(value)),
+         }
+     }
+ }

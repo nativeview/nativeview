@@ -491,3 +491,17 @@ fn reduced_motion_survives_layout_engine_swap_and_scroll_physics_replacement() {
     );
     let _ = <TaffyStoreLayout as StoreLayoutEngine>::media_env;
 }
+
+/// `@media (pointer: coarse)` matches on touch platforms without a host having to say so.
+#[test]
+fn the_media_environment_starts_with_the_platform_s_pointer() {
+    use nativeview_interop::traits::{scoped_runtime_platform_os, PlatformOs};
+    for (os, coarse) in [(PlatformOs::Ios, true), (PlatformOs::Android, true), (PlatformOs::MacOs, false)] {
+        let _os = scoped_runtime_platform_os(os);
+        let mut rt = RuntimeBuilder::new().build();
+        assert_eq!(rt.media_env().expect("env").coarse_pointer, coarse, "{os:?}");
+        let vp = nativeview_engine::Viewport { width: 390.0, height: 844.0, scale_factor: 3.0 };
+        let _ = rt.set_viewport(vp).expect("viewport");
+        assert_eq!(rt.media_env().expect("env").coarse_pointer, coarse, "{os:?} after a resize");
+    }
+}

@@ -5,6 +5,7 @@
 //! **only** while particles are active or streaming (**0 Hz at rest**), supporting DPR scaling,
 //! 3D confetti tumble, stars/sparkles/circles/rings, and `prefers-reduced-motion`.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 #[cfg(target_arch = "wasm32")]
@@ -131,7 +132,12 @@ impl WebTableSystem for ParticlesWebSystem {
                 let existing = ctx.current_decoration_element(node);
                 let canvas = canvas_driver::ensure_canvas(existing);
                 if let Some(canvas_el) = canvas {
-                    ctx.set_decoration_element(node, "canvas", canvas_el.clone().into());
+                    ctx.set_styled_decoration_element(
+                        node,
+                        "canvas",
+                        canvas_el.clone().into(),
+                        "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:block;",
+                    );
                     canvas_driver::sync_node(self.system_id, node, canvas_el, cfg);
                 }
             }

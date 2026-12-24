@@ -42,25 +42,14 @@ const fn to_wire_action(action: RemoteAction) -> Option<WireRemoteAction> {
 
 #[inline]
 const fn from_wire_platform(platform: WireWebTvPlatform) -> WebTvPlatform {
-    match platform {
-        WireWebTvPlatform::Standard => WebTvPlatform::Standard,
-        WireWebTvPlatform::Tizen => WebTvPlatform::Tizen,
-        WireWebTvPlatform::WebOs => WebTvPlatform::WebOs,
-        WireWebTvPlatform::AndroidTv => WebTvPlatform::AndroidTv,
-        WireWebTvPlatform::Xbox => WebTvPlatform::Xbox,
-        WireWebTvPlatform::PlayStation => WebTvPlatform::PlayStation,
-    }
+    WebTvPlatform::from_u8(platform as u8)
 }
 
 #[inline]
 const fn to_wire_platform(platform: WebTvPlatform) -> WireWebTvPlatform {
-    match platform {
-        WebTvPlatform::Standard => WireWebTvPlatform::Standard,
-        WebTvPlatform::Tizen => WireWebTvPlatform::Tizen,
-        WebTvPlatform::WebOs => WireWebTvPlatform::WebOs,
-        WebTvPlatform::AndroidTv => WireWebTvPlatform::AndroidTv,
-        WebTvPlatform::Xbox => WireWebTvPlatform::Xbox,
-        WebTvPlatform::PlayStation => WireWebTvPlatform::PlayStation,
+    match WireWebTvPlatform::try_from_u32(platform.as_u8() as u32) {
+        Some(v) => v,
+        None => WireWebTvPlatform::Standard,
     }
 }
 

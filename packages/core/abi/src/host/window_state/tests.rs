@@ -211,6 +211,30 @@ fn reduced_motion_is_latched_normalized_and_replayed_on_attach() {
 }
 
 #[test]
+fn pointer_kind_is_latched_deduped_and_replayed_on_attach() {
+    let latch = WindowStateLatch::new();
+    let push = |v: u32| latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_POINTER_KIND, &v.to_le_bytes());
+    assert_eq!(push(1), LatchIntercept::Updated);
+    assert_eq!(push(1), LatchIntercept::Unchanged);
+    assert_eq!(
+        latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_POINTER_KIND, &[1]),
+        LatchIntercept::IgnoredInvalid
+    );
+    let expected = vec![(NV_EVENT_WINDOW_POINTER_KIND, 1u32.to_le_bytes().to_vec())];
+    let mut b = NvHostEventBatchBuilder::new();
+    assert_eq!(latch.drain_into(&mut b), 1);
+    assert_eq!(records(&b), expected);
+    b.clear();
+    latch.write_current_into(&mut b);
+    assert_eq!(records(&b), expected);
+    b.clear();
+    assert!(latch.rearm());
+    assert_eq!(latch.drain_into(&mut b), 1, "an attaching app learns the pointer kind");
+    latch.clear();
+    assert!(!latch.rearm());
+}
+
+#[test]
 fn display_cutout_is_latched_deduped_and_replayed_on_attach() {
     use crate::DisplayCutout;
 

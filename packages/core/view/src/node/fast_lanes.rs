@@ -28,7 +28,7 @@ use crate::context::{with_mount_cx, MountCx};
 use crate::events::{CustomEventModifier, EventCx, RawEventModifier, TypedEventModifier};
 use crate::hooks::NodeRef;
 use crate::modifier::{AriaProps, Modifier, WhenModifier, WhenTableModifier};
-use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, Prop};
+use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, Prop};
 
 use super::{
     mount_static_style_only, mount_style_only, ElementCore, ElementStyle, LeafNode, Node, TextView,
@@ -58,43 +58,52 @@ fn write_show_on(tx: &mut Transaction<'_>, node: NodeId, q: Option<MediaQuery>) 
 }
 
 impl ElementCore {
-    pub(crate) fn set_style<M>(&mut self, prop: impl IntoProp<TypedStyle, M>) {
-        match prop.into_static_or_prop() {
-            Ok(style) => {
-                self.style = ElementStyle::Static(style);
-                if self.class.is_none() {
-                    self.style_hook = Some(mount_static_style_only);
-                }
-            }
-            Err(prop) => {
-                self.style = ElementStyle::Required(prop);
-                if self.class.is_none() {
-                    self.style_hook = Some(mount_style_only);
-                }
-            }
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn set_style_static(&mut self, style: TypedStyle) {
+        self.style = ElementStyle::Static(style);
+        if self.class.is_none() {
+            self.style_hook = Some(mount_static_style_only);
         }
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn set_style_prop(&mut self, prop: Prop<TypedStyle>) {
+        self.style = ElementStyle::Required(prop);
+        if self.class.is_none() {
+            self.style_hook = Some(mount_style_only);
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn set_style_none(&mut self) {
+        self.style = ElementStyle::None;
+        if self.class.is_none() {
+            self.style_hook = None;
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn set_style_opt_prop(&mut self, prop: OptProp<TypedStyle>) {
+        self.style = ElementStyle::Optional(prop);
+        if self.class.is_none() {
+            self.style_hook = Some(mount_style_only);
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_style<M>(&mut self, prop: impl IntoProp<TypedStyle, M>) {
+        match prop.into_static_or_prop() {
+            Ok(style) => self.set_style_static(style),
+            Err(prop) => self.set_style_prop(prop),
+        }
+    }
+
+    #[inline(always)]
     pub(crate) fn set_style_opt<M>(&mut self, prop: impl IntoOptProp<TypedStyle, M>) {
         match prop.into_static_or_opt_prop() {
-            Ok(Some(style)) => {
-                self.style = ElementStyle::Static(style);
-                if self.class.is_none() {
-                    self.style_hook = Some(mount_static_style_only);
-                }
-            }
-            Ok(None) => {
-                self.style = ElementStyle::None;
-                if self.class.is_none() {
-                    self.style_hook = None;
-                }
-            }
-            Err(prop) => {
-                self.style = ElementStyle::Optional(prop);
-                if self.class.is_none() {
-                    self.style_hook = Some(mount_style_only);
-                }
-            }
+            Ok(Some(style)) => self.set_style_static(style),
+            Ok(None) => self.set_style_none(),
+            Err(prop) => self.set_style_opt_prop(prop),
         }
     }
 }
@@ -162,7 +171,7 @@ macro_rules! impl_element_builders {
     ($Ty:ty) => {
         impl $Ty {
             /// Applies a static or reactive [`TypedStyle`] to this node.
-            #[inline]
+            #[inline(always)]
             pub fn style<M>(mut self, style: impl IntoProp<TypedStyle, M>) -> Self {
                 self.core.set_style(style);
                 self
@@ -171,7 +180,7 @@ macro_rules! impl_element_builders {
             /// Applies an optional static or reactive [`TypedStyle`] to this node without
             /// double-boxing `OptProp::Derived` closures or overwriting `.with(...)` modifiers
             /// when the value is `None`.
-            #[inline]
+            #[inline(always)]
             pub fn style_opt<M>(mut self, style: impl IntoOptProp<TypedStyle, M>) -> Self {
                 self.core.set_style_opt(style);
                 self
@@ -373,12 +382,13 @@ macro_rules! impl_element_builders {
             }
 
             /// Registers a typed event listener for `T::Event`, syncing `T::LISTENERS` automatically.
-            #[inline]
+            #[inline(always)]
             pub fn on_event<T: HasEvents>(
                 mut self,
                 event: T::Event,
                 handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
             ) -> Self {
+                T::mark_events(nativeview_abi::EventSet::one(event));
                 self.core.push_static_mod(TypedEventModifier::<T> {
                     event,
                     listener: Rc::new(handler),

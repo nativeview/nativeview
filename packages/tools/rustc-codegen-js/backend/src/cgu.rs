@@ -97,6 +97,18 @@ impl<'tcx> CguCx<'tcx> {
         if !self.opts.hoist_consts {
             return value();
         }
+        self.hoist_always(prefix, key, debug_path, value)
+    }
+
+    /// Unconditionally hoists a shared constant into a module-level `const` item and returns its
+    /// identifier (used for the single shared stripped panic `Location` constant).
+    pub(crate) fn hoist_always(
+        &self,
+        prefix: &str,
+        key: &str,
+        debug_path: String,
+        value: impl FnOnce() -> Expr,
+    ) -> Expr {
         let name = self.namer.synthetic_name(prefix, key);
         self.intern(name.clone(), || {
             JsItem::new(

@@ -3,12 +3,12 @@ use std::time::Duration;
 
 use nativeview_abi::{
     ColorRgba, ColorScheme, EventBatchBuf, FrameId, InteractionEvent, LocalAsyncTable, NodeId,
-    NvModStatus, SurfaceId, SurfaceToken,
+    NvModStatus, OwnedBufGuard, SurfaceId, SurfaceToken,
 };
-use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, ProbeReply, TerminalInput};
+use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, MouseKind, ProbeReply, TerminalInput};
 use nativeview_backend_tui::{
     A11yEditOp, CompositorTableSystem, EditCtx, EditHandler, EditImeEvent, EditKeyInput,
-    EditKeyOutcome, EditOutcome, TuiBackend, TuiPainter, TuiTableSystem,
+    EditKeyOutcome, EditOutcome, RetainedEditHost, TuiBackend, TuiPainter, TuiTableSystem,
 };
 use nativeview_clipboard::osc52::{extract_query_target, target_matches};
 use nativeview_clipboard::{
@@ -34,6 +34,10 @@ use crate::clipboard::Osc52TextExchange;
 use crate::demo::DemoThemeHandle;
 use crate::dispatch::{handle_terminal_input, InputOutcome};
 use crate::host::{register_global_system_env, AppHost, TuiSystemEnv};
+
+/// Serializes tests in this binary that register/emit on process-global `DirectHostRegistry` /
+/// `DirectEventHub` so parallel `cargo test` runs never cross-contaminate retained events.
+pub(crate) static GLOBAL_DIRECT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct DispatchHarness {
     host: AppHost,
@@ -148,6 +152,9 @@ impl Osc52Transport for MockOsc52Transport {
 
 #[test]
 fn direct_clipboard_and_system_env_clients_deliver_osc52_and_retained_theme_events() {
+    let _global_lock = GLOBAL_DIRECT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     // 1. DirectClipboardClient routed through Osc52Clipboard + global Direct-FFI ops.
     let osc52 = Arc::new(Osc52Clipboard::with_config(
         MockOsc52Transport::new(Some("ZnJvbSBkaXJlY3Q=")),
@@ -199,9 +206,10 @@ fn direct_clipboard_and_system_env_clients_deliver_osc52_and_retained_theme_even
     let seen_cb = Arc::clone(&seen);
     let obs_id = DirectEventHub::global().add_observer_and_replay_retained(Arc::new(
         move |_target, service_id, event_id, _flags, payload| {
+            let guard = OwnedBufGuard::new(payload);
             if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID
                 && event_id == EVENT_THEME_CHANGED
-                && let Ok(ev) = decode_system_env_theme_changed(payload)
+                && let Ok(ev) = decode_system_env_theme_changed(guard.as_slice())
             {
                 let snap = ThemeSnapshot::from(ev.snapshot);
                 seen_cb.lock().unwrap().push(snap.color_scheme);
@@ -233,6 +241,9 @@ fn direct_clipboard_and_system_env_clients_deliver_osc52_and_retained_theme_even
 
 #[test]
 fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
+    let _global_lock = GLOBAL_DIRECT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     // Query target extraction + matching covers raw, tmux, screen, clipboard, and primary.
     assert_eq!(extract_query_target(b"\x1b]52;c;?\x1b\\"), "c");
     assert_eq!(extract_query_target(b"\x1b]52;p;?\x07"), "p");
@@ -478,7 +489,7 @@ fn ctrl_z_respects_prevent_default_editable_input_ignored_and_repeat() {
         fn cancel_composition(&self, _: NodeId, _: SurfaceId, _: nativeview_abi::TimestampUs, _: &mut EventBatchBuf) -> bool { false }
         fn ime_cursor_rect(&self, _: &NodeStore, _: NodeId, _: LayoutRect, _: f32, _: &dyn TextMeasurer) -> Option<LayoutRect> { None }
         fn handle_ime(&self, _: &mut EditCtx<'_>, _: NodeId, _: EditImeEvent<'_>) -> EditOutcome { EditOutcome::default() }
-        fn handle_key(&self, _: &mut EditCtx<'_>, _: NodeId, _: EditKeyInput<'_>, _: &mut dyn TextExchange) -> EditKeyOutcome {
+        fn handle_key(&self, _: &mut EditCtx<'_>, _: NodeId, _: LayoutRect, _: EditKeyInput<'_>, _: &mut dyn TextExchange) -> EditKeyOutcome {
             EditKeyOutcome::Ignored
         }
         fn handle_pointer_down(&self, _: &mut EditCtx<'_>, _: NodeId, _: f32, _: f32, _: LayoutRect, _: u32) -> bool { false }
@@ -519,4 +530,27 @@ fn ctrl_z_respects_prevent_default_editable_input_ignored_and_repeat() {
     assert!(!out_ignored_z.quit);
     let out_ignored_c = h_ignored.send_key("c", "KeyC", KeyMods::CTRL, KeyPhase::Press, 310);
     assert!(out_ignored_c.quit, "EditKeyOutcome::Ignored must still quit on Ctrl+C");
+}
+
+#[test]
+fn double_click_on_a_control_that_is_not_editable_counts_two_clicks() {
+    let mut h = DispatchHarness::demo(ColorScheme::Dark);
+    h.host.commit_frame(FrameId(1)).expect("commit demo");
+    let (col, row) = {
+        let (store, backend) = h.host.store_and_backend();
+        (0..24u16)
+            .flat_map(|row| (0..80u16).map(move |col| (col, row)))
+            .find(|&(col, row)| {
+                backend.hit_test_cell(store, col, row).is_some_and(|id| {
+                    store.has::<Interaction>(id) && !backend.is_editable_node(store, id)
+                })
+            })
+            .expect("the demo has a control that is not editable")
+    };
+    for (clicks, now_us) in [(1, 100_000), (2, 200_000)] {
+        for (kind, delay_us) in [(MouseKind::Down, 0), (MouseKind::Up, 10_000)] {
+            let _ = h.send(TerminalInput::Mouse { col, row, button: 0, kind, mods: KeyMods::NONE }, now_us + delay_us, None);
+        }
+        assert_eq!(h.host.backend().scene().interaction_tracker().click_count(), clicks);
+    }
 }

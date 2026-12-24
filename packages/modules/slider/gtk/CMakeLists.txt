@@ -12,6 +12,6 @@ if(NOT TARGET nv_slider_gtk)
 
   nv_define_desktop_component_module(
     TARGET nv_slider_gtk ALIAS nv::slider_gtk TOOLKIT GTK
-    SOURCES Core.cpp LIBS nv::slider_cxx
+    SOURCES Core.cpp Fluid.cpp LIBS nv::slider_cxx
   )
 endif()

@@ -311,7 +311,7 @@ pub(crate) fn point_in_text_foreground<R: crate::scene::ResponsivePatches + ?Siz
             align = ty.text_align();
         }
         cascade.visit(store, anc, |_, pv| {
-            crate::responsive::text::apply_patch_to_resolved_text_style(pv, &mut resolved);
+            crate::responsive::text::apply_patch_to_resolved_text_style(store, anc, pv, &mut resolved);
             if let Some(a) = pv.get_prop(Typography::TEXT_ALIGN) {
                 align = a;
             }
@@ -332,8 +332,11 @@ mod tests {
     use nativeview_abi::InteractionEvent;
     use nativeview_engine::Viewport;
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-    use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
-    use nativeview_tables::tables::{EventSet, Interaction, Layout, Position, Scroll, StateRules, Visual};
+    use nativeview_tables::interaction::{FocusModality, InteractionState};
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::{
+        EventSet, Interaction, Layout, Position, Responsive, Scroll, Visual,
+    };
 
     use crate::{LaidOutScene, TaffyStoreLayout};
 
@@ -408,10 +411,10 @@ mod tests {
             z_patch.set(Visual::Z_INDEX, Some(10));
             tx.set_resource(
                 back,
-                Interaction::STATE_RULES,
-                Some(&StateRules::new(vec![
-                    StateStyleRule::new(InteractionState::FOCUS, z_patch.clone()),
-                    StateStyleRule::new(InteractionState::HOVER, z_patch),
+                Responsive::STYLE_RULES,
+                Some(&StyleRules::new(vec![
+                    StyleRule::new(RulePredicate::state(InteractionState::FOCUS), z_patch.clone()),
+                    StyleRule::new(RulePredicate::state(InteractionState::HOVER), z_patch),
                 ])),
             );
 
@@ -633,11 +636,9 @@ mod tests {
 
         // Rotate flipper to 180 deg: front is backface-culled even though it is later in DOM order,
         // and back (180 + 180 = 360 deg) faces viewer -> hits `back_btn`!
-        {
-            let mut tx = store.tx();
-            tx.edit::<Transform>(flipper).rotate_y(180.0);
-            tx.commit_into(&mut changes);
-        }
+        let mut tx = store.tx();
+        tx.edit::<Transform>(flipper).rotate_y(180.0);
+        tx.commit_into(&mut changes);
         scene.commit_frame(&store, &changes);
         assert_eq!(
             scene.hit_test(&store, 200.0, 100.0),

@@ -2,6 +2,7 @@ package io.github.nativeview.compose
 
 import android.view.KeyEvent
 import io.github.nativeview.android.NvReducedMotionObserver
+import io.github.nativeview.android.NvScrubHaptics
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -69,6 +70,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -144,6 +146,7 @@ fun NvSurface(
     var sizePx by remember { mutableStateOf(IntSize.Zero) }
     val densityValue = density.density
     val viewConfig = LocalViewConfiguration.current
+    val hostView = LocalView.current
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(controller, viewConfig, densityValue) {
         if (densityValue > 0f) {
@@ -269,6 +272,7 @@ fun NvSurface(
                                     buttons = buttons,
                                     pressure = change.pressure,
                                 )
+                                NvScrubHaptics.perform(hostView, outcome)
                                 if ((outcome and consumeMask) != 0) {
                                     change.consume()
                                 } else if (kind == NvAbi.INTERACTION_EVENT_POINTER_UP && button == 0) {
@@ -380,10 +384,19 @@ internal fun NvNodeContent(
     overlayBounds: NvOverlay? = null,
     parentDisabled: Boolean = false,
     parentA11yHidden: Boolean = false,
+    forceRootOpaque: Boolean = false,
 ) {
     val slot = scene.slot(id) ?: return
     key(scene.sceneEpoch, id) {
-        val node = slot.value
+        val rawNode = slot.value
+        val node = if (forceRootOpaque) {
+            rawNode.copy(
+                box = rawNode.box.copy(opacity = 1f),
+                pointerEventsNone = parentDisabled,
+            )
+        } else {
+            rawNode
+        }
         LocalNodeCompositions.current?.invoke(id)
         val density = LocalDensity.current
         // `visibility: hidden` (here or on any ancestor) keeps the box but takes no input: no
@@ -445,60 +458,45 @@ internal fun NvNodeContent(
 
 internal fun argb(rgba: Int): Color = Color(Rgba.toArgb(rgba))
 
-/** Opacity / `visibility: hidden` and `filter` (a `RenderEffect`, API 31+) as one layer, only when needed. */
+/** Opacity / `visibility: hidden`, `mix-blend-mode`, `mask-image`, and `filter` in CSS effect order:
+ *  `mix-blend-mode` (outermost) -> `opacity` -> `mask-image` -> `filter` (innermost). */
 private fun Modifier.nvLayer(box: NvBox): Modifier {
     val alpha = if (box.visible) box.opacity else 0f
     val filter = box.filter?.takeIf { !it.isEmpty && android.os.Build.VERSION.SDK_INT >= 31 }
-    if (alpha >= 1f && filter == null) return this
-    return graphicsLayer {
-        this.alpha = alpha
-        if (filter != null) renderEffect = NvFilterEffects.renderEffect(filter, density)?.asComposeRenderEffect()
+    var m = this
+    if (box.mixBlendMode != NvTables.Values.BlendMode.NORMAL) m = m.nvMixBlendMode(box.mixBlendMode)
+    if (box.maskImage != null) {
+        if (alpha < 1f) m = m.graphicsLayer { this.alpha = alpha }
+        m = m.nvMaskImage(box.maskImage)
+        if (filter != null) {
+            m = m.graphicsLayer { renderEffect = NvFilterEffects.renderEffect(filter, density)?.asComposeRenderEffect() }
+        }
+    } else if (alpha < 1f || filter != null) {
+        m = m.graphicsLayer {
+            this.alpha = alpha
+            if (filter != null) renderEffect = NvFilterEffects.renderEffect(filter, density)?.asComposeRenderEffect()
+        }
+    }
+    return m
+}
+
+/** Layout-neutral decoupled focus ring + styled CSS outline drawn above content and outside any corner clip. */
+private fun Modifier.nvOutline(box: NvBox, rb: io.github.nativeview.host.BoxBorders.Resolved, density: Float = 1f): Modifier {
+    val hasOutline = box.outlineWidth > 0f && box.outlineStyle != NvTables.Values.BorderStyle.NONE && (box.outlineColor ushr 24) != 0
+    if (!hasOutline && !rb.hasVisibleRing()) return this
+    val shape = SceneSemantics.OutlineShape()
+    val shapeSlots = if (box.borderShape != null) NvShapeOutlineSlots() else null
+    val cache = NvBorderDrawCache()
+    return drawWithContent {
+        drawContent()
+        nvDrawRingAndStyledOutline(box, rb, density, shape, shapeSlots, cache)
     }
 }
 
-/** Layout-neutral CSS outline drawn above content and outside any corner clip. */
 private fun Modifier.nvOutline(box: NvBox, density: Float = 1f): Modifier {
-    if (box.outlineWidth <= 0f || (box.outlineColor ushr 24) == 0) return this
-    val shapeBytes = box.borderShape?.bytes
-    if (shapeBytes != null) {
-        val outline = NvShapeOutlinePath()
-        return drawWithContent {
-            drawContent()
-            val wPx = box.outlineWidth * density
-            val midPx = box.outlineOffset * density + 0.5f * wPx
-            if (outline.resolve(shapeBytes, size.width, size.height, midPx, density)) {
-                drawPath(
-                    path = outline.path,
-                    color = argb(box.outlineColor),
-                    style = Stroke(width = wPx, join = androidx.compose.ui.graphics.StrokeJoin.Round),
-                )
-            }
-        }
-    }
-    val shape = SceneSemantics.OutlineShape()
-    return drawWithContent {
-        drawContent()
-        if (SceneSemantics.computeOutline(
-                0f, 0f, size.width, size.height,
-                box.radius.dp.toPx(), box.outlineWidth.dp.toPx(), box.outlineOffset.dp.toPx(),
-                shape,
-            )
-        ) {
-            if (box.continuousCorners && shape.radius > 0f) {
-                val p = androidx.compose.ui.graphics.Path()
-                nvBuildContinuousPath(p, shape.x, shape.y, shape.width, shape.height, shape.radius)
-                drawPath(path = p, color = argb(box.outlineColor), style = Stroke(width = shape.strokeWidth))
-            } else {
-                drawRoundRect(
-                    color = argb(box.outlineColor),
-                    topLeft = Offset(shape.x, shape.y),
-                    size = Size(shape.width, shape.height),
-                    cornerRadius = CornerRadius(shape.radius, shape.radius),
-                    style = Stroke(width = shape.strokeWidth),
-                )
-            }
-        }
-    }
+    val rb = io.github.nativeview.host.BoxBorders.Resolved()
+    nvResolveBoxBorders(box, rb)
+    return nvOutline(box, rb, density)
 }
 
 /** Background, border, outline, overflow/corner clip, `border_shape`, and `clip-path`; plain unstyled box adds nothing. */
@@ -509,16 +507,23 @@ private fun Modifier.nvBox(box: NvBox, density: Float): Modifier {
         if (hasClip) m = m.clip(nvClipPathShape(box.clipPath!!, density))
         return m.nvBorderShapeBox(box, density)
     }
+    val rb = io.github.nativeview.host.BoxBorders.Resolved()
+    nvResolveBoxBorders(box, rb)
     val fillColor = nvResolveBoxFill(box)
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    val hasOutline = box.outlineWidth > 0f && (box.outlineColor ushr 24) != 0
-    if (fillColor == null && !stroke && !hasOutline && box.radius <= 0f && !box.clipsOverflow && !hasClip) return this
+    val fillBrush = if (fillColor == null) nvResolveBoxGradientBrush(box) else null
+    val hasBorder = rb.hasVisibleBorder()
+    val simpleUniformSolid = hasBorder && rb.isUniformBorder() && rb.styles[0] == NvTables.Values.BorderStyle.SOLID
+    val hasOutline = box.outlineWidth > 0f && box.outlineStyle != NvTables.Values.BorderStyle.NONE && (box.outlineColor ushr 24) != 0
+    val hasRing = rb.hasVisibleRing()
+    if (fillColor == null && fillBrush == null && !hasBorder && !hasOutline && !hasRing && box.radius <= 0f && !box.clipsOverflow && !hasClip) return this
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = this
     if (hasClip) m = m.clip(nvClipPathShape(box.clipPath!!, density))
-    if (hasOutline) m = m.nvOutline(box, density)
+    if (hasOutline || hasRing) m = m.nvOutline(box, rb, density)
     if (fillColor != null) m = m.background(fillColor, shape)
-    if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
+    else if (fillBrush != null) m = m.background(fillBrush, shape)
+    if (simpleUniformSolid) m = m.border(rb.widths[0].dp, argb(rb.colors[0]), shape)
+    else if (hasBorder) m = m.nvCustomBorders(box, rb, density)
     if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
     return m
 }
@@ -534,19 +539,25 @@ private fun Modifier.nvPaintBox(
         var m = if (box.clipPath != null) this.clip(nvClipPathShape(box.clipPath, density)) else this
         return m.nvBorderShapeBox(box, density, layer, draw)
     }
+    val rb = io.github.nativeview.host.BoxBorders.Resolved()
+    nvResolveBoxBorders(box, rb)
     val fillColor = nvResolveBoxFill(box)
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
+    val fillBrush = if (fillColor == null) nvResolveBoxGradientBrush(box) else null
+    val hasBorder = rb.hasVisibleBorder()
+    val simpleUniformSolid = hasBorder && rb.isUniformBorder() && rb.styles[0] == NvTables.Values.BorderStyle.SOLID
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = if (box.clipPath != null) this.clip(nvClipPathShape(box.clipPath, density)) else this
-    m = m.nvOutline(box, density)
+    m = m.nvOutline(box, rb, density)
     if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
     if (fillColor != null) m = m.background(fillColor, shape)
+    else if (fillBrush != null) m = m.background(fillBrush, shape)
     m = if (layer == NvComposePaintLayer.BEFORE_BORDERS) {
         m.drawBehind { draw() }
     } else {
         m.drawWithContent { drawContent(); draw() }
     }
-    return if (stroke) m.border(box.borderWidth.dp, argb(box.borderColor), shape) else m
+    return if (simpleUniformSolid) m.border(rb.widths[0].dp, argb(rb.colors[0]), shape)
+    else if (hasBorder) m.nvCustomBorders(box, rb, density) else m
 }
 
 /** Compose semantics key marking an `aria-required="true"` field. */

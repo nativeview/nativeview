@@ -31,6 +31,7 @@
 
 #include "nv/apple/support.h"
 #include "nv/host/filter_stages.hpp"
+#include "nv/host/private_api.h"
 
 namespace {
 
@@ -51,6 +52,7 @@ struct AppliedFilters {
  @public
   AppliedFilters state;
   CALayer *backdropLayer;
+  uint8_t blendMode;
 }
 @end
 @implementation NvAppliedFilters
@@ -58,8 +60,10 @@ struct AppliedFilters {
 
 static char kNvFiltersKey;
 
+#if NV_ALLOW_PRIVATE_APIS
 /// Private `CAFilter` availability: class, factory selector and the two filter types.
 static bool ca_filters_available() {
+  if (!nv_private_apis_allowed()) return false;
   static const bool ok = [] {
     Class cls = NSClassFromString(@"CAFilter");
     SEL make = NSSelectorFromString(@"filterWithType:");
@@ -84,9 +88,14 @@ static NSValue *ca_color_matrix(const FilterStage &s) {
   for (int i = 0; i < 20; ++i) m[i] = s.f[i];
   return [NSValue valueWithBytes:m objCType:"{CAColorMatrix=ffffffffffffffffffff}"];
 }
+#endif
 
 /// `CAFilter`s for the blur and matrix stages of `stages` (other kinds have no `CAFilter` type).
 static NSArray *ca_layer_filters(const FilterStages &stages) {
+#if !NV_ALLOW_PRIVATE_APIS
+  (void)stages;
+  return @[];
+#else
   NSMutableArray *out = [NSMutableArray array];
   if (!ca_filters_available()) return out;
   for (const FilterStage &s : stages) {
@@ -101,6 +110,7 @@ static NSArray *ca_layer_filters(const FilterStages &stages) {
     }
   }
   return out;
+#endif
 }
 
 /// The platform filter objects of `stages` (drop shadows excluded).
@@ -166,8 +176,12 @@ static void apply_shadow(CALayer *layer, const FilterStages &stages) {
 }
 
 static CALayer *backdrop_layer(NvAppliedFilters *applied) {
-  if (applied->backdropLayer != nil) return applied->backdropLayer;
+#if !NV_ALLOW_PRIVATE_APIS
+  (void)applied;
+  return nil;
+#else
   if (!ca_filters_available()) return nil;
+  if (applied->backdropLayer != nil) return applied->backdropLayer;
   Class cls = NSClassFromString(@"CABackdropLayer");
   if (cls == nil || ![cls isSubclassOfClass:[CALayer class]]) return nil;
   CALayer *layer = [cls layer];
@@ -176,9 +190,118 @@ static CALayer *backdrop_layer(NvAppliedFilters *applied) {
                     @"cornerRadius": [NSNull null]};
   applied->backdropLayer = layer;
   return layer;
+#endif
+}
+
+static id _Nullable blend_compositing_filter(uint8_t mode) {
+  if (mode == NV_BLEND_MODE_NORMAL) return nil;
+#if TARGET_OS_OSX
+  NSString *name = nil;
+  switch (mode) {
+    case NV_BLEND_MODE_MULTIPLY: name = @"CIMultiplyBlendMode"; break;
+    case NV_BLEND_MODE_SCREEN: name = @"CIScreenBlendMode"; break;
+    case NV_BLEND_MODE_OVERLAY: name = @"CIOverlayBlendMode"; break;
+    case NV_BLEND_MODE_DARKEN: name = @"CIDarkenBlendMode"; break;
+    case NV_BLEND_MODE_LIGHTEN: name = @"CILightenBlendMode"; break;
+    case NV_BLEND_MODE_COLOR_DODGE: name = @"CIColorDodgeBlendMode"; break;
+    case NV_BLEND_MODE_COLOR_BURN: name = @"CIColorBurnBlendMode"; break;
+    case NV_BLEND_MODE_HARD_LIGHT: name = @"CIHardLightBlendMode"; break;
+    case NV_BLEND_MODE_SOFT_LIGHT: name = @"CISoftLightBlendMode"; break;
+    case NV_BLEND_MODE_DIFFERENCE: name = @"CIDifferenceBlendMode"; break;
+    case NV_BLEND_MODE_EXCLUSION: name = @"CIExclusionBlendMode"; break;
+    case NV_BLEND_MODE_HUE: name = @"CIHueBlendMode"; break;
+    case NV_BLEND_MODE_SATURATION: name = @"CISaturationBlendMode"; break;
+    case NV_BLEND_MODE_COLOR: name = @"CIColorBlendMode"; break;
+    case NV_BLEND_MODE_LUMINOSITY: name = @"CILuminosityBlendMode"; break;
+    case NV_BLEND_MODE_PLUS_LIGHTER: name = @"CIAdditionCompositing"; break;
+    default: return nil;
+  }
+  return [CIFilter filterWithName:name];
+#elif !NV_ALLOW_PRIVATE_APIS
+  (void)mode;
+  return nil;
+#else
+  if (!ca_filters_available()) return nil;
+  NSString *type = nil;
+  switch (mode) {
+    case NV_BLEND_MODE_MULTIPLY: type = @"multiplyBlendMode"; break;
+    case NV_BLEND_MODE_SCREEN: type = @"screenBlendMode"; break;
+    case NV_BLEND_MODE_OVERLAY: type = @"overlayBlendMode"; break;
+    case NV_BLEND_MODE_DARKEN: type = @"darkenBlendMode"; break;
+    case NV_BLEND_MODE_LIGHTEN: type = @"lightenBlendMode"; break;
+    case NV_BLEND_MODE_COLOR_DODGE: type = @"colorDodgeBlendMode"; break;
+    case NV_BLEND_MODE_COLOR_BURN: type = @"colorBurnBlendMode"; break;
+    case NV_BLEND_MODE_HARD_LIGHT: type = @"hardLightBlendMode"; break;
+    case NV_BLEND_MODE_SOFT_LIGHT: type = @"softLightBlendMode"; break;
+    case NV_BLEND_MODE_DIFFERENCE: type = @"differenceBlendMode"; break;
+    case NV_BLEND_MODE_EXCLUSION: type = @"exclusionBlendMode"; break;
+    case NV_BLEND_MODE_HUE: type = @"hueBlendMode"; break;
+    case NV_BLEND_MODE_SATURATION: type = @"saturationBlendMode"; break;
+    case NV_BLEND_MODE_COLOR: type = @"colorBlendMode"; break;
+    case NV_BLEND_MODE_LUMINOSITY: type = @"luminosityBlendMode"; break;
+    case NV_BLEND_MODE_PLUS_LIGHTER: type = @"plusL"; break;
+    default: return nil;
+  }
+  return ca_filter(type);
+#endif
 }
 
 namespace nv::apple {
+
+void sync_blend_mode_superview(NvPlatformView *view) {
+#if TARGET_OS_OSX
+  if (view == nil) return;
+  CALayer *layer = view.layer;
+  if (layer == nil) return;
+  NvAppliedFilters *applied = objc_getAssociatedObject(layer, &kNvFiltersKey);
+  if (applied != nil && applied->blendMode != NV_BLEND_MODE_NORMAL) {
+    view.layerUsesCoreImageFilters = YES;
+    if (view.superview != nil) {
+      view.superview.wantsLayer = YES;
+      view.superview.layerUsesCoreImageFilters = YES;
+    }
+  }
+#else
+  (void)view;
+#endif
+}
+
+void reset_layer_filters_for_recycle(CALayer *layer) {
+  if (layer == nil) return;
+  NvAppliedFilters *applied = objc_getAssociatedObject(layer, &kNvFiltersKey);
+  if (applied != nil) {
+    [applied->backdropLayer removeFromSuperlayer];
+    objc_setAssociatedObject(layer, &kNvFiltersKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  if (layer.compositingFilter != nil) layer.compositingFilter = nil;
+  if (layer.filters != nil) layer.filters = nil;
+}
+
+void apply_layer_blend_mode(CALayer *layer, uint8_t blend_mode) {
+  if (layer == nil) return;
+  const uint8_t mode = nv::host::is_valid_blend_mode(blend_mode) ? blend_mode : NV_BLEND_MODE_NORMAL;
+  NvAppliedFilters *applied = objc_getAssociatedObject(layer, &kNvFiltersKey);
+  if (applied == nil) {
+    if (mode == NV_BLEND_MODE_NORMAL) return;
+    applied = [[NvAppliedFilters alloc] init];
+    objc_setAssociatedObject(layer, &kNvFiltersKey, applied, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  if (applied->blendMode == mode) {
+#if TARGET_OS_OSX
+    if (mode != NV_BLEND_MODE_NORMAL && [layer.delegate isKindOfClass:[NSView class]]) {
+      sync_blend_mode_superview((NSView *)layer.delegate);
+    }
+#endif
+    return;
+  }
+  applied->blendMode = mode;
+#if TARGET_OS_OSX
+  if (mode != NV_BLEND_MODE_NORMAL && [layer.delegate isKindOfClass:[NSView class]]) {
+    sync_blend_mode_superview((NSView *)layer.delegate);
+  }
+#endif
+  layer.compositingFilter = blend_compositing_filter(mode);
+}
 
 void apply_layer_filters(CALayer *layer, const NodeStyle &style, CGSize box) {
   if (layer == nil) return;
@@ -209,6 +332,8 @@ void apply_layer_filters(CALayer *layer, const NodeStyle &style, CGSize box) {
       bd.cornerRadius = std::min<CGFloat>(style.border_radius, std::min(box.width, box.height) / 2);
       bd.masksToBounds = YES;
       bd.filters = ca_layer_filters(style.backdrop_filter);
+    } else {
+      [applied->backdropLayer removeFromSuperlayer];
     }
     st.backdrop = style.backdrop_filter;
     st.box = box;

@@ -61,14 +61,26 @@ pub(crate) const LOCATION_PREFIX: &str = "loc";
 /// The `prefix` [`Namer::synthetic_name`] is called with for a hoisted string literal.
 pub(crate) const STRING_PREFIX: &str = "s";
 
+/// The `prefix` [`Namer::synthetic_name`] is called with for a hoisted immutable aggregate/blob.
+pub(crate) const CONST_PREFIX: &str = "c";
+
+/// Marker prefix emitted on Rust struct/enum field names under `js-minify=on` so the link-time
+/// property mangler (`minify/props.rs`) can shorten them to 1-2 char identifiers without colliding
+/// with runtime, DOM, or JS built-in properties.
+pub(crate) const FIELD_MANGLE_PREFIX: &str = "$f$";
+
 /// Whether `name` is one of the hoisted constants [`crate::cgu::CguCx::hoist`] invents.
 ///
-/// Such a name is `loc$h<16 hex digits>` or `s$h<16 hex digits>` exactly, and no item that has a
-/// `DefId` can be spelled that way: a derived name is its crate name *plus* at least one path
-/// segment before the hash, so its readable half can never be just `loc` or `s`. That is what lets
-/// `body/queue/` treat a read of one as a constant on the strength of its spelling alone.
+/// Such a name is `loc$h<16 hex digits>`, `s$h<16 hex digits>` or `c$h<16 hex digits>` exactly,
+/// and no item that has a `DefId` can be spelled that way: a derived name is its crate name *plus*
+/// at least one path segment before the hash, so its readable half can never be just `loc`, `s` or
+/// `c`. That is what lets `body/queue/` treat a read of one as a constant on the strength of its
+/// spelling alone.
 pub(crate) fn is_hoisted_const(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix(LOCATION_PREFIX).or_else(|| name.strip_prefix(STRING_PREFIX))
+    let Some(rest) = name
+        .strip_prefix(LOCATION_PREFIX)
+        .or_else(|| name.strip_prefix(STRING_PREFIX))
+        .or_else(|| name.strip_prefix(CONST_PREFIX))
     else {
         return false;
     };
@@ -152,16 +164,41 @@ impl<'tcx> Namer<'tcx> {
         ty: Ty<'tcx>,
         trait_ref: Option<ExistentialTraitRef<'tcx>>,
     ) -> JsName {
-        let ty = self.stable_ty(ty);
-        let (path, key) = match trait_ref {
-            Some(trait_ref) => {
-                let trait_ = self.stable_trait(trait_ref);
-                (format!("vtable::{ty}::{trait_}"), format!("vtable\u{1}{ty}\u{1}{trait_}"))
-            }
-            None => (format!("vtable::{ty}"), format!("vtable\u{1}{ty}")),
+        let erased_ty = self.tcx.erase_and_anonymize_regions(ty);
+        let erased_tr = trait_ref.map(|tr| self.tcx.erase_and_anonymize_regions(tr));
+        let hash = self.tcx.with_stable_hashing_context(|mut hcx| {
+            let mut hasher = StableHasher::new();
+            erased_ty.stable_hash(&mut hcx, &mut hasher);
+            erased_tr.stable_hash(&mut hcx, &mut hasher);
+            hasher.finish::<Hash64>()
+        });
+        let ty_str = self.stable_ty(ty);
+        let path = match trait_ref {
+            Some(trait_ref) => format!("vtable::{ty_str}::{}", self.stable_trait(trait_ref)),
+            None => format!("vtable::{ty_str}"),
         };
+        let key = format!("vtable\u{1}{:016x}", hash.as_u64());
         match self.style {
             // Even in mangled mode a vtable has no symbol to fall back on.
+            NameStyle::Readable | NameStyle::Mangled => JsName::new(readable(&path, &key)),
+        }
+    }
+
+    /// The name of the interned clone helper for an aggregate type `ty`.
+    ///
+    /// Uses the same cross-crate stable hash as [`Namer::vtable_name`] so identical helpers
+    /// interned in different crates share one name and deduplicate cleanly at link time.
+    pub(crate) fn clone_name(&self, ty: Ty<'tcx>) -> JsName {
+        let erased_ty = self.tcx.erase_and_anonymize_regions(ty);
+        let hash = self.tcx.with_stable_hashing_context(|mut hcx| {
+            let mut hasher = StableHasher::new();
+            erased_ty.stable_hash(&mut hcx, &mut hasher);
+            hasher.finish::<Hash64>()
+        });
+        let ty_str = self.stable_ty(ty);
+        let path = format!("clone::{ty_str}");
+        let key = format!("clone\u{1}{:016x}", hash.as_u64());
+        match self.style {
             NameStyle::Readable | NameStyle::Mangled => JsName::new(readable(&path, &key)),
         }
     }
@@ -180,13 +217,18 @@ impl<'tcx> Namer<'tcx> {
     /// no def path in it at all and prints the same from anywhere.
     fn stable_ty(&self, ty: Ty<'tcx>) -> String {
         let args = |args: ty::GenericArgs<'tcx>| {
-            let tys: Vec<String> = args
+            let parts: Vec<String> = args
                 .as_slice()
                 .iter()
-                .filter_map(|arg| arg.as_type())
-                .map(|arg| self.stable_ty(arg))
+                .filter_map(|arg| {
+                    if let Some(t) = arg.as_type() {
+                        Some(self.stable_ty(t))
+                    } else {
+                        arg.as_const().map(|c| format!("{c}"))
+                    }
+                })
                 .collect();
-            if tys.is_empty() { String::new() } else { format!("<{}>", tys.join(",")) }
+            if parts.is_empty() { String::new() } else { format!("<{}>", parts.join(",")) }
         };
         match ty.kind() {
             ty::Adt(def, generics) => format!("{}{}", self.stem(def.did()), args(generics)),
@@ -210,17 +252,35 @@ impl<'tcx> Namer<'tcx> {
                 format!("*{} {}", mutability.ptr_str(), self.stable_ty(inner))
             }
             ty::Slice(element) => format!("[{}]", self.stable_ty(element)),
-            ty::Array(element, _) => format!("[{};N]", self.stable_ty(element)),
+            ty::Array(element, len) => {
+                let n = len
+                    .try_to_target_usize(self.tcx)
+                    .map_or_else(|| format!("{len}"), |v| v.to_string());
+                format!("[{};{n}]", self.stable_ty(element))
+            }
             ty::Pat(base, _) => self.stable_ty(base),
             ty::Tuple(elements) => {
                 let parts: Vec<String> =
                     elements.iter().map(|element| self.stable_ty(element)).collect();
                 format!("({})", parts.join(","))
             }
-            ty::Dynamic(predicates, ..) => match predicates.principal() {
-                Some(principal) => format!("dyn {}", self.stem(principal.skip_binder().def_id)),
-                None => "dyn".to_string(),
-            },
+            ty::Dynamic(predicates, ..) => {
+                let parts: Vec<String> = predicates
+                    .iter()
+                    .map(|pred| match pred.skip_binder() {
+                        ty::ExistentialPredicate::Trait(tr) => self.stable_trait(tr),
+                        ty::ExistentialPredicate::Projection(proj) => {
+                            let rhs = match proj.term.kind() {
+                                ty::TermKind::Ty(t) => self.stable_ty(t),
+                                ty::TermKind::Const(c) => format!("{c}"),
+                            };
+                            format!("{}={rhs}", self.stem(proj.def_id))
+                        }
+                        ty::ExistentialPredicate::AutoTrait(did) => self.stem(did),
+                    })
+                    .collect();
+                if parts.is_empty() { "dyn".to_string() } else { format!("dyn {}", parts.join("+")) }
+            }
             // No def path anywhere in it: the primitives, `str`, `!`, a function pointer.
             _ => with_no_trimmed_paths!(format!("{ty}")),
         }
@@ -253,16 +313,32 @@ impl<'tcx> Namer<'tcx> {
     /// would otherwise overwrite the tag with its own value, which is a silent wrong answer rather
     /// than a rejection. Structs are escaped the same way so that one field name has one spelling
     /// wherever it appears.
-    pub(crate) fn field_name(variant: &ty::VariantDef, field: FieldIdx) -> String {
-        let name = variant.fields[field].name;
-        let name = name.as_str();
-        if name.starts_with(|c: char| c.is_ascii_digit()) {
+    /// Formats a sanitized Rust field name (escaping numeric names and `TAG`), adding
+    /// [`FIELD_MANGLE_PREFIX`] under `js-minify` so the link-time property mangler can shorten it.
+    ///
+    /// Leaves runtime-inspected ABI fields unprefixed: `wasm-bindgen`'s `WasmRet` (`prim1`..`prim4`),
+    /// `RcInner`/`ArcInner` (`strong`, `weak`, `value`, `data`), and `TypeId` (`data`).
+    pub(crate) fn field_ident(name: &str) -> String {
+        let base = if name.starts_with(|c: char| c.is_ascii_digit()) {
             format!("_{name}")
         } else if name == crate::value::TAG {
             format!("{name}_")
         } else {
             jsast::sanitize_ident(name)
+        };
+        let keep_unmangled = matches!(
+            name,
+            "prim1" | "prim2" | "prim3" | "prim4" | "strong" | "weak" | "value" | "data"
+        );
+        if crate::opts::get().minify && !keep_unmangled {
+            format!("{FIELD_MANGLE_PREFIX}{base}")
+        } else {
+            base
         }
+    }
+
+    pub(crate) fn field_name(variant: &ty::VariantDef, field: FieldIdx) -> String {
+        Self::field_ident(variant.fields[field].name.as_str())
     }
 
     /// How an item joins the program: exported under its exact name, or internal.
@@ -414,16 +490,6 @@ fn readable(path: &str, key: &str) -> String {
         "`{out}` looks like a MIR local"
     );
     out
-}
-
-/// The local a `#[js_extern]` import binds, stable across crates and unique per (module, name).
-///
-/// The module specifier is part of the hashed key, so two modules exporting the same name bind two
-/// different locals, while two crates importing the same name from the same module produce the
-/// same local and the same import text, which `link/` collapses like any other duplicate.
-pub(crate) fn extern_import(module: &str, name: &str) -> String {
-    // A NUL cannot appear in either half, so the key is unambiguous however they are spelled.
-    readable(&format!("ext::{name}"), &format!("{module}\u{0}{name}"))
 }
 
 /// Appends a separator, collapsing a run of them into one and never leading with one.

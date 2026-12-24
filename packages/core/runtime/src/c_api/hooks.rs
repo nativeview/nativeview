@@ -248,7 +248,7 @@ impl LeafMeasureHook for HostLeafMeasurer {
             }
             _ => ctx.resolved_text.font_weight,
         };
-        let LeafInsets { padding_x, padding_y, border_width } = ctx.insets();
+        let LeafInsets { padding_x, padding_y, border_width, .. } = ctx.insets();
         let (avail_width, avail_width_kind) = avail_space_parts(ctx.available_space.width);
         let (avail_height, avail_height_kind) = avail_space_parts(ctx.available_space.height);
         let text_slab_bytes = ctx.store.text_slab();

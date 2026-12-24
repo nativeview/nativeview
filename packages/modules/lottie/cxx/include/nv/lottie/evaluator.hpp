@@ -162,7 +162,7 @@ class LottieEvaluator {
     if (cnt_pk == 0u || first_pk + cnt_pk > h.path_kf_count) return;
     auto read_v = [&](size_t fo, uint32_t i, float v[6]) {
       const size_t base = h.off_floats + fo + static_cast<size_t>(i) * 6u;
-      for (int c = 0; c < 6; ++c) v[c] = bits_to_f32(words[base + c]);
+      for (size_t c = 0; c < 6; ++c) v[c] = bits_to_f32(words[base + c]);
     };
     auto emit_single = [&](uint32_t pk_idx) {
       const size_t pb = h.off_path_kfs + static_cast<size_t>(pk_idx) * NV_LOTTIE_PATH_KF_WORDS;
@@ -296,7 +296,9 @@ class LottieEvaluator {
       if (layer_op <= 1e-4f) continue;
 
       const uint32_t kind = words[lb];
-      if (kind == NV_LOTTIE_LAYER_SOLID) {
+      if (kind == NV_LOTTIE_LAYER_NULL) {
+        continue;
+      } else if (kind == NV_LOTTIE_LAYER_SOLID) {
         const float sw = bits_to_f32(words[lb + 12]);
         const float sh = bits_to_f32(words[lb + 13]);
         if (sw > 0.0f && sh > 0.0f) {
@@ -346,6 +348,8 @@ class LottieEvaluator {
       child_indices_.push_back(si);
       if (kind == NV_LOTTIE_SHAPE_GROUP_START) {
         si += 1u + words[sb + 8] + 1u;
+      } else if (kind == NV_LOTTIE_SHAPE_GROUP_END) {
+        ++si;
       } else {
         if (kind == NV_LOTTIE_SHAPE_TRIM && !hidden) {
           trim.present = true;

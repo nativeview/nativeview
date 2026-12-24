@@ -1,5 +1,5 @@
-// Zero-dependency streaming RFC 8259 JSON writer for Windows Adaptive Cards 1.5
-// (`[INV:zero-runtime-serde-json]`). Satisfies the `JsonSink` concept expected by every Slice 5A
+// Zero-dependency streaming RFC 8259 JSON writer for Windows Adaptive Cards 1.5.
+// Satisfies the `JsonSink` concept expected by every Slice 5A
 // Windows module leaf (`svg`, `gauge`, `progress`, `date-text`, `toggle`) with locale-independent
 // `std::to_chars` formatting, strict control-character escaping, container-state validation, and a
 // bounded maximum output size (`MAX_ADAPTIVE_CARD_BYTES = 24 KiB`).

@@ -5,9 +5,8 @@ use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
 
 use nativeview_abi::{
-    FrameId, KeyOutcome, NV_GUEST_DIRECT_MSG_COMPLETION, NV_GUEST_DIRECT_MSG_EVENT,
-    NV_GUEST_DIRECT_MSG_HOST_BATCH, NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME,
-    NV_GUEST_PROPS_RESTORE_STATE, NV_GUEST_TICK_PHASE_FRAME, NV_GUEST_TICK_PHASE_POLL_ASYNC,
+    FrameId, KeyOutcome, NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME,
+    NV_GUEST_PROPS_RESTORE_STATE, NV_GUEST_TICK_PHASE_FRAME,
 };
 use nativeview_engine::tracker::PointerCaptureRequest;
 
@@ -17,8 +16,9 @@ use crate::policy::OriginPolicyProxy;
 use super::super::backend::GuestBackend;
 use super::super::calls::GuestVm;
 use super::super::hooks::CachedTickDemand;
+use super::super::ops::GuestStep;
 use super::super::queues::GuestAsyncQueues;
-use super::mailbox::{DispatchReply, WorkerCmd, WorkerShared};
+use super::mailbox::{DispatchReply, DispatchReplyTx, WorkerCmd, WorkerShared};
 use super::WorkerInitParams;
 
 enum NextWork {
@@ -58,7 +58,7 @@ pub(super) fn run_worker_thread(
     );
     drop(params.wasm_bytes);
 
-    let mut vm = match vm_res {
+    let vm = match vm_res {
         Ok(vm) => {
             let has_drain_emitted = vm.backend.has_drain_emitted();
             if init_tx.send(Ok(has_drain_emitted)).is_err() {
@@ -73,448 +73,199 @@ pub(super) fn run_worker_thread(
     };
 
     let has_drain_emitted = vm.backend.has_drain_emitted();
-    let mut next_frame_id = FrameId(1);
-    let mut last_now_ms: Option<u64> = None;
-    let mut was_trapped = vm.is_trapped();
+    let mut worker = Worker {
+        was_trapped: vm.is_trapped(),
+        vm,
+        shared,
+        queues,
+        proxy,
+        has_drain_emitted,
+        next_frame_id: FrameId(1),
+        last_now_ms: None,
+    };
+    while worker.run_next() {}
 
-    loop {
-        let work = {
-            let mut mb = shared.mailbox.lock().unwrap_or_else(|e| e.into_inner());
-            loop {
-                if mb.shutdown {
-                    break NextWork::Shutdown;
-                }
-                if let Some(cmd) = mb.queue.pop_front() {
-                    break NextWork::Cmd(cmd);
-                }
-                if mb.poll_async {
-                    mb.poll_async = false;
-                    break NextWork::PollAsync;
-                }
-                if let Some(now_ms) = mb.pending_tick.take() {
-                    break NextWork::Tick(now_ms);
-                }
-                mb = shared
-                    .condvar
-                    .wait(mb)
-                    .unwrap_or_else(|e| e.into_inner());
-            }
-        };
-
-        match work {
-            NextWork::Shutdown => break,
-            NextWork::Cmd(cmd) => {
-                handle_worker_cmd(
-                    cmd,
-                    &mut vm,
-                    &proxy,
-                    &shared,
-                    has_drain_emitted,
-                    &mut next_frame_id,
-                    last_now_ms,
-                );
-            }
-            NextWork::PollAsync => {
-                handle_worker_poll_async(
-                    &mut vm,
-                    &queues,
-                    &shared,
-                    has_drain_emitted,
-                    &mut next_frame_id,
-                    last_now_ms,
-                );
-            }
-            NextWork::Tick(now_ms) => {
-                last_now_ms = Some(now_ms);
-                if vm.is_trapped() {
-                    publish_worker_step(
-                        &shared,
-                        None,
-                        Vec::new(),
-                        false,
-                        None,
-                        CachedTickDemand::Idle,
-                        false,
-                    );
-                } else if let Some(res) = vm.tick(now_ms, NV_GUEST_TICK_PHASE_FRAME) {
-                    let demand = CachedTickDemand::from_guest(res.demand, Some(now_ms));
-                    let rendered = if res.dirty {
-                        render_next_frame(&mut vm, &mut next_frame_id)
-                    } else {
-                        None
-                    };
-                    let captures = collect_captures(&mut vm);
-                    let emitted = collect_emitted(&mut vm, has_drain_emitted);
-                    publish_worker_step(
-                        &shared,
-                        rendered,
-                        captures,
-                        false,
-                        emitted,
-                        demand,
-                        res.has_overrides,
-                    );
-                } else {
-                    publish_worker_step(
-                        &shared,
-                        None,
-                        Vec::new(),
-                        false,
-                        None,
-                        CachedTickDemand::Idle,
-                        false,
-                    );
-                }
-            }
-        }
-        if !was_trapped && vm.is_trapped() {
-            was_trapped = true;
-            shared.wake_host();
-        }
-    }
-
-    queues.set_worker_waker(None);
+    worker.queues.set_worker_waker(None);
     override_sync.clear_if_active();
-    vm.destroy_and_teardown();
+    worker.vm.destroy_and_teardown();
 }
 
-fn handle_worker_cmd(
-    cmd: WorkerCmd,
-    vm: &mut GuestVm,
-    proxy: &OriginPolicyProxy,
-    shared: &WorkerShared,
+/// The guest and everything one unit of work needs, owned by the worker thread.
+struct Worker {
+    vm: GuestVm,
+    shared: Arc<WorkerShared>,
+    queues: Arc<GuestAsyncQueues>,
+    proxy: Arc<OriginPolicyProxy>,
     has_drain_emitted: bool,
-    next_frame_id: &mut FrameId,
+    next_frame_id: FrameId,
     last_now_ms: Option<u64>,
-) {
-    match cmd {
-        WorkerCmd::PrimeInitialFrame { props_bin, done } => {
-            if let Some(encoded) = props_bin {
-                let _ = vm.set_props(NV_GUEST_PROPS_BIN_MAP, 0, &encoded);
-            }
-            let rendered = render_next_frame(vm, next_frame_id);
-            let captures = collect_captures(vm);
-            let emitted = collect_emitted(vm, has_drain_emitted);
-            let (demand, overrides_dirty) = refresh_worker_demand(vm, last_now_ms);
-            publish_worker_step(
-                shared,
-                rendered,
-                captures,
-                false,
-                emitted,
-                demand,
-                overrides_dirty,
-            );
-            let _ = done.send(());
-        }
-        WorkerCmd::RenderInitial => {
-            if *next_frame_id == FrameId(1) {
-                let rendered = render_next_frame(vm, next_frame_id);
-                let captures = collect_captures(vm);
-                let emitted = collect_emitted(vm, has_drain_emitted);
-                let (demand, overrides_dirty) = refresh_worker_demand(vm, last_now_ms);
-                publish_worker_step(
-                    shared,
-                    rendered,
-                    captures,
-                    false,
-                    emitted,
-                    demand,
-                    overrides_dirty,
-                );
+    was_trapped: bool,
+}
+
+impl Worker {
+    /// Waits for and runs one unit of work; `false` on shutdown.
+    fn run_next(&mut self) -> bool {
+        match self.next_work() {
+            NextWork::Shutdown => return false,
+            NextWork::Cmd(cmd) => self.handle_cmd(cmd),
+            NextWork::PollAsync => self.poll_async(),
+            NextWork::Tick(now_ms) => {
+                self.last_now_ms = Some(now_ms);
+                let step = self.vm.step(self.last_now_ms, NV_GUEST_TICK_PHASE_FRAME);
+                self.publish_step(step);
             }
         }
-        WorkerCmd::Dispatch {
-            wire_bytes,
-            has_user_activation,
-            reply,
-            ..
-        } => {
-            if vm.is_trapped() {
-                if let Some((tx, _)) = reply {
-                    let _ = tx.send(DispatchReply {
-                        dirty: false,
-                        close_request: false,
-                        key_outcome: KeyOutcome::Unconsumed,
-                    });
+        if !self.was_trapped && self.vm.is_trapped() {
+            self.was_trapped = true;
+            self.shared.wake_host();
+        }
+        true
+    }
+
+    fn next_work(&self) -> NextWork {
+        let mut mb = self.shared.mailbox.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if mb.shutdown {
+                return NextWork::Shutdown;
+            }
+            if let Some(cmd) = mb.queue.pop_front() {
+                return NextWork::Cmd(cmd);
+            }
+            if mb.poll_async {
+                mb.poll_async = false;
+                return NextWork::PollAsync;
+            }
+            if let Some(now_ms) = mb.pending_tick.take() {
+                return NextWork::Tick(now_ms);
+            }
+            mb = self.shared.condvar.wait(mb).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn handle_cmd(&mut self, cmd: WorkerCmd) {
+        match cmd {
+            WorkerCmd::PrimeInitialFrame { props_bin, done } => {
+                if let Some(encoded) = props_bin {
+                    let _ = self.vm.set_props(NV_GUEST_PROPS_BIN_MAP, 0, &encoded);
                 }
-                return;
+                self.finish_mutation(true, false);
+                let _ = done.send(());
             }
-            if has_user_activation {
-                proxy.set_user_gesture(true);
+            WorkerCmd::RenderInitial => {
+                if self.next_frame_id == FrameId(1) {
+                    self.finish_mutation(true, false);
+                }
             }
-            let res = vm.dispatch_wire_bytes(&wire_bytes);
-            if has_user_activation {
-                proxy.set_user_gesture(false);
+            WorkerCmd::Dispatch { wire_bytes, has_user_activation, reply, .. } => {
+                self.dispatch(&wire_bytes, has_user_activation, reply);
             }
-            let dirty = res.is_dirty();
-            let close_request = res.is_close_request();
-            let key_outcome = res.key_outcome();
-            // Send synchronous KeyDown reply BEFORE rendering so a slow render never stalls AppKit.
-            let reply_delivered = if let Some((tx, timed_out)) = reply {
-                !timed_out.load(std::sync::atomic::Ordering::Acquire)
-                    && tx
-                        .send(DispatchReply {
-                            dirty,
-                            close_request,
-                            key_outcome,
-                        })
-                        .is_ok()
-            } else {
-                false
-            };
-            let async_close = close_request && !reply_delivered;
-            let rendered = if dirty {
-                render_next_frame(vm, next_frame_id)
-            } else {
-                None
-            };
-            let captures = collect_captures(vm);
-            let emitted = collect_emitted(vm, has_drain_emitted);
-            let (demand, overrides_dirty) = refresh_worker_demand(vm, last_now_ms);
-            publish_worker_step(
-                shared,
-                rendered,
-                captures,
-                async_close,
-                emitted,
-                demand,
-                overrides_dirty,
-            );
-        }
-        WorkerCmd::SetProps { encoded } => {
-            let dirty = vm.set_props(NV_GUEST_PROPS_BIN_MAP, 0, &encoded);
-            finish_mutation(vm, shared, dirty, has_drain_emitted, next_frame_id, last_now_ms);
-        }
-        WorkerCmd::SetColorScheme { scheme } => {
-            let dirty = vm.set_props(NV_GUEST_PROPS_COLOR_SCHEME, u32::from(scheme as u8), &[]);
-            finish_mutation(vm, shared, dirty, has_drain_emitted, next_frame_id, last_now_ms);
-        }
-        WorkerCmd::RestoreState { state } => {
-            let _ = vm.set_props(NV_GUEST_PROPS_RESTORE_STATE, 0, &state);
-            finish_mutation(vm, shared, true, has_drain_emitted, next_frame_id, last_now_ms);
-        }
-        WorkerCmd::DispatchHostEvents { batch } => {
-            let dirty = vm.direct_msg(NV_GUEST_DIRECT_MSG_HOST_BATCH, 0, 0, 0, &batch);
-            finish_mutation(vm, shared, dirty, has_drain_emitted, next_frame_id, last_now_ms);
-        }
-        WorkerCmd::DispatchDirectCompletion {
-            local_req_id,
-            status,
-            payload,
-        } => {
-            let dirty = vm.direct_msg(
-                NV_GUEST_DIRECT_MSG_COMPLETION,
-                local_req_id,
-                status,
-                0,
-                &payload,
-            );
-            finish_mutation(vm, shared, dirty, has_drain_emitted, next_frame_id, last_now_ms);
-        }
-        WorkerCmd::DispatchDirectEvent {
-            service_id,
-            event_id,
-            flags,
-            payload,
-        } => {
-            let dirty = vm.direct_msg(
-                NV_GUEST_DIRECT_MSG_EVENT,
-                u64::from(service_id.0),
-                event_id as i32,
-                flags,
-                &payload,
-            );
-            finish_mutation(vm, shared, dirty, has_drain_emitted, next_frame_id, last_now_ms);
-        }
-        WorkerCmd::Snapshot { reply } => {
-            let bytes = vm.snapshot().to_vec();
-            let _ = reply.send(bytes);
-        }
-    }
-}
-
-fn finish_mutation(
-    vm: &mut GuestVm,
-    shared: &WorkerShared,
-    dirty: bool,
-    has_drain_emitted: bool,
-    next_frame_id: &mut FrameId,
-    last_now_ms: Option<u64>,
-) {
-    let rendered = if dirty {
-        render_next_frame(vm, next_frame_id)
-    } else {
-        None
-    };
-    let captures = collect_captures(vm);
-    let emitted = collect_emitted(vm, has_drain_emitted);
-    let (demand, overrides_dirty) = refresh_worker_demand(vm, last_now_ms);
-    publish_worker_step(
-        shared,
-        rendered,
-        captures,
-        false,
-        emitted,
-        demand,
-        overrides_dirty,
-    );
-}
-
-fn handle_worker_poll_async(
-    vm: &mut GuestVm,
-    queues: &GuestAsyncQueues,
-    shared: &WorkerShared,
-    has_drain_emitted: bool,
-    next_frame_id: &mut FrameId,
-    last_now_ms: Option<u64>,
-) {
-    let has_queue = queues.has_pending.swap(false, Ordering::AcqRel);
-    let _ = queues.wake_pending.swap(false, Ordering::AcqRel);
-    if vm.is_trapped() {
-        return;
-    }
-    let mut dirty = false;
-    if has_queue {
-        loop {
-            let item = queues
-                .completions
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .pop_front();
-            let Some(c) = item else { break };
-            dirty |= vm.direct_msg(
-                NV_GUEST_DIRECT_MSG_COMPLETION,
-                c.req_id,
-                c.status,
-                0,
-                &c.payload,
-            );
-            if vm.is_trapped() {
-                publish_worker_step(
-                    shared,
-                    None,
-                    Vec::new(),
-                    false,
-                    None,
-                    CachedTickDemand::Idle,
-                    false,
-                );
-                return;
+            WorkerCmd::SetProps { encoded } => {
+                let dirty = self.vm.set_props(NV_GUEST_PROPS_BIN_MAP, 0, &encoded);
+                self.finish_mutation(dirty, false);
             }
-        }
-        loop {
-            let item = queues
-                .events
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .pop_front();
-            let Some(ev) = item else { break };
-            dirty |= vm.direct_msg(
-                NV_GUEST_DIRECT_MSG_EVENT,
-                u64::from(ev.service_id.0),
-                ev.event_id as i32,
-                ev.flags,
-                &ev.payload,
-            );
-            if vm.is_trapped() {
-                publish_worker_step(
-                    shared,
-                    None,
-                    Vec::new(),
-                    false,
-                    None,
-                    CachedTickDemand::Idle,
-                    false,
-                );
-                return;
+            WorkerCmd::SetColorScheme { scheme } => {
+                let scheme = u32::from(scheme as u8);
+                let dirty = self.vm.set_props(NV_GUEST_PROPS_COLOR_SCHEME, scheme, &[]);
+                self.finish_mutation(dirty, false);
+            }
+            WorkerCmd::RestoreState { state } => {
+                let _ = self.vm.set_props(NV_GUEST_PROPS_RESTORE_STATE, 0, &state);
+                self.finish_mutation(true, false);
+            }
+            WorkerCmd::DispatchHostEvents { batch } => {
+                let dirty = self.vm.host_batch(&batch);
+                self.finish_mutation(dirty, false);
+            }
+            WorkerCmd::DispatchDirectCompletion { local_req_id, status, payload } => {
+                let dirty = self.vm.direct_completion(local_req_id, status, &payload);
+                self.finish_mutation(dirty, false);
+            }
+            WorkerCmd::DispatchDirectEvent { service_id, event_id, flags, payload } => {
+                let dirty = self.vm.direct_event(service_id, event_id, flags, &payload);
+                self.finish_mutation(dirty, false);
+            }
+            WorkerCmd::Snapshot { reply } => {
+                let bytes = self.vm.snapshot().to_vec();
+                let _ = reply.send(bytes);
             }
         }
     }
-    let (demand, overrides_dirty) =
-        if let Some(res) = vm.tick(last_now_ms.unwrap_or(0), NV_GUEST_TICK_PHASE_POLL_ASYNC) {
-            dirty |= res.dirty;
-            (
-                CachedTickDemand::from_guest(res.demand, last_now_ms),
-                res.has_overrides,
-            )
-        } else {
-            (CachedTickDemand::Idle, false)
-        };
-    let rendered = if dirty {
-        render_next_frame(vm, next_frame_id)
-    } else {
-        None
-    };
-    let captures = collect_captures(vm);
-    let emitted = collect_emitted(vm, has_drain_emitted);
-    publish_worker_step(
-        shared,
-        rendered,
-        captures,
-        false,
-        emitted,
-        demand,
-        overrides_dirty,
-    );
-}
 
-fn render_next_frame(vm: &mut GuestVm, next_frame_id: &mut FrameId) -> Option<Vec<u8>> {
-    if vm.is_trapped() {
-        return None;
-    }
-    let fid = *next_frame_id;
-    let has_frame = vm.render(fid);
-    if has_frame {
-        *next_frame_id = fid.next();
-        let mut wire = Vec::new();
-        core::mem::swap(&mut wire, &mut vm.render_buf);
-        Some(wire)
-    } else {
-        None
-    }
-}
-
-fn collect_captures(vm: &mut GuestVm) -> Vec<PointerCaptureRequest> {
-    if vm.is_trapped() {
-        return Vec::new();
-    }
-    let bytes = vm.drain_captures();
-    if bytes.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let _ = nativeview_abi::decode_pointer_captures_with(bytes, |raw| {
-        if let Some(req) = PointerCaptureRequest::from_abi(raw) {
-            out.push(req);
+    fn dispatch(&mut self, wire_bytes: &[u8], has_user_activation: bool, reply: Option<DispatchReplyTx>) {
+        if self.vm.is_trapped() {
+            if let Some((tx, _)) = reply {
+                let _ = tx.send(DispatchReply {
+                    dirty: false,
+                    close_request: false,
+                    key_outcome: KeyOutcome::Unconsumed,
+                });
+            }
+            return;
         }
-    });
-    out
-}
+        if has_user_activation {
+            self.proxy.set_user_gesture(true);
+        }
+        let res = self.vm.dispatch_wire_bytes(wire_bytes);
+        if has_user_activation {
+            self.proxy.set_user_gesture(false);
+        }
+        let (dirty, close_request) = (res.is_dirty(), res.is_close_request());
+        // Send synchronous KeyDown reply BEFORE rendering so a slow render never stalls AppKit.
+        let reply_delivered = reply.is_some_and(|(tx, timed_out)| {
+            !timed_out.load(Ordering::Acquire)
+                && tx.send(DispatchReply { dirty, close_request, key_outcome: res.key_outcome() }).is_ok()
+        });
+        self.finish_mutation(dirty, close_request && !reply_delivered);
+    }
 
-fn collect_emitted(vm: &mut GuestVm, has_drain_emitted: bool) -> Option<Vec<u8>> {
-    if !has_drain_emitted || vm.is_trapped() {
-        return None;
+    fn poll_async(&mut self) {
+        let (has_queue, _) = self.queues.take_pending();
+        if self.vm.is_trapped() {
+            return;
+        }
+        let step = self.vm.poll_async(&self.queues, has_queue, self.last_now_ms);
+        self.publish_step(step);
     }
-    let bytes = vm.drain_emitted()?;
-    if bytes.is_empty() {
-        None
-    } else {
-        Some(bytes.to_vec())
-    }
-}
 
-fn refresh_worker_demand(vm: &mut GuestVm, now_ms: Option<u64>) -> (CachedTickDemand, bool) {
-    if vm.is_trapped() {
-        return (CachedTickDemand::Idle, false);
+    /// Renders after a state-changing call when it left the guest `dirty`, then publishes every
+    /// effect with freshly read demand.
+    fn finish_mutation(&mut self, dirty: bool, close_request: bool) {
+        let rendered = self.render_if(dirty);
+        let (captures, emitted) = self.collect_output();
+        let step = self.vm.step(self.last_now_ms, 0).unwrap_or_default();
+        publish_worker_step(
+            &self.shared, rendered, captures, close_request, emitted, step.demand, step.has_overrides,
+        );
     }
-    if let Some(res) = vm.tick(now_ms.unwrap_or(0), 0) {
-        (
-            CachedTickDemand::from_guest(res.demand, now_ms),
-            res.has_overrides,
-        )
-    } else {
-        (CachedTickDemand::Idle, false)
+
+    /// Publishes a finished tick phase; a trapped guest (`None`) publishes idle demand.
+    fn publish_step(&mut self, step: Option<GuestStep>) {
+        let step = step.unwrap_or_default();
+        let rendered = self.render_if(step.dirty);
+        let (captures, emitted) = self.collect_output();
+        publish_worker_step(
+            &self.shared, rendered, captures, false, emitted, step.demand, step.has_overrides,
+        );
+    }
+
+    fn render_if(&mut self, dirty: bool) -> Option<Vec<u8>> {
+        if !dirty || self.vm.is_trapped() || !self.vm.render(self.next_frame_id) {
+            return None;
+        }
+        self.next_frame_id = self.next_frame_id.next();
+        Some(core::mem::take(&mut self.vm.render_buf))
+    }
+
+    /// Pointer-capture requests and emitted events since the last call.
+    fn collect_output(&mut self) -> (Vec<PointerCaptureRequest>, Option<Vec<u8>>) {
+        let mut captures = Vec::new();
+        self.vm.drain_capture_requests(|req| captures.push(req));
+        let emitted = (self.has_drain_emitted && !self.vm.is_trapped())
+            .then(|| self.vm.drain_emitted())
+            .flatten()
+            .filter(|bytes| !bytes.is_empty())
+            .map(<[u8]>::to_vec);
+        (captures, emitted)
     }
 }
 

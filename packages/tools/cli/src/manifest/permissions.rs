@@ -12,6 +12,11 @@
 //! The platform sections (`[apple.usage_descriptions]`, `[apple.entitlements]`,
 //! `[android].permissions`, `[windows.capabilities]`) stay as escape hatches: they are applied
 //! after this lowering and win on conflicts.
+//!
+//! Modules declare the keys every app linking them needs in
+//! `[package.metadata.nativeview.permissions]` ([`ModulePermission`]): `camera = true` for every
+//! platform or `camera = ["apple"]` for some. They lower like `key = true` on those platforms
+//! unless the app's `[permissions]` sets the key itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -235,10 +240,78 @@ fn known_keys() -> String {
     CAPABILITIES.iter().map(|c| c.key).collect::<Vec<_>>().join(", ")
 }
 
+/// Set of the platform families a capability lowers into (the columns of [`Capability`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PermissionPlatforms(u8);
+
+impl PermissionPlatforms {
+    /// Info.plist usage descriptions and macOS entitlements (iOS, macOS, tvOS).
+    pub const APPLE: Self = Self(1);
+    /// `AndroidManifest.xml` permissions and features.
+    pub const ANDROID: Self = Self(2);
+    /// `AppxManifest.xml` capabilities.
+    pub const WINDOWS: Self = Self(4);
+    /// Every platform family.
+    pub const ALL: Self = Self(7);
+    const NAMES: [(&'static str, Self); 3] =
+        [("apple", Self::APPLE), ("android", Self::ANDROID), ("windows", Self::WINDOWS)];
+
+    /// Parses platform family names (`apple`, `android`, `windows`); the list must be non-empty.
+    pub fn parse<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Self, String> {
+        let mut set = Self(0);
+        for name in names {
+            let (_, p) = Self::NAMES.iter().find(|(n, _)| *n == name).ok_or_else(|| {
+                format!("unknown platform '{name}' (known: apple, android, windows)")
+            })?;
+            set = set.union(*p);
+        }
+        if set.0 == 0 {
+            return Err("list at least one platform (apple, android, windows) or use `true`".to_owned());
+        }
+        Ok(set)
+    }
+
+    /// Platforms in either set.
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether every platform of `other` is in this set.
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+/// One `[package.metadata.nativeview.permissions]` entry of a module the app links.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModulePermission {
+    /// `[permissions]` key, e.g. `"camera"`.
+    pub key: String,
+    /// Platforms the module needs it on.
+    pub platforms: PermissionPlatforms,
+}
+
 /// Validates `[permissions]` and lowers every enabled capability into platform entries.
+/// `module_permissions` (from linked modules' Cargo metadata) count as `key = true` on their
+/// platforms unless `raw` sets the key, which then applies everywhere.
 pub(crate) fn lower_permissions(
     mut raw: BTreeMap<String, RawPermission>,
+    module_permissions: &[ModulePermission],
 ) -> Result<LoweredPermissions, ManifestError> {
+    if let Some(unknown) =
+        module_permissions.iter().find(|m| !CAPABILITIES.iter().any(|c| c.key == m.key))
+    {
+        return Err(ManifestError::InvalidField {
+            field: "package.metadata.nativeview.permissions",
+            reason: format!(
+                "a linked module declares unknown permission '{}' (known: {})",
+                unknown.key,
+                known_keys()
+            ),
+        });
+    }
     if let Some(unknown) = raw.keys().find(|k| !CAPABILITIES.iter().any(|c| c.key == k.as_str())) {
         return Err(ManifestError::InvalidField {
             field: "permissions",
@@ -250,7 +323,17 @@ pub(crate) fn lower_permissions(
     }
     let mut out = LoweredPermissions::default();
     for capability in CAPABILITIES {
-        let Some(value) = raw.remove(capability.key) else { continue };
+        let Some(value) = raw.remove(capability.key) else {
+            let modules = module_permissions
+                .iter()
+                .filter(|m| m.key == capability.key)
+                .map(|m| m.platforms)
+                .reduce(PermissionPlatforms::union);
+            if let Some(platforms) = modules {
+                out.add(capability, capability.default_reason, false, platforms)?;
+            }
+            continue;
+        };
         let (reason, required) = match value {
             RawPermission::Enabled(false) => continue,
             RawPermission::Enabled(true) => (capability.default_reason.to_owned(), false),
@@ -272,26 +355,46 @@ pub(crate) fn lower_permissions(
                 (reason, t.required)
             }
         };
-        for key in capability.apple_usage {
-            out.usage_descriptions.entry((*key).to_owned()).or_insert_with(|| reason.clone());
-        }
-        for key in capability.apple_entitlements {
-            out.entitlements.insert((*key).to_owned(), EntitlementValue::Bool(true));
-        }
-        for (name, max_sdk) in capability.android {
-            // Two capabilities requesting one permission keep the wider API range.
-            let slot = out.android_permissions.entry((*name).to_owned()).or_insert(*max_sdk);
-            *slot = match (*slot, *max_sdk) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                _ => None,
-            };
-        }
-        for name in capability.android_features {
-            *out.android_features.entry((*name).to_owned()).or_insert(false) |= required;
-        }
-        for name in capability.windows {
-            out.windows_capabilities.insert(WindowsCapability::parse(name)?);
-        }
+        out.add(capability, &reason, required, PermissionPlatforms::ALL)?;
     }
     Ok(out)
+}
+
+impl LoweredPermissions {
+    /// Adds `capability`'s entries for `platforms`.
+    fn add(
+        &mut self,
+        capability: &Capability,
+        reason: &str,
+        required: bool,
+        platforms: PermissionPlatforms,
+    ) -> Result<(), ManifestError> {
+        if platforms.contains(PermissionPlatforms::APPLE) {
+            for key in capability.apple_usage {
+                self.usage_descriptions.entry((*key).to_owned()).or_insert_with(|| reason.to_owned());
+            }
+            for key in capability.apple_entitlements {
+                self.entitlements.insert((*key).to_owned(), EntitlementValue::Bool(true));
+            }
+        }
+        if platforms.contains(PermissionPlatforms::ANDROID) {
+            for (name, max_sdk) in capability.android {
+                // Two capabilities requesting one permission keep the wider API range.
+                let slot = self.android_permissions.entry((*name).to_owned()).or_insert(*max_sdk);
+                *slot = match (*slot, *max_sdk) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    _ => None,
+                };
+            }
+            for name in capability.android_features {
+                *self.android_features.entry((*name).to_owned()).or_insert(false) |= required;
+            }
+        }
+        if platforms.contains(PermissionPlatforms::WINDOWS) {
+            for name in capability.windows {
+                self.windows_capabilities.insert(WindowsCapability::parse(name)?);
+            }
+        }
+        Ok(())
+    }
 }

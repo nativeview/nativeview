@@ -121,7 +121,7 @@ impl ChannelValue for ColorRgba {
 }
 
 #[inline]
-fn tf_to_axes(tf: &Transform2D) -> [f32; 13] {
+fn tf_to_axes(tf: &Transform2D) -> [f32; 15] {
     [
         tf.translate_x,
         tf.translate_y,
@@ -136,14 +136,16 @@ fn tf_to_axes(tf: &Transform2D) -> [f32; 13] {
         tf.perspective,
         tf.perspective_origin_x,
         tf.perspective_origin_y,
+        tf.skew_x,
+        tf.skew_y,
     ]
 }
 
-/// 13-axis 2D/3D spring state carrying the target's discrete `transform_style` and
+/// 15-axis 2D/3D spring state carrying the target's discrete `transform_style` and
 /// `backface_visibility` so `preserve-3d` and `backface-hidden` remain active mid-flight.
 #[derive(Debug, Clone, Copy)]
 pub struct TransformSprings {
-    axes: [SpringState; 13],
+    axes: [SpringState; 15],
     transform_style: TransformStyle,
     backface_visibility: BackfaceVisibility,
 }
@@ -214,6 +216,8 @@ impl ChannelValue for Transform2D {
             perspective: persp,
             perspective_origin_x: a[11].value.clamp(0.0, 1.0),
             perspective_origin_y: a[12].value.clamp(0.0, 1.0),
+            skew_x: a[13].value,
+            skew_y: a[14].value,
             transform_style: s.transform_style,
             backface_visibility: s.backface_visibility,
         }

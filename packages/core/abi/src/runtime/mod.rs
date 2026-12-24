@@ -72,9 +72,12 @@ pub use input::{
     NvInputDisposition, PointerOutcomeFlags, NV_INPUT_DISPOSITION_CONSUMED,
     NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT, NV_INPUT_DISPOSITION_MASK,
     NV_INPUT_DISPOSITION_PASS_THROUGH, NV_POINTER_OUTCOME_CAPTURED, NV_POINTER_OUTCOME_CLAIMED,
-    NV_POINTER_OUTCOME_CONSUMED, NV_POINTER_OUTCOME_MODAL_BARRIER, NV_POINTER_OUTCOME_PRESSED,
+    NV_POINTER_OUTCOME_CONSUMED, NV_POINTER_OUTCOME_HAPTIC_IMPACT, NV_POINTER_OUTCOME_HAPTIC_SELECTION,
+    NV_POINTER_OUTCOME_MODAL_BARRIER, NV_POINTER_OUTCOME_PRESSED,
     NV_POINTER_OUTCOME_REFUSED, NV_POINTER_OUTCOME_TARGETED,
 };
+pub use crate::box_borders::*;
+pub use crate::mask_image::*;
 pub use filter::*;
 pub use leaf_measure::{
     NvLeafMeasureInput, NvRuntimeMeasureLeafFn, NvRuntimeMeasureLeafTextFn,
@@ -118,8 +121,8 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_NODE_ROW_SIZE: usize = 32;
     /// Exact byte size of one `NvFontSetting` record (8 bytes).
     pub const NV_FONT_SETTING_SIZE: usize = 8;
-    /// Exact byte size of one `NvTextRun` record (68 bytes).
-    pub const NV_TEXT_RUN_SIZE: usize = 68;
+    /// Exact byte size of one `NvTextRun` record (72 bytes).
+    pub const NV_TEXT_RUN_SIZE: usize = 72;
     /// Exact byte size of one `NvParagraphSpan` record (40 bytes).
     pub const NV_PARAGRAPH_SPAN_SIZE: usize = 40;
     /// Exact byte size of one `NvOverlayItem` record (32 bytes).
@@ -154,6 +157,8 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_OVERLAY_PLACEMENT_MAX: u8 = 11;
     /// Most entries a reader accepts in `NvSceneView::facts` (scanned once per frame).
     pub const NV_SCENE_FACT_MAX: u32 = 16;
+    /// Maximum UTF-8 byte length permitted in a flat `nv.res.text` (`TextRes`) resource payload (`256 KiB`).
+    pub const NV_RES_TEXT_MAX_BYTES: u32 = 256 * 1024;
     /// `top_layer_states` scene fact: not a top-layer root.
     pub const NV_TOP_LAYER_STATE_NONE: u8 = 0;
     /// `top_layer_states` scene fact: effectively-open top-layer root (listed in `overlays`).
@@ -552,6 +557,8 @@ const _: () = {
 
 concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
     RUNTIME_BASE_CONSTS,
+    crate::box_borders::BOX_BORDERS_CONSTS,
+    crate::mask_image::MASK_IMAGE_CONSTS,
     compositor_anim::COMPOSITOR_ANIM_CONSTS,
     filter::FILTER_CONSTS,
     focus::FOCUS_CONSTS,

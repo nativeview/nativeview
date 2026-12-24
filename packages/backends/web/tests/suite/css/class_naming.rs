@@ -10,11 +10,12 @@ use nativeview_backend_web::{
     ResolvedNodeStyle, WebBackend, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, RowPatch, TableSlot};
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{CursorKind, InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::{CursorKind, InteractionState};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    ContainerType, DebugId, Interaction, Layout, Responsive, ResponsiveRules, StateRules, Visual,
+    ContainerType, DebugId, Interaction, Layout, Responsive, Visual,
 };
 use nativeview_tables::StylePatchExt;
 
@@ -56,21 +57,12 @@ fn build_rich_store(bg: Rgba, plugin_accent: &str) -> (NodeStore, ChangeSet) {
     tx.edit::<Layout>(parent).container_type(ContainerType::InlineSize);
     tx.edit::<Visual>(child).background(bg);
     tx.edit::<DebugId>(child).slot(plugin_accent);
-    tx.edit::<Interaction>(child)
-        .cursor(CursorKind::Pointer)
-        .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-            InteractionState::HOVER,
-            RowPatch::new().opacity(0.8),
-        )])));
-    tx.edit::<Responsive>(child)
-        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
-            MediaQuery::min_width(900),
-            RowPatch::new().opacity(0.6),
-        )])))
-        .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
-            ContainerQuery::min_width(480),
-            RowPatch::new().opacity(0.75),
-        )])));
+    tx.edit::<Interaction>(child).cursor(CursorKind::Pointer);
+    tx.edit::<Responsive>(child).style_rules(Some(&StyleRules::new(vec![
+        StyleRule::state(InteractionState::HOVER, RowPatch::new().opacity(0.8)),
+        StyleRule::media(MediaQuery::min_width(900), RowPatch::new().opacity(0.6)),
+        StyleRule::container(ContainerQuery::min_width(480), RowPatch::new().opacity(0.75)),
+    ])));
     tx.commit_into(&mut changes);
     (store, changes)
 }

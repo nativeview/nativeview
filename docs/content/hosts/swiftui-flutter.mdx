@@ -1,20 +1,18 @@
 ---
 title: "SwiftUI & Flutter"
-description: "NativeViewSwiftUI with NvDirectArena & NvDirectEncodable, and Flutter nativeview_flutter NvCanvasView rendering a libnv_runtime surface via dart:ffi."
+description: "NativeViewApple (UIKit/AppKit + SwiftUI wrapper), NativeViewWatchOS (watchOS SwiftUI Canvas), and Flutter nativeview_flutter NvCanvasView."
 order: 8
 ---
 
-# SwiftUI & Flutter Host Kits (`hosts/swiftui-kit`, `packages/backends/flutter`)
+# SwiftUI & Flutter Hosts (`packages/backends/apple`, `packages/backends/watchos`, `packages/backends/flutter`)
 
-When you want to embed NV Rust components natively inside existing **SwiftUI** or **Flutter** apps — or build a full Flutter/SwiftUI shell over an NV core — `NativeViewSwiftUI` and `nativeview_flutter` bind straight to `nv_get_interface(1..=5)` over direct typed binary FFI.
+When you want to embed NV Rust components natively inside existing **SwiftUI** or **Flutter** apps — or build a full Flutter/SwiftUI shell over an NV core — `NativeViewApple` (iOS, iPadOS, macOS, tvOS, visionOS), `NativeViewWatchOS` (watchOS), and `nativeview_flutter` bind straight to `nv_get_interface` over direct typed binary FFI.
 
-## SwiftUI Host Kit (`hosts/swiftui-kit`)
+## Apple & watchOS SwiftUI Hosts (`packages/backends/apple`, `packages/backends/watchos`)
 
-`NativeViewSwiftUI` is a Swift Package Manager library supporting **iOS 16+** (`UIViewRepresentable`) and **macOS 13+** (`NSViewRepresentable`), importing the generated C ABI header (`nv_abi.generated.h`) through the `CNvAbi` target of `packages/core/host-swift`:
-
-- **`NvDirectArena` & `NvDirectEncodable`** — Strongly typed Swift prop structs (including those emitted by `cargo nv codegen hybrid --target swift`) conform to `NvDirectEncodable` and encode directly into a stack-backed `NvDirectArena` using compile-time `StaticString` keys for `NvComponentApi::set_props_direct`, so you don't need to box props in `[String: Any]`.
-- **`NvSurfaceRepresentable` & `NvSceneCanvasView`** — Integrates `sizeThatFits` intrinsic layout negotiation (`NvLayoutApi::measure`), CoreGraphics/SwiftUI Canvas `NV_DRAW1` vector rendering, reactive direct prop updates, and automatic `dismantleUIView` / `dismantleNSView` teardown.
-- **`NvSurfaceController`, `NvEventRingCodec`, `NvChannelClient`** — Bind `NvSurfaceApi`, binary `EventRing` encoding, and thread-safe `NvChannelBus` streams.
+- **`NativeViewApple` (`packages/backends/apple`)** — Single UIKit / AppKit + Core Animation renderer for **iOS 16+**, **iPadOS 16+**, **macOS 13+**, **tvOS 16+**, and **visionOS 1+**, exposed to SwiftUI via `NvAppleSurfaceRepresentable` (`UIViewRepresentable` / `NSViewRepresentable`) over `NativeViewAppleSurface`.
+- **`NativeViewWatchOS` (`packages/backends/watchos`)** — Pure SwiftUI `Canvas` + watchOS controls backend for **watchOS 9+**, providing `NvSurfaceRepresentable`, `NvSceneCanvasView`, and `NvSurfaceController`. The runtime session, typed props (`NvDirectEncodable`), and events come from `NativeViewHost` and `NativeViewHostAbi` (`packages/core/host-swift`).
+- **`export_swiftui`** — Generated SwiftUI wrappers import `NativeViewWatchOS` on `#if os(watchOS)` and `NativeViewApple` on all other Apple OSes.
 
 ## Flutter Backend (`packages/backends/flutter`)
 
@@ -29,27 +27,29 @@ When you want to embed NV Rust components natively inside existing **SwiftUI** o
 
 <LangTabs>
 
-```swift title="Typed SwiftUI embedding with NvDirectEncodable" highlight="1-6,15-21"
+```swift title="Typed SwiftUI embedding with NvDirectEncodable" highlight="5-13,20-25"
+import NativeViewHostAbi
+import NativeViewWatchOS
+import SwiftUI
+
 struct CounterProps: Equatable, NvDirectEncodable {
     let title: String
     let count: Int64
-    func encodeDirect(into writer: inout NvDirectMapWriter) {
-        writer.put("title", title)
-        writer.put("count", count)
+    var directPropCount: Int { 2 }
+    func encodeDirect(into builder: inout NvDirectPropsBuilder) throws {
+        try builder.write("title", title)
+        try builder.write("count", count)
     }
 }
 
 struct CounterHostView: View {
-    @StateObject private var controller = NvSurfaceController(
-        vtableSymbol: "nv_get_interface",
-        backend: .fabric
-    )
+    @StateObject private var controller = try! NvSurfaceController(vtableSymbol: "nv_get_interface")
     @State private var count: Int64 = 0
 
     var body: some View {
         NvSurfaceRepresentable(
             componentName: "NvCounterCard",
-            props: CounterProps(title: "SwiftUI + NV", count: count),
+            directProps: CounterProps(title: "SwiftUI + NV", count: count),
             controller: controller,
             onEvent: { event in if event.name == "onIncrement" { count += 1 } }
         )
@@ -87,8 +87,10 @@ class _CounterScreenState extends State<CounterScreen> {
 
 <LangTabs>
 
-```bash title="Run SwiftUI host kit tests" sdk=swift
-swift test --package-path hosts/swiftui-kit
+```bash title="Run Apple & watchOS SwiftPM tests" sdk=swift
+swift test --package-path packages/backends/apple -Xswiftc -warnings-as-errors
+swift test --package-path packages/backends/watchos -Xswiftc -warnings-as-errors
+swift test --package-path packages/packs/standard-swift -Xswiftc -warnings-as-errors
 ```
 
 ```bash title="Run Flutter plugin tests (live runtime + kitchen sink)" sdk=dart

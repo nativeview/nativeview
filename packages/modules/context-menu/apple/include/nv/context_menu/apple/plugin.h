@@ -13,7 +13,7 @@ namespace nv::context_menu::apple {
 ///   `UIContextMenuInteractionDelegate` (`UIAction`, `UIMenu`, `UIMenuElementAttributes`,
 ///   `UIMenuElementState`, `UIMenuOptionsDisplayInline` / `Destructive` / `SingleSelection`,
 ///   `UIDeferredMenuElement`, custom preview `UIViewController` + `UIContextMenuInteractionCommitStyle`,
-///   and auxiliary preview overlay) to a child-hosting container view.
+///   and interactive `MenuAccessory` overlays) to a child-hosting container view.
 /// - On tvOS: attaches a `UILongPressGestureRecognizer` (Siri Remote Select long-press)
 ///   presenting a `UIAlertController` (`UIAlertControllerStyleActionSheet`) with destructive,
 ///   disabled, checkmark/mixed, inline and drill-down nested submenus, and live deferred resolution.

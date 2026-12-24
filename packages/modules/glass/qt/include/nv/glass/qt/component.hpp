@@ -2,6 +2,7 @@
 // backdrop blur + saturation tint wash + dual-angle specular rim highlights.
 #pragma once
 
+#include <nv/glass/qt/glass_widget.hpp>
 #include <nv/qt/component.hpp>
 
 #include <memory>

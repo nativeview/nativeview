@@ -2,11 +2,24 @@
 
 use super::*;
 
-/// The key an enum object carries its variant name under.
+/// The key an enum object carries its variant tag under in readable builds.
 ///
 /// Out of reach of a Rust field of the same name: [`Namer::field_name`] escapes a field literally
 /// called `TAG`, so a struct variant can never collide with it.
 pub(crate) const TAG: &str = "TAG";
+
+/// The key an enum object carries its variant tag under in the active build mode: `"$"` under
+/// `js-minify=on` (never a valid Rust field name, saving 2 bytes per read/literal) or `"TAG"` in
+/// readable builds.
+pub(crate) fn tag_key() -> &'static str {
+    if crate::opts::get().minify { "$" } else { TAG }
+}
+
+/// Whether tagged enums encode variants as small integer indices (`0, 1, 2, ...`) instead of variant
+/// name strings (`"None"`, `"Some"`). Enabled under `js-minify=on`.
+pub(crate) fn use_int_tags() -> bool {
+    crate::opts::get().minify
+}
 
 /// How the variants of an enum are told apart in JavaScript.
 ///
@@ -109,9 +122,14 @@ pub(crate) fn is_primitive_enum<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
         && !is_zst(tcx, ty)
 }
 
-/// The JavaScript string standing for one variant of a [tagged](EnumRepr::Tag) enum.
-pub(crate) fn tag_literal(variant: &ty::VariantDef) -> Expr {
-    jsast::string(variant.name.as_str())
+/// The JavaScript literal standing for one variant of a [tagged](EnumRepr::Tag) enum:
+/// a small integer index (`0, 1, 2, ...`) under `js-minify=on`, or the variant's name string.
+pub(crate) fn tag_literal(variant: &ty::VariantDef, index: VariantIdx) -> Expr {
+    if use_int_tags() {
+        jsast::num(index.as_u32() as f64)
+    } else {
+        jsast::string(variant.name.as_str())
+    }
 }
 
 /// The discriminant of one variant, as the literal the value model spells it with.
@@ -146,7 +164,7 @@ pub(crate) fn enum_value<'tcx>(
         EnumRepr::Number | EnumRepr::Tag { fieldless: true } => variant_tag(tcx, peeled, index)?,
         EnumRepr::Tag { fieldless: false } | EnumRepr::State => {
             let mut entries = Vec::with_capacity(fields.len() + 1);
-            entries.push((TAG.to_string(), variant_tag(tcx, peeled, index)?));
+            entries.push((tag_key().to_string(), variant_tag(tcx, peeled, index)?));
             entries.extend(fields);
             jsast::object(entries)
         }
@@ -168,7 +186,7 @@ pub(crate) fn variant_tag<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, index: VariantI
     let ty::Adt(def, _) = peeled.kind() else { return None };
     Some(match enum_repr(tcx, peeled)? {
         EnumRepr::Number => discriminant_literal(tcx, peeled, index),
-        EnumRepr::Tag { .. } | EnumRepr::State => tag_literal(def.variant(index)),
+        EnumRepr::Tag { .. } | EnumRepr::State => tag_literal(def.variant(index), index),
     })
 }
 
@@ -177,7 +195,7 @@ pub(crate) fn variant_tag<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, index: VariantI
 pub(crate) fn tag_expr(repr: EnumRepr, value: Expr) -> Expr {
     match repr {
         EnumRepr::Number | EnumRepr::Tag { fieldless: true } => value,
-        EnumRepr::Tag { fieldless: false } | EnumRepr::State => jsast::member(value, TAG),
+        EnumRepr::Tag { fieldless: false } | EnumRepr::State => jsast::member(value, tag_key()),
     }
 }
 
@@ -207,6 +225,16 @@ pub(crate) fn discriminant_number<'tcx>(
     }
     let ty::Adt(def, _) = peeled.kind() else { return None };
     let tag = tag_expr(repr, value);
+    // Under integer tags, when every variant's discriminant equals its variant index as a JS
+    // number (the common case for Rust enums without custom discriminants or 64-bit reprs),
+    // the tag already IS the discriminant number.
+    if use_int_tags()
+        && def.variants().indices().all(|idx| {
+            discriminant_literal(tcx, peeled, idx) == jsast::num(idx.as_u32() as f64)
+        })
+    {
+        return Some(tag);
+    }
     let mut indices = def.variants().indices();
     let last = indices.next_back()?;
     let mut number = discriminant_literal(tcx, peeled, last);
@@ -215,7 +243,7 @@ pub(crate) fn discriminant_number<'tcx>(
             jsast::binary(
                 jsast::BinOp::StrictEq,
                 tag.clone(),
-                tag_literal(def.variant(index)),
+                tag_literal(def.variant(index), index),
             ),
             discriminant_literal(tcx, peeled, index),
             number,
@@ -227,12 +255,12 @@ pub(crate) fn discriminant_number<'tcx>(
 /// The variant of `ty` whose discriminant is `discriminant`, if it has one.
 ///
 /// A `SwitchInt` over a discriminant carries the discriminant *values*, and a tagged enum switches
-/// over names, so every case value has to be looked back up here.
+/// over variant tags, so every case value has to be looked back up here.
 pub(crate) fn variant_with_discriminant<'tcx>(
     tcx: TyCtxt<'tcx>,
     ty: Ty<'tcx>,
     discriminant: u128,
-) -> Option<&'tcx ty::VariantDef> {
+) -> Option<(VariantIdx, &'tcx ty::VariantDef)> {
     let peeled = peel_pattern(peel_transparent(tcx, ty));
     let ty::Adt(def, _) = peeled.kind() else { return None };
     def.variants()
@@ -242,5 +270,4 @@ pub(crate) fn variant_with_discriminant<'tcx>(
                 .discriminant_for_variant(tcx, *index)
                 .is_some_and(|discr| discr.val == discriminant)
         })
-        .map(|(_, variant)| variant)
 }

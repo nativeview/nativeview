@@ -260,7 +260,7 @@ pub fn RangeSlider(
                         Text(move || {
                             let r = range.get();
                             let (lo, hi) = normalized.get();
-                            format!("{} – {}", r.format(lo), r.format(hi))
+                            format!("{} – {}", r.format_display(lo), r.format_display(hi))
                         })
                         .test_id(vtid)
                         .data_slot("range-slider-value")

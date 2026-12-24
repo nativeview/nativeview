@@ -9,7 +9,7 @@ use nativeview_layout::{
     StoreLayoutEngine,
 };
 use nativeview_store::{ChangeSet, NodeId, NvTable, ResourceId};
-use nativeview_tables::tables::{Interaction, Position, TextContent, Typography, Visual};
+use nativeview_tables::tables::{Interaction, Position, Responsive, TextContent, Typography, Visual};
 
 use super::CompositorStackingStyleSource;
 use crate::chunks::NodeChunkMeta;
@@ -22,7 +22,9 @@ use crate::hooks::{
     CompositorPlugins,
 };
 use crate::paragraph_arena::lift_inline_to_paragraph;
-use crate::property_tree::{outline_outset_px_of, ChunkIdx, PropertyTrees, TF_IS_STICKY};
+use crate::property_tree::{
+    outline_outset_px_of, ring_outset_px_of, ChunkIdx, PropertyTrees, TF_IS_STICKY,
+};
 use crate::{CompositorScene, SceneDirtyKind};
 use nativeview_store::lru::FastBuildHasher;
 
@@ -47,7 +49,7 @@ impl CompositorScene {
             if env.store.is_connected(id)
                 && let Some(target) = lift_inline_to_paragraph(env, id)
             {
-                self.enqueue_dirty(target);
+                self.enqueue_dirty_with_divide_children(env.store, target);
             }
         }
         if self.has_display_none_transition(env) {
@@ -107,7 +109,7 @@ impl CompositorScene {
             if env.store.is_connected(id)
                 && let Some(target) = lift_inline_to_paragraph(env, id)
             {
-                self.enqueue_dirty(target);
+                self.enqueue_dirty_with_divide_children(env.store, target);
             }
         }
         if let Some(paras) = env.layout_scene.paragraphs() {
@@ -140,7 +142,7 @@ impl CompositorScene {
                 }
             };
 
-            for slot in [Visual::slot(), Interaction::slot(), Typography::slot()] {
+            for slot in [Visual::slot(), Interaction::slot(), Responsive::slot(), Typography::slot()] {
                 env.store
                     .for_each_owner_referencing_resources(slot, res_changed, |id| {
                         if env.store.is_connected(id)
@@ -504,15 +506,14 @@ impl CompositorScene {
                         || prev_clip.radius.to_bits() != new_radius.to_bits()
                         || prev_clip.corner_curve != new_curve));
             let next_filters = env.resolve_filters(id, is_contents);
-            let filters_changed = self_filters_differ(&self.props, &prev_eff, &next_filters);
-            let subtree_affected = tf_changed
-                || clip_geom_changed
-                || filters_changed
+            let next_mask = env.resolve_mask_image(id, is_contents);
+            let filters_changed = super::layout::self_filters_differ(&self.props, &prev_eff, &next_filters);
+            let masks_changed = super::layout::self_masks_differ(&self.props, &prev_eff, next_mask.as_ref());
+            let subtree_affected = tf_changed || clip_geom_changed || filters_changed || masks_changed
                 || prev_eff.effective_hidden != effective_hidden
                 || prev_eff.opacity.to_bits() != style.opacity.to_bits()
-                || pos_disp_changed
-                || z_reordered
-                || sc_role_changed;
+                || prev_eff.mix_blend_mode != style.mix_blend_mode
+                || pos_disp_changed || z_reordered || sc_role_changed;
 
             // Record pre-mutation bounds BEFORE overwriting transforms/clips/effects.
             if subtree_affected {
@@ -549,9 +550,12 @@ impl CompositorScene {
             }
             let eff = &mut self.props.effects[ci];
             eff.opacity = style.opacity;
-            eff.paint_outset_px = outline_outset_px_of(&style).saturating_add(next_filters.outset_px());
+            eff.mix_blend_mode = style.mix_blend_mode;
+            let ring_outset = ring_outset_px_of(env.store, env.layout_scene, id);
+            eff.paint_outset_px = outline_outset_px_of(&style).max(ring_outset).saturating_add(next_filters.outset_px());
             eff.effective_hidden = effective_hidden;
             PropertyTrees::set_filter_slot(&mut self.props.filter_slots, &mut self.props.free_filter_slots, eff, next_filters);
+            PropertyTrees::set_mask_slot(&mut self.props.mask_slots, &mut self.props.free_mask_slots, eff, next_mask);
             if filters_changed {
                 // The filter's spill may have grown: damage the new bounds too.
                 self.record_subtree_damage(env.store, id, damage);
@@ -634,10 +638,4 @@ impl CompositorScene {
         }
         self.arenas.maybe_compact(&mut self.chunks);
     }
-}
-
-/// Whether `next` differs from the filter chains `eff` currently holds.
-#[inline]
-fn self_filters_differ(props: &PropertyTrees, eff: &crate::property_tree::EffectNode, next: &crate::property_tree::FilterSlot) -> bool {
-    props.filters(eff).map_or(!next.is_empty(), |cur| cur != next)
 }

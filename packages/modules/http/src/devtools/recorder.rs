@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use nativeview_codec::truncate_utf8;
 
+use crate::spec::HttpTransactionMetrics;
+
 /// Default ring-buffer capacity for [`HttpDevToolsRecorder`].
 pub const DEFAULT_RECORDER_CAPACITY: usize = 256;
 
@@ -55,6 +57,8 @@ pub struct HttpTraceEntry {
     pub error: Option<String>,
     /// Unix-epoch timestamp in milliseconds (or `0` on targets without wall clocks).
     pub timestamp_ms: u64,
+    /// Optional per-phase timing and transfer metrics populated by the HTTP engine.
+    pub metrics: Option<HttpTransactionMetrics>,
 }
 
 impl HttpTraceEntry {
@@ -91,6 +95,8 @@ pub struct HttpTraceInput {
     pub error: Option<String>,
     /// Timestamp in milliseconds (`0` auto-fills current wall-clock ms).
     pub timestamp_ms: u64,
+    /// Optional per-phase timing and transfer metrics populated by the HTTP engine.
+    pub metrics: Option<HttpTransactionMetrics>,
 }
 
 struct RecorderState {
@@ -148,7 +154,10 @@ impl HttpDevToolsRecorder {
     /// Returns the maximum number of entries retained by the ring buffer.
     #[must_use]
     pub fn capacity(&self) -> usize {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).capacity
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .capacity
     }
 
     /// Returns the current number of stored trace entries.
@@ -170,7 +179,10 @@ impl HttpDevToolsRecorder {
     /// Returns a monotonic revision bumped on every recorded entry, clear, or fault change.
     #[must_use]
     pub fn revision(&self) -> u64 {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).revision
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .revision
     }
 
     /// Appends a trace entry to the bounded ring buffer, evicting the oldest entry when full, and
@@ -200,6 +212,7 @@ impl HttpDevToolsRecorder {
             body_preview: truncate_utf8(&input.body_preview, MAX_PREVIEW_BYTES).to_owned(),
             error: input.error,
             timestamp_ms,
+            metrics: input.metrics,
         });
         st.revision = st.revision.wrapping_add(1);
         id

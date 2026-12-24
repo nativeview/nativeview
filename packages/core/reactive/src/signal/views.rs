@@ -3,17 +3,18 @@
 use core::fmt;
 use core::marker::PhantomData;
 use core::panic::Location;
+use std::any::TypeId;
 
 use crate::ids::{
-    pack_tagged, unpack_tagged, DepId, FieldId, MemoId, ReactiveError, RuntimeId, SlotId,
+    pack_tagged, unpack_tagged, MemoId, ReactiveError, RuntimeId, SlotId,
 };
-use crate::memo::Memo;
-use crate::runtime::{try_with_owned_runtime, try_with_pinned_owned_runtime};
+use crate::memo::{memo_is_alive, read_memo_erased, Memo};
+use crate::runtime::try_with_pinned_owned_runtime;
 use crate::state_slab::FlatStateOwned;
-use crate::store::FieldSignal;
+use crate::store::{field_is_alive, read_field_erased, FieldSignal};
 
-use super::local::LocalSignal;
-use super::Signal;
+use super::local::{local_is_alive, read_local_erased, LocalSignal};
+use super::{flat_is_alive, read_flat_erased, Signal};
 
 pub(crate) const READ_KIND_FLAT: u8 = 0;
 pub(crate) const READ_KIND_LOCAL: u8 = 1;
@@ -28,6 +29,134 @@ pub(crate) const WRITE_KIND_LOCAL: u8 = 1;
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TaggedSlotIndex(pub(crate) u32);
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn read_signal_is_alive(
+    runtime_id: RuntimeId,
+    tagged_index: TaggedSlotIndex,
+    generation: u32,
+) -> bool {
+    let (kind, idx) = unpack_tagged(tagged_index.0);
+    match kind {
+        READ_KIND_FLAT => flat_is_alive(runtime_id, SlotId::new(idx, generation)),
+        READ_KIND_LOCAL => local_is_alive(runtime_id, idx, generation),
+        READ_KIND_MEMO => memo_is_alive(runtime_id, idx, generation),
+        READ_KIND_FIELD => field_is_alive(runtime_id, idx, generation),
+        _ => false,
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn write_signal_is_alive(
+    runtime_id: RuntimeId,
+    tagged_index: TaggedSlotIndex,
+    generation: u32,
+) -> bool {
+    let (kind, idx) = unpack_tagged(tagged_index.0);
+    match kind {
+        WRITE_KIND_FLAT => flat_is_alive(runtime_id, SlotId::new(idx, generation)),
+        WRITE_KIND_LOCAL => local_is_alive(runtime_id, idx, generation),
+        _ => false,
+    }
+}
+
+/// Non-generic core reader shared by [`ReadSignal<T>`], [`ErasedReadHandle`], and
+/// [`super::CopyProp<T>`] (0 heap allocations).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn read_signal_erased(
+    runtime_id: RuntimeId,
+    tagged_index: TaggedSlotIndex,
+    generation: u32,
+    expected_type: TypeId,
+    caller: &'static Location<'static>,
+    f: &mut dyn FnMut(*const ()),
+) -> Result<(), ReactiveError> {
+    let (kind, idx) = unpack_tagged(tagged_index.0);
+    match kind {
+        READ_KIND_FLAT => {
+            read_flat_erased(runtime_id, SlotId::new(idx, generation), expected_type, caller, f)
+        }
+        READ_KIND_LOCAL => {
+            read_local_erased(runtime_id, idx, generation, expected_type, Some(caller), f)
+        }
+        READ_KIND_MEMO => {
+            read_memo_erased(runtime_id, MemoId::new(idx, generation), expected_type, caller, f)
+        }
+        READ_KIND_FIELD => {
+            read_field_erased(runtime_id, idx, generation, expected_type, caller, f)
+        }
+        _ => Err(ReactiveError::Disposed),
+    }
+}
+
+/// Type-erased `Copy` read handle for [`ReadSignal<T>`] and [`Memo<T>`], enabling
+/// zero-monomorphization prop dispatch in downstream crates.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct ErasedReadHandle {
+    runtime_id: RuntimeId,
+    tagged_index: TaggedSlotIndex,
+    generation: u32,
+}
+
+impl ErasedReadHandle {
+    #[inline(always)]
+    pub(crate) const fn from_read_signal(
+        runtime_id: RuntimeId,
+        tagged_index: TaggedSlotIndex,
+        generation: u32,
+    ) -> Self {
+        Self {
+            runtime_id,
+            tagged_index,
+            generation,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn from_memo(runtime_id: RuntimeId, index: u32, generation: u32) -> Self {
+        Self {
+            runtime_id,
+            tagged_index: TaggedSlotIndex(pack_tagged(READ_KIND_MEMO, index)),
+            generation,
+        }
+    }
+
+    /// Fallibly reads this handle after verifying `expected_type`, passing `*const T` as
+    /// `*const ()` into `f`.
+    #[track_caller]
+    #[inline(always)]
+    pub fn try_with_erased_ptr(
+        self,
+        expected_type: TypeId,
+        f: &mut dyn FnMut(*const ()),
+    ) -> Result<(), ReactiveError> {
+        read_signal_erased(
+            self.runtime_id,
+            self.tagged_index,
+            self.generation,
+            expected_type,
+            Location::caller(),
+            f,
+        )
+    }
+
+    /// Reads this handle after verifying `expected_type`, panicking if disposed or cyclic.
+    #[track_caller]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub fn with_erased_ptr(self, expected_type: TypeId, f: &mut dyn FnMut(*const ())) {
+        read_signal_erased(
+            self.runtime_id,
+            self.tagged_index,
+            self.generation,
+            expected_type,
+            Location::caller(),
+            f,
+        )
+        .expect("reactive prop read on disposed or cyclic handle");
+    }
+}
 
 #[inline]
 pub(crate) fn fmt_display_with<T: fmt::Display, E>(
@@ -103,83 +232,39 @@ impl<T: 'static> From<FieldSignal<T>> for ReadSignal<T> {
 }
 
 impl<T: 'static> ReadSignal<T> {
+    /// Returns a type-erased read handle for zero-monomorphization prop dispatch.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub const fn erased(self) -> ErasedReadHandle {
+        ErasedReadHandle::from_read_signal(self.runtime_id, self.tagged_index, self.generation)
+    }
+
     /// Returns `true` if the underlying signal, memo, or field is still alive on its owning runtime.
-    #[inline]
+    #[inline(always)]
     pub fn is_alive(self) -> bool {
-        let (kind, idx) = unpack_tagged(self.tagged_index.0);
-        match kind {
-            READ_KIND_FLAT => try_with_owned_runtime(self.runtime_id, |rt| {
-                rt.state_slab
-                    .try_borrow()
-                    .is_ok_and(|s| s.is_alive(SlotId::new(idx, self.generation)))
-            })
-            .unwrap_or(false),
-            READ_KIND_LOCAL => LocalSignal::<T> {
-                index: idx,
-                generation: self.generation,
-                runtime_id: self.runtime_id,
-                _marker: PhantomData,
-            }
-            .is_alive(),
-            READ_KIND_MEMO => {
-                Memo::<T>::from_raw(MemoId::new(idx, self.generation), self.runtime_id).is_alive()
-            }
-            READ_KIND_FIELD => {
-                FieldSignal::<T>::from_raw(FieldId::new(idx, self.generation), self.runtime_id)
-                    .is_alive()
-            }
-            _ => false,
-        }
+        read_signal_is_alive(self.runtime_id, self.tagged_index, self.generation)
     }
 
     /// Tracks the underlying dependency and borrows `&T` inside `f`.
     #[track_caller]
-    #[inline]
+    #[inline(always)]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
-        let caller = Location::caller();
-        let (kind, idx) = unpack_tagged(self.tagged_index.0);
-        match kind {
-            READ_KIND_FLAT => {
-                let val = try_with_pinned_owned_runtime(self.runtime_id, |rt| {
-                    let id = SlotId::new(idx, self.generation);
-                    {
-                        let slab = rt
-                            .state_slab
-                            .try_borrow()
-                            .map_err(|_| ReactiveError::BorrowConflict)?;
-                        if !slab.is_alive(id) {
-                            return Err(ReactiveError::Disposed);
-                        }
-                    }
-                    rt.maybe_track_read(DepId::Flat(id), caller);
-                    let slab = rt
-                        .state_slab
-                        .try_borrow()
-                        .map_err(|_| ReactiveError::BorrowConflict)?;
-                    if !slab.is_alive(id) {
-                        return Err(ReactiveError::Disposed);
-                    }
-                    slab.try_materialize::<T>(id)
-                        .ok_or(ReactiveError::TypeMismatch)
-                })??;
-                Ok(f(&val))
-            }
-            READ_KIND_LOCAL => LocalSignal::<T> {
-                index: idx,
-                generation: self.generation,
-                runtime_id: self.runtime_id,
-                _marker: PhantomData,
-            }
-            .try_with(f),
-            READ_KIND_MEMO => {
-                Memo::<T>::from_raw(MemoId::new(idx, self.generation), self.runtime_id).try_with(f)
-            }
-            READ_KIND_FIELD => {
-                FieldSignal::<T>::from_raw(FieldId::new(idx, self.generation), self.runtime_id)
-                    .try_with(f)
-            }
-            _ => Err(ReactiveError::Disposed),
-        }
+        let mut f = Some(f);
+        let mut out: Option<R> = None;
+        read_signal_erased(
+            self.runtime_id,
+            self.tagged_index,
+            self.generation,
+            TypeId::of::<T>(),
+            Location::caller(),
+            &mut |ptr| {
+                if let Some(func) = f.take() {
+                    // SAFETY: `read_signal_erased` verified `TypeId::of::<T>()`.
+                    out = Some(func(unsafe { &*ptr.cast::<T>() }));
+                }
+            },
+        )?;
+        out.ok_or(ReactiveError::Disposed)
     }
 
     /// Tracks the underlying dependency and borrows `&T` inside `f`, panicking if disposed.
@@ -264,25 +349,9 @@ impl<T: 'static> From<LocalSignal<T>> for WriteSignal<T> {
 
 impl<T: 'static> WriteSignal<T> {
     /// Returns `true` if the underlying flat or local signal is still alive on its owning runtime.
-    #[inline]
+    #[inline(always)]
     pub fn is_alive(self) -> bool {
-        let (kind, idx) = unpack_tagged(self.tagged_index.0);
-        match kind {
-            WRITE_KIND_FLAT => try_with_owned_runtime(self.runtime_id, |rt| {
-                rt.state_slab
-                    .try_borrow()
-                    .is_ok_and(|s| s.is_alive(SlotId::new(idx, self.generation)))
-            })
-            .unwrap_or(false),
-            WRITE_KIND_LOCAL => LocalSignal::<T> {
-                index: idx,
-                generation: self.generation,
-                runtime_id: self.runtime_id,
-                _marker: PhantomData,
-            }
-            .is_alive(),
-            _ => false,
-        }
+        write_signal_is_alive(self.runtime_id, self.tagged_index, self.generation)
     }
 
     /// Writes `next` into the underlying signal and notifies subscribers (no-op if disposed).

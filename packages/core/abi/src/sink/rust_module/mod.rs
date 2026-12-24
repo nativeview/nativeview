@@ -7,7 +7,7 @@
 //! router at library load time — duplicating zero runtime, transport, or host-registry code.
 
 mod dispatch;
-mod event_sink;
+mod event;
 mod macros;
 #[cfg(test)]
 mod tests;
@@ -28,7 +28,7 @@ pub use dispatch::{
     borrow_rust_service_state, dispatch_rust_async_wire, dispatch_rust_sync_wire,
     RustWireResponder,
 };
-pub use event_sink::{rust_module_event_sink, set_rust_module_event_sink};
+pub use event::{rust_module_event_sink, set_rust_module_event_sink};
 
 /// Minimal C-ABI host ops table shared by every `impl = "rust"` runtime service:
 /// [`DirectOpsHeader`] at offset 0 followed by an opaque `Arc<T>` raw pointer (`host_ctx`) at
@@ -40,6 +40,16 @@ pub struct RustServiceOps {
     /// Opaque `Arc::into_raw` pointer to the module's thread-safe `T: Send + Sync + 'static` state.
     pub host_ctx: *mut c_void,
 }
+
+const _: () = {
+    let align = core::mem::align_of::<RustServiceOps>();
+    let unpadded = core::mem::size_of::<DirectOpsHeader>() + core::mem::size_of::<*mut c_void>();
+    let expected = (unpadded + align - 1) & !(align - 1);
+    assert!(core::mem::size_of::<RustServiceOps>() == expected);
+    assert!(core::mem::align_of::<RustServiceOps>() == core::mem::align_of::<DirectOpsHeader>());
+    assert!(core::mem::offset_of!(RustServiceOps, header) == 0);
+    assert!(core::mem::offset_of!(RustServiceOps, host_ctx) == core::mem::size_of::<DirectOpsHeader>());
+};
 
 // SAFETY: `RustServiceOps` stores an immutable `DirectOpsHeader` and an `Arc::into_raw` pointer
 // created exclusively from `Arc<T>` where `T: Send + Sync + 'static`.

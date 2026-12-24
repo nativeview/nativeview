@@ -6,6 +6,11 @@
 #define {{ guard }}
 
 #include {{ table_word }}
+{%- if self.uses_nonfinite_float() %}
+#if defined(__cplusplus)
+#include <limits>
+#endif
+{%- endif %}
 
 NV_EXTERN_C_BEGIN
 
@@ -62,6 +67,24 @@ NV_TABLE_CONST NvFieldSpec NV_TABLE_{{ t.screaming }}_{{ spell::screaming(f.name
 {%- for (f, kind) in t.resource_fields() %}
 #define NV_TABLE_{{ t.screaming }}_{{ spell::screaming(f.name()) }}_RESOURCE_KIND {{ kind.hex() }}ULL
 {%- endfor %}
+/* Typed decoded row of `{{ t.desc.name }}`. */
+typedef struct Nv{{ t.ident }}Row {
+{%- if t.fields.is_empty() %}
+  uint8_t _empty;
+{%- else %}
+{%- for f in t.fields %}
+{%- if f.is_str() %}
+  uint32_t {{ tables::row::c_ident(f.name()) }}_offset;
+  uint32_t {{ tables::row::c_ident(f.name()) }}_len;
+{%- else %}
+  {{ tables::row::c_type(f) }} {{ tables::row::c_ident(f.name()) }};
+{%- if f.is_optional() %}
+  bool has_{{ f.name() }};
+{%- endif %}
+{%- endif %}
+{%- endfor %}
+{%- endif %}
+} Nv{{ t.ident }}Row;
 #endif /* NV_TABLE_{{ t.screaming }}_DEFINED */
 {%- if let Some(ev) = t.event_enum %}
 #ifndef NV_ENUM_NV_{{ ev.screaming }}_DEFINED
@@ -86,5 +109,46 @@ typedef enum Nv{{ ev.name }} {
 #undef NV_TABLE_CONST
 
 NV_EXTERN_C_END
+{%- if !tables.is_empty() %}
+
+#if defined(__cplusplus)
+{%- for t in tables %}
+#ifndef NV_TABLE_{{ t.screaming }}_ROW_DECODE_DEFINED
+#define NV_TABLE_{{ t.screaming }}_ROW_DECODE_DEFINED
+template <class TableReaderT>
+inline Nv{{ t.ident }}Row nv_decode_{{ t.snake }}_row(const TableReaderT& table, uint32_t row) noexcept {
+  Nv{{ t.ident }}Row out = {
+{%- if t.fields.is_empty() %}
+    0u
+{%- else %}
+{%- for f in t.fields %}
+{%- if f.is_str() %}
+    {{ tables::row::c_str_offset(f) }}u, {{ tables::row::c_str_len(f) }}u{% if !loop.last %},{% endif %}
+{%- else %}
+    {{ tables::row::c_default(f) }}{% if f.is_optional() %}, {{ tables::row::c_has_default(f) }}{% endif %}{% if !loop.last %},{% endif %}
+{%- endif %}
+{%- endfor %}
+{%- endif %}
+  };
+{%- if t.fields.is_empty() %}
+  (void)table;
+  (void)row;
+{%- else %}
+{%- for f in t.fields %}
+{%- if f.is_str() %}
+  if (const auto v = table.str(row, NV_TABLE_{{ t.screaming }}_{{ spell::screaming(f.name()) }})) { out.{{ tables::row::c_ident(f.name()) }}_offset = v->offset; out.{{ tables::row::c_ident(f.name()) }}_len = v->len; }
+{%- elif f.is_optional() %}
+  if (const auto v = table.{{ tables::row::cpp_method(f) }}(row, NV_TABLE_{{ t.screaming }}_{{ spell::screaming(f.name()) }})) { out.{{ tables::row::c_ident(f.name()) }} = *v; out.has_{{ f.name() }} = true; } else { out.has_{{ f.name() }} = false; }
+{%- else %}
+  if (const auto v = table.{{ tables::row::cpp_method(f) }}(row, NV_TABLE_{{ t.screaming }}_{{ spell::screaming(f.name()) }})) { out.{{ tables::row::c_ident(f.name()) }} = *v; }
+{%- endif %}
+{%- endfor %}
+{%- endif %}
+  return out;
+}
+#endif /* NV_TABLE_{{ t.screaming }}_ROW_DECODE_DEFINED */
+{%- endfor %}
+#endif /* __cplusplus */
+{%- endif %}
 
 #endif /* {{ guard }} */

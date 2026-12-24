@@ -146,6 +146,21 @@ public final class GaugeModel {
         return Math.max(0, Math.min(maxSteps, step));
     }
 
+    /** Creates a {@link GaugeModel} from a generated {@link NvGaugeTables.Gauge.Row} and resolved strings. */
+    public static GaugeModel fromRow(NvGaugeTables.Gauge.Row row, String label, String valueText) {
+        Objects.requireNonNull(row, "row");
+        final boolean hasTint = row.tint != null;
+        return new GaugeModel(
+                row.value,
+                row.min,
+                row.max,
+                Style.fromWire(row.style),
+                label,
+                valueText,
+                hasTint,
+                hasTint ? row.tint : 0);
+    }
+
     /** Decodes the {@code nv.gauge} row attached to {@code node} in {@code reader}. */
     public static GaugeModel decode(SceneReader reader, int node) {
         if (reader == null) return null;
@@ -162,14 +177,9 @@ public final class GaugeModel {
         }
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
-        final float value = table.f32(row, NvGaugeTables.Gauge.VALUE);
-        final float min = table.f32(row, NvGaugeTables.Gauge.MIN);
-        final float max = table.f32(row, NvGaugeTables.Gauge.MAX);
-        final Style style = Style.fromWire(table.u32(row, NvGaugeTables.Gauge.STYLE));
+        final NvGaugeTables.Gauge.Row decoded = NvGaugeTables.Gauge.Row.decode(table, row);
         final String label = reader.text(table, row, NvGaugeTables.Gauge.LABEL);
         final String valueText = reader.text(table, row, NvGaugeTables.Gauge.VALUE_TEXT);
-        final boolean hasTint = table.isPresent(row, NvGaugeTables.Gauge.TINT);
-        final int tintRgba = hasTint ? table.color(row, NvGaugeTables.Gauge.TINT) : 0;
-        return new GaugeModel(value, min, max, style, label, valueText, hasTint, tintRgba);
+        return fromRow(decoded, label, valueText);
     }
 }

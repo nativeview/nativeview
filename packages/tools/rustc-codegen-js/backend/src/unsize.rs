@@ -53,7 +53,7 @@ pub(crate) fn coerce_unsized<'tcx>(
             // it. Its lockstep tails are the tail *field's* two types, which say how long the tail
             // is and nothing about where the record lives, so they are read for the metadata only.
             if unsized_tail(tcx, target).is_some() {
-                return fatten_tail(fx, value, source, target, raw);
+                return fatten_tail(fx, value, source, target);
             }
             let (source, target) =
                 tcx.struct_lockstep_tails_for_codegen(source, target, typing_env());
@@ -77,14 +77,17 @@ pub(crate) fn coerce_unsized<'tcx>(
             let mut coerced = false;
 
             for (idx, field) in variant.fields.iter_enumerated() {
-                let key = Namer::field_name(variant, idx);
-                let read = jsast::member(value.clone(), key.clone());
                 let field_from =
                     tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args_a));
                 let field_to = tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args_b));
+                if is_1zst(fx, field_from) {
+                    continue;
+                }
+                let key = Namer::field_name(variant, idx);
+                let read = jsast::member(value.clone(), key.clone());
 
                 // Everything but the pointer field is carried across unchanged.
-                if field_from == field_to || is_1zst(fx, field_from) {
+                if field_from == field_to {
                     entries.push((key, read));
                     continue;
                 }
@@ -129,28 +132,56 @@ fn fatten_tail<'tcx>(
     value: Expr,
     source: Ty<'tcx>,
     target: Ty<'tcx>,
-    raw: bool,
 ) -> Expr {
     let tcx = fx.tcx;
     let (source_tail, target_tail) =
         tcx.struct_lockstep_tails_for_codegen(source, target, typing_env());
-    let meta = match (source_tail.kind(), target_tail.kind()) {
-        (ty::Array(_, len), ty::Slice(_)) => match len.try_to_target_usize(tcx) {
-            Some(len) => jsast::num(len as f64),
-            None => {
-                return fx
-                    .zombie(format!("the length of `{source_tail}` is not known at compile time"));
-            }
-        },
-        _ => {
-            return fx.zombie(format!(
-                "cannot unsize `{source}` to `{target}`: a struct tail going from \
-                 `{source_tail}` to `{target_tail}` is not supported by rustc_codegen_js"
-            ));
+    match (source_tail.kind(), target_tail.kind()) {
+        (ty::Array(_, len), ty::Slice(_)) => {
+            let meta = match len.try_to_target_usize(tcx) {
+                Some(len) => jsast::num(len as f64),
+                None => {
+                    return fx.zombie(format!(
+                        "the length of `{source_tail}` is not known at compile time"
+                    ));
+                }
+            };
+            // Keep raw pointers as their `{ buf, off }` heap slot so `Rc::drop` / `Arc::drop`
+            // deallocation and raw-pointer derefs see the heap block directly; references keep
+            // their object form (same rule as the `ty::Dynamic` arm below).
+            crate::ptr::fat_dyn(value, meta)
         }
-    };
-    let record = if raw { crate::ptr::raw_to_ref(fx, source, value) } else { value };
-    crate::ptr::fat_dyn(record, meta)
+        (ty::Dynamic(data_a, _), ty::Dynamic(data_b, _)) => {
+            let principal_b = data_b.principal_def_id();
+            if data_a.principal_def_id() == principal_b || principal_b.is_none() {
+                return value;
+            }
+            match tcx.supertrait_vtable_slot((source_tail, target_tail)) {
+                Some(slot) => jsast::object_of(vec![
+                    ("ptr", jsast::member(value.clone(), "ptr")),
+                    (
+                        "meta",
+                        jsast::index(jsast::member(value, "meta"), jsast::num(slot as f64)),
+                    ),
+                ]),
+                None => value,
+            }
+        }
+        (_, ty::Dynamic(data, ..)) => {
+            let principal = data
+                .principal()
+                .map(|principal| tcx.instantiate_bound_regions_with_erased(principal));
+            let meta = crate::vtable::vtable_expr(fx.cgu, source_tail, principal);
+            // Keep raw pointers as their `{ buf, off }` heap slot so `Rc::drop` / `Arc::drop`
+            // deallocation and raw-pointer derefs see the heap block directly; references keep
+            // their object form.
+            crate::ptr::fat_dyn(value, meta)
+        }
+        _ => fx.zombie(format!(
+            "cannot unsize `{source}` to `{target}`: a struct tail going from \
+             `{source_tail}` to `{target_tail}` is not supported by rustc_codegen_js"
+        )),
+    }
 }
 
 /// Builds the fat pointer for a pointer whose pointee goes from `source` to `target`.

@@ -190,3 +190,189 @@ fn loader_zero_copy_borrows_dylib_buffers_directly_and_handles_null_or_empty_sli
         assert!(inst.snapshot_state().is_empty());
     }
 }
+
+#[test]
+fn hot_app_instance_drives_tick_hooks_and_destroys_before_reload_and_drop() {
+    use nativeview_abi::NodeId;
+    use nativeview_engine::{ScenePublishOverrides, SharedTickHooks, OVERRIDE_TRANSLATE_X};
+    use nativeview_store::{ChangeSet, NodeStore};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let dir = TempDirGuard::new("nv_hot_tick_hooks");
+    let log_file = dir.path().join("lifecycle.log");
+    let src = format!(
+        r#"
+        {SHARED_ABI_DEFS}
+        use std::io::Write;
+        const LOG: &str = r"{log}";
+        fn log(line: &str) {{
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG) {{
+                let _ = writeln!(f, "{{line}}");
+            }}
+        }}
+
+        struct HookCtx {{ tx: f32 }}
+        unsafe extern "C" fn hook_demand(_: *mut c_void, _: *mut u32) -> u32 {{ NV_TICK_DEMAND_IDLE }}
+        unsafe extern "C" fn hook_tick(ctx: *mut c_void, dt: f32, _: u64, _: *mut u32) -> u32 {{
+            let h = unsafe {{ &mut *ctx.cast::<HookCtx>() }};
+            h.tx += dt * 10.0;
+            NV_TICK_DEMAND_IDLE
+        }}
+        unsafe extern "C" fn hook_has_ov(_: *mut c_void) -> u32 {{ 1 }}
+        unsafe extern "C" fn hook_collect(
+            ctx: *mut c_void,
+            sink: *mut c_void,
+            emit: NvEmitPublishOverrideFn,
+            _: NvEmitResourceOverrideFn,
+            _: NvEmitSettledOverrideFn,
+        ) {{
+            let h = unsafe {{ &*ctx.cast::<HookCtx>() }};
+            let ov = NvPublishOverride {{
+                node_id: {node_raw}u32,
+                mask: NV_OVERRIDE_TRANSLATE_X,
+                translate_x: h.tx,
+                ..NvPublishOverride::EMPTY
+            }};
+            unsafe {{ emit(sink, &raw const ov) }};
+        }}
+        unsafe extern "C" fn hook_bind_waker(_: *mut c_void, wake: NvTickHookWakeFn, wctx: *mut c_void) {{
+            unsafe {{ wake(wctx) }};
+        }}
+        unsafe extern "C" fn hook_destroy(ctx: *mut c_void) {{
+            log("hook_destroy");
+            drop(unsafe {{ Box::from_raw(ctx.cast::<HookCtx>()) }});
+        }}
+        unsafe extern "C" fn install(_: *mut c_void, reg: *const NvTickHookRegistrar) {{
+            let vt = NvTickHookVtable {{
+                priority: -90,
+                demand: Some(hook_demand),
+                tick: Some(hook_tick),
+                has_publish_overrides: Some(hook_has_ov),
+                collect_publish_overrides: Some(hook_collect),
+                destroy: Some(hook_destroy),
+                bind_waker: Some(hook_bind_waker),
+                ..NvTickHookVtable::EMPTY
+            }};
+            let ctx = Box::into_raw(Box::new(HookCtx {{ tx: -56.0 }})).cast();
+            let r = unsafe {{ &*reg }};
+            assert_eq!(unsafe {{ (r.add)(r.ctx, &raw const vt, ctx) }}, 0);
+        }}
+        unsafe extern "C" fn create(_: u32) -> *mut c_void {{ Box::into_raw(Box::new(1u8)).cast() }}
+        unsafe extern "C" fn destroy(h: *mut c_void) {{
+            log("surface_destroy");
+            drop(unsafe {{ Box::from_raw(h.cast::<u8>()) }});
+        }}
+        unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice {{ NvBufferSlice::EMPTY }}
+        unsafe extern "C" fn dispatch(_: *mut c_void, _: NvEventBatch) -> u32 {{ 0 }}
+
+        static SURFACE: NvSurfaceApi = NvSurfaceApi {{ create, destroy, render, dispatch_events: dispatch, poll_work: None, set_wake_callback: None }};
+        static TICK_HOOKS: NvTickHooksApi = NvTickHooksApi {{ install }};
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
+            match id {{
+                NV_IFACE_SURFACE => (&raw const SURFACE).cast(),
+                NV_IFACE_TICK_HOOKS => (&raw const TICK_HOOKS).cast(),
+                _ => std::ptr::null(),
+            }}
+        }}
+        "#,
+        log = log_file.display(),
+        node_raw = NodeId::new(1, 1).raw()
+    );
+    let dylib = compile_test_cdylib(dir.path(), "hot_tick_hooks_probe", &src);
+
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    let shared = SharedTickHooks::with_on_wake(Arc::new(move || {
+        wakes_cb.fetch_add(1, Ordering::Relaxed);
+    }));
+
+    let mut inst = HotAppInstance::load(&dylib, SurfaceId::ROOT, 1, None).expect("load gen 1");
+    assert!(inst.has_tick_hooks_interface());
+    assert!(inst.bind_tick_hooks(Some(shared.clone())));
+    assert!(shared.has_hooks());
+    assert_eq!(wakes.load(Ordering::Relaxed), 1, "bind_waker wake must fire host on_wake");
+
+    let store = NodeStore::new();
+    let changes = ChangeSet::default();
+    let mut ov = ScenePublishOverrides::default();
+    shared.with_registry(|reg| {
+        reg.refresh_active_with_store(&store, &changes, 0);
+        reg.collect_publish_overrides(&mut ov);
+    });
+    assert_eq!(ov.entries.len(), 1);
+    assert_eq!(ov.entries[0].node, NodeId::new(1, 1));
+    assert_eq!(ov.entries[0].mask, OVERRIDE_TRANSLATE_X);
+    assert!((ov.entries[0].transform.translate_x - (-56.0)).abs() < 1e-4);
+
+    // Reload: Gen 1 hook must be destroyed BEFORE Gen 1 surface_destroy, and Gen 2 hook installed.
+    let outcome = inst.reload(&dylib).expect("reload gen 2");
+    assert_eq!(outcome.generation, 2);
+    assert!(shared.has_hooks());
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+
+    // Drop HotAppInstance while `shared` is STILL alive: Gen 2 hook must destroy BEFORE surface_destroy.
+    drop(inst);
+    assert!(!shared.has_hooks(), "dropping HotAppInstance must clear its hooks from SharedTickHooks");
+
+    let lines: Vec<String> = std::fs::read_to_string(&log_file)
+        .expect("read lifecycle log")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        lines,
+        vec!["hook_destroy", "surface_destroy", "hook_destroy", "surface_destroy"],
+        "tick hooks must ALWAYS be destroyed strictly before surface.destroy on reload and drop"
+    );
+}
+
+#[test]
+fn c_abi_app_instance_hot_paths_allocate_zero_bytes() {
+    use nativeview_abi::{HostServiceId, InterfaceId, ValidatedEvents};
+    use nativeview_engine::{CAbiAppInstance, NvApp, NvAppModule, TickDemand};
+    use nativeview_test_support::count_allocs;
+
+    struct ZeroAllocCAbiApp;
+    impl NvApp for ZeroAllocCAbiApp {
+        fn create(_: SurfaceId) -> Self {
+            Self
+        }
+        fn render(&mut self, _: FrameId) -> &[u8] {
+            b"ok"
+        }
+        fn dispatch_events(&mut self, _: ValidatedEvents<'_>) -> bool {
+            true
+        }
+    }
+
+    nativeview_engine::export_nv_app!(ZeroAllocCAbiApp, symbol = nv_test_zero_alloc_cabi_iface);
+    unsafe extern "C" {
+        fn nv_test_zero_alloc_cabi_iface(id: InterfaceId) -> *const c_void;
+    }
+
+    let mut inst = CAbiAppInstance::from_module(
+        NvAppModule::from_get_interface(nv_test_zero_alloc_cabi_iface),
+        SurfaceId::ROOT,
+    )
+    .expect("instantiate CAbiAppInstance");
+
+    // Warm up once before counting allocations.
+    assert_eq!(inst.render(FrameId(1)), b"ok");
+    let ((), allocs) = count_allocs(|| {
+        for i in 2..=32 {
+            assert_eq!(inst.render(FrameId(i)), b"ok");
+            assert!(inst.dispatch_events(ValidatedEvents::EMPTY));
+            assert!(!inst.take_close_request());
+            assert_eq!(inst.take_key_outcome(), nativeview_abi::KeyOutcome::Consumed);
+            assert!(!inst.poll_work());
+            assert!(!inst.tick(i));
+            assert_eq!(inst.tick_demand(i), TickDemand::Idle);
+            inst.drain_pointer_capture_requests(&mut |_| {});
+            assert!(!inst.dispatch_direct_completion(i, 0, &[]));
+            assert!(!inst.dispatch_direct_event(HostServiceId(1), 1, 0, &[]));
+        }
+    });
+    assert_eq!(allocs, 0, "CAbiAppInstance steady-state FFI calls must allocate 0 bytes");
+}

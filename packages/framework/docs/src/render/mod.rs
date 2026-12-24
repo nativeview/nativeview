@@ -3,6 +3,7 @@
 
 pub mod host;
 pub mod live_demo;
+#[cfg(feature = "compile")]
 pub mod page_markdown;
 
 pub use nativeview_markdown::{
@@ -15,8 +16,11 @@ pub use nativeview_markdown::{
 pub mod markdown {
     pub use nativeview_markdown::view::{
         try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
-        MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
-        StreamingMarkdownHandle, StreamingMarkdownView,
+        MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
+    };
+    #[cfg(feature = "compile")]
+    pub use nativeview_markdown::view::{
+        MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView,
     };
 }
 
@@ -24,9 +28,10 @@ pub use host::{DocsMarkdownHost, DocsMarkdownHostProvider};
 pub use live_demo::{LiveDemoView, ModuleBentoView, MODULE_BENTO_REGISTRY_PREFIX};
 pub use markdown::{
     try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
-    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
-    StreamingMarkdownHandle, StreamingMarkdownView,
+    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
 };
+#[cfg(feature = "compile")]
+pub use markdown::{MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView};
 pub use nativeview_markdown::html::focusable_mod;
 pub(crate) use nativeview_markdown::html::{
     html_data_attrs_reactive, html_data_attrs_static, html_data_attrs_with, html_hard_nav_mod,
@@ -34,65 +39,98 @@ pub(crate) use nativeview_markdown::html::{
 };
 
 use nativeview_markdown::{provide_markdown_host_context, try_use_markdown_host_context};
-use nativeview_mdx::{Block, CompiledPage, DirectiveBlock};
+use nativeview_mdx::{Block, CompiledPage};
 use nativeview_style::TypedStyle;
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_ui::{use_theme, Separator};
+use nativeview_ui::{use_theme, Separator, Tooltip, TooltipTriggerContext};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::primitives::module::part;
-use crate::primitives::platform_showcase::{PlatformShowcase, PLATFORM_SHOWCASE_TAG};
 use crate::primitives::{
     page_module, page_stage, DocsLinkExt, InteractiveStage, PageModule, SplitStageLayout, ZoomNodeExt,
 };
-use crate::shell::{icons, Breadcrumbs};
+use crate::shell::{icons, Breadcrumbs, DocsTocMobile};
 use crate::state::{use_docs_state, DocsState};
-use crate::tokens::{icon, icon_group_hover, quiet_row, text, COMPACT_MAX_PX};
+use crate::tokens::{
+    icon, icon_group_hover, quiet_row, text, ARTICLE_MAX_WIDTH, COMPACT_MAX_PX,
+};
 
 /// `copied_code_key` of the article's Copy .md action.
 const COPY_MARKDOWN_KEY: &str = "docs-copy-markdown";
 
-/// Copies the page's standalone Markdown ([`page_markdown::page_markdown`]) with `Copied`
-/// feedback as a quiet icon+text action (no heavy button chrome).
-fn copy_markdown_button(state: DocsState, page: CompiledPage) -> Node {
-    let copied = move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
-    Node::new()
+/// Copies the page's standalone Markdown ([`page_markdown::page_markdown`]) as an icon-only
+/// action wrapped in a `"Copy page as Markdown"` [`Tooltip`].
+fn copy_markdown_button(state: DocsState, page: CompiledPage) -> impl View {
+    let copied =
+        move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
+    let copied_tip = copied;
+    Tooltip::new(move || if copied_tip() { "Copied" } else { "Copy page as Markdown" })
+        .test_id("docs-copy-markdown-tooltip")
+        .children(CopyMarkdownIconButton::new(state, page))
+}
+
+#[component]
+fn CopyMarkdownIconButton(state: DocsState, page: CompiledPage) -> impl View {
+    let copied =
+        move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
+    let tip_ctx = nativeview_reactive::try_use_context::<TooltipTriggerContext>();
+    let described_by = nativeview_view::OptTextProp::Derived(Box::new(move || {
+        tip_ctx
+            .and_then(|c| c.described_by.get())
+            .map(std::borrow::Cow::Owned)
+    }));
+    let mut btn = Node::new()
         .test_id(COPY_MARKDOWN_KEY)
         .group()
-        .aria(AriaProps::new().role(AriaRole::Button).label("Copy page as Markdown"))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Button)
+                .label(move || if copied() { "Copied" } else { "Copy page as Markdown" })
+                .described_by(described_by),
+        )
         .with(focusable_mod())
         .style(move || {
             let theme = use_theme();
             let hover_fg = theme.text.primary;
             quiet_row(&theme)
+                .justify_content(FlexJustify::Center)
+                .width_px(32.0)
+                .height_px(32.0)
                 .flex_shrink(0.0)
-                .gap(5.0)
-                .padding_xy(8.0, 4.0)
                 .color(theme.text.secondary)
                 .on_hover_with(|p| p.color(hover_fg))
         })
         .on_press(move |_| {
-            let markdown =
-                state.with_untracked(|s| page_markdown::page_markdown(&page, &s.config, &s.playgrounds));
+            #[cfg(feature = "compile")]
+            let markdown = state.with_untracked(|s| {
+                page_markdown::page_markdown(&page, &s.config, &s.playgrounds)
+            });
+            #[cfg(not(feature = "compile"))]
+            let markdown = {
+                let mut out = format!("# {}\n", page.title);
+                let desc = page.description.trim();
+                if !desc.is_empty() {
+                    out.push('\n');
+                    out.push_str(desc);
+                    out.push('\n');
+                }
+                out
+            };
             state.copy_code(COPY_MARKDOWN_KEY, &markdown);
         })
-        .child(Show::new(copied, || icon(icons::CHECK, 14.0, |t| t.status.success.text)))
+        .child(Show::new(copied, || icon(icons::CHECK, 15.0, |t| t.status.success.text)))
         .child(Show::new(move || !copied(), || {
-            icon_group_hover(icons::COPY, 14.0, |t| t.text.secondary, |t| t.text.primary)
-        }))
-        .child(
-            Text(move || if copied() { "Copied" } else { "Copy .md" })
-                .show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1))
-                .style(move || {
-                    let theme = use_theme();
-                    let hover_fg = theme.text.primary;
-                    text(theme.typography.label.size, 500, theme.text.secondary)
-                        .on_group_hover_with(|p| p.color(hover_fg))
-                }),
-        )
+            icon_group_hover(icons::COPY, 15.0, |t| t.text.secondary, |t| t.text.primary)
+        }));
+    if let Some(ctx) = tip_ctx {
+        btn = btn
+            .on_focus(move |_| ctx.on_focus.call(()))
+            .on_blur(move |_| ctx.on_blur.call(()));
+    }
+    btn
 }
 
 /// Quiet icon+text link to the module crate's API reference, shown once the API index has the crate.
@@ -194,7 +232,11 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         _ => page.blocks.clone(),
     };
 
-    let page_badge = page.frontmatter.badge.clone();
+    let page_badge = page
+        .frontmatter
+        .badge
+        .clone()
+        .filter(|b| nativeview_mdx::is_allowed_badge(b));
     let page_tags = page.frontmatter.tags.clone();
     let page_title = page.title.clone();
     let page_description = page.description.clone();
@@ -247,12 +289,12 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         .style(TypedStyle::new().min_width_px(0.0).flex_shrink(1.0))
         .child(Text(page_title.clone()).style(move || {
             let theme = use_theme();
-            text(theme.typography.display_sm.size + 4.0, 700, theme.text.primary)
-                .line_height_ratio(1.15)
-                .letter_spacing(-0.6)
+            text(theme.typography.display_sm.size, 600, theme.text.primary)
+                .line_height_ratio(1.2)
+                .letter_spacing(-0.4)
                 .at(
                     MediaQuery::max_width(COMPACT_MAX_PX),
-                    RowPatch::new().font_size(theme.typography.display_sm.size),
+                    RowPatch::new().font_size(theme.typography.heading.size),
                 )
         }));
     let title = match &module {
@@ -260,6 +302,7 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         None => title,
     };
     let is_modules_index = page.route == "/modules";
+    let page_toc_enabled = page.frontmatter.toc;
     let actions = Node::new()
         .test_id("docs-page-actions")
         .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0).flex_shrink(0.0))
@@ -267,62 +310,19 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         .child(is_modules_index.then(|| all_crates_api_link(state)))
         .child(copy_markdown_button(state, page));
 
-    let auto_showcase_demo = module
-        .as_ref()
-        .filter(|m| {
-            stage.is_none()
-                && scope_prefix.trim_end_matches('/') == format!("/modules/{}", m.slug)
-                && !blocks_contain_platform_showcase(&body_blocks)
-                && state.demo_manifest().has_captures(&m.slug)
-        })
-        .map(|m| m.slug.clone());
-
     let anchor_reader: std::rc::Rc<dyn Fn() -> Option<String>> =
         std::rc::Rc::new(move || state.active_anchor());
-    let body = if let Some(demo_id) = auto_showcase_demo {
-        let split_idx = body_blocks
-            .iter()
-            .position(|b| matches!(b, Block::Heading { level: 2, .. }))
-            .unwrap_or(body_blocks.len());
-        let mut lead_blocks = body_blocks;
-        let rest_blocks = lead_blocks.split_off(split_idx);
-        let showcase = PlatformShowcase::new(demo_id)
-            .title(Some(format!("{page_title} across platforms")));
-        let lead_anchor = std::rc::Rc::clone(&anchor_reader);
-        AnyView::new(
-            Node::new()
-                .style(move || {
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .min_width_px(0.0)
-                        .flex_col()
-                        .gap(use_theme().scaled_control_px(14.0))
-                })
-                .child((!lead_blocks.is_empty()).then(|| {
-                    BlocksView::new(lead_blocks, format!("{scope_prefix}-lead"))
-                        .ensure_anchor(Some(lead_anchor))
-                }))
-                .child(showcase)
-                .child((!rest_blocks.is_empty()).then(|| {
-                    BlocksView::new(rest_blocks, scope_prefix).ensure_anchor(Some(anchor_reader))
-                })),
-        )
-    } else {
-        AnyView::new(
-            BlocksView::new(body_blocks, scope_prefix).ensure_anchor(Some(anchor_reader)),
-        )
-    };
+    let body = AnyView::new(
+        BlocksView::new(body_blocks, scope_prefix).ensure_anchor(Some(anchor_reader)),
+    );
     let body = match stage {
-        Some(stage_id) => {
-            let demo_id = state.playground(&stage_id).and_then(|e| e.meta.demo_id);
-            AnyView::new(SplitStageLayout::new(
-                body,
-                AnyView::new(
-                    InteractiveStage::new(stage_id, module.as_ref().map(PageModule::zoom_key))
-                        .demo_id(demo_id),
-                ),
-            ))
-        }
+        Some(stage_id) => AnyView::new(SplitStageLayout::new(
+            body,
+            AnyView::new(InteractiveStage::new(
+                stage_id,
+                module.as_ref().map(PageModule::zoom_key),
+            )),
+        )),
         None => body,
     };
 
@@ -332,11 +332,18 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         .with(html_data_attrs_with(move || {
             vec![("route".to_owned(), public_route.to_string())]
         }))
-        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(18.0))
+        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(24.0))
         .child(
             Node::new()
                 .test_id("docs-article-header")
-                .style(TypedStyle::new().width_pct(100.0).flex_col().gap(12.0).padding_bottom(8.0))
+                .style(
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .max_width_px(ARTICLE_MAX_WIDTH)
+                        .flex_col()
+                        .gap(12.0)
+                        .padding_bottom(8.0),
+                )
                 .child(Breadcrumbs::new())
                 .child(
                     Node::new()
@@ -356,33 +363,8 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                 .child(chips_view)
                 .child(Separator::new().nv_style(TypedStyle::new().margin_top(12.0))),
         )
+        .child(page_toc_enabled.then(DocsTocMobile::new))
         .child(body)
-}
-
-/// Returns `true` when any block (or nested directive/component/blockquote) already renders a
-/// `<PlatformShowcase>` tag so module overview pages never emit a duplicate auto-showcase.
-fn blocks_contain_platform_showcase(blocks: &[Block]) -> bool {
-    blocks.iter().any(|block| match block {
-        Block::Component(comp) => {
-            comp.name == PLATFORM_SHOWCASE_TAG || blocks_contain_platform_showcase(&comp.children)
-        }
-        Block::Blockquote { blocks, .. } => blocks_contain_platform_showcase(blocks),
-        Block::Directive(dir) => match dir {
-            DirectiveBlock::Callout { blocks, .. }
-            | DirectiveBlock::Demo { blocks, .. }
-            | DirectiveBlock::Custom { blocks, .. } => blocks_contain_platform_showcase(blocks),
-            DirectiveBlock::Tabs { items, .. } => {
-                items.iter().any(|it| blocks_contain_platform_showcase(&it.blocks))
-            }
-            DirectiveBlock::Steps { items, .. } => {
-                items.iter().any(|it| blocks_contain_platform_showcase(&it.blocks))
-            }
-            DirectiveBlock::Cards { items, .. } => {
-                items.iter().any(|it| blocks_contain_platform_showcase(&it.blocks))
-            }
-        },
-        _ => false,
-    })
 }
 
 /// Returns `true` when `description` substantially duplicates the opening paragraph of `body_blocks`.

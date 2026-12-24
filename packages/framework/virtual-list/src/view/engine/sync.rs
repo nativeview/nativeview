@@ -3,16 +3,20 @@
 
 use nativeview_reactive::{batch, untrack};
 
-use crate::anchor::RevealPhase;
+use crate::anchor::{RevealPhase, UserScrollState};
 use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{Axis, InlineDirection, PlacedItem, PositioningMode, VisibleWindow};
 use crate::px::{Px16, Px16Sum};
-use crate::recycle::SlotId;
+use crate::recycle::{SlotId, SlotRequest};
 use crate::size_model::ItemLoadState;
 use crate::view::engine::ops::ControllerEngine;
 use crate::view::engine::types::{
     ControllerSignals, MountedItemInit, PersistedAnchor, ScrollCommand, SpacerSnapshot,
 };
+use crate::view::hold::PlacedSpan;
+use crate::view::recycled::SlotSignals;
+use crate::view::slot::set_if_changed;
+use crate::view::sync_signal_vec;
 
 impl ControllerEngine {
     /// Updates mounted rows and signals for a speculative `ScrollEvent::Prepare` rect without
@@ -30,6 +34,7 @@ impl ControllerEngine {
                 base_before,
                 base_after,
                 self.prepared_window.range,
+                self.config.row_content,
             );
         if !keep {
             self.prepared_window.clear();
@@ -66,9 +71,7 @@ impl ControllerEngine {
             .anchor
             .align_items_at_end_spacer(window.total_extent_px16);
         let spacer_snap = self.compute_spacer_snapshot(&window, align_end_px16);
-        if self.config.lifecycle.is_recycled() {
-            self.sync_render_stack();
-        }
+        self.assign_slots();
         let existing_scroll_cmd = untrack(|| signals.scroll_cmd.get());
         self.commit_signals(
             signals,
@@ -77,9 +80,11 @@ impl ControllerEngine {
             align_end_px16,
             spacer_snap,
             existing_scroll_cmd,
+            false,
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn commit_signals(
         &self,
         signals: ControllerSignals,
@@ -88,6 +93,7 @@ impl ControllerEngine {
         align_end_px16: Px16Sum,
         spacer_snap: SpacerSnapshot,
         next_scroll_cmd: ScrollCommand,
+        reindexed: bool,
     ) {
         let next_range = window.start_index..window.end_index;
         let next_scroll_f64 = logical_scroll.to_f64();
@@ -102,7 +108,6 @@ impl ControllerEngine {
             self.anchor.is_stuck_to_end() || self.anchor.session().distance_from_end() <= threshold;
         let axis = self.layout.axis();
         let dir = self.layout.direction();
-        let is_recycled = self.config.lifecycle.is_recycled();
 
         batch(|| {
             if untrack(|| signals.visible_range.get()) != next_range {
@@ -146,10 +151,9 @@ impl ControllerEngine {
             if untrack(|| signals.scroll_cmd.get()) != next_scroll_cmd {
                 signals.scroll_cmd.set(next_scroll_cmd);
             }
-            if is_recycled {
-                self.sync_recycled_slot_signals(signals, align_end_px16, axis, dir);
-            } else {
-                self.sync_keyed_row_signals(signals, align_end_px16, axis, dir);
+            self.sync_slot_signals(signals, logical_scroll, align_end_px16, axis, dir, reindexed);
+            if let Some(placed) = signals.placed {
+                set_if_changed(placed, self.placed_span(logical_scroll, align_end_px16, spacer_snap));
             }
             let sticky_changed = untrack(|| {
                 signals
@@ -212,153 +216,101 @@ impl ControllerEngine {
         }
     }
 
-    fn sync_keyed_row_signals(
+    /// What the hold layer covers: the viewport and the placed items, which in the flow lie between
+    /// the spacers.
+    fn placed_span(
         &self,
-        signals: ControllerSignals,
+        logical_scroll: Px16Sum,
         align_end_px16: Px16Sum,
-        axis: Axis,
-        dir: InlineDirection,
-    ) {
-        for &(key, row_sigs) in &self.keyed_rows {
-            if let Some(placed) = self.visible_buf.iter().find(|it| it.key == key) {
-                if untrack(|| row_sigs.index.get()) != placed.index {
-                    row_sigs.index.set(placed.index);
-                }
-                let main_off = self.item_visual_main_offset(placed, align_end_px16, axis, dir);
-                if (untrack(|| row_sigs.main_offset.get()) - main_off).abs() > 1e-4 {
-                    row_sigs.main_offset.set(main_off);
-                }
-                let cross_off = placed.cross_offset_px16.to_f32();
-                if (untrack(|| row_sigs.cross_offset.get()) - cross_off).abs() > 1e-4 {
-                    row_sigs.cross_offset.set(cross_off);
-                }
-                let cross_sz = self.item_explicit_cross_size(placed);
-                if (untrack(|| row_sigs.cross_size.get()) - cross_sz).abs() > 1e-4 {
-                    row_sigs.cross_size.set(cross_sz);
-                }
-                let fixed_sz = self.fixed_main_for_index(placed.index);
-                if untrack(|| row_sigs.fixed_main_size.get()) != fixed_sz {
-                    row_sigs.fixed_main_size.set(fixed_sz);
-                }
-                let ls = self.load_state_for(placed.index);
-                if untrack(|| row_sigs.load_state.get()) != ls {
-                    row_sigs.load_state.set(ls);
-                }
-            }
-        }
-
-        let keys_changed = untrack(|| {
-            signals.visible_keys.with(|cur| {
-                cur.len() != self.visible_buf.len()
-                    || cur
-                        .iter()
-                        .zip(self.visible_buf.iter())
-                        .any(|(&k, it)| k != it.key)
-            })
-        });
-        if keys_changed {
-            signals.visible_keys.with_mut(|cur| {
-                cur.clear();
-                for it in &self.visible_buf {
-                    cur.push(it.key);
-                }
-            });
-        }
-    }
-
-    fn sync_recycled_slot_signals(
-        &self,
-        signals: ControllerSignals,
-        align_end_px16: Px16Sum,
-        axis: Axis,
-        dir: InlineDirection,
-    ) {
-        let active_slots = self.render_stack.active_slots();
-        for slot_sigs in &self.recycled_slots {
-            if let Some((pos, assigned)) = active_slots
-                .iter()
-                .enumerate()
-                .find(|(_, a)| a.slot_id == slot_sigs.slot_id)
-            {
-                let placed = &self.visible_buf[pos];
-                if !untrack(|| slot_sigs.active.get()) {
-                    slot_sigs.active.set(true);
-                }
-                if untrack(|| slot_sigs.index.get()) != assigned.index {
-                    slot_sigs.index.set(assigned.index);
-                }
-                if untrack(|| slot_sigs.key.get()) != assigned.key {
-                    slot_sigs.key.set(assigned.key);
-                }
-                let next_epoch = u64::from(assigned.recycle_epoch);
-                if untrack(|| slot_sigs.epoch.get()) != next_epoch {
-                    slot_sigs.epoch.set(next_epoch);
-                }
-                let main_off = self.item_visual_main_offset(placed, align_end_px16, axis, dir);
-                if (untrack(|| slot_sigs.main_offset.get()) - main_off).abs() > 1e-4 {
-                    slot_sigs.main_offset.set(main_off);
-                }
-                let cross_off = placed.cross_offset_px16.to_f32();
-                if (untrack(|| slot_sigs.cross_offset.get()) - cross_off).abs() > 1e-4 {
-                    slot_sigs.cross_offset.set(cross_off);
-                }
-                let cross_sz = self.item_explicit_cross_size(placed);
-                if (untrack(|| slot_sigs.cross_size.get()) - cross_sz).abs() > 1e-4 {
-                    slot_sigs.cross_size.set(cross_sz);
-                }
-                let fixed_sz = self.fixed_main_for_index(assigned.index);
-                if untrack(|| slot_sigs.fixed_main_size.get()) != fixed_sz {
-                    slot_sigs.fixed_main_size.set(fixed_sz);
-                }
-                let ls = self.load_state_for(assigned.index);
-                if untrack(|| slot_sigs.load_state.get()) != ls {
-                    slot_sigs.load_state.set(ls);
-                }
-            } else if untrack(|| slot_sigs.active.get()) {
-                slot_sigs.active.set(false);
-            }
-        }
-
-        let order_changed = untrack(|| {
-            signals
-                .slot_order
-                .with(|cur| cur.as_slice() != self.next_slot_order_buf.as_slice())
-        });
-        if order_changed {
-            signals.slot_order.with_mut(|cur| {
-                cur.clear();
-                cur.extend_from_slice(&self.next_slot_order_buf);
-            });
-        }
-    }
-
-    pub(crate) fn initial_for_key(&self, key: ItemKey) -> Option<MountedItemInit> {
-        let placed = self.visible_buf.iter().find(|it| it.key == key)?;
-        let align_end = self
-            .anchor
-            .align_items_at_end_spacer(self.last_window.total_extent_px16);
-        let main_offset = self.item_visual_main_offset(
-            placed,
-            align_end,
-            self.layout.axis(),
-            self.layout.direction(),
+        spacers: SpacerSnapshot,
+    ) -> PlacedSpan {
+        let (axis, dir) = (self.layout.axis(), self.layout.direction());
+        let mirrored = (axis, dir) == (Axis::Horizontal, InlineDirection::Rtl);
+        let mut span = PlacedSpan::of_viewport(
+            self.coord_mapper.item_logical_to_visual(logical_scroll).to_f64(),
+            self.viewport_main_px16.to_f32(),
+            f64::from(spacers.visual_total_px),
+            mirrored,
         );
-        Some(MountedItemInit {
-            index: placed.index,
-            key: placed.key,
-            item_type: placed.item_type,
-            epoch: 0,
-            active: true,
-            main_offset,
-            cross_offset: placed.cross_offset_px16.to_f32(),
-            cross_size: self.item_explicit_cross_size(placed),
-            fixed_main_size: self.fixed_main_for_index(placed.index),
-            load_state: self.load_state_for(placed.index),
-        })
+        if self.layout.positioning() == PositioningMode::FlowSpacers {
+            let size = spacers.visual_total_px - spacers.leading_px - spacers.trailing_px;
+            span.include(if mirrored { spacers.trailing_px } else { spacers.leading_px }, size);
+        } else {
+            for item in &self.visible_buf {
+                let start = self.item_visual_main_offset(item, align_end_px16, axis, dir);
+                span.include(start, item.main_size_px16.to_f32());
+            }
+        }
+        span
+    }
+
+    /// Moves every mounted slot to the item it is assigned to. What it shows follows through
+    /// [`crate::view::slot::SlotBinding`].
+    #[allow(clippy::too_many_arguments)]
+    fn sync_slot_signals(
+        &self,
+        signals: ControllerSignals,
+        logical_scroll: Px16Sum,
+        align_end_px16: Px16Sum,
+        axis: Axis,
+        dir: InlineDirection,
+        reindexed: bool,
+    ) {
+        let viewport_end = logical_scroll.saturating_add_px16(self.viewport_main_px16);
+        for (assigned, placed) in self.slots.active().iter().zip(&self.visible_buf) {
+            let main_offset = self.item_visual_main_offset(placed, align_end_px16, axis, dir);
+            let Some(slot) = self.slots.get(assigned.slot_id) else {
+                continue;
+            };
+            set_if_changed(slot.active, true);
+            set_if_changed(slot.binding.assigned, Some(assigned.key));
+            slot.binding.on_screen.with_mut(|on| {
+                *on = placed.main_offset_px16 < viewport_end
+                    && placed.main_offset_px16.saturating_add_px16(placed.main_size_px16)
+                        > logical_scroll;
+            });
+            set_if_changed(slot.main_offset, main_offset);
+            set_if_changed(slot.cross_offset, placed.cross_offset_px16.to_f32());
+            set_if_changed(slot.cross_size, self.item_explicit_cross_size(placed));
+            let fixed = self.fixed_main_for_index(assigned.index);
+            set_if_changed(slot.fixed_main_size, fixed);
+            if slot.binding.is_stale() {
+                if reindexed {
+                    slot.binding.must_show.with_mut(|must| *must = true);
+                    // Reaches the queued rebind also when the assignment did not change.
+                    slot.binding.assigned.set(Some(assigned.key));
+                }
+                set_if_changed(slot.held_main_size, Some(placed.main_size_px16.to_f32()));
+            } else {
+                set_if_changed(slot.held_main_size, None);
+                set_if_changed(slot.index, assigned.index);
+                set_if_changed(slot.load_state, self.load_state_for(assigned.index));
+            }
+        }
+        for slot in self.slots.pooled() {
+            set_if_changed(slot.active, false);
+            set_if_changed(slot.binding.assigned, None);
+        }
+        sync_signal_vec(signals.slot_order, self.slots.order());
+    }
+
+    /// Points `slot`'s item signals at `key`, whose content (or placeholder, when it `waits`) it is
+    /// about to show.
+    pub(crate) fn show_slot(&self, slot: SlotSignals, key: ItemKey, waits: bool) {
+        let Some(assigned) = self.slots.active_slot(slot.slot_id).filter(|a| a.key == key) else {
+            return;
+        };
+        set_if_changed(slot.index, assigned.index);
+        set_if_changed(slot.key, assigned.key);
+        set_if_changed(slot.epoch, u64::from(assigned.recycle_epoch));
+        set_if_changed(slot.load_state, self.load_state_for(assigned.index));
+        if !waits {
+            set_if_changed(slot.held_main_size, None);
+        }
     }
 
     pub(crate) fn initial_for_slot(&self, slot_id: SlotId) -> MountedItemInit {
-        let active_slots = self.render_stack.active_slots();
+        let active_slots = self.slots.active();
         if let Some((pos, assigned)) = active_slots
             .iter()
             .enumerate()
@@ -388,8 +340,8 @@ impl ControllerEngine {
             };
         }
         let (pooled_type, pooled_epoch) = self
-            .render_stack
-            .pooled_slot_meta(slot_id)
+            .slots
+            .pooled_meta(slot_id)
             .unwrap_or((ItemType::DEFAULT, 0));
         MountedItemInit {
             index: 0,
@@ -443,21 +395,17 @@ impl ControllerEngine {
         }
     }
 
-    pub(crate) fn sync_render_stack(&mut self) {
-        let _ = self.render_stack.sync(&self.visible_buf);
-        self.pooled_ids_buf.clear();
-        self.render_stack
-            .collect_pooled_ids(&mut self.pooled_ids_buf);
-
-        self.next_slot_order_buf.clear();
-        for slot in self.render_stack.active_slots() {
-            self.next_slot_order_buf.push(slot.slot_id);
-        }
-        for &pooled_id in &self.pooled_ids_buf {
-            self.next_slot_order_buf.push(pooled_id);
-        }
-        if self.layout.positioning() == PositioningMode::PositionedCanvas {
-            self.next_slot_order_buf.sort_unstable();
-        }
+    pub(crate) fn assign_slots(&mut self) {
+        let positioned_scroll = self.layout.positioning() == PositioningMode::PositionedCanvas
+            && self.anchor.session().user_state != UserScrollState::Idle;
+        self.slots.assign(
+            self.visible_buf.iter().map(|item| SlotRequest {
+                index: item.index,
+                key: item.key,
+                item_type: item.item_type,
+            }),
+            |_, _| 0,
+            positioned_scroll,
+        );
     }
 }

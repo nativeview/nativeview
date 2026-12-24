@@ -119,7 +119,7 @@ impl ParagraphStore {
         let token = match meta.overflow.mode {
             TextOverflow::Ellipsis => ELLIPSIS,
             TextOverflow::Clip => "",
-            TextOverflow::Token => store.text(meta.overflow.token.span),
+            TextOverflow::Token => store.text_res(meta.overflow.token),
         };
         let mut h = Xxh64Hasher::new(0x5452_554E_4341_5445);
         h.update_u64(meta.layout_hash);

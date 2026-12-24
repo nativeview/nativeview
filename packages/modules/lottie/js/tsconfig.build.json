@@ -1,0 +1,28 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "dist",
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rewriteRelativeImportExtensions": true,
+    "allowImportingTsExtensions": false
+  },
+  "include": [
+    "index.ts",
+    "web.ts",
+    "geometry.ts",
+    "trim.ts",
+    "header.ts",
+    "evaluator.ts",
+    "player.ts",
+    "element.ts",
+    "react.ts",
+    "../web/ts/lottie_hybrid.generated.ts",
+    "../web/ts/nv_lottie_policy.generated.ts",
+    "../web/ts/nv_lottie_format_policy.generated.ts",
+    "../ts/nv_lottie_tables.generated.ts"
+  ]
+}

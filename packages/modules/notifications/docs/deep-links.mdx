@@ -12,6 +12,8 @@ A notification's `url` is returned with every tap and reply. When your app uses 
 
 Use any URL your `DeepLinkConfig` accepts: a custom scheme (`myapp://app/chats/7`), a universal link (`https://example.com/chats/7`), or a path (`/chats/7`). Add `data` entries for anything the route does not encode:
 
+<LangTabs>
+
 ```rust
 use nativeview_notifications::{NotificationAction, NotificationRequest};
 
@@ -21,6 +23,115 @@ let request = NotificationRequest::new("chat-7", "Ada")
     .data_entry("message_id", "981")
     .action(NotificationAction::text_input("reply", "Reply", "Message"));
 ```
+
+```swift
+let request = NotificationRequest(
+    id: "chat-7",
+    title: "Ada",
+    body: "Are we still on for 3pm?",
+    url: "myapp://app/chats/7",
+    actions: [
+        NotificationAction(
+            id: "reply",
+            label: "Reply",
+            kind: .textInput,
+            destructive: false,
+            foreground: false,
+            inputPlaceholder: "Message",
+            submitLabel: "Send"
+        ),
+    ],
+    data: [NotificationDataEntry(key: "message_id", value: "981")]
+)
+```
+
+```kotlin
+val request = NotificationRequest(
+    id = "chat-7",
+    title = "Ada",
+    body = "Are we still on for 3pm?",
+    url = "myapp://app/chats/7",
+    actions = listOf(
+        NotificationAction(
+            id = "reply",
+            label = "Reply",
+            kind = NotificationActionKind.TextInput,
+            destructive = false,
+            foreground = false,
+            inputPlaceholder = "Message",
+            submitLabel = "Send",
+        ),
+    ),
+    data = listOf(NotificationDataEntry(key = "message_id", value = "981")),
+)
+```
+
+```dart
+final request = notificationRequest(
+  'chat-7',
+  'Ada',
+  body: 'Are we still on for 3pm?',
+  url: 'myapp://app/chats/7',
+  actions: <NotificationAction>[
+    notificationTextInput('reply', 'Reply', placeholder: 'Message'),
+  ],
+  data: const <NotificationDataEntry>[
+    NotificationDataEntry(key: 'message_id', value: '981'),
+  ],
+);
+```
+
+```cpp
+nv::hybrid::NotificationRequest request{};
+request.id = "chat-7";
+request.title = "Ada";
+request.body = "Are we still on for 3pm?";
+request.url = "myapp://app/chats/7";
+request.data.push_back(nv::hybrid::NotificationDataEntry{"message_id", "981"});
+
+nv::hybrid::NotificationAction reply{};
+reply.id = "reply";
+reply.label = "Reply";
+reply.kind = nv::hybrid::NotificationActionKind::TextInput;
+reply.foreground = false;
+reply.inputPlaceholder = "Message";
+reply.submitLabel = "Send";
+request.actions.push_back(std::move(reply));
+```
+
+```typescript
+const request: NotificationRequest = {
+  id: 'chat-7',
+  title: 'Ada',
+  body: 'Are we still on for 3pm?',
+  subtitle: null,
+  tag: null,
+  channelId: null,
+  urgency: NotificationUrgency.Normal,
+  silent: false,
+  badge: null,
+  url: 'myapp://app/chats/7',
+  trigger: null,
+  actions: [
+    {
+      id: 'reply',
+      label: 'Reply',
+      kind: NotificationActionKind.TextInput,
+      destructive: false,
+      foreground: false,
+      inputPlaceholder: 'Message',
+      submitLabel: 'Send',
+    },
+  ],
+  attachments: [],
+  data: [{ key: 'message_id', value: '981' }],
+  live: null,
+};
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
 
 ## 2. Enable Deep Links on the Router
 
@@ -97,6 +208,21 @@ A background event still carries its matched `tap.link`. To open it anyway, navi
 
 If your app reads `poll_events()` itself, call `.notification_deep_links(false)` so the router leaves the queue alone; URL deep links from the linking module keep working.
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## 2. Drain Launch Taps and Handle Events
+
+At startup, call `pollEvents()` (C++: `poll_events()`) once to drain any tap that launched your app, then subscribe to the `clicked` event stream (C++: `on_clicked(...)`) for live taps, action buttons, and inline replies.
+
+Each `NotificationEventRecord` carries `kind` (`Clicked`, `Dismissed`, `Replied`), `id`, `actionId`, `actionIndex`, `replyText`, `url`, `data`, `isRemote`, and `foreground`:
+
+- Navigate to `event.url` only when `event.foreground` is `true` (body taps and foreground actions).
+- Handle inline replies (`kind == Replied` with `event.replyText`) and background buttons (`foreground == false`, e.g. `actionId == "mark-read"`) without changing the active screen.
+
+</LangOnly>
+
 ## Remote Notifications
 
 Taps on notifications that came from a push message have `is_remote = true`. The URL comes from the push payload:
@@ -105,6 +231,10 @@ Taps on notifications that came from a push message have `is_remote = true`. The
 - **FCM**: the `url` data entry, or else the notification's `link`.
 - **Web Push**: the payload's `url` field.
 
+<LangOnly lang="rust">
+
 ## Without the Router Components
 
 `drain_notification_routes::<R>(&config, host, slots, on_event)` performs one drain and calls `on_event` with a `NotificationDeepLinkMatch<R>` per event; `match_notification_event::<R>(&config, &event)` matches a single event. Both are in `nativeview_router::prelude`.
+
+</LangOnly>

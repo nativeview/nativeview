@@ -49,13 +49,13 @@ fn ssr_emits_aria_live_for_off_polite_assertive_and_omits_unset() {
 
 #[test]
 fn patch_css_emits_single_side_padding_margin_logical_combo_overflow_axes_and_nested_wire_resources() {
-    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::interaction::InteractionState;
     use nativeview_tables::layout_ext::GridTrack;
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::media::MediaQuery;
     use nativeview_tables::paint::{BackgroundFill, GradientStop};
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
     use nativeview_tables::tables::{
-        BackgroundFillRes, GridLayout, GridTracks, Interaction, Layout, Overflow, Responsive,
-        ResponsiveRules, StateRules, Visual,
+        BackgroundFillRes, GridLayout, GridTracks, Layout, Overflow, Responsive, Visual,
     };
     use nativeview_store::wire::{WireDecoder, WireEncoder};
     use nativeview_store::{Length, NodeStore};
@@ -130,14 +130,9 @@ fn patch_css_emits_single_side_padding_margin_logical_combo_overflow_axes_and_ne
             ]));
             let hover_patch = RowPatch::new().background_fill_id(grad_id);
             let media_patch = RowPatch::new().with_res_id(GridLayout::TEMPLATE_COLUMNS, tracks_id);
-            scope.tx().edit::<Interaction>(n).state_rules(Some(&StateRules::new(vec![
-                StateStyleRule::new(InteractionState::HOVER, hover_patch),
-            ])));
-            scope.tx().edit::<Responsive>(n).rules(Some(&ResponsiveRules::new(vec![
-                ResponsiveRule {
-                    query: MediaQuery::min_width(900),
-                    patch: media_patch,
-                },
+            scope.tx().edit::<Responsive>(n).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(RulePredicate::state(InteractionState::HOVER), hover_patch),
+                StyleRule::new(RulePredicate::media(MediaQuery::min_width(900)), media_patch),
             ])));
         });
         tx.commit_into(&mut prod_changes);
@@ -273,9 +268,10 @@ fn ssr_effective_tab_index_emits_tabindex_only_where_needed() {
 
 #[test]
 fn state_rules_emit_hover_text_decoration_and_font_style_css() {
-    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
     use nativeview_tables::tables::{
-        FontStyle, Interaction, StateRules, TextContent, TextDecoration, TextTransform, Typography,
+        FontStyle, Responsive, TextContent, TextDecoration, TextTransform, Typography,
     };
     use nativeview_tables::{RowPatch, StylePatchExt};
 
@@ -287,22 +283,22 @@ fn state_rules_emit_hover_text_decoration_and_font_style_css() {
         tx.set_children(NodeId::ROOT, &[n]);
         tx.edit::<TextContent>(n).text("Link");
         tx.edit::<Typography>(n).text_transform(TextTransform::Capitalize);
-        tx.edit::<Interaction>(n).state_rules(Some(&StateRules::new(vec![
-            StateStyleRule::new(
-                InteractionState::HOVER,
+        tx.edit::<Responsive>(n).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 RowPatch::new()
                     .text_decoration(TextDecoration::UNDERLINE)
                     .font_style(FontStyle::Italic)
                     .text_transform(TextTransform::Uppercase),
             ),
-            StateStyleRule::new(
-                InteractionState::ACTIVE,
+            StyleRule::new(
+                RulePredicate::state(InteractionState::ACTIVE),
                 RowPatch::new()
                     .text_decoration(TextDecoration::EMPTY)
                     .text_transform(TextTransform::None),
             ),
-            StateStyleRule::new(
-                InteractionState::FOCUS_VISIBLE,
+            StyleRule::new(
+                RulePredicate::state(InteractionState::FOCUS_VISIBLE),
                 RowPatch::new()
                     .text_decoration(TextDecoration::UNDERLINE.union(TextDecoration::LINE_THROUGH)),
             ),
@@ -432,8 +428,9 @@ fn ssr_emits_dir_attr_for_explicit_direction_and_omits_inherit() {
 
 #[test]
 fn typography_emits_letter_spacing_and_font_style_for_base_and_state_rules() {
-    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-    use nativeview_tables::tables::{FontStyle, Interaction, StateRules, TextContent, Typography};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::{FontStyle, Responsive, TextContent, Typography};
     use nativeview_tables::{RowPatch, StylePatchExt};
 
     let mut store = NodeStore::new();
@@ -447,9 +444,9 @@ fn typography_emits_letter_spacing_and_font_style_for_base_and_state_rules() {
         tx.edit::<Typography>(a)
             .letter_spacing(1.2)
             .font_style(FontStyle::Italic);
-        tx.edit::<Interaction>(a).state_rules(Some(&StateRules::new(vec![
-            StateStyleRule::new(
-                InteractionState::HOVER,
+        tx.edit::<Responsive>(a).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 RowPatch::new().letter_spacing(1.8),
             ),
         ])));
@@ -516,8 +513,9 @@ fn compact_naming_inference_ignores_static_nv_pressable_base_class() {
 #[test]
 fn state_rules_emit_focus_within_semantic_and_group_css() {
     use nativeview_abi::ColorRgba;
-    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-    use nativeview_tables::tables::{Interaction, StateRules};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::{Interaction, Responsive};
     use nativeview_tables::{RowPatch, StylePatchExt};
 
     let mut store = NodeStore::new();
@@ -528,23 +526,23 @@ fn state_rules_emit_focus_within_semantic_and_group_css() {
         let child = tx.create();
         tx.set_children(grp, &[child]);
         tx.set_children(NodeId::ROOT, &[grp]);
-        tx.edit::<Interaction>(grp)
-            .is_group(true)
-            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::FOCUS_WITHIN,
+        tx.edit::<Interaction>(grp).is_group(true);
+        tx.edit::<Responsive>(grp)
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::FOCUS_WITHIN),
                 RowPatch::new().border_color(ColorRgba::rgb(37, 99, 235)),
             )])));
-        tx.edit::<Interaction>(child).state_rules(Some(&StateRules::new(vec![
-            StateStyleRule::new(
-                InteractionState::GROUP_HOVER,
+        tx.edit::<Responsive>(child).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::state(InteractionState::GROUP_HOVER),
                 RowPatch::new().opacity(0.8),
             ),
-            StateStyleRule::new(
-                InteractionState::GROUP_OPEN,
+            StyleRule::new(
+                RulePredicate::state(InteractionState::GROUP_OPEN),
                 RowPatch::new().opacity(0.6),
             ),
-            StateStyleRule::new(
-                InteractionState::CHECKED | InteractionState::INVALID,
+            StyleRule::new(
+                RulePredicate::state(InteractionState::CHECKED | InteractionState::INVALID),
                 RowPatch::new().border_color(ColorRgba::rgb(220, 38, 38)),
             ),
         ])));
@@ -556,18 +554,18 @@ fn state_rules_emit_focus_within_semantic_and_group_css() {
     let ssr = web.render_ssr(&store);
     assert!(ssr.html.contains("nv-grp"), "group node must emit .nv-grp class: {}", ssr.html);
     assert!(
-        ssr.style_css.contains(":focus-within{"),
-        "must emit :focus-within rule: {}",
+        ssr.style_css.contains(":where(:focus-within){"),
+        "must emit :where(:focus-within) rule: {}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("@media (hover:hover){.nv-grp:hover .nv-s-"),
-        "group-hover must wrap in @media (hover:hover) with .nv-grp:hover prefix: {}",
+        ssr.style_css.contains("@media (hover:hover){:where(.nv-grp:hover) .nv-s-"),
+        "group-hover must wrap in @media (hover:hover) with :where(.nv-grp:hover) prefix: {}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains(".nv-grp[aria-expanded=\"true\"] .nv-s-"),
-        "group-open must emit .nv-grp[aria-expanded=\"true\"] prefix: {}",
+        ssr.style_css.contains(":where(.nv-grp[aria-expanded=\"true\"]) .nv-s-"),
+        "group-open must emit :where(.nv-grp[aria-expanded=\"true\"]) prefix: {}",
         ssr.style_css
     );
     assert!(
@@ -580,14 +578,14 @@ fn state_rules_emit_focus_within_semantic_and_group_css() {
 #[cfg(feature = "ssr")]
 #[test]
 fn compact_group_compound_disabled_open_and_nine_state_tiers() {
-    use crate::css::stylesheet::{StyleSheetCache, STATE_TIER_COUNT};
+    use crate::css::stylesheet::StyleSheetCache;
     use crate::css::{CssClassNaming, NV_BASE_RESET_CSS};
-    use nativeview_tables::interaction::{InteractionState as IS, StateStyleRule as R};
-    use nativeview_tables::tables::{Interaction, StateRules};
+    use nativeview_tables::interaction::InteractionState as IS;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::{Interaction, Responsive};
     use nativeview_tables::{RowPatch, StylePatchExt};
 
-    assert_eq!(STATE_TIER_COUNT, 9);
-    for t in 0..STATE_TIER_COUNT {
+    for t in 0..9 {
         assert!(NV_BASE_RESET_CSS.contains(&format!("nv-st{t}")));
     }
     let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
@@ -597,10 +595,10 @@ fn compact_group_compound_disabled_open_and_nine_state_tiers() {
         tx.set_children(grp, &[child]);
         tx.set_children(NodeId::ROOT, &[grp]);
         tx.edit::<Interaction>(grp).is_group(true);
-        tx.edit::<Interaction>(child).state_rules(Some(&StateRules::new(vec![
-            R::new(IS::DISABLED | IS::GROUP_HOVER, RowPatch::new().opacity(0.4)),
-            R::new(IS::GROUP_DISABLED | IS::DISABLED, RowPatch::new().opacity(0.3)),
-            R::new(IS::GROUP_OPEN | IS::OPEN, RowPatch::new().opacity(0.9)),
+        tx.edit::<Responsive>(child).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::state(IS::DISABLED | IS::GROUP_HOVER), RowPatch::new().opacity(0.4)),
+            StyleRule::new(RulePredicate::state(IS::GROUP_DISABLED | IS::DISABLED), RowPatch::new().opacity(0.3)),
+            StyleRule::new(RulePredicate::state(IS::GROUP_OPEN | IS::OPEN), RowPatch::new().opacity(0.9)),
         ])));
         tx.commit_into(&mut changes);
         (grp, child)
@@ -610,19 +608,18 @@ fn compact_group_compound_disabled_open_and_nine_state_tiers() {
     let ssr = web.render_ssr(&store);
     assert!(ssr.html.contains(" _g\""), "compact group emits ._g: {}", ssr.html);
     assert!(
-        ssr.style_css.contains("@media (hover:hover){._g:hover ._s")
-            && ssr.style_css.contains(":disabled,._g:hover ._s")
-            && ssr.style_css.contains("[aria-disabled=\"true\"]{opacity:0.4;}}"),
+        ssr.style_css.contains("@media (hover:hover){:where(._g:hover) ._s")
+            && ssr.style_css.contains(":where(:disabled,[aria-disabled=\"true\"]){opacity:0.4;}}"),
         "DISABLED|GROUP_HOVER: {}", ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("._g:is(:disabled,[aria-disabled=\"true\"]) ._s")
-            && ssr.style_css.contains("[aria-disabled=\"true\"]{opacity:0.3;}"),
+        ssr.style_css.contains(":where(._g:is(:disabled,[aria-disabled=\"true\"])) ._s")
+            && ssr.style_css.contains(":where(:disabled,[aria-disabled=\"true\"]){opacity:0.3;}"),
         "GROUP_DISABLED|DISABLED: {}", ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("._g[aria-expanded=\"true\"] ._s")
-            && ssr.style_css.contains("[aria-expanded=\"true\"]{opacity:0.9;}"),
+        ssr.style_css.contains(":where(._g[aria-expanded=\"true\"]) ._s")
+            && ssr.style_css.contains(":where([aria-expanded=\"true\"]){opacity:0.9;}"),
         "GROUP_OPEN|OPEN: {}", ssr.style_css
     );
     let mut sheet = StyleSheetCache::new().with_class_naming(CssClassNaming::Compact);

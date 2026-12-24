@@ -19,7 +19,6 @@ use crate::primitives::CrateDocSource;
 use crate::primitives::rustdoc::{
     CrateItemDoc, CrateItemGroup, compiled_crate_docs, crate_key_items,
 };
-use crate::primitives::platform_showcase::PlatformShowcase;
 use crate::primitives::search_field::SearchField;
 use crate::primitives::zoom::DocsLinkExt;
 use crate::render::{BlocksView, html_data_attrs_with};
@@ -167,7 +166,7 @@ pub fn ApiCrateView(
         Vec::new()
     };
     let docs_blocks = if is_rust {
-        compiled_crate_docs(&krate)
+        compiled_crate_docs(&index, &krate)
             .filter(|page| !page.blocks.is_empty())
             .map(|page| AnyView::new(BlocksView::new(page.blocks.clone(), format!("api-crate-{}", krate.name))))
     } else if !krate.summary.is_empty() {
@@ -291,15 +290,6 @@ pub fn ApiCrateView(
             .max_width_px(360.0),
     );
 
-    let showcase_view = krate
-        .name
-        .strip_prefix("nativeview-")
-        .filter(|demo_id| state.demo_manifest().has_captures(demo_id))
-        .map(|demo_id| {
-            PlatformShowcase::new(demo_id.to_owned())
-                .title(Some(format!("{} across platforms", krate.name)))
-        });
-
     AnyView::new(
         Node::new()
             .test_id(format!("docs-api-crate-page-{}", krate.name))
@@ -308,7 +298,6 @@ pub fn ApiCrateView(
             .child(header)
             .child(Separator::new())
             .child(docs_blocks)
-            .child(showcase_view)
             .child(filter)
             .child(sections),
     )

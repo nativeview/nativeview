@@ -9,11 +9,13 @@ order: 1
 
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
-<Callout kind="info" title="Rust-only guide">
-This guide covers Rust Web/SSR setup for `nativeview-island`. Native hosts ignore island tables; see the [Island overview](/modules/island), [Islands & Web Embedding](/interop/islands), and [Language SDKs](/sdks).
+<Callout kind="info" title="Rust-only crate">
+`nativeview-island` is a Rust-only Web/SSR crate with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. Switch the language selector to **Rust** to view installation and code examples. Native hosts ignore island tables; see the [Island overview](/modules/island), [Islands & Web Embedding](/guides/islands), and [Language SDKs](/sdks).
 </Callout>
 
 </LangOnly>
+
+<LangOnly lang="rust">
 
 ## Installation
 
@@ -160,6 +162,8 @@ pub fn register_browser_islands(registry: &mut nativeview_backend_web::WebTableR
     register_island_systems(registry, IslandWebSystem::new());
 }
 ```
+
+</LangOnly>
 
 ## Choosing a Hydration Trigger (`IslandTrigger`)
 

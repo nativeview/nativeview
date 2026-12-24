@@ -8,6 +8,7 @@ import io.github.nativeview.hybrid.SplashExitKind
 import io.github.nativeview.hybrid.SplashMetrics
 import io.github.nativeview.hybrid.SplashProvider
 import io.github.nativeview.hybrid.SplashState
+import io.github.nativeview.splash.generated.NvSplashPolicy
 
 private class DemoSplashProvider : SplashProvider {
     var prevented = false
@@ -36,7 +37,7 @@ private fun runQuickstart(): SplashState {
     val splash = SplashClient()
     splash.preventAutoHide()
     if (splash.metrics().visible) {
-        splash.hide(SplashExit(kind = SplashExitKind.Fade, durationMs = 240, scaleX1000 = 1000))
+        splash.hide(SplashExit(kind = SplashExitKind.Fade, durationMs = NvSplashPolicy.DEFAULT_EXIT_DURATION_MS, scaleX1000 = 1000))
     }
     val state = splash.state()
     // #endregion quickstart

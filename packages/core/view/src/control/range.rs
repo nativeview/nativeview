@@ -53,6 +53,7 @@ where
 {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let parent = target.parent();
+        let palette = target.token_palette();
         let list_region = target.push_group(cx);
         let parent_scope = current_scope_id();
         let range_prop = self.range;
@@ -112,7 +113,7 @@ where
                 let row_region = cx.regions.create_detached_group(parent, list_region);
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
                     in_scope(child_scope, || {
-                        let mut sub = ChildTarget::region(parent, row_region);
+                        let mut sub = ChildTarget::region(parent, row_region, palette);
                         (render_row)(idx).mount(cx, &mut sub);
                     });
                 }));

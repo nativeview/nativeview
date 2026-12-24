@@ -465,9 +465,10 @@ void NvQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node) 
     if (parent != nullptr) restack_.insert(parent);
   }
   apply_box(v, node);
-  if (v.shadow == nullptr) return;
-  v.shadow->setVisible(parent != nullptr && v.visible);
-  v.shadow->setWindowOpacity(1.0);
+  if (v.shadow != nullptr) {
+    v.shadow->setVisible(parent != nullptr && v.visible);
+    v.shadow->setWindowOpacity(1.0);
+  }
   sync_layer_effect(v);
 }
 

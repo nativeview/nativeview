@@ -9,7 +9,7 @@ order: 4
 > [!NOTE]
 > For cross-platform live notifications (progress bars, milestones, timers, interactive actions, and silent in-place updates across iOS, macOS, Android, Windows, Linux, and Web), use `nativeview-notifications` (`NotificationRequest::live(LiveNotification)`). Use `WidgetsHost` below when you need custom Rust `view!` scenes rendered inside an OS WidgetKit / ActivityKit extension.
 
-Your main app communicates with the operating system's widget control plane through the `WidgetsHost` capability (`DirectWidgetsHostClient` in Rust, generated from `nativeview_widgets::spec`). Stateless OS widget extensions do not link `WidgetsHost`; they only expose the provider C ABI.
+Your main app communicates with the operating system's widget control plane through the `WidgetsHost` capability (`WidgetsHostClient` across Swift, Kotlin, Dart, C++, and TypeScript; `DirectWidgetsHostClient` in Rust). Stateless OS widget extensions do not link `WidgetsHost`; they only expose the provider C ABI.
 
 ## App-Side `WidgetsHost` Operations
 
@@ -35,7 +35,9 @@ Host events emitted back to subscribers:
 
 Apple enforces a hard `4,096 B` APNs JSON payload limit for remote Live Activity updates. Because Base64 expands binary data by 4/3x (`2,400 B` -> `3,200 B`), `nativeview-widgets` enforces `MAX_LIVE_ACTIVITY_STATE_BYTES = 2_400` so room remains for APNs `aps`, `attributes`, and `alert` headers.
 
-Always validate your encoded state bytes with `validate_live_activity_state_bytes` before calling `start_live_activity`, `update_live_activity`, or `end_live_activity`:
+Keep your encoded `state_bytes` / `stateBytes` payload at or below `2,400` bytes (in Rust, pre-validate with `validate_live_activity_state_bytes`; every host rejects oversized payloads with `InvalidArg`):
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::NvModStatus;
@@ -139,6 +141,323 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+```swift
+import NativeViewWidgetsHostApple
+
+let widgets = WidgetsHostClient()
+let caps = try widgets.liveActivityCapabilities()
+guard caps.supported && caps.enabled else { return }
+
+let stateBytes: [UInt8] = [12, 65] // Compact domain payload (<= 2,400 bytes)
+let summary = LiveActivitySummary(
+    title: "Order arriving soon",
+    subtitle: "12 min away",
+    shortCriticalText: "12m",
+    progress: 0.65,
+    accentRgba: 0x2563_EBFF,
+    segments: [
+        LiveActivitySegment(length: 65, colorRgba: 0x2563_EBFF),
+        LiveActivitySegment(length: 35, colorRgba: 0xCBD5_E1FF),
+    ],
+    points: [LiveActivityPoint(position: 0.5, colorRgba: 0x10B9_81FF)],
+    styledByProgress: true,
+    trackerIconUri: "res://drawable/ic_delivery_car",
+    startIconUri: nil,
+    endIconUri: nil,
+    timer: LiveActivityTimer(targetUnixMs: 1_700_000_720_000, countDown: true),
+    url: "myapp://orders/42",
+    actions: [
+        LiveActivityAction(id: "call_driver", label: "Call driver", url: nil, foreground: false),
+    ]
+)
+
+let activityId = try widgets.startLiveActivity(LiveActivityStartRequest(
+    kind: "delivery",
+    instanceId: "order-42",
+    rev: 1,
+    stateBytes: stateBytes,
+    staleDateEpochS: 1_700_003_600,
+    relevanceScore: 90.0,
+    summary: summary
+))
+
+try widgets.updateLiveActivity(LiveActivityUpdateRequest(
+    activityId: activityId,
+    rev: 2,
+    stateBytes: stateBytes,
+    staleDateEpochS: 1_700_003_600,
+    relevanceScore: 95.0,
+    summary: summary
+))
+
+try widgets.endLiveActivity(LiveActivityEndRequest(
+    activityId: activityId,
+    finalRev: 3,
+    finalStateBytes: stateBytes,
+    dismissalPolicy: .afterDate,
+    dismissAfterEpochS: 1_700_004_200,
+    summary: nil
+))
+```
+
+```kotlin
+import io.github.nativeview.hybrid.LiveActivityAction
+import io.github.nativeview.hybrid.LiveActivityDismissalPolicy
+import io.github.nativeview.hybrid.LiveActivityEndRequest
+import io.github.nativeview.hybrid.LiveActivityPoint
+import io.github.nativeview.hybrid.LiveActivitySegment
+import io.github.nativeview.hybrid.LiveActivityStartRequest
+import io.github.nativeview.hybrid.LiveActivitySummary
+import io.github.nativeview.hybrid.LiveActivityTimer
+import io.github.nativeview.hybrid.LiveActivityUpdateRequest
+import io.github.nativeview.hybrid.WidgetsHostClient
+
+val widgets = WidgetsHostClient()
+val caps = widgets.liveActivityCapabilities()
+if (caps.supported && caps.enabled) {
+    val stateBytes = byteArrayOf(12, 65) // Compact domain payload (<= 2,400 bytes)
+    val summary = LiveActivitySummary(
+        title = "Order arriving soon",
+        subtitle = "12 min away",
+        shortCriticalText = "12m",
+        progress = 0.65f,
+        accentRgba = 0x2563_EBFF.toInt(),
+        segments = listOf(
+            LiveActivitySegment(length = 65, colorRgba = 0x2563_EBFF.toInt()),
+            LiveActivitySegment(length = 35, colorRgba = 0xCBD5_E1FF.toInt()),
+        ),
+        points = listOf(LiveActivityPoint(position = 0.5f, colorRgba = 0x10B9_81FF.toInt())),
+        styledByProgress = true,
+        trackerIconUri = "res://drawable/ic_delivery_car",
+        startIconUri = null,
+        endIconUri = null,
+        timer = LiveActivityTimer(targetUnixMs = 1_700_000_720_000L, countDown = true),
+        url = "myapp://orders/42",
+        actions = listOf(
+            LiveActivityAction(id = "call_driver", label = "Call driver", url = null, foreground = false),
+        ),
+    )
+
+    val activityId = widgets.startLiveActivity(
+        LiveActivityStartRequest(
+            kind = "delivery",
+            instanceId = "order-42",
+            rev = 1L,
+            stateBytes = stateBytes,
+            staleDateEpochS = 1_700_003_600L,
+            relevanceScore = 90.0,
+            summary = summary,
+        ),
+    )
+
+    widgets.updateLiveActivity(
+        LiveActivityUpdateRequest(
+            activityId = activityId,
+            rev = 2L,
+            stateBytes = stateBytes,
+            staleDateEpochS = 1_700_003_600L,
+            relevanceScore = 95.0,
+            summary = summary,
+        ),
+    )
+
+    widgets.endLiveActivity(
+        LiveActivityEndRequest(
+            activityId = activityId,
+            finalRev = 3L,
+            finalStateBytes = stateBytes,
+            dismissalPolicy = LiveActivityDismissalPolicy.AfterDate,
+            dismissAfterEpochS = 1_700_004_200L,
+            summary = null,
+        ),
+    )
+}
+```
+
+```dart
+import 'dart:typed_data';
+import 'package:nativeview_widgets_dart/nativeview_widgets_dart.dart';
+
+final widgets = WidgetsHostClient();
+final caps = widgets.liveActivityCapabilities();
+if (caps.supported && caps.enabled) {
+  final stateBytes = Uint8List.fromList([12, 65]); // Compact domain payload (<= 2,400 bytes)
+  const summary = LiveActivitySummary(
+    title: 'Order arriving soon',
+    subtitle: '12 min away',
+    shortCriticalText: '12m',
+    progress: 0.65,
+    accentRgba: 0x2563EBFF,
+    segments: [
+      LiveActivitySegment(length: 65, colorRgba: 0x2563EBFF),
+      LiveActivitySegment(length: 35, colorRgba: 0xCBD5E1FF),
+    ],
+    points: [LiveActivityPoint(position: 0.5, colorRgba: 0x10B981FF)],
+    styledByProgress: true,
+    trackerIconUri: 'res://drawable/ic_delivery_car',
+    timer: LiveActivityTimer(targetUnixMs: 1700000720000, countDown: true),
+    url: 'myapp://orders/42',
+    actions: [
+      LiveActivityAction(id: 'call_driver', label: 'Call driver', foreground: false),
+    ],
+  );
+
+  final activityId = widgets.startLiveActivity(
+    LiveActivityStartRequest(
+      kind: 'delivery',
+      instanceId: 'order-42',
+      rev: 1,
+      stateBytes: stateBytes,
+      staleDateEpochS: 1700003600,
+      relevanceScore: 90.0,
+      summary: summary,
+    ),
+  );
+
+  widgets.updateLiveActivity(
+    LiveActivityUpdateRequest(
+      activityId: activityId,
+      rev: 2,
+      stateBytes: stateBytes,
+      staleDateEpochS: 1700003600,
+      relevanceScore: 95.0,
+      summary: summary,
+    ),
+  );
+
+  widgets.endLiveActivity(
+    LiveActivityEndRequest(
+      activityId: activityId,
+      finalRev: 3,
+      finalStateBytes: stateBytes,
+      dismissalPolicy: LiveActivityDismissalPolicy.afterDate,
+      dismissAfterEpochS: 1700004200,
+    ),
+  );
+}
+```
+
+```cpp
+#include <nv/widgets/WidgetsHybridSpec.generated.hpp>
+
+#include <cstdint>
+#include <vector>
+
+nv::hybrid::WidgetsHostClient widgets;
+if (auto caps = widgets.live_activity_capabilities();
+    caps.has_value() && caps->supported && caps->enabled) {
+  const std::vector<uint8_t> state_bytes{12u, 65u}; // Compact payload (<= 2,400 bytes)
+
+  nv::hybrid::LiveActivitySummary summary{};
+  summary.title = "Order arriving soon";
+  summary.subtitle = "12 min away";
+  summary.shortCriticalText = "12m";
+  summary.progress = 0.65f;
+  summary.accentRgba = 0x2563EBFFu;
+  summary.segments = {
+      nv::hybrid::LiveActivitySegment{65u, 0x2563EBFFu},
+      nv::hybrid::LiveActivitySegment{35u, 0xCBD5E1FFu},
+  };
+  summary.points = {nv::hybrid::LiveActivityPoint{0.5f, 0x10B981FFu}};
+  summary.styledByProgress = true;
+  summary.trackerIconUri = "res://drawable/ic_delivery_car";
+  summary.timer = nv::hybrid::LiveActivityTimer{1700000720000LL, true};
+  summary.url = "myapp://orders/42";
+  summary.actions = {nv::hybrid::LiveActivityAction{"call_driver", "Call driver", std::nullopt, false}};
+
+  nv::hybrid::LiveActivityStartRequest start{};
+  start.kind = "delivery";
+  start.instanceId = "order-42";
+  start.rev = 1u;
+  start.stateBytes = state_bytes;
+  start.staleDateEpochS = 1700003600LL;
+  start.relevanceScore = 90.0;
+  start.summary = summary;
+
+  if (auto activity_id = widgets.start_live_activity(start); activity_id.has_value()) {
+    nv::hybrid::LiveActivityUpdateRequest update{};
+    update.activityId = *activity_id;
+    update.rev = 2u;
+    update.stateBytes = state_bytes;
+    update.staleDateEpochS = 1700003600LL;
+    update.relevanceScore = 95.0;
+    update.summary = summary;
+    (void)widgets.update_live_activity(update);
+
+    nv::hybrid::LiveActivityEndRequest end{};
+    end.activityId = *activity_id;
+    end.finalRev = 3u;
+    end.finalStateBytes = state_bytes;
+    end.dismissalPolicy = nv::hybrid::LiveActivityDismissalPolicy::AfterDate;
+    end.dismissAfterEpochS = 1700004200LL;
+    (void)widgets.end_live_activity(end);
+  }
+}
+```
+
+```typescript
+import {
+  LiveActivityDismissalPolicy,
+  WidgetsHostClient,
+  type LiveActivitySummary,
+} from '@nativeview/widgets';
+
+const widgets = new WidgetsHostClient();
+const caps = widgets.liveActivityCapabilities();
+if (caps.supported && caps.enabled) {
+  const stateBytes = new Uint8Array([12, 65]); // Compact domain payload (<= 2,400 bytes)
+  const summary: LiveActivitySummary = {
+    title: 'Order arriving soon',
+    subtitle: '12 min away',
+    shortCriticalText: '12m',
+    progress: 0.65,
+    accentRgba: 0x2563ebff,
+    segments: [
+      { length: 65, colorRgba: 0x2563ebff },
+      { length: 35, colorRgba: 0xcbd5e1ff },
+    ],
+    points: [{ position: 0.5, colorRgba: 0x10b981ff }],
+    styledByProgress: true,
+    trackerIconUri: 'res://drawable/ic_delivery_car',
+    startIconUri: null,
+    endIconUri: null,
+    timer: { targetUnixMs: 1_700_000_720_000n, countDown: true },
+    url: 'myapp://orders/42',
+    actions: [{ id: 'call_driver', label: 'Call driver', url: null, foreground: false }],
+  };
+
+  const activityId = widgets.startLiveActivity({
+    kind: 'delivery',
+    instanceId: 'order-42',
+    rev: 1n,
+    stateBytes,
+    staleDateEpochS: 1_700_003_600n,
+    relevanceScore: 90.0,
+    summary,
+  });
+
+  widgets.updateLiveActivity({
+    activityId,
+    rev: 2n,
+    stateBytes,
+    staleDateEpochS: 1_700_003_600n,
+    relevanceScore: 95.0,
+    summary,
+  });
+
+  widgets.endLiveActivity({
+    activityId,
+    finalRev: 3n,
+    finalStateBytes: stateBytes,
+    dismissalPolicy: LiveActivityDismissalPolicy.AfterDate,
+    dismissAfterEpochS: 1_700_004_200n,
+    summary: null,
+  });
+}
+```
+
+</LangTabs>
 
 ## Cross-Platform Live Activity Behavior
 

@@ -18,6 +18,9 @@ use super::TextProp;
 /// Converts string literals (`&'static str`, 0 alloc), owned `String`, `Cow<'static, str>`,
 /// `Signal<FlatStr>`, reactive string handles, or closures into [`TextProp`].
 pub trait IntoTextProp<M> {
+    /// Compile-time staticity witness (`true` only for `&'static str`, `String`, and `Cow<'static, str>`).
+    const IS_STATIC: bool = false;
+
     /// Converts `self` into a required [`TextProp`].
     fn into_text_prop(self) -> TextProp;
 
@@ -41,6 +44,8 @@ impl IntoTextProp<IdentityMarker> for TextProp {
 }
 
 impl IntoTextProp<StaticStrMarker> for &'static str {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn into_text_prop(self) -> TextProp {
         TextProp::Static(Cow::Borrowed(self))
@@ -53,6 +58,8 @@ impl IntoTextProp<StaticStrMarker> for &'static str {
 }
 
 impl IntoTextProp<OwnedStringMarker> for String {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn into_text_prop(self) -> TextProp {
         TextProp::Static(Cow::Owned(self))
@@ -65,6 +72,8 @@ impl IntoTextProp<OwnedStringMarker> for String {
 }
 
 impl IntoTextProp<CowStrMarker> for Cow<'static, str> {
+    const IS_STATIC: bool = true;
+
     #[inline]
     fn into_text_prop(self) -> TextProp {
         TextProp::Static(self)

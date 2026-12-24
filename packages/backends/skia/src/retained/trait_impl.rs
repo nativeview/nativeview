@@ -84,57 +84,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
         plugin_dirty.clear();
         plugin_dirty.extend(focus_out.dirty.into_iter().flatten());
-        if !self.table_registry.is_empty() {
-            for &id in changes.created.iter().chain(changes.removed.iter()) {
-                self.bump_plugin_epoch(id);
-                plugin_dirty.push(id);
-            }
-            for &id in &changes.removed {
-                self.table_registry.remove_node(id);
-            }
-            for tc in changes.tables() {
-                if let Some(sys) = self.table_registry.get(tc.slot).cloned() {
-                    sys.prepare_batch(store, &tc.nodes, &tc.detached);
-                    for &id in tc.nodes.iter().chain(tc.detached.iter()) {
-                        self.bump_plugin_epoch(id);
-                        plugin_dirty.push(id);
-                    }
-                    if (self.table_registry.remove_node_mask() & tc.slot.bit()) != 0 {
-                        for &id in &tc.detached {
-                            sys.remove_node(id);
-                        }
-                    }
-                }
-                let watchers = self.table_registry.watchers_of(tc.slot);
-                if watchers != 0 {
-                    for &id in tc.nodes.iter().chain(tc.detached.iter()) {
-                        if store.is_live(id) && (store.node_tables(id).raw() & watchers) != 0 {
-                            self.bump_plugin_epoch(id);
-                            plugin_dirty.push(id);
-                        }
-                    }
-                }
-            }
-            let order_len = self.table_registry.len();
-            let res_start = plugin_dirty.len();
-            store.for_each_slot_owner_referencing_changed_resources(
-                &self.table_registry.order_slots()[..order_len],
-                changes,
-                |_, owner| plugin_dirty.push(owner),
-            );
-            for &owner in &plugin_dirty[res_start..] {
-                self.bump_plugin_epoch(owner);
-            }
-            let child_inv_mask = self.table_registry.invalidates_on_children_mask();
-            if child_inv_mask != 0 && !changes.children.is_empty() {
-                for &id in &changes.children {
-                    if store.is_live(id) && (store.node_tables(id).raw() & child_inv_mask) != 0 {
-                        self.bump_plugin_epoch(id);
-                        plugin_dirty.push(id);
-                    }
-                }
-            }
-        }
+        self.table_registry.prepare_commit(store, changes, &mut self.plugin_epochs, &mut plugin_dirty);
         let base_dirty = std::mem::replace(&mut self.plugin_base_epoch_dirty, false);
         if base_dirty {
             self.sync_table_hit_test_hooks();

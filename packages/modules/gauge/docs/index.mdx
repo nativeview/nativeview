@@ -13,6 +13,8 @@ Use `nativeview-gauge` for single-value indicators within a `[min, max]` range. 
 
 ## Quickstart
 
+<LangOnly lang="rust">
+
 Add `nativeview-gauge` and `nativeview-store` to `Cargo.toml`:
 
 ```toml
@@ -22,6 +24,16 @@ nativeview-store = "0.1"
 ```
 
 Paste this into `src/main.rs` to normalize a reading, write a `Gauge` row into a `NodeStore`, and inspect its fraction and style:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Use the standalone `NvGauge` component directly in your app without mounting a NativeView surface, or register the thin scene adapter when embedding a Rust `view!` tree:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_gauge::{Gauge, GaugeStyle, GaugeValue};
@@ -54,6 +66,110 @@ fn main() {
 }
 ```
 
+```swift title="Swift (SwiftUI standalone NvGauge)"
+import NativeViewGaugeApple
+import SwiftUI
+
+struct BatteryIndicator: View {
+    var body: some View {
+        NvGauge(
+            value: 72,
+            min: 0,
+            max: 100,
+            style: .circularCapacity,
+            label: "Battery",
+            valueText: "72%",
+            tint: .green
+        )
+        .frame(width: 80, height: 80)
+    }
+}
+```
+
+```kotlin title="Kotlin (Jetpack Compose NvGauge / Android NvGaugeView)"
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import io.github.nativeview.modules.gauge.GaugeModel
+import io.github.nativeview.modules.gauge.compose.NvGauge
+
+@Composable
+fun BatteryIndicator() {
+    NvGauge(
+        value = 72f,
+        min = 0f,
+        max = 100f,
+        style = GaugeModel.Style.CIRCULAR_CAPACITY,
+        label = "Battery",
+        valueText = "72%",
+        tint = Color(0xFF34C759),
+        modifier = Modifier.size(80.dp),
+    )
+}
+```
+
+```dart title="Dart / Flutter (standalone NvGauge widget)"
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_gauge_flutter/nativeview_gauge_flutter.dart';
+
+Widget buildBatteryIndicator() => const SizedBox(
+  width: 80,
+  height: 80,
+  child: NvGauge(
+    value: 72,
+    min: 0,
+    max: 100,
+    style: NvGaugeStyle.circularCapacity,
+    label: 'Battery',
+    valueText: '72%',
+    tint: Color(0xFF34C759),
+  ),
+);
+```
+
+```cpp title="C++20 (GTK4 / Qt 6 standalone GaugeWidget)"
+#include <nv/gauge/gtk/widget.hpp>
+// Qt 6: #include <nv/gauge/qt/widget.hpp> (nv::gauge_qt::GaugeWidget)
+// Windows Direct2D: #include <nv/gauge/windows/paint_component.hpp> (render_gauge_to_d2d)
+
+nv::gauge_gtk::GaugeWidget make_battery_gauge() {
+  nv::gauge_gtk::GaugeWidget widget;
+  nv::gauge::GaugeEntry entry{};
+  entry.value = 72.0f;
+  entry.min_value = 0.0f;
+  entry.max_value = 100.0f;
+  entry.style = nv::gauge::GaugeStyle::CircularCapacity;
+  entry.value_text = "72%";
+  widget.set_entry(entry);
+  return widget;
+}
+```
+
+```typescript title="TypeScript (@nativeview/gauge custom element & React)"
+import '@nativeview/gauge/web';
+import * as React from 'react';
+import { createNvGauge } from '@nativeview/gauge/react';
+
+export const NvGauge = createNvGauge(React);
+
+// HTML:
+// <nv-gauge value="72" min="0" max="100" gauge-style="circular-capacity" label="Battery" value-text="72%" tint="#34c759"></nv-gauge>
+```
+
+</LangTabs>
+
+## Standalone Components vs. Scene Adapters
+
+Every platform leaf splits rendering into a standalone component (taking typed props directly with zero `NvSurfaceController` or `NodeStore` required) and a thin scene adapter that decodes generated `NvTable` rows (`GaugeRow`) and delegates to the same painter:
+
+- **Apple / SwiftUI**: `NvGauge` (`NativeViewGaugeApple`) standalone SwiftUI `View`; `NvGaugePaintComponent` (`NativeViewGaugeWatchOS`) scene adapter.
+- **Android / Compose**: `NvGaugeView` (`android.view.View`) and `@Composable fun NvGauge(...)` standalone components; `NvGaugeAndroidComponent` and `NvGaugeComposeComponent` scene adapters.
+- **Flutter / Dart**: `NvGauge` widget and `GaugeCanvasPainter` (`nativeview_gauge_flutter`); `NvGaugeTablePainter` scene adapter.
+- **C++20 (GTK4 / Qt 6 / Windows)**: `nv::gauge_gtk::GaugeWidget`, `nv::gauge_qt::GaugeWidget`, and `render_gauge_to_cairo` / `paint_gauge` / `render_gauge_to_d2d` helpers; `make_gauge_paint_component()` scene adapters.
+- **TypeScript / Web**: `@nativeview/gauge` Light-DOM `<nv-gauge>` custom element and zero-dep `createNvGauge(React)` / `NvGauge` React wrapper; `nativeview-gauge-web` (`GaugeWebSystem`) scene adapter.
+
 ## Capabilities
 
 - **Four presentation styles (`GaugeStyle`)**: `Circular` (default), `CircularCapacity`, `Linear`, and `LinearCapacity`, with `is_circular()`, `is_linear()`, `is_capacity()`, and `as_str()` helpers.
@@ -62,6 +178,8 @@ fn main() {
 - **Explicit or inherited tint**: Set `tint: Some(Rgba)` for a custom fill color, or `tint: None` to inherit the ancestor `Typography::color` (or `currentColor` on Web). Every renderer derives the unfilled track color automatically from the active foreground color.
 - **Accessible by default**: Web linear gauges emit native `<meter>` elements (`min`, `max`, `value`, `aria-label`, `aria-valuetext`); Web circular gauges emit `<div role="meter">` with `aria-valuemin`/`aria-valuemax`/`aria-valuenow` and an `aria-hidden="true"` inline SVG ring. Co-attached core `Accessibility` table fields take precedence over gauge fallbacks.
 - **Reactive diffing**: `GaugeValue` compares `f32` fields bitwise (including `NaN`), so reactive modifiers (`table_value::<GaugeValue, _>`) do not trigger spurious repaints when readings stay unchanged.
+
+<LangOnly lang="rust">
 
 ## Authoring & Updating Gauges
 
@@ -234,6 +352,8 @@ fn register_web(registry: &mut WebTableRegistry) {
 
 For full desktop (`DesktopHostBridge`) and browser (`mount_reactive_app_with`) setup, see the runnable showcase in `packages/modules/gauge/example/`.
 
+</LangOnly>
+
 ## Supported Platforms
 
 | Platform | Package / Entry Point | Underlying Renderer | Notes |
@@ -241,7 +361,7 @@ For full desktop (`DesktopHostBridge`) and browser (`mount_reactive_app_with`) s
 | **Web** | `nativeview-gauge-web` (`GaugeWebSystem`) | `<meter>` (linear), `<div role="meter">` + inline SVG ring (circular) | Strict-CSP CSS via `--nv-gauge-tint` (no inline `style`); `@media (forced-colors: active)` support; defers ARIA attributes to co-attached core `Accessibility`. |
 | **Skia (Desktop & Headless)** | `nativeview-gauge-skia` (`GaugeSkiaSystem`) | `skia_safe::Canvas` (`draw_circle`, `draw_arc`, `draw_rrect`) | Draws directly to the Skia canvas. |
 | **Apple (AppKit / UIKit)** | `packages/modules/gauge/apple` (`nv::gauge::apple::make_gauge_paint_component`, `NvGaugeView`) | CoreGraphics (`CGContext`) + CoreText; SwiftUI `Gauge` (`NvGaugeView`) | `NvGaugeView` maps styles to `.accessoryCircular`, `.accessoryCircularCapacity`, `.accessoryLinear`, and `.accessoryLinearCapacity`/`.linearCapacity` (falls back to `ProgressView` on tvOS). |
-| **Apple (SwiftUI Canvas)** | `packages/modules/gauge/swiftui` (`NvGaugePaintComponent`) | SwiftUI `GraphicsContext` (`Path.addArc`, `Path(roundedRect:)`) | Decodes `NvGaugeModel` directly from `TableReader` inside the scene canvas. |
+| **watchOS (SwiftUI Canvas)** | `packages/modules/gauge/watchos` (`NvGaugePaintComponent`) | SwiftUI `GraphicsContext` (`Path.addArc`, `Path(roundedRect:)`) | Decodes `NvGaugeModel` directly from `TableReader` inside the scene canvas. |
 | **Android Views & Widgets** | `packages/modules/gauge/android` (`NvGaugeAndroidComponent`, `GaugeRemoteViews`) | `android.graphics.Canvas` (`GaugeCanvasPainter`); `RemoteViews` (`ProgressBar` + LRU-cached `Bitmap` ring) | `GaugeRemoteViews` has no AndroidX dependencies and can be used for home-screen app widgets. |
 | **Android Jetpack Compose** | `packages/modules/gauge/compose` (`NvGaugeComposeComponent`) | Compose `DrawScope` delegating to `GaugeCanvasPainter` | Captures an `@Immutable` `NvGaugeSnapshot` per commit. |
 | **Windows** | `packages/modules/gauge/windows` (`nv::gauge_windows::make_gauge_paint_component`) | Direct2D (`ID2D1RenderTarget`) + DirectWrite (`Segoe UI`) | Shares geometry and snapshot state with GTK/Qt via `cxx/include/nv/gauge/paint_state.hpp`. |
@@ -264,6 +384,8 @@ Canvas-based renderers (Skia, CoreGraphics, SwiftUI Canvas, Android Canvas, Comp
 | `GaugeRef<'a>` | Read-only view returned by `store.try_row::<Gauge>(node)` with field getters and `.normalized_fraction()`. |
 | `GaugeMut<'a>` | Fluent writer returned by `tx.edit::<Gauge>(node)`. |
 | `GaugeStyle` | `Circular`, `CircularCapacity`, `Linear`, `LinearCapacity` with `.is_circular()`, `.is_linear()`, `.is_capacity()`, and `.as_str()`. |
+
+<LangOnly lang="rust">
 
 ## Testing
 
@@ -302,84 +424,11 @@ assert_eq!(a, b);
 
 For pixel-level headless Skia verification and browser DOM tests, see `packages/modules/gauge/example/tests/skia_render.rs` and `packages/modules/gauge/example/tests/wasm_browser.rs`.
 
+</LangOnly>
+
 ## Troubleshooting
 
 - **Gauge renders blank**: Confirm the host registered the gauge plugin (`GaugeSkiaSystem` on Skia, `GaugeWebSystem` on Web, or the platform `PaintComponent` / `NvGaugeTablePainter`) and that the node has non-zero `width` and `height`.
 - **Gauge stays stuck at `0%`**: Check that `max > min` and that `value`, `min`, and `max` are all finite (`NaN` and `±inf` normalize to `0.0`).
 - **Tint color does not appear**: When `tint` is `None`, the gauge inherits its ancestor's `Typography::color` (or `currentColor` on Web). Set an explicit `tint: Some(Rgba::rgb(...))` or style `color(...)` on an ancestor container.
 - **Linear bar is thinner than the node height**: Canvas renderers vertically center an `8px` pill bar when node height exceeds `12px`, and fill the full node height when `height <= 12px`. On Web, the base linear `<meter>` rule sets `height: 8px`; override it via `TypedStyle::height_px(...)`.
-
-## Using from Other Languages
-
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-gauge` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.gauge` (via the standard host packs or individual paint leaves) or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
-</Callout>
-
-<LangTabs>
-
-```rust title="Rust (NodeStore attachment)"
-use nativeview_gauge::{Gauge, GaugeStyle};
-use nativeview_store::{NodeId, NodeStore};
-
-fn attach_gauge(store: &mut NodeStore, node: NodeId) {
-    let mut tx = store.tx();
-    tx.edit::<Gauge>(node)
-        .value(0.72)
-        .min(0.0)
-        .max(1.0)
-        .style(GaugeStyle::Circular);
-}
-```
-
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewGaugeSwiftUI and call registry.register(NvGaugePaintComponent()).
-// NativeViewGaugeApple also exports standalone SwiftUI NvGaugeView(model:).
-
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-gauge-compose / nativeview-gauge-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.gauge.compose.NvGaugeComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.gauge.NvGaugeAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_gauge_flutter/nativeview_gauge_flutter.dart
-// provides NvGaugeTablePainter() (paint-only, no overlay required).
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/gauge/gtk/paint_component.hpp>      // nv::gauge_gtk::make_gauge_paint_component()
-// #include <nv/gauge/qt/paint_component.hpp>    // nv::gauge_qt::make_gauge_paint_component()
-// #include <nv/gauge/windows/paint_component.hpp> // nv::gauge_windows::make_gauge_paint_component()
-
-void register_gauge(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::gauge_gtk::make_gauge_paint_component());
-}
-```
-
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-gauge` has no standalone TS wrapper package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
-// Web renders linear `<meter>` and circular `<svg>` gauges via `nativeview-gauge-web`.
-export {};
-```
-
-</LangTabs>

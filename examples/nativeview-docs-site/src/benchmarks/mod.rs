@@ -2,6 +2,7 @@
 //! L4 `nativeview_ui::ChartView`, `nativeview_ui::Gauge`, `nativeview_ui::Progress`, and `nativeview_ui::Table` directly
 //! from `benchmarks/baseline.json` and `benchmarks/history.jsonl`.
 
+pub mod codec;
 pub mod data;
 mod explorer;
 mod table;
@@ -15,14 +16,13 @@ use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
     Badge, BadgeVariant, Gauge, GaugeStyle, Progress, link_href_modifier, with_pressable_states,
 };
-use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
+use nativeview_view::{component, AnyView, AriaProps, Match, Node, Text, View};
 
 use crate::landing::SiteFooter;
 use data::{
-    BASELINE_BENCHMARKS, BASELINE_GENERATED_AT, BASELINE_MACHINE, BenchCategory,
-    KITCHEN_SINK_BROTLI_BUDGET_KIB, STUDIO_BROTLI_BUDGET_KIB, format_metric_value, format_ns,
-    friendly_deterministic_label, latest_deterministic_metrics, lookup_baseline,
-    wasm_budget_summary,
+    BenchCategory, KITCHEN_SINK_BROTLI_BUDGET_KIB, STUDIO_BROTLI_BUDGET_KIB, benchmarks_data_rev,
+    benchmarks_dataset, format_metric_value, format_ns, friendly_deterministic_label,
+    latest_deterministic_metrics, lookup_baseline, wasm_budget_summary_for,
 };
 use table::BenchmarkMetricsTable;
 
@@ -31,21 +31,28 @@ pub use explorer::BenchmarkExplorerPanel;
 /// Full-bleed `/benchmarks` Dashboard page rendered inside the unified `nativeview-docs` shell.
 #[component]
 pub fn BenchmarksPage() -> impl View {
+    let rev = benchmarks_data_rev().subscribe();
+    Match::new(move || rev.get(), |_: &u64| AnyView::new(BenchmarksPageInner::new()))
+}
+
+#[component]
+fn BenchmarksPageInner() -> impl View {
     let state = use_docs_state();
     let config = state.config();
+    let ds = benchmarks_dataset();
 
     let meth_href = config.resolve_href("/docs/reference/benchmarks");
     let prog_href = config.resolve_href("/progress");
-    let get_iface = lookup_baseline("rust::abi/nv_get_interface/lookup_interface")
+    let get_iface = lookup_baseline(&ds, "rust::abi/nv_get_interface/lookup_interface")
         .map_or_else(|| "—".to_owned(), |e| format_ns(e.median_ns));
-    let cxx_dirty = lookup_baseline("cxx::scene_read_dirty_10_of_1000")
+    let cxx_dirty = lookup_baseline(&ds, "cxx::scene_read_dirty_10_of_1000")
         .map_or_else(|| "—".to_owned(), |e| format_ns(e.median_ns));
-    let ssr_100 = lookup_baseline("rust::backend_web/render_html_100_rows")
+    let ssr_100 = lookup_baseline(&ds, "rust::backend_web/render_html_100_rows")
         .map_or_else(|| "—".to_owned(), |e| format_ns(e.median_ns));
-    let taffy_1k = lookup_baseline("rust::backend_headless/taffy_layout/initial_rows/1000")
+    let taffy_1k = lookup_baseline(&ds, "rust::backend_headless/taffy_layout/initial_rows/1000")
         .map_or_else(|| "—".to_owned(), |e| format_ns(e.median_ns));
-    let det_metrics = latest_deterministic_metrics();
-    let wasm_budget = wasm_budget_summary();
+    let det_metrics = latest_deterministic_metrics(&ds);
+    let wasm_budget = wasm_budget_summary_for(&ds);
     let within_budget = wasm_budget.is_within_budget();
     let wasm_tint = move || {
         let theme = state.theme();
@@ -59,8 +66,8 @@ pub fn BenchmarksPage() -> impl View {
     let det_badges: Vec<AnyView> = det_metrics
         .iter()
         .map(|m| {
-            let label = friendly_deterministic_label(m.key);
-            let formatted = format_metric_value(m.value, m.unit);
+            let label = friendly_deterministic_label(&m.key);
+            let formatted = format_metric_value(m.value, &m.unit);
             AnyView::new(Badge::new(format!("{label}: {formatted}")).variant(BadgeVariant::Neutral))
         })
         .collect();
@@ -133,18 +140,19 @@ pub fn BenchmarksPage() -> impl View {
                                             )
                                             .child(
                                                 Badge::new(format!(
-                                                    "Snapshot {BASELINE_GENERATED_AT}"
+                                                    "Snapshot {}",
+                                                    ds.generated_at
                                                 ))
                                                 .variant(BadgeVariant::Accent),
                                             )
                                             .child(
-                                                Badge::new(BASELINE_MACHINE)
+                                                Badge::new(ds.machine.clone())
                                                     .variant(BadgeVariant::Neutral),
                                             )
                                             .child(
                                                 Badge::new(format!(
                                                     "{} Live Metrics",
-                                                    BASELINE_BENCHMARKS.len()
+                                                    ds.baseline.len()
                                                 ))
                                                 .variant(BadgeVariant::Success),
                                             ),
@@ -393,7 +401,7 @@ pub fn BenchmarksPage() -> impl View {
                             .child(
                                 Text(format!(
                                     "Complete Baseline Table (All {} Live Metrics)",
-                                    BASELINE_BENCHMARKS.len()
+                                    ds.baseline.len()
                                 ))
                                 .style(move || {
                                     TypedStyle::new()

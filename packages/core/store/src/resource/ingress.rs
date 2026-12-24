@@ -277,6 +277,28 @@ pub fn validate_str_words(words: &[u32], pos: &mut usize, max_bytes: usize) -> b
     core::str::from_utf8(raw).is_ok()
 }
 
+/// Zero-copy validates and decodes canonical LE wire bytes `[byte_len: u32, utf8_words...]`
+/// (enforcing 4-byte framing, `byte_len <= max_bytes`, zeroed trailing pad bytes, and valid UTF-8).
+#[inline]
+pub fn decode_str_words_le_bytes(bytes: &[u8], max_bytes: usize) -> Option<&str> {
+    if bytes.len() < 4 || (bytes.len() & 3) != 0 {
+        return None;
+    }
+    let byte_len = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let payload_len = bytes.len() - 4;
+    if byte_len > max_bytes || byte_len > payload_len {
+        return None;
+    }
+    let expected_words = byte_len.div_ceil(4);
+    if expected_words * 4 != payload_len {
+        return None;
+    }
+    if bytes[4 + byte_len..].iter().any(|&b| b != 0) {
+        return None;
+    }
+    core::str::from_utf8(&bytes[4..4 + byte_len]).ok()
+}
+
 /// Reads a length-prefixed byte slice starting at `words[*pos]` and advances `*pos` past it
 /// (100% safe; returns `None` on out-of-bounds).
 #[inline]

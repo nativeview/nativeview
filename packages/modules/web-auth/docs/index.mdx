@@ -6,13 +6,15 @@ order: 0
 
 # Web Auth (`nativeview-web-auth`)
 
-`nativeview-web-auth` presents interactive browser-based OAuth 2.0, OpenID Connect (OIDC), and SSO sign-in flows using each platform's recommended system browser session. It validates authorization URLs and callback schemes before launch, enforces one active session per host, and returns the identity provider's redirect URL so your app can exchange the authorization code for tokens.
+`nativeview-web-auth` presents interactive browser-based OAuth 2.0, OpenID Connect (OIDC), and SSO sign-in flows across Rust, Swift, Kotlin, Dart, C++, and TypeScript using each platform's recommended system browser session. It validates authorization URLs and callback schemes before launch, enforces one active session per host, and returns the identity provider's redirect URL so your app can exchange the authorization code for tokens.
 
 Use `nativeview-web-auth` when an app needs user sign-in against an external identity provider without embedding credentials in an in-app webview. Pair it with sibling modules where needed: store issued tokens in `nativeview-secure-storage`, protect local unlock with `nativeview-biometrics`, or handle general incoming app links with `nativeview-deep-links`.
 
 ## Quickstart
 
-Add `nativeview-web-auth` and run a complete sign-in flow against the built-in `MemoryWebAuth` backend (swap in `NativeWebAuth` or the host's `DirectWebAuthClient` at runtime):
+Check authentication availability, launch a system browser sign-in flow, and inspect the callback result:
+
+<LangTabs>
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -55,6 +57,29 @@ fn main() -> Result<(), WebAuthError> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/WebAuthSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example runs against the built-in `MemoryWebAuth` backend; swap in `NativeWebAuth` or the host's `DirectWebAuthClient` at runtime.
+
+</LangOnly>
 
 ## Capabilities
 

@@ -46,8 +46,36 @@ fn assert_m3a_controls_contrast(screen: &vt100::Screen, mode: &str) {
         ratio >= 3.0,
         "{mode} slider track contrast too low ({ratio:.2}:1 < 3.0:1; fg={fg:?}, bg={bg:?})"
     );
-    assert_text_contrast(screen, "█", 3.0, &format!("{mode} progress fill"));
-    assert_text_contrast(screen, "░", 3.0, &format!("{mode} progress track"));
+    let prog_pos = find_text_pos(screen, "━─");
+    assert!(
+        prog_pos.is_some(),
+        "{mode}: progress fill+track transition '━─' not found:\n{}",
+        screen.contents()
+    );
+    let (pr_r, pr_c) = prog_pos.expect("checked above");
+    for (col, label) in [(pr_c, "progress fill"), (pr_c + 1, "progress track")] {
+        let cell = screen.cell(pr_r, col).expect("progress cell");
+        let fg = match cell.fgcolor() {
+            vt100::Color::Rgb(r, g, b) => Some((r, g, b)),
+            _ => None,
+        };
+        let bg = match cell.bgcolor() {
+            vt100::Color::Rgb(r, g, b) => Some((r, g, b)),
+            _ => None,
+        };
+        assert!(
+            fg.is_some() && bg.is_some(),
+            "{mode} {label}: expected RGB fg/bg, got {:?}/{:?}",
+            cell.fgcolor(),
+            cell.bgcolor()
+        );
+        let (fg, bg) = (fg.expect("checked"), bg.expect("checked"));
+        let ratio = common::wcag_contrast(fg, bg);
+        assert!(
+            ratio >= 3.0,
+            "{mode} {label} contrast too low ({ratio:.2}:1 < 3.0:1; fg={fg:?}, bg={bg:?})"
+        );
+    }
     assert_text_contrast(screen, "[-]", 3.0, &format!("{mode} stepper dec"));
     assert_text_contrast(screen, "[+]", 3.0, &format!("{mode} stepper inc"));
     assert_text_contrast(screen, "Day", 4.5, &format!("{mode} segmented Day"));

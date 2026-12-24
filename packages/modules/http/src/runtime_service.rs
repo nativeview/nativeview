@@ -7,14 +7,18 @@ use core::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
-    dispatch_rust_async_wire, InterfaceId, NvAsyncBytesDone, NvModStatus, RustServiceHandle,
-    RustServiceOps, SurfaceToken,
+    InterfaceId, NvAsyncBytesDone, NvModStatus, RustServiceHandle, RustServiceOps, SurfaceToken,
+    dispatch_rust_async_wire, dispatch_rust_sync_wire,
 };
 
 use crate::client::{HttpClient, HttpClientConfig};
 use crate::direct::DirectHttpEngine;
-use crate::spec::wire::dispatch_http_wire_async;
-use crate::spec::{NV_MOD_HTTP_SCHEMA_HASH, NV_MOD_HTTP_SERVICE_ID};
+use crate::spec::wire::{dispatch_http_wire, dispatch_http_wire_async};
+use crate::spec::{
+    NV_MOD_HTTP_METHOD_PAUSE_TRANSFER, NV_MOD_HTTP_METHOD_SEND,
+    NV_MOD_HTTP_METHOD_SEND_WITH_SESSION, NV_MOD_HTTP_METHOD_WRITE_STREAM_CHUNK,
+    NV_MOD_HTTP_SCHEMA_HASH, NV_MOD_HTTP_SERVICE_ID,
+};
 use crate::{SchemePolicy, SsrfPolicy};
 
 /// Shared [`RustServiceOps`] layout used when registering [`DirectHttpEngine`] on `libnv_runtime`.
@@ -76,24 +80,56 @@ pub unsafe extern "C" fn wire_to_direct_http_service(
     on_done: NvAsyncBytesDone,
     done_ctx: *mut c_void,
 ) -> i32 {
-    // SAFETY: Forwarded `NvDirectWireBridgeFn` contract.
-    unsafe {
-        dispatch_rust_async_wire::<DirectHttpEngine, _>(
-            ops,
-            surface,
-            request_id,
-            method_id,
-            req_ptr,
-            req_len,
-            on_done,
-            done_ctx,
-            InterfaceId(NV_MOD_HTTP_SERVICE_ID.0),
-            NV_MOD_HTTP_SCHEMA_HASH,
-            |mut engine, req_id, mid, req, responder| {
-                dispatch_http_wire_async(&mut engine, req_id, mid, req, responder.into_transport_done());
-                NvModStatus::Ok
-            },
-        )
+    match method_id {
+        0
+        | NV_MOD_HTTP_METHOD_SEND
+        | NV_MOD_HTTP_METHOD_SEND_WITH_SESSION
+        | NV_MOD_HTTP_METHOD_WRITE_STREAM_CHUNK
+        | NV_MOD_HTTP_METHOD_PAUSE_TRANSFER => {
+            // SAFETY: Forwarded `NvDirectWireBridgeFn` contract.
+            unsafe {
+                dispatch_rust_async_wire::<DirectHttpEngine, _>(
+                    ops,
+                    surface,
+                    request_id,
+                    method_id,
+                    req_ptr,
+                    req_len,
+                    on_done,
+                    done_ctx,
+                    InterfaceId(NV_MOD_HTTP_SERVICE_ID.0),
+                    NV_MOD_HTTP_SCHEMA_HASH,
+                    |mut engine, req_id, mid, req, responder| {
+                        dispatch_http_wire_async(
+                            &mut engine,
+                            req_id,
+                            mid,
+                            req,
+                            responder.into_transport_done(),
+                        );
+                        NvModStatus::Ok
+                    },
+                )
+            }
+        }
+        _ => {
+            // SAFETY: Forwarded `NvDirectWireBridgeFn` contract.
+            unsafe {
+                dispatch_rust_sync_wire::<DirectHttpEngine, _>(
+                    ops,
+                    surface,
+                    request_id,
+                    method_id,
+                    req_ptr,
+                    req_len,
+                    on_done,
+                    done_ctx,
+                    InterfaceId(NV_MOD_HTTP_SERVICE_ID.0),
+                    NV_MOD_HTTP_SCHEMA_HASH,
+                    |mut engine, mid, req, reply| dispatch_http_wire(&mut engine, mid, req, reply),
+                )
+            }
+        }
     }
 }
 

@@ -19,7 +19,7 @@ final class DemoSecureStoreProvider: SecureStoreProvider, @unchecked Sendable {
 func runQuickstart() throws -> [UInt8]? {
     // #region quickstart
     let store = SecureStoreClient()
-    try store.set(service: "com.example.myapp", account: "api-token", secret: Array("sk_demo".utf8))
+    try store.set(service: "com.example.myapp", account: "api-token", secret: "sk_demo")
     let secret = try store.get(service: "com.example.myapp", account: "api-token")
     _ = try store.delete(service: "com.example.myapp", account: "api-token")
     // #endregion quickstart

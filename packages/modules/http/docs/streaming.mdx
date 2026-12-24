@@ -1,0 +1,105 @@
+---
+title: "Streams"
+description: "Read an HTTP response while it arrives, send a body while you produce it, and cancel either."
+type: how-to
+order: 2
+---
+
+# Stream requests and responses
+
+Use a stream when a response is large, when it never ends, or when you want to show it while it arrives.
+
+## Read a response
+
+<LangTabs>
+
+```rust file=../tests/guide.rs region=read-stream
+```
+
+```swift file=../apple/Tests/NativeViewHttpDirectTests/Guide.swift region=read-stream
+```
+
+```kotlin file=../android/src/test/kotlin/io/github/nativeview/http/GuideExampleTest.kt region=read-stream
+```
+
+```dart file=../dart/test/guide_test.dart region=read-stream
+```
+
+```cpp file=../cxx/tests/guide.cpp region=read-stream
+```
+
+```typescript file=../js/test/guide.test.ts region=read-stream
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+`read_chunk` reads from the connection only when you call it, so a slow reader slows the server down instead of filling the memory.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Credits are the number of bytes you are ready to receive. The engine never delivers more than you granted, so a slow reader slows the server down instead of filling the memory. Grant as many bytes as you have processed, and the stream keeps moving.
+
+`streamClosed` reports the end of every stream exactly once. Its status says whether the stream was complete, cancelled, or broken off. The last chunk of a complete response is marked with `eof`. A stream that breaks off has no such chunk, so watch both.
+
+</LangOnly>
+
+## Send a body
+
+<LangTabs>
+
+```rust file=../tests/guide.rs region=push-body
+```
+
+```swift file=../apple/Tests/NativeViewHttpDirectTests/Guide.swift region=push-body
+```
+
+```kotlin file=../android/src/test/kotlin/io/github/nativeview/http/GuideExampleTest.kt region=push-body
+```
+
+```dart file=../dart/test/guide_test.dart region=push-body
+```
+
+```cpp file=../cxx/tests/guide.cpp region=push-body
+```
+
+```typescript file=../js/test/guide.test.ts region=push-body
+```
+
+</LangTabs>
+
+The request has no known length, so over HTTP/1.1 it is sent in chunks. A server that needs `Content-Length` needs one of the other sources.
+
+## Choose a body source
+
+| Source | Use it for | In the browser |
+| :--- | :--- | :--- |
+| `Bytes` | Data you already have in memory. | Yes |
+| `File` | A file, or a part of it given by `offset` and `length`. | No |
+| `Multipart` | A form with fields and files. | Yes, with parts made of bytes |
+| `Stream` | Data you produce while you send it. | Yes. Chrome needs a server with HTTP/2 for it. Safari and Firefox collect the body and send it when it is complete. |
+
+<LangOnly lang="rust">
+
+## Read server-sent events
+
+```rust file=../tests/guide.rs region=server-sent-events
+```
+
+`ReconnectingSseStream` also connects again after the connection was lost and tells the server the last event it received. `NdjsonStream` reads one JSON document per line in the same way.
+
+## Send a file
+
+```rust file=../tests/guide.rs region=upload-file
+```
+
+The file is read while it is sent and never loaded as a whole.
+
+</LangOnly>
+
+## Cancel
+
+`cancelStream` closes the connection and reports the end as `Cancelled`. Cancelling a stream that has already ended does nothing.

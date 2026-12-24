@@ -36,7 +36,7 @@ pub struct CameraVideoEffectsState {
     pub background_replacement_enabled: bool,
     /// Background replacement is currently applied.
     pub background_replacement_active: bool,
-    /// Image used as the replacement background, e.g. `"file:///Users/me/beach.jpg"`;
+    /// Image used as the replacement background, e.g. `"file:///assets/beach.jpg"`;
     /// empty for the OS default.
     pub background_replacement_url: String,
     /// Reaction overlays are available.

@@ -26,6 +26,7 @@ use super::{copy_file_ensuring_parent, emit_web_info};
 /// - Emits independent per-file `xxh64`-hashed assets under `pwa_stage/assets/` with `.br` (q11)
 ///   and `.gz` (level 9) sidecars plus `pwa_stage/assets.manifest.json`.
 /// - Rewrites `pwa_stage/<index_rel>` to import the hashed JS entry and preload JS + WASM.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pack_release_web_pwa(
     bindings: &Bindings,
     pwa_stage: &Path,
@@ -34,6 +35,7 @@ pub(crate) fn pack_release_web_pwa(
     font_search_roots: &[&Path],
     state_root: Option<&Path>,
     log_sink: Option<&LogLineSink>,
+    rewrite_html: bool,
 ) -> Result<AssetManifest, String> {
     emit_web_info(
         log_sink,
@@ -110,24 +112,26 @@ pub(crate) fn pack_release_web_pwa(
         emit_web_info(log_sink, &format!("    {line}"));
     }
 
-    let index_path = pwa_stage.join(&web.index);
-    if index_path.is_file() {
-        let html = fs::read_to_string(&index_path).map_err(|e| {
-            format!("failed to read staged web index '{}': {e}", index_path.display())
-        })?;
-        let base_prefix = relative_base_prefix(&web.index);
-        let mut boot_plan = WebBootPlan::from_manifest(&packed.manifest, &base_prefix);
-        for origin in &preconnect_origins {
-            boot_plan.add_preconnect_origin(origin.clone());
-        }
-        let rewritten = rewrite_standalone_html_with_plan(&html, lib_name, &boot_plan);
-        if rewritten != html {
-            fs::write(&index_path, rewritten).map_err(|e| {
-                format!(
-                    "failed to write packed web index '{}': {e}",
-                    index_path.display()
-                )
+    if rewrite_html {
+        let index_path = pwa_stage.join(&web.index);
+        if index_path.is_file() {
+            let html = fs::read_to_string(&index_path).map_err(|e| {
+                format!("failed to read staged web index '{}': {e}", index_path.display())
             })?;
+            let base_prefix = relative_base_prefix(&web.index);
+            let mut boot_plan = WebBootPlan::from_manifest(&packed.manifest, &base_prefix);
+            for origin in &preconnect_origins {
+                boot_plan.add_preconnect_origin(origin.clone());
+            }
+            let rewritten = rewrite_standalone_html_with_plan(&html, lib_name, &boot_plan);
+            if rewritten != html {
+                fs::write(&index_path, rewritten).map_err(|e| {
+                    format!(
+                        "failed to write packed web index '{}': {e}",
+                        index_path.display()
+                    )
+                })?;
+            }
         }
     }
 
@@ -172,6 +176,10 @@ pub(crate) fn stage_release_extension_assets(
     for (_, rec) in manifest.code_records() {
         copy_file_ensuring_parent(&pwa_stage.join(&rec.path), &ext_stage.join(&rec.path))?;
     }
+    if let Some(fb) = &manifest.js_fallback {
+        copy_file_ensuring_parent(&pwa_stage.join(&fb.shim.path), &ext_stage.join(&fb.shim.path))?;
+        copy_file_ensuring_parent(&pwa_stage.join(&fb.app.path), &ext_stage.join(&fb.app.path))?;
+    }
     for rec in manifest.external_font_assets() {
         copy_file_ensuring_parent(&pwa_stage.join(&rec.path), &ext_stage.join(&rec.path))?;
     }
@@ -214,7 +222,7 @@ pub(crate) fn stage_release_extension_assets(
     Ok(())
 }
 
-fn relative_base_prefix(rel_file: &str) -> String {
+pub(super) fn relative_base_prefix(rel_file: &str) -> String {
     let depth = Path::new(rel_file).components().count().saturating_sub(1);
     if depth == 0 {
         "./".to_owned()
@@ -297,7 +305,7 @@ export default async function init(url) {{
             ..WebSection::default()
         };
         let manifest =
-            pack_release_web_pwa(&glue(&raw_dir, "demo_app"), &pwa_dir, "demo_app", &web_cfg, &[], None, None)
+            pack_release_web_pwa(&glue(&raw_dir, "demo_app"), &pwa_dir, "demo_app", &web_cfg, &[], None, None, true)
                 .expect("pack release pwa");
 
         // Zero snippets/ and zero unhashed pkg/ in release PWA output.
@@ -418,6 +426,7 @@ export default async function init(url) {{
             &[],
             Some(&state_root),
             None,
+            true,
         )
         .expect("pack alpha");
         let m_b = pack_release_web_pwa(
@@ -428,6 +437,7 @@ export default async function init(url) {{
             &[],
             Some(&state_root),
             None,
+            true,
         )
         .expect("pack beta");
 
@@ -497,6 +507,7 @@ export default async function init(url) {{
             &[web_src.as_path()],
             None,
             None,
+            true,
         )
         .expect("pack release pwa with fonts");
 

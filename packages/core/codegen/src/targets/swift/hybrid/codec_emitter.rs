@@ -5,7 +5,7 @@ use crate::writer::CodeWriter;
 
 use super::*;
 
-pub(super) fn swift_type(ty: &HybridType) -> String {
+pub(in crate::targets::swift) fn swift_type(ty: &HybridType) -> String {
     match ty {
         HybridType::Void => "Void".to_string(),
         HybridType::Bool => "Bool".to_string(),
@@ -49,7 +49,64 @@ pub(super) fn swift_type(ty: &HybridType) -> String {
     }
 }
 
-pub(super) fn swift_default_value(
+/// Opens a method whose bytes parameters are generic. Callers live in other modules, where an
+/// opaque generic body would dispatch through witness tables, so the public method is an
+/// `@inlinable` wrapper that borrows each argument and calls a body typed on
+/// `UnsafeBufferPointer<UInt8>`. `sig` is the public signature after its access modifier
+/// (`[mutating ]func name(params)[ throws][ -> R]`); the caller emits the body and its closing brace.
+pub(super) fn emit_swift_borrowing_method_open(
+    out: &mut CodeWriter,
+    sig: &str,
+    params: &[crate::schema::hybrid::HybridParamSpec],
+    unlabeled: bool,
+    borrow: bool,
+) {
+    let is_bytes = |p: &&crate::schema::hybrid::HybridParamSpec| matches!(p.ty, HybridType::Bytes);
+    if !borrow || !params.iter().any(|p| is_bytes(&p)) {
+        writeln!(out, "    public {sig} {{");
+        return;
+    }
+    let (head, rest) = sig.split_once("func ").expect("signature declares a func");
+    let (name, tail) = rest.split_once('(').expect("signature has a parameter list");
+    let body = format!("_nvBorrowed{}", to_pascal_case(name.trim_matches('`')));
+    let try_kw = if tail.contains(") throws") { "try " } else { "" };
+    writeln!(out, "    @inlinable");
+    writeln!(out, "    public {sig} {{");
+    let mut indent = "        ".to_owned();
+    for p in params.iter().filter(is_bytes) {
+        let pn = swift_ident(&p.name);
+        writeln!(out, "{indent}{try_kw}{pn}.withWireByteBuffer {{ {pn} in");
+        indent.push_str("    ");
+    }
+    let args: Vec<String> = params
+        .iter()
+        .map(|p| {
+            let pn = swift_ident(&p.name);
+            if unlabeled { pn } else { format!("{}: {pn}", swift_label(&p.name)) }
+        })
+        .collect();
+    writeln!(out, "{indent}{try_kw}self.{body}({})", args.join(", "));
+    while indent.len() > 8 {
+        indent.truncate(indent.len() - 4);
+        writeln!(out, "{indent}}}");
+    }
+    writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(out, "    @usableFromInline");
+    writeln!(out, "    {head}func {body}({} {{", tail.replace("some WireBytes", "UnsafeBufferPointer<UInt8>"));
+}
+
+/// Swift parameter type for client / batch / spec entry points: widens `HybridType::Bytes`
+/// to `some WireBytes` so callers pass UTF-8 `String` / `Substring` or byte buffers with zero copies.
+/// An optional stays `[UInt8]?`: `nil` could not infer an optional generic argument.
+pub(super) fn swift_param_type(ty: &HybridType) -> String {
+    match ty {
+        HybridType::Bytes => "some WireBytes".to_string(),
+        other => swift_type(other),
+    }
+}
+
+pub(in crate::targets::swift) fn swift_default_value(
     ty: &HybridType,
     def: Option<&HybridDefaultValue>,
     spec: &HybridFileSpec,
@@ -109,7 +166,7 @@ pub(super) fn swift_default_value(
 
 /// Writes `expr` as one `NvBinValue` into the `BinWriter` named `w`. `depth` suffixes the locals,
 /// so nested sequences and options never shadow each other or user field names.
-pub(super) fn emit_swift_bin_write(
+pub(in crate::targets::swift) fn emit_swift_bin_write(
     out: &mut CodeWriter,
     indent: &str,
     w: &str,
@@ -170,7 +227,7 @@ pub(super) fn emit_swift_bin_write(
 }
 
 /// Reads one `NvBinValue` from the `BinReader` named `r` into the assignable `dst`.
-pub(super) fn emit_swift_bin_read(
+fn emit_swift_bin_read(
     out: &mut CodeWriter,
     indent: &str,
     r: &str,
@@ -264,4 +321,39 @@ pub(super) fn emit_swift_bin_read(
             }
         }
     }
+}
+
+/// Writes the `NvBinValue` map codec of the Swift type `name`: `encodeBin(into:)` and
+/// `decodeBin(from:)`. `fields` are `(map key, Swift property, type)`; every property is a `var` with
+/// a default, which a missing key keeps. Properties reach the codec only through `self.` / `_nvOut.`.
+pub(in crate::targets::swift) fn emit_swift_bin_codec(
+    out: &mut CodeWriter,
+    name: &str,
+    fields: &[(&str, String, &HybridType)],
+) {
+    writeln!(out, "    public func encodeBin(into w: inout BinWriter) throws(BinError) {{");
+    writeln!(out, "        let _nvMap = w.beginMap({})", fields.len());
+    for (key, property, ty) in fields {
+        writeln!(out, "        try w.writeMapKey(\"{}\")", escape_c_like_string(key));
+        emit_swift_bin_write(out, "        ", "w", &format!("self.{property}"), ty, 0);
+    }
+    writeln!(out, "        try w.end(_nvMap)");
+    writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(out, "    public static func decodeBin(from r: inout BinReader) throws -> {name} {{");
+    // Open the map first: malformed input throws before any default (e.g. `[T; N]`) is built.
+    writeln!(out, "        let _nvCount = try r.beginMap()");
+    writeln!(out, "        var _nvOut = {name}()");
+    writeln!(out, "        for _ in 0..<_nvCount {{");
+    writeln!(out, "            switch try r.readMapKey() {{");
+    for (key, property, ty) in fields {
+        writeln!(out, "            case \"{}\":", escape_c_like_string(key));
+        emit_swift_bin_read(out, "                ", "r", &format!("_nvOut.{property}"), ty, 0);
+    }
+    writeln!(out, "            default:");
+    writeln!(out, "                try r.skipValue()");
+    writeln!(out, "            }}");
+    writeln!(out, "        }}");
+    writeln!(out, "        return _nvOut");
+    writeln!(out, "    }}");
 }

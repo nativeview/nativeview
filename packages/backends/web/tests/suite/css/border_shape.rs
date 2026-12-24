@@ -14,12 +14,13 @@ use nativeview_store::{
     ChangeSet, FlatResource, Length, NodeId, NodeStore, ResourceId, Rgba, RowPatch, RowPatchView,
     ValidatedWords,
 };
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Interaction, Layout, StateRules, TextContent, Visual, register_core_tables,
+    Layout, Responsive, TextContent, Visual, register_core_tables,
 };
 use nativeview_tables::{
     BoxShape, BoxShapeRes, Corner, CornerSpec, DimCoord,
-    InteractionState, PolyVertex, ShapeCmd, StateStyleRule, pct, px,
+    InteractionState, PolyVertex, ShapeCmd, pct, px,
 };
 
 fn as_view_words(shape: BoxShape) -> Vec<u32> {
@@ -281,13 +282,9 @@ fn state_and_responsive_patches_emit_and_reset_border_shape() {
             hover_patch.set_res_id(Visual::BORDER_SHAPE, scoop_id);
             hover_patch.set(Visual::BORDER_WIDTH, 2.0);
             hover_patch.set(Visual::BORDER_COLOR, Rgba::rgb(59, 130, 246));
-            scope.tx().edit::<Interaction>(host).state_rules(Some(&StateRules(
-                vec![StateStyleRule {
-                    state: InteractionState::HOVER,
-                    patch: hover_patch,
-                }]
-                .into(),
-            )));
+            scope.tx().edit::<Responsive>(host).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::state(InteractionState::HOVER, hover_patch),
+            ])));
         });
         tx.set_children(NodeId::ROOT, &[host, capsule_holder]);
         tx.commit_into(&mut changes);
@@ -299,7 +296,7 @@ fn state_and_responsive_patches_emit_and_reset_border_shape() {
     web.commit(&store, &changes).unwrap();
     let ssr = web.render_ssr(&store);
     assert!(
-        ssr.style_css.contains(":hover{")
+        ssr.style_css.contains(":where(:hover){")
             && ssr.style_css.contains("border:2px solid #3b82f6;")
             && ssr.style_css.contains("clip-path:shape(from 16px 0px")
             && ssr.style_css.contains("corner-shape:scoop;"),

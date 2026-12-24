@@ -256,7 +256,7 @@ fn reactive_class_transition_clears_dropped_fields_and_group_modifier_overrides_
     assert_eq!(surface.store().row::<Visual>(drop_id).background(), rgba(red));
     assert_eq!(surface.store().row::<Visual>(drop_id).border_width(), 2.0);
     assert!(surface.store().row::<Interaction>(drop_id).is_group());
-    assert!(!surface.store().row::<Interaction>(drop_id).state_rules().is_none());
+    assert!(!surface.store().row::<nativeview_tables::tables::Responsive>(drop_id).style_rules().is_none());
     assert!(surface.store().row::<Interaction>(grp_id).is_group());
 
     // Static class + reactive style: reactive style wins on bg/padding, static class supplies radius.
@@ -281,7 +281,7 @@ fn reactive_class_transition_clears_dropped_fields_and_group_modifier_overrides_
     // All dropped fields on `drop-fields` are cleanly cleared (Visual detached, is_group=false, state_rules=None).
     assert!(!surface.store().has::<Visual>(drop_id), "Visual table must detach when all visual fields drop");
     assert!(!surface.store().row::<Interaction>(drop_id).is_group());
-    assert!(surface.store().row::<Interaction>(drop_id).state_rules().is_none());
+    assert!(surface.store().row::<nativeview_tables::tables::Responsive>(drop_id).style_rules().is_none());
     assert_eq!(surface.store().row::<Layout>(drop_id).padding_top(), Length::points(20.0));
 
     // Standalone `.group()` survived both reactive drop and explicit `is_group(false)` in `.class(...)`.

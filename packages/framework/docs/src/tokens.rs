@@ -18,8 +18,10 @@ pub const SIDEBAR_WIDTH: f32 = 272.0;
 pub const DRAWER_WIDTH: f32 = 300.0;
 /// Right "On this page" rail width.
 pub const TOC_WIDTH: f32 = 232.0;
-/// Reading column maximum width.
-pub const ARTICLE_MAX_WIDTH: f32 = 780.0;
+/// Single content width for prose, headings, code blocks, tables, and demos.
+pub const ARTICLE_MAX_WIDTH: f32 = 740.0;
+/// Alias for [`ARTICLE_MAX_WIDTH`] so every block shares one clean right edge.
+pub const WIDE_BLOCK_MAX_WIDTH: f32 = ARTICLE_MAX_WIDTH;
 /// Viewport width from which the sidebar and section tabs render inline.
 pub const DESKTOP_MIN_PX: u16 = 960;
 /// Viewport width from which the right table of contents renders.
@@ -97,9 +99,9 @@ pub fn text(size: f32, weight: u16, color: ColorRgba) -> TypedStyle {
     TypedStyle::new().font_size(size).font_weight(weight).color(color)
 }
 
-/// Small semibold group label ("On this page", search result pages, drawer sections).
+/// Small semibold muted group label ("On this page", sidebar groups, drawer sections).
 pub fn eyebrow(theme: &Theme) -> TypedStyle {
-    text(theme.typography.label.size, 600, theme.text.secondary).letter_spacing(0.2)
+    text(13.0 * theme.text_scale, 600, theme.text.secondary)
 }
 
 /// A quiet interactive row: transparent at rest, hover tint, focus ring, pointer cursor.
@@ -166,18 +168,14 @@ pub fn control(theme: &Theme, bg: ColorRgba) -> TypedStyle {
         .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(2.0))
 }
 
-/// A layered card: elevated surface, hairline border, [`card_radius`], and the look's raised
-/// shadow. Static content; see [`card_link`] for the interactive form.
+/// A flat card: elevated surface, 1px hairline border, [`card_radius`], and no drop shadow.
+/// Static content; see [`card_link`] for the interactive form.
 pub fn card(theme: &Theme) -> TypedStyle {
-    let st = TypedStyle::new()
+    TypedStyle::new()
         .flex_col()
         .radius(card_radius(theme))
         .bg(surface::elevated(theme))
-        .border(1.0, theme.border.default);
-    match theme.elevation.raised {
-        Some(shadow) => st.box_shadows([shadow]),
-        None => st,
-    }
+        .border(1.0, theme.border.default)
 }
 
 /// An interactive [`card`] (prev/next, zoom tiles) with hover tint + border lift,
@@ -288,14 +286,14 @@ mod tests {
     use nativeview_abi::ColorRgba;
     use nativeview_tables::interaction::InteractionState;
     use nativeview_tables::tables::{Typography, Visual};
-    use nativeview_ui::{AppBrand, Polarity, Theme};
+    use nativeview_ui::{Polarity, Skin, TenantBrand, Theme};
 
     use super::{composite, control, layer_state, surface};
 
     #[test]
     fn control_transparent_bg_never_composites_onto_black_in_light_or_dark() {
         for polarity in [Polarity::Light, Polarity::Dark, Polarity::HighContrastLight, Polarity::HighContrastDark] {
-            let theme = Theme::preset(polarity, AppBrand::Docs);
+            let theme = Theme::preset(polarity, Skin::Precision).with_tenant(TenantBrand::DOCS);
             assert_eq!(
                 layer_state(&theme, theme.state.hover, ColorRgba::TRANSPARENT),
                 theme.state.hover,
@@ -309,9 +307,9 @@ mod tests {
 
             let style = control(&theme, ColorRgba::TRANSPARENT);
             let hover_rule = style
-                .state_rules()
+                .style_rules()
                 .iter()
-                .find(|r| r.state == InteractionState::HOVER)
+                .find(|r| r.predicate == nativeview_tables::rules::RulePredicate::state(InteractionState::HOVER))
                 .expect("control hover rule");
             let hover_bg = hover_rule.patch.patch.get_prop(Visual::BACKGROUND).expect("hover bg");
             assert_eq!(
@@ -330,14 +328,14 @@ mod tests {
 
     #[test]
     fn control_translucent_active_bg_preserves_polarity_luminance() {
-        let light = Theme::preset(Polarity::Light, AppBrand::Docs);
+        let light = Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS);
         let light_hover = layer_state(&light, light.state.hover, light.state.active);
         assert!(
             light_hover.r > 180 && light_hover.g > 180 && light_hover.b > 180,
             "light-mode hover on translucent active fill must stay bright, got {light_hover:?}"
         );
 
-        let dark = Theme::preset(Polarity::Dark, AppBrand::Docs);
+        let dark = Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS);
         let dark_hover = layer_state(&dark, dark.state.hover, dark.state.active);
         assert!(
             dark_hover.r < 110 && dark_hover.g < 110 && dark_hover.b < 110,
@@ -355,13 +353,13 @@ mod tests {
     #[test]
     fn control_solid_accent_preserves_caller_ink_on_hover_and_active() {
         for polarity in [Polarity::Light, Polarity::Dark, Polarity::HighContrastLight, Polarity::HighContrastDark] {
-            let theme = Theme::preset(polarity, AppBrand::Docs);
+            let theme = Theme::preset(polarity, Skin::Precision).with_tenant(TenantBrand::DOCS);
             let style = control(&theme, theme.status.accent.solid);
             for state in [InteractionState::HOVER, InteractionState::ACTIVE] {
                 let rule = style
-                    .state_rules()
+                    .style_rules()
                     .iter()
-                    .find(|r| r.state == state)
+                    .find(|r| r.predicate == nativeview_tables::rules::RulePredicate::state(state))
                     .expect("control state rule");
                 assert!(
                     rule.patch.patch.get_prop(Typography::COLOR).is_none(),

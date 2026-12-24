@@ -1,33 +1,30 @@
 //! Live interactive Spring & Controls Hero instrument (`Live` | `Rust`).
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_docs::{DocsState, syntax_color, use_docs_state};
-use nativeview_mdx::highlight_code;
+use nativeview_docs::tokens::{card_radius, control_radius};
+use nativeview_docs::{DocsState, focusable_mod, syntax_color, use_docs_state};
 use nativeview_motion::value::{use_motion_value, with_spring};
 use nativeview_motion::{NodeMotionExt, SpringPreset, SpringSpec};
 use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
+use nativeview_style::{TypedStyle, tw};
 use nativeview_svg::Svg;
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, TextAlign};
-use nativeview_ui::{NativeSlider, Orientation, use_theme, with_pressable_states, with_subtle_nav_states};
-use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component, table_effect};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::tables::{AriaRole, AriaTriState, TextAlign, WhiteSpace};
+use nativeview_ui::{
+    NativeSlider, Orientation, Separator, Switch, TabList, TabPanel, TabTrigger, TabsRoot,
+    TabsSlots, accent_indicator, use_theme, with_pressable_states,
+};
+use nativeview_view::{AnyView, AriaProps, Node, Show, Text, View, component, table_effect};
 
+use crate::landing::typo;
 use crate::playgrounds::motion_stage::{
     CURVE_H, build_response_curve_svg, format_readout,
 };
 
-const HERO_RUST_SAMPLE: &str = r#"#[component]
-pub fn SpringControl() -> impl View {
-    let x = use_motion_value(0.0);
-    let spec = SpringSpec::snappy();
-
-    Node::new()
-        .motion_x(x)
-        .on_press(move |_| {
-            x.animate(with_spring(84.0, spec));
-        })
-        .child(Text("Impulse"))
-}"#;
+include!(concat!(
+    env!("OUT_DIR"),
+    "/embedded_hero_highlight.generated.rs"
+));
 
 const PRESETS: [(&str, &str, SpringPreset); 3] = [
     ("hero-preset-snappy", "Snappy", SpringPreset::Snappy),
@@ -41,19 +38,15 @@ fn matched_preset(spec: SpringSpec) -> Option<SpringPreset> {
 }
 
 fn render_code_panel(state: DocsState) -> AnyView {
-    let highlighted = highlight_code(Some("rust"), HERO_RUST_SAMPLE, &[]);
-    let line_views: Vec<AnyView> = highlighted
-        .into_iter()
-        .map(|line| {
-            let tok_views: Vec<AnyView> = line
-                .tokens
-                .into_iter()
-                .map(|tok| {
-                    let kind = tok.kind;
-                    AnyView::new(Text(tok.text).style(move || {
+    let line_views: Vec<AnyView> = HERO_RUST_LINES
+        .iter()
+        .map(|&(line_no, tokens)| {
+            let tok_views: Vec<AnyView> = tokens
+                .iter()
+                .map(|&(kind, text)| {
+                    AnyView::new(Text(text).style(move || {
                         let theme = state.theme();
-                        TypedStyle::new()
-                            .font_size(12.0)
+                        typo::small(&theme)
                             .font_family(theme.typography.code.family.css())
                             .color(syntax_color(&theme.syntax, kind))
                     }))
@@ -68,12 +61,12 @@ fn render_code_panel(state: DocsState) -> AnyView {
                             .align_items(FlexAlign::Center)
                             .gap(10.0),
                     )
-                    .child(Text(line.line_no.to_string()).style(move || {
-                        TypedStyle::new()
+                    .child(Text(line_no.to_string()).style(move || {
+                        let theme = state.theme();
+                        typo::small(&theme)
                             .min_width_px(18.0)
-                            .font_size(11.0)
-                            .font_family("monospace")
-                            .color(state.theme().text.tertiary)
+                            .font_family(theme.typography.code.family.css())
+                            .color(theme.text.tertiary)
                             .text_align(TextAlign::Right)
                     }))
                     .child(
@@ -89,13 +82,14 @@ fn render_code_panel(state: DocsState) -> AnyView {
         Node::new()
             .test_id("hero-panel-code")
             .style(move || {
+                let theme = state.theme();
                 TypedStyle::new()
                     .width_pct(100.0)
                     .flex_col()
                     .gap(3.0)
                     .padding(12.0)
-                    .radius(8.0)
-                    .bg(state.theme().surface.sunken)
+                    .radius(card_radius(&theme))
+                    .bg(theme.surface.sunken)
             })
             .children(line_views),
     )
@@ -138,6 +132,7 @@ fn render_live_panel(
                             AriaTriState::False
                         })
                     }))
+                    .with(focusable_mod())
                     .style(move || {
                         let theme = use_theme();
                         let active = active_preset() == Some(p);
@@ -152,7 +147,7 @@ fn render_live_panel(
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::Center)
                                 .padding_xy(10.0, 5.0)
-                                .radius(6.0)
+                                .radius(control_radius(&theme))
                                 .bg(bg)
                                 .border(
                                     1.0,
@@ -175,8 +170,7 @@ fn render_live_panel(
                     .child(Text(label).style(move || {
                         let theme = use_theme();
                         let active = active_preset() == Some(p);
-                        TypedStyle::new()
-                            .font_size(12.0)
+                        typo::small(&theme)
                             .font_weight(if active { 600 } else { 500 })
                             .color(if active {
                                 theme.text.primary
@@ -211,9 +205,8 @@ fn render_live_panel(
                             .flex_row()
                             .gap(4.0)
                             .padding(3.0)
-                            .radius(8.0)
+                            .radius(control_radius(&theme))
                             .bg(theme.surface.sunken)
-                            .border(1.0, theme.border.subtle)
                     })
                     .children(preset_buttons),
             )
@@ -226,9 +219,8 @@ fn render_live_panel(
                             .flex_col()
                             .gap(8.0)
                             .padding(12.0)
-                            .radius(10.0)
+                            .radius(card_radius(&theme))
                             .bg(theme.surface.sunken)
-                            .border(1.0, theme.border.subtle)
                     })
                     .child(
                         Node::new()
@@ -251,10 +243,8 @@ fn render_live_panel(
                                 .test_id("hero-readout")
                                 .style(move || {
                                     let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(11.5)
+                                    typo::small(&theme)
                                         .font_family(theme.typography.code.family.css())
-                                        .color(theme.text.secondary)
                                 }),
                             )
                             .child(
@@ -265,13 +255,14 @@ fn render_live_panel(
                                             .role(AriaRole::Button)
                                             .label("Trigger spring impulse"),
                                     )
+                                    .with(focusable_mod())
                                     .style(move || {
                                         let theme = use_theme();
                                         let fill = theme.status.accent.solid;
                                         with_pressable_states(
                                             TypedStyle::new()
                                                 .padding_xy(10.0, 4.0)
-                                                .radius(999.0)
+                                                .radius(control_radius(&theme))
                                                 .bg(fill),
                                             &theme,
                                             fill,
@@ -281,8 +272,7 @@ fn render_live_panel(
                                     .on_press(move |_| fire_impulse())
                                     .child(Text("Impulse").style(move || {
                                         let theme = use_theme();
-                                        TypedStyle::new()
-                                            .font_size(11.5)
+                                        typo::small(&theme)
                                             .font_weight(600)
                                             .color(theme.text.on_accent)
                                     })),
@@ -340,10 +330,11 @@ fn render_live_panel(
                             .gap(10.0),
                     )
                     .child(Text("Stiffness").style(move || {
-                        TypedStyle::new()
-                            .width_px(64.0)
-                            .font_size(12.0)
-                            .color(use_theme().text.secondary)
+                        let theme = use_theme();
+                        typo::small(&theme)
+                            .min_width_px(64.0)
+                            .flex_shrink(0.0)
+                            .white_space(WhiteSpace::NoWrap)
                     }))
                     .child(
                         Node::new()
@@ -363,9 +354,8 @@ fn render_live_panel(
                             .test_id("hero-stiffness-val")
                             .style(move || {
                                 let theme = use_theme();
-                                TypedStyle::new()
+                                typo::small(&theme)
                                     .width_px(32.0)
-                                    .font_size(11.5)
                                     .font_family(theme.typography.code.family.css())
                                     .text_align(TextAlign::Right)
                                     .color(theme.text.primary)
@@ -373,86 +363,11 @@ fn render_live_panel(
                     ),
             )
             .child(
-                Node::new()
+                Switch::new()
                     .test_id("hero-reduced-toggle")
-                    .aria(
-                        AriaProps::new()
-                            .role(AriaRole::Switch)
-                            .label("Reduce motion")
-                            .checked(move || {
-                                Some(if reduced.get() {
-                                    AriaTriState::True
-                                } else {
-                                    AriaTriState::False
-                                })
-                            }),
-                    )
-                    .style(move || {
-                        let theme = use_theme();
-                        with_subtle_nav_states(
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_row()
-                                .align_items(FlexAlign::Center)
-                                .justify_content(FlexJustify::SpaceBetween)
-                                .padding_xy(8.0, 5.0)
-                                .radius(8.0)
-                                .cursor(CursorKind::Pointer),
-                            &theme,
-                            false,
-                        )
-                    })
-                    .on_press(move |_| reduced.set(!reduced.peek()))
-                    .child(Text("Reduce motion").style(move || {
-                        TypedStyle::new()
-                            .font_size(12.5)
-                            .font_weight(500)
-                            .color(use_theme().text.primary)
-                    }))
-                    .child(
-                        Node::new()
-                            .style(move || {
-                                let theme = use_theme();
-                                let on = reduced.get();
-                                TypedStyle::new()
-                                    .flex_row()
-                                    .align_items(FlexAlign::Center)
-                                    .justify_content(if on {
-                                        FlexJustify::FlexEnd
-                                    } else {
-                                        FlexJustify::FlexStart
-                                    })
-                                    .width_px(32.0)
-                                    .height_px(18.0)
-                                    .padding(2.0)
-                                    .radius(999.0)
-                                    .bg(if on {
-                                        theme.text.primary
-                                    } else {
-                                        theme.state.active
-                                    })
-                                    .border(
-                                        1.0,
-                                        if on {
-                                            theme.text.primary
-                                        } else {
-                                            theme.border.strong
-                                        },
-                                    )
-                            })
-                            .child(Node::new().style(move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .width_px(12.0)
-                                    .height_px(12.0)
-                                    .radius(999.0)
-                                    .bg(if reduced.get() {
-                                        theme.surface.base
-                                    } else {
-                                        theme.text.secondary
-                                    })
-                            })),
-                    ),
+                    .checked(move || reduced.get())
+                    .label("Reduce motion")
+                    .on_change(move |v: bool| reduced.set(v)),
             ),
     )
 }
@@ -467,55 +382,75 @@ pub(crate) fn HeroInteractiveCard() -> impl View {
     let reduced = LocalSignal::new(false);
     let detent_right = LocalSignal::new(false);
 
+    let underline = || {
+        Node::new().style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .position_absolute()
+                .inset_left_px(10.0)
+                .inset_right_px(10.0)
+                .inset_bottom_px(0.0)
+                .height_px(2.0)
+                .radius(1.0)
+                .bg(accent_indicator(&theme))
+        })
+    };
+
+    let trigger_style = move || {
+        let theme = state.theme();
+        let hover = theme.state.hover;
+        let active = theme.state.active;
+        let focus = theme.border.focus;
+        Some(
+            TypedStyle::new()
+                .position_relative()
+                .padding_xy(10.0, 9.0)
+                .bg(ColorRgba::TRANSPARENT)
+                .border(0.0, ColorRgba::TRANSPARENT)
+                .radius(0.0)
+                .on_hover_with(|s| s.bg(hover))
+                .on_active_with(|s| s.bg(active))
+                .on_focus_visible_with(|s| s.outline(2.0, focus).outline_offset(-2.0)),
+        )
+    };
+
     let tabs: [(&'static str, &'static str, &'static str); 2] = [
         ("live", "Live", "hero-tab-live"),
         ("code", "Rust", "hero-tab-code"),
     ];
-    let tab_buttons: Vec<AnyView> = tabs
+    let tab_triggers: Vec<AnyView> = tabs
         .into_iter()
         .map(|(id, label, tid)| {
+            let is_sel = move || active_tab.get() == id;
             AnyView::new(
-                Node::new()
+                TabTrigger::new(id)
                     .test_id(tid)
-                    .aria(AriaProps::new().role(AriaRole::Tab).selected(move || {
-                        Some(if active_tab.get() == id {
-                            AriaTriState::True
-                        } else {
-                            AriaTriState::False
-                        })
-                    }))
-                    .style(move || {
-                        let theme = state.theme();
-                        let active = active_tab.get() == id;
-                        with_subtle_nav_states(
-                            TypedStyle::new()
-                                .padding_xy(9.0, 4.0)
-                                .radius(6.0)
-                                .bg(if active {
-                                    theme.state.active
+                    .nv_style(trigger_style)
+                    .children((
+                        Text(label).style(move || {
+                            let theme = state.theme();
+                            let active = is_sel();
+                            typo::small(&theme)
+                                .font_weight(if active { 600 } else { 500 })
+                                .color(if active {
+                                    theme.text.primary
                                 } else {
-                                    ColorRgba::TRANSPARENT
-                                }),
-                            &theme,
-                            false,
-                        )
-                    })
-                    .on_press(move |_| active_tab.set(id))
-                    .child(Text(label).style(move || {
-                        let theme = state.theme();
-                        let active = active_tab.get() == id;
-                        TypedStyle::new()
-                            .font_size(12.0)
-                            .font_weight(if active { 600 } else { 500 })
-                            .color(if active {
-                                theme.text.primary
-                            } else {
-                                theme.text.secondary
-                            })
-                    })),
+                                    theme.text.secondary
+                                })
+                        }),
+                        Show::new(is_sel, underline),
+                    )),
             )
         })
         .collect();
+
+    let panel_style = TypedStyle::new()
+        .width_pct(100.0)
+        .padding(0.0)
+        .gap(0.0)
+        .bg(ColorRgba::TRANSPARENT)
+        .border(0.0, ColorRgba::TRANSPARENT)
+        .radius(0.0);
 
     Node::new()
         .test_id("landing-hero-preview")
@@ -528,55 +463,69 @@ pub(crate) fn HeroInteractiveCard() -> impl View {
                 .min_width_px(0.0)
                 .max_width_px(500.0)
                 .flex_col()
-                .radius(14.0)
+                .radius(card_radius(&theme))
                 .bg(theme.surface.base)
                 .border(1.0, theme.border.default)
         })
         .child(
-            Node::new()
-                .style(
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .align_items(FlexAlign::Center)
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .gap(8.0)
-                        .padding_xy(14.0, 10.0),
-                )
-                .child(
+            TabsRoot::new()
+                .slots(TabsSlots {
+                    list: tw!("w-auto p-0 gap-1 bg-transparent border-0 rounded-none"),
+                    trigger: tw!("min-h-7 px-2.5 py-1 border-0 rounded-none bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"),
+                    trigger_label: tw!("font-medium text-muted-foreground"),
+                    panel: tw!("p-0 bg-transparent border-0 rounded-none"),
+                    ..Default::default()
+                })
+                .value(move || Some(active_tab.get()))
+                .default_value("live")
+                .id_prefix("hero-demo")
+                .nv_style(TypedStyle::new().width_pct(100.0).gap(0.0))
+                .on_change(move |next: String| {
+                    active_tab.set(if next == "code" { "code" } else { "live" });
+                })
+                .children((
                     Node::new()
-                        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0))
-                        .child(Node::new().style(move || {
+                        .style(
                             TypedStyle::new()
-                                .width_px(7.0)
-                                .height_px(7.0)
-                                .radius(999.0)
-                                .bg(state.theme().status.success.text)
-                        }))
-                        .child(Text("Spring & Controls").style(move || {
-                            TypedStyle::new()
-                                .font_size(13.0)
-                                .font_weight(600)
-                                .color(state.theme().text.primary)
-                        })),
-                )
-                .child(
+                                .width_pct(100.0)
+                                .flex_row()
+                                .align_items(FlexAlign::Center)
+                                .padding_x(8.0),
+                        )
+                        .child(
+                            TabList::new()
+                                .accessibility_label("Demo view")
+                                .nv_style(
+                                    TypedStyle::new()
+                                        .width_auto()
+                                        .flex_shrink(0.0)
+                                        .padding(0.0)
+                                        .gap(4.0)
+                                        .bg(ColorRgba::TRANSPARENT)
+                                        .border(0.0, ColorRgba::TRANSPARENT)
+                                        .radius(0.0),
+                                )
+                                .children(tab_triggers),
+                        ),
+                    Separator::new(),
                     Node::new()
-                        .aria(AriaProps::new().role(AriaRole::TabList).label("Demo view"))
-                        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(2.0))
-                        .children(tab_buttons),
-                ),
-        )
-        .child(
-            Node::new()
-                .test_id("hero-preview-body")
-                .style(TypedStyle::new().width_pct(100.0).padding_xy(14.0, 12.0).flex_col())
-                .child(Match::new(
-                    move || active_tab.get(),
-                    move |tab: &&'static str| match *tab {
-                        "code" => render_code_panel(state),
-                        _ => render_live_panel(preset, stiffness, reduced, detent_right),
-                    },
+                        .test_id("hero-preview-body")
+                        .style(
+                            TypedStyle::new()
+                                .width_pct(100.0)
+                                .padding_xy(14.0, 12.0)
+                                .flex_col(),
+                        )
+                        .children((
+                            TabPanel::new("live")
+                                .nv_style(panel_style.clone())
+                                .children(move || {
+                                    render_live_panel(preset, stiffness, reduced, detent_right)
+                                }),
+                            TabPanel::new("code")
+                                .nv_style(panel_style)
+                                .children(move || render_code_panel(state)),
+                        )),
                 )),
         )
 }

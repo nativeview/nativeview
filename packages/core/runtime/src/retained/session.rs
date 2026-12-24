@@ -204,6 +204,21 @@ impl RetainedSession {
     pub fn hot_reload(&self) -> Option<&HotReloadClient> {
         self.hot_reload.as_ref()
     }
+
+    /// Returns `true` when an unread `HotPatchMsg` is buffered in the attached hot-reload client.
+    #[inline]
+    pub fn has_pending_hot_reload(&self) -> bool {
+        #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
+        {
+            self.hot_reload
+                .as_ref()
+                .is_some_and(|ws| !ws.receiver().is_empty())
+        }
+        #[cfg(not(all(feature = "wire", not(target_arch = "wasm32"))))]
+        {
+            false
+        }
+    }
 }
 
 #[cfg(test)]

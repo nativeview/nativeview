@@ -18,6 +18,8 @@ This guide covers the focus engine's navigation rules and every input normalizer
 - **Modal focus traps (`with_traps_focus(true)`)**: Confines navigation to the trapping group. If focus is currently outside an active trap (for example, a modal just opened), the next directional move pulls focus into the trap.
 - **Viewport-aware initial focus (`set_viewport`)**: When no node is focused, initial focus picks the top-left-most eligible node intersecting the viewport before falling back to off-screen nodes.
 
+<LangTabs>
+
 ```rust
 use nativeview_store::NodeId;
 use nativeview_tv::{
@@ -71,6 +73,168 @@ fn main() {
 }
 ```
 
+```swift
+let tv = TvClient()
+let shelfA: UInt32 = 1
+let shelfB: UInt32 = 2
+let modalGroup: UInt32 = 99
+
+try tv.registerNodes([
+    SpatialFocusNode(id: 1, rect: SpatialRect(x: 0, y: 0, width: 180, height: 100), groupId: shelfA, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+    SpatialFocusNode(id: 2, rect: SpatialRect(x: 200, y: 0, width: 180, height: 100), groupId: shelfA, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+    SpatialFocusNode(id: 3, rect: SpatialRect(x: 0, y: 140, width: 180, height: 100), groupId: shelfB, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+    SpatialFocusNode(id: 4, rect: SpatialRect(x: 200, y: 140, width: 180, height: 100), groupId: shelfB, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+])
+
+precondition(try tv.setFocus(1))
+precondition(try tv.moveFocus(.right) == 2)
+precondition(try tv.moveFocus(.down) == 4)
+precondition(try tv.moveFocus(.left) == 3)
+// Re-entering shelf A restores node 2 from group LRU memory.
+precondition(try tv.moveFocus(.up) == 2)
+
+// Open a modal dialog with trapsFocus = true (node 11 self-pins its right edge).
+try tv.registerNodes([
+    SpatialFocusNode(id: 10, rect: SpatialRect(x: 120, y: 60, width: 120, height: 50), groupId: modalGroup, disabled: false, trapsFocus: true, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+    SpatialFocusNode(id: 11, rect: SpatialRect(x: 260, y: 60, width: 120, height: 50), groupId: modalGroup, disabled: false, trapsFocus: true, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 11),
+])
+precondition(try tv.moveFocus(.down) == 10)
+precondition(try tv.moveFocus(.right) == 11)
+precondition(try tv.moveFocus(.right) == nil)
+precondition(try tv.moveFocus(.up) == nil)
+```
+
+```kotlin
+TvClient().use { tv ->
+    val shelfA = 1
+    val shelfB = 2
+    val modalGroup = 99
+
+    tv.registerNodes(
+        listOf(
+            SpatialFocusNode(1, SpatialRect(0f, 0f, 180f, 100f), shelfA, false, false, 0, 0, 0, 0),
+            SpatialFocusNode(2, SpatialRect(200f, 0f, 180f, 100f), shelfA, false, false, 0, 0, 0, 0),
+            SpatialFocusNode(3, SpatialRect(0f, 140f, 180f, 100f), shelfB, false, false, 0, 0, 0, 0),
+            SpatialFocusNode(4, SpatialRect(200f, 140f, 180f, 100f), shelfB, false, false, 0, 0, 0, 0),
+        ),
+    )
+
+    check(tv.setFocus(1))
+    check(tv.moveFocus(FocusDirection.Right) == 2)
+    check(tv.moveFocus(FocusDirection.Down) == 4)
+    check(tv.moveFocus(FocusDirection.Left) == 3)
+    // Re-entering shelf A restores node 2 from group LRU memory.
+    check(tv.moveFocus(FocusDirection.Up) == 2)
+
+    // Open a modal dialog with trapsFocus = true (node 11 self-pins its right edge).
+    tv.registerNodes(
+        listOf(
+            SpatialFocusNode(10, SpatialRect(120f, 60f, 120f, 50f), modalGroup, false, true, 0, 0, 0, 0),
+            SpatialFocusNode(11, SpatialRect(260f, 60f, 120f, 50f), modalGroup, false, true, 0, 0, 0, 11),
+        ),
+    )
+    check(tv.moveFocus(FocusDirection.Down) == 10)
+    check(tv.moveFocus(FocusDirection.Right) == 11)
+    check(tv.moveFocus(FocusDirection.Right) == null)
+    check(tv.moveFocus(FocusDirection.Up) == null)
+}
+```
+
+```dart
+final tv = TvClient();
+const shelfA = 1;
+const shelfB = 2;
+const modalGroup = 99;
+
+tv.registerNodes(const [
+  SpatialFocusNode(id: 1, rect: SpatialRect(x: 0, y: 0, width: 180, height: 100), groupId: shelfA, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+  SpatialFocusNode(id: 2, rect: SpatialRect(x: 200, y: 0, width: 180, height: 100), groupId: shelfA, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+  SpatialFocusNode(id: 3, rect: SpatialRect(x: 0, y: 140, width: 180, height: 100), groupId: shelfB, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+  SpatialFocusNode(id: 4, rect: SpatialRect(x: 200, y: 140, width: 180, height: 100), groupId: shelfB, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+]);
+
+assert(tv.setFocus(1));
+assert(tv.moveFocus(FocusDirection.right) == 2);
+assert(tv.moveFocus(FocusDirection.down) == 4);
+assert(tv.moveFocus(FocusDirection.left) == 3);
+// Re-entering shelf A restores node 2 from group LRU memory.
+assert(tv.moveFocus(FocusDirection.up) == 2);
+
+// Open a modal dialog with trapsFocus = true (node 11 self-pins its right edge).
+tv.registerNodes(const [
+  SpatialFocusNode(id: 10, rect: SpatialRect(x: 120, y: 60, width: 120, height: 50), groupId: modalGroup, disabled: false, trapsFocus: true, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+  SpatialFocusNode(id: 11, rect: SpatialRect(x: 260, y: 60, width: 120, height: 50), groupId: modalGroup, disabled: false, trapsFocus: true, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 11),
+]);
+assert(tv.moveFocus(FocusDirection.down) == 10);
+assert(tv.moveFocus(FocusDirection.right) == 11);
+assert(tv.moveFocus(FocusDirection.right) == null);
+assert(tv.moveFocus(FocusDirection.up) == null);
+```
+
+```cpp
+nv::hybrid::TvClient tv;
+constexpr uint32_t shelf_a = 1u;
+constexpr uint32_t shelf_b = 2u;
+constexpr uint32_t modal_group = 99u;
+
+(void)tv.register_nodes({
+    {1u, {0.0f, 0.0f, 180.0f, 100.0f}, shelf_a, false, false, 0u, 0u, 0u, 0u},
+    {2u, {200.0f, 0.0f, 180.0f, 100.0f}, shelf_a, false, false, 0u, 0u, 0u, 0u},
+    {3u, {0.0f, 140.0f, 180.0f, 100.0f}, shelf_b, false, false, 0u, 0u, 0u, 0u},
+    {4u, {200.0f, 140.0f, 180.0f, 100.0f}, shelf_b, false, false, 0u, 0u, 0u, 0u},
+});
+
+assert(tv.set_focus(1u).value_or(false));
+assert(tv.move_focus(nv::hybrid::FocusDirection::Right).value() == 2u);
+assert(tv.move_focus(nv::hybrid::FocusDirection::Down).value() == 4u);
+assert(tv.move_focus(nv::hybrid::FocusDirection::Left).value() == 3u);
+// Re-entering shelf A restores node 2 from group LRU memory.
+assert(tv.move_focus(nv::hybrid::FocusDirection::Up).value() == 2u);
+
+// Open a modal dialog with trapsFocus = true (node 11 self-pins its right edge).
+(void)tv.register_nodes({
+    {10u, {120.0f, 60.0f, 120.0f, 50.0f}, modal_group, false, true, 0u, 0u, 0u, 0u},
+    {11u, {260.0f, 60.0f, 120.0f, 50.0f}, modal_group, false, true, 0u, 0u, 0u, 11u},
+});
+assert(tv.move_focus(nv::hybrid::FocusDirection::Down).value() == 10u);
+assert(tv.move_focus(nv::hybrid::FocusDirection::Right).value() == 11u);
+assert(!tv.move_focus(nv::hybrid::FocusDirection::Right).value().has_value());
+assert(!tv.move_focus(nv::hybrid::FocusDirection::Up).value().has_value());
+```
+
+```typescript
+const tv = new TvClient();
+const shelfA = 1;
+const shelfB = 2;
+const modalGroup = 99;
+
+tv.registerNodes([
+  { id: 1, rect: { x: 0, y: 0, width: 180, height: 100 }, groupId: shelfA, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0 },
+  { id: 2, rect: { x: 200, y: 0, width: 180, height: 100 }, groupId: shelfA, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0 },
+  { id: 3, rect: { x: 0, y: 140, width: 180, height: 100 }, groupId: shelfB, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0 },
+  { id: 4, rect: { x: 200, y: 140, width: 180, height: 100 }, groupId: shelfB, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0 },
+]);
+
+tv.setFocus(1);
+tv.moveFocus(FocusDirection.Right); // 2
+tv.moveFocus(FocusDirection.Down);  // 4
+tv.moveFocus(FocusDirection.Left);  // 3
+// Re-entering shelf A restores node 2 from group LRU memory.
+tv.moveFocus(FocusDirection.Up);    // 2
+
+// Open a modal dialog with trapsFocus = true (node 11 self-pins its right edge).
+tv.registerNodes([
+  { id: 10, rect: { x: 120, y: 60, width: 120, height: 50 }, groupId: modalGroup, disabled: false, trapsFocus: true, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0 },
+  { id: 11, rect: { x: 260, y: 60, width: 120, height: 50 }, groupId: modalGroup, disabled: false, trapsFocus: true, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 11 },
+]);
+tv.moveFocus(FocusDirection.Down);  // 10
+tv.moveFocus(FocusDirection.Right); // 11
+tv.moveFocus(FocusDirection.Right); // null
+tv.moveFocus(FocusDirection.Up);    // null
+```
+
+</LangTabs>
+
 When re-registering rects after a layout pass, call `engine.replace_nodes(...)` instead of `clear()`. `replace_nodes` preserves active focus, group memory (including shelves hidden behind an open modal), and buffer capacity.
 
 ## Remote Actions and Auto-Repeat Throttling
@@ -78,6 +242,8 @@ When re-registering rects after a layout pass, call `engine.replace_nodes(...)` 
 `RemoteAction` packs 35 actions into a dense `0..RemoteAction::CODE_COUNT` (`u8`) space: four `Move(FocusDirection)` variants, 21 unit actions (`Select`, `Back`, media transport, `Menu`, `ContextMenu`, `Info`, `Guide`, `ChannelUp`/`ChannelDown`, HbbTV color keys, `Exit`), and ten `Digit(DecimalDigit)` values.
 
 Feed timestamped `RemoteInput` events to `SpatialFocusEngine::handle_input`. `RepeatThrottle` drops auto-repeats for non-repeating actions (`Select`, `Back`, `PlayPause`, color keys) and rate-limits repeating actions (`Move`, `ChannelUp`, `ChannelDown`, `FastForward`, `Rewind`, `Digit`) to `DEFAULT_REPEAT_INTERVAL_US` (`100_000` us) by default. Call `engine.would_admit(&input)` before running layout work if you want to skip work for events that will be throttled.
+
+<LangTabs>
 
 ```rust
 use nativeview_store::NodeId;
@@ -135,6 +301,113 @@ fn main() {
 }
 ```
 
+```swift
+let tv = TvClient()
+try tv.registerNodes([
+    SpatialFocusNode(id: 1, rect: SpatialRect(x: 0, y: 0, width: 100, height: 80), groupId: 0, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+    SpatialFocusNode(id: 2, rect: SpatialRect(x: 120, y: 0, width: 100, height: 80), groupId: 0, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+    SpatialFocusNode(id: 3, rect: SpatialRect(x: 240, y: 0, width: 100, height: 80), groupId: 0, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+])
+precondition(try tv.setFocus(1))
+
+// Fresh press passes; repeat 20 ms later is throttled; repeat at +100 ms is admitted.
+precondition(try tv.handleInput(RemoteInput(action: .moveRight, timestampUs: 1_000_000, repeat: false)) == .moved(2))
+precondition(try tv.handleInput(RemoteInput(action: .moveRight, timestampUs: 1_020_000, repeat: true)) == .throttled)
+precondition(try tv.handleInput(RemoteInput(action: .moveRight, timestampUs: 1_100_000, repeat: true)) == .moved(3))
+
+// Non-directional fresh presses are forwarded; their repeats are dropped.
+precondition(try tv.handleInput(RemoteInput(action: .select, timestampUs: 1_200_000, repeat: false)) == .action(.select))
+precondition(try tv.handleInput(RemoteInput(action: .select, timestampUs: 1_200_000, repeat: true)) == .throttled)
+```
+
+```kotlin
+TvClient().use { tv ->
+    tv.registerNodes(
+        listOf(
+            SpatialFocusNode(1, SpatialRect(0f, 0f, 100f, 80f), 0, false, false, 0, 0, 0, 0),
+            SpatialFocusNode(2, SpatialRect(120f, 0f, 100f, 80f), 0, false, false, 0, 0, 0, 0),
+            SpatialFocusNode(3, SpatialRect(240f, 0f, 100f, 80f), 0, false, false, 0, 0, 0, 0),
+        ),
+    )
+    check(tv.setFocus(1))
+
+    // Fresh press passes; repeat 20 ms later is throttled; repeat at +100 ms is admitted.
+    check(tv.handleInput(RemoteInput(RemoteAction.MoveRight, 1_000_000L, false)) == FocusOutcome.Moved(2))
+    check(tv.handleInput(RemoteInput(RemoteAction.MoveRight, 1_020_000L, true)) == FocusOutcome.Throttled)
+    check(tv.handleInput(RemoteInput(RemoteAction.MoveRight, 1_100_000L, true)) == FocusOutcome.Moved(3))
+
+    // Non-directional fresh presses are forwarded; their repeats are dropped.
+    check(tv.handleInput(RemoteInput(RemoteAction.Select, 1_200_000L, false)) == FocusOutcome.Action(RemoteAction.Select))
+    check(tv.handleInput(RemoteInput(RemoteAction.Select, 1_200_000L, true)) == FocusOutcome.Throttled)
+}
+```
+
+```dart
+final tv = TvClient();
+tv.registerNodes(const [
+  SpatialFocusNode(id: 1, rect: SpatialRect(x: 0, y: 0, width: 100, height: 80), groupId: 0, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+  SpatialFocusNode(id: 2, rect: SpatialRect(x: 120, y: 0, width: 100, height: 80), groupId: 0, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+  SpatialFocusNode(id: 3, rect: SpatialRect(x: 240, y: 0, width: 100, height: 80), groupId: 0, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+]);
+assert(tv.setFocus(1));
+
+// Fresh press passes; repeat 20 ms later is throttled; repeat at +100 ms is admitted.
+assert(tv.handleInput(const RemoteInput(action: RemoteAction.moveRight, timestampUs: 1000000, repeat: false)) == const FocusOutcomeMoved(2));
+assert(tv.handleInput(const RemoteInput(action: RemoteAction.moveRight, timestampUs: 1020000, repeat: true)) == const FocusOutcomeThrottled());
+assert(tv.handleInput(const RemoteInput(action: RemoteAction.moveRight, timestampUs: 1100000, repeat: true)) == const FocusOutcomeMoved(3));
+
+// Non-directional fresh presses are forwarded; their repeats are dropped.
+assert(tv.handleInput(const RemoteInput(action: RemoteAction.select, timestampUs: 1200000, repeat: false)) == const FocusOutcomeAction(RemoteAction.select));
+assert(tv.handleInput(const RemoteInput(action: RemoteAction.select, timestampUs: 1200000, repeat: true)) == const FocusOutcomeThrottled());
+```
+
+```cpp
+nv::hybrid::TvClient tv;
+(void)tv.register_nodes({
+    {1u, {0.0f, 0.0f, 100.0f, 80.0f}, 0u, false, false, 0u, 0u, 0u, 0u},
+    {2u, {120.0f, 0.0f, 100.0f, 80.0f}, 0u, false, false, 0u, 0u, 0u, 0u},
+    {3u, {240.0f, 0.0f, 100.0f, 80.0f}, 0u, false, false, 0u, 0u, 0u, 0u},
+});
+assert(tv.set_focus(1u).value_or(false));
+
+// Fresh press passes; repeat 20 ms later is throttled; repeat at +100 ms is admitted.
+auto first = tv.handle_input({nv::hybrid::RemoteAction::MoveRight, 1000000u, false});
+assert(std::get<nv::hybrid::FocusOutcome::Moved>(first->value).value == 2u);
+
+auto too_soon = tv.handle_input({nv::hybrid::RemoteAction::MoveRight, 1020000u, true});
+assert(std::holds_alternative<nv::hybrid::FocusOutcome::Throttled>(too_soon->value));
+
+auto due = tv.handle_input({nv::hybrid::RemoteAction::MoveRight, 1100000u, true});
+assert(std::get<nv::hybrid::FocusOutcome::Moved>(due->value).value == 3u);
+
+// Non-directional fresh presses are forwarded; their repeats are dropped.
+auto sel = tv.handle_input({nv::hybrid::RemoteAction::Select, 1200000u, false});
+assert(std::get<nv::hybrid::FocusOutcome::Action>(sel->value).value == nv::hybrid::RemoteAction::Select);
+auto sel_rep = tv.handle_input({nv::hybrid::RemoteAction::Select, 1200000u, true});
+assert(std::holds_alternative<nv::hybrid::FocusOutcome::Throttled>(sel_rep->value));
+```
+
+```typescript
+const tv = new TvClient();
+tv.registerNodes([
+  { id: 1, rect: { x: 0, y: 0, width: 100, height: 80 }, groupId: 0, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0 },
+  { id: 2, rect: { x: 120, y: 0, width: 100, height: 80 }, groupId: 0, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0 },
+  { id: 3, rect: { x: 240, y: 0, width: 100, height: 80 }, groupId: 0, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0 },
+]);
+tv.setFocus(1);
+
+// Fresh press passes; repeat 20 ms later is throttled; repeat at +100 ms is admitted.
+const first = tv.handleInput({ action: RemoteAction.MoveRight, timestampUs: 1_000_000n, repeat: false }); // { tag: 'Moved', value: 2 }
+const tooSoon = tv.handleInput({ action: RemoteAction.MoveRight, timestampUs: 1_020_000n, repeat: true }); // { tag: 'Throttled' }
+const due = tv.handleInput({ action: RemoteAction.MoveRight, timestampUs: 1_100_000n, repeat: true });     // { tag: 'Moved', value: 3 }
+
+// Non-directional fresh presses are forwarded; their repeats are dropped.
+const sel = tv.handleInput({ action: RemoteAction.Select, timestampUs: 1_200_000n, repeat: false });       // { tag: 'Action', value: RemoteAction.Select }
+const selRep = tv.handleInput({ action: RemoteAction.Select, timestampUs: 1_200_000n, repeat: true });     // { tag: 'Throttled' }
+```
+
+</LangTabs>
+
 ## TV Browser Key Normalization
 
 `map_web_tv_key` normalizes browser `keydown` fields (`WebKeyInput`) without requiring `web-sys`. It resolves in four stages:
@@ -143,6 +416,8 @@ fn main() {
 2. **W3C `KeyboardEvent.key`**: Standard names and common TV aliases (`RemoteAction::from_key_name`).
 3. **W3C `KeyboardEvent.code`**: Used only when `key` is empty or `"Unidentified"`.
 4. **Platform-scoped legacy `keyCode`**: Disambiguates vendor overlaps using `WebTvPlatform` (`Standard`, `Tizen`, `WebOs`, `AndroidTv`, `Xbox`, `PlayStation`) detected from `WebTvPlatform::from_user_agent`.
+
+<LangTabs>
 
 ```rust
 use nativeview_tv::{
@@ -189,9 +464,122 @@ fn main() {
 }
 ```
 
+```swift
+let tv = TvClient()
+let platform = try tv.detectWebTvPlatform("Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0)")
+precondition(platform == .tizen)
+
+// Ambiguous keyCode 19: Android TV leaks DPAD_UP; Standard/CE-HTML reports VK_PAUSE.
+let code19 = WebKeyInput(key: "Unidentified", code: "", keyCode: 19, isComposing: false, commandModifier: false, textInput: .none)
+precondition(try tv.mapWebTvKey(platform: .androidTv, input: code19) == .moveUp)
+precondition(try tv.mapWebTvKey(platform: .standard, input: code19) == .pause)
+
+// Inside a single-line input, ArrowLeft stays with the input while ArrowDown escapes.
+let leftInInput = WebKeyInput(key: "ArrowLeft", code: "", keyCode: 0, isComposing: false, commandModifier: false, textInput: .singleLine)
+precondition(try tv.mapWebTvKey(platform: .standard, input: leftInInput) == nil)
+
+let downInInput = WebKeyInput(key: "ArrowDown", code: "", keyCode: 0, isComposing: false, commandModifier: false, textInput: .singleLine)
+precondition(try tv.mapWebTvKey(platform: .standard, input: downInInput) == .moveDown)
+```
+
+```kotlin
+TvClient().use { tv ->
+    val platform = tv.detectWebTvPlatform("Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0)")
+    check(platform == WebTvPlatform.Tizen)
+
+    // Ambiguous keyCode 19: Android TV leaks DPAD_UP; Standard/CE-HTML reports VK_PAUSE.
+    val code19 = WebKeyInput("Unidentified", "", 19, false, false, TextInputContext.None)
+    check(tv.mapWebTvKey(WebTvPlatform.AndroidTv, code19) == RemoteAction.MoveUp)
+    check(tv.mapWebTvKey(WebTvPlatform.Standard, code19) == RemoteAction.Pause)
+
+    // Inside a single-line input, ArrowLeft stays with the input while ArrowDown escapes.
+    val leftInInput = WebKeyInput("ArrowLeft", "", 0, false, false, TextInputContext.SingleLine)
+    check(tv.mapWebTvKey(WebTvPlatform.Standard, leftInInput) == null)
+
+    val downInInput = WebKeyInput("ArrowDown", "", 0, false, false, TextInputContext.SingleLine)
+    check(tv.mapWebTvKey(WebTvPlatform.Standard, downInInput) == RemoteAction.MoveDown)
+}
+```
+
+```dart
+final tv = TvClient();
+final platform = tv.detectWebTvPlatform('Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0)');
+assert(platform == WebTvPlatform.tizen);
+
+// Ambiguous keyCode 19: Android TV leaks DPAD_UP; Standard/CE-HTML reports VK_PAUSE.
+const code19 = WebKeyInput(
+  key: 'Unidentified', code: '', keyCode: 19,
+  isComposing: false, commandModifier: false, textInput: TextInputContext.none,
+);
+assert(tv.mapWebTvKey(WebTvPlatform.androidTv, code19) == RemoteAction.moveUp);
+assert(tv.mapWebTvKey(WebTvPlatform.standard, code19) == RemoteAction.pause);
+
+// Inside a single-line input, ArrowLeft stays with the input while ArrowDown escapes.
+const leftInInput = WebKeyInput(
+  key: 'ArrowLeft', code: '', keyCode: 0,
+  isComposing: false, commandModifier: false, textInput: TextInputContext.singleLine,
+);
+assert(tv.mapWebTvKey(WebTvPlatform.standard, leftInInput) == null);
+
+const downInInput = WebKeyInput(
+  key: 'ArrowDown', code: '', keyCode: 0,
+  isComposing: false, commandModifier: false, textInput: TextInputContext.singleLine,
+);
+assert(tv.mapWebTvKey(WebTvPlatform.standard, downInInput) == RemoteAction.moveDown);
+```
+
+```cpp
+nv::hybrid::TvClient tv;
+auto platform = tv.detect_web_tv_platform("Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0)");
+assert(platform.has_value() && *platform == nv::hybrid::WebTvPlatform::Tizen);
+
+// Ambiguous keyCode 19: Android TV leaks DPAD_UP; Standard/CE-HTML reports VK_PAUSE.
+nv::hybrid::WebKeyInput code_19{"Unidentified", "", 19u, false, false, nv::hybrid::TextInputContext::None};
+assert(tv.map_web_tv_key(nv::hybrid::WebTvPlatform::AndroidTv, code_19).value() ==
+       nv::hybrid::RemoteAction::MoveUp);
+assert(tv.map_web_tv_key(nv::hybrid::WebTvPlatform::Standard, code_19).value() ==
+       nv::hybrid::RemoteAction::Pause);
+
+// Inside a single-line input, ArrowLeft stays with the input while ArrowDown escapes.
+nv::hybrid::WebKeyInput left_in_input{"ArrowLeft", "", 0u, false, false, nv::hybrid::TextInputContext::SingleLine};
+assert(!tv.map_web_tv_key(nv::hybrid::WebTvPlatform::Standard, left_in_input).value().has_value());
+
+nv::hybrid::WebKeyInput down_in_input{"ArrowDown", "", 0u, false, false, nv::hybrid::TextInputContext::SingleLine};
+assert(tv.map_web_tv_key(nv::hybrid::WebTvPlatform::Standard, down_in_input).value() ==
+       nv::hybrid::RemoteAction::MoveDown);
+```
+
+```typescript
+const tv = new TvClient();
+const platform = tv.detectWebTvPlatform('Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0)'); // WebTvPlatform.Tizen
+
+// Ambiguous keyCode 19: Android TV leaks DPAD_UP; Standard/CE-HTML reports VK_PAUSE.
+const code19: WebKeyInput = {
+  key: 'Unidentified', code: '', keyCode: 19,
+  isComposing: false, commandModifier: false, textInput: TextInputContext.None,
+};
+tv.mapWebTvKey(WebTvPlatform.AndroidTv, code19); // RemoteAction.MoveUp
+tv.mapWebTvKey(WebTvPlatform.Standard, code19);  // RemoteAction.Pause
+
+// Inside a single-line input, ArrowLeft stays with the input while ArrowDown escapes.
+tv.mapWebTvKey(WebTvPlatform.Standard, {
+  key: 'ArrowLeft', code: '', keyCode: 0,
+  isComposing: false, commandModifier: false, textInput: TextInputContext.SingleLine,
+}); // null
+
+tv.mapWebTvKey(WebTvPlatform.Standard, {
+  key: 'ArrowDown', code: '', keyCode: 0,
+  isComposing: false, commandModifier: false, textInput: TextInputContext.SingleLine,
+}); // RemoteAction.MoveDown
+```
+
+</LangTabs>
+
 ## W3C Gamepad Polling
 
 `GamepadRepeater` turns polled W3C standard-mapping `GamepadFrame` snapshots (from `navigator.getGamepads()`, SDL, or `GCController`) into edge-detected and hold-to-repeat `RemoteInput` events. Left-stick deflection picks the dominant axis only (diagonals never fire two moves) and uses release hysteresis (`GAMEPAD_AXIS_THRESHOLD = 0.5`, `GAMEPAD_AXIS_RELEASE = 0.3`) to prevent jitter.
+
+<LangTabs>
 
 ```rust
 use nativeview_tv::{
@@ -228,3 +616,83 @@ fn main() {
     assert_eq!(events.len(), 3);
 }
 ```
+
+```swift
+let tv = TvClient()
+let rightStick = GamepadFrame(pressed: 0, axisX: 0.85, axisY: 0.1)
+
+// Deflect left stick right at t = 0.
+let first = try tv.pollGamepad(frame: rightStick, nowUs: 0)
+precondition(first.count == 1 && first[0].action == .moveRight && !first[0].repeat)
+
+// Holding past 400 ms emits the first auto-repeat; subsequent repeats fire every 120 ms.
+let rep1 = try tv.pollGamepad(frame: rightStick, nowUs: 400_000)
+precondition(rep1.count == 1 && rep1[0].repeat)
+
+let rep2 = try tv.pollGamepad(frame: rightStick, nowUs: 520_000)
+precondition(rep2.count == 1 && rep2[0].repeat)
+```
+
+```kotlin
+TvClient().use { tv ->
+    val rightStick = GamepadFrame(pressed = 0, axisX = 0.85f, axisY = 0.1f)
+
+    // Deflect left stick right at t = 0.
+    val first = tv.pollGamepad(rightStick, 0L)
+    check(first.size == 1 && first[0].action == RemoteAction.MoveRight && !first[0].repeat)
+
+    // Holding past 400 ms emits the first auto-repeat; subsequent repeats fire every 120 ms.
+    val rep1 = tv.pollGamepad(rightStick, 400_000L)
+    check(rep1.size == 1 && rep1[0].repeat)
+
+    val rep2 = tv.pollGamepad(rightStick, 520_000L)
+    check(rep2.size == 1 && rep2[0].repeat)
+}
+```
+
+```dart
+final tv = TvClient();
+const rightStick = GamepadFrame(pressed: 0, axisX: 0.85, axisY: 0.1);
+
+// Deflect left stick right at t = 0.
+final first = tv.pollGamepad(rightStick, 0);
+assert(first.length == 1 && first.first.action == RemoteAction.moveRight && !first.first.repeat);
+
+// Holding past 400 ms emits the first auto-repeat; subsequent repeats fire every 120 ms.
+final rep1 = tv.pollGamepad(rightStick, 400000);
+assert(rep1.length == 1 && rep1.first.repeat);
+
+final rep2 = tv.pollGamepad(rightStick, 520000);
+assert(rep2.length == 1 && rep2.first.repeat);
+```
+
+```cpp
+nv::hybrid::TvClient tv;
+const nv::hybrid::GamepadFrame right_stick{0u, 0.85f, 0.1f};
+
+// Deflect left stick right at t = 0.
+auto first = tv.poll_gamepad(right_stick, 0u).value();
+assert(first.size() == 1 && first[0].action == nv::hybrid::RemoteAction::MoveRight && !first[0].repeat);
+
+// Holding past 400 ms emits the first auto-repeat; subsequent repeats fire every 120 ms.
+auto rep1 = tv.poll_gamepad(right_stick, 400000u).value();
+assert(rep1.size() == 1 && rep1[0].repeat);
+
+auto rep2 = tv.poll_gamepad(right_stick, 520000u).value();
+assert(rep2.size() == 1 && rep2[0].repeat);
+```
+
+```typescript
+const tv = new TvClient();
+const rightStick: GamepadFrame = { pressed: 0, axisX: 0.85, axisY: 0.1 };
+
+// Deflect left stick right at t = 0.
+const first = tv.pollGamepad(rightStick, 0n);
+// first[0].action === RemoteAction.MoveRight && !first[0].repeat
+
+// Holding past 400 ms emits the first auto-repeat; subsequent repeats fire every 120 ms.
+const rep1 = tv.pollGamepad(rightStick, 400_000n);
+const rep2 = tv.pollGamepad(rightStick, 520_000n);
+```
+
+</LangTabs>

@@ -3,6 +3,7 @@
 //! `nativeview-inspector-skia` (`SkiaInspector` / `PaintLayer`), and `nativeview-inspector-web`
 //! (`WebInspectorState` / `DomOverlayLayer`) across Skia desktop and Web/WASM.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 pub mod app;
 mod panels;
 pub mod state;

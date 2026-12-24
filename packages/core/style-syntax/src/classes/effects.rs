@@ -43,8 +43,58 @@ pub enum RadiusValue {
 /// Target box corner for per-corner radius/shape utilities (`rounded-tl-*`, `corner-tr-*`, ...).
 pub use nativeview_tables::shape::Corner;
 
+/// Border / outline stroke style (`solid`, `dashed`, `dotted`, `double`, `none`; alias of canonical
+/// [`nativeview_tables::tables::BorderStyle`]).
+pub use nativeview_tables::tables::BorderStyle as BorderStyleKind;
+
+/// Target side or axis for per-side border utilities (`border-t-*`, `border-x-*`, `border-s-*`, ...).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BorderSide {
+    /// `border-t-*` (top)
+    Top,
+    /// `border-r-*` (right)
+    Right,
+    /// `border-b-*` (bottom)
+    Bottom,
+    /// `border-l-*` (left)
+    Left,
+    /// `border-x-*` (left + right)
+    X,
+    /// `border-y-*` (top + bottom)
+    Y,
+    /// `border-s-*` (logical inline-start)
+    Start,
+    /// `border-e-*` (logical inline-end)
+    End,
+}
+
+/// Target edge or logical corner for `rounded-{t,r,b,l,s,e,ss,se,ee,es}-*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RoundedSideTarget {
+    /// `rounded-t-*` (top-left + top-right)
+    Top,
+    /// `rounded-r-*` (top-right + bottom-right)
+    Right,
+    /// `rounded-b-*` (bottom-right + bottom-left)
+    Bottom,
+    /// `rounded-l-*` (top-left + bottom-left)
+    Left,
+    /// `rounded-s-*` (logical inline-start: `start-start` + `end-start`)
+    Start,
+    /// `rounded-e-*` (logical inline-end: `start-end` + `end-end`)
+    End,
+    /// `rounded-ss-*` (logical start-start)
+    StartStart,
+    /// `rounded-se-*` (logical start-end)
+    StartEnd,
+    /// `rounded-ee-*` (logical end-end)
+    EndEnd,
+    /// `rounded-es-*` (logical end-start)
+    EndStart,
+}
+
 /// Corner curve / shape geometry (`corner-squircle`, `corner-round`, `corner-bevel`,
-/// `corner-scoop`, `corner-notch`).
+/// `corner-scoop`, `corner-notch`, `corner-square`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CornerCurveKind {
     /// `corner-squircle` (continuous superellipse corner).
@@ -57,6 +107,8 @@ pub enum CornerCurveKind {
     Scoop,
     /// `corner-notch` (concave 90° rectangular step corner).
     Notch,
+    /// `corner-square` (sharp 90° square corner).
+    Square,
 }
 
 /// Font size scale or arbitrary length (`text-xs`..`text-9xl`, `text-[14px]`).
@@ -160,6 +212,11 @@ pub enum TextDecorationKind {
     /// `overline`
     Overline,
 }
+
+/// Text decoration line stroke style (`decoration-solid`, `decoration-double`,
+/// `decoration-dotted`, `decoration-dashed`, `decoration-wavy`; alias of canonical
+/// [`nativeview_tables::tables::TextDecorationStyle`]).
+pub use nativeview_tables::tables::TextDecorationStyle as TextDecorationStyleKind;
 
 /// Text case transformation (`uppercase`, `lowercase`, `capitalize`, `normal-case`, alias of
 /// canonical [`nativeview_tables::tables::TextTransform`]).

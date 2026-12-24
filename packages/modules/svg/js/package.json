@@ -1,0 +1,43 @@
+{
+  "name": "@nativeview/svg",
+  "version": "0.1.0",
+  "description": "NativeView SVG TypeScript bindings: SvgClient (.fromWasm and .fromTransport), Canvas2D renderer over flat nv.res.svg_picture words, <nv-svg> custom element, and typed React wrapper.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./dist/js/index.js",
+  "types": "./dist/js/index.d.ts",
+  "sideEffects": ["./dist/js/web.js", "./dist/js/index.js"],
+  "exports": {
+    ".": {
+      "types": "./dist/js/index.d.ts",
+      "import": "./dist/js/index.js"
+    },
+    "./web": {
+      "types": "./dist/js/web.d.ts",
+      "import": "./dist/js/web.js"
+    },
+    "./renderer": {
+      "types": "./dist/js/renderer.d.ts",
+      "import": "./dist/js/renderer.js"
+    },
+    "./element": {
+      "types": "./dist/js/element.d.ts",
+      "import": "./dist/js/element.js"
+    },
+    "./react": {
+      "types": "./dist/js/react.d.ts",
+      "import": "./dist/js/react.js"
+    }
+  },
+  "dependencies": {
+    "@nativeview/host": "0.1.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "node --import ../../../core/host-ts/test/resolve_source.mjs --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

@@ -335,7 +335,7 @@ where
         &session,
         Rc::clone(&suspended),
         async_wake.handle(),
-        if should_hydrate { EnvSignals::COLOR_SCHEME } else { EnvSignals::NONE },
+        if should_hydrate { EnvSignals::COLOR_SCHEME.union(EnvSignals::POINTER) } else { EnvSignals::NONE },
     );
     let window_env_handle = window_env.handle();
 

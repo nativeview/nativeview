@@ -378,17 +378,9 @@ impl DirectOpsHeader {
         if (self.reserved & NV_DIRECT_OPS_FLAG_SURFACE_SCOPED) == 0 {
             return Ok(None);
         }
-        let td_offset = size_of::<Self>() + size_of::<*const c_void>();
-        if ops_size < td_offset + size_of::<Option<NvDirectSurfaceTeardownFn>>() {
-            return Err(NvModStatus::InvalidArg);
-        }
-        // SAFETY: `ops` is valid for `ops_size` bytes and `td_offset` is pointer-aligned (`24 + PTR`).
-        let td_ptr = unsafe { ops.cast::<u8>().add(td_offset) }.cast::<Option<NvDirectSurfaceTeardownFn>>();
-        if !td_ptr.is_aligned() {
-            return Err(NvModStatus::InvalidArg);
-        }
-        // SAFETY: Checked bounds and alignment above.
-        Ok(unsafe { *td_ptr })
+        // SAFETY: Caller guarantees `ops` is valid for `ops_size` bytes and aligned to `DirectOpsHeader`.
+        unsafe { super::owned_ops::extract_ops_teardown_fn(ops, ops_size) }
+            .ok_or(NvModStatus::InvalidArg)
     }
 }
 

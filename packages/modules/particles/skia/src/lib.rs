@@ -5,12 +5,12 @@
 //! [`SkiaPaintPhase::Foreground`], and returns to **0 Hz at rest** (`is_time_varying == false`
 //! and no further wakes once all active particles expire and streaming is off).
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-#[cfg(test)]
 use std::time::Duration;
 use std::time::Instant;
 
@@ -45,7 +45,6 @@ struct ParticlesSkiaState {
     nodes: Mutex<HashMap<NodeId, NodeEmitterState>>,
     has_nodes: AtomicBool,
     wake: CoalescedWake,
-    #[cfg(test)]
     test_offset_ns: std::sync::atomic::AtomicU64,
 }
 
@@ -55,7 +54,6 @@ impl Default for ParticlesSkiaState {
             nodes: Mutex::new(HashMap::new()),
             has_nodes: AtomicBool::new(false),
             wake: CoalescedWake::default(),
-            #[cfg(test)]
             test_offset_ns: std::sync::atomic::AtomicU64::new(0),
         }
     }
@@ -64,18 +62,14 @@ impl Default for ParticlesSkiaState {
 impl ParticlesSkiaState {
     #[inline]
     fn now(&self) -> Instant {
-        #[cfg(test)]
-        {
-            let extra = self.test_offset_ns.load(Ordering::Relaxed);
-            Instant::now() + Duration::from_nanos(extra)
-        }
-        #[cfg(not(test))]
-        {
+        let extra = self.test_offset_ns.load(Ordering::Relaxed);
+        if extra == 0 {
             Instant::now()
+        } else {
+            Instant::now() + Duration::from_nanos(extra)
         }
     }
 
-    #[cfg(test)]
     fn advance_test_clock(&self, delta: Duration) {
         self.test_offset_ns
             .fetch_add(delta.as_nanos() as u64, Ordering::Relaxed);
@@ -148,8 +142,8 @@ impl ParticlesSkiaSystem {
             .map_or(0, |st| st.pool.active_count())
     }
 
-    #[cfg(test)]
-    pub(crate) fn advance_test_clock(&self, delta: Duration) {
+    #[doc(hidden)]
+    pub fn advance_test_clock(&self, delta: Duration) {
         self.state.advance_test_clock(delta);
     }
 }
@@ -400,90 +394,5 @@ pub fn paint_pool_onto_canvas(
     }
     if cfg.clip_to_bounds() {
         canvas.restore();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use nativeview_abi::{ColorRgba, SurfaceId};
-    use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
-    use nativeview_engine::{StoreBackend, Viewport};
-    use nativeview_particles::ParticleSpec;
-    use nativeview_store::{ChangeSet, Length};
-    use nativeview_tables::tables::{register_core_tables, Layout};
-
-    #[test]
-    fn skia_burst_renders_visible_pixels_and_returns_idle() {
-        register_core_tables();
-        let sys = ParticlesSkiaSystem::new();
-        let mut backend = SkiaBackend::new();
-        backend.register_table_system(sys.clone());
-        backend.set_viewport(
-            SurfaceId::ROOT,
-            Viewport {
-                width: 320.0,
-                height: 240.0,
-                scale_factor: 1.0,
-            },
-        );
-
-        let mut store = NodeStore::new();
-        let mut tx = store.tx();
-        tx.edit::<Layout>(NodeId::ROOT)
-            .width(Length::points(320.0))
-            .height(Length::points(240.0));
-        let emitter = tx.create();
-        tx.edit::<Layout>(emitter)
-            .width(Length::points(320.0))
-            .height(Length::points(240.0));
-        ParticleSpec::confetti()
-            .count(96)
-            .lifetime_ms(400)
-            .burst_seq(1)
-            .apply_to(&mut tx, emitter);
-        tx.set_children(NodeId::ROOT, &[emitter]);
-        let mut changes = ChangeSet::default();
-        tx.commit_into(&mut changes);
-        backend.commit(&store, &changes).expect("commit");
-
-        let mut surface = CpuSkiaSurface::new_with_scale(320, 240, 1.0).expect("cpu surface");
-        {
-            let (scene, reg) = backend.scene_paint_parts();
-            surface
-                .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
-                .expect("render frame 1");
-        }
-        let mut buf = PixelBuffer::new(320, 240);
-        surface.copy_to_pixel_buffer(&mut buf).expect("readback");
-        let mut non_empty_mid = 0usize;
-        for y in 0..240 {
-            for x in 0..320 {
-                if let Some((r, g, b)) = buf.get_rgb(x, y)
-                    && (r > 10 || g > 10 || b > 10)
-                {
-                    non_empty_mid += 1;
-                }
-            }
-        }
-        assert!(
-            non_empty_mid > 150,
-            "confetti burst must paint visible pixels, got {non_empty_mid}"
-        );
-        assert!(sys.is_time_varying(&store, emitter));
-
-        // Advance well past lifetime (400ms * 1.28 = 512ms) -> returns to 0 Hz idle.
-        for _ in 0..40 {
-            sys.advance_test_clock(Duration::from_millis(25));
-            let (scene, reg) = backend.scene_paint_parts();
-            surface
-                .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
-                .expect("render step");
-        }
-        assert_eq!(sys.active_count(emitter), 0);
-        assert!(
-            !sys.is_time_varying(&store, emitter),
-            "emitter must report idle (0 Hz) once particles expire"
-        );
     }
 }

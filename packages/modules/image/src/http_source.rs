@@ -10,7 +10,7 @@ use std::time::Duration;
 
 pub use nativeview_http::SsrfPolicy;
 use nativeview_http::{
-    HttpClient, HttpClientConfig, HttpError, HttpHeader, HttpMethod, HttpRequest,
+    HttpClient, HttpClientConfig, HttpError, HttpHeader, HttpRequest,
 };
 use nativeview_resources::{AssetError, AssetPayload, AssetSource, DEFAULT_MAX_ASSET_BYTES};
 use nativeview_abi::strip_prefix_ignore_ascii_case;
@@ -94,20 +94,12 @@ impl HttpImageTransport for StdHttpTransport {
             ..HttpClientConfig::default()
         });
 
-        let req = HttpRequest {
-            method: HttpMethod::Get,
-            url: url.trim().to_owned(),
-            headers: vec![HttpHeader {
-                name: "Accept".to_owned(),
-                value: "image/*,*/*;q=0.5".to_owned(),
-            }],
-            body: Vec::new(),
-            // Use `HttpClientConfig::default_timeout` (`connect_timeout + read_timeout`) and
-            // `HttpClientConfig::max_response_bytes` (`max_bytes`) directly without `u32` truncation.
-            timeout_ms: 0,
-            max_response_bytes: 0,
-            follow_redirects: true,
-        };
+        let mut req = HttpRequest::get(url.trim());
+        req.headers = vec![HttpHeader {
+            name: "Accept".to_owned(),
+            value: "image/*,*/*;q=0.5".to_owned(),
+        }];
+        req.follow_redirects = true;
 
         let resp = client.send(&req).map_err(map_http_error)?;
         if !(200..300).contains(&resp.status) {

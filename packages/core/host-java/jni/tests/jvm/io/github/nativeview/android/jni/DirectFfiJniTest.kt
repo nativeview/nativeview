@@ -157,6 +157,17 @@ fun main(args: Array<String>) {
     }
 
     val fsImpl = object : FilesystemProvider {
+        override fun capabilities(surfaceToken: Long): io.github.nativeview.hybrid.FilesystemCapabilities =
+            io.github.nativeview.hybrid.FilesystemCapabilities(
+                supportsAppStorage = true,
+                supportsUserDirs = true,
+                supportsPickFiles = true,
+                supportsPickDirectories = true,
+                supportsSaveInPlace = true,
+                supportsFileIo = true,
+                supportsPersistableGrants = true,
+                supportsRawPaths = true,
+            )
         override fun standardPath(surfaceToken: Long, kind: StandardPathKind): String = "/nv/mock/${kind.name.lowercase()}"
         override fun pickFiles(surfaceToken: Long, requestId: Long, opts: FilePickerOptions, onDone: (Int, List<String>?) -> Unit) {
             when (opts.title) {
@@ -169,6 +180,30 @@ fun main(args: Array<String>) {
         }
         override fun saveFile(surfaceToken: Long, requestId: Long, opts: SaveFileOptions, onDone: (Int, String?) -> Unit) {
             onDone(WireCodec.ModStatus.OK.code, "/nv/mock/saved.txt")
+        }
+        override fun readFile(surfaceToken: Long, requestId: Long, uri: String, onDone: (Int, ByteArray?) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code, byteArrayOf(1, 2, 3))
+        }
+        override fun writeFile(surfaceToken: Long, requestId: Long, uri: String, data: ByteArray, onDone: (Int) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code)
+        }
+        override fun deleteFile(surfaceToken: Long, requestId: Long, uri: String, onDone: (Int) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code)
+        }
+        override fun persistGrant(surfaceToken: Long, requestId: Long, uri: String, mode: io.github.nativeview.hybrid.AccessMode, onDone: (Int, String?) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code, uri)
+        }
+        override fun resolveGrant(surfaceToken: Long, requestId: Long, token: String, onDone: (Int, String?) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code, token)
+        }
+        override fun checkGrant(surfaceToken: Long, requestId: Long, uri: String, mode: io.github.nativeview.hybrid.AccessMode, onDone: (Int, io.github.nativeview.hybrid.GrantState?) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code, io.github.nativeview.hybrid.GrantState.Granted)
+        }
+        override fun requestGrant(surfaceToken: Long, requestId: Long, uri: String, mode: io.github.nativeview.hybrid.AccessMode, onDone: (Int, io.github.nativeview.hybrid.GrantState?) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code, io.github.nativeview.hybrid.GrantState.Granted)
+        }
+        override fun releaseGrant(surfaceToken: Long, requestId: Long, token: String, onDone: (Int) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code)
         }
         override fun cancel(surfaceToken: Long, requestId: Long) {
             cancelledRequests.incrementAndGet()

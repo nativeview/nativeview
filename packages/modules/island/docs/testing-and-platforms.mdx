@@ -10,7 +10,7 @@ order: 3
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust Web/SSR testing for `nativeview-island`. Native hosts ignore island tables; see the [Island overview](/modules/island) and [Language SDKs](/sdks).
+This guide covers Rust-only Web/SSR testing for `nativeview-island`. Native hosts ignore island tables; see the [Island overview](/modules/island) and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -27,6 +27,8 @@ SSR, `nativeview-island-web`, tests, and CSS all reference `nativeview_island::a
 | `attr::STATE` | `"data-nv-island-state"` | External `Island` mount-root lifecycle: `pending`, `loading`, `mounted`, `paused`, `resumed`, `failed`, or `destroyed`. |
 | `attr::HYDRATED_EVENT` | `"nv:island-hydrated"` | Bubbling `CustomEvent` dispatched on activation with `detail: { islandId, trigger }`. |
 
+<LangOnly lang="rust">
+
 ```rust
 use nativeview_island::attr;
 
@@ -39,6 +41,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Browser Runtime & Platform Notes
 
 - **Unadopted mount root**: `IslandWebSystem` emits `<div data-nv-root id="{instance}" data-nv-scope="{instance}" data-nv-app="{app}">` without `data-nv-id`. Host hydration skips everything inside it, allowing the island bundle to hydrate its own Frame-0 HTML independently.
@@ -49,7 +53,9 @@ fn main() {
 
 ## Headless Unit Testing
 
-Test `Island` / `IslandRegion` table round-trips, config parsing, storage key isolation, and lifecycle state transitions directly in native `cargo test` without a browser:
+Test `Island` / `IslandRegion` table round-trips, config parsing, storage key isolation, and lifecycle state transitions directly in native `cargo test` without a browser.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_island::{
@@ -93,6 +99,8 @@ fn main() {
     assert_eq!(state.transition(IslandCommand::Suspend), IslandAction::Noop);
 }
 ```
+
+</LangOnly>
 
 ## Running SSR & Live Browser Tests
 

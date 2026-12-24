@@ -11,7 +11,7 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
-use super::super::codec_emitter::swift_type;
+use super::super::codec_emitter::{emit_swift_borrowing_method_open, swift_param_type, swift_type};
 use super::super::swift_label;
 use super::codec::{emit_swift_wire_read, emit_swift_wire_write, swift_wire_write_can_throw};
 
@@ -55,7 +55,7 @@ pub(crate) fn swift_client_method_sig(cm: &DirectClientMethod<'_>) -> String {
         .iter()
         .map(|p| {
             let pn = swift_ident(&p.name);
-            let pty = swift_type(&p.ty);
+            let pty = swift_param_type(&p.ty);
             if unlabeled_single {
                 format!("_ {pn}: {pty}")
             } else {
@@ -115,7 +115,8 @@ pub(crate) fn emit_swift_unified_client(
         writeln!(out, "    private let _useRegistryEvents: Bool");
     }
     if needs_req_id {
-        writeln!(out, "    private let _nextReqId = NvLockedState<UInt64>(1)");
+        // Shared by every instance: clients of one host must never reuse each other's ids.
+        writeln!(out, "    private static let _nextReqId = NvLockedState<UInt64>(1)");
     }
     writeln!(out);
 
@@ -251,7 +252,7 @@ pub(crate) fn emit_swift_unified_client(
 
     if needs_req_id {
         writeln!(out, "    private func _allocReqId() -> UInt64 {{");
-        writeln!(out, "        _nextReqId.withLock {{ v in let id = v; v &+= 1; if v == 0 {{ v = 1 }}; return id }}");
+        writeln!(out, "        Self._nextReqId.withLock {{ v in let id = v; v &+= 1; if v == 0 {{ v = 1 }}; return id }}");
         writeln!(out, "    }}");
         writeln!(out);
     }
@@ -260,9 +261,10 @@ pub(crate) fn emit_swift_unified_client(
         emit_swift_client_method(out, api, model, cm, spec);
     }
 
-    if model.is_rust_impl && model.batch.is_some() {
+    if let Some(batch) = model.batch.as_ref().filter(|_| model.is_rust_impl) {
         let batch_ty = format!("{pascal}Batch");
-        let sig = format!("public func submitBatch(_ batch: {batch_ty}) throws(BatchError) -> BatchReplyTable");
+        let ret = if batch.has_replies { " -> BatchReplyTable" } else { "" };
+        let sig = format!("public func submitBatch(_ batch: {batch_ty}) throws(BatchError){ret}");
         writeln!(out, "    {sig} {{");
         writeln!(out, "        switch _transport {{");
         writeln!(out, "#if !NV_NO_DIRECT_C_CLIENT");
@@ -338,7 +340,14 @@ fn emit_swift_client_method(
     let has_bound_ret = !cm.is_void_ok && type_has_bound_handle(cm.ok_ty, model, spec);
 
     write_sdk_triple_slash_doc(out, "    ", cm.spec.doc.as_deref(), "swift");
-    writeln!(out, "    {sig} {{");
+    // An in-process Swift host takes `[UInt8]`, so that client keeps the caller's array instead.
+    emit_swift_borrowing_method_open(
+        out,
+        sig.strip_prefix("public ").unwrap_or(&sig),
+        &cm.spec.params,
+        cm.spec.params.len() == 1,
+        !cm.is_async && !model.has_in_process_host,
+    );
     api.push_member(
         client,
         &cm.camel_name,
@@ -366,10 +375,19 @@ fn emit_swift_client_method(
             writeln!(out, "            let _cancelState = NvLockedState<(started: Bool, cancelled: Bool)>((false, false))");
             call_args.push("requestId: _reqId".to_owned());
         }
-        for p in &cm.spec.params {
+        for (idx, p) in cm.spec.params.iter().enumerate() {
             let label = swift_label(&p.name);
             let pn = swift_ident(&p.name);
-            call_args.push(format!("{label}: {pn}"));
+            if matches!(p.ty, HybridType::Bytes) {
+                if cm.is_async {
+                    writeln!(out, "            let _nvBytes{idx} = {pn}.copyWireBytes()");
+                    call_args.push(format!("{label}: _nvBytes{idx}"));
+                } else {
+                    call_args.push(format!("{label}: {pn}.copyWireBytes()"));
+                }
+            } else {
+                call_args.push(format!("{label}: {pn}"));
+            }
         }
         if cm.is_async {
             writeln!(out, "            return try await withTaskCancellationHandler {{");
@@ -456,9 +474,9 @@ fn emit_swift_client_method(
     };
     if cm.is_async {
         let hdr = call_hdr(has_bound_ret, true);
-        if consumed_param.is_none() && matches!(cm.req_wire_shape, WirePayloadShape::RawStr) {
+        if consumed_param.is_none() && matches!(cm.req_wire_shape, WirePayloadShape::RawStr | WirePayloadShape::RawBytes) {
             let pn = swift_ident(&cm.spec.params[0].name);
-            writeln!(out, "            {hdr}_router.invokeAsyncDecoded(serviceId: {pascal}DirectConstants.serviceId, methodId: {method_const}, requestString: {pn}) {{ _replyBuf in");
+            writeln!(out, "            {hdr}_router.invokeAsyncDecoded(serviceId: {pascal}DirectConstants.serviceId, methodId: {method_const}, request: {pn}) {{ _replyBuf in");
         } else {
             if consumed_param.is_some() {
                 writeln!(out, "            var _w = WireWriter(); _w.putU64(_nvTakenId); let _req = _w.bytes");
@@ -498,7 +516,7 @@ fn emit_swift_client_method(
             emit_sync(out, "                ", "_reqBuf");
             writeln!(out, "            }}");
         } else if matches!(cm.req_wire_shape, WirePayloadShape::RawBytes) {
-            writeln!(out, "            {outer_ret}try {}.withUnsafeBufferPointer {{ _reqBuf in", swift_ident(&cm.spec.params[0].name));
+            writeln!(out, "            {outer_ret}try {}.withWireByteBuffer {{ _reqBuf in", swift_ident(&cm.spec.params[0].name));
             emit_sync(out, "                ", "_reqBuf");
             writeln!(out, "            }}");
         } else {
@@ -520,7 +538,7 @@ fn emit_swift_req_encode(out: &mut CodeWriter, ind: &str, cm: &DirectClientMetho
     match &cm.req_wire_shape {
         WirePayloadShape::Empty => writeln!(out, "{ind}let _req: [UInt8] = []"),
         WirePayloadShape::RawStr => writeln!(out, "{ind}let _req = Array({}.utf8)", swift_ident(&cm.spec.params[0].name)),
-        WirePayloadShape::RawBytes => writeln!(out, "{ind}let _req = {}", swift_ident(&cm.spec.params[0].name)),
+        WirePayloadShape::RawBytes => writeln!(out, "{ind}let _req = {}.copyWireBytes()", swift_ident(&cm.spec.params[0].name)),
         WirePayloadShape::OptRawStr => writeln!(out, "{ind}let _req = nvEncodeOptRawStr({})", swift_ident(&cm.spec.params[0].name)),
         WirePayloadShape::OptRawBytes => writeln!(out, "{ind}let _req = nvEncodeOptRawBytes({})", swift_ident(&cm.spec.params[0].name)),
         WirePayloadShape::FixedScalar(_) | WirePayloadShape::FixedStruct { .. } | WirePayloadShape::Positional => {

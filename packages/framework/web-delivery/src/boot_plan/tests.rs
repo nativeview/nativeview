@@ -348,7 +348,13 @@ fn sync_only_boot_config_omits_absent_fields_and_escapes_protocols() {
             "s": {"ws": "wss://sync.example.com/room", "p": [protocol, "nv-sync"]}
         }),
     );
-    assert_eq!(tag.to_ascii_lowercase().matches("</script").count(), 1);
+    assert_eq!(
+        tag.as_bytes()
+            .windows(8)
+            .filter(|w| w.eq_ignore_ascii_case(b"</script"))
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -575,4 +581,63 @@ fn adaptive_boot_policy_probe_size_nonce_and_constrained_tier_suppression() {
     assert!(hints.contains("/assets/app.aabbccddeeff.wasm"), "{hints}");
     assert!(!hints.contains("chunk.77889900aabb.js"), "{hints}");
     assert!(!hints.contains("inter.123456789abc.woff2"), "{hints}");
+}
+
+#[test]
+fn with_initial_chunks_preloads_only_route_mounted_chunks_and_emits_boot_script() {
+    let mut manifest = sample_manifest();
+    manifest.wasm_chunks.insert(
+        "docs_progress".to_owned(),
+        AssetRecord {
+            path: "assets/chunk_docs_progress.111111111111.wasm".to_owned(),
+            hash: "111111111111".to_owned(),
+            raw_bytes: 20_000,
+            gz_bytes: None,
+            br_bytes: None,
+            integrity: Some("sha384-progressDigest".to_owned()),
+        },
+    );
+    manifest.wasm_chunks.insert(
+        "docs_benchmarks".to_owned(),
+        AssetRecord {
+            path: "assets/chunk_docs_benchmarks.222222222222.wasm".to_owned(),
+            hash: "222222222222".to_owned(),
+            raw_bytes: 25_000,
+            gz_bytes: None,
+            br_bytes: None,
+            integrity: Some("sha384-benchDigest".to_owned()),
+        },
+    );
+
+    let plan = WebBootPlan::from_manifest(&manifest, "/")
+        .with_initial_chunks(&["docs_progress", "docs_progress", "unknown_chunk"])
+        .with_speculation(SpeculationPolicy::Disabled);
+
+    let head = plan.head_html();
+    assert!(
+        head.contains(r#"<link rel="preload" href="/assets/chunk_docs_progress.111111111111.wasm" as="fetch" integrity="sha384-progressDigest" crossorigin>"#),
+        "route-mounted chunk must be preloaded with SRI: {head}"
+    );
+    assert!(
+        !head.contains("chunk_docs_benchmarks"),
+        "unmounted chunk must NOT be preloaded: {head}"
+    );
+    assert!(
+        head.contains(r#"<script data-nv-chunks>(document.__nvHost??={})._initialChunks=["docs_progress"];</script>"#),
+        "route-mounted chunks script missing: {head}"
+    );
+
+    let hints = plan.early_hints_link_header();
+    assert!(
+        hints.contains("</assets/chunk_docs_progress.111111111111.wasm>; rel=preload; as=fetch; crossorigin"),
+        "{hints}"
+    );
+    assert!(!hints.contains("chunk_docs_benchmarks"), "{hints}");
+
+    // Static pages omit initial chunk preloads and scripts.
+    let static_plan = WebBootPlan::from_manifest(&manifest, "/")
+        .with_hydration_mode(WebHydrationMode::Static)
+        .with_initial_chunks(&["docs_progress"]);
+    assert_eq!(static_plan.initial_chunks_script_tag(), None);
+    assert!(!static_plan.head_html().contains("chunk_docs_progress"));
 }

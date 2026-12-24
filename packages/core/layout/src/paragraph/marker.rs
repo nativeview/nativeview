@@ -3,7 +3,7 @@
 //! out and paints the same string), and the invalidation that keeps it current when a list's
 //! items, start or direction change.
 
-use nativeview_store::{NodeId, NodeStore, Rgba, RowPatchView};
+use nativeview_store::{NodeId, NodeStore, ResourceId, Rgba, RowPatchView};
 use nativeview_tables::tables::list_marker::{
     is_counted_list_item, is_list_marker, list_item_value, InheritedListStyle,
 };
@@ -11,20 +11,17 @@ use nativeview_tables::tables::{
     Accessibility, AriaRole, ListStylePosition, ListStyleType, Typography, TypographyRef,
 };
 
-use crate::measure::ResolvedStr;
-
 use super::ParagraphStore;
 
-/// A node's resolved inherited list marker style. The template is a [`ResolvedStr`] (store
-/// span + content hash), so an in-place template rewrite still compares unequal.
+/// A node's resolved inherited list marker style.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ResolvedListStyle {
     /// Counter style (`list-style-type`).
     pub kind: ListStyleType,
     /// Marker placement (`list-style-position`).
     pub position: ListStylePosition,
-    /// Marker template (`::marker { content }`; empty = default marker).
-    pub template: ResolvedStr,
+    /// Marker template [`nativeview_store::TextRes`] resource id (`ResourceId::NONE` = default marker).
+    pub template: ResourceId,
     /// Marker color (`None` = the text color).
     pub color: Option<Rgba>,
 }
@@ -33,28 +30,27 @@ impl ResolvedListStyle {
     /// Overrides every list field `row` sets explicitly.
     #[inline]
     pub(crate) fn inherit(&mut self, store: &NodeStore, row: &TypographyRef<'_>) {
-        if row.is_list_style_type_explicit() {
-            self.kind = row.list_style_type();
-        }
-        if row.is_list_style_position_explicit() {
-            self.position = row.list_style_position();
-        }
-        if row.is_list_marker_explicit() {
-            self.template = ResolvedStr::new(store, row.list_marker_span());
-        }
-        if row.is_marker_color_explicit() {
-            self.color = row.marker_color();
-        }
+        let mut s = self.inherited();
+        s.inherit(store, row);
+        (self.kind, self.position, self.template, self.color) =
+            (s.kind, s.position, s.template, s.color);
     }
 
     /// Applies the list fields of a `@media` / `@container` / state patch.
     #[inline]
-    pub(crate) fn apply_patch(&mut self, pv: RowPatchView<'_>) {
+    pub(crate) fn apply_patch(&mut self, store: &NodeStore, pv: RowPatchView<'_>) {
         if let Some(kind) = pv.get_prop(Typography::LIST_STYLE_TYPE) {
             self.kind = kind;
         }
         if let Some(position) = pv.get_prop(Typography::LIST_STYLE_POSITION) {
             self.position = position;
+        }
+        if let Some(id) = pv.get_res_id(Typography::LIST_MARKER) {
+            self.template = if store.text_res(id).is_empty() {
+                ResourceId::NONE
+            } else {
+                id
+            };
         }
         if let Some(color) = pv.get_prop(Typography::MARKER_COLOR) {
             self.color = color;
@@ -73,7 +69,7 @@ impl ResolvedListStyle {
         InheritedListStyle {
             kind: self.kind,
             position: self.position,
-            template: self.template.span,
+            template: self.template,
             color: self.color,
         }
     }
@@ -117,7 +113,7 @@ impl ParagraphStore {
         }
         let Some(item) = store.parent(marker).filter(|&p| p != marker) else { return };
         let Some(value) = self.list_item_value(store, item) else { return };
-        inherited.kind.write_marker(store.text(inherited.template), value, &mut self.scratch_text);
+        inherited.kind.write_marker(store.text_res(inherited.template), value, &mut self.scratch_text);
     }
 
     fn list_item_value(&mut self, store: &NodeStore, item: NodeId) -> Option<i32> {

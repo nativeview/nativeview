@@ -72,6 +72,8 @@ class MainActivity : Activity() {
 ```
   </Tab>
   <Tab label="Web">
+<LangOnly lang="rust">
+
 On `wasm32`, wire `nativeview-web-auth-web` into your host runtime (see `packages/modules/web-auth/example/src/mount.rs` for the full setup):
 
 ```rust,ignore
@@ -89,10 +91,20 @@ fn make_web_auth_service() -> nativeview_web_auth::WebAuthService {
 }
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In browser apps using `@nativeview/web-auth`, `WebAuthClient` opens a popup window via `window.open` and receives the same-origin redirect payload posted by your `/callback.html` page.
+
+</LangOnly>
+
 - **User gesture**: Call `authenticate` directly from a button press or click handler. If the browser blocks `window.open`, `authenticate` fails with `WebAuthError::PermissionDenied`.
 - **Origin**: The page must be served from a non-opaque origin (`https://` or `http://localhost`, not `file://` or a sandboxed iframe with an opaque `"null"` origin).
   </Tab>
   <Tab label="Linux & Windows">
+<LangOnly lang="rust">
+
 Enable `features = ["native"]` on the desktop host binary and instantiate `NativeWebAuth::new()`:
 
 ```rust,no_run
@@ -104,6 +116,14 @@ let available = service.can_authenticate().expect("probe");
 println!("web auth available: {available}");
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Desktop hosts bind an RFC 8252 loopback HTTP listener on `127.0.0.1:0` and launch the system browser when `WebAuthClient.authenticate` (`authenticate` in C++) is called.
+
+</LangOnly>
+
 - **Linux**: `can_authenticate()` returns `true` when `DISPLAY` or `WAYLAND_DISPLAY` is set. Launches the system browser with `GIO` (`g_app_info_launch_default_for_uri`) when compiled with GIO support, falling back to `xdg-open`.
 - **Windows**: Initializes Winsock2 and launches the default browser via `ShellExecuteW`.
 - **Callback scheme**: Both desktop cores require `callback_scheme == "http"` (RFC 8252 loopback). Passing a custom scheme returns `WebAuthError::Unsupported`.
@@ -114,6 +134,8 @@ println!("web auth available: {available}");
 - **Cold-start availability**: `canAuthenticateSync()` cannot synchronously await a Flutter `MethodChannel`, so it returns the last cached value (`false` initially) while refreshing in the background. Call `await adapter.primeCache()` (or `await adapter.canAuthenticateAsync()`) during app startup when you need an accurate initial availability check.
   </Tab>
 </Tabs>
+
+<LangOnly lang="rust">
 
 ## Headless Testing with `MemoryWebAuth`
 
@@ -207,3 +229,19 @@ assert_eq!(
 );
 assert!(!mem.has_active_session());
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Headless Testing Across SDKs
+
+Every SDK supports registering a fake or in-memory `WebAuthProvider` (or adapter) so OAuth flows, cancellations, and error handling can be tested deterministically in CI without launching a browser:
+
+- **Swift (`NativeViewWebAuthApple`)**: Implement `WebAuthProvider` and register it via `NvServiceRegistry.shared.registerProvider(provider, for: WebAuthDirectConstants.serviceId)`, then call `try await WebAuthClient().authenticate(...)`.
+- **Kotlin (`io.github.nativeview.hybrid`)**: Implement `WebAuthProvider` and register it with `NvServiceRegistry.registerProvider(WebAuthDirectConstants.SERVICE_ID, provider)`, or test `AndroidWebAuthHost` under Robolectric and complete the session via `host.deliverCallbackUri(...)`.
+- **Dart (`nativeview_web_auth_dart`)**: Call `InMemoryWebAuthAdapter(immediateCallbackUrl: 'myapp://callback?code=demo&state=s1').registerDefault()` to return deterministic `WebAuthResult` responses in `dart test`.
+- **C++ (`nv::hybrid::WebAuthClient`)**: Implement `nv::hybrid::WebAuthProvider`, register it with `nv::hybrid::WebAuthClient::register_provider(provider)`, and invoke `auth.authenticate(request, callback)` or `auth.cancel_session()`.
+- **TypeScript (`@nativeview/web-auth`)**: Register a mock `WebAuthProvider` with `NvServiceRegistry.registerProvider(WebAuthClient.SERVICE_ID, provider)` and await `new WebAuthClient().authenticate(...)` (clearing with `NvServiceRegistry.clear()` in `finally`).
+
+</LangOnly>

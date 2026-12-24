@@ -18,8 +18,10 @@ mod tests;
 
 use nativeview_abi::{
     ColorScheme, DisplayCutout, NvHostEventBatchBuilder, NV_EVENT_WINDOW_DISPLAY_CUTOUT,
-    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS, SERVICE_WINDOW,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    SERVICE_WINDOW,
 };
+use nativeview_interop::traits::PointerKind;
 use nativeview_interop::SafeAreaInsets;
 use nativeview_abi::keyboard::KeyboardInsets;
 
@@ -59,6 +61,8 @@ pub struct WindowEnv {
     /// `prefers-color-scheme`; `None` until delivered (SSR hydration defers it past Frame 1 so
     /// the hydrated tree matches the server HTML).
     pub color_scheme: Option<ColorScheme>,
+    /// Kind of the primary pointer (`(pointer: coarse)`).
+    pub pointer_kind: Option<PointerKind>,
 }
 
 impl WindowEnv {
@@ -68,6 +72,7 @@ impl WindowEnv {
         display_cutout: DisplayCutout::NONE,
         keyboard: KeyboardInsets::HIDDEN,
         color_scheme: None,
+        pointer_kind: None,
     };
 }
 
@@ -84,8 +89,10 @@ impl EnvSignals {
     pub const KEYBOARD: Self = Self(2);
     /// [`WindowEnv::color_scheme`].
     pub const COLOR_SCHEME: Self = Self(4);
+    /// [`WindowEnv::pointer_kind`].
+    pub const POINTER: Self = Self(8);
     /// Every field.
-    pub const ALL: Self = Self(7);
+    pub const ALL: Self = Self(15);
 
     /// `self ∪ other`.
     #[inline]
@@ -114,15 +121,16 @@ impl EnvSignals {
     }
 }
 
-/// The `SERVICE_WINDOW` host-event batch carrying the inset fields of `next` that differ from
-/// `prev` (`None` when the insets are unchanged). Safe area precedes keyboard, as on native hosts.
-pub fn encode_inset_changes(prev: &WindowEnv, next: &WindowEnv) -> Option<Vec<u8>> {
+/// The `SERVICE_WINDOW` host-event batch carrying the insets and pointer kind of `next` that
+/// differ from `prev` (`None` when they are unchanged). Safe area precedes keyboard, as on native hosts.
+pub fn encode_env_changes(prev: &WindowEnv, next: &WindowEnv) -> Option<Vec<u8>> {
     let safe_area = next.safe_area.sanitized();
     let safe_area_changed = safe_area != prev.safe_area.sanitized();
     let cutout = next.display_cutout.sanitized();
     let cutout_changed = cutout != prev.display_cutout.sanitized();
     let keyboard_changed = next.keyboard != prev.keyboard;
-    if !safe_area_changed && !cutout_changed && !keyboard_changed {
+    let pointer = next.pointer_kind.filter(|_| next.pointer_kind != prev.pointer_kind);
+    if !safe_area_changed && !cutout_changed && !keyboard_changed && pointer.is_none() {
         return None;
     }
     let mut builder = NvHostEventBatchBuilder::with_capacity(224);
@@ -140,6 +148,11 @@ pub fn encode_inset_changes(prev: &WindowEnv, next: &WindowEnv) -> Option<Vec<u8
     if keyboard_changed {
         builder
             .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &next.keyboard.to_le_bytes())
+            .ok()?;
+    }
+    if let Some(kind) = pointer {
+        builder
+            .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_POINTER_KIND, &u32::from(kind as u8).to_le_bytes())
             .ok()?;
     }
     Some(builder.into_bytes())

@@ -66,6 +66,54 @@ fn levenshtein_suggestions_for_typos() {
     // Completely unrelated garbage yields None (no bogus suggestion)
     let err = parse_classes("zzzzqqqqxxxx").unwrap_err();
     assert_eq!(err.suggestion, None);
+
+    // S8 utilities are present in Levenshtein suggestion table
+    for (typo, want) in [
+        ("bg-conik", "bg-conic"),
+        ("decoraton-wavy", "decoration-wavy"),
+        ("skwe-x-6", "skew-x-6"),
+    ] {
+        let err = parse_classes(typo).unwrap_err();
+        assert_eq!(
+            err.suggestion.as_deref(),
+            Some(format!("Did you mean '{want}'?").as_str()),
+            "`{typo}` -> {err:?}"
+        );
+    }
+
+    // Skew diagnostic reports "invalid skew", never "invalid rotation"
+    let skew_err = parse_classes("skew-x-foo").unwrap_err();
+    assert!(
+        skew_err.message.contains("invalid skew"),
+        "expected 'invalid skew', got: {}",
+        skew_err.message
+    );
+    let skew_y_err = parse_classes("skew-y-foo").unwrap_err();
+    assert!(
+        skew_y_err.message.contains("invalid skew"),
+        "expected 'invalid skew', got: {}",
+        skew_y_err.message
+    );
+
+    // Unsupported bg-conic interpolation modifiers fail loudly instead of silently discarding
+    for bad in ["bg-conic/increasing", "bg-conic-90/in-oklch", "bg-conic/longer"] {
+        let err = parse_classes(bad).unwrap_err();
+        assert!(
+            err.message.contains("conic gradient interpolation modifier"),
+            "`{bad}` -> {err:?}"
+        );
+    }
+
+    // CSS Values 4 `at` 1- and 2-value positions in either axis order + off-box percentages
+    for valid in [
+        "bg-conic-[at_top,#f00,#00f]",
+        "bg-conic-[at_top_left,#f00,#00f]",
+        "bg-conic-[at_bottom_right,#f00,#00f]",
+        "bg-conic-[at_25%_top,#f00,#00f]",
+        "bg-conic-[at_-25%_125%,#f00,#00f]",
+    ] {
+        assert!(parse_classes(valid).is_ok(), "expected `{valid}` to parse cleanly");
+    }
 }
 
 #[test]

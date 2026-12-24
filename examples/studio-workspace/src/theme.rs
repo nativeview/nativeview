@@ -1,13 +1,14 @@
-//! Studio bindings onto the unified [`nativeview_ui::Theme`]: [`AppBrand::Studio`] preset following the
-//! OS appearance, the per-workspace accent override, density/radius self-edits, layout metrics
-//! derived from theme spacing, and semantic tones for issue priority/status.
+//! Studio bindings onto the unified [`nativeview_ui::Theme`]: [`TenantBrand::STUDIO`] on
+//! [`Skin::Precision`] following the OS appearance, the per-workspace accent override, density/radius
+//! self-edits, layout metrics derived from theme spacing, and semantic tones for issue
+//! priority/status.
 
 //!
 //! Every OKLCH derivation happens at compile time: [`STUDIO_THEMES`], [`XRAY`], and the author
 //! badge tones are const tables, so render paths only index.
 
 use nativeview_abi::{ColorRgba, xxh64};
-use nativeview_ui::{Accent, AppBrand, Polarity, Radius, Spacing, Theme, Tone};
+use nativeview_ui::{Accent, Polarity, Radius, Skin, Spacing, TenantBrand, Theme, Tone};
 
 /// The OS appearance [`studio_theme`] resolves against (re-exported for hosts).
 pub use nativeview_ui::Appearance;
@@ -17,12 +18,13 @@ use crate::traits::studio_density_to_trait;
 
 /// Studio base themes per workspace accent ([`AccentTheme::ALL`] order) × polarity.
 pub const STUDIO_THEMES: [[Theme; 4]; 4] = {
-    let mut out = [[Theme::preset(Polarity::Light, AppBrand::Studio); 4]; 4];
+    let mut out = [[Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::STUDIO); 4]; 4];
     let mut a = 0;
     while a < 4 {
         let mut p = 0;
         while p < 4 {
-            out[a][p] = Theme::preset(Polarity::ALL[p], AppBrand::Studio)
+            out[a][p] = Theme::preset(Polarity::ALL[p], Skin::Precision)
+                .with_tenant(TenantBrand::STUDIO)
                 .with_accent(AccentTheme::ALL[a].accent());
             p += 1;
         }

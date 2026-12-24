@@ -7,7 +7,7 @@ use crate::ast::{
     TocHeading,
 };
 use crate::directive::{parse_directive_block, parse_directive_open};
-use crate::highlight::{CodeHighlighter, highlight_code_with};
+use crate::highlight::{CodeHighlighter, HighlightedCode, highlight_code_with};
 use crate::inline::{LinkDefMap, inline_plain_text, parse_inlines_with_defs};
 use crate::tag::starts_with_component_tag;
 
@@ -341,7 +341,7 @@ impl<'a> ParseCtx<'a> {
         let highlighted = if self.highlight_code_blocks {
             highlight_code_with(self.highlighter, None, &code, &[])
         } else {
-            Vec::new()
+            HighlightedCode::new()
         };
         (
             Block::CodeBlock(CodeBlock {
@@ -404,7 +404,7 @@ impl<'a> ParseCtx<'a> {
                 &meta.highlight_lines,
             )
         } else {
-            Vec::new()
+            HighlightedCode::new()
         };
 
         if meta.live {

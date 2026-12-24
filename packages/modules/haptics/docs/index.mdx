@@ -6,13 +6,19 @@ order: 0
 
 # Haptics (`nativeview-haptics`)
 
-`nativeview-haptics` adds tactile feedback to buttons, toggles, long-press actions, scroll-snap carousels, and imperative app events across iOS, macOS, watchOS, Android, Windows, Web, and Dart/Flutter, with an in-memory recorder for headless tests.
+`nativeview-haptics` adds tactile feedback to buttons, toggles, long-press actions, scroll-snap carousels, and imperative app events across iOS, macOS, watchOS, Android, Windows, and Web from Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+<LangOnly lang="rust">
 
 Use **declarative haptics** (`NodeHapticExt` / `Haptic`) for UI controls so feedback fires immediately before event handlers with zero steady-state allocations, or **imperative haptics** (`HapticsBackend` / `DirectHapticsClient`) when feedback is driven by application state such as form validation or background completion.
 
+</LangOnly>
+
 ## Quickstart
 
-Add `nativeview-haptics` to `Cargo.toml` and run a self-contained example with `MemoryHaptics`:
+Trigger impact, notification, selection, and semantic interaction haptic feedback:
+
+<LangTabs>
 
 ```rust
 use nativeview_haptics::{
@@ -39,6 +45,29 @@ fn main() {
     );
 }
 ```
+
+```swift file=../examples/swift/Sources/HapticsSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example above uses `MemoryHaptics` for deterministic local runs and tests.
+
+</LangOnly>
 
 ## Key Capabilities
 

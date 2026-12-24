@@ -11,9 +11,10 @@ use nativeview_backend_skia::{
 };
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, FontStyle, Interaction, Layout, StateRules, TextContent,
+    Accessibility, AriaRole, FontStyle, Interaction, Layout, Responsive, TextContent,
     TextDecoration, Typography, Visibility, Visual,
 };
 
@@ -256,7 +257,7 @@ fn multi_run_wrapping_max_lines_newlines_and_inline_link_focus_click() {
 
         let mut hover_patch = RowPatch::new();
         hover_patch.set(Typography::COLOR, Rgba::rgb(220, 38, 38));
-        let rules = StateRules::new(vec![StateStyleRule::new(
+        let rules = StyleRules::new(vec![StyleRule::state(
             InteractionState::HOVER,
             hover_patch,
         )]);
@@ -267,8 +268,8 @@ fn multi_run_wrapping_max_lines_newlines_and_inline_link_focus_click() {
         tx.edit::<Accessibility>(a_link).role(Some(AriaRole::Link));
         tx.edit::<Interaction>(a_link)
             .cursor(CursorKind::Pointer)
-            .focusable(true)
-            .state_rules(Some(&rules));
+            .focusable(true);
+        tx.edit::<Responsive>(a_link).style_rules(Some(&rules));
         tx.edit::<TextContent>(a_link).text("Line one link");
         tx.edit::<TextContent>(br_node).text("\n");
         tx.edit::<TextContent>(after_br).text("Line two body text");

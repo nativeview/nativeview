@@ -3,9 +3,12 @@
 //! & item placement, RTL logical layout (`LayoutDirection` + `LogicalInlineEdges`), and
 //! deterministic `position: sticky` clamping math shared across native backends.
 
-use nativeview_abi::{Dimension, EdgeInsets};
+use std::sync::Arc;
 
-use crate::tables::{ContainerType, Display};
+use nativeview_abi::{Dimension, EdgeInsets};
+use nativeview_store::Length;
+
+use crate::tables::{ContainerType, Display, GridAutoFlow};
 
 /// Strictly typed CSS `position` mode (`#[repr(u8)]`), aliasing canonical [`crate::tables::Position`].
 pub use crate::tables::Position as PositionMode;
@@ -122,7 +125,18 @@ impl LogicalInlineEdges {
     }
 }
 
-/// Atomic track sizing unit used inside [`GridTrack::MinMax`] and [`GridSingleTrack`].
+/// Repetition count mode for a CSS Grid `repeat(...)` track component.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RepeatCount {
+    /// Fixed positive repetition count (`repeat(3, ...)`).
+    Fixed(u16),
+    /// Dynamic auto-fill repetition (`repeat(auto-fill, ...)`).
+    AutoFill,
+    /// Dynamic auto-fit repetition collapsing empty tracks (`repeat(auto-fit, ...)`).
+    AutoFit,
+}
+
+/// Atomic track sizing unit used inside [`GridSingleTrack::MinMax`] and [`GridTrack::MinMax`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GridTrackUnit {
     /// Automatic intrinsic track sizing (`auto`).
@@ -137,9 +151,14 @@ pub enum GridTrackUnit {
     MinContent,
     /// Maximum intrinsic content contribution (`max-content`).
     MaxContent,
+    /// Two-operand minimum (`min(a, b)`), e.g. `min(240px, 100%)`.
+    Min(Length, Length),
+    /// Two-operand maximum (`max(a, b)`), e.g. `max(240px, 25%)`.
+    Max(Length, Length),
 }
 
-/// Non-recursive single CSS Grid track sizing function (valid inside [`GridTrack::Repeat`]).
+/// Non-recursive single CSS Grid track sizing function (valid inside [`GridTrack::Repeat`] and
+/// `grid-auto-columns` / `grid-auto-rows`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GridSingleTrack {
     /// Automatic intrinsic track sizing (`auto`).
@@ -150,51 +169,54 @@ pub enum GridSingleTrack {
     Percent(f32),
     /// Flexible fraction of remaining free space (`<v>fr`).
     Fr(f32),
+    /// Minimum intrinsic content contribution (`min-content`).
+    MinContent,
+    /// Maximum intrinsic content contribution (`max-content`).
+    MaxContent,
+    /// Bounded content sizing with fixed pixel ceiling (`fit-content(<v>px)`).
+    FitContentPx(f32),
+    /// Bounded content sizing with percentage ceiling (`fit-content(<v>%)`).
+    FitContentPercent(f32),
+    /// Two-operand minimum (`min(a, b)`), e.g. `min(240px, 100%)`.
+    Min(Length, Length),
+    /// Two-operand maximum (`max(a, b)`), e.g. `max(240px, 25%)`.
+    Max(Length, Length),
     /// Bounded track size range (`minmax(min, max)`).
     MinMax(GridTrackUnit, GridTrackUnit),
 }
 
 impl GridSingleTrack {
-    /// Constructs a fixed-pixel single track (clamping non-finite/negative values to `0.0`).
-    #[inline]
-    pub fn px(v: f32) -> Self {
-        Self::Px(sanitize(v).max(0.0))
-    }
-
-    /// Constructs a percentage single track (clamping non-finite/negative values to `0.0`).
-    #[inline]
-    pub fn percent(v: f32) -> Self {
-        Self::Percent(sanitize(v).max(0.0))
-    }
-
-    /// Constructs a flexible fraction (`fr`) single track.
-    #[inline]
-    pub fn fr(v: f32) -> Self {
-        Self::Fr(sanitize(v).max(0.0))
-    }
-
-    /// Constructs an `auto` single track.
-    #[inline]
-    pub const fn auto() -> Self {
-        Self::Auto
-    }
-
-    /// Constructs a `minmax(min, max)` single track.
-    #[inline]
-    pub const fn minmax(min: GridTrackUnit, max: GridTrackUnit) -> Self {
-        Self::MinMax(min, max)
-    }
-
-    /// Constructs a blowout-safe `minmax(0, <fr>fr)` single track.
-    #[inline]
-    pub fn minmax_zero_fr(fr: f32) -> Self {
+    /// Fixed-pixel single track (clamps non-finite/negative values to `0.0`).
+    #[inline] pub fn px(v: f32) -> Self { Self::Px(sanitize(v).max(0.0)) }
+    /// Percentage single track (clamps non-finite/negative values to `0.0`).
+    #[inline] pub fn percent(v: f32) -> Self { Self::Percent(sanitize(v).max(0.0)) }
+    /// Flexible fraction (`fr`) single track.
+    #[inline] pub fn fr(v: f32) -> Self { Self::Fr(sanitize(v).max(0.0)) }
+    /// Automatic (`auto`) single track.
+    #[inline] pub const fn auto() -> Self { Self::Auto }
+    /// `min-content` single track.
+    #[inline] pub const fn min_content() -> Self { Self::MinContent }
+    /// `max-content` single track.
+    #[inline] pub const fn max_content() -> Self { Self::MaxContent }
+    /// `fit-content(<v>px)` single track.
+    #[inline] pub fn fit_content_px(v: f32) -> Self { Self::FitContentPx(sanitize(v).max(0.0)) }
+    /// `fit-content(<v>%)` single track.
+    #[inline] pub fn fit_content_percent(v: f32) -> Self { Self::FitContentPercent(sanitize(v).max(0.0)) }
+    /// `min(a, b)` single track.
+    #[inline] pub const fn min(a: Length, b: Length) -> Self { Self::Min(a, b) }
+    /// `max(a, b)` single track.
+    #[inline] pub const fn max(a: Length, b: Length) -> Self { Self::Max(a, b) }
+    /// `minmax(min, max)` single track.
+    #[inline] pub const fn minmax(min: GridTrackUnit, max: GridTrackUnit) -> Self { Self::MinMax(min, max) }
+    /// Blowout-safe `minmax(0, <fr>fr)` single track.
+    #[inline] pub fn minmax_zero_fr(fr: f32) -> Self {
         Self::MinMax(GridTrackUnit::Px(0.0), GridTrackUnit::Fr(sanitize(fr).max(0.0)))
     }
-
 }
 
-/// Strictly typed CSS Grid template track component (`Copy`, zero per-track heap allocation).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Strictly typed CSS Grid template track component (supports dynamic `auto-fill`/`auto-fit` and
+/// multi-track repetition patterns).
+#[derive(Debug, Clone, PartialEq)]
 pub enum GridTrack {
     /// Automatic intrinsic track sizing (`auto`).
     Auto,
@@ -204,67 +226,96 @@ pub enum GridTrack {
     Percent(f32),
     /// Flexible fraction of remaining free space (`<v>fr`).
     Fr(f32),
+    /// Minimum intrinsic content contribution (`min-content`).
+    MinContent,
+    /// Maximum intrinsic content contribution (`max-content`).
+    MaxContent,
+    /// Bounded content sizing with fixed pixel ceiling (`fit-content(<v>px)`).
+    FitContentPx(f32),
+    /// Bounded content sizing with percentage ceiling (`fit-content(<v>%)`).
+    FitContentPercent(f32),
+    /// Two-operand minimum (`min(a, b)`), e.g. `min(240px, 100%)`.
+    Min(Length, Length),
+    /// Two-operand maximum (`max(a, b)`), e.g. `max(240px, 25%)`.
+    Max(Length, Length),
     /// Bounded track size range (`minmax(min, max)`).
     MinMax(GridTrackUnit, GridTrackUnit),
-    /// Repetition of a single track (`repeat(count, track)`).
-    Repeat(u16, GridSingleTrack),
+    /// Repetition of one or more tracks (`repeat(count | auto-fill | auto-fit, tracks...)`).
+    Repeat(RepeatCount, Arc<[GridSingleTrack]>),
+}
+
+impl From<GridSingleTrack> for GridTrack {
+    #[inline]
+    fn from(s: GridSingleTrack) -> Self {
+        match s {
+            GridSingleTrack::Auto => Self::Auto,
+            GridSingleTrack::Px(v) => Self::Px(v),
+            GridSingleTrack::Percent(v) => Self::Percent(v),
+            GridSingleTrack::Fr(v) => Self::Fr(v),
+            GridSingleTrack::MinContent => Self::MinContent,
+            GridSingleTrack::MaxContent => Self::MaxContent,
+            GridSingleTrack::FitContentPx(v) => Self::FitContentPx(v),
+            GridSingleTrack::FitContentPercent(v) => Self::FitContentPercent(v),
+            GridSingleTrack::Min(a, b) => Self::Min(a, b),
+            GridSingleTrack::Max(a, b) => Self::Max(a, b),
+            GridSingleTrack::MinMax(min, max) => Self::MinMax(min, max),
+        }
+    }
 }
 
 impl GridTrack {
-    /// Constructs an `auto` grid track.
-    #[inline]
-    pub const fn auto() -> Self {
-        Self::Auto
-    }
-
-    /// Constructs a fixed-pixel grid track.
-    #[inline]
-    pub fn px(v: f32) -> Self {
-        Self::Px(sanitize(v).max(0.0))
-    }
-
-    /// Constructs a percentage grid track.
-    #[inline]
-    pub fn percent(v: f32) -> Self {
-        Self::Percent(sanitize(v).max(0.0))
-    }
-
-    /// Constructs a flexible fraction (`fr`) grid track.
-    #[inline]
-    pub fn fr(v: f32) -> Self {
-        Self::Fr(sanitize(v).max(0.0))
-    }
-
-    /// Constructs a `minmax(min, max)` grid track.
-    #[inline]
-    pub const fn minmax(min: GridTrackUnit, max: GridTrackUnit) -> Self {
-        Self::MinMax(min, max)
-    }
-
-    /// Convenience for blowout-safe `minmax(0, <fr>fr)` tracks.
-    #[inline]
-    pub fn minmax_zero_fr(fr: f32) -> Self {
+    /// Automatic (`auto`) grid track.
+    #[inline] pub const fn auto() -> Self { Self::Auto }
+    /// Fixed-pixel grid track.
+    #[inline] pub fn px(v: f32) -> Self { Self::Px(sanitize(v).max(0.0)) }
+    /// Percentage grid track.
+    #[inline] pub fn percent(v: f32) -> Self { Self::Percent(sanitize(v).max(0.0)) }
+    /// Flexible fraction (`fr`) grid track.
+    #[inline] pub fn fr(v: f32) -> Self { Self::Fr(sanitize(v).max(0.0)) }
+    /// `min-content` grid track.
+    #[inline] pub const fn min_content() -> Self { Self::MinContent }
+    /// `max-content` grid track.
+    #[inline] pub const fn max_content() -> Self { Self::MaxContent }
+    /// `fit-content(<v>px)` grid track.
+    #[inline] pub fn fit_content_px(v: f32) -> Self { Self::FitContentPx(sanitize(v).max(0.0)) }
+    /// `fit-content(<v>%)` grid track.
+    #[inline] pub fn fit_content_percent(v: f32) -> Self { Self::FitContentPercent(sanitize(v).max(0.0)) }
+    /// `min(a, b)` grid track.
+    #[inline] pub const fn min(a: Length, b: Length) -> Self { Self::Min(a, b) }
+    /// `max(a, b)` grid track.
+    #[inline] pub const fn max(a: Length, b: Length) -> Self { Self::Max(a, b) }
+    /// `minmax(min, max)` grid track.
+    #[inline] pub const fn minmax(min: GridTrackUnit, max: GridTrackUnit) -> Self { Self::MinMax(min, max) }
+    /// Blowout-safe `minmax(0, <fr>fr)` track.
+    #[inline] pub fn minmax_zero_fr(fr: f32) -> Self {
         Self::MinMax(GridTrackUnit::Px(0.0), GridTrackUnit::Fr(sanitize(fr).max(0.0)))
     }
-
-    /// Constructs a `repeat(count.max(1), track)` grid track list component.
-    #[inline]
-    pub fn repeat(count: u16, track: GridSingleTrack) -> Self {
-        Self::Repeat(count.max(1), track)
+    /// Fixed `repeat(count.max(1), track)` grid track list component.
+    #[inline] pub fn repeat(count: u16, track: GridSingleTrack) -> Self {
+        Self::Repeat(RepeatCount::Fixed(count.max(1)), Arc::from([track]))
     }
-
+    /// Multi-track `repeat(count, tracks...)` grid track list component.
+    #[inline] pub fn repeat_many(count: RepeatCount, tracks: impl Into<Arc<[GridSingleTrack]>>) -> Self {
+        let count = match count {
+            RepeatCount::Fixed(n) => RepeatCount::Fixed(n.max(1)),
+            other => other,
+        };
+        Self::Repeat(count, tracks.into())
+    }
+    /// Dynamic `repeat(auto-fill, tracks...)` component.
+    #[inline] pub fn repeat_auto_fill(tracks: impl Into<Arc<[GridSingleTrack]>>) -> Self {
+        Self::Repeat(RepeatCount::AutoFill, tracks.into())
+    }
+    /// Dynamic `repeat(auto-fit, tracks...)` component.
+    #[inline] pub fn repeat_auto_fit(tracks: impl Into<Arc<[GridSingleTrack]>>) -> Self {
+        Self::Repeat(RepeatCount::AutoFit, tracks.into())
+    }
     /// Convenience for `repeat(count, <fr>fr)`.
-    #[inline]
-    pub fn repeat_fr(count: u16, fr: f32) -> Self {
-        Self::Repeat(count.max(1), GridSingleTrack::fr(fr))
-    }
-
+    #[inline] pub fn repeat_fr(count: u16, fr: f32) -> Self { Self::repeat(count, GridSingleTrack::fr(fr)) }
     /// Convenience for blowout-safe `repeat(count, minmax(0, 1fr))`.
-    #[inline]
-    pub fn repeat_minmax_zero_fr(count: u16) -> Self {
-        Self::Repeat(count.max(1), GridSingleTrack::minmax_zero_fr(1.0))
+    #[inline] pub fn repeat_minmax_zero_fr(count: u16) -> Self {
+        Self::repeat(count, GridSingleTrack::minmax_zero_fr(1.0))
     }
-
 }
 
 /// Strictly typed CSS Grid line endpoint (`auto`, signed 1-based line index, or `span N`).
@@ -353,13 +404,24 @@ impl GridItemPlacement {
     }
 }
 
-/// CSS Grid container track templates and independent axis gaps (allocated only on grid nodes).
+/// CSS Grid container track templates, auto-track sizing, flow mode, and independent axis gaps
+/// (allocated only on grid nodes).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GridLayout {
     /// Column track template list (`grid-template-columns`).
     pub template_columns: Vec<GridTrack>,
     /// Row track template list (`grid-template-rows`).
     pub template_rows: Vec<GridTrack>,
+    /// Whether `grid-template-columns` is set to `subgrid`.
+    pub template_columns_subgrid: bool,
+    /// Whether `grid-template-rows` is set to `subgrid`.
+    pub template_rows_subgrid: bool,
+    /// Implicit column track sizing (`grid-auto-columns`).
+    pub auto_columns: Vec<GridSingleTrack>,
+    /// Implicit row track sizing (`grid-auto-rows`).
+    pub auto_rows: Vec<GridSingleTrack>,
+    /// Auto-placement flow direction and density (`grid-auto-flow`).
+    pub auto_flow: GridAutoFlow,
     /// Optional column gutter width in logical points (`column-gap`).
     pub column_gap: Option<f32>,
     /// Optional row gutter height in logical points (`row-gap`).
@@ -367,11 +429,16 @@ pub struct GridLayout {
 }
 
 impl GridLayout {
-    /// Returns `true` when no column/row templates or explicit gaps are set.
+    /// Returns `true` when no column/row templates, auto tracks, flow override, or explicit gaps are set.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.template_columns.is_empty()
             && self.template_rows.is_empty()
+            && !self.template_columns_subgrid
+            && !self.template_rows_subgrid
+            && self.auto_columns.is_empty()
+            && self.auto_rows.is_empty()
+            && self.auto_flow == GridAutoFlow::Row
             && self.column_gap.is_none()
             && self.row_gap.is_none()
     }
@@ -441,8 +508,21 @@ fn resolve_sticky_inset(dim: Dimension, viewport_extent: f32, vw: f32, vh: f32) 
         Dimension::Auto => None,
         Dimension::Points(v) if v.is_finite() => Some(v),
         Dimension::Percent(p) if p.is_finite() => Some(viewport_extent * (p / 100.0)),
-        Dimension::Cqw(p) | Dimension::Cqi(p) if p.is_finite() => Some(vw * (p / 100.0)),
-        Dimension::Cqh(p) | Dimension::Cqb(p) if p.is_finite() => Some(vh * (p / 100.0)),
+        Dimension::Cqw(p) | Dimension::Cqi(p) | Dimension::Vw(p) if p.is_finite() => {
+            Some(vw * (p / 100.0))
+        }
+        Dimension::Cqh(p)
+        | Dimension::Cqb(p)
+        | Dimension::Vh(p)
+        | Dimension::Dvh(p)
+        | Dimension::Svh(p)
+        | Dimension::Lvh(p)
+            if p.is_finite() =>
+        {
+            Some(vh * (p / 100.0))
+        }
+        Dimension::Vmin(p) if p.is_finite() => Some(vw.min(vh) * (p / 100.0)),
+        Dimension::Vmax(p) if p.is_finite() => Some(vw.max(vh) * (p / 100.0)),
         _ => None,
     }
 }

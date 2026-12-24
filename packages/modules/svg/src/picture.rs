@@ -273,6 +273,12 @@ impl SvgPicture {
         self.has_defs
     }
 
+    /// Borrowed view if this picture is backed by pre-validated flat words.
+    #[inline]
+    pub fn as_view(&self) -> Option<SvgPictureView<'_>> {
+        self.as_words().map(SvgPictureView::from_validated_slice)
+    }
+
     /// Canonical flat words if this picture is backed by pre-validated flat words (`svg_picture!`
     /// or [`Self::from_words`]).
     #[inline]

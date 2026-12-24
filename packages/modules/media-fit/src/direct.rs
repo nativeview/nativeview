@@ -10,43 +10,27 @@ use crate::spec::{
 
 #[inline]
 const fn from_wire_fit(fit: WireImageFit) -> crate::ImageFit {
-    match fit {
-        WireImageFit::Cover => crate::ImageFit::Cover,
-        WireImageFit::Contain => crate::ImageFit::Contain,
-        WireImageFit::Fill => crate::ImageFit::Fill,
-        WireImageFit::None => crate::ImageFit::None,
-        WireImageFit::ScaleDown => crate::ImageFit::ScaleDown,
-    }
+    crate::ImageFit::from_word(fit as u32)
 }
 
 #[inline]
 const fn to_wire_fit(fit: crate::ImageFit) -> WireImageFit {
-    match fit {
-        crate::ImageFit::Cover => WireImageFit::Cover,
-        crate::ImageFit::Contain => WireImageFit::Contain,
-        crate::ImageFit::Fill => WireImageFit::Fill,
-        crate::ImageFit::None => WireImageFit::None,
-        crate::ImageFit::ScaleDown => WireImageFit::ScaleDown,
+    match WireImageFit::try_from_u32(fit.to_word()) {
+        Some(v) => v,
+        None => WireImageFit::Cover,
     }
 }
 
 #[inline]
 const fn from_wire_sampling(sampling: WireImageSampling) -> crate::ImageSampling {
-    match sampling {
-        WireImageSampling::Auto => crate::ImageSampling::Auto,
-        WireImageSampling::Nearest => crate::ImageSampling::Nearest,
-        WireImageSampling::Linear => crate::ImageSampling::Linear,
-        WireImageSampling::High => crate::ImageSampling::High,
-    }
+    crate::ImageSampling::from_word(sampling as u32)
 }
 
 #[inline]
 const fn to_wire_sampling(sampling: crate::ImageSampling) -> WireImageSampling {
-    match sampling {
-        crate::ImageSampling::Auto => WireImageSampling::Auto,
-        crate::ImageSampling::Nearest => WireImageSampling::Nearest,
-        crate::ImageSampling::Linear => WireImageSampling::Linear,
-        crate::ImageSampling::High => WireImageSampling::High,
+    match WireImageSampling::try_from_u32(sampling.to_word()) {
+        Some(v) => v,
+        None => WireImageSampling::Auto,
     }
 }
 

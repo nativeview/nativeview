@@ -19,6 +19,8 @@ nativeview-backend-skia = { workspace = true }
 nativeview-context-menu = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-svg-skia = { workspace = true }
 nativeview-tables = { workspace = true }
 skia-safe = { workspace = true }
 

@@ -149,7 +149,7 @@ fn resolve_inherited_typography<'a>(store: &'a NodeStore, node: NodeId) -> Inher
                 out.color = Some(t.color());
             }
             if out.font_family.is_none() && t.is_font_family_explicit() {
-                let fam = t.font_family().trim();
+                let fam = store.text_res(t.font_family()).trim();
                 if is_safe_font_family(fam) {
                     out.font_family = Some(fam);
                 }

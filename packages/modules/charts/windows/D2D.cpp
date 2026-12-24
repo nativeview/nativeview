@@ -1,6 +1,7 @@
 // `nv.chart` Windows `PaintComponent` plugin: portable snapshot preparation + Direct2D/DirectWrite
 // chart painting through `nv::charts::draw_chart` under `#if defined(_WIN32)`.
 #include <nv/charts/layout.hpp>
+#include <nv/charts/windows/chart.hpp>
 #include <nv/charts/windows/paint_component.hpp>
 
 #include <algorithm>
@@ -307,5 +308,96 @@ class WinChartsPaintComponent final : public nv::win::WinPaintComponent {
 std::unique_ptr<nv::win::WinPaintComponent> make_charts_paint_component() {
   return std::make_unique<WinChartsPaintComponent>();
 }
+
+struct NvChartRenderer::Impl {
+  charts::ChartViewState state;
+#if defined(_WIN32)
+  IDWriteFactory* dwrite = nullptr;
+  DWriteFormatCache formats;
+  ID2D1Factory* cached_factory = nullptr;
+  ID2D1StrokeStyle* solid_stroke = nullptr;
+  ID2D1StrokeStyle* dashed_stroke = nullptr;
+
+  void release_strokes() noexcept {
+    if (dashed_stroke != nullptr) {
+      dashed_stroke->Release();
+      dashed_stroke = nullptr;
+    }
+    if (solid_stroke != nullptr) {
+      solid_stroke->Release();
+      solid_stroke = nullptr;
+    }
+  }
+
+  void prune() noexcept {
+    formats.clear();
+    release_strokes();
+    cached_factory = nullptr;
+    if (dwrite != nullptr) {
+      dwrite->Release();
+      dwrite = nullptr;
+    }
+  }
+
+  ~Impl() { prune(); }
+#endif
+};
+
+NvChartRenderer::NvChartRenderer() : impl_(std::make_unique<Impl>()) {}
+NvChartRenderer::~NvChartRenderer() = default;
+
+bool NvChartRenderer::set_spec_bytes(std::span<const uint8_t> spec_bytes) {
+  return impl_->state.set_spec_bytes(spec_bytes);
+}
+
+void NvChartRenderer::set_palette(const charts::ChartPalette& palette) noexcept {
+  impl_->state.set_palette(palette);
+}
+
+bool NvChartRenderer::set_palette_bytes(std::span<const uint8_t> palette_bytes) {
+  return impl_->state.set_palette_bytes(palette_bytes);
+}
+
+void NvChartRenderer::set_selected(std::optional<charts::ChartSelection> selected) noexcept {
+  impl_->state.set_selected(selected);
+}
+
+void NvChartRenderer::clear() noexcept { impl_->state.clear(); }
+
+void NvChartRenderer::prune_resources() noexcept {
+#if defined(_WIN32)
+  impl_->prune();
+#endif
+}
+
+bool NvChartRenderer::has_spec() const noexcept { return impl_->state.has_spec(); }
+
+const charts::ChartPalette& NvChartRenderer::palette() const noexcept { return impl_->state.palette(); }
+
+std::optional<charts::ChartSelection> NvChartRenderer::selected() const noexcept { return impl_->state.selected(); }
+
+std::optional<charts::ChartSelection> NvChartRenderer::hit_test(float width, float height, float x, float y) const {
+  return impl_->state.hit_test(width, height, x, y);
+}
+
+#if defined(_WIN32)
+bool NvChartRenderer::render(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
+                             const D2D1_RECT_F& bounds) noexcept {
+  const charts::ChartSpecModelView* spec = impl_->state.spec();
+  if (spec == nullptr) return false;
+  if (impl_->dwrite == nullptr) {
+    (void)::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                reinterpret_cast<IUnknown**>(&impl_->dwrite));
+  }
+  if (factory != impl_->cached_factory) {
+    impl_->release_strokes();
+    impl_->cached_factory = factory;
+    create_stroke_styles(impl_->cached_factory, &impl_->solid_stroke, &impl_->dashed_stroke);
+  }
+  return paint_chart_d2d_impl(rt, brush, factory, impl_->dwrite, impl_->solid_stroke, impl_->dashed_stroke,
+                              impl_->formats, bounds, *spec, impl_->state.palette(), &impl_->state.layout_cache(),
+                              impl_->state.spec_generation(), impl_->state.selected());
+}
+#endif
 
 }  // namespace nv::charts_windows

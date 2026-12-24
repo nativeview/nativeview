@@ -6,7 +6,7 @@
 //! slabs, indexes cache tags in a flat doubly-linked edge pool for O(k) invalidation and O(1)
 //! wildcard `*` invalidation, separates server-committed truth from ordered optimistic patch
 //! layers, and serializes settled or streaming-pending entries into compact binary `NV0Q` v2
-//! snapshots without `serde_json`.
+//! snapshots.
 //!
 //! Most fullstack applications access this crate through the
 //! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `query`, `ssr`, or
@@ -153,3 +153,10 @@ pub use types::{
     Clock, FetchTicket, ManualClock, MutationId, QueryClientConfig, QueryHandle, QueryMode,
     QueryOptions, QuerySnapshot, Shared,
 };
+
+#[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct IndexMdx;
+}

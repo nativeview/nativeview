@@ -127,9 +127,12 @@ pub use module::{RuntimeModule, INITIAL_PROPS_PROP, SURFACE_KEY_PROP};
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub use pair::replica::PairReplicaClient;
 pub use retained::{
-    classify_unconsumed_key, dispatch_with_close_request, CoreHostServices, RetainedFrameClock,
+    classify_unconsumed_key, dispatch_with_close_request, new_direct_surface_binding,
+    with_mount_prop_entries, CoreHostServices, HostBindingState, RetainedFrameClock,
     RetainedKeyDirective, RetainedSession, SlotHostBinding,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use retained::ManagedHotApp;
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub use retained::{resolve_dylib_path, HotReloadClient, PendingReloadAckTracker};
 pub use nativeview_layout::{FocusTraversalOutcome, FocusTraverseFlags};

@@ -16,6 +16,8 @@ The live sandbox below mounts an isolated `OrderCardApp` on the left and embeds 
 
 ## Enabling DevTools
 
+<LangOnly lang="rust">
+
 Enable the `devtools` feature in dev builds on the crates you want to inspect:
 
 ```toml title="Cargo.toml (opt-in feature, excluded from release builds)"
@@ -27,6 +29,16 @@ devtools = [
     "nativeview-http/devtools",
 ]
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Inspecting Embedded Surfaces Across Every Host">
+`cargo nv dev`, the docked and detached inspector UI, `cargo nv debug`, and `cargo nv mcp` work across every native and web host (SwiftUI, AppKit, UIKit, Android Views, Jetpack Compose, Flutter, GTK4, Qt 6, Windows, and Web) as long as the embedded Rust app library is built with `--features devtools`. See [CLI Reference](/reference/cli) for commands and [Language SDKs](/sdks) for host embedding setup.
+</Callout>
+
+</LangOnly>
 
 DevTools supports two host layouts using the same panel UI:
 
@@ -40,6 +52,8 @@ DevTools supports two host layouts using the same panel UI:
 - **A11y** — Semantic accessibility tree with WCAG checks (`MISSING_NAME`, `SMALL_TOUCH_TARGET`, contrast, and landmark checks).
 - **Timeline** — Live animation inspection (`MotionClock` and browser Web Animations API) with pause, time-scale control (`0.1x`–`2x`), and millisecond stepping.
 - **Warnings** — Layout anomaly detection (`ZERO_SIZE`, `OVERFLOW_CLIP`, `OFFSCREEN`).
+
+<LangOnly lang="rust">
 
 ## Writing a Runtime DevTools Plugin
 
@@ -114,6 +128,8 @@ session.register_devtools_plugin(Box::new(plugin));
 ```
 
 Plugins write standard NativeView views (mixing `devtools::kit::*` helpers with any custom `Node`, `Text`, or `TypedStyle` subtree). The host streams the plugin's UI over `NV02` into a `PluginSurfaceView` and routes presses, pointer events, keys, and scroll events back automatically.
+
+</LangOnly>
 
 ## Built-In Module Plugins
 

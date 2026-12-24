@@ -8,8 +8,9 @@ use std::rc::Rc;
 use nativeview_interop::traits::{use_trait, ContainerSize};
 use nativeview_markdown::{
     toggle_task_checkbox, MarkdownCallbacks, MarkdownInput, MarkdownInputMode,
-    MarkdownMentionProvider, MarkdownRecipeTheme, MarkdownThemeProvider, MarkdownView,
+    MarkdownRecipeTheme, MarkdownThemeProvider, MarkdownView,
 };
+use nativeview_ui::text_editing::MentionProvider;
 use nativeview_reactive::{untrack, LocalSignal};
 use nativeview_style::{tw, StyleSpec, TypedStyle};
 use nativeview_ui::{
@@ -73,7 +74,7 @@ fn soft_theme() -> MarkdownRecipeTheme {
         .extend_input(|_, s| merge(&mut s.root, tw!("rounded-2xl")))
 }
 
-fn team_mentions() -> MarkdownMentionProvider {
+fn team_mentions() -> MentionProvider {
     Rc::new(|query: &str| {
         let query = query.to_lowercase();
         TEAM.iter()

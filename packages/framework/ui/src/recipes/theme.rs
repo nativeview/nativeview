@@ -1,6 +1,6 @@
 //! Lazy, zero-allocation [`RecipeTheme`] registry.
 //!
-//! Default, platform-look, and style-preset themes store only a 1-byte [`RecipeBase`] tag and
+//! Default, platform-look, and skin themes store only a compact `(skin, terminal)` pair and
 //! `overrides: None`, so constructing or cloning a theme performs zero heap allocations and never
 //! references any widget's `*Recipe` type. Each widget resolves its own base recipe (plus any
 //! look/preset tuning) lazily inside its `resolve_<widget>` or `extend_<widget>` method, letting
@@ -40,26 +40,15 @@ use super::overlays::{
     BottomSheetRecipe, BottomSheetRecipeProps, BottomSheetRecipeSlots, ComboboxRecipeProps,
     ComboboxRecipeSlots, ContextMenuRecipeProps, ContextMenuRecipeSlots, DropdownMenuRecipeProps,
     DropdownMenuRecipeSlots, HoverCardRecipe, HoverCardRecipeProps, HoverCardRecipeSlots,
-    PopoverRecipeProps, PopoverRecipeSlots, SelectRecipeProps, SelectRecipeSlots, SheetRecipe,
-    SheetRecipeProps, SheetRecipeSlots, ToastRecipe, ToastRecipeProps, ToastRecipeSlots,
-    TooltipRecipe, TooltipRecipeProps, TooltipRecipeSlots,
+    PopoverRecipeProps, PopoverRecipeSlots, SelectRecipeProps, SelectRecipeSlots, SheetDockRecipe,
+    SheetDockRecipeProps, SheetDockRecipeSlots, SheetRecipe, SheetRecipeProps, SheetRecipeSlots,
+    ToastRecipe, ToastRecipeProps, ToastRecipeSlots, TooltipRecipe, TooltipRecipeProps,
+    TooltipRecipeSlots,
 };
-use crate::theme::style_presets::StylePreset;
-use crate::theme::PlatformLook;
+use crate::theme::{PlatformLook, Skin};
 
 /// Shared resolver function type for one component's multi-part slot recipe.
 pub type RecipeResolver<P, S> = Arc<dyn Fn(&P) -> S + Send + Sync>;
-
-/// Lightweight base descriptor identifying built-in look/preset recipe adjustments.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum RecipeBase {
-    #[default]
-    Default,
-    Terminal,
-    Shadcn,
-    Editorial,
-    Soft,
-}
 
 #[inline]
 fn opt_resolver_eq<P, S>(
@@ -142,13 +131,14 @@ macro_rules! define_recipe_theme_slots {
                     mut self,
                     f: impl Fn(&$props, &mut $slots) + Send + Sync + 'static,
                 ) -> Self {
-                    let base = self.base;
+                    let skin = self.skin;
+                    let terminal = self.terminal;
                     let ov = self.overrides_mut();
                     let prev = ov.$field.take();
                     ov.$field = Some(Arc::new(move |props| {
                         let mut slots = match prev {
                             Some(ref p) => p(props),
-                            None => ($base_fn)(base, props),
+                            None => ($base_fn)(skin, terminal, props),
                         };
                         f(props, &mut slots);
                         slots
@@ -165,7 +155,7 @@ macro_rules! define_recipe_theme_slots {
                     {
                         return f(props);
                     }
-                    ($base_fn)(self.base, props)
+                    ($base_fn)(self.skin, self.terminal, props)
                 }
             )*
         }
@@ -174,19 +164,20 @@ macro_rules! define_recipe_theme_slots {
 
 /// Swappable registry of core component slot recipes provided via [`super::RecipeThemeProvider`].
 ///
-/// Default, platform-look, and preset themes perform zero heap allocations and O(1) clones; widget
+/// Default, platform-look, and skin themes perform zero heap allocations and O(1) clones; widget
 /// recipes resolve lazily on first use so unused controls dead-code-eliminate cleanly. Apps can
 /// swap any single control's recipe via `.with_*_recipe(...)`, layer adjustments with
-/// `.extend_*(...)`, or select an entire preset language with [`Self::for_preset`].
+/// `.extend_*(...)`, or select an aesthetic skin with [`Self::for_skin`].
 #[derive(Clone, Default)]
 pub struct RecipeTheme {
-    base: RecipeBase,
+    skin: Skin,
+    terminal: bool,
     overrides: Option<Arc<RecipeOverrides>>,
 }
 
 impl PartialEq for RecipeTheme {
     fn eq(&self, other: &Self) -> bool {
-        if self.base != other.base {
+        if self.skin != other.skin || self.terminal != other.terminal {
             return false;
         }
         match (&self.overrides, &other.overrides) {
@@ -202,7 +193,8 @@ impl Eq for RecipeTheme {}
 impl fmt::Debug for RecipeTheme {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RecipeTheme")
-            .field("base", &self.base)
+            .field("skin", &self.skin)
+            .field("terminal", &self.terminal)
             .field("has_overrides", &self.overrides.is_some())
             .finish_non_exhaustive()
     }
@@ -213,7 +205,8 @@ impl RecipeTheme {
     #[inline]
     pub const fn new() -> Self {
         Self {
-            base: RecipeBase::Default,
+            skin: Skin::Precision,
+            terminal: false,
             overrides: None,
         }
     }
@@ -225,33 +218,32 @@ impl RecipeTheme {
     /// Zero heap allocations and O(1) clone.
     #[inline]
     pub const fn for_platform_look(look: PlatformLook) -> Self {
-        let base = match look {
-            PlatformLook::Terminal => RecipeBase::Terminal,
-            PlatformLook::Auto
-            | PlatformLook::Apple
-            | PlatformLook::Material
-            | PlatformLook::Fluent
-            | PlatformLook::Adwaita => RecipeBase::Default,
-        };
         Self {
-            base,
+            skin: Skin::Precision,
+            terminal: matches!(look, PlatformLook::Terminal),
             overrides: None,
         }
     }
 
-    /// Returns a curated [`RecipeTheme`] tuned for `preset` (e.g. pill controls for
-    /// [`StylePreset::Soft`], crisp editorial radii for [`StylePreset::Editorial`]).
+    /// Returns a curated [`RecipeTheme`] tuned for `skin` (e.g. pill controls for
+    /// [`Skin::Soft`], crisp editorial radii for [`Skin::Editorial`]).
     /// Zero heap allocations and O(1) clone.
     #[inline]
-    pub const fn for_preset(preset: StylePreset) -> Self {
-        let base = match preset {
-            StylePreset::Precision | StylePreset::HighContrast => RecipeBase::Default,
-            StylePreset::Shadcn => RecipeBase::Shadcn,
-            StylePreset::Editorial => RecipeBase::Editorial,
-            StylePreset::Soft => RecipeBase::Soft,
-        };
+    pub const fn for_skin(skin: Skin) -> Self {
         Self {
-            base,
+            skin,
+            terminal: false,
+            overrides: None,
+        }
+    }
+
+    /// Returns a [`RecipeTheme`] combining `skin` with `look` (enabling cell-aligned terminal
+    /// recipes when `look` is [`PlatformLook::Terminal`]). Zero heap allocations and O(1) clone.
+    #[inline]
+    pub const fn for_skin_and_look(skin: Skin, look: PlatformLook) -> Self {
+        Self {
+            skin,
+            terminal: matches!(look, PlatformLook::Terminal),
             overrides: None,
         }
     }
@@ -306,7 +298,7 @@ define_recipe_theme_slots! {
         with_dialog_recipe,
         extend_dialog,
         resolve_dialog,
-        |_, props: &DialogRecipeProps| DialogRecipe.resolve_slots(props),
+        |_, _, props: &DialogRecipeProps| DialogRecipe.resolve_slots(props),
         DialogRecipeProps,
         DialogRecipeSlots,
         "`Dialog`"
@@ -315,7 +307,7 @@ define_recipe_theme_slots! {
         with_tabs_recipe,
         extend_tabs,
         resolve_tabs,
-        |_, props: &TabsRecipeProps| TabsRecipe.resolve_slots(props),
+        |_, _, props: &TabsRecipeProps| TabsRecipe.resolve_slots(props),
         TabsRecipeProps,
         TabsRecipeSlots,
         "`TabsRoot`"
@@ -324,7 +316,7 @@ define_recipe_theme_slots! {
         with_switch_recipe,
         extend_switch,
         resolve_switch,
-        |_, props: &SwitchRecipeProps| SwitchRecipe.resolve_slots(props),
+        |_, _, props: &SwitchRecipeProps| SwitchRecipe.resolve_slots(props),
         SwitchRecipeProps,
         SwitchRecipeSlots,
         "`Switch`"
@@ -333,7 +325,7 @@ define_recipe_theme_slots! {
         with_checkbox_recipe,
         extend_checkbox,
         resolve_checkbox,
-        |_, props: &CheckboxRecipeProps| CheckboxRecipe.resolve_slots(props),
+        |_, _, props: &CheckboxRecipeProps| CheckboxRecipe.resolve_slots(props),
         CheckboxRecipeProps,
         CheckboxRecipeSlots,
         "`Checkbox`"
@@ -342,7 +334,7 @@ define_recipe_theme_slots! {
         with_slider_recipe,
         extend_slider,
         resolve_slider,
-        |_, props: &SliderRecipeProps| SliderRecipe.resolve_slots(props),
+        |_, _, props: &SliderRecipeProps| SliderRecipe.resolve_slots(props),
         SliderRecipeProps,
         SliderRecipeSlots,
         "[`crate::Slider`]"
@@ -351,7 +343,7 @@ define_recipe_theme_slots! {
         with_radio_group_recipe,
         extend_radio_group,
         resolve_radio_group,
-        |_, props: &RadioGroupRecipeProps| RadioGroupRecipe.resolve_slots(props),
+        |_, _, props: &RadioGroupRecipeProps| RadioGroupRecipe.resolve_slots(props),
         RadioGroupRecipeProps,
         RadioGroupRecipeSlots,
         "`RadioGroup`"
@@ -360,7 +352,7 @@ define_recipe_theme_slots! {
         with_progress_recipe,
         extend_progress,
         resolve_progress,
-        |_, props: &ProgressRecipeProps| ProgressRecipe.resolve_slots(props),
+        |_, _, props: &ProgressRecipeProps| ProgressRecipe.resolve_slots(props),
         ProgressRecipeProps,
         ProgressRecipeSlots,
         "`Progress`"
@@ -369,7 +361,7 @@ define_recipe_theme_slots! {
         with_gauge_recipe,
         extend_gauge,
         resolve_gauge,
-        |_, props: &GaugeRecipeProps| GaugeRecipe.resolve_slots(props),
+        |_, _, props: &GaugeRecipeProps| GaugeRecipe.resolve_slots(props),
         GaugeRecipeProps,
         GaugeRecipeSlots,
         "`Gauge`"
@@ -378,7 +370,7 @@ define_recipe_theme_slots! {
         with_accordion_recipe,
         extend_accordion,
         resolve_accordion,
-        |_, props: &AccordionRecipeProps| AccordionRecipe.resolve_slots(props),
+        |_, _, props: &AccordionRecipeProps| AccordionRecipe.resolve_slots(props),
         AccordionRecipeProps,
         AccordionRecipeSlots,
         "`Accordion`"
@@ -387,7 +379,7 @@ define_recipe_theme_slots! {
         with_collapsible_recipe,
         extend_collapsible,
         resolve_collapsible,
-        |_, props: &CollapsibleRecipeProps| CollapsibleRecipe.resolve_slots(props),
+        |_, _, props: &CollapsibleRecipeProps| CollapsibleRecipe.resolve_slots(props),
         CollapsibleRecipeProps,
         CollapsibleRecipeSlots,
         "[`crate::Collapsible`]"
@@ -396,7 +388,7 @@ define_recipe_theme_slots! {
         with_table_recipe,
         extend_table,
         resolve_table,
-        |_, props: &TableRecipeProps| TableRecipe.resolve_slots(props),
+        |_, _, props: &TableRecipeProps| TableRecipe.resolve_slots(props),
         TableRecipeProps,
         TableRecipeSlots,
         "[`crate::Table`]"
@@ -405,7 +397,7 @@ define_recipe_theme_slots! {
         with_date_picker_recipe,
         extend_date_picker,
         resolve_date_picker,
-        |_, props: &DatePickerRecipeProps| DatePickerRecipe.resolve_slots(props),
+        |_, _, props: &DatePickerRecipeProps| DatePickerRecipe.resolve_slots(props),
         DatePickerRecipeProps,
         DatePickerRecipeSlots,
         "`DatePicker`"
@@ -414,7 +406,7 @@ define_recipe_theme_slots! {
         with_separator_recipe,
         extend_separator,
         resolve_separator,
-        |_, props: &SeparatorRecipeProps| SeparatorRecipe.resolve_slots(props),
+        |_, _, props: &SeparatorRecipeProps| SeparatorRecipe.resolve_slots(props),
         SeparatorRecipeProps,
         SeparatorRecipeSlots,
         "[`crate::Separator`]"
@@ -423,7 +415,7 @@ define_recipe_theme_slots! {
         with_navbar_recipe,
         extend_navbar,
         resolve_navbar,
-        |_, props: &NavbarRecipeProps| NavbarRecipe.resolve_slots(props),
+        |_, _, props: &NavbarRecipeProps| NavbarRecipe.resolve_slots(props),
         NavbarRecipeProps,
         NavbarRecipeSlots,
         "[`crate::Navbar`]"
@@ -432,7 +424,7 @@ define_recipe_theme_slots! {
         with_toolbar_recipe,
         extend_toolbar,
         resolve_toolbar,
-        |_, props: &ToolbarRecipeProps| ToolbarRecipe.resolve_slots(props),
+        |_, _, props: &ToolbarRecipeProps| ToolbarRecipe.resolve_slots(props),
         ToolbarRecipeProps,
         ToolbarRecipeSlots,
         "[`crate::Toolbar`]"
@@ -441,7 +433,7 @@ define_recipe_theme_slots! {
         with_app_shell_recipe,
         extend_app_shell,
         resolve_app_shell,
-        |_, props: &AppShellRecipeProps| AppShellRecipe.resolve_slots(props),
+        |_, _, props: &AppShellRecipeProps| AppShellRecipe.resolve_slots(props),
         AppShellRecipeProps,
         AppShellRecipeSlots,
         "[`crate::AppShell`]"
@@ -471,17 +463,27 @@ define_recipe_theme_slots! {
         with_sheet_recipe,
         extend_sheet,
         resolve_sheet,
-        |_, props: &SheetRecipeProps| SheetRecipe.resolve_slots(props),
+        |_, _, props: &SheetRecipeProps| SheetRecipe.resolve_slots(props),
         SheetRecipeProps,
         SheetRecipeSlots,
         "[`crate::Sheet`]"
+    ),
+    #[cfg(feature = "overlays")]
+    sheet_dock => (
+        with_sheet_dock_recipe,
+        extend_sheet_dock,
+        resolve_sheet_dock,
+        |_, _, props: &SheetDockRecipeProps| SheetDockRecipe.resolve_slots(props),
+        SheetDockRecipeProps,
+        SheetDockRecipeSlots,
+        "[`crate::SheetDock`]"
     ),
     #[cfg(feature = "overlays")]
     bottom_sheet => (
         with_bottom_sheet_recipe,
         extend_bottom_sheet,
         resolve_bottom_sheet,
-        |_, props: &BottomSheetRecipeProps| BottomSheetRecipe.resolve_slots(props),
+        |_, _, props: &BottomSheetRecipeProps| BottomSheetRecipe.resolve_slots(props),
         BottomSheetRecipeProps,
         BottomSheetRecipeSlots,
         "[`crate::BottomSheet`]"
@@ -521,7 +523,7 @@ define_recipe_theme_slots! {
         with_hover_card_recipe,
         extend_hover_card,
         resolve_hover_card,
-        |_, props: &HoverCardRecipeProps| HoverCardRecipe.resolve_slots(props),
+        |_, _, props: &HoverCardRecipeProps| HoverCardRecipe.resolve_slots(props),
         HoverCardRecipeProps,
         HoverCardRecipeSlots,
         "[`crate::HoverCard`]"
@@ -531,7 +533,7 @@ define_recipe_theme_slots! {
         with_tooltip_recipe,
         extend_tooltip,
         resolve_tooltip,
-        |_, props: &TooltipRecipeProps| TooltipRecipe.resolve_slots(props),
+        |_, _, props: &TooltipRecipeProps| TooltipRecipe.resolve_slots(props),
         TooltipRecipeProps,
         TooltipRecipeSlots,
         "[`crate::Tooltip`]"
@@ -541,7 +543,7 @@ define_recipe_theme_slots! {
         with_toast_recipe,
         extend_toast,
         resolve_toast,
-        |_, props: &ToastRecipeProps| ToastRecipe.resolve_slots(props),
+        |_, _, props: &ToastRecipeProps| ToastRecipe.resolve_slots(props),
         ToastRecipeProps,
         ToastRecipeSlots,
         "[`crate::ToastViewport`]"

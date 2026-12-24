@@ -121,7 +121,8 @@ pub struct WebDirectState {
     surface: SurfaceToken,
     active: AtomicBool,
     teardown_notified: AtomicBool,
-    ops: Vec<Box<dyn DirectOpsEntry>>,
+    ops: Mutex<Vec<Arc<Box<dyn DirectOpsEntry>>>>,
+    guards: Mutex<Vec<Box<dyn core::any::Any + Send + Sync>>>,
     queues: Mutex<WebDirectQueues>,
 }
 
@@ -142,7 +143,8 @@ impl WebDirectState {
             surface,
             active: AtomicBool::new(true),
             teardown_notified: AtomicBool::new(false),
-            ops,
+            ops: Mutex::new(ops.into_iter().map(Arc::new).collect()),
+            guards: Mutex::new(Vec::new()),
             queues: Mutex::new(WebDirectQueues {
                 completions: VecDeque::with_capacity(16),
                 events: VecDeque::with_capacity(16),
@@ -155,11 +157,69 @@ impl WebDirectState {
         state
     }
 
+    /// Resolves the live [`WebDirectState`] backing a bound [`NvDirectHostEnv`], if active.
+    pub fn from_env(env: NvDirectHostEnv) -> Option<Arc<Self>> {
+        let get_ops = env.get_host_ops?;
+        let expected: unsafe extern "C" fn(
+            *mut c_void,
+            InterfaceId,
+            u64,
+            usize,
+        ) -> *const c_void = web_direct_get_host_ops;
+        if !core::ptr::fn_addr_eq(get_ops, expected) {
+            return None;
+        }
+        let state = lookup_target(env.env_ctx as usize)?;
+        (state.active.load(Ordering::Acquire) && state.surface == env.surface).then_some(state)
+    }
+
+    /// Returns the canonical [`SurfaceToken`] bound to this state.
+    #[inline]
+    pub fn surface(&self) -> SurfaceToken {
+        self.surface
+    }
+
+    /// Lazily appends one or more Direct-FFI ops tables (for example, when a split chunk mounts).
+    pub fn register_ops(&self, extra: impl IntoIterator<Item = Box<dyn DirectOpsEntry>>) {
+        let items: Vec<Arc<Box<dyn DirectOpsEntry>>> = extra.into_iter().map(Arc::new).collect();
+        if items.is_empty() {
+            return;
+        }
+        if self.teardown_notified.load(Ordering::Acquire) {
+            for entry in items {
+                entry.notify_teardown(self.surface);
+            }
+            return;
+        }
+        lock_unpoisoned(&self.ops).extend(items);
+    }
+
+    /// Lazily appends a single Direct-FFI ops table.
+    #[inline]
+    pub fn register_op(&self, entry: Box<dyn DirectOpsEntry>) {
+        self.register_ops(core::iter::once(entry));
+    }
+
+    /// Retains an opaque subscription/resource guard dropped at the start of [`Self::teardown`]
+    /// (strictly before pending requests are cancelled or ops teardown callbacks run).
+    pub fn retain_guard(&self, guard: Box<dyn core::any::Any + Send + Sync>) {
+        if self.teardown_notified.load(Ordering::Acquire) {
+            drop(guard);
+            return;
+        }
+        lock_unpoisoned(&self.guards).push(guard);
+    }
+
     fn resolve_ops(&self, id: InterfaceId, hash: u64, expected_size: usize) -> *const c_void {
-        let Some(candidate) = self.ops.iter().find_map(|entry| entry.match_ptr(id, hash)) else {
+        let candidate = {
+            let ops = lock_unpoisoned(&self.ops);
+            ops.iter().find_map(|entry| entry.match_ptr(id, hash))
+        };
+        let Some(candidate) = candidate else {
             return get_direct_host_ops(core::ptr::null_mut(), id, hash, expected_size);
         };
-        // SAFETY: `candidate` points to an `OwnedHostOps` table owned by `self.ops`.
+        // SAFETY: `candidate` points to an `OwnedHostOps` table owned by `self.ops` (append-only
+        // for the lifetime of `self`).
         if unsafe { DirectOpsHeader::validate_prefix(candidate, id, hash, expected_size) } {
             candidate
         } else {
@@ -287,14 +347,18 @@ impl WebDirectState {
     /// Invokes every registered `surface_scoped = true` ops teardown callback at most once.
     pub fn notify_surface_teardown(&self) {
         if !self.teardown_notified.swap(true, Ordering::AcqRel) {
-            for entry in &self.ops {
+            let entries: Vec<Arc<Box<dyn DirectOpsEntry>>> = lock_unpoisoned(&self.ops).clone();
+            for entry in &entries {
                 entry.notify_teardown(self.surface);
             }
         }
     }
 
-    /// Clears ready wakes and sync dispatcher, cancels pending async calls, and notifies surface teardown.
+    /// Clears retained guards, ready wakes, and sync dispatcher, cancels pending async calls, and
+    /// notifies surface teardown.
     pub fn teardown(&self) {
+        let guards = core::mem::take(&mut *lock_unpoisoned(&self.guards));
+        drop(guards);
         {
             let mut guard = lock_unpoisoned(&self.queues);
             guard.on_ready = None;
@@ -414,6 +478,8 @@ impl WebDirectState {
 impl Drop for WebDirectState {
     fn drop(&mut self) {
         self.active.store(false, Ordering::Release);
+        let guards = core::mem::take(&mut *lock_unpoisoned(&self.guards));
+        drop(guards);
         {
             let mut guard = lock_unpoisoned(&self.queues);
             guard.on_ready = None;

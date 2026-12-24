@@ -50,6 +50,7 @@ impl FilterRule {
 
 impl TypedStyle {
     fn filter_slot(&mut self, target: FilterTarget) -> &mut Option<Arc<FilterList>> {
+        nativeview_tables::usage::FILTER.mark();
         let ex = self.extra_mut();
         match target {
             FilterTarget::Content => &mut ex.filter,
@@ -70,6 +71,7 @@ impl TypedStyle {
 
 impl PendingStylePatch {
     fn filter_slot(&mut self, target: FilterTarget) -> &mut Option<Box<FilterRule>> {
+        nativeview_tables::usage::FILTER.mark();
         match target {
             FilterTarget::Content => &mut self.filter,
             FilterTarget::Backdrop => &mut self.backdrop_filter,

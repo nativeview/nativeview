@@ -6,13 +6,15 @@ order: 3
 
 # Testing & Platform Setup
 
-Use `MemoryLinking` in unit and UI tests to exercise external URL launching, scheme restrictions, launch replay, and queue overflow without triggering OS dialogs or opening browser tabs.
+Use an in-memory provider or `MemoryLinking` in unit and UI tests to exercise external URL launching, scheme restrictions, launch replay, and queue overflow without triggering OS dialogs or opening browser tabs.
 
-## Headless Testing with `MemoryLinking`
+## Headless Testing
+
+<LangOnly lang="rust">
 
 `MemoryLinking::new()` accepts `https`, `http`, `mailto`, and `nv` by default. Customize the accepted schemes with `set_supported_url_schemes`, simulate incoming links with `enqueue_url` and `enqueue_launch_url`, and assert on `opened_urls()`.
 
-Because `LinkingService` and `DirectLinkingClient` wrap any `LinkingBackend`, you can test the exact same Direct-FFI path your production UI calls:
+Because `LinkingService` and `DirectLinkingClient` wrap any `LinkingBackend`, you can test the exact same host path your production UI calls:
 
 ```rust
 use std::sync::Arc;
@@ -72,6 +74,14 @@ queue.discard_surface(5);
 assert_eq!(queue.take(5).as_deref(), Some("myapp://shared"));
 assert_eq!(queue.take(5), None);
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript tests, register an in-memory `LinkingProvider` (or `WebLinkingHost` with `RecordingLinkingAdapter` in Dart) via `NvServiceRegistry` (or pass it directly to `LinkingClient`). Pre-seed incoming URLs in your provider's queue, assert that `canOpenUrl` / `can_open_url` and `openUrl` / `open_url` enforce your allowed schemes, and verify your route parser drains every entry from `takePendingUrl` / `take_pending_url` without launching external browsers.
+
+</LangOnly>
 
 ## Platform Caveats and Requirements
 

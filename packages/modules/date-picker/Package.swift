@@ -6,11 +6,9 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewDatePickerApple", targets: ["NativeViewDatePickerApple"]),
-        .library(name: "NativeViewDatePickerSwiftUI", targets: ["NativeViewDatePickerSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -21,15 +19,6 @@ let package = Package(
             ],
             path: "apple/Sources/NativeViewDatePickerApple"
         ),
-        .target(
-            name: "NativeViewDatePickerSwiftUI",
-            dependencies: [
-                "NativeViewDatePickerApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewHost", package: "host-swift"),
-            ],
-            path: "swiftui/Sources/NativeViewDatePickerSwiftUI"
-        ),
         .testTarget(
             name: "NativeViewDatePickerAppleTests",
             dependencies: [
@@ -38,18 +27,6 @@ let package = Package(
                 .product(name: "NativeViewHostTestSupport", package: "swift"),
             ],
             path: "apple/Tests/NativeViewDatePickerAppleTests"
-        ),
-        .testTarget(
-            name: "NativeViewDatePickerSwiftUITests",
-            dependencies: [
-                "NativeViewDatePickerSwiftUI",
-                "NativeViewDatePickerApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
-                .product(name: "NativeViewHost", package: "host-swift"),
-                .product(name: "CNvAbi", package: "host-swift"),
-            ],
-            path: "swiftui/Tests/NativeViewDatePickerSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

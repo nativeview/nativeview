@@ -33,7 +33,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         );
         if key_outcome.unclaimed(handled)
             && let Some(key) = events.iter().filter(|ev| ev.is_context_menu_key_down()).last()
-            && self
+        {
+            let synthesized = self
                 .replica
                 .backend()
                 .layout_tree()
@@ -42,13 +43,48 @@ impl<A: DesktopApp> DesktopSession<A> {
                     self.replica.store(),
                     &key,
                     &mut self.close_request_batch,
-                )
-        {
-            handled |= self
-                .app
-                .dispatch_events(self.close_request_batch.as_validated());
-            let _ = self.app.take_close_request();
-            let _ = self.app.take_key_outcome();
+                );
+            if synthesized {
+                handled |= self
+                    .app
+                    .dispatch_events(self.close_request_batch.as_validated());
+                let _ = self.app.take_close_request();
+                let _ = self.app.take_key_outcome();
+            } else if let Some(ov) = self.transient_overlay.as_mut() {
+                let store = self.replica.store();
+                let backend = self.replica.backend();
+                let target = backend
+                    .focused_node()
+                    .filter(|&n| store.is_connected(n))
+                    .unwrap_or_else(|| key.node());
+                let (ax, ay) = backend
+                    .visual_rect_of(store, target)
+                    .or_else(|| backend.layout_tree().layout_of(target))
+                    .map_or((self.viewport.width * 0.5, self.viewport.height * 0.5), |r| {
+                        (r.x + r.width * 0.5, r.y + r.height * 0.5)
+                    });
+                self.close_request_batch.clear();
+                if ov.try_open_at(
+                    store,
+                    target,
+                    ax,
+                    ay,
+                    self.viewport.width,
+                    self.viewport.height,
+                    self.surface_id,
+                    key.timestamp(),
+                    &mut self.close_request_batch,
+                    false,
+                ) {
+                    let _ = self
+                        .app
+                        .dispatch_events(self.close_request_batch.as_validated());
+                    let _ = self.app.take_close_request();
+                    let _ = self.app.take_key_outcome();
+                    self.pixel_buffer_dirty = true;
+                    handled = true;
+                }
+            }
         }
         self.apply_pointer_capture_requests();
         self.refresh_app_deadline();
@@ -100,6 +136,8 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// rects after a committed frame. Returns `true` when the app dirtied state and another
     /// bounded settle pass remains (`pass + 1 < MAX_INGEST_FEEDBACK_PASSES`).
     pub(crate) fn dispatch_post_commit_events(&mut self, pass: u8, frame_committed: bool) -> bool {
+        // Rendering can leave work for the next frame (`nativeview_view::FrameJob`).
+        self.refresh_app_deadline();
         let focus_transition = self.replica.backend_mut().take_focus_transition();
         if let Some((prev, next, _)) = focus_transition {
             if let Some(old_id) = prev {
@@ -131,7 +169,13 @@ impl<A: DesktopApp> DesktopSession<A> {
                 .layout_tree_mut()
                 .scene_mut()
                 .push_changed_layout_events(store, changes, self.surface_id, ts, &mut batch);
+            if let Some(ov) = self.transient_overlay.as_mut()
+                && ov.sync_after_commit(store, self.surface_id, ts, &mut batch)
+            {
+                self.pixel_buffer_dirty = true;
+            }
         }
+        self.pixel_buffer_dirty |= self.end_closed_overlay_scrub(&mut batch);
         let handled = !batch.is_empty() && self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
         pass + 1 < crate::session::MAX_INGEST_FEEDBACK_PASSES && handled

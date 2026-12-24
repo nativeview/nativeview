@@ -13,9 +13,15 @@ let package = Package(
             targets: ["NativeViewWidgetsChronoExperimentalApple"]
         ),
     ],
+    dependencies: [
+        .package(path: "../../../core/host-swift"),
+    ],
     targets: [
         .target(
             name: "CNvChronoInterceptor",
+            dependencies: [
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
             path: "apple/Sources/CNvChronoInterceptor",
             publicHeadersPath: "include",
             cSettings: [

@@ -12,13 +12,54 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_cargo::artifact::{ArtifactOwner, parse_cdylib_artifact};
-use nativeview_web_delivery::manifest::AssetManifest;
+use nativeview_web_delivery::manifest::{ASSET_MANIFEST_FILENAME, AssetManifest, JsFallbackAssets};
 use nativeview_web_pack::bindgen::{BindgenOptions, Bindings, bindgen_web};
+use nativeview_web_pack::html::emit_js_fallback_boot_module;
+use nativeview_web_pack::js_codegen::{JsCodegenBuildSpec, pack_js_fallback};
+use nativeview_web_pack::manifest_json::encode_asset_manifest;
 use nativeview_web_pack::{PackOptions, pack_web_bundle};
+
+/// Web hydration compilation engine for `nativeview-docs-site build --web-engine`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DocsWebEngine {
+    #[default]
+    Wasm,
+    Dual,
+    Js,
+}
+
+impl DocsWebEngine {
+    pub(crate) fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("wasm") {
+            Ok(Self::Wasm)
+        } else if trimmed.eq_ignore_ascii_case("dual") {
+            Ok(Self::Dual)
+        } else if trimmed.eq_ignore_ascii_case("js") {
+            Ok(Self::Js)
+        } else {
+            Err(format!(
+                "invalid --web-engine '{trimmed}' (expected one of: wasm, dual, js)"
+            ))
+        }
+    }
+}
 
 /// File stem of the docs-site cdylib and of everything `wasm-bindgen` writes for it
 /// (`<stem>.js`, `<stem>_bg.wasm`).
 pub(crate) const BUNDLE_STEM: &str = "nativeview_docs_site";
+
+/// Comma-separated Cargo feature list for the browser `wasm32` / `rustc-codegen-js` hydration
+/// bundle, matching the host SSR binary's `devtools` feature so `/examples/` and
+/// `/docs/guides/devtools/` always hydrate with identical tab counts and playground registrations.
+/// (`DevToolsSandboxDemo` itself lives in the lazy `pg_devtools` split chunk.)
+pub(crate) const fn docs_wasm_features_csv() -> &'static str {
+    if cfg!(feature = "devtools") {
+        "web,devtools"
+    } else {
+        "web"
+    }
+}
 
 static STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -34,7 +75,28 @@ pub(crate) fn build_wasm_hydration_bundle(
     repo_root: &Path,
     target_dir: &Path,
     out_dir: &Path,
+    web_engine: DocsWebEngine,
 ) -> Result<AssetManifest, String> {
+    if web_engine == DocsWebEngine::Js {
+        let fb = build_docs_js_fallback(repo_root, target_dir, out_dir)?;
+        let boot_rec = emit_js_fallback_boot_module(
+            out_dir,
+            "assets",
+            BUNDLE_STEM,
+            None,
+            &fb,
+            true,
+            true,
+        )
+        .map_err(|e| format!("failed to emit docs-site JS-only boot module: {e}"))?;
+        let manifest = AssetManifest {
+            js_fallback: Some(fb),
+            ..AssetManifest::new(boot_rec)
+        };
+        write_docs_manifest_and_clean(out_dir, &manifest)?;
+        return Ok(manifest);
+    }
+
     println!("==> Compiling nativeview-docs-site (wasm32-unknown-unknown, wasm-release)...");
     let out = Command::new("cargo")
         .current_dir(repo_root)
@@ -49,7 +111,7 @@ pub(crate) fn build_wasm_hydration_bundle(
             "cdylib",
             "--no-default-features",
             "--features",
-            "web",
+            docs_wasm_features_csv(),
             "--target",
             "wasm32-unknown-unknown",
             "--profile",
@@ -93,13 +155,92 @@ pub(crate) fn build_wasm_hydration_bundle(
         &stage_dir,
         &BindgenOptions { remove_producers_section: true, ..Default::default() },
     )?;
-    pack_docs_wasm(&bindings, out_dir)
+    let mut manifest = pack_docs_wasm(&bindings, out_dir)?;
+    if web_engine == DocsWebEngine::Dual {
+        let fb = build_docs_js_fallback(repo_root, target_dir, out_dir)?;
+        let wasm_entry_file = manifest
+            .entry
+            .path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&manifest.entry.path)
+            .to_owned();
+        let boot_rec = emit_js_fallback_boot_module(
+            out_dir,
+            "assets",
+            BUNDLE_STEM,
+            Some(&format!("./{wasm_entry_file}")),
+            &fb,
+            true,
+            true,
+        )
+        .map_err(|e| format!("failed to emit docs-site dual-boot module: {e}"))?;
+        let prev_entry = std::mem::replace(&mut manifest.entry, boot_rec);
+        manifest.chunks.insert(0, prev_entry);
+        manifest.js_fallback = Some(fb);
+        write_docs_manifest_and_clean(out_dir, &manifest)?;
+    }
+    Ok(manifest)
 }
 
-/// Stable cache-invalidation stamp string capturing the hashed JS/WASM paths and SRI digests.
+fn build_docs_js_fallback(
+    repo_root: &Path,
+    target_dir: &Path,
+    out_dir: &Path,
+) -> Result<JsFallbackAssets, String> {
+    println!("==> Compiling nativeview-docs-site zero-WASM JS fallback (rustc-codegen-js)...");
+    let spec = JsCodegenBuildSpec {
+        manifest_path: repo_root.join("Cargo.toml"),
+        package: Some("nativeview-docs-site".to_owned()),
+        lib: true,
+        crate_type_override: Some("cdylib".to_owned()),
+        locked: true,
+        lib_stem: BUNDLE_STEM.to_owned(),
+        profile: "wasm-release".to_owned(),
+        features: docs_wasm_features_csv()
+            .split(',')
+            .map(str::to_owned)
+            .collect(),
+        no_default_features: true,
+        extra_cargo_args: Vec::new(),
+        target_dir: target_dir.to_path_buf(),
+        out_dir: out_dir.to_path_buf(),
+        assets_subdir: "assets".to_owned(),
+        release: true,
+        precompress: true,
+        emit_sri: true,
+        cache_dir: Some(target_dir.join("nv-web-cache")),
+        split_prefix: Some(nativeview_view::SPLIT_SYMBOL_PREFIX.to_owned()),
+    };
+    pack_js_fallback(&spec).map_err(|e| format!("docs-site js-codegen fallback failed: {e}"))
+}
+
+fn write_docs_manifest_and_clean(out_dir: &Path, manifest: &AssetManifest) -> Result<(), String> {
+    let manifest_path = out_dir.join(ASSET_MANIFEST_FILENAME);
+    let json = encode_asset_manifest(manifest)
+        .map_err(|e| format!("failed to serialize {ASSET_MANIFEST_FILENAME}: {e}"))?;
+    fs::write(&manifest_path, json)
+        .map_err(|e| format!("failed to write {}: {e}", manifest_path.display()))?;
+    clean_stale_docs_wasm_assets(&out_dir.join("assets"), manifest)?;
+    for line in manifest.format_size_table(None).lines() {
+        println!("  {line}");
+    }
+    Ok(())
+}
+
+/// Stable cache-invalidation stamp string capturing the hashed JS/WASM + fallback paths and SRI digests.
 pub(crate) fn wasm_manifest_stamp(manifest: &AssetManifest) -> String {
-    format!(
-        "{}|{}|{}|{}",
+    let (shim_p, shim_i, app_p, app_i) = match &manifest.js_fallback {
+        Some(fb) => (
+            fb.shim.path.as_str(),
+            fb.shim.integrity.as_deref().unwrap_or(""),
+            fb.app.path.as_str(),
+            fb.app.integrity.as_deref().unwrap_or(""),
+        ),
+        None => ("", "", "", ""),
+    };
+    let mut out = format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}",
         manifest.entry.path,
         manifest.entry.integrity.as_deref().unwrap_or(""),
         manifest.wasm.as_ref().map_or("", |w| w.path.as_str()),
@@ -108,7 +249,34 @@ pub(crate) fn wasm_manifest_stamp(manifest: &AssetManifest) -> String {
             .as_ref()
             .and_then(|w| w.integrity.as_deref())
             .unwrap_or(""),
-    )
+        shim_p,
+        shim_i,
+        app_p,
+        app_i,
+    );
+    for chunk in &manifest.chunks {
+        out.push('|');
+        out.push_str(&chunk.path);
+    }
+    for (id, rec) in &manifest.wasm_chunks {
+        out.push('|');
+        out.push_str(id);
+        out.push('=');
+        out.push_str(&rec.path);
+    }
+    if let Some(fb) = &manifest.js_fallback {
+        if let Some(shared) = &fb.shared {
+            out.push_str("|shared=");
+            out.push_str(&shared.path);
+        }
+        for (id, rec) in &fb.chunks {
+            out.push_str("|js:");
+            out.push_str(id);
+            out.push('=');
+            out.push_str(&rec.path);
+        }
+    }
+    out
 }
 
 /// Packs the generated glue pair into `out_dir` using `nativeview-web-pack`, pruning any stale unhashed or previously hashed docs-site WASM/JS files and `snippets/`.
@@ -147,6 +315,22 @@ fn clean_stale_docs_wasm_assets(
             keep_names.insert(format!("{name}.gz"));
         }
     }
+    for rec in manifest.wasm_chunks.values() {
+        if let Some(name) = Path::new(&rec.path).file_name().and_then(|n| n.to_str()) {
+            keep_names.insert(name.to_owned());
+            keep_names.insert(format!("{name}.br"));
+            keep_names.insert(format!("{name}.gz"));
+        }
+    }
+    if let Some(fb) = &manifest.js_fallback {
+        for rec in fb.all_records() {
+            if let Some(name) = Path::new(&rec.path).file_name().and_then(|n| n.to_str()) {
+                keep_names.insert(name.to_owned());
+                keep_names.insert(format!("{name}.br"));
+                keep_names.insert(format!("{name}.gz"));
+            }
+        }
+    }
     for rec in manifest.assets.values() {
         if let Some(name) = Path::new(&rec.path).file_name().and_then(|n| n.to_str()) {
             keep_names.insert(name.to_owned());
@@ -173,7 +357,11 @@ fn clean_stale_docs_wasm_assets(
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if !name_str.starts_with(BUNDLE_STEM) || keep_names.contains(name_str) {
+        let owned_prefix = name_str.starts_with(BUNDLE_STEM)
+            || name_str.starts_with("shim.")
+            || name_str.starts_with("shared.")
+            || name_str.starts_with(nativeview_view::SPLIT_CHUNK_FILE_PREFIX);
+        if !owned_prefix || keep_names.contains(name_str) {
             continue;
         }
         let is_bundle_file = name_str.ends_with(".js")
@@ -309,6 +497,89 @@ export default async function init(p) {{
         assert!(assets.join(&active_dcb).is_file(), "active .dcb must be retained");
         assert!(!assets.join(&stale_dcb).exists(), "stale .dcb must be pruned");
 
+        // Also verify js_fallback shim + app + shared + chunks are retained and stamped while stale files are pruned.
+        let active_shim = "shim.aaaaaaaaaaaa.js";
+        let stale_shim = "shim.000000000000.js";
+        let active_fb = format!("{BUNDLE_STEM}.fallback.bbbbbbbbbbbb.js");
+        let active_shared = "shared.cccccccccccc.js";
+        let stale_shared = "shared.000000000000.js";
+        let active_chunk = "chunk_docs_landing.dddddddddddd.js";
+        let stale_chunk = "chunk_docs_landing.000000000000.js";
+        fs::write(assets.join(active_shim), b"shim").expect("write active shim");
+        fs::write(assets.join(stale_shim), b"stale").expect("write stale shim");
+        fs::write(assets.join(&active_fb), b"app").expect("write active fb");
+        fs::write(assets.join(active_shared), b"shared").expect("write active shared");
+        fs::write(assets.join(stale_shared), b"stale").expect("write stale shared");
+        fs::write(assets.join(active_chunk), b"chunk").expect("write active chunk");
+        fs::write(assets.join(stale_chunk), b"stale").expect("write stale chunk");
+        let mut js_chunks = std::collections::BTreeMap::new();
+        js_chunks.insert(
+            "docs_landing".to_owned(),
+            nativeview_web_delivery::manifest::AssetRecord {
+                path: format!("assets/{active_chunk}"),
+                hash: "dddddddddddd".to_owned(),
+                raw_bytes: 5,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: Some("sha384-chunk".to_owned()),
+            },
+        );
+        let mut dual = manifest;
+        dual.js_fallback = Some(JsFallbackAssets {
+            shim: nativeview_web_delivery::manifest::AssetRecord {
+                path: format!("assets/{active_shim}"),
+                hash: "aaaaaaaaaaaa".to_owned(),
+                raw_bytes: 4,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: Some("sha384-shim".to_owned()),
+            },
+            app: nativeview_web_delivery::manifest::AssetRecord {
+                path: format!("assets/{active_fb}"),
+                hash: "bbbbbbbbbbbb".to_owned(),
+                raw_bytes: 3,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: Some("sha384-fb".to_owned()),
+            },
+            shared: Some(nativeview_web_delivery::manifest::AssetRecord {
+                path: format!("assets/{active_shared}"),
+                hash: "cccccccccccc".to_owned(),
+                raw_bytes: 6,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: Some("sha384-shared".to_owned()),
+            }),
+            chunks: js_chunks,
+        });
+        clean_stale_docs_wasm_assets(&assets, &dual).expect("clean dual");
+        assert!(assets.join(active_shim).is_file());
+        assert!(assets.join(&active_fb).is_file());
+        assert!(assets.join(active_shared).is_file());
+        assert!(assets.join(active_chunk).is_file());
+        assert!(!assets.join(stale_shim).exists());
+        assert!(!assets.join(stale_shared).exists());
+        assert!(!assets.join(stale_chunk).exists());
+        let stamp = wasm_manifest_stamp(&dual);
+        assert!(
+            stamp.contains("sha384-shim")
+                && stamp.contains("sha384-fb")
+                && stamp.contains(active_shared)
+                && stamp.contains(active_chunk),
+            "stamp={stamp}"
+        );
+
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn docs_wasm_features_mirror_host_ssr_devtools_feature() {
+        let features: Vec<&str> = docs_wasm_features_csv().split(',').collect();
+        assert!(features.contains(&"web"), "browser bundle must enable web: {features:?}");
+        assert_eq!(
+            features.contains(&"devtools"),
+            cfg!(feature = "devtools"),
+            "browser bundle devtools feature must match host SSR binary to prevent hydration mismatches"
+        );
     }
 }

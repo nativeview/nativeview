@@ -5,10 +5,11 @@
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::TaffyStoreLayout;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    ContainerType, FlexDirection, Layout, Responsive, ResponsiveRules, TextContent, Typography,
+    ContainerType, FlexDirection, Layout, Responsive, TextContent, Typography,
 };
 use nativeview_tables::tables::core_realization_order;
 use nativeview_tables::StylePatchExt;
@@ -63,21 +64,21 @@ impl Harness {
 }
 
 /// `@container` rules setting the querying node's width.
-pub fn width_rules(rules: &[(ContainerQuery, f32)]) -> Option<ContainerRules> {
-    Some(ContainerRules::new(
+pub fn width_rules(rules: &[(ContainerQuery, f32)]) -> Option<StyleRules> {
+    Some(StyleRules::new(
         rules
             .iter()
-            .map(|&(q, w)| ContainerRule::new(q, RowPatch::new().width_px(w)))
+            .map(|&(q, w)| StyleRule::new(RulePredicate::container(q), RowPatch::new().width_px(w)))
             .collect::<Vec<_>>(),
     ))
 }
 
-/// `@media` rules on `Responsive::rules`.
-pub fn media_rules(rules: Vec<(MediaQuery, RowPatch)>) -> Option<ResponsiveRules> {
-    Some(ResponsiveRules::new(
+/// `@media` rules on `Responsive::style_rules`.
+pub fn media_rules(rules: Vec<(MediaQuery, RowPatch)>) -> Option<StyleRules> {
+    Some(StyleRules::new(
         rules
             .into_iter()
-            .map(|(query, patch)| ResponsiveRule { query, patch })
+            .map(|(query, patch)| StyleRule::new(RulePredicate::media(query), patch))
             .collect::<Vec<_>>(),
     ))
 }
@@ -98,7 +99,7 @@ pub fn querying_leaf(tx: &mut Transaction<'_>, rules: &[(ContainerQuery, f32)]) 
     tx.edit::<Layout>(id)
         .width(Length::points(10.0))
         .height(Length::points(10.0));
-    tx.edit::<Responsive>(id).container_rules(width_rules(rules).as_ref());
+    tx.edit::<Responsive>(id).style_rules(width_rules(rules).as_ref());
     id
 }
 
@@ -144,8 +145,8 @@ fn grid_leaf(tx: &mut Transaction<'_>, leaves: Leaves) -> NodeId {
             tx.edit::<TextContent>(id).text("container typography");
             tx.edit::<Typography>(id).font_size(14.0);
             if leaves == Leaves::Typography {
-                tx.edit::<Responsive>(id).container_rules(Some(&ContainerRules::new(vec![
-                    ContainerRule::new(wide, RowPatch::new().font_size(22.0)),
+                tx.edit::<Responsive>(id).style_rules(Some(&StyleRules::new(vec![
+                    StyleRule::new(RulePredicate::container(wide), RowPatch::new().font_size(22.0)),
                 ])));
             }
             id

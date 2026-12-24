@@ -29,6 +29,7 @@ struct TextInputProps {
   uint32_t selection_start{0u};
   uint32_t selection_end{0u};
   uint32_t selection_gen{0u};
+  std::optional<uint32_t> placeholder_color_rgba{std::nullopt};
 };
 
 /// Converts a canonical UTF-8 `TextSelection` into an ordered, clamped UTF-16 `NSRange` within `utf8`.

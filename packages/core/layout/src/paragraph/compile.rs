@@ -11,7 +11,8 @@ use nativeview_abi::{
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeStore, ResourceId, Rgba, Span};
 use nativeview_tables::font_settings::{Axes, Features, FontSettingKind, FontSettings};
-use nativeview_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
+use nativeview_tables::interaction::{CursorKind, style_rules_of};
+use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_engine::semantics::resolve_effective_visibility_hidden;
 use nativeview_tables::tables::{
     Accessibility, AriaRole, Direction, Interaction, PointerCaptureMode, TextContent,
@@ -47,12 +48,15 @@ impl ParagraphStore {
         responsive: Option<ResponsiveTextEnv<'_>>,
     ) -> (bool, bool) {
         let mut root_style = match responsive {
-            Some(env) => responsive_inherited_text(store, pid, parent_text, env),
-            None => resolve_inherited_text(store, pid, parent_text),
+            Some(env) => responsive_inherited_text(store, pid, parent_text, interaction, env),
+            None => {
+                let mut s = resolve_inherited_text(store, pid, parent_text);
+                apply_root_interaction_state_rules(store, pid, interaction, &mut s);
+                s
+            }
         };
         // Inline runs resolve `@container` against the paragraph root's nearest container.
         let run_scope = responsive.map(|env| (env.container_scope_of)(pid));
-        apply_root_interaction_state_rules(store, pid, interaction, &mut root_style);
 
         let root_cascade = StyleCascade {
             responsive: match &responsive {
@@ -114,6 +118,7 @@ impl ParagraphStore {
                     &mut var_hasher,
                 );
                 let run = build_text_run(
+                    store,
                     0,
                     tc_span.len(),
                     pid,
@@ -154,6 +159,7 @@ impl ParagraphStore {
                             &mut var_hasher,
                         );
                         let run = build_text_run(
+                            store,
                             off,
                             len,
                             pid,
@@ -236,9 +242,10 @@ impl ParagraphStore {
                 if is_inline_node_interactive(store, nid) {
                     frame.is_interactive = true;
                 }
+                let palette = store.resolve_node_palette(nid).map(|p| &p.colors);
                 let effective = cascade.fold_box(store, nid, |_, pv| {
-                    apply_patch_to_resolved_text_style(pv, &mut frame.style);
-                    if let Some(bg) = pv.get_prop(Visual::BACKGROUND) {
+                    apply_patch_to_resolved_text_style(store, nid, pv, &mut frame.style);
+                    if let Some(bg) = pv.get_prop_with_palette(Visual::BACKGROUND, palette) {
                         frame.background = bg;
                     }
                     if let Some(vis) = pv.get_prop(Visual::VISIBILITY) {
@@ -273,6 +280,7 @@ impl ParagraphStore {
                             &mut var_hasher,
                         );
                         let run = build_text_run(
+                            store,
                             off,
                             len,
                             nid,
@@ -338,13 +346,19 @@ impl ParagraphStore {
         };
 
         let overflow = root_style.text_overflow;
+        let overflow_tok = store.text_res(overflow.token);
+        let overflow_tok_hash = if overflow_tok.is_empty() {
+            0
+        } else {
+            nativeview_abi::xxh64(overflow_tok.as_bytes(), 0)
+        };
         let (new_layout_hash, new_paint_hash) = compute_paragraph_hashes(
             &new_span,
             text_bytes,
-            store.text_slab(),
+            nativeview_store::words_as_le_bytes(store.resources().word_slab()),
             &self.scratch_runs,
             var_hasher.digest(),
-            overflow.token.hash ^ overflow.mode as u64,
+            overflow_tok_hash ^ overflow.mode as u64,
         );
 
         let pidx = pid.index();
@@ -375,7 +389,8 @@ impl ParagraphStore {
                 let existing_runs = self.runs.get(old_meta.run_span);
                 let run_offsets_moved = existing_runs.len() != self.scratch_runs.len()
                     || existing_runs.iter().zip(&self.scratch_runs).any(|(old_r, new_r)| {
-                        old_r.font_family_off != new_r.font_family_off
+                        old_r.font_family != new_r.font_family
+                            || old_r.font_family_off != new_r.font_family_off
                             || old_r.font_family_len != new_r.font_family_len
                     });
                 if run_offsets_moved {
@@ -409,7 +424,9 @@ impl ParagraphStore {
                     dst.color = src.color;
                     dst.background = src.background;
                     dst.text_decoration = src.text_decoration;
+                    dst.text_decoration_style = src.text_decoration_style;
                     dst.run_flags = src.run_flags;
+                    dst.font_family = src.font_family;
                     dst.font_family_off = src.font_family_off;
                     dst.font_family_len = src.font_family_len;
                     dst.baseline_shift = src.baseline_shift;
@@ -492,11 +509,11 @@ fn is_inline_node_interactive(store: &NodeStore, id: NodeId) -> bool {
             || i.disabled()
             || i.focusable()
             || i.capture_mode() != PointerCaptureMode::None
-            || !i.state_rules().is_none()
             || i.tab_index().is_some()
-    }) || store
-        .try_row::<Accessibility>(id)
-        .is_some_and(|a| a.role() == Some(AriaRole::Link))
+    }) || style_rules_of(store, id).is_some_and(|r| r.summary_mask().has_any_state_dep())
+        || store
+            .try_row::<Accessibility>(id)
+            .is_some_and(|a| a.role() == Some(AriaRole::Link))
 }
 
 fn apply_root_interaction_state_rules(
@@ -505,19 +522,18 @@ fn apply_root_interaction_state_rules(
     interaction: Option<&InteractionTracker>,
     style: &mut ResolvedTextStyle,
 ) {
-    let Some(tracker) = interaction else {
-        return;
-    };
-    let state = tracker.state(id);
-    if state.is_empty() {
-        return;
-    }
-    let Some(rules) = crate::scene::state_rules_of(store, id) else {
-        return;
-    };
-    visit_state_rules_in_cascade(rules, state, |patch| {
-        apply_patch_to_resolved_text_style(patch, style);
-    });
+    crate::responsive::visit_node_style_rules(
+        store,
+        id,
+        None,
+        crate::responsive::scope::ContainerScope::default(),
+        None,
+        interaction,
+        RuleSummaryMask::AFFECTS_TYPOGRAPHY,
+        |_, patch| {
+            apply_patch_to_resolved_text_style(store, id, patch, style);
+        },
+    );
 }
 
 /// Appends the axes and features of `style` to the paragraph's flat settings slab (hashing their
@@ -564,6 +580,7 @@ fn push_settings<K: FontSettingKind>(
 #[allow(clippy::too_many_arguments)]
 #[inline]
 fn build_text_run(
+    store: &NodeStore,
     text_off: u32,
     text_len: u32,
     node_id: NodeId,
@@ -573,7 +590,9 @@ fn build_text_run(
     hidden: bool,
     fonts: RunFontSettings,
 ) -> NvTextRun {
-    let mut run = style_text_run(style, style.font_family.span.off(), style.font_family.span.len(), fonts);
+    let (ff_off, ff_len) = store.resources().text_res_byte_range(style.font_family);
+    let mut run = style_text_run(style, ff_off, ff_len, fonts);
+    run.font_family = style.font_family.raw();
     run.text_off = ArenaOffset(text_off);
     run.text_len = ByteLen(text_len);
     run.node_id = node_id;

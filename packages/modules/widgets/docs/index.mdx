@@ -6,7 +6,7 @@ order: 0
 
 # Widgets (`nativeview-widgets`)
 
-`nativeview-widgets` provides the core runtime for home-screen widgets, lock-screen accessories, and Live Activities across iOS, macOS, Android, and Windows 11, with browser/SSR preview support via `nativeview-widgets-web`. You define your domain state and interactive actions once in Rust, render widget scenes through `WidgetProducer` (or `view!` components via `nativeview-widgets-view`), and share state safely between your main app and short-lived OS widget extensions.
+`nativeview-widgets` provides home-screen widgets, lock-screen accessories, and Live Activities across iOS, macOS, Android, and Windows 11 (with browser/SSR preview support via `nativeview-widgets-web`), callable from Rust, Swift, Kotlin, Dart, C++, and TypeScript. Reload OS widget timelines, inspect pinned widgets, manage Live Activities, and share crash-safe domain state between your main app and short-lived OS widget extensions.
 
 <Callout kind="info">
 For alert banners, scheduled reminders, or remote push notifications, use [`nativeview-notifications`](/modules/notifications). For authoring widget UI with `view!` components and `TypedStyle`, pair this crate with `nativeview-widgets-view`.
@@ -14,7 +14,9 @@ For alert banners, scheduled reminders, or remote push notifications, use [`nati
 
 ## Quickstart
 
-Add `nativeview-widgets` and `nativeview-codec` to `Cargo.toml`, define a `WidgetDomain` with a `#[widget_action]`, and dispatch + fold an interactive op through `WidgetActionRouter` and `WidgetOutboxStore`:
+Drive widget state and host timeline controls from your SDK language:
+
+<LangTabs>
 
 ```rust
 use nativeview_codec::NvCodec;
@@ -75,6 +77,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/WidgetsSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example requires `nativeview-widgets` and `nativeview-codec` in `Cargo.toml`; it defines a `WidgetDomain` with `#[widget_action]` and dispatches and folds an interactive op through `WidgetActionRouter` and `WidgetOutboxStore`.
+
+</LangOnly>
 
 ## What You Can Build
 

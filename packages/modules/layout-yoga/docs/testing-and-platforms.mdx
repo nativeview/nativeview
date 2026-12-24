@@ -10,7 +10,7 @@ order: 3
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust build configuration and testing for `nativeview-layout-yoga`. See the [Yoga Layout Engine overview](/modules/layout-yoga) and [Language SDKs](/sdks).
+This guide covers Rust-only build configuration and testing for `nativeview-layout-yoga`. See the [Yoga Layout Engine overview](/modules/layout-yoga) and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -28,7 +28,9 @@ This guide covers Rust build configuration and testing for `nativeview-layout-yo
 
 ## Parity Testing Against `TaffyStoreLayout`
 
-Because both `TaffyStoreLayout` and `YogaLayoutEngine` implement `StoreLayoutEngine`, you can feed the same `NodeStore` and `ChangeSet` into two `LaidOutScene` (or `RuntimeBuilder`) instances and assert layout rect parity:
+Because both `TaffyStoreLayout` and `YogaLayoutEngine` implement `StoreLayoutEngine`, you can feed the same `NodeStore` and `ChangeSet` into two `LaidOutScene` (or `RuntimeBuilder`) instances and assert layout rect parity.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_engine::Viewport;
@@ -76,9 +78,13 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Zero-Allocation Regression Testing
 
-Install the counting allocator once in your integration test crate with `nativeview_test_support::install_counting_allocator!()`, then wrap steady-state layout frames in `count_allocs` to assert that no heap allocations occur on the layout thread:
+Install the counting allocator once in your integration test crate with `nativeview_test_support::install_counting_allocator!()`, then wrap steady-state layout frames in `count_allocs` to assert that no heap allocations occur on the layout thread.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_engine::Viewport;
@@ -131,6 +137,8 @@ fn main() {
     assert_eq!(allocs, 0);
 }
 ```
+
+</LangOnly>
 
 ## Platform & Feature Caveats
 

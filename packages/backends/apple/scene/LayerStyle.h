@@ -11,9 +11,12 @@
   uint32_t borderRgba;
   uint32_t outlineRgba;
   float borderWidth;
+  uint8_t borderStyle;
   float borderRadius;
   float outlineWidth;
   float outlineOffset;
+  uint8_t outlineStyle;
+  nv::host::ResolvedBoxBorders resolvedBorders;
   CGSize box;
   uint8_t cornerCurve;
   bool clipsChildren;
@@ -22,11 +25,14 @@
   __weak CALayer *paintOwner;
 #endif
   CALayer *paintHostLayer;  // gradient on a rectangle, paint group on a border shape
+  CAGradientLayer *conicGradientLayer;  // square conic sublayer oriented to container contentsAreFlipped
   uint32_t sceneEpoch;
   uint32_t clipPathRes;
   uint32_t borderShapeRes;
+  uint32_t maskImageRes;
   std::vector<uint8_t> clipPathBytes;
   std::vector<uint8_t> borderShapeBytes;
+  std::vector<uint8_t> maskImageBytes;
   std::vector<nv::host::BoxShadow> boxShadows;
 }
 - (void)placePaintBelow:(CALayer *)layer;
@@ -41,6 +47,18 @@ CALayer *sibling_host(CALayer *layer);
 void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_changed);
 void sync_box_paint_host(CALayer *layer);
 void clear_layer_masks(CALayer *layer);
+void reset_layer_filters_for_recycle(CALayer *layer);
+void sync_blend_mode_superview(NvPlatformView *view);
 NSDictionary<NSString *, id<CAAction>> *paint_layer_actions();
+void sync_y_down_geometry(CALayer *child, CALayer *parent);
+void apply_border_dash_pattern(CAShapeLayer *layer, uint8_t style, float width);
+void append_per_side_border_sublayers(NSMutableArray<CALayer *> *subs, CGSize box,
+                                      const nv::host::ResolvedBoxBorders &rb);
+void apply_custom_borders_layer(CALayer *layer, const NodeStyle &style, CGSize box);
+void sync_custom_borders_layer_host(CALayer *layer);
+void remove_custom_borders_layer(CALayer *layer);
+void apply_focus_ring_layer(CALayer *layer, const NodeStyle &style, CGSize box);
+void sync_focus_ring_layer_host(CALayer *layer);
+void remove_focus_ring_layer(CALayer *layer);
 
 }  // namespace nv::apple

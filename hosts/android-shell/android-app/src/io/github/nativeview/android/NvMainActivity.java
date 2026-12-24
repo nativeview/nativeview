@@ -16,6 +16,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import io.github.nativeview.android.internal.NvSystemBars;
 import io.github.nativeview.host.BinWriter;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
@@ -82,8 +83,7 @@ public final class NvMainActivity extends Activity {
         surfaceView.registerComponent(new io.github.nativeview.modules.glass.NvGlassAndroidComponent());
         surfaceView.registerComponent(new io.github.nativeview.modules.particles.NvParticlesAndroidComponent());
         surfaceView.registerComponent(new io.github.nativeview.modules.lottie.NvLottieAndroidComponent());
-        surfaceView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(surfaceView);
+        setContentView(NvSystemBars.wrapWithSystemBarInsets(this, surfaceView));
 
         final String what = pair != null ? pair[0] : getApplicationInfo().nativeLibraryDir + "/libnv_app.so";
         final int status = pair != null ? surfaceView.pair(what, pair[1]) : surfaceView.attachApp(what, false);

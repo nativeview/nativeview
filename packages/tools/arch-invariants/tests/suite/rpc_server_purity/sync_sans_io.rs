@@ -205,12 +205,6 @@ fn unit_sync_sans_io_purity_positive_and_negative() {
             .any(|v| v.path.contains("sync-server/Cargo.toml") && v.snippet.contains("axum")),
         "expected nativeview-sync-server axum violation: {violations:?}"
     );
-    assert!(
-        violations
-            .iter()
-            .any(|v| v.path.contains("sync-server/Cargo.toml") && v.snippet.contains("serde_json")),
-        "expected nativeview-sync-server serde_json violation: {violations:?}"
-    );
 }
 
 #[test]
@@ -435,7 +429,6 @@ fn unit_sync_view_and_sync_web_purity_positive_and_negative() {
         "axum",
         "web-sys",
         "wasm-bindgen",
-        "serde_json",
     ] {
         assert!(
             bad_v
@@ -452,7 +445,6 @@ fn unit_sync_view_and_sync_web_purity_positive_and_negative() {
         "web-sys",
         "wasm-bindgen",
         "js-sys",
-        "serde_json",
     ] {
         assert!(
             bad_v

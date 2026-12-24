@@ -1,0 +1,30 @@
+rustc_codegen_js: hash `TypeId` without a `*const () -> *const u64` pointer cast.
+
+`core::any::TypeId`'s `Hash` implementation reads the upper 64 bits of
+`self.data: [*const (); 4]` via `self.data.as_ptr().cast::<u64>().offset(1)`.
+That heterogeneous pointer cast emits a `ByteSeed::PtrCast` and breaks in
+Object-model mode where `self.data` is a 4-element JS array of 32-bit words.
+Reading the exact same upper 64 bits directly from `self.data[2]` and
+`self.data[3]` (on 32-bit targets) or `self.data[1]` (on 64-bit targets)
+produces the identical `u64` hash in safe Rust with zero `ByteSeed`s.
+
+--- a/library/core/src/any.rs
++++ b/library/core/src/any.rs
+@@ -857,11 +857,12 @@
+         // - It is correct to do so -- only hashing a subset of `self` is still
+         //   compatible with an `Eq` implementation that considers the entire
+         //   value, as ours does.
+-        let data =
+-        // SAFETY: The `offset` stays in-bounds, it just moves the pointer to the 2nd half of the `TypeId`.
+-        // Only the first ptr-sized chunk ever has provenance, so that second half is always
+-        // fine to read at integer type.
+-            unsafe { crate::ptr::read_unaligned(self.data.as_ptr().cast::<u64>().offset(1)) };
++        // rustc_codegen_js: read the upper 64 bits directly from `self.data` without a
++        // heterogeneous `*const () -> *const u64` pointer cast.
++        #[cfg(target_pointer_width = "32")]
++        let data: u64 = (self.data[2].addr() as u64) | ((self.data[3].addr() as u64) << 32);
++        #[cfg(target_pointer_width = "64")]
++        let data: u64 = self.data[1].addr() as u64;
+         data.hash(state);
+     }
+ }

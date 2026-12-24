@@ -1,4 +1,7 @@
 #import "ViewBaseInternal.h"
+#if TARGET_OS_OSX
+#import <nv/apple/mac_label_field.h>
+#endif
 #import <nv/apple/node_press.h>
 #import <nv/apple/paint_host_view.h>
 
@@ -17,7 +20,12 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 @implementation NvAppleContainerView
 #if TARGET_OS_OSX
 - (BOOL)isFlipped { return YES; }
+- (BOOL)wantsUpdateLayer { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
+- (void)mouseDown:(NSEvent *)event {
+  if (nv_apple_maybe_dismiss_selection_editor_for_hit(self.window, self)) return;
+  [super mouseDown:event];
+}
 /// `-[NSWindow sendEvent:]` asks this on mouse-down before making the clicked view first
 /// responder: a `keep_focus_on_press` view declines only for that press (Tab / programmatic focus
 /// still land), so clicking a toolbar button leaves the editor focused.
@@ -210,12 +218,12 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
 #endif
 }
 
-- (void)propagateBoundsToNvHost {
+- (BOOL)propagateBoundsToNvHost {
   CGSize size = self.bounds.size;
   if (size.width <= 0.0 || size.height <= 0.0) size = [self nvDefaultSurfaceSize];
-  [_nvHost updateSurfaceWidth:static_cast<float>(size.width)
-                        height:static_cast<float>(size.height)
-                   scaleFactor:static_cast<float>([self nvCurrentDisplayScale])];
+  return [_nvHost updateSurfaceWidth:static_cast<float>(size.width)
+                              height:static_cast<float>(size.height)
+                         scaleFactor:static_cast<float>([self nvCurrentDisplayScale])];
 }
 
 #if TARGET_OS_OSX

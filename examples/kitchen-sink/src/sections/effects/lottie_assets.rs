@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 use nativeview_lottie::{LottieAsset, LottieBuilder, TransformTracks};
 use nativeview_store::Rgba;
+use nativeview_ui::Theme;
 
 /// Celebratory gold coin badge with animated 5-point polystar, pulsing halo ring, and orbiting
 /// burst rays using parent-child layer transforms.
@@ -460,10 +461,11 @@ pub(crate) const BOUNCING_ORBIT_JSON: &str = r##"{
 
 fn fallback_asset() -> LottieAsset {
     let mut b = LottieBuilder::new(200.0, 200.0, 60.0, 0.0, 60.0);
+    let fill = Theme::DARK.status.warning.solid;
     b.add_solid_layer(
         None,
         TransformTracks::default(),
-        Rgba::rgb(250, 191, 36),
+        Rgba::new(fill.r, fill.g, fill.b, fill.a),
         200.0,
         200.0,
     );

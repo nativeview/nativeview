@@ -6,11 +6,21 @@ order: 3
 
 # Testing & Platform Parity
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming context menus from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps present `nv.context_menu` menus from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or context-menu module leaves—see [Using from Other Languages](/modules/context-menu/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the headless Rust test snippet below.
+</Callout>
+
+</LangOnly>
+
 `nativeview-context-menu` runs completely headlessly in `cargo test` with no browser, simulator, or OS window required.
 
 ## 1. Testing Events & Deferred Resolution Headlessly
 
-Use `NodeStore`, `EventBatchBuf` (`ContextMenuEventBufExt`), and `decode_context_menu_event` to verify action handling, lifecycle events, preview commits, and deferred resolution round-trips:
+Use `NodeStore`, `EventBatchBuf` (`ContextMenuEventBufExt`), and `decode_context_menu_event` to verify action handling, lifecycle events, preview commits, and deferred resolution round-trips.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -38,6 +48,7 @@ fn main() {
             deferred_resolution: None,
             disabled: false,
             label: "File menu".to_owned(),
+            dismiss_revision: 0,
         }
         .write(&mut tx, n);
         tx.edit::<ContextMenu>(n)
@@ -78,12 +89,14 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## 2. Steady-State Zero-Allocation Reads
 
 `packages/modules/context-menu/tests/zero_alloc.rs` guards steady-state reads with `CountingAlloc`:
 
 - Reading `store.try_row::<ContextMenu>(node)`
-- Decoding `read_context_menu_spec(&store, row.spec())`, inspecting `preview()`, `auxiliary_preview_node_id()`, and iterating `items()`
+- Decoding `read_context_menu_spec(&store, row.spec())`, inspecting `preview()`, `accessories()`, and iterating `items()`
 - Reading `read_context_menu_deferred(&store, row.deferred_resolution())` and looking up `find(deferred_id)`
 - Decoding `ContextMenuEvent` records via `decode_context_menu_event`
 
@@ -96,10 +109,14 @@ cargo test --doc -p nativeview-context-menu
 
 ## 3. Platform Parity Notes
 
+Hold, drag, release works on UIKit, AppKit, Web, Skia, Android Views, Jetpack Compose, Flutter, and Qt. The pointer has to move 10 logical pixels after the menu opens before it highlights or activates anything. A second finger, a cancelled touch, or a menu that closes during the drag ends the gesture without a press. `NSMenu` and `QMenu` handle their own rows. On iOS the held finger reaches accessories only: sliding down from a lifted preview pulls the preview away, as in every system context menu, and rows are chosen with a tap. Android Views rows need API 29. Win32 sends `WM_CONTEXTMENU` when the button is released, so the opening press cannot continue into the menu there. GTK rows and accessories need a separate click.
+
+A menu drawn with `PresentationPolicy::CUSTOM` behaves the same for a finger or pen on every platform. Its rows are targets as they are; a control in an `Accessory` has to be focusable, which `Button` and `Pressable` are. Outside the browser its mouse menu opens when the button is released, so it needs a separate click.
+
 <Tabs default="Apple">
   <Tab label="Apple">
 
-- **iOS / iPadOS / visionOS (`apple/Ios.mm`)**: Attaches `UIContextMenuInteraction` directly to the host view. Translates `ContextMenuItem` into `UIAction`, nested `UIMenu`, and `UIDeferredMenuElement`. Custom `PreviewConfig` mounts `NvIOSContextMenuPreviewController` with preferred size, corner radius, and `UIContextMenuInteractionCommitStyle` (`Dismiss` or `Pop`), plus optional auxiliary preview views.
+- **iOS / iPadOS / visionOS (`apple/Ios.mm`)**: Attaches `UIContextMenuInteraction` directly to the host view. Translates `ContextMenuItem` into `UIAction`, nested `UIMenu`, and `UIDeferredMenuElement`. Custom `PreviewConfig` mounts `NvIOSContextMenuPreviewController` with preferred size, corner radius, and `UIContextMenuInteractionCommitStyle` (`Dismiss` or `Pop`), plus optional `MenuAccessory` views.
 - **macOS (`apple/Mac.mm`)**: Presents AppKit `NSMenu` / `NSMenuItem` on right-click with nested submenus, subtitles, tri-state `NSControlStateValue`, destructive styling, and deferred placeholder resolution while open.
 - **tvOS (`apple/Tv.mm`)**: Presents a `UIAlertController(.actionSheet)` with submenu drill-down hops in UIKit; SwiftUI hosts use `.contextMenu` (with nested `Menu` on tvOS 17+).
 - **watchOS (`apple/WatchSheet.swift`)**: Presents a SwiftUI `.sheet` containing a `NavigationStack` and grouped `List` (splitting on `ContextMenuItem::Separator`) with live submenu routing and lifecycle events (`WillOpen`/`DidOpen`/`WillClose`/`DidClose`).

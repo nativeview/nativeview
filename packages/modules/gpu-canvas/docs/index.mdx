@@ -6,13 +6,15 @@ order: 0
 
 # GPU Canvas (`nativeview-gpu-canvas`)
 
-`nativeview-gpu-canvas` provides a renderer-agnostic retained 2D scene graph (`GpuScene2D`), 64-byte `bytemuck` GPU instance buffers, portable WGSL signed-distance-field (SDF) shaders, O(1) pan/zoom `Camera2D` transforms, deterministic CSR `SpatialGrid2D` picking and frustum culling, `LodPolicy` detail filtering, an on-demand R8/SDF `GlyphAtlas` with non-overlapping label placement, and declarative `GpuSurface` external-texture publishing.
+`nativeview-gpu-canvas` provides a retained 2D GPU canvas (`GpuScene2D`) and declarative external-texture surface (`GpuSurface`) across Rust, Swift, Kotlin, Dart, C++, and TypeScript. It combines 64-byte instanced signed-distance-field (SDF) primitives, O(1) pan/zoom `Camera2D` transforms, deterministic CSR `SpatialGrid2D` picking and frustum culling, `LodPolicy` detail filtering, an on-demand R8/SDF `GlyphAtlas` with non-overlapping label placement, and GPU/CPU frame publishing.
 
 Use `nativeview-gpu-canvas` when your UI renders thousands to tens of thousands of interactive 2D primitives (node graphs, diagrams, timelines, maps, or data plots) at interactive frame rates. For lightweight immediate-mode 2D drawing (`DrawList`), use `nativeview-canvas`. For graph layout algorithms that upload directly into `GpuScene2D` via the optional `graph-layout` feature, pair with `nativeview-graph-layout`.
 
 ## Quickstart
 
-Populate a retained `GpuScene2D`, pan the camera without rebuilding geometry, hit-test a primitive, and lay out non-overlapping labels:
+Populate a retained 2D scene or publish CPU/GPU frames to a host surface:
+
+<LangTabs>
 
 ```rust
 use nativeview_gpu_canvas::{
@@ -52,6 +54,33 @@ fn main() -> Result<(), String> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/GpuCanvasSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Standalone UI Component
+
+Native host UI leaves export a standalone `NvGpuCanvas` component (and `<nv-gpu-canvas>` / `createNvGpuCanvasComponent` on Web) that mounts directly with a `surfaceId`—no `NvSurfaceController` or `NvSceneView` required:
+
+- **SwiftUI (`NativeViewGpuCanvasApple`)**: `NvGpuCanvas(surfaceId: sid, frameRev: rev, image: cgImage, cornerRadius: 8)`
+- **Jetpack Compose (`io.github.nativeview.modules.gpu_canvas.compose`)**: `NvGpuCanvas(surfaceId = sid, store = GpuSurfaceFrameStore.shared())`
+- **Web / TypeScript (`@nativeview/gpu-canvas`)**: `<nv-gpu-canvas surface-id="1" width="640" height="480"></nv-gpu-canvas>` or `const NvGpuCanvas = createNvGpuCanvasComponent(React.createElement)`
+
+When rendering inside a Native View scene, `NvGpuSurfaceComposeComponent` delegates to `NvGpuCanvas` as a thin scene adapter.
 
 ## Capabilities
 

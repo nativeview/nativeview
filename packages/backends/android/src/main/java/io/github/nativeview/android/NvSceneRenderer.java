@@ -12,7 +12,9 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import io.github.nativeview.android.internal.*;
+import io.github.nativeview.host.BackgroundFill;
 import io.github.nativeview.host.FrameHost;
+import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.RuntimeSurface;
 import io.github.nativeview.host.SceneSemantics;
@@ -209,7 +211,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             }
             if (prealloc.isClosed()) return;
             overlayLayer.reconcile(s, nodes, surface, density, focusedBefore, this, forceFull);
-            systemBars.update(root, s.facts().colorScheme());
+            systemBars.update(root, s.facts().colorScheme(), resolveRootBackgroundArgb(s));
             scrollSync.applyScrollOffsets(this, s);
             zoomTransition.sync(s, tables.sharedTransition, this::viewOf, density);
             lastFrameId = s.frameId();
@@ -350,6 +352,15 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     public View viewOf(int nodeId) { final NvViewNode n = nodes.get(nodeId); return n == null ? null : n.view; }
+
+    /** Hands {@code nodeId}'s view to a component's own window ({@code false}: takes it back). */
+    void setHostedElsewhere(int nodeId, boolean hosted) {
+        final NvViewNode n = nodes.get(nodeId);
+        if (n == null || n.hostedElsewhere == hosted) return;
+        n.hostedElsewhere = hosted;
+        // Placed again whatever its last rect was.
+        n.x = Float.NaN;
+    }
 
     void drop(int nodeId) {
         final NvViewNode n = nodes.remove(nodeId);
@@ -504,7 +515,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
                 continue;
             }
             final NvViewNode child = nodes.get(cid);
-            if (child != null) desired.add(child.view);
+            if (child != null && !child.hostedElsewhere) desired.add(child.view);
         }
     }
 
@@ -530,7 +541,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         // same views and state.
         if (SceneSemantics.isHoisted(s, i)) return;
         final NvViewNode n = nodes.get(nodeId);
-        if (n == null) return;
+        if (n == null || n.hostedElsewhere) return;
         final int parentIndex = SceneSemantics.boxParentIndex(s, i);
         final boolean nested = parentIndex > 0 && parentIndex != SceneSemantics.ROOT_INDEX;
         final float x = SceneSemantics.finite(s.x(i) - (nested ? s.x(parentIndex) : 0f), 0f);
@@ -578,6 +589,26 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         lp.leftMargin = NvViewStyle.px(x, density); lp.topMargin = NvViewStyle.px(y, density);
         lp.gravity = Gravity.TOP | Gravity.START; n.view.setLayoutParams(lp);
         if (nested) markEnclosingScrollLayoutDirty(s, parentIndex);
+    }
+
+    private int resolveNodeOpaqueBgArgb(SceneReader s, int idx) {
+        final NvViewNode node = nodes.get(s.nodeId(idx));
+        final BackgroundFill fill = node != null ? node.style.bgFill : null;
+        if (fill != null && (fill.tag == BackgroundFill.TAG_SOLID || fill.tag == BackgroundFill.TAG_WIDE_SOLID)) {
+            final int argb = fill.toSrgbArgb();
+            if ((argb >>> 24) == 0xFF) return argb;
+        }
+        final int r = s.rowOf(tables.visual, idx);
+        final int bg = r >= 0 ? tables.visual.color(r, NvTables.Visual.BACKGROUND) : 0;
+        return (bg >>> 24) == 0xFF ? Rgba.toArgb(bg) : 0;
+    }
+
+    private int resolveRootBackgroundArgb(SceneReader s) {
+        if (tables.visual == null || s.nodeCapacity() <= 1 || !s.isLive(1)) return 0;
+        final int rootBg = resolveNodeOpaqueBgArgb(s, 1);
+        if (rootBg != 0 || s.childCount(1) == 0) return rootBg;
+        final int ci = s.resolve(s.childId(1, 0));
+        return ci > 0 ? resolveNodeOpaqueBgArgb(s, ci) : 0;
     }
 
     static long now() { return System.nanoTime() / 1000L; }

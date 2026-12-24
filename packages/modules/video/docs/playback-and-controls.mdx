@@ -6,11 +6,13 @@ order: 2
 
 # Playback, Seeking & Controls
 
-All playback commands run synchronously on `DirectVideoClient` (or `VideoBackend` in tests) and return `Result<T, NvModStatus>`.
+All playback commands run synchronously on `VideoClient` (`DirectVideoClient` or `VideoBackend` in Rust) and report failures through the SDK's `ModStatus` / `NvModStatus` error type.
 
 ## Creating & Closing Sessions
 
-Allocate a session with `create_session(VideoPlayerConfig)` and release it with `close_session(session_id)`. Every live session has a non-zero `u32` ID scoped to the calling surface.
+Allocate a session with `create_session` / `createSession` and release it with `close_session` / `closeSession`. Every live session has a non-zero `u32` ID scoped to the calling surface.
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
@@ -52,6 +54,131 @@ fn main() -> Result<(), NvModStatus> {
 }
 ```
 
+```swift
+import NativeViewVideoApple
+
+let video = VideoClient()
+
+// Passing an empty sourceUri creates an Idle session you can populate later via setSource.
+let sid = try video.createSession(
+    VideoPlayerConfig(
+        sourceUri: "",
+        autoplay: false,
+        muted: false,
+        looping: false,
+        allowBackgroundAudio: false,
+        volume: 1.0,
+        playbackRate: 0.0, // 0.0 in VideoPlayerConfig defaults to 1.0x
+        progressIntervalMs: 0
+    )
+)
+
+let snap = try video.playbackState(sid)
+assert(snap.state == .idle)
+
+try video.setSource(sessionId: sid, uri: "https://cdn.example.com/intro.mp4")
+try video.closeSession(sid)
+```
+
+```kotlin
+import io.github.nativeview.hybrid.VideoClient
+import io.github.nativeview.hybrid.VideoPlaybackState
+import io.github.nativeview.hybrid.VideoPlayerConfig
+
+val video = VideoClient()
+
+// Passing an empty sourceUri creates an Idle session you can populate later via setSource.
+val sid = video.createSession(
+    VideoPlayerConfig(
+        sourceUri = "",
+        autoplay = false,
+        muted = false,
+        looping = false,
+        allowBackgroundAudio = false,
+        volume = 1.0f,
+        playbackRate = 0.0f, // 0.0f in VideoPlayerConfig defaults to 1.0x
+        progressIntervalMs = 0,
+    ),
+)
+
+val snap = video.playbackState(sid)
+check(snap.state == VideoPlaybackState.Idle)
+
+video.setSource(sid, "https://cdn.example.com/intro.mp4")
+video.closeSession(sid)
+```
+
+```dart
+import 'package:nativeview_video_dart/nativeview_video_dart.dart';
+
+final video = VideoClient();
+
+// Passing an empty sourceUri creates an Idle session you can populate later via setSource.
+final sid = video.createSession(
+  const VideoPlayerConfig(
+    sourceUri: '',
+    autoplay: false,
+    muted: false,
+    looping: false,
+    allowBackgroundAudio: false,
+    volume: 1.0,
+    playbackRate: 0.0, // 0.0 in VideoPlayerConfig defaults to 1.0x
+    progressIntervalMs: 0,
+  ),
+);
+
+final snap = video.playbackState(sid);
+assert(snap.state == VideoPlaybackState.idle);
+
+video.setSource(sid, 'https://cdn.example.com/intro.mp4');
+video.closeSession(sid);
+```
+
+```cpp
+#include <nv/video/VideoHybridSpec.generated.hpp>
+
+nv::hybrid::VideoClient video;
+
+nv::hybrid::VideoPlayerConfig cfg{};
+cfg.sourceUri = ""; // Empty URI creates an Idle session populated later via set_source.
+cfg.volume = 1.0f;
+cfg.playbackRate = 0.0f; // 0.0f in VideoPlayerConfig defaults to 1.0x
+cfg.progressIntervalMs = 0u;
+
+if (auto sid = video.create_session(cfg); sid.has_value()) {
+  auto snap = video.playback_state(*sid);
+  (void)snap;
+  (void)video.set_source(*sid, "https://cdn.example.com/intro.mp4");
+  (void)video.close_session(*sid);
+}
+```
+
+```typescript
+import { VideoClient, VideoPlaybackState } from '@nativeview/video';
+
+const video = new VideoClient();
+
+// Passing an empty sourceUri creates an Idle session you can populate later via setSource.
+const sid = video.createSession({
+  sourceUri: '',
+  autoplay: false,
+  muted: false,
+  looping: false,
+  allowBackgroundAudio: false,
+  volume: 1.0,
+  playbackRate: 0.0, // 0.0 in VideoPlayerConfig defaults to 1.0x
+  progressIntervalMs: 0,
+});
+
+const snap = video.playbackState(sid);
+if (snap.state === VideoPlaybackState.Idle) {
+  video.setSource(sid, 'https://cdn.example.com/intro.mp4');
+}
+video.closeSession(sid);
+```
+
+</LangTabs>
+
 <Callout kind="info">
 When replacing an existing session with a new one, call `create_session` **before** `close_session(old_sid)`. If the new URI fails validation with `InvalidArg`, the previous session stays intact.
 </Callout>
@@ -76,6 +203,8 @@ The following methods control transport and report playback state:
 - `play(session_id)` / `pause(session_id)` — transitions playback state and emits `VideoEvent::StateChanged`.
 - `seek_ms(session_id, position_ms)` — seeks to a millisecond timestamp. When duration is known, out-of-range positions clamp to `duration_ms`. Safe to call on every pointer move during scrubber drags.
 - `playback_state(session_id)` — returns a `VideoPlaybackSnapshot` struct.
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
@@ -112,12 +241,169 @@ fn main() -> Result<(), NvModStatus> {
 }
 ```
 
+```swift
+import NativeViewVideoApple
+
+let video = VideoClient()
+let sid = try video.createSession(
+    VideoPlayerConfig(
+        sourceUri: "https://cdn.example.com/talk.mp4",
+        volume: 1.0,
+        playbackRate: 1.0,
+        progressIntervalMs: 250
+    )
+)
+
+try video.play(sid)
+try video.seekMs(sessionId: sid, positionMs: 90_000)
+try video.setVolume(sessionId: sid, volume: 0.5)
+try video.setMuted(sessionId: sid, muted: false)
+try video.setLooping(sessionId: sid, looping: true)
+try video.setPlaybackRate(sessionId: sid, rate: 1.25)
+try video.setAllowBackgroundAudio(sessionId: sid, allow: true)
+try video.setProgressIntervalMs(sessionId: sid, intervalMs: 500)
+
+let snap = try video.playbackState(sid)
+print("pos=\(snap.positionMs)ms dur=\(snap.durationMs)ms \(snap.videoWidth)x\(snap.videoHeight)")
+
+try video.pause(sid)
+try video.closeSession(sid)
+```
+
+```kotlin
+import io.github.nativeview.hybrid.VideoClient
+import io.github.nativeview.hybrid.VideoPlayerConfig
+
+val video = VideoClient()
+val sid = video.createSession(
+    VideoPlayerConfig(
+        sourceUri = "https://cdn.example.com/talk.mp4",
+        volume = 1.0f,
+        playbackRate = 1.0f,
+        progressIntervalMs = 250,
+    ),
+)
+
+video.play(sid)
+video.seekMs(sid, 90_000L)
+video.setVolume(sid, 0.5f)
+video.setMuted(sid, false)
+video.setLooping(sid, true)
+video.setPlaybackRate(sid, 1.25f)
+video.setAllowBackgroundAudio(sid, true)
+video.setProgressIntervalMs(sid, 500)
+
+val snap = video.playbackState(sid)
+println("pos=${snap.positionMs}ms dur=${snap.durationMs}ms ${snap.videoWidth}x${snap.videoHeight}")
+
+video.pause(sid)
+video.closeSession(sid)
+```
+
+```dart
+import 'package:nativeview_video_dart/nativeview_video_dart.dart';
+
+final video = VideoClient();
+final sid = video.createSession(
+  const VideoPlayerConfig(
+    sourceUri: 'https://cdn.example.com/talk.mp4',
+    autoplay: false,
+    muted: false,
+    looping: false,
+    allowBackgroundAudio: false,
+    volume: 1.0,
+    playbackRate: 1.0,
+    progressIntervalMs: 250,
+  ),
+);
+
+video.play(sid);
+video.seekMs(sid, 90000);
+video.setVolume(sid, 0.5);
+video.setMuted(sid, false);
+video.setLooping(sid, true);
+video.setPlaybackRate(sid, 1.25);
+video.setAllowBackgroundAudio(sid, true);
+video.setProgressIntervalMs(sid, 500);
+
+final snap = video.playbackState(sid);
+print('pos=${snap.positionMs}ms dur=${snap.durationMs}ms ${snap.videoWidth}x${snap.videoHeight}');
+
+video.pause(sid);
+video.closeSession(sid);
+```
+
+```cpp
+#include <nv/video/VideoHybridSpec.generated.hpp>
+
+nv::hybrid::VideoClient video;
+nv::hybrid::VideoPlayerConfig cfg{};
+cfg.sourceUri = "https://cdn.example.com/talk.mp4";
+cfg.volume = 1.0f;
+cfg.playbackRate = 1.0f;
+cfg.progressIntervalMs = 250u;
+
+if (auto sid = video.create_session(cfg); sid.has_value()) {
+  (void)video.play(*sid);
+  (void)video.seek_ms(*sid, 90000u);
+  (void)video.set_volume(*sid, 0.5f);
+  (void)video.set_muted(*sid, false);
+  (void)video.set_looping(*sid, true);
+  (void)video.set_playback_rate(*sid, 1.25f);
+  (void)video.set_allow_background_audio(*sid, true);
+  (void)video.set_progress_interval_ms(*sid, 500u);
+
+  if (auto snap = video.playback_state(*sid); snap.has_value()) {
+    (void)snap->positionMs;
+    (void)snap->durationMs;
+  }
+
+  (void)video.pause(*sid);
+  (void)video.close_session(*sid);
+}
+```
+
+```typescript
+import { VideoClient } from '@nativeview/video';
+
+const video = new VideoClient();
+const sid = video.createSession({
+  sourceUri: 'https://cdn.example.com/talk.mp4',
+  autoplay: false,
+  muted: false,
+  looping: false,
+  allowBackgroundAudio: false,
+  volume: 1.0,
+  playbackRate: 1.0,
+  progressIntervalMs: 250,
+});
+
+video.play(sid);
+video.seekMs(sid, 90_000n);
+video.setVolume(sid, 0.5);
+video.setMuted(sid, false);
+video.setLooping(sid, true);
+video.setPlaybackRate(sid, 1.25);
+video.setAllowBackgroundAudio(sid, true);
+video.setProgressIntervalMs(sid, 500);
+
+const snap = video.playbackState(sid);
+console.log(snap.positionMs, snap.durationMs, snap.videoWidth, snap.videoHeight);
+
+video.pause(sid);
+video.closeSession(sid);
+```
+
+</LangTabs>
+
 ## Volume, Mute, Looping & Playback Rate
 
 `set_volume` and `set_playback_rate` share the same validation helpers exposed in `nativeview_video::policy`:
 
 - `validate_volume(volume)` clamps finite values to `0.0..=1.0` and rejects `NaN` / `±inf` with `NvModStatus::InvalidArg`.
 - `validate_playback_rate(rate)` clamps positive finite values to `MIN_PLAYBACK_RATE` (`0.0625`) ..= `MAX_PLAYBACK_RATE` (`16.0`) and rejects `<= 0.0`, `NaN`, or `±inf` with `NvModStatus::InvalidArg`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::NvModStatus;
@@ -138,6 +424,14 @@ fn main() {
     assert_eq!(validate_playback_rate(-1.0), Err(NvModStatus::InvalidArg));
 }
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Every platform host applies these exact clamping and rejection rules inside `setVolume` / `setPlaybackRate` (`set_volume` / `set_playback_rate` in C++): finite volume values clamp to `0.0..=1.0`, positive finite playback rates clamp to `0.0625..=16.0`, and `NaN`, infinity, or non-positive playback rates fail with `InvalidArg`.
+
+</LangOnly>
 
 <Callout kind="warning">
 Unlike `VideoPlayerConfig.playback_rate` (where `0.0` defaults to `1.0`), calling `set_playback_rate(session_id, 0.0)` returns `Err(NvModStatus::InvalidArg)`. Use `pause(session_id)` to halt playback.

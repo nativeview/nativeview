@@ -3,9 +3,10 @@
 
 use nativeview_arch_invariants::{
     apple_platforms_guard, assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag,
-    dom_readback, hot_path, hygiene, inline_style_keys, is_self_invariant_file, langtabs_guard,
-    progress_guard, purity, repo_index, scene_abi_guard, showcase_docs_guard, spec_registry,
-    theme_hygiene, ui_focus_guard, viewport_meta_guard, Stage, Violation,
+    docs_site_ui_guard, dom_readback, dup_functions, hot_path, hygiene, inline_style_keys,
+    is_self_invariant_file, langtabs_guard, progress_guard, purity, repo_index, scene_abi_guard,
+    showcase_docs_guard, spec_registry, theme_hygiene, ui_focus_guard, ui_primitives_guard,
+    viewport_meta_guard, Stage, Violation,
 };
 
 // ============================================================================
@@ -390,6 +391,16 @@ fn user_facing_docs_honesty_hygiene() {
     );
 }
 
+/// Enforces [INV:docs-site-visual-guidelines].
+#[test]
+fn docs_site_visual_guidelines() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Docs site landing, routes, and playground metadata follow docs/design/guidelines.md ([INV:docs-site-visual-guidelines])",
+        &docs_site_ui_guard::check_docs_site_visual_guidelines(idx),
+    );
+}
+
 /// Enforces [INV:ui-showcase-and-docs-parity].
 #[test]
 fn ui_showcase_and_docs_parity() {
@@ -415,7 +426,7 @@ fn apple_five_os_manifests() {
 fn spec_module_getting_started_langtabs_cover_all_six_sdks() {
     let idx = repo_index();
     assert_no_violations(
-        "Every spec module under packages/modules/<cap>/src/spec.rs ships 6-language <LangTabs> on docs/getting-started.mdx, ratcheted by docs/langtabs-allowlist.txt ([INV:langtabs-complete])",
+        "Every non-Rust-only colocated crate ships 6-language <LangTabs> on docs/index.mdx and docs/getting-started.mdx, and every colocated docs/*.mdx and docs/content/**/*.mdx page has zero unwrapped rust/rs/non-nativeview.toml fences and complete <LangTabs> ([INV:langtabs-complete])",
         &langtabs_guard::check_langtabs_complete(idx),
     );
 }
@@ -427,5 +438,37 @@ fn spec_module_docs_avoid_rust_only_idioms() {
     assert_no_violations(
         "Spec `///` doc comments under packages/modules/<cap>/src/spec.rs stay language-neutral across all SDK targets ([INV:spec-docs-language-neutral])",
         &langtabs_guard::check_spec_docs_language_neutral(idx),
+    );
+}
+
+/// Enforces [INV:ui-composes-primitives].
+#[test]
+fn ui_components_compose_headless_primitives() {
+    let report = ui_primitives_guard::check_ui_composes_primitives(repo_index());
+    assert!(
+        report.widgets >= 20 && report.matched >= 20,
+        "the UI scan must find the headless widgets and the components of their kind so it cannot pass vacuously ({} widgets, {} files)",
+        report.widgets,
+        report.matched
+    );
+    assert_no_violations(
+        "Styled UI components compose the headless widget they are a kind of, and `packages/framework/docs/src/primitives/` holds no shadow primitives ([INV:ui-composes-primitives])",
+        &report.violations,
+    );
+}
+
+/// Enforces [INV:no-near-duplicate-functions].
+#[test]
+fn no_near_duplicate_functions_workspace_wide() {
+    let idx = repo_index();
+    let report = dup_functions::check_near_duplicate_functions(idx);
+    assert!(
+        report.functions > 5_000,
+        "the near-duplicate function scan must extract the workspace's functions of >= 60 tokens so it cannot pass vacuously (got {})",
+        report.functions
+    );
+    assert_no_violations(
+        "Zero unbaselined Type-3 near-duplicate functions (>= 60 tokens, 5-token window Jaccard >= 0.80, size ratio >= 0.70) ([INV:no-near-duplicate-functions])",
+        &report.violations,
     );
 }

@@ -5,7 +5,9 @@ use nativeview_abi::{slab_ptr, xxh64_words, NodeId};
 use nativeview_engine::{NodePublishOverride, ScenePublishOverrides};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{ChangeSet, NodeStore, NvTable};
-use nativeview_tables::tables::{Responsive, Transform, Typography, Visual};
+use nativeview_tables::interaction::style_rules_of;
+use nativeview_tables::rules::RuleSummaryMask;
+use nativeview_tables::tables::{Layout, Overlay, Responsive, Transform, Typography, Visual};
 
 use super::{set_synthetic_bit_in, Channel, DirtyPatch, PublishOverrideBuffers};
 use crate::delta::SceneDelta;
@@ -14,6 +16,7 @@ use crate::publish::cascade::{
     node_cascade_mask, patch_transform_motion, patch_typography_motion, patch_visual_motion,
     MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL,
 };
+use crate::publish::override_resources::OverrideResources;
 use crate::publish::shadow::{
     empty_table_view, find_table_idx, sort_and_dedup_tail, DenseShadowMode,
 };
@@ -32,6 +35,7 @@ impl PublishOverrideBuffers {
         scene: &LaidOutScene<DynLayoutEngine>,
         changes: &ChangeSet,
         overrides: &ScenePublishOverrides,
+        override_resources: &mut OverrideResources,
         has_tokens: bool,
         published_tables: &mut Vec<NvTableView>,
         delta: &mut SceneDelta,
@@ -50,6 +54,7 @@ impl PublishOverrideBuffers {
                 }
                 self.visual_active.hashes.remove(rid);
                 self.synthetic_bits.remove(rid);
+                override_resources.remove_cascade_node(rid);
                 if visual_cached {
                     self.visual.reset_slot_defaults(rid.index());
                 }
@@ -66,20 +71,82 @@ impl PublishOverrideBuffers {
                 out.push(id);
             }
         };
+        let parent_has_divide = |id: NodeId| -> Option<NodeId> {
+            let p = store.parent(id).filter(|&p| p != id)?;
+            style_rules_of(store, p)
+                .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE))
+                .then_some(p)
+        };
+        let push_divide_children = |parent: NodeId, stamp: &mut [u32], out: &mut Vec<NodeId>| {
+            for &cid in store.children(parent) {
+                push_live(cid, stamp, out);
+            }
+        };
         for &id in changes.created.iter().chain(&changes.touched) {
             push_live(id, &mut self.override_stamp, &mut self.dirty_nodes);
+            if let Some(p) = parent_has_divide(id) {
+                push_divide_children(p, &mut self.override_stamp, &mut self.dirty_nodes);
+            }
         }
         let inter_dirty_seq = scene.interaction_dirty_seq();
         if self.last_interaction_dirty_seq != inter_dirty_seq {
             self.last_interaction_dirty_seq = inter_dirty_seq;
             for &id in scene.pending_interaction_dirty() {
                 push_live(id, &mut self.override_stamp, &mut self.dirty_nodes);
+                if style_rules_of(store, id)
+                    .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE))
+                {
+                    push_divide_children(id, &mut self.override_stamp, &mut self.dirty_nodes);
+                }
+                if let Some(p) = parent_has_divide(id) {
+                    push_divide_children(p, &mut self.override_stamp, &mut self.dirty_nodes);
+                }
             }
         }
         for slot in [Visual::slot(), Transform::slot(), Typography::slot(), Responsive::slot()] {
             if let Some(tc) = changes.table(slot) {
                 for &id in tc.nodes.iter().chain(&tc.detached) {
                     push_live(id, &mut self.override_stamp, &mut self.dirty_nodes);
+                    if slot == Responsive::slot() {
+                        // A parent gaining/mutating/dropping `HAS_CHILD_DIVIDE` affects all direct children.
+                        push_divide_children(id, &mut self.override_stamp, &mut self.dirty_nodes);
+                        if let Some(p) = parent_has_divide(id) {
+                            push_divide_children(p, &mut self.override_stamp, &mut self.dirty_nodes);
+                        }
+                    }
+                }
+            }
+        }
+        // `Layout` / `Overlay` mutations can flip sibling visibility (`display: none`, overlay open)
+        // under a `HAS_CHILD_DIVIDE` parent, and `Layout::direction` flips affect descendant
+        // `corners_logical` / `logical_inline` `BoxBorders` nodes.
+        for slot in [Layout::slot(), Overlay::slot()] {
+            if let Some(tc) = changes.table(slot) {
+                for &id in tc.nodes.iter().chain(&tc.detached) {
+                    if let Some(p) = parent_has_divide(id) {
+                        push_divide_children(p, &mut self.override_stamp, &mut self.dirty_nodes);
+                    }
+                    if slot == Layout::slot() && store.is_live(id) {
+                        let mut stack = [NodeId::ROOT; 64];
+                        let mut sp = 0usize;
+                        stack[0] = id;
+                        sp += 1;
+                        while sp > 0 {
+                            sp -= 1;
+                            let cur = stack[sp];
+                            if let Some(v) = store.try_row::<Visual>(cur)
+                                && (v.corners_logical() || !v.box_borders().is_none())
+                            {
+                                push_live(cur, &mut self.override_stamp, &mut self.dirty_nodes);
+                            }
+                            for &cid in store.children(cur) {
+                                if sp < stack.len() {
+                                    stack[sp] = cid;
+                                    sp += 1;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -138,9 +205,14 @@ impl PublishOverrideBuffers {
             || ((dirty_cascade_mask | motion_mask) & MASK_VISUAL) != 0
             || !overrides.settled_visual.is_empty();
         if need_visual {
-            if let Some(p) =
-                self.apply_visual_incremental(store, cascade, overrides, published_tables, delta)
-            {
+            if let Some(p) = self.apply_visual_incremental(
+                store,
+                cascade,
+                overrides,
+                override_resources,
+                published_tables,
+                delta,
+            ) {
                 patches[*patch_count] = p;
                 *patch_count += 1;
             }
@@ -198,11 +270,13 @@ impl PublishOverrideBuffers {
         any_rect
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_visual_incremental(
         &mut self,
         store: &NodeStore,
         cascade: StyleCascade<'_, DynLayoutEngine>,
         overrides: &ScenePublishOverrides,
+        override_resources: &mut OverrideResources,
         published_tables: &mut Vec<NvTableView>,
         delta: &mut SceneDelta,
     ) -> Option<DirtyPatch> {
@@ -230,7 +304,9 @@ impl PublishOverrideBuffers {
                 self.visual.restore_slot_from_store(store, id);
                 if (self.dirty_flags[i] & MASK_VISUAL) != 0 {
                     let row = &mut self.visual.rows[idx * w..(idx + 1) * w];
-                    apply_cascade_visual_row(cascade, store, id, row);
+                    apply_cascade_visual_row(cascade, store, id, row, override_resources);
+                } else {
+                    override_resources.remove_cascade_node(id);
                 }
             }
             let motion_epoch =

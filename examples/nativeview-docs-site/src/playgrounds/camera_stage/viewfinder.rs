@@ -18,12 +18,14 @@ use super::model::{Phase, Stage};
 use super::rig::Camera;
 
 /// The viewfinder is an optical surface, dark under either page theme: its colors come from the
-/// dark variant of the page theme (same brand, same contrast level). It reads the page theme, so
-/// call it inside reactive closures (styles, keys) to follow theme switches live.
+/// dark variant of the page theme (same skin, accent, and contrast level). It reads the page theme,
+/// so call it inside reactive closures (styles, keys) to follow theme switches live.
 pub(super) fn optics() -> Theme {
     let page = use_theme();
     let polarity = if page.is_high_contrast() { Polarity::HighContrastDark } else { Polarity::Dark };
-    Theme::preset(polarity, page.brand)
+    Theme::preset(polarity, page.skin)
+        .with_accent(page.accent)
+        .with_radius(page.base_radius())
 }
 
 /// Light ink over the image at alpha `a`.

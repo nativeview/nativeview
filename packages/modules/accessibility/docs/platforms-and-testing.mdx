@@ -10,7 +10,7 @@ order: 5
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks).
+This guide covers Rust-only APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -21,7 +21,9 @@ This guide covers Rust APIs in `nativeview-accessibility`. Native host shells ma
 
 <Tabs default="Web">
 <Tab label="Web">
-Core ARIA roles, labels, and live regions are emitted by `nativeview-backend-web`. To project `TableSemantics` (`aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex`, `aria-rowspan`, `aria-colspan`, `aria-sort`) and `SetSemantics` (`aria-posinset`, `aria-setsize`) onto DOM elements and SSR HTML, register `nativeview-accessibility-web` when mounting your web app:
+Core ARIA roles, labels, and live regions are emitted by `nativeview-backend-web`. To project `TableSemantics` (`aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex`, `aria-rowspan`, `aria-colspan`, `aria-sort`) and `SetSemantics` (`aria-posinset`, `aria-setsize`) onto DOM elements and SSR HTML, register `nativeview-accessibility-web` when mounting your web app.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 #[cfg(target_arch = "wasm32")]
@@ -33,6 +35,8 @@ pub fn mount(container_id: &str) {
     );
 }
 ```
+
+</LangOnly>
 
 `nativeview-accessibility-web` exports `TableSemanticsWebSystem`, `SetSemanticsWebSystem`, `register_accessibility_web_tables`, and `install_accessibility_web`. It handles attribute projection only; DOM focus and pointer/keyboard events are handled by `nativeview-backend-web`.
 </Tab>
@@ -56,7 +60,9 @@ If you build a custom `winit` + Skia shell:
 
 ## Headless Accessibility Auditing in CI
 
-Because `AccessKitTreeBridge` has no window or GPU dependency, you can run deterministic accessibility assertions in standard `cargo test` runs on any OS. Verify roles, labels, live regions, table/set metadata, modal inerting, and action round-trips directly against the emitted `TreeUpdate`:
+Because `AccessKitTreeBridge` has no window or GPU dependency, you can run deterministic accessibility assertions in standard `cargo test` runs on any OS. Verify roles, labels, live regions, table/set metadata, modal inerting, and action round-trips directly against the emitted `TreeUpdate`.
+
+<LangOnly lang="rust">
 
 ```rust
 use accesskit::{Action, ActionRequest, Live, Role, TreeId};
@@ -125,9 +131,13 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Guarding Zero-Allocation Hot Paths
 
-To catch accidental allocations on inactive or `COMPOSITE`-only frames in your own host integration, wrap `bridge.sync_changes(...)` with `nativeview_test_support::measure_process_allocs` in a standalone integration test binary (see `packages/modules/accessibility/tests/a11y_zero_alloc.rs` for the full pattern):
+To catch accidental allocations on inactive or `COMPOSITE`-only frames in your own host integration, wrap `bridge.sync_changes(...)` with `nativeview_test_support::measure_process_allocs` in a standalone integration test binary (see `packages/modules/accessibility/tests/a11y_zero_alloc.rs` for the full pattern).
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_test_support::{install_counting_allocator, measure_process_allocs};
@@ -140,6 +150,8 @@ let (update, stats) = measure_process_allocs(|| {
 assert!(update.is_none());
 assert_eq!(stats.allocs, 0);
 ```
+
+</LangOnly>
 
 <Callout kind="tip" title="Standalone Binary for CountingAlloc">
 Keep `install_counting_allocator!()` in its own integration test file under `tests/` and serialize tests with a `Mutex<()>` so parallel test threads do not skew process-wide allocation counts.

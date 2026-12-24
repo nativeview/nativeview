@@ -54,6 +54,7 @@ public final class NvBoxViews {
     public interface ClipShapeTarget { void setClipShape(byte[] shapeBytes, float density); }
     /** {@code insetPx}: border width that insets the inner (padding-box) child clip. */
     public interface BorderShapeTarget { void setBorderShape(byte[] shapeBytes, float density, float insetPx); }
+    public interface MaskImageTarget { void setMaskImage(io.github.nativeview.host.MaskImage mask); }
     public interface BorderStrokeTarget {
         void setBoxBorder(int borderArgb, float borderWidthPx, float borderRadiusPx, boolean continuous);
         default void setBoxBorderShape(byte[] shapeBytes, float density) {}
@@ -201,6 +202,17 @@ public final class NvBoxViews {
         }
     }
 
+    /**
+     * A tap focuses and presses. Android spends the tap that focuses a touch-focusable view on the
+     * focus and drops its click, so the view takes focus just before it handles the release.
+     */
+    public static void focusOnTap(View v, MotionEvent ev) {
+        if (ev.getActionMasked() != MotionEvent.ACTION_UP || !v.isClickable() || !v.isEnabled()) return;
+        if (!v.isFocusableInTouchMode() || v.isFocused()) return;
+        final float x = ev.getX(), y = ev.getY();
+        if (x >= 0f && y >= 0f && x < v.getWidth() && y < v.getHeight()) v.requestFocus();
+    }
+
     /** Attaches or updates a reused foreground {@link RippleDrawable} clipped to uniform {@code radiusPx} (RN #58945). */
     public static void syncPressRipple(View view, NvViewStyle.ViewState st, float radiusPx) {
         final float r = Float.isFinite(radiusPx) && radiusPx > 0f ? radiusPx : 0f;
@@ -213,13 +225,13 @@ public final class NvBoxViews {
         if (st.hasRipple && st.ripple != null && view.getForeground() == st.ripple) view.setForeground(null);
         st.hasRipple = false;
         if (view instanceof BoxFrameLayout && st.outline == null
-                && st.clipPathBytes == null
+                && st.clipPathBytes == null && st.blendMask.mask == null
                 && view.getBackground() == null && view.getForeground() == null) {
             view.setWillNotDraw(true);
         }
     }
 
-    private static void drawViewportClipped(View v, Canvas c, Consumer<Canvas> drawSuper) {
+    static void drawViewportClipped(View v, Canvas c, Consumer<Canvas> drawSuper) {
         final int s = c.save();
         c.clipRect(v.getScrollX(), v.getScrollY(), v.getScrollX() + v.getWidth(), v.getScrollY() + v.getHeight());
         try { drawSuper.accept(c); } finally { c.restoreToCount(s); }
@@ -243,10 +255,12 @@ public final class NvBoxViews {
         }
     }
 
-    public static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget {
+    public static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget, MaskImageTarget {
         private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
+        private final Consumer<Canvas> drawClipped = c -> clipHelper.draw(this, c, 0f, 0f, superDraw);
+        private final NvViewBlendMask.MaskHelper maskHelper = new NvViewBlendMask.MaskHelper();
         final NvViewBackdrop.State backdrop = new NvViewBackdrop.State();
         private Path clipPath;
         private RectF clipRect;
@@ -354,6 +368,22 @@ public final class NvBoxViews {
             return false;
         }
 
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            focusOnTap(this, ev);
+            return super.onTouchEvent(ev);
+        }
+
+        /**
+         * This box never intercepts, and its own dispatch never resets the flag {@code ViewGroup}
+         * would remember: remembering it swallows the same request of the next gesture before a
+         * scroll view above hears it.
+         */
+        @Override
+        public void requestDisallowInterceptTouchEvent(boolean disallow) {
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(disallow);
+        }
+
         private boolean dispatchToSelf(MotionEvent ev) {
             return (selfTouchListener != null && isEnabled() && selfTouchListener.onTouch(this, ev))
                     || onTouchEvent(ev);
@@ -415,9 +445,12 @@ public final class NvBoxViews {
         }
 
         @Override
+        public void setMaskImage(io.github.nativeview.host.MaskImage mask) { maskHelper.set(this, mask); }
+
+        @Override
         public void draw(Canvas c) {
             NvViewBackdrop.draw(this, backdrop, c);
-            clipHelper.draw(this, c, 0f, 0f, superDraw);
+            maskHelper.draw(this, c, 0f, 0f, drawClipped);
         }
 
         @Override
@@ -472,146 +505,6 @@ public final class NvBoxViews {
 
     public static BoxFrameLayout newBoxView(Context context) { return new BoxFrameLayout(context); }
 
-    /** Scroller touch: clip-path and border_shape gate the down, then pointer-events routing. */
-    private static boolean dispatchScrollerTouch(ViewGroup v, ClipShapeHelper clip, NvBorderShapeClip shape,
-            boolean pointerEventsNone, MotionEvent ev, Predicate<MotionEvent> superTouch) {
-        if (!clip.containsTouch(v, ev)) return false;
-        if (shape.bytes() != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN
-                && !BoxShapeNative.containsPointScaled(shape.bytes(), ev.getX(), ev.getY(), v.getWidth(), v.getHeight(), shape.density())) {
-            return false;
-        }
-        return pointerEventsNone ? dispatchPointerNoneGroup(v, ev) : superTouch.test(ev);
-    }
-
-    /** Scrolled children clip to the border_shape inner path, else to the viewport rect. */
-    private static void drawScrollerClipped(View v, Canvas c, NvBorderShapeClip shape, float insetPx, Consumer<Canvas> drawSuper) {
-        if (shape.bytes() != null) shape.dispatchDraw(v, c, insetPx, drawSuper);
-        else drawViewportClipped(v, c, drawSuper);
-    }
-
-    private static final class NvScrollView extends ScrollView implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget, ScrollSettleTarget {
-        private final Consumer<Canvas> superDraw = super::draw;
-        private final Consumer<Canvas> superDispatch = super::dispatchDraw;
-        private final Predicate<MotionEvent> superTouch = super::dispatchTouchEvent;
-        private final ClipShapeHelper clipHelper = new ClipShapeHelper();
-        private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
-        private boolean pointerEventsNone;
-        private final NvBorderShapeClip shapeClip = new NvBorderShapeClip();
-        private float shapeInsetPx;
-        private IntConsumer onFling;
-        private IntUnaryOperator flingSnapTarget;
-        private Runnable onNativeScrollIntercepted;
-        private float downY;
-        NvScrollView(Context c) { super(c); }
-        @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
-        @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
-        @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
-        @Override public void setBorderShape(byte[] shapeBytes, float density, float insetPx) {
-            if (shapeClip.set(shapeBytes, density) | shapeInsetPx != insetPx) invalidate();
-            shapeInsetPx = insetPx;
-        }
-        @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
-        @Override public void setOnFling(IntConsumer listener) { onFling = listener; }
-        @Override public void setFlingSnapTarget(IntUnaryOperator target) { flingSnapTarget = target; }
-        @Override public void setOnNativeScrollIntercepted(Runnable listener) { onNativeScrollIntercepted = listener; }
-        @Override public void setDragCallbacks(DragCallbacks callbacks) { settle.setDragCallbacks(callbacks); }
-        @Override public void cancelUserScrollSettle() { settle.cancel(); }
-        @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
-        @Override public boolean isUserScrollActive() { return settle.isUserActive(); }
-        @Override public void fling(int velocityY) {
-            final int t = flingSnapTarget != null ? flingSnapTarget.applyAsInt(velocityY) : -1;
-            if (t >= 0) { smoothScrollTo(getScrollX(), t); settle.armSettle(); } else super.fling(velocityY);
-            if (onFling != null) onFling.accept(velocityY);
-        }
-        @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
-        @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
-            settle.onInterceptDown(ev);
-            final boolean intercepted = super.onInterceptTouchEvent(ev);
-            if (intercepted && onNativeScrollIntercepted != null) onNativeScrollIntercepted.run();
-            return intercepted;
-        }
-        @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
-        @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-            final int act = ev.getActionMasked();
-            if (getParent() != null) {
-                if (act == MotionEvent.ACTION_DOWN) {
-                    if (canScrollVertically(1) || canScrollVertically(-1)) {
-                        getParent().requestDisallowInterceptTouchEvent(true);
-                    }
-                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                    getParent().requestDisallowInterceptTouchEvent(false);
-                }
-            }
-            return dispatchScrollerTouch(this, clipHelper, shapeClip, pointerEventsNone, ev, superTouch);
-        }
-        @Override public void draw(Canvas c) { clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw); }
-        @Override protected void dispatchDraw(Canvas c) { drawScrollerClipped(this, c, shapeClip, shapeInsetPx, superDispatch); }
-    }
-
-    private static final class NvHorizontalScrollView extends HorizontalScrollView implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget, ScrollSettleTarget {
-        private final Consumer<Canvas> superDraw = super::draw;
-        private final Consumer<Canvas> superDispatch = super::dispatchDraw;
-        private final Predicate<MotionEvent> superTouch = super::dispatchTouchEvent;
-        private final ClipShapeHelper clipHelper = new ClipShapeHelper();
-        private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
-        private boolean pointerEventsNone;
-        private final NvBorderShapeClip shapeClip = new NvBorderShapeClip();
-        private float shapeInsetPx;
-        private IntConsumer onFling;
-        private IntUnaryOperator flingSnapTarget;
-        private Runnable onNativeScrollIntercepted;
-        private float downX, downY;
-        NvHorizontalScrollView(Context c) { super(c); }
-        @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
-        @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
-        @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
-        @Override public void setBorderShape(byte[] shapeBytes, float density, float insetPx) {
-            if (shapeClip.set(shapeBytes, density) | shapeInsetPx != insetPx) invalidate();
-            shapeInsetPx = insetPx;
-        }
-        @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
-        @Override public void setOnFling(IntConsumer listener) { onFling = listener; }
-        @Override public void setFlingSnapTarget(IntUnaryOperator target) { flingSnapTarget = target; }
-        @Override public void setOnNativeScrollIntercepted(Runnable listener) { onNativeScrollIntercepted = listener; }
-        @Override public void setDragCallbacks(DragCallbacks callbacks) { settle.setDragCallbacks(callbacks); }
-        @Override public void cancelUserScrollSettle() { settle.cancel(); }
-        @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
-        @Override public boolean isUserScrollActive() { return settle.isUserActive(); }
-        @Override public void fling(int velocityX) {
-            final int t = flingSnapTarget != null ? flingSnapTarget.applyAsInt(velocityX) : -1;
-            if (t >= 0) { smoothScrollTo(t, getScrollY()); settle.armSettle(); } else super.fling(velocityX);
-            if (onFling != null) onFling.accept(velocityX);
-        }
-        @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
-        @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
-            settle.onInterceptDown(ev);
-            final boolean intercepted = super.onInterceptTouchEvent(ev);
-            if (intercepted && onNativeScrollIntercepted != null) onNativeScrollIntercepted.run();
-            return intercepted;
-        }
-        @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
-        @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-            final int act = ev.getActionMasked();
-            if (getParent() != null) {
-                if (act == MotionEvent.ACTION_DOWN) {
-                    downX = ev.getX();
-                    downY = ev.getY();
-                } else if (act == MotionEvent.ACTION_MOVE) {
-                    final float dx = ev.getX() - downX, dy = ev.getY() - downY;
-                    if (Math.abs(dx) > Math.abs(dy)) {
-                        final boolean can = dx < 0f ? canScrollHorizontally(1) : canScrollHorizontally(-1);
-                        getParent().requestDisallowInterceptTouchEvent(can);
-                    }
-                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                    getParent().requestDisallowInterceptTouchEvent(false);
-                }
-            }
-            return dispatchScrollerTouch(this, clipHelper, shapeClip, pointerEventsNone, ev, superTouch);
-        }
-        @Override public void draw(Canvas c) { clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw); }
-        @Override protected void dispatchDraw(Canvas c) { drawScrollerClipped(this, c, shapeClip, shapeInsetPx, superDispatch); }
-    }
-
     /**
      * Builds the outer scroll container for {@code axes} and attaches {@code content}, returning
      * {@code [outer, acrossScroller, downScroller]} (scrollers are {@code null} for {@code NONE}).
@@ -641,8 +534,8 @@ public final class NvBoxViews {
         return new ViewGroup[] { clipBox, null, null };
     }
 
-    static ScrollView newScrollView(Context context) { return new NvScrollView(context); }
-    static HorizontalScrollView newHorizontalScrollView(Context context) { return new NvHorizontalScrollView(context); }
+    static ScrollView newScrollView(Context context) { return new NvBoxScrollViews.NvScrollView(context); }
+    static HorizontalScrollView newHorizontalScrollView(Context context) { return new NvBoxScrollViews.NvHorizontalScrollView(context); }
 
     /** Fill + stroke drawable for G2 continuous corners, wide-gamut {@code WideSolid}, and gradient backgrounds. */
     public static final class ContinuousBoxDrawable extends Drawable {

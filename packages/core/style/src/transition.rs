@@ -9,9 +9,9 @@ use std::any::Any;
 use std::sync::{Arc, OnceLock};
 
 use nativeview_physics::{EasingCurve, SpringSpec};
-use nativeview_store::{NodeId, Transaction};
+use nativeview_store::{NodeId, RowPatch, TempResources, Transaction};
 
-use crate::{StyleExtension, TypedStyle};
+use crate::{PendingStylePatch, StyleExtension, TypedStyle};
 
 /// Default transition duration in milliseconds when no explicit duration or spring is set.
 pub const DEFAULT_TRANSITION_DURATION_MS: u32 = 150;
@@ -54,7 +54,14 @@ pub type MotionApplierFn =
 /// Callback registered by `nativeview-motion` to clear a [`MotionStyleSpec`] from `NodeStore`.
 pub type MotionClearerFn = fn(&MotionStyleSpec, &mut Transaction<'_>, NodeId);
 
+/// Callback registered by `nativeview-motion` to lower a conditional [`MotionStyleSpec`] patch
+/// (optionally merging against the base style's [`MotionStyleSpec`]) directly into `nv.motion`
+/// [`RowPatch`] operations.
+pub type MotionPatchLowerFn =
+    fn(&MotionStyleSpec, Option<&MotionStyleSpec>, &mut RowPatch, &mut TempResources<'_>);
+
 static MOTION_HOOK: OnceLock<(MotionApplierFn, MotionClearerFn)> = OnceLock::new();
+static MOTION_PATCH_HOOK: OnceLock<MotionPatchLowerFn> = OnceLock::new();
 
 /// Registers the runtime `nv.motion` table applier and clearer callbacks for [`MotionStyleSpec`].
 ///
@@ -64,6 +71,15 @@ static MOTION_HOOK: OnceLock<(MotionApplierFn, MotionClearerFn)> = OnceLock::new
 #[inline]
 pub fn register_motion_style_hook(apply: MotionApplierFn, clear: MotionClearerFn) {
     let _ = MOTION_HOOK.set((apply, clear));
+}
+
+/// Registers the runtime `nv.motion` conditional [`RowPatch`] lowerer for [`MotionStyleSpec`].
+///
+/// Idempotent: subsequent calls after the first registration are no-ops. Invoked automatically by
+/// `nativeview_motion::register_motion_style_hook`.
+#[inline]
+pub fn register_motion_patch_hook(lower: MotionPatchLowerFn) {
+    let _ = MOTION_PATCH_HOOK.set(lower);
 }
 
 /// Declarative motion specification stored as a [`StyleExtension`] on [`TypedStyle`].
@@ -253,6 +269,33 @@ impl StyleExtension for MotionStyleSpec {
             clear(self, tx, node);
         }
     }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "type-erased conditional MotionStyleSpec patch lowering: runs only when a rule stages motion"
+    )]
+    fn lower_into_patch(
+        &self,
+        base: Option<&dyn StyleExtension>,
+        patch: &mut RowPatch,
+        scope: &mut TempResources<'_>,
+    ) {
+        if let Some(lower) = MOTION_PATCH_HOOK.get() {
+            let base_spec = base.and_then(|b| b.as_any().downcast_ref::<Self>());
+            lower(self, base_spec, patch, scope);
+        } else if !self.is_empty() {
+            #[cfg(debug_assertions)]
+            {
+                use std::sync::atomic::{AtomicBool, Ordering};
+                static WARNED: AtomicBool = AtomicBool::new(false);
+                if !WARNED.swap(true, Ordering::Relaxed) {
+                    eprintln!(
+                        "nativeview-style: conditional motion utility lowered without `nativeview-motion` hook registered; call `nativeview_motion::register_motion_style_hook()` or install `MotionDriver`/`MotionWebSystem`/`DeclarativeMotionTickHook`."
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[inline]
@@ -260,151 +303,196 @@ fn normalize_f32_zero(v: f32) -> f32 {
     if v == 0.0 { 0.0 } else { v }
 }
 
+macro_rules! impl_motion_builders {
+    ($ty:ident) => {
+        impl $ty {
+            /// Read-only view of the attached [`MotionStyleSpec`], if any.
+            #[inline]
+            pub fn motion_style(&self) -> Option<&MotionStyleSpec> {
+                self.extension::<MotionStyleSpec>()
+            }
+
+            /// Transitions background, text, and border color channels (`transition-colors`).
+            #[inline]
+            pub fn transition_colors(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Colors);
+                self
+            }
+
+            /// Transitions 2D affine transforms (`transition-transform`).
+            #[inline]
+            pub fn transition_transform(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Transform);
+                self
+            }
+
+            /// Transitions layer opacity (`transition-opacity`).
+            #[inline]
+            pub fn transition_opacity(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Opacity);
+                self
+            }
+
+            /// Transitions layout geometry (`Inset`, `Width`, `Height`, `Padding`, `Gap`).
+            #[inline]
+            pub fn transition_layout(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Layout);
+                self
+            }
+
+            /// Transitions corner radii and corner shapes (`transition-shape`).
+            #[inline]
+            pub fn transition_shape(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Shape);
+                self
+            }
+
+            /// Transitions the `filter` and `backdrop-filter` lists (`transition-filter`).
+            #[inline]
+            pub fn transition_filter(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Filter);
+                self
+            }
+
+            /// Transitions all animatable properties (`transition-all`).
+            #[inline]
+            pub fn transition_all(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::All);
+                self
+            }
+
+            /// Explicitly disables transitions (`transition-none`).
+            #[inline]
+            pub fn transition_none(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::None);
+                self
+            }
+
+            /// Sets the transition duration in milliseconds (`duration-*`).
+            #[inline]
+            pub fn duration_ms(mut self, ms: u32) -> Self {
+                self.extension_mut::<MotionStyleSpec>().duration_ms = Some(ms);
+                self
+            }
+
+            /// Sets the transition start delay in milliseconds (`delay-*`).
+            #[inline]
+            pub fn delay_ms(mut self, ms: u32) -> Self {
+                self.extension_mut::<MotionStyleSpec>().delay_ms = Some(ms);
+                self
+            }
+
+            /// Uses a linear timing curve (`ease-linear`).
+            #[inline]
+            pub fn ease_linear(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().easing = Some(EasingCurve::Linear);
+                self
+            }
+
+            /// Uses a CSS `ease-in` timing curve (`ease-in`).
+            #[inline]
+            pub fn ease_in(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().easing = Some(EasingCurve::EaseIn);
+                self
+            }
+
+            /// Uses a CSS `ease-out` timing curve (`ease-out`).
+            #[inline]
+            pub fn ease_out(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().easing = Some(EasingCurve::EaseOut);
+                self
+            }
+
+            /// Uses a CSS `ease-in-out` timing curve (`ease-in-out`).
+            #[inline]
+            pub fn ease_in_out(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().easing = Some(EasingCurve::EaseInOut);
+                self
+            }
+
+            /// Uses a custom cubic-bezier timing curve (`ease-[cubic-bezier(x1,y1,x2,y2)]`).
+            #[inline]
+            pub fn ease_cubic_bezier(mut self, x1: f32, y1: f32, x2: f32, y2: f32) -> Self {
+                self.extension_mut::<MotionStyleSpec>().easing =
+                    Some(EasingCurve::CubicBezier(x1, y1, x2, y2).sanitized());
+                self
+            }
+
+            /// Uses [`SpringSpec::snappy`] spring physics (`spring-snappy`).
+            #[inline]
+            pub fn spring_snappy(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().easing =
+                    Some(EasingCurve::Spring(SpringSpec::snappy()));
+                self
+            }
+
+            /// Uses [`SpringSpec::gentle`] spring physics (`spring-gentle`).
+            #[inline]
+            pub fn spring_gentle(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().easing =
+                    Some(EasingCurve::Spring(SpringSpec::gentle()));
+                self
+            }
+
+            /// Uses [`SpringSpec::bouncy`] spring physics (`spring-bouncy`).
+            #[inline]
+            pub fn spring_bouncy(mut self) -> Self {
+                self.extension_mut::<MotionStyleSpec>().easing =
+                    Some(EasingCurve::Spring(SpringSpec::bouncy()));
+                self
+            }
+
+            /// Configures whether `prefers-reduced-motion` snaps transitions immediately.
+            #[inline]
+            pub fn reduced_motion_instant(mut self, instant: bool) -> Self {
+                self.extension_mut::<MotionStyleSpec>().reduced_motion_instant = Some(instant);
+                self
+            }
+
+            /// Sets the built-in keyframe animation preset (`animate-*`).
+            #[inline]
+            pub fn animate_preset(mut self, preset: AnimationPreset) -> Self {
+                self.extension_mut::<MotionStyleSpec>().animation = Some(preset);
+                self
+            }
+
+            /// Explicitly disables keyframe animation (`animate-none`).
+            #[inline]
+            pub fn animate_none(self) -> Self {
+                self.animate_preset(AnimationPreset::None)
+            }
+
+            /// Rotates `360deg` per second, linear, infinite (`animate-spin`).
+            #[inline]
+            pub fn animate_spin(self) -> Self {
+                self.animate_preset(AnimationPreset::Spin)
+            }
+
+            /// Pulses opacity `1 -> 0.5 -> 1` every 2 s, infinite (`animate-pulse`).
+            #[inline]
+            pub fn animate_pulse(self) -> Self {
+                self.animate_preset(AnimationPreset::Pulse)
+            }
+
+            /// Bounces vertically by `-25%` of the node height every second (`animate-bounce`).
+            #[inline]
+            pub fn animate_bounce(self) -> Self {
+                self.animate_preset(AnimationPreset::Bounce)
+            }
+
+            /// Scales to `2x` while fading out every second, infinite (`animate-ping`).
+            #[inline]
+            pub fn animate_ping(self) -> Self {
+                self.animate_preset(AnimationPreset::Ping)
+            }
+        }
+    };
+}
+
+impl_motion_builders!(TypedStyle);
+impl_motion_builders!(PendingStylePatch);
+
 impl TypedStyle {
-    /// Read-only view of the attached [`MotionStyleSpec`], if any.
-    #[inline]
-    pub fn motion_style(&self) -> Option<&MotionStyleSpec> {
-        self.extension::<MotionStyleSpec>()
-    }
-
-    /// Transitions background, text, and border color channels (`transition-colors`).
-    #[inline]
-    pub fn transition_colors(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Colors);
-        self
-    }
-
-    /// Transitions 2D affine transforms (`transition-transform`).
-    #[inline]
-    pub fn transition_transform(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Transform);
-        self
-    }
-
-    /// Transitions layer opacity (`transition-opacity`).
-    #[inline]
-    pub fn transition_opacity(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Opacity);
-        self
-    }
-
-    /// Transitions layout geometry (`Inset`, `Width`, `Height`, `Padding`, `Gap`).
-    #[inline]
-    pub fn transition_layout(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Layout);
-        self
-    }
-
-    /// Transitions corner radii and corner shapes (`transition-shape`): `border_radius`,
-    /// `corner_curve`, and the per-corner radius and shape of a rect-like `border_shape`.
-    #[inline]
-    pub fn transition_shape(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Shape);
-        self
-    }
-
-    /// Transitions the `filter` and `backdrop-filter` lists (`transition-filter`).
-    #[inline]
-    pub fn transition_filter(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Filter);
-        self
-    }
-
-    /// Transitions all animatable properties (`transition-all`).
-    #[inline]
-    pub fn transition_all(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::All);
-        self
-    }
-
-    /// Explicitly disables transitions (`transition-none`), clearing merged or prior transitions.
-    #[inline]
-    pub fn transition_none(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::None);
-        self
-    }
-
-    /// Sets the transition duration in milliseconds (`duration-*`).
-    #[inline]
-    pub fn duration_ms(mut self, ms: u32) -> Self {
-        self.extension_mut::<MotionStyleSpec>().duration_ms = Some(ms);
-        self
-    }
-
-    /// Sets the transition start delay in milliseconds (`delay-*`).
-    #[inline]
-    pub fn delay_ms(mut self, ms: u32) -> Self {
-        self.extension_mut::<MotionStyleSpec>().delay_ms = Some(ms);
-        self
-    }
-
-    /// Uses a linear timing curve (`ease-linear`).
-    #[inline]
-    pub fn ease_linear(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().easing = Some(EasingCurve::Linear);
-        self
-    }
-
-    /// Uses a CSS `ease-in` timing curve (`ease-in`).
-    #[inline]
-    pub fn ease_in(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().easing = Some(EasingCurve::EaseIn);
-        self
-    }
-
-    /// Uses a CSS `ease-out` timing curve (`ease-out`).
-    #[inline]
-    pub fn ease_out(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().easing = Some(EasingCurve::EaseOut);
-        self
-    }
-
-    /// Uses a CSS `ease-in-out` timing curve (`ease-in-out`).
-    #[inline]
-    pub fn ease_in_out(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().easing = Some(EasingCurve::EaseInOut);
-        self
-    }
-
-    /// Uses a custom cubic-bezier timing curve (`ease-[cubic-bezier(x1,y1,x2,y2)]`).
-    #[inline]
-    pub fn ease_cubic_bezier(mut self, x1: f32, y1: f32, x2: f32, y2: f32) -> Self {
-        self.extension_mut::<MotionStyleSpec>().easing =
-            Some(EasingCurve::CubicBezier(x1, y1, x2, y2).sanitized());
-        self
-    }
-
-    /// Uses [`SpringSpec::snappy`] spring physics (`spring-snappy`).
-    #[inline]
-    pub fn spring_snappy(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().easing =
-            Some(EasingCurve::Spring(SpringSpec::snappy()));
-        self
-    }
-
-    /// Uses [`SpringSpec::gentle`] spring physics (`spring-gentle`).
-    #[inline]
-    pub fn spring_gentle(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().easing =
-            Some(EasingCurve::Spring(SpringSpec::gentle()));
-        self
-    }
-
-    /// Uses [`SpringSpec::bouncy`] spring physics (`spring-bouncy`).
-    #[inline]
-    pub fn spring_bouncy(mut self) -> Self {
-        self.extension_mut::<MotionStyleSpec>().easing =
-            Some(EasingCurve::Spring(SpringSpec::bouncy()));
-        self
-    }
-
-    /// Configures whether `prefers-reduced-motion` snaps transitions immediately (`true` by default).
-    #[inline]
-    pub fn reduced_motion_instant(mut self, instant: bool) -> Self {
-        self.extension_mut::<MotionStyleSpec>().reduced_motion_instant = Some(instant);
-        self
-    }
-
     /// Sets the entry/mount starting opacity (`starting:opacity-*`, clamped to `0.0..=1.0`).
     #[inline]
     pub fn starting_opacity(mut self, opacity: f32) -> Self {
@@ -442,42 +530,5 @@ impl TypedStyle {
                 Some(normalize_f32_zero(Self::sanitize(px)));
         }
         self
-    }
-
-    /// Sets the built-in keyframe animation preset (`animate-*`).
-    #[inline]
-    pub fn animate_preset(mut self, preset: AnimationPreset) -> Self {
-        self.extension_mut::<MotionStyleSpec>().animation = Some(preset);
-        self
-    }
-
-    /// Explicitly disables keyframe animation (`animate-none`), overriding merged or prior presets.
-    #[inline]
-    pub fn animate_none(self) -> Self {
-        self.animate_preset(AnimationPreset::None)
-    }
-
-    /// Rotates `360deg` per second, linear, infinite (`animate-spin`).
-    #[inline]
-    pub fn animate_spin(self) -> Self {
-        self.animate_preset(AnimationPreset::Spin)
-    }
-
-    /// Pulses opacity `1 -> 0.5 -> 1` every 2 s, infinite (`animate-pulse`).
-    #[inline]
-    pub fn animate_pulse(self) -> Self {
-        self.animate_preset(AnimationPreset::Pulse)
-    }
-
-    /// Bounces vertically by `-25%` of the node height every second, infinite (`animate-bounce`).
-    #[inline]
-    pub fn animate_bounce(self) -> Self {
-        self.animate_preset(AnimationPreset::Bounce)
-    }
-
-    /// Scales to `2x` while fading out every second, infinite (`animate-ping`).
-    #[inline]
-    pub fn animate_ping(self) -> Self {
-        self.animate_preset(AnimationPreset::Ping)
     }
 }

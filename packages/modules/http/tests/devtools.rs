@@ -1,4 +1,5 @@
 #![cfg(feature = "devtools")]
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::cell::{Cell, RefCell};
 use std::io::{Read, Write};
@@ -20,8 +21,11 @@ use nativeview_reactive::{LocalSignal, ScopeId};
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::DebugId;
 use nativeview_test_support::text::has_live_text;
-use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::ReactiveSurface;
+use nativeview_view::devtools::PluginSurfaceView;
+
+mod support;
+use support::read_http_req_head;
 
 struct MockAsyncBackend {
     status: u16,
@@ -38,6 +42,8 @@ impl HttpAsyncBackend for MockAsyncBackend {
             }],
             body: self.body.clone(),
             final_url: req.url,
+            protocol: nativeview_http::HttpProtocol::Http11,
+            metrics: None,
         }));
         None
     }
@@ -64,7 +70,11 @@ fn click_test_id(
     let btn_local = host
         .store()
         .live_nodes()
-        .find(|&id| host.store().try_row::<DebugId>(id).is_some_and(|d| d.test_id() == test_id))
+        .find(|&id| {
+            host.store()
+                .try_row::<DebugId>(id)
+                .is_some_and(|d| d.test_id() == test_id)
+        })
         .unwrap_or_else(|| panic!("mirrored test_id `{test_id}` not found"));
 
     let mut batch = EventBatchBuf::new();
@@ -107,6 +117,7 @@ fn recorder_ring_buffer_evicts_oldest_and_bounds_previews() {
             body_preview: "b".repeat(500),
             error: None,
             timestamp_ms: 1000 + i,
+            metrics: None,
         });
         assert_eq!(id, i);
     }
@@ -139,7 +150,12 @@ fn devtools_http_client_async_records_and_simulates_faults() {
             *out.lock().unwrap() = Some(r);
         }),
     );
-    let resp = res_slot.lock().unwrap().take().unwrap().expect("ok response");
+    let resp = res_slot
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap()
+        .expect("ok response");
     assert_eq!(resp.status, 201);
     assert_eq!(rec.len(), 1);
     let e0 = &rec.entries()[0];
@@ -162,7 +178,13 @@ fn devtools_http_client_async_records_and_simulates_faults() {
     let err = res_slot.lock().unwrap().take().unwrap().unwrap_err();
     assert_eq!(err, NvModStatus::IoError);
     assert_eq!(rec.entries()[1].status, None);
-    assert!(rec.entries()[1].error.as_deref().unwrap().contains("offline"));
+    assert!(
+        rec.entries()[1]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("offline")
+    );
 
     // 3. Force 500 overrides response status with synthetic body.
     rec.set_offline(false);
@@ -174,7 +196,12 @@ fn devtools_http_client_async_records_and_simulates_faults() {
             *out.lock().unwrap() = Some(r);
         }),
     );
-    let forced = res_slot.lock().unwrap().take().unwrap().expect("synthetic 500");
+    let forced = res_slot
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap()
+        .expect("synthetic 500");
     assert_eq!(forced.status, 500);
     assert_eq!(rec.entries()[2].status, Some(500));
     assert!(rec.entries()[2].is_error());
@@ -211,7 +238,11 @@ fn devtools_http_client_sync_records_loopback_and_latency() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].status, Some(200));
     assert_eq!(entries[0].body_preview, "pong");
-    assert!(entries[0].duration_ms >= 10, "expected simulated latency >= 10ms, got {}", entries[0].duration_ms);
+    assert!(
+        entries[0].duration_ms >= 10,
+        "expected simulated latency >= 10ms, got {}",
+        entries[0].duration_ms
+    );
 }
 
 #[test]
@@ -289,48 +320,132 @@ fn http_devtools_plugin_headless_and_ui_roundtrip() {
     assert!(has_live_text(host.store(), "https://api.nv.dev/orders"));
 
     // Click Offline toggle in mirrored UI -> mutates recorder state immediately.
-    click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-http-offline", 2);
+    click_test_id(
+        &mut host,
+        &mut plugin,
+        &pctx,
+        &pending_ev,
+        &frame_slot,
+        "nv-http-offline",
+        2,
+    );
     assert!(rec.is_offline());
     assert!(has_live_text(host.store(), "OFFLINE"));
 
     // Click 250ms, 1000ms, and 0ms latency presets.
-    click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-http-lat-250", 3);
+    click_test_id(
+        &mut host,
+        &mut plugin,
+        &pctx,
+        &pending_ev,
+        &frame_slot,
+        "nv-http-lat-250",
+        3,
+    );
     assert_eq!(rec.latency_ms(), 250);
-    click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-http-lat-1000", 4);
+    click_test_id(
+        &mut host,
+        &mut plugin,
+        &pctx,
+        &pending_ev,
+        &frame_slot,
+        "nv-http-lat-1000",
+        4,
+    );
     assert_eq!(rec.latency_ms(), 1000);
-    click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-http-lat-0", 5);
+    click_test_id(
+        &mut host,
+        &mut plugin,
+        &pctx,
+        &pending_ev,
+        &frame_slot,
+        "nv-http-lat-0",
+        5,
+    );
     assert_eq!(rec.latency_ms(), 0);
 
     // Click Force 500 toggle.
-    click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-http-force-500", 6);
+    click_test_id(
+        &mut host,
+        &mut plugin,
+        &pctx,
+        &pending_ev,
+        &frame_slot,
+        "nv-http-force-500",
+        6,
+    );
     assert_eq!(rec.force_status(), Some(500));
 
     // Click Errors Only -> hides 200 GET row, keeps 503 POST row.
-    click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-http-errors-only", 7);
+    click_test_id(
+        &mut host,
+        &mut plugin,
+        &pctx,
+        &pending_ev,
+        &frame_slot,
+        "nv-http-errors-only",
+        7,
+    );
     assert!(!has_live_text(host.store(), "https://api.nv.dev/users"));
     assert!(has_live_text(host.store(), "https://api.nv.dev/orders"));
 
     // Click Clear -> empties recorder and updates UI summary to Total: 0.
-    click_test_id(&mut host, &mut plugin, &pctx, &pending_ev, &frame_slot, "nv-http-clear", 8);
+    click_test_id(
+        &mut host,
+        &mut plugin,
+        &pctx,
+        &pending_ev,
+        &frame_slot,
+        "nv-http-clear",
+        8,
+    );
     assert!(rec.is_empty());
     assert!(has_live_text(host.store(), "Total: 0"));
 
     // Headless invoke actions toggle controls back cleanly and reject invalid args.
     plugin
-        .invoke("set_offline", &[("offline".into(), PluginValue::Bool(false))], &pctx)
+        .invoke(
+            "set_offline",
+            &[("offline".into(), PluginValue::Bool(false))],
+            &pctx,
+        )
         .unwrap();
     plugin
-        .invoke("set_latency_ms", &[("latency_ms".into(), PluginValue::Int(0))], &pctx)
+        .invoke(
+            "set_latency_ms",
+            &[("latency_ms".into(), PluginValue::Int(0))],
+            &pctx,
+        )
         .unwrap();
     plugin
-        .invoke("set_force_status", &[("status".into(), PluginValue::Null)], &pctx)
+        .invoke(
+            "set_force_status",
+            &[("status".into(), PluginValue::Null)],
+            &pctx,
+        )
         .unwrap();
     assert!(!rec.is_offline());
     assert_eq!(rec.latency_ms(), 0);
     assert_eq!(rec.force_status(), None);
 
-    assert!(plugin.invoke("set_latency_ms", &[("latency_ms".into(), PluginValue::Int(-5))], &pctx).is_err());
-    assert!(plugin.invoke("set_force_status", &[("status".into(), PluginValue::Int(999))], &pctx).is_err());
+    assert!(
+        plugin
+            .invoke(
+                "set_latency_ms",
+                &[("latency_ms".into(), PluginValue::Int(-5))],
+                &pctx
+            )
+            .is_err()
+    );
+    assert!(
+        plugin
+            .invoke(
+                "set_force_status",
+                &[("status".into(), PluginValue::Int(999))],
+                &pctx
+            )
+            .is_err()
+    );
     assert!(plugin.invoke("unknown_action", &[], &pctx).is_err());
 }
 
@@ -355,4 +470,36 @@ fn binary_body_preview_and_rpc_kind_classification() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].kind, "rpc");
     assert_eq!(entries[0].body_preview, "<binary 4 B>");
+}
+
+#[test]
+fn devtools_wrapper_captures_transaction_metrics() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let _ = read_http_req_head(&mut s);
+        let _ =
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
+    });
+
+    let rec = Arc::new(HttpDevToolsRecorder::new());
+    let client = DevToolsHttpClient::new(
+        HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback),
+        Arc::clone(&rec),
+    );
+    let resp = client
+        .send(&HttpRequest::get(format!("http://{addr}/metrics")))
+        .unwrap();
+    assert_eq!(resp.body, b"hello");
+
+    let entries = rec.entries();
+    assert_eq!(entries.len(), 1);
+    let m = entries[0]
+        .metrics
+        .as_ref()
+        .expect("DevTools trace entry must record HttpTransactionMetrics");
+    assert_eq!(m.response_decoded_bytes, 5);
+    assert_eq!(m.remote_ip.as_deref(), Some("127.0.0.1"));
+    server.join().unwrap();
 }

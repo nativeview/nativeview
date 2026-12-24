@@ -84,7 +84,8 @@ fn encode_frame_with_font_family(font: &str) -> Vec<u8> {
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
     let root = tx.create();
-    tx.edit::<Typography>(root).font_family(font);
+    tx.edit::<Typography>(root)
+        .font_family_with(|out| nativeview_store::TextRes::write_str(out, font));
     tx.commit_into(&mut changes);
 
     let mut enc = WireEncoder::default();
@@ -143,7 +144,7 @@ fn rejects_forbidden_schemes_traversal_and_oversized_data_uris() {
 
     let forbidden = [
         "file:///etc/passwd",
-        "FILE:///Users/secret.png",
+        "FILE:///var/secret.png",
         "nv-path://private/key.pem",
         "asset://../secret.png",
         "asset://icons/../../etc/passwd",
@@ -204,7 +205,7 @@ fn sanitizes_typography_font_family_uris_while_preserving_plain_names() {
     tx.commit_into(&mut changes);
     let root = replica.live_nodes().last().expect("root node");
     assert_eq!(
-        replica.try_row::<Typography>(root).expect("typo").font_family(),
+        replica.text_res(replica.try_row::<Typography>(root).expect("typo").font_family()),
         "https://nativeview.org/docs/fonts/inter.ttf"
     );
 
@@ -445,4 +446,191 @@ fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
     assert!(san.sanitize_frame(&encode_link("file:///etc/passwd")).is_err());
     assert!(san.sanitize_frame(&encode_link("javascript:alert(1)")).is_err());
     assert!(san.sanitize_frame(&encode_link("myapp://evil")).is_err());
+}
+
+#[test]
+fn text_res_sanitization_scopes_font_family_away_from_list_marker_and_overflow_token_and_enforces_max_bytes() {
+    use nativeview_store::{RowPatch, TextRes, MAX_TEXT_RES_BYTES};
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
+    use nativeview_tables::InteractionState;
+
+    let mut san = default_sanitizer();
+
+    // 1. Valid guest `list_marker` ("Step {n}: ", "{n}/{total} ") and `text_overflow_token` ("...")
+    // contain `:` / `/` / `..` which `sanitize_font_family` rejects, so they MUST pass untouched!
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut enc = WireEncoder::default();
+    {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        tx.set_children(nativeview_abi::NodeId::ROOT, &[a, b]);
+        tx.edit::<Typography>(a)
+            .list_marker(Some(&TextRes::from("Step {n}: ")))
+            .text_overflow_token(Some(&TextRes::from("...")));
+        tx.edit::<Typography>(b)
+            .list_marker(Some(&TextRes::from("{n}/{total} ")));
+        tx.commit_into(&mut changes);
+    }
+    let mut wire = Vec::new();
+    enc.encode(&store, &changes, &mut wire);
+    let out = san
+        .sanitize_frame(&wire)
+        .expect("list_marker and text_overflow_token TextRes must pass untouched");
+    assert!(matches!(out, Cow::Borrowed(_)), "clean non-font TextRes stays zero-copy");
+
+    // 2. Malicious font_family inside a StateRules RowPatch is rejected, while `asset://` is rewritten.
+    let encode_state_font = |font: &str| {
+        let mut s = NodeStore::new();
+        let mut ch = ChangeSet::default();
+        let mut tx = s.tx();
+        let n = tx.create();
+        tx.with_temp_resources(|scope| {
+            let id = scope.intern(&TextRes::from(font.to_string()));
+            let mut p = RowPatch::new();
+            p.set_res_id(Typography::FONT_FAMILY, id);
+            scope.tx().edit::<Responsive>(n).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::state(InteractionState::HOVER, p),
+            ])));
+        });
+        tx.commit_into(&mut ch);
+        let mut e = WireEncoder::default();
+        let mut w = Vec::new();
+        e.encode(&s, &ch, &mut w);
+        w
+    };
+    let mut patch_san = default_sanitizer();
+    assert!(
+        patch_san
+            .sanitize_frame(&encode_state_font("file:///etc/passwd"))
+            .is_err(),
+        "malicious font_family inside StateRules must be rejected"
+    );
+    let asset_wire = encode_state_font("asset://fonts/mono.woff2, monospace");
+    let rewritten = patch_san
+        .sanitize_frame(&asset_wire)
+        .expect("asset:// font_family inside StateRules must rewrite");
+    assert!(matches!(rewritten, Cow::Owned(_)));
+    let mut rep = NodeStore::replica();
+    let mut dec = WireDecoder::default();
+    let mut rch = ChangeSet::default();
+    {
+        let mut tx = rep.tx();
+        dec.apply(&mut tx, &rewritten).expect("rewritten frame decodes");
+        tx.commit_into(&mut rch);
+    }
+    let n = rep.live_nodes().last().unwrap();
+    let sr = rep.try_row::<Responsive>(n).unwrap().style_rules();
+    let rv = rep.resources().get::<StyleRules>(sr).unwrap().iter().next().unwrap();
+    let ff_id = rv.patch.get_res_id(Typography::FONT_FAMILY).unwrap();
+    assert_eq!(
+        rep.text_res(ff_id),
+        "https://nativeview.org/docs/fonts/mono.woff2, monospace"
+    );
+
+    // 3. Cross-frame aliasing attack: Frame 1 defines `list_marker = "file:///etc/passwd"` (passes),
+    // Frame 2 tries to alias that same TextRes ID into `Typography::FONT_FAMILY` -> REJECTED!
+    let mut alias_san = default_sanitizer();
+    let mut s2 = NodeStore::new();
+    let mut ch2 = ChangeSet::default();
+    let mut enc2 = WireEncoder::default();
+    let (node2, evil_id) = {
+        let mut tx = s2.tx();
+        let n = tx.create();
+        tx.edit::<Typography>(n)
+            .list_marker(Some(&TextRes::from("file:///etc/passwd")));
+        tx.commit_into(&mut ch2);
+        let id = s2.try_row::<Typography>(n).unwrap().list_marker();
+        (n, id)
+    };
+    let mut f1 = Vec::new();
+    enc2.encode(&s2, &ch2, &mut f1);
+    assert!(alias_san.sanitize_frame(&f1).is_ok());
+    ch2 = ChangeSet::default();
+    {
+        let mut tx = s2.tx();
+        tx.edit::<Typography>(node2)
+            .font_family(Some(&TextRes::from("file:///etc/passwd")));
+        tx.commit_into(&mut ch2);
+    }
+    assert_eq!(s2.try_row::<Typography>(node2).unwrap().font_family(), evil_id);
+    let mut f2 = Vec::new();
+    enc2.encode(&s2, &ch2, &mut f2);
+    assert!(
+        alias_san.sanitize_frame(&f2).is_err(),
+        "aliasing an unsafe list_marker TextRes ID into font_family in a later frame must be rejected"
+    );
+
+    // 4. Oversized TextRes (> MAX_TEXT_RES_BYTES) must be rejected by the sanitizer.
+    let mut big_frame = Vec::new();
+    let over_len = (MAX_TEXT_RES_BYTES + 4) as u32;
+    let blob_len = 4 + over_len;
+    let payload_words = (24 + blob_len) / 4;
+    let total_words = 6 + 2 + payload_words;
+    big_frame.extend_from_slice(&nativeview_store::wire::MAGIC.to_le_bytes());
+    big_frame.extend_from_slice(&(nativeview_store::wire::VERSION as u32).to_le_bytes());
+    big_frame.extend_from_slice(&1u64.to_le_bytes()); // frame_id
+    big_frame.extend_from_slice(&1u32.to_le_bytes()); // op_count
+    big_frame.extend_from_slice(&total_words.to_le_bytes()); // total_words
+    let head = (nativeview_store::wire::Op::DefineResources as u32) | (1u32 << 16);
+    big_frame.extend_from_slice(&head.to_le_bytes());
+    big_frame.extend_from_slice(&payload_words.to_le_bytes());
+    big_frame.extend_from_slice(&1u32.to_le_bytes()); // id
+    big_frame.extend_from_slice(&(TextRes::KIND.0 as u32).to_le_bytes());
+    big_frame.extend_from_slice(&((TextRes::KIND.0 >> 32) as u32).to_le_bytes());
+    big_frame.extend_from_slice(&0u32.to_le_bytes()); // flags
+    big_frame.extend_from_slice(&0u32.to_le_bytes()); // child_count
+    big_frame.extend_from_slice(&blob_len.to_le_bytes()); // blob_len
+    big_frame.extend_from_slice(&over_len.to_le_bytes()); // TextRes byte_len > MAX_TEXT_RES_BYTES
+    big_frame.resize(big_frame.len() + over_len as usize, b'a');
+    let mut size_san = default_sanitizer();
+    assert!(
+        matches!(
+            size_san.sanitize_frame(&big_frame),
+            Err(SanitizeError::MalformedResource { .. })
+        ),
+        "oversized TextRes blob must be rejected"
+    );
+
+    // 5. Malformed or oversized StyleRules / RowPatch resource blobs must return MalformedResource
+    //    instead of silently bypassing font_family sanitization.
+    for (label, kind, bad_blob) in [
+        ("malformed StyleRules", nativeview_tables::rules::StyleRules::KIND, vec![0xFFu8; 12]),
+        ("malformed RowPatch", nativeview_store::RowPatch::KIND, vec![0xFFu8; 12]),
+        (
+            "oversized StyleRules",
+            nativeview_tables::rules::StyleRules::KIND,
+            vec![0u8; (64 * 1024 + 4) * 4],
+        ),
+    ] {
+        let mut frame = Vec::new();
+        let blob_len = bad_blob.len() as u32;
+        let payload_words = (24 + blob_len) / 4;
+        let total_words = 6 + 2 + payload_words;
+        frame.extend_from_slice(&nativeview_store::wire::MAGIC.to_le_bytes());
+        frame.extend_from_slice(&(nativeview_store::wire::VERSION as u32).to_le_bytes());
+        frame.extend_from_slice(&1u64.to_le_bytes());
+        frame.extend_from_slice(&1u32.to_le_bytes());
+        frame.extend_from_slice(&total_words.to_le_bytes());
+        let head = (nativeview_store::wire::Op::DefineResources as u32) | (1u32 << 16);
+        frame.extend_from_slice(&head.to_le_bytes());
+        frame.extend_from_slice(&payload_words.to_le_bytes());
+        frame.extend_from_slice(&1u32.to_le_bytes());
+        frame.extend_from_slice(&(kind.0 as u32).to_le_bytes());
+        frame.extend_from_slice(&((kind.0 >> 32) as u32).to_le_bytes());
+        frame.extend_from_slice(&0u32.to_le_bytes());
+        frame.extend_from_slice(&0u32.to_le_bytes());
+        frame.extend_from_slice(&blob_len.to_le_bytes());
+        frame.extend_from_slice(&bad_blob);
+        let mut san = default_sanitizer();
+        assert!(
+            matches!(
+                san.sanitize_frame(&frame),
+                Err(SanitizeError::MalformedResource { .. })
+            ),
+            "{label} must fail with SanitizeError::MalformedResource"
+        );
+    }
 }

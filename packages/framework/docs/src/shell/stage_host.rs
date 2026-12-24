@@ -25,10 +25,51 @@ use crate::tokens::{card_radius, surface};
 /// [`KeepAliveSwitch`] (`Display::None` + suspended scope) without touching any persistent stage.
 fn reading_column_view(state: DocsState) -> AnyView {
     let article_view = KeepAliveSwitch::new(
-        move || (state.active_route(), state.signals.api_index_rev().get()),
-        move |_: &(DocsRoute, u64)| {
+        move || {
+            (
+                state.active_route(),
+                state.signals.api_index_rev().get(),
+                state.is_current_page_loaded(),
+            )
+        },
+        move |(_, _, loaded): &(DocsRoute, u64, bool)| {
             if state.with_untracked(|s| s.is_api_route()) {
                 AnyView::new(ApiPageView::new())
+            } else if !*loaded {
+                let heading = state
+                    .with_untracked(|s| s.current_page().map(|p| p.title.clone()))
+                    .unwrap_or_default();
+                AnyView::new((
+                    Breadcrumbs::new(),
+                    Node::new()
+                        .test_id("docs-page-loading")
+                        .style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .width_pct(100.0)
+                                .flex_col()
+                                .gap(12.0)
+                                .padding(24.0)
+                                .border(1.0, theme.border.default)
+                                .radius(card_radius(&theme))
+                                .bg(surface::elevated(&theme))
+                        })
+                        .child((!heading.is_empty()).then(|| {
+                            Text(heading).style(move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.heading.size)
+                                    .font_weight(600)
+                                    .color(theme.text.primary)
+                            })
+                        }))
+                        .child(Text("Loading documentation page…").style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.docs_body.size)
+                                .color(theme.text.secondary)
+                        })),
+                ))
             } else if let Some(compiled_page) = state.with_untracked(|s| s.current_page().cloned())
             {
                 AnyView::new(DocsArticle::new(compiled_page))
@@ -83,10 +124,10 @@ pub(crate) fn PersistentStageArticle() -> impl View {
             match slot {
                 Some(slot) => AnyView::new(split_stage_frame(
                     reading_column_view(state),
-                    AnyView::new(
-                        InteractiveStage::new(slot.playground_id.clone(), slot.zoom_key.clone())
-                            .demo_id(slot.demo_id.clone()),
-                    ),
+                    AnyView::new(InteractiveStage::new(
+                        slot.playground_id.clone(),
+                        slot.zoom_key.clone(),
+                    )),
                 )),
                 None => reading_column_view(state),
             }

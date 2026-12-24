@@ -29,6 +29,7 @@
 //!         vertical: false,
 //!         label: "Volume".to_owned(),
 //!         tint: Some(Rgba::rgb(37, 99, 235)),
+//!         ..Default::default()
 //!     }
 //!     .write(&mut tx, node);
 //!     tx.edit::<Slider>(node)
@@ -81,8 +82,10 @@ use nativeview_store::{NvTable, Rgba, Str};
 #[cfg(feature = "layout")]
 pub use layout_hooks::SliderMeasureHook;
 pub use types::{
-    SliderEvent, decode_slider_value, encode_slider_value, normalize_slider_bounds,
-    quantize_slider_value, slider_fraction,
+    SliderEvent, SliderStyle, decode_slider_value, encode_slider_value, fluid_icon_nudge,
+    fluid_track_thickness, normalize_slider_bounds, quantize_slider_ticks, quantize_slider_value,
+    rubber_band_stretch, slider_fill_span, slider_fraction, slider_neutral_fraction,
+    slider_tick_fraction,
 };
 
 /// Semantic native slider node table (`nv.slider`).
@@ -122,6 +125,21 @@ pub struct Slider {
     /// Optional custom accent tint color for the active fill track.
     #[effect(paint)]
     pub tint: Option<Rgba>,
+    /// Visual and interaction style (`SliderStyle::Default` or `SliderStyle::Fluid`).
+    #[effect(measure, paint, semantics)]
+    pub style: SliderStyle,
+    /// Optional neutral anchor value within `[min, max]` for bidirectional fill (`None` = fill from
+    /// `min`; maps to `UISliderTrackConfiguration.neutralValue` on iOS 26+).
+    #[effect(paint)]
+    pub neutral_value: Option<f32>,
+    /// Number of evenly spaced track tick marks (`0` or `1` = none; `>= 2` renders ticks and maps
+    /// to `UISliderTrackConfiguration.configuration(numberOfTicks:)` on iOS 26+).
+    #[effect(paint, semantics)]
+    pub tick_count: u16,
+    /// Whether dragging/stepping snaps strictly to `tick_count` positions when `tick_count >= 2`
+    /// (maps to `UISliderTrackConfiguration.allowsTickValuesOnly` on iOS 26+).
+    #[effect(semantics)]
+    pub snap_to_ticks: bool,
 }
 
 /// Decodes a [`ValidatedEvent`] as `(SliderEvent, f32)` when it targets [`Slider::KEY`] with a
@@ -152,6 +170,16 @@ pub trait SliderEventBufExt {
         timestamp: TimestampUs,
         value: f32,
     );
+
+    /// Appends a [`SliderEvent::Stretch`] event carrying signed overscroll `stretch_px` in
+    /// `payload[0]`.
+    fn push_slider_stretch(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        stretch_px: f32,
+    );
 }
 
 impl SliderEventBufExt for EventBatchBuf {
@@ -176,11 +204,23 @@ impl SliderEventBufExt for EventBatchBuf {
     ) {
         self.push_event(nativeview_abi::TableEventInput { table: Slider::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [encode_slider_value(value), 0, 0, 0, 0, 0] }, SliderEvent::Commit, &[]);
     }
+
+    #[inline]
+    fn push_slider_stretch(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        stretch_px: f32,
+    ) {
+        self.push_event(nativeview_abi::TableEventInput { table: Slider::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [encode_slider_value(stretch_px), 0, 0, 0, 0, 0] }, SliderEvent::Stretch, &[]);
+    }
 }
 
 const _: () = assert!(Slider::DESC.key.0 == Key64::of("nv.slider").0);
-const _: () = assert!(Slider::DESC.fields.len() == 8);
+const _: () = assert!(Slider::DESC.fields.len() == 12);
 const _: () = assert!(core::mem::size_of::<SliderEvent>() == 1);
+const _: () = assert!(core::mem::size_of::<SliderStyle>() == 1);
 
 #[cfg(test)]
 mod tests {
@@ -204,6 +244,10 @@ mod tests {
             vertical: true,
             label: "Gain".to_owned(),
             tint: Some(Rgba::rgb(37, 99, 235)),
+            style: SliderStyle::Fluid,
+            neutral_value: Some(50.0),
+            tick_count: 5,
+            snap_to_ticks: true,
         }
         .write(&mut tx, n);
         tx.commit_into(&mut ChangeSet::default());
@@ -217,6 +261,10 @@ mod tests {
         assert!(!def_row.vertical());
         assert_eq!(def_row.label(), "");
         assert_eq!(def_row.tint(), None);
+        assert_eq!(def_row.style(), SliderStyle::Default);
+        assert_eq!(def_row.neutral_value(), None);
+        assert_eq!(def_row.tick_count(), 0);
+        assert!(!def_row.snap_to_ticks());
 
         let row = store.try_row::<Slider>(n).expect("written slider row");
         assert_eq!(row.value(), 42.5);
@@ -227,13 +275,53 @@ mod tests {
         assert!(row.vertical());
         assert_eq!(row.label(), "Gain");
         assert_eq!(row.tint(), Some(Rgba::rgb(37, 99, 235)));
+        assert_eq!(row.style(), SliderStyle::Fluid);
+        assert_eq!(row.neutral_value(), Some(50.0));
+        assert_eq!(row.tick_count(), 5);
+        assert!(row.snap_to_ticks());
 
         let mut batch = EventBatchBuf::new();
         batch.push_slider_change(SurfaceId::ROOT, n, TimestampUs(10), 45.0);
         batch.push_slider_commit(SurfaceId::ROOT, n, TimestampUs(20), 47.5);
+        batch.push_slider_stretch(SurfaceId::ROOT, n, TimestampUs(30), -6.5);
         let validated = batch.as_validated();
         assert_eq!(slider_event_value(&validated.get(0).unwrap()), Some((SliderEvent::Change, 45.0)));
         assert_eq!(slider_event_value(&validated.get(1).unwrap()), Some((SliderEvent::Commit, 47.5)));
+        assert_eq!(
+            slider_event_value(&validated.get(2).unwrap()),
+            Some((SliderEvent::Stretch, -6.5))
+        );
+    }
+
+    #[test]
+    fn fluid_rubber_band_neutral_and_tick_math() {
+        assert_eq!(rubber_band_stretch(0.0, 17.0), 0.0);
+        assert_eq!(rubber_band_stretch(f32::NAN, 17.0), 0.0);
+        assert_eq!(rubber_band_stretch(10.0, 0.0), 0.0);
+        let pos = rubber_band_stretch(20.0, 17.0);
+        let neg = rubber_band_stretch(-20.0, 17.0);
+        assert!(pos > 0.0 && pos < 17.0);
+        assert!((pos + neg).abs() < 1e-6);
+        assert!(rubber_band_stretch(10_000.0, 17.0) < 17.0);
+
+        assert!((fluid_track_thickness(7.0, 14.0, 0.0, 0.0) - 7.0).abs() < 1e-5);
+        assert!((fluid_track_thickness(7.0, 14.0, 1.0, 0.0) - 14.0).abs() < 1e-5);
+        assert!(fluid_track_thickness(7.0, 14.0, 1.0, 1.0) < 14.0);
+        assert!((fluid_icon_nudge(-17.0, 17.0, 8.0) - (-8.0)).abs() < 1e-5);
+        assert!((fluid_icon_nudge(17.0, 17.0, 8.0) - 8.0).abs() < 1e-5);
+
+        assert_eq!(slider_neutral_fraction(None, -1.0, 1.0), None);
+        assert_eq!(slider_neutral_fraction(Some(0.0), -1.0, 1.0), Some(0.5));
+        assert_eq!(slider_fill_span(0.25, Some(0.5)), (0.25, 0.5));
+        assert_eq!(slider_fill_span(0.75, Some(0.5)), (0.5, 0.75));
+        assert_eq!(slider_fill_span(0.75, None), (0.0, 0.75));
+
+        assert_eq!(slider_tick_fraction(0, 5), 0.0);
+        assert_eq!(slider_tick_fraction(2, 5), 0.5);
+        assert_eq!(slider_tick_fraction(4, 5), 1.0);
+        assert_eq!(quantize_slider_ticks(37.0, 0.0, 100.0, 1.0, 5, true), 25.0);
+        assert_eq!(quantize_slider_ticks(38.0, 0.0, 100.0, 1.0, 5, true), 50.0);
+        assert_eq!(quantize_slider_ticks(37.0, 0.0, 100.0, 5.0, 5, false), 35.0);
     }
 
     #[test]

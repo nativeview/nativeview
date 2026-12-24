@@ -8,12 +8,13 @@ use nativeview_layout::{
     DynLayoutEngine, FocusMove, FocusTraverseFlags, TaffyStoreLayout,
 };
 use nativeview_store::{ChangeSet, Length, NodeStore, RowPatch};
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
     core_realization_order, register_core_tables, ContainerType, Display, FlexDirection,
-    Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, Responsive,
-    ResponsiveRules, Scroll, Visibility, Visual,
+    Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, Responsive, Scroll,
+    Visibility, Visual,
 };
 
 use crate::session::ShellSkiaBackend;
@@ -75,17 +76,17 @@ fn tab_order_skips_controls_hidden_only_by_media_or_container_rules() {
         };
         let media_hidden = button(&mut tx);
         tx.edit::<Responsive>(media_hidden)
-            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-                query: MediaQuery::min_width(500),
-                patch: hide(),
-            }])));
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::media(
+                MediaQuery::min_width(500),
+                hide(),
+            )])));
         let container = tx.create();
         tx.edit::<Layout>(container)
             .container_type(ContainerType::InlineSize)
             .width(Length::points(300.0));
         let container_hidden = button(&mut tx);
         tx.edit::<Responsive>(container_hidden)
-            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::container(
                 ContainerQuery::max_width(479),
                 hide(),
             )])));

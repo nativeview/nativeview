@@ -21,6 +21,7 @@
 //! engine's garbage collector frees it when nothing names it any more. See `CONTRACT.md`,
 //! "Host collections".
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![no_std]
 
 extern crate alloc;

@@ -2,18 +2,16 @@
 
 use std::sync::Arc;
 
-use nativeview_compositor::{
-    CompositorPlugins, CompositorTableSystem, PluginPaintPhase, RetainedTableRegistry,
-};
+use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase, RetainedTableRegistry};
 use nativeview_engine::ext::slot_registry::{MaskedSlotsIter, SlotRegistryIter};
 use nativeview_resources::external_frame::{
     ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle,
 };
-use nativeview_store::{NodeId, NodeStore, TableSet, TableSlot};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, TableSet, TableSlot};
 
 #[cfg(test)]
 use super::PluginCanvas;
-use super::{RemovedNodeLog, SkiaPaintPhase, SkiaTableSystem};
+use super::{RemovedNodeLog, SkiaTableSystem};
 
 /// Zero-allocation iterator over registered [`SkiaTableSystem`]s in registration (paint) order.
 pub type SkiaTableSystemsIter<'a> = SlotRegistryIter<'a, Arc<dyn SkiaTableSystem>>;
@@ -65,6 +63,10 @@ impl CompositorTableSystem for dyn SkiaTableSystem {
 }
 
 /// Slot-indexed registry of [`SkiaTableSystem`] plugins (`[INV:zero-overhead-component-dispatch]`).
+///
+/// Shared slot, phase, watcher and edit-handler queries go through [`Self::retained`]. There is no
+/// `Deref`: the shared registry's own `remove_node`, `reset` and `prepare_commit` would skip the
+/// removed-node log.
 pub struct SkiaTableRegistry {
     inner: RetainedTableRegistry<Arc<dyn SkiaTableSystem>>,
     may_be_time_varying: u128,
@@ -92,6 +94,29 @@ impl SkiaTableRegistry {
             external_frames: Arc::new(ExternalFrameRegistry::new()),
             wake_sink: None,
             removed: RemovedNodeLog::new(),
+        }
+    }
+
+    /// The shared registry, for queries.
+    #[inline]
+    pub fn retained(&self) -> &RetainedTableRegistry<Arc<dyn SkiaTableSystem>> {
+        &self.inner
+    }
+
+    /// [`RetainedTableRegistry::prepare_commit`], also logging the removed nodes.
+    pub(crate) fn prepare_commit(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        plugin_epochs: &mut Vec<u64>,
+        plugin_dirty: &mut Vec<NodeId>,
+    ) {
+        if self.inner.is_empty() {
+            return;
+        }
+        self.inner.prepare_commit(store, changes, plugin_epochs, plugin_dirty, true);
+        for &node in &changes.removed {
+            self.removed.push(node);
         }
     }
 
@@ -130,102 +155,36 @@ impl SkiaTableRegistry {
         self
     }
 
-    /// Returns `true` when no [`SkiaTableSystem`] plugins are registered.
-    #[inline] pub fn is_empty(&self) -> bool { self.inner.is_empty() }
-    /// Returns the number of registered plugins.
-    #[inline] pub fn len(&self) -> usize { self.inner.len() }
-    /// Bitmask of all registered table slots.
-    #[inline] pub fn registered_mask(&self) -> u128 { self.inner.registered_mask() }
     /// Bitmask of slots whose plugins may be time-varying.
-    #[inline] pub fn may_be_time_varying_mask(&self) -> u128 { self.may_be_time_varying }
+    #[inline]
+    pub fn may_be_time_varying_mask(&self) -> u128 {
+        self.may_be_time_varying
+    }
     /// Bitmask of slots supplying live external textures.
-    #[inline] pub fn external_texture_mask(&self) -> u128 { self.external_texture }
+    #[inline]
+    pub fn external_texture_mask(&self) -> u128 {
+        self.external_texture
+    }
     /// Bitmask of slots painting directly onto the live Skia canvas.
-    #[inline] pub fn paints_directly_mask(&self) -> u128 { self.paints_directly }
-    /// Bitmask of slots painting in [`SkiaPaintPhase::BeforeBackground`].
-    #[inline] pub fn before_background_mask(&self) -> u128 { self.inner.before_background_mask() }
-    /// Bitmask of slots painting in [`SkiaPaintPhase::BeforeBorders`].
-    #[inline] pub fn before_borders_mask(&self) -> u128 { self.inner.before_borders_mask() }
-    /// Bitmask of slots painting in [`SkiaPaintPhase::Foreground`].
-    #[inline] pub fn foreground_mask(&self) -> u128 { self.inner.foreground_mask() }
-    /// Bitmask of slots invalidated when a node's child list changes.
-    #[inline] pub fn invalidates_on_children_mask(&self) -> u128 { self.inner.invalidates_on_children_mask() }
-    /// Bitmask of slots handling per-node removal cleanup.
-    #[inline] pub fn remove_node_mask(&self) -> u128 { self.inner.remove_node_mask() }
-    /// Bitmask of slots suppressing default `TextContent` painting.
-    #[inline] pub fn suppresses_text_mask(&self) -> u128 { self.inner.suppresses_text_mask() }
-
-    /// Finds the registered plugin owning editable control `node`, if any.
     #[inline]
-    pub fn edit_system_for(&self, store: &NodeStore, node: NodeId) -> Option<&Arc<dyn SkiaTableSystem>> {
-        self.inner.edit_system_for(store, node)
+    pub fn paints_directly_mask(&self) -> u128 {
+        self.paints_directly
     }
-    /// Finds the [`nativeview_layout::EditHandler`] owning `node`, if any.
-    #[inline]
-    pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn nativeview_layout::EditHandler> {
-        self.inner.edit_handler_for(store, node)
-    }
-    /// Visits every registered [`nativeview_layout::EditHandler`] in registration order.
-    #[inline]
-    pub fn for_each_edit_handler(&self, f: impl FnMut(&dyn nativeview_layout::EditHandler)) {
-        self.inner.for_each_edit_handler(f);
-    }
-    /// Returns `true` if `f` returns `true` for any registered [`nativeview_layout::EditHandler`].
-    #[inline]
-    pub fn any_edit_handler(&self, f: impl FnMut(&dyn nativeview_layout::EditHandler) -> bool) -> bool {
-        self.inner.any_edit_handler(f)
-    }
-    /// Returns the first `Some(R)` produced by `f` across registered [`nativeview_layout::EditHandler`]s.
-    #[inline]
-    pub fn find_edit_handler<R>(&self, f: impl FnMut(&dyn nativeview_layout::EditHandler) -> Option<R>) -> Option<R> {
-        self.inner.find_edit_handler(f)
-    }
-    /// Borrows the underlying shared [`RetainedTableRegistry`].
-    #[inline]
-    pub(crate) fn inner(&self) -> &RetainedTableRegistry<Arc<dyn SkiaTableSystem>> {
-        &self.inner
-    }
-
-    /// Bitmask of registered plugin slots watching mutations to `slot`.
-    #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.inner.watchers_of(slot) }
-    /// Registered slots in deterministic registration/paint order.
-    #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.inner.order_slots() }
     /// Returns `true` if any registered plugin supplies live external textures.
-    #[inline] pub fn has_external_texture_systems(&self) -> bool { self.external_texture != 0 }
-    /// Monotonic generation bumped whenever a plugin is registered.
-    #[inline] pub fn generation(&self) -> u64 { self.inner.generation() }
-    /// Looks up the plugin registered for `slot`.
-    #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn SkiaTableSystem>> { self.inner.get(slot) }
-    /// Iterates over all registered plugins in paint order.
-    #[inline] pub fn iter(&self) -> SkiaTableSystemsIter<'_> { self.inner.iter() }
-    /// Bitmask of registered plugin slots currently attached to `node`.
-    #[inline] pub fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 { self.inner.active_mask(store, node) }
-    /// Bitmask of registered plugin slots attached to `node` for `phase`.
     #[inline]
-    pub fn active_phase_mask(&self, store: &NodeStore, node: NodeId, phase: SkiaPaintPhase) -> u128 {
-        self.inner.active_phase_mask(store, node, phase)
+    pub fn has_external_texture_systems(&self) -> bool {
+        self.external_texture != 0
     }
-    /// Returns `true` if `node` carries any registered plugin table.
-    #[inline] pub fn has_any_on(&self, store: &NodeStore, node: NodeId) -> bool { self.inner.has_any_on(store, node) }
-    /// Returns `true` if `node` carries any foreground plugin table.
-    #[inline] pub fn has_foreground_on(&self, store: &NodeStore, node: NodeId) -> bool { self.inner.has_foreground_on(store, node) }
-    /// Returns `true` if `node` carries any `BeforeBackground` plugin table.
-    #[inline] pub fn has_before_background_on(&self, store: &NodeStore, node: NodeId) -> bool { self.inner.has_before_background_on(store, node) }
-    /// Returns `true` if `node` carries any `BeforeBorders` plugin table.
-    #[inline] pub fn has_before_borders_on(&self, store: &NodeStore, node: NodeId) -> bool { self.inner.has_before_borders_on(store, node) }
-    /// Invokes `f` for each plugin in `mask` in registration order (0/1-bit fast path).
-    #[inline] pub fn for_each_in_mask(&self, mask: u128, f: impl FnMut(&Arc<dyn SkiaTableSystem>)) { self.inner.for_each_in_mask(mask, f); }
-    /// Returns `true` if `f` returns `true` for any plugin in `mask` (0/1-bit fast path).
-    #[inline] pub fn any_in_mask(&self, mask: u128, f: impl FnMut(&Arc<dyn SkiaTableSystem>) -> bool) -> bool { self.inner.any_in_mask(mask, f) }
-    /// The registered plugins whose table is attached to `node`, in registration (paint) order.
-    #[inline] pub fn attached<'s>(&'s self, store: &NodeStore, node: NodeId) -> SkiaMaskedSystemsIter<'s> { self.inner.attached(store, node) }
 
     /// Notifies opting-in plugins of `node`'s removal and appends `node` to the removed-node log.
     pub fn remove_node(&mut self, node: NodeId) {
         self.inner.remove_node(node);
         self.removed.push(node);
     }
-    #[inline] pub(crate) fn removed_nodes(&self) -> &RemovedNodeLog { &self.removed }
+    #[inline]
+    pub(crate) fn removed_nodes(&self) -> &RemovedNodeLog {
+        &self.removed
+    }
     /// Resets all registered plugins, edit handlers, and starts a fresh removed-node log.
     pub fn reset(&mut self) {
         self.inner.reset();
@@ -233,7 +192,9 @@ impl SkiaTableRegistry {
     }
     /// Forwards OS memory pressure `level` to every registered plugin.
     pub fn trim_memory(&self, level: crate::gpu::MemoryPressureLevel) {
-        for sys in self.inner.iter() { sys.trim_memory(level); }
+        for sys in self.inner.iter() {
+            sys.trim_memory(level);
+        }
     }
     /// Invokes [`SkiaTableSystem::begin_frame`] on all direct-painting plugins once per frame.
     #[inline]
@@ -244,27 +205,23 @@ impl SkiaTableRegistry {
     }
     /// Notifies all registered plugins that the active Ganesh GPU context was lost.
     pub fn on_gpu_context_lost(&self) {
-        for sys in self.inner.iter() { sys.on_gpu_context_lost(); }
+        for sys in self.inner.iter() {
+            sys.on_gpu_context_lost();
+        }
     }
     /// Installs or clears the async plugin wake callback on all current and future plugins.
     pub fn set_wake_sink(&mut self, sink: Option<Arc<dyn Fn() + Send + Sync>>) {
         self.wake_sink = sink.clone();
-        for sys in self.inner.iter() { sys.set_wake_sink(sink.clone()); }
+        for sys in self.inner.iter() {
+            sys.set_wake_sink(sink.clone());
+        }
     }
     /// Clears coalesced wake flags on all registered plugins.
     pub fn clear_wake_pending(&self) {
-        for sys in self.inner.iter() { sys.clear_wake_pending(); }
+        for sys in self.inner.iter() {
+            sys.clear_wake_pending();
+        }
     }
-}
-
-impl CompositorPlugins for SkiaTableRegistry {
-    #[inline] fn is_empty(&self) -> bool { self.inner.is_empty() }
-    #[inline] fn has_slot(&self, slot: TableSlot) -> bool { self.inner.has_slot(slot) }
-    #[inline] fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 { self.inner.active_mask(store, node) }
-    #[inline] fn before_background_mask(&self) -> u128 { self.inner.before_background_mask() }
-    #[inline] fn before_borders_mask(&self) -> u128 { self.inner.before_borders_mask() }
-    #[inline] fn foreground_mask(&self) -> u128 { self.inner.foreground_mask() }
-    #[inline] fn suppresses_text_mask(&self) -> u128 { self.inner.suppresses_text_mask() }
 }
 
 /// Test plugins: fills `(x, y, w, h)` (node-local logical units) with `color`.

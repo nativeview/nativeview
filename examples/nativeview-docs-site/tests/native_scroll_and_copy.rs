@@ -10,9 +10,8 @@ use nativeview_backend_skia::SkiaBackend;
 use nativeview_docs::DocsViewport;
 use nativeview_docs_site::{DocsHost, DocsSiteModule};
 use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
-use nativeview_tables::tables::DebugId;
+use nativeview_tables::tables::{Accessibility, DebugId};
 use nativeview_tables::TestIdExt;
-use nativeview_test_support::text::{subtree_text, TextScope};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
 struct SkiaDocsHarness {
@@ -100,8 +99,12 @@ impl SkiaDocsHarness {
             .map(|(_, v)| v.to_owned())
     }
 
-    fn collect_text(&self, id: NodeId) -> String {
-        subtree_text(self.module.surface().store(), id, TextScope::All)
+    fn label(&self, id: NodeId) -> String {
+        let store = self.module.surface().store();
+        store
+            .try_row::<Accessibility>(id)
+            .map(|a11y| a11y.label().to_owned())
+            .unwrap_or_default()
     }
 
     fn press(&mut self, node_id: NodeId) {
@@ -249,12 +252,12 @@ fn native_skia_docs_site_supports_scroll_spy_toc_jump_and_timed_copy_reset() {
         Some(slugs.last().unwrap().as_str())
     );
 
-    // 4. Clicking Copy on a real code block switches to "✓ Copied" and auto-resets via
+    // 4. Clicking Copy on a real code block switches its label to "Copied to clipboard" and auto-resets via
     //    `DocsSiteModule::poll_work` after ~2s (nativeview-timer, zero browser glue).
     let copy_btn = h.find_first_with_prefix("docs-code-copy-");
-    assert_eq!(h.collect_text(copy_btn), "Copy");
+    assert_eq!(h.label(copy_btn), "Copy code to clipboard");
     h.press(copy_btn);
-    assert_eq!(h.collect_text(copy_btn), "✓ Copied");
+    assert_eq!(h.label(copy_btn), "Copied to clipboard");
 
     let deadline = Instant::now() + Duration::from_millis(2800);
     let waker = Waker::noop();
@@ -262,7 +265,7 @@ fn native_skia_docs_site_supports_scroll_spy_toc_jump_and_timed_copy_reset() {
     while Instant::now() < deadline {
         if h.module.poll_work(waker) {
             h.commit_frame();
-            if h.collect_text(copy_btn) == "Copy" {
+            if h.label(copy_btn) == "Copy code to clipboard" {
                 reset = true;
                 break;
             }
@@ -284,7 +287,7 @@ fn ios_dynamic_island_safe_area_survives_mobile_measure_rebuild_and_clears_navba
 
     let mut module = DocsSiteModule::with_host(SurfaceId::ROOT, DocsHost::headless(true));
     let mut state_bytes = b"NVDS".to_vec();
-    state_bytes.extend_from_slice(b"/docs/architecture");
+    state_bytes.extend_from_slice(b"/docs/guides/ui-components");
     module.restore_state(&state_bytes);
 
     // 1. iOS host pushes Dynamic Island portrait safe-area insets (top=59, bottom=34) BEFORE

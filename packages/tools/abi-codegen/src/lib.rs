@@ -114,7 +114,7 @@ fn write_or_check_generated(
 /// Generated files (the `.gitignore` patterns `*.generated.*` and `**/generated/*.java`) under
 /// [`OWNED_GENERATED_ROOTS`] or any directory `files` writes into that none of `files` is:
 /// leftovers of a renamed, moved, or removed output (including directories codegen no longer
-/// writes to at all, such as legacy `packages/core/host-dart/lib/nve_*.generated.dart` layouts).
+/// writes to at all, such as retired `packages/core/host-dart/lib/nv_old_*.generated.dart` layouts).
 /// The core header mirror of `nativeview-module-build` is generated as a whole, so every other
 /// file below it counts too (`module_build::stale_mirror_files`).
 fn stale_generated_files(
@@ -304,7 +304,7 @@ pub fn abi_generated_files(
             .map_err(|e| format!("CMake module catalog codegen failed: {e}"))?,
     );
     files.extend(linking_contract::linking_contract_files());
-    let mirror = module_build::core_header_mirror(&files, &nv_checkout(out_root)?)?;
+    let mirror = module_build::core_header_mirror(&nv_checkout(out_root)?)?;
     files.extend(mirror);
     Ok(files)
 }
@@ -387,7 +387,7 @@ mod tests {
         write_or_check_generated(&files, &root, false, "regen").unwrap();
 
         let stale = [
-            "packages/core/host-dart/lib/nve_legacy.generated.dart",
+            "packages/core/host-dart/lib/nv_old_legacy.generated.dart",
             "packages/core/host-dart/lib/src/generated/nv_removed.generated.dart",
             "cxx/cmake/Old.generated.cmake",
         ];

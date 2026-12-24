@@ -4,7 +4,21 @@ use std::borrow::Cow;
 
 use nativeview_abi::NvModStatus;
 use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
-use nativeview_http::{parse_url, HttpRequest};
+use nativeview_http::{
+    parse_url, HttpBodySource, HttpMultipartSource, HttpRedirectPolicy, HttpRequest,
+    MAX_BEACON_BYTES, NV_MOD_HTTP_METHOD_ACK_BACKGROUND_SESSION,
+    NV_MOD_HTTP_METHOD_CANCEL_STREAM, NV_MOD_HTTP_METHOD_CANCEL_TRANSFER,
+    NV_MOD_HTTP_METHOD_CAPABILITIES, NV_MOD_HTTP_METHOD_CLEAR_CACHE,
+    NV_MOD_HTTP_METHOD_CLEAR_COOKIES, NV_MOD_HTTP_METHOD_CLOSE_SESSION,
+    NV_MOD_HTTP_METHOD_CREATE_SESSION, NV_MOD_HTTP_METHOD_GET_COOKIES,
+    NV_MOD_HTTP_METHOD_GRANT_READ_CREDITS, NV_MOD_HTTP_METHOD_LIST_TRANSFERS,
+    NV_MOD_HTTP_METHOD_OPEN_STREAM, NV_MOD_HTTP_METHOD_PAUSE_TRANSFER,
+    NV_MOD_HTTP_METHOD_RESPOND_AUTH_CHALLENGE, NV_MOD_HTTP_METHOD_RESUME_TRANSFER,
+    NV_MOD_HTTP_METHOD_SEND, NV_MOD_HTTP_METHOD_SEND_BEACON,
+    NV_MOD_HTTP_METHOD_SEND_WITH_SESSION, NV_MOD_HTTP_METHOD_SET_COOKIE,
+    NV_MOD_HTTP_METHOD_START_DOWNLOAD, NV_MOD_HTTP_METHOD_START_UPLOAD,
+    NV_MOD_HTTP_METHOD_WRITE_STREAM_CHUNK,
+};
 
 use crate::manifest::parse::canonical_origin_from_parsed;
 use crate::sanitize::{check_host_ssrf, is_loopback_host, starts_with_ascii_ci};
@@ -239,25 +253,241 @@ impl OriginPolicyProxy {
     }
 
     pub(crate) fn handle_http<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
-        if method_id != 1 {
-            return ProxyAction::Deny(NvModStatus::InvalidArg);
-        }
-        let Ok(mut http_req) = HttpRequest::decode_exact(req) else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        if !self.is_allowed_http_url(&http_req.url) {
-            return ProxyAction::Deny(NvModStatus::PermissionDenied);
-        }
-        // Force `follow_redirects = false` so an allowed origin cannot 3xx-redirect to a
-        // disallowed cross-origin host or internal IP without proxy validation.
-        http_req.follow_redirects = false;
-        match http_req.encode_to_vec() {
-            Ok(rewritten) => ProxyAction::Forward {
-                req: Cow::Owned(rewritten),
+        match method_id {
+            NV_MOD_HTTP_METHOD_CAPABILITIES => ProxyAction::Forward {
+                req: Cow::Borrowed(req),
                 post_reply: PostReplyAction::None,
             },
-            Err(_) => ProxyAction::Deny(NvModStatus::Codec),
+            NV_MOD_HTTP_METHOD_SEND => {
+                let Ok(mut http_req) = HttpRequest::decode_exact(req) else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                if let Err(st) = self.sanitize_guest_http_request(&mut http_req) {
+                    return ProxyAction::Deny(st);
+                }
+                match http_req.encode_to_vec() {
+                    Ok(rewritten) => ProxyAction::Forward {
+                        req: Cow::Owned(rewritten),
+                        post_reply: PostReplyAction::None,
+                    },
+                    Err(_) => ProxyAction::Deny(NvModStatus::Codec),
+                }
+            }
+            NV_MOD_HTTP_METHOD_SEND_WITH_SESSION => {
+                let mut r = ByteReader::new(req);
+                let Ok(session_id) = r.read_u64() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(mut http_req) = HttpRequest::decode(&mut r) else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                if r.finish().is_err() {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                }
+                if session_id != 0 {
+                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                }
+                if let Err(st) = self.sanitize_guest_http_request(&mut http_req) {
+                    return ProxyAction::Deny(st);
+                }
+                let mut w = ByteWriter::with_capacity(req.len() + 16);
+                let enc = w.put_u64(0).and_then(|()| http_req.encode(&mut w));
+                match enc {
+                    Ok(()) => ProxyAction::Forward {
+                        req: Cow::Owned(w.into_bytes()),
+                        post_reply: PostReplyAction::None,
+                    },
+                    Err(_) => ProxyAction::Deny(NvModStatus::Codec),
+                }
+            }
+            NV_MOD_HTTP_METHOD_OPEN_STREAM => {
+                let mut r = ByteReader::new(req);
+                let Ok(session_id) = r.read_u64() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(mut http_req) = HttpRequest::decode(&mut r) else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(initial_credits) = r.read_u32() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                if r.finish().is_err() {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                }
+                if session_id != 0 {
+                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                }
+                if let Err(st) = self.sanitize_guest_http_request(&mut http_req) {
+                    return ProxyAction::Deny(st);
+                }
+                let mut w = ByteWriter::with_capacity(req.len() + 16);
+                let enc = w
+                    .put_u64(0)
+                    .and_then(|()| http_req.encode(&mut w))
+                    .and_then(|()| w.put_u32(initial_credits));
+                if enc.is_err() {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                }
+                // Last check: a reserved slot must be answered by the forwarded call's reply.
+                if !self.http_streams.reserve() {
+                    return ProxyAction::Deny(NvModStatus::IoError);
+                }
+                ProxyAction::Forward {
+                    req: Cow::Owned(w.into_bytes()),
+                    post_reply: PostReplyAction::RecordHttpStream,
+                }
+            }
+            NV_MOD_HTTP_METHOD_GRANT_READ_CREDITS => {
+                let mut r = ByteReader::new(req);
+                let Ok(stream_id) = r.read_u64() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(_additional_bytes) = r.read_u32() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                if r.finish().is_err() {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                }
+                if !self.http_streams.owns(stream_id) {
+                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                }
+                ProxyAction::Forward {
+                    req: Cow::Borrowed(req),
+                    post_reply: PostReplyAction::None,
+                }
+            }
+            NV_MOD_HTTP_METHOD_WRITE_STREAM_CHUNK => {
+                let mut r = ByteReader::new(req);
+                let Ok(stream_id) = r.read_u64() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(_data) = r.read_bytes(DEFAULT_MAX_BYTES) else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(_eof) = r.read_bool() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                if r.finish().is_err() {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                }
+                if !self.http_streams.owns(stream_id) {
+                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                }
+                ProxyAction::Forward {
+                    req: Cow::Borrowed(req),
+                    post_reply: PostReplyAction::None,
+                }
+            }
+            NV_MOD_HTTP_METHOD_CANCEL_STREAM => {
+                let mut r = ByteReader::new(req);
+                let Ok(stream_id) = r.read_u64() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                if r.finish().is_err() {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                }
+                if !self.http_streams.owns(stream_id) {
+                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                }
+                ProxyAction::Forward {
+                    req: Cow::Borrowed(req),
+                    post_reply: PostReplyAction::None,
+                }
+            }
+            NV_MOD_HTTP_METHOD_SEND_BEACON => {
+                let mut r = ByteReader::new(req);
+                let Ok(session_id) = r.read_u64() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(mut http_req) = HttpRequest::decode(&mut r) else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                if r.finish().is_err() {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                }
+                if session_id != 0 {
+                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                }
+                if let Err(st) = self.sanitize_guest_http_request(&mut http_req) {
+                    return ProxyAction::Deny(st);
+                }
+                if http_req.body.len() > MAX_BEACON_BYTES as usize
+                    || (!http_req.body.is_empty() && http_req.body_source.is_some())
+                {
+                    return ProxyAction::Deny(NvModStatus::InvalidArg);
+                }
+                match http_req.body_source.as_ref() {
+                    None | Some(HttpBodySource::Empty) => {}
+                    Some(HttpBodySource::Bytes(bytes)) => {
+                        if bytes.len() > MAX_BEACON_BYTES as usize {
+                            return ProxyAction::Deny(NvModStatus::InvalidArg);
+                        }
+                    }
+                    Some(HttpBodySource::File { .. }) => {
+                        return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                    }
+                    Some(HttpBodySource::Stream | HttpBodySource::Multipart { .. }) => {
+                        return ProxyAction::Deny(NvModStatus::InvalidArg);
+                    }
+                }
+                let mut w = ByteWriter::with_capacity(req.len() + 16);
+                let enc = w.put_u64(0).and_then(|()| http_req.encode(&mut w));
+                match enc {
+                    Ok(()) => ProxyAction::Forward {
+                        req: Cow::Owned(w.into_bytes()),
+                        post_reply: PostReplyAction::None,
+                    },
+                    Err(_) => ProxyAction::Deny(NvModStatus::Codec),
+                }
+            }
+            // Untrusted guests cannot create arbitrary host sessions, touch host filesystem paths
+            // via downloads/uploads, access host cookie jars/caches, or handle host auth challenges.
+            NV_MOD_HTTP_METHOD_CREATE_SESSION
+            | NV_MOD_HTTP_METHOD_CLOSE_SESSION
+            | NV_MOD_HTTP_METHOD_START_DOWNLOAD
+            | NV_MOD_HTTP_METHOD_START_UPLOAD
+            | NV_MOD_HTTP_METHOD_PAUSE_TRANSFER
+            | NV_MOD_HTTP_METHOD_RESUME_TRANSFER
+            | NV_MOD_HTTP_METHOD_CANCEL_TRANSFER
+            | NV_MOD_HTTP_METHOD_LIST_TRANSFERS
+            | NV_MOD_HTTP_METHOD_ACK_BACKGROUND_SESSION
+            | NV_MOD_HTTP_METHOD_CLEAR_CACHE
+            | NV_MOD_HTTP_METHOD_GET_COOKIES
+            | NV_MOD_HTTP_METHOD_SET_COOKIE
+            | NV_MOD_HTTP_METHOD_CLEAR_COOKIES
+            | NV_MOD_HTTP_METHOD_RESPOND_AUTH_CHALLENGE => {
+                ProxyAction::Deny(NvModStatus::PermissionDenied)
+            }
+            _ => ProxyAction::Deny(NvModStatus::InvalidArg),
         }
+    }
+
+    fn sanitize_guest_http_request(&self, http_req: &mut HttpRequest) -> Result<(), NvModStatus> {
+        if http_req.session_id != 0 {
+            return Err(NvModStatus::PermissionDenied);
+        }
+        // Reject any host filesystem body sources from untrusted guests.
+        if let Some(ref src) = http_req.body_source {
+            let touches_fs = match src {
+                HttpBodySource::File { .. } => true,
+                HttpBodySource::Multipart { parts, .. } => parts
+                    .iter()
+                    .any(|p| matches!(p.source, HttpMultipartSource::File { .. })),
+                HttpBodySource::Empty | HttpBodySource::Bytes(_) | HttpBodySource::Stream => false,
+            };
+            if touches_fs {
+                return Err(NvModStatus::PermissionDenied);
+            }
+        }
+        if !self.is_allowed_http_url(&http_req.url) {
+            return Err(NvModStatus::PermissionDenied);
+        }
+        // Force manual redirects so an allowed origin cannot 3xx-redirect to a disallowed host
+        // or internal IP without proxy validation.
+        http_req.session_id = 0;
+        http_req.follow_redirects = false;
+        http_req.redirect_policy_override = Some(HttpRedirectPolicy::Manual);
+        Ok(())
     }
 
     pub(crate) fn is_same_origin_url(&self, raw_url: &str) -> bool {

@@ -11,9 +11,9 @@ use nativeview_interop::traits::PlatformOs;
 use nativeview_charts::{AxisScale, TreemapWeighting};
 use nativeview_accessibility::TableSortDirection;
 use nativeview_tables::tables::{Accessibility, AriaTriState};
-use nativeview_docs::{DocsViewport, default_component_registry};
+use nativeview_docs::{DocsViewport, default_component_registry, is_api_content_route};
 use nativeview_engine::{StoreBackend, StoreWireReplica};
-use nativeview_mdx::validate_site;
+use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex, is_valid_api_route, validate_site_with_api};
 
 use nativeview_docs_site::{
     create_nv_docs_surface, embedded_compiled_site, playground_registry, register_web_systems,
@@ -34,8 +34,8 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
     let module_pages = site.pages.len() - core_pages;
     assert_eq!(
         core_pages,
-        43,
-        "expected 43 core docs/content pages, got {core_pages}"
+        37,
+        "expected 37 core docs/content pages, got {core_pages}"
     );
     assert!(
         module_pages >= 9,
@@ -47,7 +47,12 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
         "expected colocated camera module guides in embedded site"
     );
 
-    let diagnostics = validate_site(&site, &default_component_registry());
+    let cached_api = load_cached_workspace_api_index();
+    let diagnostics = validate_site_with_api(
+        &site,
+        &default_component_registry(),
+        cached_api.as_ref(),
+    );
     assert!(
         diagnostics.is_empty(),
         "expected 0 validation diagnostics across docs/content, got: {diagnostics:#?}"
@@ -55,7 +60,8 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
 
     let registry = playground_registry();
     for id in [
-        "ui-playground",
+        "ui-components",
+        "docked-sheet",
         "native-controls",
         "virtual-list-100k",
         "router-sandbox",
@@ -185,8 +191,8 @@ fn zero_mismatch_hydrate_from_ssr_preserves_dom_identity() {
     assert!(
         sdks_ssr
             .html
-            .contains("docs-heading-crate-categories-multi-language-sdks-ui-components-and-rust-only-crates"),
-        "/docs/sdks SSR must render the Crate Categories heading past block 15"
+            .contains("docs-heading-library-taxonomy-three-tiers"),
+        "/docs/sdks SSR must render the Library Taxonomy heading past block 15"
     );
     assert!(
         sdks_ssr
@@ -283,7 +289,9 @@ fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
         pr.maybe_find("treemap-pkg-chips").is_none(),
         "treemap package chips must be removed; tiles inside the treemap are clickable instead"
     );
+    let progress_ds = nativeview_docs_site::progress::data::progress_dataset();
     let cam_sel = nativeview_docs_site::progress::data::find_treemap_selection(
+        &progress_ds,
         Some("modules"),
         "modules",
         "camera",
@@ -379,49 +387,150 @@ fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
 }
 
 #[test]
-fn playground_1_and_2_ui_and_virtual_list_100k_are_interactive() {
+fn playground_1_ui_components_settings_card_is_interactive() {
     let mut h = InteractiveHarness::mount("/docs/guides/ui-components");
 
-    // 1. UI Playground interactions
-    assert!(h.text_of("pg-ui-count-badge").contains("Actions: 0"));
-    assert!(h.text_of("pg-ui-status-badge").contains("Zero-Copy Active"));
+    assert!(h.maybe_find("pg-ui-root").is_some());
+    assert!(h.maybe_find("pg-ui-confirm-dialog").is_none());
 
-    h.press("pg-ui-btn-primary");
-    assert!(h.text_of("pg-ui-count-badge").contains("Actions: 1"));
+    h.type_text("pg-ui-input", "Grace");
+    h.press("pg-ui-switch");
+
+    h.press("pg-ui-save");
     assert!(
         h.maybe_find("pg-ui-toast-viewport").is_some(),
-        "pressing primary button should enqueue a live toast"
+        "pressing Save should enqueue a confirmation toast"
     );
 
-    h.press("pg-ui-switch");
-    assert!(h.text_of("pg-ui-status-badge").contains("Hybrid Mode"));
-
-    h.type_text("pg-ui-input", "Metal Swapchain");
-    assert!(h.text_of("pg-ui-surface-echo").contains("Metal Swapchain"));
-
-    h.press("pg-ui-tab-badges");
-    assert!(h.maybe_find("pg-ui-panel-badges").is_some());
-
-    // 2. VirtualList 100k interactions
-    assert!(h.text_of("pg-vlist-total").contains("100000"));
-    assert!(h.text_of("pg-vlist-window").contains("0.."));
-
-    h.press("pg-vlist-jump-75000");
-    assert!(h.text_of("pg-vlist-selected").contains("#75000"));
-    // The mounted window holds row 75000, preceded by at most the list's leading overscan.
-    let window = h.text_of("pg-vlist-window");
-    let (start, end) = window
-        .split_once('(')
-        .and_then(|(_, r)| r.trim_end_matches(')').split_once(".."))
-        .and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?)))
-        .unwrap_or_else(|| panic!("window readout `{window}`"));
+    h.press("pg-ui-delete");
     assert!(
-        (75_000 - 16..=75_000).contains(&start) && end > 75_000,
-        "expected window around 75000, got: {window}"
+        h.maybe_find("pg-ui-confirm-dialog").is_some(),
+        "pressing Delete project should open the confirmation dialog"
+    );
+    h.press("pg-ui-confirm-cancel");
+    assert!(
+        h.maybe_find("pg-ui-confirm-dialog").is_none(),
+        "pressing Cancel should close the confirmation dialog"
     );
 
-    h.press("pg-vlist-filter-critical");
-    assert!(h.text_of("pg-vlist-total").contains("25000"));
+    h.press("pg-ui-delete");
+    assert!(h.maybe_find("pg-ui-confirm-dialog").is_some());
+    h.press("pg-ui-confirm-delete");
+    assert!(h.maybe_find("pg-ui-confirm-dialog").is_none());
+
+    // Docked compose sheet demo on /docs/guides/ui-components
+    assert!(h.maybe_find("pg-docked-sheet-root").is_some());
+    assert!(h.maybe_find("pg-docked-sheet-dialog").is_none());
+    assert!(h.maybe_find("pg-docked-sheet-dock").is_none());
+    assert_eq!(h.text_of("pg-docked-sheet-compose"), "New message");
+
+    h.press("pg-docked-sheet-compose");
+    let sheet_id = h.find("pg-docked-sheet-dialog");
+    assert!(
+        h.maybe_find("pg-docked-sheet-dock").is_some(),
+        "mounting the draft should mount the dock anchor"
+    );
+
+    // Escape and backdrop clicks must never silently discard a compose draft.
+    {
+        use nativeview_tables::tables::{Overlay, OverlayFlags};
+        let ov = h
+            .surface
+            .store()
+            .try_row::<Overlay>(sheet_id)
+            .expect("sheet overlay row");
+        assert!(
+            !ov.options().closes_on_escape(),
+            "compose sheet must disable close_on_escape so Escape never discards the draft"
+        );
+        assert!(
+            !ov.options().light_dismiss_on(ov.layer())
+                && !ov.options().contains(OverlayFlags::LIGHT_DISMISS),
+            "compose sheet must disable close_on_backdrop so backdrop clicks never discard the draft"
+        );
+    }
+
+    h.type_text("pg-docked-sheet-to", "alex@acme.com");
+    h.type_text("pg-docked-sheet-subject", "Release notes");
+    h.type_text("pg-docked-sheet-body", "Ready to ship.");
+
+    // Dispatching an Escape keydown on the open sheet keeps it open with the draft intact.
+    {
+        let mut batch = nativeview_abi::EventBatchBuf::new();
+        batch.push_key_down(nativeview_abi::KeyEventInput {
+            surface: SurfaceId::ROOT,
+            node: sheet_id,
+            timestamp: nativeview_abi::TimestampUs(99_000),
+            key: "Escape",
+            code: "Escape",
+            flags: nativeview_abi::EventFlags::EMPTY,
+            key_code: 27,
+        });
+        let _ = h.surface.dispatch_events(batch.as_validated());
+        h.frame_id += 1;
+        h.surface
+            .commit_to(FrameId(h.frame_id), &mut h.backend)
+            .expect("commit after Escape");
+        assert!(
+            h.maybe_find("pg-docked-sheet-dialog").is_some(),
+            "Escape must not dismiss or discard the compose draft"
+        );
+    }
+
+    h.press("pg-docked-sheet-minimize");
+    assert!(
+        h.maybe_find("pg-docked-sheet-dialog").is_none(),
+        "pressing Dock should minimize the compose sheet"
+    );
+    assert!(
+        h.text_of("pg-docked-sheet-dock").contains("Release notes"),
+        "docked bar should show the draft subject"
+    );
+    assert_eq!(
+        h.text_of("pg-docked-sheet-compose"),
+        "Resume draft",
+        "trigger button should switch to Resume draft while docked"
+    );
+
+    h.press("pg-docked-sheet-dock");
+    assert!(
+        h.maybe_find("pg-docked-sheet-dialog").is_some(),
+        "pressing the docked bar should reopen the compose sheet"
+    );
+
+    // Send clears the draft, resets recipient/subject/body, and shows a confirmation toast.
+    h.press("pg-docked-sheet-send");
+    assert!(h.maybe_find("pg-docked-sheet-dialog").is_none());
+    assert!(h.maybe_find("pg-docked-sheet-dock").is_none());
+    assert!(
+        h.text_of("pg-docked-sheet-toast-viewport")
+            .contains("Message sent"),
+        "pressing Send should enqueue a confirmation toast"
+    );
+    assert_eq!(h.text_of("pg-docked-sheet-compose"), "New message");
+
+    // Reopening after Send starts from the default recipient and empty subject.
+    h.press("pg-docked-sheet-compose");
+    let reopened_to = h.find("pg-docked-sheet-to");
+    let to_value = h
+        .surface
+        .store()
+        .try_row::<nativeview_text_input::TextInput>(reopened_to)
+        .map(|row| row.value().to_owned())
+        .unwrap_or_default();
+    assert_eq!(
+        to_value, "maya@acme.com",
+        "Send must reset recipient back to default"
+    );
+    assert!(
+        h.text_of("pg-docked-sheet-dialog").contains("New message"),
+        "Send must clear previous subject"
+    );
+
+    // Explicit Discard closes the sheet and removes the docked bar.
+    h.press("pg-docked-sheet-close");
+    assert!(h.maybe_find("pg-docked-sheet-dialog").is_none());
+    assert!(h.maybe_find("pg-docked-sheet-dock").is_none());
 }
 
 #[test]
@@ -816,12 +925,41 @@ fn docs_host_preserves_binary_fetched_search_index_across_remounts_and_marks_ext
     assert!(hits > 0, "expected cached binary search hits after remount");
 }
 
+/// Load the workspace's cached `target/nv-docs-api/api.nv-api` index when present (generated by
+/// `cargo nv docs api` and CI). Returns `None` in a fresh checkout before API extraction has run.
+fn load_cached_workspace_api_index() -> Option<ApiIndex> {
+    let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target_dir = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) => {
+            let p = std::path::PathBuf::from(dir);
+            if p.is_absolute() {
+                p
+            } else {
+                std::env::current_dir()
+                    .unwrap_or_else(|_| workspace_root.clone())
+                    .join(p)
+            }
+        }
+        None => workspace_root.join("target"),
+    };
+    let path = target_dir.join("nv-docs-api").join(API_INDEX_FILE_NAME);
+    if !path.is_file() {
+        return None;
+    }
+    let bytes = std::fs::read(&path)
+        .unwrap_or_else(|e| panic!("failed to read cached {}: {e}", path.display()));
+    let idx = ApiIndex::decode(&bytes)
+        .unwrap_or_else(|e| panic!("failed to decode cached {}: {e}", path.display()));
+    (!idx.is_empty()).then_some(idx)
+}
+
 #[test]
 fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
     use std::collections::BTreeSet;
 
     let site = embedded_compiled_site();
     let cfg = nativeview_docs_site::nv_docs_site_config("");
+    let cached_api = load_cached_workspace_api_index();
 
     let mut valid_routes = BTreeSet::new();
     for meta in nativeview_docs_site::CUSTOM_ROUTES {
@@ -869,15 +1007,36 @@ fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
             {
                 continue;
             }
-            let path = href.split_once('#').map_or(href, |(p, _)| p);
+            let (path, anchor) = match href.split_once('#') {
+                Some((p, a)) => (p, Some(a)),
+                None => (href, None),
+            };
             let norm = if path == "/" {
                 "/"
             } else {
                 path.trim_end_matches('/')
             };
-            if !valid_routes.contains(norm) {
-                broken.push(format!("{route} -> href=\"{href}\" (normalized \"{norm}\")"));
+            if valid_routes.contains(norm) {
+                continue;
             }
+            // Validate `/docs/api/...` links against the cached `api.nv-api` index when generated,
+            // falling back to strict canonical API route syntax (`is_valid_api_route`) in fresh
+            // checkouts where `cargo nv docs api` has not run yet.
+            if let Some(content_route) = cfg.content_route_for(norm)
+                && is_api_content_route(&content_route)
+            {
+                let api_ok = match cached_api.as_ref() {
+                    Some(idx) => {
+                        idx.has_route(&content_route)
+                            && anchor.is_none_or(|a| idx.has_route_anchor(&content_route, a))
+                    }
+                    None => is_valid_api_route(&content_route),
+                };
+                if api_ok {
+                    continue;
+                }
+            }
+            broken.push(format!("{route} -> href=\"{href}\" (normalized \"{norm}\")"));
         }
     }
 

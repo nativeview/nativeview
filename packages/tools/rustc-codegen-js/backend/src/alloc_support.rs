@@ -195,6 +195,18 @@ pub(crate) fn zero_factory<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>) -> Expr {
     }
 }
 
+/// The zero-element argument for `__rt.vec_alloc_zeroed(cap, zero)`: a direct scalar literal
+/// (`0`, `false`, `0n`) when the element is a primitive so `Array.prototype.fill` runs in native
+/// engine code, a `() => <zero>` factory for indirect aggregates so each slot gets a distinct
+/// object, or `null` when this backend cannot spell a zero value for `ty`.
+pub(crate) fn vec_zero_arg<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>) -> Expr {
+    match zero_value(cgu, ty) {
+        Some(value) if !value::is_indirect(cgu.tcx, ty) => value,
+        Some(value) => jsast::arrow(Vec::new(), value),
+        None => jsast::null(),
+    }
+}
+
 /// The second argument `__rt.retype_rc` takes: how to spell the **header** of a struct with an
 /// unsized tail.
 ///

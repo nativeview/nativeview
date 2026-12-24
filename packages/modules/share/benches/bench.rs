@@ -15,7 +15,7 @@ mod native {
     use nativeview_host_services::ServiceSlotsBuilder;
     use nativeview_share::{
         box_share_host_ops, validate_share_payload, validate_share_url, DirectShareClient,
-        MemoryShare, ShareBackend, SharePayload, ShareService,
+        MemoryShare, SharePayload, ShareService,
     };
 
     fn bench_share(c: &mut Criterion) {

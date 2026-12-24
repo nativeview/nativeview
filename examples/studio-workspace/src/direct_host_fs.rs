@@ -9,7 +9,7 @@ use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
 use nativeview_filesystem::{
     DirectFilesystemClient, FileFilter, FilePickerOptions, FilesystemAsyncBackend,
-    FilesystemService, SaveFileOptions,
+    FilesystemService, SaveFileOptions, uri_file_name,
 };
 use nativeview_host_services::ServiceSlots;
 use nativeview_reactive::{LocalSignal, ScopeId, try_use_context};
@@ -19,7 +19,7 @@ use crate::sdk::StudioHostServices;
 use crate::state::parse_markdown_blocks;
 use crate::ui::store::StudioStore;
 
-/// Hard upper bound (512 KiB) for imported Markdown files to prevent unbounded allocations.
+/// Largest Markdown file (512 KiB) that becomes a document.
 pub const MAX_IMPORT_MARKDOWN_BYTES: usize = 512 * 1024;
 
 fn direct_fs_client(host: Option<&DirectHostHandle>) -> Option<DirectFilesystemClient> {
@@ -50,45 +50,27 @@ fn slug_from_title(title: &str) -> String {
     slug.trim_matches('-').to_owned()
 }
 
-/// Reads a local Markdown file with a hard 512 KiB ceiling and Android `content://` guard.
-pub fn read_markdown_file_bounded(path: &str) -> Result<String, String> {
-    if path.starts_with("content://") {
-        return Err("Android SAF content:// stream I/O not yet supported".to_owned());
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        use std::io::Read;
-        let file = std::fs::File::open(path).map_err(|e| format!("Failed to open file: {e}"))?;
-        let mut buf = Vec::new();
-        file.take((MAX_IMPORT_MARKDOWN_BYTES + 1) as u64)
-            .read_to_end(&mut buf)
-            .map_err(|e| format!("Failed to read file: {e}"))?;
-        if buf.len() > MAX_IMPORT_MARKDOWN_BYTES {
-            return Err("Markdown file exceeds 512 KiB limit".to_owned());
+/// Calls one async method on the host's filesystem: the Direct-FFI client, else an explicit
+/// `ServiceSlots` backend. `None` (arguments dropped unused) when neither exists, else the call's
+/// request id.
+macro_rules! call_filesystem {
+    ($host:expr, $slots:expr, $method:ident($($arg:expr),+ $(,)?)) => {
+        if let Some(client) = direct_fs_client($host) {
+            Some(client.$method($($arg),+))
+        } else if let Some(service) = $slots.get::<FilesystemService>() {
+            Some(service.$method($($arg),+))
+        } else {
+            None
         }
-        String::from_utf8(buf).map_err(|_| "Markdown file is not valid UTF-8".to_owned())
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = path;
-        Err("Local filesystem read unavailable on Web".to_owned())
-    }
+    };
 }
 
-/// Writes a Markdown file with an Android `content://` guard.
-pub fn write_markdown_file(path: &str, content: &str) -> Result<(), String> {
-    if path.starts_with("content://") {
-        return Err("Android SAF content:// stream I/O not yet supported".to_owned());
+/// Decodes an imported Markdown file, enforcing [`MAX_IMPORT_MARKDOWN_BYTES`].
+fn decode_markdown(bytes: Vec<u8>) -> Result<String, &'static str> {
+    if bytes.len() > MAX_IMPORT_MARKDOWN_BYTES {
+        return Err("Markdown file exceeds 512 KiB limit");
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::fs::write(path, content.as_bytes()).map_err(|e| format!("Failed to save file: {e}"))
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (path, content);
-        Err("Local filesystem write unavailable on Web".to_owned())
-    }
+    String::from_utf8(bytes).map_err(|_| "Markdown file is not valid UTF-8")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,12 +140,9 @@ impl FsOpController {
         }
     }
 
-    fn is_op_active(&self, op_gen: u64) -> bool {
-        self.inner
-            .borrow()
-            .1
-            .as_ref()
-            .is_some_and(|a| a.op_gen == op_gen)
+    /// Whether a picker, or the file I/O an inline picker already started, is still pending.
+    fn is_op_active(&self) -> bool {
+        self.inner.borrow().1.is_some()
     }
 
     fn finish_op(&self, op_gen: u64) -> bool {
@@ -185,11 +164,14 @@ impl FsOpController {
     }
 
     /// Cancels `owner`'s in-flight op on the current host (e.g. `DocsFileActions` unmount).
-    pub(crate) fn cancel_owned(&self, owner: FsOpOwner, host: &DirectHostHandle) {
-        if let Some(Some(id)) = self.take_active(Some(owner))
-            && let Some(c) = direct_fs_client(Some(host))
-        {
-            c.cancel(id);
+    pub(crate) fn cancel_owned(
+        &self,
+        owner: FsOpOwner,
+        host: &DirectHostHandle,
+        slots: &ServiceSlots,
+    ) {
+        if let Some(Some(id)) = self.take_active(Some(owner)) {
+            let _ = call_filesystem!(Some(host), slots, cancel(id));
         }
     }
 
@@ -228,16 +210,16 @@ impl FsOpController {
             allow_multiple: false,
             pick_directories: false,
         };
-        let req_id = if let Some(c) = direct_fs_client(host) {
-            c.pick_files(opts, Box::new(move |res| finish_markdown_import(op_gen, res)))
-        } else if let Some(b) = services.slots().get::<FilesystemService>() {
-            b.pick_files(opts, Box::new(move |res| finish_markdown_import(op_gen, res)))
-        } else {
-            finish_markdown_import(op_gen, Err(NvModStatus::Unsupported));
-            None
-        };
-        self.record_req_id(op_gen, req_id);
-        if self.is_op_active(op_gen) {
+        let req_id = call_filesystem!(
+            host,
+            services.slots(),
+            pick_files(opts, Box::new(move |res| on_import_picked(op_gen, owner, res)))
+        );
+        if req_id.is_none() {
+            on_import_picked(op_gen, owner, Err(NvModStatus::Unsupported));
+        }
+        self.record_req_id(op_gen, req_id.flatten());
+        if self.is_op_active() {
             store.update(|st| st.set_status_notice("Opening Markdown file..."));
         }
         true
@@ -264,99 +246,157 @@ impl FsOpController {
             initial_dir: None,
             filters: vec![FileFilter::new("Markdown", ["md"])],
         };
-        let req_id = if let Some(c) = direct_fs_client(host) {
-            c.save_file(opts, Box::new(move |res| finish_markdown_save(op_gen, markdown, res)))
-        } else if let Some(b) = services.slots().get::<FilesystemService>() {
-            b.save_file(opts, Box::new(move |res| finish_markdown_save(op_gen, markdown, res)))
-        } else {
-            finish_markdown_save(op_gen, markdown, Err(NvModStatus::Unsupported));
-            None
-        };
-        self.record_req_id(op_gen, req_id);
-        if self.is_op_active(op_gen) {
+        // Shared because without a filesystem the callback is dropped uncalled.
+        let markdown = Arc::<str>::from(markdown);
+        let picked = Arc::clone(&markdown);
+        let req_id = call_filesystem!(
+            host,
+            services.slots(),
+            save_file(opts, Box::new(move |res| on_save_picked(op_gen, owner, picked, res)))
+        );
+        if req_id.is_none() {
+            on_save_picked(op_gen, owner, markdown, Err(NvModStatus::Unsupported));
+        }
+        self.record_req_id(op_gen, req_id.flatten());
+        if self.is_op_active() {
             store.update(|st| st.set_status_notice("Saving Markdown..."));
         }
         true
     }
 }
 
-fn finish_markdown_import(op_gen: u64, res: Result<Vec<String>, NvModStatus>) {
-    if let Some(ctrl) = FsOpController::from_root()
-        && !ctrl.finish_op(op_gen)
-    {
-        return;
+/// The root store and host services, once `op_gen` is confirmed as the active op and finished.
+/// `None` for a stale completion (cancelled, unmounted, or rebound meanwhile).
+struct FinishedOp {
+    store: StudioStore,
+    host: Option<DirectHostHandle>,
+    services: Arc<StudioHostServices>,
+}
+
+impl FinishedOp {
+    fn take(op_gen: u64) -> Option<Self> {
+        if let Some(ctrl) = FsOpController::from_root()
+            && !ctrl.finish_op(op_gen)
+        {
+            return None;
+        }
+        let store = StudioStore::from_root()?;
+        let services = store.services();
+        Some(Self { store, host: nativeview_app::try_use_direct_host(), services })
     }
-    let Some(store) = StudioStore::from_root() else {
-        return;
-    };
-    let (host, services) = (nativeview_app::try_use_direct_host(), store.services());
-    match res {
-        Ok(paths) if !paths.is_empty() => match read_markdown_file_bounded(&paths[0]) {
-            Ok(content) => {
-                let (parsed_title, blocks) = parse_markdown_blocks(&content);
-                let fallback = std::path::Path::new(&paths[0])
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Imported Doc")
-                    .to_owned();
-                let title = parsed_title.unwrap_or(fallback);
-                let slug = slug_from_title(&title);
-                store.update(|st| {
-                    let _ = st.import_markdown_doc(title, slug, blocks);
-                });
-                haptic_confirm_batch(host.as_ref(), Some(services.slots()));
+
+    fn notice(&self, text: impl Into<String>) {
+        self.store.update(|st| st.set_status_notice(text));
+    }
+
+    /// Starts the file I/O that follows a picker as its own op of `owner`, so the UI stays busy
+    /// and unmount or rebind cancels it like the picker. `call` returns `call_filesystem!`'s result.
+    fn chain(&self, owner: FsOpOwner, call: impl FnOnce(u64) -> Option<Option<u64>>) {
+        if let Some(ctrl) = FsOpController::from_root()
+            && let Some(op_gen) = ctrl.begin_op(owner)
+        {
+            let req_id = call(op_gen);
+            ctrl.record_req_id(op_gen, req_id.flatten());
+            if req_id.is_none() {
+                self.notice("Filesystem unavailable on this host");
             }
-            Err(msg) => store.update(|st| st.set_status_notice(msg)),
-        },
-        Ok(_) | Err(NvModStatus::Cancelled) => {
-            store.update(|st| st.set_status_notice("Import cancelled"));
         }
-        Err(NvModStatus::Unsupported) => {
-            store.update(|st| st.set_status_notice("File picker unavailable on this host"));
-        }
-        Err(err) => store.update(|st| st.set_status_notice(format!("Import failed ({err:?})"))),
     }
 }
 
-fn finish_markdown_save(op_gen: u64, markdown: String, res: Result<Option<String>, NvModStatus>) {
-    if let Some(ctrl) = FsOpController::from_root()
-        && !ctrl.finish_op(op_gen)
-    {
-        return;
-    }
-    let Some(store) = StudioStore::from_root() else {
+fn on_import_picked(op_gen: u64, owner: FsOpOwner, res: Result<Vec<String>, NvModStatus>) {
+    let Some(op) = FinishedOp::take(op_gen) else {
         return;
     };
-    let (host, services) = (nativeview_app::try_use_direct_host(), store.services());
-    match res {
-        Ok(Some(path)) => match write_markdown_file(&path, &markdown) {
-            Ok(()) => {
-                let name = std::path::Path::new(&path)
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(&path)
-                    .to_owned();
-                store.update(|st| st.set_status_notice(format!("Saved {name}")));
-                haptic_confirm_batch(host.as_ref(), Some(services.slots()));
-            }
-            Err(msg) => store.update(|st| st.set_status_notice(msg)),
-        },
-        Ok(None) | Err(NvModStatus::Cancelled) => {
-            store.update(|st| st.set_status_notice("Save cancelled"));
+    match res.map(|uris| uris.into_iter().next()) {
+        Ok(Some(uri)) => {
+            let fallback = uri_file_name(&uri)
+                .and_then(|n| Some(std::path::Path::new(&n).file_stem()?.to_str()?.to_owned()))
+                .unwrap_or_else(|| "Imported Doc".to_owned());
+            op.chain(owner, |op_gen| {
+                call_filesystem!(
+                    op.host.as_ref(),
+                    op.services.slots(),
+                    read_file(&uri, Box::new(move |res| on_import_read(op_gen, fallback, res)))
+                )
+            });
         }
+        Ok(None) | Err(NvModStatus::Cancelled) => op.notice("Import cancelled"),
+        Err(NvModStatus::Unsupported) => op.notice("File picker unavailable on this host"),
+        Err(err) => op.notice(format!("Import failed ({err:?})")),
+    }
+}
+
+fn on_import_read(op_gen: u64, fallback_title: String, res: Result<Vec<u8>, NvModStatus>) {
+    let Some(op) = FinishedOp::take(op_gen) else {
+        return;
+    };
+    let content = match res.map(decode_markdown) {
+        Ok(Ok(content)) => content,
+        Ok(Err(msg)) => return op.notice(msg),
+        Err(err) => return op.notice(format!("Failed to read file ({err:?})")),
+    };
+    let (parsed_title, blocks) = parse_markdown_blocks(&content);
+    let title = parsed_title.unwrap_or(fallback_title);
+    let slug = slug_from_title(&title);
+    op.store.update(|st| {
+        let _ = st.import_markdown_doc(title, slug, blocks);
+    });
+    haptic_confirm_batch(op.host.as_ref(), Some(op.services.slots()));
+}
+
+fn on_save_picked(
+    op_gen: u64,
+    owner: FsOpOwner,
+    markdown: Arc<str>,
+    res: Result<Option<String>, NvModStatus>,
+) {
+    let Some(op) = FinishedOp::take(op_gen) else {
+        return;
+    };
+    match res {
+        Ok(Some(uri)) => {
+            let name = uri_file_name(&uri).unwrap_or_else(|| uri.clone());
+            op.chain(owner, |op_gen| {
+                call_filesystem!(
+                    op.host.as_ref(),
+                    op.services.slots(),
+                    write_file(
+                        &uri,
+                        markdown.as_bytes(),
+                        Box::new(move |res| on_saved(op_gen, &name, res)),
+                    )
+                )
+            });
+        }
+        Ok(None) | Err(NvModStatus::Cancelled) => op.notice("Save cancelled"),
         Err(NvModStatus::Unsupported) => {
-            let copied = copy_text(host.as_ref(), Some(services.slots()), &markdown).is_ok();
+            let slots = Some(op.services.slots());
+            let copied = copy_text(op.host.as_ref(), slots, &markdown).is_ok();
             let notice = if copied {
                 "File picker unavailable — copied MD & opened preview"
             } else {
                 "File picker unavailable — opened MD preview (clipboard unavailable)"
             };
-            store.update(|st| {
+            op.store.update(|st| {
                 st.current.doc_markdown_preview_open = true;
                 st.set_status_notice(notice);
             });
-            haptic_selection(host.as_ref(), Some(services.slots()));
+            haptic_selection(op.host.as_ref(), slots);
         }
-        Err(err) => store.update(|st| st.set_status_notice(format!("Save failed ({err:?})"))),
+        Err(err) => op.notice(format!("Save failed ({err:?})")),
+    }
+}
+
+fn on_saved(op_gen: u64, name: &str, res: Result<(), NvModStatus>) {
+    let Some(op) = FinishedOp::take(op_gen) else {
+        return;
+    };
+    match res {
+        Ok(()) => {
+            op.notice(format!("Saved {name}"));
+            haptic_confirm_batch(op.host.as_ref(), Some(op.services.slots()));
+        }
+        Err(err) => op.notice(format!("Failed to save file ({err:?})")),
     }
 }

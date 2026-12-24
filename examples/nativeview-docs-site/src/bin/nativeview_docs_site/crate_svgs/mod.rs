@@ -19,7 +19,7 @@ use nativeview_abi::{ColorScheme, ContrastLevel};
 use nativeview_charts::svg::{render_standalone_svg, write_xml_escaped};
 use nativeview_charts::{ChartColorSlot, ChartPalette, ChartPoint, ChartSeries, ChartSpec};
 use nativeview_store::Rgba;
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Appearance, Skin, TenantBrand, ThemeConfig};
 
 const SANS_FONT: &str =
     "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica Neue,sans-serif";
@@ -46,7 +46,9 @@ pub(super) struct DocTheme {
 
 impl DocTheme {
     pub(super) fn from_appearance(appearance: Appearance) -> Self {
-        let th = ThemeConfig::new(AppBrand::Docs).resolve(appearance);
+        let th = ThemeConfig::new(Skin::Precision)
+            .with_tenant(TenantBrand::DOCS)
+            .resolve(appearance);
         Self {
             canvas: Rgba::from(th.surface.canvas),
             card: Rgba::from(th.surface.base),

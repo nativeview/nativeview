@@ -10,7 +10,7 @@ order: 3
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust headless testing and platform notes for `nativeview-scroll-physics`. See the [Scroll Physics overview](/modules/scroll-physics) and [Language SDKs](/sdks).
+This guide covers Rust-only headless testing and platform notes for `nativeview-scroll-physics`. See the [Scroll Physics overview](/modules/scroll-physics) and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -22,6 +22,8 @@ Because `PooledScrollPhysics` advances purely from explicit timestamps (`ScrollI
 <Callout kind="tip">
 Call `scene.set_scroll_synthetic_momentum(true)` in cross-platform tests so that macOS test runs exercise the same synthetic fling path as Linux, Windows, iOS, and Android.
 </Callout>
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_engine::Viewport;
@@ -112,6 +114,8 @@ fn main() {
     assert!((scene.scroll_offset(pager).0 - 300.0).abs() < 0.5);
 }
 ```
+
+</LangOnly>
 
 ### Snap Event Semantics
 

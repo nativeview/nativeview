@@ -1,287 +1,71 @@
 ---
-title: "UI Components"
-description: "Accessible, themeable `view!` UI components, OKLCH Theme tokens, TypedStyle, FocusTrap/RovingFocus, and a 100k-row VirtualList."
-badge: "30+"
+title: "UI components"
+description: "Use buttons, form controls, dialogs, sheets and toasts from nativeview-ui."
+type: how-to
 order: 2
 ---
 
-# UI Components (`nativeview-ui`)
+# UI components
 
-`packages/framework/ui` is the styled Layer 3 component library built over [Headless Primitives (`nativeview-primitives`)](/guides/primitives) and native OS capability modules. Every component compiles to native views (AppKit, UIKit, Win32, GTK4, Qt 6, Android), GPU Skia, and Web DOM without requiring an external stylesheet.
+`nativeview-ui` gives you buttons, form controls, dialogs, sheets, toasts, tabs and lists. They follow your app's theme, work with a keyboard and screen readers, and render on every platform NV supports.
 
-When you want platform-native OS widgets (such as `<input type="date">`, `NSSwitch`, `UISlider`, `GtkDropDown`, or `QTimeEdit`) instead of custom-styled components, use the 11 `Native*` primitives documented in [Native OS Controls](/guides/native-controls) or configure `PresentationPolicy::ADAPTIVE` on `UiProvider`. For compile-time utility classes, `UiProvider`, `ThemePresetCode`, live `ThemeStudio`, `ScopedTheme`, `StylePreset`, `recipe!`, and `nv add` v2 registries, see [Styling & Theming](/guides/styling).
+<LiveDemo id="ui-components" hydrate="interaction" height={360} />
 
-## Component Catalog (30+ Controls & Primitives)
+## Mount a UI surface
 
-| Category | Components | Key Capabilities |
-| :--- | :--- | :--- |
-| **Layout & Surface** | `Stack`, `Row`, `Col`, `Separator`, `Card`, `AppShell`, `SplitPane`, `Dock` | Token-driven spacing, `CardVariant` (`Elevated`, `Outlined`, `Subtle`), resizable panes and dockable layouts |
-| **Actions & Status** | `Pressable`, `Button`, `IconButton`, `Badge`, `Progress`, `Gauge` | `ButtonVariant`, `ButtonSize`, `BadgeVariant`, disabled/focus states, progress bars and gauges |
-| **Form Controls** | `Input`, `Checkbox`, `Switch`, `RadioGroup`, `Slider`, `RangeSlider`, `RotaryDial`, `Select`, `Combobox`, `DatePicker`, `DateRangePicker`, `Form` | Native `TextInput` / ARIA semantics, keyboard navigation, circular angular drag with detents & inertia, typed form controller & draft persistence |
-| **Navigation & Overlays** | `TabsRoot`/`TabList`/`TabTrigger`/`TabPanel`, `Accordion`, `Collapsible`, `Navbar`, `Toolbar`, `Dialog`/`Modal`, `Sheet`/`SheetPresenter`, `BottomSheet`, `Popover`, `Tooltip`, `HoverCard`, `DropdownMenu`, `ContextMenu`, `ToastProvider`/`ToastViewport` | `RovingFocus` arrow-key navigation, `FocusTrap` + `Escape`/Back dismissal, edge-anchored sheets (`SheetEdge::{Bottom, Top, Leading, Trailing}` with RTL resolution, drag-to-dismiss, presenter scale/corner-rounding/dim/blur), `aria_modal`, `aria_live` polite/assertive toasts (`use_toast`) |
-| **Data & Virtualization** | `Table`, `DataGrid`, `TreeView`, `CommandPalette`, `CodeEditor`, `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView` | O(log N) `FenwickSizeTree` auto-measured lists, grids, masonry, 2D grids, and composable slivers |
-
-## Interactive Component Playground
-
-Explore live `nativeview-ui` buttons, badges, inputs, switches, tabs, cards, and theme tokens compiled straight into the interactive NV runtime:
-
-<LiveDemo id="ui-playground" hydrate="interaction" height={340} />
-
-## Design Tokens: `UiProvider`, `Theme`, and `ThemeProvider`
-
-Wrap your application root in `UiProvider` to configure `StylePreset`, `ThemeMode`, `Accent`, `UiDensity`, `ThemeOverride`, `RecipeTheme`, and `PresentationPolicy` in one wrapper (or embed `ThemeStudio` to edit tokens interactively and export `nv1:...` `ThemePresetCode` strings; see [Styling & Theming](/guides/styling)). For targeted subtree overrides that only swap tokens, `ThemeProvider` injects a reactive, `Copy` `nativeview_ui::Theme` into the view tree (`use_theme()` / `use_theme_signal()`). Every color is generated at compile time in OKLCH from one neutral scale plus a brand accent, for four polarities (Light, Dark, High-Contrast Light, High-Contrast Dark). `ThemeConfig` follows the OS appearance by default (`ThemeMode::System`):
-
-- **Color roles** — `surface` (canvas → base → raised → overlay, sunken, subtle), `state` layers, `text` (primary, secondary, tertiary, link, on_accent), `border` (subtle, default, strong, focus), `status` tones (`accent`, `success`, `warning`, `danger`, `info`; each `solid` / `on_solid` / `subtle` / `border` / `text`), and `syntax`. Every pairing is contrast-tested (WCAG 2.1 + APCA).
-- **`Spacing` & `Radius`** — Numeric steps scaled by `UiDensity` (`Compact`, `Comfortable`, `Spacious`).
-- **`Typography`, `Elevation`, `Motion`, `Layer`, `Breakpoint`** — Type styles, shadows, durations/springs, z-scale, and size-class breakpoints.
-- **`Accent::from_srgb`** — Runtime accent overrides re-derive a contrast-safe tone in ~2 µs.
-
-```rust title="Using ThemeProvider, Card, Button, and use_toast"
-use nativeview::prelude::*;
-use nativeview_ui::prelude::*;
-
-#[component]
-pub fn SettingsCard() -> impl View {
-    let enabled = Signal::new(true);
-    let toasts = use_toast();
-
-    view! {
-        ThemeProvider(theme: Theme::DARK) {
-            Card(variant: CardVariant::Elevated) {
-                Col(gap: 12.0) {
-                    Row(justify: FlexJustify::SpaceBetween) {
-                        Text("Hardware GPU Swapchain")
-                        Switch(
-                            checked: enabled,
-                            label: "Enable GPU swapchain",
-                            on_change: move |next| {
-                                enabled.set(next);
-                                toasts.push(ToastOptions::info("Updated GPU setting"));
-                            },
-                        )
-                    }
-                    Button(
-                        variant: ButtonVariant::Primary,
-                        on_press: move |()| toasts.push(ToastOptions::success("Saved")),
-                    ) {
-                        Text("Save Preferences")
-                    }
-                }
-            }
-        }
-    }
-}
-```
-
-## `TypedStyle`
-
-Every `nativeview-ui` component sets its styles through the typed `nv_style: TypedStyle` field and `SurfaceStyleExt` (`packages/framework/ui/src/surface.rs`, `TypedSurfaceStyle` / `TypedTextStyle`) instead of CSS strings. Overrides compose per field with `merge_opt`.
-
-## Edge-Anchored Sheets & `SheetPresenter`
-
-Wrap your screen or root shell in `SheetPresenter` (also exported as `SheetHost`) so any descendant `Sheet` or `BottomSheet` smoothly scales, rounds, dims, and optionally blurs the underlying screen 1:1 with the sheet's open, close, and drag progress:
-
-```rust title="Edge-anchored Sheet with interactive SheetPresenter"
-use nativeview::prelude::*;
-use nativeview_ui::prelude::*;
-
-#[component]
-pub fn InspectorScreen() -> impl View {
-    let open = LocalSignal::new(false);
-
-    view! {
-        SheetPresenter(effect: PresenterEffectConfig::blurred(8.0)) {
-            Col(gap: 12.0) {
-                Button(on_press: move |()| open.set(true)) {
-                    Text("Open Inspector")
-                }
-            }
-            Sheet(
-                open: open,
-                edge: SheetEdge::Trailing,
-                variant: SheetVariant::Glass,
-                detents: vec![SheetDetent::Px(340.0)],
-                title: "Inspector",
-                close_label: "Done",
-                on_open_change: move |next| open.set(next),
-            ) {
-                Text("Drag along the edge, press Escape/Back, or tap the scrim to dismiss.")
-            }
-        }
-    }
-}
-```
-
-- **Logical edges & RTL**: `SheetEdge::{Bottom, Top, Leading, Trailing}` resolves `Leading`/`Trailing` dynamically against `LayoutDirection` (`Locale`).
-- **Detents & interactive drag**: Configure `detents` with `SheetDetent::{FitContent, Px(f32), Fraction(f32), Peek, Half, Full}`. Dragging along the edge axis supports velocity projection, rubber-banding past the open limit, and inner-scroll handoff.
-- **Presenter & reduced motion**: `PresenterEffectConfig` configures `scale`, `translate_px`, `corner_radius_px`, `dim_alpha`, `blur_px`, and stacked sheet depth. Under `prefers-reduced-motion`, slide and presenter scaling are replaced by an opacity cross-fade.
-
-## Display Cutout Geometry & Island Toasts (`DisplayCutout`, `IslandToastViewport`)
-
-Read exact window-local hardware cutout bounds (`DisplayCutout`, `DisplayCutoutKind::{None, DynamicIsland, Notch, PunchHole, Waterfall}`, `NvDisplayCutoutRect`) with `use_display_cutout()` (respects `TraitScope` overrides for desktop/web simulation) or `use_window_display_cutout()` (raw OS geometry).
-
-`ToastProvider` supports `ToastPresentation::{Corner, Island, Adaptive}` over the same `use_toast()` queue and `ToastOptions` API (`.with_action(...)`, `.with_surface(ToastSurface::{Auto, Opaque, Glass})`, `.with_glass()`), or mount `IslandToastViewport` directly:
-
-```rust
-use nativeview_ui::prelude::*;
-use nativeview_view::{component, view, View};
-
-#[component]
-pub fn CutoutToastDemo() -> impl View {
-    view! {
-        ToastProvider(presentation: ToastPresentation::Adaptive) {
-            TriggerRow()
-        }
-    }
-}
-
-#[component]
-fn TriggerRow() -> impl View {
-    let toast = use_toast();
-    let cutout = use_display_cutout();
-
-    view! {
-        Col(gap: 8.0) {
-            Text(format!("Cutout: {}", cutout.kind.label()))
-            Button(on_press: move |()| {
-                toast.push(
-                    ToastOptions::new("Sync Complete")
-                        .with_description("Snapshot persisted.")
-                        .with_variant(ToastVariant::Success)
-                        .with_action("Undo", move |()| {}),
-                );
-            }) {
-                Text("Show Island Toast")
-            }
-        }
-    }
-}
-```
-
-- **Cutout anchoring**: On Dynamic Island displays, `IslandToastViewport` anchors to the exact hardware pill rect and springs open with content padded below the camera area; on top-notch displays (iPhone Notch and MacBook Pro camera notch), it emerges from and drops below the notch lip; on Android punch-hole or un-notched displays, it floats at top-center while shifting below any intersecting cutout rect.
-- **Interactions & accessibility**: Supports swipe-up and tap-to-dismiss with spring velocity, hover/focus/drag auto-dismiss pausing, velocity-preserving mid-flight retargeting when a new toast arrives, `prefers-reduced-motion` in-place cross-fade, optional Liquid Glass (`ToastSurface::Glass` or `ChromeMaterial::Glass`), and `role="status"` / `aria-live="polite"` (or `role="alert"` / `aria-live="assertive"` for `ToastVariant::Danger`).
-
-## Rotary Dials & Inertial Spinners (`RotaryDial`)
-
-`RotaryDial` composes `nativeview_primitives::rotary_dial::Root` and `nativeview_gestures::AngularDrag` into an accessible circular control with a vector arc track (`nv.svg`), active fill sweep, radial detent ticks, orbiting thumb, and optional Liquid Glass knob styling (`RotaryDialVariant::Glass` or `ChromeMaterial::Glass`):
-
-```rust title="Bounded savings dial and unbounded inertial spinner"
-use std::borrow::Cow;
-use nativeview::prelude::*;
-use nativeview_ui::prelude::*;
-
-#[component]
-pub fn DialDemo() -> impl View {
-    let target = LocalSignal::new(35.0_f64);
-    let wheel = LocalSignal::new(0.0_f64);
-
-    view! {
-        Row(gap: 24.0) {
-            RotaryDial(
-                value: move || Some(target.get()),
-                min: 0.0,
-                max: 100.0,
-                step: 5.0,
-                detent_count: Some(20),
-                rubber_band: true,
-                accessibility_label: "Savings target",
-                value_text: move || Some(Cow::Owned(format!("£{:.0}", target.get()))),
-                on_change: move |v| target.set(v),
-            )
-            RotaryDial(
-                value: move || Some(wheel.get()),
-                unbounded: true,
-                value_per_turn: 360.0,
-                detent_count: Some(24),
-                inertia: true,
-                variant: RotaryDialVariant::Glass,
-                accessibility_label: "Jog wheel",
-                on_change: move |v| wheel.set(v),
-            )
-        }
-    }
-}
-```
-
-- **Accessibility & keyboard**: exposes `role="slider"`, `aria-valuemin`, `aria-valuemax`, `aria-valuenow`, `aria-valuetext`, AccessKit `setnumericvalue`, and RTL-aware `Arrow*`, `PageUp`/`PageDown`, `Home`, and `End` stepping.
-- **Scroll isolation & reduced motion**: sets `PointerCaptureMode::OnPrimaryDown` and `TouchAction::NONE` so dragging vertically around the dial never scrolls a parent page; snaps directly to the nearest detent without inertial spin when `ReducedMotion` is active.
-
-## Keyboard Accessibility: `FocusTrap` & `RovingFocus`
-
-`packages/framework/ui/src/focus.rs` ships pure-Rust keyboard focus managers that work identically on Skia, AppKit, Win32, GTK4, Qt 6, and Web:
-
-- **`FocusScopeProvider` & `FocusScope`** — Tracks registered `FocusableEntry` nodes (`tab_index`, `disabled`), active focus ID (`current_focused_id()`), and focus restoration on overlay close.
-- **`FocusTrap`** — Traps `Tab` / `Shift+Tab` cycling inside `Dialog` / `Modal` boundaries and returns `FocusTrapAction::Dismiss` on `Escape`.
-- **`RovingFocus`** — Implements WAI-ARIA roving `tabIndex` (`Orientation::Horizontal` / `Vertical`) for `TabList` and `DropdownMenu`, handling `ArrowLeft`/`ArrowRight`/`ArrowUp`/`ArrowDown`, `Home`, and `End`.
-
-## 100,000-Row `VirtualList` (`nativeview-virtual-list`)
-
-Rendering 100,000 rows directly overwhelms layout and host node trees. `nativeview_virtual_list::VirtualList` (re-exported by `nativeview_ui` and `nativeview::virtual_list`) mounts only the visible viewport window plus velocity-adaptive overscan backed by a dual-accumulator fixed-point Binary Indexed Tree (`FenwickSizeTree`):
-
-- **Auto-measurement & fixed-size fast paths** — Items measure automatically via `.on_layout` (`SizeModel` + running per-type estimates), or use `fixed_item_size` / `get_item_size` when extents are known up front.
-- **Keyed and recycled lifecycles (`LifecycleMode`)** — Default `LifecycleMode::Keyed` preserves item state by stable `ItemKey`; `LifecycleMode::Recycled(RecyclePoolConfig)` reuses a bounded slot pool (`RecycledSlot`) instead of creating and destroying nodes while scrolling.
-- **Imperative controller (`VirtualListController`)** — Programmatically jump with `scroll_to_index(index, ScrollAlign::{Start, Center, End, Nearest})`, `scroll_to_key`, `scroll_to_offset`, `prepend`, `append`, and `insert_at` with automatic visible-content anchoring (MVCP) and un-inverted streaming chat support (`InitialAnchor::End`, `StickToEndConfig`).
-- **Grids, masonry, 2D grids, and slivers** — `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, and `SliverScrollView` share the same controller and `FenwickSizeTree` engine.
-
-Test 100,000 rows live below:
-
-<LiveDemo id="virtual-list-100k" hydrate="visible" height={340} />
-
-## Rich Markdown Views (`nativeview-markdown`)
-
-`packages/framework/markdown` (`nativeview-markdown`, re-exported as `nativeview::markdown` behind `features = ["markdown"]`) renders `nativeview-mdx` ASTs inside `view!` + `nativeview-ui` with compile-time `recipe!` styling (`MarkdownRecipeTheme`, `MarkdownThemeProvider`), read-only prose (`MarkdownView`), incremental LLM streaming (`StreamingMarkdownView`), and an editable Markdown field (`MarkdownInput`).
-
-- Use **`nativeview-markdown`** when rendering Markdown or MDX inside a NativeView UI surface (consumed from other languages through embedded surfaces or `nv codegen export` wrappers, just like `nativeview-ui` and `nativeview-virtual-list`).
-- Use **`nativeview-mdx`** (`MdxClient`) when foreign Swift, Kotlin, Dart, C++, or TypeScript code needs direct programmatic parsing, syntax highlighting, incremental streaming AST deltas, or BM25 search without mounting a NativeView UI surface.
-
-## Using `nativeview-ui`, `nativeview-virtual-list`, and `nativeview-markdown` from Other Languages
-
-<Callout kind="info" title="UI Component Crates (Not Service Clients)">
-`nativeview-ui`, `nativeview-virtual-list`, and `nativeview-markdown` are `view!` UI component crates, not callable Direct-FFI service SDKs (`<Name>Client`) and not Rust-only internal crates. Foreign apps embed a Rust surface (with the standard host packs registered) or export a typed component wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn,nitro-ui --out generated/export` (see [Bi-Directional Codegen](/interop/codegen) and `examples/embed-card`).
-</Callout>
+Author `nativeview-ui` components in Rust with `view!`. Embed them in Swift, Kotlin, Dart, C++, and TypeScript apps through the standard host packs or wrappers generated by `cargo nv codegen export`.
 
 <LangTabs>
 
-```rust title="Rust (export a view! component via #[nv_hybrid_view])"
-// 1. Author UI with `nativeview_ui`, `nativeview_virtual_list`, or `nativeview_markdown`.
-// 2. Declare typed props/events/commands with `#[nv_hybrid_view]` in `src/spec.rs`.
-// 3. Export wrappers for all 6 host ecosystems:
-//    cargo nv codegen export src/spec.rs --target all --out generated/export
-use nativeview_markdown::MarkdownView;
-use nativeview_ui::prelude::*;
+```rust title="Rust (mount nativeview-ui inside UiProvider)" file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=mount_surface
 ```
 
-```swift title="Swift (SwiftUI surface + standard pack)"
+```swift title="Swift (SwiftUI + NativeViewStandardSwift)"
+import SwiftUI
 import NativeViewSwiftUI
 import NativeViewStandardSwift
 
-// Embed an exported SwiftUI wrapper (`--target swiftui`) or host a Rust library directly:
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-// Mount `NvSurfaceRepresentable(..., controller: controller)` inside any SwiftUI view.
+struct UiSurfaceView: View {
+    @StateObject private var controller = try! NvSurfaceController(
+        dylibPath: "/path/to/libmy_app.dylib",
+        components: NvStandardComponents.makeRegistry()
+    )
+
+    var body: some View {
+        NvSurfaceRepresentable(
+            componentName: "ActionBarApp",
+            props: [:],
+            controller: controller
+        )
+    }
+}
 ```
 
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+```kotlin title="Kotlin (Jetpack Compose + NvStandardAndroidComponents)"
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import io.github.nativeview.compose.NvSource
 import io.github.nativeview.compose.NvStandardAndroidComponents
 import io.github.nativeview.compose.NvSurface
 import io.github.nativeview.compose.rememberNvSurfaceController
 
-// Embed an exported @Composable (`--target compose`) or mount NvSurface directly:
-// val controller = rememberNvSurfaceController(
-//     source = NvSource.App("$nativeLibDir/libmy_app.so"),
-//     components = NvStandardAndroidComponents.composeRegistry(),
-// )
-// NvSurface(controller = controller)
+@Composable
+fun UiSurfaceScreen(nativeLibDir: String) {
+    val controller = rememberNvSurfaceController(
+        source = NvSource.App("$nativeLibDir/libnv_app.so"),
+        components = NvStandardAndroidComponents.composeRegistry(),
+    )
+    NvSurface(controller = controller, modifier = Modifier.fillMaxSize())
+}
 ```
 
-```dart title="Dart / Flutter (NvCanvasView + standard pack)"
+```dart title="Dart / Flutter (NvCanvasView + nativeview_standard_flutter)"
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
 
-// Embed an exported Flutter widget (`--target flutter`) or mount NvCanvasView directly:
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+Widget buildUiSurface(NvCanvasController controller) => NvCanvasView(
   controller: controller,
   tablePainters: standardFlutterTablePainters(),
   layerPainters: standardFlutterLayerPainters(),
@@ -290,23 +74,165 @@ Widget buildSurface(NvCanvasController controller) => NvCanvasView(
 ```
 
 ```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/button/gtk/component.hpp>
 #include <nv/gtk/host.hpp>
-// #include <nv/qt/widget.hpp>
-// #include <nv/windows/host_window.hpp>
+// Qt 6: #include <nv/qt/widget.hpp> + <nv/button/qt/component.hpp>
+// Windows: #include <nv/windows/host_window.hpp> + <nv/button/windows/component.hpp>
 
-// Load the compiled Rust UI library into NvGtkHost, NvQtWidget, or NvWinHostWindow,
-// registering the module leaves (`nv::button_gtk`, `nv::text_input_gtk`, etc.) your views use:
-void attach_ui(nv::gtk::NvGtkHost& host) {
-  host.load_dylib("libmy_app.so");
+void mount_ui_surface(nv::gtk::NvGtkHost& host, const char* dylib_path) {
+  host.register_component(nv::button_gtk::make_button_components());
+  host.load_dylib(dylib_path);
 }
 ```
 
-```typescript title="TypeScript (Web & React Native exported packages)"
-// Build and install an embeddable Web or React Native Fabric package (`@nativeview/web` / `@nativeview/rn`):
-//   cargo nv build examples/embed-card --target web-pkg --out target/embed-card-web-pkg
-//   cargo nv build examples/embed-card --target rn-pkg --platforms ios-sim,android-arm64 --out target/embed-card-rn-pkg
-// Then mount the generated Custom Element / React `.tsx` or RN Fabric component directly.
-export {};
+```typescript title="TypeScript (@nativeview/web or @nativeview/rn exported surface)"
+import { useState } from 'react';
+import { EmbedCard, ThemeTone } from '@nativeview/embed-card';
+
+export function App() {
+  const [count, setCount] = useState(1);
+  return (
+    <EmbedCard
+      title="Embedded Card"
+      count={count}
+      tone={ThemeTone.Ocean}
+      tags={['rust', 'wasm']}
+      onIncrement={(detail) => setCount(detail.newCount)}
+    />
+  );
+}
 ```
 
 </LangTabs>
+
+<LangOnly lang="rust">
+
+## Add the crate
+
+```sh
+cargo add nativeview-ui --features forms,overlays
+```
+
+</LangOnly>
+
+## Wrap your app in a provider
+
+Components read colors, spacing and typography from the nearest `UiProvider`. Put one around your root view. It follows the system light or dark appearance unless you set `mode`.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=provider
+```
+
+</LangOnly>
+
+## Choose a button variant
+
+Pick the variant by how important the action is:
+
+| Variant | Use for |
+|---|---|
+| `Primary` | The main action on a screen. Use one per screen. |
+| `Secondary` | Other actions next to the main one. |
+| `Outline` | Actions that need a clear edge on busy backgrounds. |
+| `Ghost` | Toolbar and inline actions. |
+| `Destructive` | Actions that delete or discard data. |
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=buttons
+```
+
+</LangOnly>
+
+## Build a form
+
+Form controls take their current value and an `on_change` callback. Keep the value in a signal so the rest of your view updates with it.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=form
+```
+
+</LangOnly>
+
+## Use a fluid slider
+
+Set `style: SliderStyle::Fluid` on `Slider` for a thumbless capsule track that expands while pressed and rubber-band stretches past either bound.
+
+| Prop | Purpose |
+|---|---|
+| `neutral_value` | Anchors the active fill at an interior midpoint such as `0.0` for bidirectional controls. |
+| `tick_count` | Draws evenly spaced tick marks when set to `2` or more. |
+| `snap_to_ticks` | Constrains pointer drags and keyboard steps strictly to tick stops. |
+| `leading`, `trailing` | Optional flanking icon views that nudge and scale on overscroll. |
+| `on_stretch` | Reports signed overscroll displacement in logical pixels and `0.0` on release. |
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=fluid_slider
+```
+
+</LangOnly>
+
+See the [slider module guide](/modules/slider) for platform rendering details and low-level range helpers.
+
+## Ask for confirmation
+
+A dialog blocks the screen until the user answers. Focus moves into the dialog, Escape closes it, and focus returns to the button that opened it.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=dialog
+```
+
+</LangOnly>
+
+Use a `Sheet` instead when the user should still see the screen behind it, for example an inspector or a filter panel. See the [sheet reference](/api/nativeview-ui/struct.Sheet) for edges, sizes and drag behavior.
+
+## Dock a sheet
+
+Pair `Sheet` with `SheetDock` when a compose flow should minimize into a bottom bar without losing its draft state. Create a shared handle with `use_sheet_dock` so dragging the sheet down morphs it into the bar and tapping the bar reopens it.
+
+<LiveDemo id="docked-sheet" hydrate="interaction" height={320} />
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=docked_sheet
+```
+
+</LangOnly>
+
+Call `minimize()` on the dock handle to dock programmatically, or pass `dock_preview` to cross-fade bar content during the transition. Set `transition_mode` to `HeroTransitionMode::CrossPlatform` if you want the cross-platform spring morph on iOS instead of the native sheet transition.
+
+## Confirm an action with a toast
+
+A toast reports the result of an action without interrupting the user. Add a `ToastProvider` once near the root, then call `use_toast()` wherever you need it.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=toast
+```
+
+</LangOnly>
+
+Screen readers announce toasts automatically.
+
+## All components
+
+| Group | Components |
+|---|---|
+| Layout | [Stack](/api/nativeview-ui/struct.Stack), [Row](/api/nativeview-ui/struct.Row), [Col](/api/nativeview-ui/struct.Col), [Card](/api/nativeview-ui/struct.Card), [Separator](/api/nativeview-ui/struct.Separator), [SplitPane](/api/nativeview-ui/struct.SplitPane) |
+| Actions | [Button](/api/nativeview-ui/struct.Button), [IconButton](/api/nativeview-ui/struct.IconButton), [Badge](/api/nativeview-ui/struct.Badge), [Progress](/api/nativeview-ui/struct.Progress) |
+| Forms | [Input](/api/nativeview-ui/struct.Input), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
+| Navigation | [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
+| Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [Sheet](/api/nativeview-ui/struct.Sheet), [SheetDock](/api/nativeview-ui/struct.SheetDock), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
+| Data | [Table](/api/nativeview-ui/struct.Table), [DataGrid](/api/nativeview-ui/struct.DataGrid), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList) |
+
+Each name links to its API reference with the full list of props.
+
+## Next steps
+
+- [Styling and theming](/guides/styling): change colors, fonts and density.
+- [Native OS controls](/guides/native-controls): use the platform's own date pickers, switches and menus.
+- [Long lists](/api/nativeview-ui/struct.VirtualList): show thousands of rows without slowing down.

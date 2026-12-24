@@ -54,7 +54,7 @@ printf '{ "type": "module" }\n' >"$dir/package.json"
 # Derived once per change of the source, not once per test. Shared with
 # run-esm.sh, which derives it the same way.
 mkdir -p "$root/build/esm"
-if [ ! -f "$esm_shim" ] || [ "$shim" -nt "$esm_shim" ]; then
+if [ ! -f "$esm_shim" ] || [ "$shim" -nt "$esm_shim" ] || [ "$script_dir/make-esm-shim.mjs" -nt "$esm_shim" ]; then
 	if ! node "$script_dir/make-esm-shim.mjs" "$shim" "$esm_shim"; then
 		echo "run-chunks.sh: could not derive the ES module shim from $shim" >&2
 		exit 1

@@ -138,9 +138,9 @@ final class StorageShowcaseControllerTests: XCTestCase {
 
             // Oversize value (>16 MiB) fails with invalidArg and does not store anything.
             let oversizedValue = [UInt8](repeating: 0x5A, count: StorageLimits.maxValueLength + 1)
-            controller.putRaw(key: Array("too_big".utf8), value: oversizedValue, label: "Oversize Value")
+            controller.putRaw(key: "too_big", value: oversizedValue, label: "Oversize Value")
             XCTAssertEqual(controller.lastErrorStatus, ModStatus.invalidArg.rawValue, "mode=\(mode)")
-            XCTAssertNil(controller.getRaw(key: Array("too_big".utf8)), "mode=\(mode)")
+            XCTAssertNil(controller.getRaw(key: "too_big"), "mode=\(mode)")
         }
     }
 
@@ -200,7 +200,7 @@ final class StorageShowcaseControllerTests: XCTestCase {
 
             // Event log is bounded and clearable.
             for idx in 0..<(StorageShowcaseController.maxLogEntries + 10) {
-                _ = controller.getRaw(key: Array("missing_\(idx)".utf8))
+                _ = controller.getRaw(key: "missing_\(idx)")
             }
             XCTAssertEqual(controller.logs.count, StorageShowcaseController.maxLogEntries, "mode=\(mode)")
             controller.clearLogs()
@@ -237,7 +237,7 @@ final class StorageShowcaseControllerTests: XCTestCase {
             ShowcasePresets.formatDisplayValue([0x00, 0x01, 0x02, 0x03], key: "raw_blob"),
             "hex: 00 01 02 03"
         )
-        XCTAssertEqual(controller.getRaw(key: Array(ShowcasePresets.keyCounterBytes.utf8)), ShowcasePresets.encodeCounterBytes(highCounter))
+        XCTAssertEqual(controller.getRaw(key: ShowcasePresets.keyCounterBytes), ShowcasePresets.encodeCounterBytes(highCounter))
         XCTAssertEqual(controller.formattedLastRead, "\(highCounter) [04 03 02 01]")
 
         // Typing into namespaceInput does not change active namespace or entries until applyNamespaceInput().

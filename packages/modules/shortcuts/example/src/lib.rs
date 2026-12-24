@@ -1,5 +1,6 @@
 //! Standalone interactive `nativeview-shortcuts` showcase across Skia desktop/headless and Web.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 pub mod app;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop;

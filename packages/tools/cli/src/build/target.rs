@@ -3,7 +3,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
-use nativeview_cli::manifest::{AndroidShell, LinkMode, NvManifest};
+use nativeview_cli::manifest::{AndroidShell, LinkMode, NvManifest, WebEngine};
 
 use super::apple::ios_device::{
     resolve_asc_auth_from, validate_build_number, AscAuthKey, IosExportMethod,
@@ -99,6 +99,7 @@ pub(crate) struct AppBuildOptions {
     pub package: Option<String>,
     pub target: Option<String>,
     pub shell: Option<String>,
+    pub web_engine: Option<String>,
     pub kit: Option<String>,
     pub platforms: Option<String>,
     pub release: bool,
@@ -154,6 +155,7 @@ pub(crate) struct AppRunOptions {
 pub(crate) struct ResolvedBuildPlan {
     pub target: BuildTarget,
     pub shell: Option<HostShell>,
+    pub web_engine: WebEngine,
     pub out_dir: PathBuf,
     pub release: bool,
     pub profile: BuildProfile,
@@ -465,6 +467,12 @@ pub(crate) fn validate_build_target_flags_with_env(
     if opts.platforms.is_some() {
         return Err(format!(
             "--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg (got --target {})",
+            target.as_str()
+        ));
+    }
+    if opts.web_engine.is_some() && target != BuildTarget::Web {
+        return Err(format!(
+            "--web-engine is only supported with --target web (got --target {})",
             target.as_str()
         ));
     }

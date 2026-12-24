@@ -417,7 +417,7 @@ impl<T: Clone + 'static> IntoForVec<T> for Memo<Vec<T>> {
 
     #[inline]
     fn into_for_prop(self) -> Prop<Vec<T>> {
-        Prop::Memo(self)
+        Prop::Signal(self.read_only())
     }
 }
 
@@ -429,7 +429,7 @@ impl<T: Clone + 'static> IntoForVec<T> for &Memo<Vec<T>> {
 
     #[inline]
     fn into_for_prop(self) -> Prop<Vec<T>> {
-        Prop::Memo(*self)
+        Prop::Signal((*self).read_only())
     }
 }
 

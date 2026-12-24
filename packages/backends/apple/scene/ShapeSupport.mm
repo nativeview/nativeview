@@ -100,7 +100,14 @@ void nv_set_gradient_stops(CAGradientLayer *g, const nv::host::BackgroundFill &f
 
 void nv_set_gradient_geometry(CAGradientLayer *g, const nv::host::BackgroundFill &f, CGSize box) {
   const CGFloat w = std::max<CGFloat>(box.width, 1e-3), h = std::max<CGFloat>(box.height, 1e-3);
-  if (f.kind == nv::host::BackgroundFill::Kind::Radial) {
+  if (f.kind == nv::host::BackgroundFill::Kind::Conic) {
+    g.type = kCAGradientLayerConic;
+    g.startPoint = CGPointMake(0.5, 0.5);
+    // Square conic sublayer is always oriented Y-down (`contentsAreFlipped == YES`), where 12 o'clock
+    // is `(0.5, 0.0)` and CoreAnimation sweeps clockwise from `startPoint -> endPoint`.
+    const double rad = static_cast<double>(f.start_angle_rad);
+    g.endPoint = CGPointMake(0.5 + 0.5 * std::sin(rad), 0.5 - 0.5 * std::cos(rad));
+  } else if (f.kind == nv::host::BackgroundFill::Kind::Radial) {
     g.type = kCAGradientLayerRadial;
     g.startPoint = CGPointMake(f.center_x, f.center_y);
     // `radius` is relative to the half-extent; CA reads the end offset as the ellipse radii.
@@ -166,6 +173,25 @@ void nv_add_inset_shadows(NSMutableArray<CALayer *> *subs, NvAppliedLayerStyle *
   if (padding != nullptr) CGPathRelease(padding);
 }
 
+/// Positions and flips a square conic `CAGradientLayer` inside its clipping container so non-square
+/// boxes keep true isotropic CSS angles and AppKit/UIKit Y-flip state never inverts CW sweep.
+void nv_sync_conic_sublayer(CAGradientLayer *g, const nv::host::BackgroundFill &f, CGSize box) {
+  if (g == nil) return;
+  const CGFloat w = std::max<CGFloat>(box.width, 0.0), h = std::max<CGFloat>(box.height, 0.0);
+  const CGFloat cx = static_cast<CGFloat>(f.center_x) * w;
+  const CGFloat cy = static_cast<CGFloat>(f.center_y) * h;
+  const CGFloat rx = std::max(std::fabs(cx), std::fabs(w - cx));
+  const CGFloat ry = std::max(std::fabs(cy), std::fabs(h - cy));
+  const CGFloat side = std::max<CGFloat>(2.0, 2.0 * std::hypot(rx, ry));
+  CALayer *parent = g.superlayer;
+  const BOOL parentFlipped = parent != nil ? parent.contentsAreFlipped : YES;
+  const BOOL needFlip = !parentFlipped;
+  if (g.geometryFlipped != needFlip) g.geometryFlipped = needFlip;
+  const CGFloat cyParent = parentFlipped ? cy : (h - cy);
+  const CGRect sqFrame = CGRectMake(cx - side * 0.5, cyParent - side * 0.5, side, side);
+  if (!CGRectEqualToRect(g.frame, sqFrame)) g.frame = sqFrame;
+}
+
 void nv_rebuild_box_shape_layers(NvAppliedLayerStyle *state) {
   const CGRect bounds = CGRectMake(0.0, 0.0, state->box.width, state->box.height);
   CGPathRef outerPath = create_box_shape_path(state->borderShapeBytes, bounds, 0.0f);
@@ -173,15 +199,29 @@ void nv_rebuild_box_shape_layers(NvAppliedLayerStyle *state) {
     [state removePaint];
     return;
   }
+  state->conicGradientLayer = nil;
   NSMutableArray<CALayer *> *subs = [NSMutableArray array];
   nv_add_outer_shadows(subs, state, bounds, outerPath);
 
   if (state.needsGradientLayer) {
-    CAGradientLayer *g = nv_shape_sublayer<CAGradientLayer>(bounds);
-    nv_set_gradient_stops(g, *state->backgroundGradient);
-    nv_set_gradient_geometry(g, *state->backgroundGradient, state->box);
-    g.mask = nv_path_mask(bounds, outerPath);
-    [subs addObject:g];
+    const auto &grad = *state->backgroundGradient;
+    if (grad.kind == nv::host::BackgroundFill::Kind::Conic) {
+      CALayer *container = nv_shape_sublayer<CALayer>(bounds);
+      container.masksToBounds = YES;
+      CAGradientLayer *g = nv_shape_sublayer<CAGradientLayer>(bounds);
+      nv_set_gradient_stops(g, grad);
+      nv_set_gradient_geometry(g, grad, state->box);
+      [container addSublayer:g];
+      container.mask = nv_path_mask(bounds, outerPath);
+      state->conicGradientLayer = g;
+      [subs addObject:container];
+    } else {
+      CAGradientLayer *g = nv_shape_sublayer<CAGradientLayer>(bounds);
+      nv_set_gradient_stops(g, grad);
+      nv_set_gradient_geometry(g, grad, state->box);
+      g.mask = nv_path_mask(bounds, outerPath);
+      [subs addObject:g];
+    }
   } else if (CGColorRef fillColor = nv_copy_fill_cgcolor(state)) {
     CAShapeLayer *fill = nv_shape_sublayer<CAShapeLayer>(bounds);
     fill.path = outerPath;
@@ -191,19 +231,62 @@ void nv_rebuild_box_shape_layers(NvAppliedLayerStyle *state) {
     [subs addObject:fill];
   }
 
-  const bool borderVisible = (state->borderRgba >> 24u) != 0u && state->borderWidth > 0.0f;
-  nv_add_inset_shadows(subs, state, bounds, borderVisible ? state->borderWidth : 0.0f);
+  const auto &rb = state->resolvedBorders;
+  const float shapeBw = rb.is_uniform_border() && rb.sides[0].visible() ? rb.sides[0].width : 0.0f;
+  nv_add_inset_shadows(subs, state, bounds, shapeBw);
 
-  if (borderVisible) {
-    CAShapeLayer *border = nv_shape_sublayer<CAShapeLayer>(bounds);
-    border.fillColor = nil;
-    border.lineJoin = kCALineJoinRound;
-    border.lineCap = kCALineCapRound;
-    border.path = outerPath;
-    border.strokeColor = color_from_rgba(state->borderRgba).CGColor;
-    border.lineWidth = static_cast<CGFloat>(state->borderWidth * 2.0f);
-    border.mask = nv_path_mask(bounds, outerPath);
-    [subs addObject:border];
+  if (rb.has_visible_border()) {
+    if (rb.is_uniform_border()) {
+      const auto &s0 = rb.sides[0];
+      const auto add_band = [&](float inset, float bandW) {
+        CGPathRef bp = inset == 0.0f ? CGPathRetain(outerPath)
+                                     : create_box_shape_path(state->borderShapeBytes, bounds, inset);
+        if (bp == nullptr) return;
+        CAShapeLayer *border = nv_shape_sublayer<CAShapeLayer>(bounds);
+        border.fillColor = nil;
+        border.lineJoin = kCALineJoinRound;
+        border.lineCap = kCALineCapRound;
+        border.path = bp;
+        border.strokeColor = color_from_rgba(s0.color).CGColor;
+        border.lineWidth = static_cast<CGFloat>(bandW * 2.0f);
+        border.mask = nv_path_mask(bounds, bp);
+        CGPathRelease(bp);
+        [subs addObject:border];
+      };
+      if (s0.style == NV_BORDER_STYLE_DOUBLE && s0.width >= nv::host::kBorderDoubleMinWidth) {
+        const float band = s0.width / 3.0f;
+        add_band(0.0f, band);
+        add_band(s0.width - band, band);
+      } else if (s0.style == NV_BORDER_STYLE_DASHED || s0.style == NV_BORDER_STYLE_DOTTED) {
+        CGPathRef midPath = create_box_shape_path(state->borderShapeBytes, bounds, 0.5f * s0.width);
+        CAShapeLayer *border = nv_shape_sublayer<CAShapeLayer>(bounds);
+        border.fillColor = nil;
+        border.lineJoin = kCALineJoinRound;
+        border.strokeColor = color_from_rgba(s0.color).CGColor;
+        if (midPath != nullptr) {
+          border.path = midPath;
+          border.lineWidth = static_cast<CGFloat>(s0.width);
+          apply_border_dash_pattern(border, s0.style, s0.width);
+          CGPathRelease(midPath);
+        } else {
+          border.path = outerPath;
+          border.lineWidth = static_cast<CGFloat>(s0.width * 2.0f);
+          apply_border_dash_pattern(border, s0.style, s0.width);
+          border.mask = nv_path_mask(bounds, outerPath);
+        }
+        [subs addObject:border];
+      } else if (s0.width > 0.0f) {
+        add_band(0.0f, s0.width);
+      }
+    } else {
+      CALayer *borderGroup = nv_shape_sublayer<CALayer>(bounds);
+      borderGroup.masksToBounds = NO;
+      NSMutableArray<CALayer *> *sideSubs = [NSMutableArray array];
+      append_per_side_border_sublayers(sideSubs, state->box, rb);
+      borderGroup.sublayers = sideSubs;
+      borderGroup.mask = nv_path_mask(bounds, outerPath);
+      [subs addObject:borderGroup];
+    }
   }
   CGPathRelease(outerPath);
 
@@ -313,23 +396,53 @@ void sync_box_paint_host(CALayer *layer) {
       paint.transform = CATransform3DIdentity;
     }
   }
+  if (state->conicGradientLayer != nil && state->backgroundGradient.has_value() &&
+      state->backgroundGradient->kind == nv::host::BackgroundFill::Kind::Conic) {
+    nv_sync_conic_sublayer(state->conicGradientLayer, *state->backgroundGradient, state->box);
+  }
 }
 
 void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_changed) {
   if (!state->borderShapeBytes.empty()) {
     nv_rebuild_box_shape_layers(state);
   } else if (state.needsGradientLayer) {
-    CAGradientLayer *gradient = static_cast<CAGradientLayer *>(state->paintHostLayer);
-    if (gradient == nil) {
-      layer.backgroundColor = nil;  // translucent stops reveal the backdrop
-      gradient = nv_shape_sublayer<CAGradientLayer>({layer.bounds.origin, state->box});
-      gradient.masksToBounds = YES;  // round the fill independently of overflow on the parent
-      state->paintHostLayer = gradient;
+    const auto &grad = *state->backgroundGradient;
+    const bool isConic = grad.kind == nv::host::BackgroundFill::Kind::Conic;
+    if (isConic) {
+      if (state->paintHostLayer == nil || state->conicGradientLayer == nil ||
+          [state->paintHostLayer isKindOfClass:[CAGradientLayer class]]) {
+        [state removePaint];
+        layer.backgroundColor = nil;
+        CALayer *container = nv_shape_sublayer<CALayer>({layer.bounds.origin, state->box});
+        container.masksToBounds = YES;
+        CAGradientLayer *g = nv_shape_sublayer<CAGradientLayer>({CGPointZero, state->box});
+        [container addSublayer:g];
+        state->paintHostLayer = container;
+        state->conicGradientLayer = g;
+        gradient_changed = true;
+      }
+      if (gradient_changed) nv_set_gradient_stops(state->conicGradientLayer, grad);
+      nv_set_gradient_geometry(state->conicGradientLayer, grad, state->box);
+      state->paintHostLayer.cornerRadius = layer.cornerRadius;
+      if (@available(macOS 10.15, iOS 13.0, *)) state->paintHostLayer.cornerCurve = layer.cornerCurve;
+    } else {
+      if (state->paintHostLayer != nil && ![state->paintHostLayer isKindOfClass:[CAGradientLayer class]]) {
+        [state removePaint];
+        gradient_changed = true;
+      }
+      CAGradientLayer *gradient = static_cast<CAGradientLayer *>(state->paintHostLayer);
+      if (gradient == nil) {
+        layer.backgroundColor = nil;  // translucent stops reveal the backdrop
+        gradient = nv_shape_sublayer<CAGradientLayer>({layer.bounds.origin, state->box});
+        gradient.masksToBounds = YES;  // round the fill independently of overflow on the parent
+        state->paintHostLayer = gradient;
+        gradient_changed = true;
+      }
+      if (gradient_changed) nv_set_gradient_stops(gradient, grad);
+      nv_set_gradient_geometry(gradient, grad, state->box);
+      gradient.cornerRadius = layer.cornerRadius;
+      if (@available(macOS 10.15, iOS 13.0, *)) gradient.cornerCurve = layer.cornerCurve;
     }
-    if (gradient_changed) nv_set_gradient_stops(gradient, *state->backgroundGradient);
-    nv_set_gradient_geometry(gradient, *state->backgroundGradient, state->box);
-    gradient.cornerRadius = layer.cornerRadius;
-    if (@available(macOS 10.15, iOS 13.0, *)) gradient.cornerCurve = layer.cornerCurve;
   } else {
     [state removePaint];
     CGColorRef col = nv_copy_fill_cgcolor(state);
@@ -355,15 +468,49 @@ void sync_box_paint(CALayer *layer, CGSize box) {
 
 bool configure_box_shape_outline_layer(CAShapeLayer *outline, const NodeStyle &style, CGSize box) {
   if (outline == nil || style.border_shape_bytes.size() < 4u || !(style.outline_width > 0.0f) ||
-      !std::isfinite(style.outline_width) || (style.outline_rgba >> 24u) == 0u) {
+      !std::isfinite(style.outline_width) || (style.outline_rgba >> 24u) == 0u ||
+      style.outline_style == NV_BORDER_STYLE_NONE) {
     return false;
   }
   const float off = std::isfinite(style.outline_offset) ? style.outline_offset : 0.0f;
+  const CGRect bounds = CGRectMake(0.0, 0.0, box.width, box.height);
+  if (style.outline_style == NV_BORDER_STYLE_DASHED || style.outline_style == NV_BORDER_STYLE_DOTTED) {
+    const float mid = off + 0.5f * style.outline_width;
+    CGPathRef midPath = create_box_shape_path(style.border_shape_bytes, bounds, -mid);
+    if (midPath == nullptr) return false;
+    outline.path = midPath;
+    outline.fillColor = nil;
+    outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
+    outline.lineWidth = static_cast<CGFloat>(style.outline_width);
+    outline.lineJoin = kCALineJoinRound;
+    apply_border_dash_pattern(outline, style.outline_style, style.outline_width);
+    CGPathRelease(midPath);
+    return true;
+  }
+  if (style.outline_style == NV_BORDER_STYLE_DOUBLE && style.outline_width >= nv::host::kBorderDoubleMinWidth) {
+    const float band = style.outline_width / 3.0f;
+    CGMutablePathRef dp = CGPathCreateMutable();
+    for (float o : {off, off + style.outline_width - band}) {
+      if (CGPathRef sp = create_box_shape_path(style.border_shape_bytes, bounds, -(o + 0.5f * band))) {
+        CGPathAddPath(dp, nullptr, sp);
+        CGPathRelease(sp);
+      }
+    }
+    if (CGPathIsEmpty(dp)) { CGPathRelease(dp); return false; }
+    outline.path = dp;
+    outline.fillColor = nil;
+    outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
+    outline.lineWidth = static_cast<CGFloat>(band);
+    outline.lineJoin = kCALineJoinRound;
+    outline.lineDashPattern = nil;
+    CGPathRelease(dp);
+    return true;
+  }
   const float outerInset = -(off + style.outline_width);
   if (!std::isfinite(outerInset)) return false;
-  const CGRect bounds = CGRectMake(0.0, 0.0, box.width, box.height);
   CGPathRef outerPath = create_box_shape_path(style.border_shape_bytes, bounds, outerInset);
   if (outerPath == nullptr) return false;
+  outline.lineDashPattern = nil;
   if (nv::host::box_shape_offsets_exactly(style.border_shape_bytes)) {  // exact offsets -> EvenOdd ring
     CGPathRef innerPath = create_box_shape_path(style.border_shape_bytes, bounds, -off);
     CGMutablePathRef ring = CGPathCreateMutable();

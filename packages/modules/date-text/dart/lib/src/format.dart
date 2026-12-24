@@ -150,3 +150,24 @@ String formatDateText({
       return fallback.isNotEmpty ? fallback : '0:00';
   }
 }
+
+/// Whether formatting depends on the live wall clock (`DateTextRef::is_time_varying`).
+bool isDateTextTimeVarying({
+  required BigInt startEpochS,
+  required BigInt targetEpochS,
+  required int mode,
+  String fallback = '',
+}) {
+  switch (mode) {
+    case NvDateTextMode.timer:
+    case NvDateTextMode.boundedCountdown:
+      return targetEpochS != BigInt.zero || startEpochS != BigInt.zero;
+    case NvDateTextMode.relative:
+    case NvDateTextMode.offset:
+      return targetEpochS != BigInt.zero || fallback.isEmpty;
+    case NvDateTextMode.time:
+    case NvDateTextMode.date:
+    default:
+      return false;
+  }
+}

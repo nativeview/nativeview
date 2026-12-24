@@ -27,6 +27,9 @@ pub(super) struct DispatchReply {
     pub(super) key_outcome: KeyOutcome,
 }
 
+/// Where a synchronous dispatch reply goes, and whether its caller stopped waiting.
+pub(super) type DispatchReplyTx = (SyncSender<DispatchReply>, Arc<AtomicBool>);
+
 pub(super) enum WorkerCmd {
     PrimeInitialFrame {
         props_bin: Option<Vec<u8>>,
@@ -37,7 +40,7 @@ pub(super) enum WorkerCmd {
         wire_bytes: Vec<u8>,
         has_user_activation: bool,
         coalesce_kind: CoalesceKind,
-        reply: Option<(SyncSender<DispatchReply>, Arc<AtomicBool>)>,
+        reply: Option<DispatchReplyTx>,
     },
     SetProps {
         encoded: Vec<u8>,

@@ -96,7 +96,8 @@ fn edits() -> [(&'static str, Edit, Check); 9] {
         (
             "font_family",
             |tx, p| {
-                tx.edit::<Typography>(p).font_family("Arial");
+                tx.edit::<Typography>(p)
+                    .font_family(Some(&nativeview_store::TextRes::from("Arial")));
             },
             |s| s.font_family == "Arial",
         ),
@@ -104,7 +105,8 @@ fn edits() -> [(&'static str, Edit, Check); 9] {
         (
             "same-length font_family",
             |tx, p| {
-                tx.edit::<Typography>(p).font_family("Inter");
+                tx.edit::<Typography>(p)
+                    .font_family(Some(&nativeview_store::TextRes::from("Inter")));
             },
             |s| s.font_family == "Inter",
         ),

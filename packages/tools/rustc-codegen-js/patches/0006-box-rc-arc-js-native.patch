@@ -1,0 +1,256 @@
+--- a/library/alloc/src/boxed.rs
++++ b/library/alloc/src/boxed.rs
+@@ -346,6 +346,13 @@
+     unsafe { (b.assume_init() as Box<[T]>).into_vec() }
+ }
+ 
++#[cfg(target_arch = "wasm32")]
++#[unsafe(link_section = "rcgjs.box.new")]
++#[inline(never)]
++unsafe fn rcgjs_box_new<T>(_x: T) -> *mut T {
++    core::ptr::dangling_mut::<T>()
++}
++
+ impl<T> Box<T> {
+     /// Allocates memory on the heap and then places `x` into it.
+     ///
+@@ -366,13 +373,22 @@
+     #[rustc_diagnostic_item = "box_new"]
+     #[cfg_attr(miri, track_caller)] // even without panics, this helps for Miri backtraces
+     pub fn new(x: T) -> Self {
+-        // This is `Box::new_uninit` but inlined to avoid build time regressions.
+-        let ptr = box_new_uninit(<T as SizedTypeProperties>::LAYOUT) as *mut T;
+-        // Nothing below can panic so we do not have to worry about deallocating `ptr`.
+-        // SAFETY: we just allocated the box to store `x`.
+-        unsafe { core::intrinsics::write_via_move(ptr, x) };
+-        // SAFETY: we just initialized the memory `ptr` points to.
+-        unsafe { mem::transmute(ptr) }
++        #[cfg(target_arch = "wasm32")]
++        {
++            // SAFETY: `rcgjs.box.new` allocates a JS-native box (or linear slot for `ByteSet`
++            // types) initialized with `x`.
++            unsafe { mem::transmute(rcgjs_box_new(x)) }
++        }
++        #[cfg(not(target_arch = "wasm32"))]
++        {
++            // This is `Box::new_uninit` but inlined to avoid build time regressions.
++            let ptr = box_new_uninit(<T as SizedTypeProperties>::LAYOUT) as *mut T;
++            // Nothing below can panic so we do not have to worry about deallocating `ptr`.
++            // SAFETY: we just allocated the box to store `x`.
++            unsafe { core::intrinsics::write_via_move(ptr, x) };
++            // SAFETY: we just initialized the memory `ptr` points to.
++            unsafe { mem::transmute(ptr) }
++        }
+     }
+ 
+     /// Constructs a new box with uninitialized contents.
+--- a/library/alloc/src/rcs/rc.rs
++++ b/library/alloc/src/rcs/rc.rs
+@@ -412,6 +412,22 @@
+             ptr::drop_in_place(&mut (*self.ptr.as_ptr()).value);
+         }
+     }
++}
++
++#[cfg(target_arch = "wasm32")]
++#[unsafe(link_section = "rcgjs.rc.from_raw")]
++#[inline(never)]
++unsafe fn rcgjs_rc_from_raw<T: ?Sized, Inner: ?Sized>(_ptr: *const T, _offset: usize) -> *mut Inner {
++    // SAFETY: Intercepted by `rustc_codegen_js` at every call site.
++    unsafe { core::hint::unreachable_unchecked() }
++}
++
++#[cfg(target_arch = "wasm32")]
++#[unsafe(link_section = "rcgjs.rc.from_raw_dangling")]
++#[inline(never)]
++unsafe fn rcgjs_rc_from_raw_dangling<From: ?Sized, To: ?Sized>(_ptr: *const From) -> *mut To {
++    // SAFETY: Intercepted by `rustc_codegen_js` at every call site.
++    unsafe { core::hint::unreachable_unchecked() }
+ }
+ 
+ impl<T> Rc<T> {
+@@ -1686,6 +1702,9 @@
+         // Reverse the offset to find the original RcInner.
+         // SAFETY: Caller ensures this pointer was to an `Rc` allocation,
+         // so offsetting must be inbounds.
++        #[cfg(target_arch = "wasm32")]
++        let rc_ptr: *mut RcInner<T> = unsafe { rcgjs_rc_from_raw(ptr, offset) };
++        #[cfg(not(target_arch = "wasm32"))]
+         let rc_ptr = unsafe { ptr.byte_sub(offset) as *mut RcInner<T> };
+         // SAFETY: Per the above, an `RcInner` is stored here.
+         unsafe { (*rc_ptr).strong.get() }
+@@ -1836,6 +1855,9 @@
+ 
+         // Reverse the offset to find the original RcInner.
+         // ignore-tidy-undocumented-unsafe
++        #[cfg(target_arch = "wasm32")]
++        let rc_ptr: *mut RcInner<T> = unsafe { rcgjs_rc_from_raw(ptr, offset) };
++        #[cfg(not(target_arch = "wasm32"))]
+         let rc_ptr = unsafe { ptr.byte_sub(offset) as *mut RcInner<T> };
+ 
+         // ignore-tidy-undocumented-unsafe
+@@ -3571,7 +3593,14 @@
+         if is_dangling(ptr) {
+             // If the pointer is dangling, we return the sentinel directly. This cannot be
+             // a valid payload address, as the payload is at least as aligned as RcInner (usize).
+-            ptr as *const T
++            #[cfg(target_arch = "wasm32")]
++            {
++                unsafe { rcgjs_rc_from_raw_dangling::<RcInner<T>, T>(ptr) as *const T }
++            }
++            #[cfg(not(target_arch = "wasm32"))]
++            {
++                ptr as *const T
++            }
+         } else {
+             // SAFETY: if is_dangling returns false, then the pointer is dereferenceable.
+             // The payload may be dropped at this point, and we have to maintain provenance,
+@@ -3667,16 +3696,30 @@
+     pub unsafe fn from_raw_in(ptr: *const T, alloc: A) -> Self {
+         // See Weak::as_ptr for context on how the input pointer is derived.
+ 
+-        let ptr = if is_dangling(ptr) {
++        let ptr: *mut RcInner<T> = if is_dangling(ptr) {
+             // This is a dangling Weak.
+-            ptr as *mut RcInner<T>
++            #[cfg(target_arch = "wasm32")]
++            {
++                unsafe { rcgjs_rc_from_raw_dangling(ptr) }
++            }
++            #[cfg(not(target_arch = "wasm32"))]
++            {
++                ptr as *mut RcInner<T>
++            }
+         } else {
+             // Otherwise, we're guaranteed the pointer came from a nondangling Weak.
+             // SAFETY: data_offset is safe to call, as ptr references a real (potentially dropped) T.
+             let offset = unsafe { data_offset(ptr) };
+             // Thus, we reverse the offset to get the whole RcInner.
+             // SAFETY: the pointer originated from a Weak, so this offset is safe.
+-            unsafe { ptr.byte_sub(offset) as *mut RcInner<T> }
++            #[cfg(target_arch = "wasm32")]
++            {
++                unsafe { rcgjs_rc_from_raw(ptr, offset) }
++            }
++            #[cfg(not(target_arch = "wasm32"))]
++            {
++                unsafe { ptr.byte_sub(offset) as *mut RcInner<T> }
++            }
+         };
+ 
+         // SAFETY: we now have recovered the original Weak pointer, so can create the Weak.
+@@ -4560,6 +4603,9 @@
+ 
+         // Reverse the offset to find the original RcInner.
+         // SAFETY: Upheld by caller.
++        #[cfg(target_arch = "wasm32")]
++        let rc_ptr: *mut RcInner<T> = unsafe { rcgjs_rc_from_raw(ptr, offset) };
++        #[cfg(not(target_arch = "wasm32"))]
+         let rc_ptr = unsafe { ptr.byte_sub(offset) as *mut RcInner<T> };
+ 
+         Self {
+--- a/library/alloc/src/rcs/arc.rs
++++ b/library/alloc/src/rcs/arc.rs
+@@ -421,6 +421,22 @@
+ 
+ unsafe impl<T: ?Sized + Sync + Send> Send for ArcInner<T> {}
+ unsafe impl<T: ?Sized + Sync + Send> Sync for ArcInner<T> {}
++
++#[cfg(target_arch = "wasm32")]
++#[unsafe(link_section = "rcgjs.rc.from_raw")]
++#[inline(never)]
++unsafe fn rcgjs_rc_from_raw<T: ?Sized, Inner: ?Sized>(_ptr: *const T, _offset: usize) -> *mut Inner {
++    // SAFETY: Intercepted by `rustc_codegen_js` at every call site.
++    unsafe { core::hint::unreachable_unchecked() }
++}
++
++#[cfg(target_arch = "wasm32")]
++#[unsafe(link_section = "rcgjs.rc.from_raw_dangling")]
++#[inline(never)]
++unsafe fn rcgjs_rc_from_raw_dangling<From: ?Sized, To: ?Sized>(_ptr: *const From) -> *mut To {
++    // SAFETY: Intercepted by `rustc_codegen_js` at every call site.
++    unsafe { core::hint::unreachable_unchecked() }
++}
+ 
+ impl<T> Arc<T> {
+     /// Constructs a new `Arc<T>`.
+@@ -1862,6 +1878,9 @@
+         // Reverse the offset to find the original ArcInner.
+         // SAFETY: Caller ensures this pointer was to an `Arc` allocation,
+         // so offsetting must be inbounds.
++        #[cfg(target_arch = "wasm32")]
++        let arc_ptr: *mut ArcInner<T> = unsafe { rcgjs_rc_from_raw(ptr, offset) };
++        #[cfg(not(target_arch = "wasm32"))]
+         let arc_ptr = unsafe { ptr.byte_sub(offset) as *mut ArcInner<T> };
+         // SAFETY: Per the above, an `ArcInner` is stored here.
+         unsafe { (*arc_ptr).strong.load(Relaxed) }
+@@ -2014,6 +2033,9 @@
+             let offset = data_offset(ptr);
+ 
+             // Reverse the offset to find the original ArcInner.
++            #[cfg(target_arch = "wasm32")]
++            let arc_ptr: *mut ArcInner<T> = rcgjs_rc_from_raw(ptr, offset);
++            #[cfg(not(target_arch = "wasm32"))]
+             let arc_ptr = ptr.byte_sub(offset) as *mut ArcInner<T>;
+ 
+             Self::from_ptr_in(arc_ptr, alloc)
+@@ -3293,7 +3315,14 @@
+         if is_dangling(ptr) {
+             // If the pointer is dangling, we return the sentinel directly. This cannot be
+             // a valid payload address, as the payload is at least as aligned as ArcInner (usize).
+-            ptr as *const T
++            #[cfg(target_arch = "wasm32")]
++            {
++                unsafe { rcgjs_rc_from_raw_dangling::<ArcInner<T>, T>(ptr) as *const T }
++            }
++            #[cfg(not(target_arch = "wasm32"))]
++            {
++                ptr as *const T
++            }
+         } else {
+             // SAFETY: if is_dangling returns false, then the pointer is dereferenceable.
+             // The payload may be dropped at this point, and we have to maintain provenance,
+@@ -3388,16 +3417,30 @@
+     pub unsafe fn from_raw_in(ptr: *const T, alloc: A) -> Self {
+         // See Weak::as_ptr for context on how the input pointer is derived.
+ 
+-        let ptr = if is_dangling(ptr) {
++        let ptr: *mut ArcInner<T> = if is_dangling(ptr) {
+             // This is a dangling Weak.
+-            ptr as *mut ArcInner<T>
++            #[cfg(target_arch = "wasm32")]
++            {
++                unsafe { rcgjs_rc_from_raw_dangling(ptr) }
++            }
++            #[cfg(not(target_arch = "wasm32"))]
++            {
++                ptr as *mut ArcInner<T>
++            }
+         } else {
+             // Otherwise, we're guaranteed the pointer came from a nondangling Weak.
+             // SAFETY: data_offset is safe to call, as ptr references a real (potentially dropped) T.
+             let offset = unsafe { data_offset(ptr) };
+             // Thus, we reverse the offset to get the whole ArcInner.
+             // SAFETY: the pointer originated from a Weak, so this offset is safe.
+-            unsafe { ptr.byte_sub(offset) as *mut ArcInner<T> }
++            #[cfg(target_arch = "wasm32")]
++            {
++                unsafe { rcgjs_rc_from_raw(ptr, offset) }
++            }
++            #[cfg(not(target_arch = "wasm32"))]
++            {
++                unsafe { ptr.byte_sub(offset) as *mut ArcInner<T> }
++            }
+         };
+ 
+         // SAFETY: we now have recovered the original Weak pointer, so can create the Weak.
+@@ -4983,6 +5026,9 @@
+ 
+         // Reverse the offset to find the original ArcInner.
+         // SAFETY: Upheld by caller.
++        #[cfg(target_arch = "wasm32")]
++        let rc_ptr: *mut ArcInner<T> = unsafe { rcgjs_rc_from_raw(ptr, offset) };
++        #[cfg(not(target_arch = "wasm32"))]
+         let rc_ptr = unsafe { ptr.byte_sub(offset) as *mut ArcInner<T> };
+ 
+         Self {

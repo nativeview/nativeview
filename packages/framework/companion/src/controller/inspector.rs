@@ -12,7 +12,7 @@ use nativeview_abi::{
 use nativeview_codec::{ByteSink, ByteWriter};
 use nativeview_guest_wasm::{Capability, ClearOriginReport, OriginId, PermissionDecision};
 use nativeview_secure_store::{
-    DirectSecureStoreClient, SecureStoreBackend as _, METHOD_DELETE,
+    DirectSecureStoreClient, METHOD_DELETE,
     NV_MOD_SECURE_STORE_SERVICE_ID,
 };
 

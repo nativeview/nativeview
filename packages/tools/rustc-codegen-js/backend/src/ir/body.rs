@@ -266,6 +266,7 @@ pub(crate) enum IrCallee {
     Indirect(IrOperand),
     Virtual { slot: usize },
     Intrinsic { name: String, type_args: Vec<TypeId> },
+    Marker { section: String, type_args: Vec<TypeId> },
     Nop,
     Unsupported(String),
 }

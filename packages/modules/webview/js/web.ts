@@ -13,6 +13,8 @@ import {
 import { createWebViewHost } from '../web/js/host.js';
 
 export * from '../web/ts/webview_hybrid.generated.ts';
+export * from './component.ts';
+export * from './react.ts';
 export {
   createWebViewHost,
   validateDataPartition,

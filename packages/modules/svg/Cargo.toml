@@ -23,15 +23,22 @@ markup = ["dep:roxmltree"]
 layout = ["dep:nativeview-layout"]
 # Host-only zero-dep `proc_macro` token builders shared by `nativeview-svg-macros` and `nativeview-icons-macros`.
 proc-macro = []
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build svg`).
+cdylib = ["markup"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-hash = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 roxmltree = { workspace = true, optional = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
 nativeview-engine = { workspace = true }
@@ -52,7 +59,10 @@ harness = false
 workspace = true
 
 [package.metadata.nativeview]
-swift_target = "NativeViewSvgApple"
+spec = "src/spec.rs"
+host_module = "svg"
+swift_target = "NativeViewSvgDirect"
+swift_tables_target = "NativeViewSvgApple"
 java_package = "io.github.nativeview.modules.svg"
 tables = ["Svg"]
 codecs = ["SVG_PICTURE_CODEC_DESC"]

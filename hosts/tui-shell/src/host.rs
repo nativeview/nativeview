@@ -4,23 +4,23 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
-    ColorScheme, EventBatchBuf, FrameId, KeyOutcome, NvMapEntry, NvModStatus, NvStrSlice, NvValue,
-    OwnedHostOps, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
+    ColorScheme, EventBatchBuf, FrameId, KeyOutcome, NvModStatus, OwnedHostOps, SurfaceId,
+    SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nativeview_backend_tui::terminal::tty::TerminalSize;
-use nativeview_backend_tui::TuiBackend;
-use nativeview_engine::loader::HotAppInstance;
-use nativeview_engine::{HotPatchMsg, StoreBackend, StoreWireReplica};
-use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
+use nativeview_backend_tui::{AppTickHooksCompositorHook, TuiBackend};
+use nativeview_engine::{HotPatchMsg, SharedTickHooks, StoreBackend, StoreWireReplica, TickDemand};
+use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_system_env::{
     emit_system_env_theme_changed, LocaleSnapshot, NvModSystemEnvHostOps, RawThemeSnapshot,
     SystemEnvBackend, SystemEnvService, ThemeSnapshot, EVENT_THEME_CHANGED,
     NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
+use nativeview_tables::tables::core_realization_order;
 use nativeview_view::ReactiveSurface;
 use nv_runtime::direct::nv_runtime_direct_event_sink;
 use nv_runtime::{
-    dispatch_with_close_request, resolve_dylib_path, CoreHostServices, SlotHostBinding,
+    dispatch_with_close_request, resolve_dylib_path, CoreHostServices, ManagedHotApp,
 };
 
 use crate::cli::LaunchTarget;
@@ -105,45 +105,22 @@ pub(crate) enum AppHost {
     },
     HotDylib {
         dylib_path: PathBuf,
-        instance: Box<HotAppInstance>,
+        app: Box<ManagedHotApp>,
         replica: Box<StoreWireReplica<TuiBackend>>,
-        slot_binding: Option<Arc<SlotHostBinding>>,
-        launch_props: Vec<(String, String)>,
     },
 }
 
-impl Drop for AppHost {
-    fn drop(&mut self) {
-        if let Self::HotDylib { instance, .. } = self {
-            let _ = instance.bind_host(None);
-        }
+fn sync_hot_theme(app: &mut ManagedHotApp, snap: ThemeSnapshot) -> bool {
+    if app.has_direct_binding() {
+        app.drain_direct_host_events()
+    } else {
+        app.dispatch_direct_event(
+            NV_MOD_SYSTEM_ENV_SERVICE_ID,
+            EVENT_THEME_CHANGED,
+            NV_DIRECT_EVENT_FLAG_RETAINED,
+            &snap.to_repr_c_bytes(),
+        )
     }
-}
-
-pub(crate) fn dispatch_theme_snapshot_to_dylib(
-    instance: &mut HotAppInstance,
-    snap: ThemeSnapshot,
-) -> bool {
-    instance.dispatch_direct_event(
-        NV_MOD_SYSTEM_ENV_SERVICE_ID,
-        EVENT_THEME_CHANGED,
-        NV_DIRECT_EVENT_FLAG_RETAINED,
-        &snap.to_repr_c_bytes(),
-    )
-}
-
-fn apply_launch_props_to_dylib(instance: &mut HotAppInstance, props: &[(String, String)]) {
-    if props.is_empty() {
-        return;
-    }
-    let entries: Vec<NvMapEntry> = props
-        .iter()
-        .map(|(k, v)| NvMapEntry {
-            key: NvStrSlice::from_str(k),
-            value: NvValue::from_str(v),
-        })
-        .collect();
-    let _ = instance.set_props(&entries);
 }
 
 impl AppHost {
@@ -169,30 +146,37 @@ impl AppHost {
                 })
             }
             LaunchTarget::Dylib(path) => {
-                let mut instance = Box::new(
-                    HotAppInstance::load(path, SurfaceId::ROOT, 1, None)
-                        .map_err(|e| format!("failed to load dylib '{}': {e}", path.display()))?,
-                );
-                apply_launch_props_to_dylib(&mut instance, launch_props);
-                let slot_binding = services.map(|svc| {
-                    let binding = svc.new_slot_binding();
-                    let _ = instance.bind_host(Some(binding.callbacks()));
-                    binding
-                });
-                let replica = Box::new(StoreWireReplica::new(backend, RealizationOrder::default()));
+                let tick_hooks = match services {
+                    Some(svc) => {
+                        let svc = Arc::clone(svc);
+                        SharedTickHooks::with_on_wake(Arc::new(move || svc.request_frame_wake()))
+                    }
+                    None => SharedTickHooks::new(),
+                };
+                backend.register_frame_hook(AppTickHooksCompositorHook::new(tick_hooks.clone()));
+                let mut app = ManagedHotApp::load_with_props(
+                    path,
+                    SurfaceId::ROOT,
+                    None,
+                    launch_props,
+                )
+                .map_err(|e| format!("failed to load dylib '{}': {e}", path.display()))?;
+                if let Some(svc) = services {
+                    let _ = app.bind_host_services(Some(Arc::clone(svc)));
+                }
+                let _ = app.bind_tick_hooks(Some(tick_hooks));
+                let replica = Box::new(StoreWireReplica::new(backend, core_realization_order()));
                 Ok(Self::HotDylib {
                     dylib_path: path.clone(),
-                    instance,
+                    app: Box::new(app),
                     replica,
-                    slot_binding,
-                    launch_props: launch_props.to_vec(),
                 })
             }
         }
     }
 
     /// Applies a live terminal [`ColorScheme`] transition across [`TuiBackend`]'s `MediaEnv`,
-    /// `TuiSystemEnv`, and the hosted app (`ReactiveSurface` / `HotAppInstance`), returning `true`
+    /// `TuiSystemEnv`, and the hosted app (`ReactiveSurface` / `ManagedHotApp`), returning `true`
     /// when a re-render is needed.
     pub(crate) fn apply_color_scheme(
         &mut self,
@@ -207,19 +191,8 @@ impl AppHost {
                 demo_theme,
                 ..
             } => demo_theme.set_color_scheme(surface, scheme),
-            Self::HotDylib { instance, .. } => {
-                if env_changed {
-                    dispatch_theme_snapshot_to_dylib(instance, snap)
-                } else {
-                    false
-                }
-            }
+            Self::HotDylib { app, .. } => env_changed && sync_hot_theme(app, snap),
         };
-        if media_changed && !app_changed {
-            let (store, backend) = self.store_and_backend();
-            let empty = ChangeSet::default();
-            let _ = backend.commit(store, &empty);
-        }
         env_changed || media_changed || app_changed
     }
 
@@ -261,6 +234,49 @@ impl AppHost {
         backend.ensure_painted_with_store(store);
     }
 
+    /// Drains queued Direct-FFI completions and push events into a hosted `HotDylib`.
+    pub(crate) fn drain_direct_host_events(&mut self) -> bool {
+        match self {
+            Self::HotDylib { app, .. } => app.drain_direct_host_events(),
+            Self::InProcess { .. } => false,
+        }
+    }
+
+    /// Drains queued Direct-FFI replies/events and polls ready async tasks (without ticking the
+    /// frame clock).
+    pub(crate) fn drain_async_and_direct(&mut self) -> bool {
+        let direct_dirty = self.drain_direct_host_events();
+        match self {
+            Self::InProcess { .. } => direct_dirty,
+            Self::HotDylib { app, .. } => direct_dirty | app.poll_work(),
+        }
+    }
+
+    /// Runs the app's frame-clock tick once when [`Self::tick_demand`] is due at `now_ms`.
+    pub(crate) fn run_due_tick(&mut self, now_ms: u64) -> bool {
+        if !matches!(self.tick_demand(now_ms), TickDemand::NextFrame) {
+            return false;
+        }
+        match self {
+            Self::InProcess { surface, .. } => surface.tick(now_ms),
+            Self::HotDylib { app, .. } => app.tick(now_ms),
+        }
+    }
+
+    /// Returns the hosted app's normalized next frame-clock tick demand at `now_ms`.
+    pub(crate) fn tick_demand(&self, now_ms: u64) -> TickDemand {
+        match self {
+            Self::InProcess { surface, .. } => surface.tick_demand(now_ms),
+            Self::HotDylib { app, .. } => {
+                let hook_demand = app
+                    .tick_hooks()
+                    .map_or(TickDemand::Idle, |h| h.next_demand(now_ms));
+                app.tick_demand(now_ms).merge(hook_demand)
+            }
+        }
+        .normalize()
+    }
+
     pub(crate) fn commit_frame(&mut self, frame_id: FrameId) -> Result<(), String> {
         match self {
             Self::InProcess {
@@ -269,14 +285,19 @@ impl AppHost {
                 .commit_to(frame_id, &mut **backend)
                 .map(|_| ())
                 .map_err(|e| format!("commit failed: {e:?}")),
-            Self::HotDylib {
-                instance, replica, ..
-            } => {
-                let bytes = instance.render(frame_id);
-                replica
-                    .submit_nv02_frame(bytes)
-                    .map(|_| ())
-                    .map_err(|e| format!("wire frame submit failed: {e:?}"))
+            Self::HotDylib { app, replica, .. } => {
+                let bytes = app.render(frame_id);
+                if bytes.is_empty() {
+                    replica
+                        .commit_changes(&ChangeSet::default())
+                        .map(|_| ())
+                        .map_err(|e| format!("clean frame commit failed: {e:?}"))
+                } else {
+                    replica
+                        .submit_nv02_frame(bytes)
+                        .map(|_| ())
+                        .map_err(|e| format!("wire frame submit failed: {e:?}"))
+                }
             }
         }
     }
@@ -300,16 +321,14 @@ impl AppHost {
                     (d, close, outcome)
                 },
             ),
-            Self::HotDylib {
-                instance, replica, ..
-            } => dispatch_with_close_request(
+            Self::HotDylib { app, replica, .. } => dispatch_with_close_request(
                 replica.backend().scene(),
                 batch.as_validated(),
                 close_buf,
                 |part| {
-                    let d = instance.dispatch_events(part);
-                    let close = instance.take_close_request();
-                    let outcome = instance.take_key_outcome();
+                    let d = app.dispatch_events(part);
+                    let close = app.take_close_request();
+                    let outcome = app.take_key_outcome();
                     (d, close, outcome)
                 },
             ),
@@ -323,10 +342,8 @@ impl AppHost {
     ) -> Result<bool, String> {
         let Self::HotDylib {
             dylib_path,
-            instance,
+            app,
             replica,
-            slot_binding,
-            launch_props,
         } = self
         else {
             return Ok(false);
@@ -334,7 +351,7 @@ impl AppHost {
         match msg {
             HotPatchMsg::TemplatePatch { .. } => {
                 let bytes = msg.to_bytes().map_err(|e| format!("encode patch: {e:?}"))?;
-                Ok(instance.apply_hot_patch(&bytes))
+                Ok(app.apply_hot_patch(&bytes))
             }
             HotPatchMsg::DylibReload {
                 generation,
@@ -346,18 +363,12 @@ impl AppHost {
                 } else {
                     resolve_dylib_path(raw)
                 };
-                let prior = instance.snapshot_state().to_vec();
-                let next_gen = (*generation).max(instance.generation().saturating_add(1));
-                let mut next =
-                    HotAppInstance::load(&path, SurfaceId::ROOT, next_gen, Some(&prior))
-                        .map_err(|e| format!("hot reload failed: {e}"))?;
-                let _ = instance.bind_host(None);
-                if let Some(binding) = slot_binding.as_ref() {
-                    let _ = next.bind_host(Some(binding.callbacks()));
+                app.reload_with_generation(&path, SurfaceId::ROOT, *generation)
+                    .map_err(|e| format!("hot reload failed: {e}"))?;
+                *dylib_path = path;
+                if !app.has_direct_binding() {
+                    let _ = sync_hot_theme(app, sys_env.snapshot());
                 }
-                apply_launch_props_to_dylib(&mut next, launch_props);
-                let _ = dispatch_theme_snapshot_to_dylib(&mut next, sys_env.snapshot());
-                **instance = next;
                 replica.reset();
                 Ok(true)
             }

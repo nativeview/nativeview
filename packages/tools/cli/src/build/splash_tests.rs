@@ -322,6 +322,7 @@ background = "#1E40FF"
         has_wasm_guest_feature: false,
         has_lockfile: true,
         host_modules: vec!["webview".into(), "camera".into()],
+        module_permissions: Vec::new(),
         path_deps: Vec::new(),
     };
     ctx.apply_manifest_host_modules(&NvManifest::default());

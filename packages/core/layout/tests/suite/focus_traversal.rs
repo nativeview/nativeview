@@ -2,7 +2,7 @@
 //! `LaidOutScene`.
 
 use nativeview_abi::InteractionEvent;
-use nativeview_engine::Viewport;
+use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{
     FocusMove, FocusTraversalOutcome, FocusTraverseFlags, LaidOutScene, TaffyStoreLayout,
 };
@@ -323,6 +323,86 @@ fn tab_order_scroll_into_view_and_warm_zero_alloc() {
         "stale scroll_dirty must be cleared on every traverse_focus call"
     );
     assert_eq!(buttons.len(), 48);
+}
+
+/// Focus moving into a modal declared inside a scrolled page scrolls the modal's own content and
+/// never the page behind it; without the open modal the same page does scroll.
+#[test]
+fn scroll_into_view_stops_at_an_open_top_layer_root() {
+    let mut store = new_store();
+    let mut changes = ChangeSet::default();
+    let (page, page_button, modal, last_in_modal) = {
+        let mut tx = store.tx();
+        let page = tx.create();
+        tx.edit::<Layout>(page)
+            .width(Length::points(400.0))
+            .height(Length::points(300.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(page).overflow_y(Overflow::Scroll);
+        tx.edit::<Scroll>(page);
+        let page_button = make_button(&mut tx, None, false);
+        let filler = tx.create();
+        tx.edit::<Layout>(filler)
+            .width(Length::points(400.0))
+            .height(Length::points(2000.0))
+            .flex_shrink(0.0);
+        let modal = tx.create();
+        tx.edit::<Layout>(modal)
+            .position(Position::Fixed)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(modal).overflow_y(Overflow::Scroll);
+        tx.edit::<Scroll>(modal);
+        tx.edit::<Overlay>(modal)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::OPEN);
+        let in_modal: Vec<_> = (0..6).map(|_| make_button(&mut tx, None, false)).collect();
+        tx.set_children(modal, &in_modal);
+        tx.set_children(page, &[page_button, filler, modal]);
+        tx.set_children(NodeId::ROOT, &[page]);
+        tx.commit_into(&mut changes);
+        (page, page_button, modal, in_modal[5])
+    };
+    let mut scene = make_scene();
+    scene.commit_frame(&store, &changes);
+    scene.set_scroll_offset_clamped(&store, page, 0.0, 700.0);
+
+    let first = scene.traverse_focus(&store, None, FocusMove::First, FocusTraverseFlags::SCROLL_INTO_VIEW);
+    assert!(first.trapped);
+    assert!(!first.scrolled, "the first control of the modal is already visible");
+    assert_eq!(scene.scroll_offset(page), (0.0, 700.0));
+
+    let last = scene.traverse_focus(&store, first.target, FocusMove::Last, FocusTraverseFlags::SCROLL_INTO_VIEW);
+    assert_eq!(last.target, Some(last_in_modal));
+    assert_eq!(scene.last_focus_scroll_dirty(), &[modal], "only the modal's own content scrolls");
+    assert_eq!(scene.scroll_offset(page), (0.0, 700.0));
+
+    // The root itself is the target when the modal has nothing else to focus.
+    let rect = scene.layout_of(modal).unwrap();
+    let below = LayoutRect { y: rect.y + 5000.0, ..rect };
+    let moved = scene.scroll_into_view_box_with_transform(
+        &store, modal, below, below, |_, base| base,
+        |scene, id, x, y| {
+            let (cx, cy, _) = scene.set_scroll_offset_clamped(&store, id, x, y);
+            (cx, cy)
+        },
+        None,
+    );
+    assert!(!moved);
+    assert_eq!(scene.scroll_offset(page), (0.0, 700.0));
+
+    let mut closed = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal).options(OverlayFlags::empty());
+        tx.edit::<Layout>(modal).display(Display::None);
+        tx.commit_into(&mut closed);
+    }
+    scene.commit_frame(&store, &closed);
+    let back = scene.traverse_focus(&store, None, FocusMove::First, FocusTraverseFlags::SCROLL_INTO_VIEW);
+    assert_eq!(back.target, Some(page_button));
+    assert_eq!(scene.scroll_offset(page), (0.0, 0.0), "ordinary page focus still scrolls the page");
 }
 
 #[test]

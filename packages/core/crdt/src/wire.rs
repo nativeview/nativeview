@@ -9,6 +9,8 @@ use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvDecode, NvEncode};
 
 use super::hlc::{HlcTimestamp, OpId, PeerId, VersionVector};
 pub use super::records::{CrdtRecord, CrdtValue, CrdtWireError};
+use super::text::IdSpan;
+use super::text::wire::{decode_text_op, encode_text_op};
 
 /// 8-byte self-documenting ASCII magic identifying `NvCrdtDelta` binary frames.
 pub const NV_CRDT_DELTA_MAGIC: [u8; 8] = *b"NV_CRDT\0";
@@ -35,6 +37,8 @@ const TAG_ORSET_REMOVE: u8 = 5;
 const TAG_RGA_INSERT: u8 = 6;
 const TAG_RGA_DELETE: u8 = 7;
 const TAG_ORSET_ADD_STR: u8 = 8;
+const TAG_TEXT: u8 = 9;
+const TAG_SKIPPED: u8 = 10;
 
 const VAL_UNIT: u8 = 0;
 const VAL_BOOL: u8 = 1;
@@ -183,7 +187,7 @@ impl NvCrdtDelta {
 }
 
 #[inline]
-fn check_limit(kind: &'static str, count: usize, max: usize) -> Result<(), CrdtWireError> {
+pub(crate) fn check_limit(kind: &'static str, count: usize, max: usize) -> Result<(), CrdtWireError> {
     if count > max {
         Err(CrdtWireError::LimitExceeded { kind, count, max })
     } else {
@@ -191,13 +195,13 @@ fn check_limit(kind: &'static str, count: usize, max: usize) -> Result<(), CrdtW
     }
 }
 
-fn encode_bytes(bytes: &[u8], w: &mut ByteWriter) -> Result<(), CrdtWireError> {
+pub(crate) fn encode_bytes(bytes: &[u8], w: &mut ByteWriter) -> Result<(), CrdtWireError> {
     check_limit("field_bytes", bytes.len(), MAX_FIELD_BYTES)?;
     w.write_bytes(bytes)?;
     Ok(())
 }
 
-fn encode_value(val: &CrdtValue, w: &mut ByteWriter) -> Result<(), CrdtWireError> {
+pub(crate) fn encode_value(val: &CrdtValue, w: &mut ByteWriter) -> Result<(), CrdtWireError> {
     match val {
         CrdtValue::Unit => w.write_u8(VAL_UNIT),
         CrdtValue::Bool(b) => {
@@ -228,7 +232,7 @@ fn encode_value(val: &CrdtValue, w: &mut ByteWriter) -> Result<(), CrdtWireError
     Ok(())
 }
 
-fn decode_value(r: &mut ByteReader<'_>) -> Result<CrdtValue, CrdtWireError> {
+pub(crate) fn decode_value(r: &mut ByteReader<'_>) -> Result<CrdtValue, CrdtWireError> {
     match r.read_u8()? {
         VAL_UNIT => Ok(CrdtValue::Unit),
         VAL_BOOL => Ok(CrdtValue::Bool(r.read_bool()?)),
@@ -241,7 +245,7 @@ fn decode_value(r: &mut ByteReader<'_>) -> Result<CrdtValue, CrdtWireError> {
     }
 }
 
-fn read_bounded_string(r: &mut ByteReader<'_>) -> Result<String, CrdtWireError> {
+pub(crate) fn read_bounded_string(r: &mut ByteReader<'_>) -> Result<String, CrdtWireError> {
     let len = r.read_u32()? as usize;
     check_limit("string_bytes", len, MAX_FIELD_BYTES)?;
     let slice = r.read_exact(len)?;
@@ -354,6 +358,21 @@ fn encode_record(rec: &CrdtRecord, w: &mut ByteWriter) -> Result<(), CrdtWireErr
             encode_bytes(key.as_bytes(), w)?;
             op_id.encode(w)?;
         }
+        CrdtRecord::Text {
+            namespace,
+            text_id,
+            op,
+        } => {
+            w.write_u8(TAG_TEXT);
+            w.write_u16(*namespace);
+            w.write_u64(*text_id);
+            encode_text_op(op, w)?;
+        }
+        CrdtRecord::Skipped { ids } => {
+            w.write_u8(TAG_SKIPPED);
+            ids.id.encode(w)?;
+            w.write_u32(ids.len);
+        }
     }
     Ok(())
 }
@@ -424,6 +443,17 @@ fn decode_record(r: &mut ByteReader<'_>) -> Result<CrdtRecord, CrdtWireError> {
             key: read_bounded_string(r)?,
             op_id: OpId::decode(r)?,
         }),
+        TAG_TEXT => Ok(CrdtRecord::Text {
+            namespace: r.read_u16()?,
+            text_id: r.read_u64()?,
+            op: decode_text_op(r)?,
+        }),
+        TAG_SKIPPED => {
+            let ids = IdSpan::new(OpId::decode(r)?, r.read_u32()?);
+            ids.validate()
+                .map_err(|_| CrdtWireError::InvalidPayload("skipped id span is invalid"))?;
+            Ok(CrdtRecord::Skipped { ids })
+        }
         other => Err(CrdtWireError::UnknownOpTag(other)),
     }
 }

@@ -26,6 +26,7 @@
   const live = new Map();
   // Address-sorted disjoint free intervals: { base, size }.
   const freeList = [];
+  const viewListeners = [];
 
   const syncViews = () => {
     const rt = globalThis.__rt;
@@ -40,7 +41,9 @@
     rt.U64 = new BigUint64Array(buf);
     rt.I64 = new BigInt64Array(buf);
     rt.DV = new DataView(buf);
+    for (let i = 0; i < viewListeners.length; i++) viewListeners[i](rt.DV, rt.U8);
   };
+  const onViews = (fn) => { viewListeners.push(fn); if (buf !== null) fn(globalThis.__rt.DV, globalThis.__rt.U8); };
 
   const boolView = new Proxy(
     {},
@@ -52,119 +55,6 @@
       },
     },
   );
-
-  const unalignedSlot = (addr, kind) => {
-    const p = addr >>> 0;
-    const proxy = new Proxy(
-      {},
-      {
-        get: () => {
-          const dv = globalThis.__rt.DV;
-          switch (kind) {
-            case "u16": return dv.getUint16(p, true);
-            case "i16": return dv.getInt16(p, true);
-            case "u32": return dv.getUint32(p, true);
-            case "i32": return dv.getInt32(p, true);
-            case "f32": return dv.getFloat32(p, true);
-            case "f64": return dv.getFloat64(p, true);
-            case "u64": return dv.getBigUint64(p, true);
-            case "i64": return dv.getBigInt64(p, true);
-            default: return dv.getUint32(p, true);
-          }
-        },
-        set: (_t, _k, v) => {
-          const dv = globalThis.__rt.DV;
-          switch (kind) {
-            case "u16": dv.setUint16(p, v, true); break;
-            case "i16": dv.setInt16(p, v, true); break;
-            case "u32": dv.setUint32(p, v, true); break;
-            case "i32": dv.setInt32(p, v, true); break;
-            case "f32": dv.setFloat32(p, v, true); break;
-            case "f64": dv.setFloat64(p, v, true); break;
-            case "u64": dv.setBigUint64(p, v, true); break;
-            case "i64": dv.setBigInt64(p, v, true); break;
-            default: dv.setUint32(p, v, true); break;
-          }
-          return true;
-        },
-      },
-    );
-    return { buf: proxy, off: 0, _linAddr: p };
-  };
-
-  const linStoreSlice = (addr, value) => {
-    init();
-    const a = addr >>> 0;
-    const dv = globalThis.__rt.DV;
-    if (value && typeof value === "object") {
-      if (buf !== null && value.buf && value.buf.buffer === buf && value.buf.BYTES_PER_ELEMENT) {
-        dv.setUint32(a, ((value.off | 0) * value.buf.BYTES_PER_ELEMENT) >>> 0, true);
-        dv.setUint32(a + 4, value.len >>> 0, true);
-        return;
-      }
-      dv.setUint32(a, handleOf(value), true);
-      dv.setUint32(a + 4, value.len >>> 0, true);
-      return;
-    }
-    dv.setUint32(a, value >>> 0, true);
-    dv.setUint32(a + 4, 0, true);
-  };
-
-  const linLoadSlice = (addr, kind) => {
-    init();
-    const p = globalThis.__rt.DV.getUint32(addr >>> 0, true);
-    const len = globalThis.__rt.DV.getUint32((addr >>> 0) + 4, true);
-    if ((p & HANDLE_TAG) !== 0) {
-      const obj = fromHandle(p);
-      if (typeof obj === "number") return { buf: globalThis.__rt.U8, off: obj, len };
-      if (obj && typeof obj === "object" && obj.buf !== undefined) {
-        return { buf: obj.buf, off: obj.off, len };
-      }
-      return obj;
-    }
-    const rt = globalThis.__rt;
-    switch (kind) {
-      case "u8": return { buf: rt.U8, off: p, len };
-      case "i8": return { buf: rt.I8, off: p, len };
-      case "u16": return { buf: rt.U16, off: p >>> 1, len };
-      case "i16": return { buf: rt.I16, off: p >>> 1, len };
-      case "u32": return { buf: rt.U32, off: p >>> 2, len };
-      case "i32": return { buf: rt.I32, off: p >>> 2, len };
-      case "f32": return { buf: rt.F32, off: p >>> 2, len };
-      case "f64": return { buf: rt.F64, off: p >>> 3, len };
-      case "u64": return { buf: rt.U64, off: p >>> 3, len };
-      case "i64": return { buf: rt.I64, off: p >>> 3, len };
-      default: return { buf: rt.U8, off: p, len };
-    }
-  };
-
-  const linLoadStr = (addr) => {
-    init();
-    const p = globalThis.__rt.DV.getUint32(addr >>> 0, true);
-    if ((p & HANDLE_TAG) !== 0) return fromHandle(p);
-    const len = globalThis.__rt.DV.getUint32((addr >>> 0) + 4, true);
-    return globalThis.__rt.bytes_str(globalThis.__rt.U8, p, len);
-  };
-
-  const linSlot = (addr, kind) => {
-    init();
-    const p = addr >>> 0;
-    const rt = globalThis.__rt;
-    switch (kind) {
-      case "u8": return { buf: rt.U8, off: p };
-      case "i8": return { buf: rt.I8, off: p };
-      case "bool": return { buf: boolView, off: p };
-      case "u16": return (p & 1) === 0 ? { buf: rt.U16, off: p >>> 1 } : unalignedSlot(p, kind);
-      case "i16": return (p & 1) === 0 ? { buf: rt.I16, off: p >>> 1 } : unalignedSlot(p, kind);
-      case "u32": return (p & 3) === 0 ? { buf: rt.U32, off: p >>> 2 } : unalignedSlot(p, kind);
-      case "i32": return (p & 3) === 0 ? { buf: rt.I32, off: p >>> 2 } : unalignedSlot(p, kind);
-      case "f32": return (p & 3) === 0 ? { buf: rt.F32, off: p >>> 2 } : unalignedSlot(p, kind);
-      case "f64": return (p & 7) === 0 ? { buf: rt.F64, off: p >>> 3 } : unalignedSlot(p, kind);
-      case "u64": return (p & 7) === 0 ? { buf: rt.U64, off: p >>> 3 } : unalignedSlot(p, kind);
-      case "i64": return (p & 7) === 0 ? { buf: rt.I64, off: p >>> 3 } : unalignedSlot(p, kind);
-      default: return p;
-    }
-  };
 
   const init = () => {
     if (buf !== null) return;
@@ -372,26 +262,68 @@
     if (bytes <= 0) return;
     const d = ptrOff(dst);
     const n = bytes >>> 0;
-    if (Array.isArray(src)) {
+    const sVal = typeof src === "number" && (src & HANDLE_TAG) !== 0 ? fromHandle(src) : src;
+    if (Array.isArray(sVal) || sVal instanceof Uint8Array) {
       const u8 = globalThis.__rt.U8;
-      for (let i = 0; i < n && i < src.length; i++) u8[d + i] = src[i] & 0xff;
+      for (let i = 0; i < n && i < sVal.length; i++) u8[d + i] = sVal[i] & 0xff;
       return;
     }
-    const s = ptrOff(src);
+    if (
+      sVal !== null &&
+      typeof sVal === "object" &&
+      sVal.buf !== globalThis.__rt.U8 &&
+      (Array.isArray(sVal.buf) || sVal.buf instanceof Uint8Array)
+    ) {
+      const blk = Array.isArray(sVal.buf) ? globalThis.__rt._heap_block(sVal.buf) : undefined;
+      if (blk === undefined || blk.linear === undefined) {
+        const u8 = globalThis.__rt.U8;
+        const b = sVal.buf;
+        const off = sVal.off | 0;
+        for (let i = 0; i < n && off + i < b.length; i++) u8[d + i] = b[off + i] & 0xff;
+        return;
+      }
+    }
+    const s = ptrOff(sVal);
     globalThis.__rt.U8.copyWithin(d, s, s + n);
-    if (linObjs.size > 0) {
+    if (linObjs.size > 0 && s + n > linObjMin && s <= linObjMax) {
       const end = s + n;
       const moved = [];
-      for (const [k, v] of linObjs) {
-        if (k >= s && k < end) moved.push([(d + (k - s)) >>> 0, v]);
+      if (n <= linObjs.size) {
+        for (let k = s; k < end; k++) {
+          if (linObjs.has(k)) moved.push([(d + (k - s)) >>> 0, linObjs.get(k)]);
+        }
+      } else {
+        for (const [k, v] of linObjs) {
+          if (k >= s && k < end) moved.push([(d + (k - s)) >>> 0, v]);
+        }
       }
       for (let i = 0; i < moved.length; i++) {
-        linObjs.set(moved[i][0], moved[i][1]);
+        linObjSet(moved[i][0], moved[i][1]);
       }
     }
   };
 
-  const ptrOff = (p) => (typeof p === "number" ? p >>> 0 : (p && typeof p.off === "number" ? p.off >>> 0 : 0));
+  const ptrOff = (p) => {
+    if (typeof p === "number") return p >>> 0;
+    if (p === null || typeof p !== "object") return 0;
+    if (p._enumLinAddr !== undefined) return p._enumLinAddr >>> 0;
+    if (
+      Array.isArray(p.buf) &&
+      p.buf[p.off] &&
+      typeof p.buf[p.off] === "object" &&
+      p.buf[p.off]._enumLinAddr !== undefined
+    ) {
+      return p.buf[p.off]._enumLinAddr >>> 0;
+    }
+    if (buf !== null && p.buf && p.buf.buffer === buf && p.buf.BYTES_PER_ELEMENT) {
+      return ((p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
+    }
+    if (p.buf !== undefined) {
+      const blk = globalThis.__rt._heap_block(p.buf);
+      if (blk !== undefined) return toLinear(p, 8);
+    }
+    return typeof p.off === "number" ? p.off >>> 0 : 0;
+  };
 
   const linWriteBytes = (dst, byte, bytes) => {
     if (bytes <= 0) return;
@@ -444,18 +376,22 @@
 
   const allocHandle = (value) => {
     const idx = handles.length;
-    if (idx >= HANDLE_TAG) {
+    if (idx >= (HANDLE_TAG >>> 3)) {
       throw new Error("rustc_codegen_js: object handle table exhausted");
     }
     handles.push(value);
-    return (HANDLE_TAG | idx) >>> 0;
+    // Keep handles 8-byte aligned so pointer-alignment & tagged-pointer checks
+    // (such as `core::fmt::Arguments` testing `args.addr() & 1`) never see a
+    // spurious low bit on a real handle.
+    return (HANDLE_TAG | (idx << 3)) >>> 0;
   };
 
   const slotKey = (p) => {
     const off = p.off;
     const sc = p.sc === undefined ? "" : ":" + p.sc;
     const w = p.w === undefined ? "" : "w" + p.w;
-    return String(off) + sc + w;
+    const l = p.len === undefined ? "" : "#" + p.len;
+    return String(off) + sc + w + l;
   };
 
   const handleOf = (value) => {
@@ -466,6 +402,14 @@
         if (!("len" in value)) {
           if (value._linAddr !== undefined) {
             return value._linAddr >>> 0;
+          }
+          if (
+            Array.isArray(value.buf) &&
+            value.buf[value.off] &&
+            typeof value.buf[value.off] === "object" &&
+            value.buf[value.off]._enumLinAddr !== undefined
+          ) {
+            return value.buf[value.off]._enumLinAddr >>> 0;
           }
           if (value.buf === boolView) {
             return (value.off | 0) >>> 0;
@@ -511,11 +455,13 @@
   };
 
   const fromHandle = (h) => {
+    if (typeof h !== "number") return h;
     const u = h >>> 0;
-    if (u === 0 || (u & HANDLE_TAG) === 0) return u;
-    const idx = u & 0x7fffffff;
+    if (u === 0 || (u & HANDLE_TAG) === 0 || (u & 7) !== 0) return u;
+    const idx = (u & 0x7fffffff) >>> 3;
     if (idx === 0 || idx >= handles.length) {
-      throw new Error("rustc_codegen_js: invalid object handle " + u);
+      // High-bit raw sentinel addresses (e.g. `usize::MAX` / `0xffffffff` used by `rc::Weak::new`).
+      return u;
     }
     const v = handles[idx];
     if (v !== null && typeof v === "object" && Array.isArray(v.buf)) {
@@ -531,11 +477,30 @@
   // into a linear memory address when cast to a byte-backed pointee type.
   const toLinear = (p, align) => {
     if (typeof p === "number") return p >>> 0;
+    if (p !== null && typeof p === "object" && p._enumLinAddr !== undefined) {
+      return p._enumLinAddr >>> 0;
+    }
+    if (
+      p !== null &&
+      typeof p === "object" &&
+      Array.isArray(p.buf) &&
+      p.buf[p.off] &&
+      typeof p.buf[p.off] === "object" &&
+      p.buf[p.off]._enumLinAddr !== undefined
+    ) {
+      return p.buf[p.off]._enumLinAddr >>> 0;
+    }
     if (p === null || typeof p !== "object" || p.buf === undefined) {
       return handleOf(p);
     }
-    if (p.buf === globalThis.__rt.U8) {
+    if (p._linAddr !== undefined) {
+      return p._linAddr >>> 0;
+    }
+    if (p.buf === globalThis.__rt.U8 || p.buf === boolView) {
       return (p.off | 0) >>> 0;
+    }
+    if (buf !== null && p.buf.buffer === buf && p.buf.BYTES_PER_ELEMENT) {
+      return ((p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
     }
     const block = globalThis.__rt._heap_block(p.buf);
     if (block !== undefined) {
@@ -559,44 +524,59 @@
         block.fresh = false;
         return (addr + (p.off | 0)) >>> 0;
       }
+    } else if (Array.isArray(p.buf) && !globalThis.__rt._dangling_of.has(p.buf)) {
+      // JS-native `Vec<u8>` buffer promoted on demand when cast to a byte-backed pointer.
+      const len = p.buf.length;
+      const addr = linAlloc(len, align);
+      const bytes = globalThis.__rt.U8;
+      for (let i = 0; i < len; i++) {
+        const v = p.buf[i];
+        if (typeof v === "number") {
+          bytes[addr + i] = v & 0xff;
+        } else if (v !== undefined) {
+          linObjs.set((addr + i) >>> 0, v);
+        }
+      }
+      globalThis.__rt._blocks.set(p.buf, { bytes: len, es: 1, fresh: false, zeroed: false, linear: addr });
+      return (addr + (p.off | 0)) >>> 0;
     }
     return handleOf(p);
   };
 
   const linObjs = new Map();
+  let linObjMin = 0xffffffff;
+  let linObjMax = 0;
   const linObjGet = (addr) => linObjs.get(addr >>> 0);
-  const linObjSet = (addr, val) => { linObjs.set(addr >>> 0, val); };
+  const linObjSet = (addr, val) => {
+    const k = addr >>> 0;
+    if (k < linObjMin) linObjMin = k;
+    if (k > linObjMax) linObjMax = k;
+    linObjs.set(k, val);
+  };
 
-  const fromHandleSlot = (raw, kind) => {
-    const h = raw >>> 0;
-    if (h === 0) return 0;
-    if ((h & HANDLE_TAG) !== 0) return fromHandle(h);
-    return linSlot(h, kind);
+  const tryLinear = (p, align) => {
+    if (typeof p === "number") return p >>> 0;
+    if (p !== null && typeof p === "object" && p.buf !== undefined) {
+      if (p.buf === globalThis.__rt.U8) return (p.off | 0) >>> 0;
+      if (buf !== null && p.buf.buffer === buf && p.buf.BYTES_PER_ELEMENT) {
+        return ((p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
+      }
+      const blk = globalThis.__rt._heap_block(p.buf);
+      if (blk !== undefined && (blk.linear !== undefined || blk.fresh || blk.es === 1)) {
+        return toLinear(p, align);
+      }
+    }
+    return -1;
   };
 
   const rt = globalThis.__rt;
-  rt.lin_obj_get = linObjGet;
-  rt.lin_obj_set = linObjSet;
-  rt.from_handle_slot = fromHandleSlot;
-  rt.sp = HEAP_BASE;
-  rt.lin_init = init;
-  rt.lin_alloc = linAlloc;
-  rt.lin_alloc_zeroed = linAllocZeroed;
-  rt.lin_realloc = linRealloc;
-  rt.lin_dealloc = linDealloc;
-  rt.lin_static = linStatic;
-  rt.lin_copy = linCopy;
-  rt.lin_write_bytes = linWriteBytes;
-  rt.lin_compare_bytes = linCompareBytes;
-  rt.lin_eq = linEq;
-  rt.lin_slot = linSlot;
-  rt.lin_store_slice = linStoreSlice;
-  rt.lin_load_slice = linLoadSlice;
-  rt.lin_load_str = linLoadStr;
-  rt.ptr_off = ptrOff;
-  rt.sp_alloc = spAlloc;
-  rt.sp_restore = spRestore;
-  rt.handle_of = handleOf;
-  rt.from_handle = fromHandle;
-  rt.to_linear = toLinear;
+  Object.assign(rt, {
+    lin_obj_get: linObjGet, lin_obj_set: linObjSet, try_linear: tryLinear,
+    sp: HEAP_BASE, lin_init: init, lin_alloc: linAlloc, lin_alloc_zeroed: linAllocZeroed,
+    lin_realloc: linRealloc, lin_dealloc: linDealloc, lin_is_live: (addr) => live.has(addr >>> 0),
+    lin_static: linStatic, _ls: [], _bool_view: boolView,
+    lin_copy: linCopy, lin_write_bytes: linWriteBytes, lin_compare_bytes: linCompareBytes,
+    lin_eq: linEq, ptr_off: ptrOff, sp_alloc: spAlloc, sp_restore: spRestore,
+    handle_of: handleOf, from_handle: fromHandle, to_linear: toLinear, _on_views: onViews,
+  });
 })();

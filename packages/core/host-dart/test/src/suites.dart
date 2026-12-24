@@ -1,4 +1,6 @@
 import 'bin_codec_suite.dart';
+import 'box_borders_suite.dart';
+import 'mask_image_suite.dart';
 import 'check.dart';
 import 'clip_geometry_suite.dart';
 import 'close_key_press_suite.dart';
@@ -37,6 +39,8 @@ Check runAll() {
   runLeafMeasure(c);
   runText(c);
   runCoreResources(c);
+  runBoxBorders(c);
+  runMaskImage(c);
   runDirectBatch(c);
   runHostEnvironment(c);
   return c;

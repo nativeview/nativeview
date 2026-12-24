@@ -42,6 +42,7 @@ mod native {
                 deferred_resolution: None,
                 disabled: false,
                 label: "File menu".to_owned(),
+                dismiss_revision: 0,
             }
             .write(&mut tx, n);
             nodes.push(n);

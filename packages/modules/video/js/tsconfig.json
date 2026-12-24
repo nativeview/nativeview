@@ -28,6 +28,8 @@
   "include": [
     "index.ts",
     "web.ts",
+    "component.ts",
+    "react.ts",
     "test/*.ts",
     "../../../core/host-ts/test/node.d.ts",
     "../web/ts/video_hybrid.generated.ts",

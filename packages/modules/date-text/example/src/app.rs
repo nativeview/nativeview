@@ -8,7 +8,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, TextAlign};
 use nativeview_ui::{
-    AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
+    Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
     ThemeProvider, use_theme,
 };
 use nativeview_view::{AnyView, AriaProps, View, component, table_effect, view};
@@ -196,7 +196,7 @@ pub fn ShowcaseApp(#[prop(default = REFERENCE_EPOCH_S)] initial_anchor_s: i64) -
         })
         .collect();
 
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
 
     view! {
         ThemeProvider(theme: theme) {

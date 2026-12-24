@@ -6,7 +6,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, ScrollAxes, Transform, Visual};
 use nativeview_ui::{
-    use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
+    use_theme, Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
 use nativeview_view::{component, table_effect, view, AnyView, AriaProps, ScrollProps, View};
@@ -119,7 +119,7 @@ pub fn MotionShowcaseApp() -> impl View {
         })
         .collect();
 
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(resolve_initial_appearance());
+    let theme = ThemeConfig::new(Skin::Precision).resolve(resolve_initial_appearance());
 
     view! {
         ThemeProvider(theme: theme) {

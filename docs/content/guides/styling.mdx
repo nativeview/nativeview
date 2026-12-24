@@ -10,11 +10,21 @@ NativeView compiles utility classes, design tokens, and component slot recipes a
 
 See [docs/STYLE-SUPPORT.md](https://github.com/nativeview/nativeview/blob/main/docs/STYLE-SUPPORT.md) for the mechanically verified utility and variant matrix, and [`packages/nativeview/examples/05_styling_showcase.rs`](https://github.com/nativeview/nativeview/blob/main/packages/nativeview/examples/05_styling_showcase.rs) for a runnable end-to-end example.
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Authored in Rust, rendered natively on every host">
+Native View utility classes (`tw!`), `TypedStyle`, `ThemeConfig`, and `recipe!` slot skins are authored in Rust (`nativeview-style` / `nativeview-view`) and rendered natively by Swift, Kotlin, Dart, C++, and TypeScript hosts through embedded surfaces or `cargo nv codegen export`. See [Language SDKs](/sdks) to embed a surface, or switch the language selector to **Rust** to inspect the authoring snippets below.
+</Callout>
+
+</LangOnly>
+
 ## Quick Start
 
 ### `class:` in `view!`, `tw!(...)`, and `cn(...)`
 
-Pass utility strings directly to `Node` and `Text` with `class: "..."`. Use `tw!(...)` to compile reusable `StyleSpec` values outside `view!`, and `cn(...)` to compose multiple specs or conditional overrides in declaration order:
+Pass utility strings directly to `Node` and `Text` with `class: "..."`. Use `tw!(...)` to compile reusable `StyleSpec` values outside `view!`, and `cn(...)` to compose multiple specs or conditional overrides in declaration order.
+
+<LangOnly lang="rust">
 
 ```rust title="Compiling utilities with class:, tw!, and cn"
 use nativeview::prelude::*;
@@ -43,9 +53,13 @@ pub fn StatusBanner(active: Signal<bool>) -> impl View {
 }
 ```
 
+</LangOnly>
+
 ### Chaining `.class(...)` and `.style(...)`
 
-Outside `view!` macro attributes, chain `.class(...)` with `.style(...)` on `Node`, `LeafNode`, or `Text`. Explicit `.style(...)` properties compose on top of compiled utility classes:
+Outside `view!` macro attributes, chain `.class(...)` with `.style(...)` on `Node`, `LeafNode`, or `Text`. Explicit `.style(...)` properties compose on top of compiled utility classes.
+
+<LangOnly lang="rust">
 
 ```rust title="Mixing compiled utilities with dynamic TypedStyle properties"
 use nativeview::prelude::*;
@@ -57,42 +71,52 @@ fn swatch(color: ColorRgba) -> impl View {
 }
 ```
 
+</LangOnly>
+
 ## Tokens & Theming
 
-### `UiProvider`, `ThemePresetCode`, and `ThemeStudio`
+### Multi-Axis Theming: `ThemeConfig` (`Skin × Polarity × TenantBrand`), `UiProvider`, and `ThemeStudio`
 
-Wrap your app root in `UiProvider` to configure preset tokens, light/dark/system mode, optional OKLCH `accent`, `UiDensity`, `ThemeOverride`, `RecipeTheme`, and adaptive native/custom `PresentationPolicy` in one place. When ambient OS High Contrast is active, `UiProvider` automatically promotes the active preset to `StylePreset::HighContrast`, and inside a `TraitScope` it normalizes text-scale and density tokens without double-scaling. Lower-level providers (`ThemeProvider`, `ScopedTheme`, `RecipeThemeProvider`, and `PresentationPolicyProvider`) remain independently composable for targeted subtree overrides. NativeView ships five contrast-tested presets under `StylePreset`:
+NativeView separates theme aesthetics into three independent axes:
 
-- `StylePreset::Precision` — cool neutral surfaces with crisp borders
-- `StylePreset::Shadcn` — monochrome zinc palette with neutral surfaces
-- `StylePreset::Editorial` — warm paper neutrals and higher type contrast
-- `StylePreset::Soft` — rounded surfaces with softer elevation steps
-- `StylePreset::HighContrast` — elevated contrast ratios for accessibility
+- **`Skin`** — visual aesthetic: `Skin::Precision` (cool graphite neutrals, crisp 1px hairlines), `Skin::Shadcn` (monochrome zinc, 8px radius), `Skin::Editorial` (warm paper/obsidian palette, serif typography), and `Skin::Soft` (indigo-tinted surfaces, generous corner radii).
+- **`Polarity`** — `Polarity::Light`, `Polarity::Dark`, `Polarity::HighContrastLight`, and `Polarity::HighContrastDark` (combining `ColorScheme` and `ContrastLevel`).
+- **`TenantBrand`** — optional runtime contrast-clamped OKLCH brand override (`TenantBrand::new(Accent::CYAN)` or `TenantBrand::from_srgb(...)`) with optional corner-radius, neutral-hue tint, and elevation overrides.
 
-Nest `ScopedTheme` anywhere in the tree to isolate a dark sidebar, preview card, or branded section without prop drilling:
+Wrap your app root in `UiProvider` to configure `skin`, `mode` (`ThemeMode::System | Light | Dark`), optional `contrast` (`ContrastLevel`), `tenant` (`TenantBrand`), `accent` (`Accent`), `density` (`UiDensity`), `theme_override`, `recipes` (`RecipeTheme`), and adaptive `presentation` (`PresentationPolicy`) in one place. Lower-level providers (`ThemeProvider`, `ScopedTheme`, `RecipeThemeProvider`, and `PresentationPolicyProvider`) remain independently composable for targeted subtree overrides.
 
-```rust title="Unified UiProvider root and nested ScopedTheme isolation"
+When a `ScopedTheme` switches skin or polarity, NativeView suppresses CSS/native property transitions on that single switch frame so surfaces snap cleanly to the new palette without color-smear while interactive hover and press transitions keep animating normally.
+
+<LangOnly lang="rust">
+
+```rust title="Unified UiProvider root, 2D ThemeConfig, and nested ScopedTheme isolation"
 use nativeview::prelude::*;
 
 #[component]
 pub fn AppShell() -> impl View {
-    let preset = LocalSignal::new(StylePreset::Precision);
+    let skin = LocalSignal::new(Skin::Precision);
     let mode = LocalSignal::new(ThemeMode::System);
+
+    let brand_preview = ThemeConfig::new(Skin::Editorial)
+        .with_polarity(Polarity::HighContrastDark)
+        .with_tenant(TenantBrand::new(Accent::CYAN))
+        .resolve(Appearance::DARK)
+        .to_theme_values();
 
     view! {
         UiProvider(
-            preset: preset,
+            skin: skin,
             mode: mode,
             accent: Accent::COBALT,
             density: UiDensity::Comfortable,
             presentation: PresentationPolicy::ADAPTIVE,
         ) {
             Node(class: "flex-col gap-4 p-6 bg-background text-foreground") {
-                Text("Follows outer preset and system light/dark mode", class: "text-base text-foreground")
+                Text("Follows outer skin and system light/dark mode", class: "text-base text-foreground")
 
-                ScopedTheme(override_with: StylePreset::Shadcn.override_for(true)) {
-                    Card(class: "p-4 gap-2") {
-                        Text("Always Shadcn Dark", class: "text-sm font-semibold text-card-foreground")
+                ScopedTheme(theme: brand_preview) {
+                    Card(class: "p-4 gap-2 transition-colors duration-200") {
+                        Text("Editorial High-Contrast Dark + Cyan Tenant", class: "text-sm font-semibold text-card-foreground")
                         Button(variant: ButtonVariant::Primary, size: ButtonSize::Sm) { "Deploy" }
                     }
                 }
@@ -102,19 +126,44 @@ pub fn AppShell() -> impl View {
 }
 ```
 
+</LangOnly>
+
+#### Relative OKLCH Colors (`oklch(from ...)`)
+
+Derive contrast-consistent tints, shades, and rotated accents from any semantic color token using CSS Color 5 relative color syntax in `css_theme!` or `ColorRef::lighten`, `ColorRef::darken`, and `ColorRef::relative_oklch` in Rust.
+
+<LangOnly lang="rust">
+
+```rust title="Deriving relative OKLCH colors from SemanticColor::Primary"
+use nativeview::prelude::*;
+
+let lighter = ColorRef::Semantic(SemanticColor::Primary).lighten(0.14);
+let rotated = ColorRef::Semantic(SemanticColor::Primary).relative_oklch(
+    ChannelOp::KEEP,
+    ChannelOp::scale(0.85),
+    ChannelOp::add(45.0),
+    ChannelOp::set(0.85),
+);
+```
+
+</LangOnly>
+
 #### Portable Preset Codes (`ThemePresetCode` / `nv1:...`)
 
-`ThemePresetCode` serializes a complete design-system configuration — `preset`, `mode`, `density`, `radius_px` (`0..=32`), optional quantized OKLCH `accent` (`:a<hue>_<chroma>_<lightness>`), and `PresentationPresetKey` (`:p<custom|adaptive|native-popup|native>`) — into a compact URL-safe `nv1:...` string validated by both `ThemePresetCode::decode` and `nativeview.toml` (`[ui].preset`):
+`ThemePresetCode` serializes a complete design-system configuration — `skin`, `mode`, `high_contrast`, `density`, `radius_px` (`0..=32`), optional quantized OKLCH `accent` (`:a<hue>_<chroma>_<lightness>`), and `PresentationPresetKey` (`:p<custom|adaptive|native-popup|native>`) — into a compact URL-safe `nv1:...` string validated by both `ThemePresetCode::decode` and `nativeview.toml` (`[ui].preset`).
+
+<LangOnly lang="rust">
 
 ```rust title="Encoding, decoding, and exporting a ThemePresetCode"
 use nativeview_interop::traits::UiDensity;
 use nativeview_ui::{
-    Accent, PresentationPresetKey, StylePreset, ThemeMode, ThemePresetCode,
+    Accent, PresentationPresetKey, Skin, ThemeMode, ThemePresetCode,
 };
 
 let code = ThemePresetCode {
-    preset: StylePreset::Shadcn,
+    skin: Skin::Shadcn,
     mode: ThemeMode::Dark,
+    high_contrast: false,
     density: UiDensity::Compact,
     radius_px: 12,
     accent: Some(Accent::COBALT),
@@ -127,9 +176,11 @@ let rust_snippet = decoded.to_rust_snippet(); // Ready-to-paste UiProvider(...)
 let toml_snippet = decoded.to_toml_snippet(); // [ui] dir = "src/ui" / preset = "nv1:..."
 ```
 
+</LangOnly>
+
 #### Live `ThemeStudio`
 
-`ThemeStudio` is an embeddable visual theme editor (`initial: ThemePresetCode`, `on_change: Callback<ThemePresetCode>`, `on_copy: Callback<String>`) that lets you tune preset, light/dark/system appearance, corner radius, OKLCH accent swatches, spacing density, and `PresentationPolicy` against an isolated `UiProvider` preview. It computes live WCAG 2.1 (`wcag_contrast`) and APCA (`apca_contrast`) ratios for body and primary button pairings and exports `nv1:...` codes, Rust `UiProvider` snippets, and `nativeview.toml` `[ui]` blocks.
+`ThemeStudio` is an embeddable visual theme editor (`initial: ThemePresetCode`, `on_change: Callback<ThemePresetCode>`, `on_copy: Callback<String>`) that lets you tune skin, light/dark/system appearance, high contrast, corner radius, OKLCH accent swatches, spacing density, and `PresentationPolicy` against an isolated `UiProvider` preview. It computes live WCAG 2.1 (`wcag_contrast`) and APCA (`apca_contrast`) ratios for body and primary button pairings and exports `nv1:...` codes, Rust `UiProvider` snippets, and `nativeview.toml` `[ui]` blocks.
 
 Try `ThemeStudio` live below:
 
@@ -137,7 +188,9 @@ Try `ThemeStudio` live below:
 
 ### Custom Token Contracts: `define_tokens!` and `create_theme!`
 
-Define app- or module-specific tokens with `define_tokens!` and override built-in or custom tokens with `create_theme!`:
+Define app- or module-specific tokens with `define_tokens!` and override built-in or custom tokens with `create_theme!`.
+
+<LangOnly lang="rust">
 
 ```rust title="Defining custom tokens and partial theme overrides"
 use nativeview::prelude::*;
@@ -176,9 +229,13 @@ fn brand_dark_override() -> ThemeOverride {
 }
 ```
 
+</LangOnly>
+
 ### Reading Resolved Tokens: `use_token` and `use_length_token`
 
-When painting onto a canvas, chart, shader, or dynamic `TypedStyle`, read the active scope's resolved color or length directly:
+When painting onto a canvas, chart, shader, or dynamic `TypedStyle`, read the active scope's resolved color or length directly.
+
+<LangOnly lang="rust">
 
 ```rust title="Reading active theme colors and environment lengths"
 use nativeview::prelude::*;
@@ -188,9 +245,13 @@ let top_safe_inset: f32 = use_length_token(LengthExpr::SafeArea(SafeAreaEdge::To
 let hairline_px: f32 = use_length_token(LengthExpr::Hairline);
 ```
 
+</LangOnly>
+
 ### Importing CSS `@theme` and `@variant` Stylesheets
 
-Paste Tailwind v4 or shadcn CSS variables at compile time with `css_theme!`, load a `.css` file directly with `include_css_theme!`, or convert a stylesheet into a checked Rust module with `nv theme import`:
+Paste Tailwind v4 or shadcn CSS variables at compile time with `css_theme!`, load a `.css` file directly with `include_css_theme!`, or convert a stylesheet into a checked Rust module with `nv theme import`.
+
+<LangOnly lang="rust">
 
 ```rust title="Inline css_theme! and file-based include_css_theme!"
 use nativeview::prelude::*;
@@ -222,6 +283,8 @@ fn emerald_pack() -> nativeview::style::CssThemePack {
 // Pass `pack.light().clone()` or `pack.dark().clone()` into `ScopedTheme(override_with: ...)`.
 ```
 
+</LangOnly>
+
 From the CLI, audit WCAG 2.1 / APCA contrast pairs and emit a typed Rust module:
 
 ```bash
@@ -229,49 +292,124 @@ nv theme import globals.css --out src/theme.rs --check-contrast
 nv theme import globals.css --out src/theme.rs --strict
 ```
 
-## Variants, States & Transitions
+## Variants, Compound Selectors & Motion
 
-Variant prefixes compose left-to-right (for example `dark:md:hover:bg-primary/80`) and lower to engine state masks and media/container rules with zero runtime string parsing:
+Variant prefixes compose freely left-to-right — including breakpoint + state (`md:hover:bg-primary/80`), named container + state (`@md/card:hover:border-primary`), and media + group/peer combinations (`dark:md:group-hover/row:text-primary`):
 
 | Category | Prefixes / Utilities | Notes |
 | :--- | :--- | :--- |
-| **Interactive** | `hover:` `focus-visible:` `focus-within:` `active:` `disabled:` | Evaluated directly by the engine style cascade without component rerenders |
-| **Semantic** | `open:` `checked:` `selected:` `invalid:` `read-only:` | Driven by ARIA/interaction state bits on controls and containers |
-| **Group ancestors** | `group` / `.group()` + `group-hover:` `group-focus-within:` `group-open:` | Style descendants when an ancestor marked with `group` or `.group()` changes state |
-| **Color scheme** | `dark:` `light:` `hc:` (`high-contrast:`) | Matches the active theme polarity and high-contrast mode |
-| **Responsive & container** | `sm:` `md:` `lg:` `@md/sidebar:` (with `@container/sidebar`) | Viewport breakpoints and named container size queries |
-| **Platform** | `ios:` `android:` `web:` `macos:` `windows:` `linux:` `tv:` | Conditional utilities per host platform (including `pt-safe` / `pb-kb` insets) |
-| **Typography case** | `uppercase` `lowercase` `capitalize` `normal-case` | Native text transform across Web, Skia, Apple, Android, GTK4, Qt 6, Windows, and Flutter |
-| **Transitions & entry** | `transition-*` `duration-*` `delay-*` `ease-*` `starting:*` | Lowers into `nv.motion` transitions and `@starting-style` entry animations |
+| **Interactive** | `hover:` `focus-visible:` `focus-within:` `active:` `disabled:` `drag-over:` | Evaluated directly by the engine style cascade without component rerenders, including layout-affecting patches (`hover:px-6`) and font switches (`hover:font-mono`) |
+| **Semantic, ARIA & `data-*`** | `open:` `checked:` `selected:` `invalid:` `read-only:` `aria-pressed:` `aria-busy:` `aria-required:` `aria-current:` `aria-haspopup:` `data-[state=open]:` `data-[active]:` | Driven by ARIA/interaction state bits or custom attributes attached via `.data_attr("state", "open")` / `.data_flag("active")` |
+| **Named group & peer** | `group` `group/row` + `group-hover/row:` `peer` `peer/chk` + `peer-checked/chk:` | Scope ancestor and preceding-sibling state matching by name |
+| **Bounded child `:has(...)`** | `has-[:checked]:` `has-[:focus]:` `has-[aria-invalid]:` `has-[data-state=open]:` `has-[>:checked]:` | Match direct-child or descendant state/data flags without unbounded DOM selectors |
+| **Color scheme & contrast** | `dark:` `light:` `hc:` `contrast-more:` `contrast-less:` `forced-colors:` | Matches active theme polarity and OS contrast/forced-colors settings |
+| **Responsive & container** | `sm:`–`2xl:` `max-md:` `@xs:`–`@7xl:` `@max-md:` `@md/card:` `@max-[500px]/panel:` | Viewport breakpoints and named container size queries (`@container/card`) |
+| **Platform & environment** | `ios:` `android:` `web:` `macos:` `windows:` `linux:` `tv:` `rtl:` `print:` `portrait:` `landscape:` | Conditional utilities per host platform, direction, print, and orientation |
+| **Conditional motion** | `hover:transition-all` `duration-300` `hover:animate-pulse` `motion-reduce:transition-none` `starting:opacity-0` | Transitions and keyframe presets work unconditionally and under any variant when `nativeview-motion` is registered |
 
-```rust title="Group hover, focus-within, open state, text case, and transitions"
+<LangOnly lang="rust">
+
+```rust title="Compound container/state selectors, named peer/group, data-*, has-[:checked], and conditional motion"
 use nativeview::prelude::*;
-use nativeview::tables::tables::AriaTriState;
+use nativeview::tables::tables::{AriaRole, AriaTriState};
 
 #[component]
-pub fn GroupDemo(panel_open: Signal<bool>) -> impl View {
+pub fn InteractiveRow(checked: LocalSignal<bool>, open: LocalSignal<bool>) -> impl View {
     view! {
-        Node(
-            class: "group flex-col gap-3 p-4 rounded-lg bg-surface border border-border hover:border-primary focus-within:ring-2 focus-within:ring-ring open:bg-accent/40 transition-colors duration-150 ease-out starting:opacity-0",
-            aria: AriaProps::new().expanded(move || {
-                Some(if panel_open.get() { AriaTriState::True } else { AriaTriState::False })
-            }),
-        ) {
-            Text(
-                "Section Status",
-                class: "text-xs font-bold uppercase text-muted-foreground group-hover:text-primary",
-            )
-            Input(placeholder: "Focus to highlight the enclosing group card", value: "")
+        Node(class: "@container/card flex-col gap-3") {
+            Node(
+                class: "group/row flex-row items-center justify-between p-3 rounded-lg bg-surface border border-border @md/card:hover:border-primary hover:px-5 hover:bg-primary/80 hover:transition-all duration-300 motion-reduce:transition-none",
+            ) {
+                Text("Hover row", class: "text-sm font-semibold text-foreground group-hover/row:text-primary-foreground hover:font-mono")
+            }
+
+            Node(
+                class: "flex-row items-center gap-3 p-3 rounded-lg border-2 border-border has-[:checked]:border-primary data-[state=open]:bg-accent",
+                style: move || TypedStyle::new().data_attr("state", if open.get() { "open" } else { "closed" }),
+            ) {
+                Node(
+                    class: "peer/chk px-2.5 py-1 rounded-md border border-border cursor-pointer",
+                    aria: AriaProps::new().role(AriaRole::Checkbox).checked(move || {
+                        Some(if checked.get() { AriaTriState::True } else { AriaTriState::False })
+                    }),
+                    on_press: move |_| checked.set(!checked.peek()),
+                ) {
+                    Text("Toggle peer/chk")
+                }
+                Text("Checked sibling", class: "text-xs text-muted-foreground peer-checked/chk:text-primary")
+            }
         }
     }
 }
 ```
 
+</LangOnly>
+
+## Layout Expressions (`calc()`) & CSS Grid `subgrid`
+
+Viewport units (`w-screen`, `h-screen`, `min-h-dvh`, `max-h-lvh`, `min-h-svh`), intrinsic sizing (`w-fit`, `min-w-min`, `max-w-max`), and layout math expressions (`calc()`, `min()`, `max()`, `clamp()`) evaluate natively at layout time alongside CSS Grid dynamic repetition (`auto-fill` / `auto-fit`), `grid-auto-*`, and CSS Grid Level 2 `subgrid` (`grid-cols-subgrid`, `grid-rows-subgrid`).
+
+<LangOnly lang="rust">
+
+```rust title="Layout calc(), responsive auto-fit grid, and aligned 3-column grid-rows-subgrid cards"
+use nativeview::prelude::*;
+
+#[component]
+pub fn PricingGrid() -> impl View {
+    view! {
+        Node(class: "w-[calc(100%-24px)] flex-col gap-4") {
+            Node(class: "grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-3") {
+                Node(class: "p-3 rounded-lg bg-surface border border-border") { Text("Tile 1") }
+                Node(class: "p-3 rounded-lg bg-surface border border-border") { Text("Tile 2") }
+            }
+
+            // Parent 3-column grid; each card spans 3 rows and inherits the shared row tracks via subgrid.
+            Node(class: "grid grid-cols-3 gap-3") {
+                Node(class: "row-span-3 grid grid-rows-subgrid gap-2 p-3 rounded-lg bg-surface border border-border") {
+                    Text("Starter", class: "text-sm font-semibold")
+                    Text("Short summary.", class: "text-xs text-muted-foreground")
+                    Text("Footer aligned", class: "text-xs font-medium")
+                }
+                Node(class: "row-span-3 grid grid-rows-subgrid gap-2 p-3 rounded-lg bg-surface border border-primary") {
+                    Text("Enterprise Multi-Region Plan", class: "text-sm font-semibold")
+                    Text("Longer multi-line description that sets the shared row 2 height for every sibling card.", class: "text-xs text-muted-foreground")
+                    Text("Footer aligned", class: "text-xs font-medium")
+                }
+                Node(class: "row-span-3 grid grid-rows-subgrid gap-2 p-3 rounded-lg bg-surface border border-border") {
+                    Text("Team", class: "text-sm font-semibold")
+                    Text("Two-line description for shared workspaces.", class: "text-xs text-muted-foreground")
+                    Text("Footer aligned", class: "text-xs font-medium")
+                }
+            }
+        }
+    }
+}
+```
+
+</LangOnly>
+
+## Borders, Rings, Dividers & Composable Corners
+
+- **Per-side borders & styles**: set widths, colors, and stroke styles per edge (`border-t-4 border-r-2 border-b-4 border-l-2`, `border-t-primary`, `border-solid`, `border-dashed`, `border-dotted`, `border-double`, `border-none`).
+- **Decoupled rings & outlines**: `ring-*`, `ring-offset-*`, and `ring-inset` render independently of `outline-*` and `outline-dashed`/`outline-dotted`/`outline-double`, so accent rings and keyboard focus outlines can coexist on the same node.
+- **Child dividers (`divide-*`)**: `divide-y-2 divide-dashed divide-border` and `divide-x` automatically paint dividers between visible siblings and drop the leading divider when the first item is hidden.
+- **Composable corners**: per-corner, side-pair, and logical radii (`rounded-t-2xl`, `rounded-s-xl`, `rounded-tl-xl`) compose dynamically with corner curve utilities (`corner-squircle`, `hover:corner-scoop`, `corner-bevel`, `corner-notch`) across base and state rules.
+
+## Conic Gradients, Skew, Decorations, Blend Modes & Masks
+
+- **Conic gradients**: `bg-conic from-red-500 via-emerald-500 to-blue-500` or arbitrary hard stops `bg-conic-[from_45deg,#ef4444_0%,#ef4444_25%,#3b82f6_25%,#3b82f6_100%]`.
+- **2D skew**: `skew-x-6`, `-skew-y-3`, `skew-x-[12deg]`.
+- **Text decoration styles**: `underline` / `line-through` / `overline` paired with `decoration-solid`, `decoration-double`, `decoration-dotted`, `decoration-dashed`, or `decoration-wavy`.
+- **Blend modes**: `mix-blend-multiply`, `mix-blend-screen`, `mix-blend-difference`, `mix-blend-overlay`, and the full CSS `mix-blend-*` set (creating an isolated stacking context whenever non-`normal`).
+- **Masks**: alpha and luminance gradient masks (`mask-b-from-40%`, `mask-x-from-20%`, `mask-linear-45`, `mask-radial`, `mask-conic`, `mask-luminance mask-b-from-white mask-b-to-black`, `mask-none`) rendered across Web, Skia, SVG, TUI, and all native hosts.
+
 ## Component Recipes & Customization
 
 ### Multi-Part Slot Recipes (`recipe!`)
 
-Use `recipe!` to define typed multi-part component skins with `slots`, `base`, `variants`, `default_variants`, `compound_variants`, `compound_slots`, and `extends`:
+Use `recipe!` to define typed multi-part component skins with `slots`, `base`, `variants`, `default_variants`, `compound_variants`, `compound_slots`, and `extends`.
+
+<LangOnly lang="rust">
 
 ```rust title="Defining a multi-part slot recipe and extending ButtonRecipe"
 use nativeview::prelude::*;
@@ -314,14 +452,18 @@ recipe! {
 }
 ```
 
+</LangOnly>
+
 ### Swapping Skins with `RecipeTheme` & `RecipeThemeProvider`
 
-Every `nativeview-ui` control (30 recipe-driven controls across core controls, forms, data/disclosure, navigation, and overlays) resolves its visual skin through `RecipeTheme`. Swap a preset globally with `UiProvider(preset: ...)` / `RecipeTheme::for_preset(...)`, replace a single control with `.with_<control>_recipe(...)`, or layer adjustments with `.extend_<control>(...)`:
+Every `nativeview-ui` control (30 recipe-driven controls across core controls, forms, data/disclosure, navigation, and overlays) resolves its visual skin through `RecipeTheme`. Swap a skin globally with `UiProvider(skin: ...)` / `RecipeTheme::for_skin(...)`, replace a single control with `.with_<control>_recipe(...)`, or layer adjustments with `.extend_<control>(...)`.
+
+<LangOnly lang="rust">
 
 ```rust title="Providing custom component recipes to a subtree"
 use nativeview::prelude::*;
 
-let recipes = RecipeTheme::for_preset(StylePreset::Shadcn)
+let recipes = RecipeTheme::for_skin(Skin::Shadcn)
     .with_button_recipe(PillButtonRecipe);
 
 view! {
@@ -336,6 +478,8 @@ view! {
     }
 }
 ```
+
+</LangOnly>
 
 Each control also accepts `class:` (for the root element), `slots:` (for inner parts such as `ButtonSlots::default().label(...)` or `InputSlots::default().field(...)`), and emits `data-slot="<part>"` attributes on Web for inspection and testing.
 
@@ -353,13 +497,13 @@ nv add @acme/billing-card --diff
 
 ## How Theme Updates Work
 
-Pure semantic-color utility expressions compile to `StyleSpec::Semantic`. Instead of registering a per-node reactive closure that re-runs on every theme toggle:
+Static `tw!` and `class:` styles using semantic tokens compile into pre-resolved style definitions at build time:
 
-1. **Mount once**: each node writes its semantic color bindings into the store's `TokenTable` once at mount.
-2. **Store-native resolution**: when `ScopedTheme` switches presets or light/dark mode, only the active `TokenTable` palette updates. Skia, Headless, and `libnv_runtime` (which publishes `NvSceneView` to native OS hosts) resolve semantic colors directly from `TokenTable` with zero per-node view rerenders.
-3. **Web CSS custom properties**: `WebBackend` emits `:root` and `[data-nv-theme="..."]` CSS variable rules and lowers semantic color properties to `var(--nv-*)`. Flipping a theme updates the stylesheet palette rather than mutating every DOM element.
+1. **Bind once at mount**: each node records its semantic color bindings once when mounted, including semantic colors inside interaction and responsive rules such as `hover:bg-primary/80`.
+2. **Instant theme flips without view rerenders**: switching skin, polarity, or tenant brand on a `ScopedTheme` updates only the active theme palette and suppresses CSS/motion transitions for that single switch frame so surfaces snap cleanly without color smear. Skia, Headless, and native hosts repaint directly from the updated palette without rebuilding views.
+3. **Web CSS custom properties**: on Web, semantic colors map to CSS custom properties (`var(--nv-*)`) scoped to `:root` and `[data-nv-theme="..."]` (plus `@property` rules when defined in CSS), so changing a theme updates the stylesheet palette instead of mutating every element.
 
-Styles that depend on layout lengths or custom Rust closures use `StyleSpec::Themed` and share cached `Arc<PackedStyle>` values per theme epoch through `ThemeStyleCache`.
+Dynamic styles that depend on theme lengths or custom Rust closures automatically reuse cached resolved styles per `(Skin, Polarity, Accent)` combination.
 
 ## Lists & Markers
 
@@ -376,6 +520,8 @@ Lists show no marker until a style sets one. The marker style is inherited, so s
 | `AriaProps::list_start(Some(4))` / `.reversed(true)` | `<ol start>` / `<ol reversed>`; a reversed list without `start` counts down from its item count |
 
 Numbers follow the CSS counter styles: alphabetic styles fall back to decimal below 1, roman numerals outside 1–3999. Items with `display: none` are not counted. Nested lists number on their own.
+
+<LangOnly lang="rust">
 
 ```rust title="Ordered list with a nested bullet list"
 use nativeview::prelude::*;
@@ -399,6 +545,8 @@ pub fn Steps() -> impl View {
 }
 ```
 
+</LangOnly>
+
 On the web, list items are flex boxes like every NV node, so the marker is the same generated element as on native hosts, numbered by a CSS counter. A list item is the containing block of its outside marker (`position: relative` on the web).
 
 ## Truncation & Text Overflow
@@ -413,6 +561,8 @@ On the web, list items are flex boxes like every NV node, so the marker is the s
 | `text-overflow-[…_more]` / `.text_overflow_token("… more")` | Any string as the mark (`_` is a space in the class, `\_` an underscore; quotes are optional) |
 | `truncate` | `line-clamp-1 whitespace-nowrap overflow-hidden text-ellipsis` |
 
+<LangOnly lang="rust">
+
 ```rust title="A two-line excerpt ending in “… Read more”"
 use nativeview::prelude::*;
 
@@ -422,9 +572,11 @@ pub fn Excerpt(body: String) -> impl View {
 }
 ```
 
+</LangOnly>
+
 The engine finds the cut itself, with the same text measurement the platform uses to lay the text out, so every native platform cuts the same way: it keeps the longest prefix that fits the clamp with the mark appended, never splits a grapheme cluster (emoji sequences, flags, combining marks), drops whitespace before the mark, and keeps the logical start of right-to-left text. The mark takes the style of the text it follows. If the mark alone is wider than the box, only the mark is shown. The cut only changes what is painted: the box keeps the size of the clamped full text, and screen readers on every platform read the full text, not the cut one with its mark.
 
-The mark string is not part of state or responsive patches (`hover:` / `md:`); the clamp and the `text-ellipsis` / `text-clip` mode are.
+The mark string (`text-overflow-[...]`) and `list_marker` templates can also be overridden in state and responsive patches (`hover:` / `md:`).
 
 On the web the browser lays out text, so the mark is CSS `text-overflow`:
 
@@ -442,6 +594,8 @@ On the web the browser lays out text, so the mark is CSS `text-overflow`:
 | `hit-outset-y-2` / `.hit_outset_y(8.0)` | Grow the top and bottom sides |
 | `.hit_outset_edges(HitOutset { top, right, bottom, left })` | Grow each physical side separately |
 
+<LangOnly lang="rust">
+
 ```rust title="A 16px close button that accepts presses 12px around it"
 use nativeview::prelude::*;
 
@@ -455,6 +609,8 @@ pub fn CloseGlyph(on_close: Callback<()>) -> impl View {
         .build()
 }
 ```
+
+</LangOnly>
 
 Values are logical pixels from 0 to 255 per side; negative values count as 0. The grown area is a rectangle around the box, so it scales and rotates with the view's transforms, and `pointer-events: none`, `visibility: hidden` and disabled state apply to it like they do to the box. Sides are physical: `left` stays on the left in right-to-left layouts.
 
@@ -489,6 +645,8 @@ Opposing numeric keywords replace each other (`tabular-nums proportional-nums` e
 
 `vertical_align` places text relative to its line. `.superscript()` (`align-super`) and `.subscript()` (`align-sub`) raise or lower the text by a fraction of the surrounding font size (`VerticalAlign::SUPER_SHIFT_EM` / `SUB_SHIFT_EM`) and shrink an inherited size to `VerticalAlign::SCRIPT_FONT_SCALE` of it; an explicit `font_size` on the same text wins. The engine computes the size and offset itself, so they are the same on every platform and do not depend on whether the font has superscript glyphs. Nested superscripts add up. For a font's own superior or inferior glyphs instead, use `font-features-['sups']` / `['subs']`.
 
+<LangOnly lang="rust">
+
 ```rust title="A balance whose width does not move when the amount changes"
 use nativeview::prelude::*;
 
@@ -503,6 +661,8 @@ pub fn Balance() -> impl View {
     }
 }
 ```
+
+</LangOnly>
 
 To animate the amount when it changes (changed digits roll up or down, the others stay), build it with `TransitionText` from `nativeview-motion` instead; it takes the same styles, with the cents as a second segment. See [Content Transitions](/modules/motion/content-transitions).
 
@@ -527,7 +687,9 @@ On the web the features become `font-feature-settings`, and superscripts become 
 | `filter-none` | `.filter(FilterList::NONE)` | removes every function |
 | `backdrop-blur-md` `backdrop-saturate-150` `backdrop-opacity-50` … `backdrop-filter-none` | `.backdrop_blur(12.0)`, `.backdrop_saturate(1.5)`, … `.backdrop_filter(list)` | the same functions on the backdrop |
 
-The per-function builders and utilities set one function each and keep a fixed order (blur, brightness, contrast, grayscale, hue-rotate, invert, opacity, saturate, sepia, drop-shadow), so class order does not matter and the last utility for a function wins. To control the order, or to use the same function twice, pass a whole list:
+The per-function builders and utilities set one function each and keep a fixed order (blur, brightness, contrast, grayscale, hue-rotate, invert, opacity, saturate, sepia, drop-shadow), so class order does not matter and the last utility for a function wins. To control the order, or to use the same function twice, pass a whole list.
+
+<LangOnly lang="rust">
 
 ```rust title="A frosted panel and a whole filter list"
 use nativeview::prelude::*;
@@ -547,6 +709,8 @@ let photo = TypedStyle::new().filter([Filter::Sepia(0.6), Filter::Blur(2.0), Fil
 let plain = TypedStyle::new().filter(FilterList::NONE);
 ```
 
+</LangOnly>
+
 For refractive Liquid Glass surfaces (`UIGlassEffect`, `NSGlassEffectView`, SwiftUI `.glassEffect`, and shared-pyramid shader refraction on Skia, Android 13+, Flutter, Web, and Direct2D), attach `GlassSpec` via `Node::glass(...)` or opt in theme-wide with `Theme::with_chrome_material(ChromeMaterial::Glass)`.
 
 ### Non-CSS functions
@@ -558,7 +722,9 @@ For refractive Liquid Glass surfaces (`UIGlassEffect`, `NSGlassEffectView`, Swif
 | `Filter::DirectionalBlur { angle, blur }` | a blur along one direction (motion blur); `angle` in degrees, `0` is horizontal |
 | `Filter::DropShadow { spread, .. }` | grows (`> 0`) or shrinks the shadow's silhouette before blurring it |
 
-A die-cut "sticker" outline is a white shadow with a spread and no offset or blur, followed by a soft shadow under both:
+A die-cut "sticker" outline is a white shadow with a spread and no offset or blur, followed by a soft shadow under both.
+
+<LangOnly lang="rust">
 
 ```rust title="Sticker outline"
 use nativeview::prelude::*;
@@ -570,9 +736,13 @@ let sticker = TypedStyle::new().filter([
 ]);
 ```
 
+</LangOnly>
+
 ### Animating filters
 
-`transition_filter()` (`transition-filter`) animates both lists; `transition_all()` includes them. A transition interpolates function by function when both lists have the same functions in the same order. When one list is shorter and matches the start of the other, it is padded with the missing functions at their neutral values (`blur(0)`, `saturate(1)`, a transparent shadow), so `blur-sm hover:grayscale` animates in. Lists with different functions at the same position switch without a transition, as in browsers. To toggle effects smoothly, keep every function in the list and set the ones that are off to their neutral value:
+`transition_filter()` (`transition-filter`) animates both lists; `transition_all()` includes them. A transition interpolates function by function when both lists have the same functions in the same order. When one list is shorter and matches the start of the other, it is padded with the missing functions at their neutral values (`blur(0)`, `saturate(1)`, a transparent shadow), so `blur-sm hover:grayscale` animates in. Lists with different functions at the same position switch without a transition, as in browsers. To toggle effects smoothly, keep every function in the list and set the ones that are off to their neutral value.
+
+<LangOnly lang="rust">
 
 ```rust title="Toggles that always animate"
 use nativeview::prelude::*;
@@ -587,6 +757,8 @@ fn tile_style(blur_on: bool, hue_on: bool) -> TypedStyle {
     TypedStyle::new().filter(list).transition_filter().duration_ms(600)
 }
 ```
+
+</LangOnly>
 
 On the web, functions with no CSS equivalent (matrix, dilate / erode, directional blur, a shadow with a spread) are drawn as an SVG filter, which browsers cannot interpolate: a change that involves one of them switches without a transition. While such a function sits at its neutral value it is left out of the CSS, so the other functions keep animating. The other platforms animate them like the rest.
 
@@ -627,6 +799,8 @@ Every platform renders the same color math: the engine computes each color funct
 
 Setting `.perspective(d)` on a wrapper node with no transform ops acts as a perspective stage for its children (CSS `perspective: <d>px; perspective-origin: ...`). Setting `.perspective(d)` together with `.rotate_x(...)` / `.rotate_y(...)` / `.translate_z(...)` on the same node applies self perspective (CSS `transform: perspective(<d>px) ...`).
 
+<LangOnly lang="rust">
+
 ```rust title="Interactive 3D card flip with backface hit-test culling"
 use nativeview::prelude::*;
 
@@ -653,6 +827,8 @@ pub fn FlipCard(flipped: LocalSignal<bool>) -> impl View {
 }
 ```
 
+</LangOnly>
+
 ### Hit-testing, animation, and reduced motion
 
 - **Projective hit-testing & backface culling**: `LaidOutScene::hit_test` and native host hit-testers unproject pointer coordinates through the exact 3x3 projective homography and skip nodes whose backface faces the viewer with `backface-visibility: hidden`, so a hidden front face never intercepts clicks meant for the visible back face.
@@ -672,7 +848,9 @@ Scroll containers support item-level scroll snapping for carousels, wheel picker
 
 ### Observing the snapped item index
 
-Attach `.on_scroll_snap(...)` to the scroll container and read `cx.event().scroll_snap_index()` to observe the 0-based index among visible snap-aligned children (`display: contents` wrappers are flattened and non-snapping spacers are skipped):
+Attach `.on_scroll_snap(...)` to the scroll container and read `cx.event().scroll_snap_index()` to observe the 0-based index among visible snap-aligned children (`display: contents` wrappers are flattened and non-snapping spacers are skipped).
+
+<LangOnly lang="rust">
 
 ```rust title="Horizontal snap carousel with active card index"
 use nativeview::prelude::*;
@@ -694,6 +872,8 @@ pub fn CardCarousel(active: LocalSignal<usize>) -> impl View {
 }
 ```
 
+</LangOnly>
+
 `ScrollProps` also exposes `.scroll_snap_axis(...)`, `.scroll_snap_strictness(...)`, and `.scroll_padding(...)` for reactive scroll bindings.
 
 ## Custom Shapes
@@ -703,6 +883,6 @@ pub fn CardCarousel(active: LocalSignal<usize>) -> impl View {
 ## Further Reading
 
 - Full utility, variant, token, and CSS `@theme` support matrix: [docs/STYLE-SUPPORT.md](https://github.com/nativeview/nativeview/blob/main/docs/STYLE-SUPPORT.md)
-- Runnable styling showcase (`StylePreset`, `ScopedTheme`, `css_theme!`, `recipe!`, `group-hover:`, `focus-within:`, `open:`, `use_token`): [`packages/nativeview/examples/05_styling_showcase.rs`](https://github.com/nativeview/nativeview/blob/main/packages/nativeview/examples/05_styling_showcase.rs)
+- Runnable styling showcase (`Skin`, `Polarity`, `ScopedTheme`, `css_theme!`, `recipe!`, `group-hover:`, `focus-within:`, `open:`, `use_token`): [`packages/nativeview/examples/05_styling_showcase.rs`](https://github.com/nativeview/nativeview/blob/main/packages/nativeview/examples/05_styling_showcase.rs)
 - Unstyled compound primitives & `PresentationPolicy`: [Headless Primitives (`nativeview-primitives`)](/guides/primitives)
 - Component catalog and accessibility primitives: [UI Components (`nativeview-ui`)](/guides/ui-components)

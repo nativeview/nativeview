@@ -8,6 +8,8 @@ order: 2
 
 ## Working with `ThemeSnapshot`
 
+<LangOnly lang="rust">
+
 `ThemeSnapshot` is a 12-byte `#[repr(C)]` `Copy` struct whose layout matches `RawThemeSnapshot` byte-for-byte. Use `font_scale()` and `scale_factor()` for floating-point layout math, and `clamp_font_scale_x1000` when sanitizing user or OS scale factors into `[500, 3500]` (`0.5x..=3.5x`).
 
 ```rust
@@ -41,6 +43,14 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+`getTheme()` (C++: `get_theme()`) returns a `RawThemeSnapshot` with `colorScheme` (`Unspecified`, `Light`, `Dark`), `contrast` (`Standard`, `High`), `reducedMotion`, `reducedTransparency`, `accentRgba` (packed `0xRRGGBBAA`), `fontScaleX1000` (user text scale × 1000; treat `0` as `1.0`), and `scaleFactorX100` (display scale × 100; `0` means not reported).
+
+</LangOnly>
+
 <Callout kind="info" title="Zero font_scale_x1000 fallback">
 If a host reports `font_scale_x1000 == 0`, `ThemeSnapshot::font_scale()` returns `1.0` rather than clamping to `0.5`.
 </Callout>
@@ -48,6 +58,8 @@ If a host reports `font_scale_x1000 == 0`, `ThemeSnapshot::font_scale()` returns
 ## Working with `LocaleSnapshot` and Parsers
 
 `LocaleSnapshot` (also exported as the alias `LocaleInfo`) carries the normalized BCP-47 tag, language, region, writing direction (`TextDirection::Ltr` or `TextDirection::Rtl`), 24-hour clock flag, and timezone.
+
+<LangOnly lang="rust">
 
 - `parse_locale_tag(raw, timezone, uses_24h_clock)` normalizes POSIX (`de_DE.UTF-8`, `ar_EG@euro`, `C`, `POSIX`) and BCP-47 (`he-IL`, `es-419`) identifiers. RTL direction is inferred for `ar`, `he`, `iw`, `fa`, `ur`, `ps`, `yi`, and `dv`.
 - `parse_linux_text_scale(env_nv, env_gtk, settings_ini)` resolves Linux text scaling in priority order: `NV_TEXT_SCALE` -> `GTK_TEXT_SCALE` -> `gtk-xft-dpi` in `[Settings]` -> `1000`.
@@ -79,7 +91,11 @@ fn main() {
 }
 ```
 
-## Retained Replay with `SystemEnvBridge`
+</LangOnly>
+
+## Retained Events and Live Updates
+
+<LangOnly lang="rust">
 
 `SystemEnvBridge` connects a `SystemEnvBackend` to a `TypedEventBus` without byte serialization:
 
@@ -88,6 +104,16 @@ fn main() {
 - `publish_theme_snapshot` / `publish_locale_snapshot` update retained state and notify live subscribers without growing the pull queue (useful when no consumer drains `SystemEnvEvent`).
 - `subscribe_theme(bus, replay_retained, handler)` and `subscribe_locale(bus, replay_retained, handler)` immediately invoke `handler` with the latest retained snapshot when `replay_retained` is `true`.
 - `subscribe_events(bus, handler)` receives both `SystemEnvEvent::ThemeChanged` and `SystemEnvEvent::LocaleChanged`.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Both `themeChanged` and `localeChanged` are retained events: new subscribers receive the latest cached snapshot immediately if one has already been emitted, followed by every live OS change.
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -131,6 +157,116 @@ fn main() {
 }
 ```
 
+```swift
+let systemEnv = SystemEnvClient()
+
+// Read initial snapshots synchronously.
+let theme = try systemEnv.getTheme()
+let locale = try systemEnv.getLocale()
+
+// Retained streams immediately replay the latest snapshot, then emit live changes.
+let themeTask = Task {
+    for try await ev in systemEnv.themeChanged {
+        let isDark = ev.snapshot.colorScheme == .dark
+        let fontScale = ev.snapshot.fontScaleX1000 == 0 ? 1.0 : Double(ev.snapshot.fontScaleX1000) / 1000.0
+        applyTheme(isDark: isDark, fontScale: fontScale)
+    }
+}
+let localeTask = Task {
+    for try await ev in systemEnv.localeChanged {
+        applyLocale(tag: ev.locale.tag, isRtl: ev.locale.textDirection == .rtl)
+    }
+}
+```
+
+```kotlin
+val systemEnv = SystemEnvClient()
+
+// Read initial snapshots synchronously.
+val theme = systemEnv.getTheme()
+val locale = systemEnv.getLocale()
+
+// Retained Flows immediately replay the latest snapshot, then emit live changes.
+val themeJob = launch {
+    systemEnv.themeChanged.collect { ev ->
+        val isDark = ev.snapshot.colorScheme == RawColorScheme.Dark
+        val fontScale = if (ev.snapshot.fontScaleX1000 == 0) 1.0 else ev.snapshot.fontScaleX1000 / 1000.0
+        applyTheme(isDark = isDark, fontScale = fontScale)
+    }
+}
+val localeJob = launch {
+    systemEnv.localeChanged.collect { ev ->
+        applyLocale(tag = ev.locale.tag, isRtl = ev.locale.textDirection == TextDirection.Rtl)
+    }
+}
+```
+
+```dart
+final systemEnv = SystemEnvClient();
+
+// Read initial snapshots synchronously.
+final theme = systemEnv.getTheme();
+final locale = systemEnv.getLocale();
+
+// Retained streams replay the latest snapshot, then emit live OS changes.
+final themeSub = systemEnv.themeChanged.listen((ev) {
+  final isDark = ev.snapshot.colorScheme == RawColorScheme.dark;
+  final fontScale = ev.snapshot.fontScaleX1000 == 0 ? 1.0 : ev.snapshot.fontScaleX1000 / 1000.0;
+  applyTheme(isDark: isDark, fontScale: fontScale);
+});
+final localeSub = systemEnv.localeChanged.listen((ev) {
+  applyLocale(tag: ev.locale.tag, isRtl: ev.locale.textDirection == TextDirection.rtl);
+});
+```
+
+```cpp
+nv::hybrid::SystemEnvClient sys;
+
+// Read initial snapshots synchronously.
+auto theme = sys.get_theme();
+auto locale = sys.get_locale();
+
+// RAII handles unsubscribe automatically on scope exit or reset.
+auto theme_sub = sys.on_theme_changed([](const nv::hybrid::SystemEnvThemeChangedEvent& ev) {
+  const bool is_dark = ev.snapshot.colorScheme == nv::hybrid::RawColorScheme::Dark;
+  const double font_scale =
+      ev.snapshot.fontScaleX1000 == 0 ? 1.0 : static_cast<double>(ev.snapshot.fontScaleX1000) / 1000.0;
+  apply_theme(is_dark, font_scale);
+});
+auto locale_sub = sys.on_locale_changed([](const nv::hybrid::SystemEnvLocaleChangedEvent& ev) {
+  apply_locale(ev.locale.tag, ev.locale.textDirection == nv::hybrid::TextDirection::Rtl);
+});
+```
+
+```typescript
+const systemEnv = new SystemEnvClient();
+
+// Read initial snapshots synchronously.
+const theme = systemEnv.getTheme();
+const locale = systemEnv.getLocale();
+
+// Retained AsyncIterables replay the latest snapshot, then emit live changes until aborted.
+const ac = new AbortController();
+
+(async () => {
+  for await (const ev of systemEnv.themeChanged(ac.signal)) {
+    const isDark = ev.snapshot.colorScheme === RawColorScheme.Dark;
+    const fontScale = ev.snapshot.fontScaleX1000 === 0 ? 1.0 : ev.snapshot.fontScaleX1000 / 1000;
+    applyTheme(isDark, fontScale);
+  }
+})();
+
+(async () => {
+  for await (const ev of systemEnv.localeChanged(ac.signal)) {
+    applyLocale(ev.locale.tag, ev.locale.textDirection === TextDirection.Rtl);
+  }
+})();
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
 ## Adapting `view!` and `TypedStyle` to System Preferences
 
 Map `ThemeSnapshot` and `LocaleSnapshot` onto `nativeview_ui::ThemeProvider` and `TypedStyle` so your UI responds immediately to dark mode, high contrast, reduced motion, font scaling, and RTL locales:
@@ -138,15 +274,15 @@ Map `ThemeSnapshot` and `LocaleSnapshot` onto `nativeview_ui::ThemeProvider` and
 ```rust,ignore
 use nativeview_style::TypedStyle;
 use nativeview_system_env::{ColorScheme, ContrastLevel, LocaleSnapshot, TextDirection, ThemeSnapshot};
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Appearance, Skin, ThemeConfig, ThemeProvider};
 use nativeview_view::{view, View};
 
 pub fn themed_card(theme: ThemeSnapshot, locale: LocaleSnapshot) -> impl View {
-    let appearance = match theme.color_scheme {
-        Some(ColorScheme::Dark) => Appearance::Dark,
-        _ => Appearance::Light,
+    let appearance = Appearance {
+        scheme: theme.color_scheme.unwrap_or(ColorScheme::Light),
+        contrast: theme.contrast,
     };
-    let config = ThemeConfig::new(AppBrand::Default, appearance);
+    let resolved = ThemeConfig::new(Skin::Precision).resolve(appearance);
     let border_width = if theme.contrast == ContrastLevel::High { 2.0 } else { 1.0 };
     let body_font_px = 14.0 * theme.font_scale();
     let is_rtl = locale.text_direction == TextDirection::Rtl;
@@ -157,7 +293,7 @@ pub fn themed_card(theme: ThemeSnapshot, locale: LocaleSnapshot) -> impl View {
         .border_radius(10.0);
 
     view! {
-        ThemeProvider(config: config) {
+        ThemeProvider(theme: resolved) {
             View(style: card_style) {
                 Text(
                     format!(
@@ -195,3 +331,5 @@ pub fn query_native_snapshot() -> nativeview_system_env::ThemeSnapshot {
     ThemeSnapshot::from(NativeSystemEnv::new().get_theme().unwrap_or_default())
 }
 ```
+
+</LangOnly>

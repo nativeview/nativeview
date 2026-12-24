@@ -2,31 +2,32 @@
 //! dispatch for [`super`] (`context_menu`).
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use nativeview_abi::NodeId;
 use nativeview_context_menu::{
-    ContextMenuDeferred, ContextMenuItem, ContextMenuSpec, DeferredResolution, PreviewConfig,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition, ContextMenuDeferred,
+    ContextMenuItem, ContextMenuSpec, DeferredResolution, MenuAccessory, MenuElementSize,
+    PreviewConfig, PreviewSize, CONTEXT_MENU_MAX_ACCESSORIES,
 };
-#[cfg(feature = "overlays")]
 use nativeview_engine::LayoutRect;
-#[cfg(feature = "overlays")]
-use nativeview_reactive::ReadSignal;
-use nativeview_reactive::{try_use_context, untrack, Callback, CopyProp, LocalSignal};
-use nativeview_store::ValidatedEvent;
-use nativeview_view::{ControlledSignal, EventCx, NodeRef};
-
-use crate::focus::{
-    current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusableEntry,
-    Orientation, RovingFocus,
+use nativeview_interop::traits::{try_use_trait, ContainerSize, Locale, PointerKind};
+use nativeview_reactive::{
+    try_use_context, untrack, Callback, CopyProp, LocalSignal, ReadSignal,
 };
-#[cfg(feature = "overlays")]
-use crate::hover_corridor::{CorridorConfig, HoverCorridorController};
+use nativeview_style::{StyleSpec, TypedStyle};
+use nativeview_view::{ChildrenFn, ControlledSignal, NodeRef};
+
+use crate::focus::{current_focused_id, notify_focus_scope, use_focus_scope, FocusScope};
 use crate::overlay::CloseLatch;
 use crate::presentation::PresentationMode;
 
-#[cfg(feature = "overlays")]
-use super::corridor::PendingHover;
+use super::layout::{
+    compute_custom_stack, AccessoryLayoutInput, CustomStackInput, CustomStackLayout,
+    DEFAULT_ACCESSORY_SIZE, DEFAULT_MENU_SIZE, DEFAULT_PREVIEW_SIZE,
+};
+pub(super) use super::level::{handle_menu_keydown, MenuEntry, MenuLevelContext, SubmenuContext};
 
 /// Lifecycle state for a [`super::Deferred`] async menu element (`UIDeferredMenuElement`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -43,205 +44,31 @@ pub enum DeferredState {
 }
 
 #[derive(Clone)]
-pub(super) struct MenuEntry {
-    pub id: String,
-    pub disabled: bool,
-    pub hidden: bool,
-    pub on_activate: Callback<()>,
-    pub submenu_id: Option<String>,
-    pub open_submenu: Option<Callback<()>>,
+pub(super) struct RegisteredPreview {
+    pub target_node_id: CopyProp<Option<NodeId>>,
+    pub background_color: CopyProp<Option<u32>>,
+    pub size_mode: CopyProp<Option<PreviewSize>>,
+    pub class: CopyProp<StyleSpec>,
+    pub nv_style: CopyProp<Option<TypedStyle>>,
+    pub children: ChildrenFn,
 }
 
 #[derive(Clone)]
-pub(super) struct MenuLevelContext {
-    pub roving: LocalSignal<RovingFocus>,
-    pub items: Rc<RefCell<Vec<MenuEntry>>>,
-    pub open_sub: LocalSignal<Option<String>>,
-    pub parent_close_sub: Option<Callback<()>>,
-    #[cfg(feature = "overlays")]
-    pub corridor: HoverCorridorController,
-    #[cfg(feature = "overlays")]
-    pub pending_hover: Rc<RefCell<Option<PendingHover>>>,
-    #[cfg(feature = "overlays")]
-    pub commit_pending: Callback<()>,
-    #[cfg(feature = "overlays")]
-    pub active_sub_trigger_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
-    #[cfg(feature = "overlays")]
-    pub active_sub_content_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
-    #[cfg(feature = "overlays")]
-    pub active_sub_level: Rc<RefCell<Option<MenuLevelContext>>>,
-}
-
-impl MenuLevelContext {
-    pub fn new(parent_close_sub: Option<Callback<()>>) -> Self {
-        let roving = LocalSignal::new(RovingFocus::new(Orientation::Vertical));
-        let open_sub = LocalSignal::new(None);
-        #[cfg(feature = "overlays")]
-        let pending_hover: Rc<RefCell<Option<PendingHover>>> = Rc::new(RefCell::new(None));
-        #[cfg(feature = "overlays")]
-        let commit_pending = {
-            let pending_cb = Rc::clone(&pending_hover);
-            Callback::new(move |()| {
-                let pending = pending_cb.borrow_mut().take();
-                if let Some(h) = pending {
-                    let _ = roving.try_write(|r| {
-                        let _ = r.set_active_id(&h.item_id);
-                    });
-                    if let Some(open_cb) = h.open_sub_on_hover {
-                        let key = h.submenu_id.unwrap_or(h.item_id);
-                        let _ = open_sub.try_set(Some(key));
-                        let _ = open_cb.try_call(());
-                    } else if untrack(|| open_sub.get()).is_some() {
-                        let _ = open_sub.try_set(None);
-                    }
-                }
-            })
-        };
-        Self {
-            roving,
-            items: Rc::new(RefCell::new(Vec::new())),
-            open_sub,
-            parent_close_sub,
-            #[cfg(feature = "overlays")]
-            corridor: HoverCorridorController::new(CorridorConfig::default()),
-            #[cfg(feature = "overlays")]
-            pending_hover,
-            #[cfg(feature = "overlays")]
-            commit_pending,
-            #[cfg(feature = "overlays")]
-            active_sub_trigger_rect: Rc::new(RefCell::new(None)),
-            #[cfg(feature = "overlays")]
-            active_sub_content_rect: Rc::new(RefCell::new(None)),
-            #[cfg(feature = "overlays")]
-            active_sub_level: Rc::new(RefCell::new(None)),
-        }
-    }
-
-    pub fn sync_roving(&self) {
-        let entries: Vec<FocusableEntry> = self
-            .items
-            .borrow()
-            .iter()
-            .filter(|e| !e.hidden)
-            .map(|e| FocusableEntry::disabled(e.id.clone(), e.disabled))
-            .collect();
-        let _ = self.roving.try_write(|r| {
-            let prev_id = r.active_id().map(str::to_owned);
-            r.set_items(entries);
-            if let Some(id) = prev_id {
-                if r.set_active_id(&id).is_none()
-                    && let Some(first) = r.first_enabled()
-                {
-                    let _ = r.set_active_index(first);
-                }
-            } else if let Some(first) = r.first_enabled() {
-                let _ = r.set_active_index(first);
-            }
-        });
-    }
-
-    pub fn register_item(&self, entry: MenuEntry) {
-        {
-            let mut list = self.items.borrow_mut();
-            if let Some(existing) = list.iter_mut().find(|e| e.id == entry.id) {
-                *existing = entry;
-            } else {
-                list.push(entry);
-            }
-        }
-        self.sync_roving();
-    }
-
-    /// Updates `disabled` and `hidden` flags in-place without reordering `self.items`.
-    pub fn update_item_flags(&self, id: &str, disabled: bool, hidden: bool) {
-        let changed = {
-            let mut list = self.items.borrow_mut();
-            if let Some(existing) = list.iter_mut().find(|e| e.id == id) {
-                if existing.disabled != disabled || existing.hidden != hidden {
-                    existing.disabled = disabled;
-                    existing.hidden = hidden;
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        };
-        if changed {
-            self.sync_roving();
-        }
-    }
-
-    pub fn unregister_item(&self, id: &str) {
-        {
-            let mut list = self.items.borrow_mut();
-            list.retain(|e| e.id != id);
-        }
-        self.sync_roving();
-    }
-
-    pub fn set_active(&self, id: &str) {
-        let _ = self.roving.try_write(|r| {
-            let _ = r.set_active_id(id);
-        });
-    }
-
-    pub fn focus_first(&self) {
-        let _ = self.roving.try_write(|r| {
-            if let Some(idx) = r.first_enabled() {
-                let _ = r.set_active_index(idx);
-            }
-        });
-    }
-
-    pub fn activate_id(&self, id: &str) -> bool {
-        let cb = {
-            let list = self.items.borrow();
-            list.iter()
-                .find(|e| e.id == id && !e.disabled && !e.hidden)
-                .map(|e| e.on_activate)
-        };
-        if let Some(cb) = cb {
-            let _ = cb.try_call(());
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn open_submenu_for(&self, id: &str) -> bool {
-        let target = {
-            let list = self.items.borrow();
-            list.iter()
-                .find(|e| e.id == id && !e.disabled && !e.hidden)
-                .and_then(|e| e.open_submenu.map(|cb| (e.submenu_id.clone(), cb)))
-        };
-        if let Some((sub_id, cb)) = target {
-            let _ = self.open_sub.try_set(sub_id.or_else(|| Some(id.to_owned())));
-            let _ = cb.try_call(());
-            true
-        } else {
-            false
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(super) struct SubmenuContext {
-    pub id: String,
-    pub open: LocalSignal<bool>,
-    pub level: MenuLevelContext,
-    #[cfg(feature = "overlays")]
-    pub parent_level: Option<MenuLevelContext>,
-    #[cfg(feature = "overlays")]
-    pub trigger_ref: NodeRef,
-    #[cfg(feature = "overlays")]
-    pub trigger_rect: ReadSignal<Option<LayoutRect>>,
-    #[cfg(feature = "overlays")]
-    pub content_ref: NodeRef,
-    #[cfg(feature = "overlays")]
-    pub content_rect: ReadSignal<Option<LayoutRect>>,
+pub(super) struct RegisteredAccessory {
+    pub key: usize,
+    pub node_ref: NodeRef,
+    pub rect: ReadSignal<Option<LayoutRect>>,
+    pub location: CopyProp<AccessoryLocation>,
+    pub edge: CopyProp<AccessoryEdge>,
+    pub alignment: CopyProp<AccessoryAlignment>,
+    pub offset_x: CopyProp<f32>,
+    pub offset_y: CopyProp<f32>,
+    pub interactive: CopyProp<bool>,
+    pub transition: CopyProp<AccessoryTransition>,
+    pub transition_delay_ms: CopyProp<u16>,
+    pub class: CopyProp<StyleSpec>,
+    pub nv_style: CopyProp<Option<TypedStyle>>,
+    pub children: ChildrenFn,
 }
 
 #[derive(Clone)]
@@ -251,13 +78,34 @@ pub(super) struct ContextMenuContext {
     pub disabled: CopyProp<bool>,
     pub presentation: LocalSignal<PresentationMode>,
     pub anchor_point: LocalSignal<Option<(f32, f32)>>,
+    /// Bounds of the trigger when the menu was requested, in the space of `anchor_point`.
+    pub pressed_rect: LocalSignal<Option<LayoutRect>>,
     pub spec: CopyProp<Option<ContextMenuSpec>>,
     pub deferred_prop: CopyProp<Option<ContextMenuDeferred>>,
     pub deferred_entries: LocalSignal<(u32, Vec<DeferredResolution>)>,
     pub deferred_handlers: Rc<RefCell<Vec<(u32, Callback<()>)>>>,
     pub preview_config: CopyProp<Option<PreviewConfig>>,
+    pub preferred_element_size: CopyProp<Option<MenuElementSize>>,
+    pub trigger_ref: NodeRef,
+    pub trigger_rect: ReadSignal<Option<LayoutRect>>,
     pub preview_node: NodeRef,
-    pub aux_preview_node: NodeRef,
+    pub preview_rect: ReadSignal<Option<LayoutRect>>,
+    pub preview_count: LocalSignal<usize>,
+    /// The layer behind the stack: it spans what `position: fixed` is laid out in.
+    pub backdrop_node: NodeRef,
+    pub backdrop_rect: ReadSignal<Option<LayoutRect>>,
+    pub preview_slot: LocalSignal<Option<RegisteredPreview>>,
+    pub content_ref: NodeRef,
+    pub content_rect: ReadSignal<Option<LayoutRect>>,
+    pub content_overlay_size: LocalSignal<Option<(f32, f32)>>,
+    pub content_viewport: LocalSignal<Option<(f32, f32)>>,
+    pub next_accessory_key: Rc<Cell<usize>>,
+    pub accessories: LocalSignal<Vec<RegisteredAccessory>>,
+    pub dismiss_revision: LocalSignal<u32>,
+    /// Tracks whether a native OS context menu presentation is active (`WillOpen`..`DidClose`) so
+    /// off-screen native `Preview` / interactive `Accessory` subtrees become opaque and hittable
+    /// while mounted without disturbing the public `open` signal contract.
+    pub native_presenting: LocalSignal<bool>,
     pub content_id: String,
     pub trigger_id: LocalSignal<String>,
     pub return_focus_id: LocalSignal<Option<String>>,
@@ -279,6 +127,158 @@ impl ContextMenuContext {
             self.presentation.get(),
             PresentationMode::Native | PresentationMode::NativePopup
         )
+    }
+
+    pub fn dismiss(&self) {
+        if untrack(|| self.is_native()) {
+            let _ = self.dismiss_revision.try_write(|rev| {
+                *rev = rev.wrapping_add(1).max(1);
+            });
+        } else {
+            self.set_open(false);
+        }
+    }
+
+    pub fn register_preview(&self, entry: RegisteredPreview) {
+        let _ = self.preview_count.try_write(|c| *c = c.saturating_add(1));
+        let _ = self.preview_slot.try_set(Some(entry));
+    }
+
+    pub fn unregister_preview(&self) {
+        let _ = self.preview_count.try_write(|c| {
+            *c = c.saturating_sub(1);
+            if *c == 0 {
+                let _ = self.preview_slot.try_set(None);
+            }
+        });
+    }
+
+    #[inline]
+    pub fn has_custom_extras(&self) -> bool {
+        self.lifts_preview() || !self.accessories.with(Vec::is_empty)
+    }
+
+    pub fn register_accessory(&self, entry: RegisteredAccessory) {
+        let _ = self.accessories.try_write(|list| {
+            if let Some(existing) = list.iter_mut().find(|a| a.key == entry.key) {
+                *existing = entry;
+            } else {
+                list.push(entry);
+            }
+        });
+    }
+
+    pub fn unregister_accessory(&self, key: usize) {
+        let _ = self.accessories.try_write(|list| {
+            list.retain(|a| a.key != key);
+        });
+    }
+
+    pub fn alloc_accessory_key(&self) -> usize {
+        let next = self.next_accessory_key.get().wrapping_add(1);
+        self.next_accessory_key.set(next);
+        next
+    }
+
+    /// Whether Custom mode shows the `Preview`. A finger covers what it presses, so a touch menu
+    /// lifts it into view; with any other pointer the trigger is still in plain sight.
+    pub fn lifts_preview(&self) -> bool {
+        self.preview_count.get() > 0
+            && try_use_trait::<PointerKind>().is_some_and(|kind| kind == PointerKind::Coarse)
+    }
+
+    /// Whether the lifted preview stands in for the trigger, which is then hidden: the stack moves
+    /// away from it where the screen ends, and the page must not show it twice.
+    pub fn replaces_trigger(&self) -> bool {
+        !self.is_native() && self.open.get() && self.lifts_preview() && self.preview_rect.get().is_some()
+    }
+
+    pub fn compute_custom_layout(&self) -> CustomStackLayout {
+        let menu_size = self
+            .content_rect
+            .get()
+            .filter(|r| r.width > 0.0 && r.height > 0.0)
+            .map(|r| (r.width, r.height))
+            .or_else(|| self.content_overlay_size.get())
+            .unwrap_or(DEFAULT_MENU_SIZE);
+
+        let has_preview = self.lifts_preview();
+        let preview_size = if has_preview {
+            let measured = self
+                .preview_rect
+                .get()
+                .filter(|r| r.width > 0.0 && r.height > 0.0)
+                .map(|r| (r.width, r.height));
+            let configured = self
+                .preview_config
+                .get()
+                .or_else(|| self.spec.get().and_then(|s| s.preview))
+                .and_then(|p| (p.width > 0.0 && p.height > 0.0).then_some((p.width, p.height)));
+            Some(measured.or(configured).unwrap_or(DEFAULT_PREVIEW_SIZE))
+        } else {
+            None
+        };
+
+        // The container is smaller than the window in an embedded surface or a split view, where a
+        // fixed stack still has the whole window.
+        let usable = |(w, h): &(f32, f32)| *w > 0.0 && *h > 0.0;
+        let viewport = self
+            .content_viewport
+            .get()
+            .or_else(|| self.backdrop_rect.get().map(|r| (r.width, r.height)).filter(usable))
+            .or_else(|| try_use_trait::<ContainerSize>().map(|cs| (cs.width, cs.height)).filter(usable));
+
+        let registered = self.accessories.get();
+        let acc_inputs: Vec<AccessoryLayoutInput> = registered
+            .iter()
+            .map(|a| {
+                let sz = a
+                    .rect
+                    .get()
+                    .filter(|r| r.width > 0.0 && r.height > 0.0)
+                    .map(|r| (r.width, r.height))
+                    .unwrap_or(DEFAULT_ACCESSORY_SIZE);
+                AccessoryLayoutInput {
+                    key: a.key,
+                    location: a.location.get(),
+                    edge: a.edge.get(),
+                    alignment: a.alignment.get(),
+                    offset_x: a.offset_x.get(),
+                    offset_y: a.offset_y.get(),
+                    size: sz,
+                }
+            })
+            .collect();
+
+        let is_rtl = try_use_trait::<Locale>().is_some_and(|l| l.is_rtl());
+
+        compute_custom_stack(&CustomStackInput {
+            // The lifted preview grows out of the trigger, not out of the finger.
+            anchor_point: self.anchor_point.get().filter(|_| !has_preview),
+            trigger_rect: self.pressed_rect.get().or_else(|| self.trigger_rect.get()),
+            viewport,
+            menu_size,
+            preview_size,
+            accessories: &acc_inputs,
+            is_rtl,
+        })
+    }
+
+    /// Remembers where the menu was requested: the pointer position, and the trigger's bounds when
+    /// the host reports the position inside the trigger as well.
+    pub fn set_anchor(&self, point: (f32, f32), norm: Option<(f32, f32)>) {
+        let _ = self.anchor_point.try_set(Some(point));
+        let rect = norm.zip(untrack(|| self.trigger_rect.get())).map(|((nx, ny), r)| LayoutRect {
+            x: point.0 - nx * r.width,
+            y: point.1 - ny * r.height,
+            ..r
+        });
+        let _ = self.pressed_rect.try_set(rect);
+    }
+
+    fn clear_anchor(&self) {
+        let _ = self.anchor_point.try_set(None);
+        let _ = self.pressed_rect.try_set(None);
     }
 
     pub fn restore_focus(&self) {
@@ -310,7 +310,7 @@ impl ContextMenuContext {
                     }
                 } else {
                     let _ = self.return_focus_id.try_set(None);
-                    let _ = self.anchor_point.try_set(None);
+                    self.clear_anchor();
                 }
             }
         } else {
@@ -323,7 +323,7 @@ impl ContextMenuContext {
                     let _ = cb.try_call(());
                 }
                 s.set(false);
-                let _ = ctx_close.anchor_point.try_set(None);
+                ctx_close.clear_anchor();
                 ctx_close.clear_local_deferred();
                 ctx_close.restore_focus();
                 if let Some(cb) = did_close {
@@ -399,12 +399,14 @@ impl ContextMenuContext {
     }
 
     pub fn dispatch_will_open(&self) {
+        let _ = self.native_presenting.try_set(true);
         if let Some(cb) = self.on_will_open {
             let _ = cb.try_call(());
         }
     }
 
     pub fn dispatch_did_open(&self) {
+        let _ = self.native_presenting.try_set(true);
         if !untrack(|| self.open.get()) {
             self.open.set(true);
         }
@@ -420,9 +422,10 @@ impl ContextMenuContext {
     }
 
     pub fn dispatch_did_close(&self) {
+        let _ = self.native_presenting.try_set(false);
         let s = self.open.clone();
         let _ = self.latch.close(move || s.set(false));
-        let _ = self.anchor_point.try_set(None);
+        self.clear_anchor();
         self.clear_local_deferred();
         if let Some(cb) = self.on_did_close {
             let _ = cb.try_call(());
@@ -452,17 +455,56 @@ impl ContextMenuContext {
 
     pub fn build_effective_spec(&self) -> ContextMenuSpec {
         let mut spec = self.spec.get().unwrap_or_default();
+        if let Some(size) = self.preferred_element_size.get() {
+            spec.preferred_element_size = size;
+        }
         let preview_node_id = self.preview_node.get();
-        if let Some(mut pv) = spec.preview.or_else(|| self.preview_config.get()) {
+        let pv_slot = self.preview_slot.get();
+        let slot_target = pv_slot.as_ref().and_then(|s| s.target_node_id.get());
+        let slot_bg = pv_slot.as_ref().and_then(|s| s.background_color.get());
+        let slot_size_mode = pv_slot.as_ref().and_then(|s| s.size_mode.get());
+        let mut pv_opt = spec.preview.or_else(|| self.preview_config.get());
+        if pv_opt.is_none()
+            && (preview_node_id.is_some()
+                || slot_target.is_some()
+                || slot_bg.is_some()
+                || slot_size_mode.is_some())
+        {
+            pv_opt = Some(PreviewConfig::default());
+        }
+        if let Some(mut pv) = pv_opt {
             if pv.custom_node_id.is_none() {
                 pv.custom_node_id = preview_node_id;
             }
+            if let Some(tid) = slot_target {
+                pv.target_node_id = Some(tid);
+            }
+            if let Some(bg) = slot_bg {
+                pv.background_color = Some(bg);
+            }
+            if let Some(sm) = slot_size_mode {
+                pv.size_mode = sm;
+            }
             spec.preview = Some(pv);
-        } else if let Some(nid) = preview_node_id {
-            spec.preview = Some(PreviewConfig::custom(nid));
         }
-        if spec.auxiliary_preview_node_id.is_none() {
-            spec.auxiliary_preview_node_id = self.aux_preview_node.get();
+        for acc in self.accessories.get() {
+            if spec.accessories.len() >= CONTEXT_MENU_MAX_ACCESSORIES {
+                break;
+            }
+            if let Some(nid) = acc.node_ref.get()
+                && !spec.accessories.iter().any(|existing| existing.node_id == nid)
+            {
+                spec.accessories.push(
+                    MenuAccessory::new(nid)
+                        .location(acc.location.get())
+                        .edge(acc.edge.get())
+                        .alignment(acc.alignment.get())
+                        .offset(acc.offset_x.get(), acc.offset_y.get())
+                        .interactive(acc.interactive.get())
+                        .transition(acc.transition.get())
+                        .transition_delay_ms(acc.transition_delay_ms.get()),
+                );
+            }
         }
         spec
     }
@@ -503,60 +545,6 @@ pub(super) fn capture_focus_scope() -> Option<LocalSignal<FocusScope>> {
     use_focus_scope()
 }
 
-/// Shared keyboard dispatcher for root [`super::Content`] and nested [`super::SubContent`].
-///
-/// `Escape` is intentionally NOT intercepted here so it flows through the single close-request
-/// path (`[INV:close-request-single-path]`: `OverlayFlags::CLOSE_ON_ESCAPE` + `with_overlay_close`
-/// / `LaidOutScene::close_request_target()` / browser CloseWatcher).
-pub(super) fn handle_menu_keydown(
-    cx: &mut EventCx<'_, ValidatedEvent<'_>>,
-    level: &MenuLevelContext,
-    explicit_item_id: Option<&str>,
-) {
-    let ev = cx.event();
-    if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
-        return;
-    }
-    match ev.key() {
-        key @ ("ArrowUp" | "ArrowDown" | "Home" | "End") => {
-            let key = key.to_owned();
-            cx.stop_propagation();
-            let _ = level.roving.try_write(|r| {
-                let _ = r.handle_key(&key);
-            });
-        }
-        "ArrowRight" => {
-            let target = explicit_item_id
-                .map(str::to_owned)
-                .or_else(|| level.roving.with_untracked(|r| r.active_id().map(str::to_owned)));
-            if let Some(id) = target
-                && level.open_submenu_for(&id)
-            {
-                cx.stop_propagation();
-            }
-        }
-        "ArrowLeft" => {
-            if let Some(close_sub) = level.parent_close_sub {
-                cx.stop_propagation();
-                let _ = close_sub.try_call(());
-            }
-        }
-        k @ ("Enter" | " " | "Space") if !ev.repeat() && (k == "Enter" || !ev.shift()) => {
-            let target = explicit_item_id
-                .map(str::to_owned)
-                .or_else(|| level.roving.with_untracked(|r| r.active_id().map(str::to_owned)));
-            if let Some(id) = target {
-                cx.stop_propagation();
-                if explicit_item_id.is_some() {
-                    level.set_active(&id);
-                }
-                let _ = level.activate_id(&id);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Returns the resolved [`PresentationMode`] for the enclosing [`super::Root`] context menu.
 #[inline]
 pub fn use_context_menu_presentation() -> PresentationMode {
@@ -569,10 +557,24 @@ pub fn use_context_menu_presentation() -> PresentationMode {
 #[inline]
 pub fn use_context_menu_preview_config() -> PreviewConfig {
     try_use_context::<ContextMenuContext>()
-        .and_then(|c| {
-            c.preview_config
+        .map(|c| {
+            let mut pv = c
+                .preview_config
                 .get()
                 .or_else(|| c.spec.get().and_then(|s| s.preview))
+                .unwrap_or_default();
+            if let Some(slot) = c.preview_slot.get() {
+                if let Some(tid) = slot.target_node_id.get() {
+                    pv.target_node_id = Some(tid);
+                }
+                if let Some(bg) = slot.background_color.get() {
+                    pv.background_color = Some(bg);
+                }
+                if let Some(sm) = slot.size_mode.get() {
+                    pv.size_mode = sm;
+                }
+            }
+            pv
         })
         .unwrap_or_default()
 }
@@ -593,4 +595,18 @@ pub fn resolve_context_menu_deferred(deferred_id: u32, items: Vec<ContextMenuIte
     if let Some(ctx) = try_use_context::<ContextMenuContext>() {
         ctx.resolve_deferred(deferred_id, items);
     }
+}
+
+/// Returns a [`Callback<()>`] that programmatically dismisses the enclosing [`super::Root`]
+/// context menu (bumping `dismiss_revision` in native mode or closing `open` in custom mode).
+///
+/// Intended for interactive [`super::Accessory`] children such as quick-reaction bars.
+#[inline]
+pub fn use_context_menu_dismiss() -> Callback<()> {
+    let ctx = try_use_context::<ContextMenuContext>();
+    Callback::new(move |()| {
+        if let Some(c) = ctx.as_ref() {
+            c.dismiss();
+        }
+    })
 }

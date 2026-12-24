@@ -219,6 +219,14 @@ pub(crate) fn write_core_ssr_attrs(
     {
         write_attr("dir", dir, out);
     }
+    if store
+        .try_row::<Layout>(id)
+        .is_some_and(|l| l.display() == nativeview_tables::tables::Display::None)
+        && !nativeview_tables::interaction::style_rules_of(store, id)
+            .is_some_and(|r| r.has_any(nativeview_tables::rules::RuleSummaryMask::AFFECTS_BOX))
+    {
+        out.push_str(" hidden");
+    }
     if let Some(state) =
         crate::overlay_anchor::overlay_state_attr(store.try_row::<Overlay>(id).as_ref())
     {
@@ -230,6 +238,14 @@ pub(crate) fn write_core_ssr_attrs(
         }
         if resp.is_anchor_scope_all() {
             write_attr("data-nv-anchor-scope", "all", out);
+        }
+        if let Some(sel) = nativeview_tables::interaction::node_selectors_of(store, id) {
+            for attr in sel.iter_attrs() {
+                let mut name = String::with_capacity(5 + attr.key.len());
+                name.push_str("data-");
+                name.push_str(attr.key);
+                write_attr(&name, attr.value.map_or("", |(_, v)| v), out);
+            }
         }
     }
     if id != NodeId::ROOT {

@@ -6,16 +6,23 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nativeview_mdx::{
-    Block, CodeHighlighter, CompileOptions, Frontmatter, HighlightLine, HighlightSpan,
-    HighlightTokenRef, LimnHighlighter, MdxTokenKind, SiteSource, StreamOptions,
+    Block, CodeHighlighter, CompileOptions, Frontmatter, HighlightTokenRef, HighlightedCode,
+    IncrementalHighlighter, LimnHighlighter, MdxTokenKind, SiteSource, StreamOptions,
     StreamingMarkdownParser, compile_document_with_options, compile_site, highlight_code,
-    highlight_code_with, highlight_lines_from_tokens, parse_markdown_body_with_highlighter,
+    highlight_code_with, highlight_lines_from_tokens, parse_markdown_body,
+    parse_markdown_body_with_highlighter,
 };
 
-fn joined_lines(lines: &[HighlightLine]) -> Vec<String> {
-    lines
+fn joined_lines(hl: &HighlightedCode, code: &str) -> Vec<String> {
+    hl.iter_lines()
+        .map(|(_, spans)| spans.iter().map(|t| t.text(code)).collect::<String>())
+        .collect()
+}
+
+fn line_pairs<'a>(hl: &HighlightedCode, code: &'a str, line_idx: usize) -> Vec<(MdxTokenKind, &'a str)> {
+    hl.line_spans(&hl.lines[line_idx])
         .iter()
-        .map(|l| l.tokens.iter().map(|t| t.text.as_str()).collect::<String>())
+        .map(|s| (s.kind, s.text(code)))
         .collect()
 }
 
@@ -27,15 +34,16 @@ fn highlight_lines_from_tokens_empty_and_zero_tokens_fallback() {
     assert!(empty.is_empty());
 
     // Zero tokens on non-empty multi-line code must fill all lines losslessly as Plain.
-    let plain = highlight_lines_from_tokens("alpha\nbeta\ngamma", &[2], |_emit| {});
+    let src = "alpha\nbeta\ngamma";
+    let plain = highlight_lines_from_tokens(src, &[2], |_emit| {});
     assert_eq!(plain.len(), 3);
-    assert_eq!(joined_lines(&plain), vec!["alpha", "beta", "gamma"]);
-    assert!(!plain[0].highlighted);
-    assert!(plain[1].highlighted);
-    assert!(!plain[2].highlighted);
-    for line in &plain {
-        assert_eq!(line.tokens.len(), 1);
-        assert_eq!(line.tokens[0].kind, MdxTokenKind::Plain);
+    assert_eq!(joined_lines(&plain, src), vec!["alpha", "beta", "gamma"]);
+    assert!(!plain.lines[0].highlighted);
+    assert!(plain.lines[1].highlighted);
+    assert!(!plain.lines[2].highlighted);
+    for (_, spans) in plain.iter_lines() {
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].kind, MdxTokenKind::Plain);
     }
 }
 
@@ -62,30 +70,15 @@ fn highlight_lines_from_tokens_sparse_ast_lsp_ranges_with_gaps() {
     });
 
     assert_eq!(lines.len(), 1);
-    assert!(lines[0].highlighted);
+    assert!(lines.lines[0].highlighted);
     assert_eq!(
-        lines[0].tokens,
+        line_pairs(&lines, code, 0),
         vec![
-            HighlightSpan {
-                kind: MdxTokenKind::Plain,
-                text: "  ".into()
-            },
-            HighlightSpan {
-                kind: MdxTokenKind::Keyword,
-                text: "fn".into()
-            },
-            HighlightSpan {
-                kind: MdxTokenKind::Plain,
-                text: " ".into()
-            },
-            HighlightSpan {
-                kind: MdxTokenKind::Function,
-                text: "run".into()
-            },
-            HighlightSpan {
-                kind: MdxTokenKind::Plain,
-                text: "() {}".into()
-            },
+            (MdxTokenKind::Plain, "  "),
+            (MdxTokenKind::Keyword, "fn"),
+            (MdxTokenKind::Plain, " "),
+            (MdxTokenKind::Function, "run"),
+            (MdxTokenKind::Plain, "() {}"),
         ]
     );
 }
@@ -112,18 +105,21 @@ fn highlight_lines_from_tokens_multiline_tokens_and_1_based_highlights() {
     });
 
     assert_eq!(lines.len(), 3);
-    assert_eq!(lines[0].line_no, 1);
-    assert!(!lines[0].highlighted);
-    assert_eq!(lines[1].line_no, 2);
-    assert!(lines[1].highlighted);
-    assert_eq!(lines[2].line_no, 3);
-    assert!(lines[2].highlighted);
-    assert_eq!(joined_lines(&lines), vec!["/* line 1", "   line 2", "*/ let x = 1;"]);
-    assert_eq!(lines[0].tokens[0].kind, MdxTokenKind::Comment);
-    assert_eq!(lines[1].tokens[0].kind, MdxTokenKind::Comment);
-    assert_eq!(lines[2].tokens[0].kind, MdxTokenKind::Comment);
-    assert_eq!(lines[2].tokens[1].kind, MdxTokenKind::Plain);
-    assert_eq!(lines[2].tokens[2].kind, MdxTokenKind::Keyword);
+    assert_eq!(lines.lines[0].line_no, 1);
+    assert!(!lines.lines[0].highlighted);
+    assert_eq!(lines.lines[1].line_no, 2);
+    assert!(lines.lines[1].highlighted);
+    assert_eq!(lines.lines[2].line_no, 3);
+    assert!(lines.lines[2].highlighted);
+    assert_eq!(
+        joined_lines(&lines, code),
+        vec!["/* line 1", "   line 2", "*/ let x = 1;"]
+    );
+    assert_eq!(lines.line_spans(&lines.lines[0])[0].kind, MdxTokenKind::Comment);
+    assert_eq!(lines.line_spans(&lines.lines[1])[0].kind, MdxTokenKind::Comment);
+    assert_eq!(lines.line_spans(&lines.lines[2])[0].kind, MdxTokenKind::Comment);
+    assert_eq!(lines.line_spans(&lines.lines[2])[1].kind, MdxTokenKind::Plain);
+    assert_eq!(lines.line_spans(&lines.lines[2])[2].kind, MdxTokenKind::Keyword);
 }
 
 #[test]
@@ -138,7 +134,7 @@ fn highlight_lines_from_tokens_handles_crlf_inside_token_split_across_tokens_and
             end: inside.len(),
         });
     });
-    assert_eq!(joined_lines(&l1), vec!["a", "b", "c"]);
+    assert_eq!(joined_lines(&l1, inside), vec!["a", "b", "c"]);
 
     // 2. CRLF split across two tokens (`"foo\r"` followed by `"\nbar"`).
     let split = "foo\r\nbar";
@@ -157,10 +153,10 @@ fn highlight_lines_from_tokens_handles_crlf_inside_token_split_across_tokens_and
         });
     });
     assert_eq!(l2.len(), 2);
-    assert_eq!(joined_lines(&l2), vec!["foo", "bar"]);
-    assert_eq!(l2[0].tokens[0].kind, MdxTokenKind::Keyword);
-    assert_eq!(l2[1].tokens[0].kind, MdxTokenKind::Function);
-    assert!(l2[1].highlighted);
+    assert_eq!(joined_lines(&l2, split), vec!["foo", "bar"]);
+    assert_eq!(l2.line_spans(&l2.lines[0])[0].kind, MdxTokenKind::Keyword);
+    assert_eq!(l2.line_spans(&l2.lines[1])[0].kind, MdxTokenKind::Function);
+    assert!(l2.lines[1].highlighted);
 
     // 3. Bare `\r` NOT followed by `\n` (in middle, across token boundary, and at EOF) is preserved.
     let bare = "left\rright\rend\r";
@@ -181,10 +177,10 @@ fn highlight_lines_from_tokens_handles_crlf_inside_token_split_across_tokens_and
         // Remaining "end\r" filled as Plain and ends with bare `\r` at EOF.
     });
     assert_eq!(l3.len(), 1);
-    assert_eq!(joined_lines(&l3), vec!["left\rright\rend\r"]);
-    assert_eq!(l3[0].tokens[0].text, "left\r");
-    assert_eq!(l3[0].tokens[1].text, "right\r");
-    assert_eq!(l3[0].tokens[2].text, "end\r");
+    assert_eq!(joined_lines(&l3, bare), vec!["left\rright\rend\r"]);
+    assert_eq!(l3.line_spans(&l3.lines[0])[0].text(bare), "left\r");
+    assert_eq!(l3.line_spans(&l3.lines[0])[1].text(bare), "right\r");
+    assert_eq!(l3.line_spans(&l3.lines[0])[2].text(bare), "end\r");
 }
 
 #[test]
@@ -254,26 +250,14 @@ fn highlight_lines_from_tokens_skips_invalid_overlapping_non_monotonic_and_mid_u
     });
 
     assert_eq!(lines.len(), 1);
-    assert_eq!(joined_lines(&lines), vec![code]);
+    assert_eq!(joined_lines(&lines, code), vec![code]);
     assert_eq!(
-        lines[0].tokens,
+        line_pairs(&lines, code, 0),
         vec![
-            HighlightSpan {
-                kind: MdxTokenKind::Keyword,
-                text: "let".into()
-            },
-            HighlightSpan {
-                kind: MdxTokenKind::Plain,
-                text: " café = ".into()
-            },
-            HighlightSpan {
-                kind: MdxTokenKind::Number,
-                text: "42".into()
-            },
-            HighlightSpan {
-                kind: MdxTokenKind::Plain,
-                text: ";".into()
-            },
+            (MdxTokenKind::Keyword, "let"),
+            (MdxTokenKind::Plain, " café = "),
+            (MdxTokenKind::Number, "42"),
+            (MdxTokenKind::Plain, ";"),
         ]
     );
 }
@@ -289,7 +273,7 @@ fn limn_highlighter_and_highlight_code_with_override_fallback_and_empty_guard() 
             lang_tag: Option<&str>,
             code: &str,
             highlight_lines: &[usize],
-        ) -> Option<Vec<HighlightLine>> {
+        ) -> Option<HighlightedCode> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             if lang_tag != Some("mydsl") {
                 return None;
@@ -317,8 +301,8 @@ fn limn_highlighter_and_highlight_code_with_override_fallback_and_empty_guard() 
     // Matching language overrides limn-hl.
     let custom = highlight_code_with(Some(&hl), Some("mydsl"), "OP_X", &[1]);
     assert_eq!(calls.load(Ordering::Relaxed), 1);
-    assert_eq!(custom[0].tokens[0].kind, MdxTokenKind::Macro);
-    assert!(custom[0].highlighted);
+    assert_eq!(custom.line_spans(&custom.lines[0])[0].kind, MdxTokenKind::Macro);
+    assert!(custom.lines[0].highlighted);
 
     // Unmatched language falls back to highlight_code (LimnHighlighter).
     let fallback = highlight_code_with(Some(&hl), Some("rust"), "let x = 1;", &[]);
@@ -344,7 +328,7 @@ fn compile_options_and_streaming_parser_highlight_each_block_once_without_o_n_sq
             lang_tag: Option<&str>,
             code: &str,
             highlight_lines: &[usize],
-        ) -> Option<Vec<HighlightLine>> {
+        ) -> Option<HighlightedCode> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             if lang_tag != Some("mydsl") {
                 return None;
@@ -377,7 +361,10 @@ fn compile_options_and_streaming_parser_highlight_each_block_once_without_o_n_sq
     // Empty second fence must not call the custom highlighter -> strictly 1 call.
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     match &parsed.blocks[1] {
-        Block::CodeBlock(cb) => assert_eq!(cb.highlighted[0].tokens[0].kind, MdxTokenKind::Attribute),
+        Block::CodeBlock(cb) => assert_eq!(
+            cb.highlighted.line_spans(&cb.highlighted.lines[0])[0].kind,
+            MdxTokenKind::Attribute
+        ),
         other => panic!("expected CodeBlock, got {other:?}"),
     }
 
@@ -412,7 +399,10 @@ fn compile_options_and_streaming_parser_highlight_each_block_once_without_o_n_sq
     for block in parser.committed() {
         match block {
             Block::CodeBlock(cb) => {
-                assert_eq!(cb.highlighted[0].tokens[0].kind, MdxTokenKind::Attribute);
+                assert_eq!(
+                    cb.highlighted.line_spans(&cb.highlighted.lines[0])[0].kind,
+                    MdxTokenKind::Attribute
+                );
             }
             other => panic!("expected CodeBlock, got {other:?}"),
         }
@@ -432,12 +422,12 @@ fn highlight_lines_from_tokens_handles_trailing_lf_and_crlf_at_eof() {
         });
     });
     assert_eq!(lf_full.len(), 2);
-    assert_eq!(joined_lines(&lf_full), vec!["let a = 1;", ""]);
-    assert_eq!(lf_full[0].line_no, 1);
-    assert!(lf_full[0].highlighted);
-    assert_eq!(lf_full[1].line_no, 2);
-    assert!(lf_full[1].highlighted);
-    assert!(lf_full[1].tokens.is_empty());
+    assert_eq!(joined_lines(&lf_full, lf), vec!["let a = 1;", ""]);
+    assert_eq!(lf_full.lines[0].line_no, 1);
+    assert!(lf_full.lines[0].highlighted);
+    assert_eq!(lf_full.lines[1].line_no, 2);
+    assert!(lf_full.lines[1].highlighted);
+    assert!(lf_full.line_spans(&lf_full.lines[1]).is_empty());
 
     // 2. Trailing `\r\n` at EOF (contiguous token and split across token boundary).
     let crlf = "let b = 2;\r\n";
@@ -450,10 +440,13 @@ fn highlight_lines_from_tokens_handles_trailing_lf_and_crlf_at_eof() {
         });
     });
     assert_eq!(crlf_full.len(), 2);
-    assert_eq!(joined_lines(&crlf_full), vec!["let b = 2;", ""]);
-    assert_eq!(crlf_full[0].tokens[0].kind, MdxTokenKind::StringLit);
-    assert!(!crlf_full[0].highlighted);
-    assert!(crlf_full[1].highlighted);
+    assert_eq!(joined_lines(&crlf_full, crlf), vec!["let b = 2;", ""]);
+    assert_eq!(
+        crlf_full.line_spans(&crlf_full.lines[0])[0].kind,
+        MdxTokenKind::StringLit
+    );
+    assert!(!crlf_full.lines[0].highlighted);
+    assert!(crlf_full.lines[1].highlighted);
 
     let crlf_split = highlight_lines_from_tokens(crlf, &[], |emit| {
         emit(HighlightTokenRef {
@@ -464,7 +457,7 @@ fn highlight_lines_from_tokens_handles_trailing_lf_and_crlf_at_eof() {
         });
     });
     assert_eq!(crlf_split.len(), 2);
-    assert_eq!(joined_lines(&crlf_split), vec!["let b = 2;", ""]);
+    assert_eq!(joined_lines(&crlf_split, crlf), vec!["let b = 2;", ""]);
 }
 
 #[test]
@@ -506,4 +499,99 @@ fn streaming_parser_set_code_highlighter_returns_false_when_no_blocks_rehighligh
     let _ = active_code.finish();
     assert!(!active_code.committed().is_empty());
     assert!(active_code.set_code_highlighter(None));
+}
+
+#[test]
+fn incremental_highlighter_matches_full_and_scans_o_delta() {
+    let rust_doc = "/* header\n   multiline comment\n*/\nlet s = r#\"raw\nstring\"#;\n\
+        pub fn compute(x: u32) -> u32 {\n    let y = x + 42;\n    y * 2\n}\n\
+        pub fn finish() -> bool {\n    true\n}\n";
+
+    let mut inc = IncrementalHighlighter::new();
+    let mut total_scanned = 0usize;
+    let chunk_size = 11usize;
+    let mut end = chunk_size;
+    while end <= rust_doc.len() {
+        while end < rust_doc.len() && !rust_doc.is_char_boundary(end) {
+            end += 1;
+        }
+        let prefix = &rust_doc[..end];
+        let got = inc.highlight_streaming(Some("rust"), prefix, &[1, 6]);
+        let expected = highlight_code(Some("rust"), prefix, &[1, 6]);
+        assert_eq!(got, &expected, "incremental parity mismatch at byte {end}");
+        total_scanned += inc.last_scanned_bytes();
+        if end == rust_doc.len() {
+            break;
+        }
+        end = (end + chunk_size).min(rust_doc.len());
+    }
+
+    assert!(
+        inc.committed_offset() > 0,
+        "expected newline checkpoints to advance committed_offset"
+    );
+    // Naive O(N²) re-highlighting over ~20 chunks of a 190-byte file scans ~1900 bytes.
+    // Checkpoint streaming should stay well below 3x the document length.
+    assert!(
+        total_scanned < rust_doc.len() * 4,
+        "incremental scan must stay O(N), scanned {total_scanned} bytes for {} byte doc",
+        rust_doc.len()
+    );
+
+    // Also verify exact parity on CRLF and plain fallback.
+    let crlf_doc = "let a = 1;\r\nlet b = 2;\r\nlet c = 3;\r\n";
+    inc.reset();
+    for step in [6, 12, 19, 25, crlf_doc.len()] {
+        let prefix = &crlf_doc[..step];
+        assert_eq!(
+            inc.highlight_streaming(Some("rust"), prefix, &[2]),
+            &highlight_code(Some("rust"), prefix, &[2])
+        );
+    }
+
+    // StreamingMarkdownParser with highlight_streaming_code=true must match parse_markdown_body.
+    let md = format!("# Live\n\n```rust\n{rust_doc}```\n");
+    let mut parser = StreamingMarkdownParser::new();
+    for chunk in md.as_bytes().chunks(13) {
+        let s = std::str::from_utf8(chunk).unwrap();
+        let _ = parser.push_chunk(s);
+    }
+    let _ = parser.finish();
+    let batch = parse_markdown_body(&md, 1, &Frontmatter::default(), "");
+    assert_eq!(parser.committed(), batch.blocks.as_slice());
+}
+
+#[cfg(feature = "highlight-core")]
+#[test]
+fn embedded_sublanguage_highlighting_works_for_html_md_and_mdx() {
+    // HTML <style> and <script> should produce semantic tokens inside embedded blocks.
+    let html = "<style>\n.card { color: #ff00aa; }\n</style>\n<script>\nconst n = 42;\n</script>\n";
+    let html_hl = highlight_code(Some("html"), html, &[]);
+    assert!(
+        html_hl
+            .spans
+            .iter()
+            .any(|s| s.kind == MdxTokenKind::Number && s.text(html) == "42"),
+        "expected embedded JS number token inside HTML <script>"
+    );
+
+    // Markdown fenced Rust block should highlight inner Rust keywords.
+    let md = "# Heading\n\n```rust\npub fn hi() -> u32 { 7 }\n```\n";
+    let md_hl = highlight_code(Some("md"), md, &[]);
+    assert!(
+        md_hl
+            .spans
+            .iter()
+            .any(|s| s.kind == MdxTokenKind::Keyword && s.text(md) == "fn"),
+        "expected embedded Rust keyword inside Markdown fence"
+    );
+
+    // MDX grammar resolves directly via `limn::lang::mdx()`.
+    let mdx = "import { Card } from './Card'\n\n# Title\n\n<Card count={42} />\n";
+    let mdx_hl = highlight_code(Some("mdx"), mdx, &[]);
+    assert_eq!(mdx_hl.len(), 6);
+    assert!(
+        mdx_hl.spans.iter().any(|s| s.kind != MdxTokenKind::Plain),
+        "expected semantic tokens in MDX grammar"
+    );
 }

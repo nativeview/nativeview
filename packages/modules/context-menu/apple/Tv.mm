@@ -137,6 +137,8 @@ TvResolvedLevel tv_resolve_level(const nv::context_menu::MenuSpec &spec,
   std::unordered_set<uint32_t> pendingDeferredIds_;
   std::unordered_set<uint32_t> requestedDeferredIds_;
   uint64_t presentationEpoch_;
+  uint32_t lastDismissRevision_;
+  BOOL hasDismissRevision_;
   BOOL isMenuOpen_;
   __weak UIAlertController *activeAlert_;
 }
@@ -147,21 +149,40 @@ TvResolvedLevel tv_resolve_level(const nv::context_menu::MenuSpec &spec,
     _nodeId = nodeId;
     _interactive = YES;
     presentationEpoch_ = 0u;
+    lastDismissRevision_ = 0u;
+    hasDismissRevision_ = NO;
     isMenuOpen_ = NO;
   }
   return self;
 }
 
+- (void)syncDismissRevision:(uint32_t)revision {
+  if (!hasDismissRevision_) {
+    hasDismissRevision_ = YES;
+    lastDismissRevision_ = revision;
+    return;
+  }
+  if (revision != lastDismissRevision_) {
+    lastDismissRevision_ = revision;
+    [self dismissActiveMenu];
+  }
+}
+
+- (void)dismissActiveMenu {
+  if (!isMenuOpen_) return;
+  ++presentationEpoch_;
+  UIAlertController *alert = activeAlert_;
+  activeAlert_ = nil;
+  if (alert != nil && alert.presentingViewController != nil) {
+    [alert dismissViewControllerAnimated:NO completion:nil];
+  }
+  [self _finishClose];
+}
+
 - (void)setInteractive:(BOOL)interactive {
   _interactive = interactive;
   if (!interactive && isMenuOpen_) {
-    ++presentationEpoch_;
-    UIAlertController *alert = activeAlert_;
-    activeAlert_ = nil;
-    if (alert != nil && alert.presentingViewController != nil) {
-      [alert dismissViewControllerAnimated:NO completion:nil];
-    }
-    [self _finishClose];
+    [self dismissActiveMenu];
   }
 }
 

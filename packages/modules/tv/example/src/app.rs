@@ -12,7 +12,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap, Interaction};
 use nativeview_tv::{FocusDirection, RemoteAction, WebTvPlatform};
 use nativeview_ui::{
-    use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
+    use_theme, Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
 use nativeview_view::{component, table_fn, view, AnyView, AriaProps, View};
@@ -181,7 +181,7 @@ pub fn TvShowcaseApp(
     let c_tizen = Rc::clone(&controller);
     let c_webos = Rc::clone(&controller);
     let c_pad = controller;
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
 
     view! {
         ThemeProvider(theme: theme) {

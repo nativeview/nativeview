@@ -10,7 +10,7 @@ mod stage_host;
 pub mod toc;
 pub mod workbench;
 
-use crate::tokens::{surface, ARTICLE_MAX_WIDTH, DESKTOP_MIN_PX};
+use crate::tokens::{surface, ARTICLE_MAX_WIDTH, DESKTOP_MIN_PX, WIDE_BLOCK_MAX_WIDTH};
 
 pub use footer::{Breadcrumbs, PageFooter};
 pub use navbar::DocsNavbar;
@@ -28,7 +28,8 @@ use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, dump_scope_subtree,
     in_scope, on_activate_in_scope, untrack, with_scope_snapshot, ScopeId, Signal,
 };
-use nativeview_style::TypedStyle;
+use nativeview_markdown::recipes::{MarkdownRecipeTheme, MarkdownThemeProvider};
+use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, Scroll};
 use nativeview_tables::{RowPatch, StylePatchExt};
@@ -52,6 +53,10 @@ use crate::state::{provide_stage_context, use_docs_state, DocsState, StageContex
 
 /// The mounted page entry's live `(scroll y, viewport height)` signal, once it mounts.
 type ActiveScrollMetrics = Rc<Cell<Option<Signal<(f32, f32)>>>>;
+/// Non-reactive mirror of the active entry's `(scroll y, viewport height)` updated on every scroll
+/// event without dirtying the reactive runtime; flushed into `ActiveScrollMetrics` right before
+/// `dump_scope_subtree` dehydrates the entry.
+type LiveScrollMetrics = Rc<Cell<(f32, f32)>>;
 
 /// Modifier that maintains one child `ScopeId` per `history_entry_id` on a shared scroll
 /// container (`docs-main-scroll` / `docs-custom-scroll`), dehydrating its `StateSlab` scroll
@@ -60,6 +65,7 @@ type ActiveScrollMetrics = Rc<Cell<Option<Signal<(f32, f32)>>>>;
 struct EntryScopedScrollModifier {
     state: DocsState,
     active_metrics: ActiveScrollMetrics,
+    live_metrics: LiveScrollMetrics,
 }
 
 impl Modifier for EntryScopedScrollModifier {
@@ -67,6 +73,7 @@ impl Modifier for EntryScopedScrollModifier {
         let parent_scope = current_scope_id();
         let state = self.state;
         let active_metrics = self.active_metrics;
+        let live_metrics = self.live_metrics;
         let mut mounted: Option<(u64, ScopeId)> = None;
         let mut snapshots: VecDeque<(u64, Vec<u8>)> = VecDeque::new();
         let mut local_seq: u32 = 0;
@@ -95,8 +102,8 @@ impl Modifier for EntryScopedScrollModifier {
                     return;
                 }
                 last_reactivate_tick = tick;
-                if let Some(sig) = active_metrics.get() {
-                    let (ry, rh) = sig.peek();
+                if active_metrics.get().is_some() {
+                    let (ry, rh) = live_metrics.get();
                     untrack(|| {
                         let _ = with_mount_cx(payload, |cx| {
                             state.seed_restored_scroll_metrics(ry, rh);
@@ -115,6 +122,12 @@ impl Modifier for EntryScopedScrollModifier {
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| {
                     if let Some((old_id, old_scope)) = mounted.take() {
+                        if let Some(sig) = active_metrics.get() {
+                            let cur = live_metrics.get();
+                            if sig.peek() != cur {
+                                sig.set(cur);
+                            }
+                        }
                         let bytes = dump_scope_subtree(old_scope);
                         if let Some(pos) = snapshots.iter().position(|(id, _)| *id == old_id) {
                             snapshots.remove(pos);
@@ -141,6 +154,7 @@ impl Modifier for EntryScopedScrollModifier {
                         in_scope(child_scope, alloc_metrics)
                     };
                     active_metrics.set(Some(sig));
+                    live_metrics.set(sig.peek());
                     mounted = Some((entry_id, child_scope));
 
                     if is_initial {
@@ -172,14 +186,16 @@ impl Modifier for EntryScopedScrollModifier {
 /// / `#anchor` scroll jumps, and reports live scroll offsets to `DocsScrollSpyState`.
 fn page_scroll(node: Node, state: DocsState) -> Node {
     let active_metrics: ActiveScrollMetrics = Rc::new(Cell::new(None));
-    let metrics_for_req = Rc::clone(&active_metrics);
-    let metrics_for_scroll = Rc::clone(&active_metrics);
+    let live_metrics: LiveScrollMetrics = Rc::new(Cell::new((0.0f32, 0.0f32)));
+    let live_for_req = Rc::clone(&live_metrics);
+    let live_for_scroll = Rc::clone(&live_metrics);
     let mut last_req_seq: u32 = 0;
 
     node.with(scroll_y().restore_scroll(false))
         .with(EntryScopedScrollModifier {
             state,
             active_metrics,
+            live_metrics,
         })
         .with(table_effect(
             move || state.requested_scroll(),
@@ -188,10 +204,9 @@ fn page_scroll(node: Node, state: DocsState) -> Node {
                     last_req_seq = seq;
                     if let Some(y) = target_y
                         && y.is_finite()
-                        && let Some(sig) = metrics_for_req.get()
                     {
-                        let cur_h = sig.peek().1;
-                        sig.set((y.max(0.0), cur_h));
+                        let cur_h = live_for_req.get().1;
+                        live_for_req.set((y.max(0.0), cur_h));
                     }
                     let next_seq = tx
                         .store()
@@ -205,12 +220,7 @@ fn page_scroll(node: Node, state: DocsState) -> Node {
         ))
         .on_scroll(move |cx| {
             let ev = cx.event();
-            if let Some(sig) = metrics_for_scroll.get() {
-                let next = (ev.y().max(0.0), ev.height().max(0.0));
-                if sig.peek() != next {
-                    sig.set(next);
-                }
-            }
+            live_for_scroll.set((ev.y().max(0.0), ev.height().max(0.0)));
             state.on_main_scroll(ev.y(), ev.height());
         })
 }
@@ -270,7 +280,7 @@ fn DocsShellRoot() -> impl View {
         let max_w = if is_wide_hub_page() {
             1180.0
         } else {
-            ARTICLE_MAX_WIDTH + 96.0
+            WIDE_BLOCK_MAX_WIDTH + 80.0
         };
         let style = TypedStyle::new()
             .width_pct(100.0)
@@ -372,11 +382,6 @@ fn DocsShellRoot() -> impl View {
                 )
             } else {
                 let container_style = article_container_style;
-                let toc_enabled_mobile = move || {
-                    state
-                        .current_page()
-                        .is_none_or(|p| p.frontmatter.toc)
-                };
                 let toc_enabled_desktop = move || {
                     !page_has_stage(state)
                         && !is_wide_hub_page()
@@ -410,10 +415,6 @@ fn DocsShellRoot() -> impl View {
                                         .min_height_px(0.0)
                                         .height_pct(100.0)
                                         .flex_col()
-                                        .at(
-                                            MediaQuery::min_width(DESKTOP_MIN_PX),
-                                            RowPatch::new().padding(8.0),
-                                        )
                                 })
                                 .child(
                                     page_scroll(Node::new(), state)
@@ -425,7 +426,6 @@ fn DocsShellRoot() -> impl View {
                                         })
                                         .style(move || {
                                             let theme = use_theme();
-                                            let inset_border = theme.border.subtle;
                                             TypedStyle::new()
                                                 .flex_grow(1.0)
                                                 .flex_shrink(1.0)
@@ -437,20 +437,13 @@ fn DocsShellRoot() -> impl View {
                                                 .bg(surface::reading(&theme))
                                                 .at(
                                                     MediaQuery::min_width(DESKTOP_MIN_PX),
-                                                    RowPatch::new()
-                                                        .bg(surface::elevated(&theme))
-                                                        .border(1.0, inset_border)
-                                                        .radius(12.0),
+                                                    RowPatch::new().bg(surface::elevated(&theme)),
                                                 )
                                         })
                                         .child(
                                             Node::new()
                                                 .test_id("docs-article-container")
                                                 .style(container_style)
-                                                .child(Show::new(
-                                                    toc_enabled_mobile,
-                                                    DocsTocMobile::new,
-                                                ))
                                                 .child(stage_host::PersistentStageArticle::new()),
                                         ),
                                 ),
@@ -508,6 +501,28 @@ fn DocsShellRoot() -> impl View {
         .child(SearchModal::new())
 }
 
+/// Docs-specific Markdown slot recipe overrides: single unified content width with 48px
+/// section rhythm, tight borderless inline code, and 8px rounded code/callout frames.
+fn docs_markdown_recipe_theme() -> MarkdownRecipeTheme {
+    MarkdownRecipeTheme::default()
+        .extend_prose(|props, slots| {
+            let heading_pad = if props.major_heading {
+                tw!("pt-8 pb-0")
+            } else {
+                tw!("pt-4 pb-0")
+            };
+            slots.heading = core::mem::take(&mut slots.heading).merge(heading_pad);
+            slots.inline_code =
+                core::mem::take(&mut slots.inline_code).merge(tw!("px-[4px] py-[1.5px] border-0 rounded-[4px]"));
+        })
+        .extend_code_block(|_, slots| {
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-lg"));
+        })
+        .extend_callout(|_, slots| {
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-lg"));
+        })
+}
+
 /// Full 3-column responsive Fumadocs × Linear shell wrapping the active compiled page.
 #[component]
 pub fn DocsShell() -> impl View {
@@ -543,12 +558,16 @@ pub fn DocsShell() -> impl View {
                 ThemeProvider::new()
                     .theme(move || state.theme())
                     .children(
-                        DocsMarkdownHostProvider::new(state).children(
-                            ShortcutProvider::new().children((
-                                DocsGlobalShortcuts::new(),
-                                DocsShellRoot::new(),
-                            )),
-                        ),
+                        MarkdownThemeProvider::new()
+                            .theme(docs_markdown_recipe_theme())
+                            .children(
+                                DocsMarkdownHostProvider::new(state).children(
+                                    ShortcutProvider::new().children((
+                                        DocsGlobalShortcuts::new(),
+                                        DocsShellRoot::new(),
+                                    )),
+                                ),
+                            ),
                     ),
             ))
             .build(),

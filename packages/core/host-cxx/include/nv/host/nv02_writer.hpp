@@ -22,6 +22,7 @@
 
 #include "../generated/nv_abi.generated.h"
 #include "table_word.h"
+#include "text_res.hpp"
 #include "utf8.h"
 #include "xxh64.hpp"
 
@@ -149,6 +150,16 @@ class Nv02Writer {
     r.strs[f.word] = std::string(text);
     mark_explicit(r, f);
     return true;
+  }
+
+  /// Sets a `Res<TextRes>` field by defining an `nv.res.text` resource (`0` when `text` is empty).
+  bool set_text_res(uint32_t node, const NvTableDesc& t, NvFieldSpec f, uint32_t res_id, std::string_view text) {
+    if (f.kind != static_cast<uint8_t>(NV_FIELD_RESOURCE) || nv_field_fits(f, t.words) == 0) return false;
+    if (text.empty()) return set(node, t, f, 0u);
+    const auto enc = encode_text_res(text);
+    if (!enc || res_id == 0u) return false;
+    define_resource(res_id, kTextResKind, *enc);
+    return set(node, t, f, res_id);
   }
 
   /// Defines resource `id` (non-zero) of `kind` with its 4-byte-aligned flat-word payload and

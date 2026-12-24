@@ -105,6 +105,32 @@
   [self _dispatchEvent:nv::host::EventFactory{_surfaceId}.press(nodeId, x, y)];
 }
 
+- (uint32_t)dispatchScrub:(NvInteractionEvent)kind
+                    nodeId:(uint32_t)nodeId
+                     point:(CGPoint)point
+                 pointerId:(uint32_t)pointerId
+               pointerType:(uint8_t)pointerType
+                 timestamp:(NSTimeInterval)timestamp {
+  if (_reconciling) {
+    [self _deferToNextTurn:^(NvAppleComponentHost *host) {
+      (void)[host dispatchScrub:kind nodeId:nodeId point:point pointerId:pointerId pointerType:pointerType timestamp:timestamp];
+    }];
+    return 0u;
+  }
+  if (_tornDown || !_appAttached) return 0u;
+  _rawPointerEvents.clear();
+  const uint64_t ts = timestamp > 0.0 ? static_cast<uint64_t>(timestamp * 1e6) : nv::host::EventFactory::now_us();
+  if (!_rawPointerEvents.push_pointer_scrub(_surfaceId, ts, kind, static_cast<float>(point.x),
+                                            static_cast<float>(point.y), pointerId, pointerType, nodeId)) {
+    return 0u;
+  }
+  bool changed = false;
+  uint32_t outcome = 0u;
+  if (![self _dispatchRawEvents:&outcome changed:&changed] || _tornDown) return outcome;
+  [self _finishRawDispatch:changed outcome:outcome];
+  return outcome;
+}
+
 - (BOOL)consumeRawPointerRelease { return [self _consumeRawPointerRelease]; }
 
 - (void)dispatchFocusOnNodeId:(uint32_t)nodeId focused:(BOOL)focused {

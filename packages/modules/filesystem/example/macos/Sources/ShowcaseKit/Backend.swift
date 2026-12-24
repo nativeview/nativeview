@@ -122,6 +122,22 @@ public final class MockFilesystemHost: FilesystemProvider, @unchecked Sendable {
         lock.withLock { saveHandler = handler }
     }
 
+    public func capabilities(surface: NvSurfaceToken) throws -> FilesystemCapabilities {
+        if let fallbackHost {
+            return try fallbackHost.capabilities(surface: surface)
+        }
+        return FilesystemCapabilities(
+            supportsAppStorage: true,
+            supportsUserDirs: true,
+            supportsPickFiles: true,
+            supportsPickDirectories: true,
+            supportsSaveInPlace: true,
+            supportsFileIo: true,
+            supportsPersistableGrants: true,
+            supportsRawPaths: true
+        )
+    }
+
     public func standardPath(surface: NvSurfaceToken, kind: StandardPathKind) throws -> String {
         if let override = lock.withLock({ pathOverrides[kind] }) {
             return override
@@ -196,6 +212,114 @@ public final class MockFilesystemHost: FilesystemProvider, @unchecked Sendable {
         } else {
             completion(.success(fallbackPath))
         }
+    }
+
+    public func readFile(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        completion: @escaping @Sendable (Result<[UInt8], DirectError>) -> Void
+    ) {
+        if let fallbackHost {
+            fallbackHost.readFile(surface: surface, requestId: requestId, uri: uri, completion: completion)
+            return
+        }
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
+    }
+
+    public func writeFile(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        data: [UInt8],
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        if let fallbackHost {
+            fallbackHost.writeFile(surface: surface, requestId: requestId, uri: uri, data: data, completion: completion)
+            return
+        }
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
+    }
+
+    public func deleteFile(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        if let fallbackHost {
+            fallbackHost.deleteFile(surface: surface, requestId: requestId, uri: uri, completion: completion)
+            return
+        }
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
+    }
+
+    public func persistGrant(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        mode: AccessMode,
+        completion: @escaping @Sendable (Result<String, DirectError>) -> Void
+    ) {
+        if let fallbackHost {
+            fallbackHost.persistGrant(surface: surface, requestId: requestId, uri: uri, mode: mode, completion: completion)
+            return
+        }
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
+    }
+
+    public func resolveGrant(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        token: String,
+        completion: @escaping @Sendable (Result<String, DirectError>) -> Void
+    ) {
+        if let fallbackHost {
+            fallbackHost.resolveGrant(surface: surface, requestId: requestId, token: token, completion: completion)
+            return
+        }
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
+    }
+
+    public func checkGrant(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        mode: AccessMode,
+        completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void
+    ) {
+        if let fallbackHost {
+            fallbackHost.checkGrant(surface: surface, requestId: requestId, uri: uri, mode: mode, completion: completion)
+            return
+        }
+        completion(.success(.unsupported))
+    }
+
+    public func requestGrant(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        mode: AccessMode,
+        completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void
+    ) {
+        if let fallbackHost {
+            fallbackHost.requestGrant(surface: surface, requestId: requestId, uri: uri, mode: mode, completion: completion)
+            return
+        }
+        completion(.success(.unsupported))
+    }
+
+    public func releaseGrant(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        token: String,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        if let fallbackHost {
+            fallbackHost.releaseGrant(surface: surface, requestId: requestId, token: token, completion: completion)
+            return
+        }
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
     }
 
     public func cancel(surface: NvSurfaceToken, requestId: UInt64) {

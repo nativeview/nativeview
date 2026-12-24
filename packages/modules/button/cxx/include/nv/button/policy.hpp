@@ -21,7 +21,7 @@ struct ButtonPalette {
     uint32_t border_rgba;
 };
 
-constexpr ButtonMetrics metrics_for_size(uint8_t size) noexcept {
+inline ButtonMetrics metrics_for_size(uint8_t size) noexcept {
     const uint32_t idx = size < NV_BUTTON_HEIGHT_PX_COUNT ? size : 1u;
     return ButtonMetrics{
         static_cast<float>(NV_BUTTON_HEIGHT_PX[idx]),
@@ -35,7 +35,7 @@ constexpr ButtonMetrics metrics_for_size(uint8_t size) noexcept {
 
 /// Default fill / label / border RGBA words of `variant` in the light or dark color scheme
 /// (out-of-range variants fall back to `Primary`).
-constexpr ButtonPalette palette_for_variant(uint8_t variant, bool dark = false) noexcept {
+inline ButtonPalette palette_for_variant(uint8_t variant, bool dark = false) noexcept {
     const uint32_t idx = variant < NV_BUTTON_VARIANT_FILL_RGBA_COUNT ? variant : 0u;
     if (dark) {
         return ButtonPalette{

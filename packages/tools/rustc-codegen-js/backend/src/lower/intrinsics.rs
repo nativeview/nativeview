@@ -7,7 +7,6 @@ use crate::ir::TypeId;
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
-use super::mem::{load_linear, store_linear};
 use super::operand::mask_int;
 use super::place::write_place;
 
@@ -39,6 +38,16 @@ pub(super) fn lower_ext_intrinsic(
         // Unary Math.* intrinsics.
         "fabs" | "fabsf32" | "fabsf64" => {
             Some(write_place(cx, dest, math_call("abs", vec![arg(0)])))
+        }
+        "copysign" | "copysignf32" | "copysignf64" => {
+            Some(write_place(cx, dest, jsast::rt_call("copysign", vec![arg(0), arg(1)])))
+        }
+        "bitreverse" => {
+            let ty = t0?;
+            let bits = cx.type_size(ty).max(1) * 8;
+            let expr =
+                mask_int(cx.types, ty, jsast::rt_call("bitreverse", vec![arg(0), jsast::num(bits as f64)]));
+            Some(write_place(cx, dest, expr))
         }
         "sin" | "sinf32" | "sinf64" => {
             Some(write_place(cx, dest, math_call("sin", vec![arg(0)])))
@@ -147,9 +156,7 @@ pub(super) fn lower_ext_intrinsic(
                         cx.types.get(dest_ty).map(|i| &i.kind)
                     {
                         for (i, f) in fields.iter().enumerate() {
-                            out.extend(store_linear(
-                                cx.types,
-                                cx.byte_set,
+                            out.extend(cx.store_linear(
                                 f.ty,
                                 super::mem::addr_offset(addr_id.clone(), f.offset),
                                 jsast::index(res_id.clone(), jsast::num(i as f64)),
@@ -190,7 +197,7 @@ pub(super) fn lower_ext_intrinsic(
                         jsast::num(0),
                     )
                 }
-                Some(TypeKind::Str) => jsast::member(p, "len"),
+                Some(TypeKind::Str) => jsast::rt_call("str_len", vec![p]),
                 Some(TypeKind::DynTrait) => {
                     jsast::index(jsast::member(p, "meta"), jsast::num(1))
                 }
@@ -238,12 +245,11 @@ pub(super) fn lower_ext_intrinsic(
                 )));
                 stmts.push(jsast::expr_stmt(jsast::rt_call("lin_copy", vec![b, tmp, sz])));
             } else {
-                let a_slot = jsast::index(jsast::member(a.clone(), "buf"), jsast::member(a.clone(), "off"));
-                let b_slot = jsast::index(jsast::member(b.clone(), "buf"), jsast::member(b.clone(), "off"));
-                let (bt, tmp) = cx.temp(a_slot.clone());
-                stmts.push(bt);
-                stmts.push(jsast::expr_stmt(jsast::assign(a_slot, b_slot.clone())));
-                stmts.push(jsast::expr_stmt(jsast::assign(b_slot, tmp)));
+                let mut args = vec![a, b];
+                if cx.types.get(ty).is_some_and(|i| i.is_indirect_js) {
+                    args.push(jsast::member(jsast::id("__rt"), "shallow_copy"));
+                }
+                stmts.push(jsast::expr_stmt(jsast::rt_call("swap", args)));
             }
             Some(stmts)
         }
@@ -436,13 +442,13 @@ fn lower_atomic(
     let is_lin = jsast::method_call(jsast::id("Number"), "isInteger", vec![p.clone()]);
     let read_cur = jsast::cond(
         is_lin.clone(),
-        load_linear(cx.types, cx.byte_set, ty, p.clone()),
+        cx.load_linear(ty, p.clone()),
         jsast::index(jsast::member(p.clone(), "buf"), jsast::member(p.clone(), "off")),
     );
     let write_val = |val: Expr| -> Stmt {
         jsast::if_else(
             is_lin.clone(),
-            store_linear(cx.types, cx.byte_set, ty, p.clone(), val.clone()),
+            cx.store_linear(ty, p.clone(), val.clone()),
             vec![jsast::expr_stmt(jsast::assign(
                 jsast::index(jsast::member(p.clone(), "buf"), jsast::member(p.clone(), "off")),
                 val,
@@ -477,12 +483,48 @@ fn lower_atomic(
             stmts.extend(write_place(cx, dest, old));
             Some(stmts)
         }
+        "atomic_max" | "atomic_umax" | "atomic_min" | "atomic_umin" => {
+            let cmp = if matches!(name, "atomic_max" | "atomic_umax") {
+                BinOp::Gt
+            } else {
+                BinOp::Lt
+            };
+            let (bo, old) = cx.temp(read_cur);
+            let (bv, rhs) = cx.temp(arg(1));
+            let next = jsast::cond(jsast::binary(cmp, old.clone(), rhs.clone()), old.clone(), rhs);
+            let mut stmts = vec![bp, bo, bv, write_val(next)];
+            stmts.extend(write_place(cx, dest, old));
+            Some(stmts)
+        }
         "atomic_cxchg" | "atomic_cxchgweak" => {
             let (bo, cur) = cx.temp(read_cur);
             let eq = jsast::binary(BinOp::StrictEq, cur.clone(), arg(1));
             let (beq, ok) = cx.temp(eq);
             let mut stmts = vec![bp, bo, beq, jsast::if_(ok.clone(), vec![write_val(arg(2))])];
-            stmts.extend(write_place(cx, dest, jsast::array(vec![cur, ok])));
+            let dest_ty = cx.local_info(dest.local).ty;
+            if dest.projections.is_empty()
+                && super::mem::is_linear_aggregate(cx.types, cx.byte_set, dest_ty)
+                && let Some(TypeKind::Tuple { fields }) = cx.types.get(dest_ty).map(|i| &i.kind)
+                && fields.len() == 2
+            {
+                let size = cx.type_size(dest_ty).max(1);
+                let align = cx.type_align(dest_ty).max(1);
+                let (bt, tmp) = cx.temp(jsast::rt_call(
+                    "sp_alloc",
+                    vec![jsast::num(size as f64), jsast::num(align as f64)],
+                ));
+                stmts.push(bt);
+                for (f, val) in fields.iter().zip([cur, ok]) {
+                    stmts.extend(cx.store_linear(
+                        f.ty,
+                        super::mem::addr_offset(tmp.clone(), f.offset),
+                        val,
+                    ));
+                }
+                stmts.extend(write_place(cx, dest, tmp));
+            } else {
+                stmts.extend(write_place(cx, dest, jsast::array(vec![cur, ok])));
+            }
             Some(stmts)
         }
         _ => None,

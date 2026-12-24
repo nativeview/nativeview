@@ -93,9 +93,7 @@ fn baseline_affects_ancestors(store: &NodeStore, b: NodeId, root: NodeId) -> boo
         let patch_self = |pv: RowPatchView<'_>| {
             pv.get_prop(NvLayout::ALIGN_SELF) == Some(NvAlignSelf::Baseline)
         };
-        responsive_rules_any(store, id, RuleLists::MediaAndContainer, patch_self)
-            || crate::scene::state_rules_of(store, id)
-                .is_some_and(|r| r.iter().any(|(_, pv)| patch_self(pv)))
+        responsive_rules_any(store, id, RuleLists::All, patch_self)
     };
     let checks_items = |id: NodeId| {
         let base = store
@@ -107,9 +105,7 @@ fn baseline_affects_ancestors(store: &NodeStore, b: NodeId, root: NodeId) -> boo
         let patch_items = |pv: RowPatchView<'_>| {
             pv.get_prop(NvLayout::ALIGN_ITEMS) == Some(NvAlignItems::Baseline)
         };
-        responsive_rules_any(store, id, RuleLists::MediaAndContainer, patch_items)
-            || crate::scene::state_rules_of(store, id)
-                .is_some_and(|r| r.iter().any(|(_, pv)| patch_items(pv)))
+        responsive_rules_any(store, id, RuleLists::All, patch_items)
     };
 
     if checks_self(b) {
@@ -371,6 +367,14 @@ impl TaffyStoreLayout {
             };
             let input = rec.to_layout_input();
             self.flex_scratch.clear();
+            self.subgrid_scratch.clear();
+            let calc_scratch = self.calc_scratch.get_mut();
+            calc_scratch.get_mut().clear();
+            let calc_ctx = super::calc::CalcContext::new(
+                (viewport.width, viewport.height),
+                &self.media_env,
+                calc_scratch,
+            );
             let resp_memo = &self.resp_memo.get_mut()[..self.resp_memo_len.0];
             let mut view = LayoutView {
                 store,
@@ -410,6 +414,8 @@ impl TaffyStoreLayout {
                 measurer: &*self.measurer,
                 measure_hooks: &self.measure_hooks,
                 flex_scratch: &mut self.flex_scratch,
+                subgrid_scratch: &mut self.subgrid_scratch,
+                calc_ctx: &calc_ctx,
                 #[cfg(test)]
                 force_taffy_flexbox: self.force_taffy_flexbox,
                 #[cfg(test)]

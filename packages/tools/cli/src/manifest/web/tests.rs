@@ -151,3 +151,20 @@ display = "swap"
         ManifestError::InvalidField { field: "web.fonts.path", .. }
     ));
 }
+
+#[test]
+fn parses_and_validates_web_engine() {
+    use crate::manifest::WebEngine;
+
+    assert_eq!(NvManifest::parse_toml("").unwrap().web.engine, WebEngine::Wasm);
+    assert_eq!(
+        NvManifest::parse_toml("[web]\nengine = \"dual\"\n").unwrap().web.engine,
+        WebEngine::Dual
+    );
+    assert_eq!(
+        NvManifest::parse_toml("[web]\nengine = \"js\"\n").unwrap().web.engine,
+        WebEngine::Js
+    );
+    let bad = NvManifest::parse_toml("[web]\nengine = \"asmjs\"\n").unwrap_err();
+    assert!(matches!(bad, ManifestError::InvalidField { field: "web.engine", .. }));
+}

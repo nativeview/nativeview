@@ -168,7 +168,7 @@ final class RouterTransportTests: XCTestCase {
         let asyncPayload = Array("swift-async-ok".utf8)
         let rtRef = _SendableRuntimeRef(api: rt.api, handle: handle)
         let asyncTask = Task<[UInt8], Error> {
-            try await router.invokeAsync(serviceId: kSvcTest, methodId: kMethodAsync, request: [])
+            try await router.invokeAsync(serviceId: kSvcTest, methodId: kMethodAsync, request: [UInt8]())
         }
         // Poll until host_invoke records pending id, then complete from a background thread.
         var pendingId: UInt64 = 0
@@ -192,7 +192,7 @@ final class RouterTransportTests: XCTestCase {
         for _ in 0..<200 {
             hostState.state.withLock { $0.lastPendingId = 0 }
             let t = Task<[UInt8], Error> {
-                try await router.invokeAsync(serviceId: kSvcTest, methodId: kMethodAsync, request: [])
+                try await router.invokeAsync(serviceId: kSvcTest, methodId: kMethodAsync, request: [UInt8]())
             }
             var reqId: UInt64 = 0
             for _ in 0..<500 {
@@ -230,7 +230,7 @@ final class RouterTransportTests: XCTestCase {
             try await Task.sleep(nanoseconds: 1_000_000)
         }
 
-        // 7. §2B #21: Zero-copy borrowed invokeSyncDecoded, invokeAsyncDecoded(requestString:), and subscribeEventsDecoded.
+        // 7. §2B #21: Zero-copy borrowed invokeSyncDecoded, invokeAsyncDecoded(request:), and subscribeEventsDecoded.
         var strReq = "swift-borrowed-zero-copy"
         let decodedLen: Int = try strReq.withUTF8 { reqBuf in
             try router.invokeSyncDecoded(serviceId: kSvcTest, methodId: kMethodEcho, request: reqBuf) { replyBuf in
@@ -241,7 +241,7 @@ final class RouterTransportTests: XCTestCase {
         XCTAssertEqual(decodedLen, 24)
 
         let asyncDecodedStr = try await router.invokeAsyncDecoded(
-            serviceId: kSvcTest, methodId: kMethodEcho, requestString: "swift-async-str"
+            serviceId: kSvcTest, methodId: kMethodEcho, request: "swift-async-str"
         ) { replyBuf in
             try nvDecodeRawStr(replyBuf)
         }
@@ -253,7 +253,7 @@ final class RouterTransportTests: XCTestCase {
             await withTaskCancellationHandler {
                 while !Task.isCancelled { await Task.yield() }
                 do {
-                    _ = try await router.invokeAsyncDecoded(serviceId: kSvcTest, methodId: kMethodAsync, request: []) { $0.count }
+                    _ = try await router.invokeAsyncDecoded(serviceId: kSvcTest, methodId: kMethodAsync, request: [UInt8]()) { $0.count }
                     XCTFail("expected cancelled error")
                 } catch let err as DirectError {
                     XCTAssertEqual(err, DirectError.status(ModStatus.cancelled.rawValue))

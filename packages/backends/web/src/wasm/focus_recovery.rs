@@ -513,9 +513,10 @@ mod tests {
     use nativeview_abi::ColorRgba;
     use nativeview_store::RowPatch;
     use nativeview_tables::interaction::InteractionState;
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::{Display, Responsive, ResponsiveRules, StateRules};
-    use nativeview_tables::{StateStyleRule, StylePatchExt};
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::{Display, Responsive};
+    use nativeview_tables::StylePatchExt;
     use wasm_bindgen_test::wasm_bindgen_test;
 
     #[wasm_bindgen_test]
@@ -530,20 +531,20 @@ mod tests {
         let hover_vis = tx.create();
 
         let bg_patch = RowPatch::new().background(ColorRgba::rgba(1, 2, 3, 255));
-        tx.edit::<Interaction>(hover_bg).state_rules(Some(&StateRules::new(vec![
-            StateStyleRule::new(InteractionState::HOVER, bg_patch),
+        tx.edit::<Responsive>(hover_bg).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::state(InteractionState::HOVER), bg_patch),
         ])));
 
         tx.edit::<Responsive>(show_on_node).show_on_widths(900);
 
         let none_patch = RowPatch::new().display(Display::None);
-        tx.edit::<Responsive>(media_none).rules(Some(&ResponsiveRules::new(vec![
-            ResponsiveRule::new(MediaQuery::max_width(600), none_patch),
+        tx.edit::<Responsive>(media_none).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::media(MediaQuery::max_width(600)), none_patch),
         ])));
 
         let vis_patch = RowPatch::new().visibility(Visibility::Hidden);
-        tx.edit::<Interaction>(hover_vis).state_rules(Some(&StateRules::new(vec![
-            StateStyleRule::new(InteractionState::HOVER, vis_patch),
+        tx.edit::<Responsive>(hover_vis).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::state(InteractionState::HOVER), vis_patch),
         ])));
 
         tx.set_children(

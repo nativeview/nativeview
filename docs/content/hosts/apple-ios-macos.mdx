@@ -1,27 +1,32 @@
 ---
 title: "Apple (macOS & iOS)"
-description: "Shared packages/backends/apple UIKit/AppKit layer, macOS AppKit & RN-macOS components, iOS/iPadOS UIKit multi-scene, Xcode 27 / iOS 27 UIScene lifecycle, and zero-Xcode Simulator launcher."
+description: "Build and run NativeView apps on macOS AppKit, iOS and iPadOS UIKit, iOS Simulator, and physical iPhone devices."
+type: reference
 order: 4
 ---
 
-# Apple Hosts (`packages/backends/apple`, `macos-shell`, `ios-shell`)
+# Apple hosts
 
-Apple platforms share a single DRY Objective-C++ core in **`packages/backends/apple/`** running on `libnv_runtime` through `packages/core/host-cxx` (`nv::host::HostSession` + `SceneReader`). The runtime hosts the app, lays out text with native CoreText/`NSString` measurement, and pairs; both **macOS AppKit** (`hosts/macos-shell`) and **iOS / iPadOS UIKit** (`hosts/ios-shell`) realize its `NvSceneView` as native views.
+Run NativeView apps on macOS with AppKit and on iOS and iPadOS with UIKit. Both hosts share a single Objective-C++ layer in `packages/backends/apple/` that lays out text with CoreText and reconciles your UI directly into native views.
 
-## Shared `packages/backends/apple/` Layer
+## Shared Apple host layer
 
-To enforce strict DRY between UIKit and AppKit, all cross-Apple plumbing lives once in `packages/backends/apple/`:
+Cross-Apple host code lives once in `packages/backends/apple/` and is shared by both the macOS and iOS shells:
 
-- **`component/Host+Session.mm`** — Drives the `libnv_runtime` session: app `dlopen` / `nv_get_interface`, Tier-1 `NV_HOT_PATCH` hot-patch ingestion, and Tier-2 state-preserving `.dylib` reload (`snapshot_state` → `restore_state`).
-- **`component/Host.mm`** — Native view controller glue, geometry sanitization (guarding against AppKit's `_NSViewValidateGeometry` `SIGTRAP` on non-finite rects), and CoreText text measurement.
-- **`scene/Reconciler.mm`** — Incremental view reconciliation driven directly by `NvSceneView` dirty indices, mapping `View`, `Text`, `ScrollView`, `Image`, `TextInput`, `Pressable`, and `SkiaCanvas` to `NSView`/`UIView` subclasses with full VoiceOver accessibility attributes.
+| File | Responsibility |
+| :--- | :--- |
+| `component/Host+Session.mm` | Loads the app library, ingests live hot patches, and handles state-preserving `.dylib` reloads. |
+| `component/Host.mm` | Connects native view controllers, sanitizes non-finite layout geometry on AppKit, and measures text with CoreText. |
+| `scene/Reconciler.mm` | Reconciles dirty views incrementally into native `NSView` and `UIView` subclasses with VoiceOver accessibility attributes. |
 
-## macOS AppKit (`hosts/macos-shell`)
+## macOS AppKit
 
-- **Flipped top-left coordinates** — `RCTNvMacComponentView` uses `isFlipped = YES` so AppKit frames match the runtime's `NvLayoutRect` coordinates 1:1.
-- **Standalone & `react-native-macos` component** — Subclasses `RCTViewComponentView` under `-DNV_WITH_RN_FABRIC=1` or `NSView` in standalone builds.
-- **Multi-window (`appkit/WindowManager.mm`)** — Manages `NSWindow`, `NSPanel`, native sheets (`beginSheet:completionHandler:`), `NSPopover`, and `NSWindowDelegate` close veto.
-- **Live thin-client pairing** — Supports `--pair-connect <host:port> --pair-transport <udp|tcp|ws> --pair-token <secret>` via the runtime's pairing client.
+The macOS desktop host lives in `hosts/macos-shell`:
+
+- **Flipped top-left coordinates** — `RCTNvMacComponentView` uses `isFlipped = YES` so AppKit frames match NativeView's top-left layout coordinates.
+- **Standalone or React Native macOS** — Compiles as a standalone `NSView`, or subclasses `RCTViewComponentView` for React Native Fabric builds.
+- **Multi-window support** — Manages native windows, panels, sheets, popovers, and close-veto delegates in `appkit/WindowManager.mm`.
+- **Live thin-client pairing** — Connects to a remote dev server over UDP, TCP, or WebSocket with `--pair-connect` and `--pair-token`.
 
 ```bash title="Build, test, and run the macOS AppKit host"
 cargo build -p nativeview-studio-workspace
@@ -34,15 +39,18 @@ ctest --test-dir hosts/macos-shell/build --output-on-failure
   --dylib target/debug/libnativeview_studio_workspace.dylib
 ```
 
-## iOS & iPadOS UIKit (`hosts/ios-shell`)
+## iOS and iPadOS UIKit
 
-- **Physical iPhone `.xcodeproj` + `xcrun devicectl` (`cargo nv build/run -t ios`)** — Cross-compiles `libnv_runtime.a` and `hosts/ios-shell` into a cached static host archive (`libnv_ios_host.a`), packages your Rust app as a signed `Frameworks/NvApp.framework` (or omits it for `--pair-only`), emits a ready-to-open `<Executable>.xcodeproj` with a Rust auto-rebuild phase on **⌘R**, builds/signs via `xcodebuild -allowProvisioningUpdates`, and installs/launches onto your iPhone via `xcrun devicectl`. See the dedicated [iPhone (Physical Device)](/hosts/iphone) guide.
-- **Zero-Xcode-project Simulator builder & launcher (`cargo nv build/run -t ios-sim`)** — Cross-compiles `libnv_runtime.a` and the app `cdylib` for `aarch64-apple-ios-sim`, builds the cached `hosts/ios-shell/CMakeLists.txt` Mach-O binary (`-DNV_MODULES=...`), emits & lints `Info.plist`, ad-hoc signs `<Executable>.app`, boots the Simulator, installs, and launches without `.xcodeproj` or `xcodebuild`.
-- **Embeddable RN component view (`RCTNvComponentView.{h,mm}`)** — Subclasses `RCTViewComponentView` under `-DNV_WITH_RN_FABRIC=1` to drop any NV Rust surface inside an existing React Native iOS app.
-- **iPadOS multi-scene & iOS 27 `UIScene` lifecycle** — `nativeview-cli`'s `emit_ios_info_plist` declares `UIApplicationSceneManifest` (`NvIosSceneDelegate`) + `UILaunchScreen` from `nativeview.toml` and `main.mm` creates `UIWindow` via `initWithWindowScene:` inside `scene:willConnectToSession:options:`.
+The iOS and iPadOS host lives in `hosts/ios-shell`:
 
-<Callout kind="warning" title="Xcode 27 & iOS 27 Simulator SDK requirements">
-Apps linked against `iPhoneSimulator27.0.sdk` that create a `UIWindow` inside `UIApplicationDelegate` without `UIScene` lifecycle adoption crash immediately with `SIGTRAP` (`EXC_BREAKPOINT`). Additionally, Xcode 27 replaces `Simulator.app` with `DeviceHub.app`. Both are handled automatically by `emit_ios_info_plist`, `hosts/ios-shell/main.mm`, and `cargo nv run -t ios-sim` — see [Upstream Notes](/reference/upstream-notes).
+- **Physical iPhone builds** — Run `cargo nv run -t ios` to cross-compile the host and app, emit a ready-to-open Xcode project with auto-rebuild on **⌘R**, build and sign with `xcodebuild`, and install onto your iPhone. See the [iPhone guide](/hosts/iphone) for provisioning details.
+- **Simulator builds without Xcode projects** — Run `cargo nv run -t ios-sim` to cross-compile for `aarch64-apple-ios-sim`, generate and ad-hoc sign the app bundle, boot the Simulator, and launch directly.
+- **Embeddable React Native view** — Enable `-DNV_WITH_RN_FABRIC=1` to drop a NativeView surface into an existing React Native iOS app via `RCTNvComponentView`.
+- **Multi-scene and iOS 27 lifecycle** — The CLI generates the scene manifest and launch screen entries from `nativeview.toml`, and the host creates its window inside the scene delegate.
+- **Native docked sheets** — When a bottom `Sheet` is paired with `SheetDock`, UIKit and SwiftUI drive interactive Mail-style presentation and docking natively on iOS. Pass `-DNV_ALLOW_PRIVATE_APIS=OFF` in CMake or set `NV_ALLOW_PRIVATE_APIS=0` when resolving with SwiftPM for strict App Store builds that fall back to the cross-platform spring morph automatically.
+
+<Callout kind="warning" title="Xcode 27 and iOS 27 Simulator SDK requirements">
+Apps linked against `iPhoneSimulator27.0.sdk` that create a window outside the `UIScene` lifecycle crash immediately at launch. Xcode 27 also replaces `Simulator.app` with `DeviceHub.app`. Both requirements are handled automatically by `cargo nv run -t ios-sim` — see [Upstream notes](/reference/upstream-notes).
 </Callout>
 
 ```bash title="Build and launch on iOS Simulator or physical iPhone"

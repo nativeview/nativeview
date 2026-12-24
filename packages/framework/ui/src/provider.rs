@@ -1,57 +1,57 @@
 //! Unified ergonomic root/subtree design-system provider ([`UiProvider`]).
 //!
-//! [`UiProvider`] composes [`ThemeProvider`](crate::ThemeProvider),
-//! [`ScopedTheme`], [`RecipeThemeProvider`],
-//! and [`PresentationPolicyProvider`] into one wrapper while
-//! leaving every underlying provider independently composable for targeted subtree overrides.
+//! [`UiProvider`] composes [`ThemeProvider`](crate::ThemeProvider), [`ScopedTheme`],
+//! [`RecipeThemeProvider`], and [`PresentationPolicyProvider`] from ONE single-sourced
+//! `Skin × Polarity × TenantBrand` [`Theme`] so `use_theme()` and `use_theme_values()` stay in
+//! exact 1:1 lockstep across every skin, polarity, tenant brand, density, and Dynamic Type update.
 
-use nativeview_abi::{ColorScheme, ContrastLevel};
-use nativeview_interop::traits::{
-    use_trait, use_trait_with_source, TextScale, TraitScopeContext, UiDensity,
-};
-use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
+use nativeview_abi::{ContrastLevel, Polarity};
+use nativeview_interop::traits::UiDensity;
+use nativeview_reactive::{create_effect, provide_context, untrack, LocalSignal};
 use nativeview_style::ThemeOverride;
 use nativeview_view::{component, AnyView, OptProp, Prop, ScopedTheme, View};
 
 use crate::presentation::{PresentationPolicy, PresentationPolicyProvider};
-use crate::recipes::{RecipeTheme, RecipeThemeProvider, StylePreset};
-use crate::theme::bridge::compute_theme_epoch;
-use crate::theme::{use_system_appearance, Accent, Theme, ThemeMode};
+use crate::recipes::{RecipeTheme, RecipeThemeProvider};
+use crate::theme::{
+    normalized_theme_values, use_system_appearance, wrap_color_scheme_node, Accent, Skin,
+    TenantBrand, Theme, ThemeMode,
+};
 
-/// Resolves the active [`Theme`], effective [`StylePreset`] (promoting to
-/// [`StylePreset::HighContrast`] when ambient OS High Contrast is active), and dark-mode flag
-/// against the live ambient OS appearance.
+/// Resolves ONE canonical [`Theme`] from orthogonal `Skin × Polarity × TenantBrand` axes against
+/// the live ambient OS appearance.
 fn resolve_ui_theme(
-    preset: StylePreset,
+    skin: Skin,
     mode: ThemeMode,
+    contrast: Option<ContrastLevel>,
+    tenant: Option<TenantBrand>,
     accent: Option<Accent>,
     density: Option<UiDensity>,
-) -> (Theme, StylePreset, bool) {
+) -> Theme {
     let appearance = use_system_appearance();
-    let effective_preset = if appearance.contrast == ContrastLevel::High {
-        StylePreset::HighContrast
-    } else {
-        preset
-    };
-    let dark = matches!(mode.resolve(appearance.scheme), ColorScheme::Dark);
-    let mut theme = effective_preset.theme(dark);
+    let polarity = Polarity::new(
+        mode.resolve(appearance.scheme),
+        contrast.unwrap_or(appearance.contrast),
+    );
+    let mut theme = Theme::preset(polarity, skin);
+    if let Some(t) = tenant {
+        theme = theme.with_tenant(t);
+    }
     if let Some(acc) = accent {
         theme = theme.with_accent(acc);
     }
     if let Some(den) = density {
         theme = theme.with_density(den);
     }
-    (theme, effective_preset, dark)
+    theme
 }
 
 /// Unified ergonomic design-system provider configuring theme tokens, semantic palette, component
 /// slot recipes, and adaptive native/custom presentation policy in one wrapper.
 ///
-/// Low-level providers ([`ThemeProvider`](crate::ThemeProvider),
-/// [`ScopedTheme`],
-/// [`RecipeThemeProvider`], and
-/// [`PresentationPolicyProvider`]) remain independently
-/// composable inside any subtree.
+/// Low-level providers ([`ThemeProvider`](crate::ThemeProvider), [`ScopedTheme`],
+/// [`RecipeThemeProvider`], and [`PresentationPolicyProvider`]) remain independently composable
+/// inside any subtree.
 ///
 /// # Examples
 ///
@@ -63,7 +63,7 @@ fn resolve_ui_theme(
 ///
 /// let _app = view! {
 ///     UiProvider(
-///         preset: StylePreset::Shadcn,
+///         skin: Skin::Shadcn,
 ///         mode: ThemeMode::System,
 ///         presentation: PresentationPolicy::ADAPTIVE,
 ///     ) {
@@ -76,8 +76,10 @@ fn resolve_ui_theme(
 /// ```
 #[component]
 pub fn UiProvider(
-    #[prop(default)] preset: Prop<StylePreset>,
+    #[prop(default)] skin: Prop<Skin>,
     #[prop(default)] mode: Prop<ThemeMode>,
+    #[prop(default)] contrast: OptProp<ContrastLevel>,
+    #[prop(default)] tenant: OptProp<TenantBrand>,
     #[prop(default)] accent: OptProp<Accent>,
     #[prop(default)] density: OptProp<UiDensity>,
     #[prop(default)] theme_override: OptProp<ThemeOverride>,
@@ -85,42 +87,41 @@ pub fn UiProvider(
     #[prop(default)] presentation: OptProp<PresentationPolicy>,
     children: AnyView,
 ) -> impl View {
-    let preset = preset.into_copy();
+    let skin = skin.into_copy();
     let mode = mode.into_copy();
+    let contrast = contrast.into_copy();
+    let tenant = tenant.into_copy();
     let accent = accent.into_copy();
     let density = density.into_copy();
     let presentation = presentation.into_copy();
 
-    let (initial_theme, _, _) = untrack(|| {
-        resolve_ui_theme(preset.get(), mode.get(), accent.get(), density.get())
+    let initial_theme = untrack(|| {
+        resolve_ui_theme(
+            skin.get(),
+            mode.get(),
+            contrast.get(),
+            tenant.get(),
+            accent.get(),
+            density.get(),
+        )
     });
     let theme_sig = LocalSignal::new(initial_theme);
     provide_context(theme_sig);
 
     create_effect(move || {
-        let (next, _, _) = resolve_ui_theme(preset.get(), mode.get(), accent.get(), density.get());
+        let next = resolve_ui_theme(
+            skin.get(),
+            mode.get(),
+            contrast.get(),
+            tenant.get(),
+            accent.get(),
+            density.get(),
+        );
         theme_sig.set_if_changed(next);
     });
 
     let scoped_values = Prop::Derived(Box::new(move || {
-        let acc = accent.get();
-        let den = density.get();
-        let (base, effective_preset, dark) = resolve_ui_theme(preset.get(), mode.get(), acc, den);
-        let mut tv = effective_preset.theme_values_with(dark, acc, den);
-        if try_use_context::<TraitScopeContext>().is_some() {
-            let (scale, is_scoped) = use_trait_with_source::<TextScale>();
-            let eff = if is_scoped {
-                base.apply_scoped_text_scale(scale)
-            } else {
-                base.apply_trait_text_scale(scale)
-            };
-            let env_text_scale = TextScale::sanitize(scale);
-            let env_density_scale = [0.8f32, 1.0, 1.15][use_trait::<UiDensity>() as usize];
-            let norm = eff.build_theme_values_normalized(env_text_scale, env_density_scale);
-            tv.text_sizes = norm.text_sizes;
-            tv.spacing_unit /= env_density_scale;
-            tv.epoch = compute_theme_epoch(&tv);
-        }
+        let mut tv = normalized_theme_values(theme_sig.get());
         if let Some(ov) = theme_override.get() {
             tv = tv.with_override(&ov);
         }
@@ -128,14 +129,7 @@ pub fn UiProvider(
     }));
 
     let recipe_prop = Prop::Derived(Box::new(move || {
-        recipes.get().unwrap_or_else(|| {
-            let effective_preset = if use_system_appearance().contrast == ContrastLevel::High {
-                StylePreset::HighContrast
-            } else {
-                preset.get()
-            };
-            RecipeTheme::for_preset(effective_preset)
-        })
+        recipes.get().unwrap_or_else(|| RecipeTheme::for_skin(skin.get()))
     }));
 
     let policy_prop = Prop::Derived(Box::new(move || {
@@ -148,19 +142,22 @@ pub fn UiProvider(
             .children(children)
             .build(),
     );
-    let wrapped = RecipeThemeProvider::builder()
-        .theme(recipe_prop)
-        .children(inner)
-        .build();
-    ScopedTheme::new(scoped_values).children(wrapped)
+    let wrapped = AnyView::new(
+        RecipeThemeProvider::builder()
+            .theme(recipe_prop)
+            .children(inner)
+            .build(),
+    );
+    let themed = wrap_color_scheme_node(theme_sig, wrapped);
+    ScopedTheme::new(scoped_values).children(themed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     #[cfg(feature = "button")]
     use std::cell::RefCell;
-    use std::cell::Cell;
     use std::rc::Rc;
 
     #[cfg(feature = "button")]
@@ -196,7 +193,7 @@ mod tests {
 
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
             UiProvider::builder()
-                .preset(StylePreset::Shadcn)
+                .skin(Skin::Shadcn)
                 .mode(ThemeMode::Dark)
                 .presentation(PresentationPolicy::ADAPTIVE)
                 .children(AnyView::new(Text(move || {
@@ -216,6 +213,48 @@ mod tests {
         assert_eq!(saw_policy.get(), PresentationPolicy::ADAPTIVE);
     }
 
+    #[test]
+    fn use_theme_and_use_theme_values_are_identical_across_every_skin_and_polarity() {
+        for skin in Skin::ALL {
+            for polarity in Polarity::ALL {
+                let observed = Rc::new(Cell::new(false));
+                let observed_c = Rc::clone(&observed);
+                let mode = match polarity.scheme() {
+                    nativeview_abi::ColorScheme::Light => ThemeMode::Light,
+                    nativeview_abi::ColorScheme::Dark => ThemeMode::Dark,
+                };
+                let contrast = polarity.contrast();
+
+                let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+                    UiProvider::builder()
+                        .skin(skin)
+                        .mode(mode)
+                        .contrast(Some(contrast))
+                        .children(AnyView::new(Text(move || {
+                            let t = use_theme();
+                            let tv = use_theme_values();
+                            let expected = t.to_theme_values();
+                            assert_eq!(t.skin, skin);
+                            assert_eq!(t.polarity, polarity);
+                            assert_eq!(tv.is_dark, expected.is_dark);
+                            assert_eq!(tv.high_contrast, expected.high_contrast);
+                            assert_eq!(tv.colors, expected.colors);
+                            assert_eq!(tv.radii, expected.radii);
+                            assert_eq!(tv.spacing_unit, expected.spacing_unit);
+                            assert_eq!(tv.font_sans, expected.font_sans);
+                            assert_eq!(tv.font_serif, expected.font_serif);
+                            observed_c.set(true);
+                            "ok"
+                        })))
+                        .build()
+                });
+                let mut headless = HeadlessBackend::new();
+                surface.commit_to(FrameId(1), &mut headless).unwrap();
+                assert!(observed.get(), "parity check ran for {skin:?} × {polarity:?}");
+            }
+        }
+    }
+
     #[cfg(feature = "button")]
     #[test]
     fn ui_provider_scoped_theme_reflects_reactive_accent_density_and_override() {
@@ -231,7 +270,7 @@ mod tests {
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
             let use_alt = LocalSignal::new(false);
             UiProvider::builder()
-                .preset(StylePreset::Shadcn)
+                .skin(Skin::Shadcn)
                 .mode(ThemeMode::Light)
                 .accent(move || Some(if use_alt.get() { rose } else { Accent::COBALT }))
                 .density(move || {
@@ -270,8 +309,8 @@ mod tests {
         let mut headless = HeadlessBackend::new();
         surface.commit_to(FrameId(1), &mut headless).unwrap();
 
-        let cobalt_theme = StylePreset::Shadcn
-            .theme(false)
+        let cobalt_theme = Skin::Shadcn
+            .theme(Polarity::Light)
             .with_accent(Accent::COBALT)
             .with_density(UiDensity::Compact);
         let (primary_1, fg_1, spacing_1, radius_1) = *observed.borrow();
@@ -302,8 +341,8 @@ mod tests {
         assert!(surface.dispatch_events(batch.as_validated()));
         surface.commit_to(FrameId(2), &mut headless).unwrap();
 
-        let rose_theme = StylePreset::Shadcn
-            .theme(false)
+        let rose_theme = Skin::Shadcn
+            .theme(Polarity::Light)
             .with_accent(rose)
             .with_density(UiDensity::Spacious);
         let (primary_2, fg_2, spacing_2, radius_2) = *observed.borrow();
@@ -327,28 +366,29 @@ mod tests {
         use nativeview_interop::traits::{HighContrast, TraitOverrides};
         use nativeview_view::TraitScope;
 
-        // 1. Soft preset preserves 4.5 base spacing proportionally across densities.
+        // 1. Soft skin preserves 4.5 base spacing proportionally across densities.
         assert_eq!(
-            StylePreset::Soft
-                .theme_values_with(false, None, Some(UiDensity::Comfortable))
+            Skin::Soft
+                .theme_values_with(Polarity::Light, None, None, Some(UiDensity::Comfortable))
                 .spacing_unit,
             4.5
         );
         assert_eq!(
-            StylePreset::Soft
-                .theme_values_with(false, None, Some(UiDensity::Compact))
+            Skin::Soft
+                .theme_values_with(Polarity::Light, None, None, Some(UiDensity::Compact))
                 .spacing_unit,
             2.25
         );
         assert_eq!(
-            StylePreset::Soft
-                .theme_values_with(false, None, Some(UiDensity::Spacious))
+            Skin::Soft
+                .theme_values_with(Polarity::Light, None, None, Some(UiDensity::Spacious))
                 .spacing_unit,
             6.75
         );
 
-        // 2. Ambient OS HighContrast + TraitScope<UiDensity> normalize cleanly without double-scaling.
-        let saw = Rc::new(Cell::new((false, false, 0.0f32)));
+        // 2. Ambient OS HighContrast + TraitScope<UiDensity> normalize cleanly without double-scaling
+        //    while preserving the active Skin (`Shadcn` + `HighContrastDark`)!
+        let saw = Rc::new(Cell::new((Skin::Precision, false, false, 0.0f32)));
         let saw_c = Rc::clone(&saw);
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
             TraitScope::new(
@@ -356,13 +396,13 @@ mod tests {
                     .with::<HighContrast>(true)
                     .with::<UiDensity>(UiDensity::Compact),
                 UiProvider::builder()
-                    .preset(StylePreset::Shadcn)
+                    .skin(Skin::Shadcn)
                     .mode(ThemeMode::Dark)
                     .density(Some(UiDensity::Compact))
                     .children(AnyView::new(Text(move || {
                         let t = use_theme();
                         let tv = use_theme_values();
-                        saw_c.set((t.is_high_contrast(), tv.high_contrast, tv.spacing_unit));
+                        saw_c.set((t.skin, t.is_high_contrast(), tv.high_contrast, tv.spacing_unit));
                         "hc"
                     })))
                     .build(),
@@ -370,14 +410,74 @@ mod tests {
         });
         let mut headless = HeadlessBackend::new();
         surface.commit_to(FrameId(1), &mut headless).unwrap();
-        let (theme_hc, tv_hc, spacing_unit) = saw.get();
+        let (skin, theme_hc, tv_hc, spacing_unit) = saw.get();
+        assert_eq!(skin, Skin::Shadcn, "HighContrast polarity preserves the orthogonal Skin");
         assert!(theme_hc, "UiProvider theme must honor ambient HighContrast");
         assert!(tv_hc, "UiProvider ScopedTheme ThemeValues must honor ambient HighContrast");
-        // Compact density (2.0) divided by ambient Compact StyleEnv density_scale (0.8) = 2.5,
-        // so StyleEnv resolves `2.5 * 0.8 = 2.0` without double-scaling.
         assert!(
             (spacing_unit - 2.5).abs() < 1e-5,
             "expected normalized spacing_unit 2.5, got {spacing_unit}"
+        );
+    }
+
+    #[test]
+    fn ui_provider_propagates_color_scheme_and_theme_provider_binds_skin_recipes() {
+        use nativeview_tables::tables::{ColorSchemeHint, Visual as VisualTable};
+
+        // 1. UiProvider emits a Display::Contents wrapper node carrying the resolved ColorScheme.
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            UiProvider::builder()
+                .skin(Skin::Shadcn)
+                .mode(ThemeMode::Dark)
+                .children(AnyView::new(Text("dark-child")))
+                .build()
+        });
+        let mut headless = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+        let has_dark_scheme = surface.store().live_nodes().any(|id| {
+            surface
+                .store()
+                .try_row::<VisualTable>(id)
+                .is_some_and(|row| row.color_scheme() == ColorSchemeHint::Dark)
+        });
+        assert!(
+            has_dark_scheme,
+            "UiProvider must propagate ColorSchemeHint::Dark onto its layout-transparent wrapper node"
+        );
+
+        // 2. ThemeProvider binds RecipeTheme to initial.skin (and updates reactively on skin change).
+        let saw_recipe = Rc::new(core::cell::RefCell::new(RecipeTheme::new()));
+        let saw_c = Rc::clone(&saw_recipe);
+        let theme_sig = Rc::new(core::cell::Cell::new(None::<LocalSignal<Theme>>));
+        let theme_sig_c = Rc::clone(&theme_sig);
+        let mut tp_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let sig = LocalSignal::new(Theme::preset(Polarity::Light, Skin::Shadcn));
+            theme_sig_c.set(Some(sig));
+            crate::ThemeProvider::builder()
+                .theme(sig)
+                .children(AnyView::new(Text(move || {
+                    *saw_c.borrow_mut() = use_recipe_theme();
+                    "tp"
+                })))
+                .build()
+        });
+        tp_surface.commit_to(FrameId(1), &mut headless).unwrap();
+        assert_eq!(
+            *saw_recipe.borrow(),
+            RecipeTheme::for_skin(Skin::Shadcn),
+            "ThemeProvider must bind RecipeTheme to theme.skin"
+        );
+        tp_surface.run_in_runtime(|| {
+            theme_sig
+                .get()
+                .unwrap()
+                .set(Theme::preset(Polarity::Dark, Skin::Editorial));
+        });
+        tp_surface.commit_to(FrameId(2), &mut headless).unwrap();
+        assert_eq!(
+            *saw_recipe.borrow(),
+            RecipeTheme::for_skin(Skin::Editorial),
+            "ThemeProvider must update RecipeTheme when theme.skin changes"
         );
     }
 }

@@ -81,7 +81,7 @@ use nativeview_abi::{
     EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, NvAbi, SurfaceId, TimestampUs,
     ValidatedEvent,
 };
-use nativeview_store::{NodeStore, NvTable, Res, ResourceId, Str};
+use nativeview_store::{NodeStore, NvTable, Res, ResourceId, Rgba, Str};
 
 pub use controlled::{ControlledText, TEXT_INPUT_CONTROLLED_POLICY, TEXT_INPUT_MAX_IN_FLIGHT};
 pub use conversation::{
@@ -234,6 +234,9 @@ pub struct TextInput {
     /// ([`is_password_input`]).
     #[effect(semantics)]
     pub conversation_context: Res<ConversationContext>,
+    /// Optional placeholder ink color (`None` = platform default / muted text ink).
+    #[effect(paint)]
+    pub placeholder_color: Option<Rgba>,
 }
 
 /// Extension helpers for emitting [`TextInputEvent`] records into an [`EventBatchBuf`].
@@ -467,9 +470,9 @@ pub fn effective_conversation_context<'a>(
 }
 
 const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nv.text_input").0);
-const _: () = assert!(TextInput::DESC.words() == 18);
+const _: () = assert!(TextInput::DESC.words() == 20);
 const _: () = assert!(TextInput::DESC.events_word == 0);
-const _: () = assert!(TextInput::DESC.fields.len() == 18);
+const _: () = assert!(TextInput::DESC.fields.len() == 19);
 const _: () = assert!(
     (TextInput::DESC.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0
 );

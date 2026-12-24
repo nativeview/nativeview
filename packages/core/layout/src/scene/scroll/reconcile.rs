@@ -8,7 +8,7 @@ use nativeview_tables::tables::Scroll;
 use crate::StoreLayoutEngine;
 
 use super::super::LaidOutScene;
-use super::{EMPTY_SEQ_SLOT, ScrollReconcileEntry};
+use super::{EMPTY_SEQ_SLOT, HeldRequest, ScrollReconcileEntry};
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Fast-path guard around [`Self::reconcile_scroll_offsets`]: skips all work in `O(1)` when
@@ -70,6 +70,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
             self.scroll.step_visual_scratch = drop_ids;
         }
+        self.scroll.held.retain(|h| store.is_live(h.node));
         self.scroll_physics.prune_missing(store);
         self.scroll
             .step_snapped_scratch
@@ -98,6 +99,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         for entry in updates.drain(..) {
             self.scroll.set_last_requested_seq(entry.id, entry.seq);
+            if entry.explicit_seek || !self.scroll.held.is_empty() {
+                self.scroll.held.retain(|h| h.node != entry.id);
+            }
+            if entry.held {
+                let reached = (entry.x, entry.y);
+                self.scroll.held.push(HeldRequest { node: entry.id, seq: entry.seq, reached });
+            }
             let spacer = store
                 .try_row::<Scroll>(entry.id)
                 .and_then(|s| s.virtual_top_spacer())
@@ -153,7 +161,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let (mut sx, mut sy) = (prev_x, prev_y);
         let seq = scroll.as_ref().map_or(0, |s| s.requested_scroll_seq());
         let prev_seq = self.scroll.last_requested_seq(id);
-        let explicit_seek = seq != 0 && seq != prev_seq;
+        // Content that a held request waits for may have grown: ask again.
+        let follows = self
+            .scroll
+            .held
+            .iter()
+            .any(|h| h.node == id && h.seq == seq && h.reached == (prev_x, prev_y));
+        let explicit_seek = seq != 0 && (seq != prev_seq || follows);
         let mut anchor_dx = 0.0f32;
         let mut anchor_dy = 0.0f32;
 
@@ -191,6 +205,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         };
         let nx = sx.clamp(lo_x, hi_x);
         let ny = sy.clamp(0.0, max_y);
+        let held = explicit_seek
+            && scroll.as_ref().is_some_and(|s| s.requested_scroll_held_seq() == seq)
+            && ((allow_x && (nx - sx).abs() > 0.5) || (allow_y && (ny - sy).abs() > 0.5));
         let (ox, oy) = self.scroll_physics.overscroll(id);
         let had_overscroll = ox.abs() > 1e-4 || oy.abs() > 1e-4;
         let changed = (nx - prev_x).abs() > 1e-4
@@ -206,6 +223,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             anchor_dy,
             seq,
             explicit_seek,
+            held,
             changed,
         });
     }

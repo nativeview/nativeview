@@ -2,15 +2,21 @@
 
 use nativeview_abi::NodeId;
 use nativeview_backend_skia::gpu::{FrameTelemetry, GpuBackendKind};
-use nativeview_backend_skia::{CursorKind, GpuSurfaceBackend, PixelBuffer};
+use nativeview_backend_skia::{CursorKind, GpuSurfaceBackend, PixelBuffer, RetainedEditHost};
 use nativeview_engine::{LayoutRect, StoreWireReplica, Viewport};
 use nativeview_store::NodeStore;
 
 use crate::session::{DesktopSession, ShellSkiaBackend};
 use nativeview_engine::TextExchange;
-use crate::DesktopApp;
+use crate::{DesktopApp, LayoutEngineChoice};
 
 impl<A: DesktopApp> DesktopSession<A> {
+    /// Records the [`LayoutEngineChoice`] associated with this session's replica.
+    pub fn with_layout_choice(mut self, layout_choice: LayoutEngineChoice) -> Self {
+        self.layout_choice = layout_choice;
+        self
+    }
+
     /// Returns the monotonic store generation (bumped on keyframe resets / reloads).
     #[inline]
     pub fn store_generation(&self) -> u32 {

@@ -55,6 +55,7 @@ pub struct NodeStore {
     pub(crate) structure_epoch: u64,
     pub(crate) stacking_context_tables_epoch: u64,
     pub(crate) ephemeral_resource_epoch: u64,
+    pub(crate) suppress_transitions: bool,
     /// Process-unique identity of this store (and its [`ResourceStore`], which never leaves it).
     instance: u64,
 }
@@ -105,6 +106,7 @@ impl NodeStore {
             structure_epoch: 0,
             stacking_context_tables_epoch: 0,
             ephemeral_resource_epoch: 0,
+            suppress_transitions: false,
             instance: NEXT_STORE_INSTANCE.fetch_add(1, Ordering::Relaxed),
         }
     }
@@ -428,6 +430,17 @@ impl NodeStore {
         (1..self.nodes.len()).filter_map(|i| self.id_at(i))
     }
 
+    /// Number of currently live nodes (excluding slot 0 and dead/free slots).
+    #[inline]
+    pub fn live_count(&self) -> usize {
+        self.nodes
+            .as_slice()
+            .iter()
+            .skip(1)
+            .filter(|r| (r.flags & LIVE) != 0)
+            .count()
+    }
+
     /// Returns the parent of live node `id`, or `None` if `id` is root, detached, or dead.
     #[inline]
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
@@ -556,6 +569,18 @@ impl NodeStore {
     #[inline]
     pub fn resource<R: FlatResource>(&self, id: ResourceId) -> Option<R::View<'_>> {
         self.resources.get::<R>(id)
+    }
+
+    /// Zero-copy UTF-8 lookup for a [`crate::TextRes`] resource id (returns `""` if `id` is
+    /// `ResourceId::NONE`, stale, or not a `TextRes`).
+    #[inline]
+    pub fn text_res(&self, id: ResourceId) -> &str {
+        if id.is_none() {
+            return "";
+        }
+        self.resources
+            .get::<crate::resource::TextRes>(id)
+            .map_or("", |v| v.as_str())
     }
 
     /// Descriptor of a compiled/static table slot used in this store.

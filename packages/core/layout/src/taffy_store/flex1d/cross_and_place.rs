@@ -21,7 +21,7 @@ use super::{Algo1D, FlexItem1D};
 /// A width is always definite (it is resolved before the item's contents are laid out). A height
 /// is definite as the main size when the container's main size or the item's flex basis is
 /// definite, and as the cross size only when the item is stretched or its cross size style resolved
-/// (a content-based cross height is indefinite), mirroring Taffy 0.16.1.
+/// (a content-based cross height is indefinite), mirroring Taffy 0.17.0.
 #[inline]
 fn item_known_dimension_definiteness(c: &Algo1D, item: &FlexItem1D) -> Size<bool> {
     let height = if c.is_row {

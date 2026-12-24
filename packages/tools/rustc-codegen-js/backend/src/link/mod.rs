@@ -41,7 +41,7 @@ use rustc_errors::DiagCtxtHandle;
 use rustc_metadata::EncodedMetadata;
 use rustc_session::Session;
 use rustc_session::config::{OutFileName, OutputFilenames};
-use rustc_session::output::OutputType;
+use rustc_session::output::{OutputType, out_filename};
 use rustc_structures::CrateType;
 
 use crate::driver::JsModule;
@@ -50,7 +50,10 @@ use crate::jsast;
 use crate::opts::Modules;
 
 mod chunks;
+mod const_fold;
 mod graph;
+mod icf;
+mod inline;
 mod print;
 
 use chunks::*;
@@ -125,7 +128,10 @@ pub(crate) fn link(
         sess.dcx().err(format!("rustc_codegen_js cannot read the linked rlibs: {reason}"));
     }
 
-    let path = outputs.path(OutputType::Exe);
+    let path = match crate_type {
+        Some(ct) => out_filename(sess, ct, outputs, crate_info.local_crate_name),
+        None => outputs.path(OutputType::Exe),
+    };
     match &path {
         OutFileName::Real(path) => {
             let program = resolve(sess, &types, items, &wbg_programs, "program", Some(path.as_path()));

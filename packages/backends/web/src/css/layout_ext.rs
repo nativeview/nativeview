@@ -6,7 +6,9 @@ use nativeview_tables::interaction::conditional_patches;
 use nativeview_tables::tables::{Direction, Layout, LayoutRef, Transform, Visual};
 use nativeview_tables::transform::Transform2D;
 
-use crate::css::{canonical_f32, write_calc_px, write_compact_length, write_px};
+use crate::css::{
+    canonical_f32, write_calc_px, write_compact_length_with_calc, write_px, CalcTables,
+};
 
 /// Threshold below which [`nativeview_abi::num::write_f32`] rounds a magnitude to `"0"`
 /// (`FRACTION_DIGITS == 3` -> half of `0.001`).
@@ -44,6 +46,8 @@ pub(crate) fn pad_points(len: Length) -> Option<f32> {
         Some(0.0)
     } else if len.is_points() {
         Some(snap_non_neg_px(len.value()))
+    } else if len.is_calc() || len.is_intrinsic_keyword() {
+        None
     } else if canonical_f32(len.value()) < SUB_MILLIPIXEL {
         Some(0.0)
     } else {
@@ -54,11 +58,11 @@ pub(crate) fn pad_points(len: Length) -> Option<f32> {
 /// Writes `len` as a non-negative CSS `<length-percentage>` with an explicit unit (never bare `0`,
 /// safe inside CSS `calc()` and typed `@property` declarations).
 #[inline]
-pub(crate) fn write_composed_pad_len(len: Length, out: &mut String) {
+pub(crate) fn write_composed_pad_len(len: Length, calc_table: CalcTables<'_>, out: &mut String) {
     if let Some(px) = pad_points(len) {
         write_calc_px(px, out);
     } else {
-        write_compact_length(len, out);
+        write_compact_length_with_calc(len, calc_table, out);
     }
 }
 
@@ -137,6 +141,7 @@ fn patch_touches_compositor(pv: RowPatchView<'_>) -> bool {
     pv.get_prop(Visual::OPACITY).is_some()
         || pv.get_prop(Visual::Z_INDEX).is_some()
         || pv.get_prop(Visual::ISOLATION).is_some()
+        || pv.get_prop(Visual::MIX_BLEND_MODE).is_some()
         || pv.get_prop(Transform::TRANSLATE_X).is_some()
         || pv.get_prop(Transform::TRANSLATE_Y).is_some()
         || pv.get_prop(Transform::TRANSLATE_Z).is_some()
@@ -169,16 +174,20 @@ pub(crate) fn node_uses_stylesheet_compositor(store: &NodeStore, id: NodeId) -> 
 
 /// Emits base `--nv-p*` custom properties and composed `padding-left`/`padding-right` `calc()`
 /// bindings for a node whose horizontal padding participates in conditional patches.
-pub(crate) fn write_composed_base_hpad(l: Option<LayoutRef<'_>>, out: &mut String) {
+pub(crate) fn write_composed_base_hpad(
+    l: Option<LayoutRef<'_>>,
+    calc_table: CalcTables<'_>,
+    out: &mut String,
+) {
     if let Some(l) = l {
         if pad_points(l.padding_left()) != Some(0.0) {
             out.push_str("--nv-pl:");
-            write_composed_pad_len(l.padding_left(), out);
+            write_composed_pad_len(l.padding_left(), calc_table, out);
             out.push(';');
         }
         if pad_points(l.padding_right()) != Some(0.0) {
             out.push_str("--nv-pr:");
-            write_composed_pad_len(l.padding_right(), out);
+            write_composed_pad_len(l.padding_right(), calc_table, out);
             out.push(';');
         }
         if l.padding_inline_logical() {
@@ -201,7 +210,14 @@ pub(crate) fn write_composed_base_hpad(l: Option<LayoutRef<'_>>, out: &mut Strin
     out.push_str(COMPOSED_HPAD_RIGHT_DECL);
 }
 
-fn emit_single_pad(prop: &str, len: Length, ex: f32, emit_zero: bool, out: &mut String) {
+fn emit_single_pad(
+    prop: &str,
+    len: Length,
+    ex: f32,
+    emit_zero: bool,
+    calc_table: CalcTables<'_>,
+    out: &mut String,
+) {
     if let Some(px) = pad_points(len) {
         let total = snap_non_neg_px(px + ex);
         if total != 0.0 || emit_zero {
@@ -214,12 +230,12 @@ fn emit_single_pad(prop: &str, len: Length, ex: f32, emit_zero: bool, out: &mut 
     out.push_str(prop);
     if ex >= SUB_MILLIPIXEL {
         out.push_str("calc(");
-        write_composed_pad_len(len, out);
+        write_composed_pad_len(len, calc_table, out);
         out.push_str(" + ");
         write_calc_px(ex, out);
         out.push_str(");");
     } else {
-        write_compact_length(len, out);
+        write_compact_length_with_calc(len, calc_table, out);
         out.push(';');
     }
 }
@@ -230,10 +246,11 @@ fn emit_dir_calc_pad(
     rtl: Length,
     ex: f32,
     emit_zero: bool,
+    calc_table: CalcTables<'_>,
     out: &mut String,
 ) {
     if ltr == rtl {
-        emit_single_pad(prop, ltr, ex, emit_zero, out);
+        emit_single_pad(prop, ltr, ex, emit_zero, calc_table, out);
         return;
     }
     if let (Some(ltr_px), Some(rtl_px)) = (pad_points(ltr), pad_points(rtl)) {
@@ -279,7 +296,7 @@ fn emit_dir_calc_pad(
     out.push_str("calc(");
     let mut need_plus = false;
     if has_ltr {
-        write_composed_pad_len(ltr, out);
+        write_composed_pad_len(ltr, calc_table, out);
         out.push_str(" * (1 - var(--nv-rtl,0))");
         need_plus = true;
     }
@@ -287,7 +304,7 @@ fn emit_dir_calc_pad(
         if need_plus {
             out.push_str(" + ");
         }
-        write_composed_pad_len(rtl, out);
+        write_composed_pad_len(rtl, calc_table, out);
         out.push_str(" * var(--nv-rtl,0)");
         need_plus = true;
     }
@@ -303,7 +320,7 @@ fn emit_dir_calc_pad(
 /// Emits physical CSS `padding-left` / `padding-right` combining logical inline padding
 /// (`pad_left` = start, `pad_right` = end when `logical`) with additive physical
 /// `PaddingInsets` (`extra_left`, `extra_right`), honoring inherited RTL via `--nv-rtl` and
-/// preserving non-point [`Length`] units (such as `%` and `cq*`) via CSS `calc()`.
+/// preserving non-point [`Length`] units (such as `%`, `cq*`, and `calc()`) via CSS `calc()`.
 pub fn write_directional_padding_css(
     dir: Direction,
     logical: bool,
@@ -313,25 +330,48 @@ pub fn write_directional_padding_css(
     extra_right: f32,
     out: &mut String,
 ) {
+    write_directional_padding_css_with_calc(
+        dir,
+        logical,
+        pad_left,
+        pad_right,
+        extra_left,
+        extra_right,
+        CalcTables::EMPTY,
+        out,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_directional_padding_css_with_calc(
+    dir: Direction,
+    logical: bool,
+    pad_left: Length,
+    pad_right: Length,
+    extra_left: f32,
+    extra_right: f32,
+    calc_table: CalcTables<'_>,
+    out: &mut String,
+) {
     let ex_l = snap_non_neg_px(extra_left);
     let ex_r = snap_non_neg_px(extra_right);
     if !logical {
-        emit_single_pad("padding-left:", pad_left, ex_l, false, out);
-        emit_single_pad("padding-right:", pad_right, ex_r, false, out);
+        emit_single_pad("padding-left:", pad_left, ex_l, false, calc_table, out);
+        emit_single_pad("padding-right:", pad_right, ex_r, false, calc_table, out);
         return;
     }
     match dir {
         Direction::Ltr => {
-            emit_single_pad("padding-left:", pad_left, ex_l, false, out);
-            emit_single_pad("padding-right:", pad_right, ex_r, false, out);
+            emit_single_pad("padding-left:", pad_left, ex_l, false, calc_table, out);
+            emit_single_pad("padding-right:", pad_right, ex_r, false, calc_table, out);
         }
         Direction::Rtl => {
-            emit_single_pad("padding-left:", pad_right, ex_l, false, out);
-            emit_single_pad("padding-right:", pad_left, ex_r, false, out);
+            emit_single_pad("padding-left:", pad_right, ex_l, false, calc_table, out);
+            emit_single_pad("padding-right:", pad_left, ex_r, false, calc_table, out);
         }
         Direction::Inherit => {
-            emit_dir_calc_pad("padding-left:", pad_left, pad_right, ex_l, false, out);
-            emit_dir_calc_pad("padding-right:", pad_right, pad_left, ex_r, false, out);
+            emit_dir_calc_pad("padding-left:", pad_left, pad_right, ex_l, false, calc_table, out);
+            emit_dir_calc_pad("padding-right:", pad_right, pad_left, ex_r, false, calc_table, out);
         }
     }
 }

@@ -6,11 +6,13 @@ order: 3
 
 # Testing, Memory & Platforms
 
-Because `nativeview-icons` is pure Rust with deterministic binary encoding and no OS-window dependencies, you can test icon packs, lookup precedence, RTL flags, and memory-pressure trimming in standard `cargo test` runs.
+Because `nativeview-icons` uses deterministic binary encoding with no OS-window dependencies, you can test icon packs, lookup precedence, RTL flags, and memory-pressure trimming headlessly across every SDK language.
 
 ## Headless Testing with Scoped `IconRegistry`
 
-Prefer `IconRegistry::new()` (scoped, no global asset chain) in unit and widget tests so tests stay isolated and deterministic without touching disk:
+Prefer an isolated registry (`IconRegistry::new()` in Rust, or `createRegistry()` / `create_registry()` on `IconsClient`) in unit and widget tests so tests stay deterministic without touching disk:
+
+<LangTabs>
 
 ```rust
 use nativeview_icons::{IconFlags, IconPackBuilder, IconRegistry, OwnedIconPack};
@@ -47,12 +49,144 @@ fn main() {
 }
 ```
 
+```swift
+let icons = IconsClient()
+let svg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>"#
+let bytes = try icons.buildPack(IconPackBuildInput(
+    prefix: "test", licenseSpdx: "", author: "", version: "", includeNames: true,
+    icons: [
+        IconSourceEntry(name: "arrow-right", svgMarkup: svg, flags: 1),
+        IconSourceEntry(name: "check", svgMarkup: svg, flags: 0),
+    ]
+))
+
+let reg = try icons.createRegistry()
+defer { try? reg.close() }
+_ = try icons.mountPack(registry: reg, bytes: bytes)
+
+let arrow = try icons.resolve(registry: reg, fullId: "test:arrow-right", width: 24, height: 24, tintRgba: nil)
+precondition(arrow?.mirrorRtl == true)
+
+let checkIcon = try icons.resolve(registry: reg, fullId: "test:check", width: 24, height: 24, tintRgba: nil)
+precondition(checkIcon?.mirrorRtl == false)
+precondition(try icons.resolve(registry: reg, fullId: "test:missing", width: 24, height: 24, tintRgba: nil) == nil)
+```
+
+```kotlin
+IconsClient().use { icons ->
+    val svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>"""
+    val bytes = icons.buildPack(
+        IconPackBuildInput(
+            prefix = "test", licenseSpdx = "", author = "", version = "", includeNames = true,
+            icons = listOf(
+                IconSourceEntry("arrow-right", svg, 1),
+                IconSourceEntry("check", svg, 0),
+            ),
+        ),
+    )
+
+    icons.createRegistry().use { reg ->
+        icons.mountPack(reg, bytes)
+        val arrow = icons.resolve(reg, "test:arrow-right", 24f, 24f, null)
+        check(arrow != null && arrow.mirrorRtl)
+
+        val checkIcon = icons.resolve(reg, "test:check", 24f, 24f, null)
+        check(checkIcon != null && !checkIcon.mirrorRtl)
+        check(icons.resolve(reg, "test:missing", 24f, 24f, null) == null)
+    }
+}
+```
+
+```dart
+final icons = IconsClient();
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+final bytes = icons.buildPack(
+  const IconPackBuildInput(
+    prefix: 'test', licenseSpdx: '', author: '', version: '', includeNames: true,
+    icons: <IconSourceEntry>[
+      IconSourceEntry(name: 'arrow-right', svgMarkup: svg, flags: 1),
+      IconSourceEntry(name: 'check', svgMarkup: svg, flags: 0),
+    ],
+  ),
+);
+
+final reg = icons.createRegistry();
+try {
+  icons.mountPack(reg, bytes);
+  final arrow = icons.resolve(reg, 'test:arrow-right', 24, 24, null);
+  assert(arrow != null && arrow.mirrorRtl);
+
+  final checkIcon = icons.resolve(reg, 'test:check', 24, 24, null);
+  assert(checkIcon != null && !checkIcon.mirrorRtl);
+  assert(icons.resolve(reg, 'test:missing', 24, 24, null) == null);
+} finally {
+  reg.close();
+}
+```
+
+```cpp
+nv::hybrid::IconsClient icons;
+const std::string svg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/></svg>";
+nv::hybrid::IconPackBuildInput input{};
+input.prefix = "test";
+input.includeNames = true;
+input.icons = {
+    nv::hybrid::IconSourceEntry{"arrow-right", svg, 1u},
+    nv::hybrid::IconSourceEntry{"check", svg, 0u},
+};
+auto bytes = icons.build_pack(input).value();
+
+auto reg = icons.create_registry().value();
+(void)icons.mount_pack(reg, bytes).value();
+
+auto arrow = icons.resolve(reg, "test:arrow-right", 24.0f, 24.0f, std::nullopt).value();
+assert(arrow.has_value() && arrow->mirrorRtl);
+
+auto check_icon = icons.resolve(reg, "test:check", 24.0f, 24.0f, std::nullopt).value();
+assert(check_icon.has_value() && !check_icon->mirrorRtl);
+assert(!icons.resolve(reg, "test:missing", 24.0f, 24.0f, std::nullopt).value().has_value());
+```
+
+```typescript
+const icons = new IconsClient();
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+const bytes = icons.buildPack({
+  prefix: 'test',
+  licenseSpdx: '',
+  author: '',
+  version: '',
+  includeNames: true,
+  icons: [
+    { name: 'arrow-right', svgMarkup: svg, flags: 1 },
+    { name: 'check', svgMarkup: svg, flags: 0 },
+  ],
+});
+
+const reg = icons.createRegistry();
+try {
+  icons.mountPack(reg, bytes);
+  const arrow = icons.resolve(reg, 'test:arrow-right', 24, 24, null);
+  if (!arrow || !arrow.mirrorRtl) throw new Error('expected RTL arrow');
+
+  const checkIcon = icons.resolve(reg, 'test:check', 24, 24, null);
+  if (!checkIcon || checkIcon.mirrorRtl) throw new Error('expected non-mirrored check');
+  if (icons.resolve(reg, 'test:missing', 24, 24, null) !== null) throw new Error('expected null');
+} finally {
+  reg.close();
+}
+```
+
+</LangTabs>
+
 ## Memory-Pressure Trimming
 
-`IconRegistry::global()` automatically registers itself with `MemoryPressureHub::global()` as a `MemoryTrimParticipant`. You can also invoke `trim_memory` directly on scoped registries in tests or custom lifecycle hooks:
+`IconRegistry::global()` automatically registers itself with `MemoryPressureHub::global()` as a `MemoryTrimParticipant`. You can also invoke `trim_memory` (`trimMemory`) directly on scoped registries in tests or custom lifecycle hooks:
 
-- `MemoryPressureLevel::Moderate`: no-op (keeps cached packs warm).
-- `MemoryPressureLevel::Background` / `MemoryPressureLevel::Critical`: evicts all dynamically mounted `OwnedIconPack` entries and reports `{ bytes_freed, entries_evicted }`. Static `IconDef`s and `StaticIconPack`s are not evicted and always remain available.
+- `Moderate`: no-op (keeps cached packs warm).
+- `Background` / `Critical`: evicts all dynamically mounted packs. Static `IconDef`s and `StaticIconPack`s are not evicted and always remain available.
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::MemoryPressureLevel;
@@ -84,6 +218,86 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+```swift
+let icons = IconsClient()
+let reg = try icons.createRegistry()
+defer { try? reg.close() }
+_ = try icons.mountPack(registry: reg, bytes: lucidePackBytes)
+
+// Moderate pressure keeps mounted packs resident:
+let moderateEvicted = try icons.trimMemory(registry: reg, level: .moderate)
+precondition(moderateEvicted == 0)
+
+// Critical or Background pressure evicts dynamic packs:
+let criticalEvicted = try icons.trimMemory(registry: reg, level: .critical)
+precondition(criticalEvicted == 1)
+precondition(try icons.resolve(registry: reg, fullId: "lucide:search", width: 24, height: 24, tintRgba: nil) == nil)
+```
+
+```kotlin
+IconsClient().use { icons ->
+    icons.createRegistry().use { reg ->
+        icons.mountPack(reg, lucidePackBytes)
+
+        // Moderate pressure keeps mounted packs resident:
+        check(icons.trimMemory(reg, MemoryPressure.Moderate) == 0)
+
+        // Critical or Background pressure evicts dynamic packs:
+        check(icons.trimMemory(reg, MemoryPressure.Critical) == 1)
+        check(icons.resolve(reg, "lucide:search", 24f, 24f, null) == null)
+    }
+}
+```
+
+```dart
+final icons = IconsClient();
+final reg = icons.createRegistry();
+try {
+  icons.mountPack(reg, lucidePackBytes);
+
+  // Moderate pressure keeps mounted packs resident:
+  assert(icons.trimMemory(reg, MemoryPressure.moderate) == 0);
+
+  // Critical or Background pressure evicts dynamic packs:
+  assert(icons.trimMemory(reg, MemoryPressure.critical) == 1);
+  assert(icons.resolve(reg, 'lucide:search', 24, 24, null) == null);
+} finally {
+  reg.close();
+}
+```
+
+```cpp
+nv::hybrid::IconsClient icons;
+auto reg = icons.create_registry().value();
+(void)icons.mount_pack(reg, lucide_pack_bytes).value();
+
+// Moderate pressure keeps mounted packs resident:
+assert(icons.trim_memory(reg, nv::hybrid::MemoryPressure::Moderate).value() == 0u);
+
+// Critical or Background pressure evicts dynamic packs:
+assert(icons.trim_memory(reg, nv::hybrid::MemoryPressure::Critical).value() == 1u);
+assert(!icons.resolve(reg, "lucide:search", 24.0f, 24.0f, std::nullopt).value().has_value());
+```
+
+```typescript
+const icons = new IconsClient();
+const reg = icons.createRegistry();
+try {
+  icons.mountPack(reg, lucidePackBytes);
+
+  // Moderate pressure keeps mounted packs resident:
+  if (icons.trimMemory(reg, MemoryPressure.Moderate) !== 0) throw new Error('expected 0 evicted');
+
+  // Critical or Background pressure evicts dynamic packs:
+  if (icons.trimMemory(reg, MemoryPressure.Critical) !== 1) throw new Error('expected 1 evicted');
+  if (icons.resolve(reg, 'lucide:search', 24, 24, null) !== null) throw new Error('expected evicted icon');
+} finally {
+  reg.close();
+}
+```
+
+</LangTabs>
+
 <Callout kind="tip" title="Lazy Reload After Eviction">
 When using `IconRegistry::global()` or `IconRegistry::with_asset_dir(...)`, evicting an `OwnedIconPack` under `Background` or `Critical` pressure only drops the in-memory buffer. The next `resolve("prefix:name")` call transparently reloads `asset://<dir>/<prefix>.nvpack` from `AssetSourceChain::global()`.
 </Callout>
@@ -102,6 +316,8 @@ Because `nativeview-icons` outputs canonical `SvgPicture` resources for `nv.svg`
 
 - **Desktop & mobile apps**: embed critical UI icons with `icon!()` / `icon_pack!()` and place optional large packs under `assets/icons/<prefix>.nvpack` for lazy loading through `IconRegistry::global()` (`DEFAULT_ICON_ASSET_DIR = "icons"`).
 - **Web apps**: local filesystem paths are unavailable in the browser. Use `icon!()` / `icon_pack!()` for static icons, `include_bytes!()` + `OwnedIconPack::from_bytes` for bundled runtime packs, or fetch `.nvpack` bytes over HTTP and pass them to `OwnedIconPack::from_bytes` before calling `registry.mount_pack(...)`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_icons::{IconRegistry, OwnedIconPack};
@@ -131,3 +347,11 @@ fn main() {
     assert!(!load_for_target(&reg, Vec::new()));
 }
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Across every target (mobile, desktop, and web), load `.nvpack` bytes from your app bundle, local disk, or `fetch()` response and pass them to `IconsClient.mountPack` / `mount_pack`. Invalid or truncated buffers fail validation without mutating the registry.
+
+</LangOnly>

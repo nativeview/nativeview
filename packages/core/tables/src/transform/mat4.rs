@@ -1,6 +1,6 @@
 //! Column-major 4×4 projective matrix ([`Mat4`]) and 2D affine helpers for [`super::Transform2D`].
 
-use super::{DET_EPS, EPS, W_EPS};
+use super::{safe_skew_tan, DET_EPS, EPS, W_EPS};
 
 /// Column-major 4×4 projective matrix (`m[col * 4 + row]`), matching CSS Transforms Level 2,
 /// OpenGL, Skia `M44` (column-major), CoreAnimation `CATransform3D`, and Flutter `Matrix4`.
@@ -88,6 +88,32 @@ impl Mat4 {
         Self([
             c, s, 0.0, 0.0, //
             -s, c, 0.0, 0.0, //
+            0.0, 0.0, 1.0, 0.0, //
+            0.0, 0.0, 0.0, 1.0, //
+        ])
+    }
+
+    /// Horizontal 2D shear matrix by `deg` degrees (CSS `skewX(deg)`), clamped away from `±90°`
+    /// singularities via [`safe_skew_tan`].
+    #[inline]
+    pub fn skew_x(deg: f32) -> Self {
+        let t = safe_skew_tan(deg);
+        Self([
+            1.0, 0.0, 0.0, 0.0, //
+            t, 1.0, 0.0, 0.0, //
+            0.0, 0.0, 1.0, 0.0, //
+            0.0, 0.0, 0.0, 1.0, //
+        ])
+    }
+
+    /// Vertical 2D shear matrix by `deg` degrees (CSS `skewY(deg)`), clamped away from `±90°`
+    /// singularities via [`safe_skew_tan`].
+    #[inline]
+    pub fn skew_y(deg: f32) -> Self {
+        let t = safe_skew_tan(deg);
+        Self([
+            1.0, t, 0.0, 0.0, //
+            0.0, 1.0, 0.0, 0.0, //
             0.0, 0.0, 1.0, 0.0, //
             0.0, 0.0, 0.0, 1.0, //
         ])

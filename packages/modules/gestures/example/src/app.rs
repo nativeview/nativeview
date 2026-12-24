@@ -5,7 +5,7 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, OverscrollBehavior, ScrollAxes};
-use nativeview_ui::{AppBrand, Badge, BadgeVariant, ThemeConfig, ThemeProvider, use_theme};
+use nativeview_ui::{Skin, Badge, BadgeVariant, ThemeConfig, ThemeProvider, use_theme};
 use nativeview_view::{ScrollProps, View, component, use_safe_area_insets, view};
 
 use crate::panels::chrome::caption_style;
@@ -22,7 +22,7 @@ pub fn GestureShowcaseApp() -> impl View {
     let edge = LocalSignal::new(EdgeState::default());
 
     view! {
-        ThemeProvider(config: ThemeConfig::new(AppBrand::Default)) {
+        ThemeProvider(config: ThemeConfig::new(Skin::Precision)) {
             Node(
                 test_id: "gestures-showcase-root",
                 style: move || {

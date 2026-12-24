@@ -6,6 +6,7 @@ use nativeview_abi::DeviceTier;
 use nativeview_tables::media::MediaEnv;
 
 /// DOM attribute on `<html>` corresponding to `document.documentElement.dataset.nvTier`.
+#[cfg(target_arch = "wasm32")]
 pub const DEVICE_TIER_ATTR: &str = "data-nv-tier";
 
 /// Resolves the active [`DeviceTier`] from `document.__nvHost.deviceTier` (preferred) and
@@ -64,6 +65,16 @@ pub fn browser_media_env(window: &web_sys::Window) -> MediaEnv {
         .document()
         .map_or(DeviceTier::Standard, |doc| browser_device_tier(&doc));
 
+    let contrast = if matches("(prefers-contrast: more)") {
+        nativeview_tables::media::MediaContrastPref::More
+    } else if matches("(prefers-contrast: less)") {
+        nativeview_tables::media::MediaContrastPref::Less
+    } else if matches("(prefers-contrast: custom)") {
+        nativeview_tables::media::MediaContrastPref::Custom
+    } else {
+        nativeview_tables::media::MediaContrastPref::NoPreference
+    };
+
     MediaEnv {
         width_pt,
         height_pt,
@@ -71,6 +82,10 @@ pub fn browser_media_env(window: &web_sys::Window) -> MediaEnv {
         reduced_motion: matches("(prefers-reduced-motion: reduce)"),
         coarse_pointer: matches("(pointer: coarse)"),
         device_tier,
+        is_print: matches("print"),
+        contrast,
+        forced_colors: matches("(forced-colors: active)"),
+        ..MediaEnv::default()
     }
 }
 

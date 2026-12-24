@@ -41,3 +41,10 @@ nativeview_abi::nv_policy! {
     /// Distinct deep double-pulse confirmation for long-press recognition.
     pub const INTERACTION_LONG_PRESS_MS: [u16; 3] = [22, 8, 22];
 }
+
+// Core's own ticks (press-drag-release over a menu) feel like the same selection and impact.
+const _: () = {
+    use nativeview_engine::tracker::ScrubHaptic;
+    assert!(ScrubHaptic::Selection.vibration_ms() == SELECTION_MS[0]);
+    assert!(ScrubHaptic::Impact.vibration_ms() == IMPACT_LIGHT_MS[0]);
+};

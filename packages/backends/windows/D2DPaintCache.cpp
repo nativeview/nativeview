@@ -236,6 +236,12 @@ void D2DPaintCache::release() noexcept {
   recorders_.clear();
   recorder_brush_.Reset();
   recorder_.Reset();
+  dot_stroke_.Reset();
+  dash_stroke_.Reset();
+  for (auto& s : border_strokes_) s.Reset();
+  mask_bitmaps_.clear();
+  conic_wedge_opaque_.Reset();
+  conic_wedge_alpha_.Reset();
   target_ = nullptr;
 }
 
@@ -245,6 +251,7 @@ void D2DPaintCache::bind_target(ID2D1RenderTarget* rt) noexcept {
     if (br != nullptr) br->Release();
   }
   run_brushes_.clear();
+  mask_bitmaps_.clear();
   shadows_.clear();  // effects and command lists belong to the target's device
   filters_.clear();
   recording_.clear();
@@ -310,16 +317,98 @@ void D2DPaintCache::prune(const NvWinVisualTree& tree) {
   std::erase_if(filters_, gone);
 }
 
+ID2D1StrokeStyle* D2DPaintCache::decoration_stroke(ID2D1Factory* factory, bool dotted) noexcept {
+  auto& slot = dotted ? dot_stroke_ : dash_stroke_;
+  if (slot || factory == nullptr) return slot.Get();
+  const D2D1_DASH_STYLE ds = dotted ? D2D1_DASH_STYLE_DOT : D2D1_DASH_STYLE_DASH;
+  if (FAILED(factory->CreateStrokeStyle(
+          D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND,
+                                      D2D1_LINE_JOIN_MITER, 10.0f, ds, 0.0f),
+          nullptr, 0u, &slot))) {
+    slot.Reset();
+  }
+  return slot.Get();
+}
+
+ID2D1StrokeStyle* D2DPaintCache::border_stroke(ID2D1Factory* factory, uint8_t style, bool round_join) noexcept {
+  if (factory == nullptr) return nullptr;
+  const bool is_dashed = style == NV_BORDER_STYLE_DASHED;
+  const bool is_dotted = style == NV_BORDER_STYLE_DOTTED;
+  if (!is_dashed && !is_dotted && !round_join) return nullptr;
+  const size_t idx = (round_join ? 3u : 0u) + (is_dashed ? 1u : (is_dotted ? 2u : 0u));
+  auto& slot = border_strokes_[idx];
+  if (slot) return slot.Get();
+  const D2D1_LINE_JOIN join = round_join ? D2D1_LINE_JOIN_ROUND : D2D1_LINE_JOIN_MITER;
+  if (is_dashed || is_dotted) {
+    // D2D scales custom dashes by strokeWidth: `{3, 2}` for dashed, `{0.002, 2}` + Round cap for dotted.
+    const float dashes[2] = {is_dotted ? 0.002f : 3.0f, 2.0f};
+    const D2D1_CAP_STYLE cap = is_dotted ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT;
+    const D2D1_STROKE_STYLE_PROPERTIES props =
+        D2D1::StrokeStyleProperties(cap, cap, cap, join, 10.0f, D2D1_DASH_STYLE_CUSTOM, 0.0f);
+    if (FAILED(factory->CreateStrokeStyle(props, dashes, 2u, &slot))) slot.Reset();
+  } else {
+    const D2D1_STROKE_STYLE_PROPERTIES props =
+        D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, join);
+    if (FAILED(factory->CreateStrokeStyle(props, nullptr, 0u, &slot))) slot.Reset();
+  }
+  return slot.Get();
+}
+
+ID2D1Bitmap* D2DPaintCache::cached_mask_bitmap(ID2D1RenderTarget* rt, std::string_view uri, bool& hit) noexcept {
+  bind_target(rt);
+  for (size_t i = 0u; i < mask_bitmaps_.size(); ++i) {
+    if (mask_bitmaps_[i].uri == uri) {
+      if (i != 0u) {
+        std::rotate(mask_bitmaps_.begin(), mask_bitmaps_.begin() + static_cast<ptrdiff_t>(i),
+                    mask_bitmaps_.begin() + static_cast<ptrdiff_t>(i + 1u));
+      }
+      hit = true;
+      return mask_bitmaps_[0].bitmap.Get();
+    }
+  }
+  hit = false;
+  return nullptr;
+}
+
+void D2DPaintCache::store_mask_bitmap(ID2D1RenderTarget* rt, std::string_view uri, ID2D1Bitmap* bmp) {
+  bind_target(rt);
+  constexpr size_t kMaxMaskBitmaps = 32u;
+  if (mask_bitmaps_.size() >= kMaxMaskBitmaps) mask_bitmaps_.pop_back();
+  mask_bitmaps_.insert(mask_bitmaps_.begin(), MaskBitmapEntry{std::string(uri), bmp});
+}
+
+ID2D1PathGeometry* D2DPaintCache::conic_wedge(ID2D1Factory* factory, bool opaque) noexcept {
+  auto& slot = opaque ? conic_wedge_opaque_ : conic_wedge_alpha_;
+  if (slot || factory == nullptr) return slot.Get();
+  constexpr float kStep = (2.0f * 3.14159265358979323846f) / 72.0f;
+  const float angle = opaque ? (kStep + 0.004f) : kStep;
+  Microsoft::WRL::ComPtr<ID2D1PathGeometry> g;
+  Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+  if (SUCCEEDED(factory->CreatePathGeometry(&g)) && SUCCEEDED(g->Open(&sink))) {
+    sink->BeginFigure(D2D1::Point2F(0.0f, 0.0f), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddLine(D2D1::Point2F(1.0f, 0.0f));
+    sink->AddLine(D2D1::Point2F(std::cos(angle), std::sin(angle)));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    if (SUCCEEDED(sink->Close())) slot = std::move(g);
+  }
+  return slot.Get();
+}
+
 void D2DPaintCache::draw_3d_transform(ID2D1DeviceContext* dc, ID2D1CommandList* list, const host::Mat4& mat) {
   if (dc == nullptr || list == nullptr) return;
   ComPtr<ID2D1Effect> fx;
   if (FAILED(dc->CreateEffect(CLSID_D2D13DTransform, &fx)) || !fx) return;
   fx->SetInput(0, list);
-  const D2D1_MATRIX_4X4_F m = D2D1::Matrix4x4F(
-      mat.m[0], mat.m[1], mat.m[2], mat.m[3], mat.m[4], mat.m[5], mat.m[6], mat.m[7],
-      mat.m[8], mat.m[9], mat.m[10], mat.m[11], mat.m[12], mat.m[13], mat.m[14], mat.m[15]);
-  (void)fx->SetValue(D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX, m);
-  (void)fx->SetValue(D2D1_3DTRANSFORM_PROP_INTERPOLATION_MODE, D2D1_3DTRANSFORM_INTERPOLATION_MODE_LINEAR);
+  D2D1_MATRIX_4X4_F m{};
+  std::memcpy(m.m, mat.m.data(), sizeof(m.m));
+  // Windows SDK `d2d1effects.h` ordinals (missing in MinGW headers):
+  // D2D1_3DTRANSFORM_PROP_INTERPOLATION_MODE = 0, D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX = 2,
+  // D2D1_3DTRANSFORM_INTERPOLATION_MODE_LINEAR = 1.
+  constexpr UINT32 kPropInterpolationMode = 0u;
+  constexpr UINT32 kPropTransformMatrix = 2u;
+  constexpr UINT32 kInterpLinear = 1u;
+  (void)fx->SetValue(kPropTransformMatrix, m);
+  (void)fx->SetValue(kPropInterpolationMode, kInterpLinear);
   dc->DrawImage(fx.Get(), nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
 }
 

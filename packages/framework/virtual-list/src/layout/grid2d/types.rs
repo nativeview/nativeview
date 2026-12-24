@@ -4,7 +4,7 @@ use crate::layout::InlineDirection;
 use crate::px::{Px16, Px16Sum};
 
 /// Logical `(row, col)` cell coordinate in a [`super::Grid2DLayout`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CellCoord {
     /// Zero-based row index.
     pub row: usize,

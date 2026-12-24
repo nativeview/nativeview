@@ -290,9 +290,9 @@ fn code_editor_component_virtualizes_100k_lines_renders_syntax_aria_and_web_ssr(
         .try_row::<Typography>(editor_node)
         .expect("editor typography");
     assert!(
-        typo.font_family().contains("monospace"),
+        surface.store().text_res(typo.font_family()).contains("monospace"),
         "expected monospace font family, got {:?}",
-        typo.font_family()
+        surface.store().text_res(typo.font_family())
     );
 
     // Assert actual syntax token ColorRgba on "let" (keyword) vs " line_0 = 42;" (plain).
@@ -602,4 +602,42 @@ fn code_editor_reentrant_tokenizer_split_memos_readonly_controller_click_col_and
     let scroll_row = surface.store().try_row::<Scroll>(ed_node).expect("scroll");
     assert_eq!(scroll_row.requested_scroll_y(), Some(0.0));
     assert_ne!(scroll_row.requested_scroll_seq(), seq_before);
+}
+
+#[test]
+fn code_editor_typing_runs_end_at_caret_moves_deletes_pauses_and_history_steps() {
+    let key = |ed: &mut CodeEditorState, key: &str, now: u64| {
+        ed.handle_key_at(key, false, false, false, false, now)
+    };
+    let mut ed = CodeEditorState::new("");
+    // A space does not end a run here: only time does.
+    for (i, k) in ["a", " ", "b"].into_iter().enumerate() {
+        key(&mut ed, k, i as u64 * 500);
+    }
+    key(&mut ed, "c", 1_501);
+    assert_eq!(ed.text(), "a bc");
+    // Moving away and back ends the run even within the time window.
+    key(&mut ed, "ArrowLeft", 1_502);
+    key(&mut ed, "ArrowRight", 1_503);
+    key(&mut ed, "d", 1_504);
+    key(&mut ed, "e", 1_505);
+    key(&mut ed, "Backspace", 1_506);
+    key(&mut ed, "f", 1_507);
+    for expected in ["a bcd", "a bcde", "a bc", "a b", ""] {
+        assert!(ed.undo());
+        assert_eq!(ed.text(), expected);
+    }
+    assert!(!ed.undo());
+    assert!(ed.redo());
+    // Typing after a redo is a step of its own, whatever the clock says.
+    key(&mut ed, "x", 1_508);
+    assert!(ed.undo());
+    assert_eq!(ed.text(), "a b");
+    // A selection that does not change keeps the run open.
+    ed.set_text("");
+    key(&mut ed, "a", 1);
+    ed.set_cursor_byte(1, false);
+    key(&mut ed, "b", 2);
+    assert!(ed.undo());
+    assert_eq!(ed.text(), "");
 }

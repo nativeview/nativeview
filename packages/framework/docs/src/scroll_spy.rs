@@ -64,8 +64,9 @@ impl DocsScrollSpyState {
 
     fn set_heading_order_from_toc(&mut self, toc: &[TocHeading]) {
         self.heading_order.clear();
+        let has_h2 = toc.iter().any(|h| h.level == 2);
         for h in toc {
-            if h.level == 2 || h.level == 3 {
+            if h.level == 2 || (!has_h2 && h.level == 3) {
                 self.heading_order.push(h.id.clone());
             }
         }
@@ -117,7 +118,10 @@ impl DocsScrollSpyState {
         let Some(anchor) = self.pending_anchor_scroll.clone() else {
             return false;
         };
-        if self.heading_content_y.iter().any(|(id, _)| id == &anchor) {
+        let found = self.heading_content_y.iter().any(|(id, _)| id == &anchor)
+            || (self.container_top.is_some()
+                && self.heading_abs_y.get(&anchor).is_some_and(|y| y.is_finite()));
+        if found {
             self.pending_anchor_scroll = None;
             return self.jump_to_anchor(&anchor);
         }
@@ -215,8 +219,17 @@ impl DocsScrollSpyState {
         if anchor.is_empty() {
             return false;
         }
-        let Some(&(_, heading_y)) = self.heading_content_y.iter().find(|(id, _)| id == anchor)
-        else {
+        let heading_y = self
+            .heading_content_y
+            .iter()
+            .find(|(id, _)| id == anchor)
+            .map(|&(_, y)| y)
+            .or_else(|| {
+                let top = self.container_top?;
+                let abs = *self.heading_abs_y.get(anchor)?;
+                abs.is_finite().then(|| (abs - top).max(0.0))
+            });
+        let Some(heading_y) = heading_y else {
             self.pending_anchor_scroll = Some(anchor.to_owned());
             return false;
         };

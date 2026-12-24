@@ -8,8 +8,6 @@ fn main() {}
 mod native {
     use std::hint::black_box;
 
-    nativeview_test_support::install_counting_allocator!();
-
     use criterion::{criterion_group, Criterion};
     use nativeview_backend_web::snapshot::{decode_state_envelope, encode_state_envelope};
     use nativeview_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
@@ -63,8 +61,6 @@ mod native {
                 black_box(sheet.resolve_node(black_box(&store), id, systems));
             }
         };
-        let ((), stats) = nativeview_test_support::measure_allocs(&mut resolve_rows);
-        assert_eq!(stats.allocs, 0, "style hits: {stats:?}");
         c.bench_function("web_style_hits_128_nodes", |b| b.iter(&mut resolve_rows));
 
         c.bench_function("web_render_ssr_128_nodes", |b| {

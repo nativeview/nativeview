@@ -3,15 +3,15 @@
 //! `set_reduced_motion`, `remove_tick_hook`), including a `CountingAlloc` zero-allocation
 //! steady-state proof.
 
-use super::common::{read_prop, scene_dirty_indices, scene_moved_indices, scene_rect, table_dirty_owners};
+use super::common::{
+    empty_tick_hook_vtable, read_prop, scene_dirty_indices, scene_moved_indices, scene_rect,
+    table_dirty_owners, CAbiRuntime,
+};
 use nativeview_abi::{
-    NvBufferSlice, NvCommitView, NvRuntimeApi, NvRuntimeConfig, NvRuntimeHandle, NvRuntimeStatus,
-    NvSceneView, NvTickHookVtable, NvTickOutcome, NV_RUNTIME_ABI_VERSION, NV_TICK_DEMAND_IDLE,
-    NV_TICK_DEMAND_NEXT_FRAME,
+    NvCommitView, NvRuntimeStatus, NvTickHookVtable, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
 };
 use nativeview_motion::{
-    DeclarativeMotionTickHook, EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec,
-    Transitions,
+    EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions,
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -20,131 +20,6 @@ use nativeview_tables::tables::{
 };
 use nativeview_test_support::count_allocs;
 use std::sync::atomic::{AtomicU32, Ordering};
-
-pub(crate) struct CAbiRuntime {
-    api: &'static NvRuntimeApi,
-    handle: NvRuntimeHandle,
-}
-
-impl CAbiRuntime {
-    pub(crate) fn new() -> Self {
-        let ptr = nv_runtime::nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
-        assert!(!ptr.is_null(), "nv_runtime_get_interface returned null");
-        // SAFETY: `nv_runtime_get_interface` returns a valid `'static` table.
-        let api = unsafe { &*ptr };
-        let cfg = NvRuntimeConfig {
-            surface_id: 1,
-            width: 800.0,
-            height: 600.0,
-            scale_factor: 1.0,
-            flags: 0,
-            _reserved: 0,
-        };
-        // SAFETY: `cfg` is initialized and `api.create` is a valid C-ABI entry point.
-        let handle = unsafe { (api.create)(&raw const cfg) };
-        assert!(!handle.is_null(), "create returned null");
-        Self { api, handle }
-    }
-
-    /// Registers a fresh [`DeclarativeMotionTickHook`] through its `AppTickHook` vtable.
-    pub(crate) fn install_motion(&self) -> u64 {
-        super::common::add_app_tick_hook(self.api, self.handle, DeclarativeMotionTickHook::new())
-    }
-
-    pub(crate) fn remove_hook(&self, hook_id: u64) -> i32 {
-        // SAFETY: `self.handle` is a live runtime handle.
-        unsafe { (self.api.remove_tick_hook)(self.handle, hook_id) }
-    }
-
-    pub(crate) fn set_reduced_motion(&self, reduced: bool) {
-        // SAFETY: `self.handle` is a live runtime handle.
-        let rc = unsafe { (self.api.set_reduced_motion)(self.handle, u32::from(reduced)) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "set_reduced_motion failed: {rc}");
-    }
-
-    /// Hands finite tracks to the host compositor (`NV_COMP_ANIM_CAP_*`), as the Apple hosts do.
-    pub(crate) fn set_compositor_anim_caps(&self, caps: u32) {
-        // SAFETY: `self.handle` is a live runtime handle.
-        let rc = unsafe { (self.api.set_compositor_anim_caps)(self.handle, caps) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "set_compositor_anim_caps failed: {rc}");
-    }
-
-    pub(crate) fn submit_delta(
-        &self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-        enc: &mut WireEncoder,
-        buf: &mut Vec<u8>,
-    ) {
-        buf.clear();
-        enc.encode(store, changes, buf);
-        // SAFETY: `self.handle` is live and `buf` lives for the synchronous `submit_nv02` call.
-        let rc = unsafe { (self.api.submit_nv02)(self.handle, NvBufferSlice::from_slice(buf)) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "submit_nv02 failed: {rc}");
-    }
-
-    pub(crate) fn tick_ex(&self, dt_s: f32, now_ms: u64) -> NvTickOutcome {
-        let mut out = NvTickOutcome::default();
-        // SAFETY: `self.handle` is live and `out` is a writable stack out-parameter.
-        let rc = unsafe { (self.api.tick_ex)(self.handle, dt_s, now_ms, &raw mut out) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "tick_ex failed: {rc}");
-        out
-    }
-
-    /// The `nv.res.box_shape` behind published resource `id` (call inside [`Self::with_scene`]).
-    pub(crate) fn resource_shape(&self, id: nativeview_store::ResourceId) -> Option<nativeview_tables::shape::BoxShape> {
-        use nativeview_store::FlatResource;
-        use nativeview_tables::shape::BoxShapeRes;
-        let mut kind = 0u64;
-        let mut payload = NvBufferSlice::EMPTY;
-        // SAFETY: `self.handle` is live, a scene is acquired by the caller, out pointers are valid.
-        let rc = unsafe { (self.api.resource_payload)(self.handle, id.0, &raw mut kind, &raw mut payload) };
-        if rc != NvRuntimeStatus::Ok.as_i32() || kind != BoxShapeRes::KIND.0 {
-            return None;
-        }
-        // SAFETY: the runtime keeps the payload readable until `scene_release`.
-        let bytes = unsafe { core::slice::from_raw_parts(payload.ptr, payload.len) };
-        nativeview_store::ValidatedWords::<BoxShapeRes>::with_le_bytes(bytes, 64, |vw| BoxShapeRes::view(vw).to_owned())
-    }
-
-    pub(crate) fn resource_filter(&self, id: nativeview_store::ResourceId) -> Option<nativeview_tables::filter::FilterList> {
-        use nativeview_store::FlatResource;
-        use nativeview_tables::filter::FilterListRes;
-        let mut kind = 0u64;
-        let mut payload = NvBufferSlice::EMPTY;
-        // SAFETY: `self.handle` is live, a scene is acquired by the caller, out pointers are valid.
-        let rc = unsafe { (self.api.resource_payload)(self.handle, id.0, &raw mut kind, &raw mut payload) };
-        if rc != NvRuntimeStatus::Ok.as_i32() || kind != FilterListRes::KIND.0 {
-            return None;
-        }
-        // SAFETY: the runtime keeps the payload readable until `scene_release`.
-        let bytes = unsafe { core::slice::from_raw_parts(payload.ptr, payload.len) };
-        nativeview_store::ValidatedWords::<FilterListRes>::with_le_bytes(bytes, FilterListRes::MAX_WORDS, |vw| {
-            FilterListRes::view(vw).functions()
-        })
-    }
-
-    pub(crate) fn with_scene<R>(&self, f: impl FnOnce(&NvSceneView) -> R) -> R {
-        let mut view = NvSceneView::default();
-        // SAFETY: `self.handle` is live and `view` is a writable stack out-parameter.
-        let rc = unsafe { (self.api.scene_acquire)(self.handle, &raw mut view) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "scene_acquire failed: {rc}");
-        let res = f(&view);
-        // SAFETY: Balances the matching `scene_acquire` on `self.handle`.
-        let rc_rel = unsafe { (self.api.scene_release)(self.handle) };
-        assert_eq!(rc_rel, NvRuntimeStatus::Ok.as_i32(), "scene_release failed: {rc_rel}");
-        res
-    }
-}
-
-impl Drop for CAbiRuntime {
-    fn drop(&mut self) {
-        if !self.handle.is_null() {
-            // SAFETY: `self.handle` was created by `api.create` and is destroyed once on Drop.
-            unsafe { (self.api.destroy)(self.handle) };
-        }
-    }
-}
 
 #[test]
 fn c_abi_declarative_motion_interpolates_respects_reduced_motion_and_idles() {
@@ -391,49 +266,22 @@ fn c_abi_add_tick_hook_failure_during_scene_busy_never_double_frees_ctx() {
     }
 
     let rt = CAbiRuntime::new();
-    // Hold an active scene borrow so `add_tick_hook` fails with `SceneBusy` (Busy).
-    let mut view = NvSceneView::default();
-    // SAFETY: `rt.handle` is live and `view` is a writable stack out-parameter.
-    let rc_acq = unsafe { (rt.api.scene_acquire)(rt.handle, &raw mut view) };
-    assert_eq!(rc_acq, NvRuntimeStatus::Ok.as_i32());
-
     let vtable = NvTickHookVtable {
-        struct_size: core::mem::size_of::<NvTickHookVtable>() as u32,
-        priority: 10,
-        demand: None,
-        on_commit: None,
         tick: Some(dummy_tick),
-        set_reduced_motion: None,
-        has_publish_overrides: None,
-        take_publish_dirty: None,
-        collect_publish_overrides: None,
-        on_scene_reset: None,
         destroy: Some(count_destroy),
-        on_layout: None,
-        on_scroll: None,
-        bind_waker: None,
-        set_compositor_anim_caps: None,
-        collect_compositor_animations: None,
-        on_clock: None,
+        ..empty_tick_hook_vtable(10)
     };
-    let mut out_id = 0u64;
-    // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.
-    let rc_add = unsafe {
-        (rt.api.add_tick_hook)(
-            rt.handle,
-            &raw const vtable,
-            core::ptr::dangling_mut::<u8>().cast(),
-            &raw mut out_id,
-        )
-    };
-    assert_eq!(rc_add, NvRuntimeStatus::Busy.as_i32());
-    assert_eq!(out_id, 0);
-    // Runtime must NOT call `destroy` on failed `add_tick_hook` — caller keeps ownership.
-    assert_eq!(DESTROYS.load(Ordering::SeqCst), 0);
-
-    // SAFETY: Balances the `scene_acquire` above on `rt.handle`.
-    let rc_rel = unsafe { (rt.api.scene_release)(rt.handle) };
-    assert_eq!(rc_rel, NvRuntimeStatus::Ok.as_i32());
+    // Hold an active scene borrow so `add_tick_hook` fails with `SceneBusy` (Busy).
+    rt.with_scene(|_| {
+        // SAFETY: `vtable` satisfies `add_tick_hook`'s ABI; callbacks ignore `ctx`.
+        let (rc_add, out_id) = unsafe {
+            rt.add_raw_tick_hook(&raw const vtable, core::ptr::dangling_mut::<u8>().cast())
+        };
+        assert_eq!(rc_add, NvRuntimeStatus::Busy.as_i32());
+        assert_eq!(out_id, 0);
+        // Runtime must NOT call `destroy` on failed `add_tick_hook` — caller keeps ownership.
+        assert_eq!(DESTROYS.load(Ordering::SeqCst), 0);
+    });
 }
 
 #[test]
@@ -540,29 +388,13 @@ fn c_abi_late_install_extra_demand_schedules_tick_without_demand_callback() {
     rt.submit_delta(&src, &changes, &mut enc, &mut buf);
 
     let vtable = NvTickHookVtable {
-        struct_size: core::mem::size_of::<NvTickHookVtable>() as u32,
-        priority: 10,
-        demand: None, // Returns Idle from `demand()`; only `on_commit` asks for NextFrame!
+        // Returns Idle from `demand()`; only `on_commit` asks for NextFrame!
         on_commit: Some(seed_on_commit),
         tick: Some(run_tick),
-        set_reduced_motion: None,
-        has_publish_overrides: None,
-        take_publish_dirty: None,
-        collect_publish_overrides: None,
-        on_scene_reset: None,
-        destroy: None,
-        on_layout: None,
-        on_scroll: None,
-        bind_waker: None,
-        set_compositor_anim_caps: None,
-        collect_compositor_animations: None,
-        on_clock: None,
+        ..empty_tick_hook_vtable(10)
     };
-    let mut hook_id = 0u64;
-    // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.
-    let rc = unsafe {
-        (rt.api.add_tick_hook)(rt.handle, &raw const vtable, core::ptr::null_mut(), &raw mut hook_id)
-    };
+    // SAFETY: `vtable` satisfies `add_tick_hook`'s ABI; callbacks ignore `ctx`.
+    let (rc, _hook_id) = unsafe { rt.add_raw_tick_hook(&raw const vtable, core::ptr::null_mut()) };
     assert_eq!(rc, NvRuntimeStatus::Ok.as_i32());
 
     let _ = rt.tick_ex(1.0 / 60.0, 16);

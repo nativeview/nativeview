@@ -1,0 +1,92 @@
+//! Criterion benchmark for `nativeview-backend-svg`: warm SVG export latency.
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native {
+    use std::hint::black_box;
+    use std::sync::Arc;
+
+    use criterion::{criterion_group, Criterion};
+    use nativeview_abi::{ColorRgba, SurfaceId};
+    use nativeview_backend_svg::{SvgBackend, SvgExportOptions};
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+    use nativeview_tables::paint::{BackgroundFill, GradientStop};
+    use nativeview_tables::tables::{
+        BackgroundFillRes, BoxShadow, BoxShadows, CornerCurve, FlexDirection, Layout, Overflow,
+        Visual,
+    };
+
+    fn bench_svg_export(c: &mut Criterion) {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .width(Length::points(960.0))
+                .height(Length::points(540.0))
+                .flex_direction(FlexDirection::Row);
+            tx.edit::<Visual>(NodeId::ROOT)
+                .background(Rgba::rgb(12, 14, 20));
+            let grad = BackgroundFillRes(BackgroundFill::linear(
+                180.0,
+                vec![
+                    GradientStop::new(0.0, ColorRgba::rgb(30, 34, 46)),
+                    GradientStop::new(1.0, ColorRgba::rgb(16, 18, 26)),
+                ],
+            ));
+            let shadows = BoxShadows(Arc::from([
+                BoxShadow::new(0.0, 8.0, 18.0, Rgba::new(0, 0, 0, 96)),
+                BoxShadow::new(0.0, 1.0, 0.0, Rgba::new(255, 255, 255, 20)).inset(),
+            ]));
+            let mut ids = Vec::new();
+            for _ in 0..12 {
+                let mut card = tx.spawn();
+                card.edit::<Layout>()
+                    .width(Length::points(72.0))
+                    .height(Length::points(240.0));
+                card.edit::<Visual>()
+                    .background_fill(Some(&grad))
+                    .border_radius(20.0)
+                    .corner_curve(CornerCurve::Continuous)
+                    .border_width(1.0)
+                    .border_color(Rgba::new(255, 255, 255, 28))
+                    .overflow_x(Overflow::Clip)
+                    .overflow_y(Overflow::Clip)
+                    .box_shadows(Some(&shadows));
+                ids.push(card.id());
+            }
+            tx.set_children(NodeId::ROOT, &ids);
+            tx.commit_into(&mut changes);
+        }
+
+        let mut backend = SvgBackend::new();
+        backend.set_viewport(
+            SurfaceId::ROOT,
+            Viewport {
+                width: 960.0,
+                height: 540.0,
+                scale_factor: 1.0,
+            },
+        );
+        backend.commit(&store, &changes).expect("commit");
+
+        let opts = SvgExportOptions::with_clear_color(ColorRgba::rgb(8, 10, 14));
+        let mut out = String::with_capacity(64 * 1024);
+        backend.export_svg_into_with_options(&store, opts, &mut out);
+
+        c.bench_function("svg_warm_reexport_12_squircle_cards", |b| {
+            b.iter(|| {
+                backend.export_svg_into_with_options(black_box(&store), opts, &mut out);
+                black_box(out.len())
+            });
+        });
+    }
+
+    criterion_group!(benches, bench_svg_export);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+criterion::criterion_main!(native::benches);

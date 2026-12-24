@@ -592,14 +592,23 @@ void test_styled_spans_clamping_appkit_and_password_suppression() {
   NSTextField *live_field = (NSTextField *)[host_view nativeViewForNodeId:2u];
   EXPECT(live_field != nil);
   EXPECT([live_field.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:8u effectiveRange:nullptr] != nil);
-  // Frame 2: non-span update (placeholder change) MUST NOT wipe styled spans (#1)!
+  // Frame 2: non-span update (placeholder + placeholder_color) MUST NOT wipe styled spans (#1)!
   {
     Nv02FrameBuilder f2(2u);
+    std::array<uint32_t, NV_TABLE_TEXT_INPUT_WORDS> row2{};
+    std::copy(std::begin(NV_TABLE_TEXT_INPUT_DEFAULTS), std::end(NV_TABLE_TEXT_INPUT_DEFAULTS), row2.begin());
+    const uint32_t ph_rgba = 0xCC332211u;
+    const uint8_t ph_w = NV_TABLE_TEXT_INPUT_PLACEHOLDER_COLOR.word;
+    const uint8_t ph_vw = NV_TABLE_TEXT_INPUT_PLACEHOLDER_COLOR.val_word;
+    row2[ph_w] = 1u;
+    row2[ph_vw] = ph_rgba;
+    f2.patch(kTextInputSlot, 2u, (1ull << ph_w) | (1ull << ph_vw), row2);
     f2.set_string(kTextInputSlot, 2u, NV_TABLE_TEXT_INPUT_PLACEHOLDER.word, "P2");
     const auto bytes = f2.finish();
     EXPECT([host_view.nvHost submitNv02Frame:[NSData dataWithBytes:bytes.data() length:bytes.size()]]);
   }
-  EXPECT([live_field.placeholderString isEqualToString:@"P2"]);
+  EXPECT([live_field.placeholderAttributedString.string isEqualToString:@"P2"]);
+  EXPECT([live_field.placeholderAttributedString attribute:NSForegroundColorAttributeName atIndex:0u effectiveRange:nullptr] != nil);
   EXPECT([live_field.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:8u effectiveRange:nullptr] != nil);
   EXPECT([live_field.attributedStringValue attribute:NSBackgroundColorAttributeName atIndex:8u effectiveRange:nullptr] != nil);
   // Frame 3: in-place mutation of resource 77 moves underline from [8,16) to [0,2).

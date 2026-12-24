@@ -335,7 +335,7 @@ pub fn Separator(
     let recipe_theme = try_use_recipe_theme();
     let crate::recipes::SeparatorSlots { root: slot_root } = slots;
 
-    Node::new()
+    let mut node = Node::new()
         .test_id(test_id)
         .data_slot("separator")
         .with(with)
@@ -349,14 +349,17 @@ pub fn Separator(
                 None => crate::recipes::SeparatorRecipe.resolve_slots(&props),
             };
             merge_slot_and_class(resolved.root, slot_root.clone(), class_copy.get())
-        })
-        .style(move || {
+        });
+    if margin.is_reactive() || nv_style.is_reactive() || margin.get().is_some() || nv_style.get().is_some() {
+        node = node.style(move || {
             let mut sb = TypedStyle::new();
             if let Some(m) = margin.get() {
                 sb = sb.margin(m);
             }
             sb.merge_opt(nv_style.get().as_ref())
-        })
+        });
+    }
+    node
 }
 
 /// Elevated, outlined, or subtle surface card container with explicit full-property styling.
@@ -404,19 +407,38 @@ pub fn Card(
         merge_slot_and_class(resolved.root, slot_root.clone(), class.get())
     }));
 
-    Node::new()
+    let mut node = Node::new()
         .test_id(test_id)
         .data_slot("card-root")
         .with(with)
         .class(root_class)
-        .style(move || {
-            let is_dark = nativeview_view::use_theme_values().is_dark;
-            let scheme = if is_dark {
-                nativeview_abi::ColorScheme::Dark
-            } else {
-                nativeview_abi::ColorScheme::Light
-            };
-            let mut style = TypedStyle::new().color_scheme(scheme);
+        .with(nativeview_view::table_effect(
+            move || {
+                if let Some(s) = nv_style.get() {
+                    if (s.style_mask().bits() & nativeview_style::S_COLOR_SCHEME) != 0 {
+                        return s.style().color_scheme;
+                    }
+                }
+                if nativeview_view::use_theme_values().is_dark {
+                    nativeview_tables::tables::ColorSchemeHint::Dark
+                } else {
+                    nativeview_tables::tables::ColorSchemeHint::Light
+                }
+            },
+            |tx, id, hint| {
+                tx.edit::<nativeview_tables::tables::Visual>(id)
+                    .color_scheme(*hint);
+            },
+        ));
+    if padding.is_reactive()
+        || gap.is_reactive()
+        || nv_style.is_reactive()
+        || padding.get().is_some()
+        || gap.get().is_some()
+        || nv_style.get().is_some()
+    {
+        node = node.style(move || {
+            let mut style = TypedStyle::new();
             if let Some(p) = padding.get() {
                 style = style.padding(p);
             }
@@ -424,6 +446,7 @@ pub fn Card(
                 style = style.gap(g);
             }
             style.merge_opt(nv_style.get().as_ref())
-        })
-        .child(children)
+        });
+    }
+    node.child(children)
 }

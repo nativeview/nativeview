@@ -1,10 +1,10 @@
 import CoreGraphics
 import Foundation
 import NativeViewDateTextApple
-import NativeViewDateTextSwiftUI
+import NativeViewDateTextWatchOS
 import NativeViewHost
 import NativeViewHostAbi
-import NativeViewSwiftUI
+import NativeViewWatchOS
 @testable import ShowcaseKit
 import SwiftUI
 import XCTest

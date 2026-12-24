@@ -10,9 +10,10 @@ use nativeview_abi::{
 };
 use nativeview_engine::Viewport;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    FlexDirection, FlexWrap, Interaction, Layout, Overflow, Scroll, ScrollAxes, StateRules, Visual,
+    FlexDirection, FlexWrap, Layout, Overflow, Responsive, Scroll, ScrollAxes, Visual,
 };
 use nv_runtime::{AppFrame, RuntimeApp, SurfaceRuntime};
 
@@ -31,8 +32,8 @@ impl GridHoverApp {
         let mut changes = ChangeSet::default();
         let mut hover_patch = RowPatch::new();
         hover_patch.set(Visual::BACKGROUND, Rgba::rgb(0x3B, 0x82, 0xF6));
-        let rules = StateRules::new(vec![StateStyleRule::new(
-            InteractionState::HOVER,
+        let rules = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::state(InteractionState::HOVER),
             hover_patch,
         )]);
 
@@ -53,7 +54,7 @@ impl GridHoverApp {
             tx.set(n, Layout::WIDTH, Length::points(20.0));
             tx.set(n, Layout::HEIGHT, Length::points(20.0));
             tx.set(n, Visual::BACKGROUND, Rgba::rgb(0x1E, 0x29, 0x3B));
-            tx.set_resource(n, Interaction::STATE_RULES, Some(&rules));
+            tx.set_resource(n, Responsive::STYLE_RULES, Some(&rules));
             tx.append_child(NodeId::ROOT, n);
         }
         tx.commit_into(&mut changes);

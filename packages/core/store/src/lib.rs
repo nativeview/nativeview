@@ -93,6 +93,7 @@ mod store;
 mod table;
 mod tokens;
 mod tx;
+mod usage;
 mod value;
 pub mod wire;
 
@@ -112,7 +113,10 @@ pub use nativeview_abi::table::{
     ValueSetDesc, Word,
 };
 pub use nativeview_abi_macros::{NvTable, ReprEnum, WordEnum};
-pub use resource::{words_as_le_bytes, FlatResource, ResourceStore, MAX_RESOURCE_WORDS};
+pub use resource::{
+    words_as_le_bytes, FlatResource, FlatRuleList, FlatStrideList, ResourceStore, TextRes,
+    TextResView, MAX_RESOURCE_WORDS, MAX_TEXT_RES_BYTES,
+};
 pub use resource::option_list::{
     OptionItem, OptionList, OptionListIter, OptionListKind, OptionListView, OptionRef,
     OPTION_FLAG_DISABLED,
@@ -128,8 +132,9 @@ pub use row::{DirtyList, RowRef, RowWriter};
 pub use shared_slot_table::SharedNodeSlotTable;
 pub use slot_table::NodeSlotTable;
 pub use row::patch::{
-    prop_written, RowPatch, RowPatchView, TableOpsIter, TableOpsView, WordMask, WordOp, WordOpKind,
-    WordOpsIter, MAX_PATCH_TABLES, WORD_OP_RESOURCE, WORD_OP_SCALAR,
+    encode_table_header, prop_written, ConstPatchBuf, RowPatch, RowPatchView, TableOpsIter,
+    TableOpsView, WordMask, WordOp, WordOpKind, WordOpsIter, MAX_CONST_PATCH_TABLES,
+    MAX_PATCH_TABLES, WORD_OP_RESOURCE, WORD_OP_SCALAR, WORD_OP_SEMANTIC_COLOR,
 };
 pub use span_pool::{class_cap, ChildSpan, Span, SpanPool, StrArena, StrSpan};
 pub use node::row::{NodeRow, CONNECTED, INLINE, LIVE};
@@ -139,12 +144,19 @@ pub use table::{
     desc, slot_of, tables_schema_hash, try_desc, HasEvents, NvTable, Prop, RegistryError, Res, ResProp,
     ScalarField, Str, StrProp, TableField, TableSlot, TableValue, MAX_STATIC_TABLE_SLOTS,
 };
+pub use nativeview_abi::CssPropertySyntax;
 pub use tokens::{
-    sanitize_theme_attr_id, SemanticColorBindings, SemanticColorSlot, TokenPalette,
-    TokenPaletteId, TokenTable, MAX_THEME_ATTR_ID_LEN, SEMANTIC_COLOR_COUNT,
+    sanitize_css_property_initial, sanitize_css_property_name, sanitize_theme_attr_id,
+    CssPropertyRecord, SemanticColorBindings, SemanticColorSlot, TokenPalette, TokenPaletteId,
+    TokenTable, MAX_CSS_PROPERTY_INITIAL_LEN, MAX_CSS_PROPERTY_NAME_LEN, MAX_THEME_ATTR_ID_LEN,
+    SEMANTIC_COLOR_COUNT,
 };
 pub use tx::{Transaction, TxCore};
-pub use value::{ContainerUnit, GridLine, Length, OptWord, Rgba, WordValue};
+pub use usage::{
+    UsageWitness, ALWAYS_USED_WITNESS, CONST_PATCH_WITNESS, TOKEN_PALETTE_WITNESS,
+    WIRE_DECODER_WITNESS,
+};
+pub use value::{ContainerUnit, GridLine, Length, OptWord, Rgba, ViewportUnit, WordValue};
 
 #[doc(hidden)]
 pub mod __private {

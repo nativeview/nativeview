@@ -9,6 +9,7 @@ mod converters;
 mod extract;
 mod fingerprint;
 mod free_vars;
+mod inspect;
 mod legacy_tables;
 mod normalize;
 mod patterns;

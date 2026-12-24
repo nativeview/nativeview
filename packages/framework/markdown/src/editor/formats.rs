@@ -1,10 +1,11 @@
 //! Zero-allocation active-format detection ([`active_markdown_formats`]) at the caret /
 //! selection, backed by the single-line inline span scanner in [`super::scan`].
 
+use super::lines::{line_end, line_start};
 use nativeview_text_input::TextSelection;
+use nativeview_ui::text_editing::selected_range;
 
 use super::actions::MarkdownFormatAction;
-use super::edit::{line_end, line_start, sel_range};
 use super::lines::{ListMarker, in_code_fence, parse_line_prefix};
 use super::scan::{InlineKind, InlineSpan, scan_inline};
 
@@ -89,7 +90,7 @@ pub(crate) fn enclosing_span(
 /// matching construct. Inline formats are never reported inside fenced code.
 #[must_use]
 pub fn active_markdown_formats(text: &str, selection: TextSelection) -> ActiveMarkdownFormats {
-    let (s, e) = sel_range(text, selection);
+    let (s, e) = selected_range(text, selection);
     let ls = line_start(text, s);
     let mut out = ActiveMarkdownFormats::default();
     if in_code_fence(text, ls) {

@@ -4,7 +4,9 @@
 use nativeview_abi::{NodeId, NV_PARAGRAPH_NONE};
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeStore, NvTable, ResourceId};
-use nativeview_tables::tables::Typography;
+use nativeview_tables::interaction::style_rules_of;
+use nativeview_tables::rules::RuleSummaryMask;
+use nativeview_tables::tables::{Responsive, Typography};
 use nativeview_tables::tables::list_marker::is_counted_list_item;
 
 use crate::measure::ResolvedTextStyle;
@@ -203,6 +205,7 @@ impl ParagraphStore {
             && changes.touched.is_empty()
             && changes.resources_defined.is_empty()
             && changes.resources_released.is_empty()
+            && !changes.tokens_changed
         {
             return;
         }
@@ -317,30 +320,36 @@ impl ParagraphStore {
                     && (changes.resources_defined.contains(&rid)
                         || changes.resources_released.contains(&rid))
             };
-            store.for_each_owner_referencing_resources(Typography::slot(), res_changed, |id| {
-                if store.is_live(id) {
-                    self.subtree_stack.push(id);
-                }
-            });
-            let mut visited = 0usize;
-            let cap = store.capacity().max(1);
-            while self.subtree_stack.len() > base {
-                let Some(nid) = self.subtree_stack.pop() else {
-                    break;
-                };
-                if visited > cap || !store.is_live(nid) {
-                    continue;
-                }
-                visited += 1;
-                if store.is_inline(nid) || store.is_inline_context_root(nid) {
-                    self.lift_to_paragraph(store, nid, push_list);
-                } else {
-                    for &child in store.children(nid) {
-                        self.subtree_stack.push(child);
+            for slot in [Typography::slot(), Responsive::slot()] {
+                store.for_each_owner_referencing_resources(slot, res_changed, |id| {
+                    if store.is_live(id) {
+                        self.subtree_stack.push(id);
+                    }
+                });
+            }
+            self.invalidate_subtrees(store, base, push_list);
+        }
+
+        if changes.tokens_changed && !self.spans.is_empty() {
+            let base = self.subtree_stack.len();
+            if store.tokens().has_bindings() {
+                for (id, b) in store.tokens().iter_bindings() {
+                    if store.is_live(id) && (!b.text_color.is_none() || !b.background.is_none()) {
+                        self.subtree_stack.push(id);
                     }
                 }
             }
-            self.subtree_stack.truncate(base);
+            for &id in store.row_owners::<Responsive>() {
+                if !store.is_live(id) {
+                    continue;
+                }
+                if style_rules_of(store, id)
+                    .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_SEMANTIC_COLORS))
+                {
+                    self.subtree_stack.push(id);
+                }
+            }
+            self.invalidate_subtrees(store, base, push_list);
         }
 
         if push_list {
@@ -377,6 +386,37 @@ impl ParagraphStore {
             }
             self.dirty_paras.clear();
         }
+    }
+
+    /// Walks queued subtree roots in `self.subtree_stack[base..]` (zero allocs) and marks every
+    /// owned or descendant paragraph dirty.
+    fn invalidate_subtrees(&mut self, store: &NodeStore, base: usize, push_list: bool) {
+        let mut visited = 0usize;
+        let cap = store.capacity().max(1);
+        while self.subtree_stack.len() > base {
+            let Some(nid) = self.subtree_stack.pop() else {
+                break;
+            };
+            if visited > cap || !store.is_live(nid) {
+                continue;
+            }
+            visited += 1;
+            if store.is_inline(nid) || store.is_inline_context_root(nid) {
+                self.lift_to_paragraph(store, nid, push_list);
+                if store.is_inline_context_root(nid) {
+                    for &child in store.children(nid) {
+                        if !store.is_inline(child) {
+                            self.subtree_stack.push(child);
+                        }
+                    }
+                }
+            } else {
+                for &child in store.children(nid) {
+                    self.subtree_stack.push(child);
+                }
+            }
+        }
+        self.subtree_stack.truncate(base);
     }
 
     #[inline]

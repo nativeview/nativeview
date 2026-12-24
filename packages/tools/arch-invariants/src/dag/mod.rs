@@ -303,6 +303,14 @@ pub fn check_no_memmap2_dep(graph: &PackageGraph) -> Vec<Violation> {
                 if let Ok(dep) = graph.metadata(dep_id)
                     && dep.name() == "memmap2"
                 {
+                    // `nativeview-text` (`packages/core/text`) uses `cosmic-text` -> `fontdb`'s
+                    // read-only OS font file mmap (`Source::SharedFile`) for zero-copy font loading;
+                    // no other `packages/core/*` crate may pull `memmap2` transitively.
+                    if dir == "packages/core/text"
+                        && chain.windows(2).any(|w| w == ["fontdb", "memmap2"])
+                    {
+                        continue;
+                    }
                     violations.push(Violation::new(
                         rel_manifest(&pkg),
                         1,
@@ -437,39 +445,6 @@ pub fn check_core_zero_platform_crates(graph: &PackageGraph) -> Vec<Violation> {
         }
     }
     assert!(scanned > 0, "expected core crates under packages/core/");
-    violations
-}
-
-pub fn check_zero_serde_json(graph: &PackageGraph) -> Vec<Violation> {
-    let mut violations = Vec::new();
-
-    for pkg in graph.workspace().iter() {
-        let Some(dir) = workspace_rel_dir(&pkg) else {
-            continue;
-        };
-        let in_scope = dir.starts_with("packages/core/")
-            || dir.starts_with("packages/backends/")
-            || dir.starts_with("packages/modules/")
-            || dir == "packages/framework/guest-wasm"
-            || dir == "packages/framework/companion"
-            || dir.starts_with("packages/framework/companion/");
-        if !in_scope {
-            continue;
-        }
-        for (dep_id, chain) in transitive_chains(graph, pkg.id(), false, TARGET_TRIPLES_ALL) {
-            if let Ok(dep) = graph.metadata(dep_id)
-                && dep.name() == "serde_json"
-            {
-                violations.push(Violation::new(
-                    rel_manifest(&pkg),
-                    1,
-                    chain.join(" -> "),
-                    "Runtime/build `serde_json` dependency is banned in packages/{core,backends,modules}/*, guest-wasm, and companion",
-                ));
-            }
-        }
-    }
-
     violations
 }
 

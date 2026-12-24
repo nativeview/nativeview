@@ -1,7 +1,7 @@
 //! Inherited text styling (`Typography`), text leaf content (`TextContent`), list markers, and
 //! their text enums.
 
-use nativeview_store::{word_flags, Length, NvTable, Res, Rgba, Str, WordEnum};
+use nativeview_store::{word_flags, Length, NvTable, Res, Rgba, Str, TextRes, WordEnum};
 
 pub use super::list_marker::{GeneratedText, ListStylePosition, ListStyleType};
 pub use super::text_transform::TextTransform;
@@ -196,6 +196,23 @@ word_flags! {
     }
 }
 
+/// Stroke style for text decoration lines (CSS `text-decoration-style`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum TextDecorationStyle {
+    /// Single continuous line (`solid`).
+    #[default]
+    Solid = 0,
+    /// Parallel double line (`double`).
+    Double = 1,
+    /// Dotted line pattern (`dotted`).
+    Dotted = 2,
+    /// Dashed line pattern (`dashed`).
+    Dashed = 3,
+    /// Sinusoidal wavy line (`wavy`).
+    Wavy = 4,
+}
+
 /// Inherited text styling. Hidden word 0 tracks per-field explicit overrides via
 /// `#[nv_table(inherited)]`; unset fields inherit branchlessly through `ResolvedRow<Typography>`.
 #[derive(NvTable)]
@@ -216,9 +233,9 @@ pub struct Typography {
     /// Additional horizontal tracking between glyphs in logical pixels.
     #[effect(measure)]
     pub letter_spacing: f32,
-    /// Comma-separated font family fallback list (`""` = platform UI font).
+    /// Comma-separated font family fallback list (`nv.res.text`; `NONE` / `""` = platform UI font).
     #[effect(measure)]
-    pub font_family: Str,
+    pub font_family: Res<TextRes>,
     /// Optional positive line clamp (`None` = unlimited; `0` is unrepresentable by type).
     /// Inherited: text runs are separate leaf nodes, so a container's clamp must reach them.
     #[effect(measure)]
@@ -248,6 +265,10 @@ pub struct Typography {
     /// Active text decoration lines (`UNDERLINE`, `OVERLINE`, `LINE_THROUGH`).
     #[effect(paint)]
     pub text_decoration: TextDecoration,
+    /// Decoration line stroke pattern (`Solid`, `Double`, `Dotted`, `Dashed`, `Wavy`; packs into
+    /// W9 `paint` with 0 extra table words).
+    #[effect(paint)]
+    pub text_decoration_style: TextDecorationStyle,
     /// Inherited: an inline element's alignment must reach its separate text-run leaves.
     #[effect(paint)]
     pub vertical_align: VerticalAlign,
@@ -257,34 +278,40 @@ pub struct Typography {
     /// Inherited OpenType variable-font axis settings (`nv.res.font_variations`; CSS
     /// `font-variation-settings`).
     #[effect(measure)]
+    #[witness(crate::usage::FONT_SETTINGS)]
     pub font_variations: Res<FontVariations>,
     /// Inherited OpenType feature settings (`nv.res.font_features`; CSS `font-feature-settings`).
     /// A node that sets them replaces the inherited list as a whole.
     #[effect(measure)]
+    #[witness(crate::usage::FONT_SETTINGS)]
     pub font_features: Res<FontFeatures>,
     /// Inherited marker counter style of list items (CSS `list-style-type`).
     #[effect(measure)]
+    #[witness(crate::usage::LIST_STYLE)]
     pub list_style_type: ListStyleType,
     /// Inherited marker placement of list items (CSS `list-style-position`).
     #[effect(measure)]
+    #[witness(crate::usage::LIST_STYLE)]
     pub list_style_position: ListStylePosition,
     /// Inherited marker template (`::marker { content }`): replaces the default marker when
     /// non-empty; `{n}` is the item's counter in [`Self::list_style_type`] (`decimal` for `none`).
     #[effect(measure)]
-    pub list_marker: Str,
+    #[witness(crate::usage::LIST_STYLE)]
+    pub list_marker: Res<TextRes>,
     /// Inherited marker color (`::marker { color }`; `None` = the item's text color).
     #[effect(paint)]
+    #[witness(crate::usage::LIST_STYLE)]
     pub marker_color: Option<Rgba>,
     /// Inherited mark at the cut where [`Self::max_lines`] truncates text (CSS `text-overflow`).
     #[effect(paint)]
     pub text_overflow: TextOverflow,
     /// Inherited string [`TextOverflow::Token`] draws at the cut (an empty token clips).
     #[effect(paint)]
-    pub text_overflow_token: Str,
+    pub text_overflow_token: Res<TextRes>,
 }
 
 const _: () = {
-    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 17);
+    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 14);
 };
 
 /// Resolves explicitly set inherited `(font_size, font_weight)` for `id` by walking [`Typography`]
@@ -329,13 +356,13 @@ pub fn resolve_inherited_font_explicit(
     (font_size, font_weight)
 }
 
-/// Resolves the inherited `(text_overflow, text_overflow_token)` of `id` by walking up the
-/// ancestor chain (0-alloc; `(Ellipsis, "")` when no ancestor sets them).
+/// Resolves the inherited `(text_overflow, text_overflow_token_id)` of `id` by walking up the
+/// ancestor chain (0-alloc; `(Ellipsis, ResourceId::NONE)` when no ancestor sets them).
 #[inline]
-pub fn resolve_inherited_text_overflow(
+pub fn resolve_inherited_text_overflow_ids(
     store: &nativeview_store::NodeStore,
     id: nativeview_store::NodeId,
-) -> (TextOverflow, &str) {
+) -> (TextOverflow, nativeview_store::ResourceId) {
     let (mut mode, mut token) = (None, None);
     let mut cur = Some(id);
     for _ in 0..nativeview_store::MAX_TREE_DEPTH {
@@ -345,7 +372,7 @@ pub fn resolve_inherited_text_overflow(
                 mode = Some(row.text_overflow());
             }
             if token.is_none() && row.is_text_overflow_token_explicit() {
-                token = Some(store.text(row.text_overflow_token_span()));
+                token = Some(row.text_overflow_token());
             }
             if mode.is_some() && token.is_some() {
                 break;
@@ -353,7 +380,18 @@ pub fn resolve_inherited_text_overflow(
         }
         cur = store.parent(n).filter(|&p| p != n);
     }
-    (mode.unwrap_or_default(), token.unwrap_or(""))
+    (mode.unwrap_or_default(), token.unwrap_or(nativeview_store::ResourceId::NONE))
+}
+
+/// Resolves the inherited `(text_overflow, text_overflow_token)` of `id` by walking up the
+/// ancestor chain (0-alloc; `(Ellipsis, "")` when no ancestor sets them).
+#[inline]
+pub fn resolve_inherited_text_overflow(
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
+) -> (TextOverflow, &str) {
+    let (mode, token_id) = resolve_inherited_text_overflow_ids(store, id);
+    (mode, store.text_res(token_id))
 }
 
 /// Resolves inherited `(font_size, font_weight)` for `id`, falling back to

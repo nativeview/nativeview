@@ -89,7 +89,7 @@ emit_args() {
 	local arg
 	for arg in $1; do
 		case "$arg" in
-		js-modules=* | js-shim-module=*) continue ;;
+		js-modules=* | js-shim-module=* | js-split-prefix=* | js-byteset-report | js-byteset-report=*) continue ;;
 		esac
 		out="$out${out:+ }$arg"
 	done

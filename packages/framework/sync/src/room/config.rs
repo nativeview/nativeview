@@ -195,7 +195,15 @@ pub trait RoomPolicy {
 
     /// Validates an incoming CRDT record before merging into `Room::doc`.
     ///
+    /// For text, ask the operation what it does ([`TextOp::added_text`], [`TextOp::hides_text`],
+    /// [`TextOp::concerns_others`]) instead of matching its variants: text can arrive in more than
+    /// an insert.
+    ///
     /// Default policy denies all state mutations from [`PeerRole::ReadOnly`] sessions.
+    ///
+    /// [`TextOp::added_text`]: nativeview_crdt::text::TextOp::added_text
+    /// [`TextOp::hides_text`]: nativeview_crdt::text::TextOp::hides_text
+    /// [`TextOp::concerns_others`]: nativeview_crdt::text::TextOp::concerns_others
     fn validate_record(
         &self,
         principal: &PeerPrincipal,

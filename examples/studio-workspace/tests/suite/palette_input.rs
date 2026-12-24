@@ -323,11 +323,12 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
         host.submit_nv02_frame(&frame).unwrap();
     };
 
+    // Shorter labels rank first: Cyan, Green, Amber, Violet.
     submit_in(&mut app, &mut host, "palette-input", "Accent:", 9);
     assert!(!app.state_snapshot().palette.open);
     assert_eq!(
         app.state_snapshot().current.studio.accent,
-        AccentTheme::Violet
+        AccentTheme::Green
     );
 
     send_keydown(&mut app, &mut host, "k", true, false, 10);
@@ -360,7 +361,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
     assert!(!app.state_snapshot().palette.open);
     assert_eq!(
         app.state_snapshot().current.studio.accent,
-        AccentTheme::Violet,
+        AccentTheme::Green,
         "Enter on palette-close must close the palette without hijacking into execute_palette_selected"
     );
 

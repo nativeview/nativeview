@@ -75,9 +75,9 @@ struct AlignedAllocator {
   return static_cast<uint32_t>(buttons) | (static_cast<uint32_t>(pointer_type) << NV_POINTER_TYPE_SHIFT) |
          (is_primary ? NV_POINTER_PRIMARY_BIT : 0u);
 }
-/// Flags only the pointer builders set (norm, raw, extension record).
+/// Flags only the pointer builders set (norm, raw, extension record, scrub).
 inline constexpr uint32_t kPointerBuilderBits =
-    NV_EVENT_FLAG_TARGET_LOCAL_NORM | NV_EVENT_FLAG_RAW_POINTER | NV_EVENT_FLAG_POINTER_EXT;
+    NV_EVENT_FLAG_TARGET_LOCAL_NORM | NV_EVENT_FLAG_RAW_POINTER | NV_EVENT_FLAG_POINTER_EXT | NV_EVENT_FLAG_SCRUB;
 /// Modifier flags a trackpad sample keeps (Rust `EventFlags::MOD_MASK`).
 inline constexpr uint32_t kModifierFlags = NV_EVENT_FLAG_MOD_META | NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_SHIFT |
                                            NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_REPEAT;
@@ -250,6 +250,17 @@ class OwnedEvents {
     return push_interaction(surface, node, ts, kind, flags & ~(kEventInternalFramingMask | kPointerBuilderBits),
                             {std::bit_cast<uint32_t>(x), std::bit_cast<uint32_t>(y), pointer_id,
                              pointer_word3(buttons, pointer_type, is_primary), 0u, 0u});
+  }
+
+  /// A press-drag-release scrub sample (`NV_EVENT_FLAG_SCRUB`, Rust `push_pointer_scrub`) of the
+  /// contact that opened a menu: `POINTER_DOWN` starts where it rests, `POINTER_MOVE` highlights,
+  /// `POINTER_UP` activates, `POINTER_CANCEL` ends. The host-tested target is `node`, or the
+  /// host-owned row `host_row` (nonzero token) when `node` is 0; both 0 = over nothing.
+  bool push_pointer_scrub(uint32_t surface, uint64_t ts, NvInteractionEvent kind, float x, float y,
+                          uint32_t pointer_id, uint8_t pointer_type, uint32_t node, uint32_t host_row = 0u) {
+    return push_interaction(surface, node, ts, kind, NV_EVENT_FLAG_SCRUB,
+                            {std::bit_cast<uint32_t>(x), std::bit_cast<uint32_t>(y), pointer_id,
+                             pointer_word3(0u, pointer_type, true), node == 0u ? host_row : 0u, 0u});
   }
 
   /// An untargeted OS pointer sample (`RAW_POINTER`, Rust `push_pointer_raw` /

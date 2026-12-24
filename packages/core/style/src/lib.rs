@@ -57,8 +57,8 @@
 //!
 //! - [`TypedStyle`] (aliased [`Style`]) — fluent binary style builder with bitmask field tracking
 //!   and zero-alloc `Arc::clone` sharing for state, `@media`, and `@container` rule vectors.
-//! - [`PendingStylePatch`], [`PendingStateRule`], [`PendingResponsiveRule`], &
-//!   [`PendingContainerRule`] — staged table patches for `:hover`/`:focus`/`:active`, viewport
+//! - [`PendingStylePatch`] & [`PendingRule`] — staged table patches for `:hover`/`:focus`/`:active`,
+//!   viewport `@media`, `@container`, `group`, `peer`, `data-*`, `:has()`, and structural rules.
 //!   queries, and ancestor `@container` queries.
 //! - [`LayoutMask`], [`StyleMask`], [`LayoutExtMask`], & [`StyleOverrideMask`] — O(1) bitmasks
 //!   coordinating standalone fast-lane modifiers with `.style(...)` updates and clears.
@@ -78,6 +78,7 @@ pub mod tokens;
 
 mod apply;
 mod builders;
+mod calc;
 mod clear;
 mod ext;
 mod extra;
@@ -90,6 +91,7 @@ mod merge;
 #[cfg(feature = "physics")]
 mod transition;
 mod paint;
+mod payload;
 mod pending_patch;
 mod spec;
 mod text_ext;
@@ -106,28 +108,34 @@ pub use color::{
     scale_alpha, wcag_contrast, with_alpha, Oklch, MAX_CHROMA,
 };
 pub use nativeview_store::{SemanticColorBindings, SemanticColorSlot, TokenPaletteId};
+pub use payload::{ConstPackedStyle, ConstStyleBuilder, StylePayload};
 pub use spec::{
     cn, with_thread_style_cache, DynamicStyleFn, IntoStyleSpec, PackedStyle, SlotRecipe,
     SlotRecipeResolved, StyleList, StyleSpec, ThemeStyleCache,
 };
 pub use tokens::{
     clear_runtime_platform_kind, radii_from_base, scoped_runtime_platform_kind,
-    set_runtime_platform_kind, ColorExpr, ColorRef, CssThemePack, IntoColorExpr, IntoTokenValue,
-    LengthExpr, PlatformKind, RuntimePlatformKindGuard, SafeAreaEdge, SemanticColor,
-    SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv, ThemeOverride, ThemeValues,
-    TokenId, TokenValue, DEFAULT_TEXT_SIZES,
+    set_runtime_platform_kind, BorderStyle, ChannelOp, ColorExpr, ColorRef, CornerShapeKind,
+    CssPropertyDef, CssPropertySyntax, CssThemePack, CustomVariantDef, IntoColorExpr,
+    IntoTokenValue, LengthExpr, LineHeight, PlatformKind, Polarity, RuntimePlatformKindGuard,
+    SafeAreaEdge, SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv,
+    ThemeOverride, ThemeValues, TokenId, TokenValue, DEFAULT_TEXT_SIZES,
 };
-pub use pending_patch::{
-    PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
+pub use nativeview_tables::tables::{BlendMode, BoxBorders, MaskImage, MaskImageKind, MaskMode};
+pub use nativeview_tables::rules::{
+    AttrMatch, ContainerAtom, HasChildPredicate, NodeSelectors, RulePredicate, StatePredicate,
+    StructuralFlags, TargetStateMatch,
 };
+pub use pending_patch::{PendingRule, PendingStylePatch};
 pub use extra::{AnchorStyle, TypedStyleExtra};
 pub(crate) use extra::ApplyHook;
 pub use text_ext::TextExt;
 pub use ext::{StyleExtension, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 #[cfg(feature = "physics")]
 pub use transition::{
-    register_motion_style_hook, AnimationPreset, MotionApplierFn, MotionClearerFn,
-    MotionStyleSpec, TransitionTarget, DEFAULT_TRANSITION_DURATION_MS, MAX_STYLE_TRANSITIONS,
+    register_motion_patch_hook, register_motion_style_hook, AnimationPreset, MotionApplierFn,
+    MotionClearerFn, MotionPatchLowerFn, MotionStyleSpec, TransitionTarget,
+    DEFAULT_TRANSITION_DURATION_MS, MAX_STYLE_TRANSITIONS,
 };
 pub use mask::{
     LayoutExtMask, LayoutMask, StyleMask, E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION,
@@ -139,27 +147,29 @@ pub use mask::{
     L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_ALL, L_MAR_BOTTOM,
     L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAR_X, L_MAR_Y, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT,
     L_MIN_WIDTH, L_PAD_ALL, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_PAD_Y,
-    L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNER_CURVE, S_FONT_SIZE,
-    S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
-    S_VISUAL_BITS, S_Z_INDEX,
+    L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME,
+    S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR,
+    S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS,
+    S_Z_INDEX,
 };
 pub use mask::overrides::{
     color_channels_from_style_mask, style_mask_from_color_channels, StyleOverrideMask,
     OVERRIDE_ANCHOR, OVERRIDE_ANCHOR_DECL, OVERRIDE_ANCHOR_POS, OVERRIDE_BACKGROUND_FILL,
-    OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH,
-    OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP,
+    OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
+    OVERRIDE_CLIP_PATH,
+    OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP,
     OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_ALIGN,
     OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_SCROLL_SNAP_STRICTNESS,
     OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT,
-    OVERRIDE_HIT_OUTSET,
-    OVERRIDE_INTERACTION_EXTRA_BITS, OVERRIDE_IS_GROUP, OVERRIDE_LAYOUT_EXTRA_BITS,
-    OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_BOTH,
-    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X,
-    OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
-    OVERRIDE_RESPONSIVE_EXTRA_BITS, OVERRIDE_SCROLL_EXTRA_BITS, OVERRIDE_SHOW_ON,
-    OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM,
-    OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM, OVERRIDE_TYPO_EXTRA_BITS, OVERRIDE_USER_SELECT,
-    OVERRIDE_VISUAL_EXTRA_BITS, OVERRIDE_WHITE_SPACE,
+    OVERRIDE_HIT_OUTSET, OVERRIDE_INTERACTION_EXTRA_BITS, OVERRIDE_IS_GROUP, OVERRIDE_IS_PEER,
+    OVERRIDE_LAYOUT_EXTRA_BITS, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
+    OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_BOTH, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X,
+    OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS,
+    OVERRIDE_DATA_ATTRS, OVERRIDE_GROUP_NAME, OVERRIDE_PEER_NAME, OVERRIDE_RESPONSIVE_EXTRA_BITS,
+    OVERRIDE_SCROLL_EXTRA_BITS, OVERRIDE_SELECTOR_META,
+    OVERRIDE_SHOW_ON, OVERRIDE_STYLE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION,
+    OVERRIDE_TEXT_TRANSFORM, OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM, OVERRIDE_TYPO_EXTRA_BITS,
+    OVERRIDE_USER_SELECT, OVERRIDE_VISUAL_EXTRA_BITS, OVERRIDE_WHITE_SPACE,
 };
 pub use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
 pub use nativeview_tables::shape::{
@@ -399,51 +409,27 @@ impl TypedStyle {
         self.extra.as_deref().and_then(|e| e.layout_ext.as_deref())
     }
 
-    /// Read-only slice of attached interaction-state rules (empty when unset).
+    /// Read-only slice of attached unified conditional style rules (empty when unset).
     #[inline]
-    pub fn state_rules(&self) -> &[PendingStateRule] {
+    pub fn style_rules(&self) -> &[PendingRule] {
         self.extra
             .as_deref()
-            .and_then(|e| e.state_rules.as_deref())
+            .and_then(|e| e.style_rules.as_deref())
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Read-only slice of attached `@media` responsive rules (empty when unset).
+    /// Borrows the underlying `Arc` holding unified conditional style rules when allocated.
     #[inline]
-    pub fn responsive_rules(&self) -> &[PendingResponsiveRule] {
+    pub fn style_rules_arc(&self) -> Option<&Arc<Vec<PendingRule>>> {
+        self.extra.as_deref().and_then(|e| e.style_rules.as_ref())
+    }
+
+    /// Read-only view of sparse [`nativeview_tables::rules::NodeSelectors`] metadata when set.
+    #[inline]
+    pub fn selector_meta(&self) -> Option<&nativeview_tables::rules::NodeSelectors> {
         self.extra
             .as_deref()
-            .and_then(|e| e.responsive.as_deref())
-            .map_or(&[], Vec::as_slice)
-    }
-
-    /// Read-only slice of attached `@container` rules (empty when unset).
-    #[inline]
-    pub fn container_rules(&self) -> &[PendingContainerRule] {
-        self.extra
-            .as_deref()
-            .and_then(|e| e.container_rules.as_deref())
-            .map_or(&[], Vec::as_slice)
-    }
-
-    /// Borrows the underlying `Arc` holding interaction-state rules when allocated.
-    #[inline]
-    pub fn state_rules_arc(&self) -> Option<&Arc<Vec<PendingStateRule>>> {
-        self.extra.as_deref().and_then(|e| e.state_rules.as_ref())
-    }
-
-    /// Borrows the underlying `Arc` holding `@media` responsive rules when allocated.
-    #[inline]
-    pub fn responsive_rules_arc(&self) -> Option<&Arc<Vec<PendingResponsiveRule>>> {
-        self.extra.as_deref().and_then(|e| e.responsive.as_ref())
-    }
-
-    /// Borrows the underlying `Arc` holding `@container` rules when allocated.
-    #[inline]
-    pub fn container_rules_arc(&self) -> Option<&Arc<Vec<PendingContainerRule>>> {
-        self.extra
-            .as_deref()
-            .and_then(|e| e.container_rules.as_ref())
+            .and_then(|e| e.selector_meta.as_deref())
     }
 
     /// Read-only view of `font_family` when set.
@@ -482,6 +468,12 @@ impl TypedStyle {
     #[inline]
     pub fn border_shape_value(&self) -> Option<&BoxShape> {
         self.extra.as_deref().and_then(|e| e.border_shape.as_ref())
+    }
+
+    /// Read-only view of `box_borders` when set.
+    #[inline]
+    pub fn box_borders_value(&self) -> Option<BoxBorders> {
+        self.extra.as_deref().and_then(|e| e.box_borders)
     }
 
     /// Read-only view of `clip_path` when set.
@@ -534,6 +526,20 @@ impl TypedStyle {
         self.extra.as_deref().and_then(|e| e.isolation)
     }
 
+    /// Read-only view of `mix_blend_mode` when set.
+    #[inline]
+    pub fn mix_blend_mode_value(&self) -> Option<nativeview_tables::tables::BlendMode> {
+        self.extra.as_deref().and_then(|e| e.mix_blend_mode)
+    }
+
+    /// Read-only view of `mask_image` when set (`Some(None)` = explicit `mask-none`).
+    #[inline]
+    pub fn mask_image_value(&self) -> Option<Option<&nativeview_tables::tables::MaskImage>> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.mask_image.as_ref().map(|o| o.as_ref()))
+    }
+
     #[inline]
     pub(crate) fn sanitize(v: f32) -> f32 {
         let max = nativeview_abi::num::MAX_STYLE_SCALAR;
@@ -550,6 +556,17 @@ impl TypedStyle {
             Dimension::Cqh(v) => Dimension::Cqh(Self::sanitize(v)),
             Dimension::Cqi(v) => Dimension::Cqi(Self::sanitize(v)),
             Dimension::Cqb(v) => Dimension::Cqb(Self::sanitize(v)),
+            Dimension::Vw(v) => Dimension::Vw(Self::sanitize(v)),
+            Dimension::Vh(v) => Dimension::Vh(Self::sanitize(v)),
+            Dimension::Dvh(v) => Dimension::Dvh(Self::sanitize(v)),
+            Dimension::Svh(v) => Dimension::Svh(Self::sanitize(v)),
+            Dimension::Lvh(v) => Dimension::Lvh(Self::sanitize(v)),
+            Dimension::Vmin(v) => Dimension::Vmin(Self::sanitize(v)),
+            Dimension::Vmax(v) => Dimension::Vmax(Self::sanitize(v)),
+            Dimension::MinContent => Dimension::MinContent,
+            Dimension::MaxContent => Dimension::MaxContent,
+            Dimension::FitContent(v) => Dimension::FitContent(Self::sanitize(v).max(0.0)),
+            Dimension::Calc(slot) => Dimension::Calc(slot),
         }
     }
 
@@ -587,25 +604,35 @@ pub mod __macro_support {
     pub use nativeview_abi::{
         ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify,
     };
-    pub use nativeview_store::{GridLine, Length, Rgba};
+    pub use nativeview_store::{GridLine, Length, Rgba, SemanticColorSlot};
+    pub use nativeview_tables::tables::{AlignItems, Direction, JustifyContent, Position};
+    pub use crate::payload::{ConstPackedStyle, ConstStyleBuilder};
     pub use nativeview_tables::filter::FilterList;
     pub use nativeview_tables::font_settings::{FontNumeric, FontTag};
     pub use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
     pub use nativeview_tables::interaction::{CursorKind, InteractionState};
     pub use nativeview_tables::layout_ext::{
         GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit, LayoutDirection,
-        PositionMode,
+        PositionMode, RepeatCount,
     };
-    pub use nativeview_tables::media::{MediaPointer, MediaQuery};
+    pub use nativeview_tables::media::{MediaContrast, MediaOrientation, MediaPointer, MediaQuery};
+    pub use nativeview_tables::rules::{
+        AttrMatch, ContainerAtom, HasChildPredicate, NodeSelectors, RulePredicate, StatePredicate,
+        StructuralFlags, TargetStateMatch,
+    };
     pub use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
     pub use nativeview_tables::shape::{
         BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, pct, px,
     };
+    pub use nativeview_tables::paint::{BackgroundFill, ConicGradient, GradientStop};
     pub use nativeview_tables::tables::{
-        AlignSelf, BoxShadow, ContainerType, CornerCurve, Display, FlexWrap, FontStyle, Isolation,
-        ListStylePosition, ListStyleType, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents,
-        ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, Side, TextAlign, TextDecoration,
-        TextOverflow, TextTransform, TouchAction, UserSelect, VerticalAlign, Visibility, WhiteSpace,
+        calc_field, AlignSelf, BlendMode, BorderStyle, BoxBorders, BoxShadow, CalcExpr, CalcOp,
+        CalcTable, ContainerType, CornerCurve, CornerShapeKind, Display, FlexWrap, FontStyle,
+        GridAutoFlow, Isolation, ListStylePosition, ListStyleType, MaskImage, MaskImageKind,
+        MaskMode, Overflow, OverflowWrap, OverscrollBehavior,
+        PointerEvents, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, Side,
+        TextAlign, TextDecoration, TextDecorationStyle, TextOverflow, TextTransform, TouchAction,
+        UserSelect, VerticalAlign, Visibility, WhiteSpace,
     };
     pub use nativeview_tables::tables::{
         BackfaceVisibility, TransformStyle,

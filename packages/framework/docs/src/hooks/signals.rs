@@ -49,6 +49,8 @@ pub struct DocsUiSignals {
     pub search_index_rev: u64,
     /// Revision counter bumped when the API reference index is replaced.
     pub api_index_rev: u64,
+    /// Revision counter bumped when a remote `*.nv-page` finishes loading.
+    pub page_rev: u64,
     /// Revision counter bumped when viewport dimensions change.
     pub viewport_rev: u64,
     /// Active [`nativeview_router::RouteEntry::entry_id`] for scoped `StateSlab` scroll restoration.

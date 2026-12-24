@@ -10,7 +10,7 @@ order: 2
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust `LaidOutScene` scroll physics behaviors. Native hosts use platform scroll views directly; see the [Scroll Physics overview](/modules/scroll-physics), [Motion](/modules/motion), and [Language SDKs](/sdks).
+This guide covers Rust-only `LaidOutScene` scroll physics behaviors. Native hosts use platform scroll views directly; see the [Scroll Physics overview](/modules/scroll-physics), [Motion](/modules/motion), and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -33,7 +33,9 @@ This guide covers Rust `LaidOutScene` scroll physics behaviors. Native hosts use
 | **Wheel** | `WheelPhysics` | `SmoothWheel(SmoothWheelSpec)`, `InstantWheel` |
 | **Spring** | `SpringReturn` | `SpringReturn::apple()` (`18.0 rad/s`), `SpringReturn::standard()` (`20.0 rad/s`), `SpringReturn::from_omega(omega)` |
 
-Start with `ComposedScrollBehavior::new()` (Apple defaults: `RubberBandBoundary`, `ExponentialDecayFling`, `FreeScroll`, `SmoothWheel`, `SpringReturn::apple()`), chain `.with_*()` builders, and call `.into_engine()` to wrap it in a `PooledScrollPhysics` engine:
+Start with `ComposedScrollBehavior::new()` (Apple defaults: `RubberBandBoundary`, `ExponentialDecayFling`, `FreeScroll`, `SmoothWheel`, `SpringReturn::apple()`), chain `.with_*()` builders, and call `.into_engine()` to wrap it in a `PooledScrollPhysics` engine.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_physics::DecaySpec;
@@ -72,6 +74,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 <Callout kind="note">
 `DetentSnap::new` filters out non-finite or negative values, sorts the remaining stops ascending, and truncates past `MAX_DETENT_STOPS` (`8`), so the type remains `Copy`.
 </Callout>
@@ -94,6 +98,8 @@ When most containers on a screen should follow the surface's default engine but 
 - **Bounce**: `OverscrollBehavior::None` always disables rubber-band bounce. Otherwise `ScrollBoundaryMode::Clamp` disables it, `ScrollBoundaryMode::Bounce` enables it, and `Inherit` uses the surface `ScrollBehavior` plus `Scroll::bounce`.
 - **Snap**: `ScrollSnapMode::None` disables snapping even when `Scroll::paging(true)` is set. `ScrollSnapMode::Inherit` automatically uses `PageSnap` when `Scroll::paging(true)` is set, and falls back to `ScrollBehavior::snap_target` otherwise.
 - **Reduced motion**: `LaidOutScene::set_scroll_reduced_motion(true)` disables smooth-wheel easing regardless of `wheel_smooth_tau` and snaps directly to resolved snap targets on release.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_scroll_physics::{ScrollBoundaryMode, ScrollPhysics, ScrollSnapMode};
@@ -123,9 +129,13 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Direct Rubber-Band Curve Helpers
 
-If you draw custom overscroll indicators or pull-to-refresh headers, use `rubber_band_forward` and `rubber_band_inverse` to match the exact Apple asymptotic curve (`sign(raw) * c * |raw| * D / (D + c * |raw|)`) used internally:
+If you draw custom overscroll indicators or pull-to-refresh headers, use `rubber_band_forward` and `rubber_band_inverse` to match the exact Apple asymptotic curve (`sign(raw) * c * |raw| * D / (D + c * |raw|)`) used internally.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_scroll_physics::{rubber_band_forward, rubber_band_inverse};
@@ -139,6 +149,8 @@ fn main() {
     assert!((recovered - 160.0).abs() < 1e-2);
 }
 ```
+
+</LangOnly>
 
 ## Implementing a Custom `ScrollBehavior` or `ScrollPhysicsEngine`
 

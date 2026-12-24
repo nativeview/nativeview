@@ -210,6 +210,7 @@ pub(crate) fn compute_scene_paragraph_hash(
             r.line_height_unit,
             r.font_style,
             r.text_decoration,
+            r.text_decoration_style,
             r.run_flags.raw(),
         ]);
         h.update_u32(r.baseline_shift.to_bits());

@@ -6,14 +6,19 @@ use nativeview_reactive::{LocalSignal, Signal, batch, untrack};
 use nativeview_view::PostDispatchHookId;
 
 use crate::anchor::UserScrollState;
+use crate::estimator::ItemType;
 use crate::layout::{
     CellCoord, CellPin, Grid2DLayout, InlineDirection, PlacedCell, Viewport2D, VisibleWindow2D,
 };
 use crate::px::{Px16, Px16Sum};
+use crate::recycle::{SlotId, SlotRequest};
 use crate::view::engine::types::{
     PreparedWindow, ScrollCommand, advance_scroll_seq, sanitize_nonneg_f64, step_clock,
 };
 use crate::view::grid2d::controller::Grid2DControllerConfig;
+use crate::view::rendering::RowContent;
+use crate::view::slot::{Slot, SlotBinding, SlotSet, set_if_changed};
+use crate::view::hold::PlacedSpan;
 use crate::view::sync_signal_vec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,20 +30,51 @@ pub(crate) enum CellBand {
 }
 
 impl CellBand {
+    pub(crate) const ALL: [Self; 4] =
+        [Self::Body, Self::FrozenRow, Self::FrozenCol, Self::FrozenCorner];
+
+    /// Every cell of a band is pinned the same way.
     #[inline(always)]
-    pub(crate) const fn matches_pin(self, pin: CellPin) -> bool {
-        matches!(
-            (self, pin),
-            (Self::Body, CellPin::Scrollable)
-                | (Self::FrozenRow, CellPin::FrozenRow)
-                | (Self::FrozenCol, CellPin::FrozenCol)
-                | (Self::FrozenCorner, CellPin::FrozenCorner)
-        )
+    pub(crate) const fn pin(self) -> CellPin {
+        match self {
+            Self::Body => CellPin::Scrollable,
+            Self::FrozenRow => CellPin::FrozenRow,
+            Self::FrozenCol => CellPin::FrozenCol,
+            Self::FrozenCorner => CellPin::FrozenCorner,
+        }
     }
 }
 
+impl Slot<CellCoord> for CellSignals {
+    fn binding(&self) -> SlotBinding<CellCoord> {
+        self.binding
+    }
+}
+
+/// Prefers a pooled slot of the same column, then of the same row: its size fits already, and
+/// content of the same kind stands in until the new one is bound.
+fn cell_affinity(last: CellCoord, next: CellCoord) -> u8 {
+    if last.col == next.col { 2 } else { u8::from(last.row == next.row) }
+}
+
+/// The cells of one band and the slots they are assigned to.
+pub(crate) struct Band {
+    cells: Vec<PlacedCell>,
+    slots: SlotSet<CellCoord, CellSignals>,
+}
+
+impl Band {
+    fn new(capacity: usize) -> Self {
+        Self { cells: Vec::with_capacity(capacity), slots: SlotSet::new(capacity) }
+    }
+}
+
+/// Signals of one mounted cell slot. Place and size belong to the assigned cell.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CellSignals {
+    pub binding: SlotBinding<CellCoord>,
+    /// The slot shows another cell's content and is held at its own cell's size.
+    pub stale: LocalSignal<bool>,
     pub x: LocalSignal<f32>,
     pub y: LocalSignal<f32>,
     pub width: LocalSignal<f32>,
@@ -53,6 +89,8 @@ pub(crate) struct Grid2DSignals {
     pub total_height: LocalSignal<f64>,
     pub viewport_width: LocalSignal<f32>,
     pub viewport_height: LocalSignal<f32>,
+    /// What the hold layers cover, horizontally and vertically, for a grid that has them.
+    pub placed: Option<[LocalSignal<PlacedSpan>; 2]>,
     pub visible_rows: LocalSignal<Range<usize>>,
     pub visible_cols: LocalSignal<Range<usize>>,
     pub row_count: LocalSignal<usize>,
@@ -60,10 +98,10 @@ pub(crate) struct Grid2DSignals {
     pub frozen_rows_extent: LocalSignal<f32>,
     pub frozen_cols_extent: LocalSignal<f32>,
     pub scroll_cmd: LocalSignal<ScrollCommand>,
-    pub body_keys: LocalSignal<Vec<CellCoord>>,
-    pub frozen_row_keys: LocalSignal<Vec<CellCoord>>,
-    pub frozen_col_keys: LocalSignal<Vec<CellCoord>>,
-    pub frozen_corner_keys: LocalSignal<Vec<CellCoord>>,
+    /// Mounted slots per [`CellBand`], in node order.
+    pub slot_orders: [LocalSignal<Vec<SlotId>>; 4],
+    /// Whether a [`CellBand`] has cells.
+    pub occupied: [LocalSignal<bool>; 4],
     pub persisted_scroll: Signal<(f64, f64)>,
 }
 
@@ -81,11 +119,10 @@ pub(crate) struct Grid2DEngine {
     pub req_seq: u32,
     pub body_buf: Vec<PlacedCell>,
     pub frozen_buf: Vec<PlacedCell>,
-    next_body_keys: Vec<CellCoord>,
-    next_fr_keys: Vec<CellCoord>,
-    next_fc_keys: Vec<CellCoord>,
-    next_corner_keys: Vec<CellCoord>,
-    pub mounted_cells: Vec<(CellBand, CellCoord, CellSignals)>,
+    pub bands: [Band; 4],
+    /// A host scroll is running (cleared when it settles).
+    pub scrolling: bool,
+    row_content: RowContent,
     pub last_window: VisibleWindow2D,
     pub pending_measurement: bool,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
@@ -115,11 +152,14 @@ impl Grid2DEngine {
             req_seq: 0,
             body_buf: Vec::with_capacity(128),
             frozen_buf: Vec::with_capacity(64),
-            next_body_keys: Vec::with_capacity(128),
-            next_fr_keys: Vec::with_capacity(32),
-            next_fc_keys: Vec::with_capacity(32),
-            next_corner_keys: Vec::with_capacity(8),
-            mounted_cells: Vec::with_capacity(192),
+            bands: [
+                Band::new(128),
+                Band::new(32),
+                Band::new(32),
+                Band::new(8),
+            ],
+            scrolling: false,
+            row_content: config.row_content,
             last_window: VisibleWindow2D::default(),
             pending_measurement: false,
             post_dispatch_hook: None,
@@ -163,14 +203,6 @@ impl Grid2DEngine {
         }
     }
 
-    pub(crate) fn find_placed(&self, coord: CellCoord) -> Option<PlacedCell> {
-        self.body_buf
-            .iter()
-            .chain(self.frozen_buf.iter())
-            .find(|c| c.coord == coord)
-            .copied()
-    }
-
     #[inline]
     pub(crate) fn clear_prepared_windows(&mut self) -> bool {
         let had_x = self.prepared_window_x.clear();
@@ -185,7 +217,7 @@ impl Grid2DEngine {
     ) {
         self.user_state = state;
         if state == UserScrollState::Idle
-            && self.clear_prepared_windows()
+            && (self.clear_prepared_windows() | core::mem::take(&mut self.scrolling))
             && self.viewport_width_px16.raw() > 0
             && self.viewport_height_px16.raw() > 0
         {
@@ -244,6 +276,7 @@ impl Grid2DEngine {
         }
         self.scroll_x_px16 = nx;
         self.scroll_y_px16 = ny;
+        self.scrolling = true;
         self.sync(signals, false, false);
         Some((self.scroll_x_px16.to_f64(), self.scroll_y_px16.to_f64()))
     }
@@ -291,6 +324,7 @@ impl Grid2DEngine {
         scroll: Px16Sum,
         viewport: Px16,
         prepared: &mut PreparedWindow,
+        row_content: RowContent,
     ) -> (Px16, Px16) {
         let (ov_b, ov_a, keep) =
             crate::view::engine::types::expand_overscan_with_prepared_window(
@@ -299,6 +333,7 @@ impl Grid2DEngine {
                 Px16::ZERO,
                 Px16::ZERO,
                 prepared.range,
+                row_content,
             );
         if !keep {
             prepared.clear();
@@ -326,11 +361,13 @@ impl Grid2DEngine {
             self.scroll_y_px16,
             self.viewport_height_px16,
             &mut self.prepared_window_y,
+            self.row_content,
         );
         let (ov_cols_before, ov_cols_after) = Self::effective_extra_overscan_px(
             self.scroll_x_px16,
             self.viewport_width_px16,
             &mut self.prepared_window_x,
+            self.row_content,
         );
         let vp = Viewport2D::new(
             self.scroll_x_px16,
@@ -345,21 +382,20 @@ impl Grid2DEngine {
             self.layout
                 .compute_visible(&vp, &mut self.body_buf, &mut self.frozen_buf);
 
-        self.next_body_keys.clear();
-        self.next_fr_keys.clear();
-        self.next_fc_keys.clear();
-        self.next_corner_keys.clear();
-
-        for cell in &self.body_buf {
-            self.next_body_keys.push(cell.coord);
-        }
-        for cell in &self.frozen_buf {
-            match cell.pin {
-                CellPin::FrozenCorner => self.next_corner_keys.push(cell.coord),
-                CellPin::FrozenRow => self.next_fr_keys.push(cell.coord),
-                CellPin::FrozenCol => self.next_fc_keys.push(cell.coord),
-                CellPin::Scrollable => self.next_body_keys.push(cell.coord),
-            }
+        for (pin, band) in CellBand::ALL.map(CellBand::pin).into_iter().zip(&mut self.bands) {
+            band.cells.clear();
+            band.cells.extend(
+                self.body_buf.iter().chain(&self.frozen_buf).filter(|cell| cell.pin == pin).copied(),
+            );
+            band.slots.assign(
+                band.cells.iter().enumerate().map(|(index, cell)| SlotRequest {
+                    index,
+                    key: cell.coord,
+                    item_type: ItemType::DEFAULT,
+                }),
+                cell_affinity,
+                self.scrolling,
+            );
         }
 
         let next_cmd = if emit_scroll_cmd || clamped {
@@ -435,32 +471,72 @@ impl Grid2DEngine {
                 signals.scroll_cmd.set(next_cmd);
             }
 
-            for &(band, coord, sigs) in &self.mounted_cells {
-                if let Some(cell) = self.find_placed(coord)
-                    && band.matches_pin(cell.pin)
-                {
-                    let (rx, ry) = self.cell_render_xy(&cell);
-                    let rw = cell.width_px16.to_f32();
-                    let rh = cell.height_px16.to_f32();
-                    if (untrack(|| sigs.x.get()) - rx).abs() > 1e-4 {
-                        sigs.x.set(rx);
-                    }
-                    if (untrack(|| sigs.y.get()) - ry).abs() > 1e-4 {
-                        sigs.y.set(ry);
-                    }
-                    if (untrack(|| sigs.width.get()) - rw).abs() > 1e-4 {
-                        sigs.width.set(rw);
-                    }
-                    if (untrack(|| sigs.height.get()) - rh).abs() > 1e-4 {
-                        sigs.height.set(rh);
-                    }
+            if let Some(placed) = signals.placed {
+                let mirrored = self.layout.config().direction == InlineDirection::Rtl;
+                let mut x = PlacedSpan::of_viewport(sx, vw, tw, mirrored);
+                let mut y = PlacedSpan::of_viewport(sy, vh, th, false);
+                for cell in &self.bands[CellBand::Body as usize].cells {
+                    x.include(cell.x_px16.to_f32(), cell.width_px16.to_f32());
+                    y.include(cell.y_px16.to_f32(), cell.height_px16.to_f32());
                 }
+                set_if_changed(placed[0], x);
+                set_if_changed(placed[1], y);
             }
-
-            sync_signal_vec(signals.body_keys, &self.next_body_keys);
-            sync_signal_vec(signals.frozen_row_keys, &self.next_fr_keys);
-            sync_signal_vec(signals.frozen_col_keys, &self.next_fc_keys);
-            sync_signal_vec(signals.frozen_corner_keys, &self.next_corner_keys);
+            for i in 0..self.bands.len() {
+                self.sync_band(&self.bands[i]);
+                set_if_changed(signals.occupied[i], !self.bands[i].cells.is_empty());
+                sync_signal_vec(signals.slot_orders[i], self.bands[i].slots.order());
+            }
         });
+    }
+
+    /// Moves every mounted slot of `band` to the cell it is assigned to.
+    fn sync_band(&self, band: &Band) {
+        let view_end_x = self.scroll_x_px16.saturating_add_px16(self.viewport_width_px16);
+        let view_end_y = self.scroll_y_px16.saturating_add_px16(self.viewport_height_px16);
+        for (assigned, cell) in band.slots.active().iter().zip(&band.cells) {
+            let Some(slot) = band.slots.get(assigned.slot_id) else {
+                continue;
+            };
+            set_if_changed(slot.binding.assigned, Some(cell.coord));
+            slot.binding.on_screen.with_mut(|on| {
+                *on = cell.pin != CellPin::Scrollable
+                    || (cell.x_px16 < view_end_x
+                        && cell.y_px16 < view_end_y
+                        && cell.x_px16.saturating_add_px16(cell.width_px16) > self.scroll_x_px16
+                        && cell.y_px16.saturating_add_px16(cell.height_px16) > self.scroll_y_px16);
+            });
+            set_if_changed(slot.stale, slot.binding.is_stale());
+            let (x, y) = self.cell_render_xy(cell);
+            set_if_changed(slot.x, x);
+            set_if_changed(slot.y, y);
+            set_if_changed(slot.width, cell.width_px16.to_f32());
+            set_if_changed(slot.height, cell.height_px16.to_f32());
+        }
+        for slot in band.slots.pooled() {
+            set_if_changed(slot.binding.assigned, None);
+        }
+    }
+
+    pub(crate) fn initial_cell(&self, band: CellBand, id: SlotId) -> CellSignals {
+        let band = &self.bands[band as usize];
+        let cell = band.slots.active_slot(id).and_then(|slot| band.cells.get(slot.index));
+        let (x, y) = cell.map_or((0.0, 0.0), |cell| self.cell_render_xy(cell));
+        CellSignals {
+            binding: SlotBinding::new(cell.map(|cell| cell.coord)),
+            stale: LocalSignal::new(false),
+            x: LocalSignal::new(x),
+            y: LocalSignal::new(y),
+            width: LocalSignal::new(cell.map_or(0.0, |cell| cell.width_px16.to_f32())),
+            height: LocalSignal::new(cell.map_or(0.0, |cell| cell.height_px16.to_f32())),
+        }
+    }
+
+    pub(crate) fn register_cell(&mut self, band: CellBand, id: SlotId, slot: CellSignals) {
+        self.bands[band as usize].slots.mounted(id, slot);
+    }
+
+    pub(crate) fn unregister_cell(&mut self, band: CellBand, id: SlotId) {
+        self.bands[band as usize].slots.unmounted(id);
     }
 }

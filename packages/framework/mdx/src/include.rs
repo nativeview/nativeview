@@ -178,6 +178,11 @@ struct IncludeSpec {
     remaining_info: String,
 }
 
+/// Returns `true` when fenced code block `info` declares a `file=<path>` include attribute.
+pub(crate) fn has_file_include(info: &str) -> bool {
+    parse_include_spec(info).is_some()
+}
+
 fn parse_include_spec(info: &str) -> Option<IncludeSpec> {
     let tokens = tokenize_meta(info.trim());
     let mut file: Option<String> = None;

@@ -125,29 +125,63 @@ pub(super) fn transmute_scalar<'tcx>(
         // base per buffer (see `ptr::addr`'s guarantees), so `is_null()` is false for it and
         // alignment predicates answer correctly.
         (ReprClass::Pointer(true), ReprClass::Int(to)) if to.bits == pointer_bits(tcx) => {
-            let address = match inner_from.builtin_deref(true) {
+            let address = match value::peel_pattern(inner_from).builtin_deref(true) {
                 Some(pointee) => crate::ptr::addr(fx, pointee, value),
                 None => value,
             };
             mask(to.repr, to.signed, to.bits, address)
         }
         (ReprClass::Int(from), ReprClass::Pointer(true)) if from.bits == pointer_bits(tcx) => value,
-        // `[u8; N]` and `uN`, little endian: `u32::from_le_bytes` and `u16::to_le_bytes` are
-        // written as exactly this transmute, and `core::fmt`'s integer formatting reads its digit
-        // buffer through `cast_array().read()` on the way to one. Nothing else in this backend can
-        // do it: a byte buffer has no place holding the integer its bytes spell, which is why the
-        // pointer matrix in `ptr/` sends the question here instead of answering it.
+        // `[u8; N]` and `uN`, little endian: `u32::from_le_bytes`, `u16::to_le_bytes`,
+        // `u128::to_le_bytes`, and `core::fmt`'s integer formatting.
         (ReprClass::Other, ReprClass::Int(to))
-            if matches!(to.bits, 16 | 32 | 64)
+            if matches!(to.bits, 16 | 32 | 64 | 128)
                 && byte_array_len(tcx, inner_from) == Some(u64::from(to.bits / 8)) =>
         {
             bytes_to_int(to, value)
         }
         (ReprClass::Int(from), ReprClass::Other)
-            if matches!(from.bits, 16 | 32 | 64)
+            if matches!(from.bits, 16 | 32 | 64 | 128)
                 && byte_array_len(tcx, inner_to) == Some(u64::from(from.bits / 8)) =>
         {
             int_to_bytes(from, value)
+        }
+        // `[u8; 4]` <-> `f32` and `[u8; 8]` <-> `f64`, little endian (`f32::from_le_bytes`,
+        // `f32::to_le_bytes`, etc.).
+        (ReprClass::Other, ReprClass::Float(bits))
+            if matches!(bits, 32 | 64)
+                && byte_array_len(tcx, inner_from) == Some(u64::from(bits / 8)) =>
+        {
+            let int = Int {
+                repr: if bits == 32 { IntRepr::Number } else { IntRepr::BigInt },
+                signed: false,
+                bits,
+            };
+            bit_cast(int_array(int), float_array(bits), bytes_to_int(int, value))
+        }
+        (ReprClass::Float(bits), ReprClass::Other)
+            if matches!(bits, 32 | 64)
+                && byte_array_len(tcx, inner_to) == Some(u64::from(bits / 8)) =>
+        {
+            let int = Int {
+                repr: if bits == 32 { IntRepr::Number } else { IntRepr::BigInt },
+                signed: false,
+                bits,
+            };
+            int_to_bytes(int, bit_cast(float_array(bits), int_array(int), value))
+        }
+        // `core::any::TypeId` <-> `u128`/`i128`: `TypeId` wraps `data: [*const (); 4]` (four
+        // little-endian `u32` words on `wasm32`), which `unwrap_wrappers` / `target_wrappers`
+        // peel and rebuild around the 4-word array.
+        (ReprClass::Other, ReprClass::Int(to))
+            if to.bits == 128 && is_type_id(tcx, value::peel_transparent(tcx, from_ty)) =>
+        {
+            type_id_words_to_u128(to, value)
+        }
+        (ReprClass::Int(from), ReprClass::Other)
+            if from.bits == 128 && is_type_id(tcx, value::peel_transparent(tcx, to_ty)) =>
+        {
+            u128_to_type_id_words(value)
         }
         // A **fieldless enum with an integer `repr`** and the integer of its own width. Such a
         // value *is* its discriminant, in this model as on a real machine (`value::EnumRepr`), so
@@ -182,18 +216,86 @@ pub(super) fn transmute_scalar<'tcx>(
         {
             value
         }
+        // Two-word integer pair `(usize, usize)` / `[usize; 2]` / 2-word struct <-> fat `&dyn` /
+        // `Box<dyn>` pointer (`wasm_bindgen::convert::closures::_::invoke` and `IntoWasmAbi`).
+        (ReprClass::Other, ReprClass::Pointer(false))
+            if super::transmute_fat::is_dyn_fat_ptr(inner_to) =>
+        {
+            super::transmute_fat::transmute_pair_to_dyn(tcx, inner_from, value)
+                .unwrap_or_else(|| record_unsupported_transmute(fx, from_ty, to_ty))
+        }
+        (ReprClass::Pointer(false), ReprClass::Other)
+            if super::transmute_fat::is_dyn_fat_ptr(inner_from) =>
+        {
+            super::transmute_fat::transmute_dyn_to_pair(tcx, inner_to, value)
+                .unwrap_or_else(|| record_unsupported_transmute(fx, from_ty, to_ty))
+        }
         _ => match niche_from_scalar(fx, inner_from, inner_to, value) {
             Some(decoded) => decoded,
-            None => {
-                let from_id = fx.cgu.intern_type(from_ty);
-                let to_id = fx.cgu.intern_type(to_ty);
-                fx.record_seed(crate::ir::ByteSeed::Transmute { from: from_id, to: to_id });
-                fx.zombie(format!(
-                    "`transmute` from `{from_ty}` to `{to_ty}` is not supported by rustc_codegen_js"
-                ))
-            }
+            None => record_unsupported_transmute(fx, from_ty, to_ty),
         },
     }
+}
+
+fn record_unsupported_transmute<'tcx>(
+    fx: &FnCx<'_, 'tcx>,
+    from_ty: Ty<'tcx>,
+    to_ty: Ty<'tcx>,
+) -> Expr {
+    let from_id = fx.cgu.intern_type(from_ty);
+    let to_id = fx.cgu.intern_type(to_ty);
+    fx.record_seed(crate::ir::ByteSeed::Transmute { from: from_id, to: to_id });
+    fx.zombie(format!(
+        "`transmute` from `{from_ty}` to `{to_ty}` is not supported by rustc_codegen_js"
+    ))
+}
+
+/// Whether `ty` is `core::any::TypeId` (`#[lang = "type_id"]`).
+pub(crate) fn is_type_id<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+    matches!(
+        value::peel_pattern(ty).kind(),
+        ty::Adt(def, _) if tcx.lang_items().type_id() == Some(def.did())
+    )
+}
+
+/// Packs a `TypeId`'s 4 little-endian 32-bit words (`[*const (); 4]`) into a 128-bit `BigInt`.
+fn type_id_words_to_u128(to: Int, value: Expr) -> Expr {
+    let words = jsast::id(BYTES_PARAM);
+    let word = |index: u32| {
+        let w = jsast::binary(
+            JsBinOp::UShr,
+            jsast::index(words.clone(), jsast::num(index)),
+            jsast::num(0),
+        );
+        jsast::call(jsast::id("BigInt"), vec![w])
+    };
+    let mut combined = word(0);
+    for index in 1..4 {
+        let shifted = jsast::binary(JsBinOp::Shl, word(index), jsast::bigint(index * 32));
+        combined = jsast::binary(JsBinOp::BitOr, combined, shifted);
+    }
+    let combined = mask(to.repr, to.signed, to.bits, combined);
+    jsast::call(jsast::arrow(vec![BYTES_PARAM.to_string()], combined), vec![value])
+}
+
+/// Unpacks a 128-bit `BigInt` into a `TypeId`'s 4 little-endian 32-bit words (`[*const (); 4]`).
+fn u128_to_type_id_words(value: Expr) -> Expr {
+    let bound = jsast::id(BYTES_PARAM);
+    let mask32 = jsast::bigint(0xffff_ffffu32);
+    let words = (0..4u32)
+        .map(|index| {
+            let shifted = if index == 0 {
+                bound.clone()
+            } else {
+                jsast::binary(JsBinOp::Shr, bound.clone(), jsast::bigint(index * 32))
+            };
+            jsast::call(
+                jsast::id("Number"),
+                vec![jsast::binary(JsBinOp::BitAnd, shifted, mask32.clone())],
+            )
+        })
+        .collect();
+    jsast::call(jsast::arrow(vec![BYTES_PARAM.to_string()], jsast::array(words)), vec![value])
 }
 
 /// The parameter the byte conversions bind their operand to, so that it is evaluated once.

@@ -1,5 +1,6 @@
 #pragma once
 
+#import <nv/apple/docked_sheet.h>
 #import <nv/apple/table_plugin.h>
 #import <nv/apple/top_layer.h>
 #import <nv/apple/zoom_transition.h>
@@ -83,6 +84,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (nullable NvPlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
 - (uint32_t)nodeIdForNativeView:(NvPlatformView *)view;
+/// Marks a mounted native view as temporarily reparented into an external OS surface (such as a
+/// native context-menu preview or accessory overlay) so scene sync preserves its external host and
+/// host-owned frame until restored. Calls are refcounted per `nodeId`.
+- (void)setNodeId:(uint32_t)nodeId externallyHosted:(BOOL)hosted;
 /// Records a native user scroll offset already forwarded to Rust so subsequent scene syncs
 /// only apply independent Rust-side changes (anchor compensation / layout clamps).
 - (void)recordNativeScrollOffset:(CGPoint)offset forNodeId:(uint32_t)nodeId;
@@ -133,6 +138,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setNativePopoverCallbacks:(nv::apple::NativePopoverCallbacks)callbacks;
 /// Installs host callbacks for iOS 18+ UIKit native zoom transitions.
 - (void)setZoomTransitionCallbacks:(nv::apple::ZoomTransitionCallbacks)callbacks;
+/// Installs host callbacks for iOS UIKit native docked-sheet transitions.
+- (void)setDockedSheetCallbacks:(nv::apple::DockedSheetCallbacks)callbacks;
 #if TARGET_OS_OSX
 - (std::optional<nv::apple::NativePopoverHit>)findNativePopoverForWindow:(nullable NSWindow *)window;
 - (BOOL)isNativePopoverWindow:(nullable NSWindow *)window;

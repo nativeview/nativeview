@@ -10,7 +10,7 @@ order: 3
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust testing for `nativeview-web-html`. Native hosts ignore HTML5-specific tables; see the [Web HTML overview](/modules/web-html) and [Language SDKs](/sdks).
+This guide covers Rust-only testing for `nativeview-web-html`. Native hosts ignore HTML5-specific tables; see the [Web HTML overview](/modules/web-html) and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -18,6 +18,8 @@ This guide covers Rust testing for `nativeview-web-html`. Native hosts ignore HT
 ## Headless `NodeStore` & Wire Round-Trip Tests
 
 Every `nativeview-web-html` table is a standard `NodeStore` schema with `flags = "publish"`, so you can test state transitions, `DataAttrList` validation, `HtmlFormEvent` encoding, and wire replication on any host without a browser or DOM.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_store::wire::{WireDecoder, WireEncoder};
@@ -60,9 +62,13 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## SSR & Pre-Hydration Replay Tests (`nativeview-web-html-web`)
 
-Add `nativeview-backend-web` (with `features = ["ssr"]`), `nativeview-engine`, and `nativeview-web-html-web` as `dev-dependencies` in your web or SSR crate to assert exact SSR HTML, live realized attributes, unsafe URL stripping, and pre-hydration `<form>` submission replay in ordinary `cargo test` runs:
+Add `nativeview-backend-web` (with `features = ["ssr"]`), `nativeview-engine`, and `nativeview-web-html-web` as `dev-dependencies` in your web or SSR crate to assert exact SSR HTML, live realized attributes, unsafe URL stripping, and pre-hydration `<form>` submission replay in ordinary `cargo test` runs.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_backend_web::{CapturedPreHydrationEvent, WebBackend};
@@ -109,6 +115,8 @@ fn assert_ssr_and_submit_replay() {
     assert_eq!(ev.text(), "payload");
 }
 ```
+
+</LangOnly>
 
 ## Live Browser WASM Tests
 

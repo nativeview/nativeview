@@ -68,7 +68,7 @@ fn filesystem_async_import_save_busy_guard_and_inline_sync_completion_no_deadloc
     assert!(host
         .fs
         .complete_next_pick(Ok(vec![import_path.to_string_lossy().into_owned()])));
-    assert_eq!(drain_completions_into_module(&host, &mut module), 1);
+    drain_pick_then_io(&host, &mut module);
     frame_no += 1;
     render_module_frame(&mut module, &mut rep, frame_no);
 
@@ -101,7 +101,7 @@ fn filesystem_async_import_save_busy_guard_and_inline_sync_completion_no_deadloc
     assert!(host
         .fs
         .complete_next_save(Ok(Some(save_path.to_string_lossy().into_owned()))));
-    assert_eq!(drain_completions_into_module(&host, &mut module), 1);
+    drain_pick_then_io(&host, &mut module);
     frame_no += 1;
     render_module_frame(&mut module, &mut rep, frame_no);
     let written = std::fs::read_to_string(&save_path).expect("saved markdown exists");
@@ -154,7 +154,8 @@ fn filesystem_async_import_save_busy_guard_and_inline_sync_completion_no_deadloc
 
     // 4. `ServiceSlots` inline synchronous fallback (`MemoryFilesystem`) must also work deadlock-free.
     let mem_fs = Arc::new(MemoryFilesystem::new());
-    mem_fs.set_pick_files_result(Ok(vec![sync_path.to_string_lossy().into_owned()]));
+    mem_fs.set_pick_files_result(Ok(vec!["/mem/inline.md".into()]));
+    mem_fs.set_file("/mem/inline.md", "# Inline Sync Doc\n");
     let slots = ServiceSlots::builder()
         .set::<FilesystemService>(Arc::new(FilesystemService::new(mem_fs)))
         .build();
@@ -207,6 +208,25 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
     press_test_id(&mut module, &mut rep, "nav-board", &mut frame_no);
     assert_eq!(host.async_host.cancelled_ids().len(), 2);
 
+    // (a2) Unmount while the read that follows the picker is pending cancels that read.
+    *host.fs.parked_reads.lock().unwrap() = Some(Vec::new());
+    press_test_id(&mut module, &mut rep, "nav-docs", &mut frame_no);
+    press_test_id(&mut module, &mut rep, "doc-import-md", &mut frame_no);
+    let docs_before = module.state_snapshot().current.docs.len();
+    let cancelled_before = host.async_host.cancelled_ids().len();
+    // Skip the callbacks of the two pickers cancelled above.
+    while host.fs.complete_next_pick(Ok(vec!["nv-file://1/late.md".into()])) {}
+    drain_completions_into_module(&host, &mut module);
+    assert_eq!(host.fs.parked_reads.lock().unwrap().as_ref().map(Vec::len), Some(1));
+    press_test_id(&mut module, &mut rep, "nav-board", &mut frame_no);
+    assert_eq!(host.async_host.cancelled_ids().len(), cancelled_before + 1);
+    assert!(module.direct_host().local_async().is_empty());
+    let parked = host.fs.parked_reads.lock().unwrap().take().unwrap();
+    parked.into_iter().for_each(|done| done(Ok(b"# Late".to_vec())));
+    host.async_host.drain_completions();
+    assert_eq!(module.state_snapshot().current.docs.len(), docs_before);
+    let cancelled_before_unbind = host.async_host.cancelled_ids().len();
+
     // (b) Bridge-owned picker (via Desktop Menu) cancelled on `bind_direct_host(None)`.
     let _ = module.dispatch_direct_event(
         NV_MOD_DESKTOP_MENU_SERVICE_ID,
@@ -218,7 +238,7 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
     module.bind_direct_host(None);
     assert_eq!(
         host.async_host.cancelled_ids().len(),
-        3,
+        cancelled_before_unbind + 1,
         "unbinding host must cancel in-flight Bridge picker slot"
     );
     assert!(module.direct_host().local_async().is_empty());
@@ -295,7 +315,7 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
 }
 
 #[test]
-fn filesystem_512kib_limit_android_content_uri_and_unsupported_save_fallback() {
+fn filesystem_512kib_limit_document_uris_and_unsupported_save_fallback() {
     register_studio_tables();
     let (theme, locale) = sample_dark_en_theme_locale();
     let host = FullMockDirectEnv::new(theme, locale);
@@ -323,27 +343,33 @@ fn filesystem_512kib_limit_android_content_uri_and_unsupported_save_fallback() {
     assert!(host
         .fs
         .complete_next_pick(Ok(vec![huge_path.to_string_lossy().into_owned()])));
-    assert_eq!(drain_completions_into_module(&host, &mut module), 1);
+    drain_pick_then_io(&host, &mut module);
     assert_eq!(module.state_snapshot().current.docs.len(), initial_doc_count);
     assert_eq!(
         module.state_snapshot().last_clipboard_notice.as_deref(),
         Some("Markdown file exceeds 512 KiB limit")
     );
 
-    // 2. Android `content://` URI rejected gracefully on both import and save.
+    // 2. Opaque document URIs (Android SAF, browser handles) import and save through the host, and
+    // notices show the decoded file name.
+    let import_uri = "content://com.android.providers/document/primary%3ADownload%2Fmy%20notes.md";
+    let saved_uri = "nv-file://2/my%20export.md";
+    let (notes, exported) = (dir.join("notes.md"), dir.join("exported.md"));
+    std::fs::write(&notes, "Body without a heading.\n").expect("write notes");
+    host.fs.map_uri(import_uri, &notes);
+    host.fs.map_uri(saved_uri, &exported);
     let _ = module.dispatch_direct_event(
         NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_FILE_IMPORT_MD),
     );
-    assert!(host
-        .fs
-        .complete_next_pick(Ok(vec!["content://com.android.providers/doc/1".into()])));
-    assert_eq!(drain_completions_into_module(&host, &mut module), 1);
+    assert!(host.fs.complete_next_pick(Ok(vec![import_uri.into()])));
+    drain_pick_then_io(&host, &mut module);
     assert_eq!(
-        module.state_snapshot().last_clipboard_notice.as_deref(),
-        Some("Android SAF content:// stream I/O not yet supported")
+        module.state_snapshot().active_doc().map(|d| d.title.as_str()),
+        Some("my notes"),
+        "a document without a heading is titled after its decoded file name"
     );
 
     let _ = module.dispatch_direct_event(
@@ -352,13 +378,26 @@ fn filesystem_512kib_limit_android_content_uri_and_unsupported_save_fallback() {
         0,
         &encode_menu_action(MENU_FILE_EXPORT_MD),
     );
-    assert!(host
-        .fs
-        .complete_next_save(Ok(Some("content://com.android.providers/doc/2".into()))));
-    assert_eq!(drain_completions_into_module(&host, &mut module), 1);
+    assert!(host.fs.complete_next_save(Ok(Some(saved_uri.into()))));
+    drain_pick_then_io(&host, &mut module);
     assert_eq!(
         module.state_snapshot().last_clipboard_notice.as_deref(),
-        Some("Android SAF content:// stream I/O not yet supported")
+        Some("Saved my export.md")
+    );
+    assert!(std::fs::read_to_string(&exported).expect("exported").contains("Body without a heading."));
+
+    // A file that vanished between pick and read reports the failure and frees the picker.
+    let _ = module.dispatch_direct_event(
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
+        EVENT_MENU_ACTION,
+        0,
+        &encode_menu_action(MENU_FILE_IMPORT_MD),
+    );
+    assert!(host.fs.complete_next_pick(Ok(vec!["content://gone/document/1".into()])));
+    drain_pick_then_io(&host, &mut module);
+    assert_eq!(
+        module.state_snapshot().last_clipboard_notice.as_deref(),
+        Some("Failed to read file (NotFound)")
     );
 
     // 3. `Unsupported` on Save degrades gracefully: copies MD to clipboard + opens preview!

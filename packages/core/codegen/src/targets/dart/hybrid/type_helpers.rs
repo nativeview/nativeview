@@ -91,9 +91,44 @@ pub(super) fn dart_direct_method_sig(m: &HybridMethodSpec) -> String {
     let params: Vec<String> = m
         .params
         .iter()
-        .map(|p| format!("{} {}", dart_type(&p.ty), dart_ident(&p.name)))
+        .map(|p| format!("{} {}", dart_param_type(&p.ty), dart_ident(&p.name)))
         .collect();
     format!("{ret} {mname}({})", params.join(", "))
+}
+
+/// Dart parameter type for client / batch / spec entry points: widens `HybridType::Bytes` to
+/// `Object` (`Object?` when optional) so callers pass UTF-8 `String`, `Uint8List`, or `List<int>`.
+pub(super) fn dart_param_type(ty: &HybridType) -> String {
+    match ty {
+        HybridType::Bytes => "Object".to_string(),
+        HybridType::Optional(inner) if matches!(inner.as_ref(), HybridType::Bytes) => {
+            "Object?".to_string()
+        }
+        other => dart_type(other),
+    }
+}
+
+/// Emits a concise Dart doc note when `params` includes any `Bytes` / `Option<Bytes>` parameter.
+pub(super) fn emit_dart_bytes_param_doc(
+    out: &mut CodeWriter,
+    indent: &str,
+    params: &[crate::schema::hybrid::HybridParamSpec],
+) {
+    let names: Vec<String> = params
+        .iter()
+        .filter(|p| {
+            matches!(&p.ty, HybridType::Bytes)
+                || matches!(&p.ty, HybridType::Optional(inner) if matches!(inner.as_ref(), HybridType::Bytes))
+        })
+        .map(|p| format!("[{}]", dart_ident(&p.name)))
+        .collect();
+    if !names.is_empty() {
+        writeln!(
+            out,
+            "{indent}/// Accepts a UTF-8 [String] or raw bytes ([Uint8List] / [List<int>]) for {}.",
+            names.join(", ")
+        );
+    }
 }
 
 fn dart_scalar_type(ty: &HybridType, enum_as_int: bool) -> Option<&'static str> {

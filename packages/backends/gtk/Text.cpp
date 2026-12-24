@@ -130,7 +130,10 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
         }
       }
       if ((run.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
-        PangoAttribute* ul = pango_attr_underline_new(PANGO_UNDERLINE_SINGLE);
+        const PangoUnderline pango_ul = run.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOUBLE ? PANGO_UNDERLINE_DOUBLE
+                                        : run.text_decoration_style == NV_TEXT_DECORATION_STYLE_WAVY ? PANGO_UNDERLINE_ERROR
+                                                                                                     : PANGO_UNDERLINE_SINGLE;
+        PangoAttribute* ul = pango_attr_underline_new(pango_ul);
         ul->start_index = start;
         ul->end_index = end;
         pango_attr_list_insert(attrs, ul);

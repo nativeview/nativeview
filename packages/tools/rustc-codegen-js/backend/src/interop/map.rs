@@ -5,19 +5,17 @@
 //! reaches `__rt` with no help from here. What is left is the handful of operations that are
 //! generic over the key or the value, which rustc has no foreign declaration for: those are marker
 //! functions carrying [`MAP_PREFIX`] in their `link_section`, intercepted in [`crate::abi`]'s
-//! `codegen_call` beside the `view-abi` markers and lowered here.
+//! `codegen_call` and lowered here.
 //!
 //! # There is nothing to marshal
 //!
-//! Every marker is one `__rt` call with its arguments passed straight through, for the reason a
-//! declared JavaScript interface passes its arguments through: the value model already spells a
+//! Every marker is one `__rt` call with its arguments passed straight through: the value model already spells a
 //! number as a number, a `&str` as a string and an `Option<V>` as an object. Two things are
 //! decided here rather than by the value model, and only two.
 //!
 //! * **A key arrives as a reference and the host wants the key.** A `&str` already IS the host
 //!   string, but a `&u32` is a `{ buf, off }` slot, and handing a slot to `Map.set` would key the
-//!   entry on a record nothing can ever produce again. So a slot shaped key is read through, which
-//!   is the same question `text_conversion` asks of a `view_abi::text` argument.
+//!   entry on a record nothing can ever produce again. So a slot shaped key is read through.
 //! * **The key's class is checked after monomorphization.** `nativeview-js-host` seals its `MapKey` trait,
 //!   so an aggregate key is already a type error at the call site and this check is unreachable
 //!   through that crate. It is here because the marker is an ordinary generic function that any

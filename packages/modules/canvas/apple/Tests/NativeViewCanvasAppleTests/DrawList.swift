@@ -1,6 +1,9 @@
 import NativeViewCanvasApple
 import NativeViewHost
 import XCTest
+#if canImport(SwiftUI)
+import SwiftUI
+#endif
 
 private func packWords(_ words: [UInt32]) -> [UInt8] {
     var out: [UInt8] = []
@@ -194,4 +197,18 @@ final class DrawListTests: XCTestCase {
         XCTAssertEqual(sink3.ops[cap], "restore")
         XCTAssertEqual(sink3.ops[cap + 1], "clear:9")
     }
+
+    #if canImport(SwiftUI)
+    @MainActor
+    func testStandaloneNvCanvasRendersDrawListBytes() throws {
+        let bytes = Data(buildAll8Ops())
+        let view = NvCanvas(drawList: bytes, cornerRadius: 4)
+            .frame(width: 64, height: 64)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage, "NvCanvas must render draw list bytes")
+        XCTAssertGreaterThan(image.width, 0)
+        XCTAssertGreaterThan(image.height, 0)
+    }
+    #endif
 }

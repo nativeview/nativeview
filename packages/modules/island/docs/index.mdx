@@ -10,7 +10,7 @@ order: 0
 `nativeview-island` defines the data-oriented tables, hydration directives, configuration codec, persistence key helper, and lifecycle state machine used for streaming SSR and partial hydration in Native View Engine.
 
 <Callout kind="info" title="Rust-only crate">
-`nativeview-island` is a **Rust-only** Web/SSR crate with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. Its `NodeStore` tables (`nv.island`, `nv.island.region`) are realized only by Rust Web SSR and `wasm32` (`nativeview-island-web`) and are ignored on native hosts. To embed Native View surfaces inside existing Swift, Kotlin, Dart, C++, or TypeScript apps, see [Language SDKs](/sdks) and [Islands & Web Embedding](/interop/islands).
+`nativeview-island` is a **Rust-only** Web/SSR crate with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. Its `NodeStore` tables (`nv.island`, `nv.island.region`) are realized only by Rust Web SSR and `wasm32` (`nativeview-island-web`) and are ignored on native hosts. To embed Native View surfaces inside existing Swift, Kotlin, Dart, C++, or TypeScript apps, see [Language SDKs](/sdks) and [Islands & Web Embedding](/guides/islands).
 </Callout>
 
 Use `nativeview-island` when a server-rendered page should stay static HTML until specific subtrees need browser interactivity—either by loading an independent ES/WASM bundle or by deferring activation of an in-tree host subtree. For full-page Web rendering without island boundaries, use `nativeview-backend-web` directly; for documentation sites with embedded live demos, `nativeview-docs` builds on `nativeview-island` automatically.

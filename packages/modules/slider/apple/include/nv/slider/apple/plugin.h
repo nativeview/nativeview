@@ -21,6 +21,12 @@ struct SliderProps {
   bool vertical{false};
   std::string_view label;
   std::optional<uint32_t> tint{std::nullopt};
+  uint32_t slider_style{NV_SLIDER_STYLE_DEFAULT};
+  std::optional<float> neutral_value{std::nullopt};
+  uint16_t tick_count{0u};
+  bool snap_to_ticks{false};
+
+  [[nodiscard]] constexpr bool is_fluid() const noexcept { return slider_style == NV_SLIDER_STYLE_FLUID; }
 };
 
 /// Returns an opt-in `NativeViewComponent` realizing `nv.slider` (`NV_TABLE_SLIDER_DESC`) with a

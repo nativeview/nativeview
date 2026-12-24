@@ -9,20 +9,24 @@ use nativeview_compositor::{CompositorScene, LocalPaintOp, ReplaySink};
 use nativeview_engine::{InteractionTracker, LayoutRect};
 use nativeview_store::NodeStore;
 use nativeview_tables::shape::BoxShape;
+use nativeview_tables::tables::{BlendMode, MaskImage};
 use nativeview_tables::transform::affine_concat;
 
 use crate::cell::{CellAttrs, CellGrid};
-use crate::color::{apply_opacity, blend_over, TermColor};
+use crate::color::apply_opacity;
 use crate::raster::PixelPresenter;
 use crate::table_system::TuiTableRegistry;
 use crate::units::{CellMetrics, CellRect};
 
 use super::border::{stroke_box_border_styled, BorderGlyphs};
+use super::compact::CompactFillTracker;
+use super::enclosing::{compact_content_row, paint_thin_bar_or_dot, EnclosingBorders};
 use super::helpers::{
-    clamp_rounded_clip, first_fill_color, is_cell_clipped_by_rounded, paint_backdrop_cells,
-    paint_plugin_op, paint_scrollbar_thumb_cells, paint_snapped_caret, transform_world_rect,
+    clamp_rounded_clip, fill_cell_rect, first_fill_color, paint_backdrop_cells, paint_plugin_op,
+    paint_scrollbar_thumb_cells, paint_snapped_caret, snap_clip_rect, transform_world_rect,
 };
-use super::text::{paint_paragraph, paint_plain_text};
+use super::mask::TuiEffectStack;
+use super::text::{nudge_clipped_text_rows, paint_paragraph, paint_plain_text_snapped};
 
 const STACK_CAP: usize = 64;
 
@@ -44,19 +48,22 @@ pub struct CellReplaySink<'a> {
     opacity_len: usize,
     opacity_overflow: usize,
     effective_opacity: f32,
+    effects: TuiEffectStack,
     transform_stack: [[f32; 6]; STACK_CAP],
     transform_len: usize,
     transform_overflow: usize,
     cur_transform: [f32; 6],
     clip_stack: [CellRect; STACK_CAP],
+    /// Uninflated top world Y for clips whose top edge was inset 1 cell to protect a border row.
+    border_inset_top_stack: [Option<f32>; STACK_CAP],
     /// Optional rounded-rect world clip `(world_rect, radius)` parallel to `clip_stack`.
     rounded_clip_stack: [Option<(LayoutRect, f32)>; STACK_CAP],
     rounded_clip_count: usize,
     clip_len: usize,
     clip_overflow: usize,
-    /// Clip-scoped 4-sided box border records indexed parallel to `clip_stack`, cleared on
-    /// `pop_clip` so nested containers never leak border insets into unrelated siblings.
-    border_stack: [BorderEntry; STACK_CAP],
+    /// Clip-scoped 4-sided box border records cleared on `pop_clip` and `paint_backdrop`.
+    enclosing_borders: EnclosingBorders,
+    compact_fills: CompactFillTracker,
     last_caret: Option<(u16, u16)>,
     last_caret_color: Option<ColorRgba>,
     plugins: Option<PluginCtx<'a>>,
@@ -129,16 +136,19 @@ impl<'a> CellReplaySink<'a> {
             opacity_len: 0,
             opacity_overflow: 0,
             effective_opacity: 1.0,
+            effects: TuiEffectStack::new(),
             transform_stack: [[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; STACK_CAP],
             transform_len: 0,
             transform_overflow: 0,
             cur_transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
             clip_stack,
+            border_inset_top_stack: [None; STACK_CAP],
             rounded_clip_stack: [None; STACK_CAP],
             rounded_clip_count: 0,
             clip_len: 1,
             clip_overflow: 0,
-            border_stack: [None; STACK_CAP],
+            enclosing_borders: EnclosingBorders::new(),
+            compact_fills: CompactFillTracker::new(),
             last_caret: None,
             last_caret_color: None,
             plugins,
@@ -165,8 +175,15 @@ impl<'a> CellReplaySink<'a> {
     }
 
     #[inline]
+    fn active_border_inset_top(&self) -> Option<f32> {
+        self.border_inset_top_stack[self.clip_len.saturating_sub(1)]
+    }
+
+    #[inline]
     fn active_border(&self) -> BorderEntry {
-        self.border_stack[self.clip_len.saturating_sub(1)]
+        (self.clip_overflow == 0)
+            .then(|| self.enclosing_borders.active_at_clip(self.clip_len))
+            .flatten()
     }
 
     #[inline]
@@ -175,14 +192,25 @@ impl<'a> CellReplaySink<'a> {
     }
 
     #[inline]
-    fn is_clipped_by_rounded(&self, ux: u16, uy: u16) -> bool {
-        self.rounded_clip_count > 0
-            && is_cell_clipped_by_rounded(
-                ux,
-                uy,
-                self.metrics,
-                &self.rounded_clip_stack[..self.clip_len],
-            )
+    fn clamp_text_clip(&self, world: LayoutRect) -> ((i32, i32, i32, i32), Option<usize>, CellRect) {
+        let mut snapped =
+            self.enclosing_borders.clamp_snapped(world, self.metrics.snap_rect_signed(world));
+        let mut clip = self.active_clip();
+        let mut max_cols_cap = None;
+        if let Some((ix0, ix1)) = self.enclosing_borders.interior_x(world) {
+            if snapped.0 < ix0 || snapped.0 >= ix1 {
+                snapped.0 = snapped.0.clamp(ix0, ix1 - 1);
+                snapped.2 = snapped.2.max(snapped.0 + 1).min(ix1);
+            }
+            let left = ix0.clamp(0, i32::from(u16::MAX)) as u16;
+            let right = ix1.clamp(i32::from(left), i32::from(u16::MAX)) as u16;
+            clip = clip.intersect(CellRect::new(left, clip.y, right.saturating_sub(left), clip.height));
+            max_cols_cap = Some((ix1 - snapped.0) as usize);
+        }
+        let snapped = nudge_clipped_text_rows(
+            world, snapped, clip, self.active_border_inset_top(), self.metrics,
+        );
+        (snapped, max_cols_cap, clip)
     }
 
     fn fill_world_rect(&mut self, rect: LayoutRect, radius: f32, color: ColorRgba) {
@@ -190,50 +218,60 @@ impl<'a> CellReplaySink<'a> {
         if effective.a == 0 {
             return;
         }
-        let (x0, y0, x1, y1) = self.metrics.snap_rect_signed(rect);
         let clip = self.active_clip();
         if clip.is_empty() {
             return;
         }
-        let sx = x0.max(i32::from(clip.x));
-        let ex = x1.min(i32::from(clip.right()));
-        let sy = y0.max(i32::from(clip.y));
-        let ey = y1.min(i32::from(clip.bottom()));
+        let (x0, mut y0, x1, mut y1) =
+            self.enclosing_borders.clamp_snapped(rect, self.metrics.snap_rect_signed(rect));
+        let (sx, ex) = (x0.max(i32::from(clip.x)), x1.min(i32::from(clip.right())));
+        let dot_visible = sx >= ex
+            && rect.x.is_finite()
+            && rect.width.is_finite()
+            && rect.height.is_finite()
+            && rect.width.min(rect.height) > 0.5
+            && rect.width <= self.metrics.cell_width
+            && rect.height <= self.metrics.cell_height * 0.6
+            && {
+                let mid_x = ((rect.x + rect.width * 0.5) / self.metrics.cell_width).floor() as i32;
+                let (cx, _) = self.enclosing_borders.clamp_cell(rect, mid_x, y0);
+                cx >= i32::from(clip.x) && cx < i32::from(clip.right())
+            };
+        let mut pill_row = None;
+        if (sx < ex || dot_visible)
+            && let Some(row) = self.compact_fills.try_collapse_pill_child(
+                self.grid, clip, rect, radius, self.metrics.cell_height,
+            )
+        {
+            pill_row = Some(row);
+            y0 = row;
+            y1 = row + 1;
+        }
+        let rounded_slice: &[Option<(LayoutRect, f32)>] =
+            if self.rounded_clip_count > 0 { &self.rounded_clip_stack[..self.clip_len] } else { &[] };
+        if !self.effects.is_active()
+            && let Some((tx0, ty0, tx1, ty1)) = paint_thin_bar_or_dot(
+                self.grid, self.metrics, clip, rounded_slice, &self.enclosing_borders,
+                rect, radius, effective, pill_row,
+            )
+        {
+            if tx0 < tx1 && ty0 < ty1 {
+                self.compact_fills.taint_overlapping(rect, tx0, ty0, tx1, ty1);
+            }
+            return;
+        }
+        let (sy, ey) = (y0.max(i32::from(clip.y)), y1.min(i32::from(clip.bottom())));
         if sx >= ex || sy >= ey {
             return;
         }
-        let self_rounded = clamp_rounded_clip(rect, radius, self.metrics);
-        let has_rounded = self.rounded_clip_count > 0 || self_rounded.is_some();
-        let solid = TermColor::from_rgba(effective);
-
-        if effective.a == 255 && !has_rounded {
-            for cy in sy..ey {
-                let uy = cy as u16;
-                for cx in sx..ex {
-                    self.grid.fill_cell_bg(cx as u16, uy, solid);
-                }
-            }
-            return;
-        }
-
-        for cy in sy..ey {
-            let uy = cy as u16;
-            for cx in sx..ex {
-                let ux = cx as u16;
-                if has_rounded
-                    && (self.is_clipped_by_rounded(ux, uy)
-                        || (self_rounded.is_some()
-                            && is_cell_clipped_by_rounded(ux, uy, self.metrics, &[self_rounded])))
-                {
-                    continue;
-                }
-                let term = if effective.a == 255 {
-                    solid
-                } else {
-                    TermColor::from_rgba(blend_over(effective, self.grid.cell_bg_rgba(ux, uy)))
-                };
-                self.grid.fill_cell_bg(ux, uy, term);
-            }
+        self.compact_fills.begin_two_row_fill(
+            self.grid, self.clip_len, self.clip_overflow, rect, radius,
+            self.metrics, y0, y1, sx, sy, ex, ey,
+        );
+        if self.effects.is_active() {
+            self.effects.fill_cell_rect(self.grid, self.metrics, rounded_slice, rect, radius, effective, sx, sy, ex, ey);
+        } else {
+            fill_cell_rect(self.grid, self.metrics, rounded_slice, rect, radius, effective, sx, sy, ex, ey);
         }
     }
 
@@ -245,7 +283,11 @@ impl<'a> CellReplaySink<'a> {
         stroke_width: f32,
         color: ColorRgba,
         is_outline: bool,
+        border_style: nativeview_tables::tables::BorderStyle,
     ) {
+        if border_style == nativeview_tables::tables::BorderStyle::None {
+            return;
+        }
         let effective = apply_opacity(color, self.effective_opacity);
         if effective.a == 0 {
             return;
@@ -278,67 +320,56 @@ impl<'a> CellReplaySink<'a> {
                 (ox0, oy0, ox1.max(ox0), oy1.max(oy0))
             }
         } else {
-            self.metrics.snap_rect_signed(rect)
+            self.enclosing_borders
+                .clamp_snapped(rect, self.metrics.snap_rect_signed(rect))
         };
-        let glyphs = BorderGlyphs::for_style(radius, stroke_width, is_outline);
-        let attrs = if is_outline {
-            CellAttrs::BOLD
-        } else {
-            CellAttrs::NONE
-        };
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
         let is_hairline = !is_outline && rect.height < self.metrics.cell_height * 0.5;
-        let content_row = y0 + (y1 - y0 - 1) / 2;
+        let is_compact = !is_outline && !is_hairline && y1 - y0 <= 2;
+        let suppressed_capsule =
+            is_compact && x1 - x0 <= 4 && radius >= rect.width.min(rect.height) * 0.45;
+        if suppressed_capsule || (is_compact && x1 - x0 == 2) {
+            return;
+        }
+        let glyphs = BorderGlyphs::for_border_style(radius, stroke_width, is_outline, border_style);
+        let attrs = if is_outline { CellAttrs::BOLD } else { CellAttrs::NONE };
+        let content_row = compact_content_row(rect, self.metrics);
+        if is_compact && (y1 - y0 == 1 || x1 - x0 > 1) {
+            let row = if y1 - y0 == 2 {
+                content_row.clamp(y0, y1 - 1)
+            } else {
+                y0
+            };
+            self.compact_fills.taint_overlapping(rect, x0, row, x1, row + 1);
+        } else {
+            self.compact_fills.taint_overlapping(rect, x0, y0, x1, y1);
+        }
         stroke_box_border_styled(
-            self.grid,
-            x0,
-            y0,
-            x1,
-            y1,
-            self.active_clip(),
-            glyphs,
-            effective,
-            attrs,
-            Some(content_row),
-            is_hairline,
-            is_outline,
+            self.grid, x0, y0, x1, y1, self.active_clip(), glyphs, effective, attrs,
+            Some(content_row), is_hairline, is_outline,
         );
         if !is_outline && x1 - x0 >= 3 && y1 - y0 >= 3 && self.clip_overflow == 0 {
-            let depth = self.clip_len.saturating_sub(1);
-            self.border_stack[depth] = Some((rect, (x0, y0, x1, y1)));
+            self.enclosing_borders.push(self.clip_len, rect, (x0, y0, x1, y1));
         }
-    }
-
-    /// Snaps a clip rect, insetting by 1 cell when it matches the owning 4-sided box border at
-    /// the current clip depth so scrolled/clipped children never overwrite the border frame.
-    fn snap_clip_rect(&self, world: LayoutRect) -> CellRect {
-        let mut snapped = self.metrics.snap_rect(world);
-        if let Some((b_world, (bx0, by0, bx1, by1))) = self.active_border() {
-            let tol = 2.0;
-            // Exact owning-box match: all 4 edges lie on or inset within 2pt of the border box.
-            let owns_box = (world.x - b_world.x).abs() <= tol
-                && (world.y - b_world.y).abs() <= tol
-                && ((world.x + world.width) - (b_world.x + b_world.width)).abs() <= tol
-                && ((world.y + world.height) - (b_world.y + b_world.height)).abs() <= tol;
-            if owns_box {
-                let ix0 = (bx0 + 1).max(0) as u16;
-                let iy0 = (by0 + 1).max(0) as u16;
-                let ix1 = (bx1 - 1).max(0) as u16;
-                let iy1 = (by1 - 1).max(0) as u16;
-                let inner =
-                    CellRect::new(ix0, iy0, ix1.saturating_sub(ix0), iy1.saturating_sub(iy0));
-                snapped = snapped.intersect(inner);
-            }
-        }
-        snapped
     }
 
     fn push_clip_world(&mut self, world: LayoutRect, radius: f32) {
-        let snapped = self.snap_clip_rect(world);
-        let next = self.active_clip().intersect(snapped);
+        let (snapped, own_inset_top) = snap_clip_rect(self.metrics, self.active_border(), world);
+        let parent_clip = self.active_clip();
+        let next = parent_clip.intersect(snapped);
+        let inset_top = if next.y == snapped.y && own_inset_top.is_some() {
+            own_inset_top
+        } else if next.y > snapped.y {
+            self.active_border_inset_top()
+        } else {
+            None
+        };
         let rounded = clamp_rounded_clip(world, radius, self.metrics);
         if self.clip_len < STACK_CAP {
             self.clip_stack[self.clip_len] = next;
-            self.border_stack[self.clip_len] = None;
+            self.border_inset_top_stack[self.clip_len] = inset_top;
             self.rounded_clip_stack[self.clip_len] = rounded;
             if rounded.is_some() {
                 self.rounded_clip_count += 1;
@@ -375,6 +406,14 @@ impl ReplaySink for CellReplaySink<'_> {
         }
     }
 
+    fn push_blend_mode(&mut self, mode: BlendMode) { self.effects.push_blend_mode(mode); }
+    fn pop_blend_mode(&mut self) { self.effects.pop_blend_mode(); }
+    fn push_mask_layer(&mut self, rect: LayoutRect, mask: &MaskImage) {
+        let world = self.world_rect(rect, 0.0, 0.0);
+        self.effects.push_mask_layer(world, mask);
+    }
+    fn pop_mask_layer(&mut self) { self.effects.pop_mask_layer(); }
+
     fn push_transform(&mut self, matrix: [f32; 6]) {
         if self.transform_len < STACK_CAP {
             self.transform_stack[self.transform_len] = self.cur_transform;
@@ -404,7 +443,9 @@ impl ReplaySink for CellReplaySink<'_> {
             self.clip_overflow -= 1;
         } else if self.clip_len > 1 {
             self.clip_len -= 1;
-            self.border_stack[self.clip_len] = None;
+            self.enclosing_borders.pop_to_clip(self.clip_len);
+            self.compact_fills.pop_to_clip(self.clip_len);
+            self.border_inset_top_stack[self.clip_len] = None;
             if self.rounded_clip_stack[self.clip_len].take().is_some() {
                 self.rounded_clip_count = self.rounded_clip_count.saturating_sub(1);
             }
@@ -461,51 +502,43 @@ impl ReplaySink for CellReplaySink<'_> {
                 }
             }
             LocalPaintOp::StrokeRoundedRect {
-                local_rect,
-                radius,
-                width: stroke_w,
-                color,
-                ..
+                local_rect, radius, width: stroke_w, color, border_style, ..
             } => {
-                // Borders always match the node's `(0, 0, width, height)` box; outlines (both
-                // outset `outline_offset >= 0` and inset `outline_offset < 0`) differ from it.
                 let is_outline = local_rect.x.abs() > 0.05
                     || local_rect.y.abs() > 0.05
                     || (local_rect.width - width).abs() > 0.05
                     || (local_rect.height - height).abs() > 0.05;
                 let world = self.world_rect(local_rect, wx, wy);
-                let node_world = self.world_rect(
-                    LayoutRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width,
-                        height,
-                    },
-                    wx,
-                    wy,
-                );
-                self.stroke_world_rect(world, node_world, radius, stroke_w, color, is_outline);
+                let node_world = self.world_rect(LayoutRect { x: 0.0, y: 0.0, width, height }, wx, wy);
+                self.stroke_world_rect(world, node_world, radius, stroke_w, color, is_outline, border_style);
             }
-            LocalPaintOp::StrokeShape {
-                local_rect,
-                width: stroke_w,
-                inset_px,
-                color,
-                ..
-            } => {
-                let is_outline = inset_px.abs() > 0.05;
+            LocalPaintOp::StrokeShape { local_rect, width: stroke_w, inset_px, color, border_style, .. } => {
                 let world = self.world_rect(local_rect, wx, wy);
-                let node_world = self.world_rect(
-                    LayoutRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width,
-                        height,
-                    },
-                    wx,
-                    wy,
-                );
-                self.stroke_world_rect(world, node_world, 0.0, stroke_w, color, is_outline);
+                let node_world = self.world_rect(LayoutRect { x: 0.0, y: 0.0, width, height }, wx, wy);
+                self.stroke_world_rect(world, node_world, 0.0, stroke_w, color, inset_px.abs() > 0.05, border_style);
+            }
+            LocalPaintOp::StrokeBoxBorders { local_rect, radius, borders_idx, .. } => {
+                if let Some(b) = scene.arenas().box_borders(borders_idx) {
+                    let world = self.world_rect(local_rect, wx, wy);
+                    let (x0, y0, x1, y1) =
+                        self.enclosing_borders.clamp_snapped(world, self.metrics.snap_rect_signed(world));
+                    if x1 > x0 && y1 > y0 {
+                        self.compact_fills.taint_overlapping(world, x0, y0, x1, y1);
+                        super::border::stroke_per_side_box_border(
+                            self.grid, x0, y0, x1, y1, self.active_clip(), radius, b, self.effective_opacity,
+                        );
+                    }
+                }
+            }
+            LocalPaintOp::DrawFocusRing { local_rect, radius, borders_idx, .. } => {
+                if let Some(b) = scene.arenas().box_borders(borders_idx)
+                    && let Some(ring) = b.ring
+                {
+                    let nw = self.world_rect(local_rect, wx, wy);
+                    let ext = if ring.inset { 0.0 } else { ring.offset_width.max(0.0) + ring.width };
+                    let rw = LayoutRect { x: nw.x - ext, y: nw.y - ext, width: nw.width + 2.0 * ext, height: nw.height + 2.0 * ext };
+                    self.stroke_world_rect(rw, nw, radius, ring.width, ColorRgba::from(ring.color), !ring.inset, nativeview_tables::tables::BorderStyle::Solid);
+                }
             }
             LocalPaintOp::FillSnappedRect {
                 local_rect, color, ..
@@ -519,6 +552,13 @@ impl ReplaySink for CellReplaySink<'_> {
                     world,
                     color,
                 ) {
+                    self.compact_fills.taint_overlapping(
+                        world,
+                        i32::from(pos.0),
+                        i32::from(pos.1),
+                        i32::from(pos.0) + 1,
+                        i32::from(pos.1) + 1,
+                    );
                     self.last_caret = Some(pos);
                     self.last_caret_color = caret_color;
                 }
@@ -531,47 +571,28 @@ impl ReplaySink for CellReplaySink<'_> {
                 self.pop_clip();
             }
             LocalPaintOp::DrawText {
-                local_rect,
-                str_off,
-                str_len,
-                font_weight,
-                text_align,
-                color,
-                ..
+                local_rect, str_off, str_len, font_weight, text_align, color, ..
             } => {
                 let text = scene.arenas().str_slice(str_off, str_len);
                 let world = self.world_rect(local_rect, wx, wy);
-                let clip = self.active_clip();
-                paint_plain_text(
-                    self.grid,
-                    self.metrics,
-                    self.mode_2027,
-                    self.effective_opacity,
-                    clip,
-                    text,
-                    world,
-                    font_weight,
-                    text_align,
-                    color,
-                );
+                let (snapped, max_cols_cap, clip) = self.clamp_text_clip(world);
+                if paint_plain_text_snapped(
+                    self.grid, self.metrics, self.mode_2027, self.effective_opacity,
+                    clip, text, world, snapped, max_cols_cap, font_weight, text_align, color,
+                ) {
+                    self.compact_fills.on_text_painted(self.grid, world, snapped.0, snapped.1, snapped.2, snapped.3);
+                }
             }
-            LocalPaintOp::DrawParagraph {
-                local_rect,
-                para_slot,
-                ..
-            } => {
+            LocalPaintOp::DrawParagraph { local_rect, para_slot, .. } => {
                 if let Some(para) = scene.arenas().paragraphs.get(para_slot as usize) {
                     let world = self.world_rect(local_rect, wx, wy);
-                    let clip = self.active_clip();
-                    paint_paragraph(
-                        self.grid,
-                        self.metrics,
-                        self.mode_2027,
-                        self.effective_opacity,
-                        clip,
-                        para,
-                        world,
-                    );
+                    let (snapped, max_cols_cap, clip) = self.clamp_text_clip(world);
+                    if paint_paragraph(
+                        self.grid, self.metrics, self.mode_2027, self.effective_opacity,
+                        clip, para, world, snapped, max_cols_cap,
+                    ) {
+                        self.compact_fills.on_text_painted(self.grid, world, snapped.0, snapped.1, snapped.2, snapped.3);
+                    }
                 }
             }
             LocalPaintOp::Plugin {
@@ -586,24 +607,13 @@ impl ReplaySink for CellReplaySink<'_> {
                     return;
                 };
                 let world = self.world_rect(local_rect, wx, wy);
-                let clip = self.active_clip();
+                let snapped = self.enclosing_borders.clamp_snapped(world, self.metrics.snap_rect_signed(world));
+                self.compact_fills.taint_overlapping(world, snapped.0, snapped.1, snapped.2, snapped.3);
                 let inherited = ColorRgba::from_u32(inherited_text_color.to_word());
                 if let Some((pos, caret_color)) = paint_plugin_op(
-                    self.grid,
-                    self.metrics,
-                    self.mode_2027,
-                    self.effective_opacity,
-                    clip,
-                    world,
-                    store,
-                    registry,
-                    focused_node,
-                    interaction,
-                    node_id,
-                    inherited,
-                    phase,
-                    is_dark_color_scheme,
-                    self.presenter.as_deref_mut(),
+                    self.grid, self.metrics, self.mode_2027, self.effective_opacity,
+                    self.active_clip(), snapped, store, registry, focused_node, interaction,
+                    node_id, inherited, phase, is_dark_color_scheme, self.presenter.as_deref_mut(),
                 ) {
                     self.last_caret = Some(pos);
                     self.last_caret_color = caret_color;
@@ -615,27 +625,17 @@ impl ReplaySink for CellReplaySink<'_> {
 
     fn paint_scrollbar_thumb(&mut self, rect: LayoutRect, _radius: f32, color: ColorRgba) {
         let world = self.world_rect(rect, 0.0, 0.0);
-        paint_scrollbar_thumb_cells(
-            self.grid,
-            self.metrics,
-            self.effective_opacity,
-            self.active_clip(),
-            self.active_border(),
-            world,
-            color,
-        );
+        if let Some((tx0, ty0, tx1, ty1)) = paint_scrollbar_thumb_cells(
+            self.grid, self.metrics, self.effective_opacity, self.active_clip(), self.active_border(), world, color,
+        ) {
+            self.compact_fills.taint_overlapping(world, tx0, ty0, tx1, ty1);
+        }
     }
 
     fn paint_backdrop(&mut self, rect: LayoutRect, color: ColorRgba) {
+        self.enclosing_borders.clear();
+        self.compact_fills.clear();
         let world = self.world_rect(rect, 0.0, 0.0);
-        let clip = self.active_clip();
-        paint_backdrop_cells(
-            self.grid,
-            self.metrics,
-            self.effective_opacity,
-            clip,
-            world,
-            color,
-        );
+        paint_backdrop_cells(self.grid, self.metrics, self.effective_opacity, self.active_clip(), world, color);
     }
 }

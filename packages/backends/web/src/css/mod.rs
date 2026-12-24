@@ -4,12 +4,13 @@
 use nativeview_abi::num::{write_f32, write_i64, write_u64};
 use nativeview_abi::EdgeInsets;
 use nativeview_tables::tables::{
-    AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
-    FlexDirection, FlexWrap, GridItem, GridLayout, GridLine, GridTracks, JustifyContent, Layout,
-    Position, ScrollSnapAlign, ScrollSnapStop,
+    AlignContent, AlignItems, AlignSelf, BoxSizing, CalcTable, CalcTableView, ContainerType,
+    Direction, Display, FlexDirection, FlexWrap, GridItem, GridLayout, GridLine, GridTracks,
+    JustifyContent, Layout, Position, ScrollSnapAlign, ScrollSnapStop,
 };
 use nativeview_store::{Length, NodeId, NodeStore};
 
+pub(crate) mod borders;
 pub mod box_shape;
 pub mod filter;
 pub(crate) mod class_tokens;
@@ -26,7 +27,6 @@ pub(crate) mod tokens;
 mod values;
 pub mod view_transition;
 #[cfg(test)] mod tokens_tests;
-#[cfg(test)] mod values_tests;
 
 pub use class_tokens::{
     format_content_class, format_content_class_with, format_plugin_class, CssClassNaming,
@@ -38,13 +38,15 @@ pub use box_shape::{
 };
 pub use paint::{write_compositor_css, write_interaction_css, write_transform_css};
 pub use text::{
-    write_font_settings, write_font_style_css, write_text_decoration_css, write_user_select_css,
+    write_font_settings, write_font_style_css, write_text_decoration_css,
+    write_text_decoration_style_css, write_user_select_css,
     FontSettingCss,
 };
 
 pub use values::{
-    write_background_decl, write_box_shadows, write_calc_px, write_grid_tracks, write_pct, write_px,
-    write_transform_decls, write_transform_patch_decls, write_transform_value, Keyword, WriteCss,
+    write_background_decl, write_box_shadows, write_calc_expr, write_calc_px, write_grid_tracks,
+    write_pct, write_px, write_transform_decls, write_transform_patch_decls, write_transform_value,
+    Keyword, WriteCss,
 };
 pub use view_transition::{
     derive_view_transition_name, ViewTransitionNameScope, VIEW_TRANSITION_NAME_PREFIX,
@@ -57,7 +59,16 @@ pub use view_transition::{
 /// `display:inline`, `color`, `padding`, and `background-color`, while keeping closed `<dialog>`
 /// and `[popover]` overlays hidden at higher specificity.
 pub const NV_BASE_RESET_CSS: &str = concat!(
-    "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4,nv-st5,nv-st6,nv-st7,nv-st8;",
+    "@layer nv-base,nv-s,nv-m,nv-cq,nv-mcq,",
+    "nv-st0,nv-st0-m,nv-st0-cq,nv-st0-mcq,",
+    "nv-st1,nv-st1-m,nv-st1-cq,nv-st1-mcq,",
+    "nv-st2,nv-st2-m,nv-st2-cq,nv-st2-mcq,",
+    "nv-st3,nv-st3-m,nv-st3-cq,nv-st3-mcq,",
+    "nv-st4,nv-st4-m,nv-st4-cq,nv-st4-mcq,",
+    "nv-st5,nv-st5-m,nv-st5-cq,nv-st5-mcq,",
+    "nv-st6,nv-st6-m,nv-st6-cq,nv-st6-mcq,",
+    "nv-st7,nv-st7-m,nv-st7-cq,nv-st7-mcq,",
+    "nv-st8,nv-st8-m,nv-st8-cq,nv-st8-mcq;",
     "@property --nv-ft{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-fb{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-fl{syntax:\"<number>\";inherits:false;initial-value:1}",
@@ -71,6 +82,10 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "@keyframes nv-fy{0%{--nv-ft:1;--nv-fb:0}2%,98%{--nv-ft:0;--nv-fb:0}100%{--nv-ft:0;--nv-fb:1}}",
     "@keyframes nv-fx{0%{--nv-fl:1;--nv-fr:0}2%,98%{--nv-fl:0;--nv-fr:0}100%{--nv-fl:0;--nv-fr:1}}",
     "@layer nv-base{",
+    // Switch-frame transition suppression (e.g. theme skin/polarity flip): `!important` in the
+    // lowest cascade layer wins over every transition across all 40 layers without interrupting
+    // ongoing keyframe animations or scroll-driven fading edges.
+    ".nv-no-transition,.nv-no-transition *,.nv-no-transition *::before,.nv-no-transition *::after{transition:none!important}",
     // `ColorSchemeHint::Auto` follows the OS like Skia does: `light-dark()` resolves to the dark
     // value under a dark OS. Zero specificity in the base layer, so an explicit `Light` / `Dark`
     // hint on any node still wins.
@@ -121,7 +136,7 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     // Overlays are their own surfaces on native hosts: text wrapping does not follow the anchor's
     // DOM parent (a hover card inside a code block's `<pre>` must still wrap).
     ":where(dialog.nv,.nv[popover]){margin:0;padding:0;border:none;background:transparent;color:inherit;white-space:normal;inset:auto;max-width:none;max-height:none;overflow:visible}",
-    ":where(input.nv,textarea.nv){font-family:inherit}",
+    ":where(input.nv,textarea.nv){font-family:inherit}:where(textarea.nv){resize:none}",
     ":where(input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"color\"],[data-nv-date-picker],[data-nv-time-picker]),textarea.nv){color:inherit;background:transparent;border:none;outline:none}",
     ":where(table.nv){display:table;border-collapse:collapse;border-style:hidden}",
     ":where(caption.nv){display:table-caption;caption-side:top;text-align:left}",
@@ -139,7 +154,7 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(dialog.nv,.nv[popover],.nv[role=\"dialog\"],.nv[role=\"tooltip\"],.nv[role=\"menu\"],.nv[role=\"listbox\"]){border-color:CanvasText;background:Canvas;color:CanvasText}",
     "}",
     "}",
-    ".nv:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}",
+    ".nv:is(dialog:not([open]),[popover]:not(:popover-open)){display:none!important}",
     "html:has(dialog.nv[open]:modal){overflow:hidden;scrollbar-gutter:stable}",
     // `--nv-backdrop` carries the `Overlay::backdrop_color` scrim (`HtmlSemanticsWebSystem`), and
     // `--nv-backdrop-filter` lets interactive overlays scrub backdrop blur down to `none`.
@@ -151,12 +166,13 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     // Tier-2 unlayered Forced Colors invariants: focus rings, checked/selected/pressed state
     // highlights, invalid non-color cues, and disabled opacity/GrayText (all wrapped in `:where()`
     // with uniform `0,0,0` specificity so disabled `GrayText` always wins over checked/selected/invalid).
+    // `!important` keeps them above structural declarations that had to go inline.
     "@media (forced-colors:active){",
-    ":where(button.nv,a.nv,input.nv,textarea.nv,.nv[tabindex]):focus-visible{outline:2px solid Highlight;outline-offset:2px}",
-    ":where(.nv[role=\"checkbox\"][aria-checked=\"true\"] > .nv:first-child,.nv[role=\"checkbox\"][aria-checked=\"mixed\"] > .nv:first-child,.nv[role=\"switch\"][aria-checked=\"true\"] > .nv:first-child){border-color:Highlight}",
-    ":where(.nv[aria-selected=\"true\"],.nv[aria-pressed=\"true\"]){border-color:Highlight}",
-    ":where(input.nv[aria-invalid=\"true\"],textarea.nv[aria-invalid=\"true\"]){border-width:2px;border-style:dashed;border-color:LinkText}",
-    ":where(button.nv:disabled,input.nv:disabled,textarea.nv:disabled,.nv[aria-disabled=\"true\"],.nv[aria-disabled=\"true\"] .nv,.nv:has(> input.nv:disabled,> textarea.nv:disabled) > .nv){opacity:1!important;color:GrayText;border-color:GrayText}",
+    ":where(button.nv,a.nv,input.nv,textarea.nv,.nv[tabindex]):focus-visible{outline:2px solid Highlight!important;outline-offset:2px!important}",
+    ":where(.nv[role=\"checkbox\"][aria-checked=\"true\"] > .nv:first-child,.nv[role=\"checkbox\"][aria-checked=\"mixed\"] > .nv:first-child,.nv[role=\"switch\"][aria-checked=\"true\"] > .nv:first-child){border-color:Highlight!important}",
+    ":where(.nv[aria-selected=\"true\"],.nv[aria-pressed=\"true\"]){border-color:Highlight!important}",
+    ":where(input.nv[aria-invalid=\"true\"],textarea.nv[aria-invalid=\"true\"]){border-width:2px!important;border-style:dashed!important;border-color:LinkText!important}",
+    ":where(button.nv:disabled,input.nv:disabled,textarea.nv:disabled,.nv[aria-disabled=\"true\"],.nv[aria-disabled=\"true\"] .nv,.nv:has(> input.nv:disabled,> textarea.nv:disabled) > .nv){opacity:1!important;color:GrayText!important;border-color:GrayText!important}",
     "dialog.nv::backdrop{background:Canvas;opacity:.75}",
     "svg.nv{forced-color-adjust:auto}",
     "canvas.nv,[data-nv-preserve-color]{forced-color-adjust:none}",
@@ -179,8 +195,40 @@ pub(crate) fn write_compact_num(v: f32, out: &mut String) {
     write_f32(out, canonical_f32(v));
 }
 
+/// Two-layer `CalcTableView` lookup (patch table with per-slot fallback to the node's base table).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CalcTables<'a> {
+    pub(crate) primary: Option<CalcTableView<'a>>,
+    pub(crate) fallback: Option<CalcTableView<'a>>,
+}
+
+impl<'a> CalcTables<'a> {
+    pub(crate) const EMPTY: Self = Self { primary: None, fallback: None };
+
+    #[inline(always)]
+    pub(crate) const fn single(table: Option<CalcTableView<'a>>) -> Self {
+        Self { primary: table, fallback: None }
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(self, slot: u16) -> Option<nativeview_tables::tables::CalcExprView<'a>> {
+        self.primary
+            .and_then(|t| t.get(slot))
+            .or_else(|| self.fallback.and_then(|t| t.get(slot)))
+    }
+}
+
 #[inline]
 pub(crate) fn write_compact_length(l: Length, out: &mut String) {
+    write_compact_length_with_calc(l, CalcTables::EMPTY, out);
+}
+
+#[inline]
+pub(crate) fn write_compact_length_with_calc(
+    l: Length,
+    calc_table: CalcTables<'_>,
+    out: &mut String,
+) {
     if l.is_points() {
         write_px(l.value(), out);
     } else if l.is_percent() {
@@ -188,6 +236,30 @@ pub(crate) fn write_compact_length(l: Length, out: &mut String) {
     } else if let Some(unit) = l.container_unit() {
         write_f32(out, canonical_f32(l.value()));
         out.push_str(unit.css_suffix());
+    } else if let Some(unit) = l.viewport_unit() {
+        write_f32(out, canonical_f32(l.value()));
+        out.push_str(unit.css_suffix());
+    } else if l.is_min_content() {
+        out.push_str("min-content");
+    } else if l.is_max_content() {
+        out.push_str("max-content");
+    } else if l.is_fit_content() {
+        match l.fit_content_limit() {
+            Some(px) => {
+                out.push_str("fit-content(");
+                write_px(px, out);
+                out.push(')');
+            }
+            None => out.push_str("fit-content"),
+        }
+    } else if (cfg!(not(target_arch = "wasm32")) || nativeview_tables::usage::calc_exprs_used())
+        && let Some(slot) = l.calc_slot()
+    {
+        if let Some(expr) = calc_table.get(slot) {
+            write_calc_expr(expr, out);
+        } else {
+            out.push_str("auto");
+        }
     } else {
         out.push_str("auto");
     }
@@ -255,9 +327,12 @@ pub fn write_store_node_css_scoped(
     out: &mut String,
 ) {
     let composed_hpad = layout_ext::node_needs_composed_hpad(store, id);
-    write_store_node_css_scoped_opts(store, id, include_compositor, id_scope, composed_hpad, |_| {}, out);
+    write_store_node_css_scoped_opts(
+        store, id, include_compositor, id_scope, composed_hpad, |_| {}, &mut resolved_style::GeometrySpans::default(), out,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_store_node_css_scoped_opts(
     store: &NodeStore,
     id: NodeId,
@@ -265,12 +340,14 @@ pub(crate) fn write_store_node_css_scoped_opts(
     id_scope: Option<&str>,
     composed_hpad: bool,
     write_plugin_decls: impl FnOnce(&mut String),
+    geometry: &mut resolved_style::GeometrySpans,
     out: &mut String,
 ) {
     let size_ct = store
         .try_row::<Layout>(id)
         .map_or(ContainerType::Normal, |l| l.container_type());
-    let anchored_ct = crate::overlay_anchor::is_anchored_query_container(store, id);
+    let anchored_ct = nativeview_tables::usage::anchor_used()
+        && crate::overlay_anchor::is_anchored_query_container(store, id);
     if size_ct != ContainerType::Normal || anchored_ct {
         out.push_str("container-type:");
         if size_ct != ContainerType::Normal {
@@ -364,8 +441,20 @@ pub(crate) fn write_store_node_css_scoped_opts(
             write_compact_num(l.flex_shrink(), out);
             out.push(';');
         }
+        let calc_table = CalcTables::single(
+            if !nativeview_tables::usage::calc_exprs_used() || l.calc_exprs().is_none() {
+                None
+            } else {
+                store.resource::<CalcTable>(l.calc_exprs())
+            },
+        );
+        if !l.flex_basis().is_auto() {
+            out.push_str("flex-basis:");
+            write_compact_length_with_calc(l.flex_basis(), calc_table, out);
+            out.push(';');
+        }
+        let size_start = out.len();
         for (prop, len) in [
-            ("flex-basis:", l.flex_basis()),
             ("width:", l.width()),
             ("height:", l.height()),
             ("min-width:", l.min_width()),
@@ -375,15 +464,17 @@ pub(crate) fn write_store_node_css_scoped_opts(
         ] {
             if !len.is_auto() {
                 out.push_str(prop);
-                write_compact_length(len, out);
+                write_compact_length_with_calc(len, calc_table, out);
                 out.push(';');
             }
         }
+        geometry.size = size_start..out.len();
         if let Some(ar) = l.aspect_ratio().filter(|&r| r.is_finite() && r > 0.0) {
             out.push_str("aspect-ratio:");
             write_compact_num(ar, out);
             out.push(';');
         }
+        let inset_start = out.len();
         for (prop, len) in [
             ("top:", l.inset_top()),
             ("right:", l.inset_right()),
@@ -392,24 +483,28 @@ pub(crate) fn write_store_node_css_scoped_opts(
         ] {
             if !len.is_auto() {
                 out.push_str(prop);
-                write_compact_length(len, out);
+                write_compact_length_with_calc(len, calc_table, out);
                 out.push(';');
             }
         }
-        if !l.row_gap().is_auto() && l.row_gap().value() != 0.0 {
+        geometry.inset = inset_start..out.len();
+        let non_zero_len = |len: Length| {
+            !len.is_auto() && (len.is_calc() || len.is_intrinsic_keyword() || len.value() != 0.0)
+        };
+        if !l.row_gap().is_auto() {
             out.push_str("row-gap:");
-            write_compact_length(l.row_gap(), out);
+            write_compact_length_with_calc(l.row_gap(), calc_table, out);
             out.push(';');
         }
-        if !l.column_gap().is_auto() && l.column_gap().value() != 0.0 {
+        if !l.column_gap().is_auto() {
             out.push_str("column-gap:");
-            write_compact_length(l.column_gap(), out);
+            write_compact_length_with_calc(l.column_gap(), calc_table, out);
             out.push(';');
         }
         let emit_edge = |prop: &str, len: Length, allow_auto: bool, out: &mut String| {
-            if (allow_auto && len.is_auto()) || (!len.is_auto() && len.value() != 0.0) {
+            if (allow_auto && len.is_auto()) || non_zero_len(len) {
                 out.push_str(prop);
-                write_compact_length(len, out);
+                write_compact_length_with_calc(len, calc_table, out);
                 out.push(';');
             }
         };
@@ -420,12 +515,19 @@ pub(crate) fn write_store_node_css_scoped_opts(
         if composed_hpad {
             emit_edge("padding-top:", pad_lens[0], false, out);
             emit_edge("padding-bottom:", pad_lens[2], false, out);
-            layout_ext::write_composed_base_hpad(Some(l), out);
+            layout_ext::write_composed_base_hpad(Some(l), calc_table, out);
         } else if ex_l > 0.0 || ex_r > 0.0 {
             emit_edge("padding-top:", pad_lens[0], false, out);
             emit_edge("padding-bottom:", pad_lens[2], false, out);
-            layout_ext::write_directional_padding_css(
-                l.direction(), l.padding_inline_logical(), pad_lens[3], pad_lens[1], ex_l, ex_r, out,
+            layout_ext::write_directional_padding_css_with_calc(
+                l.direction(),
+                l.padding_inline_logical(),
+                pad_lens[3],
+                pad_lens[1],
+                ex_l,
+                ex_r,
+                calc_table,
+                out,
             );
         } else if l.padding_inline_logical() || pad_lens.iter().any(|x| !x.is_points()) {
             emit_edge("padding-top:", pad_lens[0], false, out);
@@ -464,10 +566,12 @@ pub(crate) fn write_store_node_css_scoped_opts(
             out.push_str("scroll-snap-stop:always;");
         }
     } else if composed_hpad {
-        layout_ext::write_composed_base_hpad(None, out);
+        layout_ext::write_composed_base_hpad(None, CalcTables::EMPTY, out);
     }
 
-    if let Some(gl) = store.try_row::<GridLayout>(id) {
+    if nativeview_tables::usage::grid_used()
+        && let Some(gl) = store.try_row::<GridLayout>(id)
+    {
         if !gl.template_columns().is_none()
             && let Some(tracks) = store.resource::<GridTracks>(gl.template_columns())
             && !tracks.is_empty()
@@ -484,9 +588,35 @@ pub(crate) fn write_store_node_css_scoped_opts(
             tracks.write_css(out);
             out.push(';');
         }
+        if !gl.auto_columns().is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(gl.auto_columns())
+            && !tracks.is_subgrid()
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-auto-columns:");
+            tracks.write_css(out);
+            out.push(';');
+        }
+        if !gl.auto_rows().is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(gl.auto_rows())
+            && !tracks.is_subgrid()
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-auto-rows:");
+            tracks.write_css(out);
+            out.push(';');
+        }
+        let flow = gl.auto_flow();
+        if flow != nativeview_tables::tables::GridAutoFlow::Row {
+            out.push_str("grid-auto-flow:");
+            out.push_str(flow.keyword());
+            out.push(';');
+        }
     }
 
-    if let Some(gi) = store.try_row::<GridItem>(id) {
+    if nativeview_tables::usage::grid_used()
+        && let Some(gi) = store.try_row::<GridItem>(id)
+    {
         if gi.column_start() != GridLine::Auto || gi.column_end() != GridLine::Auto {
             out.push_str("grid-column:");
             write_grid_line(gi.column_start(), out);
@@ -508,5 +638,7 @@ pub(crate) fn write_store_node_css_scoped_opts(
     }
 
     paint::write_visual_and_typography_css(store, id, include_compositor, write_plugin_decls, out);
-    crate::overlay_anchor::write_overlay_anchor_css_scoped(store, id, id_scope, out);
+    if nativeview_tables::usage::anchor_used() {
+        crate::overlay_anchor::write_overlay_anchor_css_scoped(store, id, id_scope, out);
+    }
 }

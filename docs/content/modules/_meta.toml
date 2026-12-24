@@ -28,6 +28,10 @@ gpu-canvas = { title = "GPU Canvas" }
 shader = { title = "Shader" }
 charts = { title = "Charts" }
 adaptive-paint = { title = "Adaptive Paint" }
+glass = { title = "Liquid Glass" }
+paint-effects = { title = "Paint Effects" }
+lottie = { title = "Lottie" }
+particles = { title = "Particles" }
 
 sep_device = { type = "separator", title = "Device & OS" }
 notifications = { title = "Notifications" }
@@ -48,6 +52,16 @@ storage = { title = "Storage" }
 secure-store = { title = "Secure Store" }
 assets = { title = "Assets" }
 document-extract = { title = "Document Extract" }
+query = { title = "Query Cache" }
+sync = { title = "Sync (CRDT)" }
+vault = { title = "Vault" }
+
+sep_app = { type = "separator", title = "App Logic & Content" }
+ai = { title = "AI" }
+router = { title = "Router" }
+i18n = { title = "I18n" }
+mdx = { title = "MDX & Markdown" }
+math = { title = "Math" }
 
 sep_layout = { type = "separator", title = "Layout & Motion" }
 layout-yoga = { title = "Yoga Layout Engine" }

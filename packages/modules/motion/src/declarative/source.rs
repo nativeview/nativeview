@@ -7,7 +7,7 @@ use nativeview_abi::table::{
 use nativeview_abi::{ColorRgba, Key64, NodeId, NvBufferSlice, NvCommitView, NvNodeRow, NvRuntimeStatus};
 use nativeview_store::{FlatResource, NodeStore, NvTable, ValidatedWords};
 use nativeview_tables::filter::FilterListRes;
-use nativeview_tables::shape::{BoxShapeRes, RECT_SHAPE_WORDS, RectShape};
+use nativeview_tables::shape::{BoxShapeRes, RECT_SHAPE_WORDS};
 use nativeview_tables::tables::{Responsive, Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
 
@@ -23,7 +23,7 @@ use crate::table::{
 
 use crate::engine::{ChannelValues, CornerValue};
 
-pub(super) trait MotionSource {
+pub(crate) trait MotionSource {
     fn is_live(&self, id: NodeId) -> bool;
     fn has_motion(&self, id: NodeId) -> bool;
     fn has_scroll_animations(&self, id: NodeId) -> bool;
@@ -423,15 +423,25 @@ impl MotionSource for CommitViewSource<'_> {
             out.border_radius = Visual::BORDER_RADIUS.get(w);
             out.opacity = Visual::OPACITY.get(w);
             let shape_res = w[Visual::BORDER_SHAPE.word() as usize];
+            let corner_shape = Visual::CORNER_SHAPE.get(w);
+            let corner_curve = Visual::CORNER_CURVE.get(w);
             out.corners = match self.resource_bytes(shape_res, BoxShapeRes::KIND) {
-                Some(bytes) => CornerValue {
-                    shape: ValidatedWords::<BoxShapeRes>::with_le_bytes(bytes, RECT_SHAPE_WORDS, |vw| {
-                        RectShape::of_view(BoxShapeRes::view(vw))
-                    })
-                    .flatten(),
-                    authored: true,
-                },
-                None => CornerValue::scalar(out.border_radius, Visual::CORNER_CURVE.get(w)),
+                Some(bytes) => ValidatedWords::<BoxShapeRes>::with_le_bytes(
+                    bytes,
+                    RECT_SHAPE_WORDS,
+                    |vw| {
+                        CornerValue::of_shaped(
+                            Some(BoxShapeRes::view(vw)),
+                            out.border_radius,
+                            corner_shape,
+                            corner_curve,
+                        )
+                    },
+                )
+                .unwrap_or_else(|| {
+                    CornerValue::scalar_shaped(out.border_radius, corner_shape, corner_curve)
+                }),
+                None => CornerValue::scalar_shaped(out.border_radius, corner_shape, corner_curve),
             };
             let list = |res: u32| {
                 self.resource_bytes(res, FilterListRes::KIND)

@@ -17,7 +17,19 @@ Attach `nv.context_menu` to any live host view node to bind secondary-click and 
 
 ## Quickstart
 
+<LangOnly lang="rust">
+
 Paste this into `fn main()` to attach a `ContextMenuSpec` with actions, a submenu, a separator, and a destructive item, read back the flat resource, and decode a `ContextMenuEvent::Action`:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Mount a NativeView surface with the standard host pack or context-menu overlay leaf to present `nv.context_menu` natively:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -55,6 +67,7 @@ fn main() {
         deferred_resolution: None,
         disabled: false,
         label: "Card context menu".to_owned(),
+        dismiss_revision: 0,
     }
     .write(&mut tx, card);
     tx.edit::<ContextMenu>(card).listen(ContextMenuEvent::Action);
@@ -75,12 +88,72 @@ fn main() {
 }
 ```
 
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewContextMenuSwiftUI and call registry.register(NvContextMenuOverlayComponent()).
+// On watchOS, NativeViewContextMenuApple also exposes NvWatchContextMenuModifier.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-context-menu-compose / nativeview-context-menu-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.context_menu.compose.NvContextMenuComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.context_menu.NvContextMenuAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (opt-in overlay leaf)"
+import 'package:nativeview_context_menu_flutter/nativeview_context_menu_flutter.dart';
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+
+// `NvContextMenuFlutterOverlay` is not included in `standardFlutterOverlays()` by default;
+// pass it via `extra:` alongside the standard overlays.
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(
+    extra: const <NvTableOverlay<NvOverlayNodeSnapshot>>[
+      NvContextMenuFlutterOverlay(),
+    ],
+  ),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/context_menu/gtk/component.hpp>      // nv::context_menu_gtk::make_context_menu_component()
+// #include <nv/context_menu/qt/component.hpp>    // nv::context_menu_qt::make_context_menu_component()
+// #include <nv/context_menu/windows/component.hpp> // nv::context_menu_windows::make_context_menu_component()
+
+void register_context_menu(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::context_menu_gtk::make_context_menu_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-context-menu` has no standalone TS package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
+// Web presents a top-layer `popover="manual"` menu via `nativeview-context-menu-web`.
+export {};
+```
+
+</LangTabs>
+
 ## Capabilities
 
-- **Declarative menu trees (`ContextMenuSpec`)**: Encode up to `CONTEXT_MENU_MAX_ITEMS` (512) elements nested up to `CONTEXT_MENU_MAX_DEPTH` (8) levels deep, with titles, subtitles, and icon names up to `CONTEXT_MENU_MAX_STR_BYTES` (1,024 UTF-8 bytes) each, read with zero heap allocations via `ContextMenuSpecView`.
-- **Rich action semantics (`MenuAction`, `MenuActionAttributes`, `MenuItemState`)**: Configure `DESTRUCTIVE`, `DISABLED`, `HIDDEN`, and `KEEPS_MENU_PRESENTED` bitflags alongside tri-state checkmarks (`MenuItemState::Off`, `On`, `Mixed`).
-- **Submenus & inline sections (`MenuSubmenu`, `MenuSubmenuOptions`)**: Nest pull-out submenus or inline sections (`DISPLAY_INLINE`), single-selection radio groups (`SINGLE_SELECTION`), and destructive submenu triggers (`DESTRUCTIVE`).
-- **Previews & auxiliary overlays (`PreviewConfig`, `PreviewCommitStyle`)**: Configure custom preview scene nodes (`custom_node_id`), preferred dimensions, corner radius, commit animation (`Dismiss` or `Pop`), and an optional `auxiliary_preview_node_id` (such as a reaction bar).
+- **Declarative menu trees (`ContextMenuSpec`)**: Encode up to `CONTEXT_MENU_MAX_ITEMS` (512) elements nested up to `CONTEXT_MENU_MAX_DEPTH` (8) levels deep, with titles, subtitles, and icon names up to `CONTEXT_MENU_MAX_STR_BYTES` (1,024 UTF-8 bytes) each, optional `preferred_element_size` (`MenuElementSize`), and zero heap allocations via `ContextMenuSpecView`.
+- **Rich action semantics (`MenuAction`, `MenuActionAttributes`, `MenuItemState`, `MenuIconRenderingMode`)**: Configure `DESTRUCTIVE`, `DISABLED`, `HIDDEN`, and `KEEPS_MENU_PRESENTED` bitflags, tri-state checkmarks (`Off`, `On`, `Mixed`), packed `Rgba` `icon_color`, and symbol rendering modes (`Automatic`, `Monochrome`, `Hierarchical`, `Multicolor`).
+- **Submenus & inline action bars (`MenuSubmenu`, `MenuSubmenuOptions`, `MenuElementSize`)**: Nest pull-out submenus or inline sections (`DISPLAY_INLINE`), single-selection radio groups (`SINGLE_SELECTION`), destructive triggers (`DESTRUCTIVE`), and compact horizontal icon bars via `MenuElementSize::Small` / `Medium` / `Large`.
+- **Previews & interactive accessories (`PreviewConfig`, `PreviewCommitStyle`, `PreviewSize`, `MenuAccessory`, `AccessoryTransition`)**: Configure custom preview scene nodes (`custom_node_id`), targeted child lifting (`target_node_id`), preferred dimensions, corner radius, platter `background_color`, `size_mode` (`Inherit`/`Stretch`), commit animation (`Dismiss`/`Pop`), up to `CONTEXT_MENU_MAX_ACCESSORIES` (4) companion `MenuAccessory` views (`Top`/`Bottom`/`Leading`/`Trailing`/`Auto`, `Start`/`Center`/`End`/`StretchTarget`/`StretchScreen`, `FadeScale`/`None`/`Fade`/`Slide` transitions with `0..=1000 ms` delay), and programmatic dismissal via `ContextMenu::dismiss_revision`.
+- **Hold, drag, release**: The finger or secondary mouse button that opens the menu can stay down, move onto a menu row or a control in an interactive `MenuAccessory`, and activate it on release. A control shows its own `active:` style while the pointer is over it (`hover:` too for a mouse or pen), and the release sends its normal `Press`. Releasing elsewhere leaves the menu open, except where the system menu closes itself (macOS `NSMenu`, Qt `QMenu`).
 - **Async deferred items (`ContextMenuItem::Deferred`, `ContextMenuDeferred`)**: Emit `ContextMenuEvent::DeferredRequest { deferred_id }` when the menu opens and splice resolved items back without closing the menu.
 - **Full lifecycle ABI (`ContextMenuEvent`)**: Receive `Action`, `WillOpen`, `DidOpen`, `WillClose`, `DidClose`, `DeferredRequest`, and `PreviewCommit` events through `decode_context_menu_event`.
 - **Single-source visual policy (`CONTEXT_MENU_POLICY`)**: Shared geometry, touch long-press timing (`500 ms`), viewport clamp margins, and light/dark RGBA palettes generated for Rust, C, Swift, Java, and Dart.
@@ -89,7 +162,7 @@ fn main() {
 
 | Platform / Host | Underlying API | Trigger | Notes |
 | :--- | :--- | :--- | :--- |
-| **iOS / iPadOS / visionOS** (`apple/Ios.mm`) | `UIContextMenuInteraction` + `UIContextMenuInteractionDelegate` | Long-press / secondary click | `UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, auxiliary preview, `PreviewCommitStyle` (`Dismiss`/`Pop`) |
+| **iOS / iPadOS / visionOS** (`apple/Ios.mm`) | `UIContextMenuInteraction` + `UIContextMenuInteractionDelegate` | Long-press / secondary click | `UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, `MenuAccessory` views, `PreviewCommitStyle` (`Dismiss`/`Pop`) |
 | **macOS** (`apple/Mac.mm`) | AppKit `NSMenu` / `NSMenuItem` | Secondary click | Nested submenus, subtitles, tri-state checkmarks, destructive styling, live deferred item updates |
 | **tvOS** (`apple/Tv.mm`, `swiftui/`) | `UIAlertController(.actionSheet)` / SwiftUI `.contextMenu` | Select hold / Menu button | Drill-down submenu sheets in UIKit (`Tv.mm`); SwiftUI `.contextMenu` with `Menu` on tvOS 17+ |
 | **watchOS** (`apple/WatchSheet.swift`) | SwiftUI `.sheet` + `NavigationStack` / `List` | Long-press | Hierarchical submenu drill-down, section grouping on separators, lifecycle events |

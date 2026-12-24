@@ -1,6 +1,6 @@
 //! Interactive `"virtual-list-100k"` demo showcasing 100,000 virtualized rows powered by
 //! `nativeview-virtual-list`'s [`VirtualList`] and [`VirtualListController`], with instant
-//! category filtering, jump-to-row controls, live Keyed / Recycled lifecycle switching, and live
+//! category filtering, jump-to-row controls, switching between one view per slot and one per row, and live
 //! visible-window telemetry.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -8,9 +8,9 @@ use nativeview_reactive::{Callback, LocalSignal, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    AriaConfig, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, LifecycleMode,
-    PositioningMode, RecyclePoolConfig, RecycledSlot, ScrollAlign, VirtualList,
-    VirtualListController, VirtualListControllerConfig, use_theme,
+    AriaConfig, Button, ButtonSize, ButtonVariant, PositioningMode,
+    RecycledSlot, ScrollAlign, VirtualList, VirtualListController,
+    VirtualListControllerConfig, use_theme,
 };
 use nativeview_view::{AnyView, Match, Node, Text, View, component};
 
@@ -22,7 +22,7 @@ pub const VIRTUAL_LIST_SOURCE: &str = r#"use nativeview_abi::{FlexAlign, FlexJus
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_ui::{
-    AriaConfig, LifecycleMode, RecyclePoolConfig, RecycledSlot, ScrollAlign, VirtualList,
+    AriaConfig, RecycledSlot, ScrollAlign, VirtualList,
     VirtualListController, VirtualListControllerConfig,
 };
 use nativeview_view::{component, AnyView, Node, Text, View};
@@ -33,7 +33,6 @@ pub fn VirtualList100kDemo() -> impl View {
     let ctrl = VirtualListController::new(VirtualListControllerConfig {
         item_count: 100_000,
         fixed_item_size: Some(34.0),
-        lifecycle: LifecycleMode::Recycled(RecyclePoolConfig::default()),
         ..VirtualListControllerConfig::default()
     });
 
@@ -121,11 +120,6 @@ fn make_controller(item_count: usize, recycled: bool) -> VirtualListController {
         } else {
             PositioningMode::FlowSpacers
         },
-        lifecycle: if recycled {
-            LifecycleMode::Recycled(RecyclePoolConfig::default())
-        } else {
-            LifecycleMode::Keyed
-        },
         ..VirtualListControllerConfig::default()
     })
 }
@@ -206,9 +200,9 @@ pub fn VirtualList100kDemo() -> impl View {
         })
         .children(Text(move || {
             if recycled_mode.get() {
-                "Mode: Recycled"
+                "View: one per slot"
             } else {
-                "Mode: Keyed"
+                "View: one per row"
             }
         }));
 
@@ -239,8 +233,8 @@ pub fn VirtualList100kDemo() -> impl View {
                                 .child(Text(format!("[{kind_tag}]")).style(move || {
                                     TypedStyle::new()
                                         .font_size(11.0)
-                                        .font_weight(700)
-                                        .color(use_theme().status.accent.text)
+                                        .font_weight(600)
+                                        .color(use_theme().text.secondary)
                                 }))
                                 .child(
                                     Text(format!("Row #{src_idx:05} · {subsystem}")).style(
@@ -249,9 +243,9 @@ pub fn VirtualList100kDemo() -> impl View {
                                             let sel = selected_row.get() == Some(idx);
                                             TypedStyle::new()
                                                 .font_size(12.0)
-                                                .font_weight(if sel { 700 } else { 500 })
+                                                .font_weight(if sel { 600 } else { 500 })
                                                 .color(if sel {
-                                                    theme.status.accent.text
+                                                    theme.text.link
                                                 } else {
                                                     theme.text.primary
                                                 })
@@ -291,8 +285,8 @@ pub fn VirtualList100kDemo() -> impl View {
                                     .style(move || {
                                         TypedStyle::new()
                                             .font_size(11.0)
-                                            .font_weight(700)
-                                            .color(use_theme().status.accent.text)
+                                            .font_weight(600)
+                                            .color(use_theme().text.secondary)
                                     }),
                                 )
                                 .child(
@@ -306,9 +300,9 @@ pub fn VirtualList100kDemo() -> impl View {
                                         let sel = selected_row.get() == Some(slot.index.get());
                                         TypedStyle::new()
                                             .font_size(12.0)
-                                            .font_weight(if sel { 700 } else { 500 })
+                                            .font_weight(if sel { 600 } else { 500 })
                                             .color(if sel {
-                                                theme.status.accent.text
+                                                theme.text.link
                                             } else {
                                                 theme.text.primary
                                             })
@@ -377,25 +371,38 @@ pub fn VirtualList100kDemo() -> impl View {
                         .style(
                             TypedStyle::row()
                                 .flex_wrap(FlexWrap::Wrap)
-                                .gap(6.0)
+                                .gap(12.0)
                                 .align(FlexAlign::Center),
                         )
                         .child(
-                            Badge::new(move || format!("Rows: {}", filter.get().count()))
+                            Text(move || format!("Rows: {}", filter.get().count()))
                                 .test_id("pg-vlist-total")
-                                .variant(BadgeVariant::Accent),
+                                .style(move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(12.0)
+                                        .font_family(theme.typography.code.family.css())
+                                        .font_weight(600)
+                                        .color(theme.text.primary)
+                                }),
                         )
                         .child(
-                            Badge::new(move || {
+                            Text(move || {
                                 let range = active_ctrl.get().visible_range().get();
                                 let count = range.end.saturating_sub(range.start);
                                 format!("Mounted: {count} ({}..{})", range.start, range.end)
                             })
                             .test_id("pg-vlist-window")
-                            .variant(BadgeVariant::Success),
+                            .style(move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(12.0)
+                                    .font_family(theme.typography.code.family.css())
+                                    .color(theme.text.secondary)
+                            }),
                         )
                         .child(
-                            Badge::new(move || {
+                            Text(move || {
                                 let f = filter.get();
                                 let total_rows = f.count();
                                 let lbl = selected_row
@@ -410,21 +417,27 @@ pub fn VirtualList100kDemo() -> impl View {
                                 format!("Selected: {lbl}")
                             })
                             .test_id("pg-vlist-selected")
-                            .variant(BadgeVariant::Neutral),
+                            .style(move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(12.0)
+                                    .font_family(theme.typography.code.family.css())
+                                    .color(theme.text.secondary)
+                            }),
                         ),
                 )
                 .child(
                     Text(move || {
                         if recycled_mode.get() {
-                            "FenwickSizeTree · Recycled pool · 34px rows"
+                            "One view per slot · 34px rows"
                         } else {
-                            "FenwickSizeTree · Keyed rows · 34px rows"
+                            "One view per row · 34px rows"
                         }
                     })
                     .style(move || {
                         TypedStyle::new()
-                            .font_size(11.0)
-                            .color(use_theme().text.tertiary)
+                            .font_size(12.0)
+                            .color(use_theme().text.secondary)
                     }),
                 ),
         )

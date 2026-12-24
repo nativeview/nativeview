@@ -46,7 +46,7 @@ impl ProjectionLayout for StoreLayout<'_> {
 
 /// Parents and non-identity authored transforms copied from C-ABI commit views (hosts that
 /// drive an app-registered hook over the C ABI have no `NodeStore`).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct TreeCache {
     parents: Vec<NodeId>,
     transforms: Vec<(NodeId, Transform2D)>,
@@ -211,7 +211,7 @@ impl DeclarativeMotionTickHook {
     }
 
     /// Marks a republish when any pose changed or ended.
-    fn projection_dirty(&mut self) {
+    pub(super) fn projection_dirty(&mut self) {
         let mut any = false;
         let promoted = self.projection.drain_changed(|_| any = true);
         self.publish_dirty |= any || promoted || self.projection.has_settled();

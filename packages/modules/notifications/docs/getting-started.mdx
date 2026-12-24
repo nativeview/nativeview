@@ -138,6 +138,8 @@ The library's manifest already declares `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMP
   <Tab label="Web">
 Add `nativeview-notifications-web` (or `@nativeview/notifications` for browser JS/TS) and register the web host:
 
+<LangOnly lang="rust">
+
 ```rust,ignore
 use nativeview_backend_web_runtime::DirectOpsEntry;
 use nativeview_notifications_web::{web_notifications, web_notifications_host_ops};
@@ -145,6 +147,8 @@ use nativeview_notifications_web::{web_notifications, web_notifications_host_ops
 let ops: Vec<Box<dyn DirectOpsEntry>> =
     vec![Box::new(web_notifications_host_ops(web_notifications()))];
 ```
+
+</LangOnly>
 
 Browsers only allow notifications in a secure context (`https://` or `http://localhost`). For action buttons, images, notifications that outlive the tab, and Web Push, serve the drop-in Service Worker (`nativeview_notifications_web::SERVICE_WORKER_JS`) at `/nv-notifications-sw.js`. Android Chrome only shows notifications through a Service Worker.
   </Tab>

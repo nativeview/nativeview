@@ -1,23 +1,26 @@
 //! `wasm_encoder::reencode`-based Primary and Secondary chunk binary emission.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use wasm_encoder::reencode::{Reencode, utils as reencode_utils};
 use wasm_encoder::{
-    CodeSection, ConstExpr, DataCountSection, DataSection, ElementSection, Elements, EntityType,
-    ExportKind, ExportSection, Function, FunctionSection, GlobalSection, ImportSection,
-    Instruction, MemorySection, Module, RefType, StartSection, TableSection, TableType, TagSection,
-    TypeSection,
+    CodeSection, ConstExpr, DataCountSection, DataSection, EntityType, ExportSection, Function,
+    FunctionSection, GlobalSection, ImportSection, Instruction, MemorySection, Module, RefType,
+    StartSection, TableSection, TableType, TagSection, TypeSection,
 };
-use wasmparser::{ElementItems, ElementKind, ExternalKind};
+use wasmparser::ExternalKind;
 
-use super::graph::{ChunkPlan, IndirectTablePlan, SplitPlan};
-use super::ops;
+use super::data_emit::{
+    build_primary_data_segments, build_secondary_data_segments, emit_primary_elements,
+    encode_primary_data_section, ensure_primary_export,
+};
+use super::graph::{ChunkPlan, IndirectTablePlanReexport as IndirectTablePlan, SplitPlan};
 use super::parse::ParsedModule;
+use super::shared_emit::{emit_shared, encode_active_table_slots};
 use super::{
     SPLIT_ENV_MODULE, SPLIT_FN_EXPORT_PREFIX, SPLIT_GLOBAL_EXPORT_PREFIX, SPLIT_MEMORY_EXPORT,
-    SPLIT_TABLE_EXPORT, SplitChunkOutput, SplitError, SplitOutput,
+    SPLIT_SHARED_FN_EXPORT_PREFIX, SPLIT_SHARED_MODULE, SPLIT_TABLE_EXPORT, SharedChunkOutput,
+    SplitChunkOutput, SplitError, SplitOutput,
 };
 
 pub(crate) fn emit_split_modules(
@@ -25,24 +28,42 @@ pub(crate) fn emit_split_modules(
     plan: &SplitPlan,
 ) -> Result<SplitOutput, SplitError> {
     let primary = emit_primary(module, plan)?;
+    let shared = match plan.shared {
+        Some(ref sp) => {
+            let (wasm, shared_data_bytes) = emit_shared(module, plan, sp)?;
+            Some(SharedChunkOutput {
+                wasm,
+                shared_funcs: sp.shared_orig_funcs.len(),
+                shared_data_bytes,
+                shared_table_slots: sp.shared_table_slots.len(),
+                imported_primary_funcs: sp.imported_primary_funcs.len(),
+                imported_primary_globals: sp.imported_primary_globals.len(),
+            })
+        }
+        None => None,
+    };
     let mut chunks = BTreeMap::new();
     for chunk_plan in &plan.chunks {
-        let wasm = emit_secondary(module, plan, chunk_plan)?;
+        let (wasm, exclusive_data_bytes) = emit_secondary(module, plan, chunk_plan)?;
         chunks.insert(
             chunk_plan.chunk_id.clone(),
             SplitChunkOutput {
                 chunk_id: chunk_plan.chunk_id.clone(),
                 wasm,
                 exclusive_funcs: chunk_plan.exclusive_orig_funcs.len(),
+                exclusive_data_bytes,
                 imported_primary_funcs: chunk_plan.imported_primary_funcs.len(),
+                imported_shared_funcs: chunk_plan.imported_shared_funcs.len(),
                 imported_primary_globals: chunk_plan.imported_primary_globals.len(),
                 table_slot: chunk_plan.table_slot,
+                depends_on_shared: chunk_plan.depends_on_shared,
             },
         );
     }
 
     Ok(SplitOutput {
         primary,
+        shared,
         chunks,
         total_defined_funcs: module.defined_func_types.len(),
         primary_defined_funcs: plan.primary_kept_def_indices.len(),
@@ -248,10 +269,11 @@ fn emit_primary(module: &ParsedModule<'_>, plan: &SplitPlan) -> Result<Vec<u8>, 
         }
     }
 
-    // 11. DataCount section (when present in input).
+    // 11. DataCount section (when present in input; reflects post-partition segment count).
+    let primary_data_segs = build_primary_data_segments(module, &plan.partitioned_data_ranges)?;
     if module.data_count.is_some() {
         out.section(&DataCountSection {
-            count: module.datas.len() as u32,
+            count: primary_data_segs.len() as u32,
         });
     }
 
@@ -290,14 +312,9 @@ fn emit_primary(module: &ParsedModule<'_>, plan: &SplitPlan) -> Result<Vec<u8>, 
         out.section(&code);
     }
 
-    // 13. Data section (1:1).
-    if !module.datas.is_empty() {
-        let mut datas = DataSection::new();
-        for datum in &module.datas {
-            reenc
-                .parse_data(&mut datas, datum.clone())
-                .map_err(|e| SplitError::Encode(format!("primary data section: {e}")))?;
-        }
+    // 13. Data section (chunk-exclusive DataObject intervals carved out into secondary chunks).
+    if !primary_data_segs.is_empty() {
+        let datas = encode_primary_data_section(&mut reenc, &primary_data_segs)?;
         out.section(&datas);
     }
 
@@ -305,127 +322,7 @@ fn emit_primary(module: &ParsedModule<'_>, plan: &SplitPlan) -> Result<Vec<u8>, 
     Ok(out.finish())
 }
 
-fn emit_primary_elements(
-    module: &ParsedModule<'_>,
-    plan: &SplitPlan,
-    reenc: &mut PrimaryReencoder<'_>,
-) -> Result<ElementSection, SplitError> {
-    let mut elements = ElementSection::new();
-    for (elem_idx, elem) in module.elements.iter().enumerate() {
-        let can_partition = !plan.partitioned_table_slots.is_empty()
-            && plan.partitioned_elem_indices.contains(&elem_idx);
-        let active_base = match &elem.kind {
-            ElementKind::Active {
-                table_index,
-                offset_expr,
-            } if can_partition => ops::eval_const_i32(offset_expr)?.map(|b| (*table_index, b)),
-            _ => None,
-        };
-        let Some((table_index, base)) = active_base else {
-            reenc
-                .parse_element(&mut elements, elem.clone())
-                .map_err(|e| SplitError::Encode(format!("primary element section: {e}")))?;
-            continue;
-        };
-        let tbl_idx_opt = table_index.filter(|&t| t != 0);
-        match &elem.items {
-            ElementItems::Functions(reader) => {
-                let mut run_start = 0u32;
-                let mut run_funcs: Vec<u32> = Vec::new();
-                for (i, func_res) in reader.clone().into_iter().enumerate() {
-                    let orig_fn = func_res.map_err(|e| SplitError::Parse(e.to_string()))?;
-                    let slot = base + i as u32;
-                    if plan.partitioned_table_slots.contains(&slot) {
-                        flush_func_elem_run(&mut elements, tbl_idx_opt, run_start, &mut run_funcs);
-                    } else {
-                        if run_funcs.is_empty() {
-                            run_start = slot;
-                        }
-                        run_funcs.push(reenc.function_index(orig_fn));
-                    }
-                }
-                flush_func_elem_run(&mut elements, tbl_idx_opt, run_start, &mut run_funcs);
-            }
-            ElementItems::Expressions(ref_ty, reader) => {
-                let enc_ref_ty = reencode_utils::ref_type(reenc, *ref_ty)
-                    .map_err(|e| SplitError::Encode(format!("primary element ref type: {e}")))?;
-                let mut run_start = 0u32;
-                let mut run_exprs: Vec<ConstExpr> = Vec::new();
-                for (i, expr_res) in reader.clone().into_iter().enumerate() {
-                    let expr = expr_res.map_err(|e| SplitError::Parse(e.to_string()))?;
-                    let slot = base + i as u32;
-                    if plan.partitioned_table_slots.contains(&slot) {
-                        flush_expr_elem_run(&mut elements, tbl_idx_opt, enc_ref_ty, run_start, &mut run_exprs);
-                    } else {
-                        if run_exprs.is_empty() {
-                            run_start = slot;
-                        }
-                        let enc = reenc.const_expr(expr).map_err(|e| {
-                            SplitError::Encode(format!("primary element const expr: {e}"))
-                        })?;
-                        run_exprs.push(enc);
-                    }
-                }
-                flush_expr_elem_run(&mut elements, tbl_idx_opt, enc_ref_ty, run_start, &mut run_exprs);
-            }
-        }
-    }
-    Ok(elements)
-}
-
-fn flush_func_elem_run(
-    elements: &mut ElementSection,
-    table_idx: Option<u32>,
-    run_start: u32,
-    run_funcs: &mut Vec<u32>,
-) {
-    if !run_funcs.is_empty() {
-        elements.active(table_idx, &ConstExpr::i32_const(run_start as i32), Elements::Functions(Cow::Borrowed(run_funcs)));
-        run_funcs.clear();
-    }
-}
-
-fn flush_expr_elem_run(
-    elements: &mut ElementSection,
-    table_idx: Option<u32>,
-    ref_ty: RefType,
-    run_start: u32,
-    run_exprs: &mut Vec<ConstExpr>,
-) {
-    if !run_exprs.is_empty() {
-        elements.active(table_idx, &ConstExpr::i32_const(run_start as i32), Elements::Expressions(ref_ty, Cow::Borrowed(run_exprs)));
-        run_exprs.clear();
-    }
-}
-
-fn ensure_primary_export(
-    exports: &mut ExportSection,
-    existing: &mut HashMap<String, (ExternalKind, u32)>,
-    name: &str,
-    kind: ExternalKind,
-    index: u32,
-) -> Result<(), SplitError> {
-    if let Some(&(existing_kind, existing_idx)) = existing.get(name) {
-        if existing_kind == kind && existing_idx == index {
-            return Ok(());
-        }
-        return Err(SplitError::Unsupported(format!(
-            "export name '{name}' already exported as {existing_kind:?}({existing_idx}), conflicts with {kind:?}({index})"
-        )));
-    }
-    let enc_kind = match kind {
-        ExternalKind::Func => ExportKind::Func,
-        ExternalKind::Table => ExportKind::Table,
-        ExternalKind::Memory => ExportKind::Memory,
-        ExternalKind::Global => ExportKind::Global,
-        ExternalKind::Tag => ExportKind::Tag,
-    };
-    exports.export(name, enc_kind, index);
-    existing.insert(name.to_owned(), (kind, index));
-    Ok(())
-}
-
-struct SecondaryReencoder {
+pub(crate) struct SecondaryReencoder {
     func_map: HashMap<u32, u32>,
     global_map: HashMap<u32, u32>,
     dispatch_table_idx: u32,
@@ -433,7 +330,20 @@ struct SecondaryReencoder {
 }
 
 impl SecondaryReencoder {
-    fn take_error(&mut self) -> Result<(), SplitError> {
+    pub(crate) fn new(
+        func_map: HashMap<u32, u32>,
+        global_map: HashMap<u32, u32>,
+        dispatch_table_idx: u32,
+    ) -> Self {
+        Self {
+            func_map,
+            global_map,
+            dispatch_table_idx,
+            error: None,
+        }
+    }
+
+    pub(crate) fn take_error(&mut self) -> Result<(), SplitError> {
         take_encode_error(&mut self.error)
     }
 }
@@ -481,14 +391,20 @@ fn emit_secondary(
     module: &ParsedModule<'_>,
     plan: &SplitPlan,
     chunk: &ChunkPlan,
-) -> Result<Vec<u8>, SplitError> {
+) -> Result<(Vec<u8>, usize), SplitError> {
     let mut func_map = HashMap::new();
-    for (imp_idx, &orig_fn) in chunk.imported_primary_funcs.iter().enumerate() {
-        func_map.insert(orig_fn, imp_idx as u32);
+    let mut next_fn_idx = 0u32;
+    for &orig_fn in &chunk.imported_primary_funcs {
+        func_map.insert(orig_fn, next_fn_idx);
+        next_fn_idx += 1;
     }
-    let num_sec_imp_funcs = chunk.imported_primary_funcs.len() as u32;
-    for (def_offset, &orig_fn) in chunk.exclusive_orig_funcs.iter().enumerate() {
-        func_map.insert(orig_fn, num_sec_imp_funcs + def_offset as u32);
+    for &orig_fn in &chunk.imported_shared_funcs {
+        func_map.insert(orig_fn, next_fn_idx);
+        next_fn_idx += 1;
+    }
+    for &orig_fn in &chunk.exclusive_orig_funcs {
+        func_map.insert(orig_fn, next_fn_idx);
+        next_fn_idx += 1;
     }
 
     let mut global_map = HashMap::new();
@@ -558,6 +474,21 @@ fn emit_secondary(
             imports.import(SPLIT_ENV_MODULE, &name, EntityType::Function(ty_idx));
         }
 
+        if !chunk.imported_shared_funcs.is_empty() {
+            let shared_plan = plan.shared.as_ref().ok_or_else(|| {
+                SplitError::Encode(format!(
+                    "chunk '{}' imports shared functions but no shared chunk was planned",
+                    chunk.chunk_id
+                ))
+            })?;
+            for &orig_fn in &chunk.imported_shared_funcs {
+                let sh_idx = shared_plan.orig_to_shared_func[&orig_fn];
+                let name = format!("{SPLIT_SHARED_FN_EXPORT_PREFIX}{sh_idx}");
+                let ty_idx = module.func_type_idx(orig_fn)?;
+                imports.import(SPLIT_SHARED_MODULE, &name, EntityType::Function(ty_idx));
+            }
+        }
+
         for &orig_g in &chunk.imported_primary_globals {
             let name = format!("{SPLIT_GLOBAL_EXPORT_PREFIX}{orig_g}");
             let g_ty = reencode_utils::global_type(&mut reenc, module.global_type(orig_g)?)
@@ -587,32 +518,7 @@ fn emit_secondary(
         all_slots.extend_from_slice(&chunk.exclusive_table_slots);
         all_slots.push((chunk.table_slot, chunk.split_root_orig_func));
         all_slots.sort_unstable_by_key(|&(slot, _)| slot);
-
-        let mut elements = ElementSection::new();
-        let mut run_start = 0u32;
-        let mut run_funcs: Vec<u32> = Vec::new();
-        for (slot, orig_fn) in all_slots {
-            let sec_fn = reenc.function_index(orig_fn);
-            if !run_funcs.is_empty() && slot != run_start + run_funcs.len() as u32 {
-                elements.active(
-                    Some(0),
-                    &ConstExpr::i32_const(run_start as i32),
-                    Elements::Functions(Cow::Borrowed(&run_funcs)),
-                );
-                run_funcs.clear();
-            }
-            if run_funcs.is_empty() {
-                run_start = slot;
-            }
-            run_funcs.push(sec_fn);
-        }
-        if !run_funcs.is_empty() {
-            elements.active(
-                Some(0),
-                &ConstExpr::i32_const(run_start as i32),
-                Elements::Functions(Cow::Borrowed(&run_funcs)),
-            );
-        }
+        let elements = encode_active_table_slots(&all_slots, &mut reenc);
         out.section(&elements);
     }
 
@@ -634,8 +540,20 @@ fn emit_secondary(
         out.section(&code);
     }
 
+    // 6. Data section: active memory-0 segments populating chunk-exclusive static data at its
+    //    original addresses upon instantiation.
+    let (sec_data_segs, exclusive_data_bytes) =
+        build_secondary_data_segments(module, &chunk.exclusive_data_ranges)?;
+    if !sec_data_segs.is_empty() {
+        let mut datas = DataSection::new();
+        for (addr, bytes) in &sec_data_segs {
+            datas.active(0, &ConstExpr::i32_const(*addr as i32), bytes.iter().copied());
+        }
+        out.section(&datas);
+    }
+
     reenc.take_error()?;
-    Ok(out.finish())
+    Ok((out.finish(), exclusive_data_bytes))
 }
 
 /// Surfaces the first error a reencoder recorded while its `Reencode` callbacks could not fail.

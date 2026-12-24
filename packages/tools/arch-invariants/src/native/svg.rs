@@ -33,7 +33,7 @@ pub const RENDERERS: &[Required] = &[
         tokens: &["svg::validated_header", "nv_apple_cg_svg_render_bytes"],
     },
     Required {
-        file: "packages/modules/svg/swiftui/Sources/NativeViewSvgSwiftUI/PictureRenderer.swift",
+        file: "packages/modules/svg/watchos/Sources/NativeViewSvgWatchOS/PictureRenderer.swift",
         tokens: &["NvSvgPicture.validate", "withCGContext", "nv_apple_cg_svg_render_bytes"],
     },
     Required {
@@ -65,6 +65,14 @@ pub const RENDERERS: &[Required] = &[
             "PathFillType::EvenOdd",
             "canvas.draw_path",
             "PictureRecorder",
+        ],
+    },
+    Required {
+        file: "packages/modules/svg/svg/src/lib.rs",
+        tokens: &[
+            "write_svg_defs_with_prefix_into",
+            "write_svg_body_with_prefix_into",
+            "view_box_transform",
         ],
     },
     Required {
@@ -113,11 +121,11 @@ pub const CALL_SITES: &[Required] = &[
     Required { file: "hosts/macos-shell/include/nv/macos_shell/component_view.h", tokens: &["NvAppKitSurfaceView"] },
     Required { file: "hosts/macos-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required {
-        file: "packages/backends/swiftui/Sources/NativeViewSwiftUI/Scene/Renderer.swift",
+        file: "packages/backends/watchos/Sources/NativeViewWatchOS/Scene/Renderer.swift",
         tokens: &["comp.component.paint("],
     },
     Required {
-        file: "packages/modules/svg/swiftui/Sources/NativeViewSvgSwiftUI/PaintComponent.swift",
+        file: "packages/modules/svg/watchos/Sources/NativeViewSvgWatchOS/PaintComponent.swift",
         tokens: &["NvSvgPictureRenderer.draw("],
     },
     Required {
@@ -190,8 +198,8 @@ const UNIT_PREFIXES: [&str; 2] = ["hosts/", "packages/backends/"];
 /// `packages/modules/svg/<backend>/` may cover. Non-backend module subdirs such as `dart`, `cxx`,
 /// `ts`, `src`, or `tests` never map to `packages/backends/<dir>`.
 const MODULE_BACKEND_DIRS: &[&str] = &[
-    "android", "apple", "compose", "flutter", "gtk", "headless", "qt", "skia", "swiftui", "tui",
-    "web", "windows",
+    "android", "apple", "compose", "flutter", "gtk", "headless", "qt", "skia", "svg", "tui",
+    "watchos", "web", "windows",
 ];
 
 /// Maps a renderer or call-site path to the host or backend unit it covers.

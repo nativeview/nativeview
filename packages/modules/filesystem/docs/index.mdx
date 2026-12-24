@@ -6,18 +6,20 @@ order: 0
 
 # Filesystem (`nativeview-filesystem`)
 
-`nativeview-filesystem` gives your app three things across operating systems: well-known OS directory paths (`Data`, `Cache`, `Config`, `Temp`, `Documents`, `Downloads`), non-blocking native open/save/folder picker dialogs, and sandboxed `nv-path://` asset loading under your app's own standard directories.
+`nativeview-filesystem` gives your app OS directory paths (`Data`, `Cache`, `Config`, `Temp`, `Documents`, `Downloads`), non-blocking native open/save/folder pickers, URI-based file I/O, persistent access grants, and sandboxed `nv-path://` asset loading across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
 ## When to Use `nativeview-filesystem`
 
-- **Use `nativeview-filesystem`** when you need OS standard directory locations, native file or folder open/save dialogs, or `nv-path://` asset loading from app-owned directories. Once you have a path, read and write files with `std::fs` (or Android's `ContentResolver` for SAF `content://` URIs).
+- **Use `nativeview-filesystem`** when you need OS standard directory locations, native file or folder open/save dialogs, or `nv-path://` asset loading from app-owned directories. Once you have a path, read and write files with your language's standard file API (or Android's `ContentResolver` for SAF `content://` URIs).
 - **Use `nativeview-storage`** for key-value preferences, structured settings, or local persistent records instead of managing files by hand.
-- **Use `nativeview-resources`** (`AssetSourceChain`) for bundled static assets (`asset://`, `data://`). Combine it with `StandardPathAssetSource` from this crate when you also want `nv-path://` to read files stored in your app's data, cache, or temp folders.
+- **Use `nativeview-resources`** (`AssetSourceChain`) for bundled static assets (`asset://`, `data://`). Combine it with `StandardPathAssetSource` from this module when you also want `nv-path://` to read files stored in your app's data, cache, or temp folders.
 - **Use `nativeview-media-picker`** when selecting photos or videos from the OS photo library or capturing camera media without broad library permissions.
 
 ## Quickstart
 
-Resolve a standard directory and invoke a file picker using `MemoryFilesystem` (swap in `DirectFilesystemClient` or `NativeFilesystem` in a live app):
+Resolve a standard OS directory and open a non-blocking native file picker:
+
+<LangTabs>
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -55,12 +57,36 @@ fn main() {
 }
 ```
 
+```swift file=../examples/swift/Sources/FilesystemSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example above runs against `MemoryFilesystem`; swap in `DirectFilesystemClient` or `NativeFilesystem` in a live app.
+
+</LangOnly>
+
 ## Capabilities
 
 - **Six standard directory categories** (`StandardPathKind`): `Data`, `Cache`, `Config`, `Temp`, `Documents`, and `Downloads`.
 - **Non-blocking native file dialogs**: `pick_files` (single file, multi-file, or folder selection with extension filters) and `save_file` (with default filename, initial directory, and filters), plus programmatic cancellation on async hosts.
 - **Sandboxed `nv-path://` asset source**: `StandardPathAssetSource` and `register_standard_path_assets` serve files under `<OS dir>/<app_dir>/<rel>` with percent-decoding, path-traversal and symlink-escape rejection, regular-file checks, and a byte-size limit.
-- **Headless testing backend**: `MemoryFilesystem` provides deterministic paths and configurable picker results with no OS dialogs or disk side effects.
+- **Capabilities and URI file I/O**: Query host support with `capabilities`, read, write, and delete files by URI, and manage persistent access grants across native and browser hosts.
+- **Headless testing backend**: `MemoryFilesystem` provides deterministic paths, in-memory files, grants, and configurable picker results with no OS dialogs or disk side effects.
 
 ## Supported Platforms & Host Bindings
 
@@ -75,7 +101,7 @@ Calls that a platform or host configuration cannot satisfy return `NvModStatus::
 | **Linux** (`LinuxFilesystemHost`, `NativeFilesystem`) | XDG Base Dirs + `user-dirs.dirs` (all 6) | `org.freedesktop.portal.FileChooser` (`OpenFile`) via GIO | `org.freedesktop.portal.FileChooser` (`SaveFile`) via GIO | Without `gio-2.0` at build time, `NativeFilesystem` falls back to pure-Rust XDG paths and returns `Unsupported` for pickers. |
 | **Linux GTK4 / Qt** (`GtkFilesystemHost`, `QtFilesystemHost`) | XDG / `QStandardPaths` (all 6) | `GtkFileDialog` (GTK 4.10+) / `QFileDialog` | `GtkFileDialog` / `QFileDialog` | C++ host leaves bound to a `GtkWindow` or `QWidget` parent. |
 | **Dart / Flutter** (`DartFilesystemHost`) | `dart:io` OS conventions on desktop/iOS; `StandardPathResolver` required on Android | Pluggable `FilePickerDelegate` (`Unsupported` until attached) | Pluggable `FilePickerDelegate` | Also exposes sync `dart:io` file helpers on `DartFilesystemHost`. |
-| **Web (`wasm32`)** | `Unsupported` | `Unsupported` | `Unsupported` | No browser host yet. `StandardPathAssetSource` also returns `AssetError::Unsupported`. Dart Web exports types and helpers only. |
+| **Web (`wasm32`)** (`nativeview-filesystem-web`, `@nativeview/filesystem`) | OPFS `opfs://data`, `cache`, `config`, `temp`; `Documents` & `Downloads` are `Unsupported` | File System Access (`showOpenFilePicker` / `showDirectoryPicker`) with `<input type="file">` fallback (`nv-file://`) | `showSaveFilePicker` (`nv-file://`) with deferred `<a download>` fallback (`nv-download://`) | Supports OPFS and handle URI file I/O plus IndexedDB handle persistence (`nv-grant://`) on Chromium. `StandardPathAssetSource` returns `AssetError::Unsupported`. |
 | **Headless / Tests** (`MemoryFilesystem`) | Pre-populated `/mem/*` paths (all 6, overridable) | Configurable in-memory result | Configurable in-memory result | Works on every target with zero OS dependencies. |
 
 ## Guides

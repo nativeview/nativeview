@@ -240,8 +240,10 @@ impl WebSessionApp for ReactiveWebApp {
             merged.copy_from(self.app.surface().last_changes());
             let _ = self.app.surface_mut().reconcile_frame(frame_id);
             merged.merge_from(self.app.surface().last_changes());
+            self.app.surface_mut().flush_pending_extensions(backend);
             backend.commit(self.app.surface().store(), &merged)?
         } else {
+            self.app.surface_mut().flush_pending_extensions(backend);
             backend.commit(self.app.surface().store(), self.app.surface().last_changes())?
         };
         #[cfg(not(target_arch = "wasm32"))] let us = t_rec.elapsed().as_micros() as u64;

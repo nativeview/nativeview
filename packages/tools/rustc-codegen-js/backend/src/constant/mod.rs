@@ -20,6 +20,9 @@
 //! without knowing which allocation the pointer belongs to.
 
 pub(crate) mod raw;
+mod slice;
+
+use slice::{slice_expr, static_slice_expr, str_expr};
 
 use rustc_abi::Size;
 use rustc_hir::def_id::DefId;
@@ -36,15 +39,44 @@ use crate::naming::Namer;
 use crate::value::{self, is_indirect, typing_env};
 
 /// The byte length from which a `&str` constant is hoisted into a shared `const`.
-///
-/// A hoisted string costs its name (19 characters before minification, two or three after) at
-/// every use, plus one declaration; an inline one costs its own length at every use. So the
-/// threshold is not a break-even point for a string used *once* — it is the point where the
-/// strings that repeat, which are nearly all of them, start paying: panic messages, `unsafe`
-/// precondition texts and file paths are written by `core` in one place and instantiated into
-/// dozens of items, and identical text in two crates collapses to one constant at link time.
-/// Below it the win is too small to be worth the indirection in the emitted JavaScript.
-const HOIST_STRING_BYTES: usize = 32;
+const HOIST_STRING_BYTES: usize = 48;
+
+/// Minimum compact-printed byte length to hoist an immutable freeze aggregate/slice constant.
+const HOIST_CONST_BYTES: usize = 96;
+
+/// Hoists a large immutable constant expression into a shared top-level `const` when
+/// `js-hoist-consts` is enabled, deduplicating identical constant blobs/tables across all crates.
+pub(super) fn maybe_hoist_const(cgu: &CguCx<'_>, expr: Expr, debug_path: &str) -> Expr {
+    if !cgu.opts.hoist_consts {
+        return expr;
+    }
+    let printed = jsast::program_to_string_styled(
+        std::slice::from_ref(&jsast::expr_stmt(expr.clone())),
+        jsast::Style::Compact,
+    );
+    if printed.len() < HOIST_CONST_BYTES {
+        return expr;
+    }
+    let digest = nativeview_hash::xxh64(printed.as_bytes(), 0x4E56_434F_4E53_5431);
+    let key = format!("const\u{1}{digest:016x}\u{1}{}", printed.len());
+    cgu.hoist(crate::naming::CONST_PREFIX, &key, debug_path.to_owned(), || expr)
+}
+
+/// Hoists a long base64 payload string when `js-hoist-consts` is enabled.
+pub(super) fn maybe_hoist_b64_str(cgu: &CguCx<'_>, encoded: String) -> Expr {
+    if cgu.opts.hoist_consts && encoded.len() >= HOIST_STRING_BYTES {
+        let digest = nativeview_hash::xxh64(encoded.as_bytes(), 0x4E56_4236_3453_5452);
+        let key = format!("b64\u{1}{digest:016x}\u{1}{}", encoded.len());
+        cgu.hoist(
+            crate::naming::STRING_PREFIX,
+            &key,
+            format!("base64 constant ({} bytes)", encoded.len()),
+            || jsast::string(encoded),
+        )
+    } else {
+        jsast::string(encoded)
+    }
+}
 
 /// Reports a constant the backend cannot lower, standing in for it with a runtime abort.
 fn zombie(cgu: &CguCx<'_>, log: &ZombieLog, span: Span, message: String) -> Expr {
@@ -127,10 +159,11 @@ pub(crate) fn codegen_const_value<'tcx>(
                 );
             };
             let pointee = ty.peel_refs();
+            let immutable = matches!(ty.kind(), ty::Ref(_, _, ty::Mutability::Not));
             if pointee.is_str() {
                 return str_expr(cgu, log, alloc.inner(), Size::ZERO, Some(meta), span);
             }
-            slice_expr(cgu, log, alloc.inner(), Size::ZERO, pointee, Some(meta), span)
+            slice_expr(cgu, log, alloc.inner(), Size::ZERO, pointee, Some(meta), immutable, span)
         }
         // A constant whose value lives in an allocation rather than in a register: an aggregate
         // passed by value, `const C: Option<i32> = None` used directly. Decoded the same way a
@@ -238,14 +271,24 @@ fn read_alloc<'tcx>(
             read_enum(cgu, log, alloc, offset, ty, layout, span)
         }
         ty::Adt(def, args) if def.is_struct() => {
+            if tcx.lang_items().type_id() == Some(def.did()) {
+                let words = raw::read_type_id_words(tcx, alloc, offset)
+                    .into_iter()
+                    .map(|w| jsast::num(f64::from(w)))
+                    .collect();
+                return jsast::object_of(vec![("data", jsast::array(words))]);
+            }
             let variant = def.non_enum_variant();
             let entries = variant
                 .fields
                 .iter_enumerated()
-                .map(|(index, field_def)| {
+                .filter_map(|(index, field_def)| {
                     let field_ty =
                         tcx.normalize_erasing_regions(typing_env(), field_def.ty(tcx, args));
-                    (Namer::field_name(variant, index), field(index.as_usize(), field_ty))
+                    if value::is_zst(tcx, field_ty) {
+                        return None;
+                    }
+                    Some((Namer::field_name(variant, index), field(index.as_usize(), field_ty)))
                 })
                 .collect();
             jsast::object(entries)
@@ -257,8 +300,17 @@ fn read_alloc<'tcx>(
                 jsast::array(element_tys.iter().enumerate().map(|(i, el)| field(i, el)).collect())
             }
         }
+        ty::Closure(_, args) => {
+            let upvars = args.as_closure().upvar_tys();
+            if upvars.is_empty() { jsast::undefined() } else { jsast::array(upvars.iter().enumerate().map(|(i, el)| field(i, el)).collect()) }
+        }
+        // A function item (`fn() {foo}`) is a zero-sized marker type.
+        ty::FnDef(..) => jsast::undefined(),
         ty::Array(element_ty, count) => {
             let count = count.try_to_target_usize(tcx).unwrap_or_default() as usize;
+            if let Some(encoded) = raw::encode_u8_slice_b64(tcx, alloc, offset, element_ty, count) {
+                return jsast::rt_call("b64a", vec![maybe_hoist_b64_str(cgu, encoded)]);
+            }
             jsast::array((0..count).map(|i| field(i, element_ty)).collect())
         }
         // A pointer stored *inside* an allocation: `static S: &str`, `static P: &Point`.
@@ -333,6 +385,9 @@ fn read_enum<'tcx>(
     let mut entries = Vec::with_capacity(variant.fields.len());
     for (index, field_def) in variant.fields.iter_enumerated() {
         let field_ty = tcx.normalize_erasing_regions(typing_env(), field_def.ty(tcx, args));
+        if value::is_zst(tcx, field_ty) {
+            continue;
+        }
         let field_offset = offset + variant_layout.fields.offset(index.as_usize());
         entries.push((
             Namer::field_name(variant, index),
@@ -366,6 +421,30 @@ fn read_pointer<'tcx>(
         // pointer. A thin one is that number. A wide one is not: `{ buf, off, len }` needs a
         // buffer, and there is none to name.
         if wide {
+            let addr = pointer.offset.bytes();
+            let is_raw = matches!(ty.kind(), ty::RawPtr(..));
+            if pointer.readable
+                && pointer.meta == Some(0)
+                && ((addr > 0 && addr < 4096) || (is_raw && addr == 0))
+            {
+                let pointee = ty.builtin_deref(true);
+                if matches!(ty.kind(), ty::Ref(_, inner, ty::Mutability::Not) if matches!(inner.kind(), ty::Str)) {
+                    return jsast::string(String::new());
+                }
+                if matches!(pointee.map(Ty::kind), Some(ty::Slice(_) | ty::Str)) {
+                    if addr > 0 && addr < 4096 {
+                        return jsast::rt_call(
+                            "slice",
+                            vec![jsast::num(addr as f64), jsast::num(0.0)],
+                        );
+                    }
+                    return crate::ptr::fat_slice(
+                        jsast::array(Vec::new()),
+                        jsast::num(0.0),
+                        jsast::num(0.0),
+                    );
+                }
+            }
             return zombie(
                 cgu,
                 log,
@@ -439,6 +518,24 @@ fn pointer_expr<'tcx>(
                 Ok(pointee) => pointee,
                 Err(poison) => return poison,
             };
+            let binding = jsast::id(cgu.namer.static_name(def_id).into_string());
+            if matches!(pointee.kind(), ty::Slice(_)) {
+                return static_slice_expr(cgu, log, binding, offset, pointee, meta, span);
+            }
+            if pointee.is_str() {
+                let Some(length) = meta else {
+                    return zombie(
+                        cgu,
+                        log,
+                        span,
+                        "a `&str` static reference with no length".to_string(),
+                    );
+                };
+                return jsast::rt_call(
+                    "bytes_str",
+                    vec![binding, jsast::num(offset.bytes() as f64), jsast::num(length as f64)],
+                );
+            }
             if offset != Size::ZERO {
                 return zombie(
                     cgu,
@@ -450,7 +547,6 @@ fn pointer_expr<'tcx>(
                     ),
                 );
             }
-            let binding = jsast::id(cgu.namer.static_name(def_id).into_string());
             if is_indirect(cgu.tcx, pointee) {
                 boxed_if_raw(cgu, ty, pointee, binding)
             } else {
@@ -464,11 +560,21 @@ fn pointer_expr<'tcx>(
                 Ok(pointee) => pointee,
                 Err(poison) => return poison,
             };
+            let immutable_ref = matches!(ty.kind(), ty::Ref(_, _, ty::Mutability::Not));
             if pointee.is_str() {
                 return str_expr(cgu, log, alloc.inner(), offset, meta, span);
             }
             if matches!(pointee.kind(), ty::Slice(_)) {
-                return slice_expr(cgu, log, alloc.inner(), offset, pointee, meta, span);
+                return slice_expr(
+                    cgu,
+                    log,
+                    alloc.inner(),
+                    offset,
+                    pointee,
+                    meta,
+                    immutable_ref,
+                    span,
+                );
             }
             // A pointer to a 1-byte scalar (`*const u8`) into a multi-byte promoted allocation
             // (e.g. `hashbrown`'s `EMPTY_GROUP: [Tag; 8]`): decode all bytes of the allocation
@@ -477,12 +583,22 @@ fn pointer_expr<'tcx>(
                 && alloc.inner().len() > 1
             {
                 let raw = alloc.inner();
-                let bytes = raw.inspect_with_uninit_and_ptr_outside_interpreter(0..raw.len());
-                let elems = bytes.iter().map(|&b| jsast::num(f64::from(b))).collect();
-                return crate::ptr::slot(jsast::array(elems), jsast::num(offset.bytes() as f64));
+                let buf = match raw::encode_u8_slice_b64(tcx, raw, Size::ZERO, pointee, raw.len()) {
+                    Some(encoded) => jsast::rt_call("b64a", vec![maybe_hoist_b64_str(cgu, encoded)]),
+                    None => {
+                        let bytes = raw.inspect_with_uninit_and_ptr_outside_interpreter(0..raw.len());
+                        jsast::array(bytes.iter().map(|&b| jsast::num(f64::from(b))).collect())
+                    }
+                };
+                return crate::ptr::slot(buf, jsast::num(offset.bytes() as f64));
             }
             let value = read_alloc(cgu, log, alloc.inner(), offset, pointee, span);
             if is_indirect(cgu.tcx, pointee) {
+                let value = if immutable_ref && pointee.is_freeze(tcx, typing_env()) {
+                    maybe_hoist_const(cgu, value, "promoted const")
+                } else {
+                    value
+                };
                 boxed_if_raw(cgu, ty, pointee, value)
             } else {
                 // A reference to a primitive is a slot, and a promoted value has no place of its
@@ -494,7 +610,7 @@ fn pointer_expr<'tcx>(
         }
         GlobalAlloc::TypeId { ty: tid_ty } => {
             let hash = tcx.type_id_hash(tid_ty).as_u128();
-            jsast::string(format!("{hash:032x}"))
+            jsast::num((hash & 0xffff_ffff) as f64)
         }
         // Vtables are the trait object milestone's; everything else has no JS meaning at all.
         _ => zombie(
@@ -522,104 +638,4 @@ fn boxed_if_raw<'tcx>(
         return jsast::rt_call("box", vec![value]);
     }
     value
-}
-
-/// The `&[T]` whose `meta` elements start at `offset` in `alloc`.
-///
-/// A slice constant is a fat pointer, and the JavaScript side has no memory for it to point into,
-/// so the elements are decoded one by one into a fresh array and the slice is
-/// `{ buf: [...], off: 0, len }` over it. `&[u8]` lookup tables — `core::fmt`'s hex digits, every
-/// `str` classification table — are what reach this, and `fmt::Arguments`'s `pieces: &[&str]` is
-/// the same shape one level up.
-///
-/// The array is per constant rather than per allocation: two constants naming one allocation get
-/// arrays that compare unequal by `ptr::eq`. That is the compromise every promoted value in this
-/// module already makes, and a constant is immutable, so no write can make the two disagree.
-fn slice_expr<'tcx>(
-    cgu: &CguCx<'tcx>,
-    log: &ZombieLog,
-    alloc: &Allocation,
-    offset: Size,
-    pointee: Ty<'tcx>,
-    meta: Option<u64>,
-    span: Span,
-) -> Expr {
-    let tcx = cgu.tcx;
-    let (Some(length), ty::Slice(element_ty)) = (meta, pointee.kind()) else {
-        return zombie(cgu, log, span, format!("a `&{pointee}` constant with no length"));
-    };
-    // The slice type reached codegen monomorphized, so its element type is normalized already.
-    let Ok(element) = tcx.layout_of(typing_env().as_query_input(element_ty)) else {
-        return zombie(cgu, log, span, format!("no layout for `{element_ty}` in a slice constant"));
-    };
-    let stride = element.size.bytes();
-    let length = usize::try_from(length).unwrap_or(usize::MAX);
-    if !raw::slice_fits(alloc, offset, stride, length) {
-        return zombie(
-            cgu,
-            log,
-            span,
-            format!("a `&{pointee}` constant runs past the end of its allocation"),
-        );
-    }
-    let elements = (0..length)
-        .map(|index| {
-            let at = offset + Size::from_bytes(stride * index as u64);
-            read_alloc(cgu, log, alloc, at, element_ty, span)
-        })
-        .collect();
-    crate::ptr::fat_slice(jsast::array(elements), jsast::num(0), jsast::num(length as f64))
-}
-
-/// The `&str` whose bytes start at `offset` in `alloc` and run for `meta` bytes.
-fn str_expr<'tcx>(
-    cgu: &CguCx<'tcx>,
-    log: &ZombieLog,
-    alloc: &Allocation,
-    offset: Size,
-    meta: Option<u64>,
-    span: Span,
-) -> Expr {
-    let Some(length) = meta else {
-        return zombie(cgu, log, span, "a `&str` constant with no length".to_string());
-    };
-    match raw::read_str(alloc, offset, length) {
-        Ok(text) if text.len() >= HOIST_STRING_BYTES => {
-            // The text is its own interning key: two crates that lower the same literal name the
-            // same constant, and a JavaScript string is a value, so sharing one can never be
-            // observed. See `CguCx::hoist`.
-            cgu.hoist(
-                crate::naming::STRING_PREFIX,
-                text,
-                format!("string constant {}", abbreviated(text)),
-                || jsast::string(text),
-            )
-        }
-        Ok(text) => jsast::string(text),
-        Err(raw::StrError::PastEnd) => zombie(
-            cgu,
-            log,
-            span,
-            "a `&str` constant runs past the end of its allocation".to_string(),
-        ),
-        Err(raw::StrError::NotUtf8) => {
-            zombie(cgu, log, span, "string constant is not valid UTF-8".to_string())
-        }
-    }
-}
-
-/// A string as a one line header comment: escaped, and cut short if it is long.
-///
-/// The escaping is what keeps a literal containing a newline from ending the comment early and
-/// spilling the rest of the text into the program as JavaScript.
-pub(crate) fn abbreviated(text: &str) -> String {
-    const LIMIT: usize = 48;
-    let mut end = LIMIT.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    match end == text.len() {
-        true => format!("{text:?}"),
-        false => format!("{:?}...", &text[..end]),
-    }
 }

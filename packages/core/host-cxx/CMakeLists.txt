@@ -68,6 +68,7 @@ if(NV_HOST_CXX_BUILD_TESTS)
     xxh64:codec/xxh64
     bin_codec:codec/bin
     wire_codec:codec/wire
+    hot_patch:codec/hot_patch
     hot_patch_ws:codec/hot_patch_ws
     table_scene:scene/table
     session_mock:runtime/session_mock
@@ -79,6 +80,8 @@ if(NV_HOST_CXX_BUILD_TESTS)
     font_variations_wide_color:scene/font_variations_wide_color
     leaf_measure:scene/leaf_measure
     transform:scene/transform
+    box_borders:scene/box_borders
+    mask_image:scene/mask_image
     validation_cache:scene/validation_cache
     trackpad:trackpad
     service_registry:runtime/service_registry
@@ -90,12 +93,13 @@ if(NV_HOST_CXX_BUILD_TESTS)
     set_target_properties(nv_host_${_suite}_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   endforeach()
 
-  foreach(_test c11 ascii xxh64 bin_codec wire_codec hot_patch_ws table_scene session_mock top_layer_policy close_key_press generated resource_users view_prealloc font_variations_wide_color leaf_measure transform validation_cache trackpad service_registry)
+  foreach(_test c11 ascii xxh64 bin_codec wire_codec hot_patch hot_patch_ws table_scene session_mock top_layer_policy close_key_press generated resource_users view_prealloc font_variations_wide_color leaf_measure transform box_borders mask_image validation_cache trackpad service_registry)
     target_link_libraries(nv_host_${_test}_test PRIVATE nv_host_cxx)
     target_compile_options(nv_host_${_test}_test PRIVATE ${_nv_host_warnings} ${_nv_host_cxx_flags} ${_nv_host_sanitize})
     target_link_options(nv_host_${_test}_test PRIVATE ${_nv_host_sanitize})
     add_test(NAME nv_host_${_test} COMMAND nv_host_${_test}_test)
   endforeach()
+  target_link_libraries(nv_host_hot_patch_test PRIVATE nv_host_test_support)
 
   # Heap allocation & copy-count guard (uses ASan malloc hooks when sanitized, global `operator new` otherwise).
   add_executable(nv_host_direct_hybrid_alloc_test tests/codec/direct_hybrid_alloc.cpp)
@@ -129,6 +133,8 @@ if(NV_HOST_CXX_BUILD_TESTS)
        "${CMAKE_CURRENT_SOURCE_DIR}/include/nv/host/*.hpp"
        "${CMAKE_CURRENT_SOURCE_DIR}/include/nv/host/detail/*.hpp")
   list(REMOVE_ITEM _nv_host_headers nv/host/jni.hpp nv/host/jni_bridge.hpp nv/host/jni_frame_packer.hpp)
+  # Generated on demand, so a glob at configure time could miss it.
+  list(APPEND _nv_host_headers nv/generated/nv_hot_patch.generated.hpp)
   foreach(_header ${_nv_host_headers})
     string(MAKE_C_IDENTIFIER "${_header}" _header_id)
     set(_header_tu "${CMAKE_CURRENT_BINARY_DIR}/header_checks/${_header_id}.cpp")

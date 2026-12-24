@@ -100,6 +100,24 @@ let after_delete = storage.get("prefs", b"session:theme")?;
 
 </LangTabs>
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Keys and values accept either a string, which is stored as its UTF-8 bytes, or raw bytes, and the two are interchangeable: a value written under the key `"session:theme"` is also found under that key's UTF-8 bytes. Reads always return bytes.
+
+</LangOnly>
+
+<LangOnly lang="kotlin,dart,typescript">
+
+A string that contains an unpaired UTF-16 surrogate has no UTF-8 form, so passing one throws an error.
+
+</LangOnly>
+
+<LangOnly lang="cpp">
+
+A string literal ends at its first NUL character. Pass a `std::string_view` with an explicit length to store text that contains one.
+
+</LangOnly>
+
 ## Namespaces and Documented Limits
 
 Every namespace, key, value, and batch is validated before any disk or memory mutation occurs:

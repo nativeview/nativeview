@@ -57,9 +57,13 @@ fn section_tab(state: DocsState, sec: DocsNavSection) -> AnyView {
                 } else {
                     theme.text.secondary
                 };
-                above_indicator(text(theme.typography.ui.size, 500, color))
+                above_indicator(text(14.0 * theme.text_scale, 500, color))
             }))
-            .child(sec.badge.map(|b| Node::new().style(above_indicator(TypedStyle::new())).child(count_badge(b)))),
+            .child(
+                sec.badge
+                    .filter(|b| nativeview_mdx::is_allowed_badge(b))
+                    .map(|b| Node::new().style(above_indicator(TypedStyle::new())).child(count_badge(b))),
+            ),
     )
 }
 
@@ -127,17 +131,21 @@ fn search_trigger(state: DocsState) -> impl View {
                 .gap(8.0)
                 .width_px(176.0)
                 .height_px(28.0)
-                .padding_xy(8.0, 0.0)
+                .padding_xy(12.0, 0.0)
                 .radius(row_radius(&theme))
                 .at(
                     MediaQuery::max_width(DESKTOP_MIN_PX - 1),
-                    RowPatch::new().width_px(28.0).padding(0.0),
+                    RowPatch::new()
+                        .width_px(28.0)
+                        .padding(0.0)
+                        .justify_content(FlexJustify::Center)
+                        .gap(0.0),
                 )
         })
         .on_press(move |_| state.open_search())
         .child(
             Node::new()
-                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0))
+                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0))
                 .child(icon(icons::SEARCH, 14.0, |t| t.text.secondary))
                 .child(Text("Search").show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {
                     let theme = use_theme();
@@ -285,12 +293,12 @@ pub fn DocsNavbar() -> impl View {
                 })
                 .child(Text(brand_mark).style(move || {
                     let theme = use_theme();
-                    text(theme.typography.caption.size, 700, surface::reading(&theme))
+                    text(theme.typography.caption.size, 600, surface::reading(&theme))
                 })),
         )
         .child(Text(site_title.clone()).test_id("docs-brand-title").show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {
             let theme = use_theme();
-            text(theme.typography.ui.size, 600, theme.text.primary).letter_spacing(-0.2)
+            text(14.0 * theme.text_scale, 600, theme.text.primary).letter_spacing(-0.2)
         }));
 
     let github = config.github_repo_url.clone().map(|repo_url| {

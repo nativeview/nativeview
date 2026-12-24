@@ -5,6 +5,8 @@
 //! `#pg-devtools-app-preview` / `[data-testid="pg-devtools-app-preview"]` so browser bundles never
 //! link `taffy` (`[INV:web-no-taffy]`) while keeping live rect badges, box models, and hit-testing.
 
+use std::cell::Cell;
+
 use nativeview_abi::{NodeId, SurfaceId};
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_backend_headless::HeadlessBackend;
@@ -16,6 +18,10 @@ use nativeview_store::{ChangeSet, NodeStore, Rgba};
 use nativeview_view::devtools::PluginSurfaceMirrorHandle;
 
 pub(super) struct SandboxBackend {
+    /// Gates live layout/box-model/background measurement so Frame 0 SSR (native `HeadlessBackend`)
+    /// and browser `wasm32` pre-mount hydration render the exact same DOM structure with zero
+    /// mismatches, then enables live geometry post-mount.
+    layout_ready: Cell<bool>,
     #[cfg(not(target_arch = "wasm32"))]
     inner: HeadlessBackend,
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -25,6 +31,7 @@ pub(super) struct SandboxBackend {
 impl SandboxBackend {
     pub(super) fn new(_mirror: PluginSurfaceMirrorHandle) -> Self {
         Self {
+            layout_ready: Cell::new(false),
             #[cfg(not(target_arch = "wasm32"))]
             inner: HeadlessBackend::new(),
             #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -32,7 +39,14 @@ impl SandboxBackend {
         }
     }
 
+    pub(super) fn set_layout_ready(&self, ready: bool) {
+        self.layout_ready.set(ready);
+    }
+
     pub(super) fn box_edges_of(&self, id: NodeId) -> Option<ResolvedBoxEdges> {
+        if !self.layout_ready.get() {
+            return None;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.inner.layout_engine().box_edges_of(id)
@@ -49,6 +63,9 @@ impl SandboxBackend {
     }
 
     pub(super) fn background_of(&self, _store: &NodeStore, id: NodeId) -> Option<Rgba> {
+        if !self.layout_ready.get() {
+            return None;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             Some(self.inner.scene().style_cascade().scalar(
@@ -118,6 +135,9 @@ impl StoreBackend for SandboxBackend {
     }
 
     fn layout_of(&self, node_id: NodeId) -> Option<LayoutRect> {
+        if !self.layout_ready.get() {
+            return None;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.inner.layout_of(node_id)

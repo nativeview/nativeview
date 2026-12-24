@@ -2,6 +2,7 @@
 //! `nativeview-shader` (`NodeShaderExt`, `ShaderView`, `ShaderPreset`, `ShaderUniforms`, and
 //! custom multi-target `ShaderSource`).
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 pub mod app;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop;

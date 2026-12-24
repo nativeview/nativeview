@@ -19,6 +19,8 @@ All types (`Graph`, `Forest`, `Adjacency`, `OverviewLayout`, `FocusLayout`, `Bun
 - **Up to a few hundred nodes (`nativeview-svg`)**: Build an `SvgPicture` from `OverviewLayout` / `FocusLayout` inside a `Memo` and bind it to a `view!` node with `table_effect`. This pattern runs identically on Skia desktop and Web and is implemented end-to-end in `packages/modules/graph-layout/example/`.
 - **Thousands of nodes (`nativeview-gpu-canvas`)**: Enable the `graph-layout` feature on `nativeview-gpu-canvas` to upload `OverviewLayout` and `FocusLayout` geometry directly into instanced GPU buffers with `Camera2D` pan/zoom and spatial picking.
 
+<LangOnly lang="rust">
+
 ```rust,ignore
 use nativeview_graph_layout::{Forest, Graph, OverviewParams, overview};
 use nativeview_reactive::{LocalSignal, Memo};
@@ -52,9 +54,19 @@ fn GraphViewport(graph: LocalSignal<Graph>) -> impl View {
 }
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript apps, render the world-space `(x, y, radius)` circles from `OverviewLayout` or the polyline waypoints from `FocusLayout` directly with your platform's 2D canvas or GPU renderer (SwiftUI `Canvas` / Metal, Compose `Canvas`, Flutter `CustomPainter`, Skia/Direct2D, or HTML5 `<canvas>` / WebGL).
+
+</LangOnly>
+
 ## Headless Testing & Invariant Verification
 
-Because every layout function is pure and deterministic, you can test graph generation, non-overlap guarantees, parent enclosure, and cache round-trips directly in `cargo test` without launching a window or browser.
+Because every layout function is pure and deterministic, you can test graph generation, non-overlap guarantees, parent enclosure, and cache round-trips headlessly without launching a window or browser.
+
+<LangOnly lang="rust">
 
 Use `force::max_overlap` and `layout_digest` to assert geometric invariants and snapshot stability across refactors:
 
@@ -108,3 +120,11 @@ Criterion benchmarks for `overview`, `focus`, `bundles`, `shortest_path`, and `e
 ```bash
 cargo bench -p nativeview-graph-layout
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript tests, create a graph with `GraphLayoutClient.createGraph` / `create_graph`, run `computeOverview` / `compute_overview` or `computeFocus` / `compute_focus`, verify finite positive radii and non-overlapping sibling coordinates, and assert snapshot determinism with `layoutDigest` / `layout_digest` and `encodeLayout` / `decodeLayout` round-trips. Check `liveGraphCount` / `live_graph_count` in teardown to verify every `GraphHandle` was closed.
+
+</LangOnly>

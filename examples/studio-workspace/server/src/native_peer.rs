@@ -59,6 +59,7 @@ fn format_state_line(room: &RoomHandle) -> String {
         RoomStatus::Syncing => "syncing",
         RoomStatus::Connecting => "connecting",
         RoomStatus::Offline => "offline",
+        RoomStatus::Refused => "refused",
     };
     format!(
         "STATE status={status} online={online} edits={edits} title={title} notes={notes} cursors={cursors}"

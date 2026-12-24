@@ -31,7 +31,7 @@ pub fn card_columns(requested: Option<i64>) -> u8 {
 
 fn equal_tracks(cols: u8) -> Vec<GridTrack> {
     // `minmax(0, 1fr)` keeps long words or code from widening one track past its share.
-    vec![GridTrack::Repeat(
+    vec![GridTrack::repeat(
         u16::from(cols.max(1)),
         GridSingleTrack::MinMax(GridTrackUnit::Px(0.0), GridTrackUnit::Fr(1.0)),
     )]

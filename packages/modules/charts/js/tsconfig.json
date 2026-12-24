@@ -26,6 +26,8 @@
   "include": [
     "index.ts",
     "web.ts",
+    "element.ts",
+    "react.ts",
     "test/*.ts",
     "../../../core/host-ts/test/node.d.ts",
     "../web/ts/charts_hybrid.generated.ts"

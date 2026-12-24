@@ -1,4 +1,4 @@
-//! `display: contents` for the Taffy adapter. Taffy 0.16 has no `Display::Contents`, so a parent
+//! `display: contents` for the Taffy adapter. Taffy 0.17 has no `Display::Contents`, so a parent
 //! whose children include contents nodes exposes Taffy a flattened box-children list: every
 //! contents child is replaced, recursively and in document order, by its own children. Contents
 //! nodes are never laid out; the rounding pass passes their parent's origin straight through.

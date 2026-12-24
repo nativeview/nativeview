@@ -2,7 +2,7 @@
 //!
 //! Rasterizes Bar, StackedBar, Line, Area, Sparkline, Treemap, and Heatmap charts through
 //! `tiny-skia` into [`TuiPainter::paint_raster_keyed`], overlays terminal text labels for
-//! titles, legends, axes, and selections, and caches rendered surfaces in a bounded `SlabLru`
+//! legends, axes, axis titles, and selections, and caches rendered surfaces in a bounded `SlabLru`
 //! ([`ChartsTuiCache`]) so steady-state repaints perform zero heap allocations.
 //!
 //! ## Registration
@@ -52,8 +52,6 @@ pub const DEFAULT_CHARTS_TUI_CACHE_BYTES: usize = 8 * 1024 * 1024;
 pub struct ChartsTuiCacheKey {
     /// Deterministic `XXH64` hash of the flat `ChartSpec` word stream.
     pub spec_hash: u64,
-    /// Hash of the optional chart title string.
-    pub title_hash: u64,
     /// Resolved 14-slot chart palette.
     pub palette: ChartPalette,
     /// Optional active selection `(group_idx, item_idx)`.
@@ -295,8 +293,6 @@ impl TuiTableSystem for ChartsTuiSystem {
             }
         });
         let selected = chart_selection_of(row);
-        let title = row.title();
-        let title_hash = nativeview_abi::xxh64(title.as_bytes(), 0);
         let raw_rec = painter.recommended_raster_size(cols, rows);
         let is_unicode = matches!(painter.raster_protocol(), RasterProtocol::Unicode(_));
         let (rec_px_w, rec_px_h) = painter
@@ -310,7 +306,6 @@ impl TuiTableSystem for ChartsTuiSystem {
 
         let key = ChartsTuiCacheKey {
             spec_hash: spec_view.content_hash(),
-            title_hash,
             palette,
             selected,
             cols,
@@ -333,7 +328,6 @@ impl TuiTableSystem for ChartsTuiSystem {
                         spec: &spec,
                         palette: &palette,
                         selected,
-                        title,
                         cols,
                         rows,
                         rec_px_w,

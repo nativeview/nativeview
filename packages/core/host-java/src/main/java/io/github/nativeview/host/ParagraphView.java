@@ -137,6 +137,14 @@ public final class ParagraphView {
         return runsBuf.get(runAt(i, NvRuntimeAbi.TEXT_RUN_OFFSET_RUN_FLAGS)) & 0xFF;
     }
 
+    public int runTextDecoration(int i) {
+        return runsBuf.get(runAt(i, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION)) & 0xFF;
+    }
+
+    public int runTextDecorationStyle(int i) {
+        return runsBuf.get(runAt(i, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION_STYLE)) & 0xFF;
+    }
+
     public float runFontSize(int i) {
         return runsBuf.getFloat(runAt(i, NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_SIZE));
     }

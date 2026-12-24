@@ -3,7 +3,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::shape::BoxShape;
-use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
+use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskImage};
 
 use super::{replay_scene_into, snap_world_rect, translate_rect, ReplaySink};
 use crate::chunks::LocalPaintOp;
@@ -28,6 +28,36 @@ impl ReplaySink for DisplayListSink<'_> {
                 self.ops.pop();
             } else {
                 self.ops.push(PaintOp::Restore);
+            }
+        }
+    }
+
+    fn push_blend_mode(&mut self, mode: BlendMode) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushBlendMode(mode));
+    }
+
+    fn pop_blend_mode(&mut self) {
+        if let Some(marker) = self.depth_markers.pop() {
+            if self.ops.len() == marker + 1 {
+                self.ops.pop();
+            } else {
+                self.ops.push(PaintOp::PopBlendMode);
+            }
+        }
+    }
+
+    fn push_mask_layer(&mut self, rect: LayoutRect, mask: &MaskImage) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushMaskImage { rect, mask: mask.clone() });
+    }
+
+    fn pop_mask_layer(&mut self) {
+        if let Some(marker) = self.depth_markers.pop() {
+            if self.ops.len() == marker + 1 {
+                self.ops.pop();
+            } else {
+                self.ops.push(PaintOp::PopMaskImage);
             }
         }
     }
@@ -220,6 +250,7 @@ impl ReplaySink for DisplayListSink<'_> {
                 width: stroke_w,
                 color,
                 corner_curve,
+                border_style,
             } => {
                 let rect = translate_rect(local_rect, wx, wy);
                 if corner_curve == CornerCurve::Continuous && radius > 0.0 {
@@ -228,6 +259,7 @@ impl ReplaySink for DisplayListSink<'_> {
                         radius,
                         width: stroke_w,
                         color,
+                        border_style,
                     });
                 } else {
                     self.ops.push(PaintOp::StrokeRoundedRect {
@@ -235,6 +267,7 @@ impl ReplaySink for DisplayListSink<'_> {
                         radius,
                         width: stroke_w,
                         color,
+                        border_style,
                     });
                 }
             }
@@ -259,7 +292,14 @@ impl ReplaySink for DisplayListSink<'_> {
                     });
                 }
             }
-            LocalPaintOp::StrokeShape { local_rect, shape_idx, width: stroke_w, inset_px, color } => {
+            LocalPaintOp::StrokeShape {
+                local_rect,
+                shape_idx,
+                width: stroke_w,
+                inset_px,
+                color,
+                border_style,
+            } => {
                 if let Some(shape) = scene.arenas.shape(shape_idx) {
                     self.ops.push(PaintOp::StrokeShape {
                         rect: translate_rect(local_rect, wx, wy),
@@ -267,6 +307,49 @@ impl ReplaySink for DisplayListSink<'_> {
                         width: stroke_w,
                         inset_px,
                         color,
+                        border_style,
+                    });
+                }
+            }
+            LocalPaintOp::StrokeBoxBorders {
+                local_rect,
+                radius,
+                borders_idx,
+                shape_idx,
+                corner_curve,
+            } => {
+                if let Some(borders) = scene.arenas.box_borders(borders_idx) {
+                    let shape = (shape_idx != u32::MAX)
+                        .then(|| scene.arenas.shape(shape_idx).cloned())
+                        .flatten();
+                    self.ops.push(PaintOp::StrokeBoxBorders {
+                        rect: translate_rect(local_rect, wx, wy),
+                        radius,
+                        borders: *borders,
+                        shape,
+                        corner_curve,
+                    });
+                }
+            }
+            LocalPaintOp::DrawFocusRing {
+                local_rect,
+                radius,
+                borders_idx,
+                shape_idx,
+                corner_curve,
+            } => {
+                if let Some(borders) = scene.arenas.box_borders(borders_idx)
+                    && let Some(ring) = borders.ring
+                {
+                    let shape = (shape_idx != u32::MAX)
+                        .then(|| scene.arenas.shape(shape_idx).cloned())
+                        .flatten();
+                    self.ops.push(PaintOp::DrawFocusRing {
+                        rect: translate_rect(local_rect, wx, wy),
+                        radius,
+                        ring,
+                        shape,
+                        corner_curve,
                     });
                 }
             }

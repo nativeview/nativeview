@@ -5,7 +5,7 @@ use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use core::panic::Location;
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -39,7 +39,12 @@ pub(crate) trait MemoEvaluator: Any {
     /// drops previous `T` outside internal borrows, and returns `true` iff value changed
     /// (or was computed for the first time).
     fn eval_and_update(&self) -> bool;
-    fn as_any(&self) -> &dyn Any;
+    /// Borrows the cached `&T` as `*const ()` after verifying `TypeId::of::<T>() == expected_type`.
+    fn with_cached_erased(
+        &self,
+        expected_type: TypeId,
+        f: &mut dyn FnMut(*const ()),
+    ) -> Result<(), ReactiveError>;
 }
 
 struct TypedMemoEval<T: 'static> {
@@ -63,8 +68,21 @@ impl<T: 'static> MemoEvaluator for TypedMemoEval<T> {
         }
     }
 
-    fn as_any(&self) -> &dyn Any {
-        self
+    fn with_cached_erased(
+        &self,
+        expected_type: TypeId,
+        f: &mut dyn FnMut(*const ()),
+    ) -> Result<(), ReactiveError> {
+        if TypeId::of::<T>() != expected_type {
+            return Err(ReactiveError::TypeMismatch);
+        }
+        let guard = self
+            .cached
+            .try_borrow()
+            .map_err(|_| ReactiveError::BorrowConflict)?;
+        let val = guard.as_ref().ok_or(ReactiveError::Disposed)?;
+        f(core::ptr::from_ref(val).cast::<()>());
+        Ok(())
     }
 }
 
@@ -285,6 +303,119 @@ pub(crate) fn pull_memo(rt: &Rc<RuntimeInner>, mid: MemoId) -> Result<(), Reacti
     Ok(())
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn register_memo_slot(scope: ScopeId, eval: Rc<dyn MemoEvaluator>) -> (MemoId, RuntimeId) {
+    with_pinned_runtime(|rt| {
+        let mut core = rt.core.borrow_mut();
+        assert!(
+            core.scopes.is_alive(scope),
+            "cannot create Memo on disposed scope"
+        );
+        let id = if let Some(idx) = core.free_memos.pop_front() {
+            let m = &mut core.memos[idx as usize];
+            let generation = m.generation;
+            m.live = true;
+            m.owner_scope = scope;
+            m.state = MemoState::Dirty;
+            m.version = 0;
+            m.visit_epoch = 0;
+            m.subs.clear();
+            m.deps.clear();
+            m.evaluator = Some(eval);
+            MemoId::new(idx, generation)
+        } else {
+            let idx = u32::try_from(core.memos.len()).expect("Memo limit exceeded");
+            core.memos.push(MemoSlot {
+                generation: 1,
+                live: true,
+                owner_scope: scope,
+                state: MemoState::Dirty,
+                version: 0,
+                visit_epoch: 0,
+                subs: InlineSubSet::new(),
+                deps: Vec::new(),
+                evaluator: Some(eval),
+            });
+            MemoId::new(idx, 1)
+        };
+        core.scopes.records[scope.index as usize].owned_memos.push(id);
+        (id, rt.id)
+    })
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn memo_is_alive(runtime_id: RuntimeId, index: u32, generation: u32) -> bool {
+    try_with_owned_runtime(runtime_id, |rt| {
+        let core = rt.core.borrow();
+        core.memos
+            .get(index as usize)
+            .is_some_and(|m| m.live && m.generation == generation)
+    })
+    .unwrap_or(false)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn memo_state(runtime_id: RuntimeId, index: u32, generation: u32) -> Option<MemoState> {
+    try_with_owned_runtime(runtime_id, |rt| {
+        let core = rt.core.borrow();
+        core.memos
+            .get(index as usize)
+            .filter(|m| m.live && m.generation == generation)
+            .map(|m| m.state)
+    })
+    .ok()
+    .flatten()
+}
+
+/// Non-generic core implementation of `Memo<T>::try_with`: resolves the memo evaluator (fast path
+/// when already `Clean`, otherwise pulling upstream deps), tracks dependency on the active
+/// observer, verifies `expected_type`, and invokes `f` with the cached `*const T` (0 allocs).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn read_memo_erased(
+    runtime_id: RuntimeId,
+    mid: MemoId,
+    expected_type: TypeId,
+    caller: &'static Location<'static>,
+    f: &mut dyn FnMut(*const ()),
+) -> Result<(), ReactiveError> {
+    // Fast path: if already Clean, zero user code runs so avoid Rc::clone on RuntimeInner.
+    let fast_eval = try_with_owned_runtime(runtime_id, |rt| {
+        let eval = {
+            let core = rt.core.borrow();
+            let m = core
+                .memos
+                .get(mid.index as usize)
+                .filter(|m| m.live && m.generation == mid.generation)
+                .ok_or(ReactiveError::Disposed)?;
+            if m.state != MemoState::Clean {
+                return Ok(None);
+            }
+            let eval = m.evaluator.as_ref().ok_or(ReactiveError::Disposed)?;
+            Rc::clone(eval)
+        };
+        rt.maybe_track_read(DepId::Memo(mid), caller);
+        Ok(Some(eval))
+    })??;
+
+    let eval_rc = match fast_eval {
+        Some(eval) => eval,
+        None => try_with_pinned_owned_runtime(runtime_id, |rt| {
+            pull_memo(rt, mid)?;
+            rt.maybe_track_read(DepId::Memo(mid), caller);
+            let core = rt.core.borrow();
+            let m = core
+                .memos
+                .get(mid.index as usize)
+                .filter(|m| m.live && m.generation == mid.generation)
+                .ok_or(ReactiveError::Disposed)?;
+            let eval = m.evaluator.as_ref().ok_or(ReactiveError::Disposed)?;
+            Ok(Rc::clone(eval))
+        })??,
+    };
+
+    eval_rc.with_cached_erased(expected_type, f)
+}
+
 /// Owner-qualified `Copy` glitch-free Push-Pull derived computation handle.
 #[repr(C)]
 pub struct Memo<T: 'static> {
@@ -360,130 +491,54 @@ impl<T: 'static> Memo<T> {
     where
         T: PartialEq,
     {
-        with_pinned_runtime(|rt| {
-            let mut core = rt.core.borrow_mut();
-            assert!(
-                core.scopes.is_alive(scope),
-                "cannot create Memo on disposed scope"
-            );
-            let eval: Rc<dyn MemoEvaluator> = Rc::new(TypedMemoEval {
-                compute: Box::new(compute),
-                eq_fn: PartialEq::eq,
-                cached: RefCell::new(None),
-            });
-            let id = if let Some(idx) = core.free_memos.pop_front() {
-                let m = &mut core.memos[idx as usize];
-                let generation = m.generation;
-                m.live = true;
-                m.owner_scope = scope;
-                m.state = MemoState::Dirty;
-                m.version = 0;
-                m.visit_epoch = 0;
-                m.subs.clear();
-                m.deps.clear();
-                m.evaluator = Some(eval);
-                MemoId::new(idx, generation)
-            } else {
-                let idx = u32::try_from(core.memos.len()).expect("Memo limit exceeded");
-                core.memos.push(MemoSlot {
-                    generation: 1,
-                    live: true,
-                    owner_scope: scope,
-                    state: MemoState::Dirty,
-                    version: 0,
-                    visit_epoch: 0,
-                    subs: InlineSubSet::new(),
-                    deps: Vec::new(),
-                    evaluator: Some(eval),
-                });
-                MemoId::new(idx, 1)
-            };
-            core.scopes.records[scope.index as usize].owned_memos.push(id);
-            Self::from_raw(id, rt.id)
-        })
+        let eval: Rc<dyn MemoEvaluator> = Rc::new(TypedMemoEval {
+            compute: Box::new(compute),
+            eq_fn: PartialEq::eq,
+            cached: RefCell::new(None),
+        });
+        let (id, runtime_id) = register_memo_slot(scope, eval);
+        Self::from_raw(id, runtime_id)
     }
 
     /// Returns `true` if this memo's owning scope is still alive on its owning runtime.
-    #[inline]
+    #[inline(always)]
     pub fn is_alive(self) -> bool {
-        try_with_owned_runtime(self.runtime_id, |rt| {
-            let core = rt.core.borrow();
-            core.memos
-                .get(self.index as usize)
-                .is_some_and(|m| m.live && m.generation == self.generation)
-        })
-        .unwrap_or(false)
+        memo_is_alive(self.runtime_id, self.index, self.generation)
     }
 
     /// Returns this memo's current Push-Pull [`MemoState`] (useful for diagnostics/tests).
-    #[inline]
+    #[inline(always)]
     pub fn state(self) -> Option<MemoState> {
-        try_with_owned_runtime(self.runtime_id, |rt| {
-            let core = rt.core.borrow();
-            core.memos
-                .get(self.index as usize)
-                .filter(|m| m.live && m.generation == self.generation)
-                .map(|m| m.state)
-        })
-        .ok()
-        .flatten()
+        memo_state(self.runtime_id, self.index, self.generation)
     }
 
     /// Pulls the memo up to date (if needed), tracks dependency on the active observer, and
     /// borrows the cached `&T` inside `f` (0 clones!).
     #[track_caller]
+    #[inline(always)]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
-        let caller = Location::caller();
-        let mid = self.memo_id();
-        // Fast path: if already Clean, zero user code runs so avoid Rc::clone on RuntimeInner.
-        let fast_eval = try_with_owned_runtime(self.runtime_id, |rt| {
-            let eval = {
-                let core = rt.core.borrow();
-                let m = core
-                    .memos
-                    .get(mid.index as usize)
-                    .filter(|m| m.live && m.generation == mid.generation)
-                    .ok_or(ReactiveError::Disposed)?;
-                if m.state != MemoState::Clean {
-                    return Ok(None);
+        let mut f = Some(f);
+        let mut out: Option<R> = None;
+        read_memo_erased(
+            self.runtime_id,
+            self.memo_id(),
+            TypeId::of::<T>(),
+            Location::caller(),
+            &mut |ptr| {
+                if let Some(func) = f.take() {
+                    // SAFETY: `read_memo_erased` verified `TypeId::of::<T>()`.
+                    out = Some(func(unsafe { &*ptr.cast::<T>() }));
                 }
-                let eval = m.evaluator.as_ref().ok_or(ReactiveError::Disposed)?;
-                Rc::clone(eval)
-            };
-            rt.maybe_track_read(DepId::Memo(mid), caller);
-            Ok(Some(eval))
-        })??;
+            },
+        )?;
+        out.ok_or(ReactiveError::Disposed)
+    }
 
-        let eval_rc = match fast_eval {
-            Some(eval) => eval,
-            None => try_with_pinned_owned_runtime(self.runtime_id, |rt| {
-                pull_memo(rt, mid)?;
-                rt.maybe_track_read(DepId::Memo(mid), caller);
-                let core = rt.core.borrow();
-                let m = core
-                    .memos
-                    .get(mid.index as usize)
-                    .filter(|m| m.live && m.generation == mid.generation)
-                    .ok_or(ReactiveError::Disposed)?;
-                let eval = m.evaluator.as_ref().ok_or(ReactiveError::Disposed)?;
-                Ok(Rc::clone(eval))
-            })??,
-        };
-
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "MemoSlot stores type-erased Rc<dyn MemoEvaluator> for untyped dependency graph traversal; Memo<T> recovers TypedMemoEval<T> here"
-        )]
-        let typed = eval_rc
-            .as_any()
-            .downcast_ref::<TypedMemoEval<T>>()
-            .ok_or(ReactiveError::TypeMismatch)?;
-        let guard = typed
-            .cached
-            .try_borrow()
-            .map_err(|_| ReactiveError::BorrowConflict)?;
-        let val = guard.as_ref().ok_or(ReactiveError::Disposed)?;
-        Ok(f(val))
+    /// Returns a type-erased read handle for zero-monomorphization prop dispatch.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub const fn erased(self) -> crate::signal::ErasedReadHandle {
+        crate::signal::ErasedReadHandle::from_memo(self.runtime_id, self.index, self.generation)
     }
 
     /// Pulls the memo up to date, tracks it on the active observer, and borrows `&T` inside `f`.

@@ -1,0 +1,95 @@
+---
+title: "Router"
+description: "Type-safe stack, tab, modal, and deep-link router with parameterized routes, cycle-checked navigation guards, browser history sync, and binary NavPacket bridging."
+order: 0
+---
+
+# Router (`nativeview-router`)
+
+`nativeview-router` provides typed route matching, cursor history stacks, multi-tab back-stacks, isolated modal stacks, cycle-checked navigation guards, deep-link extraction, browser History API synchronization, and binary `NavPacket` bridging across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+Use it to manage navigation state, URL parsing, deep links, and guarded transitions in desktop, mobile, and web applications.
+
+<LangOnly lang="rust">
+
+In Rust apps, drive navigation headlessly via `RouterState` and `TabRouterState`, or declaratively inside `view!` components.
+
+</LangOnly>
+
+## Quickstart
+
+Define parameterized routes, push a route onto the history stack, and navigate back:
+
+<LangTabs>
+
+```rust
+use nativeview_router::{NavigationError, Routable, RouterState, define_routes};
+
+define_routes! {
+    pub enum AppRoute {
+        #[route("/", title = "Home")]
+        Home,
+        #[route("/issues/:id", title = "Issue")]
+        Issue {
+            id: u64,
+            #[query]
+            tab: Option<String>,
+        },
+        #[route("/docs/*slug", title = "Docs")]
+        Docs { slug: String },
+    }
+}
+
+fn main() -> Result<(), NavigationError> {
+    let parsed = AppRoute::parse_uri("/issues/42?tab=comments").expect("valid route");
+    assert_eq!(parsed, AppRoute::Issue { id: 42, tab: Some("comments".into()) });
+    assert_eq!(parsed.to_path(), "/issues/42?tab=comments");
+
+    let mut router = RouterState::new(AppRoute::Home);
+    router.push(parsed)?;
+    assert!(router.can_go_back());
+    router.pop()?;
+    assert_eq!(router.current_route(), &AppRoute::Home);
+    Ok(())
+}
+```
+
+```swift file=../examples/swift/Sources/RouterSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Capabilities
+
+- **Typed routes & URI parsing (`define_routes!`, `Routable`, `normalize_path`)**: defines route enums with `:param` segments, `*wildcard` tails, `#[query]` parameters, and `#[fragment]` values without procedural macros.
+- **History, tab & modal stacks (`RouterState`, `TabRouterState`, `TabSpec`)**: maintains forward/back history cursors, independent per-tab back-stacks, and isolated modal overlays.
+- **Navigation guards (`NavigationGuard`, `GuardChain`)**: evaluates synchronous block and redirect rules with redirect-cycle detection and hop limits.
+- **Deep links & host draining (`DeepLinkConfig`, `NotificationDeepLinkMatch`)**: matches custom URL schemes, HTTPS universal links, web paths, and pending notification taps into typed routes.
+- **Reactive UI components & hooks (`RouterProvider`, `Tabs`, `Outlet`, `ModalHost`, `Link`, `Navigator`)**: integrates routing into `view!` trees alongside `use_router`, `use_route`, `use_params`, `use_query`, and `use_active_modal`.
+- **Browser history & cross-surface sync (`WebHistoryAdapter`, `BrowserHistoryBackend`, `MemoryHistoryBackend`, `NavPacket`, `RouterChannelBridge`)**: synchronizes with the browser History API on `wasm32` and encodes compact binary navigation packets across surfaces.
+
+## Languages
+
+`nativeview-router` is callable from Rust, Swift, Kotlin, Dart, C++, and TypeScript via the generated `RouterClient`. See [Getting Started](/modules/router/getting-started) for installation instructions, declarative guard rules, retained route events, and per-language examples.
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/router/getting-started"
+    description="Install NativeView Router in Rust, Swift, Kotlin, Dart, C++, or TypeScript, configure route patterns and guards, and handle deep links and route events."
+  />
+</Cards>

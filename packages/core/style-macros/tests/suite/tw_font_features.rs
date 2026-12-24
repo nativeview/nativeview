@@ -47,8 +47,7 @@ fn vertical_align_utilities_and_patches() {
     assert_eq!(s.text_ext_value().unwrap().vertical_align, Some(VerticalAlign::Super));
     assert_eq!(resolve(tw!("align-sub")).text_ext_value().unwrap().vertical_align, Some(VerticalAlign::Sub));
     let s = resolve(tw!("hover:align-super hover:tabular-nums md:align-sub"));
-    assert_eq!(s.state_rules().len(), 1);
-    assert_eq!(s.responsive_rules().len(), 1);
+    assert_eq!(s.style_rules().len(), 2);
 }
 
 #[test]

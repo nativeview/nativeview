@@ -14,6 +14,16 @@ import 'scene_tree.dart' show NvSceneResources;
 int nvResourceVersion(int resourceId, NvSceneResources? resources) =>
     resourceId != 0 && resources != null ? resources.versions.versionOf(resourceId) : 0;
 
+/// Decodes an `nv.res.text` resource [resourceId] via [tryDecodeTextRes], returning `null` when
+/// unset, unavailable, empty, or malformed.
+String? nvResolveTextRes(int resourceId, NvSceneResources? resources) {
+  if (resourceId == 0 || resources == null) return null;
+  final bytes = resources.payload(resourceId, expectedKind: nvTextResKind);
+  if (bytes == null) return null;
+  final decoded = tryDecodeTextRes(bytes);
+  return decoded == null || decoded.isEmpty ? null : decoded;
+}
+
 /// `(tag, value)` settings of the `nv.res.font_variations` (or, with [features],
 /// `nv.res.font_features`) resource [resourceId]; empty when unset, unavailable or malformed.
 List<(int, double)> nvDecodeFontSettings(int resourceId, NvSceneResources? resources, {bool features = false}) {
@@ -97,6 +107,7 @@ final class NvTextStyle {
     this.lineHeight,
     this.maxLines,
     this.decoration = 0,
+    this.decorationStyle = NvTextDecorationStyle.solid,
     this.textTransform = NvTextTransform.none,
     this.fontVariations = 0,
     this.fontFeatures = 0,
@@ -121,6 +132,9 @@ final class NvTextStyle {
   /// `NvTextDecoration` bits.
   final int decoration;
 
+  /// `NvTextDecorationStyle` word value (`solid`, `double`, `dotted`, `dashed`, `wavy`).
+  final int decorationStyle;
+
   /// `NvTextTransform` word value.
   final int textTransform;
 
@@ -137,7 +151,7 @@ final class NvTextStyle {
   bool get isSelectable => userSelect == NvUserSelect.text || userSelect == NvUserSelect.all;
 
   /// This style overridden by node [index]'s `Typography` row in [table] (if any).
-  NvTextStyle resolve(SceneReader s, TableReader? table, int index) {
+  NvTextStyle resolve(SceneReader s, TableReader? table, int index, {NvSceneResources? resources}) {
     final row = s.rowOf(table, index);
     if (row < 0) {
       return this;
@@ -150,7 +164,9 @@ final class NvTextStyle {
     bool has(FieldSpec f) => f.isExplicitIn(mask);
     final rawSize = has(TypographyTable.fontSize) ? t.f32(row, TypographyTable.fontSize) : fontSize;
     final size = rawSize.isFinite && rawSize > 0 ? rawSize : fontSize;
-    final family = has(TypographyTable.fontFamily) ? s.str(t, row, TypographyTable.fontFamily) : fontFamily;
+    final family = has(TypographyTable.fontFamily)
+        ? nvResolveTextRes(t.resource(row, TypographyTable.fontFamily), resources)
+        : fontFamily;
     return NvTextStyle(
       color: has(TypographyTable.color) ? t.color(row, TypographyTable.color).packed : color,
       fontSize: size,
@@ -169,6 +185,9 @@ final class NvTextStyle {
           : lineHeight,
       maxLines: has(TypographyTable.maxLines) ? t.optU32(row, TypographyTable.maxLines) : maxLines,
       decoration: has(TypographyTable.textDecoration) ? t.u32(row, TypographyTable.textDecoration) : decoration,
+      decorationStyle: has(TypographyTable.textDecorationStyle)
+          ? t.enumValue(row, TypographyTable.textDecorationStyle)
+          : decorationStyle,
       textTransform: has(TypographyTable.textTransform) ? t.enumValue(row, TypographyTable.textTransform) : textTransform,
       fontVariations: has(TypographyTable.fontVariations) ? t.resource(row, TypographyTable.fontVariations) : fontVariations,
       fontFeatures: has(TypographyTable.fontFeatures) ? t.resource(row, TypographyTable.fontFeatures) : fontFeatures,
@@ -207,7 +226,6 @@ final class NvTextStyle {
   /// Resolves an explicit line height: `auto` (or valid `0`) resets to normal (`null`), whereas
   /// invalid (NaN / infinite / negative) values inherit [fallback].
   static double? _lineHeight(LengthValue lh, double fontSize, double? fallback) => switch (lh.unit) {
-        LengthUnit.auto || LengthUnit.cqw || LengthUnit.cqh || LengthUnit.cqi || LengthUnit.cqb => null,
         LengthUnit.points => !lh.value.isFinite || lh.value < 0
             ? fallback
             : lh.value > 0
@@ -218,6 +236,7 @@ final class NvTextStyle {
             : lh.value > 0
                 ? fontSize * lh.value / 100
                 : null,
+        _ => null,
       };
 
   /// Cache version of this style's font settings resources in [resources].
@@ -249,6 +268,7 @@ final class NvTextStyle {
         if (decoration & NvTextDecoration.overline != 0) TextDecoration.overline,
         if (decoration & NvTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
       ]),
+      decorationStyle: decoration != 0 ? nvTextDecorationStyle(decorationStyle) : null,
     );
   }
 
@@ -265,18 +285,28 @@ final class NvTextStyle {
       other.lineHeight == lineHeight &&
       other.maxLines == maxLines &&
       other.decoration == decoration &&
+      other.decorationStyle == decorationStyle &&
       other.fontVariations == fontVariations &&
       other.fontFeatures == fontFeatures;
 
   @override
   int get hashCode => Object.hash(color, fontSize, fontWeight, italic, textAlign, fontFamily, letterSpacing,
-      lineHeight, maxLines, decoration, fontVariations, fontFeatures);
+      lineHeight, maxLines, decoration, decorationStyle, fontVariations, fontFeatures);
 
   static String _tag(int w) =>
       String.fromCharCodes(<int>[(w >>> 24) & 0xFF, (w >>> 16) & 0xFF, (w >>> 8) & 0xFF, w & 0xFF]);
 
   TextAlign get flutterAlign => nvTextAlign(textAlign);
 }
+
+/// Maps `NvTextDecorationStyle` wire values to Flutter's native [TextDecorationStyle].
+TextDecorationStyle nvTextDecorationStyle(int v) => switch (v) {
+      NvTextDecorationStyle.double => TextDecorationStyle.double,
+      NvTextDecorationStyle.dotted => TextDecorationStyle.dotted,
+      NvTextDecorationStyle.dashed => TextDecorationStyle.dashed,
+      NvTextDecorationStyle.wavy => TextDecorationStyle.wavy,
+      _ => TextDecorationStyle.solid,
+    };
 
 /// Maps an `NvTextAlign` wire word to Flutter [TextAlign].
 TextAlign nvTextAlign(int textAlign) => switch (textAlign) {

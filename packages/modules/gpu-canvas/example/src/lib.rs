@@ -1,6 +1,7 @@
 //! Standalone interactive `nativeview-gpu-canvas` showcase across Skia desktop/headless
 //! (`GpuCanvasRenderer` + `GpuSurfaceSkiaSystem`) and Web/WASM (`CanvasWebSystem`).
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 pub mod app;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop;

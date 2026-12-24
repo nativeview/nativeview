@@ -36,7 +36,7 @@ use nativeview_view::{
 use super::toast::{use_toast, ToastItem, ToastSurface, ToastVariant};
 use crate::components::layout::safe_area::{use_display_cutout, use_window_safe_area_insets};
 use crate::components::pan::{PanEvent, PanNodeExt, PanPhase};
-use crate::theme::{use_theme, Layer};
+use crate::theme::{use_theme, Layer, Theme};
 
 /// Resolves target `(width, height)` for an Island Toast item before cutout anchoring.
 #[inline]
@@ -64,10 +64,10 @@ fn target_toast_size(item: &ToastItem) -> (f32, f32) {
 #[inline]
 fn severity_dot_color(variant: ToastVariant, theme: crate::theme::Theme) -> ColorRgba {
     match variant {
-        ToastVariant::Info => theme.status.info.solid,
-        ToastVariant::Success => theme.status.success.solid,
-        ToastVariant::Warning => theme.status.warning.solid,
-        ToastVariant::Danger => theme.status.danger.solid,
+        ToastVariant::Info => theme.status.info.text,
+        ToastVariant::Success => theme.status.success.text,
+        ToastVariant::Warning => theme.status.warning.text,
+        ToastVariant::Danger => theme.status.danger.text,
     }
 }
 
@@ -254,13 +254,12 @@ pub fn IslandToastViewport(
             let is_obsidian =
                 !glass && matches!(frame.anchor, IslandToastAnchor::DynamicIsland | IslandToastAnchor::TopNotch);
             let (bg, border) = if glass {
-                let ov = theme.surface.overlay;
                 (
-                    ColorRgba::rgba(ov.r, ov.g, ov.b, 222),
-                    ColorRgba::rgba(255, 255, 255, 86),
+                    theme.surface.overlay.with_alpha(222),
+                    theme.border.strong.with_alpha(86),
                 )
             } else if is_obsidian {
-                (ColorRgba::rgba(8, 8, 12, 255), ColorRgba::rgba(255, 255, 255, 34))
+                (Theme::DARK.surface.canvas, Theme::DARK.border.subtle)
             } else {
                 (theme.surface.overlay, theme.border.default)
             };
@@ -270,7 +269,7 @@ pub fn IslandToastViewport(
                 .inset_left_px(frame.x)
                 .inset_top_px(frame.y)
                 .width_px(frame.width)
-                .height_px(frame.height)
+                .min_height_px(frame.height)
                 .border_radius(frame.corner_radius)
                 .bg(bg)
                 .border(1.0, border)
@@ -341,7 +340,7 @@ pub fn IslandToastViewport(
             let is_obsidian = !effective_glass()
                 && matches!(frame.anchor, IslandToastAnchor::DynamicIsland | IslandToastAnchor::TopNotch);
             if is_obsidian {
-                ColorRgba::rgba(250, 250, 252, 255)
+                Theme::DARK.text.primary
             } else {
                 use_theme().text.primary
             }
@@ -351,7 +350,7 @@ pub fn IslandToastViewport(
             let is_obsidian = !effective_glass()
                 && matches!(frame.anchor, IslandToastAnchor::DynamicIsland | IslandToastAnchor::TopNotch);
             if is_obsidian {
-                ColorRgba::rgba(196, 198, 210, 235)
+                Theme::DARK.text.secondary
             } else {
                 use_theme().text.secondary
             }
@@ -365,7 +364,7 @@ pub fn IslandToastViewport(
                     .unwrap_or(ToastVariant::Info);
                 TypedStyle::new()
                     .width_px(9.0)
-                    .height_px(9.0)
+                    .min_height_px(9.0)
                     .border_radius(4.5)
                     .flex_shrink(0.0)
                     .bg(severity_dot_color(variant, use_theme()))
@@ -412,14 +411,16 @@ pub fn IslandToastViewport(
             move || {
                 Node::new()
                     .data_slot("island-toast-queue-badge")
-                    .style(TypedStyle::new()
-                        .padding_left(6.0)
-                        .padding_right(6.0)
-                        .padding_top(2.0)
-                        .padding_bottom(2.0)
-                        .border_radius(999.0)
-                        .flex_shrink(0.0)
-                        .bg(ColorRgba::rgba(255, 255, 255, 28)))
+                    .style(move || {
+                        TypedStyle::new()
+                            .padding_left(6.0)
+                            .padding_right(6.0)
+                            .padding_top(2.0)
+                            .padding_bottom(2.0)
+                            .border_radius(999.0)
+                            .flex_shrink(0.0)
+                            .bg(use_theme().state.active)
+                    })
                     .child(
                         Text(move || format!("+{}", queue_extra.get()))
                             .style(move || TypedStyle::new().font_size(10.5).font_weight(600).text_color(text_fg())),
@@ -482,15 +483,19 @@ pub fn IslandToastViewport(
         let dismiss_btn = Node::new()
             .test_id(dismiss_tid)
             .data_slot("island-toast-dismiss")
-            .style(TypedStyle::new()
-                .width_px(22.0)
-                .height_px(22.0)
-                .border_radius(11.0)
-                .flex_shrink(0.0)
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::Center)
-                .cursor(CursorKind::Pointer)
-                .bg(ColorRgba::rgba(140, 144, 160, 42)))
+            .style(move || {
+                let theme = use_theme();
+                let dim = theme.scaled_control_px(22.0);
+                TypedStyle::new()
+                    .min_width_px(dim)
+                    .min_height_px(dim)
+                    .border_radius(theme.radius.full)
+                    .flex_shrink(0.0)
+                    .align_items(FlexAlign::Center)
+                    .justify_content(FlexJustify::Center)
+                    .cursor(CursorKind::Pointer)
+                    .bg(theme.state.hover)
+            })
             .on_press(move |cx| {
                 cx.stop_propagation();
                 if let Some(id) = display_item.with_untracked(|d| d.as_ref().map(|it| it.id)) {

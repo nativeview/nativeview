@@ -6,11 +6,13 @@ order: 0
 
 # Clipboard (`nativeview-clipboard`)
 
-`nativeview-clipboard` reads, writes, probes, and clears the operating system clipboard through a single Rust API (`ClipboardBackend` and `ClipboardAsyncBackend`) across desktop, mobile, and browser targets. Every write is validated once in Rust by `ClipboardRules` before reaching any OS backend.
+`nativeview-clipboard` reads, writes, probes, and clears the operating system clipboard across desktop, mobile, and browser targets from Rust, Swift, Kotlin, Dart, C++, and TypeScript. Every write is validated consistently against shared clipboard rules before reaching any OS backend.
 
 ## Quickstart
 
-Paste this into `fn main()` to write and read plain text and rich HTML using the in-memory backend (zero OS setup required):
+Write and read plain text and rich HTML payloads, and probe available clipboard formats:
+
+<LangTabs>
 
 ```rust
 use nativeview_clipboard::{
@@ -36,7 +38,28 @@ fn main() {
 }
 ```
 
-In a running app, call the same `ClipboardBackend` and `ClipboardAsyncBackend` methods on the `DirectClipboardClient` resolved from the host environment.
+```swift file=../examples/swift/Sources/ClipboardSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+In a running Rust app, call the same `ClipboardBackend` and `ClipboardAsyncBackend` methods on the `DirectClipboardClient` resolved from the host environment.
+
+</LangOnly>
 
 ## What You Can Do
 

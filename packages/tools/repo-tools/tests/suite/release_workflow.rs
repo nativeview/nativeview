@@ -193,7 +193,6 @@ fn stage1_preflight_checks_present() {
         "nativeview-abi-macros",
         "nativeview-hash",
         "nativeview-i18n",
-        "nativeview-module-build",
         "nativeview-physics",
         "nativeview-timer",
     ] {

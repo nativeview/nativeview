@@ -10,6 +10,7 @@ if(NOT TARGET nv_backend_qt)
     Host.cpp
     Trackpad.cpp
     Paint.cpp
+    BlendMask.cpp
     Semantics.cpp
     Shadow.cpp
     Text.cpp

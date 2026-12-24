@@ -1,13 +1,17 @@
-//! Single-source cross-host Lottie policy & flat binary format constants (`LOTTIE_POLICY`).
+//! Single-source cross-host Lottie policy & flat binary format constants.
 //!
-//! `nv codegen abi` renders these integer constants into every host leaf (`C`, `Swift`, `Java`,
-//! `Dart`) so all platforms decode and evaluate `nv.res.lottie` assets identically
-//! (`[INV:host-policy-single-source]`).
+//! `nv codegen abi` renders each policy family only for the host languages that consume it so
+//! every consumer reads every generated symbol (`[INV:host-policy-single-source]`).
 
 use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 
+/// Maximum bytes accepted when parsing a Lottie JSON document (`4 MiB`; Rust parser only).
+pub const LOTTIE_MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
+/// Default fallback frame rate when omitted in JSON (`60` fps; Rust parser only).
+pub const LOTTIE_DEFAULT_FPS: u32 = 60;
+
 nativeview_abi::nv_policy! {
-    /// Cross-host flags, binary layout constants, and evaluator bounds for `nv.lottie`.
+    /// Cross-host flags for `nv.lottie` rows (all 4 host languages).
     pub policy LOTTIE_POLICY = "lottie" in PolicyHome::Module("lottie"), consumers [
         PolicyConsumer {
             lang: PolicyLang::C,
@@ -25,9 +29,36 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Dart,
             path: "packages/modules/lottie/dart/lib/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::TypeScript,
+            path: "packages/modules/lottie/js/",
+        },
     ];
     /// Flag bit on `Lottie::lottie_flags` forcing static `reduced_motion_frame` poster rendering.
     pub const LOTTIE_FLAG_REDUCED_MOTION: u32 = 1 << 0;
+}
+
+nativeview_abi::nv_policy! {
+    /// Flat `nv.res.lottie` binary format layout and evaluator bounds shared across C++, Android
+    /// Java, Dart, and TypeScript (Apple evaluates through C++ `NativeViewLottieAppleCore`).
+    pub policy LOTTIE_FORMAT_POLICY = "lottie-format" in PolicyHome::Module("lottie"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/lottie/cxx/include/nv/lottie/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Java,
+            path: "packages/modules/lottie/android/src/main/java/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/lottie/dart/lib/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::TypeScript,
+            path: "packages/modules/lottie/js/",
+        },
+    ];
     /// Magic word (`"NVLT"` in big-endian ASCII) at header word 0 of `nv.res.lottie`.
     pub const LOTTIE_ASSET_MAGIC: u32 = 0x4E56_4C54;
     /// Current binary format version at header word 1 of `nv.res.lottie`.
@@ -86,11 +117,4 @@ nativeview_abi::nv_policy! {
     pub const LOTTIE_MAX_SHAPES: usize = 8192;
     /// Maximum per-frame playback delta in milliseconds (clamped for stability after stalls).
     pub const LOTTIE_MAX_DT_MS: u32 = 100;
-    /// Maximum bytes accepted when parsing a Lottie JSON document (`4 MiB`).
-    pub const LOTTIE_MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
-    /// Default fallback frame rate when omitted in JSON (`60` fps).
-    pub const LOTTIE_DEFAULT_FPS: u32 = 60;
 }
-
-#[allow(dead_code)]
-const _: Option<(PolicyConsumer, PolicyLang)> = None;

@@ -62,6 +62,10 @@ pub fn lerp_style_props(from: &VisualSnapshot, to: &VisualSnapshot, t: f32) -> V
         border_width: lerp_f32(from.border_width, to.border_width, t).max(0.0),
         border_radius: lerp_f32(from.border_radius, to.border_radius, t).max(0.0),
         corner_curve: if t >= 0.5 { to.corner_curve } else { from.corner_curve },
+        corner_shape: if t >= 0.5 { to.corner_shape } else { from.corner_shape },
+        border_style: if t >= 0.5 { to.border_style } else { from.border_style },
+        outline_style: if t >= 0.5 { to.outline_style } else { from.outline_style },
+        corners_logical: if t >= 0.5 { to.corners_logical } else { from.corners_logical },
         color_scheme: if t >= 0.5 { to.color_scheme } else { from.color_scheme },
         outline_color: lerp_color_rgba(from.outline_color, to.outline_color, t),
         outline_width: lerp_f32(from.outline_width, to.outline_width, t).max(0.0),
@@ -69,6 +73,7 @@ pub fn lerp_style_props(from: &VisualSnapshot, to: &VisualSnapshot, t: f32) -> V
         opacity: lerp_f32(from.opacity, to.opacity, t).clamp(0.0, 1.0),
         font_size: lerp_f32(from.font_size, to.font_size, t).max(1.0),
         z_index: if t >= 0.5 { to.z_index } else { from.z_index },
+        mix_blend_mode: if t >= 0.5 { to.mix_blend_mode } else { from.mix_blend_mode },
     }
 }
 
@@ -147,5 +152,7 @@ pub fn lerp_transform_2d(from: &Transform2D, to: &Transform2D, t: f32) -> Transf
             .clamp(0.0, 1.0),
         transform_style: to.transform_style,
         backface_visibility: to.backface_visibility,
+        skew_x: lerp_f32(from.skew_x, to.skew_x, t),
+        skew_y: lerp_f32(from.skew_y, to.skew_y, t),
     }
 }

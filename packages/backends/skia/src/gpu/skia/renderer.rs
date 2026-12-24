@@ -16,14 +16,16 @@ pub use crate::gpu::renderer_cache::RendererCacheStats;
 use crate::gpu::paragraph_blob::paint_paragraph_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::sanitize_scale_factor;
+use super::borders::{
+    draw_border_rrect_styled, draw_border_shape_styled, draw_box_borders, draw_focus_ring,
+};
 use super::graphics::draw_rounded_rect_gradient_curved;
 use super::primitives::{
-    draw_border_rrect, draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached,
-    draw_text_cached, FramePaints, ShadowDrawParams, TextDrawParams,
+    draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached, draw_text_cached, FramePaints,
+    ShadowDrawParams, TextDrawParams,
 };
 use super::shapes::{
-    draw_border_rrect_curved, draw_border_shape, draw_fill_rrect_curved, draw_fill_shape,
-    draw_fill_shape_gradient, draw_shadow_shape,
+    draw_fill_rrect_curved, draw_fill_shape, draw_fill_shape_gradient, draw_shadow_shape,
 };
 use crate::retained::replay::scope_stack::{DeferredScope, ScopeStack};
 use crate::text::{CosmicTextEngine, TextAlign};
@@ -253,62 +255,19 @@ impl SkiaCanvasRenderer {
             caches.forget_removed_nodes(registry.removed_nodes());
         }
         caches.external_textures.begin_frame();
+        caches.mask_scratch.reset();
 
         let mut paints = FramePaints::new();
         let mut scopes = ScopeStack::new();
 
         for op in &display_list.ops {
-            match op {
-                PaintOp::SaveOpacity(alpha) => {
-                    let safe_alpha = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
-                    scopes.push(DeferredScope::Opacity(safe_alpha));
-                    continue;
-                }
-                PaintOp::PushClip { rect, radius } => {
-                    scopes.push(DeferredScope::Clip(*rect, *radius, nativeview_tables::tables::CornerCurve::Circular));
-                    continue;
-                }
-                PaintOp::PushContinuousClip { rect, radius } => {
-                    scopes.push(DeferredScope::Clip(*rect, *radius, nativeview_tables::tables::CornerCurve::Continuous));
-                    continue;
-                }
-                PaintOp::PushClipPath { rect, shape } => {
-                    scopes.push_shape_clip(*rect, shape, 0.0);
-                    continue;
-                }
-                PaintOp::PushBorderShapeClip { rect, shape, border_width } => {
-                    scopes.push_shape_clip(*rect, shape, *border_width);
-                    continue;
-                }
-                PaintOp::PushFadingEdge { rect, edges } => {
-                    scopes.push(DeferredScope::FadingEdge(*rect, *edges));
-                    continue;
-                }
-                PaintOp::PushTransform { matrix } => {
-                    scopes.push(DeferredScope::Transform(*matrix));
-                    continue;
-                }
-                PaintOp::PushTransform3D { matrix } => {
-                    scopes.push(DeferredScope::Transform3D(*matrix));
-                    continue;
-                }
-                PaintOp::Restore
-                | PaintOp::PopClip
-                | PaintOp::PopClipPath
-                | PaintOp::PopBorderShapeClip
-                | PaintOp::PopFadingEdge
-                | PaintOp::PopTransform => {
-                    scopes.pop(canvas, &mut paints.gradient);
-                    continue;
-                }
-                PaintOp::PluginBeforeBackground { .. }
-                | PaintOp::PluginBeforeBorders { .. }
-                | PaintOp::Plugin { .. }
-                    if plugins.is_none() =>
-                {
-                    continue;
-                }
-                _ => {}
+            if let Some(handled) = try_handle_scope_op(op, canvas, &mut scopes, &mut paints.gradient, &mut caches) {
+                if handled { continue; }
+            }
+            if matches!(op, PaintOp::PluginBeforeBackground { .. } | PaintOp::PluginBeforeBorders { .. } | PaintOp::Plugin { .. })
+                && plugins.is_none()
+            {
+                continue;
             }
 
             let before_bg_state = if matches!(op, PaintOp::PluginBeforeBackground { .. }) {
@@ -324,6 +283,8 @@ impl SkiaCanvasRenderer {
                 | PaintOp::PushClipPath { .. } | PaintOp::PopClipPath
                 | PaintOp::PushBorderShapeClip { .. } | PaintOp::PopBorderShapeClip
                 | PaintOp::PushFadingEdge { .. } | PaintOp::PopFadingEdge
+                | PaintOp::PushBlendMode(_) | PaintOp::PopBlendMode
+                | PaintOp::PushMaskImage { .. } | PaintOp::PopMaskImage
                 | PaintOp::PushTransform { .. } | PaintOp::PushTransform3D { .. }
                 | PaintOp::PopTransform => {}
                 PaintOp::FillShape { rect, shape, color } => {
@@ -334,8 +295,14 @@ impl SkiaCanvasRenderer {
                         canvas, &mut paints.gradient, &mut caches.grad_scratch, *rect, shape, gradient,
                     );
                 }
-                PaintOp::StrokeShape { rect, shape, width, inset_px, color } => {
-                    draw_border_shape(canvas, &mut paints.fill, *rect, shape, *width, *inset_px, *color);
+                PaintOp::StrokeShape { rect, shape, width, inset_px, color, border_style } => {
+                    draw_border_shape_styled(canvas, &mut paints.fill, *rect, shape, *width, *inset_px, *color, *border_style);
+                }
+                PaintOp::StrokeBoxBorders { rect, radius, borders, shape, corner_curve } => {
+                    draw_box_borders(canvas, &mut paints.fill, *rect, *radius, borders, shape.as_ref(), *corner_curve);
+                }
+                PaintOp::DrawFocusRing { rect, radius, ring, shape, corner_curve } => {
+                    draw_focus_ring(canvas, &mut paints.fill, *rect, *radius, *ring, shape.as_ref(), *corner_curve);
                 }
                 PaintOp::DrawShapeShadow {
                     rect, shape, offset_x, offset_y, blur_radius, spread_radius, color, border_width, inset,
@@ -411,19 +378,11 @@ impl SkiaCanvasRenderer {
                         *corner_curve,
                     );
                 }
-                PaintOp::StrokeRoundedRect {
-                    rect,
-                    radius,
-                    width,
-                    color,
-                } => {
-                    draw_border_rrect(canvas, &mut paints.fill, *rect, *radius, *width, *color);
+                PaintOp::StrokeRoundedRect { rect, radius, width, color, border_style } => {
+                    draw_border_rrect_styled(canvas, &mut paints.fill, *rect, *radius, *width, *color, nativeview_tables::tables::CornerCurve::Circular, *border_style);
                 }
-                PaintOp::StrokeContinuousRoundedRect { rect, radius, width, color } => {
-                    draw_border_rrect_curved(
-                        canvas, &mut paints.fill, *rect, *radius, *width, *color,
-                        nativeview_tables::tables::CornerCurve::Continuous,
-                    );
+                PaintOp::StrokeContinuousRoundedRect { rect, radius, width, color, border_style } => {
+                    draw_border_rrect_styled(canvas, &mut paints.fill, *rect, *radius, *width, *color, nativeview_tables::tables::CornerCurve::Continuous, *border_style);
                 }
                 PaintOp::DrawText {
                     rect,
@@ -645,4 +604,34 @@ impl SkiaCanvasRenderer {
             .borrow_mut()
             .set_base_typefaces_byte_cap_for_test(max_bytes);
     }
+}
+
+fn try_handle_scope_op(
+    op: &PaintOp,
+    canvas: &Canvas,
+    scopes: &mut ScopeStack,
+    mask_paint: &mut Paint,
+    caches: &mut SkiaRendererCaches,
+) -> Option<bool> {
+    use nativeview_tables::tables::CornerCurve;
+    match op {
+        PaintOp::SaveOpacity(alpha) => {
+            scopes.push(DeferredScope::Opacity(if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 }));
+        }
+        PaintOp::PushClip { rect, radius } => scopes.push(DeferredScope::Clip(*rect, *radius, CornerCurve::Circular)),
+        PaintOp::PushContinuousClip { rect, radius } => scopes.push(DeferredScope::Clip(*rect, *radius, CornerCurve::Continuous)),
+        PaintOp::PushClipPath { rect, shape } => scopes.push_shape_clip(*rect, shape, 0.0),
+        PaintOp::PushBorderShapeClip { rect, shape, border_width } => scopes.push_shape_clip(*rect, shape, *border_width),
+        PaintOp::PushFadingEdge { rect, edges } => scopes.push(DeferredScope::FadingEdge(*rect, *edges)),
+        PaintOp::PushBlendMode(mode) => scopes.push(DeferredScope::BlendMode(*mode)),
+        PaintOp::PushMaskImage { rect, mask } => scopes.push_mask_layer(*rect, mask, &mut caches.mask_scratch),
+        PaintOp::PushTransform { matrix } => scopes.push(DeferredScope::Transform(*matrix)),
+        PaintOp::PushTransform3D { matrix } => scopes.push(DeferredScope::Transform3D(*matrix)),
+        PaintOp::Restore | PaintOp::PopClip | PaintOp::PopClipPath | PaintOp::PopBorderShapeClip
+        | PaintOp::PopFadingEdge | PaintOp::PopBlendMode | PaintOp::PopMaskImage | PaintOp::PopTransform => {
+            scopes.pop(canvas, mask_paint, &mut caches.grad_scratch, &mut caches.mask_scratch);
+        }
+        _ => return None,
+    }
+    Some(true)
 }

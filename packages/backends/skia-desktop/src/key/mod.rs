@@ -3,7 +3,7 @@
 //! [`DesktopSession`].
 
 use nativeview_abi::{EventBatchBuf, EventFlags, KeyOutcome, NodeId, TimestampUs, ROOT_NODE_ID};
-use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, FocusModality};
+use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, FocusModality, RetainedEditHost};
 use winit::keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey};
 
 use nativeview_layout::{FocusMove, FocusTraversalPolicy, FocusTraverseFlags};
@@ -77,6 +77,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         composing: bool,
         in_text_input: bool,
     ) -> Result<bool, DesktopHostError> {
+        if !key.is_empty() && let Some(res) = self.route_transient_overlay_key(key)? {
+            return Ok(res);
+        }
         let mut flags = EventFlags::from_modifiers(meta, ctrl, shift, alt, repeat);
         if composing {
             flags |= EventFlags::COMPOSING;
@@ -280,6 +283,10 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.event_batch_scratch = batch;
             return routed;
         }
+        if !is_modifier_only && !key_str.is_empty() && let Some(changed) = self.route_transient_overlay_key(key_str)? {
+            self.event_batch_scratch = batch;
+            return Ok(changed);
+        }
         let key = FocusedKey { key: key_str, code, text, flags, meta, ctrl, shift, alt, is_repeat };
         // An IME composition owns its keys (browsers flag them `isComposing` and the web host
         // never dispatches them): the focused editor sees them before the app.
@@ -294,6 +301,24 @@ impl<A: DesktopApp> DesktopSession<A> {
             return Ok(true);
         }
         Ok(self.run_key_default(&key, true)? || app_handled)
+    }
+
+    /// Routes a key press to an open [`TransientOverlayHost`], returning `Some(changed)` when
+    /// consumed by the active overlay.
+    fn route_transient_overlay_key(&mut self, key_str: &str) -> Result<Option<bool>, DesktopHostError> {
+        if !self.transient_overlay.as_ref().is_some_and(|o| o.is_open()) {
+            return Ok(None);
+        }
+        let mut events = EventBatchBuf::with_capacity(4, 32);
+        let outcome = self
+            .transient_overlay
+            .as_mut()
+            .expect("checked is_some")
+            .handle_key(key_str, self.surface_id, TimestampUs(now_us()), &mut events);
+        if !outcome.consumed {
+            return Ok(None);
+        }
+        self.finalize_input_turn(&mut events, outcome.visual_changed).map(Some)
     }
 
     /// The focused node when it is an editable control (`EditHandler`).

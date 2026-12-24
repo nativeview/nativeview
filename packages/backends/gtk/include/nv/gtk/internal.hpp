@@ -40,12 +40,19 @@ struct GtkNodeView {
   NvLayoutRect local{};
   host::Transform2D transform{};  // `nv.transform`, painted by `placement` about the local box
   NvLayoutRect content_box{};  // content rect relative to GTK inner-border box (snapshot origin)
-  float css_border_width = 0.0f;
+  host::ResolvedBoxBorders resolved_borders{};
+  std::optional<host::BoxBorders> box_borders;
   uint32_t border_color = 0u;
   float border_radius = 0.0f;
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
+  uint8_t outline_style = NV_BORDER_STYLE_SOLID;
+  [[nodiscard]] float css_border_side(size_t i) const noexcept {
+    return resolved_borders.sides[i].visible() ? resolved_borders.sides[i].width : 0.0f;
+  }
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   host::FilterStages filter;               // `Visual::filter` lowered stages
+  uint8_t mix_blend_mode = NV_BLEND_MODE_NORMAL;
+  std::vector<uint8_t> mask_image_bytes;   // `Visual::mask_image` (`nv.res.mask_image`)
   std::vector<uint8_t> border_shape_bytes;
   std::vector<host::BoxShadow> box_shadows;  // decoded `Visual::box_shadows` (CSS or shape paint)
   uint32_t background_rgba = 0u;
@@ -55,14 +62,19 @@ struct GtkNodeView {
   uint32_t applied_clip_path_res = 0u;
   uint32_t applied_border_shape_res = 0u;
   uint32_t applied_filter_res = 0u;
+  uint32_t applied_mask_image_res = 0u;
   uint32_t applied_background_fill_res = 0u;
   uint32_t applied_box_shadows_res = 0u;
+  uint32_t applied_box_borders_res = 0u;
   uint32_t applied_font_variations_res = 0u;
   uint32_t applied_font_features_res = 0u;
   uint32_t outline_color = 0u;
   float outline_width = 0.0f;
   float outline_offset = 0.0f;
   bool clips_overflow = false;
+  uint8_t text_decoration = 0u;
+  uint8_t text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
+  uint32_t text_rgba = 0xFF000000u;
   GtkNodeSemantics sem;
 
   // Press / keyboard & focus / drag-and-drop.
@@ -147,6 +159,7 @@ void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, cons
 /// node's content inset (border + layout padding), as a web `<input>` insets its text.
 void build_css_rule_into(std::string& out, std::string_view selector, const host::NodeData& node,
                          WidgetKind kind, std::span<const host::BoxShadow> shadows,
+                         const host::ResolvedBoxBorders& borders,
                          const std::optional<host::BackgroundFill>& bg_fill = std::nullopt,
                          std::span<const host::FontSetting> font_variations = {},
                          std::span<const host::FontSetting> font_features = {},
@@ -177,6 +190,27 @@ void detach_fade_bin(GtkWidget* bin) noexcept;
 /// Snapshots `child` under `parent`, pushing `clip-path` / continuous squircle masks around the
 /// full child render tree (CSS background, border, content, and descendants).
 void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot);
+void paint_box_shape_borders_and_rings(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
+void paint_squircle_borders(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
+void paint_squircle_ring(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
+/// Pushes an alpha mask for `nv.res.box_shape` (per-corner radii, squircle/scoop/notch/bevel) onto `snapshot`.
+void push_box_shape_clip_mask(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
+                              float inset_px, int& pushed);
+/// Pushes a continuous-squircle alpha mask for uniform `radius` onto `snapshot` (GTK 4.14+; rounded clip fallback).
+void push_squircle_clip_mask(GtkSnapshot* snapshot, const graphene_rect_t& box, float radius, int& pushed);
+/// Stores the root widget's `BackgroundFill` + fallback RGBA for `paint_parent_blend_backdrop`.
+void set_root_blend_backdrop(GtkWidget* root, uint32_t bg_rgba, const std::optional<host::BackgroundFill>& bg_fill);
+/// Snapshots every child of `parent`, pushing `gtk_snapshot_push_blend` for any blended child
+/// with `parent`'s own background painted inside the bottom layer so the first blended child
+/// composites against its parent's background rather than an empty transparent surface.
+void snapshot_children_with_blend(GtkWidget* parent, GtkSnapshot* snapshot);
+/// Syncs the `.nv-blend-host` CSS class on `container` when any direct child uses `mix-blend-mode`.
+void sync_blend_host_class(GtkWidget* container);
+/// Pushes `gtk_snapshot_push_mask` (`ALPHA` or `LUMINANCE`) for `nv.res.mask_image` (`BlendMask.cpp`).
+bool push_mask_image(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& bounds);
+/// Updates `v`'s `mix_blend_mode` and `mask_image_bytes`; returns `true` when snapshot redraw is needed.
+bool update_blend_mask_state(GtkNodeView& v, uint8_t blend_mode, uint32_t mask_res,
+                             bool unchanged, std::span<const uint8_t> raw_bytes);
 /// Returns `true` when `(x, y)` in `widget`-local coordinates passes `v` and all ancestor clip-paths.
 [[nodiscard]] bool view_contains_point(const GtkNodeView* v, GtkWidget* widget, double x, double y) noexcept;
 /// Disconnects every handler bound to `v` before dropping the widget's controller.
@@ -206,6 +240,10 @@ inline GskTransform* placement(const GtkNodeView& v, float x, float y) {
     GskTransform* t = gsk_transform_translate(nullptr, &pt);
     t = gsk_transform_scale(t, tf.scale_x, tf.scale_y);
     if (std::fabs(tf.rotate_deg) > 1e-6f) t = gsk_transform_rotate(t, tf.rotate_deg);
+#if GTK_CHECK_VERSION(4, 6, 0)
+    if (std::fabs(tf.skew_x) > 1e-6f) t = gsk_transform_skew(t, host::safe_skew_deg(tf.skew_x), 0.0f);
+    if (std::fabs(tf.skew_y) > 1e-6f) t = gsk_transform_skew(t, 0.0f, host::safe_skew_deg(tf.skew_y));
+#endif
     pt = GRAPHENE_POINT_INIT(-ox, -oy);
     return gsk_transform_translate(t, &pt);
   }
@@ -223,6 +261,10 @@ inline GskTransform* placement(const GtkNodeView& v, float x, float y) {
   if (std::fabs(tf.rotate_deg) > 1e-6f) t = gsk_transform_rotate(t, tf.rotate_deg);
   if (std::fabs(tf.rotate_x) > 1e-6f) t = gsk_transform_rotate_3d(t, tf.rotate_x, graphene_vec3_x_axis());
   if (std::fabs(tf.rotate_y) > 1e-6f) t = gsk_transform_rotate_3d(t, tf.rotate_y, graphene_vec3_y_axis());
+#if GTK_CHECK_VERSION(4, 6, 0)
+  if (std::fabs(tf.skew_x) > 1e-6f) t = gsk_transform_skew(t, host::safe_skew_deg(tf.skew_x), 0.0f);
+  if (std::fabs(tf.skew_y) > 1e-6f) t = gsk_transform_skew(t, 0.0f, host::safe_skew_deg(tf.skew_y));
+#endif
   pt = GRAPHENE_POINT_INIT(-ox, -oy);
   return gsk_transform_translate(t, &pt);
 }

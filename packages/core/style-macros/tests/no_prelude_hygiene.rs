@@ -122,6 +122,28 @@ fn all_style_macros_compile_and_execute_without_prelude_or_imports() {
     ::core::assert_eq!(resolved.layout().padding.top, 44.0);
     ::core::assert_eq!(resolved.layout().gap, 8.0);
 
+    // AOT ConstPacked (pure scalars + semantic colors) and Packed (static with hover rule)
+    // must both expand cleanly under `#![no_implicit_prelude]`.
+    let const_spec = ::nativeview_style::tw!(
+        "flex-col items-center p-[12px] bg-card text-card-foreground border border-border opacity-90 shadow-none"
+    );
+    ::core::assert!(::core::matches!(
+        const_spec,
+        ::nativeview_style::StyleSpec::ConstPacked(_)
+    ));
+    let const_resolved = const_spec.resolve(&theme, &env);
+    ::core::assert_eq!(const_resolved.layout().padding.top, 12.0);
+    ::core::assert_eq!(
+        const_resolved.style().background,
+        theme.color(::nativeview_style::SemanticColor::Card)
+    );
+
+    let packed_spec = ::nativeview_style::tw!("flex p-[8px] bg-white hover:bg-slate-100");
+    ::core::assert!(::core::matches!(
+        packed_spec,
+        ::nativeview_style::StyleSpec::Packed(_)
+    ));
+
     let inline_pack = ::nativeview_style::css_theme!(
         r#"
         :root { --primary: #2563eb; --radius: 0.625rem; }

@@ -32,6 +32,7 @@ mod native {
             deferred_resolution: None,
             disabled: false,
             label: "Menu".to_owned(),
+            dismiss_revision: 0,
         }
         .write(&mut tx, n);
         tx.commit_into(&mut ChangeSet::default());
@@ -41,7 +42,7 @@ mod native {
             read_context_menu_spec(&store, row.spec()).expect("spec"),
             None,
         );
-        let nav = MenuNavState::open(&cached, 100.0, 100.0, 220.0, 160.0, 1280.0, 720.0);
+        let nav = MenuNavState::open(&cached, true);
 
         c.bench_function("context_menu_web_render_html", |b| {
             let mut buf = String::with_capacity(1024);

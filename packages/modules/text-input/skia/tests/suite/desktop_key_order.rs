@@ -3,6 +3,7 @@
 //! `Enter` inserts a line break in a multiline input and submits a single-line one.
 
 use nativeview_abi::NodeId;
+use nativeview_backend_skia::RetainedEditHost;
 use nativeview_backend_skia_desktop::DesktopSession;
 use nativeview_text_input::TextSelection;
 use winit::keyboard::{Key, ModifiersState, NamedKey};

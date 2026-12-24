@@ -133,6 +133,10 @@ pub use abi::pack_direct::{
     PackDirectConformanceVectors, PackDirectExpectedMenuItem, generate_pack_direct_conformance_files,
 };
 pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
+pub use abi::wire_protocol::{
+    HotPatchVector, WireProtocolModel, generate_cxx_wire_protocol_file,
+    generate_hot_patch_cxx_header, generate_hot_patch_vector_file, hot_patch_vectors,
+};
 pub use targets::export_common::{
     export_lib_stem, ios_core_framework_name, nitro_ios_anchor_fn, rn_codegen_spec_name,
 };
@@ -240,7 +244,7 @@ pub fn export_flutter(
     generate_export_flutter(file, view)
 }
 
-/// Export one `#[nv_hybrid_view]` to a typed SwiftUI `View` wrapping `NativeViewSwiftUI.NvSurfaceRepresentable`.
+/// Export one `#[nv_hybrid_view]` to a typed SwiftUI `View` (`NativeViewApple` / `NativeViewWatchOS`).
 pub fn export_swiftui(
     file: &HybridFileSpec,
     view: &HybridViewSpec,

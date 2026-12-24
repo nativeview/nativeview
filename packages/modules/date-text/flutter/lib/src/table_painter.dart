@@ -3,12 +3,13 @@
 library;
 
 import 'dart:async' show Timer;
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable, VoidCallback;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_date_text_dart/nativeview_date_text_dart.dart';
 import 'package:nativeview_flutter/web.dart';
+
+import 'canvas_painter.dart';
 
 /// Self-cleaning 1 Hz one-shot repaint ticker: arms only when a live time-varying node is painted
 /// while a render object is listening, stops naturally once no live node is painted, and cancels
@@ -101,6 +102,7 @@ final class NvDateTextTablePainter extends NvTablePainter {
     int index,
     double fallbackFontSize,
     String? defaultFontFamily,
+    NvSceneResources? resources,
   ) {
     final typo = _typographyTable(s);
     int? color;
@@ -148,8 +150,7 @@ final class NvDateTextTablePainter extends NvTablePainter {
               remaining &= ~(1 << 4);
             }
             if ((remaining & (1 << 5)) != 0 && TypographyTable.fontFamily.isExplicitIn(mask)) {
-              final fam = s.str(typo, r, TypographyTable.fontFamily);
-              fontFamily = fam.isEmpty ? null : fam;
+              fontFamily = nvResolveTextRes(typo.resource(r, TypographyTable.fontFamily), resources);
               fontFamilySet = true;
               remaining &= ~(1 << 5);
             }
@@ -187,10 +188,9 @@ final class NvDateTextTablePainter extends NvTablePainter {
     final double? resolvedLineHeight = !lineHeightSet
         ? null
         : switch (lineHeightLen!.unit) {
-            LengthUnit.auto => null,
             LengthUnit.points => lineHeightLen.value > 0.0 ? lineHeightLen.value : null,
             LengthUnit.percent => lineHeightLen.value > 0.0 ? resolvedSize * lineHeightLen.value / 100.0 : null,
-            LengthUnit.cqw || LengthUnit.cqh || LengthUnit.cqi || LengthUnit.cqb => null,
+            _ => null,
           };
 
     return NvTextStyle(
@@ -206,40 +206,40 @@ final class NvDateTextTablePainter extends NvTablePainter {
     );
   }
 
-  /// Formats the row lazily: avoids reading the clock / `BigInt` on static modes and avoids
-  /// decoding `fallback` UTF-8 unless the anchor check actually selects it.
+  /// Formats the row lazily using generated [DateTextRow.decode]: avoids reading the clock on
+  /// static modes and avoids decoding `fallback` UTF-8 unless the anchor check selects it.
   String _formatRow(SceneReader s, TableReader table, int row) {
-    final mode = table.enumValue(row, DateTextTable.mode);
-    final startBits = table.i64Bits(row, DateTextTable.startEpochS);
-    final targetBits = table.i64Bits(row, DateTextTable.targetEpochS);
+    final decoded = DateTextRow.decode(table, row);
+    final mode = decoded.mode;
+    final startS = BigInt.from(decoded.startEpochS);
+    final targetS = BigInt.from(decoded.targetEpochS);
 
     switch (mode) {
       case NvDateTextMode.timer:
-        if (startBits == Key64.zero && targetBits == Key64.zero) {
-          final fb = s.str(table, row, DateTextTable.fallback);
+        if (decoded.startEpochS == 0 && decoded.targetEpochS == 0) {
+          final fb = decoded.fallback.$2 > 0 ? s.str(table, row, DateTextTable.fallback) : '';
           return fb.isNotEmpty ? fb : '0:00';
         }
         _ticker?.arm();
         return formatDateText(
-          startEpochS: startBits == Key64.zero ? BigInt.zero : startBits.toSignedBigInt(),
-          targetEpochS: targetBits == Key64.zero ? BigInt.zero : targetBits.toSignedBigInt(),
+          startEpochS: startS,
+          targetEpochS: targetS,
           mode: mode,
           fallback: '',
           nowEpochS: _currentEpochS(),
         );
 
       case NvDateTextMode.boundedCountdown:
-        if (startBits == Key64.zero && targetBits == Key64.zero) {
-          final fb = s.str(table, row, DateTextTable.fallback);
+        if (decoded.startEpochS == 0 && decoded.targetEpochS == 0) {
+          final fb = decoded.fallback.$2 > 0 ? s.str(table, row, DateTextTable.fallback) : '';
           return fb.isNotEmpty ? fb : '0:00';
         }
-        final targetS = targetBits == Key64.zero ? BigInt.zero : targetBits.toSignedBigInt();
         final nowS = _currentEpochS();
         if (nowS < targetS) {
           _ticker?.arm();
         }
         return formatDateText(
-          startEpochS: startBits == Key64.zero ? BigInt.zero : startBits.toSignedBigInt(),
+          startEpochS: startS,
           targetEpochS: targetS,
           mode: mode,
           fallback: '',
@@ -247,8 +247,8 @@ final class NvDateTextTablePainter extends NvTablePainter {
         );
 
       case NvDateTextMode.relative || NvDateTextMode.offset:
-        if (targetBits == Key64.zero) {
-          final fb = s.str(table, row, DateTextTable.fallback);
+        if (decoded.targetEpochS == 0) {
+          final fb = decoded.fallback.$2 > 0 ? s.str(table, row, DateTextTable.fallback) : '';
           if (fb.isNotEmpty) {
             return fb;
           }
@@ -264,15 +264,15 @@ final class NvDateTextTablePainter extends NvTablePainter {
         _ticker?.arm();
         return formatDateText(
           startEpochS: BigInt.zero,
-          targetEpochS: targetBits.toSignedBigInt(),
+          targetEpochS: targetS,
           mode: mode,
           fallback: '',
           nowEpochS: _currentEpochS(),
         );
 
       case NvDateTextMode.time || NvDateTextMode.date:
-        if (targetBits == Key64.zero) {
-          final fb = s.str(table, row, DateTextTable.fallback);
+        if (decoded.targetEpochS == 0) {
+          final fb = decoded.fallback.$2 > 0 ? s.str(table, row, DateTextTable.fallback) : '';
           if (fb.isNotEmpty) {
             return fb;
           }
@@ -286,17 +286,19 @@ final class NvDateTextTablePainter extends NvTablePainter {
         }
         return formatDateText(
           startEpochS: BigInt.zero,
-          targetEpochS: targetBits.toSignedBigInt(),
+          targetEpochS: targetS,
           mode: mode,
           fallback: '',
           nowEpochS: BigInt.zero,
         );
 
       default:
-        final fb = s.str(table, row, DateTextTable.fallback);
+        final fb = decoded.fallback.$2 > 0 ? s.str(table, row, DateTextTable.fallback) : '';
         return fb.isNotEmpty ? fb : '0:00';
     }
   }
+
+  static const DateTextCanvasPainter _canvasPainter = DateTextCanvasPainter();
 
   @override
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
@@ -314,32 +316,19 @@ final class NvDateTextTablePainter extends NvTablePainter {
       index,
       (rect.height * 0.65).clamp(10.0, 28.0),
       ctx.defaultFontFamily,
+      ctx.resources,
     );
     if (style.fontSize <= 0.0 || (style.color >>> 24) == 0) {
       return;
     }
 
-    final tp = TextPainter(
-      text: TextSpan(text: text, style: style.toTextStyle()),
+    _canvasPainter.paint(
+      canvas: ctx.canvas,
+      rect: rect,
+      text: text,
+      textStyle: style.toTextStyle(),
       textAlign: style.flutterAlign,
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-      ellipsis: '…',
+      borderRadius: radius,
     );
-    final canvas = ctx.canvas;
-    canvas.save();
-    try {
-      if (radius > 0.0) {
-        canvas.clipRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
-      } else {
-        canvas.clipRect(rect);
-      }
-      tp.layout(minWidth: rect.width, maxWidth: math.max(rect.width, 1.0));
-      final dy = rect.top + math.max(0.0, (rect.height - tp.height) * 0.5);
-      tp.paint(canvas, Offset(rect.left, dy));
-    } finally {
-      tp.dispose();
-      canvas.restore();
-    }
   }
 }

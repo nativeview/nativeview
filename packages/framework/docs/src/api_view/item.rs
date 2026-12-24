@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiIndex, ApiItem, ApiLanguage, ApiMember, ApiMemberKind, compile_document};
+use nativeview_mdx::{ApiIndex, ApiItem, ApiLanguage, ApiMember, ApiMemberKind};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::{Link as UiLink, link_href_modifier, use_theme, with_subtle_nav_states};
@@ -14,7 +14,9 @@ use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 use crate::api_view::code_links::repo_url;
 use crate::api_view::internals::{host_internals_disclosure, is_host_internal_method};
 use crate::api_view::unavailable::ApiLanguagePill;
-use crate::api_view::{ApiKindBadge, ApiSignatureView, normalize_rustdoc_markdown};
+use crate::api_view::{
+    ApiKindBadge, ApiSignatureView,
+};
 use crate::render::{BlocksView, focusable_mod, html_data_attrs_with};
 use crate::shell::Breadcrumbs;
 use crate::state::{DocsLanguage, navigate_to_target, use_docs_state};
@@ -104,8 +106,8 @@ pub fn ApiItemView(
     });
 
     let item_docs = (!item.docs.trim().is_empty()).then(|| {
-        let normalized = normalize_rustdoc_markdown(&item.docs);
-        let compiled = compile_document(&item.route(&krate.name), "", &normalized);
+        let route = item.route(&krate.name);
+        let compiled = index.compile_docs(&route, &item.docs);
         BlocksView::new(compiled.blocks, format!("api-item-{}", item.name))
     });
 
@@ -297,16 +299,6 @@ fn member_section(
     ))
 }
 
-/// Declaration of a member without leading Rust `pub ` visibility.
-fn member_declaration(member: &ApiMember, language: ApiLanguage) -> &str {
-    let sig = member.signature.trim();
-    if language == ApiLanguage::Rust {
-        sig.strip_prefix("pub ").unwrap_or(sig)
-    } else {
-        sig
-    }
-}
-
 /// Stripe-style borderless hairline member row: bold monospace name + muted clickable signature +
 /// quiet `#` permalink, with generous developer prose tucked directly underneath.
 #[component]
@@ -321,8 +313,8 @@ fn ApiMemberRow(
     let anchor_for_press = anchor_id.clone();
 
     let docs = (!member.docs.trim().is_empty()).then(|| {
-        let normalized = normalize_rustdoc_markdown(&member.docs);
-        let compiled = compile_document(&item_route, "", &normalized);
+        let compiled =
+            state.with_untracked(|s| s.api_index.compile_docs(&item_route, &member.docs));
         Node::new()
             .test_id("docs-api-member-docs")
             .style(
@@ -337,16 +329,10 @@ fn ApiMemberRow(
             ))
     });
 
-    let declaration = member_declaration(&member, language).to_owned();
-    let head: AnyView = match member.kind {
-        ApiMemberKind::Field | ApiMemberKind::Variant
-            if declaration.starts_with(member.name.as_str()) =>
-        {
-            let rest = declaration[member.name.len()..].to_owned();
-            member_head_view(member.name.clone(), rest, language)
-        }
-        _ => AnyView::new(
-            ApiSignatureView::new(declaration)
+    let head: AnyView = match member.declaration_after_name(language) {
+        Some(rest) => member_head_view(member.name.clone(), rest.to_owned(), language),
+        None => AnyView::new(
+            ApiSignatureView::new(member.declaration(language).to_owned())
                 .language(language)
                 .compact(true)
                 .boxed(false)

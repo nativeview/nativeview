@@ -818,3 +818,25 @@ fn reentrant_scroll_events_drain_inline_and_continue_past_drain_cap_without_stra
     assert_eq!(next_pump_after(false, false, true), PumpNext::Microtask);
     assert_eq!(next_pump_after(true, false, true), PumpNext::Macrotask);
 }
+
+#[test]
+fn work_a_render_leaves_for_the_next_frame_gets_one_without_an_event() {
+    let app = ReactiveWebApp::new(
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+            Node::new().child(
+                nativeview_view::Deferred::new(|| Text("ready").test_id("ready"))
+                    .fallback(|| Text("skeleton").test_id("skeleton")),
+            )
+        }),
+        |_| {},
+    );
+    let mut session = WebAppSession::with_app(SurfaceId::ROOT, Box::new(app), WebBackend::new(), default_vp());
+    session.render_initial().expect("initial render");
+    let has = |session: &WebAppSession, id: &str| session.store().find_by_test_id(id).is_some();
+    assert!(has(&session, "skeleton"));
+    assert_eq!(session.sync_tick_demand(0), nativeview_engine::TickDemand::NextFrame);
+    let (timing, demand) = session.tick_at(16).expect("tick");
+    assert!(timing.is_some());
+    assert!(has(&session, "ready") && !has(&session, "skeleton"));
+    assert_eq!(demand, nativeview_engine::TickDemand::Idle);
+}

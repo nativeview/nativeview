@@ -134,6 +134,7 @@ pub(crate) fn is_plain_single_run_paragraph(
         && run.baseline_shift == 0.0
         && run.letter_spacing == 0.0
         && run.font_family_len.raw() == 0
+        && run.font_family == 0
         && run.line_height_unit == NV_LINE_HEIGHT_AUTO
         && !run.run_flags.contains(TextRunFlags::HIDDEN)
         && (text_color_hooked || ColorRgba::from_u32(run.color) == resolved_text.text_color)
@@ -362,18 +363,26 @@ impl CompositorScene {
                     _ => return false,
                 }
             }
-            if style.border_width > 0.0 && style.border_color.a > 0 {
+            if meta.has_ring() {
+                return false;
+            }
+            if style.border_width > 0.0
+                && style.border_color.a > 0
+                && style.border_style != nativeview_tables::tables::BorderStyle::None
+            {
                 match prefix.get(prefix_idx) {
                     Some(LocalPaintOp::StrokeRoundedRect {
                         radius: op_r,
                         width: op_w,
                         color: op_c,
                         corner_curve: op_cc,
+                        border_style: op_bs,
                         ..
                     }) if op_r.to_bits() == radius.to_bits()
                         && op_w.to_bits() == style.border_width.to_bits()
                         && *op_c == style.border_color
-                        && *op_cc == style.corner_curve =>
+                        && *op_cc == style.corner_curve
+                        && *op_bs == style.border_style =>
                     {
                         prefix_idx += 1;
                     }
@@ -383,7 +392,9 @@ impl CompositorScene {
             if prefix_idx != prefix.len() {
                 return false;
             }
-            let expected_outline = if style.outline_color.a > 0 {
+            let expected_outline = if style.outline_color.a > 0
+                && style.outline_style != nativeview_tables::tables::BorderStyle::None
+            {
                 nativeview_tables::tables::OutlineOuterBox::compute(
                     0.0,
                     0.0,
@@ -406,6 +417,7 @@ impl CompositorScene {
                         width: op_w,
                         color: op_c,
                         corner_curve: op_cc,
+                        border_style: op_bs,
                     }),
                 ) if op_rect.x.to_bits() == ob.x.to_bits()
                     && op_rect.y.to_bits() == ob.y.to_bits()
@@ -414,6 +426,7 @@ impl CompositorScene {
                     && op_r.to_bits() == ob.outer_radius.to_bits()
                     && op_w.to_bits() == ob.stroke_width.to_bits()
                     && op_c == style.outline_color
+                    && op_bs == style.outline_style
                     && op_cc == if ob.outer_radius > 0.0 { style.corner_curve } else { nativeview_tables::tables::CornerCurve::Circular } => {}
                 _ => return false,
             }

@@ -32,5 +32,19 @@ int main() {
   // Near left bevel refracts inward (+X => R > 128).
   const size_t left_edge = (size_t(NV_GLASS_DISPLACEMENT_MAP_DIM / 2) * NV_GLASS_DISPLACEMENT_MAP_DIM + 2u) * 4u;
   assert(map[left_edge + 2] > 140u);
+
+  // Standalone GlassProps converts cleanly into GlassSurfaceState without SceneReader.
+  GlassProps standalone{};
+  standalone.variant = GlassVariant::Tinted;
+  standalone.tint = nv::host::Rgba{0x54F8BD38u};
+  standalone.corner_radius = 20.0f;
+  standalone.interactive = true;
+  standalone.merge_spacing = 999.0f;
+  const GlassSurfaceState state = standalone.to_surface_state();
+  assert(state.has_effect());
+  assert(state.row.interactive());
+  assert(state.is_continuous_corners());
+  assert(state.clamped_radius(100.0f, 30.0f) == 15.0f);
+  assert(state.row.merge_spacing == static_cast<float>(NV_GLASS_MAX_MERGE_SPACING_PX));
   return 0;
 }

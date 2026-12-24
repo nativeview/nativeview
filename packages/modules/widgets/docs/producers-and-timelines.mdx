@@ -22,6 +22,8 @@ Every timeline query and render entry receives a `WidgetFamily`:
 | Live Activity (Lock Screen) | `LiveActivityLockScreen` |
 | Live Activity (Dynamic Island) | `LiveActivityDynamicIslandCompactLeading`, `LiveActivityDynamicIslandCompactTrailing`, `LiveActivityDynamicIslandMinimal`, `LiveActivityDynamicIslandExpandedLeading`, `LiveActivityDynamicIslandExpandedTrailing`, `LiveActivityDynamicIslandExpandedCenter`, `LiveActivityDynamicIslandExpandedBottom` |
 
+<LangOnly lang="rust">
+
 ## Implementing a `WidgetProducer`
 
 For low-level or custom `NodeStore` producers, implement `WidgetProducer` (`Send + Sync`) and `WidgetBatchSession` (`!Send` allowed), and publish frames through `WidgetScenePublisher`:
@@ -176,6 +178,16 @@ let _producer = ViewWidgetProducer::builder()
     })
     .build();
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Triggering Timelines from App Code
+
+Widget scene producers (`WidgetProducer` / `ViewWidgetProducer`) are implemented in Rust inside the stateless widget extension library. From Swift, Kotlin, Dart, C++, or TypeScript app code, trigger OS timeline refreshes with `WidgetsHostClient.reloadTimelines(kind)` (`reload_timelines(kind)` in C++) and inspect pinned instances (including their `family` discriminant and optional `configId`) with `activeWidgets()` (`active_widgets()` in C++).
+
+</LangOnly>
 
 ### Widget Styling & Transitions (`WidgetStyleValue`)
 

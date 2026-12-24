@@ -187,7 +187,7 @@ mod tests {
     use super::*;
     use nativeview_abi::{ColorRgba, EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
     use nativeview_backend_tui::{
-        CellAttrs, CursorShape, EditKeyInput, EditKeyOutcome, TuiBackend,
+        CellAttrs, CursorShape, EditKeyInput, EditKeyOutcome, RetainedEditHost, TuiBackend,
     };
     use nativeview_engine::{InMemoryTextExchange, StoreBackend};
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};

@@ -1,0 +1,40 @@
+--- a/library/std/src/panicking.rs
++++ b/library/std/src/panicking.rs
+@@ -20,7 +20,9 @@
+ use crate::any::Any;
+ #[cfg(not(test))]
+ use crate::io::try_set_output_capture;
+-use crate::mem::{self, ManuallyDrop};
++#[cfg(panic = "unwind")]
++use crate::mem::ManuallyDrop;
++use crate::mem;
+ use crate::panic::{BacktraceStyle, PanicHookInfo};
+ use crate::sync::atomic::{Atomic, AtomicBool, Ordering};
+ use crate::sync::nonpoison::RwLock;
+@@ -55,6 +57,7 @@
+ // One day this may look a little less ad-hoc with the compiler helping out to
+ // hook up these functions, but it is not this day!
+ unsafe extern "Rust" {
++    #[cfg(panic = "unwind")]
+     #[rustc_std_internal_symbol]
+     fn __rust_panic_cleanup(payload: *mut u8) -> Box<dyn Any + Send + 'static>;
+ 
+@@ -498,13 +501,15 @@
+ pub use realstd::rt::panic_count;
+ 
+ /// Invoke a closure, capturing the cause of an unwinding panic if one occurs.
+-#[cfg(panic = "immediate-abort")]
+-pub unsafe fn catch_unwind<R, F: FnOnce() -> R>(f: F) -> Result<R, Box<dyn Any + Send>> {
++#[cfg(not(panic = "unwind"))]
++#[inline]
++pub(crate) unsafe fn catch_unwind<R, F: FnOnce() -> R>(f: F) -> Result<R, Box<dyn Any + Send>> {
++    // rustc_codegen_js: panic=abort cannot unwind; call `f` directly without `union Data<F, R>`.
+     Ok(f())
+ }
+ 
+ /// Invoke a closure, capturing the cause of an unwinding panic if one occurs.
+-#[cfg(not(panic = "immediate-abort"))]
++#[cfg(panic = "unwind")]
+ pub(crate) unsafe fn catch_unwind<R, F: FnOnce() -> R>(f: F) -> Result<R, Box<dyn Any + Send>> {
+     union Data<F, R> {
+         f: ManuallyDrop<F>,

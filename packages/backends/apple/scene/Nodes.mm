@@ -61,16 +61,23 @@ NodeView node_view(const NodeData &n) {
   s.background_fill_res = n.visual.background_fill;
   s.border_rgba = n.visual.border_color;
   s.border_width = std::max(0.0f, n.visual.border_width);
+  s.border_style = n.visual.border_style;
   s.border_radius = std::max(0.0f, n.visual.border_radius);
   s.corner_curve = n.visual.corner_curve;
+  s.is_rtl = n.is_rtl;
+  s.box_borders_res = n.visual.box_borders;
+  s.resolved_borders = nv::host::resolve_box_borders(s.border_width, s.border_rgba, s.border_style, nullptr, s.is_rtl);
   s.clip_path_res = n.visual.clip_path;
   s.border_shape_res = n.visual.border_shape;
   s.box_shadows_res = n.visual.box_shadows;
   s.filter_res = n.visual.filter;
   s.backdrop_filter_res = n.visual.backdrop_filter;
+  s.mix_blend_mode = n.visual.mix_blend_mode;
+  s.mask_image_res = n.visual.mask_image;
   s.outline_rgba = n.visual.outline_color;
   s.outline_width = std::max(0.0f, n.visual.outline_width);
   s.outline_offset = std::isfinite(n.visual.outline_offset) ? n.visual.outline_offset : 0.0f;
+  s.outline_style = n.visual.outline_style;
   s.opacity = std::clamp(n.visual.opacity, 0.0f, 1.0f);
   s.z_index = n.visual.z_index;
   s.clips_children = n.has_scroll || n.kind == nv::host::NodeKind::Scroll ||
@@ -90,10 +97,12 @@ NodeView node_view(const NodeData &n) {
   s.text_align = n.text_style.text_align;
   s.max_lines = n.text_style.max_lines;
   s.text_decoration = n.text_style.text_decoration;
+  s.text_decoration_style = n.text_style.text_decoration_style;
   s.white_space = n.text_style.white_space;
   s.word_break = n.text_style.word_break;
   s.overflow_wrap = n.text_style.overflow_wrap;
   s.user_select = n.text_style.user_select;
+  s.font_family_res = n.text_style.font_family_res;
   s.font_variations_res = n.text_style.font_variations;
   s.font_features_res = n.text_style.font_features;
 
@@ -119,7 +128,8 @@ NodeView node_view(const NodeData &n) {
       v.text = n.text;
       if (n.paragraph.has_value() && n.paragraph->run_count > 0u) {
         if (n.paragraph->run_count == 1u && n.paragraph->runs != nullptr) {
-          s.text_decoration |= n.paragraph->runs[0].text_decoration;
+          s.text_decoration = n.paragraph->runs[0].text_decoration;
+          s.text_decoration_style = n.paragraph->runs[0].text_decoration_style;
         }
         v.attributed_text = attributed_string_for_paragraph(*n.paragraph);
       }
@@ -145,6 +155,7 @@ NodeView node_view(const NodeData &n) {
   a.focusable = !a.disabled && (n.interaction.focusable || v.interactive ||
                                 (n.interaction.tab_index.has_value() && *n.interaction.tab_index >= 0));
   a.keep_focus_on_press = n.interaction.keep_focus_on_press;
+  a.has_children = !n.children.empty();
 
   if (n.a11y.present) {
     if (!n.a11y.label.empty()) {
@@ -171,6 +182,7 @@ NodeView node_view(const NodeData &n) {
 
 namespace {
 
+#if !TARGET_OS_OSX
 uint8_t resolved_user_select(const nv::host::SceneReader &scene,
                              const nv::host::SceneTables &tables,
                              uint32_t index) noexcept {
@@ -189,6 +201,7 @@ uint8_t resolved_user_select(const nv::host::SceneReader &scene,
   }
   return NV_USER_SELECT_AUTO;
 }
+#endif
 
 bool has_hidden_a11y_ancestor(const nv::host::SceneReader &scene,
                               const nv::host::SceneTables &tables,
@@ -232,23 +245,34 @@ uint16_t core_node_subtag(const nv::host::SceneReader &scene,
     case nv::host::NodeKind::View: kind = NodeKind::Container; break;
   }
   bool selectable = false;
+#if !TARGET_OS_OSX
   if (kind == NodeKind::Text) {
     const uint8_t us = resolved_user_select(scene, tables, index);
     selectable = (us == NV_USER_SELECT_TEXT || us == NV_USER_SELECT_ALL);
   }
+#endif
   return static_cast<uint16_t>(static_cast<uint16_t>(kind) | (selectable ? 0x400u : 0u));
 }
 
 namespace {
 
-template <class FetchBoxShapeFn, class FetchSpanFn>
+template <class FetchBoxShapeFn, class FetchMaskImageFn, class FetchSpanFn>
 void resolve_node_style_resources_impl(NodeView &v,
                                        FetchBoxShapeFn &&fetch_box_shape,
+                                       FetchMaskImageFn &&fetch_mask_image,
                                        FetchSpanFn &&fetch_span,
                                        const NvTextParagraphView *_Nullable para) {
   // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
   fetch_box_shape(v.style.clip_path_res, v.style.clip_path_bytes, v.style.clip_path_owner);
   fetch_box_shape(v.style.border_shape_res, v.style.border_shape_bytes, v.style.border_shape_owner);
+  fetch_mask_image(v.style.mask_image_res, v.style.mask_image_bytes, v.style.mask_image_owner);
+  if (v.style.box_borders_res != 0u) {
+    const auto bytes = fetch_span(v.style.box_borders_res, nv::host::kBoxBordersKind.value);
+    if (const auto decoded = nv::host::decode_box_borders(bytes)) {
+      v.style.resolved_borders = nv::host::resolve_box_borders(
+          v.style.border_width, v.style.border_rgba, v.style.border_style, &*decoded, v.style.is_rtl);
+    }
+  }
   if (v.style.box_shadows_res != 0u) {
     const auto bytes = fetch_span(v.style.box_shadows_res, nv::host::kBoxShadowsKind.value);
     if (!bytes.empty()) {
@@ -281,6 +305,12 @@ void resolve_node_style_resources_impl(NodeView &v,
       }
     }
   }
+  if (v.style.font_family_res != 0u && v.style.font_family.empty()) {
+    if (auto decoded = nv::host::decode_text_res(
+            fetch_span(v.style.font_family_res, nv::host::kTextResKind.value))) {
+      v.style.font_family.assign(*decoded);
+    }
+  }
   if (v.style.font_variations_res != 0u) {
     if (auto decoded = nv::host::decode_font_settings(
             fetch_span(v.style.font_variations_res, nv::host::kFontVariationsKind.value))) {
@@ -296,7 +326,9 @@ void resolve_node_style_resources_impl(NodeView &v,
   if (para != nullptr && para->runs != nullptr && para->run_count > 0u) {
     const auto resolved = nv::host::resolve_paragraph_font_settings(
         *para, [&](uint32_t res_id, nv::host::Key64 kind) { return fetch_span(res_id, kind.value); });
-    if (!resolved.settings.empty()) v.attributed_text = attributed_string_for_paragraph(resolved.view);
+    if (!resolved.settings.empty() || !resolved.families.empty()) {
+      v.attributed_text = attributed_string_for_paragraph(resolved.view);
+    }
   }
 }
 
@@ -313,6 +345,12 @@ void resolve_node_style_resources(NodeView &v,
         if (res_id == 0u) return;
         const auto bytes = resources(res_id, nv::host::kBoxShapeKind.value);
         if (nv::host::box_shape_active(bytes)) out = bytes;  // skip `BoxShape::None`, 0 copies
+      },
+      [&](uint32_t res_id, std::span<const uint8_t> &out, NSData *__strong _Nullable &owner) {
+        owner = nil;
+        if (res_id == 0u) return;
+        const auto bytes = resources(res_id, nv::host::kMaskImageKind.value);
+        if (!bytes.empty()) out = bytes;
       },
       [&](uint32_t res_id, uint64_t kind) -> std::span<const uint8_t> {
         return res_id != 0u ? resources(res_id, kind) : std::span<const uint8_t>{};
@@ -336,6 +374,14 @@ void resolve_node_style_resources(NodeView &v,
           owner = data;
           out = bytes;
         }
+      },
+      [&](uint32_t res_id, std::span<const uint8_t> &out, NSData *__strong _Nullable &owner) {
+        owner = nil;
+        if (res_id == 0u) return;
+        NSData *data = resources(res_id, nv::host::kMaskImageKind.value);
+        if (data == nil || data.length == 0u) return;
+        owner = data;
+        out = std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length);
       },
       [&](uint32_t res_id, uint64_t kind) -> std::span<const uint8_t> {
         NSData *data = res_id != 0u ? resources(res_id, kind) : nil;

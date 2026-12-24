@@ -106,9 +106,9 @@ class KeepFocusOnPressTest {
         enterTouchMode()
         assertTrue(edit.requestFocus())
 
-        // A plain focusable button takes focus on tap (the control case; Android spends the first
-        // tap on a touch-focusable view on `requestFocus`, not on a click).
+        // The first tap on a plain focusable button focuses it and presses it.
         tap(plain)
+        assertEquals("the tap that focuses the button also presses it", 1, presses(s, 4))
         assertTrue(plain.isFocused)
         assertFalse(edit.isFocused)
 
@@ -121,5 +121,32 @@ class KeepFocusOnPressTest {
         tap(keeper)
         assertTrue(keeper.isFocused)
         assertFalse(edit.isFocused)
+    }
+
+    @Test
+    fun aReleaseOutsideTheButtonNeitherFocusesNorPressesIt() {
+        activity.setContentView(root)
+        val s = scene(1L, keep = false)
+        renderer.apply(s.reader(), host)
+        shadowOf(Looper.getMainLooper()).idle()
+        val plain = renderer.viewOf(s.id(4))!!
+        enterTouchMode()
+        val t = SystemClock.uptimeMillis()
+        for ((action, x) in listOf(
+            MotionEvent.ACTION_DOWN to 10f,
+            MotionEvent.ACTION_MOVE to plain.width + 100f,
+            MotionEvent.ACTION_UP to plain.width + 100f,
+        )) {
+            val ev = MotionEvent.obtain(t, t + 10L, action, x, 10f, 0)
+            plain.dispatchTouchEvent(ev)
+            ev.recycle()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(plain.isFocused)
+        assertEquals(0, presses(s, 4))
+
+        tap(plain)
+        assertTrue(plain.isFocused)
+        assertEquals(1, presses(s, 4))
     }
 }

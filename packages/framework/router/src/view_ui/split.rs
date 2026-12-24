@@ -60,6 +60,7 @@ pub fn lazy_route_with_suspense<FV: View + 'static>(
 /// ```
 #[macro_export]
 macro_rules! define_split_route {
+    // 0-arg variants
     ($vis:vis $name:ident, $chunk_id:literal, || $body:expr $(,)?) => {
         $vis fn $name() -> $crate::__nativeview_view::AnyView {
             $crate::__nativeview_view::define_split_view!(__nv_split_route_chunk, $chunk_id, || $body);
@@ -72,6 +73,38 @@ macro_rules! define_split_route {
             $crate::view_ui::lazy_route_with_fallback(__nv_split_route_chunk(), $fallback)
         }
     };
+    ($vis:vis $name:ident, $chunk_id:literal, setup: |$cx:ident| $setup:expr, || $body:expr $(,)?) => {
+        $crate::define_split_route!($vis $name, $chunk_id, || $body, setup: |$cx| $setup);
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, setup: |$cx:ident| $setup:expr, || $body:expr, fallback: $fallback:expr $(,)?) => {
+        $crate::define_split_route!($vis $name, $chunk_id, || $body, setup: |$cx| $setup, fallback: $fallback);
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, || $body:expr, fallback: $fallback:expr, setup: |$cx:ident| $setup:expr $(,)?) => {
+        $crate::define_split_route!($vis $name, $chunk_id, || $body, setup: |$cx| $setup, fallback: $fallback);
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, || $body:expr, setup: |$cx:ident| $setup:expr $(,)?) => {
+        $vis fn $name() -> $crate::__nativeview_view::AnyView {
+            $crate::__nativeview_view::define_split_view!(
+                __nv_split_route_chunk,
+                $chunk_id,
+                || $body,
+                setup: |$cx| $setup
+            );
+            $crate::view_ui::lazy_route(__nv_split_route_chunk())
+        }
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, || $body:expr, setup: |$cx:ident| $setup:expr, fallback: $fallback:expr $(,)?) => {
+        $vis fn $name() -> $crate::__nativeview_view::AnyView {
+            $crate::__nativeview_view::define_split_view!(
+                __nv_split_route_chunk,
+                $chunk_id,
+                || $body,
+                setup: |$cx| $setup
+            );
+            $crate::view_ui::lazy_route_with_fallback(__nv_split_route_chunk(), $fallback)
+        }
+    };
+    // N-arg variants
     ($vis:vis $name:ident, $chunk_id:literal, |$($arg:ident : $arg_ty:ty),+ $(,)?| $body:expr $(,)?) => {
         $vis fn $name($($arg: $arg_ty),+) -> $crate::__nativeview_view::AnyView {
             $crate::__nativeview_view::define_split_view!(
@@ -88,6 +121,37 @@ macro_rules! define_split_route {
                 __nv_split_route_chunk,
                 $chunk_id,
                 |$($arg: $arg_ty),+| $body
+            );
+            $crate::view_ui::lazy_route_with_fallback(__nv_split_route_chunk($($arg),+), $fallback)
+        }
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, setup: |$cx:ident| $setup:expr, |$($arg:ident : $arg_ty:ty),+ $(,)?| $body:expr $(,)?) => {
+        $crate::define_split_route!($vis $name, $chunk_id, |$($arg: $arg_ty),+| $body, setup: |$cx| $setup);
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, setup: |$cx:ident| $setup:expr, |$($arg:ident : $arg_ty:ty),+ $(,)?| $body:expr, fallback: $fallback:expr $(,)?) => {
+        $crate::define_split_route!($vis $name, $chunk_id, |$($arg: $arg_ty),+| $body, setup: |$cx| $setup, fallback: $fallback);
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, |$($arg:ident : $arg_ty:ty),+ $(,)?| $body:expr, fallback: $fallback:expr, setup: |$cx:ident| $setup:expr $(,)?) => {
+        $crate::define_split_route!($vis $name, $chunk_id, |$($arg: $arg_ty),+| $body, setup: |$cx| $setup, fallback: $fallback);
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, |$($arg:ident : $arg_ty:ty),+ $(,)?| $body:expr, setup: |$cx:ident| $setup:expr $(,)?) => {
+        $vis fn $name($($arg: $arg_ty),+) -> $crate::__nativeview_view::AnyView {
+            $crate::__nativeview_view::define_split_view!(
+                __nv_split_route_chunk,
+                $chunk_id,
+                |$($arg: $arg_ty),+| $body,
+                setup: |$cx| $setup
+            );
+            $crate::view_ui::lazy_route(__nv_split_route_chunk($($arg),+))
+        }
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, |$($arg:ident : $arg_ty:ty),+ $(,)?| $body:expr, setup: |$cx:ident| $setup:expr, fallback: $fallback:expr $(,)?) => {
+        $vis fn $name($($arg: $arg_ty),+) -> $crate::__nativeview_view::AnyView {
+            $crate::__nativeview_view::define_split_view!(
+                __nv_split_route_chunk,
+                $chunk_id,
+                |$($arg: $arg_ty),+| $body,
+                setup: |$cx| $setup
             );
             $crate::view_ui::lazy_route_with_fallback(__nv_split_route_chunk($($arg),+), $fallback)
         }
@@ -123,6 +187,15 @@ mod tests {
         "router_user",
         |name: String| Text(format!("User:{name}")),
         fallback: || Text("Loading user...")
+    );
+    define_split_route!(
+        setup_route,
+        "router_setup",
+        || Text("Setup Split"),
+        setup: |cx| {
+            cx.register_backend_extension_once("router_setup_ext", |_| {});
+        },
+        fallback: || Text("Loading setup...")
     );
     define_split_view!(reports_chunk, "router_reports", || Text("Reports Split"));
 
@@ -172,5 +245,103 @@ mod tests {
         // Direct `lazy_route` and `lazy_route_with_fallback` smoke coverage.
         let _ = lazy_route(reports_chunk());
         let _ = lazy_route_with_fallback(reports_chunk(), || Text("Loading..."));
+
+        // `setup: |cx|` in `define_split_route!` records chunk + queues backend extension.
+        let mut setup_surface = ReactiveSurface::new(SurfaceId::new(250, 0), setup_route);
+        let _ = setup_surface.reconcile(FrameId(1));
+        assert!(setup_surface.mounted_split_chunks().contains("router_setup"));
+        assert!(setup_surface.has_pending_extensions());
+        assert!(surface_texts(&setup_surface).iter().any(|t| t == "Setup Split"));
+    }
+
+    define_routes! {
+        enum AutoSplitRoute {
+            #[route("/", title = "Home")]
+            #[view(|| Text("Auto Home"))]
+            Home,
+            #[route("/download", title = "Download", split = "auto_download")]
+            #[view(|| Text("Auto Download"))]
+            Download,
+            #[route("/benchmarks", title = "Benchmarks", split = "auto_benchmarks")]
+            #[view(|| Text("Auto Benchmarks"), setup: |cx| {
+                cx.register_backend_extension_once("ext:auto_bench", |_| {});
+            })]
+            Benchmarks,
+            #[route("/docs/:slug", title = "Doc", split = "auto_doc")]
+            #[view(|slug| Text(format!("AutoDoc:{slug}")), fallback: || Text("Loading doc..."))]
+            Doc { slug: String },
+            #[route("/teams/:team/:member", title = "Member", split = "auto_member")]
+            #[view(
+                |member, team| Text(format!("{team}/{member}")),
+                setup: |cx| { cx.register_backend_extension_once("ext:auto_member", |_| {}); },
+                fallback: || Text("Loading member...")
+            )]
+            Member { team: String, member: String },
+            #[route("/files/:folder/:file", title = "Folder", split = "auto_folder")]
+            #[view(|folder| Text(format!("Folder:{folder}")))]
+            Folder { folder: String, file: String },
+        }
+    }
+
+    #[test]
+    fn define_routes_split_variants_mount_on_frame_0_and_record_their_chunk() {
+        use crate::Routable;
+
+        assert_eq!(AutoSplitRoute::Home.split_chunk_id(), None);
+        assert_eq!(
+            AutoSplitRoute::Download.split_chunk_id(),
+            Some("auto_download")
+        );
+        assert_eq!(
+            AutoSplitRoute::Benchmarks.split_chunk_id(),
+            Some("auto_benchmarks")
+        );
+        assert_eq!(
+            AutoSplitRoute::Doc { slug: "intro".into() }.split_chunk_id(),
+            Some("auto_doc")
+        );
+
+        let renderer = AutoSplitRoute::route_renderer();
+        for (idx, (uri, expected, expected_chunk, expects_ext)) in [
+            ("/", "Auto Home", None, false),
+            ("/download", "Auto Download", Some("auto_download"), false),
+            ("/benchmarks", "Auto Benchmarks", Some("auto_benchmarks"), true),
+            ("/docs/intro", "AutoDoc:intro", Some("auto_doc"), false),
+            ("/teams/core/ada", "core/ada", Some("auto_member"), true),
+            ("/files/docs/a", "Folder:docs", Some("auto_folder"), false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let route = AutoSplitRoute::parse_uri(uri).expect("parse route");
+            let r = renderer.clone();
+            let mut surface = ReactiveSurface::new(SurfaceId::new(300 + idx as u32, 0), move || {
+                let r = r.clone();
+                RouterProvider::new(route.clone(), move |rt: &AutoSplitRoute| r.render(rt))
+            });
+            let _ = surface.reconcile(FrameId(1));
+            let texts = surface_texts(&surface);
+            assert!(
+                texts.iter().any(|t| t == expected),
+                "expected {expected:?} in {texts:?} for uri {uri}"
+            );
+            match expected_chunk {
+                Some(chunk) => assert!(
+                    surface.mounted_split_chunks().contains(chunk),
+                    "expected mounted_split_chunks to contain {chunk:?} for uri {uri}; got {:?}",
+                    surface.mounted_split_chunks()
+                ),
+                None => assert!(
+                    surface.mounted_split_chunks().is_empty(),
+                    "non-split route {uri} must not record split chunks; got {:?}",
+                    surface.mounted_split_chunks()
+                ),
+            }
+            assert_eq!(
+                surface.has_pending_extensions(),
+                expects_ext,
+                "unexpected pending extensions state for uri {uri}"
+            );
+        }
     }
 }

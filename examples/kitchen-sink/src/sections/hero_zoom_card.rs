@@ -11,7 +11,7 @@ use nativeview_router::{
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::AriaRole;
 use nativeview_tables::FlexWrap;
-use nativeview_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
+use nativeview_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Theme};
 use nativeview_view::{component, view, AnyView, AriaProps, Node, View};
 
 use crate::i18n_copy::copy;
@@ -33,7 +33,7 @@ struct GalleryItem {
     title: &'static str,
     subtitle: &'static str,
     details: &'static str,
-    color: ColorRgba,
+    bg: ColorRgba,
 }
 
 const ITEMS: [GalleryItem; 3] = [
@@ -43,7 +43,7 @@ const ITEMS: [GalleryItem; 3] = [
         title: "Alpine Dawn",
         subtitle: "2,480 m · Dolomites",
         details: "Hero uses native iOS 18+ zoom transitions, Android shared-element + predictive-back scrubbing, and Web SSR view-transition-name by default.",
-        color: ColorRgba::rgb(44, 107, 179),
+        bg: Theme::DARK.status.info.solid,
     },
     GalleryItem {
         id: 1,
@@ -51,7 +51,7 @@ const ITEMS: [GalleryItem; 3] = [
         title: "Coastal Fog",
         subtitle: "Pacific Headlands",
         details: "Call .cross_platform() on Hero to opt out of platform-native zoom and run the engine spring FLIP flight everywhere.",
-        color: ColorRgba::rgb(28, 128, 114),
+        bg: Theme::DARK.status.success.solid,
     },
     GalleryItem {
         id: 2,
@@ -59,7 +59,7 @@ const ITEMS: [GalleryItem; 3] = [
         title: "Desert Dusk",
         subtitle: "Red Rock Basin",
         details: "Swipe back interactively on iOS 18+ or Android 14+ (or press Back) to return smoothly to the source thumbnail.",
-        color: ColorRgba::rgb(189, 91, 49),
+        bg: Theme::DARK.status.warning.solid,
     },
 ];
 
@@ -183,7 +183,7 @@ fn HeroGridView(mode: HeroTransitionMode) -> impl View {
                         .width_pct(100.0)
                         .height_px(88.0)
                         .radius(10.0)
-                        .bg(item.color)
+                        .bg(item.bg)
                         .padding(12.0)
                         .flex_col()
                         .justify_content(FlexJustify::FlexEnd),
@@ -259,7 +259,7 @@ fn HeroDetailView(id: u8, mode: HeroTransitionMode) -> impl View {
                 .width_pct(100.0)
                 .height_px(136.0)
                 .radius(14.0)
-                .bg(item.color)
+                .bg(item.bg)
                 .padding(16.0)
                 .flex_col()
                 .justify_content(FlexJustify::FlexEnd)
@@ -276,7 +276,7 @@ fn HeroDetailView(id: u8, mode: HeroTransitionMode) -> impl View {
                 item.subtitle,
                 style: TypedStyle::new()
                     .font_size(13.0)
-                    .color(ColorRgba::rgba(255, 255, 255, 220)),
+                    .color(ColorRgba::WHITE.with_alpha(220)),
             )
         }
     };

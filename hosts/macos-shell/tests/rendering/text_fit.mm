@@ -11,6 +11,7 @@
 #import <nv/text_input/apple/plugin.h>
 #import <nv/text_input/apple/mac_input_field.h>
 #import <nv/apple/mac_label_field.h>
+#import <nv/apple/node_press.h>
 #import <nv/apple/support.h>
 #import <nv/apple/text_layout.h>
 
@@ -59,9 +60,9 @@ Measured measure(const NvTextParagraphView &pv, float max_width) {
   return {w, h};
 }
 
-/// `label`'s cell drawn into `box` without any clip, on a bitmap spanning `box` plus `kMargin` on
+/// `label` drawn into `box` without any clip, on a bitmap spanning `box` plus `kMargin` on
 /// every side at `kScale`.
-NSBitmapImageRep *render_unclipped(NvLabelTextField *label, Measured box) {
+NSBitmapImageRep *render_unclipped(NvAppleStaticTextView *label, Measured box) {
   const NSSize size = NSMakeSize(std::ceil(box.width) + 2.0 * kMargin, std::ceil(box.height) + 2.0 * kMargin);
   NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
                                                                   pixelsWide:static_cast<NSInteger>(size.width) * kScale
@@ -78,9 +79,10 @@ NSBitmapImageRep *render_unclipped(NvLabelTextField *label, Measured box) {
   CGContextRef cg = bitmap.CGContext;
   CGContextTranslateCTM(cg, 0.0, size.height);
   CGContextScaleCTM(cg, 1.0, -1.0);
+  CGContextTranslateCTM(cg, kMargin, kMargin);
   [NSGraphicsContext saveGraphicsState];
   NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:cg flipped:YES];
-  [label.cell drawInteriorWithFrame:NSMakeRect(kMargin, kMargin, box.width, box.height) inView:label];
+  [label drawRect:NSMakeRect(0.0, 0.0, box.width, box.height)];
   [NSGraphicsContext restoreGraphicsState];
   return rep;
 }
@@ -98,7 +100,7 @@ struct Ink {
 /// the web, where ink overflows the line box: `kSlack` sideways (side bearings), `0.1em` below (a
 /// heavy `ç` cedilla), and anything above (a heavy `Ü` diaeresis). A wrapped line still shows: its
 /// glyph bodies lie a full line below the box.
-int ink_outside(NvLabelTextField *label, Measured box, float font_size) {
+int ink_outside(NvAppleStaticTextView *label, Measured box, float font_size) {
   NSBitmapImageRep *rep = render_unclipped(label, box);
   const Ink ink(rep);
   const CGFloat x0 = (kMargin - kSlack) * kScale, x1 = (kMargin + box.width + kSlack) * kScale;
@@ -118,14 +120,14 @@ int ink_outside(NvLabelTextField *label, Measured box, float font_size) {
 void check_fits(const NvTextParagraphView &pv, float max_width, const char *what) {
   const Measured box = measure(pv, max_width);
   CHECK(box.width > 0.0 && box.height > 0.0);
-  NvLabelTextField *label = [[NvLabelTextField alloc] initWithFrame:NSMakeRect(0, 0, box.width, box.height)];
+  NvAppleStaticTextView *label = [[NvAppleStaticTextView alloc] initWithFrame:NSMakeRect(0, 0, box.width, box.height)];
   label.nvMaxLines = pv.max_lines;
   label.attributedStringValue = nv::apple::attributed_string_for_paragraph(pv);
   float font_size = 0.0f;
   for (uint32_t i = 0; i < pv.run_count; ++i) font_size = std::max(font_size, pv.runs[i].font_size);
   const int outside = ink_outside(label, box, font_size);
-  // The label's own fitting size at its measured width is the measured box too.
-  const NSSize fit = [label.cell cellSizeForBounds:NSMakeRect(0, 0, box.width, CGFLOAT_MAX)];
+  const CGSize rawFit = nv::apple::attributed_text_size(label.attributedStringValue, box.width, pv.max_lines);
+  const NSSize fit = NSMakeSize(std::ceil(rawFit.width), std::ceil(rawFit.height));
   if (outside != 0 || fit.width > box.width || fit.height > box.height) {
     std::fprintf(stderr, "  clipped: %s (max_width %.1f) box %.1fx%.1f fit %.2fx%.2f, %d px outside\n", what,
                  max_width, box.width, box.height, fit.width, fit.height, outside);
@@ -190,10 +192,10 @@ std::vector<InkBox> ink_lines(NSBitmapImageRep *rep, CGFloat margin) {
   return lines;
 }
 
-std::vector<InkBox> ink_lines(NvLabelTextField *label, Measured box) { return ink_lines(render_unclipped(label, box), kMargin); }
+std::vector<InkBox> ink_lines(NvAppleStaticTextView *label, Measured box) { return ink_lines(render_unclipped(label, box), kMargin); }
 
-NvLabelTextField *mounted_label(const NvTextParagraphView &pv, Measured box) {
-  NvLabelTextField *label = [[NvLabelTextField alloc] initWithFrame:NSMakeRect(0, 0, box.width, box.height)];
+NvAppleStaticTextView *mounted_label(const NvTextParagraphView &pv, Measured box) {
+  NvAppleStaticTextView *label = [[NvAppleStaticTextView alloc] initWithFrame:NSMakeRect(0, 0, box.width, box.height)];
   label.nvMaxLines = pv.max_lines;
   label.attributedStringValue = nv::apple::attributed_string_for_paragraph(pv);
   return label;
@@ -271,8 +273,8 @@ void check_hit_matches_ink(uint8_t align, float size, float line_height, float b
 /// included), at the same places, as its cell drew before.
 void check_editor_matches_cell(const char *what, const NvTextParagraphView &pv, float max_width) {
   const Measured box = measure(pv, max_width);
-  NvLabelTextField *label = mounted_label(pv, box);
-  label.selectable = YES;
+  NvAppleStaticTextView *label = mounted_label(pv, box);
+  label.nvSelectable = YES;
   NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, box.width + 40.0, box.height + 40.0)
                                                  styleMask:NSWindowStyleMaskTitled  // can take focus
                                                    backing:NSBackingStoreBuffered
@@ -299,10 +301,9 @@ void check_editor_matches_cell(const char *what, const NvTextParagraphView &pv, 
     return ink_lines(rep, 0.0);
   };
   const std::vector<InkBox> cell = render();
-  CHECK([window makeFirstResponder:label]);
-  [label selectText:nil];  // what becoming first responder does in a key window
-  NSText *editor = label.currentEditor;
-  CHECK(editor != nil);
+  NSTextView *editor = [label nvBeginTextSelection];
+  CHECK(editor != nil && label.nvActiveSelectionEditor == editor);
+  CHECK(window.firstResponder == editor);
   editor.selectedRange = NSMakeRange(0u, 0u);
   const std::vector<InkBox> edited = render();
   bool same = editor != nil && cell.size() == edited.size() && !cell.empty();
@@ -423,7 +424,7 @@ void check_off_main_thread_handoff_and_reuse() {
   CHECK(entriesAfterMeasure == 1u);
 
   // First draw on the main thread at the measured width must reuse the handed-off layout (hit, no new miss).
-  NvLabelTextField *label = mounted_label(pv, measured);
+  NvAppleStaticTextView *label = mounted_label(pv, measured);
   (void)render_unclipped(label, measured);
   uint64_t hitsAfterDraw = 0, missesAfterDraw = 0;
   NSUInteger entriesAfterDraw = 0;
@@ -438,8 +439,8 @@ void check_off_main_thread_handoff_and_reuse() {
   const Measured singleBox = measure(singlePv, INFINITY);
   uint64_t hitsBeforeSingle = 0, missesBeforeSingle = 0;
   [NvAppleTextLayout getCacheStatsHits:&hitsBeforeSingle misses:&missesBeforeSingle entries:nullptr];
-  NvLabelTextField *singleLabel = mounted_label(singlePv, singleBox);
-  singleLabel.selectable = YES;
+  NvAppleStaticTextView *singleLabel = mounted_label(singlePv, singleBox);
+  singleLabel.nvSelectable = YES;
   (void)render_unclipped(singleLabel, singleBox);
   uint64_t hitsAfterSingle = 0, missesAfterSingle = 0;
   [NvAppleTextLayout getCacheStatsHits:&hitsAfterSingle misses:&missesAfterSingle entries:nullptr];
@@ -485,7 +486,7 @@ void check_off_main_thread_handoff_and_reuse() {
     uint64_t hitsBeforeRtl = 0, missesBeforeRtl = 0;
     [NvAppleTextLayout getCacheStatsHits:&hitsBeforeRtl misses:&missesBeforeRtl entries:nullptr];
     const Measured widerBox{260.0, rtlNatural.height};
-    NvLabelTextField *rtlLabel = mounted_label(rtlPv, widerBox);
+    NvAppleStaticTextView *rtlLabel = mounted_label(rtlPv, widerBox);
     const std::vector<InkBox> rtlInk = ink_lines(rtlLabel, widerBox);
     uint64_t hitsAfterRtl = 0, missesAfterRtl = 0;
     [NvAppleTextLayout getCacheStatsHits:&hitsAfterRtl misses:&missesAfterRtl entries:nullptr];
@@ -516,7 +517,7 @@ void check_off_main_thread_handoff_and_reuse() {
     });
   }
   const Measured stressBox = measure(stressPv, 140.0f);
-  NvLabelTextField *stressLabel = mounted_label(stressPv, stressBox);
+  NvAppleStaticTextView *stressLabel = mounted_label(stressPv, stressBox);
   for (int i = 0; i < 10; ++i) {
     (void)render_unclipped(stressLabel, stressBox);
     (void)nv::apple::native_paragraph_hit_test(nullptr, &stressPv, static_cast<float>(stressBox.width), 10.0f, 8.0f);
@@ -665,9 +666,8 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
   CHECK([view.nvHost preallocPoolCount] == kExpectedPoolTotal);
   CHECK([view.nvHost runIdlePreallocSlice] == 0u);
 
-  // 3. Reconciling new Container + static Text + selectable Text + Scroll nodes acquires
-  //    Container, static Text (`NvAppleStaticTextView`), and Scroll from the prealloc pool, while
-  //    selectable Text (`user_select == TEXT`) creates `NvLabelTextField` bypassing the static pool.
+  // 3. Reconciling new Container + static Text + selectable Text + Scroll nodes acquires all four
+  //    from the unified prealloc pool (`NvAppleStaticTextView` for both static and selectable text).
   auto core_slot = [](uint64_t key) { return Nv02FrameBuilder::core_slot(Key64{key}); };
   constexpr uint32_t kBox = 2u, kStaticText = 3u, kScroll = 4u, kSelectableText = 5u;
   Nv02FrameBuilder b(1u);
@@ -685,10 +685,13 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
   b.set_children(1u, {kBox, kStaticText, kScroll, kSelectableText});
   const std::vector<uint8_t> frame = b.finish();
   CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]]);
-  CHECK([view.nvHost preallocPoolCount] == kExpectedPoolTotal - 3u);
+  CHECK([view.nvHost preallocPoolCount] == kExpectedPoolTotal - 4u);
   CHECK([view nativeViewForNodeId:kBox] != nil);
   CHECK([[view nativeViewForNodeId:kStaticText] isKindOfClass:[NvAppleStaticTextView class]]);
-  CHECK([[view nativeViewForNodeId:kSelectableText] isKindOfClass:[NvLabelTextField class]]);
+  CHECK(![(NvAppleStaticTextView *)[view nativeViewForNodeId:kStaticText] nvSelectable]);
+  CHECK([[view nativeViewForNodeId:kSelectableText] isKindOfClass:[NvAppleStaticTextView class]]);
+  CHECK([(NvAppleStaticTextView *)[view nativeViewForNodeId:kSelectableText] nvSelectable]);
+  CHECK([(NvAppleStaticTextView *)[view nativeViewForNodeId:kSelectableText] nvActiveSelectionEditor] == nil);
   NSView *scrollView = [view nativeViewForNodeId:kScroll];
   CHECK([scrollView isKindOfClass:[NSScrollView class]]);
   NSView *doc = ((NSScrollView *)scrollView).documentView;
@@ -820,11 +823,17 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
     [rv.nvHost teardownSession];
   }
 
-  // 7b. Selectable text (`NvLabelTextField`) recycling across page navigations: reuses the exact
-  //     view instance, clears field editor / maxLines / overline state, and never leaks into the
-  //     non-selectable `NvAppleStaticTextView` pool.
+  // 7b. Unified selectable text (`NvAppleStaticTextView` + lazy window-shared selection editor):
+  //     begins selection on demand, transfers cleanly across views, clamps on text shrink, clears
+  //     on Esc / recycle, and reuses the exact pooled view instance with zero stale state.
   {
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    win.releasedWhenClosed = NO;
     RCTNvMacComponentView *rv = macos_test::make_view();
+    win.contentView = rv;
     constexpr uint32_t kSelA = 2u, kSelB = 3u, kStaticB = 4u;
     Nv02FrameBuilder fa(1u);
     fa.declare_core_tables().create_nodes({1u, kSelA});
@@ -840,15 +849,21 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
     const std::vector<uint8_t> bytesA = fa.finish();
     CHECK([rv.nvHost submitNv02Frame:[NSData dataWithBytes:bytesA.data() length:bytesA.size()]]);
     NSView *selAView = [rv nativeViewForNodeId:kSelA];
-    CHECK([selAView isKindOfClass:[NvLabelTextField class]]);
-    NvLabelTextField *selA = (NvLabelTextField *)selAView;
+    CHECK([selAView isKindOfClass:[NvAppleStaticTextView class]]);
+    NvAppleStaticTextView *selA = (NvAppleStaticTextView *)selAView;
     CHECK(selA.nvMaxLines == 2u);
-    CHECK(selA.nvOverline == YES);
-    // Lazily instantiate the cell's field editor and set a non-empty selection range.
-    NSTextView *oldEditor = [(NvLabelCell *)selA.cell fieldEditorForView:selA];
-    CHECK(oldEditor != nil);
-    [oldEditor.textStorage setAttributedString:selA.attributedStringValue];
-    oldEditor.selectedRange = NSMakeRange(0, 4);
+    CHECK([selA.attributedStringValue attribute:@"nv.text.deco" atIndex:0u effectiveRange:nullptr] != nil);
+    CHECK(selA.nvSelectable == YES);
+    CHECK(selA.nvActiveSelectionEditor == nil);
+    // Lazily attach the window's shared selection editor and verify VoiceOver + selection clamping.
+    NSTextView *editor = [selA nvBeginTextSelection];
+    CHECK(editor != nil && selA.nvActiveSelectionEditor == editor);
+    editor.selectedRange = NSMakeRange(0, 4);
+    CHECK([selA.accessibilitySelectedText isEqualToString:@"Page"]);
+    CHECK(NSEqualRanges(selA.accessibilitySelectedTextRange, NSMakeRange(0, 4)));
+    // Live text shrink clamps selectedRange safely without throwing.
+    selA.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Hi"];
+    CHECK(NSMaxRange(editor.selectedRange) <= 2u);
 
     // Frame 2: unmount kSelA, mount new selectable kSelB + non-selectable kStaticB.
     Nv02FrameBuilder fb(2u);
@@ -866,22 +881,23 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
     NSView *staticBView = [rv nativeViewForNodeId:kStaticB];
     CHECK(selBView == selAView);
     CHECK([staticBView isKindOfClass:[NvAppleStaticTextView class]]);
-    CHECK(staticBView != selAView);
-    NvLabelTextField *selB = (NvLabelTextField *)selBView;
+    NvAppleStaticTextView *selB = (NvAppleStaticTextView *)selBView;
     CHECK(selB.nvMaxLines == 0u);
-    CHECK(selB.nvOverline == NO);
-    CHECK(selB.nvOverlineColor == nil);
-    CHECK(selB.selectable == YES);
-    CHECK(selB.editable == NO);
-    CHECK(selB.currentEditor == nil);
+    CHECK([selB.attributedStringValue attribute:@"nv.text.deco" atIndex:0u effectiveRange:nullptr] == nil);
+    CHECK(selB.nvSelectable == YES);
+    CHECK(selB.nvActiveSelectionEditor == nil);
     CHECK([selB.stringValue isEqualToString:@"Page B Selectable"]);
-    // Fresh field editor after recycle has zero stale text or selection.
-    NSTextView *freshEditor = [(NvLabelCell *)selB.cell fieldEditorForView:selB];
-    CHECK(freshEditor != nil && freshEditor != oldEditor);
-    CHECK(freshEditor.selectedRange.length == 0u);
-    CHECK(freshEditor.textStorage.length == 0u);
+    // Re-attaching reuses the same window-shared editor with zero stale selection; Esc detaches it.
+    NSTextView *reusedEditor = [selB nvBeginTextSelection];
+    CHECK(reusedEditor == editor);
+    CHECK(reusedEditor.selectedRange.length == 0u);
+    CHECK([reusedEditor.string isEqualToString:@"Page B Selectable"]);
+    [reusedEditor cancelOperation:nil];
+    CHECK(selB.nvActiveSelectionEditor == nil);
+    // Non-selectable view declines selection.
+    CHECK([(NvAppleStaticTextView *)staticBView nvBeginTextSelection] == nil);
 
-    // Unmount kSelB -> recycled into selectable pool; memory pressure drains it.
+    // Unmount kSelB + kStaticB -> recycled into unified text pool; memory pressure drains it.
     Nv02FrameBuilder fc(3u);
     fc.remove_nodes({kSelB, kStaticB});
     fc.set_children(1u, {});
@@ -891,6 +907,7 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
     [rv.nvHost notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL];
     CHECK([rv.nvHost preallocPoolCount] == 0u);
     [rv.nvHost teardownSession];
+    [win close];
   }
 
   // 8. Session teardown immediately drains any remaining pooled views.
@@ -926,7 +943,7 @@ void check_truncated_text_reads_the_full_text() {
   NSString *fullStr = [[NSString alloc] initWithBytes:full.data() length:full.size() encoding:NSUTF8StringEncoding];
   for (uint32_t node : {kStatic, kSelectable}) {
     NSView *view = [rv nativeViewForNodeId:node];
-    CHECK([view isKindOfClass:node == kStatic ? [NvAppleStaticTextView class] : [NvLabelTextField class]]);
+    CHECK([view isKindOfClass:[NvAppleStaticTextView class]]);
     NSString *painted = [(id)view stringValue];
     CHECK([painted hasSuffix:@"\u2026"] && painted.length < fullStr.length);
     CHECK([fullStr hasPrefix:[painted substringToIndex:painted.length - 1]]);

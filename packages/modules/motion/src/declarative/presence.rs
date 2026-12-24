@@ -11,7 +11,7 @@ use super::DeclarativeMotionTickHook;
 
 impl DeclarativeMotionTickHook {
     /// Applies slot `idx`'s current [`crate::PresenceMotion`] exit token.
-    pub(super) fn sync_presence<S: MotionSource>(&mut self, src: &S, idx: usize) {
+    pub(crate) fn sync_presence<S: MotionSource>(&mut self, src: &S, idx: usize) {
         let Some(state) = self.slots.get(idx).and_then(Option::as_ref) else {
             return;
         };
@@ -86,5 +86,33 @@ impl DeclarativeMotionTickHook {
             state.presence_exit_reported = true;
             settle_exit(token);
         }
+    }
+
+    /// Promotes any in-flight `pending_exit_hold` to `exit_hold` when `snap_node` clears active
+    /// channels (single-frame `suppress_transitions`), subtracts held groups from `settled`, and
+    /// fires `settle_exit` so presence exits are never orphaned.
+    pub(super) fn finish_snapped_presence_exit(
+        &mut self,
+        idx: usize,
+        settled: &mut crate::engine::SettledGroups,
+    ) {
+        let promoted = self.slots.get_mut(idx).and_then(Option::as_mut).and_then(|state| {
+            let exit_pose = state.pending_exit_hold.take()?;
+            let hold = super::state::pose_to_override(state.id, exit_pose);
+            if hold.mask == 0 {
+                return None;
+            }
+            state.exit_hold = Some(hold);
+            Some(hold)
+        });
+        if let Some(hold) = promoted {
+            let held = hold_groups(Some(hold));
+            settled.visual &= !held.visual;
+            settled.text &= !held.text;
+            settled.transform &= !held.transform;
+            self.publish_dirty = true;
+            self.mark_exit_hold_slot(idx);
+        }
+        self.report_presence_exit(idx);
     }
 }

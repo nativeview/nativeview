@@ -11,9 +11,10 @@ use nativeview_linking::Link;
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::StyleRules;
 use nativeview_tables::tables::{
     Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Display, Layout, Responsive,
-    ResponsiveRules, Visual,
+    Visual,
 };
 use nativeview_view::{component, AriaProps, Node, ReactiveSurface, Text, View};
 use nativeview_test_support::text::{subtree_text, TextScope};
@@ -335,11 +336,6 @@ impl DocsHarness {
             .collect()
     }
 
-    /// `aria-pressed` of a node (`None` when the node does not declare it).
-    pub fn aria_pressed(&self, id: NodeId) -> Option<bool> {
-        tri_bool(self.surface.store().try_row::<Accessibility>(id)?.pressed()?)
-    }
-
     /// `aria-selected` of a node (`None` when the node does not declare it).
     pub fn aria_selected(&self, id: NodeId) -> Option<bool> {
         tri_bool(self.surface.store().try_row::<Accessibility>(id)?.selected()?)
@@ -405,8 +401,8 @@ impl DocsHarness {
         let store = self.surface.store();
         store
             .try_row::<Responsive>(id)
-            .and_then(|r| store.resource::<ResponsiveRules>(r.rules()))
-            .is_some_and(|rules| rules.iter().any(|(q, _)| q == query))
+            .and_then(|r| store.resource::<StyleRules>(r.style_rules()))
+            .is_some_and(|rules| rules.iter().any(|rv| rv.predicate.media == Some(query)))
     }
 
     /// `(id, trigger)` of `node`'s `IslandRegion` row.

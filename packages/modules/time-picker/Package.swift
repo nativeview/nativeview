@@ -6,11 +6,11 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewTimePickerApple", targets: ["NativeViewTimePickerApple"]),
-        .library(name: "NativeViewTimePickerSwiftUI", targets: ["NativeViewTimePickerSwiftUI"]),
+        .library(name: "NativeViewTimePickerWatchOS", targets: ["NativeViewTimePickerWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -22,13 +22,14 @@ let package = Package(
             path: "apple/Sources/NativeViewTimePickerApple"
         ),
         .target(
-            name: "NativeViewTimePickerSwiftUI",
+            name: "NativeViewTimePickerWatchOS",
             dependencies: [
                 "NativeViewTimePickerApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewTimePickerSwiftUI"
+            path: "watchos/Sources/NativeViewTimePickerWatchOS"
         ),
         .testTarget(
             name: "NativeViewTimePickerAppleTests",
@@ -40,16 +41,17 @@ let package = Package(
             path: "apple/Tests/NativeViewTimePickerAppleTests"
         ),
         .testTarget(
-            name: "NativeViewTimePickerSwiftUITests",
+            name: "NativeViewTimePickerWatchOSTests",
             dependencies: [
-                "NativeViewTimePickerSwiftUI",
+                "NativeViewTimePickerWatchOS",
                 "NativeViewTimePickerApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NativeViewTimePickerSwiftUITests"
+            path: "watchos/Tests/NativeViewTimePickerWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

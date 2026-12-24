@@ -114,6 +114,10 @@ QtFilesystemHost::~QtFilesystemHost() {
 
 void QtFilesystemHost::set_parent_widget(QWidget* parent) noexcept { state_->parent = parent; }
 
+nv::hybrid::FilesystemCapabilities QtFilesystemHost::capabilities(NvSurfaceToken /*surface*/) {
+  return nv::filesystem_cxx::make_desktop_capabilities();
+}
+
 std::string QtFilesystemHost::standardPath(
     NvSurfaceToken /*surface*/, nv::hybrid::StandardPathKind kind) {
   QString path;
@@ -354,6 +358,74 @@ void QtFilesystemHost::saveFile(
         dialog->open();
       },
       std::move(abort_fn));
+}
+
+void QtFilesystemHost::readFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::function<void(int32_t, std::vector<uint8_t>)> on_done) {
+  nv::filesystem_cxx::dispatch_local_read_file(uri, on_done);
+}
+
+void QtFilesystemHost::writeFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::host::ByteView data,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_write_file(uri, data, on_done);
+}
+
+void QtFilesystemHost::deleteFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_delete_file(uri, on_done);
+}
+
+void QtFilesystemHost::persistGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, std::string)> on_done) {
+  nv::filesystem_cxx::dispatch_local_persist_grant(uri, mode, on_done);
+}
+
+void QtFilesystemHost::resolveGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view token,
+    std::function<void(int32_t, std::string)> on_done) {
+  nv::filesystem_cxx::dispatch_local_resolve_grant(token, on_done);
+}
+
+void QtFilesystemHost::checkGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
+  nv::filesystem_cxx::dispatch_local_check_grant(uri, mode, on_done);
+}
+
+void QtFilesystemHost::requestGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
+  nv::filesystem_cxx::dispatch_local_check_grant(uri, mode, on_done);
+}
+
+void QtFilesystemHost::releaseGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view token,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_release_grant(token, on_done);
 }
 
 void QtFilesystemHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {

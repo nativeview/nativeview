@@ -15,7 +15,6 @@ use nativeview_tables::tables::{
 };
 
 fn assert_run_partition_invariant(store: &NodeStore, paras: &ParagraphStore) {
-    let text_slab_len = store.text_slab().len();
     for span in paras.spans() {
         assert!(
             store.is_live(span.owner_node_id),
@@ -57,9 +56,10 @@ fn assert_run_partition_invariant(store: &NodeStore, paras: &ParagraphStore) {
                 .as_usize()
                 .checked_add(run.font_family_len.as_usize())
                 .expect("family range overflow");
+            let fam_slab_len = view.font_families_slab.len;
             assert!(
-                fam_end <= text_slab_len,
-                "font_family span out of bounds: {fam_end} > {text_slab_len}"
+                fam_end <= fam_slab_len,
+                "font_family span out of bounds: {fam_end} > {fam_slab_len}"
             );
             cursor = end;
         }
@@ -96,7 +96,8 @@ fn inline_nodes_have_zero_taffy_boxes_and_valid_run_partition() {
         tx.edit::<TextContent>(p).text("");
         tx.edit::<Accessibility>(a).role(Some(AriaRole::Link));
         tx.edit::<Interaction>(a).cursor(CursorKind::Pointer).focusable(true);
-        tx.edit::<Typography>(a).font_family("JetBrains Mono, monospace");
+        tx.edit::<Typography>(a)
+            .font_family(Some(&nativeview_store::TextRes::from("JetBrains Mono, monospace")));
         tx.edit::<TextContent>(b).text("Café 🚀 ");
         tx.edit::<Visual>(hid).visibility(Visibility::Hidden);
         tx.edit::<TextContent>(hid).text("ghost ");
@@ -292,7 +293,7 @@ fn compile_paragraph_refreshes_relocated_str_arena_offsets_when_hashes_match() {
         let d = tx.create();
         tx.set_children(NodeId::ROOT, &[p, d]);
         tx.edit::<TextContent>(p).text("a");
-        tx.edit::<Typography>(p).font_family("Mono");
+        tx.edit::<Typography>(p).font_family(Some(&nativeview_store::TextRes::from("Mono")));
         tx.edit::<TextContent>(d).text("x");
         tx.commit_into(&mut changes);
         (p, d)
@@ -305,11 +306,12 @@ fn compile_paragraph_refreshes_relocated_str_arena_offsets_when_hashes_match() {
     {
         let mut tx = store.tx();
         tx.edit::<TextContent>(para).text("much longer string here");
-        tx.edit::<Typography>(para).font_family("VeryLongFontFamilyName");
+        tx.edit::<Typography>(para)
+            .font_family(Some(&nativeview_store::TextRes::from("VeryLongFontFamilyName")));
         tx.edit::<TextContent>(decoy).text("ZZZZ");
-        tx.edit::<Typography>(decoy).font_family("XXXX");
+        tx.edit::<Typography>(decoy).font_family(Some(&nativeview_store::TextRes::from("XXXX")));
         tx.edit::<TextContent>(para).text("a");
-        tx.edit::<Typography>(para).font_family("Mono");
+        tx.edit::<Typography>(para).font_family(Some(&nativeview_store::TextRes::from("Mono")));
         tx.commit_into(&mut changes);
     }
     paras.sync_changes(&store, &changes, InheritedText::default(), None, false);

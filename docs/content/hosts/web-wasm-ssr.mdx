@@ -8,6 +8,14 @@ order: 3
 
 `packages/backends/web` compiles the exact same `NodeStore` / `NV02` pipeline to `wasm32-unknown-unknown` (browser DOM + CSS Flexbox/Grid + HTML5 `<canvas>`) and native Rust (static **HTML5 SSR**). `hosts/web-shell` packages it into one production bundle per app (Cargo features `app-studio` / `app-kitchen-sink`) plus a `dev` bundle with `NV_HOT_PATCH` hot reload, multi-surface `ACTIVE_SHELLS` popups, and live `?pair=ws://...` device pairing. Frame 0 comes from SSR HTML.
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Embedding Web surfaces from TypeScript and other hosts">
+`nativeview-backend-web` compiles Rust UI trees to WASM and static HTML5 SSR. To embed exported components inside an existing React, Vite, or Custom Elements app, see the [TypeScript SDK](/sdks/typescript) (`@nativeview/web`). Switch the language selector to **Rust** to view the low-level Rust WASM mount snippet below.
+</Callout>
+
+</LangOnly>
+
 ## Option 5 Hybrid CSS Architecture
 
 Naive WASM DOM engines rewrite inline `element.style.cssText` on every node mutation, triggering massive JS/WASM boundary crossings and preventing Blink's Matched Properties Cache (MPC) and Firefox Stylo from sharing computed styles across rows.
@@ -16,8 +24,8 @@ Naive WASM DOM engines rewrite inline `element.style.cssText` on every node muta
 
 1. **Deferred end-of-frame `dirty_styles` flush** — Multiple `SetLayout`/`SetStyle` ops touching one node coalesce into a single style flush at `Opcode::Commit`.
 2. **Static `.nv` base reset** — One `<style data-nv-base>` sheet handles box-sizing, flex defaults, and `font-family: inherit`, while `.nv-tl` handles parent-to-leaf text style inheritance cleanly.
-3. **Content-addressed structural class cache (`.s<base36(xxh64)>`)** — Deterministic CSS declarations are hashed with XXH64 and inserted once into a batched `CSSStyleSheet` (`replaceSync`/`insertRule`, capped at `MAX_DYNAMIC_RULES = 4096`). On NV Studio Frame 0, this cuts CSS bytes by **-86.3%**, reduces DOM flush crossings from **723 → 269**, and achieves **~95%+** browser style-sharing hits.
-4. **Volatile inline escape hatch** — High-cardinality continuous values (`VirtualList` spacers `> 2048px`, fractional coordinates, animated opacity) bypass the rule table and write directly to inline styles so the stylesheet never thrashes.
+3. **Content-addressed structural class cache (`.n<hash>`, `._n<hash>` in release builds)** — Deterministic CSS declarations are hashed with XXH64 and inserted once into a batched `CSSStyleSheet` (`replaceSync`/`insertRule`, capped at `MAX_DYNAMIC_RULES = 8192`). On NV Studio Frame 0, this cuts CSS bytes by **-86.3%**, reduces DOM flush crossings from **723 → 269**, and achieves **~95%+** browser style-sharing hits.
+4. **Volatile inline escape hatch** — The size and insets of an absolutely positioned node, the transform and opacity of any node, and the style of a node that changes on every update are written inline, so scrolling a virtualized grid adds no rules to the stylesheet. Inline styles go through CSSOM (`element.style`), which a Content Security Policy without `'unsafe-inline'` allows.
 5. **Keyed minimal-diff `SetChildren`** — O(N) head/tail-trimmed DOM reconciliation replaces full child wipes, preserving focused inputs, IME composition, and scroll offsets.
 
 ## Semantic HTML5 SSR & Progressive Island Hydration
@@ -72,7 +80,11 @@ Split and floating keyboards (narrower than the page), hardware keyboards and pi
 
 ### Overlay or resize
 
-`KeyboardMode` chooses how the keyboard meets the surface. `Auto` (the default) overlays where the browser reports the keyboard's geometry (Chromium) and resizes elsewhere. Set it on the surface controller:
+`KeyboardMode` chooses how the keyboard meets the surface. `Auto` (the default) overlays where the browser reports the keyboard's geometry (Chromium) and resizes elsewhere.
+
+<LangOnly lang="rust">
+
+Set it on the surface controller:
 
 ```rust
 use nativeview_backend_web_runtime::mount_reactive_app_with;
@@ -82,6 +94,8 @@ let controller = mount_reactive_app_with(app, "nv-root", |_| {})?;
 // Let the browser shrink the page instead of overlaying it.
 controller.set_keyboard_mode(KeyboardMode::Resize);
 ```
+
+</LangOnly>
 
 `Overlay` keeps the page size in every browser (`interactive-widget=resizes-visual` where the VirtualKeyboard API is missing); `Resize` turns `overlaysContent` off on Chromium. The setting applies to the whole document. In the web shell, `window.__nvController.set_keyboard_mode("resize")` and `window.__nvController.keyboard_tier()` (`"virtual-keyboard"` or `"visual-viewport"`) do the same from JavaScript.
 

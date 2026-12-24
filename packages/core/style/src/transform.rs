@@ -93,6 +93,27 @@ impl TypedStyle {
         self
     }
 
+    /// Composes a horizontal 2D shear in degrees `deg` (`skewX`) onto [`Self::transform`].
+    pub fn skew_x(mut self, deg: f32) -> Self {
+        let slot = &mut self.extra_mut().transform;
+        *slot = Some(slot.unwrap_or(Transform2D::IDENTITY).with_skew_x(deg));
+        self
+    }
+
+    /// Composes a vertical 2D shear in degrees `deg` (`skewY`) onto [`Self::transform`].
+    pub fn skew_y(mut self, deg: f32) -> Self {
+        let slot = &mut self.extra_mut().transform;
+        *slot = Some(slot.unwrap_or(Transform2D::IDENTITY).with_skew_y(deg));
+        self
+    }
+
+    /// Composes combined 2D shear `(kx, ky)` in degrees onto [`Self::transform`].
+    pub fn skew(mut self, kx: f32, ky: f32) -> Self {
+        let slot = &mut self.extra_mut().transform;
+        *slot = Some(slot.unwrap_or(Transform2D::IDENTITY).with_skew(kx, ky));
+        self
+    }
+
     /// Sets the 3D perspective distance `px` in logical points (`<= 0` disables perspective).
     pub fn perspective(mut self, px: f32) -> Self {
         let slot = &mut self.extra_mut().transform;

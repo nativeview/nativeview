@@ -181,7 +181,7 @@ final class NativeViewGaugeAppleTests: XCTestCase {
             (NvGaugeModel(value: .nan, min: 10, max: 5, style: .linearCapacity, label: "Degenerate", valueText: "0%"), .standard, nil),
         ]
         for (model, density, overrideTint) in models {
-            let view = NvGaugeView(model: model, density: density, tintOverride: overrideTint)
+            let view = NvGauge(model: model, density: density, tintOverride: overrideTint)
                 .frame(width: 120, height: 60)
             let renderer = ImageRenderer(content: view)
             renderer.scale = 1
@@ -189,6 +189,28 @@ final class NativeViewGaugeAppleTests: XCTestCase {
             XCTAssertGreaterThan(image.width, 0)
             XCTAssertGreaterThan(image.height, 0)
         }
+    }
+
+    @MainActor
+    func testStandaloneNvGaugeDirectPropsInitializer() throws {
+        let view = NvGauge(
+            value: 72,
+            min: 0,
+            max: 100,
+            style: .circularCapacity,
+            label: "Battery",
+            valueText: "72%",
+            tint: .green
+        )
+        XCTAssertEqual(view.model.normalizedFraction, 0.72, accuracy: 1e-6)
+        XCTAssertEqual(view.model.style, .circularCapacity)
+        XCTAssertEqual(view.model.label, "Battery")
+        XCTAssertEqual(view.model.valueText, "72%")
+        let renderer = ImageRenderer(content: view.frame(width: 80, height: 80))
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage, "failed to render standalone NvGauge")
+        XCTAssertGreaterThan(image.width, 0)
+        XCTAssertGreaterThan(image.height, 0)
     }
     #endif
 }

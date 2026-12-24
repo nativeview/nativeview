@@ -557,3 +557,71 @@ pub fn edit_progress_history_jsonl(
         edits_existing: true,
     }))
 }
+
+const MODULES_DOCS_META_REL: &str = "docs/content/modules/_meta.toml";
+
+fn parse_meta_toml_key(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+        return None;
+    }
+    let (raw_key, _) = trimmed.split_once('=')?;
+    let key = raw_key.trim();
+    let unquoted = key
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| key.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(key);
+    (!unquoted.is_empty()).then_some(unquoted)
+}
+
+fn title_case_kebab(kebab: &str) -> String {
+    kebab
+        .split('-')
+        .filter(|seg| !seg.is_empty())
+        .map(|seg| {
+            let mut chars = seg.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Registers a scaffolded module in `docs/content/modules/_meta.toml` so it appears in the
+/// sidebar and satisfies `[INV:ui-showcase-and-docs-parity]` out of the box.
+pub fn edit_modules_docs_meta(
+    repo_root: &Path,
+    name: &CapName,
+    req: &ModuleRequest,
+) -> Result<PlannedFile, ScaffoldError> {
+    let text = read(repo_root, MODULES_DOCS_META_REL)?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if !lines.iter().any(|l| parse_meta_toml_key(l) == Some(name.kebab.as_str())) {
+        let title = title_case_kebab(&name.kebab);
+        let entry = format!("{} = {{ title = \"{title}\" }}", name.kebab);
+        let next_sep = if req.direct_spec { "sep_data" } else { "sep_media" };
+        let Some(sep_idx) = lines.iter().position(|l| parse_meta_toml_key(l) == Some(next_sep)) else {
+            return Err(ScaffoldError(format!(
+                "{MODULES_DOCS_META_REL} is missing `{next_sep}` separator anchor"
+            )));
+        };
+        let insert_at = if sep_idx > 0 && lines[sep_idx - 1].trim().is_empty() {
+            sep_idx - 1
+        } else {
+            sep_idx
+        };
+        lines.insert(insert_at, entry);
+    }
+    let mut content = lines.join("\n");
+    if text.ends_with('\n') {
+        content.push('\n');
+    }
+    Ok(PlannedFile {
+        rel: MODULES_DOCS_META_REL.into(),
+        content,
+        edits_existing: true,
+    })
+}

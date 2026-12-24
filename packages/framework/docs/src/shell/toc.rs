@@ -6,14 +6,14 @@ use std::num::NonZeroU16;
 
 use nativeview_mdx::{Block, DirectiveBlock, TocHeading};
 use nativeview_motion::projection::LayoutGroup;
-use nativeview_reactive::{untrack, Signal};
+use nativeview_reactive::{untrack, Memo, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     AriaCurrent, AriaRole, CursorKind, Overflow, OverflowWrap, Typography, WhiteSpace,
 };
 use nativeview_tables::StylePatchExt;
-use nativeview_ui::{accent_indicator, link_href_modifier, use_theme, Disclosure};
+use nativeview_ui::{accent_indicator, link_href_modifier, use_theme, Disclosure, Orientation, Separator};
 use nativeview_view::{
     component, table_fn, AnyModifier, AnyView, AriaProps, Match, Node, Show, Text, View,
 };
@@ -50,13 +50,13 @@ fn collect_visible_toc_headings(
     for block in blocks {
         match block {
             Block::Heading {
-                level: level @ (2 | 3),
+                level: 2,
                 id,
                 text,
                 line,
                 ..
             } => out.push(TocHeading {
-                level: *level,
+                level: 2,
                 id: id.clone(),
                 text: text.clone(),
                 line: *line,
@@ -101,9 +101,10 @@ fn collect_visible_toc_headings(
 
 /// One heading link sitting on the track; `close` collapses the mobile disclosure on press.
 fn toc_item(state: DocsState, heading: TocHeading, tid_prefix: &str, close: Option<Signal<bool>>) -> AnyView {
-    let indent = if heading.level == 3 { 24.0 } else { 12.0 };
+    let indent = 12.0;
     let id = heading.id.clone();
-    let is_active = move || state.active_anchor().as_deref() == Some(id.as_str());
+    let is_active_memo = Memo::new(move || state.active_anchor().as_deref() == Some(id.as_str()));
+    let is_active = move || is_active_memo.get();
     let (a_aria, a_data, a_style, a_text) = (is_active.clone(), is_active.clone(), is_active.clone(), is_active.clone());
     let a_rail = is_active;
     let anchor = heading.id.clone();
@@ -156,7 +157,7 @@ fn toc_item(state: DocsState, heading: TocHeading, tid_prefix: &str, close: Opti
                     .padding_right(4.0)
                     .padding_y(5.0)
                     .cursor(CursorKind::Pointer)
-                    .color(if on { theme.text.primary } else { rest })
+                    .color(if on { theme.text.link } else { rest })
                     .transition_colors()
                     .duration_ms(crate::tokens::press_ms(&theme))
                     .on_hover_with(|p| p.color(hover))
@@ -205,8 +206,15 @@ fn TocList(mobile: bool, close: Option<Signal<bool>>) -> impl View {
     let state = use_docs_state();
     LayoutGroup::provide(if mobile { "docs-toc-mobile" } else { "docs-toc" });
     Match::new(
-        move || (state.active_route(), state.signals.api_index_rev().get(), state.language()),
-        move |_: &(DocsRoute, u64, DocsLanguage)| {
+        move || {
+            (
+                state.active_route(),
+                state.signals.api_index_rev().get(),
+                state.signals.page_rev().get(),
+                state.language(),
+            )
+        },
+        move |_: &(DocsRoute, u64, u64, DocsLanguage)| {
             let prefix = if mobile { "docs-toc-mobile-" } else { "docs-toc-" };
             let items: Vec<AnyView> = page_toc_headings(state)
                 .into_iter()
@@ -227,6 +235,7 @@ pub fn DocsToc() -> impl View {
         let _ = (
             state.active_route(),
             state.signals.api_index_rev().get(),
+            state.signals.page_rev().get(),
             state.language(),
         );
         !page_toc_headings(state).is_empty()
@@ -241,22 +250,28 @@ pub fn DocsToc() -> impl View {
                 .width_px(TOC_WIDTH)
                 .height_pct(100.0)
                 .flex_shrink(0.0)
-                .flex_col()
-                .padding_top(36.0)
-                .padding_right(20.0)
-                .padding_left(8.0)
-                .gap(12.0)
+                .flex_row()
+                .overflow(Overflow::Hidden)
                 .bg(surface::sidebar(&theme))
         })
+        .child(
+            Separator::new()
+                .orientation(Orientation::Vertical)
+                .nv_style(TypedStyle::new().flex_shrink(0.0)),
+        )
         .child(Show::new(has_headings, || {
             Node::new()
                 .style(
                     TypedStyle::new()
                         .flex_grow(1.0)
                         .flex_shrink(1.0)
+                        .min_width_px(0.0)
                         .min_height_px(0.0)
-                        .width_pct(100.0)
+                        .height_pct(100.0)
                         .flex_col()
+                        .padding_top(36.0)
+                        .padding_right(20.0)
+                        .padding_left(16.0)
                         .gap(12.0),
                 )
                 .child(
@@ -290,8 +305,15 @@ pub fn DocsTocMobile() -> impl View {
     let expanded = Signal::new(false);
 
     Match::new(
-        move || (state.active_route(), state.signals.api_index_rev().get(), state.language()),
-        move |_: &(DocsRoute, u64, DocsLanguage)| {
+        move || {
+            (
+                state.active_route(),
+                state.signals.api_index_rev().get(),
+                state.signals.page_rev().get(),
+                state.language(),
+            )
+        },
+        move |_: &(DocsRoute, u64, u64, DocsLanguage)| {
             let headings = page_toc_headings(state);
             if headings.is_empty() {
                 return AnyView::empty();

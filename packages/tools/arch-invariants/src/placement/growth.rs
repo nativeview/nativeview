@@ -13,10 +13,15 @@
 //! permanent), a raised size (LOC ceiling, Pending `loc`, baseline count), or, for grow-only
 //! tables (capability tokens), a removed row. Both sides are parsed from
 //! source with `syn`, so the comparison needs no build of the base. A table is looked up by its
-//! constant name in every `placement/*.rs` file at the base, so moving it between files is no
+//! constant name in every source file of this crate at the base, so moving it between files is no
 //! free pass. A table no file at the base has (new, or renamed, which would otherwise restart
-//! from nothing) is itself growth: `Placement-Growth: <CONSTANT> (new table): <reason>`. A size
-//! absent at the base (a column added later) is not compared.
+//! from nothing) is itself growth: `Placement-Growth: <CONSTANT> (new table): <reason>`.
+//!
+//! A row the ratchet cannot read is never skipped: only plain literals, paths, calls, tuples,
+//! arrays, references, casts and struct literals are rows, and a table with sizes takes integer
+//! literals only (`8962 + 5000` or a constant would hide the number). Any other row fails to
+//! parse, and a size that disappears from a row is growth. A size absent at the base (a column
+//! added later) is not compared.
 //!
 //! **Where it runs.** Every change lands directly on `main`, after which `merge-base HEAD
 //! origin/main == HEAD`, so a plain local run sees only uncommitted edits (and says so). The
@@ -31,7 +36,7 @@
 //! `NV_PLACEMENT_BASE` is set or `CI` is truthy (the macOS and Windows CI jobs, shallow clones,
 //! exclude the test instead).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -95,7 +100,30 @@ fn pair_row(atoms: &[Atom]) -> Option<Row> {
     Some(Row { key: format!("{} {}", ss.first()?, ss.get(1)?), grade: grade.into(), size: first_int(atoms) })
 }
 
-/// `(unit, ceiling)` rows and plain name lists.
+/// [`pair_row`] of a table whose every row has a count.
+fn counted_pair_row(atoms: &[Atom]) -> Option<Row> {
+    pair_row(atoms).filter(|row| row.size.is_some())
+}
+
+/// Exactly `(a, b)`.
+fn key_pair_row(atoms: &[Atom]) -> Option<Row> {
+    let [Atom::Str(a), Atom::Str(b)] = atoms else { return None };
+    Some(Row { key: format!("{a} {b}"), grade: String::new(), size: None })
+}
+
+/// Exactly `(a, b, ceiling)`.
+fn sized_pair_row(atoms: &[Atom]) -> Option<Row> {
+    let [Atom::Str(a), Atom::Str(b), Atom::Int(size)] = atoms else { return None };
+    Some(Row { key: format!("{a} {b}"), grade: String::new(), size: Some(*size) })
+}
+
+/// Exactly `(unit, ceiling)`.
+fn sized_row(atoms: &[Atom]) -> Option<Row> {
+    let [Atom::Str(unit), Atom::Int(size)] = atoms else { return None };
+    Some(Row { key: unit.clone(), grade: String::new(), size: Some(*size) })
+}
+
+/// Rows keyed by their first string: plain name lists and `(name, why)`.
 fn first_str_row(atoms: &[Atom]) -> Option<Row> {
     Some(Row { key: (*strs(atoms).first()?).to_string(), grade: String::new(), size: first_int(atoms) })
 }
@@ -108,10 +136,10 @@ const fn table(file: &'static str, constant: &'static str, direction: Direction,
 /// table into a direct zero-tolerance check produces zero growth.
 pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/placement/backend_allowlist.rs", "BACKEND_SUBMODULES", Direction::ShrinkOnly, allowlist_row),
-    table("packages/tools/arch-invariants/src/placement/capability_names.rs", "CAPABILITY_NAME_EXCEPTIONS", Direction::ShrinkOnly, pair_row),
+    table("packages/tools/arch-invariants/src/placement/capability_names.rs", "CAPABILITY_NAME_EXCEPTIONS", Direction::ShrinkOnly, counted_pair_row),
     table("packages/tools/arch-invariants/src/placement/capability_names.rs", "STATIC_TOKENS", Direction::GrowOnly, first_str_row),
-    table("packages/tools/arch-invariants/src/placement/loc_ratchet.rs", "BACKEND_PROD_LOC", Direction::ShrinkOnly, first_str_row),
-    table("packages/tools/arch-invariants/src/placement/loc_ratchet.rs", "HOST_PROD_LOC", Direction::ShrinkOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/placement/loc_ratchet.rs", "BACKEND_PROD_LOC", Direction::ShrinkOnly, sized_row),
+    table("packages/tools/arch-invariants/src/placement/loc_ratchet.rs", "HOST_PROD_LOC", Direction::ShrinkOnly, sized_row),
     table("packages/tools/arch-invariants/src/placement/host_policy.rs", "NO_FFI_TARGETS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/single_source_abi_guard/baseline.rs", "RULE_C_ALLOWED_OFFSET_OF", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "APPROVED_HOST_CMAKE_TARGETS", Direction::ShrinkOnly, pair_row),
@@ -120,33 +148,66 @@ pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/native/tui.rs", "TUI_LEAF_EXEMPTIONS", Direction::ShrinkOnly, first_str_row),
     table("packages/tools/arch-invariants/src/dag/web/slim.rs", "ALLOWED_SSR_WEB_MODULE_LEAVES", Direction::ShrinkOnly, first_str_row),
     table("packages/tools/arch-invariants/src/scene/schema_only.rs", "CORE_TABLES_ALLOWED_MODULES", Direction::ShrinkOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/placement/module_leaves/baseline.rs", "MODULE_FOREIGN_LEAF_LOC_CEILINGS", Direction::ShrinkOnly, sized_pair_row),
+    table("packages/tools/arch-invariants/src/guards/ui_primitives/baseline.rs", "UI_BYPASSES_PRIMITIVES_ALLOWLIST", Direction::ShrinkOnly, key_pair_row),
+    table("packages/tools/arch-invariants/src/guards/ui_primitives/baseline.rs", "DOCS_SHADOW_PRIMITIVES_ALLOWLIST", Direction::ShrinkOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/host_runtimes/duplicates/baseline.rs", "DUPLICATE_HOST_RUNTIME_ALLOWLIST", Direction::ShrinkOnly, key_pair_row),
+    table("packages/tools/arch-invariants/src/dup_functions/near/baseline/c_family.rs", "NEAR_DUP_C_FAMILY_ALLOWLIST", Direction::ShrinkOnly, key_pair_row),
+    table("packages/tools/arch-invariants/src/dup_functions/near/baseline/managed.rs", "NEAR_DUP_MANAGED_ALLOWLIST", Direction::ShrinkOnly, key_pair_row),
+    table("packages/tools/arch-invariants/src/dup_functions/near/baseline/rust.rs", "NEAR_DUP_RUST_ALLOWLIST", Direction::ShrinkOnly, key_pair_row),
+    table("packages/tools/arch-invariants/src/dup_functions/near/baseline/swift.rs", "NEAR_DUP_SWIFT_ALLOWLIST", Direction::ShrinkOnly, key_pair_row),
 ];
 
-fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) {
+/// Appends the literals of `expr`; `None` on any expression whose value the ratchet cannot read.
+fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) -> Option<()> {
     use syn::Expr as E;
     match expr {
         E::Lit(l) => match &l.lit {
             syn::Lit::Str(s) => out.push(Atom::Str(s.value())),
-            syn::Lit::Int(i) => out.extend(i.base10_parse().ok().map(Atom::Int)),
-            _ => {}
+            syn::Lit::Int(i) => out.push(Atom::Int(i.base10_parse().ok()?)),
+            _ => return None,
         },
-        E::Path(p) => out.extend(p.path.segments.last().map(|s| Atom::Ident(s.ident.to_string()))),
+        E::Path(p) => out.push(Atom::Ident(p.path.segments.last()?.ident.to_string())),
         E::Call(c) => {
-            atoms(&c.func, out);
-            c.args.iter().for_each(|a| atoms(a, out));
+            atoms(&c.func, out)?;
+            for arg in &c.args {
+                let start = out.len();
+                atoms(arg, out)?;
+                // `row("a", max(1, BIG))`: a number passed to a nested call is not the row's.
+                if matches!(arg, E::Call(_)) && out[start..].iter().any(|a| matches!(a, Atom::Int(_))) {
+                    return None;
+                }
+            }
         }
-        E::Tuple(t) => t.elems.iter().for_each(|e| atoms(e, out)),
-        E::Array(a) => a.elems.iter().for_each(|e| atoms(e, out)),
-        E::Reference(r) => atoms(&r.expr, out),
-        E::Cast(c) => atoms(&c.expr, out),
-        E::Paren(p) => atoms(&p.expr, out),
-        E::Struct(s) => s
+        E::Tuple(t) => t.elems.iter().try_for_each(|e| atoms(e, out))?,
+        E::Array(a) => a.elems.iter().try_for_each(|e| atoms(e, out))?,
+        E::Reference(r) => atoms(&r.expr, out)?,
+        E::Cast(c) => atoms(&c.expr, out)?,
+        E::Paren(p) => atoms(&p.expr, out)?,
+        E::Struct(s) if s.rest.is_none() => s
             .fields
             .iter()
             .filter(|f| !matches!(&f.member, syn::Member::Named(n) if n == "why"))
-            .for_each(|f| atoms(&f.expr, out)),
-        _ => {}
+            .try_for_each(|f| atoms(&f.expr, out))?,
+        _ => return None,
     }
+    Some(())
+}
+
+/// The array elements of `const <constant>: … = &[…];` in `source`.
+fn table_elems(source: &str, constant: &str) -> Option<Vec<syn::Expr>> {
+    if !source.contains(constant) {
+        return None;
+    }
+    let mut expr = syn::parse_file(source).ok()?.items.into_iter().find_map(|i| match i {
+        syn::Item::Const(c) if c.ident == constant => Some(*c.expr),
+        _ => None,
+    })?;
+    while let syn::Expr::Reference(r) = expr {
+        expr = *r.expr;
+    }
+    let syn::Expr::Array(arr) = expr else { return None };
+    Some(arr.elems.into_iter().collect())
 }
 
 /// Parsed contents of a ratcheted `const <constant>: … = &[…];` array, recording both the
@@ -162,22 +223,13 @@ pub struct TableParse {
 /// Parses `t.constant` from `source`, reporting every unparseable array element index so a broken
 /// or obfuscated row can never silently escape the ratchet.
 pub fn parse_table(source: &str, t: &RatchetTable) -> Option<TableParse> {
-    let ast = syn::parse_file(source).ok()?;
-    let mut expr = ast.items.iter().find_map(|i| match i {
-        syn::Item::Const(c) if c.ident == t.constant => Some(&*c.expr),
-        _ => None,
-    })?;
-    while let syn::Expr::Reference(r) = expr {
-        expr = &r.expr;
-    }
-    let syn::Expr::Array(arr) = expr else { return None };
+    let elems = table_elems(source, t.constant)?;
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
     let mut parsed_elems = 0usize;
     let mut unparsed_indices = Vec::new();
-    for (idx, e) in arr.elems.iter().enumerate() {
+    for (idx, e) in elems.iter().enumerate() {
         let mut a = Vec::new();
-        atoms(e, &mut a);
-        let Some(row) = (t.row)(&a) else {
+        let Some(row) = atoms(e, &mut a).and_then(|()| (t.row)(&a)) else {
             unparsed_indices.push(idx);
             continue;
         };
@@ -190,21 +242,7 @@ pub fn parse_table(source: &str, t: &RatchetTable) -> Option<TableParse> {
             })
             .or_insert(row);
     }
-    Some(TableParse { rows, total_elems: arr.elems.len(), parsed_elems, unparsed_indices })
-}
-
-/// Number of array elements declared in `const <constant>: … = &[…];` in `source`.
-pub fn table_array_len(source: &str, constant: &str) -> Option<usize> {
-    let ast = syn::parse_file(source).ok()?;
-    let mut expr = ast.items.iter().find_map(|i| match i {
-        syn::Item::Const(c) if c.ident == constant => Some(&*c.expr),
-        _ => None,
-    })?;
-    while let syn::Expr::Reference(r) = expr {
-        expr = &r.expr;
-    }
-    let syn::Expr::Array(arr) = expr else { return None };
-    Some(arr.elems.len())
+    Some(TableParse { rows, total_elems: elems.len(), parsed_elems, unparsed_indices })
 }
 
 /// Rows of `constant` in `source`, by key; `None` when the source has no such table.
@@ -238,13 +276,11 @@ pub fn table_growth(t: &RatchetTable, base: &BTreeMap<String, Row>, head: &BTree
                 match base.get(key) {
                     None => push(key, "new row".into()),
                     Some(b) if b.grade != row.grade => push(key, format!("grade `{}` → `{}`", b.grade, row.grade)),
-                    Some(b) => {
-                        if let (Some(was), Some(now)) = (b.size, row.size)
-                            && now > was
-                        {
-                            push(key, format!("raised {was} → {now}"));
-                        }
-                    }
+                    Some(b) => match (b.size, row.size) {
+                        (Some(was), Some(now)) if now > was => push(key, format!("raised {was} → {now}")),
+                        (Some(was), None) => push(key, format!("size {was} removed")),
+                        _ => {}
+                    },
                 }
             }
         }
@@ -254,9 +290,13 @@ pub fn table_growth(t: &RatchetTable, base: &BTreeMap<String, Row>, head: &BTree
 
 /// Growths without a `Placement-Growth: <key>: <reason>` line among `justifications`.
 pub fn check_growth(growths: &[Growth], justifications: &[String]) -> Vec<Violation> {
+    // By prefix, never by splitting at `: `: a row key may hold one (`…::apply:animated: …`).
     let justified = |key: &str| {
         justifications.iter().any(|j| {
-            j.split_once(": ").is_some_and(|(k, why)| k.trim() == key && why.trim().chars().count() >= MIN_WHY_CHARS)
+            j.trim()
+                .strip_prefix(key)
+                .and_then(|rest| rest.strip_prefix(": "))
+                .is_some_and(|why| why.trim().chars().count() >= MIN_WHY_CHARS)
         })
     };
     growths
@@ -307,24 +347,31 @@ pub fn trailer_justifications(root: &Path, range: &str) -> Vec<String> {
         .collect()
 }
 
-/// Every [`RATCHET_TABLES`] constant's source file at `commit`, found by constant name in any
-/// `.rs` file of the directories holding ratcheted tables.
+/// Source directory of this crate: every ratcheted table lives below it.
+const GUARD_SRC: &str = "packages/tools/arch-invariants/src";
+
+/// The source holding each [`RATCHET_TABLES`] constant at `commit`, found by constant name in any
+/// file below [`GUARD_SRC`] (today's file first); one `git grep` picks the files worth reading.
 fn tables_at(root: &Path, commit: &str) -> BTreeMap<&'static str, String> {
-    let dirs: BTreeSet<&str> = RATCHET_TABLES.iter().filter_map(|t| t.file.rsplit_once('/').map(|(d, _)| d)).collect();
-    let mut sources: Vec<String> = Vec::new();
-    for dir in dirs {
-        let files = git(root, &["ls-tree", "--name-only", &format!("{commit}:{dir}")]).unwrap_or_default();
-        sources.extend(
-            files
-                .lines()
-                .filter(|f| f.ends_with(".rs"))
-                .filter_map(|f| git(root, &["show", &format!("{commit}:{dir}/{f}")])),
-        );
-    }
+    let mut args = vec!["grep", "-l", "-F"];
+    RATCHET_TABLES.iter().for_each(|t| args.extend(["-e", t.constant]));
+    args.extend([commit, "--", GUARD_SRC]);
+    let sources: BTreeMap<String, String> = git(root, &args)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|spec| {
+            let path = spec.split_once(':')?.1;
+            Some((path.to_string(), git(root, &["show", spec])?))
+        })
+        .collect();
     RATCHET_TABLES
         .iter()
         .filter_map(|t| {
-            let src = sources.iter().find(|s| table_rows(s, t).is_some())?;
+            let src = sources
+                .get(t.file)
+                .into_iter()
+                .chain(sources.values())
+                .find(|s| table_rows(s, t).is_some())?;
             Some((t.constant, src.clone()))
         })
         .collect()

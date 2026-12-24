@@ -76,6 +76,8 @@ suite_web_wasm_e2e() {
     "$REPO_ROOT/hosts/web-shell/build.sh" --dev
     # Live DOM sync edge cases + every bench scenario checked against the SSR rendering.
     NV_CHROME_BIN="$DETECTED_CHROME_BIN" node "$REPO_ROOT/packages/tools/web-dom-bench/run.mjs" --check
+    # A real app on the JavaScript engine, in Chrome without WebAssembly.
+    NV_CHROME_BIN="$DETECTED_CHROME_BIN" cargo test --locked -p nativeview-web-pack --test js_engine_app -- --ignored --nocapture
   fi
   NV_CHROME_BIN="$DETECTED_CHROME_BIN" \
     node "$REPO_ROOT/hosts/web-shell/e2e/run.mjs" --no-screenshot

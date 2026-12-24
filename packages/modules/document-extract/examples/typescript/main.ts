@@ -62,9 +62,7 @@ function main(): void {
   _nv.NvServiceRegistry.setDefaultTransport(new LocalDocumentExtractTransport());
   // #region quickstart
   const extractor = new DocumentExtractClient();
-  const html = new TextEncoder().encode(
-    '<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>',
-  );
+  const html = '<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>';
 
   const kind = extractor.detectKind('notice.html', html);
   if (kind !== DocumentKind.Html) {

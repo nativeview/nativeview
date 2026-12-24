@@ -287,14 +287,30 @@ static CVReturn nv_mac_display_link_cb(CVDisplayLinkRef,
   self.hidden = !params.visible;
 #endif
 
-  if (assetData != nil && assetData.length >= NV_LOTTIE_HEADER_WORDS * 4u) {
-    nv::lottie_cxx::LottieHeader hdr{};
-    std::vector<uint32_t> next_words;
-    if (decode_words(static_cast<const uint8_t *>(assetData.bytes), assetData.length, next_words, hdr)) {
-      if (!_hasAsset || hdr.content_hash != _header.content_hash || next_words.size() != _words.size()) {
-        _words = std::move(next_words);
-        _header = hdr;
-        _hasAsset = YES;
+  if (assetData != nil && assetData.length >= NV_LOTTIE_HEADER_WORDS * 4u &&
+      (assetData.length & 3u) == 0u) {
+    const auto *rawBytes = static_cast<const uint8_t *>(assetData.bytes);
+    bool sameAsset = false;
+    if (_hasAsset && assetData.length == _words.size() * 4u) {
+      uint32_t hdrPrefix[4];
+      std::memcpy(hdrPrefix, rawBytes, sizeof(hdrPrefix));
+      const uint64_t incomingHash =
+          static_cast<uint64_t>(hdrPrefix[2]) | (static_cast<uint64_t>(hdrPrefix[3]) << 32);
+      if (hdrPrefix[0] == NV_LOTTIE_ASSET_MAGIC &&
+          hdrPrefix[1] == NV_LOTTIE_ASSET_VERSION &&
+          incomingHash == _header.content_hash) {
+        sameAsset = true;
+      }
+    }
+    if (!sameAsset) {
+      nv::lottie_cxx::LottieHeader hdr{};
+      std::vector<uint32_t> next_words;
+      if (decode_words(rawBytes, assetData.length, next_words, hdr)) {
+        if (!_hasAsset || hdr.content_hash != _header.content_hash || next_words.size() != _words.size()) {
+          _words = std::move(next_words);
+          _header = hdr;
+          _hasAsset = YES;
+        }
       }
     }
   } else if (assetData == nil) {
@@ -322,8 +338,11 @@ static CVReturn nv_mac_display_link_cb(CVDisplayLinkRef,
   if (!step.active) {
     [self stopDisplayLink];
   }
-  if (step.completed && self.nvOnComplete != nil) {
-    self.nvOnComplete();
+  if (step.completed) {
+    void (^onComplete)(void) = self.nvOnComplete;
+    if (onComplete != nil) {
+      onComplete();
+    }
   }
   [self _requestRedraw];
 }
@@ -357,8 +376,11 @@ static CVReturn nv_mac_display_link_cb(CVDisplayLinkRef,
   if (!step.active) {
     [self stopDisplayLink];
   }
-  if (step.completed && self.nvOnComplete != nil) {
-    self.nvOnComplete();
+  if (step.completed) {
+    void (^onComplete)(void) = self.nvOnComplete;
+    if (onComplete != nil) {
+      onComplete();
+    }
   }
 }
 

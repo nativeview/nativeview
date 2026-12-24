@@ -11,10 +11,11 @@ use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_interop::traits::reactive::ReactiveTraitStore;
 use nativeview_interop::traits::{TextScale, TraitStore};
 use nativeview_tables::interaction::{CursorKind, InteractionState};
+use nativeview_tables::rules::StyleRules;
 use nativeview_tables::tables::{
     Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations, AriaTriState,
     BoxShadows, DebugId, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
-    PointerCaptureMode, Scroll, StateRules, Visual,
+    PointerCaptureMode, Responsive, Scroll, Visual,
 };
 #[cfg(feature = "text-input")]
 use nativeview_text_input::TextInput;
@@ -401,16 +402,16 @@ impl UiHarness {
 
     pub fn has_state_rule(&self, id: NodeId, state: InteractionState) -> bool {
         let store = self.surface.store();
-        let Some(inter) = store.try_row::<Interaction>(id) else {
+        let Some(resp) = store.try_row::<Responsive>(id) else {
             return false;
         };
-        let res = inter.state_rules();
+        let res = resp.style_rules();
         if res.is_none() {
             return false;
         }
         store
-            .resource::<StateRules>(res)
-            .is_some_and(|rules| rules.iter().any(|(s, _)| s == state))
+            .resource::<StyleRules>(res)
+            .is_some_and(|rules| rules.iter().any(|rv| rv.predicate.self_mask == state))
     }
 
     pub fn overlay_row(&self, id: NodeId) -> Option<(OverlayLayer, String, OverlayFlags)> {

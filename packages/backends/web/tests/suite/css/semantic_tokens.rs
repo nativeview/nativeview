@@ -193,3 +193,316 @@ fn theme_attr_id_is_xss_safe_and_streaming_ssr_deduplicates_palettes() {
     assert!(!delta.html.contains("<script"), "{}", delta.html);
     assert!(!delta.style_css.contains("display:none"), "{}", delta.style_css);
 }
+
+#[test]
+fn semantic_color_and_text_res_patches_emit_css_vars_and_survive_theme_flip() {
+    use nativeview_store::{RowPatch, TextRes};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::{ListStyleType, Responsive, TextOverflow};
+    use nativeview_tables::StylePatchExt;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let light = test_palette(0xF8, ColorRgba::rgb(0x25, 0x63, 0xEB));
+
+    {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(light);
+        let btn = tx.create();
+        tx.set_children(NodeId::ROOT, &[btn]);
+
+        tx.with_temp_resources(|scope| {
+            let mono_id = scope.intern(&TextRes::from("ui-monospace, monospace"));
+            let serif_id = scope.intern(&TextRes::from("Georgia, serif"));
+            let tok_id = scope.intern(&TextRes::from("…more"));
+            let marker_id = scope.intern(&TextRes::from("» "));
+            let hover_patch = RowPatch::new()
+                .bind_bg_semantic(SemanticColor::Primary, Some(0.8))
+                .bind_border_color_semantic(SemanticColor::Border, None)
+                .bind_outline_color_semantic(SemanticColor::Ring, None)
+                .font_family_id(mono_id);
+            let md_patch = RowPatch::new()
+                .bind_color_semantic(SemanticColor::Muted, None)
+                .font_family_id(serif_id)
+                .text_overflow(TextOverflow::Token)
+                .text_overflow_token_id(tok_id)
+                .list_style_type(ListStyleType::Disc)
+                .list_marker_id(marker_id);
+            scope.tx().edit::<Responsive>(btn).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::state(InteractionState::HOVER, hover_patch),
+                StyleRule::media(MediaQuery::min_width(768), md_patch),
+            ])));
+        });
+        tx.commit_into(&mut changes);
+    }
+
+    let backend = WebBackend::new();
+    let ssr_light = backend.render_ssr(&store);
+
+    assert!(
+        ssr_light.style_css.contains(
+            "background-color:color-mix(in srgb,var(--nv-primary) 80%,transparent);"
+        ),
+        "hover:bg-primary/80 must emit CSS var color-mix: {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("border-color:var(--nv-border);"),
+        "hover:border-border must emit var(--nv-border): {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("outline-color:var(--nv-ring);"),
+        "hover:outline-ring must emit var(--nv-ring): {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("color:var(--nv-muted);"),
+        "md:text-muted must emit var(--nv-muted): {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("text-overflow:\"…more\";"),
+        "md:text-overflow-[…more] must emit text-overflow token: {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("font-family:ui-monospace, monospace;"),
+        "hover:font-mono must emit font-family declaration: {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("font-family:Georgia, serif;"),
+        "md:font-serif must emit font-family declaration: {}",
+        ssr_light.style_css
+    );
+
+    // Flip root palette to Dark: HTML classes remain 100% identical (0 DOM mutations!).
+    let dark = test_palette(0x0A, ColorRgba::rgb(0x60, 0xA5, 0xFA));
+    {
+        let mut tx = store.tx();
+        tx.update_token_palette(TokenPaletteId::ROOT, dark);
+        tx.commit_into(&mut changes);
+    }
+    let ssr_dark = backend.render_ssr(&store);
+    assert_eq!(
+        ssr_light.html, ssr_dark.html,
+        "flipping root palette must keep HTML classes identical for semantic-color patches"
+    );
+    assert!(ssr_dark.style_css.contains("--nv-primary:#60a5fa;"), "{}", ssr_dark.style_css);
+}
+
+#[test]
+fn patch_css_gates_semantic_vars_on_palette_and_preserves_base_list_and_overflow_token() {
+    use nativeview_store::{ResourceId, RowPatch, TextRes};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::{ListStyleType, Responsive, TextOverflow};
+    use nativeview_tables::StylePatchExt;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        // Deliberately NO root token palette attached: semantic color patches must NOT emit
+        // undefined `var(--nv-*)` declarations.
+        let no_pal = tx.create();
+        let sem_hover = RowPatch::new()
+            .bind_bg_semantic(SemanticColor::Primary, None)
+            .bind_color_semantic(SemanticColor::Muted, None);
+        tx.set_resource(
+            no_pal,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(
+                InteractionState::HOVER,
+                sem_hover,
+            )])),
+        );
+
+        // List with base `UpperRoman`; hover patches ONLY `list_marker("({n}) ")` -> must preserve
+        // `upper-roman` counter style.
+        let roman_list = tx.create();
+        tx.edit::<Typography>(roman_list).list_style_type(ListStyleType::UpperRoman);
+        tx.with_temp_resources(|scope| {
+            let tmpl = scope.intern(&TextRes::from("({n}) "));
+            let patch = RowPatch::new().list_marker_id(tmpl);
+            scope.tx().set_resource(
+                roman_list,
+                Responsive::STYLE_RULES,
+                Some(&StyleRules::new(vec![StyleRule::state(
+                    InteractionState::HOVER,
+                    patch,
+                )])),
+            );
+        });
+
+        // List with base `Disc` + custom `list_marker("» ")`; hover clears `list_marker(NONE)` ->
+        // must restore base `Disc` bullet (`"• "`), not `--nv-mkd:none`.
+        let clear_list = tx.create();
+        tx.edit::<Typography>(clear_list)
+            .list_style_type(ListStyleType::Disc)
+            .list_marker(Some(&TextRes::from("» ")));
+        let clear_patch = RowPatch::new().list_marker_id(ResourceId::NONE);
+        tx.set_resource(
+            clear_list,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(
+                InteractionState::HOVER,
+                clear_patch,
+            )])),
+        );
+
+        // Ancestor sets `text_overflow_token("…more")`; child switches `text_overflow` to `Token`
+        // on `:hover` without re-specifying the token -> must preserve inherited `"…more"`.
+        let tok_parent = tx.create();
+        tx.edit::<Typography>(tok_parent)
+            .text_overflow_token(Some(&TextRes::from("…more")));
+        let tok_child = tx.create();
+        tx.set_children(tok_parent, &[tok_child]);
+        let tok_patch = RowPatch::new().text_overflow(TextOverflow::Token);
+        tx.set_resource(
+            tok_child,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(
+                InteractionState::HOVER,
+                tok_patch,
+            )])),
+        );
+
+        tx.set_children(NodeId::ROOT, &[no_pal, roman_list, clear_list, tok_parent]);
+        tx.commit_into(&mut changes);
+    }
+
+    let backend = WebBackend::new();
+    let ssr = backend.render_ssr(&store);
+
+    assert!(
+        !ssr.style_css.contains("var(--nv-"),
+        "without an attached palette, patch CSS must not emit undefined var(--nv-*): {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("counter(nv-li,upper-roman)"),
+        "patching only list_marker must preserve base UpperRoman counter: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("--nv-mkd:block;--nv-mkc:counter(nv-li,disc) \" \";"),
+        "clearing list_marker in a patch must restore base Disc bullet: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("text-overflow:\"…more\";"),
+        "switching text_overflow to Token in a patch must preserve inherited token: {}",
+        ssr.style_css
+    );
+}
+
+#[test]
+fn const_patch_buf_apply_row_patch_emits_web_css_vars_and_unbinds_on_switch() {
+    use nativeview_store::{ConstPatchBuf, NvTable, RowPatchView};
+    nativeview_tables::tables::register_core_tables();
+
+    const CARD_BUILDER: ConstPatchBuf = ConstPatchBuf::new()
+        .set_semantic_color_raw(
+            Visual::DESC.key,
+            Visual::BACKGROUND.word(),
+            SemanticColorSlot::role(SemanticColor::Card.index() as u8),
+            Visual::BACKGROUND.explicit_bit(),
+        )
+        .set_scalar_raw(
+            Visual::DESC.key,
+            Visual::BORDER_WIDTH.word(),
+            Visual::BORDER_WIDTH.shift(),
+            Visual::BORDER_WIDTH.mask(),
+            1.0f32.to_bits(),
+            Visual::BORDER_WIDTH.explicit_bit(),
+        )
+        .set_semantic_color_raw(
+            Visual::DESC.key,
+            Visual::BORDER_COLOR.word(),
+            SemanticColorSlot::role(SemanticColor::Border.index() as u8),
+            Visual::BORDER_COLOR.explicit_bit(),
+        )
+        .set_semantic_color_raw(
+            Typography::DESC.key,
+            Typography::COLOR.word(),
+            SemanticColorSlot::role(SemanticColor::CardForeground.index() as u8),
+            Typography::COLOR.explicit_bit(),
+        );
+    const CARD_LEN: usize = CARD_BUILDER.word_len();
+    static CARD_WORDS: [u32; CARD_LEN] = CARD_BUILDER.write_into::<CARD_LEN>();
+
+    const RED_BUILDER: ConstPatchBuf = ConstPatchBuf::new().set_scalar_raw(
+        Visual::DESC.key,
+        Visual::BACKGROUND.word(),
+        Visual::BACKGROUND.shift(),
+        Visual::BACKGROUND.mask(),
+        Rgba::new(0xEF, 0x44, 0x44, 0xFF).0,
+        Visual::BACKGROUND.explicit_bit(),
+    );
+    const RED_LEN: usize = RED_BUILDER.word_len();
+    static RED_WORDS: [u32; RED_LEN] = RED_BUILDER.write_into::<RED_LEN>();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let light = test_palette(0xF8, ColorRgba::rgb(0x25, 0x63, 0xEB));
+
+    let card_node = {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(light);
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.apply_row_patch(node, RowPatchView::from_validated_words(&CARD_WORDS));
+        tx.commit_into(&mut changes);
+        node
+    };
+
+    let backend = WebBackend::new();
+    let ssr_card = backend.render_ssr(&store);
+    assert!(
+        ssr_card.style_css.contains("background:var(--nv-card);"),
+        "ConstPatchBuf bg-card must emit var(--nv-card): {}",
+        ssr_card.style_css
+    );
+    assert!(
+        ssr_card.style_css.contains("color:var(--nv-card-foreground);"),
+        "ConstPatchBuf text-card-foreground must emit var(--nv-card-foreground): {}",
+        ssr_card.style_css
+    );
+    assert!(
+        ssr_card.style_css.contains("border:1px solid var(--nv-border);"),
+        "ConstPatchBuf border-border must emit var(--nv-border): {}",
+        ssr_card.style_css
+    );
+
+    // Switch node from semantic CARD_WORDS to concrete RED_WORDS: semantic bindings must unbind
+    // and Web CSS must stop emitting `var(--nv-card)` and emit `#ef4444`.
+    {
+        let mut tx = store.tx();
+        let prev = RowPatchView::from_validated_words(&CARD_WORDS);
+        let next = RowPatchView::from_validated_words(&RED_WORDS);
+        tx.clear_row_patch_diff(card_node, prev, Some(next), None, None);
+        tx.apply_row_patch(card_node, next);
+        tx.commit_into(&mut changes);
+    }
+
+    let ssr_red = backend.render_ssr(&store);
+    assert!(
+        !ssr_red.style_css.contains("var(--nv-card)"),
+        "switched concrete node must not retain stale var(--nv-card): {}",
+        ssr_red.style_css
+    );
+    assert!(
+        !ssr_red.style_css.contains("var(--nv-border)"),
+        "dropped border-border must not retain stale var(--nv-border): {}",
+        ssr_red.style_css
+    );
+    assert!(
+        ssr_red.style_css.contains("background:#ef4444;"),
+        "switched concrete node must emit background:#ef4444: {}",
+        ssr_red.style_css
+    );
+}

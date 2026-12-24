@@ -10,6 +10,7 @@
 #include <nv/host/box_shape.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/filter_stages.hpp>
+#include <nv/host/mask_image.hpp>
 #include <nv/host/retained_tree.hpp>
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>
@@ -76,6 +77,7 @@ struct TextPaint {
   uint8_t overflow_wrap = NV_OVERFLOW_WRAP_NORMAL;
   uint8_t text_align = NV_TEXT_ALIGN_START;
   uint8_t text_decoration = 0u;
+  uint8_t text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
   std::vector<host::FontSetting> font_variations;
   std::vector<host::FontSetting> font_features;  // OpenType features (`value` = feature value)
 
@@ -97,6 +99,7 @@ struct WinTextRun {
   uint16_t font_weight = 400u;
   uint8_t font_style = NV_FONT_STYLE_NORMAL;
   uint8_t text_decoration = 0u;
+  uint8_t text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
   uint8_t flags = 0u;
   std::string font_family;
   std::vector<host::FontSetting> font_variations;
@@ -129,12 +132,15 @@ struct WinNodeVisual {
   Rect content;  // content box (inside border and padding), relative to `local`'s origin: text
                  // and paint components draw here
   host::VisualStyle visual;
+  std::optional<host::BoxBorders> box_borders;
+  host::ResolvedBoxBorders resolved_borders{};
   std::optional<host::WideColor> background_wide_color;
   std::optional<uint32_t> background_solid_override;
-  std::optional<host::BackgroundFill> background_gradient;  // Linear / Radial `background_fill`
+  std::optional<host::BackgroundFill> background_gradient;  // Linear / Radial / Conic `background_fill`
   std::vector<host::BoxShadow> shadows;
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   std::vector<uint8_t> border_shape_bytes;
+  std::vector<uint8_t> mask_image_bytes;  // `Visual::mask_image` (`nv.res.mask_image`)
   std::vector<host::FilterStage> filter;           // `Visual::filter` lowered stages (empty: none)
   std::vector<host::FilterStage> backdrop_filter;  // `Visual::backdrop_filter` lowered stages
   float filter_outset = 0.0f;  // how far `filter` moves the node's and its subtree's paint
@@ -143,10 +149,12 @@ struct WinNodeVisual {
   std::string text;
   std::vector<WinTextRun> text_runs;  // non-empty for multi-run / richly-styled paragraphs
   uint32_t shadows_res = 0u;  // resource ids last decoded (re-read only when changed or republished)
+  uint32_t box_borders_res = 0u;
   uint32_t clip_path_res = 0u;
   uint32_t border_shape_res = 0u;
   uint32_t filter_res = 0u;
   uint32_t backdrop_filter_res = 0u;
+  uint32_t mask_image_res = 0u;
   uint32_t background_fill_res = 0u;
   uint32_t font_variations_res = 0u;
   uint32_t font_features_res = 0u;
@@ -198,6 +206,7 @@ struct WinNodeVisual {
   }
   [[nodiscard]] bool has_clip_path() const noexcept { return host::box_shape_active(clip_path_bytes); }
   [[nodiscard]] bool has_border_shape() const noexcept { return host::box_shape_active(border_shape_bytes); }
+  [[nodiscard]] bool has_mask_image() const noexcept { return !mask_image_bytes.empty(); }
 };
 
 /// Where (and how) a node paints: absolute scroll-shifted rect, inherited clip, visibility,

@@ -43,8 +43,7 @@ fn list_utilities_set_type_position_and_marker_color() {
 fn list_utilities_work_in_responsive_and_state_patches() {
     let s = resolve(tw!("list-disc md:list-decimal md:list-inside hover:marker:text-blue-500"));
     assert_eq!(s.text_ext_value().and_then(|l| l.list_kind), Some(ListStyleType::Disc));
-    assert_eq!(s.responsive_rules().len(), 1);
-    assert_eq!(s.state_rules().len(), 1);
+    assert_eq!(s.style_rules().len(), 2);
 }
 
 #[test]
@@ -65,7 +64,7 @@ fn list_style_round_trips_through_the_store_and_clears_dropped_fields() {
     let t = store.row::<Typography>(node);
     assert_eq!(t.list_style_type(), ListStyleType::LowerRoman);
     assert_eq!(t.list_style_position(), ListStylePosition::Inside);
-    assert_eq!(t.list_marker(), "Step {n}: ");
+    assert_eq!(store.text_res(t.list_marker()), "Step {n}: ");
     assert_eq!(t.marker_color(), Some(Rgba::from(ColorRgba::rgb(0x05, 0x96, 0x69))));
 
     // Restyle to only `list-disc`: the other three fields clear back to inherited.

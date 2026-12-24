@@ -25,6 +25,7 @@ use nativeview_tables::tables::{
 };
 
 use super::cascade::{MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL};
+use super::override_resources::OverrideResources;
 use super::rect_shadow::RectShadow;
 use super::shadow::{
     sort_and_dedup_tail, ChannelActiveMap, DenseVisualShadow, EpochStamp, SparseTableShadow,
@@ -308,6 +309,7 @@ impl PublishOverrideBuffers {
         scene: &LaidOutScene<DynLayoutEngine>,
         changes: &ChangeSet,
         overrides: &ScenePublishOverrides,
+        override_resources: &mut OverrideResources,
         published_tables: &mut Vec<NvTableView>,
         delta: &mut SceneDelta,
     ) -> (*const NvNodeRow, *const NvLayoutRect) {
@@ -316,21 +318,30 @@ impl PublishOverrideBuffers {
         self.clear_published();
 
         let resp_owners = store.row_owners::<Responsive>();
-        let inter_owners = store.row_owners::<Interaction>();
-        let has_tokens = store.tokens().has_any_palette() && store.tokens().has_bindings();
+        let has_tokens = store.tokens().has_any_palette();
+        let has_token_bindings = has_tokens && store.tokens().has_bindings();
+        let cur_epochs = CascadeGlobalEpochs::of(store, scene);
+        let tokens_changed = changes.tokens_changed
+            || (has_tokens && self.global_epochs.token_epoch != cur_epochs.token_epoch);
+        let visual_may_synthesize = changes.table(Visual::slot()).is_some_and(|tc| {
+            tc.nodes
+                .iter()
+                .any(|&id| super::cascade::visual_needs_base_synthesis(store, has_tokens, id))
+        });
         if resp_owners.is_empty()
-            && inter_owners.is_empty()
-            && !has_tokens
+            && !has_token_bindings
+            && !tokens_changed
+            && !visual_may_synthesize
             && overrides.is_empty()
             && !self.has_prev_overrides()
         {
+            self.global_epochs = cur_epochs;
             self.incremental_ready = false;
             return (raw_rows, raw_rects);
         }
 
-        let cur_epochs = CascadeGlobalEpochs::of(store, scene);
         let reparent_affects_cascade = !changes.children.is_empty()
-            && (store.tokens().has_scoped_nodes() || !inter_owners.is_empty());
+            && (store.tokens().has_scoped_nodes() || !resp_owners.is_empty());
         let sparse_invalidated = (!self.transform_active.is_empty()
             && (!changes.removed.is_empty() || !self.transform.is_cached_for::<Transform>(store)))
             || (!self.typography_active.is_empty()
@@ -352,6 +363,7 @@ impl PublishOverrideBuffers {
                 scene,
                 changes,
                 overrides,
+                override_resources,
                 has_tokens,
                 published_tables,
                 delta,
@@ -366,8 +378,8 @@ impl PublishOverrideBuffers {
                 store,
                 scene,
                 resp_owners,
-                inter_owners,
                 overrides,
+                override_resources,
                 published_tables,
                 delta,
                 &mut patches,

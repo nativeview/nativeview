@@ -4,7 +4,9 @@ use std::fmt;
 
 use nativeview_codec::CodecError;
 
+use crate::ranges::OpIdShift;
 use super::hlc::{HlcTimestamp, OpId, PeerId};
+use super::text::{IdSpan, TextOp};
 
 /// Typed decoding/encoding errors for `NvCrdtDelta` binary frames.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +126,18 @@ pub enum CrdtValue {
     Bytes(Vec<u8>),
 }
 
+impl CrdtValue {
+    /// Heap bytes held by this value.
+    #[inline]
+    pub fn heap_bytes(&self) -> usize {
+        match self {
+            Self::Utf8(s) => s.len(),
+            Self::Bytes(b) => b.len(),
+            Self::Unit | Self::Bool(_) | Self::U32(_) | Self::U64(_) | Self::I64(_) => 0,
+        }
+    }
+}
+
 /// Tagged CRDT delta operation record inside an [`super::wire::NvCrdtDelta`] packet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CrdtRecord {
@@ -221,4 +235,69 @@ pub enum CrdtRecord {
         /// Unique add-tag operation ID.
         op_id: OpId,
     },
+    /// Inserts, deletes, or formats characters of a [`crate::TextSeq`].
+    Text {
+        /// Logical namespace ID.
+        namespace: u16,
+        /// Text entity identifier.
+        text_id: u64,
+        /// The operation.
+        op: TextOp,
+    },
+    /// Operations the sender does not pass on, because they were refused or had no effect. The
+    /// receiver counts them as seen, so its version vector has no gap.
+    Skipped {
+        /// Their ids.
+        ids: IdSpan,
+    },
+}
+
+impl CrdtRecord {
+    /// Ids this record takes from its author's sequence. Text takes one per character, everything
+    /// else exactly one.
+    pub fn op_ids(&self) -> IdSpan {
+        match self {
+            Self::LwwSet { op_id, .. }
+            | Self::GCounterSet { op_id, .. }
+            | Self::PnCounterSet { op_id, .. }
+            | Self::OrSetAddU64 { op_id, .. }
+            | Self::OrSetAddString { op_id, .. } => IdSpan::new(*op_id, 1),
+            Self::OrSetRemove { remove_op, .. } | Self::RgaDelete { remove_op, .. } => {
+                IdSpan::new(*remove_op, 1)
+            }
+            Self::RgaInsert { id, .. } => IdSpan::new(*id, 1),
+            Self::Text { op, .. } => op.op_ids(),
+            Self::Skipped { ids } => *ids,
+        }
+    }
+
+    /// Moves every id in this record, for renumbering operations nobody else has seen.
+    pub fn renumber(&mut self, shift: &OpIdShift) {
+        match self {
+            Self::LwwSet { op_id, .. }
+            | Self::GCounterSet { op_id, .. }
+            | Self::PnCounterSet { op_id, .. }
+            | Self::OrSetAddU64 { op_id, .. }
+            | Self::OrSetAddString { op_id, .. } => shift.id(op_id),
+            Self::OrSetRemove {
+                removed_tag: target,
+                remove_op,
+                ..
+            }
+            | Self::RgaDelete {
+                target_id: target,
+                remove_op,
+                ..
+            } => {
+                shift.id(target);
+                shift.id(remove_op);
+            }
+            Self::RgaInsert { id, after_id, .. } => {
+                shift.id(id);
+                after_id.iter_mut().for_each(|id| shift.id(id));
+            }
+            Self::Text { op, .. } => op.renumber(shift),
+            Self::Skipped { ids } => shift.id(&mut ids.id),
+        }
+    }
 }

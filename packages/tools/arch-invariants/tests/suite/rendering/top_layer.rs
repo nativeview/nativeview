@@ -8,10 +8,11 @@ use nativeview_arch_invariants::repo_index;
 use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_engine::semantics::topmost_open_modal;
 use nativeview_tables::tables::{
-    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, StateRules,
+    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive,
 };
 
 /// [INV:top-layer-single-definition] structural guard.
@@ -40,7 +41,7 @@ fn effective_display_and_top_layer_have_one_definition() {
             let resolves = line.contains("if let Some(")
                 && (line.contains("get_prop(Layout::DISPLAY)")
                     || line.contains("get_prop(NvLayout::DISPLAY)"));
-            if resolves && path != "packages/core/layout/src/scene/style_cascade.rs" {
+            if resolves && path != "packages/core/layout/src/scene/style_cascade/mod.rs" {
                 display_resolvers.push(format!("{path}:{}", i + 1));
             }
         }
@@ -54,7 +55,7 @@ fn effective_display_and_top_layer_have_one_definition() {
     );
     assert_eq!(
         modal_definitions,
-        ["packages/core/tables/src/semantics/mod.rs"],
+        ["packages/core/engine/src/semantics/mod.rs"],
         "[INV:top-layer-single-definition] exactly one topmost-modal definition"
     );
     let index_src = idx
@@ -94,9 +95,9 @@ fn predicate_scene_and_focus_agree_on_the_topmost_modal() {
         hide.set(Layout::DISPLAY, Display::None);
         tx.set_resource(
             wrap,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 hide,
             )])),
         );

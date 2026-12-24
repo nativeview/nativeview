@@ -225,7 +225,7 @@ impl ViewportOrientation {
 /// Primary pointing or navigation input device precision (`@media (pointer: ...)` plus TV,
 /// wearable, and spatial input modalities).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 pub enum PointerKind {
     /// Accurate pointer such as a mouse, trackpad, or stylus.
     #[default]

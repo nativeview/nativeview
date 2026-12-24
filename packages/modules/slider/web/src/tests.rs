@@ -356,3 +356,198 @@ fn slider_web_handles_non_dividing_step_effective_disabled_committed_value_and_k
         .iter()
         .any(|(k, _)| k == "data-nv-slider-disabled"));
 }
+
+#[test]
+fn slider_web_fluid_ssr_bidirectional_ticks_layer_ordering_and_style_switch() {
+    let sys = SliderWebSystem::new();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let fluid = tx.create();
+    let fluid_vert = tx.create();
+    let default_snapped = tx.create();
+
+    tx.edit::<Slider>(fluid)
+        .value(-50.0)
+        .min(-100.0)
+        .max(100.0)
+        .style(SliderStyle::Fluid)
+        .neutral_value(Some(0.0))
+        .tick_count(5)
+        .snap_to_ticks(true)
+        .label("Balance")
+        .tint(Some(Rgba::rgb(16, 185, 129)));
+
+    tx.edit::<Slider>(fluid_vert)
+        .value(75.0)
+        .min(0.0)
+        .max(100.0)
+        .vertical(true)
+        .style(SliderStyle::Fluid)
+        .disabled(true)
+        .label("Volume");
+
+    tx.edit::<Slider>(default_snapped)
+        .value(25.0)
+        .min(0.0)
+        .max(100.0)
+        .tick_count(5)
+        .snap_to_ticks(true);
+
+    tx.set_children(NodeId::ROOT, &[fluid, fluid_vert, default_snapped]);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut web = WebBackend::new();
+    web.register_table_system(sys.clone());
+    let ssr = web.render_ssr(&store);
+
+    // Fluid sliders emit `<div role="slider">`, default emits `<input type="range" step="25">`.
+    assert_eq!(ssr.html.matches("<input").count(), 1, "{}", ssr.html);
+    assert!(ssr.html.contains("step=\"25\""), "default snap_to_ticks step: {}", ssr.html);
+    assert!(ssr.html.contains("role=\"slider\""), "{}", ssr.html);
+    assert!(ssr.html.contains("aria-valuemin=\"-100\""), "{}", ssr.html);
+    assert!(ssr.html.contains("aria-valuemax=\"100\""), "{}", ssr.html);
+    assert!(ssr.html.contains("aria-valuenow=\"-50\""), "{}", ssr.html);
+    assert!(ssr.html.contains("tabindex=\"0\""), "{}", ssr.html);
+    assert!(ssr.html.contains("data-nv-slider-style=\"fluid\""), "{}", ssr.html);
+    assert!(ssr.html.contains("data-nv-slider-neutral=\"0\""), "{}", ssr.html);
+    assert!(ssr.html.contains("data-nv-slider-ticks=\"5\""), "{}", ssr.html);
+    assert!(ssr.html.contains("data-nv-slider-snap-ticks=\"true\""), "{}", ssr.html);
+    // Bidirectional fill span [-50..0] in [-100..100] -> inset-inline-start:25%;width:25%;
+    assert!(
+        ssr.html.contains("inset-inline-start:25%;width:25%;"),
+        "fluid bidirectional fill span: {}",
+        ssr.html
+    );
+    assert_eq!(ssr.html.matches("class=\"nv-slf-tick\"").count(), 5, "{}", ssr.html);
+    assert_eq!(ssr.html.matches("class=\"nv-slf-neutral\"").count(), 1, "{}", ssr.html);
+    // Vertical fluid fill [0..75%] -> bottom:0%;height:75%;
+    assert!(ssr.html.contains("bottom:0%;height:75%;"), "{}", ssr.html);
+
+    // Fluid CSS lives inside `@layer nv-base` with spring transition.
+    assert!(
+        ssr.style_css.contains("@layer nv-base{.nv-slider-fluid>.nv-slf-track{"),
+        "{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("cubic-bezier(0.22,1.2,0.36,1)"),
+        "{}",
+        ssr.style_css
+    );
+
+    // Live commit tracks fluid nodes separately from default inputs, and updates cleanly.
+    web.commit(&store, &changes).expect("initial commit");
+    assert_eq!(sys.active_fluid_count(), 2);
+    assert_eq!(sys.active_input_count(), 1);
+    assert_eq!(web.renderer().realized(fluid).unwrap().tag, "div");
+    assert_eq!(web.renderer().realized(default_snapped).unwrap().tag, "input");
+
+    // Switching fluid -> default retags `<div>` -> `<input>` and transfers tracking cleanly.
+    let mut tx2 = store.tx();
+    tx2.edit::<Slider>(fluid).style(SliderStyle::Default);
+    let mut changes2 = ChangeSet::default();
+    tx2.commit_into(&mut changes2);
+    web.commit(&store, &changes2).expect("switch to default");
+    assert_eq!(web.renderer().realized(fluid).unwrap().tag, "input");
+    assert_eq!(sys.active_fluid_count(), 1);
+    assert_eq!(sys.active_input_count(), 2);
+}
+
+#[test]
+fn slider_web_fluid_pointer_rubber_band_rtl_vertical_and_apg_keyboard() {
+    let base = FluidSliderState {
+        value: 50.0,
+        min: 0.0,
+        max: 100.0,
+        step: 5.0,
+        neutral_value: None,
+        tick_count: 5,
+        snap_to_ticks: true,
+        vertical: false,
+        is_rtl: false,
+        disabled: false,
+    };
+
+    // Inside track: snaps to nearest tick (38% -> 50.0), zero stretch, expanded 14px thickness.
+    let (v_in, s_in, t_in) = fluid_pointer_sample(base, 60.8, 14.0, 0.0, 0.0, 160.0, 28.0);
+    assert_eq!(v_in, 50.0);
+    assert_eq!(s_in, 0.0);
+    assert!((t_in - 14.0).abs() < 1e-4);
+
+    // Overscroll past max (+30px): clamps to 100.0, positive rubber-band stretch < 17px, thinned track < 14px.
+    let (v_hi, s_hi, t_hi) = fluid_pointer_sample(base, 190.0, 14.0, 0.0, 0.0, 160.0, 28.0);
+    assert_eq!(v_hi, 100.0);
+    assert!(s_hi > 0.0 && s_hi < 17.0);
+    assert!(t_hi < 14.0 && t_hi > 10.0);
+    let tf_hi = fluid_track_transform_css(base, s_hi, 160.0);
+    assert!(tf_hi.starts_with("translateX(") && tf_hi.contains("scaleX("), "{tf_hi}");
+
+    // Overscroll past min (-30px): clamps to 0.0, symmetric negative stretch.
+    let (v_lo, s_lo, _) = fluid_pointer_sample(base, -30.0, 14.0, 0.0, 0.0, 160.0, 28.0);
+    assert_eq!(v_lo, 0.0);
+    assert!((s_lo + s_hi).abs() < 1e-4);
+
+    // RTL horizontal: dragging left of 0px overscrolls past max (+stretch).
+    let rtl = FluidSliderState { is_rtl: true, ..base };
+    let (v_rtl, s_rtl, _) = fluid_pointer_sample(rtl, -30.0, 14.0, 0.0, 0.0, 160.0, 28.0);
+    assert_eq!(v_rtl, 100.0);
+    assert!(s_rtl > 0.0);
+
+    // Vertical: bottom=0%, top=100%; dragging above top overscrolls past max (+stretch).
+    let vert = FluidSliderState { vertical: true, ..base };
+    let (v_v, s_v, _) = fluid_pointer_sample(vert, 14.0, -25.0, 0.0, 0.0, 28.0, 160.0);
+    assert_eq!(v_v, 100.0);
+    assert!(s_v > 0.0);
+    let tf_v = fluid_track_transform_css(vert, s_v, 160.0);
+    assert!(tf_v.starts_with("translateY(") && tf_v.contains("scaleY("), "{tf_v}");
+
+    // APG keyboard stepping respects ticks, RTL, Home/End, and disabled.
+    assert_eq!(fluid_step_for_key(base, "ArrowRight"), Some(75.0));
+    assert_eq!(fluid_step_for_key(base, "ArrowLeft"), Some(25.0));
+    assert_eq!(fluid_step_for_key(rtl, "ArrowRight"), Some(25.0));
+    assert_eq!(fluid_step_for_key(rtl, "ArrowLeft"), Some(75.0));
+    assert_eq!(fluid_step_for_key(base, "Home"), Some(0.0));
+    assert_eq!(fluid_step_for_key(base, "End"), Some(100.0));
+    let dis = FluidSliderState { disabled: true, ..base };
+    assert_eq!(fluid_step_for_key(dis, "ArrowRight"), None);
+
+    // Fluid CSS drives track transform via `--nv-sf-transform` and centers RTL ticks/neutral marker.
+    assert!(
+        SLIDER_FLUID_PARTS_CSS.contains("transform:var(--nv-sf-transform,none)"),
+        "{SLIDER_FLUID_PARTS_CSS}"
+    );
+    assert!(
+        SLIDER_FLUID_PARTS_CSS.contains(".nv-slider-fluid:dir(rtl) .nv-slf-tick{transform:translate(50%,-50%);}"),
+        "{SLIDER_FLUID_PARTS_CSS}"
+    );
+    assert!(
+        SLIDER_FLUID_PARTS_CSS.contains(".nv-slider-fluid:dir(rtl) .nv-slf-neutral{transform:translateX(50%);}"),
+        "{SLIDER_FLUID_PARTS_CSS}"
+    );
+
+    // Tick rendering is capped to `slider_max_rendered_ticks()` (128).
+    let mut many_html = String::new();
+    write_fluid_inner_html(FluidSliderState { tick_count: 500, ..base }, &mut many_html);
+    assert_eq!(
+        many_html.matches("class=\"nv-slf-tick\"").count(),
+        usize::from(nativeview_slider::policy::slider_max_rendered_ticks())
+    );
+
+    // Non-dividing `snap_to_ticks` step (0..100 with 4 ticks -> 33.3333…) falls back to `step="any"`.
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let non_div_ticks = tx.create();
+    tx.edit::<Slider>(non_div_ticks)
+        .value(0.0)
+        .min(0.0)
+        .max(100.0)
+        .tick_count(4)
+        .snap_to_ticks(true);
+    tx.set_children(NodeId::ROOT, &[non_div_ticks]);
+    tx.commit_into(&mut ChangeSet::default());
+    let mut web = WebBackend::new();
+    register(web.table_registry_mut());
+    let ssr = web.render_ssr(&store);
+    assert!(ssr.html.contains("step=\"any\""), "non-dividing tick step must emit step=any: {}", ssr.html);
+}

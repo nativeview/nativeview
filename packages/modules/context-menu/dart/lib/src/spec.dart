@@ -1,24 +1,26 @@
-/// Pure-Dart flat-word codecs and value models for `nv.res.context_menu_spec` and
-/// `nv.res.context_menu_deferred`.
+/// Pure-Dart value models for `nv.res.context_menu_spec` and `nv.res.context_menu_deferred`
+/// (wire v3).
 library;
 
-import 'dart:convert' show utf8;
-import 'dart:typed_data';
-
-import 'package:nativeview_host/nativeview_host.dart' show Key64;
-
-import 'nv_context_menu_tables.generated.dart';
+import 'accessory.dart';
 import 'nv_context_menu_wire_policy.generated.dart';
+
+export 'accessory.dart';
+export 'codec.dart';
 
 const int nvContextMenuWireVersion = NvContextMenuWirePolicy.contextMenuWireVersion;
 const int nvContextMenuMaxItems = NvContextMenuWirePolicy.contextMenuMaxItems;
 const int nvContextMenuMaxDepth = NvContextMenuWirePolicy.contextMenuMaxDepth;
 const int nvContextMenuMaxStrBytes = NvContextMenuWirePolicy.contextMenuMaxStrBytes;
 const int nvContextMenuMaxDeferredEntries = NvContextMenuWirePolicy.contextMenuMaxDeferredEntries;
+const int nvContextMenuMaxAccessories = NvContextMenuWirePolicy.contextMenuMaxAccessories;
+const int nvContextMenuMaxTransitionDelayMs = NvContextMenuWirePolicy.contextMenuMaxTransitionDelayMs;
+const int nvContextMenuAccessoryWords = NvContextMenuWirePolicy.contextMenuAccessoryWords;
 const int nvContextMenuSpecHeaderWords = NvContextMenuWirePolicy.contextMenuSpecHeaderWords;
 
 const int nvSpecFlagHasPreview = NvContextMenuWirePolicy.contextMenuSpecFlagHasPreview;
-const int nvSpecFlagHasAuxPreview = NvContextMenuWirePolicy.contextMenuSpecFlagHasAuxPreview;
+const int nvSpecFlagHasAccessories = NvContextMenuWirePolicy.contextMenuSpecFlagHasAccessories;
+const int nvSpecFlagHasPreviewBgColor = NvContextMenuWirePolicy.contextMenuSpecFlagHasPreviewBgColor;
 
 const int nvMenuElementAction = NvContextMenuWirePolicy.contextMenuElementAction;
 const int nvMenuElementSubmenu = NvContextMenuWirePolicy.contextMenuElementSubmenu;
@@ -43,11 +45,8 @@ enum NvMenuItemState {
   mixed(NvContextMenuWirePolicy.contextMenuItemStateMixed);
 
   const NvMenuItemState(this.wire);
-
-  /// The encoded state word.
   final int wire;
 
-  /// Decodes a state word, or `null` when out of range.
   static NvMenuItemState? fromWire(int wire) {
     for (final s in values) {
       if (s.wire == wire) return s;
@@ -56,34 +55,65 @@ enum NvMenuItemState {
   }
 }
 
-enum NvPreviewCommitStyle { dismiss, pop }
+enum NvPreviewCommitStyle {
+  dismiss(NvContextMenuWirePolicy.contextMenuPreviewCommitDismiss),
+  pop(NvContextMenuWirePolicy.contextMenuPreviewCommitPop);
+
+  const NvPreviewCommitStyle(this.wire);
+  final int wire;
+
+  static NvPreviewCommitStyle? fromWire(int wire) {
+    for (final v in values) {
+      if (v.wire == wire) return v;
+    }
+    return null;
+  }
+}
 
 final class NvContextMenuPreviewConfig {
   const NvContextMenuPreviewConfig({
     this.customNodeId = 0,
+    this.targetNodeId = 0,
     this.width = 0.0,
     this.height = 0.0,
     this.borderRadius = -1.0,
+    this.backgroundColor,
     this.commitStyle = NvPreviewCommitStyle.dismiss,
+    this.sizeMode = NvPreviewSize.inherit,
   });
 
   final int customNodeId;
+  final int targetNodeId;
   final double width;
   final double height;
   final double borderRadius;
+  final int? backgroundColor;
   final NvPreviewCommitStyle commitStyle;
+  final NvPreviewSize sizeMode;
 
   @override
   bool operator ==(Object other) =>
       other is NvContextMenuPreviewConfig &&
       other.customNodeId == customNodeId &&
+      other.targetNodeId == targetNodeId &&
       other.width == width &&
       other.height == height &&
       other.borderRadius == borderRadius &&
-      other.commitStyle == commitStyle;
+      other.backgroundColor == backgroundColor &&
+      other.commitStyle == commitStyle &&
+      other.sizeMode == sizeMode;
 
   @override
-  int get hashCode => Object.hash(customNodeId, width, height, borderRadius, commitStyle);
+  int get hashCode => Object.hash(
+        customNodeId,
+        targetNodeId,
+        width,
+        height,
+        borderRadius,
+        backgroundColor,
+        commitStyle,
+        sizeMode,
+      );
 }
 
 final class NvContextMenuItem {
@@ -92,6 +122,9 @@ final class NvContextMenuItem {
     this.id = 0,
     this.flags = 0,
     this.state = NvMenuItemState.off,
+    this.preferredElementSize = NvMenuElementSize.defaultSize,
+    this.iconColor,
+    this.iconRendering = NvMenuIconRenderingMode.automatic,
     this.title = '',
     this.subtitle = '',
     this.icon = '',
@@ -103,6 +136,8 @@ final class NvContextMenuItem {
     required String title,
     String subtitle = '',
     String icon = '',
+    int? iconColor,
+    NvMenuIconRenderingMode iconRendering = NvMenuIconRenderingMode.automatic,
     int attributes = 0,
     NvMenuItemState state = NvMenuItemState.off,
   }) : this(
@@ -110,6 +145,8 @@ final class NvContextMenuItem {
           id: id,
           flags: attributes,
           state: state,
+          iconColor: iconColor,
+          iconRendering: iconRendering,
           title: title,
           subtitle: subtitle,
           icon: icon,
@@ -120,12 +157,18 @@ final class NvContextMenuItem {
     required String title,
     String subtitle = '',
     String icon = '',
+    int? iconColor,
+    NvMenuIconRenderingMode iconRendering = NvMenuIconRenderingMode.automatic,
     int options = 0,
+    NvMenuElementSize preferredElementSize = NvMenuElementSize.defaultSize,
     List<NvContextMenuItem> children = const <NvContextMenuItem>[],
   }) : this(
           kind: nvMenuElementSubmenu,
           id: id,
           flags: options,
+          preferredElementSize: preferredElementSize,
+          iconColor: iconColor,
+          iconRendering: iconRendering,
           title: title,
           subtitle: subtitle,
           icon: icon,
@@ -141,6 +184,9 @@ final class NvContextMenuItem {
   final int id;
   final int flags;
   final NvMenuItemState state;
+  final NvMenuElementSize preferredElementSize;
+  final int? iconColor;
+  final NvMenuIconRenderingMode iconRendering;
   final String title;
   final String subtitle;
   final String icon;
@@ -163,6 +209,9 @@ final class NvContextMenuItem {
       other.id == id &&
       other.flags == flags &&
       other.state == state &&
+      other.preferredElementSize == preferredElementSize &&
+      other.iconColor == iconColor &&
+      other.iconRendering == iconRendering &&
       other.title == title &&
       other.subtitle == subtitle &&
       other.icon == icon &&
@@ -174,6 +223,9 @@ final class NvContextMenuItem {
         id,
         flags,
         state,
+        preferredElementSize,
+        iconColor,
+        iconRendering,
         title,
         subtitle,
         icon,
@@ -186,7 +238,8 @@ final class NvContextMenuSpec {
     this.title = '',
     this.items = const <NvContextMenuItem>[],
     this.preview,
-    this.auxiliaryPreviewNodeId,
+    this.accessories = const <NvContextMenuAccessory>[],
+    this.preferredElementSize = NvMenuElementSize.defaultSize,
   });
 
   static const NvContextMenuSpec empty = NvContextMenuSpec();
@@ -194,18 +247,26 @@ final class NvContextMenuSpec {
   final String title;
   final List<NvContextMenuItem> items;
   final NvContextMenuPreviewConfig? preview;
-  final int? auxiliaryPreviewNodeId;
+  final List<NvContextMenuAccessory> accessories;
+  final NvMenuElementSize preferredElementSize;
 
   @override
   bool operator ==(Object other) =>
       other is NvContextMenuSpec &&
       other.title == title &&
+      other.preferredElementSize == preferredElementSize &&
       other.preview == preview &&
-      other.auxiliaryPreviewNodeId == auxiliaryPreviewNodeId &&
+      _listEquals(other.accessories, accessories) &&
       _listEquals(other.items, items);
 
   @override
-  int get hashCode => Object.hash(title, Object.hashAll(items), preview, auxiliaryPreviewNodeId);
+  int get hashCode => Object.hash(
+        title,
+        preferredElementSize,
+        Object.hashAll(items),
+        preview,
+        Object.hashAll(accessories),
+      );
 }
 
 final class NvContextMenuDeferred {
@@ -252,264 +313,4 @@ bool _deferredMapEquals(Map<int, List<NvContextMenuItem>> a, Map<int, List<NvCon
     if (otherList == null || !_listEquals(entry.value, otherList)) return false;
   }
   return true;
-}
-
-abstract final class NvContextMenuCodec {
-  static const Key64 specResourceKind = ContextMenuTable.specResourceKind;
-  static const Key64 deferredResourceKind = ContextMenuTable.deferredResolutionResourceKind;
-
-  static NvContextMenuSpec? decodeSpec(Uint8List bytes) {
-    if (bytes.length < (nvContextMenuSpecHeaderWords + 2) * 4 || (bytes.length % 4) != 0) {
-      return null;
-    }
-    final bd = ByteData.sublistView(bytes);
-    final totalWords = bytes.length ~/ 4;
-    if (bd.getUint32(0, Endian.little) != nvContextMenuWireVersion) return null;
-    final flags = bd.getUint32(4, Endian.little);
-    if ((flags & ~(nvSpecFlagHasPreview | nvSpecFlagHasAuxPreview)) != 0) return null;
-    final auxId = bd.getUint32(8, Endian.little);
-    if ((flags & nvSpecFlagHasAuxPreview) == 0 && auxId != 0) return null;
-
-    final pvNode = bd.getUint32(12, Endian.little);
-    final pvW = bd.getFloat32(16, Endian.little);
-    final pvH = bd.getFloat32(20, Endian.little);
-    final pvR = bd.getFloat32(24, Endian.little);
-    final commit = bd.getUint32(28, Endian.little);
-    if (!pvW.isFinite || pvW < 0 || !pvH.isFinite || pvH < 0 || !pvR.isFinite || commit > 1) {
-      return null;
-    }
-
-    final pv = (flags & nvSpecFlagHasPreview) != 0
-        ? NvContextMenuPreviewConfig(
-            customNodeId: pvNode,
-            width: pvW,
-            height: pvH,
-            borderRadius: pvR,
-            commitStyle: commit == 1 ? NvPreviewCommitStyle.pop : NvPreviewCommitStyle.dismiss,
-          )
-        : null;
-
-    final pos = <int>[nvContextMenuSpecHeaderWords];
-    final title = _readStr(bytes, bd, totalWords, pos);
-    if (title == null || pos[0] >= totalWords) return null;
-    final count = bd.getUint32(pos[0] * 4, Endian.little);
-    pos[0]++;
-    final total = <int>[0];
-    final items = _decodeItems(bytes, bd, totalWords, pos, count, 0, total, allowDeferred: true);
-    if (items == null || pos[0] != totalWords) return null;
-
-    return NvContextMenuSpec(
-      title: title,
-      items: List<NvContextMenuItem>.unmodifiable(items),
-      preview: pv,
-      auxiliaryPreviewNodeId: ((flags & nvSpecFlagHasAuxPreview) != 0 && auxId != 0) ? auxId : null,
-    );
-  }
-
-  static NvContextMenuDeferred? decodeDeferred(Uint8List bytes) {
-    if (bytes.length < 12 || (bytes.length % 4) != 0) return null;
-    final bd = ByteData.sublistView(bytes);
-    final totalWords = bytes.length ~/ 4;
-    if (bd.getUint32(0, Endian.little) != nvContextMenuWireVersion) return null;
-    final revision = bd.getUint32(4, Endian.little);
-    final entryCount = bd.getUint32(8, Endian.little);
-    if (entryCount > nvContextMenuMaxDeferredEntries) return null;
-    final pos = <int>[3];
-    final total = <int>[0];
-    final map = <int, List<NvContextMenuItem>>{};
-    for (var i = 0; i < entryCount; i++) {
-      if (pos[0] + 2 > totalWords) return null;
-      final defId = bd.getUint32(pos[0] * 4, Endian.little);
-      final count = bd.getUint32((pos[0] + 1) * 4, Endian.little);
-      pos[0] += 2;
-      final items = _decodeItems(bytes, bd, totalWords, pos, count, 0, total, allowDeferred: false);
-      if (items == null) return null;
-      map.putIfAbsent(defId, () => List<NvContextMenuItem>.unmodifiable(items));
-    }
-    if (pos[0] != totalWords) return null;
-    return NvContextMenuDeferred(
-      revision: revision,
-      entries: Map<int, List<NvContextMenuItem>>.unmodifiable(map),
-    );
-  }
-
-  static Uint8List? encodeSpec(NvContextMenuSpec spec) {
-    final out = BytesBuilder(copy: false);
-    final tmp = ByteData(4);
-    void pushU32(int v) {
-      tmp.setUint32(0, v, Endian.little);
-      out.add(tmp.buffer.asUint8List().sublist(0, 4));
-    }
-
-    void pushF32(double v) {
-      tmp.setFloat32(0, v, Endian.little);
-      out.add(tmp.buffer.asUint8List().sublist(0, 4));
-    }
-
-    bool pushStr(String s) {
-      final enc = utf8.encode(s);
-      if (enc.length > nvContextMenuMaxStrBytes) return false;
-      pushU32(enc.length);
-      out.add(enc);
-      final rem = enc.length % 4;
-      if (rem != 0) {
-        out.add(Uint8List(4 - rem));
-      }
-      return true;
-    }
-
-    bool encodeItems(List<NvContextMenuItem> items, int depth, List<int> total) {
-      if (depth > nvContextMenuMaxDepth) return false;
-      for (final it in items) {
-        if (++total[0] > nvContextMenuMaxItems) return false;
-        pushU32(it.kind);
-        if (it.kind == nvMenuElementAction) {
-          if ((it.flags & ~nvActionAttrAll) != 0) return false;
-          pushU32(it.id);
-          pushU32(it.flags);
-          pushU32(it.state.wire);
-          if (!pushStr(it.title) || !pushStr(it.subtitle) || !pushStr(it.icon)) return false;
-        } else if (it.kind == nvMenuElementSubmenu) {
-          if ((it.flags & ~nvSubmenuOptAll) != 0 || depth + 1 > nvContextMenuMaxDepth) return false;
-          pushU32(it.id);
-          pushU32(it.flags);
-          pushU32(it.children.length);
-          if (!pushStr(it.title) || !pushStr(it.subtitle) || !pushStr(it.icon)) return false;
-          if (!encodeItems(it.children, depth + 1, total)) return false;
-        } else if (it.kind == nvMenuElementSeparator) {
-          // No payload words.
-        } else if (it.kind == nvMenuElementDeferred) {
-          pushU32(it.id);
-        } else {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    var flags = 0;
-    final pv = spec.preview ?? const NvContextMenuPreviewConfig();
-    if (spec.preview != null) {
-      if (!pv.width.isFinite || pv.width < 0 || !pv.height.isFinite || pv.height < 0 || !pv.borderRadius.isFinite) {
-        return null;
-      }
-      flags |= nvSpecFlagHasPreview;
-    }
-    final aux = spec.auxiliaryPreviewNodeId ?? 0;
-    if (aux != 0) flags |= nvSpecFlagHasAuxPreview;
-
-    pushU32(nvContextMenuWireVersion);
-    pushU32(flags);
-    pushU32(aux);
-    pushU32(pv.customNodeId);
-    pushF32(pv.width);
-    pushF32(pv.height);
-    pushF32(pv.borderRadius);
-    pushU32(pv.commitStyle.index);
-    if (!pushStr(spec.title)) return null;
-    pushU32(spec.items.length);
-    final total = <int>[0];
-    if (!encodeItems(spec.items, 0, total)) return null;
-    return out.toBytes();
-  }
-
-  static List<NvContextMenuItem>? _decodeItems(
-    Uint8List bytes,
-    ByteData bd,
-    int totalWords,
-    List<int> pos,
-    int count,
-    int depth,
-    List<int> total, {
-    required bool allowDeferred,
-  }) {
-    if (depth > nvContextMenuMaxDepth) return null;
-    final out = <NvContextMenuItem>[];
-    for (var i = 0; i < count; i++) {
-      if (++total[0] > nvContextMenuMaxItems || pos[0] >= totalWords) return null;
-      final kind = bd.getUint32(pos[0] * 4, Endian.little);
-      pos[0]++;
-      if (kind == nvMenuElementAction) {
-        if (pos[0] + 3 > totalWords) return null;
-        final id = bd.getUint32(pos[0] * 4, Endian.little);
-        final attrs = bd.getUint32((pos[0] + 1) * 4, Endian.little);
-        final state = NvMenuItemState.fromWire(bd.getUint32((pos[0] + 2) * 4, Endian.little));
-        if ((attrs & ~nvActionAttrAll) != 0 || state == null) return null;
-        pos[0] += 3;
-        final title = _readStr(bytes, bd, totalWords, pos);
-        final sub = _readStr(bytes, bd, totalWords, pos);
-        final icon = _readStr(bytes, bd, totalWords, pos);
-        if (title == null || sub == null || icon == null) return null;
-        out.add(NvContextMenuItem.action(
-          id: id,
-          title: title,
-          subtitle: sub,
-          icon: icon,
-          attributes: attrs,
-          state: state,
-        ));
-      } else if (kind == nvMenuElementSubmenu) {
-        if (pos[0] + 3 > totalWords || depth + 1 > nvContextMenuMaxDepth) return null;
-        final id = bd.getUint32(pos[0] * 4, Endian.little);
-        final opts = bd.getUint32((pos[0] + 1) * 4, Endian.little);
-        final childCount = bd.getUint32((pos[0] + 2) * 4, Endian.little);
-        if ((opts & ~nvSubmenuOptAll) != 0) return null;
-        pos[0] += 3;
-        final title = _readStr(bytes, bd, totalWords, pos);
-        final sub = _readStr(bytes, bd, totalWords, pos);
-        final icon = _readStr(bytes, bd, totalWords, pos);
-        if (title == null || sub == null || icon == null) return null;
-        final kids = _decodeItems(
-          bytes,
-          bd,
-          totalWords,
-          pos,
-          childCount,
-          depth + 1,
-          total,
-          allowDeferred: allowDeferred,
-        );
-        if (kids == null) return null;
-        out.add(NvContextMenuItem.submenu(
-          id: id,
-          title: title,
-          subtitle: sub,
-          icon: icon,
-          options: opts,
-          children: List<NvContextMenuItem>.unmodifiable(kids),
-        ));
-      } else if (kind == nvMenuElementSeparator) {
-        out.add(const NvContextMenuItem.separator());
-      } else if (kind == nvMenuElementDeferred) {
-        if (!allowDeferred || pos[0] >= totalWords) return null;
-        final defId = bd.getUint32(pos[0] * 4, Endian.little);
-        pos[0]++;
-        out.add(NvContextMenuItem.deferred(deferredId: defId));
-      } else {
-        return null;
-      }
-    }
-    return out;
-  }
-
-  static String? _readStr(Uint8List bytes, ByteData bd, int totalWords, List<int> pos) {
-    if (pos[0] >= totalWords) return null;
-    final byteLen = bd.getUint32(pos[0] * 4, Endian.little);
-    pos[0]++;
-    if (byteLen > nvContextMenuMaxStrBytes) return null;
-    final strWords = (byteLen + 3) ~/ 4;
-    if (strWords > totalWords - pos[0]) return null;
-    final start = pos[0] * 4;
-    final paddedEnd = start + strWords * 4;
-    for (var i = start + byteLen; i < paddedEnd; i++) {
-      if (bytes[i] != 0) return null;
-    }
-    try {
-      final s = utf8.decode(bytes.sublist(start, start + byteLen), allowMalformed: false);
-      pos[0] += strWords;
-      return s;
-    } on FormatException {
-      return null;
-    }
-  }
 }

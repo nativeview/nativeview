@@ -5,7 +5,6 @@ pub mod observer;
 pub mod scroll_snap;
 
 use nativeview_abi::{FlexAlign, FlexJustify, KeyboardInsetFlags};
-use nativeview_interop::traits::{use_trait, SafeAreaInsets};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
@@ -404,7 +403,7 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                         Text(
                             move || {
                                 let live_kb = use_keyboard_insets();
-                                let live_safe_area = use_trait::<SafeAreaInsets>();
+                                let live_safe_area = nativeview_view::use_window_safe_area_insets();
                                 let sim_px = simulated_kb_px.get();
                                 let sim_kb_insets = KeyboardInsets::new(
                                     sim_px,

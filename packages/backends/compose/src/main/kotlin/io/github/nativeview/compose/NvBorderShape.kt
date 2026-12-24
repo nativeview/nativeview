@@ -4,23 +4,76 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.nativeCanvas
 import io.github.nativeview.android.internal.NvBoxShapeDrawable
 import io.github.nativeview.android.internal.NvShapeShadowPainter
 import io.github.nativeview.host.BackgroundFill
+import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.Rgba
+import io.github.nativeview.host.SceneSemantics
+import io.github.nativeview.host.generated.NvTables
 import kotlin.math.abs
 import kotlin.math.max
+
+internal fun nvBuildGradientShader(
+    fill: BackgroundFill,
+    w: Float,
+    h: Float,
+    gradGeom: FloatArray,
+    gradMatrix: Matrix,
+): Shader? {
+    val colors = fill.stopArgbsCopy()
+    val positions = fill.stopOffsetsCopy()
+    if (fill.isLinear) {
+        fill.linearEndpoints(0f, 0f, w, h, gradGeom)
+        return LinearGradient(
+            gradGeom[0], gradGeom[1], gradGeom[2], gradGeom[3], colors, positions, Shader.TileMode.CLAMP,
+        )
+    }
+    if (fill.isConic) {
+        fill.conicGeometry(0f, 0f, w, h, gradGeom)
+        val cx = gradGeom[0]; val cy = gradGeom[1]; val startRad = gradGeom[2]
+        val grad = SweepGradient(cx, cy, colors, positions)
+        gradMatrix.reset()
+        gradMatrix.setRotate(Math.toDegrees(startRad.toDouble()).toFloat() - 90f, cx, cy)
+        grad.setLocalMatrix(gradMatrix)
+        return grad
+    }
+    fill.radialGeometry(0f, 0f, w, h, gradGeom)
+    val cx = gradGeom[0]; val cy = gradGeom[1]; val rx = gradGeom[2]; val ry = gradGeom[3]
+    if (rx <= 1e-6f || ry <= 1e-6f) return null
+    val r = max(rx, ry)
+    val grad = RadialGradient(cx, cy, r, colors, positions, Shader.TileMode.CLAMP)
+    if (abs(rx - ry) > 1e-4f) {
+        gradMatrix.reset()
+        gradMatrix.setScale(rx / r, ry / r, cx, cy)
+        grad.setLocalMatrix(gradMatrix)
+    }
+    return grad
+}
+
+internal fun nvResolveBoxGradientBrush(box: NvBox): ShaderBrush? {
+    val bf = box.backgroundFill ?: return null
+    if (!bf.isGradient || bf.stopCount() < 2) return null
+    return object : ShaderBrush() {
+        private val geom = FloatArray(4)
+        private val mat = Matrix()
+        override fun createShader(size: Size): Shader =
+            nvBuildGradientShader(bf, size.width, size.height, geom, mat)
+                ?: LinearGradient(0f, 0f, 1f, 0f, 0, 0, Shader.TileMode.CLAMP)
+    }
+}
 
 /**
  * Resolves flat `nv.res.box_shape` bytes into Compose [out] at physical pixels `(xPx, yPx, wPx, hPx)`
@@ -72,7 +125,10 @@ internal fun Modifier.nvBorderShapeBox(
     val shapeBytes = box.borderShape?.bytes ?: return this
     val outerPath = Path()
     val innerPath = Path()
-    val outline = NvShapeOutlinePath()
+    val outlineSlots = NvShapeOutlineSlots()
+    val outlineShape = SceneSemantics.OutlineShape()
+    val borderCache = NvBorderDrawCache()
+    val resolvedBorders = BoxBorders.Resolved()
     val shadowPainter = NvShapeShadowPainter()
     val fillPaint = Paint().apply { isAntiAlias = true }
     val gradGeom = FloatArray(4)
@@ -86,27 +142,8 @@ internal fun Modifier.nvBorderShapeBox(
     var cachedShaderW = -1f
     var cachedShaderH = -1f
 
-    fun buildGradientShader(fill: BackgroundFill, w: Float, h: Float): Shader? {
-        val colors = fill.stopArgbsCopy()
-        val positions = fill.stopOffsetsCopy()
-        if (fill.isLinear) {
-            fill.linearEndpoints(0f, 0f, w, h, gradGeom)
-            return LinearGradient(
-                gradGeom[0], gradGeom[1], gradGeom[2], gradGeom[3], colors, positions, Shader.TileMode.CLAMP,
-            )
-        }
-        fill.radialGeometry(0f, 0f, w, h, gradGeom)
-        val cx = gradGeom[0]; val cy = gradGeom[1]; val rx = gradGeom[2]; val ry = gradGeom[3]
-        if (rx <= 1e-6f || ry <= 1e-6f) return null
-        val r = max(rx, ry)
-        val grad = RadialGradient(cx, cy, r, colors, positions, Shader.TileMode.CLAMP)
-        if (abs(rx - ry) > 1e-4f) {
-            gradMatrix.reset()
-            gradMatrix.setScale(rx / r, ry / r, cx, cy)
-            grad.setLocalMatrix(gradMatrix)
-        }
-        return grad
-    }
+    fun buildGradientShader(fill: BackgroundFill, w: Float, h: Float): Shader? =
+        nvBuildGradientShader(fill, w, h, gradGeom, gradMatrix)
 
     return drawWithContent {
         val w = size.width
@@ -115,10 +152,10 @@ internal fun Modifier.nvBorderShapeBox(
             drawContent()
             return@drawWithContent
         }
-        val borderPx = if (box.borderWidth > 0f) box.borderWidth * density else 0f
-        val hasStroke = borderPx > 0f && (box.borderColor ushr 24) != 0
-        val outlinePx = if (box.outlineWidth > 0f && (box.outlineColor ushr 24) != 0) box.outlineWidth * density else 0f
-        val outlineOffsetPx = box.outlineOffset * density
+        nvResolveBoxBorders(box, resolvedBorders)
+        val uniform = resolvedBorders.isUniformBorder()
+        val borderPx = if (uniform && resolvedBorders.widths[0] > 0f) resolvedBorders.widths[0] * density else 0f
+        val hasStroke = resolvedBorders.hasVisibleBorder()
         val needInner = box.clipsOverflow || (box.boxShadows?.hasInset == true)
 
         if (builtW != w || builtH != h) {
@@ -185,14 +222,33 @@ internal fun Modifier.nvBorderShapeBox(
             clipPath(outerPath) { paintDraw() }
         }
 
-        // 5. Concave-safe inner border: clip outerPath + stroke 2 * borderPx with Round join.
+        // 5. Concave-safe inner border (uniform solid/double/dashed/dotted or per-side clipped to outerPath).
         if (hasStroke) {
-            clipPath(outerPath) {
-                drawPath(
-                    path = outerPath,
-                    color = argb(box.borderColor),
-                    style = Stroke(width = borderPx * 2f, join = StrokeJoin.Round, cap = StrokeCap.Round),
-                )
+            if (!uniform) {
+                clipPath(outerPath) { nvDrawPerSideBorders(resolvedBorders, density, borderCache) }
+            } else {
+                val st = resolvedBorders.styles[0]
+                val col = argb(resolvedBorders.colors[0])
+                if (st == NvTables.Values.BorderStyle.DOUBLE && borderPx >= BoxBorders.DOUBLE_BORDER_MIN_WIDTH * density) {
+                    val band = borderPx / 3f
+                    val solid = borderCache.stroke(NvTables.Values.BorderStyle.SOLID, band * 2f, band, StrokeJoin.Round)
+                    clipPath(outerPath) { drawPath(path = outerPath, color = col, style = solid) }
+                    if (nvBuildBoxShapePath(borderCache.scratchPath, shapeBytes, 0f, 0f, w, h, borderPx - band, density)) {
+                        clipPath(borderCache.scratchPath) { drawPath(path = borderCache.scratchPath, color = col, style = solid) }
+                    }
+                } else if (st == NvTables.Values.BorderStyle.DASHED || st == NvTables.Values.BorderStyle.DOTTED) {
+                    if (nvBuildBoxShapePath(borderCache.scratchPath, shapeBytes, 0f, 0f, w, h, borderPx * 0.5f, density)) {
+                        drawPath(path = borderCache.scratchPath, color = col, style = borderCache.stroke(st, borderPx, borderPx, StrokeJoin.Round))
+                    } else {
+                        clipPath(outerPath) {
+                            drawPath(path = outerPath, color = col, style = borderCache.stroke(st, borderPx * 2f, borderPx, StrokeJoin.Round))
+                        }
+                    }
+                } else if (borderPx > 0f) {
+                    clipPath(outerPath) {
+                        drawPath(path = outerPath, color = col, style = borderCache.stroke(NvTables.Values.BorderStyle.SOLID, borderPx * 2f, borderPx, StrokeJoin.Round))
+                    }
+                }
             }
         }
 
@@ -209,13 +265,7 @@ internal fun Modifier.nvBorderShapeBox(
             paintDraw()
         }
 
-        // 8. Unclipped concentric focus outline above children.
-        if (outlinePx > 0f && outline.resolve(shapeBytes, w, h, outlineOffsetPx + 0.5f * outlinePx, density)) {
-            drawPath(
-                path = outline.path,
-                color = argb(box.outlineColor),
-                style = Stroke(width = outlinePx, join = StrokeJoin.Round),
-            )
-        }
+        // 8. Unclipped decoupled focus ring + styled concentric outline above children.
+        nvDrawRingAndStyledOutline(box, resolvedBorders, density, outlineShape, outlineSlots, borderCache)
     }
 }

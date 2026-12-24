@@ -42,6 +42,7 @@ pub struct BackendSubmodule {
 const HEADLESS: &str = "headless";
 const SKIA: &str = "skia";
 const SKIA_DESKTOP: &str = "skia-desktop";
+const SVG: &str = "svg";
 const TUI: &str = "tui";
 const WEB: &str = "web";
 const WEB_RUNTIME: &str = "web-runtime";
@@ -63,7 +64,6 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(HEADLESS, "interaction.rs", "forwards pseudo-state and cursor queries to LaidOutScene"),
     infra(HEADLESS, "lib.rs", "crate root: the generic headless StoreBackend over any layout engine"),
     glue(HEADLESS, "semantics.rs", "exposes the live SemanticTree through the scene style cascade"),
-    render(SKIA, "font.rs", "embedded bitmap fallback font for headless text rendering"),
     infra(SKIA, "frame_hook.rs", "CompositorFrameHook paint-override adapter onto the shared frame clock"),
     render(SKIA, "gpu/", "Metal, Vulkan, D3D12 and Ganesh presenters with context-loss handling"),
     glue(SKIA, "hit_test.rs", "thin hit-test delegate to nativeview_layout::LaidOutScene geometry"),
@@ -73,7 +73,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(SKIA, "scroll.rs", "scroll offsets as thin delegates to LaidOutScene scroll geometry"),
     glue(SKIA, "scroll_physics.rs", "momentum and overscroll stepping for the Skia scroll containers"),
     infra(SKIA, "table_system/", "SkiaTableSystem: the paint seam module leaves register into"),
-    render(SKIA, "text/", "text shaping, paragraph layout, caching and generic edit-host focus seam"),
+    render(SKIA, "text/", "SkiaBackend focus and edit-host glue re-exporting nativeview-text"),
     glue(SKIA_DESKTOP, "a11y.rs", "injectable semantic tree bridge trait for desktop hosts"),
     glue(SKIA_DESKTOP, "app/", "desktop app adapters, frame/event dispatch and staged hot-reload slots"),
     infra(SKIA_DESKTOP, "debug_overlay.rs", "injectable debug overlay hook seam for desktop sessions"),
@@ -87,6 +87,10 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(SKIA_DESKTOP, "scroll/", "winit scroll input translation and vsync momentum scroll stepping"),
     render(SKIA_DESKTOP, "session/", "DesktopSession lifecycle, viewport sizing, GPU binding and rasterization"),
     render(SKIA_DESKTOP, "surface/", "swapchain presentation, HiDPI sizing, vsync, recovery and macOS observers"),
+    render(SVG, "commit.rs", "StoreBackend commit, layout sync and lifecycle of the vector export renderer"),
+    infra(SVG, "lib.rs", "crate root: standalone vector document StoreBackend and extension wiring"),
+    render(SVG, "paint/", "deduplicated vector ReplaySink, scope stack, gradients, shadows and filter graphs"),
+    infra(SVG, "table_system/", "table-system plugin extension point and RetainedTableRegistry-backed registry"),
     render(TUI, "cell/", "double-buffered fixed-size terminal cell grid, grapheme arena and diff iterator"),
     render(TUI, "color.rs", "terminal color depth detection, alpha blending and RGB palette quantization"),
     render(TUI, "flush/", "zero-allocation ANSI escape flusher with synchronized output and cursor tracking"),

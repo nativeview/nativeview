@@ -68,7 +68,7 @@ struct WideColor {
 
 /// Decoded `nv.res.background_fill` resource matching `nativeview_tables::BackgroundFillRes`.
 struct BackgroundFill {
-  enum class Kind : uint8_t { Solid = 0u, Linear = 1u, Radial = 2u, WideSolid = 3u };
+  enum class Kind : uint8_t { Solid = 0u, Linear = 1u, Radial = 2u, WideSolid = 3u, Conic = 4u };
 
   struct GradientStop {
     float offset = 0.0f;
@@ -83,6 +83,7 @@ struct BackgroundFill {
   float center_x = 0.5f;
   float center_y = 0.5f;
   float radius = 1.0f;
+  float start_angle_rad = 0.0f;
   std::vector<GradientStop> stops;
 
   friend bool operator==(const BackgroundFill&, const BackgroundFill&) noexcept = default;
@@ -275,6 +276,32 @@ inline void append_fixed_f32(std::string& out, float raw, int precision) {
       out.wide_solid = WideColor{r, g, b, a, *space};
       return out;
     }
+    case 4u: {
+      if (words < 5u) return std::nullopt;
+      const float cx = fword(1u), cy = fword(2u), start_rad = fword(3u);
+      const uint32_t count = word(4u);
+      if (count < 2u || count > kMaxStops || !std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(start_rad) ||
+          words != size_t{5u} + size_t{count} * 2u) {
+        return std::nullopt;
+      }
+      // Strict ingress validation BEFORE any allocation (zero-reserve-on-invalid).
+      float prev = 0.0f;
+      for (uint32_t i = 0u; i < count; ++i) {
+        const float off = fword(size_t{5u} + size_t{i} * 2u);
+        if (!std::isfinite(off) || off < 0.0f || off > 1.0f || off < prev) return std::nullopt;
+        prev = off;
+      }
+      out.kind = BackgroundFill::Kind::Conic;
+      out.center_x = cx;
+      out.center_y = cy;
+      out.start_angle_rad = start_rad;
+      out.stops.reserve(count);
+      for (uint32_t i = 0u; i < count; ++i) {
+        out.stops.push_back(BackgroundFill::GradientStop{
+            fword(size_t{5u} + size_t{i} * 2u), word(size_t{6u} + size_t{i} * 2u)});
+      }
+      return out;
+    }
     default: return std::nullopt;
   }
 }
@@ -307,6 +334,26 @@ inline void append_fixed_f32(std::string& out, float raw, int precision) {
   put(std::bit_cast<uint32_t>(g));
   put(std::bit_cast<uint32_t>(b));
   put(std::bit_cast<uint32_t>(a));
+  return out;
+}
+
+/// Encodes a canonical `Conic` (`tag = 4`) payload matching `BackgroundFillRes`.
+[[nodiscard]] inline std::vector<uint8_t> encode_conic_fill(
+    float cx, float cy, float start_angle_rad, std::span<const BackgroundFill::GradientStop> stops) {
+  std::vector<uint8_t> out;
+  out.reserve((5u + stops.size() * 2u) * 4u);
+  auto put = [&out](uint32_t w) {
+    for (uint32_t s = 0u; s < 32u; s += 8u) out.push_back(static_cast<uint8_t>(w >> s));
+  };
+  put(4u);
+  put(std::bit_cast<uint32_t>(cx));
+  put(std::bit_cast<uint32_t>(cy));
+  put(std::bit_cast<uint32_t>(start_angle_rad));
+  put(static_cast<uint32_t>(stops.size()));
+  for (const auto& st : stops) {
+    put(std::bit_cast<uint32_t>(st.offset));
+    put(st.color);
+  }
   return out;
 }
 

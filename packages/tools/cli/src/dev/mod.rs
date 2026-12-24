@@ -132,7 +132,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
-    let manifest = NvManifest::load_for_dir(&app.manifest_dir).unwrap_or_else(|e| {
+    let manifest = app.load_manifest().unwrap_or_else(|e| {
         eprintln!("error: {e}");
         std::process::exit(1);
     });

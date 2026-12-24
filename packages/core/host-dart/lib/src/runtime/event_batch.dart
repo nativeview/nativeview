@@ -11,7 +11,7 @@ import '../codec/key64.dart';
 import 'event.dart';
 import '../scene/table_reader.dart' show f32FromBits, f32ToBits, nodeIndexMask;
 import '../codec/u64_math.dart' show isWeb, two32;
-import '../codec/utf8.dart' show decodeUtf8PreserveBom, encodeUtf8CodePointAt, isValidUtf8, utf16UnitsAt, utf8EncodedLength;
+import '../codec/utf8.dart' show decodeUtf8PreserveBom, encodeUtf8Into, isValidUtf8, utf8EncodedLength;
 
 export 'event.dart';
 
@@ -165,7 +165,7 @@ final class EventBatch {
           for (var z = 0; z < nvEventInlineKeyCap; z++) {
             records[base + 40 + z] = 0;
           }
-          _encodeUtf8Into(e.key, records, base + 40);
+          encodeUtf8Into(e.key, records, base + 40);
           if (codeLen > 0) {
             flags |= nvEventFlagUtf8Bytes;
             byteOff = arena.length;
@@ -201,6 +201,7 @@ final class EventBatch {
             p3 = (e.pointerButtons & 0xFFFF) |
                 ((e.pointerType & 0xFF) << nvPointerTypeShift) |
                 (e.isPrimary && !e.isRawPointer ? nvPointerPrimaryBit : 0);
+            if (e.isScrub) p4 = e.payload4 & 0xFFFFFFFF;
             flags &= ~nvEventFlagPointerExt;
             if (e.pointerExt case final ext?) {
               flags |= nvEventFlagPointerExt;
@@ -528,14 +529,6 @@ final class EventBatch {
   List<RuntimeEvent> decodeEvents() => validateAndDecode(records, bytes);
 }
 
-int _encodeUtf8Into(String s, Uint8List out, int offset) {
-  var o = offset;
-  for (var i = 0; i < s.length; i += utf16UnitsAt(s, i)) {
-    o = encodeUtf8CodePointAt(s, i, out, o);
-  }
-  return o;
-}
-
 abstract final class _ArenaSink {
   int _len = 0;
 
@@ -546,7 +539,7 @@ abstract final class _ArenaSink {
   void writeUtf8(String s, int byteLen) {
     if (byteLen == 0) return;
     final dst = _ensureWritable(byteLen);
-    _len = _encodeUtf8Into(s, dst, _len);
+    _len = encodeUtf8Into(s, dst, _len);
   }
 
   void writeBytes(Uint8List src) {

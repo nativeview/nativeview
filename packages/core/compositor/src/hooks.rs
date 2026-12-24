@@ -13,7 +13,7 @@ use nativeview_store::{ChangeSet, NodeStore, Rgba};
 use nativeview_tables::filter::FilterList;
 use nativeview_tables::shape::RectShape;
 use nativeview_engine::snapshots::VisualSnapshot;
-use nativeview_tables::tables::TextAlign;
+use nativeview_tables::tables::{BlendMode, MaskImage, TextAlign};
 use nativeview_tables::transform::Transform2D;
 
 use crate::chunks::ResolvedChunkText;
@@ -124,6 +124,12 @@ pub trait CompositorFrameHooks: StackingOverrides {
         None
     }
 
+    /// Returns `node`'s in-flight `mask-image` override, replacing the authored mask for paint.
+    #[inline]
+    fn resolve_mask_image(&self, _node: NodeId) -> Option<MaskImage> {
+        None
+    }
+
     /// Optional `(source_id, epoch)` identifying the current stacking-relevant override state.
     #[inline]
     fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {
@@ -155,6 +161,16 @@ impl<H: CompositorFrameHooks + ?Sized> StackingOverrides for HookOverrides<'_, H
     fn has_filter_override(&self, id: NodeId) -> bool {
         [false, true].into_iter().any(|b| self.0.resolve_filter(id, b).is_some_and(|l| !l.is_empty()))
     }
+
+    #[inline]
+    fn resolve_mix_blend_mode(&self, id: NodeId, base: BlendMode) -> BlendMode {
+        StackingOverrides::resolve_mix_blend_mode(self.0, id, base)
+    }
+
+    #[inline]
+    fn has_mask_image_override(&self, id: NodeId) -> bool {
+        self.0.resolve_mask_image(id).is_some()
+    }
 }
 
 impl<H: CompositorFrameHooks + ?Sized> HitOverrides for HookOverrides<'_, H> {
@@ -181,6 +197,16 @@ impl<H: CompositorFrameHooks + ?Sized> HitOverrides for HookOverrides<'_, H> {
     #[inline]
     fn resolve_clip_rect(&self, id: NodeId) -> Option<(LayoutRect, f32)> {
         self.0.resolve_clip_rect(id)
+    }
+
+    #[inline]
+    fn resolve_mix_blend_mode(&self, id: NodeId, base: BlendMode) -> BlendMode {
+        StackingOverrides::resolve_mix_blend_mode(self.0, id, base)
+    }
+
+    #[inline]
+    fn has_mask_image_override(&self, id: NodeId) -> bool {
+        self.0.resolve_mask_image(id).is_some()
     }
 
     #[inline]

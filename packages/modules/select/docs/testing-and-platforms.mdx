@@ -6,11 +6,21 @@ order: 3
 
 # Testing & Platform Parity
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming selects from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps render `nv.select` pickers from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or select module leaves—see [Using from Other Languages](/modules/select/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the headless `SelectEvent` and `SelectMeasureHook` Rust tests below.
+</Callout>
+
+</LangOnly>
+
 `nativeview-select` runs completely headlessly in `cargo test` with no browser, simulator, or OS window required.
 
 ## 1. Testing State & `SelectEvent::Change` Headlessly
 
-Use `NodeStore`, `EventBatchBuf::push_select_change`, and `select_event_index` to test option selection, disabled-option guards, and clearing selection (`None` / `SELECT_NONE`):
+Use `NodeStore`, `EventBatchBuf::push_select_change`, and `select_event_index` to test option selection, disabled-option guards, and clearing selection (`None` / `SELECT_NONE`).
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -90,9 +100,13 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## 2. Testing Intrinsic Layout with `SelectMeasureHook`
 
-With `feature = "layout"`, `SelectMeasureHook` sizes a standalone `nv.select` trigger to its content: the widest of `placeholder` and the `sizing_labels` lines (every option label) plus the padding, chevron and gap from `SELECT_POLICY` (`select_preferred_width`), at least `64px` wide and `36px` tall. Width shrinks to a narrower definite container and falls to the `64px` floor under `AvailableSpace::MinContent`; explicit `Layout` padding replaces the default padding, `Display::None` children are ignored, and visual children take over sizing (`None`). Hosts with a native trigger size it to that control instead, fitting the widest of the same labels at the toolkit's own control height and at least `64px` wide: AppKit `NSPopUpButton`, UIKit `UIButton`, GTK `GtkDropDown`, Qt Widgets `QComboBox`, Win32 `WC_COMBOBOX`, Android `Spinner`, the SwiftUI `Menu` trigger and Flutter `DropdownButton`. Where the toolkit cannot be asked (off its UI thread) they apply the rule above at the last height the control reported, and hosts that draw the trigger themselves (Qt Quick, Direct2D, Compose) apply it as is:
+With `feature = "layout"`, `SelectMeasureHook` sizes a standalone `nv.select` trigger to its content: the widest of `placeholder` and the `sizing_labels` lines (every option label) plus the padding, chevron and gap from `SELECT_POLICY` (`select_preferred_width`), at least `64px` wide and `36px` tall. Width shrinks to a narrower definite container and falls to the `64px` floor under `AvailableSpace::MinContent`; explicit `Layout` padding replaces the default padding, `Display::None` children are ignored, and visual children take over sizing (`None`). Hosts with a native trigger size it to that control instead, fitting the widest of the same labels at the toolkit's own control height and at least `64px` wide: AppKit `NSPopUpButton`, UIKit `UIButton`, GTK `GtkDropDown`, Qt Widgets `QComboBox`, Win32 `WC_COMBOBOX`, Android `Spinner`, the SwiftUI `Menu` trigger and Flutter `DropdownButton`. Where the toolkit cannot be asked (off its UI thread) they apply the rule above at the last height the control reported, and hosts that draw the trigger themselves (Qt Quick, Direct2D, Compose) apply it as is.
+
+<LangOnly lang="rust">
 
 ```rust
 use std::sync::Arc;
@@ -138,6 +152,8 @@ fn main() {
     assert!(r_long.width > r_short.width * 2.0);
 }
 ```
+
+</LangOnly>
 
 ## 3. Steady-State Read Tests
 

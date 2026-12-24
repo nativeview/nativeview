@@ -20,10 +20,11 @@ use nativeview_layout::{
 use nativeview_layout_yoga::YogaLayoutEngine;
 use nativeview_store::wire::{WireDecoder, WireEncoder};
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     Accessibility, AriaRole, DebugId, Direction, Display, Interaction, Layout, Overlay, OverlayFlags,
-    OverlayLayer, StateRules, TextContent,
+    OverlayLayer, Responsive, TextContent,
     TextDecoration, Typography, Visibility, Visual,
 };
 
@@ -78,7 +79,8 @@ fn inline_nodes_create_zero_layout_boxes_and_runs_partition_utf8_text() {
         tx.edit::<TextContent>(p).text("");
         tx.edit::<Accessibility>(a).role(Some(AriaRole::Link));
         tx.edit::<Interaction>(a).cursor(CursorKind::Pointer).focusable(true);
-        tx.edit::<Typography>(a).font_family("monospace");
+        tx.edit::<Typography>(a)
+            .font_family(Some(&nativeview_store::TextRes::from("monospace")));
         tx.edit::<TextContent>(b).text("Café 🚀 مرحبا ");
         tx.edit::<Visual>(hid).visibility(Visibility::Hidden);
         tx.edit::<TextContent>(hid).text("ghost");
@@ -125,7 +127,6 @@ fn assert_runs_partition_paragraph_text(store: &NodeStore, paras: &ParagraphStor
     assert_eq!(runs.len() as u32, span.run_len.raw());
 
     let mut cursor = 0u32;
-    let slab_len = store.text_slab().len();
     for run in runs {
         assert!(store.is_live(run.node_id));
         assert_eq!(run.text_off.raw(), cursor);
@@ -137,7 +138,7 @@ fn assert_runs_partition_paragraph_text(store: &NodeStore, paras: &ParagraphStor
             .as_usize()
             .checked_add(run.font_family_len.as_usize())
             .expect("family range");
-        assert!(fam_end <= slab_len);
+        assert!(fam_end <= view.font_families_slab.len);
         cursor = end;
     }
     assert_eq!(cursor, span.text_len.raw());
@@ -239,12 +240,15 @@ fn inline_hover_toggle_causes_zero_relayout_and_single_chunk_repaint() {
         hover
             .set(Typography::COLOR, Rgba::rgb(220, 38, 38))
             .set(Typography::TEXT_DECORATION, TextDecoration::UNDERLINE);
-        let rules = StateRules::new(vec![StateStyleRule::new(InteractionState::HOVER, hover)]);
+        let rules = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::state(InteractionState::HOVER),
+            hover,
+        )]);
         tx.edit::<Accessibility>(b).role(Some(AriaRole::Link));
         tx.edit::<Interaction>(b)
             .cursor(CursorKind::Pointer)
-            .focusable(true)
-            .state_rules(Some(&rules));
+            .focusable(true);
+        tx.edit::<Responsive>(b).style_rules(Some(&rules));
         tx.edit::<TextContent>(b).text("here");
         tx.commit_into(&mut changes);
         (p, b)

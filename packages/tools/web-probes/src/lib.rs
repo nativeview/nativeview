@@ -1,6 +1,7 @@
 //! Opt-in browser `wasm32` E2E probe harnesses for `hosts/web-shell` (`dev-probes` and
 //! `issues-probes`). Compiles as an empty `rlib` on native targets.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
 pub(crate) fn register_ui_web_systems(registry: &mut nativeview_backend_web::WebTableRegistry) {
     nativeview_web_html_web::register_web_html_systems(registry);
@@ -19,6 +20,8 @@ pub mod overlay;
 
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
 pub mod conformance;
+#[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
+pub mod filesystem;
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
 pub mod gestures;
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
@@ -48,6 +51,8 @@ pub use overlay::{
 };
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
 pub use conformance::{nv_conformance_parse_aria_role, NvWebConformanceProbe};
+#[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
+pub use filesystem::host_services_filesystem;
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
 pub use gestures::{
     nv_probe_gestures_drain, nv_probe_gestures_mount, nv_probe_gestures_remove_card,

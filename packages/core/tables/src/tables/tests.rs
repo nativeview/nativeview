@@ -1,12 +1,13 @@
+use nativeview_abi::Key64;
 use nativeview_store::wire::{WireDecoder, WireEncoder};
 use nativeview_store::{
     ChangeSet, FlatResource, Length, NodeId, NodeStore, NvTable, Rgba, RowPatch, RowPatchView,
     ValidatedWords,
 };
 
-use crate::interaction::{CursorKind, InteractionState, StateStyleRule};
-use crate::layout_ext::GridTrack;
-use crate::media::{MediaQuery, ResponsiveRule};
+use crate::interaction::{CursorKind, InteractionState};
+use crate::layout_ext::{GridSingleTrack, GridTrack};
+use crate::media::MediaQuery;
 use crate::paint::{BackgroundFill, GradientStop};
 use crate::style_ext::StylePatchExt;
 
@@ -52,18 +53,56 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
     assert_eq!(cs_field.effects, nativeview_abi::table::effect::PAINT);
     assert_eq!(cc_field.word, vis_field.word, "corner_curve must share word with visibility");
     assert_eq!(cs_field.word, vis_field.word, "color_scheme must share word with visibility");
+    let ox_field = Visual::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "overflow_x")
+        .unwrap();
+    let bs_field = Visual::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "border_style")
+        .unwrap();
+    assert_eq!(bs_field.word, ox_field.word, "border_style must share W7 with overflow_x (0 extra words)");
+    assert_eq!(
+        bs_field.effects,
+        nativeview_abi::table::effect::LAYOUT | nativeview_abi::table::effect::PAINT
+    );
+    for name in ["corner_shape", "outline_style", "corners_logical"] {
+        let f = Visual::DESC.fields.iter().find(|f| f.name == name).unwrap();
+        assert_eq!(f.word, vis_field.word, "{name} must share W8 with visibility (0 extra words)");
+        assert_eq!(f.effects, nativeview_abi::table::effect::PAINT);
+    }
+    let iso_field = Visual::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "isolation")
+        .unwrap();
+    let blend_field = Visual::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "mix_blend_mode")
+        .unwrap();
+    assert_eq!(blend_field.word, iso_field.word, "mix_blend_mode must share W5 with isolation (0 extra words)");
+    assert_eq!(blend_field.effects, nativeview_abi::table::effect::COMPOSITE);
+    assert_eq!(
+        Visual::DESC.word_effects[iso_field.word as usize],
+        nativeview_abi::table::effect::COMPOSITE
+    );
+    assert_eq!(Visual::DESC.words(), 20, "Visual must be exact 20 words (+1 for mask_image)");
     assert_eq!(
         Visual::DESC.word_effects[vis_field.word as usize],
         nativeview_abi::table::effect::PAINT
     );
     // Scroll overscroll_behavior_{x,y} and overflow_anchor must pack into Word 2 (PAINT, 0 extra words).
     // Layout::container_type packs into the bitfield word alongside display/position/direction.
-    assert_eq!(Layout::DESC.defaults.len(), 29);
+    assert_eq!(Layout::DESC.defaults.len(), LAYOUT_WORDS);
+    assert_eq!(GridLayout::DESC.defaults.len(), 5);
     assert_eq!(Layout::CONTAINER_TYPE.word(), Layout::DIRECTION.word());
     assert_eq!(Layout::SCROLL_SNAP_ALIGN.word(), Layout::SCROLL_SNAP_STOP.word());
     assert_eq!(Responsive::DESC.defaults.len(), 12);
     assert_eq!(Overlay::DESC.words(), 9);
-    assert_eq!(Scroll::DESC.defaults.len(), 15);
+    assert_eq!(Scroll::DESC.defaults.len(), 16);
     let sb_word = Scroll::DESC
         .fields
         .iter()
@@ -152,29 +191,29 @@ fn core_tables_roundtrip_through_nv02_wire() {
     tx.edit::<Typography>(n)
         .font_size(20.0)
         .font_weight(700)
-        .font_family("Inter");
+        .font_family(Some(&nativeview_store::TextRes::from("Inter")));
     tx.edit::<TextContent>(n).text("Hello NV02");
     tx.edit::<Transform>(n).translate_x(12.0).rotate_deg(15.0);
     tx.edit::<Responsive>(n)
-        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(768),
-            patch: RowPatch::new().opacity(0.5),
-        }])))
-        .container_rules(Some(&ContainerRules::new(vec![
-            crate::container::ContainerRule::new(
+        .style_rules(Some(&StyleRules::new(vec![
+            StyleRule::media(MediaQuery::min_width(768), RowPatch::new().opacity(0.5)),
+            StyleRule::container(
                 crate::container::ContainerQuery::min_width(480),
                 RowPatch::new().opacity(0.8),
             ),
-        ])));
+            StyleRule::state(InteractionState::HOVER, RowPatch::new().opacity(0.9)),
+        ])))
+        .selector_meta(Some(
+            &NodeSelectors::new()
+                .with_group_name("card")
+                .with_data_attr("state", "open"),
+        ));
     tx.edit::<Interaction>(n)
         .listen(InteractionEvent::Press)
         .listen(InteractionEvent::PointerDown)
         .cursor(CursorKind::Pointer)
-        .tab_index(Some(-1))
-        .state_rules(Some(&StateRules::new(vec![StateStyleRule {
-            state: InteractionState::HOVER,
-            patch: RowPatch::new().opacity(0.9),
-        }])));
+        .is_peer(true)
+        .tab_index(Some(-1));
     tx.edit::<Accessibility>(n)
         .role(Some(AriaRole::Button))
         .has_popup(Some(AriaHasPopup::Listbox))
@@ -240,7 +279,10 @@ fn core_tables_roundtrip_through_nv02_wire() {
     let cols = dst.resource::<GridTracks>(gl.template_columns()).unwrap();
     assert_eq!(
         cols.iter().collect::<Vec<_>>(),
-        vec![GridTrack::Px(100.0), GridTrack::Fr(1.0)]
+        vec![
+            GridTrackView::Single(GridSingleTrack::Px(100.0)),
+            GridTrackView::Single(GridSingleTrack::Fr(1.0)),
+        ]
     );
 
     // 3. BackgroundFillRes exact field equality
@@ -258,25 +300,26 @@ fn core_tables_roundtrip_through_nv02_wire() {
         )
     );
 
-    // 4. ResponsiveRules & ContainerRules exact field equality
+    // 4. Unified StyleRules & NodeSelectors exact field equality
     let resp = dst.try_row::<Responsive>(n).unwrap();
-    let rrules: Vec<_> = dst
-        .resource::<ResponsiveRules>(resp.rules())
+    let rules: Vec<_> = dst
+        .resource::<StyleRules>(resp.style_rules())
         .unwrap()
         .iter()
-        .map(|(q, p)| (q, p.get_prop(Visual::OPACITY)))
         .collect();
-    assert_eq!(rrules, vec![(MediaQuery::min_width(768), Some(0.5))]);
-    let crules: Vec<_> = dst
-        .resource::<ContainerRules>(resp.container_rules())
-        .unwrap()
-        .iter()
-        .map(|(q, p)| (q, p.get_prop(Visual::OPACITY)))
-        .collect();
+    assert_eq!(rules.len(), 3);
+    assert_eq!(rules[0].predicate.media, Some(MediaQuery::min_width(768)));
+    assert_eq!(rules[0].patch.get_prop(Visual::OPACITY), Some(0.5));
     assert_eq!(
-        crules,
-        vec![(crate::container::ContainerQuery::min_width(480), Some(0.8))]
+        rules[1].predicate.containers[0].unwrap().query,
+        crate::container::ContainerQuery::min_width(480)
     );
+    assert_eq!(rules[1].patch.get_prop(Visual::OPACITY), Some(0.8));
+    assert_eq!(rules[2].predicate.self_mask, InteractionState::HOVER);
+    assert_eq!(rules[2].patch.get_prop(Visual::OPACITY), Some(0.9));
+    let sel = dst.resource::<NodeSelectors>(resp.selector_meta()).unwrap();
+    assert_eq!(sel.group_name(), Some("card"));
+    assert!(sel.matches_attr(Key64::of("state"), Some(Key64::of("open"))));
 
     let typo = dst.try_row::<Typography>(n).unwrap();
     assert!(typo.is_font_size_explicit());
@@ -285,22 +328,16 @@ fn core_tables_roundtrip_through_nv02_wire() {
     assert!(!typo.is_color_explicit());
     assert_eq!(typo.font_size(), 20.0);
     assert_eq!(typo.font_weight(), 700);
-    assert_eq!(typo.font_family(), "Inter");
+    assert_eq!(dst.text_res(typo.font_family()), "Inter");
 
     let tc = dst.try_row::<TextContent>(n).unwrap();
     assert_eq!(tc.text(), "Hello NV02");
 
-    // 6. StateRules exact field equality
+    // 6. Interaction 5-word exact field equality
     let ia = dst.try_row::<Interaction>(n).unwrap();
     assert_eq!(ia.cursor(), CursorKind::Pointer);
+    assert!(ia.is_peer());
     assert_eq!(ia.tab_index(), Some(-1));
-    let srules: Vec<_> = dst
-        .resource::<StateRules>(ia.state_rules())
-        .unwrap()
-        .iter()
-        .map(|(st, p)| (st, p.get_prop(Visual::OPACITY)))
-        .collect();
-    assert_eq!(srules, vec![(InteractionState::HOVER, Some(0.9))]);
 
     // 7. AriaRelations exact field equality
     let a11y = dst.try_row::<Accessibility>(n).unwrap();
@@ -342,22 +379,22 @@ fn resource_validators_reject_truncated_and_corrupt_inputs() {
     assert!(!GridTracks::validate(empty));
     assert!(!BoxShadows::validate(empty));
     assert!(!BackgroundFillRes::validate(empty));
-    assert!(!ResponsiveRules::validate(empty));
-    assert!(!StateRules::validate(empty));
+    assert!(!StyleRules::validate(empty));
+    assert!(!NodeSelectors::validate(empty));
     assert!(!AriaRelations::validate(empty));
 
     // Oversized length prefix & bad discriminants
     let huge = [0x7FFF_FFFFu32];
     assert!(!GridTracks::validate(&huge));
     assert!(!BoxShadows::validate(&huge));
-    assert!(!ResponsiveRules::validate(&huge));
-    assert!(!StateRules::validate(&huge));
+    assert!(!StyleRules::validate(&huge));
+    assert!(!NodeSelectors::validate(&huge));
     assert!(!BackgroundFillRes::validate(&[99, 0]));
     // Invalid UTF-8 in AriaRelations
     assert!(!AriaRelations::validate(&[1, 0, 0, 0, 0x0000_00FF]));
 
-    // Hostile valid StateRules with two 20-table HOVER rules (40 distinct synthetic TableKeys)
-    // must validate AND merge via `resolve_patch_from_view` without panicking!
+    // Hostile valid StyleRules with two 20-table HOVER rules (40 distinct synthetic TableKeys)
+    // must validate AND merge via `visit_state_style_rules_in_cascade` without panicking!
     let make_20_patch = |base_key: u64| -> Vec<u32> {
         let mut w = vec![20u32];
         for i in 0..20u64 {
@@ -368,17 +405,19 @@ fn resource_validators_reject_truncated_and_corrupt_inputs() {
     };
     let p1 = make_20_patch(0x1000);
     let p2 = make_20_patch(0x2000);
-    let mut sr_words = vec![2u32];
+    let mut sr_words = vec![2u32, RuleSummaryMask::HAS_SELF_STATE.bits()];
+    sr_words.push(1 << 4); // HDR_HAS_SELF_STATE
     sr_words.push(InteractionState::HOVER.bits());
     sr_words.push(p1.len() as u32);
     sr_words.extend_from_slice(&p1);
+    sr_words.push(1 << 4); // HDR_HAS_SELF_STATE
     sr_words.push(InteractionState::HOVER.bits());
     sr_words.push(p2.len() as u32);
     sr_words.extend_from_slice(&p2);
-    let sr_vw = ValidatedWords::<StateRules>::try_new(&sr_words).expect("valid 2x20 StateRules");
+    let sr_vw = ValidatedWords::<StyleRules>::try_new(&sr_words).expect("valid 2x20 StyleRules");
     let mut merged = RowPatch::new();
-    crate::interaction::visit_state_rules_in_cascade(
-        StateRules::view(sr_vw),
+    crate::interaction::visit_state_style_rules_in_cascade(
+        StyleRules::view(sr_vw),
         InteractionState::HOVER,
         |patch| merged.merge_view(patch),
     );

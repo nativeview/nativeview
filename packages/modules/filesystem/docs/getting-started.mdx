@@ -91,8 +91,8 @@ assert_eq!(docs, "/mem/documents");
 | `Cache` | Regenerable cached files the OS may reclaim |
 | `Config` | Application configuration and preferences |
 | `Temp` | Short-lived temporary files |
-| `Documents` | User-visible documents folder |
-| `Downloads` | User downloads folder (`Unsupported` on iOS) |
+| `Documents` | User-visible documents folder (`Unsupported` on Web) |
+| `Downloads` | User downloads folder (`Unsupported` on iOS and Web) |
 
 Always append your own application directory segment (such as your bundle ID or crate name) under `Data`, `Cache`, or `Config` instead of writing directly into the shared OS root.
 
@@ -100,8 +100,9 @@ Always append your own application directory segment (such as your bundle ID or 
 
 ### Feature Flags
 
-- **`spec`** *(default)*: Provides `StandardPathKind`, `FileFilter`, `FilePickerOptions`, `SaveFileOptions`, `FilesystemBackend`, `FilesystemAsyncBackend`, `DirectFilesystemClient`, `FilesystemService`, `MemoryFilesystem`, and `StandardPathAssetSource`. Links no OS frameworks.
+- **`spec`** *(default)*: Provides `StandardPathKind`, `FileFilter`, `FilePickerOptions`, `SaveFileOptions`, `FilesystemCapabilities`, `AccessMode`, `GrantState`, `FilesystemBackend`, `FilesystemAsyncBackend`, `DirectFilesystemClient`, `FilesystemService`, `MemoryFilesystem`, and `StandardPathAssetSource`. Links no OS frameworks.
 - **`native`** *(opt-in)*: Compiles and links the per-OS C/Objective-C core (AppKit/UIKit on Apple, Win32/COM on Windows, GIO XDG Portal on Linux) and enables `NativeFilesystem` and `native_standard_path`.
+- **Browser**: Add `nativeview-filesystem-web` (or `@nativeview/filesystem` in TypeScript) for OPFS standard paths, browser file pickers, URI file I/O, and IndexedDB handle grants. Wire it into a host with `web_filesystem_service()` or `web_filesystem_host_ops()`.
 
 <Callout kind="warning" title="Hot-reloadable app libraries">
 Keep the `native` feature disabled in dynamically loaded app dylibs. Enable `native` only in host binaries, standalone desktop CLIs, or OS integration tests so only the host process links platform frameworks.
@@ -124,7 +125,7 @@ When the `native` feature is enabled, you can resolve paths directly with `nativ
 
 ## 4. Read and Write Files Under a Resolved Directory
 
-`nativeview-filesystem` resolves paths and runs OS dialogs; for ordinary file I/O on local paths, use `std::fs`:
+`nativeview-filesystem` resolves paths, runs OS dialogs, and provides URI-based file I/O for sandboxed hosts such as browser OPFS and Android SAF. When `capabilities().supports_raw_paths` is true, you can also use `std::fs`:
 
 ```rust
 use std::path::PathBuf;

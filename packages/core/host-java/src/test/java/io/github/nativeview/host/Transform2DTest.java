@@ -41,5 +41,20 @@ final class Transform2DTest {
         t.set3D(0, 0, 1, 1, 0, 0.5f, 0.5f, 0, 180f, 0, 500f, 0.5f, 0.5f, 0, 1);
         t.matrix3D(0, 0, 100, 100, m4);
         c.that(Transform2D.mat4IsBackface(m4, 50, 50), "180deg faces backward");
+        // Skew 2D + singularity clamping + non-separable flag.
+        t.set3D(0, 0, 1, 1, 0, 0f, 0f, 0, 0, 0, 0, 0.5f, 0.5f, 0, 0, 45f, 0f);
+        c.that(!t.isIdentity() && t.hasTransformOps() && !t.has3D(), "skew ops flags");
+        c.that(!t.isRotateScaleSeparable(), "skew is not rotate-scale separable");
+        c.that(maps(t.matrix(0, 0, 100, 100, m), 10, 20, 30, 20), "skewX(45) maps (10,20) -> (30,20)");
+        c.that(Float.isFinite(Transform2D.safeSkewTan(90f)) && Math.abs(Transform2D.safeSkewDeg(-90f) + 89.9f) < 1e-4f, "skew singularity clamp");
+        // Conic BackgroundFill roundtrip + strict validation.
+        final BackgroundFill conic = BackgroundFill.conic(0.25f, 0.75f, (float) (Math.PI * 0.5),
+                new float[]{0f, 1f}, new int[]{0xFF0000FF, 0xFFFF0000});
+        c.that(conic.isConic() && conic.isGradient(), "conic flags");
+        final BackgroundFill decoded = BackgroundFill.decode(java.nio.ByteBuffer.wrap(conic.encode()));
+        c.that(conic.equals(decoded), "conic encode/decode roundtrip");
+        final byte[] badUnsorted = conic.encode();
+        java.nio.ByteBuffer.wrap(badUnsorted).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(20, 0.8f).putFloat(28, 0.2f);
+        c.that(BackgroundFill.decode(java.nio.ByteBuffer.wrap(badUnsorted)) == null, "reject unsorted conic stops");
     }
 }

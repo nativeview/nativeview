@@ -3,10 +3,10 @@ import CoreGraphics
 import Foundation
 import NativeViewHost
 import NativeViewHostAbi
-import NativeViewSwiftUI
-import NativeViewSwiftUITestSupport
+import NativeViewWatchOS
+import NativeViewWatchOSTestSupport
 import NativeViewTextInputApple
-import NativeViewTextInputSwiftUI
+import NativeViewTextInputWatchOS
 import SwiftUI
 import XCTest
 @testable import ShowcaseKit
@@ -42,7 +42,7 @@ final class ShowcaseVerificationTests: XCTestCase {
 
         let nodeId = bridge.inputNodeId
         let sid = bridge.controller.surfaceId
-        let ts = NativeViewSwiftUI.NvEvent.nowUs()
+        let ts = EventRecord.nowUs()
         bridge.controller.dispatchBatch { batch in
             batch.pushTableEventText(
                 table: NvTextInputTables.TextInput.key,
@@ -278,7 +278,7 @@ final class ShowcaseVerificationTests: XCTestCase {
                 table: NvTextInputTables.TextInput.key,
                 surface: sid,
                 node: nodeId.raw,
-                timestamp: NativeViewSwiftUI.NvEvent.nowUs(),
+                timestamp: EventRecord.nowUs(),
                 event: NvTextInputTables.TextInput.Event.change.rawValue,
                 text: "custom-user@nativeview.dev"
             )

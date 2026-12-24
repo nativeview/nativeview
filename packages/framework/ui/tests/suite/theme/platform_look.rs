@@ -2,7 +2,7 @@
 //! and brand. Contrast of every look × polarity × brand runs in `contrast.rs` (`all_themes`).
 
 use nativeview_interop::traits::UiDensity;
-use nativeview_ui::{relative_luminance, Accent, AppBrand, PlatformLook, Polarity, Theme};
+use nativeview_ui::{relative_luminance, Accent, PlatformLook, Polarity, Skin, Theme};
 
 const LOOKS: [PlatformLook; 5] = [
     PlatformLook::Apple,
@@ -17,7 +17,7 @@ fn every_look_produces_distinct_tokens_in_every_polarity() {
     for p in Polarity::ALL {
         let themes: Vec<Theme> = PlatformLook::ALL
             .into_iter()
-            .map(|look| Theme::preset(p, AppBrand::Docs).with_platform_look(look))
+            .map(|look| Theme::preset(p, Skin::Precision).with_platform_look(look))
             .collect();
         for (i, a) in themes.iter().enumerate() {
             assert_eq!(a.look, PlatformLook::ALL[i]);
@@ -72,16 +72,16 @@ fn looks_follow_their_platform_shape_language() {
 #[test]
 fn auto_restores_the_brand_preset_and_looks_are_idempotent() {
     for p in Polarity::ALL {
-        for b in AppBrand::ALL {
-            let preset = Theme::preset(p, b);
-            assert_eq!(preset.with_platform_look(PlatformLook::Auto), preset, "{p:?}/{b:?}");
+        for s in Skin::ALL {
+            let preset = Theme::preset(p, s);
+            assert_eq!(preset.with_platform_look(PlatformLook::Auto), preset, "{p:?}/{s:?}");
             for look in LOOKS {
                 let once = preset.with_platform_look(look);
-                assert_eq!(once.with_platform_look(look), once, "{p:?}/{b:?}/{look:?} idempotent");
-                assert_eq!(once.with_platform_look(PlatformLook::Auto), preset, "{p:?}/{b:?}/{look:?} → Auto");
+                assert_eq!(once.with_platform_look(look), once, "{p:?}/{s:?}/{look:?} idempotent");
+                assert_eq!(once.with_platform_look(PlatformLook::Auto), preset, "{p:?}/{s:?}/{look:?} → Auto");
                 assert_eq!(once.polarity, p);
-                assert_eq!(once.brand, b);
-                assert_eq!(once.typography, preset.typography, "looks keep brand typography");
+                assert_eq!(once.skin, s);
+                assert_eq!(once.typography, preset.typography, "looks keep skin typography");
                 if p.is_high_contrast() {
                     assert!(once.elevation.overlay.is_none(), "{p:?}: high contrast stays flat");
                     assert_eq!(once.border.default.a, 0xff, "{p:?}: HC keeps opaque step borders");
@@ -121,7 +121,7 @@ fn look_tokens_round_trip() {
 #[test]
 fn terminal_look_uses_sharp_flat_cell_aligned_tokens() {
     for polarity in [Polarity::Light, Polarity::Dark] {
-        let term = Theme::preset(polarity, AppBrand::Default).with_platform_look(PlatformLook::Terminal);
+        let term = Theme::preset(polarity, Skin::Precision).with_platform_look(PlatformLook::Terminal);
         assert_eq!(term.look, PlatformLook::Terminal);
         assert_eq!(term.radius.sm, 0.0);
         assert_eq!(term.radius.md, 0.0);
@@ -139,6 +139,6 @@ fn terminal_look_uses_sharp_flat_cell_aligned_tokens() {
         assert_eq!(term.spacing.lg, 16.0);
         // Switching back to a non-terminal look restores density spacing.
         let back = term.with_platform_look(PlatformLook::Apple);
-        assert_eq!(back.spacing, Theme::preset(polarity, AppBrand::Default).spacing);
+        assert_eq!(back.spacing, Theme::preset(polarity, Skin::Precision).spacing);
     }
 }

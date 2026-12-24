@@ -7,7 +7,7 @@ SplashState runQuickstart() {
   splash.preventAutoHide();
   if (splash.metrics().visible) {
     splash.hideValue(
-      const SplashExit(kind: SplashExitKind.fade, durationMs: 240, scaleX1000: 1000),
+      const SplashExit(kind: SplashExitKind.fade, durationMs: NvSplashPolicy.defaultExitDurationMs, scaleX1000: 1000),
     );
   }
   final state = splash.state();

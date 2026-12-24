@@ -5,7 +5,8 @@ use nativeview_abi::ColorRgba;
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceId};
 use nativeview_style::{Filter, FilterList, TypedStyle};
 use nativeview_tables::filter::FilterListRes;
-use nativeview_tables::tables::{register_core_tables, Interaction, StateRules, Visual};
+use nativeview_tables::rules::StyleRules;
+use nativeview_tables::tables::{register_core_tables, Responsive, Visual};
 
 fn store_with(style: &TypedStyle) -> (NodeStore, NodeId) {
     register_core_tables();
@@ -25,10 +26,11 @@ fn list_of(store: &NodeStore, id: ResourceId) -> Option<FilterList> {
 
 fn rule_lists(style: &TypedStyle) -> Vec<(Option<FilterList>, Option<FilterList>)> {
     let (store, node) = store_with(style);
-    let rules = store.resource::<StateRules>(store.row::<Interaction>(node).state_rules()).expect("rules");
+    let rules = store.resource::<StyleRules>(store.row::<Responsive>(node).style_rules()).expect("rules");
     rules
         .iter()
-        .map(|(_, p)| {
+        .map(|rv| {
+            let p = rv.patch;
             let get = |f| p.get_res_id(f).map(|id| list_of(&store, id).unwrap_or_default());
             (get(Visual::FILTER), get(Visual::BACKDROP_FILTER))
         })

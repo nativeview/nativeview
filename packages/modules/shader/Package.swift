@@ -7,10 +7,11 @@ let package = Package(
     products: [
         .library(name: "NativeViewShaderApple", targets: ["NativeViewShaderApple"]),
         .library(name: "NativeViewShaderSwiftUI", targets: ["NativeViewShaderSwiftUI"]),
+        .library(name: "NativeViewShaderWatchOS", targets: ["NativeViewShaderWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -31,11 +32,19 @@ let package = Package(
             name: "NativeViewShaderSwiftUI",
             dependencies: [
                 "NativeViewShaderApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "swiftui/Sources/NativeViewShaderSwiftUI"
+        ),
+        .target(
+            name: "NativeViewShaderWatchOS",
+            dependencies: [
+                "NativeViewShaderApple",
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewShaderSwiftUI"
+            path: "watchos/Sources/NativeViewShaderWatchOS"
         ),
         .testTarget(
             name: "NativeViewShaderAppleTests",
@@ -51,12 +60,21 @@ let package = Package(
             dependencies: [
                 "NativeViewShaderSwiftUI",
                 "NativeViewShaderApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "swiftui/Tests/NativeViewShaderSwiftUITests"
+        ),
+        .testTarget(
+            name: "NativeViewShaderWatchOSTests",
+            dependencies: [
+                "NativeViewShaderWatchOS",
+                "NativeViewShaderApple",
+                .product(name: "NativeViewWatchOS", package: "watchos"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NativeViewShaderSwiftUITests"
+            path: "watchos/Tests/NativeViewShaderWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

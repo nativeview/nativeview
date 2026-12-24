@@ -15,6 +15,8 @@ Call `show_context_menu` with a `ContextMenuRequest` to open a non-blocking OS p
 - `items` follows the same `MenuBuilder` validation rules as menu bars.
 - Selecting an item emits `DesktopMenuEvent::MenuAction` with `source: MenuEventSource::ContextMenu`, followed by `DesktopMenuEvent::ContextMenuClosed`. Dismissing the menu without choosing an item emits only `ContextMenuClosed`.
 
+<LangTabs>
+
 ```rust
 use nativeview_desktop_menu::{
     ContextMenuRequest, DesktopMenuBackend, MemoryDesktopMenu, MenuBuilder,
@@ -47,6 +49,117 @@ if caps.has_native_context_menu {
     assert_eq!(backend.context_requests().len(), 1);
 }
 ```
+
+```swift
+let menu = DesktopMenuClient()
+let caps = try menu.capabilities()
+
+if caps.hasNativeContextMenu {
+    let items = [
+        MenuItemSpec(id: 200, parentId: 0, kind: .action, role: .none, label: "Inspect Element", accelerator: "", enabled: true, checked: false, radioGroup: 0),
+        MenuItemSpec(id: 201, parentId: 0, kind: .action, role: .none, label: "Copy Link", accelerator: "CmdOrCtrl+C", enabled: true, checked: false, radioGroup: 0),
+        MenuItemSpec(id: 202, parentId: 0, kind: .separator, role: .none, label: "", accelerator: "", enabled: true, checked: false, radioGroup: 0),
+        MenuItemSpec(id: 203, parentId: 0, kind: .submenu, role: .none, label: "Export", accelerator: "", enabled: true, checked: false, radioGroup: 0),
+        MenuItemSpec(id: 204, parentId: 203, kind: .action, role: .none, label: "PNG", accelerator: "", enabled: true, checked: false, radioGroup: 0),
+        MenuItemSpec(id: 205, parentId: 203, kind: .action, role: .none, label: "SVG", accelerator: "", enabled: true, checked: false, radioGroup: 0),
+    ]
+
+    try menu.showContextMenu(ContextMenuRequest(
+        requestId: 1,
+        surfaceId: 42,
+        x: 180,
+        y: 96,
+        items: items
+    ))
+}
+```
+
+```kotlin
+val menu = DesktopMenuClient()
+val caps = menu.capabilities()
+
+if (caps.hasNativeContextMenu) {
+    val items = listOf(
+        MenuItemSpec(200, 0, MenuItemKind.Action, PredefinedMenuRole.None, "Inspect Element", "", true, false, 0),
+        MenuItemSpec(201, 0, MenuItemKind.Action, PredefinedMenuRole.None, "Copy Link", "CmdOrCtrl+C", true, false, 0),
+        MenuItemSpec(202, 0, MenuItemKind.Separator, PredefinedMenuRole.None, "", "", true, false, 0),
+        MenuItemSpec(203, 0, MenuItemKind.Submenu, PredefinedMenuRole.None, "Export", "", true, false, 0),
+        MenuItemSpec(204, 203, MenuItemKind.Action, PredefinedMenuRole.None, "PNG", "", true, false, 0),
+        MenuItemSpec(205, 203, MenuItemKind.Action, PredefinedMenuRole.None, "SVG", "", true, false, 0),
+    )
+
+    menu.showContextMenu(
+        ContextMenuRequest(requestId = 1L, surfaceId = 42, x = 180f, y = 96f, items = items)
+    )
+}
+```
+
+```dart
+final menu = DesktopMenuClient();
+final caps = menu.capabilities();
+
+if (caps.hasNativeContextMenu) {
+  const items = [
+    MenuItemSpec(id: 200, parentId: 0, kind: MenuItemKind.action, role: PredefinedMenuRole.none, label: 'Inspect Element', accelerator: '', enabled: true, checked: false, radioGroup: 0),
+    MenuItemSpec(id: 201, parentId: 0, kind: MenuItemKind.action, role: PredefinedMenuRole.none, label: 'Copy Link', accelerator: 'CmdOrCtrl+C', enabled: true, checked: false, radioGroup: 0),
+    MenuItemSpec(id: 202, parentId: 0, kind: MenuItemKind.separator, role: PredefinedMenuRole.none, label: '', accelerator: '', enabled: true, checked: false, radioGroup: 0),
+    MenuItemSpec(id: 203, parentId: 0, kind: MenuItemKind.submenu, role: PredefinedMenuRole.none, label: 'Export', accelerator: '', enabled: true, checked: false, radioGroup: 0),
+    MenuItemSpec(id: 204, parentId: 203, kind: MenuItemKind.action, role: PredefinedMenuRole.none, label: 'PNG', accelerator: '', enabled: true, checked: false, radioGroup: 0),
+    MenuItemSpec(id: 205, parentId: 203, kind: MenuItemKind.action, role: PredefinedMenuRole.none, label: 'SVG', accelerator: '', enabled: true, checked: false, radioGroup: 0),
+  ];
+
+  menu.showContextMenu(
+    const ContextMenuRequest(requestId: 1, surfaceId: 42, x: 180, y: 96, items: items),
+  );
+}
+```
+
+```cpp
+nv::hybrid::DesktopMenuClient menu;
+auto caps = menu.capabilities();
+
+if (caps && caps->hasNativeContextMenu) {
+  nv::hybrid::ContextMenuRequest req{};
+  req.requestId = 1ULL;
+  req.surfaceId = 42u;
+  req.x = 180.0f;
+  req.y = 96.0f;
+  req.items = {
+      {200u, 0u, nv::hybrid::MenuItemKind::Action, nv::hybrid::PredefinedMenuRole::None, "Inspect Element", "", true, false, 0},
+      {201u, 0u, nv::hybrid::MenuItemKind::Action, nv::hybrid::PredefinedMenuRole::None, "Copy Link", "CmdOrCtrl+C", true, false, 0},
+      {202u, 0u, nv::hybrid::MenuItemKind::Separator, nv::hybrid::PredefinedMenuRole::None, "", "", true, false, 0},
+      {203u, 0u, nv::hybrid::MenuItemKind::Submenu, nv::hybrid::PredefinedMenuRole::None, "Export", "", true, false, 0},
+      {204u, 203u, nv::hybrid::MenuItemKind::Action, nv::hybrid::PredefinedMenuRole::None, "PNG", "", true, false, 0},
+      {205u, 203u, nv::hybrid::MenuItemKind::Action, nv::hybrid::PredefinedMenuRole::None, "SVG", "", true, false, 0},
+  };
+
+  (void)menu.show_context_menu(req);
+}
+```
+
+```typescript
+const menu = new DesktopMenuClient();
+const caps = menu.capabilities();
+
+if (caps.hasNativeContextMenu) {
+  menu.showContextMenu({
+    requestId: 1n,
+    surfaceId: 42,
+    x: 180,
+    y: 96,
+    items: [
+      { id: 200, parentId: 0, kind: MenuItemKind.Action, role: PredefinedMenuRole.None, label: 'Inspect Element', accelerator: '', enabled: true, checked: false, radioGroup: 0 },
+      { id: 201, parentId: 0, kind: MenuItemKind.Action, role: PredefinedMenuRole.None, label: 'Copy Link', accelerator: 'CmdOrCtrl+C', enabled: true, checked: false, radioGroup: 0 },
+      { id: 202, parentId: 0, kind: MenuItemKind.Separator, role: PredefinedMenuRole.None, label: '', accelerator: '', enabled: true, checked: false, radioGroup: 0 },
+      { id: 203, parentId: 0, kind: MenuItemKind.Submenu, role: PredefinedMenuRole.None, label: 'Export', accelerator: '', enabled: true, checked: false, radioGroup: 0 },
+      { id: 204, parentId: 203, kind: MenuItemKind.Action, role: PredefinedMenuRole.None, label: 'PNG', accelerator: '', enabled: true, checked: false, radioGroup: 0 },
+      { id: 205, parentId: 203, kind: MenuItemKind.Action, role: PredefinedMenuRole.None, label: 'SVG', accelerator: '', enabled: true, checked: false, radioGroup: 0 },
+    ],
+  });
+}
+```
+
+</LangTabs>
 
 <Callout kind="info" title="Fallback when native context menus are unavailable">
 On platforms where `has_native_context_menu` is `false` (such as Web or the standalone Linux GIO SNI backend), `show_context_menu` returns `NvModStatus::Unsupported`. Check `capabilities().has_native_context_menu` and render an in-app popover menu when it is `false`.
@@ -81,6 +194,8 @@ Call `get_tray_anchor_rect(tray_id)` to position a custom popover window next to
 - `Err(NvModStatus::NotFound)` when `tray_id` does not exist.
 
 Call `remove_tray_icon(tray_id)` when you no longer need the status item.
+
+<LangTabs>
 
 ```rust
 use nativeview_desktop_menu::{
@@ -158,6 +273,176 @@ if caps.has_system_tray {
     assert_eq!(backend.tray_count(), 0);
 }
 ```
+
+```swift
+let menu = DesktopMenuClient()
+let caps = try menu.capabilities()
+
+if caps.hasSystemTray {
+    try menu.setTrayIcon(TrayIconSpec(
+        trayId: 1,
+        title: caps.hasTrayTitle ? "Idle" : "",
+        tooltip: "Sync Agent",
+        accessibleLabel: "Sync Agent Status",
+        iconFrames: [
+            TrayIconFrame(width: 16, height: 16, scaleX100: 100, rgba: [UInt8](repeating: 0xFF, count: 16 * 16 * 4)),
+            TrayIconFrame(width: 32, height: 32, scaleX100: 200, rgba: [UInt8](repeating: 0xFF, count: 32 * 32 * 4)),
+        ],
+        isTemplate: true,
+        visible: true,
+        menuOnLeftClick: false,
+        menuItems: [
+            MenuItemSpec(id: 300, parentId: 0, kind: .action, role: .none, label: "Open Window", accelerator: "", enabled: true, checked: false, radioGroup: 0),
+            MenuItemSpec(id: 301, parentId: 0, kind: .separator, role: .none, label: "", accelerator: "", enabled: true, checked: false, radioGroup: 0),
+            MenuItemSpec(id: 302, parentId: 0, kind: .action, role: .none, label: "Quit", accelerator: "CmdOrCtrl+Q", enabled: true, checked: false, radioGroup: 0),
+        ]
+    ))
+
+    let anchor = try menu.getTrayAnchorRect(1)
+    try menu.updateTrayIcon(TrayIconPatch(trayId: 1, title: "Syncing 42%", tooltip: "Sync Agent — 42%", visible: nil))
+    try menu.updateTrayIcon(TrayIconPatch(trayId: 1, title: nil, tooltip: nil, visible: false))
+    try menu.removeTrayIcon(1)
+}
+```
+
+```kotlin
+val menu = DesktopMenuClient()
+val caps = menu.capabilities()
+
+if (caps.hasSystemTray) {
+    menu.setTrayIcon(
+        TrayIconSpec(
+            trayId = 1,
+            title = if (caps.hasTrayTitle) "Idle" else "",
+            tooltip = "Sync Agent",
+            accessibleLabel = "Sync Agent Status",
+            iconFrames = listOf(
+                TrayIconFrame(16, 16, 100, ByteArray(16 * 16 * 4) { 0xFF.toByte() }),
+                TrayIconFrame(32, 32, 200, ByteArray(32 * 32 * 4) { 0xFF.toByte() }),
+            ),
+            isTemplate = true,
+            visible = true,
+            menuOnLeftClick = false,
+            menuItems = listOf(
+                MenuItemSpec(300, 0, MenuItemKind.Action, PredefinedMenuRole.None, "Open Window", "", true, false, 0),
+                MenuItemSpec(301, 0, MenuItemKind.Separator, PredefinedMenuRole.None, "", "", true, false, 0),
+                MenuItemSpec(302, 0, MenuItemKind.Action, PredefinedMenuRole.None, "Quit", "CmdOrCtrl+Q", true, false, 0),
+            ),
+        )
+    )
+
+    val anchor = menu.getTrayAnchorRect(1)
+    menu.updateTrayIcon(TrayIconPatch(trayId = 1, title = "Syncing 42%", tooltip = "Sync Agent — 42%", visible = null))
+    menu.updateTrayIcon(TrayIconPatch(trayId = 1, title = null, tooltip = null, visible = false))
+    menu.removeTrayIcon(1)
+}
+```
+
+```dart
+final menu = DesktopMenuClient();
+final caps = menu.capabilities();
+
+if (caps.hasSystemTray) {
+  menu.setTrayIcon(
+    TrayIconSpec(
+      trayId: 1,
+      title: caps.hasTrayTitle ? 'Idle' : '',
+      tooltip: 'Sync Agent',
+      accessibleLabel: 'Sync Agent Status',
+      iconFrames: [
+        TrayIconFrame(width: 16, height: 16, scaleX100: 100, rgba: Uint8List(16 * 16 * 4)..fillRange(0, 16 * 16 * 4, 0xFF)),
+        TrayIconFrame(width: 32, height: 32, scaleX100: 200, rgba: Uint8List(32 * 32 * 4)..fillRange(0, 32 * 32 * 4, 0xFF)),
+      ],
+      isTemplate: true,
+      visible: true,
+      menuOnLeftClick: false,
+      menuItems: const [
+        MenuItemSpec(id: 300, parentId: 0, kind: MenuItemKind.action, role: PredefinedMenuRole.none, label: 'Open Window', accelerator: '', enabled: true, checked: false, radioGroup: 0),
+        MenuItemSpec(id: 301, parentId: 0, kind: MenuItemKind.separator, role: PredefinedMenuRole.none, label: '', accelerator: '', enabled: true, checked: false, radioGroup: 0),
+        MenuItemSpec(id: 302, parentId: 0, kind: MenuItemKind.action, role: PredefinedMenuRole.none, label: 'Quit', accelerator: 'CmdOrCtrl+Q', enabled: true, checked: false, radioGroup: 0),
+      ],
+    ),
+  );
+
+  final anchor = menu.getTrayAnchorRect(1);
+  menu.updateTrayIcon(const TrayIconPatch(trayId: 1, title: 'Syncing 42%', tooltip: 'Sync Agent — 42%'));
+  menu.updateTrayIcon(const TrayIconPatch(trayId: 1, visible: false));
+  menu.removeTrayIcon(1);
+}
+```
+
+```cpp
+nv::hybrid::DesktopMenuClient menu;
+auto caps = menu.capabilities();
+
+if (caps && caps->hasSystemTray) {
+  nv::hybrid::TrayIconSpec spec{};
+  spec.trayId = 1u;
+  spec.title = caps->hasTrayTitle ? "Idle" : "";
+  spec.tooltip = "Sync Agent";
+  spec.accessibleLabel = "Sync Agent Status";
+  spec.iconFrames = {
+      {16u, 16u, 100u, std::vector<uint8_t>(16u * 16u * 4u, 0xFFu)},
+      {32u, 32u, 200u, std::vector<uint8_t>(32u * 32u * 4u, 0xFFu)},
+  };
+  spec.isTemplate = true;
+  spec.visible = true;
+  spec.menuOnLeftClick = false;
+  spec.menuItems = {
+      {300u, 0u, nv::hybrid::MenuItemKind::Action, nv::hybrid::PredefinedMenuRole::None, "Open Window", "", true, false, 0},
+      {301u, 0u, nv::hybrid::MenuItemKind::Separator, nv::hybrid::PredefinedMenuRole::None, "", "", true, false, 0},
+      {302u, 0u, nv::hybrid::MenuItemKind::Action, nv::hybrid::PredefinedMenuRole::None, "Quit", "CmdOrCtrl+Q", true, false, 0},
+  };
+
+  (void)menu.set_tray_icon(spec);
+  auto anchor = menu.get_tray_anchor_rect(1u);
+
+  nv::hybrid::TrayIconPatch patch{};
+  patch.trayId = 1u;
+  patch.title = "Syncing 42%";
+  patch.tooltip = "Sync Agent — 42%";
+  (void)menu.update_tray_icon(patch);
+
+  nv::hybrid::TrayIconPatch hide{};
+  hide.trayId = 1u;
+  hide.visible = false;
+  (void)menu.update_tray_icon(hide);
+  (void)menu.remove_tray_icon(1u);
+}
+```
+
+```typescript
+const menu = new DesktopMenuClient();
+const caps = menu.capabilities();
+
+if (caps.hasSystemTray) {
+  menu.setTrayIcon({
+    trayId: 1,
+    title: caps.hasTrayTitle ? 'Idle' : '',
+    tooltip: 'Sync Agent',
+    accessibleLabel: 'Sync Agent Status',
+    iconFrames: [
+      { width: 16, height: 16, scaleX100: 100, rgba: new Uint8Array(16 * 16 * 4).fill(0xff) },
+      { width: 32, height: 32, scaleX100: 200, rgba: new Uint8Array(32 * 32 * 4).fill(0xff) },
+    ],
+    isTemplate: true,
+    visible: true,
+    menuOnLeftClick: false,
+    menuItems: [
+      { id: 300, parentId: 0, kind: MenuItemKind.Action, role: PredefinedMenuRole.None, label: 'Open Window', accelerator: '', enabled: true, checked: false, radioGroup: 0 },
+      { id: 301, parentId: 0, kind: MenuItemKind.Separator, role: PredefinedMenuRole.None, label: '', accelerator: '', enabled: true, checked: false, radioGroup: 0 },
+      { id: 302, parentId: 0, kind: MenuItemKind.Action, role: PredefinedMenuRole.None, label: 'Quit', accelerator: 'CmdOrCtrl+Q', enabled: true, checked: false, radioGroup: 0 },
+    ],
+  });
+
+  const anchor = menu.getTrayAnchorRect(1);
+  menu.updateTrayIcon({ trayId: 1, title: 'Syncing 42%', tooltip: 'Sync Agent — 42%', visible: null });
+  menu.updateTrayIcon({ trayId: 1, title: null, tooltip: null, visible: false });
+  menu.removeTrayIcon(1);
+}
+```
+
+</LangTabs>
 
 ### Dynamic Tray Availability
 

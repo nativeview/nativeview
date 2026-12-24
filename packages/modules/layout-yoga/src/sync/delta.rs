@@ -75,7 +75,11 @@ impl YogaLayoutEngine {
             && rtd
                 .nodes
                 .iter()
-                .any(|&nid| store.try_row::<Responsive>(nid).is_some_and(|r| r.has_responsive_rules()))
+                .any(|&nid| {
+                    store
+                        .try_row::<Responsive>(nid)
+                        .is_some_and(|r| r.show_on().is_some() || r.has_style_rules())
+                })
         {
             self.warned_responsive = true;
             eprintln!(
@@ -94,8 +98,8 @@ impl YogaLayoutEngine {
         // `@container` support, so its effective display is the static rows plus `StateRules`.
         let env = nativeview_layout::DisplayEnv::with_interaction(interaction);
         let top_layer_changed = self.top_layer.sync(store, changes, &env);
-        // Committed `StateRules` edits on a node in an active pseudo-state re-resolve its display.
-        if let (Some(interaction), Some(td)) = (interaction, changes.table(Interaction::slot())) {
+        // Committed `StyleRules` edits on a node in an active pseudo-state re-resolve its display.
+        if let (Some(interaction), Some(td)) = (interaction, changes.table(Responsive::slot())) {
             for &id in td.nodes.iter().chain(&td.detached) {
                 let _ = self.refresh_state_display(store, id, interaction);
             }
@@ -127,7 +131,11 @@ impl YogaLayoutEngine {
                 .iter()
                 .any(|&id| self.paragraphs.owner_paragraph(id).is_none())
             || changes.children.iter().any(|&id| store.child_edit_reaches_boxes(id));
-        if box_topology_changed || box_typo_changed || box_dir_changed {
+        if box_topology_changed
+            || box_typo_changed
+            || box_dir_changed
+            || (changes.tokens_changed && store.tokens().has_bindings())
+        {
             self.typo_dirty = true;
         }
         if top_layer_changed {

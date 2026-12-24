@@ -15,10 +15,10 @@ use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_tables::tables::{Accessibility, AriaRole, Display, Interaction, Layout};
 use nativeview_ui::{
     use_effective_bottom_inset, use_focus_scope, use_keyboard_accessory_inset,
-    use_safe_area_insets, AccessoryVisibility, AppBrand, Appearance, FocusScope,
+    use_safe_area_insets, AccessoryVisibility, Appearance, FocusScope,
     FocusScopeProvider, KeyboardAccessoryView, KeyboardAvoidingView, KeyboardStickyView,
     KeyboardToolbar, KeyboardToolbarContent, KeyboardToolbarDone, KeyboardToolbarNext,
-    KeyboardToolbarPrev, SuggestionBar, SuggestionItem, ThemeConfig, ThemeProvider,
+    KeyboardToolbarPrev, Skin, SuggestionBar, SuggestionItem, ThemeConfig, ThemeProvider,
 };
 use nativeview_view::{component, view, AnyView, Node, Text, TraitProvider, View};
 
@@ -39,7 +39,7 @@ where
     raw.set::<KeyboardInsets>(keyboard);
     let store = ReactiveTraitStore::new_root(raw);
     KB_STORE.with(|slot| *slot.borrow_mut() = Some(store.clone()));
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     TraitProvider::new(store, ThemeProvider::new().theme(theme).children(body()))
 }
 

@@ -18,6 +18,7 @@
   if ((self = [super initWithFrame:frame])) {
 #if TARGET_OS_OSX
     self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
 #else
     self.opaque = NO;
     self.backgroundColor = UIColor.clearColor;
@@ -57,6 +58,7 @@
   if ((self = [super initWithFrame:frame])) {
 #if TARGET_OS_OSX
     self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
 #else
     self.opaque = NO;
     self.backgroundColor = UIColor.clearColor;
@@ -160,6 +162,7 @@
 }
 
 #if TARGET_OS_OSX
+- (BOOL)wantsUpdateLayer { return NO; }
 - (void)viewDidChangeBackingProperties { [super viewDidChangeBackingProperties]; [self _nvSyncBackingScale]; }
 - (void)viewDidMoveToWindow { [super viewDidMoveToWindow]; if (self.window != nil) [self _nvSyncBackingScale]; }
 - (void)setFrameSize:(NSSize)newSize { [super setFrameSize:newSize]; _foregroundOverlay.frame = self.bounds; }

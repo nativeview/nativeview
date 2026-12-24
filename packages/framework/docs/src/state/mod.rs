@@ -1,10 +1,10 @@
 //! Reactive documentation application state, zero-alloc search scratch, and responsive breakpoints.
 
 mod api_helpers;
-mod demos;
 mod disclosure;
 mod language;
 mod nav_helpers;
+mod remote_pages;
 mod search;
 mod stage;
 mod viewport;
@@ -32,7 +32,6 @@ use crate::scroll_spy::{DocsScrollSpyState, PageScroll};
 use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme, system_appearance};
 
 pub use api_helpers::{api_breadcrumbs, api_page_title, api_toc_headings, is_api_content_route};
-pub use demos::{DEMOS_ASSET_PREFIX, DemoCaptureEntry, DemoManifest, DemoPlatform};
 pub use disclosure::{category_key, SidebarDisclosure};
 pub use language::{DocsLanguage, DocsLanguageCell, SDKS_ROUTE};
 use nav_helpers::find_breadcrumbs;
@@ -84,6 +83,8 @@ pub struct DocsAppState {
     pub viewport: DocsViewport,
     /// Monotonic revision bumped whenever `viewport` dimensions change.
     pub viewport_rev: u64,
+    /// Monotonic revision bumped whenever a remote `*.nv-page` finishes loading.
+    pub page_rev: u64,
     /// Whether the mobile slide-over sidebar drawer is currently open.
     pub mobile_drawer_open: bool,
     /// Whether the desktop left sidebar is collapsed (`⌘\` or navbar toggle).
@@ -192,6 +193,7 @@ impl DocsAppState {
             inspector_open: false,
             viewport,
             viewport_rev: 0,
+            page_rev: 0,
             mobile_drawer_open: false,
             sidebar_collapsed,
             sidebar_user_pinned: None,
@@ -637,8 +639,9 @@ fn first_toc_heading(
     config: &DocsSiteConfig,
     route: &DocsRoute,
 ) -> Option<String> {
-    page_toc_for_route(site, config, route)?
-        .iter()
-        .find(|h| h.level == 2 || h.level == 3)
+    let toc = page_toc_for_route(site, config, route)?;
+    toc.iter()
+        .find(|h| h.level == 2)
+        .or_else(|| toc.iter().find(|h| h.level == 3))
         .map(|h| h.id.clone())
 }

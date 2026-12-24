@@ -20,13 +20,13 @@ fn build_hello_ack(session_id: u32) -> Vec<u8> {
     .encode();
     NvWireFrame::new(NvWireKind::HelloAck, 1, payload.to_vec())
         .encode()
-        .unwrap()
+        .expect("encode hello")
 }
 
 fn build_reject(reason: NvWireRejectReason, detail: &str) -> Vec<u8> {
     NvWireFrame::new(NvWireKind::Reject, 1, reason.encode(detail))
         .encode()
-        .unwrap()
+        .expect("encode reject")
 }
 
 fn make_client() -> SyncClient {

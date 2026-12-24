@@ -47,6 +47,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) uint32_t nvScrimRgba;
 @end
 
+#if !TARGET_OS_OSX
+/// Removes a host press recognizer from its view, first cancelling the contacts it still holds:
+/// UIKit does not reset a `Possible` recognizer it detaches, and core would keep them down.
+extern "C" void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer);
+#endif
+
 NS_ASSUME_NONNULL_END
 
 namespace nv::apple {

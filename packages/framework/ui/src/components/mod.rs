@@ -278,6 +278,7 @@ pub use range_slider::RangeSlider;
 pub use rotary_dial::{RotaryDial, RotaryDialVariant};
 pub use segmented_control::SegmentedControl;
 pub use slider::Slider;
+pub use inputs::slider_fluid::SliderStyle;
 pub use slider_state::{parse_slider_key, pick_range_thumb, SliderKeyStep, SliderRange};
 pub use stepper::Stepper;
 pub use time_picker::TimePicker;
@@ -288,10 +289,12 @@ pub use nativeview_primitives::hover_intent::{
 };
 #[cfg(feature = "overlays")]
 pub use sheet::{
-    use_sheet_presenter, DragHandoff, PresenterEffectConfig, PresenterTransform, Sheet,
-    SheetConfig, SheetDetent, SheetEdge, SheetHost, SheetLifecycleState, SheetPresenter,
-    SheetPresenterContext, SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken,
-    SheetVariant,
+    host_supports_native_docked_sheet, use_sheet_dock, use_sheet_presenter, DragHandoff,
+    HeroTransitionMode, PresenterEffectConfig, PresenterTransform, Sheet, SheetCloseKind,
+    SheetConfig, SheetDetent, SheetDock, SheetDockHandle, SheetDockMetrics, SheetDockRect,
+    SheetEdge, SheetHost,
+    SheetLifecycleState, SheetMorphFrame, SheetPresenter, SheetPresenterContext,
+    SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, SheetVariant,
 };
 pub use split_pane::{SplitBound, SplitPane, SplitPaneState};
 pub use table::{

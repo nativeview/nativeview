@@ -77,3 +77,34 @@ fn scoped_sidebar_items_splits_claimed_folder_from_main_docs() {
     assert!(matches!(&module_items[0], NavNode::Page { title, route, .. } if title == "Overview" && route == "/modules"));
     assert!(matches!(&module_items[1], NavNode::Folder { slug, .. } if slug == "camera"));
 }
+
+#[test]
+fn resolve_asset_href_prefixes_base_path_and_preserves_external_urls() {
+    let root = DocsSiteConfig::new("NV");
+    let prefixed = DocsSiteConfig::new("NV").with_base_path("/nv");
+
+    assert_eq!(
+        root.resolve_asset_href("/assets/docs/bento/camera-dark.png"),
+        "/assets/docs/bento/camera-dark.png"
+    );
+    assert_eq!(
+        prefixed.resolve_asset_href("/assets/docs/bento/camera-dark.png"),
+        "/nv/assets/docs/bento/camera-dark.png"
+    );
+    assert_eq!(
+        prefixed.resolve_asset_href("/nv/assets/docs/bento/camera-dark.png"),
+        "/nv/assets/docs/bento/camera-dark.png"
+    );
+    assert_eq!(
+        prefixed.resolve_asset_href("/nv-assets/a.png"),
+        "/nv/nv-assets/a.png"
+    );
+    assert_eq!(
+        root.resolve_asset_href("https://cdn.nativeview.org/x.webp"),
+        "https://cdn.nativeview.org/x.webp"
+    );
+    assert_eq!(
+        prefixed.resolve_asset_href("asset://icons/logo.png"),
+        "asset://icons/logo.png"
+    );
+}

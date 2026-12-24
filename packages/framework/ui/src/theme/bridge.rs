@@ -7,9 +7,9 @@
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
 
-use nativeview_abi::{xxh64_words, ColorRgba};
+use nativeview_abi::ColorRgba;
 use nativeview_style::{
-    SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, ThemeValues,
+    SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, ThemeOverride, ThemeValues,
 };
 use nativeview_tables::tables::BoxShadow;
 
@@ -92,34 +92,11 @@ fn sanitize_divisor(scale: f32) -> f32 {
 
 /// Deterministic non-reserved XXH64 epoch for a resolved [`ThemeValues`] table.
 ///
-/// Sets bit 63 so derived epochs never collide with built-in preset epochs (`1..=4`) or
-/// monotonic override epochs (`16..`).
+/// Delegates to [`ThemeValues::derived_epoch`], hashing full font stack contents, all shadow
+/// layers, and all custom [`nativeview_style::TokenValue`] entries with bit 63 set.
+#[inline]
 pub(crate) fn compute_theme_epoch(tv: &ThemeValues) -> u64 {
-    let mut words = [0u32; 4 + SemanticColor::COUNT + SemanticRadius::COUNT + SemanticTextSize::COUNT * 2];
-    let mut idx = 0usize;
-    words[idx] = u32::from(tv.is_dark) | (u32::from(tv.high_contrast) << 1);
-    idx += 1;
-    words[idx] = tv.spacing_unit.to_bits();
-    idx += 1;
-    words[idx] = tv.base_radius.to_bits();
-    idx += 1;
-    words[idx] = tv.font_sans.len() as u32 ^ ((tv.font_serif.len() as u32) << 10) ^ ((tv.font_mono.len() as u32) << 20);
-    idx += 1;
-    for c in tv.colors {
-        words[idx] = c.to_u32();
-        idx += 1;
-    }
-    for r in tv.radii {
-        words[idx] = r.to_bits();
-        idx += 1;
-    }
-    for (sz, lh) in tv.text_sizes {
-        words[idx] = sz.to_bits();
-        idx += 1;
-        words[idx] = lh.to_bits();
-        idx += 1;
-    }
-    xxh64_words(&words, 0x4E56_5549_5448_0001) | (1u64 << 63)
+    tv.derived_epoch()
 }
 
 impl Theme {
@@ -130,6 +107,34 @@ impl Theme {
     /// `tw!(...)`, `recipe!`, and `use_token(...)` stay in lockstep with `use_theme()`.
     pub fn to_theme_values(&self) -> ThemeValues {
         self.build_theme_values_normalized(1.0, 1.0)
+    }
+
+    /// Converts this [`Theme`] 1:1 into a complete [`nativeview_style::ThemeOverride`] for use
+    /// inside a [`nativeview_view::ScopedTheme`].
+    pub fn to_theme_override(&self) -> ThemeOverride {
+        let tv = self.to_theme_values();
+        let mut ov = ThemeOverride::new()
+            .dark(tv.is_dark)
+            .high_contrast(tv.high_contrast)
+            .spacing_unit(tv.spacing_unit)
+            .base_radius(tv.base_radius)
+            .font_sans(tv.font_sans.clone())
+            .font_serif(tv.font_serif.clone())
+            .font_mono(tv.font_mono.clone());
+        for role in SemanticColor::ALL {
+            ov = ov.color(role, tv.color(role));
+        }
+        for step in SemanticRadius::ALL {
+            ov = ov.radius(step, tv.radius(step));
+        }
+        for step in SemanticTextSize::ALL {
+            let (sz, lh) = tv.text_size(step);
+            ov = ov.text_size(step, sz, lh);
+        }
+        for level in SemanticShadow::ALL {
+            ov.shadows[level.index()] = Some(Arc::clone(tv.shadow(level)));
+        }
+        ov
     }
 
     /// Converts this [`Theme`] into [`ThemeValues`], normalizing `text_sizes` and `spacing_unit`

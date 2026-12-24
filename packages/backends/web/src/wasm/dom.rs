@@ -3,7 +3,7 @@
 //! synchronization.
 
 use nativeview_abi::table::effect;
-use nativeview_tables::tables::{Interaction, Overlay, Responsive, Scroll};
+use nativeview_tables::tables::{Interaction, Scroll};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::JsCast;
@@ -20,71 +20,6 @@ extern "C" {
     /// `Element.checkVisibility()`; throws where unsupported.
     #[wasm_bindgen(method, catch, js_name = checkVisibility)]
     fn check_visibility(this: &VisibilityElement) -> Result<bool, wasm_bindgen::JsValue>;
-}
-
-#[wasm_bindgen(inline_js = r#"
-export function nv_install_view_transition_listeners() {
-  const win = typeof window !== "undefined" ? window : null;
-  const doc = typeof document !== "undefined" ? document : null;
-  if (!win || !doc || win.__nvVtInit) return;
-  win.__nvVtInit = 1;
-  const KEY = "__nv_vt_dir";
-  const resolveDir = (act) => {
-    if (!act) return null;
-    const t = act.navigationType;
-    if (t === "traverse") {
-      const f = act.from?.index, to = act.entry?.index;
-      if (typeof f === "number" && typeof to === "number" && f >= 0 && to >= 0) {
-        if (to < f) return "back";
-        if (to > f) return "forward";
-      }
-      return "traverse";
-    }
-    if (t === "push") return "forward";
-    if (t === "replace" || t === "reload") return t;
-    return null;
-  };
-  const apply = (vt, dir) => {
-    if (!vt) return;
-    const root = doc.documentElement;
-    if (win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
-      root.dataset.nvVtReduced = "1";
-      delete root.dataset.nvVtDir;
-      try { vt.types?.add?.("reduced-motion"); } catch {}
-      try { vt.skipTransition?.(); } catch {}
-      vt.finished?.finally?.(() => { delete root.dataset.nvVtReduced; delete root.dataset.nvVtDir; });
-      return;
-    }
-    delete root.dataset.nvVtReduced;
-    root.dataset.nvVtDir = dir;
-    try { vt.types?.add?.(dir); } catch {}
-    vt.finished?.finally?.(() => { delete root.dataset.nvVtDir; });
-  };
-  win.addEventListener("pageswap", (ev) => {
-    const dir = resolveDir(ev.activation) ?? "forward";
-    try { sessionStorage.setItem(KEY, JSON.stringify({ d: dir, u: ev.activation?.entry?.url ?? "", t: Date.now() })); } catch {}
-    apply(ev.viewTransition, dir);
-  });
-  win.addEventListener("pagereveal", (ev) => {
-    let dir = resolveDir(win.navigation?.activation);
-    if (!dir) {
-      try {
-        const raw = sessionStorage.getItem(KEY);
-        if (raw) {
-          sessionStorage.removeItem(KEY);
-          const p = JSON.parse(raw);
-          if (p && typeof p.d === "string" && Date.now() - (p.t ?? 0) < 5000 && (!p.u || p.u === location.href)) dir = p.d;
-        }
-      } catch {}
-    } else {
-      try { sessionStorage.removeItem(KEY); } catch {}
-    }
-    apply(ev.viewTransition, dir ?? "forward");
-  });
-}
-"#)]
-extern "C" {
-    fn nv_install_view_transition_listeners();
 }
 
 /// Queries the browser's default visibility check, which includes whether an element has a box.
@@ -104,6 +39,8 @@ impl WebBackend {
         if clear_existing {
             container.set_inner_html("");
         }
+        // Lets the surface stop queued work at a time budget (`nativeview_view::FrameJob`).
+        nativeview_engine::ext::frame::set_work_clock(Some(|| crate::events::wasm_helpers::now_us().0));
         let mut backend = Self::new();
         backend.renderer.dom_shadow = crate::table_system::shadow::DomShadow::new(random_seed());
         if container.get_attribute(crate::document_host::MOUNT_ROOT_ATTR).as_deref() != Some("") {
@@ -117,46 +54,62 @@ impl WebBackend {
         }
         let delegator = RootEventDelegator::attach(container.clone(), &backend);
         backend.delegated_events = Some(delegator);
-        backend
-            .layout_observer
-            .attach(container.clone(), backend.event_sinks());
+        if nativeview_tables::usage::layout_events_used() {
+            let sinks = backend.event_sinks();
+            if let Some(obs) = crate::wasm::hooks::ensure_layout_observer(&mut backend.layout_observer) {
+                obs.attach(container.clone(), sinks);
+            }
+        }
         backend.mount_root = Some(container);
-        nv_install_view_transition_listeners();
+        if nativeview_tables::usage::shared_transition_used() {
+            crate::wasm::hooks::install_view_transition_listeners();
+        }
         backend
     }
 
     /// Returns `true` when the lazy per-node `ResizeObserver` is currently active (`wasm32` only).
     #[inline]
     pub fn has_layout_observer(&self) -> bool {
-        self.layout_observer.is_active()
+        self.layout_observer.as_deref().is_some_and(|o| o.is_active())
     }
 
     /// Returns the number of live non-root DOM elements currently observed for `LayoutEvent::Layout` (`wasm32` only).
     #[inline]
     pub fn layout_observer_count(&self) -> usize {
-        self.layout_observer.observed_count()
+        self.layout_observer.as_deref().map_or(0, |o| o.observed_count())
     }
 
     /// Immediately tears down all root DOM listeners, key surface registration, native event
     /// bridges, and overlay fallback observers for surface unmount.
     pub fn detach_dom(&mut self) {
         self.delegated_events = None;
-        self.layout_observer.detach();
+        if let Some(obs) = self.layout_observer.as_deref_mut() {
+            obs.detach();
+        }
         self.native_event_bridges = crate::native_events::NativeEventBridges::default();
-        self.overlay_anchors.clear();
-        self.overlay_anchor_targets.clear();
-        self.box_shapes.clear();
-        self.view_transition_names.clear();
-        self.maintain_scroll_nodes.clear();
-        self.captured_maintain_anchors.clear();
+        if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
+            anchors.clear();
+        }
+        if let Some(shapes) = self.box_shapes.as_deref_mut() {
+            shapes.clear();
+        }
+        if let Some(vt) = self.view_transitions.as_deref_mut() {
+            vt.clear();
+        }
+        if let Some(ms) = self.maintain_scroll.as_deref_mut() {
+            ms.clear();
+        }
         self.pending_events.borrow_mut().clear();
         self.live_elements.clear();
         self.renderer.dom_shadow.clear();
         self.renderer.registry().reset();
         self.own_text.clear();
-        self.stylesheet.release_palette_sheet();
-        if let Some(doc) = &self.doc {
-            self.document_color_scheme.release(doc);
+        if let Some(sheet) = self.stylesheet.as_deref_mut() {
+            sheet.release_palette_sheet();
+        }
+        crate::wasm::transition_suppress::clear_now(self.mount_root.as_ref(), &self.transition_suppress_epoch);
+        if let Some(doc) = &self.doc && let Some(cs) = self.document_color_scheme.as_deref_mut() {
+            cs.release(doc);
         }
         self.mount_root = None;
         self.doc = None;
@@ -186,8 +139,10 @@ impl WebBackend {
         self.own_text.clear();
         self.last_requested_scroll_seq.clear();
         self.pending_scroll_sync.clear();
-        self.maintain_scroll_nodes.clear();
-        self.captured_maintain_anchors.clear();
+        self.held_scrolls.clear();
+        if let Some(ms) = self.maintain_scroll.as_deref_mut() {
+            ms.clear();
+        }
         self.pending_autofocus.clear();
         self.pending_roving_focus.clear();
         self.focus_anchor.clear();
@@ -195,11 +150,18 @@ impl WebBackend {
         self.last_input_modality = nativeview_tables::FocusModality::Pointer;
         self.programmatic_scroll_guard.borrow_mut().clear();
         self.programmatic_snap_guard.borrow_mut().clear();
-        self.overlay_anchors.clear();
-        self.overlay_anchor_targets.clear();
-        self.box_shapes.clear();
-        self.view_transition_names.clear();
-        self.layout_observer.clear();
+        if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
+            anchors.clear();
+        }
+        if let Some(shapes) = self.box_shapes.as_deref_mut() {
+            shapes.clear();
+        }
+        if let Some(vt) = self.view_transitions.as_deref_mut() {
+            vt.clear();
+        }
+        if let Some(obs) = self.layout_observer.as_deref_mut() {
+            obs.clear();
+        }
         self.dropped_files.borrow_mut().clear();
         if let Some(ref mut delegator) = self.delegated_events {
             delegator.clear_pointer_state();
@@ -217,9 +179,10 @@ impl WebBackend {
         }
         // Nothing the store owns changed, so no element, attribute, text or focus anchor needs a
         // write: only overlay fallback geometry dirtied between commits (resize, scroll) moves.
-        if changes.is_empty() && !self.stylesheet.has_pending_rules() {
-            if self.overlay_anchors.take_dirty() && !self.overlay_anchors.is_empty() {
-                self.overlay_anchors.reposition_all();
+        let has_pending_css = self.stylesheet.as_deref().is_some_and(|s| s.has_pending_rules());
+        if changes.is_empty() && !has_pending_css {
+            if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
+                anchors.reposition_if_dirty();
             }
             return 0;
         }
@@ -237,8 +200,10 @@ impl WebBackend {
         //    Sync `maintainVisibleContentPosition` membership BEFORE capture so same-frame
         //    enable + prepend works, skipping all DOM reads on composite/paint-only commits.
         let deferred_focus_recovery = self.pre_commit_focus_recovery(&doc, &mount_root, store);
-        self.sync_maintain_scroll_nodes(store, changes);
-        self.capture_maintain_scroll_anchors(store, changes);
+        if let Some(ms) = crate::wasm::hooks::ensure_maintain_scroll(&mut self.maintain_scroll) {
+            ms.sync_nodes(store, changes);
+            ms.capture_anchors(store, changes, has_pending_css, &self.live_elements);
+        }
 
         // 0b. Frame hooks observe the previous frame's DOM (e.g. FLIP "first" measurements).
         self.renderer.registry().for_each_frame_hook(|sys| sys.before_live_commit(store, changes, &self.live_elements));
@@ -256,8 +221,12 @@ impl WebBackend {
         // DOM mutation per subtree instead of one per node).
         for &id in changes.removed.iter().rev() {
             self.clear_scroll_seq(id);
-            let _ = self.overlay_anchors.remove(id);
-            let _ = self.box_shapes.remove(id);
+            if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
+                let _ = anchors.remove(id);
+            }
+            if let Some(shapes) = self.box_shapes.as_deref_mut() {
+                shapes.remove(id);
+            }
             self.renderer.dom_shadow.removed(id);
             self.own_text.set(id, None);
             if let Some(el) = self.live_elements.remove(&id)
@@ -267,26 +236,22 @@ impl WebBackend {
             }
             core_muts += 1;
         }
-        if let Some(tc) = changes.table(Scroll::slot()) {
+        if nativeview_tables::usage::scroll_used() && let Some(tc) = changes.table(Scroll::slot()) {
             for &id in &tc.detached {
                 self.clear_scroll_seq(id);
             }
         }
-        for slot in [Overlay::slot(), Responsive::slot()] {
-            if let Some(tc) = changes.table(slot) {
-                for &id in &tc.detached {
-                    if self.overlay_anchors.remove(id)
-                        == crate::overlay_anchor::FallbackSyncState::Exited
-                    {
-                        self.renderer.dom_shadow.invalidate_attr(id, "style");
-                    }
-                }
-            }
+        if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
+            anchors.on_detached(changes, &mut self.renderer.dom_shadow);
         }
 
         // 1b. Recompute document-unique `view-transition-name` assignments when any
         //     `SharedTransition` row is live or was just removed/detached.
-        let vt_changed = self.refresh_view_transition_names(store, changes);
+        let vt_changed = if let Some(vt) = crate::wasm::hooks::ensure_view_transition(&mut self.view_transitions) {
+            vt.refresh(store, changes)
+        } else {
+            Vec::new()
+        };
 
         // 2. Deferred DOM creation: create/adopt elements ONCE after all initial tables attach.
         let mut created_set = std::mem::take(&mut self.created_scratch);
@@ -428,7 +393,7 @@ impl WebBackend {
             }
             let wanted = store.children(parent);
             let has_decos = self.renderer.has_plugin_decorations(parent);
-            let has_shape_chrome = self.box_shapes.has_chrome_element(parent);
+            let has_shape_chrome = self.box_shapes.as_deref().is_some_and(|s| s.has_chrome_element(parent));
             let mut cursor = parent_el.first_element_child();
             for &cid in wanted {
                 let Some(child_el) = self.live_elements.get(&cid) else {
@@ -453,7 +418,7 @@ impl WebBackend {
             while let Some(extra) = cursor {
                 cursor = extra.next_element_sibling();
                 if (has_decos && self.renderer.is_decoration_element(parent, &extra))
-                    || (has_shape_chrome && self.box_shapes.is_chrome_element(parent, &extra))
+                    || (has_shape_chrome && self.box_shapes.as_deref().is_some_and(|s| s.is_chrome_element(parent, &extra)))
                 {
                     continue;
                 }
@@ -487,40 +452,100 @@ impl WebBackend {
         // 6. Flush compiled CSS rules BEFORE Step-6 measurements (`getBoundingClientRect`),
         //    `showModal()`/`showPopover()`, and `scrollLeft`/`scrollTop` writes so newly mounted
         //    classes (dimensions, overflow, anchor-name) are active before any layout read.
-        if changes.tokens_changed || !changes.created.is_empty() {
-            self.stylesheet.sync_token_palettes(store);
+        let suppress_gen = changes.suppress_transitions.then(|| crate::wasm::transition_suppress::begin(&mount_root, &self.transition_suppress_epoch));
+        if let Some(sheet) = crate::wasm::hooks::ensure_stylesheet(
+            &mut self.stylesheet,
+            self.id_scope.as_deref(),
+            self.class_naming,
+            self.naming_explicit,
+        ) {
+            if nativeview_tables::usage::token_palette_used()
+                && (changes.tokens_changed || !changes.created.is_empty())
+            {
+                sheet.sync_token_palettes(store);
+            }
+            sheet.flush_to_dom(&doc);
         }
-        self.stylesheet.flush_to_dom(&doc);
 
         // 6b. Reconcile lazy per-node `ResizeObserver` after children attach and CSS rules flush.
-        self.layout_observer.sync(
-            store,
-            changes,
-            &self.event_state.borrow(),
-            &self.live_elements,
-            &self.retagged_scratch,
-        );
+        if nativeview_tables::usage::layout_events_used() {
+            let need_attach = self.layout_observer.is_none();
+            let sinks = need_attach.then(|| self.event_sinks());
+            if let Some(obs) = crate::wasm::hooks::ensure_layout_observer(&mut self.layout_observer) {
+                if let Some(sinks) = sinks {
+                    obs.attach(mount_root.clone(), sinks);
+                }
+                obs.sync(
+                    store,
+                    changes,
+                    &self.event_state.borrow(),
+                    &self.live_elements,
+                    &self.retagged_scratch,
+                );
+            }
+        }
 
         // 6c. Reconcile sparse custom `Visual::border_shape` `ResizeObserver` + `<svg>` overlays.
-        self.box_shapes.sync(
-            &doc,
-            store,
-            changes,
-            &self.live_elements,
-            &self.retagged_scratch,
-            &mut self.renderer.dom_shadow,
-        );
+        if let Some(shapes) = crate::wasm::hooks::ensure_box_shape(&mut self.box_shapes) {
+            shapes.sync(
+                &doc,
+                store,
+                changes,
+                &self.live_elements,
+                &self.retagged_scratch,
+                &mut self.renderer.dom_shadow,
+            );
+        }
 
         // 7. Reconcile overlay anchor-name ownership (O(M + D), stripping stale `anchor-name`
         //    on detach/remove/retarget), re-flushing only if anchor re-sync generated new rules.
-        self.reconcile_overlay_anchor_targets(store, changes);
-        if self.stylesheet.has_pending_rules() {
-            self.stylesheet.flush_to_dom(&doc);
+        if let Some(anchors) = crate::wasm::hooks::ensure_anchor_fallback(&mut self.anchor_fallback) {
+            let to_resync = anchors.reconcile_targets(store, changes, &self.created_scratch);
+            for aid in to_resync {
+                if store.is_connected(aid) && let Some(ael) = self.live_elements.get(&aid).cloned() {
+                    let (tag, _) = self.renderer.registry().resolve_tag(store, aid);
+                    self.sync_full_element(store, aid, &ael, tag, false);
+                }
+            }
+        }
+        if let Some(sheet) = self.stylesheet.as_deref_mut()
+            && sheet.has_pending_rules()
+        {
+            sheet.flush_to_dom(&doc);
         }
 
         // 7b. Restore `maintainVisibleContentPosition` scroll anchors AFTER styles flush and
         //     strictly BEFORE focus/autofocus recovery so focus-into-view scrolls are never undone.
-        let mut scroll_synced = self.restore_maintain_scroll_anchors(store);
+        let mut scroll_synced = if let Some(mut ms) = self.maintain_scroll.take() {
+            let live = &self.live_elements;
+            let seqs = &self.last_requested_scroll_seq;
+            let event_state = &self.event_state;
+            let scroll_guard = &self.programmatic_scroll_guard;
+            let snap_guard = &self.programmatic_snap_guard;
+            let res = ms.restore_anchors(store, live, seqs, &mut |id, el, nx, ny| {
+                let before = crate::wasm::scroll_dom::read_scroll_xy_f64(el);
+                if (nx - before.0).abs() <= 1e-4 && (ny - before.1).abs() <= 1e-4 {
+                    return false;
+                }
+                el.scroll_to_with_x_and_y(nx, ny);
+                let after = crate::wasm::scroll_dom::read_scroll_xy_f64(el);
+                if (after.0 - before.0).abs() > 1e-4 || (after.1 - before.1).abs() > 1e-4 {
+                    let st = event_state.borrow();
+                    if st.listens::<Scroll>(id, nativeview_abi::ScrollEvent::Scroll) {
+                        scroll_guard.borrow_mut().record(id, after.0, after.1);
+                    }
+                    if st.listens::<Scroll>(id, nativeview_abi::ScrollEvent::Snap) {
+                        snap_guard.borrow_mut().record(id, after.0, after.1);
+                    }
+                    return true;
+                }
+                false
+            });
+            self.maintain_scroll = Some(ms);
+            res
+        } else {
+            false
+        };
 
         // 8. Imperative state needing connected styled elements (`showModal()`, popovers,
         //    deferred `autofocus` focus(), and `requested_scroll_seq` sync BEFORE gated overlay
@@ -556,51 +581,27 @@ impl WebBackend {
                 scroll_synced = true;
             }
         }
+        self.held_scrolls.follow_commit(&self.programmatic_scroll_guard);
         // If descendant `@container anchored(fallback: ...)` rules changed, re-evaluate enclosing
         // anchored elements so JS fallback activates/deactivates when `Side*`/tactic rules appear.
-        if let Some(tc) = changes.table(Responsive::slot()) {
-            for &nid in tc.nodes.iter().chain(&tc.detached) {
-                let mut cur = store.parent(nid).filter(|&p| p != nid);
-                for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
-                    let Some(anc) = cur else { break };
-                    if store.is_live(anc)
-                        && (store.has::<Overlay>(anc)
-                            || store
-                                .try_row::<Responsive>(anc)
-                                .is_some_and(|r| r.has_anchor_target()))
-                    {
-                        if let Some(ael) = self.live_elements.get(&anc).cloned() {
-                            if self.overlay_anchors.sync_node(store, anc, &ael)
-                                == crate::overlay_anchor::FallbackSyncState::Exited
-                            {
-                                self.renderer.dom_shadow.invalidate_attr(anc, "style");
-                            }
-                        }
-                        break;
-                    }
-                    cur = store.parent(anc).filter(|&p| p != anc);
-                }
-            }
-        }
-        let fallback_dirty = self.overlay_anchors.take_dirty();
-        if crate::overlay_anchor::should_reposition_overlay_anchors(
-            !self.overlay_anchors.is_empty(),
-            fallback_dirty,
-            scroll_synced,
-            store,
-            changes,
-            &self.overlay_anchor_targets,
-        ) {
-            self.overlay_anchors
-                .resolve_anchor_elements(store, &self.live_elements);
-            self.overlay_anchors.reposition_all();
+        if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
+            anchors.post_commit_reposition(
+                store,
+                changes,
+                scroll_synced,
+                &self.live_elements,
+                &mut self.renderer.dom_shadow,
+            );
         }
         // 9. Frame hooks observe the committed, styled DOM before the browser paints.
         self.renderer.registry().for_each_frame_hook(|sys| sys.after_live_commit(store, &self.live_elements));
         // 10. The page surface's colour scheme styles the browser's own chrome.
-        if self.id_scope.is_none() {
-            self.document_color_scheme.sync(&doc, store, changes);
+        if self.id_scope.is_none()
+            && let Some(cs) = crate::wasm::hooks::ensure_theme_color(&mut self.document_color_scheme)
+        {
+            cs.sync(&doc, store, changes);
         }
+        if let Some(epoch) = suppress_gen { crate::wasm::transition_suppress::schedule_clear(&mount_root, &self.transition_suppress_epoch, epoch); }
         core_muts + plugin_muts
     }
 

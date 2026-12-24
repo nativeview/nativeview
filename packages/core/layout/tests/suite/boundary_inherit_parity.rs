@@ -9,11 +9,12 @@ use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{HeuristicTextMeasurer, TaffyStoreLayout, TextMeasurer};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     ContainerType, Direction, Display, FlexDirection, Layout, Overflow, Overlay, OverlayFlags,
-    OverlayLayer, Position, Responsive, ResponsiveRules, TextContent, Typography, Visual,
+    OverlayLayer, Position, Responsive, TextContent, Typography, Visual,
     core_realization_order,
 };
 
@@ -196,8 +197,8 @@ fn relayout_containment_boundary_parity_and_warm_ancestors() {
         let inner_leaf = make_box(&mut tx, 60.0, 24.0);
         let inner_cq_leaf = make_box(&mut tx, 40.0, 20.0);
         tx.edit::<Responsive>(inner_cq_leaf)
-            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
-                ContainerQuery::min_width(200),
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::container(ContainerQuery::min_width(200)),
                 RowPatch::new().width_px(150.0),
             )])));
         let inner_overlay = make_box(&mut tx, 140.0, 70.0);
@@ -481,10 +482,10 @@ fn responsive_zero_to_one_media_contents_overlay_and_inline_typo() {
     assert!(commit_and_layout(&mut store, &mut changes, &mut layout, |tx| {
         let mut p = RowPatch::new();
         p.set(Layout::DISPLAY, Display::Contents);
-        tx.edit::<Responsive>(wrap).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(500),
-            patch: p,
-        }])));
+        tx.edit::<Responsive>(wrap).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(500)),
+            p,
+        )])));
     }));
     assert_full_parity(&store, &layout, &prev, "0->1 media display:contents");
 
@@ -494,10 +495,10 @@ fn responsive_zero_to_one_media_contents_overlay_and_inline_typo() {
     assert!(commit_and_layout(&mut store, &mut changes, &mut layout, |tx| {
         let mut p = RowPatch::new();
         p.set(Typography::FONT_SIZE, 48.0);
-        tx.edit::<Responsive>(span).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(500),
-            patch: p,
-        }])));
+        tx.edit::<Responsive>(span).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(500)),
+            p,
+        )])));
     }));
     assert!(layout.layout_of(para).unwrap().height > h_before);
     assert_full_parity(&store, &layout, &prev, "inline span media typography");
@@ -507,10 +508,10 @@ fn responsive_zero_to_one_media_contents_overlay_and_inline_typo() {
     assert!(commit_and_layout(&mut store, &mut changes, &mut layout, |tx| {
         let mut p = RowPatch::new();
         p.set(Layout::DISPLAY, Display::None);
-        tx.edit::<Responsive>(ov_host).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(500),
-            patch: p,
-        }])));
+        tx.edit::<Responsive>(ov_host).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(500)),
+            p,
+        )])));
     }));
     assert!(layout.top_layer().hoisted().is_empty(), "ov must un-hoist immediately");
     assert_full_parity(&store, &layout, &prev, "media display:none un-hoist");
@@ -567,8 +568,8 @@ fn boundary_envs_changed_with_open_overlay_and_panic_unwind_retry() {
         let mut hide = RowPatch::new();
         hide.set(Layout::DISPLAY, Display::None);
         tx.edit::<Responsive>(ov)
-            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
-                ContainerQuery::max_width(299),
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(299)),
                 hide,
             )])));
         let para = tx.create();

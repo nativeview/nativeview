@@ -35,10 +35,10 @@ fn partial_multi_run_font_failure_aborts_blob_and_falls_back_to_bitmap() {
     }
 
     // Find a multi-font sample whose runs resolve to >= 2 distinct fontdb::IDs.
-    let mut runs = crate::text::SkiaShapedRuns::default();
+    let mut runs = crate::text::ShapedRuns::default();
     let mut found = None;
     for sample in ["Hello 🚀", "Hello مرحبا", "Hello 日本語"] {
-        engine.shape_for_skia_runs(sample, 18.0, 400, TextAlign::Left, None, 220.0, &mut runs);
+        engine.shape_runs(sample, 18.0, 400, TextAlign::Left, None, 220.0, &mut runs);
         if let Some(first) = runs.glyphs.first().map(|g| g.font_id)
             && let Some(second) = runs.glyphs.iter().map(|g| g.font_id).find(|&id| id != first)
         {
@@ -52,7 +52,7 @@ fn partial_multi_run_font_failure_aborts_blob_and_falls_back_to_bitmap() {
 
     // Fail ONLY the secondary run's face: TextBlob construction MUST abort and return None
     // (never caching a partial blob that silently dropped the secondary run).
-    *engine.fail_only_face_id.lock().unwrap() = Some(second_face);
+    engine.set_fail_only_face_id(Some(second_face));
     let mut surface = CpuSkiaSurface::with_text_engine(240, 60, 1.0, Arc::clone(&engine)).unwrap();
     assert!(
         surface
@@ -89,8 +89,8 @@ fn binary_typefaces_respect_heap_byte_cap_while_mmap_faces_charge_zero() {
         return;
     }
 
-    let mut runs = crate::text::SkiaShapedRuns::default();
-    assert!(engine.shape_for_skia_runs("Cap test", 16.0, 400, TextAlign::Left, None, 200.0, &mut runs));
+    let mut runs = crate::text::ShapedRuns::default();
+    assert!(engine.shape_runs("Cap test", 16.0, 400, TextAlign::Left, None, 200.0, &mut runs));
     let face_a = runs.glyphs[0].font_id;
     let raw_bytes = engine
         .with_face_bytes(face_a, |b, _| b.to_vec())

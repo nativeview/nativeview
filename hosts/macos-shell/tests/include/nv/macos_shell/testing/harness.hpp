@@ -218,8 +218,6 @@ inline NSArray<NSString *> *clipped_labels(NSView *root) {
     }
     NSTextField *field = (NSTextField *)v;
     if (field.editable) continue;
-    // A `max_lines` label truncates on purpose; nowrap labels (buttons, badges, pills) are checked.
-    if ([field isKindOfClass:[NvLabelTextField class]] && ((NvLabelTextField *)field).nvMaxLines > 0u) continue;
     const NSSize need = field.cell.wraps ? [field.cell cellSizeForBounds:NSMakeRect(0, 0, box.width, CGFLOAT_MAX)]
                                          : field.cell.cellSize;
     if (need.width > box.width + 0.5 || need.height > box.height + 0.5) {

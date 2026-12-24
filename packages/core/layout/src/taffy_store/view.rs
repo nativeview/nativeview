@@ -12,7 +12,7 @@ use nativeview_tables::tables::{
 };
 
 use taffy::geometry::Size;
-use taffy::style::{AvailableSpace, BoxSizing};
+use taffy::style::{AvailableSpace, BoxSizing, CalcHandle};
 use taffy::tree::{Cache, Layout, LayoutInput, LayoutOutput, RunMode};
 use taffy::util::ResolveOrZero;
 use taffy::{
@@ -20,7 +20,7 @@ use taffy::{
     LayoutPartialTree, TraversePartialTree, TraverseTree, compute_hidden_layout,
 };
 
-use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
+use crate::scene::EffectiveBox;
 use crate::{
     LeafMeasureContext, LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle,
     TextMeasurer, TopLayerIndex,
@@ -28,9 +28,11 @@ use crate::{
 
 use super::UnroundedBox;
 use super::boundary::BoundaryRecord;
+use super::calc::CalcContext;
 use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
 use super::flex1d::FlexScratch;
+use super::subgrid::SubgridScratch;
 use super::node::NodeLists;
 use super::responsive::{RespMemo, RespMemoSlot};
 use super::responsive::sync::NodeStyleFlags;
@@ -85,10 +87,17 @@ pub(super) struct LayoutView<'s> {
     pub(super) measurer: &'s dyn TextMeasurer,
     pub(super) measure_hooks: &'s SlotRegistry<Arc<dyn LeafMeasureHook>>,
     pub(super) flex_scratch: &'s mut FlexScratch,
+    pub(super) subgrid_scratch: &'s mut SubgridScratch,
+    pub(super) calc_ctx: &'s CalcContext<'s>,
     #[cfg(test)]
     pub(super) force_taffy_flexbox: bool,
     #[cfg(test)]
     pub(super) flex1d_hits: &'s mut u64,
+}
+
+#[inline(always)]
+fn rect_edges(r: taffy::geometry::Rect<f32>) -> [f32; 4] {
+    [r.top, r.right, r.bottom, r.left]
 }
 
 #[inline(always)]
@@ -117,14 +126,14 @@ impl<'s> LayoutView<'s> {
             .copied()
             .unwrap_or(NodeStyleFlags::empty());
         let responsive = if self.responsive_node_count > 0
-            && node_flags.contains(NodeStyleFlags::RESPONSIVE)
+            && node_flags.contains(NodeStyleFlags::LAYOUT_RULES)
         {
             self.resolved_responsive(id)
         } else {
             None
         };
         let is_root = i as u32 == self.root_index;
-        let (source, mut effective, mut has_tf) = match responsive {
+        let (source, mut effective, has_tf) = match responsive {
             Some(r) => {
                 let layout = Some(self.store.row_from_words::<NvLayout>(&r.layout_words));
                 let base = EffectiveBox::from_layout(self.store, id, layout, r.show_on_hidden);
@@ -139,22 +148,8 @@ impl<'s> LayoutView<'s> {
                 (LayoutSource::Direct(raw.unwrap_or(DEFAULT_LAYOUT_WORDS)), base, tf)
             }
         };
-        let state_cascade = StyleCascade {
-            responsive: &NoResponsivePatches,
-            interaction: self.interaction,
-            inert: None,
-        };
-        if self.interaction.is_some() && node_flags.contains(NodeStyleFlags::HAS_STATE_BOX_PATCH) {
-            effective = state_cascade.apply_state(self.store, id, effective);
-        } else if effective.display == NvDisplay::None {
+        if effective.display == NvDisplay::None {
             effective.container_type = ContainerType::Normal;
-        }
-        if self.interaction.is_some() && node_flags.contains(NodeStyleFlags::HAS_STATE_TRANSFORM) {
-            let base_tf = match &source {
-                LayoutSource::Responsive(r) => Some(&r.tf_words),
-                LayoutSource::Direct(_) => None,
-            };
-            has_tf = state_cascade.resolve_state_transform_words(self.store, id, base_tf, has_tf);
         }
         let mut flags = StyleViewFlags::empty();
         flags.set(StyleViewFlags::IS_ROOT, is_root);
@@ -167,6 +162,7 @@ impl<'s> LayoutView<'s> {
         StyleView {
             store: self.store,
             source,
+            calc_ctx: self.calc_ctx,
             cq_basis: self.cq_basis_of(id, is_root),
             id,
             effective,
@@ -201,7 +197,7 @@ impl<'s> LayoutView<'s> {
             && self
                 .style_flags
                 .get(i)
-                .is_some_and(|f| f.contains(NodeStyleFlags::RESPONSIVE));
+                .is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES));
         if !is_responsive {
             return self
                 .store
@@ -362,7 +358,7 @@ impl<'s> LayoutView<'s> {
         }
     }
 
-    /// Taffy 0.16 drops `aspect_ratio` when sizing a leaf under `SizingMode::ContentSize` (flex
+    /// Taffy 0.17 drops `aspect_ratio` when sizing a leaf under `SizingMode::ContentSize` (flex
     /// item hypothetical cross size from `flex-basis` / `flex-grow`, DioxusLabs/taffy#804), so an
     /// empty leaf collapses to 0. Transfer the single known axis through the ratio and report the
     /// content box Taffy adds padding + border back onto.
@@ -390,7 +386,7 @@ impl<'s> LayoutView<'s> {
             && self
                 .style_flags
                 .get(i)
-                .is_some_and(|f| f.contains(NodeStyleFlags::RESPONSIVE));
+                .is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES));
         if !is_responsive {
             let id = self.id_of(n);
             let has_ratio = self
@@ -405,9 +401,9 @@ impl<'s> LayoutView<'s> {
         let style = self.style(n);
         let ratio = style.aspect_ratio()?;
         let finite = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
-        let no_calc = |_, _| 0.0;
-        let pb = (style.padding().resolve_or_zero(parent_width, no_calc)
-            + style.border().resolve_or_zero(parent_width, no_calc))
+        let calc = |val, basis| self.resolve_calc_value(val, basis);
+        let pb = (style.padding().resolve_or_zero(parent_width, calc)
+            + style.border().resolve_or_zero(parent_width, calc))
         .sum_axes();
         let (width, height) = match (style.box_sizing(), known.width, known.height) {
             (BoxSizing::BorderBox, Some(w), None) => {
@@ -536,6 +532,11 @@ impl LayoutPartialTree for LayoutView<'_> {
         self.style(n)
     }
 
+    #[inline(always)]
+    fn resolve_calc_value(&self, val: CalcHandle, basis: f32) -> f32 {
+        self.calc_ctx.resolve_handle(self.store, val, basis)
+    }
+
     #[inline]
     fn set_unrounded_layout(&mut self, n: taffy::NodeId, layout: &Layout) {
         if self.dry_run {
@@ -551,24 +552,9 @@ impl LayoutPartialTree for LayoutView<'_> {
         if let Some(edges) = self.box_edges.as_deref_mut() {
             let ov = layout.scrollable_overflow_rect.rect();
             edges[i] = ResolvedBoxEdges {
-                margin: [
-                    layout.margin.top,
-                    layout.margin.right,
-                    layout.margin.bottom,
-                    layout.margin.left,
-                ],
-                border: [
-                    layout.border.top,
-                    layout.border.right,
-                    layout.border.bottom,
-                    layout.border.left,
-                ],
-                padding: [
-                    layout.padding.top,
-                    layout.padding.right,
-                    layout.padding.bottom,
-                    layout.padding.left,
-                ],
+                margin: rect_edges(layout.margin),
+                border: rect_edges(layout.border),
+                padding: rect_edges(layout.padding),
                 content_w: (ov.right - ov.left).max(0.0),
                 content_h: (ov.bottom - ov.top).max(0.0),
             };
@@ -622,27 +608,13 @@ impl LayoutContainingBlock for LayoutView<'_> {
 impl LayoutFlexboxContainer for LayoutView<'_> {
     type FlexboxContainerStyle<'a> = StyleView<'a> where Self: 'a;
     type FlexboxItemStyle<'a> = StyleView<'a> where Self: 'a;
-
-    #[inline]
-    fn get_flexbox_container_style(&self, n: taffy::NodeId) -> Self::FlexboxContainerStyle<'_> {
-        self.style(n)
-    }
-    #[inline]
-    fn get_flexbox_child_style(&self, n: taffy::NodeId) -> Self::FlexboxItemStyle<'_> {
-        self.style(n)
-    }
+    #[inline] fn get_flexbox_container_style(&self, n: taffy::NodeId) -> Self::FlexboxContainerStyle<'_> { self.style(n) }
+    #[inline] fn get_flexbox_child_style(&self, n: taffy::NodeId) -> Self::FlexboxItemStyle<'_> { self.style(n) }
 }
 
 impl LayoutGridContainer for LayoutView<'_> {
     type GridContainerStyle<'a> = StyleView<'a> where Self: 'a;
     type GridItemStyle<'a> = StyleView<'a> where Self: 'a;
-
-    #[inline]
-    fn get_grid_container_style(&self, n: taffy::NodeId) -> Self::GridContainerStyle<'_> {
-        self.style(n)
-    }
-    #[inline]
-    fn get_grid_child_style(&self, n: taffy::NodeId) -> Self::GridItemStyle<'_> {
-        self.style(n)
-    }
+    #[inline] fn get_grid_container_style(&self, n: taffy::NodeId) -> Self::GridContainerStyle<'_> { self.style(n) }
+    #[inline] fn get_grid_child_style(&self, n: taffy::NodeId) -> Self::GridItemStyle<'_> { self.style(n) }
 }

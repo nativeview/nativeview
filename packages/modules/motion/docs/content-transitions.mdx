@@ -6,6 +6,8 @@ order: 3
 
 # Content Transitions
 
+<LangOnly lang="rust">
+
 `TransitionText` (`feature = "view"`) is a text that animates when its content changes, like SwiftUI's `.contentTransition(.numericText())` or NumberFlow on the web. Characters that stay the same do not move; characters that change animate one after the other.
 
 ```rust
@@ -28,6 +30,14 @@ let _store = ReactiveSurface::render_to_store(|| {
 # #[cfg(not(feature = "view"))]
 # fn main() {}
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+`TransitionText` and `GlyphDiff` are Rust `view!` primitives built on top of `nativeview-motion`. In Swift, Kotlin, Dart, C++, and TypeScript apps, use `MotionClient` (`springFromDurationBounce`, `computeStagger`, `animateSpring`, `evalEasing`, and `tick`) to compute the same spring roll curves and per-digit stagger delays for your platform's text views, or use your host UI toolkit's native content transition API (such as SwiftUI `.contentTransition(.numericText())`).
+
+</LangOnly>
 
 When `pence` goes from `3250` to `4725`, the text changes from `£32.50` to `£47.25`: the `3`, `2`, `5` and `0` roll up and are replaced by `4`, `7`, `2` and `5`, starting with the cents; `£` and `.` stay where they are.
 
@@ -52,6 +62,8 @@ The text is split into grapheme clusters (an emoji with skin tone or a flag is o
 
 Some texts are animated as a whole, as with `opacity()`: text containing right-to-left letters or bidirectional control characters (their characters are reordered on screen, so they cannot be laid out one by one), and text longer than `MAX_ALIGNED_GRAPHEMES` (96) characters.
 
+<LangOnly lang="rust">
+
 `GlyphDiff` does the matching and can be used on its own:
 
 ```rust
@@ -73,6 +85,8 @@ assert_eq!(
     ]
 );
 ```
+
+</LangOnly>
 
 ## Timing
 

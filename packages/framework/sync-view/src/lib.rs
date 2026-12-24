@@ -68,6 +68,9 @@
 //!   ([`UseSyncedState`]), [`use_synced_list`] ([`UseSyncedList`]), and
 //!   [`use_synced_counter`] ([`UseSyncedCounter`]) return `Copy` handles with
 //!   optimistic writes and zero-allocation warm reads.
+//! - **Collaborative Text**: [`use_synced_text`] ([`UseSyncedText`]) edits a text
+//!   that merges by character, reports changes as ranges so an editor keeps its
+//!   caret, and turns selections into stable [`SyncedSelection`]s for presence.
 //! - **Split-Trigger Presence**: [`use_presence`] ([`UsePresence`]) and
 //!   [`use_presence_reader`] ([`UsePresenceReader`]) separate coarse
 //!   membership/metadata updates from high-frequency cursor ticks.
@@ -84,6 +87,7 @@ pub mod bridge;
 pub mod hooks;
 pub mod live_slot;
 pub mod presence_hooks;
+pub mod text_hook;
 pub use nativeview_sync::{clock, presence_state, runtime};
 
 pub use bridge::{
@@ -103,7 +107,8 @@ pub use live_slot::{
 };
 pub use nativeview_sync::{
     OpId, PeerId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
-    SyncListKey, SyncRejectReason, SyncSlotId, SyncSlotKind, SyncValue,
+    SyncListKey, SyncRejectReason, SyncSlotId, SyncSlotKind, SyncTextKey, SyncValue,
+    SyncedSelection, SyncedTextChange, TextUpdate,
 };
 pub use presence_hooks::{
     use_presence, use_presence_reader, UsePresence, UsePresenceReader,
@@ -111,7 +116,9 @@ pub use presence_hooks::{
 pub use presence_state::{PeerCursor, PeerMeta, PeerPresence};
 pub use runtime::{
     DirtyUiSnapshot, OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomRuntime, SyncRuntime,
+    TextEditor,
 };
+pub use text_hook::{use_synced_text, UseSyncedText};
 
 /// Commonly used `nativeview-sync-view` providers, hooks, presence types, and CRDT keys.
 pub mod prelude {
@@ -134,6 +141,8 @@ pub mod prelude {
     pub use crate::runtime::{OutboundWakeKind, RoomHandle, SyncListItem, SyncRuntime};
     pub use nativeview_sync::{
         OpId, PeerId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
-        SyncListKey, SyncRejectReason, SyncValue,
+        SyncListKey, SyncRejectReason, SyncTextKey, SyncValue, SyncedSelection, SyncedTextChange,
+        TextUpdate,
     };
+    pub use crate::text_hook::{use_synced_text, UseSyncedText};
 }

@@ -101,6 +101,112 @@ impl ContrastLevel {
     }
 }
 
+/// Combined appearance polarity (`ColorScheme × ContrastLevel`).
+///
+/// Shared across `nativeview-style-syntax`, `nativeview-style`, `nativeview-ui`, and hosts so
+/// multi-axis theming (`Skin × Polarity`) uses one canonical discriminant order.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, ReprEnum)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
+pub enum Polarity {
+    /// Standard-contrast light mode (`0`).
+    #[default]
+    Light = 0,
+    /// Standard-contrast dark mode (`1`).
+    Dark = 1,
+    /// High-contrast light mode (`2`).
+    HighContrastLight = 2,
+    /// High-contrast dark mode (`3`).
+    HighContrastDark = 3,
+}
+
+impl Polarity {
+    /// Dense index into per-polarity tables (the order of [`Self::ALL`]).
+    #[inline]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Combines a [`ColorScheme`] and [`ContrastLevel`] into a [`Polarity`].
+    #[inline]
+    pub const fn new(scheme: ColorScheme, contrast: ContrastLevel) -> Self {
+        match (scheme, contrast) {
+            (ColorScheme::Light, ContrastLevel::Standard) => Self::Light,
+            (ColorScheme::Dark, ContrastLevel::Standard) => Self::Dark,
+            (ColorScheme::Light, ContrastLevel::High) => Self::HighContrastLight,
+            (ColorScheme::Dark, ContrastLevel::High) => Self::HighContrastDark,
+        }
+    }
+
+    /// Returns the underlying light or dark [`ColorScheme`].
+    #[inline]
+    pub const fn scheme(self) -> ColorScheme {
+        [
+            ColorScheme::Light,
+            ColorScheme::Dark,
+            ColorScheme::Light,
+            ColorScheme::Dark,
+        ][self as usize]
+    }
+
+    /// Returns the underlying [`ContrastLevel`].
+    #[inline]
+    pub const fn contrast(self) -> ContrastLevel {
+        [
+            ContrastLevel::Standard,
+            ContrastLevel::Standard,
+            ContrastLevel::High,
+            ContrastLevel::High,
+        ][self as usize]
+    }
+
+    /// Returns `true` for dark and high-contrast dark modes.
+    #[inline]
+    pub const fn is_dark(self) -> bool {
+        matches!(self, Self::Dark | Self::HighContrastDark)
+    }
+
+    /// Returns `true` for high-contrast light and dark modes.
+    #[inline]
+    pub const fn is_high_contrast(self) -> bool {
+        matches!(self, Self::HighContrastLight | Self::HighContrastDark)
+    }
+
+    /// Canonical lowercase kebab-case identifier (`"light"`, `"dark"`, `"high-contrast-light"`,
+    /// `"high-contrast-dark"`).
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::HighContrastLight => "high-contrast-light",
+            Self::HighContrastDark => "high-contrast-dark",
+        }
+    }
+
+    /// Parses a case-insensitive polarity token (`"light"`, `"dark"`, `"high-contrast-light"`,
+    /// `"hc-light"`, `"high-contrast-dark"`, `"hc-dark"`).
+    pub fn parse(raw: &str) -> Option<Self> {
+        let s = raw.trim();
+        if s.eq_ignore_ascii_case("light") {
+            Some(Self::Light)
+        } else if s.eq_ignore_ascii_case("dark") {
+            Some(Self::Dark)
+        } else if s.eq_ignore_ascii_case("high-contrast-light")
+            || s.eq_ignore_ascii_case("hc-light")
+        {
+            Some(Self::HighContrastLight)
+        } else if s.eq_ignore_ascii_case("high-contrast-dark")
+            || s.eq_ignore_ascii_case("hc-dark")
+        {
+            Some(Self::HighContrastDark)
+        } else {
+            None
+        }
+    }
+}
+
 /// Coarse client device/network capability tier derived from HTTP Client Hints or runtime probing.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -144,6 +250,66 @@ impl DeviceTier {
     }
 }
 
+/// Validated CSS `@property` `syntax` descriptor (CSS Properties and Values API Level 1).
+///
+/// Single-sourced across `nativeview-style-syntax`, `nativeview-style-macros`, and `nativeview-style`.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ReprEnum)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum CssPropertySyntax {
+    /// `"*"` — universal syntax accepting any safe token stream.
+    Universal = 0,
+    /// `"<color>"` — CSS color value.
+    Color = 1,
+    /// `"<length>"` — CSS absolute length value.
+    Length = 2,
+    /// `"<number>"` — unitless real number.
+    Number = 3,
+    /// `"<integer>"` — signed integer.
+    Integer = 4,
+    /// `"<percentage>"` — percentage value.
+    Percentage = 5,
+    /// `"<length-percentage>"` — absolute length or percentage.
+    LengthPercentage = 6,
+    /// `"<angle>"` — angle (`deg`, `rad`, `grad`, `turn`).
+    Angle = 7,
+    /// `"<time>"` — duration (`s`, `ms`).
+    Time = 8,
+    /// `"<custom-ident>"` — CSS identifier keyword.
+    CustomIdent = 9,
+}
+
+impl CssPropertySyntax {
+    /// Single-source mapping between [`CssPropertySyntax`] variants (indexed by discriminant)
+    /// and their canonical CSS `@property` syntax strings.
+    const TABLE: [(Self, &'static str); 10] = [
+        (Self::Universal, "*"),
+        (Self::Color, "<color>"),
+        (Self::Length, "<length>"),
+        (Self::Number, "<number>"),
+        (Self::Integer, "<integer>"),
+        (Self::Percentage, "<percentage>"),
+        (Self::LengthPercentage, "<length-percentage>"),
+        (Self::Angle, "<angle>"),
+        (Self::Time, "<time>"),
+        (Self::CustomIdent, "<custom-ident>"),
+    ];
+
+    /// Parses a CSS `@property` `syntax` string literal content (without surrounding quotes).
+    pub fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        Self::TABLE
+            .iter()
+            .find_map(|&(variant, syntax)| (syntax == trimmed).then_some(variant))
+    }
+
+    /// Canonical CSS syntax string (for example `"<color>"` or `"*"`).
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        Self::TABLE[self as usize].1
+    }
+}
+
 const _: () = {
     assert!(size_of::<ColorScheme>() == 1);
     assert!(align_of::<ColorScheme>() == 1);
@@ -151,6 +317,10 @@ const _: () = {
     assert!(align_of::<Option<ColorScheme>>() == 1);
     assert!(size_of::<ContrastLevel>() == 1);
     assert!(align_of::<ContrastLevel>() == 1);
+    assert!(size_of::<Polarity>() == 1);
+    assert!(align_of::<Polarity>() == 1);
     assert!(size_of::<DeviceTier>() == 1);
     assert!(align_of::<DeviceTier>() == 1);
+    assert!(size_of::<CssPropertySyntax>() == 1);
+    assert!(align_of::<CssPropertySyntax>() == 1);
 };

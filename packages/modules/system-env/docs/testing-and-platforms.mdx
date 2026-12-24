@@ -6,6 +6,8 @@ order: 3
 
 # Testing & Platform Details
 
+<LangOnly lang="rust">
+
 ## Headless Testing with `MemorySystemEnv`
 
 `MemorySystemEnv` is an in-memory `SystemEnvBackend` with direct mutation methods (`set_theme`, `set_locale`), listener callbacks (`add_listener`), and `TypedEventBus` helpers (`set_theme_and_publish`, `set_locale_and_publish`). Use it to test dark-mode toggles, high-contrast styling, RTL switching, and font-scale clamping without touching OS settings.
@@ -83,6 +85,22 @@ fn main() {
     assert_eq!(theme.scale_factor(), 2.0);
 }
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Headless Testing Without OS Settings
+
+To test dark-mode toggles, high-contrast styling, RTL locale switching, and retained event replay deterministically without changing OS preferences:
+
+- **Swift**: conform a test double to `SystemEnvProvider` and register it with `NvServiceRegistry.shared.registerProvider(provider, for: SystemEnvDirectConstants.serviceId)`, or pass a mock `NvServiceTransport` to `SystemEnvClient(transport:)`.
+- **Kotlin / Android**: pass a mock `NvTransport` to `SystemEnvClient(transport)` or drive `AndroidSystemEnvHost.onConfigurationChanged(...)` in Robolectric tests.
+- **Dart / Flutter**: implement `SystemEnvSnapshotProvider` and pass it to `DartSystemEnvHost`, or construct `SystemEnvClient.transport(mockTransport)`.
+- **C++20**: register a `std::shared_ptr<SystemEnvProvider>` with `SystemEnvClient::register_provider(provider)` or pass a mock `nv::host::ServiceTransport` to `SystemEnvClient(transport)`.
+- **TypeScript**: install a mock `NvServiceTransport` via `NvServiceRegistry.setDefaultTransport(transport)` before constructing `new SystemEnvClient()`.
+
+</LangOnly>
 
 ## Threading & Concurrency Guarantees
 

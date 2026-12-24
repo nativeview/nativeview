@@ -27,7 +27,7 @@ public final class HttpModule: @unchecked Sendable {
     /// and auto-registers on load).
     public static func load(path: String) throws -> HttpModule {
         guard let h = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
-            throw DirectError.status(ModStatus.ioError.rawValue)
+            throw failure(.ioError)
         }
         return HttpModule(handle: h)
     }
@@ -41,7 +41,7 @@ public final class HttpModule: @unchecked Sendable {
     /// Toggles loopback `http://` support for local dev/test servers and re-registers the engine.
     public func setAllowLoopback(_ allow: Bool) throws {
         guard let sym = dlsym(handle, "nv_mod_http_set_allow_loopback") else {
-            throw DirectError.status(ModStatus.unsupported.rawValue)
+            throw failure(.unsupported)
         }
         let fn = unsafeBitCast(sym, to: SetAllowLoopbackFn.self)
         let rc = fn(allow ? 1 : 0)

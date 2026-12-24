@@ -11,9 +11,10 @@ use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::wire::{Op, WireDecoder, MAGIC, VERSION};
 use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, ResourceId, Rgba};
-use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
+use nativeview_tables::interaction::{FocusModality, InteractionState};
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Display, FlexDirection, Interaction, Layout, Overflow, Position, StateRules, Transform, Visual,
+    Display, FlexDirection, Interaction, Layout, Overflow, Position, Responsive, Transform, Visual,
 };
 use nativeview_tables::{RowPatch, StylePatchExt};
 
@@ -66,22 +67,22 @@ fn state_rules_hover_active_focus_disabled_display_none_and_resource_redef() {
         },
     );
 
-    let rules_v1 = StateRules::new(vec![
-        StateStyleRule::new(
+    let rules_v1 = StyleRules::new(vec![
+        StyleRule::state(
             InteractionState::HOVER,
             RowPatch::new().bg(ColorRgba::rgb(20, 180, 120)),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::ACTIVE,
             RowPatch::new().bg(ColorRgba::rgb(220, 60, 60)),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::FOCUS,
             RowPatch::new()
                 .border_color(ColorRgba::rgb(250, 204, 21))
                 .border_width(3.0),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::DISABLED,
             RowPatch::new().display(Display::None),
         ),
@@ -97,9 +98,8 @@ fn state_rules_hover_active_focus_disabled_display_none_and_resource_redef() {
             .width(Length::points(100.0))
             .height(Length::points(50.0));
         tx.edit::<Visual>(btn).background(Rgba::rgb(50, 80, 180));
-        tx.edit::<Interaction>(btn)
-            .focusable(true)
-            .state_rules_ephemeral(&rules_v1);
+        tx.edit::<Interaction>(btn).focusable(true);
+        tx.edit::<Responsive>(btn).style_rules_ephemeral(&rules_v1);
         let child = tx.create();
         tx.edit::<Layout>(child)
             .width(Length::points(60.0))
@@ -136,9 +136,9 @@ fn state_rules_hover_active_focus_disabled_display_none_and_resource_redef() {
     );
     assert_scene_matches_fresh_display_list(&mut backend, &store, 160, 120, "disabled display:none");
 
-    // 3. In-place StateRules resource redefinition while node is display:none -> removes display:none!
-    let rules_rid = store.row::<Interaction>(btn).state_rules();
-    let rules_v2 = StateRules::new(vec![StateStyleRule::new(
+    // 3. In-place StyleRules resource redefinition while node is display:none -> removes display:none!
+    let rules_rid = store.row::<Responsive>(btn).style_rules();
+    let rules_v2 = StyleRules::new(vec![StyleRule::state(
         InteractionState::DISABLED,
         RowPatch::new().bg(ColorRgba::rgb(120, 120, 120)),
     )]);

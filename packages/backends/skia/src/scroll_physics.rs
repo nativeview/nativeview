@@ -97,7 +97,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// with `Scroll::keyboard_dismiss_mode != KeyboardDismissMode::None`.
     pub(crate) fn dismiss_text_input_focus_for_drag_scroll(&mut self, store: &NodeStore) {
         let Some(focused) = self.focused_node else { return };
-        if !self.is_editable_node(store, focused) {
+        if !crate::RetainedEditHost::is_editable_node(self, store, focused) {
             return;
         }
         let should_dismiss = self

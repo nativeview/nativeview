@@ -1,0 +1,30 @@
+--- a/library/alloc/src/rcs/arc.rs
++++ b/library/alloc/src/rcs/arc.rs
+@@ -4501,9 +4501,9 @@
+ 
+     /// Returns the pointer to be written into to initialize the [`Arc`].
+     fn data_ptr(&mut self) -> *mut T {
+-        let offset = data_offset_alignment(self.layout_for_value.alignment());
+-        // ignore-tidy-undocumented-unsafe
+-        unsafe { self.ptr.as_ptr().byte_add(offset) as *mut T }
++        // rustc_codegen_js: project `.data` directly instead of raw `byte_add(offset)` so
++        // Object-model `Arc::make_mut` / `Arc::clone_from_ref_in` write the struct field.
++        unsafe { &raw mut (*self.ptr.as_ptr()).data }
+     }
+ 
+     /// Upgrade this into a normal [`Arc`].
+--- a/library/alloc/src/rcs/rc.rs
++++ b/library/alloc/src/rcs/rc.rs
+@@ -4814,9 +4814,9 @@
+ 
+     /// Returns the pointer to be written into to initialize the [`Rc`].
+     fn data_ptr(&mut self) -> *mut T {
+-        let offset = data_offset_alignment(self.layout_for_value.alignment());
+-        // ignore-tidy-undocumented-unsafe
+-        unsafe { self.ptr.as_ptr().byte_add(offset) as *mut T }
++        // rustc_codegen_js: project `.value` directly instead of raw `byte_add(offset)` so
++        // Object-model `Rc::make_mut` / `Rc::clone_from_ref_in` write the struct field.
++        unsafe { &raw mut (*self.ptr.as_ptr()).value }
+     }
+ 
+     /// Upgrades this into a normal [`Rc`].

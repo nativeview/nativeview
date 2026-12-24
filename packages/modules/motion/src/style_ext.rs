@@ -8,7 +8,7 @@
 //! provides [`TypedStyleMotionExt`] (`starting_pose`), [`write_motion_specs`], and
 //! [`preset_animation`].
 
-use nativeview_store::{NodeId, NvTable, Transaction};
+use nativeview_store::{NodeId, NvTable, ResourceId, RowPatch, TempResources, Transaction};
 use nativeview_style::TypedStyle;
 use nativeview_tables::transform::Transform2D;
 
@@ -18,12 +18,13 @@ pub use nativeview_style::{
 };
 
 use crate::{
-    write_animations, write_starting_pose, write_transitions, AnimationSpec, Motion, MotionPose,
-    TransitionProperty, TransitionSpec,
+    write_animations, write_starting_pose, write_transitions, AnimationSpec, Animations, Motion,
+    MotionPose, TransitionProperty, TransitionSpec, Transitions,
 };
 
-/// Registers the `nv.motion` [`nativeview_style::MotionStyleSpec`] applier/clearer hook on
-/// `nativeview-style` and ensures `Motion` is registered in the table registry.
+/// Registers the `nv.motion` [`nativeview_style::MotionStyleSpec`] applier/clearer and
+/// conditional [`RowPatch`] lowerer hooks on `nativeview-style`, and ensures `Motion` is
+/// registered in the table registry.
 ///
 /// Idempotent and fast after the first call. Invoked automatically by
 /// [`crate::DeclarativeMotionTickHook::new`], `MotionWebSystem::new`, and `MotionDriver::new`.
@@ -31,6 +32,7 @@ use crate::{
 pub fn register_motion_style_hook() {
     let _ = Motion::slot();
     nativeview_style::register_motion_style_hook(apply_motion_style, clear_motion_style);
+    nativeview_style::register_motion_patch_hook(lower_motion_patch);
 }
 
 /// Builds a [`MotionPose`] from `spec`'s `starting_*` channels (`opacity`, `scale`,
@@ -221,6 +223,47 @@ fn apply_motion_style(
 fn clear_motion_style(spec: &MotionStyleSpec, tx: &mut Transaction<'_>, node: NodeId) {
     if tx.store().has::<Motion>(node) {
         write_lowered(&Lowered::of(Some(spec)), &Lowered::of(None), Disabled::default(), tx, node);
+    }
+}
+
+fn lower_motion_patch(
+    spec: &MotionStyleSpec,
+    base: Option<&MotionStyleSpec>,
+    patch: &mut RowPatch,
+    scope: &mut TempResources<'_>,
+) {
+    if matches!(spec.target, Some(TransitionTarget::None)) {
+        patch.set_res_id(Motion::TRANSITIONS, ResourceId::NONE);
+    } else if spec.target.is_some()
+        || spec.duration_ms.is_some()
+        || spec.delay_ms.is_some()
+        || spec.easing.is_some()
+        || spec.reduced_motion_instant.is_some()
+    {
+        let mut merged = base.copied().unwrap_or_default();
+        // Mount-only `@starting-style` channels never bleed into conditional patches.
+        merged.starting_opacity = None;
+        merged.starting_scale = None;
+        merged.starting_translate_x = None;
+        merged.starting_translate_y = None;
+        if let Some(t) = spec.target { merged.target = Some(t); }
+        if let Some(d) = spec.duration_ms { merged.duration_ms = Some(d); }
+        if let Some(d) = spec.delay_ms { merged.delay_ms = Some(d); }
+        if let Some(e) = spec.easing { merged.easing = Some(e); }
+        if let Some(r) = spec.reduced_motion_instant { merged.reduced_motion_instant = Some(r); }
+        let mut buf = [TransitionSpec::all(0); MAX_STYLE_TRANSITIONS];
+        let len = write_motion_specs(&merged, &mut buf);
+        if len > 0 {
+            let rid = scope.intern(&Transitions::new(&buf[..len]));
+            patch.set_res_id(Motion::TRANSITIONS, rid);
+        }
+    }
+    if let Some(preset) = spec.animation {
+        let rid = match preset_animation(preset) {
+            Some(anim) => scope.intern(&Animations::new([anim])),
+            None => ResourceId::NONE,
+        };
+        patch.set_res_id(Motion::ANIMATIONS, rid);
     }
 }
 

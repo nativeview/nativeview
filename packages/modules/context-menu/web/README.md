@@ -16,7 +16,7 @@ Attaches declaratively to any live host view node without altering its element t
 children:
 - Emits `data-nv-context-menu=""`, `aria-haspopup="menu"`, `data-nv-context-menu-disabled`,
   and fallback `aria-label` in both SSR and live DOM commits.
-- On `wasm32`, installs root `contextmenu` + touch long-press (`CONTEXT_MENU_LONG_PRESS_MS`)
+- On `wasm32`, installs root `contextmenu` + touch long-press (`LONG_PRESS_MS`)
   listeners and renders a top-layer `popover="manual"` `role="menu"` surface with roving focus,
   nested submenus, tri-state `menuitemcheckbox`, `data-destructive`, viewport-clamped `(x, y)`
   positioning, and live `ContextMenuDeferred` updates.

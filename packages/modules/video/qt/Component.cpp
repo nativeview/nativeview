@@ -35,6 +35,30 @@ struct VideoViewTraits : nv::qt::QtSessionViewContainer {
 
 }  // namespace
 
+NvVideo::NvVideo(QWidget* container, std::shared_ptr<QtVideoRegistry> registry)
+    : registry_(registry ? std::move(registry) : shared_registry()), container_(container) {}
+
+NvVideo::~NvVideo() { detach(); }
+
+bool NvVideo::attach(uint32_t session_id, uint32_t fit) noexcept {
+  if (session_id != session_id_) {
+    detach();
+  }
+  if (session_id == 0 || !container_) return false;
+  if (attach_session_widget(registry_, session_id, container_, fit)) {
+    session_id_ = session_id;
+    return true;
+  }
+  return false;
+}
+
+void NvVideo::detach() noexcept {
+  if (session_id_ != 0 && container_) {
+    detach_session_widget(registry_, session_id_, container_);
+  }
+  session_id_ = 0;
+}
+
 std::unique_ptr<nv::qt::QtWidgetNativeViewComponent> make_video_component(
     std::shared_ptr<QtVideoRegistry> registry) {
   return std::make_unique<nv::qt::QtSessionViewComponent<VideoViewTraits>>(std::move(registry));

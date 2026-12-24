@@ -6,11 +6,21 @@ order: 4
 
 # Conversation Context & Replies
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming text input conversation context from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps decode `nv.res.conversation_context` automatically inside the standard host packs and text-input module leaves (bridging to `UIConversationContext` on iOS 18.4+ and Android `TextClassifier`)—see [Using from Other Languages](/modules/text-input/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the `ConversationContext`, `NodeStore`, and `view!` authoring snippets below.
+</Callout>
+
+</LangOnly>
+
 `ConversationContext` attaches recent messaging or email history to a `TextInput` so OS keyboards, writing tools, and on-device reply engines can suggest context-aware replies. The payload is stored as a flat `NodeStore` resource (`nv.res.conversation_context`) with `xxh64` integrity verification and decoded with zero heap allocations via `ConversationContextView`.
 
 ## Messaging Threads
 
 Start a chat or SMS thread with `ConversationContext::message(thread_id)`. Register the local user with `.me(id, display_name)`, other participants with `.participant(id, display_name)`, and chronological messages with `.say(sender_id, text)` or explicit `.entry(ConversationEntry::new(...))` records. Use `.is_junk(true)` to mark spam/junk threads.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_store::FlatResource;
@@ -50,11 +60,15 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 `.say(...)` generates a deterministic `entry_id` from the thread ID, index, sender, and message text. Use `.entry(ConversationEntry::new(...))` when you need explicit IDs, Unix timestamps (`sent_at_unix_ms`), inline sub-thread replies (`reply_to`), or per-entry recipients (`primary_recipient` / `primary_recipients`).
 
 ## Mail Threads
 
 Start an email thread with `ConversationContext::mail(thread_id)` and configure mail-specific metadata: `.response_subject(...)`, `.response_has_custom_signature(...)`, `.primary_recipient(...)`, and `.secondary_recipient(...)` (CC/BCC).
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_store::FlatResource;
@@ -84,11 +98,15 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Attaching `conversation_context` to `TextInput`
 
 ### In `NodeStore`
 
-Pass `Some(&ctx)` to `.conversation_context(...)` on a `TextInput` row editor, and read it back through `effective_conversation_context(&store, row)`:
+Pass `Some(&ctx)` to `.conversation_context(...)` on a `TextInput` row editor, and read it back through `effective_conversation_context(&store, row)`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
@@ -116,9 +134,13 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ### In `nativeview-ui` (`Input` and `NativeTextInput`)
 
-Both `Input` and `NativeTextInput` accept a reactive `conversation_context` prop (`OptProp<ConversationContext>`). Pair either component with `SmartReplyBar` (built on `nativeview-ai` and `SuggestionBar`) to render reply chips on platforms without native keyboard suggestions, or use `SmartReplyDisplayMode::Always` to show chips everywhere:
+Both `Input` and `NativeTextInput` accept a reactive `conversation_context` prop (`OptProp<ConversationContext>`). Pair either component with `SmartReplyBar` (built on `nativeview-ai` and `SuggestionBar`) to render reply chips on platforms without native keyboard suggestions, or use `SmartReplyDisplayMode::Always` to show chips everywhere.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_text_input::ConversationContext;
@@ -169,11 +191,15 @@ pub fn ChatReplyComposer() -> impl View {
 }
 ```
 
+</LangOnly>
+
 Wrap a subtree in `AiProviderScope` to supply a custom `nativeview_ai::AiProvider` or `AiRouter`; without one, `SmartReplyBar` uses `AiRouter::default_smart_reply`.
 
 ## Automatic Password-Field Suppression
 
 `effective_conversation_context(&store, row)` returns `None` (and `effective_conversation_context_id(row)` returns `ResourceId::NONE`) whenever `is_password_input(row)` is `true` — whether triggered by `secure(true)` or `input_kind(InputKind::Password)`. Every native platform leaf enforces the same rule before decoding or forwarding the resource, so password fields never expose conversation context to OS keyboards or on-device AI.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
@@ -216,6 +242,8 @@ fn main() {
     assert!(effective_conversation_context(&store, pw_row).is_none());
 }
 ```
+
+</LangOnly>
 
 ## Platform Behavior
 

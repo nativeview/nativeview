@@ -10,7 +10,7 @@
 use nativeview_engine::shape::ShapeLerp;
 use nativeview_store::NodeStore;
 use nativeview_tables::shape::{BoxShapeRes, BoxShapeView, CornerKind, RectShape};
-use nativeview_tables::tables::CornerCurve;
+use nativeview_tables::tables::{CornerCurve, CornerShapeKind};
 
 use crate::spring::MotionPreference;
 use crate::table::TransitionSpec;
@@ -35,23 +35,53 @@ impl Default for CornerValue {
 }
 
 impl CornerValue {
-    /// The uniform corners of a scalar `radius` and `curve`.
+    /// The uniform corners of a scalar `radius`, `corner_shape`, and `curve`.
     #[inline]
     pub fn scalar(radius: f32, curve: CornerCurve) -> Self {
-        let kind = match curve {
-            CornerCurve::Circular => CornerKind::Round,
-            CornerCurve::Continuous => CornerKind::Squircle,
+        Self::scalar_shaped(radius, CornerShapeKind::Round, curve)
+    }
+
+    /// The uniform corners of a scalar `radius`, `corner_shape`, and `curve`.
+    #[inline]
+    pub fn scalar_shaped(radius: f32, corner_shape: CornerShapeKind, curve: CornerCurve) -> Self {
+        let (r, kind) = match corner_shape {
+            CornerShapeKind::Round => (
+                radius,
+                match curve {
+                    CornerCurve::Circular => CornerKind::Round,
+                    CornerCurve::Continuous => CornerKind::Squircle,
+                },
+            ),
+            CornerShapeKind::Square => (0.0, CornerKind::Round),
+            other => (radius, other.to_corner_kind()),
         };
-        Self { shape: Some(RectShape::uniform(radius, kind)), authored: false }
+        Self { shape: Some(RectShape::uniform(r, kind)), authored: false }
     }
 
     /// The corners of a node whose `border_shape` is `shape` (`None` or `BoxShape::None` for none)
     /// with scalar `radius` and `curve`.
     #[inline]
     pub fn of(shape: Option<BoxShapeView<'_>>, radius: f32, curve: CornerCurve) -> Self {
+        Self::of_shaped(shape, radius, CornerShapeKind::Round, curve)
+    }
+
+    /// The corners of a node whose `border_shape` is `shape` composed with scalar `radius`,
+    /// `corner_shape`, and `curve`.
+    #[inline]
+    pub fn of_shaped(
+        shape: Option<BoxShapeView<'_>>,
+        radius: f32,
+        corner_shape: CornerShapeKind,
+        curve: CornerCurve,
+    ) -> Self {
+        if let Some(composed) =
+            RectShape::resolve_composed(radius, corner_shape, curve, false, false, shape)
+        {
+            return Self { shape: Some(composed), authored: shape.is_some_and(|s| !s.is_none()) };
+        }
         match shape.filter(|s| !s.is_none()) {
             Some(s) => Self { shape: RectShape::of_view(s), authored: true },
-            None => Self::scalar(radius, curve),
+            None => Self::scalar_shaped(radius, corner_shape, curve),
         }
     }
 
@@ -59,7 +89,7 @@ impl CornerValue {
     #[inline]
     pub fn of_visual(store: &NodeStore, v: nativeview_tables::tables::VisualRef<'_>) -> Self {
         let shape = (!v.border_shape().is_none()).then(|| store.resource::<BoxShapeRes>(v.border_shape())).flatten();
-        Self::of(shape, v.border_radius(), v.corner_curve())
+        Self::of_shaped(shape, v.border_radius(), v.corner_shape(), v.corner_curve())
     }
 
     /// `self` with a scalar radius of `radius` (authored shapes are unchanged): the presented

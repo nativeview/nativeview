@@ -2,19 +2,25 @@
 //! `DefineResources`, `SetStrings`, and `Op::Patch` presentation tables.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
-use nativeview_abi::Key64;
+use nativeview_abi::{Key64, NV_MASK_IMAGE_MAX_STOPS, NV_MASK_IMAGE_RADIAL_HDR_WORDS};
 use nativeview_store::wire::{Op, WireDecoder, WireError, HEADER_WORDS};
+use nativeview_store::{FlatResource, NvTable, TextRes, ValidatedWords};
+use nativeview_tables::tables::{MaskImage, MaskImageKind, MaskImageRes, MaskImageView, Typography};
 
 use crate::error::SanitizeError;
 
 use super::{
     DeclaredTableInfo, Nv02Sanitizer, CAMERA_PREVIEW_ALT_KEY, CAMERA_PREVIEW_TABLE_KEY, FONT_KIND,
     FONT_SRC_KIND, GPU_SURFACE_TABLE_KEY, IMAGE_SRC_KIND, LINK_TABLE_KEY, MEDIA_PICKER_TABLE_KEY,
-    TYPOGRAPHY_TABLE_KEY, VIDEO_PLAYER_TABLE_KEY, WEB_VIEW_TABLE_KEY,
+    VIDEO_PLAYER_TABLE_KEY, WEB_VIEW_TABLE_KEY,
 };
 
 const TABLE_FLAG_HAS_EVENTS: u16 = 1 << 4;
+const MAX_MASK_IMAGE_WORDS: usize =
+    NV_MASK_IMAGE_RADIAL_HDR_WORDS as usize + (NV_MASK_IMAGE_MAX_STOPS as usize) * 2;
+const MASK_IMAGE_STACK_WORDS: usize = 64;
 
 impl Nv02Sanitizer {
     /// Inspects and sanitizes one `NV02` wire frame before it enters `SurfaceRuntime`.
@@ -26,6 +32,7 @@ impl Nv02Sanitizer {
             return Ok(Cow::Borrowed(frame));
         }
         let (_frame_id, op_count) = WireDecoder::validate_header(frame)?;
+        self.prescan_font_family_refs(frame, op_count)?;
         let mut cursor = HEADER_WORDS * 4;
         let mut rewritten: Option<Vec<u8>> = None;
 
@@ -58,11 +65,6 @@ impl Nv02Sanitizer {
                 Op::SetStrings => {
                     let info = self.wire_tables.get(table_slot as usize).copied();
                     match info.map(|i| i.key) {
-                        Some(k) if k == TYPOGRAPHY_TABLE_KEY => {
-                            self.sanitize_table_strings(count, body, body_pos, |s| {
-                                self.sanitize_font_family(s)
-                            })?
-                        }
                         Some(k) if k == VIDEO_PLAYER_TABLE_KEY => {
                             self.sanitize_table_strings(count, body, body_pos, |s| {
                                 self.sanitize_uri("nv.video_player", s)
@@ -90,6 +92,10 @@ impl Nv02Sanitizer {
                         None
                     }
                 }
+                Op::ReleaseResources => {
+                    self.scan_release_resources(count, body, body_pos)?;
+                    None
+                }
                 _ => None,
             };
 
@@ -110,6 +116,9 @@ impl Nv02Sanitizer {
 
         if cursor != frame.len() {
             return Err(WireError::TrailingBytes.into());
+        }
+        for &id in &self.frame_font_family_ids {
+            self.font_family_text_res_ids.insert(id);
         }
 
         match rewritten {
@@ -162,6 +171,23 @@ impl Nv02Sanitizer {
                         return Err(SanitizeError::ForbiddenUri {
                             context: "nv.presentation.defaults",
                             reason: "non-zero default session/picker/surface ID is forbidden".into(),
+                        });
+                    }
+                }
+            } else if key == Typography::DESC.key {
+                let ff_word = usize::from(Typography::FONT_FAMILY.word());
+                if ff_word < words {
+                    let off = defaults_start + ff_word * 4;
+                    let def_id = u32::from_le_bytes([
+                        body[off],
+                        body[off + 1],
+                        body[off + 2],
+                        body[off + 3],
+                    ]);
+                    if def_id != 0 {
+                        return Err(SanitizeError::ForbiddenUri {
+                            context: "nv.typography.font_family",
+                            reason: "non-zero default font_family resource ID is forbidden".into(),
                         });
                     }
                 }
@@ -225,7 +251,7 @@ impl Nv02Sanitizer {
     }
 
     fn sanitize_define_resources(
-        &self,
+        &mut self,
         count: u32,
         body: &[u8],
         mut pos: usize,
@@ -260,6 +286,10 @@ impl Nv02Sanitizer {
                     "nv.res.font"
                 };
                 self.sanitize_uri_resource_blob(kind, ctx, blob)?
+            } else if kind == MaskImageRes::KIND {
+                self.sanitize_mask_image_blob(kind, blob)?
+            } else if kind == TextRes::KIND {
+                self.sanitize_text_res_blob(id, kind, blob)?
             } else {
                 None
             };
@@ -343,6 +373,68 @@ impl Nv02Sanitizer {
         }
     }
 
+    fn sanitize_mask_image_blob(
+        &self,
+        kind: Key64,
+        blob: &[u8],
+    ) -> Result<Option<Vec<u8>>, SanitizeError> {
+        let word_count = blob.len() / 4;
+        if word_count == 0 || word_count > MAX_MASK_IMAGE_WORDS {
+            return Err(SanitizeError::MalformedResource {
+                kind: kind.0,
+                reason: "nv.res.mask_image blob out of bounds",
+            });
+        }
+        let mut stack = [0u32; MASK_IMAGE_STACK_WORDS];
+        let mut heap = Vec::new();
+        let words: &[u32] = if word_count <= MASK_IMAGE_STACK_WORDS {
+            for (dst, chunk) in stack[..word_count].iter_mut().zip(blob.chunks_exact(4)) {
+                *dst = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            }
+            &stack[..word_count]
+        } else {
+            heap.reserve_exact(word_count);
+            for chunk in blob.chunks_exact(4) {
+                heap.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+            }
+            &heap
+        };
+        let validated = ValidatedWords::<MaskImageRes>::try_new(words).ok_or(
+            SanitizeError::MalformedResource {
+                kind: kind.0,
+                reason: "malformed nv.res.mask_image resource blob",
+            },
+        )?;
+        match MaskImageRes::view(validated) {
+            MaskImageView::Linear { .. }
+            | MaskImageView::Radial { .. }
+            | MaskImageView::Conic { .. } => Ok(None),
+            MaskImageView::Image { mode, uri } => match self.sanitize_uri("nv.res.mask_image", uri)? {
+                Cow::Borrowed(_) => Ok(None),
+                Cow::Owned(new_uri) => {
+                    let rebuilt = MaskImageRes(MaskImage {
+                        mode,
+                        kind: MaskImageKind::Image {
+                            uri: Arc::from(new_uri),
+                        },
+                    });
+                    let mut out_words = Vec::new();
+                    if !rebuilt.write_words(&mut out_words) {
+                        return Err(SanitizeError::MalformedResource {
+                            kind: kind.0,
+                            reason: "sanitized nv.res.mask_image URI exceeds codec bounds",
+                        });
+                    }
+                    let mut out_bytes = Vec::with_capacity(out_words.len() * 4);
+                    for w in out_words {
+                        out_bytes.extend_from_slice(&w.to_le_bytes());
+                    }
+                    Ok(Some(out_bytes))
+                }
+            },
+        }
+    }
+
     fn sanitize_table_strings<'b, F>(
         &self,
         count: u32,
@@ -419,7 +511,7 @@ fn encode_url_resource_blob(url: &str) -> Vec<u8> {
 use nativeview_store::wire::{pad4, pad4_checked};
 
 #[inline]
-fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, WireError> {
+pub(super) fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, WireError> {
     let end = pos.checked_add(4).ok_or(WireError::Truncated)?;
     let s = bytes.get(*pos..end).ok_or(WireError::Truncated)?;
     *pos = end;
@@ -427,7 +519,7 @@ fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, WireError> {
 }
 
 #[inline]
-fn skip_bytes(bytes: &[u8], pos: &mut usize, len: usize) -> Result<(), WireError> {
+pub(super) fn skip_bytes(bytes: &[u8], pos: &mut usize, len: usize) -> Result<(), WireError> {
     let end = pos.checked_add(len).ok_or(WireError::Truncated)?;
     if end > bytes.len() {
         return Err(WireError::Truncated);
@@ -437,7 +529,7 @@ fn skip_bytes(bytes: &[u8], pos: &mut usize, len: usize) -> Result<(), WireError
 }
 
 #[inline]
-fn skip_padded(bytes: &[u8], pos: &mut usize, len: usize) -> Result<(), WireError> {
+pub(super) fn skip_padded(bytes: &[u8], pos: &mut usize, len: usize) -> Result<(), WireError> {
     let end = pos.checked_add(len).ok_or(WireError::Truncated)?;
     let next = pad4_checked(end).ok_or(WireError::Truncated)?;
     if next > bytes.len() {

@@ -3,6 +3,7 @@
 #[cfg(target_arch = "wasm32")] pub(crate) mod dom;
 #[cfg(target_arch = "wasm32")] pub(crate) mod drag;
 #[cfg(target_arch = "wasm32")] pub(crate) mod drag_targets;
+#[cfg(target_arch = "wasm32")] pub(crate) mod hooks;
 mod arrow_owner;
 pub mod keys;
 pub use keys::IME_PROCESS_KEY_CODE;
@@ -20,3 +21,5 @@ pub use scroll_snap::{
     compute_scroll_prepare_rect, ProgrammaticScrollGuard, ScrollMetrics, ScrollSnapFallbackTracker,
 };
 pub use state::*;
+mod menu_input;
+pub use menu_input::MenuInput;

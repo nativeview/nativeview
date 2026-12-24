@@ -5,6 +5,7 @@ export default (mountId, escapeKey) => {
   const win = window;
   const doc = document;
   const loc = location;
+  const root = doc.documentElement;
   const host = (doc.__nvHost ??= {});
   const mountEl = doc.getElementById(mountId);
   if (!mountEl) return;
@@ -26,10 +27,7 @@ export default (mountId, escapeKey) => {
   const resolveNodeId = (el) => {
     const node = el?.closest("[data-nv-id]");
     if (!node) return 0;
-    const root = node.getRootNode();
-    const owned = mountEl.contains(
-      "host" in root && root.host ? root.host : node,
-    );
+    const owned = mountEl.contains(node.getRootNode().host ?? node);
     return owned ? +(node.dataset.nvId ?? 0) : 0;
   };
 
@@ -45,33 +43,35 @@ export default (mountId, escapeKey) => {
   };
 
   const setPendingState = (active) => {
-    const rootDataset = doc.documentElement.dataset;
     if (active) {
-      rootDataset.nvNav = "1";
-      mountEl.setAttribute("aria-busy", "true");
+      root.dataset.nvNav = "1";
+      mountEl.ariaBusy = "true";
     } else {
-      delete rootDataset.nvNav;
-      mountEl.removeAttribute("aria-busy");
+      delete root.dataset.nvNav;
+      mountEl.ariaBusy = null;
     }
   };
 
   const navigate = (targetUrl, pushHistory) => {
     const pathSearch = targetUrl.pathname + targetUrl.search;
-    if (pendingNav && pendingNav.pathSearch === pathSearch) {
+    if (pendingNav && pendingNav.path === pathSearch) {
       pendingNav.hash = targetUrl.hash;
       return;
     }
 
-    pendingNav?.controller.abort();
+    pendingNav?.abort();
     const controller = new AbortController();
-    const state = { pathSearch, hash: targetUrl.hash, controller };
+    // Superseding a navigation and draining the queue both abort, so an unaborted signal is the
+    // one condition for touching the page.
+    const { signal } = controller;
+    const state = { path: pathSearch, hash: targetUrl.hash, abort: () => controller.abort() };
     const fallbackHardNav = () => loc.assign(targetUrl.href);
 
     setPendingState(true);
-    const navPromise = fetch(targetUrl.href, { signal: controller.signal })
+    const navPromise = fetch(targetUrl.href, { signal })
       .then(
         async (res) => {
-          if (drained || controller.signal.aborted) return;
+          if (signal.aborted) return;
           const finalUrl = new URL(res.url, loc.href);
           const contentType = res.headers.get("content-type") ?? "";
           if (
@@ -86,7 +86,7 @@ export default (mountId, escapeKey) => {
             await res.text(),
             "text/html",
           );
-          if (drained || controller.signal.aborted) return;
+          if (signal.aborted) return;
           const nextMount = nextDoc.getElementById(mountId);
           if (!nextMount) return fallbackHardNav();
 
@@ -95,7 +95,7 @@ export default (mountId, escapeKey) => {
               nextDoc,
               doc.head,
               doc.head,
-              "style[data-nv-ssr],style[data-nv-ssr-chunk]",
+              "style[data-nv-ssr],style[data-nv-ssr-chunk],style[data-nv-docs-appearance],style[data-nv-ssr-variant]",
             );
             swapMatchingNodes(
               nextDoc,
@@ -104,21 +104,22 @@ export default (mountId, escapeKey) => {
               'script[data-nv-state=snapshot],script[type="application/x-nv-query"]',
             );
             mountEl.replaceChildren(...nextMount.childNodes);
-            if (nextDoc.documentElement.lang)
-              doc.documentElement.lang = nextDoc.documentElement.lang;
+            const { lang } = nextDoc.documentElement;
+            if (lang) root.lang = lang;
             if (nextDoc.title) doc.title = nextDoc.title;
           };
-          const reduced = !!win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-          if (!reduced && typeof doc.startViewTransition === "function") {
+          if (
+            doc.startViewTransition &&
+            !win.matchMedia("(prefers-reduced-motion)").matches
+          ) {
             const dir = pushHistory ? "forward" : "back";
-            doc.documentElement.dataset.nvVtDir = dir;
+            root.dataset.nvVtDir = dir;
             const vt = doc.startViewTransition(applySwap);
-            try {
-              vt.types?.add?.(dir);
-            } catch {}
-            vt.finished?.finally?.(() => {
-              delete doc.documentElement.dataset.nvVtDir;
-            });
+            vt.types?.add(dir);
+            const done = () => {
+              delete root.dataset.nvVtDir;
+            };
+            vt.finished.then(done, done);
           } else {
             applySwap();
           }
@@ -143,10 +144,8 @@ export default (mountId, escapeKey) => {
           }
         },
         (err) => {
-          const isAbort = err?.name === "AbortError";
-          if (!drained && !controller.signal.aborted && !isAbort) {
-            fallbackHardNav();
-          }
+          // `AbortError` without our signal: the user pressed Stop.
+          if (!signal.aborted && err.name !== "AbortError") fallbackHardNav();
         },
       )
       .finally(() => {
@@ -210,13 +209,13 @@ export default (mountId, escapeKey) => {
       mouseEv.ctrlKey ||
       mouseEv.shiftKey ||
       mouseEv.altKey ||
-      anchor?.hasAttribute("download") ||
-      anchor?.getAttribute("data-nv-hard-nav") === "true"
+      anchor.hasAttribute("download") ||
+      anchor.dataset.nvHardNav === "true"
     ) {
       return;
     }
 
-    const linkTarget = anchor?.getAttribute("target")?.trim();
+    const linkTarget = anchor.getAttribute("target")?.trim();
     if (linkTarget && linkTarget.toLowerCase() !== "_self") return;
 
     let url;
@@ -290,7 +289,7 @@ export default (mountId, escapeKey) => {
     for (const [type, fn, target] of listeners) {
       target.removeEventListener(type, fn);
     }
-    pendingNav?.controller.abort();
+    pendingNav?.abort();
     pendingNav = null;
     delete navRegistry[mountId];
     setPendingState(false);

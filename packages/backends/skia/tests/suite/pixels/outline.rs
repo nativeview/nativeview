@@ -8,9 +8,10 @@ use nativeview_backend_skia::text::CosmicTextEngine;
 use nativeview_backend_skia::{FocusModality, PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    register_core_tables, Interaction, Layout, Overflow, StateRules, Visual,
+    register_core_tables, Interaction, Layout, Overflow, Responsive, Visual,
 };
 use nativeview_tables::StylePatchExt;
 use nativeview_test_support::count_allocs;
@@ -142,15 +143,14 @@ fn focus_visible_outline_toggle_has_zero_layout_shift_zero_dirty_trails_and_zero
             .background(Rgba::rgb(30, 30, 30))
             .border_width(1.0)
             .border_color(Rgba::rgb(120, 120, 120));
-        let rules = StateRules(Arc::from([StateStyleRule::new(
+        let rules = StyleRules::new(vec![StyleRule::state(
             InteractionState::FOCUS_VISIBLE,
             RowPatch::new()
                 .outline(2.0, ColorRgba::WHITE)
                 .outline_offset(2.0),
-        )]));
-        tx.edit::<Interaction>(a)
-            .focusable(true)
-            .state_rules(Some(&rules));
+        )]);
+        tx.edit::<Interaction>(a).focusable(true);
+        tx.edit::<Responsive>(a).style_rules(Some(&rules));
         tx.edit::<Layout>(b)
             .width(Length::points(40.0))
             .height(Length::points(24.0));

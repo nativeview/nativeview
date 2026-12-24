@@ -9,6 +9,7 @@
 //!   brightness(...)` + `-webkit-backdrop-filter` + translucent tint + dual specular rim
 //!   highlights without `url(#...)` so non-Chromium engines never drop backdrop blur.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use core::fmt::Write as _;
@@ -260,19 +261,17 @@ impl WebTableSystem for GlassWebSystem {
             let svg_el = match ctx.current_decoration_element(node) {
                 Some(el) => el,
                 None => match doc.create_element_ns(Some("http://www.w3.org/2000/svg"), "svg") {
-                    Ok(el) => {
-                        let _ = el.set_attribute("aria-hidden", "true");
-                        let _ = el.set_attribute(
-                            "style",
-                            "position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;",
-                        );
-                        el
-                    }
+                    Ok(el) => el,
                     Err(_) => return,
                 },
             };
             svg_el.set_inner_html(&inner_svg);
-            ctx.set_decoration_element(node, "svg", svg_el);
+            ctx.set_styled_decoration_element(
+                node,
+                "svg",
+                svg_el,
+                "position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;",
+            );
         }
         #[cfg(not(target_arch = "wasm32"))]
         {

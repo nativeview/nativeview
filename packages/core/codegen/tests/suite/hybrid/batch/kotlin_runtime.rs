@@ -295,6 +295,7 @@ const KOTLIN_BATCH_MAIN_KT: &str = r#"
 package io.github.nativeview.hybrid
 
 import io.github.nativeview.host.BatchRuntime
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 
 fun check(cond: Boolean, msg: String) {
@@ -621,7 +622,7 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
         && common::require_tool("java")
     {
         let host_classes = dir.join("host-java");
-        let host_sources = walk_ext(&workspace_root().join("packages/core/host-java/src/main"), "java");
+        let host_sources = walk_ext(&workspace_root().join("packages/core/host-java/src/main/java"), "java");
         let jc = Command::new("javac")
             .args(["--release", "11", "-Xlint:all", "-Werror", "-d"])
             .arg(&host_classes)
@@ -633,9 +634,9 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
         let main_kt = dir.join("BatchKotlinMain.kt");
         std::fs::write(&main_kt, KOTLIN_BATCH_MAIN_KT).unwrap();
         let jar = dir.join("batch-kotlin.jar");
+        let kt_cp = common::kotlin_classpath(&host_classes);
         let kc = Command::new("kotlinc")
-            .args(["-Werror", "-jvm-target", "11", "-cp"])
-            .arg(&host_classes)
+            .args(["-Werror", "-jvm-target", "11", "-cp", &kt_cp])
             .arg(dir.join("BatchServicesHybridSpec.generated.kt"))
             .arg(&main_kt)
             .args(["-include-runtime", "-d"])
@@ -653,7 +654,7 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
             "{}{}{}",
             jar.display(),
             if cfg!(windows) { ";" } else { ":" },
-            host_classes.display()
+            kt_cp
         );
         let mut java_cmd = Command::new("java");
         java_cmd.args(["-Xcheck:jni", "-cp", &cp, "io.github.nativeview.hybrid.BatchKotlinMainKt"]);
@@ -738,6 +739,7 @@ pub mod ffi {
     #[batchable]
     pub trait HostileKv {
         fn op(&mut self, mode: u32) -> Result<(), String>;
+        fn put_opt(&mut self, id: u32, blob: Option<Vec<u8>>) -> Result<(), String>;
     }
 }
 "#;
@@ -757,6 +759,11 @@ pub mod ffi {
 #include <cstddef>
 #include <vector>
 #include "HostileKvHybridAbi.generated.h"
+#include "HostileKvHybridSpec.generated.hpp"
+// A batch whose methods return nothing submits through the unified C++ client too.
+void nv_test_submit_reply_less(const nv::hybrid::HostileKvBatch& b) {
+  nv::hybrid::HostileKvClient::direct().submit_batch(b);
+}
 static int g_dummy = 1;
 extern "C" {
 uint32_t nv_mod_hostile_kv_abi_version(void) { return NV_DIRECT_ABI_VERSION; }
@@ -764,6 +771,7 @@ uint64_t nv_mod_hostile_kv_schema_hash(void) { return NV_MOD_HOSTILE_KV_SCHEMA_H
 NvAppHandle nv_mod_hostile_kv_create(void) { return &g_dummy; }
 void nv_mod_hostile_kv_destroy(NvAppHandle) {}
 int32_t nv_mod_hostile_kv_op(NvAppHandle, uint32_t, NvBytesSink, void*) { return 0; }
+int32_t nv_mod_hostile_kv_put_opt(NvAppHandle, uint32_t, uint8_t, const uint8_t*, size_t, NvBytesSink, void*) { return 0; }
 int32_t nv_mod_hostile_kv_submit_batch(
     NvAppHandle, const uint8_t* cmds, size_t len, uint32_t* out_failed_op,
     NvBytesSink on_err, void* err_ctx
@@ -829,7 +837,7 @@ int32_t nv_mod_hostile_kv_submit_batch(
     assert!(cc_out.status.success(), "cc failed:\n{}", String::from_utf8_lossy(&cc_out.stderr));
 
     let host_classes = dir.join("host-java");
-    let host_sources = walk_ext(&workspace_root().join("packages/core/host-java/src/main"), "java");
+    let host_sources = walk_ext(&workspace_root().join("packages/core/host-java/src/main/java"), "java");
     let jc = Command::new("javac")
         .args(["--release", "11", "-Xlint:all", "-Werror", "-d"])
         .arg(&host_classes)
@@ -844,6 +852,7 @@ int32_t nv_mod_hostile_kv_submit_batch(
         r#"
 package io.github.nativeview.hybrid
 import io.github.nativeview.host.BatchRuntime
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 
 fun check(c: Boolean, m: String) { if (!c) throw AssertionError("FAIL: $m") }
@@ -851,6 +860,14 @@ fun check(c: Boolean, m: String) { if (!c) throw AssertionError("FAIL: $m") }
 fun main(args: Array<String>) {
     System.load(args[0])
     val client = HostileKvDirectClient.create()
+    // An optional bytes parameter takes null, bytes, or a string, encoded alike.
+    fun encoded(fill: HostileKvBatch.() -> Unit): List<Byte> =
+        HostileKvBatch().apply(fill).batchBytes().drop(16)
+    check(encoded { putOpt(1, "é世🚀") } == encoded { putOpt(1, "é世🚀".toByteArray()) }, "optional string bytes")
+    check(encoded { putOpt(1, "") } != encoded { putOpt(1, null) }, "empty is not absent")
+    client.putOpt(1, "text")
+    client.putOpt(1, null)
+
     val b = HostileKvBatch()
 
     // Mode 1 (P1-2): failedOp = 0x8000_0000 -> CODEC with opIndex == null
@@ -892,9 +909,9 @@ fun main(args: Array<String>) {
     )
     .unwrap();
     let jar = dir.join("hostile.jar");
+    let kt_cp = common::kotlin_classpath(&host_classes);
     let kc = Command::new("kotlinc")
-        .args(["-Werror", "-jvm-target", "11", "-cp"])
-        .arg(&host_classes)
+        .args(["-Werror", "-jvm-target", "11", "-cp", &kt_cp])
         .arg(dir.join("HostileKvHybridSpec.generated.kt"))
         .arg(&main_kt)
         .args(["-include-runtime", "-d"])
@@ -907,7 +924,7 @@ fun main(args: Array<String>) {
         "{}{}{}",
         jar.display(),
         if cfg!(windows) { ";" } else { ":" },
-        host_classes.display()
+        kt_cp
     );
     let run = Command::new("java")
         .args(["-Xcheck:jni", "-cp", &cp, "io.github.nativeview.hybrid.HostileMainKt"])

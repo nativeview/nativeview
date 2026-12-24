@@ -95,13 +95,14 @@ use nativeview_store::{EventBatchBuf, NodeId, NodeStore, SurfaceId, TableSlot};
 use nativeview_tables::tables::TextContent;
 
 pub use nativeview_engine::InteractionTracker;
-pub use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
+pub use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState};
+pub use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 pub use nativeview_engine::semantics::{NativeRole, ResolvedRole, SemanticScratch, SemanticStyleOracle};
 pub use nativeview_engine::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
-pub use nativeview_tables::tables::{AriaRole, AriaTriState};
+pub use nativeview_tables::tables::{AriaRole, AriaTriState, GridAutoFlow};
 pub use nativeview_tables::layout_ext::{
     GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack, GridTrackPlacement,
-    GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges, PositionInsets, PositionMode,
+    GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges, PositionInsets, PositionMode, RepeatCount,
 };
 pub use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 pub use nativeview_engine::snapshots::{LayoutSnapshot, VisualSnapshot};

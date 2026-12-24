@@ -240,7 +240,7 @@ impl Typography {
         label: TypeStyle::sans(12.0, 1.35, 500, 0.0),
         ui: TypeStyle::sans(13.0, 1.45, 400, 0.0),
         body: TypeStyle::sans(15.0, 1.55, 400, 0.0),
-        docs_body: TypeStyle::sans(16.0, 1.65, 400, 0.0),
+        docs_body: TypeStyle::sans(16.0, 1.6, 400, 0.0),
         serif_body: TypeStyle::serif(16.0, 1.72, 400, 0.0),
         title: TypeStyle::sans(18.0, 1.35, 600, -0.01),
         heading: TypeStyle::sans(24.0, 1.25, 600, -0.015),
@@ -367,10 +367,9 @@ impl Spacing {
         }
     }
 
-    /// Gently scales spacing rhythm with Dynamic Type (`1.0 + (s - 1.0) * 0.25` above `1.0×`).
+    /// Scales every spacing step by a constant multiplier `factor`.
     #[inline]
-    pub const fn scaled(self, scale: f32) -> Self {
-        let factor = gentle_scale_factor(scale);
+    pub const fn mul(self, factor: f32) -> Self {
         Self {
             xs: self.xs * factor,
             sm: self.sm * factor,
@@ -379,6 +378,12 @@ impl Spacing {
             xl: self.xl * factor,
             xxl: self.xxl * factor,
         }
+    }
+
+    /// Gently scales spacing rhythm with Dynamic Type (`1.0 + (s - 1.0) * 0.25` above `1.0×`).
+    #[inline]
+    pub const fn scaled(self, scale: f32) -> Self {
+        self.mul(gentle_scale_factor(scale))
     }
 }
 

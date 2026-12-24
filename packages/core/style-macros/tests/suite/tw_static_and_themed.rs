@@ -64,8 +64,11 @@ fn static_fast_path_emits_non_themed_style_spec() {
     assert_eq!(s.style().border_radius, 9999.0);
     assert_eq!(s.style().corner_curve, CornerCurve::Continuous);
     assert_eq!(s.style().outline_width, 2.0);
-    assert_eq!(s.style().outline_color, ColorRgba::rgb(0xef, 0x44, 0x44));
     assert_eq!(s.style().outline_offset, 2.0);
+    let bb = s.box_borders_value().expect("ring populates BoxBorders");
+    assert_eq!(bb.ring_width, 2.0);
+    assert_eq!(bb.ring_color, nativeview_store::Rgba::from(ColorRgba::rgb(0xef, 0x44, 0x44)));
+    assert_eq!(bb.ring_offset_width, 2.0);
     assert_eq!(s.style().font_size, 15.0);
     assert_eq!(s.font_weight, Some(700));
     assert_eq!(s.font_style, Some(FontStyle::Italic));
@@ -97,21 +100,22 @@ fn static_fast_path_emits_non_themed_style_spec() {
 
 #[test]
 fn corner_shapes_and_per_corner_radii_compose_order_independently() {
-    use nativeview_style::{BoxShape, CornerKind, CornerSpec, DimCoord};
+    use nativeview_style::{BoxShape, CornerKind, CornerShapeKind, CornerSpec, DimCoord};
 
     let a = tw!("rounded-xl corner-scoop").resolve(&ThemeValues::light(), &StyleEnv::default());
     let b = tw!("corner-scoop rounded-xl").resolve(&ThemeValues::light(), &StyleEnv::default());
-    assert_eq!(a.border_shape_value(), b.border_shape_value());
-    assert_eq!(
-        a.border_shape_value(),
-        Some(&BoxShape::Rect { corners: [CornerSpec::scoop(12.0); 4] })
-    );
+    assert_eq!(a, b);
+    assert_eq!(a.style().corner_shape, CornerShapeKind::Scoop);
+    assert_eq!(a.style().border_radius, 12.0);
+    assert!(a.border_shape_value().is_none(), "uniform keyword corner-shape stays scalar");
 
     let c = tw!("rounded-[20px] corner-bevel").resolve(&ThemeValues::light(), &StyleEnv::default());
-    assert_eq!(c.border_shape_value(), Some(&BoxShape::bevel(20.0)));
+    assert_eq!(c.style().corner_shape, CornerShapeKind::Bevel);
+    assert_eq!(c.style().border_radius, 20.0);
 
     let d = tw!("corner-notch rounded-[16px]").resolve(&ThemeValues::light(), &StyleEnv::default());
-    assert_eq!(d.border_shape_value(), Some(&BoxShape::notch(16.0)));
+    assert_eq!(d.style().corner_shape, CornerShapeKind::Notch);
+    assert_eq!(d.style().border_radius, 16.0);
 
     let per = tw!(
         "rounded-tl-[18px] rounded-tr-[8px] rounded-br-none rounded-bl-[24px] \
@@ -302,12 +306,15 @@ fn static_vs_themed_classification_and_edge_utilities_are_sound() {
     // -rotate-45, bg-primary/0, bg-primary/100, truncate, size-8, inset-0, inset-x-4.
     let s_ring = tw!("border-hairline ring-2 ring-offset-2 ring-ring").resolve(&theme, &env);
     assert!((s_ring.style().border_width - (1.0 / 3.0)).abs() < 1e-4);
-    assert_eq!(s_ring.style().outline_width, 2.0);
-    assert_eq!(s_ring.style().outline_offset, 2.0);
-    assert_eq!(s_ring.style().outline_color, theme.color(SemanticColor::Ring));
+    let bb = s_ring.box_borders_value().expect("ring populates BoxBorders");
+    assert_eq!(bb.ring_width, 2.0);
+    assert_eq!(bb.ring_offset_width, 2.0);
+    assert_eq!(bb.ring_color, nativeview_store::Rgba::from(theme.color(SemanticColor::Ring)));
 
     let s_no_outline = tw!("ring-2 outline-none").resolve(&theme, &env);
     assert_eq!(s_no_outline.style().outline_width, 0.0);
+    assert_eq!(s_no_outline.style().outline_style, nativeview_style::BorderStyle::None);
+    assert_eq!(s_no_outline.box_borders_value().expect("ring survives outline-none").ring_width, 2.0);
 
     let s_neg = tw!("-mt-2 -z-10 -rotate-45 truncate size-8 inset-0 inset-x-4").resolve(&theme, &env);
     // -mt-2 with spacing_unit=4 * density_scale=1.5 => -12.0
@@ -397,7 +404,7 @@ fn text_transform_lowers_base_state_cn_and_nodestore() {
 
     // State variant patch (`hover:uppercase`).
     let hover = tw!("hover:uppercase").resolve(&theme, &env);
-    let rules = hover.state_rules_arc().expect("hover rule");
+    let rules = hover.style_rules_arc().expect("hover rule");
     assert_eq!(rules.len(), 1);
     let mut words = Vec::new();
     assert!(rules[0].patch.patch.write_words(&mut words));
@@ -500,52 +507,54 @@ fn animate_presets_lower_compose_via_cn_and_respect_guards() {
 }
 
 #[test]
-fn motion_preference_and_direction_guards_toggle_motion_utilities_at_runtime() {
-    use nativeview_style::{AnimationPreset, TransitionTarget};
+fn motion_preference_and_direction_guards_lower_cleanly() {
+    use nativeview_style::{AnimationPreset, MotionStyleSpec, TransitionTarget};
+    use nativeview_tables::media::MediaQuery;
 
     let theme = ThemeValues::light();
-    let env = |reduced_motion: bool, is_rtl: bool| StyleEnv {
-        reduced_motion,
-        is_rtl,
-        ..StyleEnv::new(PlatformKind::Ios)
+    let env = |is_rtl: bool| StyleEnv { is_rtl, ..StyleEnv::new(PlatformKind::Ios) };
+    let safe_q = MediaQuery::EMPTY.and_reduced_motion(false);
+    let red_q = MediaQuery::reduced_motion();
+    let rule_motion = |spec: &StyleSpec, q: MediaQuery| -> Option<MotionStyleSpec> {
+        spec.resolve(&theme, &env(false))
+            .style_rules()
+            .iter()
+            .find(|r| r.predicate.media == Some(q))
+            .and_then(|r| r.patch.extension::<MotionStyleSpec>().copied())
     };
-    let motion = |spec: &StyleSpec, env: &StyleEnv| spec.resolve(&theme, env).motion_style().copied();
-    let anim = |spec: &StyleSpec, env: &StyleEnv| motion(spec, env).and_then(|m| m.animation);
 
     let spin = tw!("animate-spin motion-reduce:animate-none");
-    assert!(spin.is_theme_dependent() && !spin.is_pure_semantic());
-    assert_eq!(anim(&spin, &env(false, false)), Some(AnimationPreset::Spin));
-    assert_eq!(anim(&spin, &env(true, false)), Some(AnimationPreset::None));
+    assert!(!spin.is_theme_dependent());
+    assert_eq!(spin.resolve(&theme, &env(false)).motion_style().and_then(|m| m.animation), Some(AnimationPreset::Spin));
+    assert_eq!(rule_motion(&spin, red_q).and_then(|m| m.animation), Some(AnimationPreset::None));
 
     let safe = tw!("motion-safe:animate-bounce");
-    assert_eq!(anim(&safe, &env(false, false)), Some(AnimationPreset::Bounce));
-    assert_eq!(anim(&safe, &env(true, false)), None);
+    assert!(!safe.is_theme_dependent());
+    assert_eq!(rule_motion(&safe, safe_q).and_then(|m| m.animation), Some(AnimationPreset::Bounce));
 
     let transition = tw!("transition-colors duration-200 motion-reduce:transition-none");
-    let full = motion(&transition, &env(false, false)).expect("motion spec");
-    assert_eq!(full.target, Some(TransitionTarget::Colors));
-    assert_eq!(full.duration_ms, Some(200));
-    let reduced = motion(&transition, &env(true, false)).expect("reduced motion spec");
-    assert_eq!(reduced.target, Some(TransitionTarget::None));
-    assert_eq!(reduced.duration_ms, Some(200));
+    assert!(!transition.is_theme_dependent());
+    let base = transition.resolve(&theme, &env(false)).motion_style().copied().expect("base");
+    assert_eq!((base.target, base.duration_ms), (Some(TransitionTarget::Colors), Some(200)));
+    assert_eq!(rule_motion(&transition, red_q).and_then(|m| m.target), Some(TransitionTarget::None));
 
     let timing = tw!("transition-opacity motion-safe:duration-500 motion-reduce:duration-0");
-    assert_eq!(motion(&timing, &env(false, false)).and_then(|m| m.duration_ms), Some(500));
-    assert_eq!(motion(&timing, &env(true, false)).and_then(|m| m.duration_ms), Some(0));
+    assert_eq!(rule_motion(&timing, safe_q).and_then(|m| m.duration_ms), Some(500));
+    assert_eq!(rule_motion(&timing, red_q).and_then(|m| m.duration_ms), Some(0));
 
     let rtl = tw!("rtl:animate-spin");
-    assert_eq!(anim(&rtl, &env(false, true)), Some(AnimationPreset::Spin));
-    assert_eq!(anim(&rtl, &env(false, false)), None);
+    assert_eq!(rtl.resolve(&theme, &env(true)).motion_style().and_then(|m| m.animation), Some(AnimationPreset::Spin));
+    assert_eq!(rtl.resolve(&theme, &env(false)).motion_style().and_then(|m| m.animation), None);
 
-    // A later `cn(...)` layer guarded by `motion-reduce:` overrides only under reduced motion.
     let layered = cn((tw!("animate-ping"), tw!("motion-reduce:animate-none")));
-    assert_eq!(anim(&layered, &env(false, false)), Some(AnimationPreset::Ping));
-    assert_eq!(anim(&layered, &env(true, false)), Some(AnimationPreset::None));
+    assert_eq!(layered.resolve(&theme, &env(false)).motion_style().and_then(|m| m.animation), Some(AnimationPreset::Ping));
+    assert_eq!(rule_motion(&layered, red_q).and_then(|m| m.animation), Some(AnimationPreset::None));
 
-    // Env-guarded motion keeps a non-motion `motion-reduce:` utility on its media rule.
     let mixed = tw!("animate-pulse motion-reduce:animate-none motion-reduce:opacity-50");
-    assert_eq!(anim(&mixed, &env(true, false)), Some(AnimationPreset::None));
-    assert_eq!(anim(&mixed, &env(false, false)), Some(AnimationPreset::Pulse));
+    let s = mixed.resolve(&theme, &env(false));
+    let r = s.style_rules().iter().find(|r| r.predicate.media == Some(red_q)).expect("rule");
+    assert_eq!(r.patch.extension::<MotionStyleSpec>().and_then(|m| m.animation), Some(AnimationPreset::None));
+    assert_eq!(r.patch.patch.get_prop(nativeview_tables::tables::Visual::OPACITY), Some(0.5));
 }
 
 #[test]
@@ -581,7 +590,7 @@ fn tw_3d_transform_utilities_lower_to_typed_style_and_state_rules() {
     assert_eq!(tf.translate_z, 16.0);
     assert_eq!(tf.backface_visibility, BackfaceVisibility::Hidden);
 
-    let rules = resolved.state_rules_arc().expect("hover state rule");
+    let rules = resolved.style_rules_arc().expect("hover state rule");
     assert_eq!(rules.len(), 1);
     let mut words = Vec::new();
     assert!(nativeview_store::FlatResource::write_words(&rules[0].patch.patch, &mut words));
@@ -622,30 +631,18 @@ fn tw_scroll_snap_utilities_lower_and_apply_to_scroll_and_layout() {
     };
 
     let sc = store.row::<Scroll>(c_id);
-    assert_eq!(sc.scroll_snap_axis(), ScrollSnapAxis::X);
-    assert_eq!(sc.scroll_snap_strictness(), ScrollSnapStrictness::Mandatory);
-    assert_eq!(sc.scroll_padding_left(), 16);
-    assert_eq!(sc.scroll_padding_right(), 16);
-    assert_eq!(sc.scroll_padding_top(), 8);
-    assert_eq!(sc.scroll_padding_bottom(), 0);
-
+    assert_eq!((sc.scroll_snap_axis(), sc.scroll_snap_strictness()), (ScrollSnapAxis::X, ScrollSnapStrictness::Mandatory));
+    assert_eq!((sc.scroll_padding_left(), sc.scroll_padding_right(), sc.scroll_padding_top(), sc.scroll_padding_bottom()), (16, 16, 8, 0));
     let lay = store.row::<Layout>(i_id);
-    assert_eq!(lay.scroll_snap_align(), ScrollSnapAlign::Center);
-    assert_eq!(lay.scroll_snap_stop(), ScrollSnapStop::Always);
-
+    assert_eq!((lay.scroll_snap_align(), lay.scroll_snap_stop()), (ScrollSnapAlign::Center, ScrollSnapStop::Always));
     let sp = store.row::<Scroll>(p_id);
-    assert_eq!(sp.scroll_snap_axis(), ScrollSnapAxis::Y);
-    assert_eq!(sp.scroll_snap_strictness(), ScrollSnapStrictness::Proximity);
-    assert_eq!(sp.scroll_padding_top(), 12);
-    assert_eq!(sp.scroll_padding_bottom(), 12);
-
-    // Clearing/overwriting child snap resets back to defaults.
+    assert_eq!((sp.scroll_snap_axis(), sp.scroll_snap_strictness()), (ScrollSnapAxis::Y, ScrollSnapStrictness::Proximity));
+    assert_eq!((sp.scroll_padding_top(), sp.scroll_padding_bottom()), (12, 12));
     {
         let mut tx = store.tx();
         none_item.apply_to_tx(&mut tx, i_id);
         tx.commit_into(&mut changes);
     }
     let lay2 = store.row::<Layout>(i_id);
-    assert_eq!(lay2.scroll_snap_align(), ScrollSnapAlign::None);
-    assert_eq!(lay2.scroll_snap_stop(), ScrollSnapStop::Normal);
+    assert_eq!((lay2.scroll_snap_align(), lay2.scroll_snap_stop()), (ScrollSnapAlign::None, ScrollSnapStop::Normal));
 }

@@ -1,6 +1,8 @@
 //! Criterion micro-benchmarks for `nativeview-http` (SSRF IPv4/IPv6 CIDR classification,
 //! URL parsing, redirect resolution, and binary wire encode/decode of `HttpRequest`/`HttpResponse`).
 
+#![allow(clippy::unwrap_used)]
+
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
@@ -12,8 +14,8 @@ mod native {
     use criterion::{Criterion, criterion_group};
     use nativeview_abi::codec::{ByteWriter, NvDecode, NvEncode};
     use nativeview_http::{
-        HttpHeader, HttpMethod, HttpRequest, HttpResponse, MAX_URL_BYTES, SsrfPolicy,
-        is_ip_allowed, parse_url, resolve_redirect,
+        HttpHeader, HttpRequest, HttpResponse, MAX_URL_BYTES, NdjsonParser, ResumeToken, SseParser,
+        SsrfPolicy, is_ip_allowed, parse_http_date_ms, parse_url, resolve_redirect,
     };
 
     fn bench_http_hot_paths(c: &mut Criterion) {
@@ -60,24 +62,20 @@ mod native {
             });
         });
 
-        let req = HttpRequest {
-            method: HttpMethod::Post,
-            url: sample_url.to_owned(),
-            headers: vec![
-                HttpHeader {
-                    name: "Content-Type".into(),
-                    value: "application/cbor".into(),
-                },
-                HttpHeader {
-                    name: "Accept".into(),
-                    value: "application/cbor".into(),
-                },
-            ],
-            body: vec![0xA5; 128],
-            timeout_ms: 15_000,
-            max_response_bytes: 1024 * 1024,
-            follow_redirects: false,
-        };
+        let mut req = HttpRequest::post(sample_url, vec![0xA5; 128]);
+        req.headers = vec![
+            HttpHeader {
+                name: "Content-Type".into(),
+                value: "application/cbor".into(),
+            },
+            HttpHeader {
+                name: "Accept".into(),
+                value: "application/cbor".into(),
+            },
+        ];
+        req.timeout_ms = 15_000;
+        req.max_response_bytes = 1024 * 1024;
+        req.follow_redirects = false;
         let resp = HttpResponse {
             status: 200,
             headers: vec![HttpHeader {
@@ -86,6 +84,8 @@ mod native {
             }],
             body: vec![0x5A; 256],
             final_url: sample_url.to_owned(),
+            protocol: nativeview_http::HttpProtocol::Http11,
+            metrics: None,
         };
 
         c.bench_function("http_wire_codec_roundtrip", |b| {
@@ -93,11 +93,66 @@ mod native {
             b.iter(|| {
                 buf.clear();
                 NvEncode::encode(black_box(&req), &mut buf).expect("encode req");
-                let dec_req = HttpRequest::decode_exact(black_box(buf.as_slice())).expect("decode req");
+                let dec_req =
+                    HttpRequest::decode_exact(black_box(buf.as_slice())).expect("decode req");
                 buf.clear();
                 NvEncode::encode(black_box(&resp), &mut buf).expect("encode resp");
-                let dec_resp = HttpResponse::decode_exact(black_box(buf.as_slice())).expect("decode resp");
+                let dec_resp =
+                    HttpResponse::decode_exact(black_box(buf.as_slice())).expect("decode resp");
                 black_box((dec_req.body.len(), dec_resp.body.len()))
+            });
+        });
+
+        let sse_sample =
+            b"event: token\nid: 1\ndata: hello world\n\nevent: token\nid: 2\ndata: streaming\n\n";
+        c.bench_function("http_sse_parse_2_events", |b| {
+            b.iter(|| {
+                let mut p = SseParser::new();
+                p.push_bytes(black_box(sse_sample));
+                let mut count = 0usize;
+                while p.next_event().is_some() {
+                    count += 1;
+                }
+                black_box(count)
+            });
+        });
+
+        let ndjson_sample = b"{\"id\":1,\"text\":\"hello\"}\n{\"id\":2,\"text\":\"world\"}\n";
+        c.bench_function("http_ndjson_parse_2_lines", |b| {
+            b.iter(|| {
+                let mut p = NdjsonParser::new(4096);
+                p.push_bytes(black_box(ndjson_sample)).unwrap();
+                let mut count = 0usize;
+                while p.next_line().is_some() {
+                    count += 1;
+                }
+                black_box(count)
+            });
+        });
+
+        let token = ResumeToken {
+            url: sample_url.to_owned(),
+            etag: Some("\"etag-v1\"".into()),
+            last_modified: Some("Sun, 06 Nov 1994 08:49:37 GMT".into()),
+            bytes_written: 1_048_576,
+            temp_path: "/tmp/file.nvpart".into(),
+            dest_path: "/tmp/file.bin".into(),
+            total_bytes: Some(8_388_608),
+            service_task: None,
+        };
+        c.bench_function("http_resume_token_cbor_roundtrip", |b| {
+            b.iter(|| {
+                let enc = black_box(&token).encode_cbor().unwrap();
+                let dec = ResumeToken::decode_cbor(black_box(&enc)).unwrap();
+                black_box(dec.bytes_written)
+            });
+        });
+
+        c.bench_function("http_date_parse_imf", |b| {
+            b.iter(|| {
+                black_box(parse_http_date_ms(black_box(
+                    "Sun, 06 Nov 1994 08:49:37 GMT",
+                )))
             });
         });
     }

@@ -212,6 +212,7 @@ impl WebSnapshotPayload {
             rule_hashes: self.rule_hashes.clone(),
             html: self.html.clone(),
             root_hash: self.root_hash,
+            discovered_islands: Vec::new(),
         }
     }
 }

@@ -58,9 +58,9 @@ void runText(Check c) {
   c.eq(p.runText(run(6, 99)), '', 'out-of-range run text is empty, never a throw');
   c.that(p.runVariations(run(0, 1, varOff: 2, varLen: 2)).isEmpty, 'out-of-range axes are empty');
 
-  // `TextRun.decode` reads the 17-word ABI layout: `font_var_{off,len}` in word 13,
-  // `font_feat_{off,len}` in word 15, the baseline shift in word 16.
-  final words = Uint32List(17);
+  // `TextRun.decode` reads the 18-word ABI layout: `font_var_{off,len}` in word 13,
+  // `font_feat_{off,len}` in word 15, the baseline shift in word 16, `font_family` in word 17.
+  final words = Uint32List(textRunWords);
   final f = Float32List.sublistView(words);
   words
     ..[0] = 3
@@ -71,7 +71,8 @@ void runText(Check c) {
     ..[12] = 42
     ..[13] = 5 | (3 << 16)
     ..[14] = 77
-    ..[15] = 8 | (2 << 16);
+    ..[15] = 8 | (2 << 16)
+    ..[17] = 99;
   f[5] = 13.5;
   f[16] = 4.5;
   final d = TextRun.decode(words, f, 0);
@@ -81,4 +82,5 @@ void runText(Check c) {
   c.that(d.fontVariations == 42 && d.fontVarOff == 5 && d.fontVarLen == 3, 'decode font variation words');
   c.that(d.fontFeatures == 77 && d.fontFeatOff == 8 && d.fontFeatLen == 2, 'decode font feature words');
   c.that(d.baselineShift == 4.5, 'decode baseline shift');
+  c.that(d.fontFamily == 99, 'decode font family resource id');
 }

@@ -1,21 +1,20 @@
 //! Portable, versioned design-system preset codes (`nv1:...`) inspired by `shadcn --preset` and
 //! `tweakcn`.
 //!
-//! Encodes a complete [`StylePreset`], [`ThemeMode`], [`UiDensity`], base corner radius, optional
+//! Encodes a complete [`Skin`], [`ThemeMode`], optional high-contrast polarity, [`UiDensity`], base corner radius, optional
 //! OKLCH [`Accent`], and [`PresentationPolicy`] into a compact URL-safe string with lossless
 //! round-tripping for discrete fields (optional OKLCH accents are quantized to `1°` hue /
 //! `0.001` chroma / `0.01` lightness) and one-click Rust / `nativeview.toml` export.
 
 use core::fmt;
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel, Polarity};
 use nativeview_interop::traits::UiDensity;
 use nativeview_style::{radii_from_base, SemanticRadius, ThemeOverride};
 
 use crate::presentation::PresentationPolicy;
-use crate::recipes::StylePreset;
 use crate::theme::scale::Accent;
-use crate::theme::{Theme, ThemeMode};
+use crate::theme::{Skin, Theme, ThemeMode};
 
 /// Presentation preset key stored inside a [`ThemePresetCode`].
 #[repr(u8)]
@@ -132,13 +131,15 @@ impl fmt::Display for PresetCodeError {
 
 impl std::error::Error for PresetCodeError {}
 
-/// Portable design-system configuration serialized as `nv1:<preset>:<mode>:<density>:r<radius>[:a<h>_<c>_<l>][:p<pres>]`.
+/// Portable design-system configuration serialized as `nv1:<skin>:<mode>:<density>:r<radius>[:hc][:a<h>_<c>_<l>][:p<pres>]`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThemePresetCode {
-    /// Base aesthetic preset (`Precision`, `Shadcn`, `Editorial`, `Soft`, `HighContrast`).
-    pub preset: StylePreset,
+    /// Base aesthetic skin (`Precision`, `Shadcn`, `Editorial`, `Soft`).
+    pub skin: Skin,
     /// Light / Dark / System mode.
     pub mode: ThemeMode,
+    /// High-contrast accessibility override (`false` follows OS contrast).
+    pub high_contrast: bool,
     /// Spacing density (`Compact`, `Comfortable`, `Spacious`).
     pub density: UiDensity,
     /// Base corner radius in logical px (0..=32).
@@ -152,8 +153,9 @@ pub struct ThemePresetCode {
 impl Default for ThemePresetCode {
     fn default() -> Self {
         Self {
-            preset: StylePreset::Precision,
+            skin: Skin::Precision,
             mode: ThemeMode::System,
+            high_contrast: false,
             density: UiDensity::Comfortable,
             radius_px: 8,
             accent: None,
@@ -165,18 +167,21 @@ impl Default for ThemePresetCode {
 impl ThemePresetCode {
     /// Encodes this configuration into a compact, URL-safe `nv1:...` string.
     ///
-    /// Discrete fields (`preset`, `mode`, `density`, `radius_px`, `presentation`) round-trip
-    /// losslessly; optional OKLCH [`Accent`] overrides are quantized to `1°` hue (`0..360`),
-    /// `0.001` chroma, and `0.01` lightness.
+    /// Discrete fields (`skin`, `mode`, `high_contrast`, `density`, `radius_px`, `presentation`)
+    /// round-trip losslessly; optional OKLCH [`Accent`] overrides are quantized to `1°` hue
+    /// (`0..360`), `0.001` chroma, and `0.01` lightness.
     #[must_use]
     pub fn encode(&self) -> String {
         let mut out = format!(
             "nv1:{}:{}:{}:r{}",
-            self.preset.id(),
+            self.skin.id(),
             self.mode.as_str(),
             density_token(self.density),
             self.radius_px.min(32),
         );
+        if self.high_contrast {
+            out.push_str(":hc");
+        }
         if let Some(acc) = self.accent {
             let h = if acc.hue.is_finite() {
                 (acc.hue.rem_euclid(360.0).round() as u16) % 360
@@ -207,12 +212,12 @@ impl ThemePresetCode {
         if parts.next() != Some("nv1") {
             return Err(PresetCodeError::UnsupportedVersion);
         }
-        let (Some(preset_s), Some(mode_s), Some(density_s), Some(radius_s)) =
+        let (Some(skin_s), Some(mode_s), Some(density_s), Some(radius_s)) =
             (parts.next(), parts.next(), parts.next(), parts.next())
         else {
             return Err(PresetCodeError::InvalidField("format"));
         };
-        let preset = StylePreset::from_id(preset_s).ok_or(PresetCodeError::InvalidField("preset"))?;
+        let skin = Skin::from_id(skin_s).ok_or(PresetCodeError::InvalidField("skin"))?;
         let mode = ThemeMode::parse(mode_s).ok_or(PresetCodeError::InvalidField("mode"))?;
         let density =
             parse_density_token(density_s).ok_or(PresetCodeError::InvalidField("density"))?;
@@ -221,10 +226,16 @@ impl ThemePresetCode {
             .and_then(|s| parse_ascii_u8(s, 32))
             .ok_or(PresetCodeError::InvalidField("radius"))?;
 
+        let mut high_contrast = false;
         let mut accent = None;
         let mut presentation = None;
         for part in parts {
-            if let Some(rest) = part.strip_prefix('a') {
+            if part == "hc" {
+                if high_contrast {
+                    return Err(PresetCodeError::InvalidField("contrast"));
+                }
+                high_contrast = true;
+            } else if let Some(rest) = part.strip_prefix('a') {
                 if accent.is_some() {
                     return Err(PresetCodeError::InvalidField("accent"));
                 }
@@ -255,8 +266,9 @@ impl ThemePresetCode {
         }
 
         Ok(Self {
-            preset,
+            skin,
             mode,
+            high_contrast,
             density,
             radius_px,
             accent,
@@ -267,14 +279,25 @@ impl ThemePresetCode {
     /// Resolves this preset code into a [`Theme`] for `dark` polarity.
     #[must_use]
     pub fn to_theme(&self, dark: bool) -> Theme {
-        let mut theme = self.preset.theme(dark).with_density(self.density);
+        let scheme = if dark {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
+        };
+        let contrast = if self.high_contrast {
+            ContrastLevel::High
+        } else {
+            ContrastLevel::Standard
+        };
+        let polarity = Polarity::new(scheme, contrast);
+        let mut theme = self.skin.theme(polarity).with_density(self.density);
         if let Some(acc) = self.accent {
             theme = theme.with_accent(acc);
         }
         theme
     }
 
-    /// Builds a [`ThemeOverride`] applying this code's radius scale on top of the active preset.
+    /// Builds a [`ThemeOverride`] applying this code's radius scale on top of the active skin.
     #[must_use]
     pub fn to_theme_override(&self) -> ThemeOverride {
         let radii = radii_from_base(f32::from(self.radius_px));
@@ -295,9 +318,12 @@ impl ThemePresetCode {
     #[must_use]
     pub fn to_rust_snippet(&self) -> String {
         let mut out = format!(
-            "UiProvider(\n    preset: StylePreset::{:?},\n    mode: ThemeMode::{:?},\n",
-            self.preset, self.mode,
+            "UiProvider(\n    skin: Skin::{:?},\n    mode: ThemeMode::{:?},\n",
+            self.skin, self.mode,
         );
+        if self.high_contrast {
+            out.push_str("    contrast: ContrastLevel::High,\n");
+        }
         if let Some(acc) = self.accent {
             let clean = Accent::new(acc.hue, acc.chroma, acc.solid_l);
             out.push_str(&format!(
@@ -335,8 +361,9 @@ mod tests {
     #[test]
     fn preset_code_roundtrips_with_accent_and_presentation() {
         let code = ThemePresetCode {
-            preset: StylePreset::Shadcn,
+            skin: Skin::Shadcn,
             mode: ThemeMode::Dark,
+            high_contrast: false,
             density: UiDensity::Compact,
             radius_px: 12,
             accent: Some(Accent::new(250.0, 0.18, 0.55)),
@@ -346,15 +373,16 @@ mod tests {
         assert_eq!(encoded, "nv1:shadcn:dark:compact:r12:a250_180_53:padaptive");
         let decoded = ThemePresetCode::decode(&encoded).expect("decode succeeds");
         assert_eq!(decoded.encode(), encoded);
-        assert_eq!(decoded.preset, StylePreset::Shadcn);
+        assert_eq!(decoded.skin, Skin::Shadcn);
         assert_eq!(decoded.mode, ThemeMode::Dark);
+        assert!(!decoded.high_contrast);
         assert_eq!(decoded.density, UiDensity::Compact);
         assert_eq!(decoded.radius_px, 12);
         assert_eq!(decoded.presentation, PresentationPresetKey::Adaptive);
         assert!(decoded.accent.is_some());
         assert!(decoded.to_theme(true).is_dark());
         let rust = decoded.to_rust_snippet();
-        assert!(rust.contains("preset: StylePreset::Shadcn,"));
+        assert!(rust.contains("skin: Skin::Shadcn,"));
         assert!(rust.contains("mode: ThemeMode::Dark,"));
         assert!(rust.contains("accent: Accent::new(250.0, 0.180, 0.53),"));
         assert!(rust.contains("density: UiDensity::Compact,"));
@@ -364,13 +392,26 @@ mod tests {
             decoded.to_toml_snippet(),
             format!("[ui]\ndir = \"src/ui\"\npreset = \"{encoded}\"\n")
         );
+
+        let hc = ThemePresetCode {
+            skin: Skin::Editorial,
+            high_contrast: true,
+            ..code
+        };
+        let hc_enc = hc.encode();
+        assert!(hc_enc.contains(":hc:"));
+        let hc_dec = ThemePresetCode::decode(&hc_enc).expect("hc decode");
+        assert!(hc_dec.high_contrast);
+        assert!(hc_dec.to_theme(true).is_high_contrast());
+        assert!(hc_dec.to_rust_snippet().contains("contrast: ContrastLevel::High,"));
     }
 
     #[test]
     fn to_rust_snippet_omits_accent_when_none_and_keeps_density_and_radius() {
         let code = ThemePresetCode {
-            preset: StylePreset::Editorial,
+            skin: Skin::Editorial,
             mode: ThemeMode::Light,
+            high_contrast: false,
             density: UiDensity::Spacious,
             radius_px: 4,
             accent: None,
@@ -378,7 +419,7 @@ mod tests {
         };
         let rust = code.to_rust_snippet();
         assert!(!rust.contains("accent:"));
-        assert!(rust.contains("preset: StylePreset::Editorial,"));
+        assert!(rust.contains("skin: Skin::Editorial,"));
         assert!(rust.contains("mode: ThemeMode::Light,"));
         assert!(rust.contains("density: UiDensity::Spacious,"));
         assert!(rust.contains("theme_override: ThemeOverride::new().base_radius(4.0),"));
@@ -449,7 +490,7 @@ mod tests {
             use crate::prelude::*;
             let _: fn() -> ThemeOverride = ThemeOverride::new;
             let _d: UiDensity = UiDensity::Compact;
-            let _p: StylePreset = StylePreset::Shadcn;
+            let _s: Skin = Skin::Shadcn;
             let _m: ThemeMode = ThemeMode::Dark;
             let _a: Accent = Accent::COBALT;
             let _pol: PresentationPolicy = PresentationPolicy::ADAPTIVE;
@@ -471,7 +512,7 @@ mod tests {
         );
         assert_eq!(
             ThemePresetCode::decode("nv1:unknown:dark:compact:r8"),
-            Err(PresetCodeError::InvalidField("preset"))
+            Err(PresetCodeError::InvalidField("skin"))
         );
         assert_eq!(
             ThemePresetCode::decode("nv1:shadcn:dark:compact:r99"),

@@ -3,8 +3,9 @@ import DesktopMenuHybridAbi
 import Foundation
 import NativeViewDesktopMenuApple
 import NativeViewHost
+import NativeViewHostAbi
 import NativeViewStandardSwift
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import XCTest
 
 #if os(macOS)

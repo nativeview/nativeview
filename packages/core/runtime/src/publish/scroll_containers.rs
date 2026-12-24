@@ -12,7 +12,7 @@ use nativeview_abi::{NodeId, NvScrollContainer, NV_BOX_KIND_BOX};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene};
 use nativeview_store::{ChangeSet, NodeSlotTable, NodeStore, NvTable, RowPatchView};
 use nativeview_tables::interaction::conditional_patches;
-use nativeview_tables::tables::{Interaction, Layout, Overflow, Overlay, Responsive, Scroll, Visual};
+use nativeview_tables::tables::{Layout, Overflow, Overlay, Responsive, Scroll, Visual};
 
 use super::shadow::EpochStamp;
 
@@ -21,7 +21,6 @@ const VISUAL_OVERFLOW_MASK: u32 =
 const VISUAL_SCROLL_MASK: u32 = VISUAL_OVERFLOW_MASK | (1u32 << Visual::BORDER_WIDTH.word());
 const LAYOUT_SCROLL_MASK: u32 =
     (1u32 << Layout::DISPLAY.word()) | (1u32 << Layout::DIRECTION.word());
-const INTERACTION_STATE_RULES_MASK: u32 = 1u32 << Interaction::STATE_RULES.word();
 
 /// The published layout epochs ([`crate::delta::SceneDelta`]) a scroll-container refresh keys on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,7 +43,6 @@ struct ScrollRefreshKey {
     layout_scroll_epoch: u64,
     overlay_epoch: u64,
     responsive_table_epoch: u64,
-    interaction_rules_epoch: u64,
     ephemeral_resource_epoch: u64,
     responsive_epoch: u64,
     interaction_epoch: u64,
@@ -62,8 +60,6 @@ impl ScrollRefreshKey {
             layout_scroll_epoch: store.table_words_epoch(Layout::slot(), LAYOUT_SCROLL_MASK),
             overlay_epoch: store.table_epoch(Overlay::slot()),
             responsive_table_epoch: store.table_epoch(Responsive::slot()),
-            interaction_rules_epoch: store
-                .table_words_epoch(Interaction::slot(), INTERACTION_STATE_RULES_MASK),
             ephemeral_resource_epoch: store.ephemeral_resource_epoch(),
             responsive_epoch: scene.responsive_epoch(),
             interaction_epoch: scene.interaction_scroll_epoch(),
@@ -187,18 +183,6 @@ impl ScrollContainerIndex {
                 && let Some(tc) = cs.table(Responsive::slot())
             {
                 for &id in tc.nodes.iter().chain(&tc.detached) {
-                    self.sync_candidate(store, id);
-                }
-            }
-            if prev.interaction_rules_epoch != key.interaction_rules_epoch
-                && let Some(tc) = cs.table(Interaction::slot())
-            {
-                for (&id, &mask) in tc.nodes.iter().zip(&tc.masks) {
-                    if (mask & INTERACTION_STATE_RULES_MASK) != 0 {
-                        self.sync_candidate(store, id);
-                    }
-                }
-                for &id in &tc.detached {
                     self.sync_candidate(store, id);
                 }
             }

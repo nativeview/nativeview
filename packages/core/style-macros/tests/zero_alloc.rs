@@ -125,20 +125,61 @@ fn generic_static_tw<T>() -> StyleSpec {
     tw!("flex gap-[8px] p-[16px] bg-white rounded-[8px] hover:bg-slate-100")
 }
 
+fn generic_const_tw<T>() -> StyleSpec {
+    tw!("flex items-center bg-card text-card-foreground border border-border")
+}
+
+#[test]
+fn const_packed_tw_performs_zero_allocations_even_on_first_call() {
+    let (simple, simple_first_stats) =
+        measure_allocs(|| black_box(tw!("flex items-center opacity-90 shadow-none")));
+    let StyleSpec::ConstPacked(simple_ptr) = simple else {
+        panic!("expected StyleSpec::ConstPacked for pure-scalar tw!, got {simple:?}");
+    };
+    assert!(!simple_ptr.has_semantic_colors());
+    assert_eq!(
+        simple_first_stats.allocs, 0,
+        "first-ever ConstPacked scalar tw! must allocate 0 times (no OnceLock/Arc), got {}",
+        simple_first_stats.allocs
+    );
+
+    let (sem, sem_first_stats) = measure_allocs(|| {
+        black_box(tw!("flex-col bg-card text-card-foreground border border-border"))
+    });
+    let StyleSpec::ConstPacked(sem_ptr) = sem else {
+        panic!("expected StyleSpec::ConstPacked for pure-semantic tw!, got {sem:?}");
+    };
+    assert!(sem_ptr.has_semantic_colors());
+    assert!(sem.is_pure_semantic());
+    assert_eq!(
+        sem_first_stats.allocs, 0,
+        "first-ever ConstPacked semantic tw! must allocate 0 times, got {}",
+        sem_first_stats.allocs
+    );
+
+    let g_u32 = generic_const_tw::<u32>();
+    let g_str = generic_const_tw::<&str>();
+    assert!(matches!(g_u32, StyleSpec::ConstPacked(_)));
+    assert!(matches!(g_str, StyleSpec::ConstPacked(_)));
+}
+
 #[test]
 fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
     let eval_static = || tw!("flex gap-[8px] p-[16px] bg-white rounded-[8px] hover:bg-slate-100");
     let eval_simple_static = || tw!("flex items-center");
     let eval_tw_prompt = || tw!("flex gap-2 p-4 bg-white rounded-lg hover:bg-slate-100");
 
-    // 1. Warm up OnceLock once and verify StyleSpec::Static with stable &'static pointer.
+    // 1. Warm up OnceLock once for rule-bearing static tw! (`StyleSpec::Packed`) and verify
+    //    pure-scalar tw! lowers to AOT `StyleSpec::ConstPacked` with stable &'static pointer.
     let first_static = eval_static();
-    let StyleSpec::Static(first_ptr) = first_static else {
-        panic!("expected StyleSpec::Static for pure-static tw!, got {first_static:?}");
+    let StyleSpec::Packed(first_arc) = first_static else {
+        panic!("expected StyleSpec::Packed for rule-bearing static tw!, got {first_static:?}");
     };
     let first_simple = eval_simple_static();
-    let StyleSpec::Static(first_simple_ptr) = first_simple else {
-        panic!("expected StyleSpec::Static for tw!(\"flex items-center\"), got {first_simple:?}");
+    let StyleSpec::ConstPacked(first_simple_ptr) = first_simple else {
+        panic!(
+            "expected StyleSpec::ConstPacked for tw!(\"flex items-center\"), got {first_simple:?}"
+        );
     };
     let _ = eval_tw_prompt();
 
@@ -146,10 +187,10 @@ fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
     let (_, static_stats) = measure_allocs(|| {
         for _ in 0..1_000 {
             let spec = black_box(eval_static());
-            let StyleSpec::Static(ptr) = spec else {
-                panic!("expected StyleSpec::Static");
+            let StyleSpec::Packed(arc) = spec else {
+                panic!("expected StyleSpec::Packed");
             };
-            assert!(std::ptr::eq(first_ptr, ptr));
+            assert!(std::sync::Arc::ptr_eq(&first_arc, &arc));
         }
     });
     assert_eq!(
@@ -161,8 +202,8 @@ fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
     let (_, simple_static_stats) = measure_allocs(|| {
         for _ in 0..1_000 {
             let spec = black_box(eval_simple_static());
-            let StyleSpec::Static(ptr) = spec else {
-                panic!("expected StyleSpec::Static for tw!(\"flex items-center\")");
+            let StyleSpec::ConstPacked(ptr) = spec else {
+                panic!("expected StyleSpec::ConstPacked for tw!(\"flex items-center\")");
             };
             assert!(std::ptr::eq(first_simple_ptr, ptr));
         }
@@ -185,24 +226,25 @@ fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
         prompt_stats.allocs
     );
 
-    // 3. Static tw! inside a generic function must compile and return StyleSpec::Static.
+    // 3. Static tw! inside a generic function must compile and return StyleSpec::Packed.
     let g_u32 = generic_static_tw::<u32>();
     let g_str = generic_static_tw::<&str>();
-    assert!(matches!(g_u32, StyleSpec::Static(_)));
-    assert!(matches!(g_str, StyleSpec::Static(_)));
+    assert!(matches!(g_u32, StyleSpec::Packed(_)));
+    assert!(matches!(g_str, StyleSpec::Packed(_)));
 
-    // 4. Static recipe! emits StyleSpec::Static and performs 0 allocs across 1,000 calls after warmup.
+    // 4. Static recipe! emits Packed (rule-bearing root) and ConstPacked (pure-scalar label)
+    //    and performs 0 allocs across 1,000 calls after warmup.
     let props = StaticChipProps { compact: true };
     let overrides = StaticChipSlots::default();
     let warm = StaticChip.resolve_specs(&props, &overrides);
-    assert!(matches!(warm.root, StyleSpec::Static(_)));
-    assert!(matches!(warm.label, StyleSpec::Static(_)));
+    assert!(matches!(warm.root, StyleSpec::Packed(_)));
+    assert!(matches!(warm.label, StyleSpec::ConstPacked(_)));
 
     let (_, recipe_stats) = measure_allocs(|| {
         for _ in 0..1_000 {
             let specs = black_box(StaticChip.resolve_specs(&props, &overrides));
-            assert!(matches!(specs.root, StyleSpec::Static(_)));
-            assert!(matches!(specs.label, StyleSpec::Static(_)));
+            assert!(matches!(specs.root, StyleSpec::Packed(_)));
+            assert!(matches!(specs.label, StyleSpec::ConstPacked(_)));
         }
     });
     assert_eq!(

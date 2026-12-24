@@ -7,7 +7,8 @@ use nativeview_engine::Viewport;
 use nativeview_layout::LaidOutScene;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{ContainerType, FlexDirection, Layout, Responsive, Visual};
 
 fn vp(width: f32, height: f32) -> Viewport {
@@ -26,41 +27,38 @@ fn named_container_skips_inner_containers_and_matches_by_name() {
 
         let unnamed = container(tx, ContainerType::InlineSize, Length::points(200.0));
 
-        let make_leaf = |tx: &mut Transaction<'_>, rules: Vec<ContainerRule>| {
+        let make_leaf = |tx: &mut Transaction<'_>, rules: Vec<StyleRule>| {
             let n = tx.create();
             tx.edit::<Layout>(n).width(Length::points(10.0)).height(Length::points(10.0));
-            tx.edit::<Responsive>(n).container_rules(Some(&ContainerRules::new(rules)));
+            tx.edit::<Responsive>(n).style_rules(Some(&StyleRules::new(rules)));
             n
         };
 
         let leaf_shell = make_leaf(
             tx,
-            vec![ContainerRule::named(
-                "shell",
-                ContainerQuery::min_width(500),
+            vec![StyleRule::new(
+                RulePredicate::named_container("shell", ContainerQuery::min_width(500)),
                 RowPatch::new().width(Dimension::Points(111.0)),
             )],
         );
         let leaf_card = make_leaf(
             tx,
-            vec![ContainerRule::named(
-                "card",
-                ContainerQuery::width_range(250, 350),
+            vec![StyleRule::new(
+                RulePredicate::named_container("card", ContainerQuery::width_range(250, 350)),
                 RowPatch::new().width(Dimension::Points(222.0)),
             )],
         );
         let leaf_nearest = make_leaf(
             tx,
-            vec![ContainerRule::new(
-                ContainerQuery::max_width(250),
+            vec![StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(250)),
                 RowPatch::new().width(Dimension::Points(333.0)),
             )],
         );
         let leaf_missing = make_leaf(
             tx,
-            vec![ContainerRule::named(
-                "nonexistent",
-                ContainerQuery::min_width(1),
+            vec![StyleRule::new(
+                RulePredicate::named_container("nonexistent", ContainerQuery::min_width(1)),
                 RowPatch::new().width(Dimension::Points(444.0)),
             )],
         );
@@ -106,17 +104,15 @@ fn named_height_query_skips_same_name_inline_size_to_enclosing_size_container() 
 
         let leaf = tx.create();
         tx.edit::<Layout>(leaf).width(Length::points(20.0)).height(Length::points(20.0));
-        tx.edit::<Responsive>(leaf).container_rules(Some(&ContainerRules::new(vec![
+        tx.edit::<Responsive>(leaf).style_rules(Some(&StyleRules::new(vec![
             // Width-only matches inner `panel` (250px -> matches max_width(300)).
-            ContainerRule::named(
-                "panel",
-                ContainerQuery::max_width(300),
+            StyleRule::new(
+                RulePredicate::named_container("panel", ContainerQuery::max_width(300)),
                 RowPatch::new().width(Dimension::Points(80.0)),
             ),
             // Height query skips inline-size `panel`, resolves outer `size` `panel` (500x400).
-            ContainerRule::named(
-                "panel",
-                ContainerQuery::min_height(350),
+            StyleRule::new(
+                RulePredicate::named_container("panel", ContainerQuery::min_height(350)),
                 RowPatch::new().height(Dimension::Points(90.0)),
             ),
         ])));
@@ -155,10 +151,9 @@ fn named_container_visual_overrides_resolve_through_style_cascade() {
         .height(Length::points(100.0));
     tx.edit::<Layout>(leaf).width(Length::points(50.0)).height(Length::points(50.0));
     tx.edit::<Visual>(leaf).opacity(1.0);
-    tx.edit::<Responsive>(leaf).container_rules(Some(&ContainerRules::new(vec![
-        ContainerRule::named(
-            "shell",
-            ContainerQuery::min_width(500),
+    tx.edit::<Responsive>(leaf).style_rules(Some(&StyleRules::new(vec![
+        StyleRule::new(
+            RulePredicate::named_container("shell", ContainerQuery::min_width(500)),
             RowPatch::new().opacity(0.25),
         ),
     ])));
@@ -270,8 +265,7 @@ fn container_units_outside_container_update_on_viewport_resize_through_fixed_wra
 
 #[test]
 fn mutating_existing_responsive_node_to_add_cq_unit_rebuilds_subtree_flag() {
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::ResponsiveRules;
+    use nativeview_tables::media::MediaQuery;
 
     let mut h = Harness::default();
     let leaf = h.commit(|tx| {
@@ -285,8 +279,8 @@ fn mutating_existing_responsive_node_to_add_cq_unit_rebuilds_subtree_flag() {
             .height(Length::points(50.0));
         // Node already has a `Responsive` row before gaining `cqw`.
         tx.edit::<Responsive>(leaf)
-            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
-                MediaQuery::min_width(1200),
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::media(MediaQuery::min_width(1200)),
                 RowPatch::new().opacity(0.5),
             )])));
         tx.set_children(wrapper, &[leaf]);
@@ -316,10 +310,9 @@ fn named_inline_size_container_content_height_change_does_not_bump_responsive_ep
         tx.edit::<Layout>(child)
             .width(Length::points(100.0))
             .height(Length::points(50.0));
-        tx.edit::<Responsive>(child).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::named(
-                "shell",
-                ContainerQuery::min_width(500),
+        tx.edit::<Responsive>(child).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::named_container("shell", ContainerQuery::min_width(500)),
                 RowPatch::new().opacity(0.8),
             ),
         ])));

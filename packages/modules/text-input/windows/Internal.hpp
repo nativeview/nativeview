@@ -48,9 +48,11 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
     HBRUSH background = nullptr;
     COLORREF text_color = 0;
     COLORREF background_color = 0;
+    COLORREF placeholder_color = RGB(128, 128, 128);
     FontKey font_key;
     std::wstring resolved_family;
     std::string placeholder;
+    std::optional<uint32_t> placeholder_color_rgba;
     uint32_t limit_sent = 0u;
     bool read_only_sent = false;
     bool enabled_sent = true;

@@ -6,9 +6,9 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_data_grid, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, CellCoord,
-    DataGrid, DataGridColumn, DataGridState, TableSortDirection,
+    DataGrid, DataGridColumn, DataGridState, RowContent, ScrollEdge, TableSortDirection,
 };
-use nativeview_view::{component, use_node_rect, use_node_ref, view, AnyView, View};
+use nativeview_view::{component, use_node_rect, use_node_ref, view, AnyView, Match, View};
 
 use crate::sections::{caption_muted_style, ui_bold_style};
 
@@ -82,7 +82,125 @@ pub(super) fn DataGridDemo() -> impl View {
             let _ = grid.set_viewport(f64::from(r.width), f64::from(body_h));
         }
     });
+    let content = LocalSignal::new(RowContent::default());
+    let edge = LocalSignal::new(ScrollEdge::default());
     let last_action = LocalSignal::new(String::from("Click cells, Shift+Click range, sort headers, or drag resize handles"));
+
+    // The options are fixed for the life of a grid, so a change mounts a new one.
+    let ledger = Match::new(
+        move || (content.get(), edge.get()),
+        move |&(row_content, scroll_edge)| AnyView::new(view! {
+            DataGrid(
+                grid: grid,
+                row_content: row_content,
+                scroll_edge: scroll_edge,
+                render_placeholder: |_| AnyView::new(view! { Text("…", style: caption_muted_style) }),
+                test_id: "ks-datagrid",
+                header_height: 36u32,
+                accessibility_label: "10,000 by 50 financial ledger data grid",
+                nv_style: move || {
+                    let theme = use_theme();
+                    Some(
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .height_pct(100.0)
+                            .radius(theme.radius.md)
+                            .border(1.0, theme.border.default),
+                    )
+                },
+                on_action: move |act| {
+                    last_action.set(format!("Last action: {act:?}"));
+                },
+                render_cell: move |(row, col): (usize, usize)| {
+                if row == 0 {
+                    let label = match col {
+                        0 => "SUMMARY".to_owned(),
+                        1 => "10,000 accounts · pinned aggregate row".to_owned(),
+                        2 => "Global".to_owned(),
+                        3 => "$148.2M".to_owned(),
+                        4 => "+12.4%".to_owned(),
+                        _ => format!("Σ M{col}"),
+                    };
+                    return AnyView::new(view! {
+                        Node(style: TypedStyle::row().width_pct(100.0).align(FlexAlign::Center)) {
+                            Text(label, style: ui_bold_style)
+                        }
+                    });
+                }
+                if col == 1 {
+                    return AnyView::new(view! {
+                        Node(style: TypedStyle::col().width_pct(100.0).gap(2.0)) {
+                            Text(
+                                move || {
+                                    let _ = grid.sort_rev_signal().get();
+                                    let rec = display_record_id(row, grid.sort().map(|s| s.direction));
+                                    if row.is_multiple_of(3) {
+                                        format!("Enterprise renewal #{rec}")
+                                    } else {
+                                        format!("Standard ledger entry #{rec}")
+                                    }
+                                },
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(12.0)
+                                        .font_weight(if row.is_multiple_of(3) { 600 } else { 400 })
+                                        .color(theme.text.primary)
+                                },
+                            )
+                            if row.is_multiple_of(3) {
+                                Text(
+                                    "Auto-measured multi-line row — expands seamlessly across frozen and scrolled bands.",
+                                    style: move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(11.0)
+                                            .color(theme.text.secondary)
+                                    },
+                                )
+                            }
+                        }
+                    });
+                }
+                AnyView::new(view! {
+                    Node(style: TypedStyle::row().width_pct(100.0).align(FlexAlign::Center)) {
+                        Text(
+                            move || {
+                                let _ = grid.sort_rev_signal().get();
+                                let rec = display_record_id(row, grid.sort().map(|s| s.direction));
+                                match col {
+                                    0 => format!("ACC-{rec:05}"),
+                                    2 => REGIONS[rec % REGIONS.len()].to_owned(),
+                                    3 => format!("${},{:03}", 10 + (rec % 890), (rec * 37) % 1000),
+                                    4 => {
+                                        let pct = (rec as i32 % 25) - 6;
+                                        if pct >= 0 {
+                                            format!("+{pct}.{}%", rec % 10)
+                                        } else {
+                                            format!("{pct}.{}%", rec % 10)
+                                        }
+                                    }
+                                    _ => format!("R{rec}·C{col}"),
+                                }
+                            },
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(12.0)
+                                    .font_weight(if col == 0 { 600 } else { 400 })
+                                    .color(if col == 0 {
+                                        theme.text.primary
+                                    } else {
+                                        theme.text.secondary
+                                    })
+                            },
+                        )
+                    }
+                })
+            },
+            )
+        }),
+    );
 
     view! {
         Node(test_id: "ks-vl-panel-datagrid", style: TypedStyle::col().width_pct(100.0).gap(8.0)) {
@@ -137,6 +255,29 @@ pub(super) fn DataGridDemo() -> impl View {
                 ) {
                     Text("Widen Notes +40px")
                 }
+                Button(
+                    test_id: "ks-dg-row-content",
+                    size: ButtonSize::Sm,
+                    variant: ButtonVariant::Outline,
+                    on_press: move |()| content.set(match content.get() {
+                        RowContent::Exact => RowContent::Stale,
+                        RowContent::Stale => RowContent::Placeholder,
+                        RowContent::Placeholder => RowContent::Exact,
+                    }),
+                ) {
+                    Text(move || format!("Rows: {:?}", content.get()))
+                }
+                Button(
+                    test_id: "ks-dg-scroll-edge",
+                    size: ButtonSize::Sm,
+                    variant: ButtonVariant::Outline,
+                    on_press: move |()| edge.set(match edge.get() {
+                        ScrollEdge::Free => ScrollEdge::Hold,
+                        ScrollEdge::Hold => ScrollEdge::Free,
+                    }),
+                ) {
+                    Text(move || format!("Edge: {:?}", edge.get()))
+                }
                 Badge(
                     test_id: "ks-dg-status",
                     label: move || {
@@ -182,112 +323,7 @@ pub(super) fn DataGridDemo() -> impl View {
                 node_ref: host_ref,
                 style: TypedStyle::new().width_pct(100.0).min_width_px(0.0).height_px(304.0),
             ) {
-                DataGrid(
-                    grid: grid,
-                    test_id: "ks-datagrid",
-                    header_height: 36u32,
-                    accessibility_label: "10,000 by 50 financial ledger data grid",
-                    nv_style: move || {
-                        let theme = use_theme();
-                        Some(
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .height_pct(100.0)
-                                .radius(theme.radius.md)
-                                .border(1.0, theme.border.default),
-                        )
-                    },
-                    on_action: move |act| {
-                        last_action.set(format!("Last action: {act:?}"));
-                    },
-                    render_cell: move |(row, col): (usize, usize)| {
-                    if row == 0 {
-                        let label = match col {
-                            0 => "SUMMARY".to_owned(),
-                            1 => "10,000 accounts · pinned aggregate row".to_owned(),
-                            2 => "Global".to_owned(),
-                            3 => "$148.2M".to_owned(),
-                            4 => "+12.4%".to_owned(),
-                            _ => format!("Σ M{col}"),
-                        };
-                        return AnyView::new(view! {
-                            Node(style: TypedStyle::row().width_pct(100.0).align(FlexAlign::Center)) {
-                                Text(label, style: ui_bold_style)
-                            }
-                        });
-                    }
-                    if col == 1 {
-                        return AnyView::new(view! {
-                            Node(style: TypedStyle::col().width_pct(100.0).gap(2.0)) {
-                                Text(
-                                    move || {
-                                        let _ = grid.sort_rev_signal().get();
-                                        let rec = display_record_id(row, grid.sort().map(|s| s.direction));
-                                        if row.is_multiple_of(3) {
-                                            format!("Enterprise renewal #{rec}")
-                                        } else {
-                                            format!("Standard ledger entry #{rec}")
-                                        }
-                                    },
-                                    style: move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new()
-                                            .font_size(12.0)
-                                            .font_weight(if row.is_multiple_of(3) { 600 } else { 400 })
-                                            .color(theme.text.primary)
-                                    },
-                                )
-                                if row.is_multiple_of(3) {
-                                    Text(
-                                        "Auto-measured multi-line row — expands seamlessly across frozen and scrolled bands.",
-                                        style: move || {
-                                            let theme = use_theme();
-                                            TypedStyle::new()
-                                                .font_size(11.0)
-                                                .color(theme.text.secondary)
-                                        },
-                                    )
-                                }
-                            }
-                        });
-                    }
-                    AnyView::new(view! {
-                        Node(style: TypedStyle::row().width_pct(100.0).align(FlexAlign::Center)) {
-                            Text(
-                                move || {
-                                    let _ = grid.sort_rev_signal().get();
-                                    let rec = display_record_id(row, grid.sort().map(|s| s.direction));
-                                    match col {
-                                        0 => format!("ACC-{rec:05}"),
-                                        2 => REGIONS[rec % REGIONS.len()].to_owned(),
-                                        3 => format!("${},{:03}", 10 + (rec % 890), (rec * 37) % 1000),
-                                        4 => {
-                                            let pct = (rec as i32 % 25) - 6;
-                                            if pct >= 0 {
-                                                format!("+{pct}.{}%", rec % 10)
-                                            } else {
-                                                format!("{pct}.{}%", rec % 10)
-                                            }
-                                        }
-                                        _ => format!("R{rec}·C{col}"),
-                                    }
-                                },
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(12.0)
-                                        .font_weight(if col == 0 { 600 } else { 400 })
-                                        .color(if col == 0 {
-                                            theme.text.primary
-                                        } else {
-                                            theme.text.secondary
-                                        })
-                                },
-                            )
-                        }
-                    })
-                },
-                )
+                {ledger}
             }
         }
     }

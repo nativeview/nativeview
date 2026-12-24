@@ -37,7 +37,7 @@ class NvCanvasComposeComponent : NvComposePaintComponent {
     ): NvComponentSnapshot {
         val row = scene.rowOf(table, nodeIndex)
         if (row < 0) return NvCanvasSnapshot(drawList = null, resourceId = 0)
-        val resId = table.u32(row, NvCanvasTables.Canvas.DRAW_LIST)
+        val resId = NvCanvasTables.Canvas.Row.decode(table, row).drawList
         val prevCanvas = prev as? NvCanvasSnapshot
         val drawList = if (prevCanvas?.drawList != null && prevCanvas.resourceId == resId && reusable(resId)) {
             prevCanvas.drawList

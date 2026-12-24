@@ -50,6 +50,7 @@ pub(super) struct ResolvedRunTheme {
     pub(super) theme: Theme,
     pub(super) font_size: u32,
     pub(super) base_weight: u16,
+    pub(super) strong_weight: u16,
     pub(super) color_override: Option<ColorRgba>,
     pub(super) inline_code_slot: Option<TypedStyle>,
     pub(super) link_slot: Option<TypedStyle>,
@@ -60,12 +61,12 @@ impl ResolvedRunTheme {
         let theme = &self.theme;
         let fs = self.font_size;
         let size = if code {
-            fs.saturating_sub(1).max(11)
+            (fs as f32 * 0.9).max(11.0)
         } else {
-            fs
+            fs as f32
         };
         let weight = if st.strong {
-            700
+            self.strong_weight
         } else if st.link {
             self.base_weight.max(500)
         } else {
@@ -79,7 +80,7 @@ impl ResolvedRunTheme {
             self.color_override.unwrap_or(theme.text.primary)
         };
         let mut style = TypedStyle::new()
-            .font_size(size as f32)
+            .font_size(size)
             .font_weight(weight)
             .color(color);
         if st.italic {

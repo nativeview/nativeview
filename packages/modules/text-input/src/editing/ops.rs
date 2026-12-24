@@ -12,12 +12,8 @@ use nativeview_store::NodeStore;
 
 use crate::{TextInputEvent, TextInputEventBufExt, TextSelection};
 
-use super::geometry::{
-    compute_text_input_inner_rect_for_measurer, compute_text_input_scroll_x,
-    cursor_byte_index_at_local_x, cursor_byte_index_at_multiline_point, is_multiline_node,
-    is_secure_node, is_text_input_node, raw_text_input_value, resolved_typography,
-    single_line_text_style,
-};
+use super::field::FieldText;
+use super::geometry::{is_text_input_node, raw_text_input_value};
 use super::TextInputEditState;
 
 /// The part of `inserted` that fits `max_length` grapheme clusters (`None`: all of it) once it
@@ -157,31 +153,66 @@ pub fn sanitize_pasted_multiline(raw: &str) -> String {
     out
 }
 
+/// Where a key moves the caret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaretStep {
+    /// One character to the left on screen.
+    Left,
+    /// One character to the right on screen.
+    Right,
+    /// To the edge of the word on the left.
+    WordLeft,
+    /// To the edge of the word on the right.
+    WordRight,
+    /// Start of the line on screen.
+    LineStart,
+    /// End of the line on screen.
+    LineEnd,
+    /// One line up on screen, or to the start from the first line.
+    Up,
+    /// One line down on screen, or to the end from the last line.
+    Down,
+    /// Start of the value.
+    TextStart,
+    /// End of the value.
+    TextEnd,
+}
+
+/// What a key deletes when nothing is selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteStep {
+    /// The character before the caret.
+    Backward,
+    /// The character after the caret.
+    Forward,
+    /// Back to the start of the word.
+    WordBackward,
+    /// Up to the end of the word.
+    WordForward,
+    /// Back to the start of the line on screen.
+    LineBackward,
+}
+
+impl DeleteStep {
+    pub(crate) fn backward(self) -> bool {
+        matches!(self, Self::Backward | Self::WordBackward | Self::LineBackward)
+    }
+}
+
 /// High-level editing action classified from a W3C key event inside a focused `TextInput`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FocusedKeyAction {
     /// Insert printable UTF-8 text at the caret (replacing any active selection).
     Insert(String),
-    /// Delete backward (selection or preceding grapheme cluster).
-    Backspace,
-    /// Delete forward (selection or following grapheme cluster).
-    Delete,
-    /// Move caret one visual/grapheme step left.
-    MoveLeft,
-    /// Move caret one visual/grapheme step right.
-    MoveRight,
-    /// Move caret to the start of the line/value.
-    MoveHome,
-    /// Move caret to the end of the line/value.
-    MoveEnd,
-    /// Extend selection one step left.
-    SelectLeft,
-    /// Extend selection one step right.
-    SelectRight,
-    /// Extend selection to the start of the line/value.
-    SelectHome,
-    /// Extend selection to the end of the line/value.
-    SelectEnd,
+    /// Delete the selection, or what the step covers.
+    Delete(DeleteStep),
+    /// Move the caret.
+    Move {
+        /// Where to.
+        step: CaretStep,
+        /// Keep the other end of the selection where it is (Shift).
+        extend: bool,
+    },
     /// Select the entire text value.
     SelectAll,
     /// Copy the active selection to the clipboard.
@@ -210,35 +241,37 @@ pub fn classify_edit_key(input: EditKeyInput<'_>, multiline: bool) -> FocusedKey
     let alt = input.flags.contains(EventFlags::MOD_ALT);
     let primary = meta || ctrl;
 
+    let go = |step| FocusedKeyAction::Move { step, extend: shift };
+    // Command moves by lines (macOS), Option and Ctrl by words.
+    let by_word = ctrl || alt;
+
     match input.key {
-        "Backspace" => FocusedKeyAction::Backspace,
-        "Delete" => FocusedKeyAction::Delete,
-        "ArrowLeft" => match (meta, shift) {
-            (true, true) => FocusedKeyAction::SelectHome,
-            (true, false) => FocusedKeyAction::MoveHome,
-            (false, true) => FocusedKeyAction::SelectLeft,
-            (false, false) => FocusedKeyAction::MoveLeft,
-        },
-        "ArrowRight" => match (meta, shift) {
-            (true, true) => FocusedKeyAction::SelectEnd,
-            (true, false) => FocusedKeyAction::MoveEnd,
-            (false, true) => FocusedKeyAction::SelectRight,
-            (false, false) => FocusedKeyAction::MoveRight,
-        },
-        "Home" => {
-            if shift {
-                FocusedKeyAction::SelectHome
-            } else {
-                FocusedKeyAction::MoveHome
-            }
-        }
-        "End" => {
-            if shift {
-                FocusedKeyAction::SelectEnd
-            } else {
-                FocusedKeyAction::MoveEnd
-            }
-        }
+        "Backspace" => FocusedKeyAction::Delete(if meta {
+            DeleteStep::LineBackward
+        } else if by_word {
+            DeleteStep::WordBackward
+        } else {
+            DeleteStep::Backward
+        }),
+        "Delete" => FocusedKeyAction::Delete(if by_word {
+            DeleteStep::WordForward
+        } else {
+            DeleteStep::Forward
+        }),
+        "ArrowLeft" if meta => go(CaretStep::LineStart),
+        "ArrowRight" if meta => go(CaretStep::LineEnd),
+        "ArrowLeft" if by_word => go(CaretStep::WordLeft),
+        "ArrowRight" if by_word => go(CaretStep::WordRight),
+        "ArrowLeft" => go(CaretStep::Left),
+        "ArrowRight" => go(CaretStep::Right),
+        "ArrowUp" if multiline && meta => go(CaretStep::TextStart),
+        "ArrowDown" if multiline && meta => go(CaretStep::TextEnd),
+        "ArrowUp" if multiline && !by_word => go(CaretStep::Up),
+        "ArrowDown" if multiline && !by_word => go(CaretStep::Down),
+        "Home" if primary => go(CaretStep::TextStart),
+        "End" if primary => go(CaretStep::TextEnd),
+        "Home" => go(CaretStep::LineStart),
+        "End" => go(CaretStep::LineEnd),
         "Enter" if primary || alt => FocusedKeyAction::ForwardKeydown,
         "Enter" if multiline => FocusedKeyAction::Insert("\n".to_string()),
         "Enter" => FocusedKeyAction::Submit,
@@ -299,18 +332,6 @@ pub fn classify_edit_key(input: EditKeyInput<'_>, multiline: bool) -> FocusedKey
             }
         }
     }
-}
-
-pub(crate) fn move_caret_visual(
-    measurer: &dyn TextMeasurer,
-    text: &str,
-    caret: usize,
-    delta: i32,
-    font_size: f32,
-    font_weight: u16,
-) -> usize {
-    let style = single_line_text_style(font_size, font_weight);
-    measurer.move_caret_visual(text, &style, caret, delta)
 }
 
 pub(crate) fn effective_value_str<'a>(
@@ -397,68 +418,8 @@ pub(crate) fn cursor_index_at_point_inner(
     logical_x: f32,
     logical_y: f32,
 ) -> Option<usize> {
-    let committed = effective_value_str(state, store, node)?;
-    let (font_size, font_weight) = resolved_typography(store, node);
-    let text_rect =
-        compute_text_input_inner_rect_for_measurer(measurer, store, node, visual_rect, font_size);
-    let is_secure = is_secure_node(store, node);
-    if is_multiline_node(store, node) && !is_secure {
-        let caret = if state.focus.focused_node == Some(node) {
-            state.focus.caret_byte_index
-        } else {
-            0
-        };
-        return Some(cursor_byte_index_at_multiline_point(
-            measurer,
-            committed,
-            caret,
-            font_size,
-            font_weight,
-            text_rect.width,
-            text_rect.height,
-            logical_x - text_rect.x,
-            logical_y - text_rect.y,
-        ));
-    }
-    let scroll_x = if state.focus.focused_node == Some(node) {
-        compute_text_input_scroll_x(
-            measurer,
-            committed,
-            state.focus.caret_byte_index,
-            font_size,
-            font_weight,
-            is_secure,
-            text_rect.width,
-        )
-    } else {
-        0.0
-    };
-    let local_x = logical_x - text_rect.x + scroll_x;
-    Some(cursor_byte_index_at_local_x(
-        measurer,
-        committed,
-        font_size,
-        font_weight,
-        is_secure,
-        local_x,
-    ))
-}
-
-pub(crate) fn cursor_index_at_x_inner(
-    state: &TextInputEditState,
-    store: &NodeStore,
-    measurer: &dyn TextMeasurer,
-    node: NodeId,
-    visual_rect: LayoutRect,
-    logical_x: f32,
-) -> Option<usize> {
-    cursor_index_at_point_inner(
-        state,
-        store,
-        measurer,
-        node,
-        visual_rect,
-        logical_x,
-        visual_rect.y + visual_rect.height * 0.5,
-    )
+    let value = effective_value_str(state, store, node)?;
+    let focus = (state.focus.focused_node == Some(node)).then_some(&state.focus);
+    let field = FieldText::new(store, measurer, node, visual_rect, value, focus);
+    Some(field.hit(logical_x, logical_y))
 }

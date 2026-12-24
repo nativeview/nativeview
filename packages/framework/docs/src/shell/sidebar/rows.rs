@@ -15,8 +15,8 @@ use crate::render::focusable_mod;
 use crate::shell::icons;
 use crate::state::{navigate_to, use_docs_state, DocsState};
 use crate::tokens::{
-    above_indicator, active_fill, count_badge, eyebrow, icon, quiet_row, sliding_fill, text,
-    row_radius, SIDEBAR_ACTIVE_LAYOUT_ID,
+    above_indicator, count_badge, eyebrow, icon, quiet_row, row_radius, sliding_fill, text,
+    SIDEBAR_ACTIVE_LAYOUT_ID,
 };
 
 /// Convert a normalized route into a deterministic `test_id` slug (e.g. `"/guides/intro"` ->
@@ -69,21 +69,43 @@ fn chevron(collapsed: impl Fn() -> bool + 'static) -> impl View {
 fn row_label(title: String, active: impl Fn() -> bool + 'static, heading: bool) -> impl View {
     Text(title).style(move || {
         let theme = use_theme();
-        let on = active() || heading;
-        let color = if on { theme.text.primary } else { theme.text.secondary };
-        let weight = if on { 500 } else { 400 };
-        above_indicator(text(theme.typography.ui.size, weight, color))
+        let is_active = active();
+        let (size, weight, color) = if heading {
+            (
+                13.0 * theme.text_scale,
+                600,
+                if is_active {
+                    theme.text.link
+                } else {
+                    theme.text.secondary
+                },
+            )
+        } else {
+            (
+                14.0 * theme.text_scale,
+                if is_active { 500 } else { 400 },
+                if is_active {
+                    theme.text.link
+                } else {
+                    theme.text.secondary
+                },
+            )
+        };
+        above_indicator(text(size, weight, color))
+            .line_height_ratio(1.35)
             .flex_grow(1.0)
             .min_width_px(0.0)
     })
 }
 
 fn row_badge(badge: Option<String>) -> Option<impl View> {
-    badge.map(|b| {
-        Node::new()
-            .style(above_indicator(TypedStyle::new()).flex_shrink(0.0))
-            .child(count_badge(b))
-    })
+    badge
+        .filter(|b| nativeview_mdx::is_allowed_badge(b))
+        .map(|b| {
+            Node::new()
+                .style(above_indicator(TypedStyle::new()).flex_shrink(0.0))
+                .child(count_badge(b))
+        })
 }
 
 fn active_highlight(is_active: LocalSignal<bool>) -> impl View {
@@ -91,7 +113,9 @@ fn active_highlight(is_active: LocalSignal<bool>) -> impl View {
         move || is_active.get(),
         || {
             sliding_fill(SIDEBAR_ACTIVE_LAYOUT_ID, |theme| {
-                TypedStyle::new().bg(active_fill(theme)).radius(row_radius(theme))
+                TypedStyle::new()
+                    .bg(theme.status.accent.subtle)
+                    .radius(row_radius(theme))
             })
         },
     )
@@ -123,8 +147,9 @@ fn page_link(
             let theme = use_theme();
             let row = quiet_row(&theme)
                 .min_width_px(0.0)
+                .min_height_px(theme.scaled_control_px(32.0))
                 .justify_content(FlexJustify::SpaceBetween)
-                .padding_xy(10.0, 6.0)
+                .padding_xy(10.0, 5.0)
                 .gap(8.0);
             if folder { row.flex_grow(1.0) } else { row.width_pct(100.0) }
         })
@@ -163,15 +188,17 @@ pub(crate) fn SidebarNodeView(node: NavNode, depth: usize) -> impl View {
                     Some(
                         quiet_row(&theme)
                             .width_pct(100.0)
+                            .min_height_px(theme.scaled_control_px(32.0))
                             .justify_content(FlexJustify::SpaceBetween)
-                            .padding_xy(10.0, 6.0)
+                            .padding_xy(10.0, 5.0)
                             .gap(8.0),
                     )
                 })
                 .children((
                     Text(format!("{title} ↗")).style(move || {
                         let theme = use_theme();
-                        text(theme.typography.ui.size, 400, theme.text.secondary)
+                        text(14.0 * theme.text_scale, 400, theme.text.secondary)
+                            .line_height_ratio(1.35)
                     }),
                     row_badge(badge),
                 )),
@@ -240,10 +267,13 @@ fn folder_view(
             folder_toggle(state, &slug, &title)
                 .style(move || {
                     let theme = use_theme();
+                    let pad_y = if depth == 0 { 4.0 } else { 5.0 };
+                    let min_h = if depth == 0 { 28.0 } else { 32.0 };
                     quiet_row(&theme)
                         .width_pct(100.0)
+                        .min_height_px(theme.scaled_control_px(min_h))
                         .justify_content(FlexJustify::SpaceBetween)
-                        .padding_xy(10.0, 6.0)
+                        .padding_xy(10.0, pad_y)
                         .gap(8.0)
                 })
                 .child(row_label(title, || false, depth == 0))
@@ -276,7 +306,13 @@ fn folder_view(
 
     Node::new()
         .test_id(format!("docs-sidebar-folder-{slug}"))
-        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(1.0))
+        .style(move || {
+            let mut st = TypedStyle::new().width_pct(100.0).flex_col().gap(1.0);
+            if depth == 0 {
+                st = st.margin_top(12.0);
+            }
+            st
+        })
         .child(header)
         .child(body)
 }
@@ -309,7 +345,6 @@ pub(crate) fn SidebarGroupView(group: SidebarGroup, first: bool) -> impl View {
 
     let key = group.key;
     let items = group.items;
-    let count = items.len();
     let (k_exp, k_chev, k_press, k_vis) = (key.clone(), key.clone(), key.clone(), key.clone());
     AnyView::new(
         Node::new()
@@ -321,18 +356,22 @@ pub(crate) fn SidebarGroupView(group: SidebarGroup, first: bool) -> impl View {
                     .aria(
                         AriaProps::new()
                             .role(AriaRole::Button)
-                            .label(format!("{title} ({count})"))
+                            .label(title.clone())
                             .expanded(move || expanded(state.is_category_collapsed(&k_exp))),
                     )
                     .with(focusable_mod())
                     .style(move || {
                         let theme = use_theme();
-                        quiet_row(&theme).width_pct(100.0).padding_xy(10.0, 6.0).gap(8.0)
+                        quiet_row(&theme)
+                            .width_pct(100.0)
+                            .min_height_px(theme.scaled_control_px(28.0))
+                            .padding_xy(10.0, 4.0)
+                            .gap(8.0)
                     })
                     .on_press(move |_| state.toggle_category(&k_press))
                     .child(Text(title).style(move || {
                         let theme = use_theme();
-                        text(theme.typography.caption.size, 600, theme.text.tertiary)
+                        text(13.0 * theme.text_scale, 600, theme.text.secondary)
                             .flex_grow(1.0)
                             .min_width_px(0.0)
                     }))

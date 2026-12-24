@@ -9,10 +9,12 @@ use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use bytes::Bytes;
 use nativeview_crdt::{CrdtRecord, PeerId, VersionVector, MAX_WIRE_BYTES};
 use nativeview_sync::{
-    record_op_id, AllowAllPolicy, OutboundPacket, PresenceFrameView, PresenceOp, Room, RoomConfig,
-    RoomId, RoomPolicy, SessionId, SyncBody, SyncDoc, SyncError, SyncFrame,
+    AllowAllPolicy, OutboundChannel, OutboundPacket, PresenceFrameView, PresenceOp, Room,
+    RoomConfig, RoomId, RoomPolicy, SessionId, SyncBody, SyncDoc, SyncError, SyncFrame,
+    SyncRejectReason,
 };
 use nativeview_wire_core::{
     encode_wire_frame_into_vec, NvWireChannel, NvWireHeader, NvWireKind, NV_WIRE_FLAG_DATAGRAM,
@@ -268,7 +270,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
 
             let mut vv = VersionVector::new();
             for rec in &records {
-                vv.observe(record_op_id(rec));
+                vv.observe(rec.op_ids().last());
             }
             let delta =
                 nativeview_crdt::NvCrdtDelta::new(host_peer, vv.clone(), records.clone());
@@ -306,7 +308,25 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         now_ms: u64,
         outbound: &mut Vec<(SessionId, OutboundPacket)>,
     ) -> Result<RoomId, SyncServerError> {
-        let frame = SyncFrame::decode(payload, MAX_WIRE_BYTES)?;
+        // Whoever cannot join has to hear it, or it waits for an answer for good.
+        let refuse = |reason, outbound: &mut Vec<_>| {
+            outbound.extend(SyncFrame::refuse_join(payload, reason).map(|refusal| {
+                let packet = OutboundPacket {
+                    channel: OutboundChannel::ReliableSync,
+                    payload: Bytes::from(refusal),
+                };
+                (session_id, packet)
+            }));
+        };
+        let frame = match SyncFrame::decode(payload, MAX_WIRE_BYTES) {
+            Ok(frame) => frame,
+            Err(error) => {
+                if let SyncError::UnsupportedVersion(_) = error {
+                    refuse(SyncRejectReason::UnsupportedVersion, outbound);
+                }
+                return Err(error.into());
+            }
+        };
         let room_id = frame.room_id;
         let join_peer_id = match &frame.body {
             SyncBody::JoinRoom { peer_id, .. } => Some(*peer_id),
@@ -319,6 +339,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         let (broker_deltas, broker_leave, broker_rejoin_old, broker_old_evict) = {
             let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
             if !guard.rooms.contains_key(&room_id) {
+                refuse(SyncRejectReason::RoomNotFound, outbound);
                 return Err(SyncServerError::RoomNotFound(room_id));
             }
 

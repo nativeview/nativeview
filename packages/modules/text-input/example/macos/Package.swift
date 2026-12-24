@@ -10,7 +10,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../.."),
-        .package(path: "../../../../backends/swiftui"),
+        .package(path: "../../../../backends/watchos"),
         .package(path: "../../../../core/host-swift"),
         .package(path: "../../../../tools/test-support/swift"),
     ],
@@ -18,9 +18,9 @@ let package = Package(
         .target(
             name: "ShowcaseKit",
             dependencies: [
-                .product(name: "NativeViewTextInputSwiftUI", package: "text-input"),
+                .product(name: "NativeViewTextInputWatchOS", package: "text-input"),
                 .product(name: "NativeViewTextInputApple", package: "text-input"),
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
@@ -36,13 +36,13 @@ let package = Package(
             name: "ShowcaseKitTests",
             dependencies: [
                 "ShowcaseKit",
-                .product(name: "NativeViewTextInputSwiftUI", package: "text-input"),
+                .product(name: "NativeViewTextInputWatchOS", package: "text-input"),
                 .product(name: "NativeViewTextInputApple", package: "text-input"),
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
             ],
             path: "Tests/ShowcaseKitTests"
         ),

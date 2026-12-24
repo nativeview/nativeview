@@ -101,7 +101,8 @@ impl<T> RgaBatch<'_, T> {
 pub struct RgaList<T> {
     nodes: BTreeMap<OpId, RgaNode<T>>,
     tombstones: BTreeSet<OpId>,
-    /// Earliest known `remove_op` per tombstoned node for minimal causal deltas.
+    /// `remove_op` that tombstoned the node here. A later delete of the same node changes nothing
+    /// and is not passed on, so deltas must keep naming the one that was.
     tombstone_ops: BTreeMap<OpId, OpId>,
     /// Eagerly maintained complete pre-order linearization (including tombstones).
     all_order: Vec<OpId>,
@@ -386,7 +387,7 @@ impl<T> RgaList<T> {
             self.tombstone_ops
                 .entry(target_id)
                 .and_modify(|existing| {
-                    if existing.seq == 0 || remove_op < *existing {
+                    if existing.seq == 0 {
                         *existing = remove_op;
                     }
                 })

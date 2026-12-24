@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NV_MODULES "svg;canvas;gpu-canvas;image;glass;lottie;particles;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;gpu-canvas;image;glass;lottie;particles;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth;camera;video;webview)")
+set(NV_MODULES "svg;canvas;gpu-canvas;image;glass;lottie;particles;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;context-menu;notifications;share;splash;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;gpu-canvas;image;glass;lottie;particles;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;context-menu;notifications;share;splash;web-auth;camera;video;webview)")
 
 option(NV_ENABLE_COMPANION "Build macOS shell in Native View Companion mode" OFF)
 set(NV_STATIC_APP_LIB "" CACHE FILEPATH "Optional static app archive linked directly into nv_macos_shell")
@@ -118,12 +118,16 @@ foreach(_entry
   scroll_prepare:input/scroll_prepare
   external_drag:input/external_drag
   text_fit:rendering/text_fit
+  text_selection:rendering/text_selection
+  text_selection_edge:rendering/text_selection_edge
+  text_selection_matrix:rendering/text_selection_matrix
   shortcuts:input/shortcuts
   press_focus:input/press_focus
   native_popover:input/native_popover
   markdown_editor:platform/markdown_editor
   motion_card:platform/motion_card
   rolling_balance:platform/rolling_balance
+  context_menu_scrub:platform/context_menu_scrub
   glass:rendering/glass
   lottie:rendering/lottie
   particles:rendering/particles
@@ -151,10 +155,15 @@ target_link_libraries(nv_macos_press_focus_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_markdown_editor_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple)
 target_link_libraries(nv_macos_motion_card_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple "-framework QuartzCore")
 target_link_libraries(nv_macos_rolling_balance_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple "-framework QuartzCore")
+target_link_libraries(nv_macos_context_menu_scrub_test PRIVATE
+  nv::context_menu_apple nv::text_input_apple nv::svg_apple nv::image_apple)
 target_link_libraries(nv_macos_glass_test PRIVATE nv::glass_apple)
 target_link_libraries(nv_macos_lottie_test PRIVATE nv::lottie_apple)
 target_link_libraries(nv_macos_particles_test PRIVATE nv::particles_apple)
 target_link_libraries(nv_macos_text_fit_test PRIVATE nv::text_input_apple)
+target_link_libraries(nv_macos_text_selection_test PRIVATE nv::host_test_support)
+target_link_libraries(nv_macos_text_selection_edge_test PRIVATE nv::host_test_support)
+target_link_libraries(nv_macos_text_selection_matrix_test PRIVATE nv::host_test_support)
 target_link_libraries(nv_macos_paint_components_test PRIVATE
   nv::gauge_apple nv::date_text_apple nv::charts_apple)
 
@@ -362,6 +371,13 @@ target_compile_options(nv_apple_color_picker_plugin_test PRIVATE -fobjc-arc -Wal
 target_link_libraries(nv_apple_color_picker_plugin_test PRIVATE nv::color_picker_apple nv_test_macos_shell)
 add_test(NAME apple_color_picker_plugin_test COMMAND nv_apple_color_picker_plugin_test)
 
+add_executable(nv_apple_context_menu_plugin_test
+  "${NV_MODULES_DIR}/context-menu/apple/Tests/plugin.mm"
+)
+target_compile_options(nv_apple_context_menu_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nv_apple_context_menu_plugin_test PRIVATE nv::context_menu_apple nv_test_macos_shell)
+add_test(NAME apple_context_menu_plugin_test COMMAND nv_apple_context_menu_plugin_test)
+
 add_executable(nv_apple_gpu_canvas_plugin_test
   "${NV_MODULES_DIR}/gpu-canvas/apple/Tests/plugin.mm")
 target_compile_options(nv_apple_gpu_canvas_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -408,6 +424,7 @@ nv_host_sanitize(
   nv_stepper_apple
   nv_segmented_control_apple
   nv_color_picker_apple
+  nv_context_menu_apple
   nv_date_text_apple
   nv_charts_apple
   nv_glass_apple
@@ -447,6 +464,7 @@ nv_host_sanitize(
   nv_apple_stepper_plugin_test
   nv_apple_segmented_control_plugin_test
   nv_apple_color_picker_plugin_test
+  nv_apple_context_menu_plugin_test
   nv_native_component_apple
   nv_apple_native_component_test
   nv_gpu_canvas_host

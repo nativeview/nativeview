@@ -20,7 +20,7 @@ fn media_query_repr_c_8_byte_abi_layout_and_raw_validation() {
     assert_eq!(offset_of!(MediaQuery, flags), 4);
     assert_eq!(offset_of!(MediaQuery, color_scheme), 5);
     assert_eq!(offset_of!(MediaQuery, pointer), 6);
-    assert_eq!(offset_of!(MediaQuery, _pad), 7);
+    assert_eq!(offset_of!(MediaQuery, extra_flags), 7);
 
     let q = MediaQuery::width_range(600, 1023)
         .and_color_scheme(ColorScheme::Dark)
@@ -168,8 +168,8 @@ fn promoted_style_patch_ext_helpers_round_trip_through_nodestore() {
         .grid_row_start(GridLine::Line(1))
         .grid_row_end(GridLine::Line(4))
         .visibility(Visibility::Hidden)
-        .ring(2.0, ColorRgba::rgb(14, 165, 233))
-        .ring_offset(3.0)
+        .outline(2.0, ColorRgba::rgb(14, 165, 233))
+        .outline_offset(3.0)
         .italic()
         .line_height_px(22.0)
         .white_space(WhiteSpace::NoWrap)

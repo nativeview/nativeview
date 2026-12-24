@@ -383,6 +383,8 @@ void test_gradient_updates() {
   style.border_radius = 999;
   style.border_width = 2;
   style.border_rgba = rgba(255, 255, 255);
+  style.resolved_borders =
+      nv::host::resolve_box_borders(style.border_width, style.border_rgba, NV_BORDER_STYLE_SOLID, nullptr, false);
   auto apply = [&] { nv::apple::apply_common_layer_style(layer, style, layer.bounds.size); };
   apply();  // style can precede placement
   CHECK(layer.sublayers.count == 1 && [layer.sublayers.firstObject isKindOfClass:CAGradientLayer.class]);

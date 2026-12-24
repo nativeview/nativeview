@@ -1,0 +1,12 @@
+--- a/library/core/src/mem/mod.rs
++++ b/library/core/src/mem/mod.rs
+@@ -1140,7 +1140,8 @@
+ ///     u32::from_ne_bytes(*bytes.first_chunk().unwrap()),
+ /// );
+ /// ```
+-#[inline]
++// rustc_codegen_js: keep `transmute_copy` out-of-line so the backend intercepts same-size calls via `codegen_transmute`.
++#[inline(never)]
+ #[must_use]
+ #[track_caller]
+ #[stable(feature = "rust1", since = "1.0.0")]

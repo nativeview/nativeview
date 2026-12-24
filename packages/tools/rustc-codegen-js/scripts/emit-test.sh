@@ -24,6 +24,12 @@
 #     rebaseline every fixture at once.
 #   * the `// <def path>` header comments are dropped with them, so the golden
 #     reads as plain JavaScript.
+#   * the hash that ends an item name (`$h` and 16 hex digits) becomes its number
+#     in order of first appearance: `$h1`, `$h2`. The hash covers the crate's
+#     identity, which includes the compiler version, so with it every toolchain
+#     bump would rebaseline every fixture. Two names stay two names. The crate
+#     disambiguator in rustc's own `_RNvCs…_7___rustc…` symbols goes for the same
+#     reason.
 #
 # The file that RUNS is the unfiltered one: the filter is a display rule, never
 # a compilation one. `js-emit-skip` is spelled here rather than in the backend
@@ -121,7 +127,7 @@ else
 fi
 
 # filter <file> <skip prefixes>: prints the emitted JS with the skipped items
-# and every top level `//` comment removed.
+# and every top level `//` comment removed, and the name hashes numbered.
 #
 # An item starts at column 0 — a header comment, a `function`, a `let` — and
 # runs until the next one. Everything a printed body contains is indented, so
@@ -153,7 +159,23 @@ filter() {
 	' "$1" |
 		# Collapse the blank lines the dropped items left behind, and drop any
 		# leading ones, so the golden starts at the first declaration.
-		awk 'NF == 0 { blank = 1; next } { if (blank && seen) print ""; blank = 0; seen = 1; print }'
+		awk 'NF == 0 { blank = 1; next } { if (blank && seen) print ""; blank = 0; seen = 1; print }' |
+		# Number the name hashes. The 16 digits are spelled out because the awk of
+		# macOS and mawk do not both read `{16}`.
+		awk '
+			BEGIN { hash = "[$]h"; for (i = 0; i < 16; i++) hash = hash "[0-9a-f]" }
+			{
+				gsub(/_RNvCs[0-9A-Za-z]+_7___rustc/, "_RNvCs_7___rustc")
+				line = ""
+				rest = $0
+				while (match(rest, hash)) {
+					name = substr(rest, RSTART + 2, 16)
+					if (!(name in number)) number[name] = ++count
+					line = line substr(rest, 1, RSTART + 1) number[name]
+					rest = substr(rest, RSTART + RLENGTH)
+				}
+				print line rest
+			}'
 }
 
 results=""

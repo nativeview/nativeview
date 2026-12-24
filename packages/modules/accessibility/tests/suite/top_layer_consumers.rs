@@ -14,9 +14,10 @@ use nativeview_layout::{
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
 use nativeview_engine::semantics_query::SemanticTree;
 use nativeview_engine::semantics::{SemanticStyleOracle, topmost_open_modal};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Accessibility, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, StateRules,
+    Accessibility, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive,
     TextContent, core_realization_order,
 };
 
@@ -99,8 +100,8 @@ fn fixture(aria_hidden_wrap: bool) -> Fixture {
         hide.set(Layout::DISPLAY, Display::None);
         tx.set_resource(
             wrap,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(
                 InteractionState::HOVER,
                 hide,
             )])),

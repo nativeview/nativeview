@@ -17,10 +17,13 @@
 //! -Cllvm-args=js-scoped-lets      flag               declare a local where it is assigned
 //! -Cllvm-args=js-minify=off       on|locals|off      rename and print for size (minify/)
 //! -Cllvm-args=js-hoist-consts=off on|off             share repeated constants (cgu.rs)
+//! -Cllvm-args=js-strip-locations=off on|off          replace panic Location literals with a shared dummy constant
 //! -Cllvm-args=js-modules=script   esm|script         ES module or plain script (link/)
 //! -Cllvm-args=js-shim-module=...  a module specifier where `__rt` is imported from
 //! -Cllvm-args=js-chunk=NAME:ENTRY repeatable         split the program per entry point (link/)
 //! -Cllvm-args=js-chunk-shared=... a chunk name       where two chunks' common items go
+//! -Cllvm-args=js-split-prefix=... symbol prefix      dynamic lazy chunks rooted at `<prefix><id>` (link/)
+//! -Cllvm-args=js-byteset-report=off on|off           print ByteSet and ByteSeed stats to stderr
 //! ```
 //!
 //! The value shown above is the default. `js-switch` and `js-dom-module` are parsed, validated and
@@ -112,10 +115,14 @@ pub(crate) struct Opts {
     /// grep for a def path and is how the two halves of the win were measured apart. Meaningless
     /// unless [`Opts::minify`] is on.
     pub(crate) minify_items: bool,
-    /// Whether repeated constants — `#[track_caller]` locations, long string literals — are
-    /// emitted once as a module level `const` instead of being written out at every use. See
-    /// [`crate::cgu::CguCx::hoist`].
+    /// Whether repeated constants — `#[track_caller]` locations, long string literals, large
+    /// immutable constant tables/blobs — are emitted once as a module level `const` instead of
+    /// being written out at every use. See [`crate::cgu::CguCx::hoist`].
     pub(crate) hoist_consts: bool,
+    /// Whether `#[track_caller]` / panic `Location` literals are stripped to a single shared empty
+    /// constant (`filename: "", line: 0, col: 0`), saving bundle bytes and enabling ICF across
+    /// functions that differ only by panic source coordinates.
+    pub(crate) strip_locations: bool,
     /// Whether the program is an ES module or a plain script. See [`Modules`].
     pub(crate) modules: Modules,
     /// The module the runtime shim's `__rt` namespace is imported from, in ES module output.
@@ -127,12 +134,20 @@ pub(crate) struct Opts {
     pub(crate) chunks: Vec<(String, String)>,
     /// The name of the chunk holding what two or more chunks both reach.
     pub(crate) shared_chunk: String,
+    /// Dynamic lazy-chunk symbol prefix (e.g. `"__nv_split_"`). Every reachable item whose
+    /// fixed/emitted name begins with `<prefix><chunk_id>` becomes a lazy ES module
+    /// `chunk_<chunk_id>.js` invoked through `__rt.__nv_split_table`.
+    pub(crate) split_prefix: Option<String>,
     /// Whether the link step writes a `.d.ts` beside each output file. See [`crate::dts`].
     ///
     /// NOT emit affecting: it is synthesized at the link step from what the object files already
     /// carry, and nothing about the JavaScript changes, so it does not have to agree with the
     /// flags the sysroot was built with.
     pub(crate) dts: bool,
+    /// Whether the link step prints a `ByteSet` / `ByteSeed` diagnostic report to stderr.
+    ///
+    /// NOT emit affecting.
+    pub(crate) byteset_report: bool,
 }
 
 impl Default for Opts {
@@ -155,11 +170,14 @@ impl Default for Opts {
             // it wins raw minified bytes. The mechanism stays for a future per-item reuse-count
             // gate; `--remap-path-prefix` (the actual win) is unconditional in the scripts.
             hoist_consts: false,
+            strip_locations: false,
             modules: Modules::Script,
             shim_module: "./shim.js".to_owned(),
             chunks: Vec::new(),
             dts: false,
+            byteset_report: false,
             shared_chunk: "shared".to_owned(),
+            split_prefix: None,
         }
     }
 }
@@ -178,6 +196,7 @@ pub(crate) fn get() -> &'static Opts {
 
 fn parse(sess: &EarlySession) -> Opts {
     let mut opts = Opts::default();
+    let mut hoist_consts_explicit: Option<bool> = None;
     let dcx = sess.dcx();
 
     for arg in &sess.opts.cg.llvm_args {
@@ -248,8 +267,16 @@ fn parse(sess: &EarlySession) -> Opts {
                 Some(on) => opts.dts = on,
                 None => bad_value(sess, key, value, "on`, `off"),
             },
+            "js-byteset-report" => match on_off_flag(value) {
+                Some(on) => opts.byteset_report = on,
+                None => bad_value(sess, key, value, "on`, `off"),
+            },
             "js-hoist-consts" => match on_off(value) {
-                Some(on) => opts.hoist_consts = on,
+                Some(on) => hoist_consts_explicit = Some(on),
+                None => bad_value(sess, key, value, "on`, `off"),
+            },
+            "js-strip-locations" => match on_off_flag(value) {
+                Some(on) => opts.strip_locations = on,
                 None => bad_value(sess, key, value, "on`, `off"),
             },
             "js-modules" => match value {
@@ -270,6 +297,17 @@ fn parse(sess: &EarlySession) -> Opts {
             "js-chunk-shared" => match value {
                 Some(name) if is_chunk_name(name) => opts.shared_chunk = name.to_owned(),
                 other => bad_value(sess, key, other, "a chunk name"),
+            },
+            "js-split-prefix" => match value {
+                Some(prefix)
+                    if !prefix.is_empty()
+                        && prefix
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$')) =>
+                {
+                    opts.split_prefix = Some(prefix.to_owned());
+                }
+                other => bad_value(sess, key, other, "an identifier prefix (e.g. `__nv_split_`)"),
             },
             _ => {
                 dcx.warn(format!("`-Cllvm-args={arg}` is not understood by rustc_codegen_js"));
@@ -299,6 +337,20 @@ fn parse(sess: &EarlySession) -> Opts {
         }
     }
 
+    if opts.split_prefix.is_some() {
+        if opts.modules != Modules::Esm {
+            dcx.err(
+                "`-Cllvm-args=js-split-prefix` needs `-Cllvm-args=js-modules=esm`: lazy chunks \
+                 import shared bindings from the primary module, and a plain script cannot",
+            );
+        }
+        if !opts.chunks.is_empty() {
+            dcx.err(
+                "`-Cllvm-args=js-split-prefix` cannot be combined with `-Cllvm-args=js-chunk`",
+            );
+        }
+    }
+
     // Minification decides two options that would otherwise contradict it.
     //
     // Header comments are the larger half of a small item and say nothing a minified program can
@@ -318,6 +370,10 @@ fn parse(sess: &EarlySession) -> Opts {
             opts.source_map = false;
         }
     }
+    // Under `js-minify`, hoisted const names are shortened to 2-3 char `$xx` identifiers at link
+    // time, so hoisting repeated strings and large constant tables wins both raw and compressed
+    // bytes unless the caller explicitly disables it with `js-hoist-consts=off`.
+    opts.hoist_consts = hoist_consts_explicit.unwrap_or(opts.minify);
 
     opts
 }

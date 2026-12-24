@@ -5,7 +5,7 @@ use core::mem::{offset_of, size_of};
 
 use nativeview_abi::host::NvHostStatus;
 use nativeview_abi::schema::{
-    core_abi_descriptor, runtime_abi_descriptor, AbiItemDescriptor, AbiRecordDescriptor,
+    core_abi_descriptor, runtime_abi_descriptor, AbiFileDescriptor, AbiItemDescriptor, AbiRecordDescriptor,
     NvAliasSchema, NvEnumSchema, NvSchema, NvStructSchema, NvUnionSchema, NvVtableSchema,
 };
 use nativeview_abi::{
@@ -86,11 +86,28 @@ fn derive_nv_abi_handles_downstream_struct_union_and_signed_enum() {
     assert_eq!(<LocalSigned as NvSchema>::ITEM, AbiItemDescriptor::Enum(e));
 }
 
+/// Hosts get every constant by name, so a repeated one would silently win or lose.
+fn assert_unique_const_names(abi: &AbiFileDescriptor) {
+    let mut names: Vec<&str> = abi.consts.iter().map(|c| c.name).collect();
+    assert!(!names.is_empty());
+    names.sort_unstable();
+    let repeated: Vec<_> = names.windows(2).filter(|w| w[0] == w[1]).map(|w| w[0]).collect();
+    assert!(repeated.is_empty(), "constants declared twice: {repeated:?}");
+}
+
 #[test]
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NvCoreAbi"));
-    assert_eq!(core.consts.len(), 132);
+    assert_unique_const_names(&core);
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_LENGTH_EXT_MASK" && c.value == 0x3F));
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_LENGTH_EXT_CALC" && c.value == 0x3E));
     assert!(core
         .consts
         .iter()
@@ -248,7 +265,23 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NvRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 195);
+    assert_unique_const_names(&rt);
+    assert!(rt
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_MASK_IMAGE_TAG_LINEAR" && c.value == 1));
+    assert!(rt
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_OVERRIDE_MIX_BLEND_MODE" && c.value == 1 << 21));
+    assert!(rt
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_RES_TEXT_MAX_BYTES" && c.value == 256 * 1024));
+    assert!(rt
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_TEXT_RUN_SIZE" && c.value == 72));
     assert!(rt
         .consts
         .iter()
@@ -280,7 +313,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     )));
     assert!(rt.records.iter().any(|r| matches!(
         r,
-        AbiRecordDescriptor::Struct(s) if s.name == "NvPublishOverride" && s.size == 120
+        AbiRecordDescriptor::Struct(s) if s.name == "NvPublishOverride" && s.size == 128
     )));
     assert!(rt.records.iter().any(|r| matches!(
         r,

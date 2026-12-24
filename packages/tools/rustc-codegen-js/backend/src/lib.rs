@@ -6,6 +6,7 @@
 //! `rustc_codegen_ssa::base::codegen_crate` so rustc drives monomorphization, partitioning and
 //! output-file bookkeeping for us. The "object file" we write is the JavaScript text.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![feature(rustc_private)]
 
 extern crate rustc_abi;

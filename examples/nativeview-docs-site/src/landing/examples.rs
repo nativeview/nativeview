@@ -1,122 +1,125 @@
-//! Examples Gallery Page (`/examples/`) showcasing standalone lazy-loaded WASM apps
-//! (`/examples/studio/`, `/examples/kitchen-sink/`) and all 6 live interactive docs playgrounds.
+//! Examples gallery page (`/examples/`): standalone example applications and a master-detail
+//! split-rail playground explorer backed by WAI-ARIA tabs and [`LiveDemoView`].
 
-use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_docs::{DocsRoute, DocsState, PlatformShowcase, navigate_to, use_docs_state};
+use std::rc::Rc;
+
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_docs::tokens::{active_fill, quiet_row, surface};
+use nativeview_docs::{
+    DocsRoute, DocsState, LiveDemoView, focusable_mod, navigate_to, use_docs_state,
+};
+use nativeview_island::IslandTrigger;
 use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
+use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, AriaTriState, FlexWrap, Overflow};
+use nativeview_tables::tables::{AriaRole, Display, FlexWrap, Interaction};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
-    accent_indicator, link_href_modifier, with_pressable_states, with_subtle_nav_states,
+    Orientation, TabList, TabPanel, TabTrigger, TabsRoot, TabsSlots, accent_indicator,
+    link_href_modifier,
 };
-use nativeview_view::{component, AnyView, AriaProps, Match, Node, Text, View};
+use nativeview_view::{
+    AnyView, AriaProps, ModifierList, Node, Show, Text, TypedEventModifier, View, component,
+};
 
-use crate::landing::{PillBadge, SiteFooter, hard_nav_link_mod, resolve_example_app_href};
+use crate::landing::{
+    SiteFooter, hairline_grid_frame, hard_nav_link_mod, resolve_example_app_href, typo,
+};
 
-struct PlaygroundCardSpec {
+struct PlaygroundSpec {
     id: &'static str,
     tab_label: &'static str,
-    title: &'static str,
     guide_route: &'static str,
-    summary: &'static str,
-    badges: &'static [&'static str],
 }
 
-const PLAYGROUND_SPECS: &[PlaygroundCardSpec] = &[
-    PlaygroundCardSpec { id: "ui-playground", tab_label: "UI Kitchen Sink", title: "nativeview-ui Component Kitchen Sink", guide_route: "/docs/guides/ui-components", summary: "Interactive Button variants, Switch, Checkbox, Input, Tabs, Badge, and Toast notifications driven by nativeview_ui::Theme tokens.", badges: &["nativeview-ui", "WAI-ARIA", "Zero CSS"] },
-    PlaygroundCardSpec { id: "theme-studio", tab_label: "ThemeStudio", title: "ThemeStudio & nv1:... Preset Codes", guide_route: "/docs/guides/styling", summary: "Live OKLCH preset, radius, accent, density, and PresentationPolicy editor with WCAG 2.1 / APCA contrast verification and Rust/TOML export.", badges: &["UiProvider", "OKLCH", "WCAG / APCA"] },
-    PlaygroundCardSpec { id: "headless-forms", tab_label: "Headless Forms", title: "Headless Form Primitives (nativeview-primitives)", guide_route: "/docs/guides/primitives", summary: "Unstyled compound Field, NumberField, PinInput, TagInput, Combobox, Dropzone, and SelectionArea primitives.", badges: &["nativeview-primitives", "24 Primitives", "WAI-ARIA"] },
-    PlaygroundCardSpec { id: "module-context-menu", tab_label: "Context Menu", title: "ContextMenu (nv.context_menu + PresentationPolicy)", guide_route: "/docs/modules/context-menu", summary: "Switch PresentationPolicy between Custom, Adaptive, NativePopup, and Native on a declarative context menu with tri-state checkmarks and destructive actions.", badges: &["nv.context_menu", "PresentationPolicy", "Tri-State"] },
-    PlaygroundCardSpec { id: "native-controls", tab_label: "Native Controls", title: "All 11 Native OS Controls", guide_route: "/docs/guides/native-controls", summary: "Live NativeButton, NativeSwitch, NativeCheckbox, NativeSlider, NativeProgress, NativeStepper, NativeSelect, NativeSegmentedControl, NativeDatePicker, NativeTimePicker, and NativeColorPicker.", badges: &["11 Controls", "Semantic HTML", "Controlled"] },
-    PlaygroundCardSpec { id: "virtual-list-100k", tab_label: "100k VirtualList", title: "100,000-Row Fenwick VirtualList", guide_route: "/docs/guides/ui-components", summary: "O(log N) prefix-sum virtualized scrolling with instant row jump (#75,000) and live severity filtering across 100k items.", badges: &["100k Fenwick", "O(log N)", "60fps"] },
-    PlaygroundCardSpec { id: "router-sandbox", tab_label: "Router Sandbox", title: "nativeview-router Stack, Tabs & Guard Sandbox", guide_route: "/docs/guides/routing", summary: "Test push/pop history stacks, declarative auth redirect guards, and modal overlays shared across Web History & native.", badges: &["nativeview-router", "Auth Guards", "Modals"] },
-    PlaygroundCardSpec { id: "canvas-draw1", tab_label: "NV_DRAW1 Canvas", title: "NV_DRAW1 Vector Canvas", guide_route: "/docs/guides/canvas-draw1", summary: "Switch sparkline/bar/radial scenes, color palettes, and stroke widths compiled directly to binary NV_DRAW1 draw op buffers.", badges: &["NV_DRAW1", "Binary ABI", "Vector"] },
-    PlaygroundCardSpec { id: "crdt-simulator", tab_label: "CRDT Sync", title: "Two-Peer Local-First CRDT Simulator", guide_route: "/docs/guides/local-first-crdt", summary: "Edit Peer A and Peer B offline while partitioned, then merge binary NvCrdtDelta packets across LwwRegister, PnCounter, and OrSet.", badges: &["NvCrdtDelta", "Local-First", "Binary Delta"] },
+const PLAYGROUND_SPECS: &[PlaygroundSpec] = &[
+    PlaygroundSpec {
+        id: "ui-components",
+        tab_label: "UI components",
+        guide_route: "/docs/guides/ui-components",
+    },
+    PlaygroundSpec {
+        id: "theme-studio",
+        tab_label: "Theme studio",
+        guide_route: "/docs/guides/styling",
+    },
+    PlaygroundSpec {
+        id: "headless-forms",
+        tab_label: "Headless forms",
+        guide_route: "/docs/guides/primitives",
+    },
+    PlaygroundSpec {
+        id: "module-context-menu",
+        tab_label: "Context menu",
+        guide_route: "/docs/modules/context-menu",
+    },
+    PlaygroundSpec {
+        id: "native-controls",
+        tab_label: "Native controls",
+        guide_route: "/docs/guides/native-controls",
+    },
+    PlaygroundSpec {
+        id: "virtual-list-100k",
+        tab_label: "Virtual list",
+        guide_route: "/docs/guides/ui-components",
+    },
+    PlaygroundSpec {
+        id: "router-sandbox",
+        tab_label: "Routing",
+        guide_route: "/docs/guides/routing",
+    },
+    PlaygroundSpec {
+        id: "canvas-draw1",
+        tab_label: "Vector canvas",
+        guide_route: "/docs/guides/canvas-draw1",
+    },
+    PlaygroundSpec {
+        id: "crdt-simulator",
+        tab_label: "Offline sync",
+        guide_route: "/docs/guides/local-first-crdt",
+    },
     #[cfg(feature = "devtools")]
-    PlaygroundCardSpec { id: "devtools-sandbox", tab_label: "DevTools", title: "Live NativeView DevTools & Runtime Plugins", guide_route: "/docs/guides/devtools", summary: "Inspect a live isolated app, edit styles in Elements, view Reactivity & A11y audits, and drive Theme & Env, Router, Console, and custom NV02 plugins.", badges: &["NV_DEVTOOLS", "NV02 Plugins", "MCP"] },
+    PlaygroundSpec {
+        id: "devtools-sandbox",
+        tab_label: "DevTools",
+        guide_route: "/docs/guides/devtools",
+    },
 ];
 
-fn spec_for(id: &str) -> &'static PlaygroundCardSpec {
-    PLAYGROUND_SPECS
-        .iter()
-        .find(|p| p.id == id)
-        .unwrap_or(&PLAYGROUND_SPECS[0])
-}
-
 struct StandaloneAppSpec {
-    demo_id: &'static str,
     card_test_id: &'static str,
     launch_test_id: &'static str,
-    eyebrow: &'static str,
-    accent_eyebrow: bool,
-    path_label: &'static str,
     app_route: &'static str,
     title: &'static str,
+    aria_label: &'static str,
     description: &'static str,
-    cta_label: &'static str,
-    primary_cta: bool,
-    badges: &'static [(&'static str, bool, bool)],
 }
 
 const STANDALONE_APPS: [StandaloneAppSpec; 2] = [
     StandaloneAppSpec {
-        demo_id: "studio",
         card_test_id: "example-card-studio",
         launch_test_id: "example-launch-studio",
-        eyebrow: "WORKSPACE EXAMPLE",
-        accent_eyebrow: true,
-        path_label: "/examples/studio/",
         app_route: "/examples/studio",
-        title: "Aether Workspace + NV Studio",
-        description: "Full multi-pane issue tracker, docs workbench, live X-Ray layout & FFI inspector, 100,000-row virtualized table, binary NvCrdtDelta sync, and NV_DRAW1 telemetry canvas running in WebAssembly.",
-        cta_label: "Launch Live Studio →",
-        primary_cta: true,
-        badges: &[
-            ("WASM", true, false),
-            ("Native Desktop", false, false),
-            ("100k Fenwick", false, true),
-            ("NvCrdtDelta", false, true),
-            ("NV_DRAW1", false, false),
-        ],
+        title: "Workspace",
+        aria_label: "Open Workspace example",
+        description: "Multi-pane issue tracker, docs workbench, virtualized list, and offline sync.",
     },
     StandaloneAppSpec {
-        demo_id: "kitchen-sink",
         card_test_id: "example-card-kitchen-sink",
         launch_test_id: "example-launch-kitchen-sink",
-        eyebrow: "COMPONENT GALLERY",
-        accent_eyebrow: false,
-        path_label: "/examples/kitchen-sink/",
         app_route: "/examples/kitchen-sink",
-        title: "NV Kitchen Sink Gallery",
-        description: "Interactive showcase of every nativeview-ui component and engine primitive: Dark/Light themes, UiDensity, live nativeview-i18n locales & RTL, overlays, 1k VirtualList, NV_DRAW1 Canvas, and UiErrorBoundary recovery.",
-        cta_label: "Launch Kitchen Sink →",
-        primary_cta: false,
-        badges: &[
-            ("All nativeview-ui", true, false),
-            ("nativeview-i18n + RTL", false, false),
-            ("Binary ABI", false, true),
-            ("ErrorBoundary", false, false),
-        ],
+        title: "Component gallery",
+        aria_label: "Open Component gallery example",
+        description: "Interactive showcase of UI components with theme, density, locale, overlays, canvas, and error recovery.",
     },
 ];
 
-fn standalone_app_card(state: DocsState, base_path: &str, spec: &'static StandaloneAppSpec) -> AnyView {
+fn standalone_app_cell(
+    state: DocsState,
+    base_path: &str,
+    spec: &'static StandaloneAppSpec,
+) -> AnyView {
     let href = resolve_example_app_href(base_path, spec.app_route);
-    let badge_views: Vec<AnyView> = spec
-        .badges
-        .iter()
-        .map(|&(label, accent, secondary)| {
-            AnyView::new(
-                PillBadge::new(label.to_string())
-                    .accent(accent)
-                    .secondary(secondary),
-            )
-        })
-        .collect();
-    let accent_eyebrow = spec.accent_eyebrow;
-    let primary_cta = spec.primary_cta;
 
     AnyView::new(
         Node::new()
@@ -124,333 +127,315 @@ fn standalone_app_card(state: DocsState, base_path: &str, spec: &'static Standal
             .style(move || {
                 let theme = state.theme();
                 TypedStyle::new()
-                    .flex_1()
+                    .width_pct(100.0)
                     .min_width_px(0.0)
                     .flex_col()
                     .justify_content(FlexJustify::SpaceBetween)
-                    .gap(20.0)
+                    .gap(16.0)
                     .padding(24.0)
-                    .radius(14.0)
-                    .bg(theme.surface.base)
-                    .border(1.0, theme.border.default)
+                    .bg(surface::elevated(&theme))
             })
             .child(
                 Node::new()
-                    .style(TypedStyle::new().flex_col().gap(12.0))
-                    .child(
-                        Node::new()
-                            .style(
-                                TypedStyle::new()
-                                    .flex_row()
-                                    .justify_content(FlexJustify::SpaceBetween)
-                                    .align_items(FlexAlign::Center)
-                                    .flex_wrap(FlexWrap::Wrap)
-                                    .gap(8.0),
-                            )
-                            .child(Text(spec.eyebrow).style(move || {
-                                let theme = state.theme();
-                                TypedStyle::new()
-                                    .font_size(11.0)
-                                    .font_weight(700)
-                                    .color(if accent_eyebrow {
-                                        theme.text.link
-                                    } else {
-                                        theme.status.info.text
-                                    })
-                            }))
-                            .child(Text(spec.path_label).style(move || {
-                                TypedStyle::new()
-                                    .font_size(11.0)
-                                    .font_family("monospace")
-                                    .color(state.theme().text.secondary)
-                            })),
-                    )
+                    .style(TypedStyle::new().flex_col().gap(8.0))
                     .child(Text(spec.title).style(move || {
-                        TypedStyle::new()
-                            .font_size(22.0)
-                            .font_weight(800)
-                            .color(state.theme().text.primary)
-                    }))
-                    .child(Text(spec.description).style(move || {
-                        TypedStyle::new()
-                            .font_size(14.0)
-                            .color(state.theme().text.secondary)
-                            .line_height_ratio(1.55)
+                        let theme = state.theme();
+                        typo::body(&theme)
+                            .font_weight(600)
+                            .color(theme.text.primary)
                     }))
                     .child(
-                        Node::new()
-                            .style(
-                                TypedStyle::new()
-                                    .flex_row()
-                                    .flex_wrap(FlexWrap::Wrap)
-                                    .gap(6.0)
-                                    .padding_top(2.0),
-                            )
-                            .children(badge_views),
-                    )
-                    .child(
-                        PlatformShowcase::new(spec.demo_id.to_owned())
-                            .title(Some(format!("{} captures", spec.title)))
-                            .frameless(true),
+                        Text(spec.description)
+                            .style(move || typo::small(&state.theme())),
                     ),
             )
             .child(
                 Node::new()
-                    .style(
-                        TypedStyle::new()
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .flex_wrap(FlexWrap::Wrap)
-                            .gap(10.0),
-                    )
+                    .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center))
                     .child(
                         Node::new()
                             .test_id(spec.launch_test_id)
-                            .aria(AriaProps::new().role(AriaRole::Link))
+                            .aria(AriaProps::new().role(AriaRole::Link).label(spec.aria_label))
+                            .with(focusable_mod())
                             .with(hard_nav_link_mod(href))
                             .style(move || {
                                 let theme = state.theme();
-                                let fill = if primary_cta {
-                                    theme.status.accent.solid
-                                } else {
-                                    theme.surface.subtle
-                                };
-                                let border = if primary_cta {
-                                    fill
-                                } else {
-                                    theme.border.default
-                                };
-                                with_pressable_states(
-                                    TypedStyle::new()
-                                        .padding_xy(18.0, 10.0)
-                                        .radius(9.0)
-                                        .bg(fill)
-                                        .border(1.0, border),
-                                    &theme,
-                                    fill,
-                                    false,
-                                )
+                                quiet_row(&theme).padding_xy(4.0, 2.0)
                             })
-                            .child(Text(spec.cta_label).style(move || {
+                            .child(Text("Open →").style(move || {
                                 let theme = state.theme();
-                                TypedStyle::new()
-                                    .font_size(14.0)
-                                    .font_weight(700)
-                                    .color(if primary_cta {
-                                        theme.text.on_accent
-                                    } else {
-                                        theme.text.primary
-                                    })
+                                typo::small(&theme)
+                                    .font_weight(500)
+                                    .color(theme.text.link)
                             })),
-                    )
-                    .child(Text("Lazy-loaded · Portal Bar").style(move || {
-                        TypedStyle::new()
-                            .font_size(12.0)
-                            .font_family("monospace")
-                            .color(state.theme().text.secondary)
-                    })),
+                    ),
             ),
     )
 }
 
-/// Full-bleed Examples Gallery rendered at `/examples/`.
+fn horizontal_arrow_mod(active_pg_id: LocalSignal<&'static str>) -> ModifierList {
+    let mut mods = ModifierList::new();
+    mods.push(TypedEventModifier::<Interaction> {
+        event: InteractionEvent::KeyDown,
+        listener: Rc::new(move |cx| {
+            let ev = cx.event();
+            if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+                return;
+            }
+            let delta = match ev.key() {
+                "ArrowRight" => 1isize,
+                "ArrowLeft" => -1isize,
+                _ => return,
+            };
+            let len = PLAYGROUND_SPECS.len() as isize;
+            if len == 0 {
+                return;
+            }
+            let cur = PLAYGROUND_SPECS
+                .iter()
+                .position(|s| s.id == active_pg_id.peek())
+                .unwrap_or(0) as isize;
+            let next = (cur + delta).rem_euclid(len) as usize;
+            active_pg_id.set(PLAYGROUND_SPECS[next].id);
+            cx.stop_propagation();
+        }),
+    });
+    mods
+}
+
+/// Full-bleed Examples gallery rendered at `/examples/`.
 #[component]
 pub fn ExamplesGalleryPage() -> impl View {
     let state = use_docs_state();
     let config = state.config();
-    let active_pg_id = LocalSignal::new("ui-playground");
+    let active_pg_id = LocalSignal::new("ui-components");
 
     let outer_style = TypedStyle::new()
         .width_pct(100.0)
         .max_width_px(1180.0)
         .flex_col()
-        .padding_xy(32.0, 40.0)
-        .gap(44.0)
+        .padding_xy(32.0, 48.0)
+        .gap(48.0)
         .at(
             MediaQuery::max_width(959),
-            RowPatch::new().padding_xy(16.0, 40.0),
+            RowPatch::new().padding_xy(16.0, 32.0),
         );
-    let mobile_col_row = TypedStyle::new()
-        .width_pct(100.0)
-        .flex_row()
-        .gap(18.0)
-        .at(MediaQuery::max_width(959), RowPatch::new().flex_col());
-    let standalone_cards: Vec<AnyView> = STANDALONE_APPS
+
+    let standalone_cells: Vec<AnyView> = STANDALONE_APPS
         .iter()
-        .map(|spec| standalone_app_card(state, &config.base_path, spec))
+        .map(|spec| standalone_app_cell(state, &config.base_path, spec))
         .collect();
+
+    let split_style = TypedStyle::new()
+        .width_pct(100.0)
+        .min_width_px(0.0)
+        .flex_row()
+        .align_items(FlexAlign::FlexStart)
+        .gap(24.0)
+        .at(
+            MediaQuery::max_width(959),
+            RowPatch::new().flex_col().gap(16.0),
+        );
+
+    let rail_style = TypedStyle::new()
+        .width_px(212.0)
+        .flex_shrink(0.0)
+        .flex_col()
+        .gap(2.0)
+        .padding(0.0)
+        .bg(ColorRgba::TRANSPARENT)
+        .border(0.0, ColorRgba::TRANSPARENT)
+        .radius(0.0)
+        .at(
+            MediaQuery::max_width(959),
+            RowPatch::new()
+                .width_pct(100.0)
+                .flex_row()
+                .flex_wrap(FlexWrap::Wrap)
+                .gap(4.0),
+        );
 
     let tab_views: Vec<AnyView> = PLAYGROUND_SPECS
         .iter()
         .map(|spec| {
             let id_val = spec.id;
             let tid = format!("examples-pg-tab-{}", spec.id);
+            let is_selected = move || active_pg_id.get() == id_val;
             AnyView::new(
-                Node::new()
+                TabTrigger::new(id_val)
                     .test_id(tid)
-                    .aria(AriaProps::new().role(AriaRole::Tab).selected(move || {
-                        Some(if active_pg_id.get() == id_val {
-                            AriaTriState::True
-                        } else {
-                            AriaTriState::False
-                        })
-                    }))
-                    .style(move || {
+                    .with(horizontal_arrow_mod(active_pg_id))
+                    .nv_style(move || {
                         let theme = state.theme();
-                        let is_sel = active_pg_id.get() == id_val;
-                        let bg = if is_sel {
-                            theme.status.accent.subtle
-                        } else {
-                            theme.surface.base
-                        };
-                        let bc = if is_sel {
-                            accent_indicator(&theme)
-                        } else {
-                            theme.border.default
-                        };
-                        with_subtle_nav_states(
-                            TypedStyle::new()
-                                .flex_shrink(0.0)
-                                .padding_xy(14.0, 8.0)
-                                .radius(8.0)
-                                .bg(bg)
-                                .border(1.0, bc),
-                            &theme,
-                            is_sel,
-                        )
-                    })
-                    .on_press(move |_| active_pg_id.set(id_val))
-                    .child(Text(spec.tab_label).style(move || {
-                        let theme = state.theme();
-                        let is_sel = active_pg_id.get() == id_val;
-                        TypedStyle::new()
-                            .font_size(13.0)
-                            .font_weight(600)
-                            .color(if is_sel {
-                                theme.text.link
+                        let active = is_selected();
+                        let mut style = quiet_row(&theme)
+                            .width_pct(100.0)
+                            .justify_content(FlexJustify::FlexStart)
+                            .padding_xy(10.0, 7.0)
+                            .gap(8.0)
+                            .border(0.0, ColorRgba::TRANSPARENT)
+                            .bg(if active {
+                                active_fill(&theme)
                             } else {
-                                theme.text.secondary
+                                ColorRgba::TRANSPARENT
                             })
-                    })),
+                            .at(MediaQuery::max_width(959), RowPatch::new().width_auto());
+                        if active {
+                            let fill = active_fill(&theme);
+                            style = style.on_hover_with(|p| p.bg(fill));
+                        }
+                        Some(style)
+                    })
+                    .children((
+                        Show::new(is_selected, move || {
+                            Node::new().style(move || {
+                                let theme = state.theme();
+                                TypedStyle::new()
+                                    .position_absolute()
+                                    .inset_left_px(0.0)
+                                    .inset_top_px(6.0)
+                                    .inset_bottom_px(6.0)
+                                    .width_px(2.0)
+                                    .radius(1.0)
+                                    .bg(accent_indicator(&theme))
+                                    .at(
+                                        MediaQuery::max_width(959),
+                                        RowPatch::new().display(Display::None),
+                                    )
+                            })
+                        }),
+                        Text(spec.tab_label).style(move || {
+                            let theme = state.theme();
+                            let active = is_selected();
+                            typo::small(&theme)
+                                .font_weight(if active { 600 } else { 400 })
+                                .color(if active {
+                                    theme.text.primary
+                                } else {
+                                    theme.text.secondary
+                                })
+                        }),
+                    )),
             )
         })
         .collect();
 
-    let cfg_guide = config.clone();
-    let guide_link = Match::new(
-        move || active_pg_id.get(),
-        move |sel_id: &&'static str| {
-            let spec = spec_for(sel_id);
-            let href = cfg_guide.resolve_href(spec.guide_route);
-            let target = DocsRoute::new(spec.guide_route);
-            Node::new()
-                .test_id("examples-open-guide-link")
-                .aria(AriaProps::new().role(AriaRole::Link))
-                .with(link_href_modifier(href))
-                .style(move || {
-                    let theme = state.theme();
-                    with_pressable_states(
+    let stage_panels: Vec<AnyView> = PLAYGROUND_SPECS
+        .iter()
+        .map(|spec| {
+            let cfg_stage = config.clone();
+            let id_val = spec.id;
+            let guide_route = spec.guide_route;
+            let tab_label = spec.tab_label;
+            AnyView::new(
+                TabPanel::new(id_val)
+                    .test_id("examples-live-stage")
+                    .nv_style(
                         TypedStyle::new()
-                            .padding_xy(12.0, 7.0)
-                            .radius(8.0)
-                            .bg(theme.surface.base)
-                            .border(1.0, theme.border.default),
-                        &theme,
-                        theme.surface.base,
-                        false,
+                            .flex_grow(1.0)
+                            .min_width_px(0.0)
+                            .width_pct(100.0)
+                            .flex_col()
+                            .gap(12.0)
+                            .padding(0.0)
+                            .bg(ColorRgba::TRANSPARENT)
+                            .border(0.0, ColorRgba::TRANSPARENT)
+                            .radius(0.0),
                     )
-                })
-                .on_press(move |_| navigate_to(state, target.clone()))
-                .child(Text("Open Full Guide →").style(move || {
-                    TypedStyle::new()
-                        .font_size(13.0)
-                        .font_weight(600)
-                        .color(state.theme().text.link)
-                }))
-        },
-    );
+                    .children(move || {
+                        let meta = state.playground(id_val).map(|e| e.meta);
+                        let title = meta
+                            .as_ref()
+                            .map(|m| m.title.clone())
+                            .unwrap_or_else(|| tab_label.to_owned());
+                        let summary = meta
+                            .as_ref()
+                            .and_then(|m| m.description.clone())
+                            .unwrap_or_default();
+                        let href = cfg_stage.resolve_href(guide_route);
+                        let target = DocsRoute::new(guide_route);
+                        let aria_guide = format!("Open {title} guide");
 
-    let stage_view = Match::new(
-        move || active_pg_id.get(),
-        move |sel_id: &&'static str| {
-            let spec = spec_for(sel_id);
-            let badge_views: Vec<AnyView> = spec
-                .badges
-                .iter()
-                .map(|b| AnyView::new(PillBadge::new((*b).to_string())))
-                .collect();
-            let entry_view = state.playground(spec.id).map(|entry| (entry.render)());
-
-            Node::new()
-                .test_id("examples-live-stage")
-                .style(move || {
-                    let theme = state.theme();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_col()
-                        .radius(14.0)
-                        .bg(theme.surface.base)
-                        .border(1.0, theme.border.default)
-                        .overflow_mode(Overflow::Hidden)
-                })
-                .child(
-                    Node::new()
-                        .style(move || {
-                            let theme = state.theme();
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_row()
-                                .justify_content(FlexJustify::SpaceBetween)
-                                .align_items(FlexAlign::Center)
-                                .flex_wrap(FlexWrap::Wrap)
-                                .gap(8.0)
-                                .padding_xy(18.0, 12.0)
-                                .bg(theme.surface.subtle)
-                                .border(1.0, theme.border.default)
-                        })
-                        .child(
-                            Node::new()
-                                .style(TypedStyle::new().flex_col().gap(2.0))
-                                .child(Text(spec.title).style(move || {
-                                    TypedStyle::new()
-                                        .font_size(14.0)
-                                        .font_weight(700)
-                                        .color(state.theme().text.primary)
-                                }))
-                                .child(Text(spec.summary).style(move || {
-                                    TypedStyle::new()
-                                        .font_size(12.0)
-                                        .color(state.theme().text.secondary)
-                                })),
-                        )
-                        .child(
-                            Node::new()
-                                .style(
-                                    TypedStyle::new()
-                                        .flex_row()
-                                        .flex_wrap(FlexWrap::Wrap)
-                                        .gap(6.0),
-                                )
-                                .children(badge_views),
-                        ),
-                )
-                .child(
-                    Node::new()
-                        .style(move || {
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .padding(20.0)
-                                .bg(state.theme().surface.canvas)
-                        })
-                        .child(
-                            PlatformShowcase::new(spec.id.to_owned())
-                                .live_slot(entry_view)
-                                .frameless(true),
-                        ),
-                )
-        },
-    );
+                        Node::new()
+                            .style(
+                                TypedStyle::new()
+                                    .width_pct(100.0)
+                                    .min_width_px(0.0)
+                                    .flex_col()
+                                    .gap(12.0),
+                            )
+                            .child(
+                                Node::new()
+                                    .style(
+                                        TypedStyle::new()
+                                            .width_pct(100.0)
+                                            .flex_row()
+                                            .justify_content(FlexJustify::SpaceBetween)
+                                            .align_items(FlexAlign::FlexStart)
+                                            .flex_wrap(FlexWrap::Wrap)
+                                            .gap(12.0),
+                                    )
+                                    .child(
+                                        Node::new()
+                                            .style(
+                                                TypedStyle::new()
+                                                    .flex_col()
+                                                    .gap(4.0)
+                                                    .flex_grow(1.0)
+                                                    .flex_basis_px(240.0)
+                                                    .min_width_px(0.0),
+                                            )
+                                            .child(Text(title).style(move || {
+                                                let theme = state.theme();
+                                                typo::body(&theme)
+                                                    .font_weight(600)
+                                                    .color(theme.text.primary)
+                                            }))
+                                            .child(
+                                                Text(summary)
+                                                    .style(move || typo::small(&state.theme())),
+                                            ),
+                                    )
+                                    .child(
+                                        Node::new()
+                                            .test_id("examples-open-guide-link")
+                                            .aria(
+                                                AriaProps::new()
+                                                    .role(AriaRole::Link)
+                                                    .label(aria_guide),
+                                            )
+                                            .with(focusable_mod())
+                                            .with(link_href_modifier(href))
+                                            .style(move || {
+                                                let theme = state.theme();
+                                                quiet_row(&theme)
+                                                    .flex_shrink(0.0)
+                                                    .padding_xy(6.0, 4.0)
+                                            })
+                                            .on_press(move |_| {
+                                                navigate_to(state, target.clone());
+                                            })
+                                            .child(Text("Open guide →").style(move || {
+                                                let theme = state.theme();
+                                                typo::small(&theme)
+                                                    .font_weight(500)
+                                                    .color(theme.text.link)
+                                            })),
+                                    ),
+                            )
+                            .child(LiveDemoView::new(
+                                id_val.to_owned(),
+                                IslandTrigger::Load,
+                                None,
+                                None,
+                                None,
+                                Vec::new(),
+                                "examples-gallery".to_owned(),
+                            ))
+                    }),
+            )
+        })
+        .collect();
 
     Node::new()
         .test_id("examples-gallery-page")
@@ -473,52 +458,18 @@ pub fn ExamplesGalleryPage() -> impl View {
                             TypedStyle::new()
                                 .width_pct(100.0)
                                 .flex_col()
-                                .gap(14.0)
-                                .max_width_px(780.0),
-                        )
-                        .child(
-                            Node::new()
-                                .style(
-                                    TypedStyle::new()
-                                        .flex_row()
-                                        .align_items(FlexAlign::Center)
-                                        .gap(8.0)
-                                        .flex_wrap(FlexWrap::Wrap),
-                                )
-                                .child(PillBadge::new("Lazy-Loaded WASM Apps".to_string()).accent(true))
-                                .child(
-                                    PillBadge::new(format!(
-                                        "{} Live Embedded Playgrounds",
-                                        PLAYGROUND_SPECS.len()
-                                    ))
-                                    .secondary(true),
-                                ),
+                                .gap(12.0)
+                                .max_width_px(740.0),
                         )
                         .child(
                             Node::new()
                                 .test_id("examples-hero-h1")
                                 .aria(AriaProps::new().role(AriaRole::Heading).level(1))
-                                .child(Text("Interactive Examples & Live Playgrounds").style(
-                                    move || {
-                                        TypedStyle::new()
-                                            .font_size(40.0)
-                                            .font_weight(800)
-                                            .color(state.theme().text.primary)
-                                            .at(
-                                                MediaQuery::max_width(959),
-                                                RowPatch::new().font_size(30.0),
-                                            )
-                                    },
-                                )),
+                                .child(Text("Examples").style(move || typo::h1(&state.theme()))),
                         )
                         .child(
-                            Text("Run full NV applications compiled to WebAssembly on demand — keeping the landing page and documentation ultra-fast — or experiment directly inside the live embedded playgrounds below.")
-                                .style(move || {
-                                    TypedStyle::new()
-                                        .font_size(16.0)
-                                        .color(state.theme().text.secondary)
-                                        .line_height_ratio(1.55)
-                                }),
+                            Text("Run standalone example applications or try individual components and subsystems inline.")
+                                .style(move || typo::body(&state.theme())),
                         ),
                 )
                 .child(
@@ -528,14 +479,11 @@ pub fn ExamplesGalleryPage() -> impl View {
                         .child(
                             Node::new()
                                 .aria(AriaProps::new().role(AriaRole::Heading).level(2))
-                                .child(Text("Standalone Live WASM Applications").style(move || {
-                                    TypedStyle::new()
-                                        .font_size(20.0)
-                                        .font_weight(700)
-                                        .color(state.theme().text.primary)
-                                })),
+                                .child(
+                                    Text("Applications").style(move || typo::h2(&state.theme())),
+                                ),
                         )
-                        .child(Node::new().style(mobile_col_row).children(standalone_cards)),
+                        .child(hairline_grid_frame(state, 2, 767, standalone_cells)),
                 )
                 .child(
                     Node::new()
@@ -543,52 +491,49 @@ pub fn ExamplesGalleryPage() -> impl View {
                         .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
                         .child(
                             Node::new()
-                                .style(
-                                    TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .flex_row()
-                                        .justify_content(FlexJustify::SpaceBetween)
-                                        .align_items(FlexAlign::FlexEnd)
-                                        .flex_wrap(FlexWrap::Wrap)
-                                        .gap(10.0),
-                                )
+                                .style(TypedStyle::new().flex_col().gap(4.0))
                                 .child(
                                     Node::new()
-                                        .style(TypedStyle::new().flex_col().gap(4.0))
+                                        .aria(AriaProps::new().role(AriaRole::Heading).level(2))
                                         .child(
-                                            Node::new()
-                                                .aria(AriaProps::new().role(AriaRole::Heading).level(2))
-                                                .child(Text("Live Embedded Playgrounds").style(move || {
-                                                    TypedStyle::new()
-                                                        .font_size(20.0)
-                                                        .font_weight(700)
-                                                        .color(state.theme().text.primary)
-                                                })),
-                                        )
-                                        .child(
-                                            Text("Select any subsystem below to interact immediately in-page, or open its full technical guide.")
-                                                .style(move || {
-                                                    TypedStyle::new()
-                                                        .font_size(13.0)
-                                                        .color(state.theme().text.secondary)
-                                                }),
+                                            Text("Playgrounds")
+                                                .style(move || typo::h2(&state.theme())),
                                         ),
                                 )
-                                .child(guide_link),
+                                .child(
+                                    Text("Pick a playground to interact with it inline or inspect its source code.")
+                                        .style(move || typo::small(&state.theme())),
+                                ),
                         )
                         .child(
-                            Node::new()
-                                .aria(AriaProps::new().role(AriaRole::TabList))
-                                .style(
-                                    TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .flex_row()
-                                        .flex_wrap(FlexWrap::Wrap)
-                                        .gap(8.0),
-                                )
-                                .children(tab_views),
-                        )
-                        .child(stage_view),
+                            TabsRoot::new()
+                                .orientation(Orientation::Vertical)
+                                .id_prefix("examples-pg")
+                                .slots(TabsSlots {
+                                    list: tw!("p-0 bg-transparent border-0 rounded-none"),
+                                    trigger: tw!("min-h-0 p-0 border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"),
+                                    trigger_label: tw!("w-full flex flex-row items-center text-left"),
+                                    panel: tw!("p-0 bg-transparent border-0 rounded-none"),
+                                    ..Default::default()
+                                })
+                                .value(move || Some(active_pg_id.get()))
+                                .default_value("ui-components")
+                                .nv_style(split_style)
+                                .on_change(move |next: String| {
+                                    if let Some(spec) =
+                                        PLAYGROUND_SPECS.iter().find(|s| s.id == next)
+                                    {
+                                        active_pg_id.set(spec.id);
+                                    }
+                                })
+                                .children((
+                                    TabList::new()
+                                        .accessibility_label("Playgrounds")
+                                        .nv_style(rail_style)
+                                        .children(tab_views),
+                                    stage_panels,
+                                )),
+                        ),
                 )
                 .child(SiteFooter::new()),
         )

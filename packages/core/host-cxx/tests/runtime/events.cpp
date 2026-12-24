@@ -184,6 +184,16 @@ void test_raw_pointer_samples() {
   CHECK(!event_pointer_ext(b.events[2], b).has_value() && (b.events[2].flags & NV_EVENT_FLAG_POINTER_EXT) == 0u);
 }
 
+/// Scrub samples (`push_pointer_scrub`) name a node or, without one, a host-owned row.
+void test_scrub_samples() {
+  OwnedEvents src;
+  CHECK(src.push_pointer_scrub(2u, 1u, NV_INTERACTION_EVENT_POINTER_MOVE, 1.0f, 2.0f, 4u, NV_POINTER_TYPE_TOUCH, 7u, 9u));
+  CHECK(src.push_pointer_scrub(2u, 2u, NV_INTERACTION_EVENT_POINTER_UP, 1.0f, 2.0f, 4u, NV_POINTER_TYPE_TOUCH, 0u, 9u));
+  const std::span<const NvEvent> ev(src.batch().events, src.batch().event_count);
+  CHECK(ev.size() == 2u && ev[0].flags == NV_EVENT_FLAG_SCRUB && ev[1].flags == NV_EVENT_FLAG_SCRUB);
+  CHECK(ev[0].node == 7u && ev[0].payload[4] == 0u && ev[1].node == 0u && ev[1].payload[4] == 9u);
+}
+
 /// Raw trackpad samples (`push_trackpad_raw`): modifiers only, `RAW_POINTER`, payload
 /// `[x, y, delta, phase, 0, 0]`; every sample Rust ingress would reject is refused.
 void test_raw_trackpad_samples() {
@@ -767,6 +777,7 @@ int main() {
   test_owned_events_builders_and_copy();
   test_nv0v_v2_wire_codec();
   test_raw_pointer_samples();
+  test_scrub_samples();
   test_raw_trackpad_samples();
   test_owned_events_reuse_allocates_nothing();
   test_steady_state_pump_allocates_nothing();

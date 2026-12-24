@@ -1,6 +1,7 @@
 //! Zero-serialization typed background fills (`BackgroundFill`, `LinearGradient`,
-//! `RadialGradient`, `GradientStop`) with CSS-aligned angle geometry, premultiplied-alpha
-//! stop sampling, deterministic hashing, and injection-free CSS gradient formatting.
+//! `RadialGradient`, `ConicGradient`, `GradientStop`) with CSS-aligned angle geometry,
+//! premultiplied-alpha stop sampling, deterministic hashing, and injection-free CSS gradient
+//! formatting.
 
 use std::sync::Arc;
 
@@ -64,8 +65,21 @@ impl LinearGradient {
     /// both render bit-compatible angles.
     #[inline]
     pub fn endpoints(&self, x: f32, y: f32, width: f32, height: f32) -> ((f32, f32), (f32, f32)) {
-        let angle = if self.angle_deg.is_finite() {
-            self.angle_deg
+        Self::endpoints_for(self.angle_deg, x, y, width, height)
+    }
+
+    /// Computes CSS Images 3/4 gradient line endpoints `(p0, p1)` for an explicit `angle_deg`
+    /// without allocating a [`LinearGradient`].
+    #[inline]
+    pub fn endpoints_for(
+        angle_deg: f32,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) -> ((f32, f32), (f32, f32)) {
+        let angle = if angle_deg.is_finite() {
+            angle_deg
         } else {
             180.0
         };
@@ -163,7 +177,98 @@ impl RadialGradient {
     }
 }
 
-/// Unified typed background fill: solid sRGB, wide-gamut/HDR solid, linear gradient, or radial gradient.
+/// Typed conic (sweep) gradient following the CSS `conic-gradient(from <angle> at <cx> <cy>, ...)`
+/// convention: normalized center (`0.0..=1.0` of box dimensions), `start_angle_rad` clockwise from
+/// 12 o'clock (`0.0` = top, `π/2` = right, `π` = bottom), and ascending color stops around `360°`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConicGradient {
+    /// Normalized horizontal center relative to box width (finite; `0.5` = centered, may lie off-box).
+    pub center_x: f32,
+    /// Normalized vertical center relative to box height (finite; `0.5` = centered, may lie off-box).
+    pub center_y: f32,
+    /// Starting angle in radians clockwise from 12 o'clock (`0.0` = top).
+    pub start_angle_rad: f32,
+    /// Normalized, ascending color stops around the full `360°` sweep.
+    pub stops: Arc<[GradientStop]>,
+}
+
+impl ConicGradient {
+    /// Creates a conic gradient with finite normalized center, finite `start_angle_rad`,
+    /// and clamped, stably sorted stops.
+    pub fn new(
+        center_x: f32,
+        center_y: f32,
+        start_angle_rad: f32,
+        stops: impl Into<Vec<GradientStop>>,
+    ) -> Self {
+        let cx = if center_x.is_finite() { center_x } else { 0.5 };
+        let cy = if center_y.is_finite() { center_y } else { 0.5 };
+        let angle = if start_angle_rad.is_finite() {
+            start_angle_rad
+        } else {
+            0.0
+        };
+        let normalized = normalize_stops(stops.into());
+        Self {
+            center_x: cx,
+            center_y: cy,
+            start_angle_rad: angle,
+            stops: Arc::from(normalized),
+        }
+    }
+
+    /// Creates a conic gradient specifying `start_angle_deg` in clockwise degrees from 12 o'clock.
+    #[inline]
+    pub fn from_deg(
+        center_x: f32,
+        center_y: f32,
+        start_angle_deg: f32,
+        stops: impl Into<Vec<GradientStop>>,
+    ) -> Self {
+        let rad = if start_angle_deg.is_finite() {
+            start_angle_deg.to_radians()
+        } else {
+            0.0
+        };
+        Self::new(center_x, center_y, rad, stops)
+    }
+
+    /// Computes pixel-space `(center_x, center_y, start_angle_rad)` for box `(x, y, width, height)`.
+    #[inline]
+    pub fn geometry(&self, x: f32, y: f32, width: f32, height: f32) -> (f32, f32, f32) {
+        let cx_norm = if self.center_x.is_finite() {
+            self.center_x
+        } else {
+            0.5
+        };
+        let cy_norm = if self.center_y.is_finite() {
+            self.center_y
+        } else {
+            0.5
+        };
+        let rad = if self.start_angle_rad.is_finite() {
+            self.start_angle_rad
+        } else {
+            0.0
+        };
+        let w = width.max(0.0);
+        let h = height.max(0.0);
+        (x + cx_norm * w, y + cy_norm * h, rad)
+    }
+
+    /// Returns `start_angle_rad` converted to finite degrees (`0.0` if non-finite).
+    #[inline]
+    pub fn start_angle_deg(&self) -> f32 {
+        if self.start_angle_rad.is_finite() {
+            self.start_angle_rad.to_degrees()
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Unified typed background fill: solid sRGB, wide-gamut/HDR solid, linear, radial, or conic
+/// gradient.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BackgroundFill {
     /// Uniform solid sRGB color fill.
@@ -174,6 +279,8 @@ pub enum BackgroundFill {
     Linear(LinearGradient),
     /// Radial color gradient fill.
     Radial(RadialGradient),
+    /// Conic (sweep) color gradient fill.
+    Conic(ConicGradient),
 }
 
 impl BackgroundFill {
@@ -200,6 +307,30 @@ impl BackgroundFill {
         Self::Radial(RadialGradient::new(center_x, center_y, radius, stops))
     }
 
+    /// Convenience constructor for a conic gradient background fill (`start_angle_rad` clockwise
+    /// from 12 o'clock).
+    #[inline]
+    pub fn conic(
+        center_x: f32,
+        center_y: f32,
+        start_angle_rad: f32,
+        stops: impl Into<Vec<GradientStop>>,
+    ) -> Self {
+        Self::Conic(ConicGradient::new(center_x, center_y, start_angle_rad, stops))
+    }
+
+    /// Convenience constructor for a conic gradient background fill specifying `start_angle_deg`
+    /// in clockwise degrees from 12 o'clock.
+    #[inline]
+    pub fn conic_deg(
+        center_x: f32,
+        center_y: f32,
+        start_angle_deg: f32,
+        stops: impl Into<Vec<GradientStop>>,
+    ) -> Self {
+        Self::Conic(ConicGradient::from_deg(center_x, center_y, start_angle_deg, stops))
+    }
+
     /// Feeds this background fill into a deterministic XXH64 structural style hash.
     pub fn hash_into(&self, h: &mut Xxh64Hasher) {
         match self {
@@ -224,6 +355,13 @@ impl BackgroundFill {
                 h.update_f32(rg.center_y);
                 h.update_f32(rg.radius);
                 hash_stops(h, &rg.stops);
+            }
+            Self::Conic(cg) => {
+                h.update(&[5]);
+                h.update_f32(cg.center_x);
+                h.update_f32(cg.center_y);
+                h.update_f32(cg.start_angle_rad);
+                hash_stops(h, &cg.stops);
             }
         }
     }

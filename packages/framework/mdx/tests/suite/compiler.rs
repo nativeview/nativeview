@@ -161,10 +161,10 @@ Inside **paired** tag!
     assert_eq!(rust_cb.highlight_lines, vec![1, 3, 4]);
     assert!(rust_cb.show_line_numbers);
     assert!(!rust_cb.live);
-    assert!(rust_cb.highlighted[0].highlighted);
-    assert!(!rust_cb.highlighted[1].highlighted);
-    assert!(rust_cb.highlighted[2].highlighted);
-    assert!(rust_cb.highlighted[3].highlighted);
+    assert!(rust_cb.highlighted.lines[0].highlighted);
+    assert!(!rust_cb.highlighted.lines[1].highlighted);
+    assert!(rust_cb.highlighted.lines[2].highlighted);
+    assert!(rust_cb.highlighted.lines[3].highlighted);
 
     // Check GFM table alignments & escaped pipe cell.
     let table = page
@@ -400,6 +400,115 @@ fn validator_catches_component_schema_and_link_errors_with_exact_lines() {
 }
 
 #[test]
+fn validator_checks_api_links_syntactically_and_against_api_index() {
+    use nativeview_mdx::{
+        ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
+        is_valid_api_route, validate_site, validate_site_with_api,
+    };
+
+    assert!(!is_valid_api_route("/api"));
+    assert!(is_valid_api_route("/api/nativeview-ui"));
+    assert!(is_valid_api_route("/api/nativeview-ui/struct.Sheet"));
+    assert!(is_valid_api_route("/api/nativeview-ui/theme/struct.Theme"));
+    assert!(!is_valid_api_route("/api/nativeview-ui/bogus.Sheet"));
+    assert!(!is_valid_api_route("/api/nativeview-ui/Sheet"));
+    assert!(!is_valid_api_route("/api/nativeview-ui/struct."));
+    assert!(!is_valid_api_route("/api/nativeview-ui//struct.Sheet"));
+
+    let mut src = SiteSource::new();
+    src.insert(
+        "guide.mdx",
+        "---\ntitle: UI\n---\n# UI\n\n\
+         [Ok](/api/nativeview-ui/struct.Sheet)\n\
+         [OkMember](/api/nativeview-ui/struct.Sheet#method.new)\n\
+         [BadKind](/api/nativeview-ui/fn.Sheet)\n\
+         [Missing](/api/nativeview-ui/struct.NoSuchWidget)\n\
+         [BadAnchor](/api/nativeview-ui/struct.Sheet#method.missing)\n\
+         [Malformed](/api/nativeview-ui/bogus.Sheet)\n",
+    );
+    let site = compile_site(&src, &CompileOptions::default());
+    let registry = ComponentRegistry::new();
+
+    // Without an ApiIndex, malformed kind slugs fail while syntactically valid API links pass.
+    let syntax_diags = validate_site(&site, &registry);
+    assert_eq!(syntax_diags.len(), 1, "syntax_diags={syntax_diags:#?}");
+    assert_eq!(syntax_diags[0].kind, DiagnosticKind::BrokenInternalLink);
+    assert!(syntax_diags[0].message.contains("bogus.Sheet"));
+
+    // With an ApiIndex, wrong item kind, missing item, and broken member anchor all fail.
+    let api = ApiIndex::new(
+        vec![ApiCrate {
+            name: "nativeview-ui".to_owned(),
+            lib_name: "nativeview_ui".to_owned(),
+            version: "0.1.0".to_owned(),
+            summary: String::new(),
+            docs: String::new(),
+            published: true,
+        }],
+        vec![ApiItem {
+            crate_idx: 0,
+            language: ApiLanguage::Rust,
+            kind: ApiItemKind::Struct,
+            name: "Sheet".to_owned(),
+            module_path: String::new(),
+            signature: "pub struct Sheet".to_owned(),
+            summary: String::new(),
+            docs: String::new(),
+            source_file: String::new(),
+            source_line: 0,
+            members: vec![ApiMember {
+                kind: ApiMemberKind::Method,
+                name: "new".to_owned(),
+                signature: "pub fn new() -> Self".to_owned(),
+                summary: String::new(),
+                docs: String::new(),
+            }],
+        }],
+    );
+    let api_diags = validate_site_with_api(&site, &registry, Some(&api));
+    assert_eq!(api_diags.len(), 4, "api_diags={api_diags:#?}");
+    assert!(api_diags.iter().any(|d| d.kind == DiagnosticKind::BrokenInternalLink && d.message.contains("fn.Sheet")));
+    assert!(api_diags.iter().any(|d| d.kind == DiagnosticKind::BrokenInternalLink && d.message.contains("NoSuchWidget")));
+    assert!(api_diags.iter().any(|d| d.kind == DiagnosticKind::BrokenAnchor && d.message.contains("method.missing")));
+    assert!(api_diags.iter().any(|d| d.kind == DiagnosticKind::BrokenInternalLink && d.message.contains("bogus.Sheet")));
+
+    // Canonical hyphenated crate names, empty segments, and populated section anchors:
+    assert!(api.has_route("/api"));
+    assert!(api.has_route("/api/nativeview-ui"));
+    assert!(api.has_route("/api/nativeview-ui/struct.Sheet"));
+    assert!(!api.has_route("/api/nativeview_ui"));
+    assert!(!api.has_route("/api/nativeview_ui/struct.Sheet"));
+    assert!(!api.has_route("/api/nativeview-ui//struct.Sheet"));
+    assert!(api.lookup_route("/api/nativeview-ui//struct.Sheet").is_none());
+    assert!(api.unavailable_route_context("/api/nativeview-ui//struct.Sheet").is_none());
+
+    assert!(api.has_route_anchor("/api", "crate-nativeview-ui"));
+    assert!(!api.has_route_anchor("/api", "crate-nativeview_ui"));
+    assert!(api.has_route_anchor("/api/nativeview-ui", "section-struct"));
+    assert!(!api.has_route_anchor("/api/nativeview-ui", "section-enum"));
+    assert!(!api.has_route_anchor("/api/nativeview-ui", "section-start"));
+    assert!(api.has_route_anchor("/api/nativeview-ui/struct.Sheet", "section-method"));
+    assert!(api.has_route_anchor("/api/nativeview-ui/struct.Sheet", "method.new"));
+    assert!(!api.has_route_anchor("/api/nativeview-ui/struct.Sheet", "section-field"));
+    assert!(!api.has_route_anchor("/api/nativeview-ui/struct.Sheet", "section-variant"));
+    assert!(!api.has_route_anchor("/api/nativeview_ui", "section-struct"));
+
+    // Crate whose `//!` docs reference its own item emits `#section-start`.
+    let api_with_start = ApiIndex::new(
+        vec![ApiCrate {
+            name: "nativeview-ui".to_owned(),
+            lib_name: "nativeview_ui".to_owned(),
+            version: "0.1.0".to_owned(),
+            summary: "UI primitives".to_owned(),
+            docs: "Start with [`Sheet`] for modal drawers.".to_owned(),
+            published: true,
+        }],
+        api.items.clone(),
+    );
+    assert!(api_with_start.has_route_anchor("/api/nativeview-ui", "section-start"));
+}
+
+#[test]
 fn validator_requires_child_refs_to_name_a_direct_child() {
     let mut registry = ComponentRegistry::new();
     registry.register(
@@ -483,23 +592,23 @@ fn syntax_highlighter_covers_all_required_languages() {
     let full_cases: &[(&str, &str, MdxTokenKind)] = &[];
 
     for &(lang, code, expected_kind) in core_cases.iter().chain(full_cases.iter()) {
-        let lines = highlight_code(Some(lang), code, &[1]);
-        assert!(!lines.is_empty(), "empty highlight for {lang}");
-        assert!(lines[0].highlighted, "line 1 should be highlighted for {lang}");
+        let highlighted = highlight_code(Some(lang), code, &[1]);
+        assert!(!highlighted.is_empty(), "empty highlight for {lang}");
+        assert!(
+            highlighted.lines[0].highlighted,
+            "line 1 should be highlighted for {lang}"
+        );
         #[cfg(feature = "highlight-core")]
         {
-            let has_kind = lines
-                .iter()
-                .flat_map(|l| l.tokens.iter())
-                .any(|t| t.kind == expected_kind);
+            let has_kind = highlighted.spans.iter().any(|t| t.kind == expected_kind);
             assert!(has_kind, "expected {expected_kind:?} token in {lang} output");
         }
         #[cfg(not(feature = "highlight-core"))]
         let _ = expected_kind;
         // Reconstructed text must match original code verbatim.
-        let rebuilt: String = lines
-            .iter()
-            .map(|l| l.tokens.iter().map(|t| t.text.as_str()).collect::<String>())
+        let rebuilt: String = highlighted
+            .iter_lines()
+            .map(|(_, spans)| spans.iter().map(|t| t.text(code)).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n");
         assert_eq!(rebuilt, code, "lossless highlight text mismatch for {lang}");
@@ -507,27 +616,42 @@ fn syntax_highlighter_covers_all_required_languages() {
 
     // Verify CRLF normalization + multi-byte UTF-8 roundtrip + unknown >32-byte fence tag in md.
     let crlf = "let x = \"日本語 🚀\";\r\nlet y = 2;\r\n";
-    let crlf_lines = highlight_code(Some("rust"), crlf, &[]);
-    assert_eq!(crlf_lines.len(), 3);
+    let crlf_hl = highlight_code(Some("rust"), crlf, &[]);
+    assert_eq!(crlf_hl.len(), 3);
     assert_eq!(
-        crlf_lines[0].tokens.iter().map(|t| t.text.as_str()).collect::<String>(),
+        crlf_hl
+            .line_spans(&crlf_hl.lines[0])
+            .iter()
+            .map(|t| t.text(crlf))
+            .collect::<String>(),
         "let x = \"日本語 🚀\";"
     );
     assert_eq!(
-        crlf_lines[1].tokens.iter().map(|t| t.text.as_str()).collect::<String>(),
+        crlf_hl
+            .line_spans(&crlf_hl.lines[1])
+            .iter()
+            .map(|t| t.text(crlf))
+            .collect::<String>(),
         "let y = 2;"
     );
 
     let md_long_fence = "```unknown-super-long-language-tag-over-thirty-two-bytes\nhello\n```";
-    let md_lines = highlight_code(Some("md"), md_long_fence, &[]);
-    assert_eq!(md_lines.len(), 3);
+    let md_hl = highlight_code(Some("md"), md_long_fence, &[]);
+    assert_eq!(md_hl.len(), 3);
 
     // Also verify DiffDel explicitly when highlight-core is enabled.
     #[cfg(feature = "highlight-core")]
     {
-        let diff_lines = highlight_code(Some("diff"), "-removed\n+added", &[]);
-        assert_eq!(diff_lines[0].tokens[0].kind, MdxTokenKind::DiffDel);
-        assert_eq!(diff_lines[1].tokens[0].kind, MdxTokenKind::DiffAdd);
+        let diff_src = "-removed\n+added";
+        let diff_hl = highlight_code(Some("diff"), diff_src, &[]);
+        assert_eq!(
+            diff_hl.line_spans(&diff_hl.lines[0])[0].kind,
+            MdxTokenKind::DiffDel
+        );
+        assert_eq!(
+            diff_hl.line_spans(&diff_hl.lines[1])[0].kind,
+            MdxTokenKind::DiffAdd
+        );
     }
 }
 

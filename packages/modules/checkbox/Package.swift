@@ -6,11 +6,11 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewCheckboxApple", targets: ["NativeViewCheckboxApple"]),
-        .library(name: "NativeViewCheckboxSwiftUI", targets: ["NativeViewCheckboxSwiftUI"]),
+        .library(name: "NativeViewCheckboxWatchOS", targets: ["NativeViewCheckboxWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -22,13 +22,14 @@ let package = Package(
             path: "apple/Sources/NativeViewCheckboxApple"
         ),
         .target(
-            name: "NativeViewCheckboxSwiftUI",
+            name: "NativeViewCheckboxWatchOS",
             dependencies: [
                 "NativeViewCheckboxApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewCheckboxSwiftUI"
+            path: "watchos/Sources/NativeViewCheckboxWatchOS"
         ),
         .testTarget(
             name: "NativeViewCheckboxAppleTests",
@@ -40,16 +41,17 @@ let package = Package(
             path: "apple/Tests/NativeViewCheckboxAppleTests"
         ),
         .testTarget(
-            name: "NativeViewCheckboxSwiftUITests",
+            name: "NativeViewCheckboxWatchOSTests",
             dependencies: [
-                "NativeViewCheckboxSwiftUI",
+                "NativeViewCheckboxWatchOS",
                 "NativeViewCheckboxApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NativeViewCheckboxSwiftUITests"
+            path: "watchos/Tests/NativeViewCheckboxWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

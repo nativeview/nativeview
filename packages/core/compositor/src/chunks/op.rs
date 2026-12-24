@@ -4,7 +4,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, ResourceId, Rgba};
-use nativeview_tables::tables::{CornerCurve, TextAlign};
+use nativeview_tables::tables::{BorderStyle, CornerCurve, TextAlign};
 
 use crate::hooks::PluginPaintPhase;
 
@@ -109,6 +109,8 @@ pub enum LocalPaintOp {
         color: ColorRgba,
         /// Corner curve geometry (`Circular` arc vs `Continuous` squircle).
         corner_curve: CornerCurve,
+        /// Stroke pattern (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
+        border_style: BorderStyle,
     },
     /// Fills a solid-color [`nativeview_tables::shape::BoxShape`] stored in [`super::ChunkArenas::shape_arena`].
     FillShape {
@@ -141,6 +143,34 @@ pub enum LocalPaintOp {
         inset_px: f32,
         /// Stroke RGBA color.
         color: ColorRgba,
+        /// Stroke pattern (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
+        border_style: BorderStyle,
+    },
+    /// Strokes per-side borders from [`super::ChunkArenas::box_borders_arena`].
+    StrokeBoxBorders {
+        /// Node-local box bounds.
+        local_rect: LayoutRect,
+        /// Uniform fallback corner radius in logical pixels.
+        radius: f32,
+        /// Index into [`super::ChunkArenas::box_borders_arena`].
+        borders_idx: u32,
+        /// Optional index into [`super::ChunkArenas::shape_arena`] (`u32::MAX` when unset).
+        shape_idx: u32,
+        /// Corner curve geometry (`Circular` vs `Continuous`).
+        corner_curve: CornerCurve,
+    },
+    /// Paints a decoupled layout-neutral focus ring from [`super::ChunkArenas::box_borders_arena`].
+    DrawFocusRing {
+        /// Node-local box bounds.
+        local_rect: LayoutRect,
+        /// Uniform fallback corner radius in logical pixels.
+        radius: f32,
+        /// Index into [`super::ChunkArenas::box_borders_arena`].
+        borders_idx: u32,
+        /// Optional index into [`super::ChunkArenas::shape_arena`] (`u32::MAX` when unset).
+        shape_idx: u32,
+        /// Corner curve geometry (`Circular` vs `Continuous`).
+        corner_curve: CornerCurve,
     },
     /// Draws an outset or inset CSS box shadow matching a [`nativeview_tables::shape::BoxShape`].
     DrawShapeShadow {

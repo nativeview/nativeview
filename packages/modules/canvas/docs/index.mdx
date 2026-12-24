@@ -11,13 +11,21 @@ stage: module-canvas
 
 Use `nativeview-canvas` when you need procedural 2D shapes, data visualizations, or frame-driven vector graphics. For standard layout, text, borders, and interactive controls, use `view!` and `TypedStyle`.
 
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-canvas` is a UI component crate: foreign-language apps consume it by embedding a NativeView surface (with the standard host pack or `canvas` paint leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. Unlike callable service SDKs (`<Name>Client`) or Rust-only engine crates, it ships no standalone RPC client. See [Getting Started](/modules/canvas/getting-started#using-from-other-languages) for per-language wiring.
-</Callout>
-
 ## Quickstart
 
+<LangOnly lang="rust">
+
 Record a vector scene with `DrawListRecorder`, attach it to a `Canvas` node in `NodeStore`, and verify the encoded stream:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Render flat `nv.res.draw_list` bytes directly in your app using the standalone `NvCanvas` component without mounting a NativeView surface, or register the thin scene adapter when embedding a Rust `view!` tree:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -52,6 +60,82 @@ fn main() {
 }
 ```
 
+```swift title="Swift (SwiftUI standalone NvCanvas)"
+import Foundation
+import NativeViewCanvasApple
+import SwiftUI
+
+struct SparklineView: View {
+    let drawListBytes: Data
+
+    var body: some View {
+        NvCanvas(drawList: drawListBytes, cornerRadius: 8)
+            .frame(width: 160, height: 80)
+    }
+}
+```
+
+```kotlin title="Kotlin (Jetpack Compose NvCanvas / Android NvCanvasView)"
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.nativeview.modules.canvas.compose.NvCanvas
+
+@Composable
+fun SparklineCard(drawListBytes: ByteArray) {
+    NvCanvas(
+        drawList = drawListBytes,
+        modifier = Modifier.size(width = 160.dp, height = 80.dp),
+    )
+}
+```
+
+```dart title="Dart / Flutter (standalone NvCanvas widget)"
+import 'dart:typed_data';
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart';
+
+Widget buildSparkline(Uint8List drawListBytes) => SizedBox(
+  width: 160,
+  height: 80,
+  child: NvCanvas(drawList: drawListBytes, borderRadius: 8),
+);
+```
+
+```cpp title="C++20 (GTK4 / Qt 6 standalone CanvasWidget)"
+#include <nv/canvas/gtk/widget.hpp>
+// Qt 6: #include <nv/canvas/qt/widget.hpp> (nv::canvas_qt::CanvasWidget)
+// Windows Direct2D: #include <nv/canvas/windows/paint_component.hpp> (render_draw_list_to_d2d)
+
+void set_scene(nv::canvas_gtk::CanvasWidget& widget, std::span<const uint8_t> draw_list_bytes) {
+  (void)widget.set_draw_list(draw_list_bytes);
+}
+```
+
+```typescript title="TypeScript (@nativeview/canvas custom element & React)"
+import '@nativeview/canvas/web';
+import * as React from 'react';
+import { createNvCanvas } from '@nativeview/canvas/react';
+
+export const NvCanvas = createNvCanvas(React);
+
+// Or paint directly onto any CanvasRenderingContext2D:
+// import { paintDrawList2D } from '@nativeview/canvas';
+```
+
+</LangTabs>
+
+## Standalone Views vs. Scene Adapters
+
+Every platform leaf splits rendering into a standalone view taking flat `nv.res.draw_list` bytes directly (zero `NvSurfaceController` or `NodeStore` required) and a thin scene adapter that resolves the `Canvas` table resource (`CanvasRow.drawList`) and delegates to the same renderer:
+
+- **Apple / SwiftUI**: `NvCanvas` (`NativeViewCanvasApple`) standalone SwiftUI `View`; `NvCanvasPaintComponent` (`NativeViewCanvasWatchOS`) scene adapter.
+- **Android / Compose**: `NvCanvasView` (`android.view.View`) and `@Composable fun NvCanvas(...)` standalone views; `NvCanvasAndroidComponent` and `NvCanvasComposeComponent` scene adapters.
+- **Flutter / Dart**: `NvCanvas` widget and `NvDrawListPainter` (`nativeview_canvas_flutter`); `NvCanvasTablePainter` scene adapter.
+- **C++20 (GTK4 / Qt 6 / Windows)**: `nv::canvas_gtk::CanvasWidget`, `nv::canvas_qt::CanvasWidget`, and `render_draw_list_to_cairo` / `paint_draw_list` / `render_draw_list_to_d2d` helpers; `make_canvas_paint_component()` scene adapters.
+- **TypeScript / Web**: `@nativeview/canvas` Light-DOM `<nv-canvas>` custom element, `paintDrawList2D`, and zero-dep `createNvCanvas(React)` / `NvCanvas` React wrapper; `nativeview-canvas-web` (`CanvasWebSystem`) scene adapter.
+
 ## Capabilities
 
 - **8 canonical 2D vector primitives**: `clear`, `fill_rect`, `fill_rounded_rect`, `fill_circle`, `stroke_line`, `stroke_polyline` (including 1-point round dots), `clip_rect`, and `restore_clip`.
@@ -68,7 +152,8 @@ fn main() {
 | **Desktop Skia**                 | Skia (`Metal` / `Vulkan` / `D3D12` / CPU)                 |       Yes       |         Yes         | `packages/modules/canvas/skia`            |
 | **Web**                          | HTML5 `<canvas>` `CanvasRenderingContext2D` + DPR watcher |       Yes       |         Yes         | `packages/modules/canvas/web`             |
 | **macOS & iOS (AppKit / UIKit)** | CoreGraphics (`CGContextRef`)                             |       No        |         Yes         | `packages/modules/canvas/apple`           |
-| **macOS & iOS (SwiftUI)**        | `GraphicsContext` via `NativeViewCanvasAppleCore`         |       No        |         Yes         | `packages/modules/canvas/swiftui`         |
+| **macOS & iOS (SwiftUI)**        | CoreGraphics via `NvCanvas`                               |       No        |         Yes         | `packages/modules/canvas/apple`           |
+| **watchOS**                      | SwiftUI `GraphicsContext`                                 |       No        |         Yes         | `packages/modules/canvas/watchos`         |
 | **Android (Views)**              | `android.graphics.Canvas` / `Paint` / `Path`              |       No        |         Yes         | `packages/modules/canvas/android`         |
 | **Android (Compose)**            | `DrawScope` via `NvDrawListPainter`                       |       No        |         Yes         | `packages/modules/canvas/compose`         |
 | **Windows**                      | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`)      |       No        |         Yes         | `packages/modules/canvas/windows`         |

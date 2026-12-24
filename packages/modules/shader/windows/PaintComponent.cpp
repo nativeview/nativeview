@@ -2,6 +2,7 @@
 // `D2D1_ALPHA_MODE_PREMULTIPLIED`) evaluated via `nv::shader_cxx` with rounded / squircle clip-to-bounds
 // and COM-referenced render-target / device-lost cleanup.
 #include <nv/shader/windows/paint_component.hpp>
+#include <nv/shader/windows/shader_renderer.hpp>
 
 #include <nv/host/clock.hpp>
 #include <nv/host/core_resources.hpp>
@@ -264,5 +265,52 @@ void WinShaderPaintComponent::on_memory_pressure(NvMemoryPressureLevel level) no
 std::unique_ptr<nv::win::WinPaintComponent> make_shader_paint_component() {
   return std::make_unique<WinShaderPaintComponent>();
 }
+
+#if defined(_WIN32)
+bool ShaderRenderer::paint(ID2D1RenderTarget* rt, const shader_cxx::ShaderProps& props, float x, float y, float width,
+                           float height, float scale) {
+  if (rt == nullptr || !std::isfinite(width) || !std::isfinite(height) || width <= 0.0f || height <= 0.0f) {
+    return false;
+  }
+  const auto [rw, rh] = shader_cxx::resolve_raster_dimensions(width, height, scale);
+  if (rw == 0u || rh == 0u) return false;
+  const size_t pitch = static_cast<size_t>(rw) * 4u;
+  const size_t byte_len = pitch * static_cast<size_t>(rh);
+  const auto uniforms = props.decoded_uniforms();
+  const auto source = props.decoded_source();
+
+  bool rendered_gpu = false;
+  if (props.preset == shader_cxx::ShaderPreset::Custom && source.has_value()) {
+    if (const auto hlsl = source->hlsl(); hlsl.has_value()) {
+      rendered_gpu = hlsl_renderer_.render_bgra_premultiplied(source->content_hash(), *hlsl, rw, rh, props.time_s,
+                                                              scale, uniforms ? &*uniforms : nullptr, scratch_bgra_);
+    }
+  }
+  if (!rendered_gpu) {
+    scratch_bgra_.resize(byte_len);
+    if (!shader_cxx::render_shader_argb32(props, rw, rh, scratch_bgra_.data(), pitch)) return false;
+  }
+  ID2D1Bitmap* bmp = nullptr;
+  const D2D1_BITMAP_PROPERTIES bmp_props = D2D1::BitmapProperties(
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+  if (FAILED(rt->CreateBitmap(D2D1::SizeU(rw, rh), scratch_bgra_.data(), static_cast<UINT32>(pitch), &bmp_props,
+                              &bmp)) ||
+      bmp == nullptr) {
+    if (bmp != nullptr) bmp->Release();
+    return false;
+  }
+  const D2D1_RECT_F dst = D2D1::RectF(x, y, x + width, y + height);
+  rt->DrawBitmap(bmp, &dst, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+  bmp->Release();
+  return true;
+}
+#else
+bool ShaderRenderer::paint(const shader_cxx::ShaderProps& props, float, float, float width, float height, float scale) {
+  const auto [rw, rh] = shader_cxx::resolve_raster_dimensions(width, height, scale);
+  if (rw == 0u || rh == 0u) return false;
+  std::vector<uint8_t> rgba(static_cast<size_t>(rw) * static_cast<size_t>(rh) * 4u, 0u);
+  return shader_cxx::render_shader_rgba(props, rw, rh, rgba);
+}
+#endif
 
 }  // namespace nv::shader_windows
