@@ -45,7 +45,7 @@ One input per block wins on every host except for cross-block selection, which �
 
 - **Size.** Its published web build (`loro-crdt` 1.21.2, `loro_wasm_bg.wasm`, with JS bindings compiled in) is 2,460 KB raw and 815 KB with Brotli 11. The production budget for a whole NVE web app is 240 KB (`docs/research/wasm-size/toolchain.md`).
 - **Two systems.** It brings its own version vector, wire format, snapshot format, and peer model. `RoomPolicy::validate_record` authorizes every record today; opaque `loro` updates would bypass it.
-- **Need.** With one text per block, sequences are short. The hard part of a general text CRDT, very long texts with long histories, does not arise.
+- **Need.** Texts stay short (§ 3.3). The hard part of a general text CRDT, very long texts with long histories, does not arise.
 
 `loro` is the **oracle of a separate test crate** (`packages/core/crdt/oracle`, a workspace of its own, so its 130 packages stay out of the main lock file and build). Randomized concurrent edits run in both: every character that survives in one survives exactly once in the other. Interleaving order may differ.
 
@@ -108,11 +108,32 @@ Built in `packages/framework/sync` (`doc/text.rs`, `client/text.rs`, `room/text.
 ### 3.3 `nativeview-editor`
 
 ```text
-Doc     = ordered blocks (RgaList) + document attributes
-Block   = id, kind, attributes, TextSeq | atom
+Doc     = segments + document attributes
+Segment = a stretch of a text: from its start, or from a separator in it, to the next separator
+Block   = a segment that starts a block, and the segments after it that continue it
 Kind    = open set registered by the app: paragraph, heading, list item, quote, code, image, …
 Command = pure function (Doc, Selection) -> Transaction
 ```
+
+**Blocks are cut out of texts; they do not own them.** The first draft said "one `TextSeq` per block". Splitting then has to move text from one sequence to another, and somebody may be typing in it. Measured with `TextSeq` on "Hello world", where B splits before "world" while A edits:
+
+| A, at the same time | Tail copied into a new text | Separator in the same text |
+| :-- | :-- | :-- |
+| types "!" at the end | "Hello !" / "world": wrong block | "Hello " / "world!" |
+| deletes "world" | "Hello " / "world": the text is back | "Hello " / "" |
+| types "XX" inside "world" | "Hello XX" / "world": wrong block | "Hello " / "woXXrld" |
+| types "!" while B joins the blocks | "!" stays behind in a removed block | nothing moves, so it stays in place |
+
+So text never moves:
+
+- **Split** inserts one separator character. Ids, authors, comments, and undo steps behind it stay valid. Enter at the very end of a block starts a new text instead, so texts stay short.
+- **Join** marks the second segment as a continuation of the block before it. It touches no text.
+- **Move** gives segments a new place. Typing in them is not affected.
+- **Delete** deletes the characters and hides the block, unless text that somebody typed there at the same time is still visible: then the block stays.
+
+A segment without a place of its own follows the separator order of its text. One that was inserted, joined, or moved is placed behind a character, not behind a block: if that block is split meanwhile, the character knows which half it belongs to. Places that refer to each other in a circle, after concurrent moves, are resolved by the later one giving way.
+
+**Rejected:** copying text (see the table); forwarding old ids to the new text, because every operation, anchor, and undo step would have to ask for the current address, and an operation that arrives late would have to be cut into two; one text for the whole document, because blocks move independently of each other, and a policy or a view could not address a part of it.
 
 - **Commands are the only way to change a document**: keyboard, toolbar, assistant, and remote control call the same ones. A transaction reports what it touches, so an app can refuse or review it.
 - **Suggestion**: a transaction that is stored and shown but not applied, with author and base version. Accept, reject, or keep both.
