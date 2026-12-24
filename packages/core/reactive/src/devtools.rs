@@ -190,8 +190,16 @@ pub(crate) struct ReactiveDevToolsState {
     pending_causes: Vec<ReactiveDepRef>,
     effect_runs: BTreeMap<u32, u32>,
     effect_target_node: BTreeMap<u32, NodeId>,
+    /// Effects run so far in the current flush.
+    ran_effects: Vec<u32>,
     flushes: VecDeque<FlushTraceEntry>,
+    /// Lists for the timeline entries to come, so that recording a flush allocates nothing: made
+    /// for a whole timeline with the first flush, then taken back from the oldest entry.
+    spare_lists: Vec<(Vec<ReactiveDepRef>, Vec<u32>)>,
 }
+
+/// Room of a timeline entry's lists before one has to grow.
+const SPARE_LIST_CAPACITY: usize = 8;
 
 impl ReactiveDevToolsState {
     pub(crate) fn record_cause(&mut self, dep: DepId) {
@@ -202,6 +210,7 @@ impl ReactiveDevToolsState {
     }
 
     pub(crate) fn bump_effect_run(&mut self, effect_index: u32) {
+        self.ran_effects.push(effect_index);
         let entry = self.effect_runs.entry(effect_index).or_insert(0);
         *entry = entry.saturating_add(1);
     }
@@ -222,14 +231,21 @@ impl ReactiveDevToolsState {
         passes: u16,
         effects_run: u32,
         cycle_detected: bool,
-        ran_effects: Vec<u32>,
         duration_us: u32,
     ) {
-        self.next_flush_seq = self.next_flush_seq.saturating_add(1);
-        let triggered_by = core::mem::take(&mut self.pending_causes);
-        if self.flushes.len() >= MAX_FLUSH_TRACE_ENTRIES {
-            self.flushes.pop_front();
+        if self.next_flush_seq == 0 {
+            self.flushes.reserve_exact(MAX_FLUSH_TRACE_ENTRIES);
+            self.spare_lists.resize_with(MAX_FLUSH_TRACE_ENTRIES, || {
+                (Vec::with_capacity(SPARE_LIST_CAPACITY), Vec::with_capacity(SPARE_LIST_CAPACITY))
+            });
         }
+        self.next_flush_seq = self.next_flush_seq.saturating_add(1);
+        if self.flushes.len() >= MAX_FLUSH_TRACE_ENTRIES {
+            self.recycle_oldest();
+        }
+        let (mut triggered_by, mut ran_effects) = self.spare_lists.pop().unwrap_or_default();
+        triggered_by.append(&mut self.pending_causes);
+        ran_effects.append(&mut self.ran_effects);
         self.flushes.push_back(FlushTraceEntry {
             seq: self.next_flush_seq,
             passes,
@@ -241,8 +257,18 @@ impl ReactiveDevToolsState {
         });
     }
 
+    fn recycle_oldest(&mut self) {
+        if let Some(mut entry) = self.flushes.pop_front() {
+            entry.triggered_by.clear();
+            entry.ran_effects.clear();
+            self.spare_lists.push((entry.triggered_by, entry.ran_effects));
+        }
+    }
+
     pub(crate) fn clear_timeline(&mut self) {
-        self.flushes.clear();
+        while !self.flushes.is_empty() {
+            self.recycle_oldest();
+        }
         self.pending_causes.clear();
     }
 }
@@ -411,5 +437,29 @@ mod tests {
 
         rt.devtools_clear_timeline();
         assert!(rt.devtools_graph_snapshot().flushes.is_empty());
+    }
+    #[test]
+    fn a_full_timeline_drops_the_oldest_flush_and_keeps_each_entrys_own_lists() {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+        let (a, b) = rt.run(|| {
+            let (a, b) = (Signal::new(0i32), Signal::new(0i32));
+            create_effect(move || drop(a.get()));
+            create_effect(move || drop(b.get()));
+            (a, b)
+        });
+        rt.devtools_clear_timeline();
+        rt.run(|| {
+            for i in 1..=(MAX_FLUSH_TRACE_ENTRIES as i32 + 5) {
+                if i % 2 == 0 { a.set(i) } else { b.set(i) }
+            }
+        });
+        let flushes = rt.devtools_graph_snapshot().flushes;
+        assert_eq!(flushes.len(), MAX_FLUSH_TRACE_ENTRIES);
+        for pair in flushes.windows(2) {
+            assert_eq!(pair[1].seq, pair[0].seq + 1);
+            assert_eq!((pair[0].ran_effects.len(), pair[0].triggered_by.len()), (1, 1));
+            assert_ne!(pair[0].ran_effects, pair[1].ran_effects, "the effects take turns");
+            assert_ne!(pair[0].triggered_by, pair[1].triggered_by);
+        }
     }
 }
