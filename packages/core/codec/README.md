@@ -58,6 +58,7 @@ r.finish().unwrap();
 
 - [`ByteReader`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=ByteReader) — Strictly bounds-checked, DoS-hardened little-endian reader with nesting
   depth limits ([`DEFAULT_MAX_DEPTH`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=DEFAULT_MAX_DEPTH)) and zero-byte amplification budgets.
+- [`read_u32_at`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=read_u32_at) (and `u16` / `u64`) — One value at a byte offset of a slice.
 - [`ByteSink`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=ByteSink), [`ByteWriter`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=ByteWriter), [`SliceWriter`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=SliceWriter), and [`StackWriter`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=StackWriter) — Shared writing trait
   covering heap buffers, fixed-size stack slices ([`write_fixed`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=write_fixed)), and stack-first spill
   writers ([`with_stack_writer`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=with_stack_writer)).
@@ -70,6 +71,7 @@ r.finish().unwrap();
 - [`FlatRecordDesc`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=FlatRecordDesc) — Schema descriptor of flat `u32` records that are read by field,
   [`FlatRecordRules`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=FlatRecordRules), its validator resolved at compile time, and [`resource_uri_allowed`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=resource_uri_allowed), the
   rule for URI strings in them.
+- [`percent`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=percent) — Percent-decoding of URIs and `application/x-www-form-urlencoded` values.
 - [`json`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json) — Strict, bounded RFC 8259 JSON pull scanner ([`json::JsonScanner`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json%3A%3AJsonScanner)) and string
   escaper ([`json::push_string`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json%3A%3Apush_string)) for the small JSON text formats the engine reads and writes
   (Connect error bodies, manifests).
