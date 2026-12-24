@@ -13,11 +13,11 @@ nativeview_test_support::install_counting_allocator!();
 fn register_installs_the_media_picker_table_system() {
     let mut registry = SkiaTableRegistry::new();
     nativeview_media_picker_skia::register(&mut registry);
-    assert_eq!(registry.iter().len(), 1);
-    let system = registry.get(MediaPicker::slot()).expect("the media-picker skia leaf is registered");
+    assert_eq!(registry.retained().iter().len(), 1);
+    let system = registry.retained().get(MediaPicker::slot()).expect("the media-picker skia leaf is registered");
     assert_eq!(system.slot(), MediaPicker::slot());
 
-    let (found, allocs) = count_allocs(|| (0..64).all(|_| registry.get(black_box(MediaPicker::slot())).is_some()));
+    let (found, allocs) = count_allocs(|| (0..64).all(|_| registry.retained().get(black_box(MediaPicker::slot())).is_some()));
     assert!(found);
     assert_eq!(allocs, 0, "table-system lookup must make 0 heap allocations");
 }
