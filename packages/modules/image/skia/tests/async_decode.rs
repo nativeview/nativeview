@@ -98,7 +98,7 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("photo_1024x768.png");
     std::fs::write(&path, make_split_png(1024, 768, false)).expect("write temp PNG");
-    let uri = format!("file://{}", path.display());
+    let uri = nativeview_resources::file_uri_for_path(&path.to_string_lossy(), cfg!(windows));
 
     let cache = ImageCache::new(32, 32 * 1024 * 1024);
     let wakes = Arc::new(AtomicUsize::new(0));
@@ -185,7 +185,7 @@ fn generation_fence_cancellation_and_reentrant_wake_never_deadlock() {
     for i in 0..64 {
         let p = dir.join(format!("img_{i}.png"));
         std::fs::write(&p, &png).expect("write temp PNG");
-        uris.push(format!("file://{}", p.display()));
+        uris.push(nativeview_resources::file_uri_for_path(&p.to_string_lossy(), cfg!(windows)));
     }
 
     let cache = Arc::new(ImageCache::new(128, 64 * 1024 * 1024));

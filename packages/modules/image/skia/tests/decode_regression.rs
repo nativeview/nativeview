@@ -19,7 +19,7 @@ fn temp_png(tag: &str, png: &[u8]) -> (std::path::PathBuf, String) {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("img.png");
     std::fs::write(&path, png).expect("write temp PNG");
-    let uri = format!("file://{}", path.display());
+    let uri = nativeview_resources::file_uri_for_path(&path.to_string_lossy(), cfg!(windows));
     (dir, uri)
 }
 
@@ -107,7 +107,7 @@ fn undecodable_source_is_never_re_decoded_within_a_generation() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("corrupt.png");
     std::fs::write(&path, b"\x89PNG\r\n\x1a\nnot really a png at all").expect("write");
-    let uri = format!("file://{}", path.display());
+    let uri = nativeview_resources::file_uri_for_path(&path.to_string_lossy(), cfg!(windows));
     let (cache, _, clock) = counting_cache(8, 1024 * 1024);
     let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
     cache.drain_workers();
@@ -134,7 +134,7 @@ fn failed_source_is_retried_after_the_backoff_and_loads_once_fixed() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("late.png");
     std::fs::write(&path, b"\x89PNG\r\n\x1a\npartially written").expect("write");
-    let uri = format!("file://{}", path.display());
+    let uri = nativeview_resources::file_uri_for_path(&path.to_string_lossy(), cfg!(windows));
     let (cache, _, clock) = counting_cache(8, 1024 * 1024);
     let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
     cache.drain_workers();
@@ -277,7 +277,7 @@ fn a_failed_decode_wakes_then_wakes_again_when_its_backoff_ends() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("late.png");
     std::fs::write(&path, b"\x89PNG\r\n\x1a\nnot yet").expect("write");
-    let uri = format!("file://{}", path.display());
+    let uri = nativeview_resources::file_uri_for_path(&path.to_string_lossy(), cfg!(windows));
     let (cache, wakes, clock) = counting_cache(8, 1024 * 1024);
     assert!(matches!(
         cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),

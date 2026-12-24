@@ -5953,6 +5953,7 @@ dependencies = [
  "nativeview-codec",
  "nativeview-engine",
  "nativeview-physics",
+ "nativeview-resources",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",

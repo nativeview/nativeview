@@ -61,7 +61,7 @@ fn decodes_file_uri_and_raw_rgba_and_evicts_lru() {
         std::process::id()
     ));
     std::fs::write(&tmp_path, &raw_png).unwrap();
-    let file_uri = format!("file://{}", tmp_path.display());
+    let file_uri = nativeview_resources::file_uri_for_path(&tmp_path.to_string_lossy(), cfg!(windows));
 
     let cache = ImageCache::new(2, 1024);
     let from_file = cache.get_or_decode(&file_uri).expect("decode file:// PNG");

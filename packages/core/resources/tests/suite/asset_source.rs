@@ -72,20 +72,20 @@ fn file_source_authority_regular_files_and_size_caps() {
     let spaced = dir.join("hello world.bin");
     std::fs::write(&spaced, b"file-bytes").unwrap();
     std::fs::write(dir.join("big.bin"), vec![9u8; 64]).unwrap();
-    let path = |name: &str| dir.join(name).to_string_lossy().replace(' ', "%20");
+    let uri = |name: &str| nativeview_resources::file_uri_for_path(&dir.join(name).to_string_lossy(), cfg!(windows));
     let src = FileAssetSource::with_max_bytes(32);
 
-    for uri in [format!("file://{}", path("hello world.bin")), format!("FILE://LOCALHOST{}", path("hello world.bin"))] {
+    for uri in [uri("hello world.bin"), uri("hello world.bin").replacen("file://", "FILE://LOCALHOST", 1)] {
         assert_eq!(&*src.load(&uri).unwrap().unwrap().bytes, b"file-bytes", "{uri}");
     }
     for bad_authority in ["file://etc/passwd", "file://server/share/x", "file://localhostfoo/x", "file://localhost", "file://"] {
         assert!(matches!(src.load(bad_authority), Some(Err(AssetError::InvalidUri(_)))), "{bad_authority}");
     }
-    assert_eq!(src.load(&format!("file://{}", path("big.bin"))), Some(Err(AssetError::TooLarge { size: 64, limit: 32 })));
-    assert_eq!(src.load(&format!("file://{}", path("missing.bin"))), Some(Err(AssetError::NotFound)));
+    assert_eq!(src.load(&uri("big.bin")), Some(Err(AssetError::TooLarge { size: 64, limit: 32 })));
+    assert_eq!(src.load(&uri("missing.bin")), Some(Err(AssetError::NotFound)));
     assert_eq!(src.load("file:///tmp/bad%00file"), Some(Err(AssetError::PathTraversal)));
     assert_eq!(src.load("file:///tmp/bad%FFfile"), Some(Err(AssetError::InvalidEncoding)));
-    assert_eq!(src.load(&format!("file://{}", dir.to_string_lossy())), Some(Err(AssetError::NotRegularFile)));
+    assert_eq!(src.load(&uri("")), Some(Err(AssetError::NotRegularFile)));
     assert!(src.load("https://example.com/a.png").is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }

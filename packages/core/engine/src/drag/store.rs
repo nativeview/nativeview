@@ -177,7 +177,7 @@ pub fn build_os_files_payload(paths: &[PathBuf]) -> (DragPayload, Vec<u8>) {
         #[cfg(target_arch = "wasm32")]
         let size_bytes = 0u64;
         let mime = infer_mime_from_path(path).to_owned();
-        uris.push(format!("file://{path_str}"));
+        uris.push(nativeview_resources::file_uri_for_path(&path_str, cfg!(windows)));
         files.push(DragFileEntry {
             handle_id: DragFileHandle::NONE,
             name,
@@ -202,6 +202,16 @@ mod tests {
     use super::*;
     use nativeview_abi::EventSet;
     use nativeview_tables::tables::Interaction;
+
+    #[test]
+    fn dropped_files_are_named_by_valid_uris() {
+        let uri = |path: &str| build_os_files_payload(&[PathBuf::from(path)]).0.uris.remove(0);
+        if cfg!(windows) {
+            assert_eq!(uri(r"C:\my files\a#b.png"), "file:///C:/my%20files/a%23b.png");
+        } else {
+            assert_eq!(uri("/tmp/my files/a#b.png"), "file:///tmp/my%20files/a%23b.png");
+        }
+    }
 
     #[test]
     fn infer_mime_handles_case_unknown_and_long_extensions() {

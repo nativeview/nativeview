@@ -314,7 +314,7 @@ fn filesystem_v2_capabilities_file_io_and_grants_roundtrip() {
             .as_nanos()
     ));
     let path_str = file_path.to_string_lossy().into_owned();
-    let file_uri = format!("file://{path_str}");
+    let file_uri = nativeview_resources::file_uri_for_path(&path_str, cfg!(windows));
 
     assert_eq!(
         await_async(|cb| native.read_file(&path_str, cb)),
