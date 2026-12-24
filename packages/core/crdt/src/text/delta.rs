@@ -101,10 +101,17 @@ impl TextSeq {
         for span in returned.iter() {
             self.visible_text(span, &mut out);
         }
+        let gone = match deleted {
+            Deleted::WithText => IdSet::default(),
+            Deleted::Withheld => self.waiting_deletes(),
+        };
         for op in self.waiting() {
             let ids = op.op_ids();
             if since.get(ids.id.peer) < ids.id.seq + u64::from(ids.len) - 1 {
-                out.push(op.clone());
+                match without_text(op, &gone) {
+                    Some(parts) => out.extend(parts),
+                    None => out.push(op.clone()),
+                }
             }
         }
         out
@@ -126,7 +133,10 @@ impl TextSeq {
                     known += piece.span.len;
                     hidden |= !piece.state.visible();
                 });
-                if known < ids.len || !hidden {
+                if known < ids.len {
+                    return without_text(op, &self.waiting_deletes());
+                }
+                if !hidden {
                     return None;
                 }
                 let mut out = Vec::new();
@@ -150,6 +160,15 @@ impl TextSeq {
             }
             _ => None,
         }
+    }
+
+    /// Characters that will be deleted as soon as what they or their deletes wait for arrives.
+    fn waiting_deletes(&self) -> IdSet {
+        let deletes = self.waiting().filter_map(|op| match op {
+            TextOp::Delete { spans, .. } => Some(spans),
+            _ => None,
+        });
+        deletes.flatten().collect()
     }
 
     /// Characters the last [`Self::apply`] made visible again. Someone who has them without their
@@ -278,4 +297,34 @@ impl TextSeq {
             .filter(|(_, run)| run.state.body == RunBody::Refused)
             .map(|(_, run)| IdSpan::new(run.id, run.len))
     }
+}
+
+/// The insert `op` in parts, those in `gone` without their text. `None` when that changes nothing.
+fn without_text(op: &TextOp, gone: &IdSet) -> Option<Vec<TextOp>> {
+    let ids = op.op_ids();
+    let is_text = matches!(
+        op,
+        TextOp::Insert {
+            body: TextBody::Text(_),
+            ..
+        }
+    );
+    let hidden: Vec<IdSpan> = gone.within(ids).filter(|_| is_text).collect();
+    if hidden.is_empty() {
+        return None;
+    }
+    let kept = gone.outside(ids);
+    let mut parts: Vec<(IdSpan, bool)> = kept.into_iter().map(|span| (span, false)).collect();
+    parts.extend(hidden.into_iter().map(|span| (span, true)));
+    parts.sort_unstable_by_key(|(span, _)| span.id.seq);
+    let part = |(span, hide): (IdSpan, bool)| {
+        let mut part = op.slice((span.id.seq - ids.id.seq) as u32, span.len);
+        if let TextOp::Insert { body, .. } = &mut part
+            && hide
+        {
+            *body = TextBody::Withheld(span.len);
+        }
+        part
+    };
+    Some(parts.into_iter().map(part).collect())
 }

@@ -328,3 +328,58 @@ fn a_second_server_knows_deleted_text_and_keeps_it_to_itself() {
     let read = |c: &SyncClient| c.doc().read_text(BODY).unwrap().as_str().to_owned();
     assert_eq!((read(&a), read(&b)), (read(&b), "between servers".into()));
 }
+
+/// The room has an insert and its delete, but not the text in front of them. Neither is applied yet,
+/// and still nobody may read what is deleted already.
+#[test]
+fn deleted_text_that_waits_for_a_lost_frame_stays_in_the_room() {
+    for swapped in [false, true] {
+        let mut desk = desk();
+        let (a, b) = (desk.join(1), desk.join(2));
+        let mut frames = Vec::new();
+        for edit in [
+            TextCommand::Insert { at: 0, text: "ab" },
+            TextCommand::Insert {
+                at: 2,
+                text: "secret, kept",
+            },
+            TextCommand::Delete(2..8),
+        ] {
+            desk.edit(a, &edit);
+            while let Some(frame) = desk.client(a).pop_sync_outbound() {
+                frames.push(frame);
+            }
+        }
+        let first = frames.remove(0);
+        if swapped {
+            frames.swap(0, 1);
+        }
+        let now = desk.now;
+        for frame in frames {
+            let handled = desk.hub.room_mut().handle_sync_frame(a, frame, now);
+            handled.expect("handled");
+        }
+        let late = desk.join(7);
+        let knows = |desk: &Desk<AllowAllPolicy>, sid| {
+            let doc = desk.hub.client(sid).expect("client").doc();
+            let records = doc.full_delta_since(&VersionVector::new()).records;
+            format!("{records:?}").contains("secret")
+        };
+        assert!(!knows(&desk, late), "swapped {swapped}");
+        if swapped {
+            assert!(!knows(&desk, b), "the delete was there first");
+        }
+        let handled = desk.hub.room_mut().handle_sync_frame(a, first, now);
+        handled.expect("handled");
+        desk.pump();
+        for text in [
+            desk.text(a),
+            desk.text(b),
+            desk.text(late),
+            desk.room_text(),
+        ] {
+            assert_eq!(text, "ab, kept");
+        }
+        assert_eq!(words(&desk, late, span(1, 3, 6)), "");
+    }
+}
