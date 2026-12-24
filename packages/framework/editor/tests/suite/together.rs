@@ -290,6 +290,10 @@ fn a_deleted_separator_still_separates() {
     desk.sync();
     desk.check();
     assert_eq!(desk.texts(1), ["one", " two!", "x"]);
+    // Whoever joins now is not told what the deleted character was.
+    desk.join_late();
+    desk.check();
+    assert_eq!(desk.texts(2), ["one", " two!", "x"]);
 }
 
 fn undo(editor: &mut Editor, client: &mut SyncClient, now: u64) -> Result<bool, EditorError> {

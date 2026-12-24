@@ -133,7 +133,7 @@ Command = pure function (Doc, Selection) -> Transaction
 
 So text never moves. A document has a **log** of structure entries that only grows, and its blocks are a pure function of that log and the texts (`Structure::read`). Everybody with the same entries sees the same blocks, whatever the order of arrival.
 
-- **Split** inserts one separator character. Ids, authors, comments, and undo steps behind it stay valid. Enter at the very end of a block starts a new text instead, so texts stay short. A separator counts even if somebody deletes it.
+- **Split** inserts one separator character. Ids, authors, comments, and undo steps behind it stay valid. Enter at the very end of a block starts a new text instead, so texts stay short. A separator counts even if somebody deletes it: the entry of the split names it, because a deleted character does not tell latecomers what it was.
 - **Join** marks the second segment as a continuation of the block before it. It touches no text.
 - **Move** gives a block a new slot. The old slot stays as a gap, so whatever followed the block stays where it was.
 - **Remove** deletes the characters and hides the block, unless text that somebody typed there at the same time is still visible: then the block stays with it.

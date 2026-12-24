@@ -184,6 +184,21 @@ pub(crate) enum Aspect {
 }
 
 impl Change {
+    /// The segment it is about, unless it creates one.
+    pub(crate) fn segment(&self) -> Option<SegmentId> {
+        match self {
+            Self::New { .. } => None,
+            Self::Put { segment, .. }
+            | Self::Return { segment, .. }
+            | Self::Join { segment, .. }
+            | Self::Part { segment }
+            | Self::Hide { segment, .. }
+            | Self::Show { segment }
+            | Self::Kind { segment, .. }
+            | Self::Attribute { segment, .. } => Some(*segment),
+        }
+    }
+
     /// What this entry decides. `own` is the segment a [`Self::New`] creates.
     pub(crate) fn aspect(&self, own: SegmentId) -> Aspect {
         match self {

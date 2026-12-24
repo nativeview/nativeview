@@ -26,12 +26,18 @@ pub(crate) struct Parts {
 }
 
 impl Parts {
-    fn add_text(&mut self, text: u64, seq: Option<&TextSeq>) {
+    /// Divides a text at its separators: the visible ones, and those an entry names. A deleted one
+    /// still separates, and what it was is not known to everybody any more.
+    fn add_text(&mut self, text: u64, seq: Option<&TextSeq>, named: &[Id]) {
         if self.texts.contains_key(&text) {
             return;
         }
         let first = self.all.len();
-        let found = seq.map_or_else(Vec::new, |t| t.occurrences(SEPARATOR));
+        let mut found = seq.map_or_else(Vec::new, |t| t.occurrences(SEPARATOR));
+        let named = named.iter().filter_map(|&id| seq?.occurrence(id.into()));
+        found.extend(named.filter(|o| o.bytes.is_empty()));
+        found.sort_unstable_by_key(|o| o.position);
+        found.dedup_by_key(|o| o.id);
         let len = seq.map_or(0, TextSeq::len);
         let mut start = 0;
         let mut separator = None;
@@ -100,10 +106,18 @@ impl<'a> Builder<'a> {
         own: impl Fn(&Order) -> SegmentId,
     ) -> Self {
         let mut parts = Parts::default();
+        let mut named: HashMap<u64, Vec<Id>> = HashMap::new();
+        for segment in entries.iter().filter_map(|(_, change)| change.segment()) {
+            named
+                .entry(segment.text)
+                .or_default()
+                .extend(segment.separator);
+        }
         for (order, change) in entries {
             if let Change::New { .. } = change {
                 let text = own(order).text;
-                parts.add_text(text, doc.read_text(StateKey(text)));
+                let named = named.get(&text).map_or(&[][..], Vec::as_slice);
+                parts.add_text(text, doc.read_text(StateKey(text)), named);
             }
         }
         let count = parts.all.len();

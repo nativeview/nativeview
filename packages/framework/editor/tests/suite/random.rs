@@ -172,6 +172,7 @@ fn run(seed: u64, deletes: bool, faults: bool) -> Desk {
         desk.hub.trigger_anti_entropy();
     }
     desk.sync();
+    desk.join_late();
     desk.check();
     desk
 }

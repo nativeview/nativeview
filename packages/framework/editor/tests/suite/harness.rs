@@ -130,6 +130,15 @@ impl<P: RoomPolicy> Desk<P> {
         self.find(who, text).block
     }
 
+    /// Somebody joins now, with nothing but what the room tells.
+    pub fn join_late(&mut self) {
+        let peer = PeerId::new(100 + self.people.len() as u64);
+        let sid = self.hub.add_client(SyncClient::new(ROOM, peer));
+        let editor = Editor::new(DOC, schema());
+        self.people.push(Person { sid, editor });
+        self.sync();
+    }
+
     /// Everybody sees the same blocks, and every segment is in one place.
     pub fn check(&self) {
         let first = self.structure(0);
@@ -160,7 +169,11 @@ pub fn check_partition(client: &SyncClient, structure: &Structure) {
     let mut visible = 0;
     for &text in &texts {
         let seq = client.doc().read_text(StateKey(text));
-        let separators = seq.map_or_else(Vec::new, |t| t.occurrences(nativeview_editor::SEPARATOR));
+        let mut separators =
+            seq.map_or_else(Vec::new, |t| t.occurrences(nativeview_editor::SEPARATOR));
+        let named = seen.iter().filter(|s| s.text == text);
+        let named = named.filter_map(|s| seq?.occurrence(s.separator?.into()));
+        separators.extend(named.filter(|o| o.bytes.is_empty()));
         expected += 1 + separators.len();
         let standing: usize = separators.iter().map(|o| o.bytes.len()).sum();
         visible += seq.map_or(0, |t| t.len()) - standing;

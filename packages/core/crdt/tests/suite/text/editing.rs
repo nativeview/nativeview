@@ -329,7 +329,7 @@ fn waiting_operations_are_limited_by_size() {
 }
 
 #[test]
-fn occurrences_and_positions_include_deleted_characters() {
+fn occurrences_are_visible_and_positions_include_deleted_characters() {
     for_seeds(150, |seed| {
         let mut world = World::new(seed);
         world.run(25);
@@ -338,8 +338,20 @@ fn occurrences_and_positions_include_deleted_characters() {
         // Every character ever typed, in the order the text has them.
         let mut all = Vec::new();
         for c in ['a', 'e', '\u{301}', '\u{1F469}', '\u{200D}', 'x', '\n'] {
-            let found = text.occurrences(c);
+            let mut found = text.occurrences(c);
+            assert_eq!(found.len(), text.as_str().matches(c).count());
             assert!(found.is_sorted_by_key(|o| o.position));
+            // Deleted ones can be asked for by id.
+            let deleted = text.deletions().into_iter().flat_map(|d| d.chars);
+            let deleted =
+                deleted.flat_map(|s| (0..s.len).map(move |i| (s.id.peer, s.id.seq + u64::from(i))));
+            let deleted: std::collections::BTreeSet<_> = deleted.collect();
+            for (peer, seq) in deleted {
+                let one = OpId::new(peer, seq);
+                if text.text_of(&[IdSpan::new(one, 1)]) == c.to_string() {
+                    found.push(text.occurrence(one).unwrap());
+                }
+            }
             let visible: String = found
                 .iter()
                 .map(|o| &text.as_str()[o.bytes.clone()])

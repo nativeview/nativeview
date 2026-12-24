@@ -166,40 +166,44 @@ impl TextSeq {
         Some(TextPosition(self.store.rank(ix), off))
     }
 
-    /// Every occurrence of `wanted` in document order, deleted ones included: an application can
-    /// divide a text with a separator character.
+    /// Every visible occurrence of `wanted` in document order: an application can divide a text with
+    /// a separator character. Deleted ones are not among them, because not every replica knows what
+    /// deleted characters say; ask for those by id ([`Self::occurrence`]).
     pub fn occurrences(&self, wanted: char) -> Vec<TextOccurrence> {
         let mut out = Vec::new();
         let mut start = 0usize;
-        for (ix, run) in self.store.iter() {
+        for (ix, run) in self.store.iter().filter(|(_, run)| run.visible()) {
             let rank = self.store.rank(ix);
-            let mut push = |off: u32, bytes: core::ops::Range<usize>| {
+            let text = &self.text[start..start + run.bytes as usize];
+            let (mut chars, mut seen) = (0u32, 0usize);
+            for (at, found) in text.match_indices(wanted) {
+                chars += text[seen..at].chars().count() as u32;
                 out.push(TextOccurrence {
-                    id: id_add(run.id, off),
-                    position: TextPosition(rank, off),
-                    bytes,
+                    id: id_add(run.id, chars),
+                    position: TextPosition(rank, chars),
+                    bytes: start + at..start + at + found.len(),
                 });
-            };
-            if run.visible() {
-                let text = &self.text[start..start + run.bytes as usize];
-                let mut chars = 0u32;
-                let mut seen = 0usize;
-                for (at, found) in text.match_indices(wanted) {
-                    chars += text[seen..at].chars().count() as u32;
-                    push(chars, start + at..start + at + found.len());
-                    seen = at + found.len();
-                    chars += 1;
-                }
-                start += run.bytes as usize;
-            } else if run.state.body == RunBody::Text {
-                for (span, text) in self.hidden.parts(IdSpan::new(run.id, run.len)) {
-                    let first = (span.id.seq - run.id.seq) as u32;
-                    for (off, _) in text.chars().enumerate().filter(|(_, c)| *c == wanted) {
-                        push(first + off as u32, start..start);
-                    }
-                }
+                seen = at + found.len();
+                chars += 1;
             }
+            start += run.bytes as usize;
         }
         out
+    }
+
+    /// Where the character `id` is, or was when it is deleted. `None` while it is unknown, and when
+    /// its insert was refused.
+    pub fn occurrence(&self, id: OpId) -> Option<TextOccurrence> {
+        let mut found = None;
+        self.for_each_piece(IdSpan::new(id, 1), |piece| {
+            if piece.state.body != RunBody::Refused {
+                found = Some(piece.bytes);
+            }
+        });
+        Some(TextOccurrence {
+            id,
+            position: self.position(id)?,
+            bytes: found?,
+        })
     }
 }
