@@ -38,18 +38,14 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
         None
     }
 
-    /// Number of nested views this route shows: `1`, plus the levels of a `#[nest]` field.
-    fn levels(&self) -> usize {
-        1
-    }
-
-    /// Number of leading levels at which `self` and `other` show the same view.
+    /// Paths of the views this route shows, outermost first: its own path, preceded by the path of
+    /// every frame around a `#[nest]` field.
     ///
-    /// The path identifies a view; query parameters and the fragment are its state. A level stays
-    /// mounted while it is shared, so `/projects/7/a?sel=1` and `/projects/7/a?sel=2` share every
-    /// level and only readers of `sel` update.
-    fn shared_levels(&self, other: &Self) -> usize {
-        __private::shares_path(self, other)
+    /// The path identifies a view; query parameters and the fragment are its state. A view stays
+    /// mounted while its path stays, so `/projects/7/a?sel=1` and `/projects/7/a?sel=2` show the
+    /// same views and only readers of `sel` update.
+    fn view_paths(&self) -> Vec<String> {
+        __private::own_view_path(self)
     }
 
     /// Convenience helper parsing a full relative URI (`"/issues/42?tab=comments#top"`).
@@ -196,23 +192,19 @@ pub mod __private {
         }
     }
 
-    /// `1` when both routes have the same path, `0` otherwise.
-    pub fn shares_path<R: Routable>(a: &R, b: &R) -> usize {
-        usize::from(a == b || split_uri(&a.to_path()).path == split_uri(&b.to_path()).path)
+    /// [`Routable::view_paths`] of a route without a nested one.
+    pub fn own_view_path<R: Routable>(route: &R) -> Vec<String> {
+        vec![split_uri(&route.to_path()).path.to_owned()]
     }
 
-    /// Shared levels of two routes of the same variant with nested routes `an` and `bn`.
-    pub fn shared_nested_levels<R: Routable, N: Routable>(a: &R, an: &N, b: &R, bn: &N) -> usize {
-        fn own_path<'a>(full: &'a str, nested: &str) -> &'a str {
-            let full = split_uri(full).path;
-            let nested = split_uri(nested).path.trim_end_matches('/');
-            full.strip_suffix(nested).unwrap_or(full).trim_end_matches('/')
-        }
-        if own_path(&a.to_path(), &an.to_path()) == own_path(&b.to_path(), &bn.to_path()) {
-            1 + an.shared_levels(bn)
-        } else {
-            0
-        }
+    /// [`Routable::view_paths`] of `frame`, which shows `nested` inside of it.
+    pub fn nested_view_paths<R: Routable, N: Routable>(frame: &R, nested: &N) -> Vec<String> {
+        let full = frame.to_path();
+        let full = split_uri(&full).path;
+        let inner = nested.view_paths();
+        let rest = inner.last().map_or("", |p| p.trim_end_matches('/'));
+        let own = full.strip_suffix(rest).unwrap_or(full).trim_end_matches('/');
+        std::iter::once(own.to_owned()).chain(inner.iter().map(|p| format!("{own}{p}"))).collect()
     }
 
     /// Formats a route pattern with percent-encoded `:param` / `*wildcard` values and optional

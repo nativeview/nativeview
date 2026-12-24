@@ -22,6 +22,7 @@ use crate::events::layout_tracker::{
     sanitize_layout_origin, LayoutObservationMap, LayoutObserverOps,
 };
 use crate::events::{EventSinks, WebEventState};
+use crate::wasm::scroll_dom::read_scroll_xy_f64;
 
 struct SharedObserverState {
     map: LayoutObservationMap<web_sys::Element>,
@@ -231,17 +232,9 @@ fn handle_resize_entries(
         return;
     }
 
-    struct PendingEntry {
-        id: NodeId,
-        target: Option<web_sys::Element>,
-        width: f32,
-        height: f32,
-        want_layout: bool,
-        want_resize: bool,
-    }
-
-    let mut changed: Vec<PendingEntry> = Vec::new();
-    let mut any_want_layout = false;
+    // Size changes by node: `(width, height, wants its position, wants its size)`.
+    let mut resized: HashMap<NodeId, (f32, f32, bool, bool)> = HashMap::default();
+    let mut positioned: Vec<(NodeId, web_sys::Element, (f32, f32))> = Vec::new();
     {
         let Ok(mut guard) = shared.try_borrow_mut() else { return; };
         let Ok(state) = sinks.state.try_borrow() else { return; };
@@ -280,76 +273,94 @@ fn handle_resize_entries(
             }
             let (raw_w, raw_h) = extract_entry_size(&entry);
             if let Some((w, h)) = map.record_measurement(id, raw_w, raw_h) {
-                any_want_layout |= want_layout;
-                changed.push(PendingEntry {
-                    id,
-                    target: want_layout.then_some(target),
-                    width: w,
-                    height: h,
-                    want_layout,
-                    want_resize,
-                });
+                resized.insert(id, (w, h, want_layout, want_resize));
             }
         }
-    }
-
-    if changed.is_empty() {
-        return;
+        if resized.is_empty() {
+            return;
+        }
+        // Whatever changed its size may have moved the others: a node keeps its size when the one
+        // above it grows, so the browser reports nothing for it.
+        positioned.extend(map.positioned().map(|(id, el, size)| (id, el.clone(), size)));
     }
 
     // Read-only phase on the browser's freshly laid-out tree (zero DOM writes -> zero reflow):
-    // call `getBoundingClientRect()` strictly for `LayoutEvent::Layout` subscribers.
-    // `LayoutEvent::Resize`-only nodes read `(w, h)` directly from `borderBoxSize` with zero calls.
-    let (root_x, root_y) = if any_want_layout {
-        let root_rect = mount_root.get_bounding_client_rect();
-        sanitize_layout_origin(root_rect.left() as f32, root_rect.top() as f32)
+    // geometry is read strictly for `LayoutEvent::Layout` subscribers. `LayoutEvent::Resize`-only
+    // nodes read `(w, h)` directly from `borderBoxSize` with zero calls.
+    positioned.retain(|(_, el, _)| el.is_connected());
+    let measured: Vec<_> = if positioned.is_empty() {
+        Vec::new()
     } else {
-        (0.0, 0.0)
+        let mut origins = ContentOrigins::new(mount_root);
+        positioned.into_iter().map(|(id, el, size)| (id, origins.of(&el), size)).collect()
     };
-    struct BatchItem {
-        node: NodeId,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        want_layout: bool,
-        want_resize: bool,
+    let mut batch: Vec<(NodeId, (f32, f32), (f32, f32))> = Vec::with_capacity(measured.len());
+    {
+        let Ok(mut guard) = shared.try_borrow_mut() else { return; };
+        for (id, (x, y), size) in measured {
+            let moved = guard.map.record_origin(id, x, y).is_some();
+            if moved || resized.get(&id).is_some_and(|entry| entry.2) {
+                batch.push((id, sanitize_layout_origin(x, y), size));
+            }
+        }
     }
-    let mut batch_items: Vec<BatchItem> = Vec::with_capacity(changed.len());
-    for item in changed {
-        let (x, y) = if let Some(target) = item.target {
-            let r = target.get_bounding_client_rect();
-            sanitize_layout_origin(r.left() as f32 - root_x, r.top() as f32 - root_y)
-        } else {
-            (0.0, 0.0)
-        };
-        batch_items.push(BatchItem {
-            node: item.id,
-            x,
-            y,
-            width: item.width,
-            height: item.height,
-            want_layout: item.want_layout,
-            want_resize: item.want_resize,
-        });
-    }
+    batch.sort_unstable_by_key(|(id, ..)| id.raw());
 
     sinks.emit(|q, surface, timestamp| {
-        for item in batch_items {
-            if item.want_layout {
-                q.push_layout(LayoutEventInput {
-                    surface,
-                    node: item.node,
-                    timestamp,
-                    x: item.x,
-                    y: item.y,
-                    width: item.width,
-                    height: item.height,
-                });
-            }
-            if item.want_resize {
-                q.push_resize(surface, item.node, timestamp, item.width, item.height);
+        for (node, (x, y), (width, height)) in batch {
+            q.push_layout(LayoutEventInput { surface, node, timestamp, x, y, width, height });
+        }
+        for (node, (width, height, _, want_resize)) in resized {
+            if want_resize {
+                q.push_resize(surface, node, timestamp, width, height);
             }
         }
     });
+}
+
+/// Origins relative to the mount root before scrolling, as native hosts report them: where a node
+/// lies in the content of the scroll containers around it, however far those are scrolled.
+struct ContentOrigins<'a> {
+    mount_root: &'a web_sys::Element,
+    root: (f32, f32),
+    /// The last parent and how far everything in it is scrolled. Subscribers are mostly siblings.
+    last_parent: Option<(web_sys::Element, (f32, f32))>,
+}
+
+impl<'a> ContentOrigins<'a> {
+    fn new(mount_root: &'a web_sys::Element) -> Self {
+        let rect = mount_root.get_bounding_client_rect();
+        Self {
+            mount_root,
+            root: sanitize_layout_origin(rect.left() as f32, rect.top() as f32),
+            last_parent: None,
+        }
+    }
+
+    fn of(&mut self, el: &web_sys::Element) -> (f32, f32) {
+        let rect = el.get_bounding_client_rect();
+        let (scroll_x, scroll_y) = el.parent_element().map_or((0.0, 0.0), |p| self.scrolled(p));
+        (rect.left() as f32 - self.root.0 + scroll_x, rect.top() as f32 - self.root.1 + scroll_y)
+    }
+
+    fn scrolled(&mut self, parent: web_sys::Element) -> (f32, f32) {
+        if let Some((last, offset)) = &self.last_parent
+            && last.is_same_node(Some(&parent))
+        {
+            return *offset;
+        }
+        let mut offset = (0.0, 0.0);
+        let mut next = Some(parent.clone());
+        while let Some(el) = next {
+            let (x, y) = read_scroll_xy_f64(&el);
+            offset.0 += x as f32;
+            offset.1 += y as f32;
+            if el.is_same_node(Some(self.mount_root)) {
+                break;
+            }
+            next = el.parent_element();
+        }
+        self.last_parent = Some((parent, offset));
+        offset
+    }
 }

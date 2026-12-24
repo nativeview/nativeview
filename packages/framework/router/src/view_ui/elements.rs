@@ -10,7 +10,7 @@ use nativeview_linking::LinkValue;
 use nativeview_tables::tables::{
     AriaCurrent, AriaRole, HeroTransitionMode, Interaction, SharedTransitionRole,
 };
-use nativeview_view::{table_fn, AnyView, AriaProps, ChildTarget, Match, MountCx, Node, View};
+use nativeview_view::{table_fn, AnyView, AriaProps, ChildTarget, IntoProp, Match, MountCx, Node, View};
 
 #[cfg(feature = "devtools")]
 use crate::devtools::{track_router_node, untrack_router_node, RouterNodeKind};
@@ -297,7 +297,7 @@ pub struct Link<R: Routable> {
     to: R,
     replace: bool,
     modal: bool,
-    style: Option<TypedStyle>,
+    style: Option<Box<dyn FnOnce(Node) -> Node>>,
     test_id: Option<String>,
     accessibility_label: Option<String>,
     accessibility_hint: Option<String>,
@@ -333,10 +333,9 @@ impl<R: Routable> Link<R> {
         self
     }
 
-    /// Applies a [`TypedStyle`] to the link node.
-    #[inline]
-    pub fn style(mut self, style: TypedStyle) -> Self {
-        self.style = Some(style);
+    /// Applies a static or reactive [`TypedStyle`] to the link node.
+    pub fn style<M>(mut self, style: impl IntoProp<TypedStyle, M> + 'static) -> Self {
+        self.style = Some(Box::new(move |node| node.style(style)));
         self
     }
 
@@ -364,7 +363,7 @@ impl<R: Routable> Link<R> {
 
 /// Whether `current` is the place `link` leads to: the same views, with every parameter of the link.
 fn leads_to_current<R: Routable>(link: &R, current: &R) -> bool {
-    if link.shared_levels(current) < link.levels().max(current.levels()) {
+    if link.view_paths() != current.view_paths() {
         return false;
     }
     let (link, current) = (link.to_path(), current.to_path());
@@ -418,7 +417,7 @@ impl<R: Routable> View for Link<R> {
             node = node.test_id(tid);
         }
         if let Some(style) = self.style {
-            node = node.style(style);
+            node = style(node);
         }
         #[cfg(feature = "devtools")]
         {

@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Two texts side by side
+
+- **`use_passage_links` (`packages/framework/ui/`)** connects passages of two texts that scroll on their own: a text and its translation, a comment and its line. Passages that belong together have the same key.
+  - `align` brings the counterpart of a passage to the same height. The side it was picked from stays still, unless the passage is out of sight. `reveal` moves nothing when both are in sight.
+  - `passage_part` binds words inside of a node, and several nodes can form one passage.
+  - `PassageGutter` draws a line between counterparts that follows while either side scrolls.
+- **`AutoResizeTextarea`** is as tall as its text, with styled spans and selection like `NativeTextInput`.
+- **`LayoutEvent::Layout` on the web** gives the position as if nothing were scrolled, like the other hosts do. Before, it depended on the scroll offset at that moment. It also fires when a node only moves, for example because one above it grew.
+- **One focus ring on the web**: a style that draws a `ring` on focus no longer gets the outline of the browser on top. A style without a ring, or with an outline of its own, keeps its outline.
+- **A press gives focus in Safari, too**: Safari focuses no button and no link when it is clicked, so a dialog did not return focus to the button that had opened it. The web host now does it, as every other host does.
+- **`Link::style` takes a reactive style**, so a link can follow the theme and show that it is the current page.
+
+---
+
 ## Block Editor and Rooms: After a Review with Refusals and Lost Frames
 
 - **A refusal keeps what the room has accepted (`packages/framework/sync/src/client/rollback.rs`)**: an accepted value or list entry did not reach the confirmed state while a later one was on its way. When that one was refused, its author lost the accepted one for good and saw another document than everybody else.
@@ -30,6 +44,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Order of a Node's Conditional Rules on the Web
+
+- **The later rule wins (`packages/backends/web/src/css/state.rs`)**: conditional rules are shared by content, and a shared class stands in the sheet where the first node put it. A node with `max-width: 900` and then `max-width: 640` took the wider rule on a small screen when another node had already used the smaller one. The n-th rule of a node in a layer now names its class n times, so its weight, not its place in the sheet, decides.
+
+---
+
 ## Generated Readers for Masks, Box Shadows and Filters
 
 - **One declaration (`packages/core/codec/src/flat/record.rs`)**: `FlatRecordDesc` describes a resource that is read by field: a tagged header, fixed fields with their bounds, and a trailing list or string. `nv.res.mask_image`, `nv.res.box_shadows` and `nv.res.filter_list` are declared with it in `nativeview-tables`, which validates with it too: its rules are resolved at compile time and checked in one pass.
@@ -42,6 +62,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Widget archives (`packages/modules/widgets/chrono-archive/`)**: shadows go through the shared reader, so a malformed list is no longer half read and a huge count no longer reserves memory.
 - **Apple widgets (`packages/modules/widgets/apple/`)**: the Swift package builds again and paints conic background fills.
 - **Removed**: the `NV_MASK_IMAGE_*` and `NV_FILTER_*` constants that described the layout. Tags, modes and stage kinds stay.
+
+---
+
+## A screen never appears under the address of another
+
+- **The identity of a view is computed from its path (`packages/framework/router/`)**: `ViewId` is a hash of the path and the number of the visit. A mounted screen, its saved state, and its scroll offsets are kept under it, so they cannot reach a page with another path. Before, a guard that redirected Back, Forward, or a reload gave the new page the identity of the old one: the login page got the saved state of a document, and the frame of one project stayed under the address of another.
+  - `Routable::view_paths` replaces `levels` and `shared_levels`. `RouteEntry::views` and `NavigationTransition::views` are `Views`; `EntryState::views` is `EntryState::serials`.
+  - `tests/suite/walk` takes random walks through history (open, replace, select, Back, Forward, reload, redirects) and checks after each step that address, route, screen, and state belong together. `NV_ROUTER_WALKS` sets how many.
 
 ---
 

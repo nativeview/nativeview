@@ -18,5 +18,6 @@ mod routes_and_state;
 mod url_state;
 mod view_ui;
 mod view_ui_regression;
+mod walk;
 mod web_history;
 mod zero_alloc;

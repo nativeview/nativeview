@@ -152,20 +152,12 @@ macro_rules! __nv_define_routes_parse_variants {
                 }
             }
 
-            fn levels(&self) -> usize {
+            fn view_paths(&self) -> ::std::vec::Vec<::std::string::String> {
                 $(
                     $(#[cfg($($cfg)*)])*
-                    $crate::__nv_define_routes_nested_levels!($name, $variant, self, [ $($raw_fields)* ]);
+                    $crate::__nv_define_routes_nested_paths!($name, $variant, self, [ $($raw_fields)* ]);
                 )*
-                1
-            }
-
-            fn shared_levels(&self, other: &Self) -> usize {
-                $(
-                    $(#[cfg($($cfg)*)])*
-                    $crate::__nv_define_routes_nested_shared!($name, $variant, self, other, [ $($raw_fields)* ]);
-                )*
-                $crate::route::__private::shares_path(self, other)
+                $crate::route::__private::own_view_path(self)
             }
 
             fn title(&self) -> ::core::option::Option<&'static str> {

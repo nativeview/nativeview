@@ -283,6 +283,61 @@ fn dom_delegated_press_event_and_scoped_island_ids() {
     container.remove();
 }
 
+/// A click without the browser's own press focus, as in Safari.
+fn click_without_focus(el: &web_sys::Element, detail: i32) {
+    let window = web_sys::window().expect("window");
+    let event = web_sys::MouseEvent::new("click").expect("event");
+    event.init_mouse_event_with_can_bubble_arg_and_cancelable_arg_and_view_arg_and_detail_arg(
+        "click", true, true, Some(&window), detail,
+    );
+    el.dispatch_event(&event).expect("dispatch");
+}
+
+#[wasm_bindgen_test]
+fn a_pressed_button_has_focus_also_where_the_browser_gives_it_none() {
+    let container = make_mount_container("nv-wasm-dom-press-focus");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = WebBackend::mount_into(container.clone());
+    let (button, keeper, other) = {
+        let mut tx = store.tx();
+        let nodes = [tx.create(), tx.create(), tx.create()];
+        for node in nodes {
+            tx.edit::<Interaction>(node).focusable(true).listen(InteractionEvent::Press);
+        }
+        tx.edit::<Interaction>(nodes[1]).keep_focus_on_press(true);
+        tx.set_children(NodeId::ROOT, &nodes);
+        tx.commit_into(&mut changes);
+        (nodes[0], nodes[1], nodes[2])
+    };
+    backend.commit(&store, &changes).expect("mount");
+    let element = |id| query_node(&container, id).expect("mounted");
+    let document = web_sys::window().and_then(|w| w.document()).expect("document");
+    let has_focus = |id| document.active_element().is_some_and(|active| active.is_same_node(Some(&element(id))));
+    let blur = || {
+        let active = document.active_element().and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok());
+        let _ = active.expect("an element").blur();
+    };
+
+    blur();
+    click_without_focus(&element(button), 1);
+    assert!(has_focus(button), "a press gives focus");
+
+    blur();
+    click_without_focus(&element(button), 0);
+    assert!(!has_focus(button), "a click by script does not");
+
+    click_without_focus(&element(keeper), 1);
+    assert!(!has_focus(keeper), "`keep_focus_on_press` keeps focus where it was");
+
+    let _ = element(other).dyn_into::<web_sys::HtmlElement>().expect("html").focus();
+    click_without_focus(&element(button), 1);
+    assert!(has_focus(other), "focus that was put somewhere else stays there");
+
+    drop(backend);
+    container.remove();
+}
+
 #[wasm_bindgen_test]
 fn dom_maintain_scroll_vertical_zero_top_scrolled_chrome_no_double_adjust_and_no_echo() {
     let container = make_mount_container("nv-wasm-dom-maintain-v");

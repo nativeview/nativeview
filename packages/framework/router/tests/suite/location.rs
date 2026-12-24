@@ -129,18 +129,10 @@ fn an_unreadable_optional_state_value_does_not_lose_the_page() {
 #[test]
 fn the_path_is_the_view_and_query_and_fragment_are_its_state() {
     let base = document("a", None, &[]);
-    assert_eq!(base.levels(), 2);
-    assert_eq!(App::Home.levels(), 1);
-    for (other, shared) in [
-        (document("a", Some("notes"), &[1, 2]), 2),
-        (document("b", None, &[]), 1),
-        (App::Project { id: 7, page: Page::Overview }, 1),
-        (App::Project { id: 8, page: Page::Overview }, 0),
-        (App::Home, 0),
-    ] {
-        assert_eq!(base.shared_levels(&other), shared, "{other:?}");
-        assert_eq!(other.shared_levels(&base), shared, "{other:?}");
-    }
+    assert_eq!(base.view_paths(), ["/projects/7", "/projects/7/documents/a"]);
+    assert_eq!(document("a", Some("notes"), &[1, 2]).view_paths(), base.view_paths());
+    assert_eq!(App::Project { id: 7, page: Page::Overview }.view_paths(), ["/projects/7", "/projects/7/"]);
+    assert_eq!(App::Home.view_paths(), ["/"]);
 }
 
 #[test]
@@ -155,8 +147,7 @@ fn a_hand_written_route_uses_the_same_rule() {
             self.0.clone()
         }
     }
-    assert_eq!(Raw("/a?x=1".into()).shared_levels(&Raw("/a?x=2#z".into())), 1);
-    assert_eq!(Raw("/a".into()).shared_levels(&Raw("/b".into())), 0);
+    assert_eq!(Raw("/a?x=1#z".into()).view_paths(), ["/a"]);
 }
 
 #[test]
@@ -340,7 +331,7 @@ fn damaged_escapes_in_an_address_are_read_literally() {
 
 #[test]
 fn entry_state_survives_its_text_form() {
-    let s = EntryState { entry_id: 1_766_000_000_123_004, position: 12, views: vec![5, 1_766_000_000_123_004] };
+    let s = EntryState { entry_id: 1_766_000_000_123_004, position: 12, serials: vec![5, 1_766_000_000_123_004] };
     assert_eq!(EntryState::decode(&s.encode()), Some(s));
     for bad in ["", "1", "1.x", "a.b.c", "1.2.", "0.0.1"] {
         assert_eq!(EntryState::decode(bad), None, "{bad:?}");

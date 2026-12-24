@@ -228,6 +228,37 @@ pub(crate) fn has_focusable_inside(el: &web_sys::Element, keeper: &web_sys::Elem
     false
 }
 
+/// Gives focus to what a pointer pressed, as every other host does
+/// ([`nativeview_engine::press_focus_target`]): the nearest focusable element from `el` up to
+/// `root`. Safari focuses no button and no link on a press. Without this, a dialog they open has
+/// nothing to return focus to.
+///
+/// Changes nothing when the browser moved focus itself, or when a handler of the press put it
+/// somewhere else.
+pub(crate) fn focus_pressed(el: &web_sys::Element, root: &web_sys::Element) {
+    let mut cur = Some(el.clone());
+    while let Some(node) = cur {
+        if node.has_attribute("data-nv-keep-focus") {
+            return;
+        }
+        if is_dom_focusable(&node) {
+            let nowhere = node.owner_document().and_then(|doc| doc.active_element()).is_none_or(|active| {
+                !active.is_same_node(Some(&node)) && active.contains(Some(&node))
+            });
+            if nowhere && let Some(html) = node.dyn_ref::<web_sys::HtmlElement>() {
+                let opts = web_sys::FocusOptions::new();
+                opts.set_prevent_scroll(true);
+                let _ = html.focus_with_options(&opts);
+            }
+            return;
+        }
+        if node.is_same_node(Some(root)) {
+            return;
+        }
+        cur = node.parent_element();
+    }
+}
+
 #[inline]
 fn is_sibling_candidate_focusable(store: &NodeStore, sid: NodeId, el: &web_sys::Element) -> bool {
     if store.is_live(sid) {

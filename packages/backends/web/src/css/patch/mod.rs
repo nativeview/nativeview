@@ -48,6 +48,8 @@ pub(crate) struct PatchNodeCtx<'a> {
     /// The base's custom shape is the squircle of a scalar `CornerCurve::Continuous` radius, so
     /// a patched `border_radius` still writes `border-radius`.
     pub(crate) scalar_squircle: bool,
+    /// The rule applies while the node itself has focus: a ring it draws replaces the browser's.
+    pub(crate) focused: bool,
 }
 
 impl<'a> PatchNodeCtx<'a> {
@@ -66,6 +68,7 @@ impl<'a> PatchNodeCtx<'a> {
                 && vis.is_some_and(|v| !v.clip_path().is_none()),
             scalar_squircle: nativeview_tables::usage::box_shape_used()
                 && vis.and_then(scalar_squircle).is_some(),
+            focused: false,
         }
     }
 }
@@ -314,6 +317,7 @@ fn emit_row_patch_decls(
     }
     if nativeview_tables::usage::box_borders_used() || nativeview_tables::usage::box_shadows_used() {
         let patch_has_ring = patch_bb.as_ref().is_some_and(|b| b.has_ring());
+        let draws_ring = patch_bb.as_ref().is_some_and(|b| b.has_ring() && b.ring_width > 0.0);
         if t.box_shadows_id.is_some() || patch_has_ring {
             let base_vis = store.zip(node.node_id).and_then(|(s, nid)| s.try_row::<Visual>(nid));
             let eff_bb = if patch_has_ring {
@@ -334,6 +338,16 @@ fn emit_row_patch_decls(
                 .box_shadows_id
                 .or_else(|| base_vis.map(|v| v.box_shadows()).filter(|r| !r.is_none()));
             write_combined_box_shadow_css(eff_bb.as_ref(), eff_shadows, store, true, out);
+            // Browsers outline a focused element by themselves, so it would have two rings. Forced
+            // colors drop box shadows and set the outline again (`!important`).
+            let outlined = t.outline_sem.is_some()
+                || prop_written(t.vm, Visual::OUTLINE_WIDTH)
+                || prop_written(t.vm, Visual::OUTLINE_STYLE)
+                || prop_written(t.vm, Visual::OUTLINE_COLOR)
+                || base_vis.is_some_and(|v| v.outline_width() > 0.0 && v.outline_style() != BorderStyle::None);
+            if node.focused && draws_ring && !outlined {
+                out.push_str("outline:none;");
+            }
         }
     }
 

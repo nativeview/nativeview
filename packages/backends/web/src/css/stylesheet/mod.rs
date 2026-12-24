@@ -487,6 +487,7 @@ mod style_rule_cascade_tests {
     use nativeview_abi::ColorRgba;
     use nativeview_store::{NodeId, NodeStore, RowPatch};
     use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::media::MediaQuery;
     use nativeview_tables::rules::{StyleRule, StyleRules};
     use nativeview_tables::tables::Responsive;
     use nativeview_tables::StylePatchExt;
@@ -572,5 +573,34 @@ mod style_rule_cascade_tests {
             decl.contains("color:"),
             "non-overlapping hover text color must be preserved in `{decl}`"
         );
+    }
+
+    /// Two nodes share the rule for small screens. The first one puts it into the sheet before the
+    /// second one's rule for middle screens, and it still has to win on the second node.
+    #[test]
+    fn a_later_rule_of_a_node_wins_wherever_its_class_stands_in_the_sheet() {
+        nativeview_tables::tables::register_core_tables();
+        let small = StyleRule::media(MediaQuery::max_width(640), RowPatch::new().gap(1.0));
+        let middle = StyleRule::media(MediaQuery::max_width(900), RowPatch::new().gap(2.0));
+        let mut store = NodeStore::new();
+        let (first, second) = {
+            let mut tx = store.tx();
+            let (a, b) = (tx.create(), tx.create());
+            tx.set_children(NodeId::ROOT, &[a, b]);
+            tx.edit::<Responsive>(a).style_rules(Some(&StyleRules::new(vec![small.clone()])));
+            tx.edit::<Responsive>(b).style_rules(Some(&StyleRules::new(vec![middle, small])));
+            (a, b)
+        };
+        let mut cache = StyleSheetCache::new();
+        let systems = WebTableRegistry::default();
+        let alone = cache.resolve_node(&store, first, &systems).classes.to_string();
+        let both = cache.resolve_node(&store, second, &systems).classes.to_string();
+        let (css, _) = cache.serialize_css();
+        let media = |classes: &str| classes.split(' ').filter(|c| c.starts_with("nv-m-")).map(str::to_owned).collect::<Vec<_>>();
+        let (alone, both) = (media(&alone), media(&both));
+        assert_eq!((alone.len(), both.len()), (1, 2), "{css}");
+        assert!(css.contains(&format!("{{.{}{{", alone[0])), "one rule weighs one class: {css}");
+        assert!(css.contains(&format!("{{.{}{{", both[0])), "{css}");
+        assert!(css.contains(&format!("{{.{0}.{0}{{", both[1])), "the second rule weighs two: {css}");
     }
 }

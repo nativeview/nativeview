@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::devtools::{RouterEventKind, RouterEventLog};
 use crate::guard::{guard_fn, GuardChain, GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
-use crate::stack::{NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState};
+use crate::stack::{NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState, ViewId};
 
 /// Registration descriptor for one tab inside [`TabRouterState`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,7 +263,7 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
     }
 
     /// Returns the outermost view of every tab's current entry (used by `KeepTabs` retention).
-    pub fn tab_current_views(&self) -> Vec<u64> {
+    pub fn tab_current_views(&self) -> Vec<ViewId> {
         self.tabs
             .iter()
             .map(|t| t.stack.current().views[0])

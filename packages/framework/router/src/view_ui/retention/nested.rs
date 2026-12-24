@@ -6,7 +6,7 @@ use std::rc::Rc;
 use nativeview_view::{ChildTarget, MountCx, View};
 
 use crate::route::Routable;
-use crate::stack::{HistoryMode, NavigationError, RouteEntry};
+use crate::stack::{HistoryMode, NavigationError, RouteEntry, ViewId};
 use crate::view_ui::back::use_back_gesture_state;
 use crate::view_ui::elements::wrap_outlet_devtools;
 use crate::view_ui::nav::{try_use_route_scope, Destination, RouteOps, RoutePart, RouteScope};
@@ -59,7 +59,7 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
         let part = self.part;
         let nested_entry = move |mut entry: RouteEntry<P>| {
             let route = part(&mut entry.route)?.clone();
-            let views = entry.views.get(1..).filter(|v| !v.is_empty())?.to_vec();
+            let views = entry.views.nested()?;
             Some(RouteEntry { entry_id: entry.entry_id, route, views })
         };
         RetainedOutlet {
@@ -87,7 +87,7 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
 struct NestedOps<P: Routable, R: Routable> {
     parent: RouteScope<P>,
     part: RoutePart<P, R>,
-    view: u64,
+    view: ViewId,
 }
 
 impl<P: Routable, R: Routable> NestedOps<P, R> {

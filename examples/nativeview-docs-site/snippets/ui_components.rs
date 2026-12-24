@@ -1,8 +1,11 @@
 //! Compiled source for the code blocks on `docs/content/guides/ui-components.mdx`.
 
-use nativeview_reactive::Signal;
+use nativeview_reactive::{LocalSignal, Signal};
+use nativeview_style::TypedStyle;
+use nativeview_ui::components::passage_links::{LinkSide, PassageLinks, use_passage_links};
 use nativeview_ui::prelude::*;
-use nativeview_view::{View, component, view};
+use nativeview_ui::AutoResizeTextarea;
+use nativeview_view::{AnyView, Node, Text, View, component, view};
 
 // region: mount_surface
 #[component]
@@ -190,6 +193,48 @@ pub fn SaveButton() -> impl View {
     }
 }
 // endregion: toast
+
+// region: growing_field
+#[component]
+pub fn CommentField() -> impl View {
+    let comment = LocalSignal::new(String::new());
+
+    AutoResizeTextarea::builder()
+        .accessibility_label("Comment")
+        .placeholder("Write a comment")
+        .value(move || comment.get())
+        .on_change(move |text: String| comment.set(text))
+        .build()
+}
+// endregion: growing_field
+
+// region: passage_links
+/// One text, a paragraph per passage. The key says which paragraph of the other text belongs to it.
+fn text_pane(links: PassageLinks, side: LinkSide, paragraphs: [&'static str; 2]) -> impl View {
+    let rows: Vec<AnyView> = paragraphs
+        .into_iter()
+        .enumerate()
+        .map(|(index, words)| {
+            let key = format!("paragraph-{index}");
+            let picked = key.clone();
+            let row = Node::new().on_press(move |_| links.align(side, &picked)).child(Text(words));
+            AnyView::new(links.passage(side, key, row))
+        })
+        .collect();
+    let content = links.content(side, Node::new().style(TypedStyle::col()).child(rows));
+    links.surface(side, Node::new().style(TypedStyle::col().flex_1().height_px(320.0)).child(content))
+}
+
+#[component]
+pub fn Translation() -> impl View {
+    let links = use_passage_links();
+
+    Node::new()
+        .style(TypedStyle::row().gap(24.0))
+        .child(text_pane(links, LinkSide::Start, ["Good morning.", "How are you?"]))
+        .child(text_pane(links, LinkSide::End, ["Guten Morgen.", "Wie geht es dir?"]))
+}
+// endregion: passage_links
 
 fn save() {}
 fn cancel() {}

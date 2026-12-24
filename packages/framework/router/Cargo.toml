@@ -29,6 +29,7 @@ nativeview-abi = { workspace = true }
 nativeview-app = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, optional = true }
+nativeview-hash = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
 nativeview-interop = { workspace = true }

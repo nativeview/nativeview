@@ -21,7 +21,7 @@ use crate::deeplink::{DeepLinkConfig, DeepLinkError, UnmatchedDeepLink};
 use crate::drain::linking::{drain_matching_routes, drain_matching_routes_with_fallback};
 use crate::guard::{guard_fn, GuardDecision, GuardId, NavigationContext, NavigationGuard};
 use crate::route::Routable;
-use crate::stack::{HistoryMode, NavigationError, NavigationTransition, RouteEntry};
+use crate::stack::{HistoryMode, NavigationError, NavigationTransition, RouteEntry, ViewId};
 
 use super::driver::{NavDriver, SharedDriver};
 
@@ -126,7 +126,7 @@ impl<R: Routable> Navigator<R> {
     }
 
     /// What the screen showing `view` can do.
-    pub(crate) fn ops_for(self, view: Option<u64>) -> Rc<dyn RouteOps<R>> {
+    pub(crate) fn ops_for(self, view: Option<ViewId>) -> Rc<dyn RouteOps<R>> {
         Rc::new(ScreenOps { nav: self, view })
     }
 
@@ -221,7 +221,7 @@ impl<R: Routable> Navigator<R> {
         self.with_driver(|d| d.entry_at(-1))
     }
 
-    pub(crate) fn retained_tab_views(&self) -> Vec<u64> {
+    pub(crate) fn retained_tab_views(&self) -> Vec<ViewId> {
         self.with_driver(NavDriver::retained_tab_views)
     }
 
@@ -505,7 +505,7 @@ impl<R: Routable> RouteOps<R> for NoOps {
 /// Operations of a screen of the outermost outlet, or of the frame around it (`view: None`).
 struct ScreenOps<R: Routable> {
     nav: Navigator<R>,
-    view: Option<u64>,
+    view: Option<ViewId>,
 }
 
 impl<R: Routable> RouteOps<R> for ScreenOps<R> {

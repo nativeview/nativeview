@@ -555,19 +555,25 @@ fn push_compiled_style_rule(
         return;
     }
     let (r_pref, c_pref) = class_prefixes_for(pred);
-    let rank_byte = [layer_rank];
+    // A class is shared by every node with the same rule and stands in the sheet where the first of
+    // them put it, so sheet order says nothing about the order of one node's rules. Every selector
+    // here weighs one class (states sit in `:where()`): the n-th rule of a node in a layer names its
+    // class n times and thereby wins over the ones before it.
+    let place = out.iter().filter(|earlier| earlier.layer_rank == layer_rank).count();
+    let place_byte = [u8::try_from(place).unwrap_or(u8::MAX)];
     let class_name = format_content_class_with(
         naming,
         r_pref,
         c_pref,
-        &[&rank_byte, &[0], key_body.as_bytes()],
+        &[&[layer_rank], &place_byte, key_body.as_bytes()],
     );
     if out.iter().any(|existing| existing.class_name == class_name) {
         return;
     }
     let mut css_rule = String::with_capacity(key_body.len() + class_name.len() * 2);
+    let selector = vec![class_name.as_str(); place + 1].join(".");
     write_with_media_wrappers(pred.media, wrap_hover, &mut css_rule, |buf| {
-        let _ = write_container_and_selector_body(pred, &class_name, decls, naming, buf);
+        let _ = write_container_and_selector_body(pred, &selector, decls, naming, buf);
     });
     let has_hit_outset = decls.contains("--nv-ho");
     out.push(CompiledStyleRule { layer_rank, class_name, css_rule, has_hit_outset });
@@ -594,7 +600,8 @@ pub(crate) fn compile_node_style_rules_view_opts(
         let pred = &rv.predicate;
         let omit_display = node_is_contents && pred.has_containers();
         let mut decls = String::new();
-        write_patch_decls_opts(rv.patch, store, omit_display, node, &mut decls);
+        let focused = pred.self_mask.intersects(InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE);
+        write_patch_decls_opts(rv.patch, store, omit_display, PatchNodeCtx { focused, ..node }, &mut decls);
         if decls.is_empty() {
             continue;
         }

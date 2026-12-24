@@ -458,6 +458,10 @@ impl RootEventDelegator {
             {
                 ev.prevent_default();
             }
+            // `detail` counts clicks of a pointer; the keyboard presses what has focus already.
+            if me.detail() > 0 {
+                crate::wasm::focus_recovery::focus_pressed(&el, &r);
+            }
             let (x, y, detail) = (me.client_x() as f32, me.client_y() as f32, me.detail().max(1) as u32);
             sinks.emit(|q, sid, ts| q.push_press_with_detail(sid, id, ts, x, y, detail));
         })

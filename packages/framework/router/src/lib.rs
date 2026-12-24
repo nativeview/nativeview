@@ -166,6 +166,7 @@ pub use query::{
 pub use route::{normalize_path, Routable};
 pub use stack::{
     HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState,
+    ViewId, Views,
 };
 pub use tabs::{TabRouterState, TabSpec};
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
