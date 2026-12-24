@@ -27,3 +27,16 @@ internal inline fun <T> Monitor.hold(block: () -> T): T {
     contract { callsInPlace(block, InvocationKind.EXACTLY_ONCE) }
     return lock.withLock(block)
 }
+
+/** Like [hold] for blocks that wait: a raised [signal] ends their waits, after which they recheck. */
+@OptIn(ExperimentalContracts::class)
+internal inline fun <T> Monitor.holdAwake(signal: StopSignal, block: () -> T): T {
+    contract { callsInPlace(block, InvocationKind.EXACTLY_ONCE) }
+    val wake = { hold { wakeAll() } }
+    signal.onStop(wake)
+    try {
+        return hold(block)
+    } finally {
+        signal.removeHook(wake)
+    }
+}

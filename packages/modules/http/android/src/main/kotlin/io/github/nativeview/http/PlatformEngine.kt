@@ -50,7 +50,7 @@ class PlatformEngine internal constructor(
 
     init {
         sessions[0] = standard
-        transfers.restore(standard)
+        transfers.restore()
         events.engine = this
     }
 
@@ -82,6 +82,7 @@ class PlatformEngine internal constructor(
         synchronized(sessions) {
             val background = config.backgroundSessionId
             if (background != null && sessions.values.any { it.config.backgroundSessionId == background }) {
+                session.close()
                 throw invalid("background session '$background' is already open")
             }
             sessions[id] = session

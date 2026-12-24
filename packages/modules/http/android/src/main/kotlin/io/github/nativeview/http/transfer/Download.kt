@@ -1,16 +1,14 @@
 package io.github.nativeview.http.transfer
 
-import io.github.nativeview.host.WireCodec.ModStatus
 import io.github.nativeview.http.Exchange
 import io.github.nativeview.http.StopSignal
-import io.github.nativeview.http.failure
 import io.github.nativeview.http.httpDate
+import io.github.nativeview.http.transfer.Delivery.Companion.CHUNK_BYTES
+import io.github.nativeview.http.transfer.Delivery.Companion.onDisk
+import io.github.nativeview.http.transfer.Delivery.Companion.verdict
 import io.github.nativeview.http.value
-import io.github.nativeview.hybrid.HttpConflictPolicy
 import io.github.nativeview.hybrid.HttpHeader
 import okhttp3.Response
-import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
@@ -19,7 +17,7 @@ import java.util.concurrent.TimeUnit
 /** One run of a download: continues its partial file and moves it into place once it is complete. */
 internal class Download(private val transfer: Transfer, private val payload: Payload.Download, private val signal: StopSignal) {
     private val request = payload.request
-    private val dest = File(request.destPath)
+    private val delivery = checkNotNull(transfer.spec.delivery)
     private val validator = transfer.saved.validator
 
     /** Bytes that need not be requested again. Without a validator nothing proves they still match. */
@@ -33,8 +31,17 @@ internal class Download(private val transfer: Transfer, private val payload: Pay
         }
     }
 
-    fun checkDestination() {
-        if (request.conflictPolicy == HttpConflictPolicy.FailIfExists && dest.exists()) throw verdict(DEST_EXISTS)
+    /** Every byte had arrived when the last run stopped, so there is nothing left to request. */
+    val isComplete = offset > 0 && offset == transfer.info.totalBytes
+
+    fun verify() {
+        val digest = request.expectedSha256?.let { MessageDigest.getInstance("SHA-256") } ?: return
+        onDisk { RandomAccessFile(payload.temp, "r") }.use { hashPrefix(it, offset, ByteArray(CHUNK_BYTES), digest) }
+        check(digest)
+    }
+
+    private fun check(digest: MessageDigest) {
+        if (!digest.digest().contentEquals(request.expectedSha256)) throw verdict("the SHA-256 digest does not match")
     }
 
     fun receive(response: Response) {
@@ -107,7 +114,7 @@ internal class Download(private val transfer: Transfer, private val payload: Pay
             onDisk { file.fd.sync() }
         }
         if (total != null && written != total) throw IOException("the connection ended at byte $written of $total")
-        if (digest != null && !digest.digest().contentEquals(request.expectedSha256)) throw verdict("the SHA-256 digest does not match")
+        digest?.let(::check)
         transfer.moved(written, written, force = true)
     }
 
@@ -125,60 +132,10 @@ internal class Download(private val transfer: Transfer, private val payload: Pay
 
     /** Moves the finished file into place. A stop that arrives from here on is too late. */
     fun finish() {
-        val temp = beside()
+        delivery.stage(signal)
         signal.seal()
-        try {
-            move(temp)
-        } catch (e: Exception) {
-            temp.delete()
-            throw e
-        }
-    }
-
-    private fun move(temp: File) {
-        // Renaming a file over an empty directory replaces it on some systems.
-        if (dest.isDirectory) throw verdict("the destination is a directory")
-        if (request.conflictPolicy == HttpConflictPolicy.FailIfExists) {
-            // Creating the file claims the name atomically. A hard link would too, but Android
-            // forbids those to apps, and exFAT storage has none.
-            if (!onDisk { dest.createNewFile() }) throw verdict(DEST_EXISTS)
-            if (!temp.renameTo(dest)) {
-                dest.delete()
-                throw verdict(NOT_MOVED)
-            }
-        } else if (!temp.renameTo(dest)) {
-            throw verdict(NOT_MOVED)
-        }
-    }
-
-    /** The complete file in the destination's directory, because a rename cannot cross file systems. */
-    private fun beside(): File {
-        val directory = dest.absoluteFile.parentFile
-        if (payload.temp.absoluteFile.parentFile == directory) return payload.temp
-        val copy = File("${dest.path}.nvpart.${transfer.spec.key}")
-        try {
-            onDisk {
-                directory?.mkdirs()
-                payload.temp.inputStream().use { input ->
-                    FileOutputStream(copy).use { output ->
-                        val buffer = ByteArray(CHUNK_BYTES)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            if (signal.cause != null) break
-                            output.write(buffer, 0, count)
-                        }
-                        output.fd.sync()
-                    }
-                }
-            }
-            signal.check()
-        } catch (e: Exception) {
-            copy.delete()
-            throw e
-        }
-        payload.temp.delete()
-        return copy
+        transfer.received()
+        delivery.move()
     }
 
     /** A strong validator as RFC 9110 defines it; weak ones never match `If-Range`. */
@@ -191,20 +148,8 @@ internal class Download(private val transfer: Transfer, private val payload: Pay
     }
 
     private companion object {
-        const val DEST_EXISTS = "the destination file already exists"
-        const val NOT_MOVED = "the finished file could not be moved to its destination"
-        const val CHUNK_BYTES = 64 * 1024
         const val CHECKPOINT_BYTES = 8L * 1024 * 1024
         val CHECKPOINT_NANOS = TimeUnit.SECONDS.toNanos(2)
-
-        /** Ends the transfer; connection errors stay [IOException]s, which a background transfer retries. */
-        fun verdict(message: String) = failure(ModStatus.IO_ERROR, message)
-
-        inline fun <T> onDisk(action: () -> T): T = try {
-            action()
-        } catch (e: IOException) {
-            throw verdict("the file could not be written: ${e.message}")
-        }
     }
 }
 

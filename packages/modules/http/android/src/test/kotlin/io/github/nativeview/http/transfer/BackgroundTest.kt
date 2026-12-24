@@ -1,102 +1,35 @@
 package io.github.nativeview.http.transfer
 
 import android.net.NetworkCapabilities
-import android.util.Log
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
-import androidx.work.WorkManager
-import androidx.work.testing.SynchronousExecutor
-import androidx.work.testing.TestDriver
-import androidx.work.testing.WorkManagerTestInitHelper
 import io.github.nativeview.host.WireCodec.ModStatus
-import io.github.nativeview.http.Fixture
-import io.github.nativeview.http.PlatformEngine
 import io.github.nativeview.http.RawServer
-import io.github.nativeview.http.RawServer.Companion.send
-import io.github.nativeview.http.Recorder
 import io.github.nativeview.http.Session
+import io.github.nativeview.http.StopCause
+import io.github.nativeview.http.StopSignal
 import io.github.nativeview.http.assertStatus
 import io.github.nativeview.http.eventually
-import io.github.nativeview.http.payload
 import io.github.nativeview.hybrid.BackgroundTransferOptions
 import io.github.nativeview.hybrid.DownloadRequest
 import io.github.nativeview.hybrid.HttpBodySource
 import io.github.nativeview.hybrid.HttpClientIdentity
 import io.github.nativeview.hybrid.HttpHeader
 import io.github.nativeview.hybrid.HttpMethod
-import io.github.nativeview.hybrid.HttpTransferMode
 import io.github.nativeview.hybrid.HttpTransferState
 import io.github.nativeview.hybrid.ResumeTransferRequest
 import io.github.nativeview.hybrid.UploadRequest
 import okhttp3.mockwebserver.MockResponse
-import okio.Buffer
-import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import java.io.File
-import java.util.UUID
-import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
-class BackgroundTest {
-    @get:Rule
-    internal val fixture = Fixture()
-    private val content = payload(400_000)
-    private val dest get() = fixture.file("background.bin")
-    private lateinit var driver: TestDriver
-    private lateinit var work: WorkManager
-    private lateinit var engine: PlatformEngine
-    private lateinit var events: Recorder
-
-    @Before
-    fun startWorkManager() {
-        val configuration = androidx.work.Configuration.Builder()
-            .setMinimumLoggingLevel(Log.ERROR).setExecutor(SynchronousExecutor()).build()
-        WorkManagerTestInitHelper.initializeTestWorkManager(fixture.context, configuration)
-        driver = checkNotNull(WorkManagerTestInitHelper.getTestDriver(fixture.context))
-        work = WorkManager.getInstance(fixture.context)
-        engine = fixture.engine
-        events = fixture.events
-        PlatformEngine.replace(engine)
-        fixture.route = { r ->
-            val offset = r.getHeader("Range")?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
-            MockResponse().setHeader("ETag", "\"v\"").setBody(Buffer().write(content, offset, content.size - offset)).apply {
-                if (offset > 0) setResponseCode(206).setHeader("Content-Range", "bytes $offset-${content.size - 1}/${content.size}")
-                if ("slow" in r.path!!) throttleBody(20_000, 20, TimeUnit.MILLISECONDS)
-            }
-        }
-    }
-
-    @After
-    fun forgetEngine() = PlatformEngine.replace(null)
-
-    /** A new process: nothing survives but files and scheduled work. */
-    private fun restart() {
-        engine = PlatformEngine(fixture.context)
-        PlatformEngine.replace(engine)
-        events = fixture.closeLater(Recorder(engine))
-    }
-
-    private fun options(edit: BackgroundTransferOptions.() -> BackgroundTransferOptions = { this }) =
-        HttpTransferMode.Background(BackgroundTransferOptions().edit())
-
-    private fun download(session: Long = 0, path: String = "/", mode: HttpTransferMode = options()) =
-        engine.startDownload(session, DownloadRequest(url = fixture.url(path), destPath = dest.path, mode = mode))
-
-    private fun scheduled() = work.getWorkInfosByTag(Background.TAG).get()
-
-    private fun admit(id: UUID = scheduled().single { !it.state.isFinished }.id) = driver.setAllConstraintsMet(id)
-
+class BackgroundTest : BackgroundHarness() {
     @Test
     fun waitsForItsConstraintsThenCompletes() {
         val id = download(mode = options { copy(requiresUnmetered = true, requiresCharging = true, discretionary = true) })
@@ -105,7 +38,7 @@ class BackgroundTest {
         assertTrue(info.constraints.requiresCharging() && info.constraints.requiresBatteryNotLow())
         assertEquals(WorkInfo.State.ENQUEUED, info.state)
         assertTrue(fixture.requests.isEmpty())
-        assertEquals(HttpTransferState.Queued, engine.listTransfers(0).single().state)
+        assertEquals(HttpTransferState.Queued, engine.listTransfers(session).single().state)
         admit()
         events.awaitState(id, HttpTransferState.Completed)
         assertArrayEquals(content, dest.readBytes())
@@ -127,6 +60,7 @@ class BackgroundTest {
         val network = checkNotNull(constraints(spec(cellular = false)).requiredNetworkRequest)
         assertTrue(network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
         assertFalse(network.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
+        assertFalse("a VPN over Wi-Fi is fine", network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))
         val later = System.currentTimeMillis() + 60_000
         val delayed = Background.request(spec({ copy(earliestBeginUnixMs = later) }))
         assertTrue(delayed.workSpec.initialDelay in 55_000..60_000)
@@ -136,9 +70,8 @@ class BackgroundTest {
 
     @Test
     fun aRestartedProcessFinishesTheTransfer() {
-        val config = Session.standardConfig.copy(backgroundSessionId = "sync", userAgent = "Kept/1")
-        val id = download(engine.createSession(config))
-        restart()
+        val id = download()
+        restart(claim = false)
         assertTrue("unclaimed transfers belong to no session", engine.listTransfers(0).isEmpty())
         admit()
         events.awaitState(id, HttpTransferState.Completed)
@@ -146,7 +79,6 @@ class BackgroundTest {
         assertArrayEquals(content, dest.readBytes())
 
         restart()
-        val session = engine.createSession(config)
         assertStatus(ModStatus.INVALID_ARG) { engine.createSession(config) }
         val info = engine.listTransfers(session).single()
         assertEquals(id to HttpTransferState.Completed, info.transferId to info.state)
@@ -156,7 +88,7 @@ class BackgroundTest {
         engine.ackBackgroundSession("sync")
         assertTrue(engine.listTransfers(session).isEmpty())
         restart()
-        assertTrue(engine.listTransfers(engine.createSession(config)).isEmpty())
+        assertTrue(engine.listTransfers(session).isEmpty())
         assertStatus(ModStatus.INVALID_ARG) { engine.ackBackgroundSession(" ") }
     }
 
@@ -164,13 +96,14 @@ class BackgroundTest {
     fun aRestartedProcessContinuesWhereTheOldOneStopped() {
         val id = download(path = "/slow")
         val transfer = engine.transfers.byKey(keys().single())!!
-        val run = kotlin.concurrent.thread { engine.transfers.run(transfer) }
+        val signal = StopSignal()
+        val run = thread { engine.transfers.run(transfer, signal) }
         eventually { transfer.info.bytesTransferred > 100_000 }
-        transfer.suspendRun()
+        signal.raise(StopCause.Suspended)
         run.join()
-        assertEquals(HttpTransferState.WaitingForConnectivity, engine.listTransfers(0).single().state)
+        assertEquals(HttpTransferState.WaitingForConnectivity, engine.listTransfers(session).single().state)
         restart()
-        assertEquals(HttpTransferState.Queued, engine.listTransfers(0).single().state)
+        assertEquals(HttpTransferState.Queued, engine.listTransfers(session).single().state)
         admit()
         events.awaitState(id, HttpTransferState.Completed)
         assertArrayEquals(content, dest.readBytes())
@@ -184,11 +117,11 @@ class BackgroundTest {
         val token = checkNotNull(engine.pauseTransfer(id))
         assertEquals(WorkInfo.State.CANCELLED, scheduled().single().state)
         restart()
-        assertEquals(HttpTransferState.Paused, engine.listTransfers(0).single().state)
+        assertEquals(HttpTransferState.Paused, engine.listTransfers(session).single().state)
         assertStatus(ModStatus.INVALID_ARG) {
-            engine.resumeTransfer(0, ResumeTransferRequest(resumeToken = token, expectedSha256 = ByteArray(1), mode = options()))
+            engine.resumeTransfer(session, ResumeTransferRequest(resumeToken = token, expectedSha256 = ByteArray(1), mode = options()))
         }
-        val resumed = engine.resumeTransfer(0, ResumeTransferRequest(transferId = id, resumeToken = token, mode = options()))
+        val resumed = engine.resumeTransfer(session, ResumeTransferRequest(transferId = id, resumeToken = token, mode = options()))
         admit()
         events.awaitState(resumed, HttpTransferState.Completed)
 
@@ -197,13 +130,12 @@ class BackgroundTest {
         events.awaitState(doomed, HttpTransferState.Cancelled)
         assertTrue(scheduled().all { it.state.isFinished })
         restart()
-        assertEquals(HttpTransferState.Cancelled, engine.listTransfers(0).single { it.transferId == doomed }.state)
+        assertEquals(HttpTransferState.Cancelled, engine.listTransfers(session).single { it.transferId == doomed }.state)
     }
 
     @Test
     fun closingTheSessionCancelsScheduledTransfers() {
-        val session = engine.createSession(Session.standardConfig)
-        val id = download(session)
+        val id = download()
         engine.closeSession(session)
         events.awaitState(id, HttpTransferState.Cancelled)
         assertEquals(WorkInfo.State.CANCELLED, scheduled().single().state)
@@ -212,26 +144,14 @@ class BackgroundTest {
     @Test
     fun retriesLostConnectionsButNotForever() {
         val dead = fixture.closeLater(RawServer { _, _ -> })
-        val id = engine.startDownload(0, DownloadRequest(url = dead.url, destPath = dest.path, mode = options()))
+        val id = engine.startDownload(session, DownloadRequest(url = dead.url, destPath = dest.path, mode = options()))
         val transfer = engine.transfers.byKey(keys().single())!!
         repeat(5) {
             assertTrue(engine.transfers.run(transfer))
-            assertEquals(HttpTransferState.WaitingForConnectivity, engine.listTransfers(0).single().state)
+            assertEquals(HttpTransferState.WaitingForConnectivity, engine.listTransfers(session).single().state)
         }
         assertFalse(engine.transfers.run(transfer))
         events.awaitState(id, HttpTransferState.Failed)
-    }
-
-    @Test
-    fun aRunThatIsStillEndingDoesNotEndTheTransfer() {
-        val id = download(path = "/slow")
-        val transfer = engine.transfers.byKey(keys().single())!!
-        val run = kotlin.concurrent.thread { engine.transfers.run(transfer) }
-        eventually { transfer.info.bytesTransferred > 0 }
-        assertTrue(engine.transfers.run(transfer))
-        engine.cancelTransfer(id)
-        run.join()
-        assertFalse(engine.transfers.run(transfer))
     }
 
     @Test
@@ -245,7 +165,7 @@ class BackgroundTest {
     @Test
     fun uploadsInTheBackgroundWithoutSendingAPostTwice() {
         val upload = { method: HttpMethod, url: String ->
-            engine.startUpload(0, UploadRequest(url = url, method = method, body = HttpBodySource.Bytes("data".toByteArray()), mode = options()))
+            engine.startUpload(session, UploadRequest(url = url, method = method, body = HttpBodySource.Bytes("data".toByteArray()), mode = options()))
         }
         val id = upload(HttpMethod.Post, fixture.url())
         restart()
@@ -268,16 +188,17 @@ class BackgroundTest {
         assertEquals(3, swallowing.heads.size)
     }
 
-    private fun keys() = File(fixture.context.noBackupFilesDir, "nativeview-http/transfers").list().orEmpty()
-        .filter { it.endsWith(".request") }.map { it.removeSuffix(".request") }
-
     @Test
     fun refusesWhatAnotherProcessCouldNotDo() {
         val identity = HttpClientIdentity.Pkcs12(ByteArray(1), "x")
         val spec = Session.standardConfig.copy(tls = Session.standardConfig.tls.copy(clientIdentity = identity))
         assertStatus(ModStatus.INVALID_ARG) { engine.createSession(spec) }
         assertStatus(ModStatus.UNSUPPORTED) {
-            engine.startUpload(0, UploadRequest(url = fixture.url(), method = HttpMethod.Put, body = HttpBodySource.Bytes(ByteArray(2 shl 20)), mode = options()))
+            engine.startUpload(session, UploadRequest(url = fixture.url(), method = HttpMethod.Put, body = HttpBodySource.Bytes(ByteArray(2 shl 20)), mode = options()))
+        }
+        // Nothing could acknowledge it, or give it back after a restart.
+        for (anonymous in listOf(0, fixture.session())) {
+            assertStatus(ModStatus.UNSUPPORTED) { engine.startDownload(anonymous, DownloadRequest(url = fixture.url(), destPath = dest.path, mode = options())) }
         }
         assertTrue(keys().isEmpty())
         assertTrue(scheduled().isEmpty())
@@ -286,15 +207,18 @@ class BackgroundTest {
     @Test
     fun ignoresDamagedJournalEntries() {
         val id = download()
-        val directory = File(fixture.context.noBackupFilesDir, "nativeview-http/transfers")
+        val directory = journal
         File(directory, "junk.request").writeText("junk")
         File(directory, "junk.progress").writeText("junk")
+        // A process that died while it wrote or deleted an entry leaves these.
+        File(directory, "half.request.new").writeText("secret")
+        File(directory, "gone.progress").writeText("junk")
         restart()
-        assertEquals(id, engine.listTransfers(0).single().transferId)
-        assertEquals(1, keys().size)
+        assertEquals(id, engine.listTransfers(session).single().transferId)
+        assertEquals(2, directory.list()!!.size)
         directory.listFiles()!!.forEach { it.writeBytes(ByteArray(0)) }
         restart()
-        assertTrue(engine.listTransfers(0).isEmpty())
+        assertTrue(engine.listTransfers(session).isEmpty())
         assertNull(directory.listFiles()!!.firstOrNull())
     }
 
@@ -310,7 +234,7 @@ class BackgroundTest {
 
     @Test
     fun keepsRequestHeadersInTheJournal() {
-        engine.startDownload(0, DownloadRequest(url = fixture.url(), destPath = dest.path, headers = listOf(HttpHeader("X-Key", "k")), mode = options()))
+        engine.startDownload(session, DownloadRequest(url = fixture.url(), destPath = dest.path, headers = listOf(HttpHeader("X-Key", "k")), mode = options()))
         restart()
         admit()
         eventually { fixture.requests.isNotEmpty() }

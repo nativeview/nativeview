@@ -1,10 +1,7 @@
 package io.github.nativeview.http
 
-import android.content.Context
-import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import io.github.nativeview.host.WireCodec.ModStatus
-import io.github.nativeview.http.RawServer.Companion.send
 import io.github.nativeview.hybrid.AuthChallenge
 import io.github.nativeview.hybrid.AuthChallengeDecision
 import io.github.nativeview.hybrid.HttpAuthChallengeKind
@@ -31,9 +28,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.io.ByteArrayOutputStream
 import java.security.KeyStore
 import java.util.concurrent.CountDownLatch
@@ -124,6 +119,36 @@ class ConnectionsTest {
     }
 
     @Test
+    fun presentsTheIdentityToEngineSockets() {
+        val pem = HttpClientIdentity.Pem(visitor.certificatePem().toByteArray(), visitor.privateKeyPkcs8Pem().toByteArray())
+        val manager = Trust.identity(pem)
+        val alias = checkNotNull(manager.chooseEngineClientAlias(arrayOf("RSA", "EC"), null, null))
+        assertEquals(visitor.certificate, manager.getCertificateChain(alias).single())
+        assertEquals(alias, manager.chooseClientAlias(arrayOf("EC_EC"), null, null))
+        for (types in listOf(null, arrayOf("RSA"))) {
+            assertNull(manager.chooseEngineClientAlias(types, null, null))
+            assertNull(manager.chooseClientAlias(types, null, null))
+        }
+    }
+
+    /** A server may append any certificate; one that vouches for nothing must not satisfy a pin. */
+    @Test
+    fun onlyTheVerifiedPathCountsForPins() {
+        fun trusting(vararg anchors: HeldCertificate) = HandshakeCertificates.Builder()
+            .apply { anchors.forEach { addTrustedCertificate(it.certificate) } }.build().trustManager
+        val root = HeldCertificate.Builder().certificateAuthority(1).commonName("Root").build()
+        val middle = HeldCertificate.Builder().certificateAuthority(0).commonName("Middle").signedBy(root).build()
+        val server = HeldCertificate.Builder().addSubjectAlternativeName("a.test").signedBy(middle).build()
+        val stranger = HeldCertificate.Builder().certificateAuthority(0).commonName("Stranger").build()
+        val sent = arrayOf(server, middle, stranger, root).map { it.certificate }.toTypedArray()
+        val systemPath = CombinedTrust(trusting(root), trusting(stranger)).checkServerTrusted(sent, "ECDHE_ECDSA", "a.test")
+        assertEquals(listOf(server, middle, root).map { it.certificate }, systemPath)
+        // The path ends at the session's own anchor, not at a root nobody trusts.
+        val ownPath = CombinedTrust(trusting(stranger), trusting(middle)).checkServerTrusted(sent, "ECDHE_ECDSA", "a.test")
+        assertEquals(listOf(server, middle).map { it.certificate }, ownPath)
+    }
+
+    @Test
     fun boundsTlsVersions() {
         val server = secureServer()
         for (version in HttpTlsVersion.entries) assertEquals(200, server.fetch(trusting { copy(minVersion = version, maxVersion = version) }).status)
@@ -140,62 +165,6 @@ class ConnectionsTest {
             fixture.get { copy(url = "https://127.0.0.1:${silent.localPort}/", connectTimeoutMs = 300, timeoutMs = 10_000) }
         }
         assertTrue((System.nanoTime() - started) / 1_000_000 < 4000)
-    }
-
-    private fun proxied(username: String? = null, password: String? = null, bypass: List<String> = emptyList(), url: String = fixture.url()) =
-        fixture.session { copy(proxy = HttpProxyConfig.Manual(url, username, password, bypass)) }
-
-    @Test
-    fun routesThroughAProxy() {
-        val session = proxied("me", "secret", bypass = listOf(fixture.server.hostName, ".internal", "*.lan"))
-        val response = fixture.engine.sendWithSession(session, HttpRequest(url = "http://example.test/x"))
-        assertTrue(checkNotNull(response.metrics).proxyUsed)
-        val seen = fixture.requests.last()
-        assertEquals("GET http://example.test/x HTTP/1.1", seen.requestLine)
-        assertEquals("Basic bWU6c2VjcmV0", seen.getHeader("Proxy-Authorization"))
-        assertEquals(false, checkNotNull(fixture.get(session = session).metrics).proxyUsed)
-        assertNull(fixture.requests.last().getHeader("Proxy-Authorization"))
-
-        for (url in listOf("https://proxy.test", "ftp://proxy.test", "socks4://proxy.test")) {
-            assertStatus(ModStatus.UNSUPPORTED) { proxied(url = url) }
-        }
-        assertStatus(ModStatus.UNSUPPORTED) { proxied("me", "pw", url = "socks5://proxy.test") }
-        for (url in listOf("http://a:b@proxy.test", "proxy.test:8080", "http://")) assertStatus(ModStatus.INVALID_ARG) { proxied(url = url) }
-        assertStatus(ModStatus.UNSUPPORTED) { proxied(bypass = listOf("10.0.0.0/8")) }
-    }
-
-    @Test
-    fun authenticatesTunnelsBeforeAndAfterBeingAsked() {
-        val target = secureServer()
-        val heads = java.util.concurrent.CopyOnWriteArrayList<String>()
-        val proxy = fixture.closeLater(RawServer { socket, first ->
-            var head = first
-            while ("Proxy-Authorization: Basic bWU6c2VjcmV0" !in head) {
-                heads += head
-                socket.send("HTTP/1.1 407 Auth\r\nProxy-Authenticate: Basic realm=\"p\"\r\nContent-Length: 0\r\n\r\n")
-                head = RawServer.readHead(socket)
-                if (head.isEmpty()) return@RawServer
-            }
-            heads += head
-            java.net.Socket("127.0.0.1", target.port).use { upstream ->
-                socket.send("HTTP/1.1 200 OK\r\n\r\n")
-                val back = thread { runCatching { upstream.getInputStream().copyTo(socket.getOutputStream()) } }
-                runCatching { socket.getInputStream().copyTo(upstream.getOutputStream()) }
-                back.join()
-            }
-        })
-        fun session(username: String?, password: String?) = fixture.session {
-            copy(
-                proxy = HttpProxyConfig.Manual(proxy.url, username, password, emptyList()),
-                tls = tls.copy(extraCaPem = listOf(authority.certificatePem().toByteArray())),
-            )
-        }
-        assertEquals(200, target.fetch(session("me", "secret")).status)
-        assertEquals(1, heads.size)
-        fixture.events.onEvent = { event -> if (event is AuthChallenge) answer(event, "me", "secret") }
-        assertEquals(200, target.fetch(session(null, null)).status)
-        assertEquals(HttpAuthChallengeKind.Proxy, fixture.events.challenges.single().kind)
-        assertTrue(heads.all { it.startsWith("CONNECT localhost:${target.port} ") })
     }
 
     private fun answer(challenge: AuthChallenge, username: String, password: String) = fixture.engine.respondAuthChallenge(
@@ -282,14 +251,6 @@ class ConnectionsTest {
         assertEquals(HttpAuthChallengeKind.Digest, fixture.events.challenges.single().kind)
     }
 
-    private fun network(vararg capabilities: Int, transport: Int = NetworkCapabilities.TRANSPORT_WIFI) {
-        val connectivity = fixture.context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val state = ShadowNetworkCapabilities.newInstance()
-        shadowOf(state).addTransportType(transport)
-        capabilities.forEach { shadowOf(state).addCapability(it) }
-        shadowOf(connectivity).setNetworkCapabilities(connectivity.activeNetwork, state)
-    }
-
     @Test
     fun enforcesNetworkConstraints() {
         val internet = NetworkCapabilities.NET_CAPABILITY_INTERNET
@@ -297,13 +258,13 @@ class ConnectionsTest {
         val base = Session.standardConfig.constraints
         val noCellular = fixture.session { copy(constraints = base.copy(allowsCellular = false)) }
         val noExpensive = fixture.session { copy(constraints = base.copy(allowsExpensive = false)) }
-        network(internet, unmetered)
+        fixture.context.network(internet, unmetered)
         assertEquals(200, fixture.get(session = noCellular).status)
         assertEquals(200, fixture.get(session = noExpensive).status)
-        network(internet)
+        fixture.context.network(internet)
         assertEquals(200, fixture.get(session = noCellular).status)
         assertStatus(ModStatus.IO_ERROR) { fixture.get(session = noExpensive) }
-        network(internet, unmetered, transport = NetworkCapabilities.TRANSPORT_CELLULAR)
+        fixture.context.network(internet, unmetered, transport = NetworkCapabilities.TRANSPORT_CELLULAR)
         assertStatus(ModStatus.IO_ERROR) { fixture.get(session = noCellular) }
         assertEquals(200, fixture.get(session = noExpensive).status)
         assertEquals(200, fixture.get().status)
@@ -315,7 +276,7 @@ class ConnectionsTest {
         assertStatus(ModStatus.IO_ERROR) { fixture.get(session = patient) { copy(timeoutMs = 300) } }
         thread {
             Thread.sleep(300)
-            network(internet, unmetered)
+            fixture.context.network(internet, unmetered)
         }
         assertEquals(200, fixture.get(session = patient).status)
     }

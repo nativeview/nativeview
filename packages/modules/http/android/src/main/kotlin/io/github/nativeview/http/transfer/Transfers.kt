@@ -1,12 +1,12 @@
 package io.github.nativeview.http.transfer
 
 import android.content.Context
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec.ModStatus
 import io.github.nativeview.http.Bodies
 import io.github.nativeview.http.Challenges
 import io.github.nativeview.http.Exchange
 import io.github.nativeview.http.Monitor
-import io.github.nativeview.http.hold
 import io.github.nativeview.http.Outgoing
 import io.github.nativeview.http.RequestRules
 import io.github.nativeview.http.RequestRules.has
@@ -17,6 +17,7 @@ import io.github.nativeview.http.Stopped
 import io.github.nativeview.http.TimeLimits
 import io.github.nativeview.http.Workers
 import io.github.nativeview.http.failure
+import io.github.nativeview.http.hold
 import io.github.nativeview.http.invalid
 import io.github.nativeview.http.unsupported
 import io.github.nativeview.hybrid.DownloadRequest
@@ -59,19 +60,31 @@ internal class Transfers(
     private val byId = LinkedHashMap<String, Transfer>()
 
     /** Brings back journaled transfers and makes sure unfinished ones are scheduled. */
-    fun restore(standard: Session) {
+    fun restore() {
         for ((spec, saved) in journal.load()) {
-            // The process died while the transfer ran.
-            val ended = saved.info.state in Transfer.finished || saved.info.state == HttpTransferState.Paused
-            // Session numbers start over in each process; a background id names the owner instead.
-            val owner = if (spec.session.backgroundSessionId == null) standard.id else UNCLAIMED
-            val state = if (ended) saved.info.state else HttpTransferState.Queued
-            val transfer = Transfer(spec, saved.copy(info = saved.info.copy(state = state, sessionId = owner)), this)
+            val progress = if (saved.received) deliver(spec, saved) else saved
+            // Unless it had settled, the process died while the transfer ran.
+            val state = progress.info.state.takeIf { it in Transfer.settled } ?: HttpTransferState.Queued
+            // Session numbers start over in each process; the background id names the owner instead.
+            val transfer = Transfer(spec, progress.copy(info = progress.info.copy(state = state, sessionId = UNCLAIMED)), this)
             lock.hold { byId[transfer.id] = transfer }
-            if (owner == standard.id) standard.enter(transfer)
             transfer.accept()
-            if (!ended) background.schedule(spec)
+            if (transfer.wantsToRun) background.schedule(spec)
         }
+    }
+
+    /** Ends a move that the last process may have died in. */
+    private fun deliver(spec: TransferSpec, saved: Progress): Progress {
+        val delivery = spec.delivery
+        if (delivery == null || saved.info.state in Transfer.settled) return saved
+        val info = try {
+            if (!delivery.recover(saved.info.bytesTransferred)) return saved.copy(received = false)
+            saved.info.copy(state = HttpTransferState.Completed)
+        } catch (e: DirectException) {
+            delivery.discard()
+            saved.info.copy(state = HttpTransferState.Failed, errorMessage = e.message)
+        }
+        return saved.copy(info = info).also { write(spec, it) }
     }
 
     /** Gives a session the transfers an earlier one with the same background id started. */
@@ -174,6 +187,7 @@ internal class Transfers(
     private fun start(owner: Session, spec: TransferSpec, progress: Progress, resumed: File?) {
         val inBackground = spec.background != null
         if (inBackground) {
+            if (owner.config.backgroundSessionId == null) throw unsupported("background transfers need a session with a background_session_id")
             // The worker may run in another process, which only has what the journal holds.
             val identity = owner.config.tls.clientIdentity
             if (identity != null && identity !is HttpClientIdentity.OsKeystoreAlias) {
@@ -205,25 +219,28 @@ internal class Transfers(
         if (inBackground) background.schedule(spec) else Workers.unbounded.execute { run(transfer) }
     }
 
-    /** Runs a transfer to its next stop. Returns true when it should run again later. */
-    fun run(transfer: Transfer): Boolean {
-        // A run that is still ending blocks the next one, which then has to be tried again.
-        val signal = transfer.begin() ?: return transfer.wantsToRun
+    /** Runs a transfer until it stops or [signal] is raised. Returns true when it should run again later. */
+    fun run(transfer: Transfer, signal: StopSignal = StopSignal(), onShown: ((TransferInfo) -> Unit)? = null): Boolean {
+        if (!transfer.begin(signal, onShown)) return transfer.wantsToRun
         var exchange: Exchange? = null
         var borrowed: Session? = null
         val error = runCatching {
             // A restored transfer nobody has claimed yet runs with the settings it was started with.
-            val owner = session(transfer.info.sessionId)?.takeIf { it.config == transfer.spec.session || it.config.backgroundSessionId != null }
+            val owner = session(transfer.info.sessionId)
                 ?: Session(transfer.info.sessionId, transfer.spec.session, context).also { borrowed = it }
             val limits = TimeLimits.transfer(remaining(transfer.saved))
             when (val payload = transfer.spec.payload) {
                 is Payload.Download -> {
                     val download = Download(transfer, payload, signal)
-                    download.checkDestination()
-                    val headers = payload.request.headers.filterNot { it.name.equals("Accept-Encoding", true) } + download.headers()
-                    val hops = (owner.config.redirectPolicy as? HttpRedirectPolicy.Follow)?.maxHops?.toLong()
-                    exchange = exchange(owner, transfer, signal, limits, payload.request.url, payload.request.method, headers, null, hops)
-                    exchange!!.run(download::receive)
+                    checkNotNull(transfer.spec.delivery).checkDestination()
+                    if (download.isComplete) {
+                        download.verify()
+                    } else {
+                        val headers = payload.request.headers.filterNot { it.name.equals("Accept-Encoding", true) } + download.headers()
+                        val hops = (owner.config.redirectPolicy as? HttpRedirectPolicy.Follow)?.maxHops?.toLong()
+                        exchange = exchange(owner, transfer, signal, limits, payload.request.url, payload.request.method, headers, null, hops)
+                        exchange!!.run(download::receive)
+                    }
                     download.finish()
                 }
                 is Payload.Upload -> {
@@ -274,7 +291,7 @@ internal class Transfers(
             body = body,
             redirectHops = redirectHops,
             limits = limits,
-            gate = owner.gate(transfer.spec.constraints),
+            gate = owner.gate(transfer.spec.constraints).also { if (transfer.spec.background != null) it.requireNetwork() },
             onSent = onSent,
             onWaiting = transfer::waitsForNetwork,
             onAdmitted = transfer::runs,
@@ -324,9 +341,11 @@ internal class Transfers(
 
     override fun onProgress(progress: TransferProgress) = events.progress(progress)
 
-    override fun journal(transfer: Transfer, progress: Progress) {
+    override fun journal(transfer: Transfer, progress: Progress) = write(transfer.spec, progress)
+
+    private fun write(spec: TransferSpec, progress: Progress) {
         try {
-            journal.update(transfer.spec.key, progress)
+            journal.update(spec, progress)
         } catch (_: IOException) {
             // A full disk must not end the transfer; it only resumes from an older position.
         }

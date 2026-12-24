@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nativeview-http` Android: Review Fixes
+
+- **Transfers (`packages/modules/http/android/`)**: a process that dies while a finished download is moved completes it on restart, for `FailIfExists` as well as `Overwrite`. A stop before the move keeps the partial file, and a complete partial file is not requested again. Credentials leave the journal when a transfer ends or pauses.
+- **`WorkManager`**: a stopped worker no longer starts its transfer, the next attempt waits for the last one to end, and progress updates the notification instead of starting the foreground service again. Waiting for a permitted network, or for Android 15 to unblock an app in the background, no longer uses up retries.
+- **Changed behavior, as in the Rust core**: background transfers need a `background_session_id`; loopback hosts are never proxied; `bypass_hosts` takes `*`, CIDR ranges, ports, and domains including their subdomains; proxy URLs may carry credentials and default to port 80; the end of a stream is reported without read credits; a request that sets `Accept-Encoding` gets the encoded body.
+- **Authentication and state**: one request can answer both a proxy and its origin, and only a forwarding proxy sees `Proxy-Authorization`. Sessions with the same cookie file share one jar. Redirects drop the cache's own conditions, and streams find stored variants by the headers they would send.
+
+---
+
 ## `nativeview-http` v2 Proxies & Background Transfers on Linux
 
 - **Proxies (`packages/modules/http/src/proxy/`)**: sessions of the Rust engine reach servers through HTTP and SOCKS5 proxies, configured explicitly or, on Linux, taken from `https_proxy`/`no_proxy` and the desktop portal (GNOME, KDE, PAC). Loopback targets are never proxied. A request that would be proxied is refused when the session restricts target addresses, because the client cannot see the address behind a proxy.

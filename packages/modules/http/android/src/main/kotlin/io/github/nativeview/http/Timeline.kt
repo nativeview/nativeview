@@ -51,14 +51,13 @@ internal class Timeline(
     private var setupTimer: ScheduledFuture<*>? = null
     private var headTimer: ScheduledFuture<*>? = null
 
-    /** The proxy used by the latest hop, when there was one. */
+    /** The HTTP proxy used by the latest hop, when there was one. */
     var proxy: InetSocketAddress? = null
         private set
     private var remoteAddress: String? = null
 
-    fun beginHop(hasBody: Boolean) {
+    fun beginHop() {
         dialed = false
-        if (!hasBody) limitHead()
     }
 
     fun close() {
@@ -120,7 +119,7 @@ internal class Timeline(
         val route = connection.route()
         reused = !dialed
         proxied = route.proxy.type() != Proxy.Type.DIRECT
-        proxy = route.proxy.address() as? InetSocketAddress
+        proxy = route.proxy.httpAddress
         remoteAddress = route.socketAddress.address?.hostAddress
     }
 

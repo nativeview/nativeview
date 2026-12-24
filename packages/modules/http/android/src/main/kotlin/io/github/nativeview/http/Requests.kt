@@ -29,22 +29,22 @@ internal class Requests(private val challenges: Challenges) {
         session.enter(signal)
 
         val claimed = AtomicBoolean()
+        val deadline = Timers.expire(signal, plan.limits.total)
         fun finish(status: Int, response: HttpResponse?) {
+            deadline?.cancel(false)
             session.leave(signal)
             done(status, response)
         }
         var prepared: Exchange? = null
-        val exchange = CachedExchange(session, plan, policy, signal, requestedUrl = req.url.trim()) { headers ->
-            Exchange(session, challenges, plan.with(headers), signal).also { prepared = it }
+        val exchange = CachedExchange(session, plan, policy, signal) { conditions ->
+            Exchange(session, challenges, plan, signal, conditions).also { prepared = it }
         }
-        val deadline = Timers.expire(signal, plan.limits.total)
         signal.onStop {
             if (claimed.compareAndSet(false, true)) finish(statusOf(Stopped(checkNotNull(signal.cause))), null)
         }
         Workers.requests.execute {
             if (!claimed.compareAndSet(false, true)) return@execute
             val result = runCatching { exchange.send(limit) }
-            deadline?.cancel(false)
             prepared?.abandon()
             result.fold({ finish(ModStatus.OK.code, it) }, { finish(statusOf(signal.settle(it)), null) })
         }
@@ -78,6 +78,12 @@ internal class Requests(private val challenges: Challenges) {
             gate = session.gate,
         )
 
+        /** The headers [plan] goes out with, including those added while sending, as `Vary` may name any. */
+        fun sent(session: Session, plan: Outgoing) = plan.headers + listOfNotNull(
+            session.cookies?.header(plan.url)?.let { HttpHeader("Cookie", it) },
+            HttpHeader("Accept-Encoding", "gzip").takeUnless { plan.headers.has("Accept-Encoding") },
+        )
+
         fun policy(session: Session, req: HttpRequest) = req.cachePolicyOverride ?: session.config.cache.policy
 
         fun notCached() = unsupported("the response is not in the cache")
@@ -92,16 +98,12 @@ private class CachedExchange(
     private val plan: Outgoing,
     private val policy: HttpCachePolicy,
     private val signal: StopSignal,
-    private val requestedUrl: String,
     private val exchange: (List<HttpHeader>) -> Exchange,
 ) {
     fun send(limit: Long): HttpResponse {
         val cache = session.cache
-        // `Vary` may name headers that are only added while sending.
-        val sent = plan.headers + listOfNotNull(
-            session.cookies?.header(plan.url)?.let { HttpHeader("Cookie", it) },
-            HttpHeader("Accept-Encoding", "gzip").takeUnless { plan.headers.has("Accept-Encoding") },
-        )
+        val requestedUrl = Requests.finalUrl(plan.url)
+        val sent = Requests.sent(session, plan)
         val lookup = cache?.lookup(plan.method, requestedUrl, sent, policy) ?: CacheLookup.Miss
         if (lookup is CacheLookup.Hit) {
             signal.check()
@@ -139,7 +141,7 @@ private class CachedExchange(
     }
 
     private fun read(response: Response, limit: Long): ByteArray {
-        val source = Exchange.decoded(response)
+        val source = checkNotNull(response.body).source()
         val body = Buffer()
         while (source.read(body, CHUNK_BYTES) != -1L) {
             if (body.size > limit) throw IOException("the response is larger than $limit bytes")

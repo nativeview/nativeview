@@ -1,14 +1,18 @@
 package io.github.nativeview.http.transfer
 
 import io.github.nativeview.http.Monitor
-import io.github.nativeview.http.hold
+import io.github.nativeview.http.NotAdmitted
 import io.github.nativeview.http.OrderedEvents
+import io.github.nativeview.http.Session
 import io.github.nativeview.http.StopCause
 import io.github.nativeview.http.StopSignal
 import io.github.nativeview.http.Stoppable
+import io.github.nativeview.http.hold
+import io.github.nativeview.http.holdAwake
 import io.github.nativeview.http.unsupported
 import io.github.nativeview.hybrid.BackgroundTransferOptions
 import io.github.nativeview.hybrid.DownloadRequest
+import io.github.nativeview.hybrid.HttpBodySource
 import io.github.nativeview.hybrid.HttpNetworkConstraints
 import io.github.nativeview.hybrid.HttpSessionConfig
 import io.github.nativeview.hybrid.HttpTransactionMetrics
@@ -52,6 +56,17 @@ internal class TransferSpec(
         is Payload.Download -> payload.request.timeoutMs
         is Payload.Upload -> payload.request.timeoutMs
     }
+    val delivery = (payload as? Payload.Download)?.let { Delivery(it, key) }
+
+    /** Enough to list a transfer that never runs again, without its credentials and bodies. */
+    fun settled() = TransferSpec(
+        key,
+        when (payload) {
+            is Payload.Download -> Payload.Download(payload.request.copy(headers = emptyList()), payload.temp)
+            is Payload.Upload -> Payload.Upload(payload.request.copy(headers = emptyList(), body = HttpBodySource.Empty))
+        },
+        Session.standardConfig.copy(backgroundSessionId = session.backgroundSessionId),
+    )
 }
 
 /** The changing part of a transfer, journaled for background transfers. */
@@ -65,6 +80,8 @@ internal data class Progress(
     val bodySent: Boolean = false,
     /** Lost connections since the transfer last moved a byte. */
     val failures: Int = 0,
+    /** The whole file arrived and was verified; only moving it to its destination may be missing. */
+    val received: Boolean = false,
 )
 
 /** Where a transfer reports what happens to it. */
@@ -88,6 +105,9 @@ internal class Transfer(val spec: TransferSpec, initial: Progress, private val o
 
     /** Set while a run is in progress. */
     private var run: StopSignal? = null
+
+    /** Shows the progress of the current run in the system notification. */
+    private var onShown: ((TransferInfo) -> Unit)? = null
     private var progress = initial
     private var handedOver = false
 
@@ -95,10 +115,6 @@ internal class Transfer(val spec: TransferSpec, initial: Progress, private val o
     private var cancelled = false
     private var reportedAt = 0L
     private var reportedBytes = initial.info.bytesTransferred
-
-    /** Shows progress in the system notification. */
-    @Volatile
-    var onShown: ((TransferInfo) -> Unit)? = null
 
     val id: String get() = info.transferId
     val info: TransferInfo get() = lock.hold { progress.info }
@@ -117,15 +133,22 @@ internal class Transfer(val spec: TransferSpec, initial: Progress, private val o
         if (initial.info.state == HttpTransferState.Queued) post(initial.info, null)
     }
 
-    /** Starts a run, or returns `null` when the transfer already runs or no longer wants to. */
-    fun begin(): StopSignal? = lock.hold {
-        if (run != null || progress.info.state in settled) return null
+    /**
+     * Starts a run that [signal] ends, once the previous one has. `WorkManager` may start a worker
+     * while the last one's run is still stopping. False when the transfer no longer wants to run or
+     * [signal] was raised before.
+     */
+    fun begin(signal: StopSignal, onShown: ((TransferInfo) -> Unit)?): Boolean = lock.holdAwake(signal) {
+        while (run != null && signal.cause == null) lock.await()
+        if (signal.cause != null || progress.info.state in settled) return false
         val now = System.currentTimeMillis()
         if (spec.timeoutMs != 0 && progress.deadlineAt == 0L) {
             progress = progress.copy(deadlineAt = now + (spec.timeoutMs.toLong() and 0xFFFF_FFFFL))
         }
         enter(HttpTransferState.Running)
-        StopSignal().also { run = it }
+        run = signal
+        this.onShown = onShown
+        true
     }
 
     /** Ends a run with its [error], if any. Returns true when the transfer should run again later. */
@@ -134,19 +157,23 @@ internal class Transfer(val spec: TransferSpec, initial: Progress, private val o
         val again: Boolean
         lock.hold {
             run = null
+            onShown = null
+            lock.wakeAll()
             val reason = if (cancelled) StopCause.Cancelled else signal.cause
             // Stopping surfaces as an I/O error; anything else is a verdict about the transfer itself.
             val interrupted = error is IOException && error !is UnknownServiceException
             val pausing = reason == StopCause.Paused || pauses.isNotEmpty()
+            // Waiting for a permitted network is no failure, however long it takes.
+            val lost = reason == null && error !is NotAdmitted
             val retries = reason == StopCause.Suspended ||
-                (reason == null && spec.background != null && progress.failures < MAX_FAILURES)
+                (reason == null && spec.background != null && (!lost || progress.failures < MAX_FAILURES))
             again = interrupted && reason != StopCause.Cancelled && !pausing && retries
             when {
                 error == null -> enter(HttpTransferState.Completed, metrics = metrics)
                 reason == StopCause.Cancelled -> discard(HttpTransferState.Cancelled, metrics = metrics)
                 interrupted && pausing -> enter(HttpTransferState.Paused, metrics = metrics)
                 again -> {
-                    if (reason == null) progress = progress.copy(failures = progress.failures + 1)
+                    if (lost) progress = progress.copy(failures = progress.failures + 1)
                     enter(HttpTransferState.WaitingForConnectivity)
                 }
                 else -> discard(HttpTransferState.Failed, error.message ?: error.javaClass.simpleName, metrics)
@@ -168,11 +195,6 @@ internal class Transfer(val spec: TransferSpec, initial: Progress, private val o
             run
         }
         signal?.stop() ?: observer.onSettled(this, scheduled = true)
-    }
-
-    /** Ends the current run but keeps the transfer waiting for the next one. */
-    fun suspendRun() {
-        lock.hold { run }?.raise(StopCause.Suspended)
     }
 
     /** Calls [done] with the resume token once the transfer has paused, or with `null` if it ended first. */
@@ -222,12 +244,17 @@ internal class Transfer(val spec: TransferSpec, initial: Progress, private val o
         journal()
     }
 
+    fun received() = lock.hold {
+        progress = progress.copy(received = true)
+        journal()
+    }
+
     /** Journals how far the partial file reaches. */
     fun checkpoint() = lock.hold { journal() }
 
     /** Counts moved bytes, reporting them no more often than the policy allows. */
     fun moved(bytes: Long, total: Long?, force: Boolean = false) {
-        val shown = lock.hold {
+        val (show, shown) = lock.hold {
             val info = progress.info.copy(bytesTransferred = bytes, totalBytes = total ?: progress.info.totalBytes)
             progress = progress.copy(info = info, failures = 0)
             val now = System.nanoTime()
@@ -238,9 +265,9 @@ internal class Transfer(val spec: TransferSpec, initial: Progress, private val o
             reportedAt = now
             reportedBytes = bytes
             events.post { observer.onProgress(TransferProgress(info.transferId, bytes, info.totalBytes)) }
-            info
+            onShown to info
         }
-        onShown?.invoke(shown)
+        show?.invoke(shown)
     }
 
     private fun token(): ByteArray? = lock.hold {
@@ -257,7 +284,7 @@ internal class Transfer(val spec: TransferSpec, initial: Progress, private val o
     }
 
     private fun discard(state: HttpTransferState, message: String? = null, metrics: HttpTransactionMetrics? = null) {
-        temp?.delete()
+        spec.delivery?.discard()
         enter(state, message, metrics)
     }
 
@@ -282,6 +309,8 @@ internal class Transfer(val spec: TransferSpec, initial: Progress, private val o
         /** Lost connections in a row before a background transfer gives up. */
         private const val MAX_FAILURES = 5
         val finished = setOf(HttpTransferState.Completed, HttpTransferState.Failed, HttpTransferState.Cancelled)
-        private val settled = finished + HttpTransferState.Paused
+
+        /** States in which a transfer never runs again. A paused one hands its file to a new transfer. */
+        val settled = finished + HttpTransferState.Paused
     }
 }

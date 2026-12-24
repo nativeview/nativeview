@@ -18,6 +18,7 @@ import io.github.nativeview.hybrid.HttpTlsConfig
 import io.github.nativeview.hybrid.HttpTlsVersion
 import okhttp3.OkHttpClient
 import okhttp3.Response
+import okhttp3.Route
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -25,7 +26,6 @@ import java.util.concurrent.ConcurrentHashMap
 internal class Session(val id: Long, val config: HttpSessionConfig, private val context: Context) {
     val proxies = Proxies.of(config.proxy)
     val gate = NetworkGate(context, config.constraints)
-    val cookies = Cookies.of(config.cookies) { File(context.noBackupFilesDir, "nativeview-http/cookies") }
     val cache = ResponseCache.of(config.cache)
 
     /** Credentials the app gave for a protection space, reused until a server rejects them. */
@@ -36,10 +36,13 @@ internal class Session(val id: Long, val config: HttpSessionConfig, private val 
         .followSslRedirects(false)
         .eventListenerFactory(Timeline.Factory)
         .dns(StoppableDns)
-        .proxyAuthenticator { _, response: Response -> Exchange.current()?.authorizeTunnel(response) }
+        .proxyAuthenticator { route: Route?, response: Response -> Exchange.current()?.authorizeTunnel(route, response) }
         .also(proxies::configure)
         .also { Trust.configure(it, config.tls, allowCleartext = config.schemePolicy != HttpSchemePolicy.HttpsOnly) }
         .build()
+
+    /** Last, because opening them is what [close] has to undo. */
+    val cookies = Cookies.of(config.cookies) { File(context.noBackupFilesDir, "nativeview-http/cookies") }
 
     private val live = LinkedHashSet<Stoppable>()
     private var closed = false
@@ -60,6 +63,7 @@ internal class Session(val id: Long, val config: HttpSessionConfig, private val 
             live.toList().also { live.clear() }
         }
         running.forEach { it.stop() }
+        cookies?.close()
         // Closing TLS sockets writes to the network, which the main thread must not do.
         Workers.unbounded.execute { client.connectionPool.evictAll() }
     }

@@ -14,14 +14,9 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okio.BufferedSource
-import okio.GzipSource
-import okio.InflaterSource
-import okio.buffer
+import okhttp3.Route
 import java.io.IOException
-import java.net.InetSocketAddress
 import java.util.concurrent.TimeUnit
-import java.util.zip.Inflater
 
 /** A validated request, ready to be sent. */
 internal class Outgoing(
@@ -37,10 +32,7 @@ internal class Outgoing(
     /** Called before waiting for a permitted network and once there is one. */
     val onWaiting: () -> Unit = {},
     val onAdmitted: () -> Unit = {},
-) {
-    fun with(more: List<HttpHeader>) =
-        if (more.isEmpty()) this else Outgoing(url, method, headers + more, body, redirectHops, limits, gate, onSent, onWaiting, onAdmitted)
-}
+)
 
 /**
  * Sends one request within its time limits, following redirects and answering challenges.
@@ -53,7 +45,13 @@ internal class Exchange(
     private val challenges: Challenges,
     private val request: Outgoing,
     val signal: StopSignal,
+    /** Cache validators. They only concern the requested URL, so a redirect drops them. */
+    private val conditions: List<HttpHeader> = emptyList(),
 ) {
+    /** What answers a challenge. The header is computed per request, as Digest covers its method and URL. */
+    private class Answer(val scheme: AuthScheme, val credential: Credential)
+
+
     private val client: OkHttpClient = session.client.newBuilder()
         .readTimeout(request.limits.idle, TimeUnit.MILLISECONDS)
         // A peer that stops reading fails like one that stops sending.
@@ -65,7 +63,8 @@ internal class Exchange(
     private val deadline = Timers.expire(signal, request.limits.total)
     private val startedAt = System.nanoTime()
     private var tunnelFailures = 0
-    private var authFailures = 0
+    private var proxyFailures = 0
+    private var originFailures = 0
 
     @Volatile
     private var call: Call? = null
@@ -100,14 +99,16 @@ internal class Exchange(
         var url = request.url
         var method = request.method
         var headers = request.headers
+        var conditions = conditions
         var body = request.body
-        var authorization: HttpHeader? = null
+        var originAnswer: Answer? = null
+        var proxyAnswer: Answer? = null
         var hops = 0L
         while (true) {
             RequestRules.checked(url, session.config.schemePolicy)
             request.gate.enter(signal, request.onWaiting)
             request.onAdmitted()
-            val response = send(url, method, headers, body, authorization)
+            val response = send(url, method, headers + conditions, body, originAnswer, proxyAnswer)
             var next: HttpUrl? = null
             var keep = false
             try {
@@ -117,12 +118,12 @@ internal class Exchange(
                 } else {
                     // A pushed body is gone after the first attempt.
                     val asks = (response.code == 401 || response.code == 407) && body?.isOneShot() != true
-                    val answer = if (asks) authorize(url, method, response) else null
+                    val answer = if (asks) answer(url, response) else null
                     if (answer == null) {
                         keep = true
                         return response
                     }
-                    authorization = answer
+                    if (response.code == 407) proxyAnswer = answer else originAnswer = answer
                 }
             } finally {
                 if (!keep) response.close()
@@ -131,9 +132,11 @@ internal class Exchange(
             if (hops++ >= checkNotNull(request.redirectHops)) throw IOException("more than ${request.redirectHops} redirects")
             if (!RequestRules.sameOrigin(url, next)) {
                 headers = RequestRules.withoutOriginBound(headers)
-                authorization = null
-                authFailures = 0
+                originAnswer = null
             }
+            conditions = emptyList()
+            originFailures = 0
+            proxyFailures = 0
             if (response.code == 303 || (response.code in 301..302 && method == "POST")) {
                 if (method != "HEAD") method = "GET"
                 body = null
@@ -152,29 +155,35 @@ internal class Exchange(
             ?: throw failure(ModStatus.PERMISSION_DENIED, "redirect to an unsupported URL")
     }
 
-    private fun send(url: HttpUrl, method: String, headers: List<HttpHeader>, body: RequestBody?, authorization: HttpHeader?): Response {
+    private fun send(
+        url: HttpUrl,
+        method: String,
+        headers: List<HttpHeader>,
+        body: RequestBody?,
+        originAnswer: Answer?,
+        proxyAnswer: Answer?,
+    ): Response {
         signal.check()
         val wire = Headers.Builder()
         for (header in headers) {
-            if (!header.name.equals("Cookie", true) && !header.name.equals(authorization?.name, true)) {
-                wire.addUnsafeNonAscii(header.name, header.value)
-            }
+            // The session's own proxy credentials come first; `Proxies` adds them.
+            val replaced = header.name.equals("Proxy-Authorization", true) && session.proxies.credential != null
+            if (!replaced && !header.name.equals("Cookie", true)) wire.addUnsafeNonAscii(header.name, header.value)
         }
-        authorization?.let { wire.add(it.name, it.value) }
+        // Each covers the request target, which names the whole URL when a proxy forwards it.
+        val target = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "")
+        originAnswer?.let { wire["Authorization"] = it.scheme.authorize(it.credential, method, target) }
+        proxyAnswer?.let { wire["Proxy-Authorization"] = it.scheme.authorize(it.credential, method, Requests.finalUrl(url)) }
         val own = headers.filter { it.name.equals("Cookie", true) }.map { it.value }
         val cookies = (own + listOfNotNull(session.cookies?.header(url))).filter { it.isNotEmpty() }
         if (cookies.isNotEmpty()) wire.addUnsafeNonAscii("Cookie", cookies.joinToString("; "))
-        val proxyCredential = session.proxies.credential
-        if (proxyCredential != null && !url.isHttps && session.proxies.authorizes(url.host) && wire["Proxy-Authorization"] == null) {
-            wire.add("Proxy-Authorization", Credentials.basic(proxyCredential.username, proxyCredential.password))
-        }
 
         val payload = (body ?: EMPTY.takeIf { method in bodyMethods })?.let {
             OutgoingBody(it, wire["Content-Type"] != null, RequestRules.isIdempotent(method), request.onSent)
         }
         val next = Request.Builder().url(url).headers(wire.build()).method(method, payload)
             .tag(Timeline::class.java, timeline).build()
-        timeline.beginHop(payload != null)
+        timeline.beginHop()
         val sending = client.newCall(next)
         call = sending
         // A stop raised before the assignment did not see this call.
@@ -182,22 +191,21 @@ internal class Exchange(
         return sending.execute()
     }
 
-    /** The header answering a `401` or `407`, or `null` to hand the response to the caller. */
-    private fun authorize(url: HttpUrl, method: String, response: Response): HttpHeader? {
-        val byProxy = response.code == 407
+    /** The answer to a `401` or `407`, or `null` to hand the response to the caller. */
+    private fun answer(url: HttpUrl, response: Response): Answer? {
         val scheme = AuthScheme.strongest(response.challenges()) ?: return null
-        val proxy = timeline.proxy
-        if (byProxy && proxy == null) return null
-        val host = if (byProxy) checkNotNull(proxy).hostString else url.host
-        val port = if (byProxy) checkNotNull(proxy).port else url.port
-        val credential = credential(scheme, byProxy, host, port, authFailures++) ?: return null
-        val target = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "")
-        val name = if (byProxy) "Proxy-Authorization" else "Authorization"
-        return HttpHeader(name, scheme.authorize(credential, method, target))
+        val credential = if (response.code == 407) {
+            // Behind a tunnel or without a proxy it is the origin that claims to be one.
+            val proxy = timeline.proxy?.takeIf { !url.isHttps } ?: return null
+            credential(scheme, true, proxy.hostString, proxy.port, proxyFailures++)
+        } else {
+            credential(scheme, false, url.host, url.port, originFailures++)
+        }
+        return credential?.let { Answer(scheme, it) }
     }
 
     /** Answers a proxy that wants credentials before it opens a tunnel. OkHttp calls this while connecting. */
-    fun authorizeTunnel(response: Response): Request? {
+    fun authorizeTunnel(route: Route?, response: Response): Request? {
         if (response.request.method != "CONNECT") return null
         // OkHttp first offers to authenticate before the proxy has asked.
         if (response.challenges().any { it.scheme.equals("OkHttp-Preemptive", true) }) {
@@ -208,7 +216,7 @@ internal class Exchange(
         val scheme = AuthScheme.strongest(response.challenges()) ?: return null
         val url = response.request.url
         val target = "${url.host}:${url.port}"
-        val proxy = session.client.proxySelector.select(url.toUri()).firstOrNull()?.address() as? InetSocketAddress
+        val proxy = route?.proxy?.httpAddress
         val credential = credential(scheme, true, proxy?.hostString ?: url.host, proxy?.port ?: url.port, tunnelFailures++) ?: return null
         return response.request.newBuilder()
             .header("Proxy-Authorization", scheme.authorize(credential, "CONNECT", target)).build()
@@ -242,29 +250,7 @@ internal class Exchange(
         /** The exchange whose OkHttp call runs on this thread. */
         fun current(): Exchange? = active.get()
 
-        /** Decodes the body. OkHttp only does so itself when the caller sent no `Accept-Encoding`. */
-        fun decoded(response: Response): BufferedSource {
-            val body = checkNotNull(response.body).source()
-            return when (encoding(response)) {
-                null -> body
-                "deflate" -> InflaterSource(body, Inflater()).buffer()
-                else -> GzipSource(body).buffer()
-            }
-        }
-
-        /** Response headers without those that described the encoded body. */
-        fun headers(response: Response): List<HttpHeader> {
-            val decodes = encoding(response) != null
-            return response.headers.filterNot { (name, _) ->
-                decodes && (name.equals("Content-Encoding", true) || name.equals("Content-Length", true))
-            }.map { (name, value) -> HttpHeader(name, value) }
-        }
-
-        private fun encoding(response: Response): String? {
-            val hasBody = response.request.method != "HEAD" && response.code != 204 && response.code != 304
-            return response.header("Content-Encoding")?.trim()?.lowercase()?.takeIf { hasBody && it in encodings }
-        }
-
-        private val encodings = setOf("gzip", "x-gzip", "deflate")
+        /** OkHttp decodes gzip unless the caller sent an `Accept-Encoding`, and then drops the headers about it. */
+        fun headers(response: Response): List<HttpHeader> = response.headers.map { (name, value) -> HttpHeader(name, value) }
     }
 }

@@ -75,6 +75,34 @@ class ResponseCacheTest {
     }
 
     @Test
+    fun aRedirectDropsTheConditionsOfTheCache() {
+        var moved = false
+        fixture.route = { r ->
+            when {
+                r.path == "/other" -> if (r.getHeader("If-None-Match") != null) MockResponse().setResponseCode(304) else answer("ETag: \"v\"")
+                moved -> MockResponse().setResponseCode(302).setHeader("Location", "/other")
+                else -> answer("Cache-Control: max-age=0", "ETag: \"v\"")
+            }
+        }
+        body()
+        moved = true
+        val response = fixture.get { copy(followRedirects = true) }
+        assertEquals("\"v\"", fixture.requests[1].getHeader("If-None-Match"))
+        assertEquals(200 to "body 2", response.status to response.body.decodeToString())
+    }
+
+    @Test
+    fun spellingsOfOneUrlShareAnEntry() {
+        fixture.route = { answer("Cache-Control: max-age=60") }
+        val port = fixture.server.port
+        val spellings = listOf("http://localhost:$port", "HTTP://LOCALHOST:$port/", " http://localhost:$port/#part")
+        fun bodies() = spellings.map { fixture.get { copy(url = it) }.body.decodeToString() }
+        assertEquals(List(3) { "body 1" }, bodies())
+        fixture.get { copy(url = spellings[1], method = HttpMethod.Post, body = byteArrayOf(1)) }
+        assertEquals(List(3) { "body 3" }, bodies())
+    }
+
+    @Test
     fun separatesVariants() {
         fixture.route = { r -> answer("Cache-Control: max-age=60", if (r.path == "/any") "Vary: *" else "Vary: X-Lang, Cookie") }
         val de = HttpHeader("X-Lang", "de")

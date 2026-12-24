@@ -12,6 +12,9 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import javax.net.SocketFactory
 
+/** No current network satisfies the constraints. */
+internal class NotAdmitted : IOException("no network satisfies the session's constraints")
+
 /** Admits traffic only on networks that satisfy [constraints]. */
 internal class NetworkGate(context: Context, val constraints: HttpNetworkConstraints) {
     private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -30,6 +33,15 @@ internal class NetworkGate(context: Context, val constraints: HttpNetworkConstra
             announced = true
             signal.sleep(RECHECK_MILLIS)
         }
+    }
+
+    /**
+     * Fails without a network, so that a background transfer waits for one instead of using up its
+     * retries. Android 15 also hides the network from an app in the background until the system
+     * itself starts the job, which `WorkManager` may be ahead of.
+     */
+    fun requireNetwork() {
+        if (!constraints.waitsForConnectivity && connectivity.activeNetwork == null) throw refused()
     }
 
     private fun admitted(): Network? {
@@ -51,7 +63,7 @@ internal class NetworkGate(context: Context, val constraints: HttpNetworkConstra
         }
     }
 
-    private fun refused() = IOException("no network satisfies the session's constraints")
+    private fun refused() = NotAdmitted()
 
     private inner class BoundSockets : SocketFactory() {
         override fun createSocket(): Socket {

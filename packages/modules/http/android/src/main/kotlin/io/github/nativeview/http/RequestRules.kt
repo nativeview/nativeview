@@ -53,7 +53,7 @@ internal object RequestRules {
     }
 
     /** `HttpUrl` canonicalizes IPv4 shorthands, so a textual check is exact. */
-    private fun isLoopback(host: String) = host == "localhost" || host == "::1" ||
+    fun isLoopback(host: String) = host == "localhost" || host == "::1" ||
         (host.startsWith("127.") && host.all { it == '.' || it.isDigit() })
 
     fun method(standard: HttpMethod, custom: String?): String {

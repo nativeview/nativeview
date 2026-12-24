@@ -1,6 +1,8 @@
 package io.github.nativeview.http
 
 import android.webkit.CookieManager
+import android.webkit.ValueCallback
+import android.webkit.WebView
 import io.github.nativeview.host.WireCodec.ModStatus
 import io.github.nativeview.hybrid.HttpCookie
 import io.github.nativeview.hybrid.HttpCookieConfig
@@ -18,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -128,6 +131,117 @@ class CookiesTest {
         fixture.get(session = without)
         assertNull(fixture.requests.last().getHeader("Cookie"))
         assertStatus(ModStatus.UNSUPPORTED) { fixture.engine.setCookie(without, fixture.url(), HttpCookie(name = "a", value = "b")) }
+    }
+
+    @Test
+    fun sessionsWithOneFileShareItsCookies() {
+        val file = fixture.file("cookies/shared")
+        fun open(path: String) = fixture.session { copy(cookies = HttpCookieConfig(mode = HttpCookieMode.Persistent, storagePath = path)) }
+        val first = open(file.path)
+        val second = open(File(file.parentFile, "../cookies/shared").path)
+        fun set(session: Long, name: String) =
+            fixture.engine.setCookie(session, fixture.url(), HttpCookie(name = name, value = "1", maxAgeSecs = 1000))
+        fun names(session: Long) = fixture.engine.getCookies(session, fixture.url()).map { it.name }
+        set(first, "a")
+        set(second, "b")
+        assertEquals(listOf("a", "b"), names(first))
+        fixture.engine.closeSession(first)
+        set(second, "c")
+        fixture.engine.closeSession(second)
+        val third = open(file.path)
+        assertEquals(listOf("a", "b", "c"), names(third))
+        fixture.engine.closeSession(third)
+    }
+
+    @Test
+    fun aClosedJarLeavesTheFileToItsSuccessor() {
+        val file = fixture.file("cookies/closed")
+        val old = CookieJar.open(file)
+        old.close()
+        val current = CookieJar.open(file)
+        current.receive(secure, listOf("a=1; Max-Age=1000"))
+        old.receive(secure, listOf("late=1; Max-Age=1000"))
+        old.clear()
+        current.close()
+        assertEquals("a=1", CookieJar.open(file).also { it.close() }.header(secure))
+    }
+
+    @Test
+    fun aFullDiskDoesNotFailTheResponse() {
+        val blocked = File(fixture.file("a-file", byteArrayOf(1)), "cookies")
+        val session = fixture.session { copy(cookies = HttpCookieConfig(mode = HttpCookieMode.Persistent, storagePath = blocked.path)) }
+        fixture.route = { MockResponse().addHeader("Set-Cookie: a=1; Max-Age=1000") }
+        assertEquals(200, fixture.get(session = session).status)
+        assertEquals("a", fixture.engine.getCookies(session, fixture.url()).single().name)
+        // An app that sets a cookie itself learns that it was not stored.
+        assertStatus(ModStatus.IO_ERROR) { fixture.engine.setCookie(session, fixture.url(), HttpCookie(name = "b", value = "1", maxAgeSecs = 9)) }
+    }
+
+    @Test
+    fun boundsWhatItKeeps() {
+        jar.receive(secure, listOf("kept=1; Secure; Path=/", "large=${"x".repeat(4092)}; Path=/"))
+        assertEquals("kept=1", jar.header(secure))
+        jar.receive(plain, List(300) { "n$it=1; Path=/" })
+        val names = jar.matching(secure).map { it.name }
+        assertEquals(180, names.size)
+        assertEquals(listOf("kept", "n121", "n299"), listOf(names[0], names[1], names.last()))
+        for (site in 0 until 40) jar.receive("https://site$site.test/".toHttpUrl(), List(100) { "n$it=1" })
+        assertTrue(jar.matching("https://site0.test/".toHttpUrl()).isEmpty())
+        assertEquals(100, jar.matching("https://site39.test/".toHttpUrl()).size)
+        assertEquals("kept", jar.matching(secure).single().name)
+    }
+
+    /** Scopes cookies by domain and path as Chromium does, and like its older versions lets `http://` set any. */
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    private class Browser : CookieManager() {
+        private data class Stored(val name: String, val value: String, val domain: String?, val host: String, val path: String, val secure: Boolean)
+
+        private val stored = mutableListOf<Stored>()
+
+        override fun setCookie(url: String, value: String) {
+            val target = url.toHttpUrl()
+            val cookie = checkNotNull(parseCookie(target, value))
+            val next = Stored(cookie.name, cookie.value, cookie.domain, target.host, cookie.path ?: "/", cookie.secure)
+            stored.removeAll { it.copy(value = "", secure = false) == next.copy(value = "", secure = false) }
+            stored += next
+        }
+
+        override fun getCookie(url: String): String {
+            val target = url.toHttpUrl()
+            return stored.filter {
+                (target.isHttps || !it.secure) && (target.host == it.host || target.host.endsWith(".${it.domain}") || target.host == it.domain) &&
+                    (target.encodedPath + "/").startsWith(it.path.removeSuffix("/") + "/")
+            }.joinToString("; ") { "${it.name}=${it.value}" }
+        }
+
+        override fun setAcceptCookie(accept: Boolean) = Unit
+        override fun acceptCookie() = true
+        override fun setAcceptThirdPartyCookies(webview: WebView?, accept: Boolean) = Unit
+        override fun acceptThirdPartyCookies(webview: WebView?) = true
+        override fun setCookie(url: String, value: String, callback: ValueCallback<Boolean>?) = setCookie(url, value)
+        override fun removeSessionCookie() = Unit
+        override fun removeSessionCookies(callback: ValueCallback<Boolean>?) = Unit
+        override fun removeAllCookie() = stored.clear()
+        override fun removeAllCookies(callback: ValueCallback<Boolean>?) = stored.clear()
+        override fun hasCookies() = stored.isNotEmpty()
+        override fun removeExpiredCookie() = Unit
+        override fun flush() = Unit
+    }
+
+    @Test
+    fun plainHttpCannotTouchSecureCookiesOfTheWebViewAtAnyPath() {
+        val manager = Browser()
+        val cookies = WebViewCookies(manager)
+        val site = "http://shop.example.com/".toHttpUrl()
+        manager.setCookie("https://shop.example.com/", "sid=real; Path=/admin; Secure")
+        manager.setCookie("https://example.com/", "wide=real; Path=/; Secure")
+        cookies.receive(site, listOf("sid=forged; Path=/admin", "sid=forged; Path=/admin/deep", "wide=forged; Domain=example.com; Path=/"))
+        assertEquals("sid=real", manager.getCookie("https://shop.example.com/admin/deep"))
+        assertEquals("wide=real", manager.getCookie("https://example.com/"))
+        assertStatus(ModStatus.INVALID_ARG) { cookies.set(site, HttpCookie(name = "sid", value = "x", path = "/admin")) }
+        // Another path or name is no attack.
+        cookies.receive(site, listOf("sid=other; Path=/shop", "mine=1; Path=/"))
+        assertEquals("sid=other; mine=1", manager.getCookie("https://shop.example.com/shop"))
     }
 
     @Test

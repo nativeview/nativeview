@@ -138,7 +138,9 @@ A download with `HttpTransferMode.Background` runs through `WorkManager`. It wai
 ```
 
 - With a `notificationTitle`, the transfer runs as a foreground service with a progress notification. Android 13 and later show it only after the user has granted `POST_NOTIFICATIONS`.
-- URLs, headers, and session settings are stored in app-private storage that is excluded from backups, because the transfer may continue in a new process.
+- The session needs a `backgroundSessionId`. It gives the transfers back after a restart, and `ackBackgroundSession` forgets the finished ones. Without it, starting the transfer fails with `Unsupported`.
+- Android does not let an app start a foreground service from the background. A transfer that begins there runs without its notification.
+- URLs, headers, and session settings are stored in app-private storage that is excluded from backups, because the transfer may continue in a new process. Headers, inline upload bodies, and session settings are removed once the transfer has ended or paused.
 - Client identities for background transfers have to come from `AndroidKeyStore`.
 - A `POST` upload that loses its connection after the whole body was sent fails instead of being sent twice.
 
@@ -149,6 +151,7 @@ A download with `HttpTransferMode.Background` runs through `WorkManager`. It wai
 | HTTP/3 | Not available. |
 | TLS 1.3 as the minimum version | Needs Android 10. |
 | SOCKS proxies | Supported without credentials. |
+| `Accept-Encoding` | A request that sets it gets the body as the server encoded it. Otherwise gzip is requested and decoded. |
 | Shared `WebView` cookies | Names and values only, because Android does not expose the other attributes. |
 | Uploads | Can be cancelled but not paused. |
 

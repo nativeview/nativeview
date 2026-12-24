@@ -1,6 +1,8 @@
 package io.github.nativeview.http
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.NvTransport
@@ -27,6 +29,8 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
 import org.junit.rules.ExternalResource
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetAddress
@@ -94,6 +98,15 @@ internal fun eventually(what: String = "condition", millis: Long = 10_000, detai
         if (System.nanoTime() > until) fail("timed out waiting for $what ${detail()}")
         Thread.sleep(5)
     }
+}
+
+/** Gives the active network exactly these properties. */
+internal fun Context.network(vararg capabilities: Int, transport: Int = NetworkCapabilities.TRANSPORT_WIFI) {
+    val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val state = ShadowNetworkCapabilities.newInstance()
+    shadowOf(state).addTransportType(transport)
+    capabilities.forEach { shadowOf(state).addCapability(it) }
+    shadowOf(connectivity).setNetworkCapabilities(connectivity.activeNetwork, state)
 }
 
 internal fun List<HttpHeader>.names() = map { it.name.lowercase() }

@@ -1,5 +1,6 @@
 package io.github.nativeview.http
 
+import androidx.annotation.VisibleForTesting
 import java.io.IOException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -95,13 +96,16 @@ internal class StopSignal : Stoppable {
     }
 }
 
-/** Timers raising [StopCause.TimedOut]. */
+/** Timers raising [StopCause.TimedOut]. What a stop sets off runs on the pool, so it cannot delay other timers. */
 internal object Timers {
     private val clock = ScheduledThreadPoolExecutor(1) { task ->
         Thread(task, "nv-http-timer").apply { isDaemon = true }
     }.apply { removeOnCancelPolicy = true }
 
+    @get:VisibleForTesting
+    val pending: Int get() = clock.queue.size
+
     /** `null` for [millis] `0`, which sets no limit. */
     fun expire(signal: StopSignal, millis: Long): ScheduledFuture<*>? =
-        if (millis <= 0) null else clock.schedule({ signal.raise(StopCause.TimedOut) }, millis, TimeUnit.MILLISECONDS)
+        if (millis <= 0) null else clock.schedule({ Workers.unbounded.execute { signal.raise(StopCause.TimedOut) } }, millis, TimeUnit.MILLISECONDS)
 }

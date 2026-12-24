@@ -43,7 +43,7 @@ internal class Streams(private val challenges: Challenges, private val events: S
         val id = nextId.getAndIncrement()
         open[id] = stream
         val exchange = Exchange(session, challenges, plan, signal)
-        Workers.unbounded.execute { deliver(id, stream, session, plan, policy, req.url.trim(), exchange, req.maxResponseBytes.unsigned) }
+        Workers.unbounded.execute { deliver(id, stream, session, plan, policy, exchange, req.maxResponseBytes.unsigned) }
         return id
     }
 
@@ -70,7 +70,6 @@ internal class Streams(private val challenges: Challenges, private val events: S
         session: Session,
         plan: Outgoing,
         policy: HttpCachePolicy,
-        requestedUrl: String,
         exchange: Exchange,
         limit: Long,
     ) {
@@ -79,7 +78,8 @@ internal class Streams(private val challenges: Challenges, private val events: S
         val status = try {
             // Streams are never stored, but policies that name the cache still have to be honored.
             val prefersCache = policy == HttpCachePolicy.ReturnCacheElseLoad || policy == HttpCachePolicy.ReturnCacheDontLoad
-            val stored = session.cache?.takeIf { prefersCache }?.lookup(plan.method, requestedUrl, plan.headers, policy)
+            val stored = session.cache?.takeIf { prefersCache }
+                ?.lookup(plan.method, Requests.finalUrl(plan.url), Requests.sent(session, plan), policy)
             if (stored is CacheLookup.Hit) {
                 fromCache = true
                 val response = stored.response
@@ -90,7 +90,7 @@ internal class Streams(private val challenges: Challenges, private val events: S
                 exchange.run { response ->
                     val finalUrl = Requests.finalUrl(response.request.url)
                     events.head(id, HttpResponseHead(response.code, Exchange.headers(response), finalUrl, response.protocol.toSpec()))
-                    pump(id, stream, Exchange.decoded(response), limit) { received += it }
+                    pump(id, stream, checkNotNull(response.body).source(), limit) { received += it }
                 }
             }
             ModStatus.OK.code
@@ -105,17 +105,21 @@ internal class Streams(private val challenges: Challenges, private val events: S
         events.closed(id, status, exchange.metrics(received, fromCache))
     }
 
-    /** Only a complete body ends with an `eof` chunk; every failure skips it. */
+    /**
+     * Only a complete body ends with an `eof` chunk; every failure skips it. The end needs no
+     * credits, so one buffer is read ahead to find it.
+     */
     private fun pump(id: Long, stream: Stream, source: BufferedSource, limit: Long, onReceived: (Long) -> Unit) {
         val chunk = Buffer()
         var total = 0L
         while (true) {
-            val count = source.read(chunk, minOf(awaitCredits(stream), CHUNK_BYTES))
+            val ended = source.exhausted()
             stream.signal.check()
-            if (count == -1L) {
+            if (ended) {
                 events.chunk(id, ByteArray(0), true)
                 return
             }
+            val count = source.read(chunk, minOf(awaitCredits(stream), CHUNK_BYTES))
             total += count
             if (limit != 0L && total > limit) throw IOException("the response is larger than $limit bytes")
             stream.lock.hold { stream.credits -= count }
@@ -124,20 +128,12 @@ internal class Streams(private val challenges: Challenges, private val events: S
         }
     }
 
-    private fun awaitCredits(stream: Stream): Long {
-        val wake = { stream.lock.hold { stream.lock.wakeAll() } }
-        stream.signal.onStop(wake)
-        try {
-            stream.lock.hold {
-                while (stream.credits <= 0) {
-                    stream.signal.check()
-                    stream.lock.await()
-                }
-                return stream.credits
-            }
-        } finally {
-            stream.signal.removeHook(wake)
+    private fun awaitCredits(stream: Stream): Long = stream.lock.holdAwake(stream.signal) {
+        while (stream.credits <= 0) {
+            stream.signal.check()
+            stream.lock.await()
         }
+        stream.credits
     }
 
     private companion object {

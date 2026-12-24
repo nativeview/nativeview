@@ -84,7 +84,6 @@ class StreamsTest {
             fixture.engine.grantReadCredits(stream, 1000)
             eventually { events.received(stream) == (it + 1) * 1000 }
         }
-        fixture.engine.grantReadCredits(stream, 1)
         events.awaitClosed(stream)
         streamEnded.complete(Unit)
         collector.join()
@@ -100,6 +99,28 @@ class StreamsTest {
         fixture.engine.cancelStream(stream)
         assertEquals(ModStatus.CANCELLED.code, events.awaitClosed(stream).status)
         assertTrue(events.chunks.isEmpty())
+    }
+
+    @Test
+    fun theEndNeedsNoCredits() {
+        fixture.route = { r ->
+            when (r.path) {
+                "/none" -> MockResponse().setResponseCode(204)
+                "/ten" -> MockResponse().setBody("0123456789")
+                "/zipped" -> MockResponse().setHeader("Content-Encoding", "gzip")
+                    .setBody(Buffer().also { out -> okio.GzipSink(out).use { it.write(Buffer().writeUtf8("0123456789"), 10) } })
+                else -> MockResponse().setBody("")
+            }
+        }
+        fixture.get("/empty") { copy(cachePolicyOverride = HttpCachePolicy.ReloadIgnoringCache) }
+        for ((path, credits) in listOf("/none" to 0, "/empty" to 0, "/ten" to 10, "/zipped" to 10)) {
+            val stream = open(credits, path)
+            assertEquals(path, ModStatus.OK.code, events.awaitClosed(stream).status)
+            assertEquals(credits, events.received(stream))
+            assertTrue(events.chunks.last { it.streamId == stream }.eof)
+        }
+        val head = open(0, "/ten") { copy(method = HttpMethod.Head) }
+        assertEquals(ModStatus.OK.code, events.awaitClosed(head).status)
     }
 
     @Test
@@ -128,13 +149,27 @@ class StreamsTest {
             socket.send("data")
         })
         val limits = TimeLimits(total = 0, head = 400, idle = 0)
-        assertEquals("data", exchange(silent.url, limits) { Exchange.decoded(it).readUtf8() })
+        assertEquals("data", exchange(silent.url, limits) { it.body!!.source().readUtf8() })
         assertStatus(ModStatus.IO_ERROR) { exchange(silent.url + "late", limits) { } }
 
         val limited = open(100) { copy(url = silent.url, readTimeoutMs = 200) }
         assertEquals(ModStatus.IO_ERROR.code, events.awaitClosed(limited).status)
         val total = open(100) { copy(url = silent.url, timeoutMs = 300) }
         assertEquals(ModStatus.IO_ERROR.code, events.awaitClosed(total).status)
+    }
+
+    @Test
+    fun theHeadLimitExcludesTheConnection() {
+        val signal = StopSignal()
+        val timeline = Timeline(signal, TimeLimits(total = 0, head = 100, idle = 0), connectMillis = 10_000)
+        val call = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url(fixture.url()).build())
+        timeline.beginHop()
+        Thread.sleep(300)
+        assertEquals("a slow connection is not a slow answer", null, signal.cause)
+        timeline.requestHeadersStart(call)
+        timeline.requestHeadersEnd(call, call.request())
+        eventually { signal.cause == StopCause.TimedOut }
+        timeline.close()
     }
 
     @Test
@@ -301,6 +336,17 @@ class StreamsTest {
         open.forEach { fixture.engine.cancelStream(it) }
         open.forEach { events.awaitClosed(it) }
         assertEquals(ModStatus.OK.code, events.awaitClosed(open(PlatformEngine.DEFAULT_STREAM_READ_CREDITS)).status)
+    }
+
+    @Test
+    fun findsStoredVariantsByEveryHeaderThatWouldBeSent() {
+        fixture.route = { MockResponse().setHeader("Cache-Control", "max-age=60").setHeader("Vary", "Accept-Encoding, Cookie").setBody("stored") }
+        fixture.engine.setCookie(0, fixture.url(), io.github.nativeview.hybrid.HttpCookie(name = "a", value = "1"))
+        fixture.get()
+        val stored = open(100) { copy(cachePolicyOverride = HttpCachePolicy.ReturnCacheDontLoad) }
+        assertEquals(ModStatus.OK.code, events.awaitClosed(stored).status)
+        assertEquals("stored", events.body(stored).decodeToString())
+        assertEquals(1, fixture.requests.size)
     }
 
     @Test

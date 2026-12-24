@@ -15,11 +15,22 @@ import java.io.IOException
 /**
  * Background transfers on disk, so they outlive the process.
  *
- * Each has two files in app-private storage: its request, written once, and its progress. Requests
- * may hold credentials in their headers, which is why the directory is excluded from backups.
+ * Each has two files in app-private storage: its request and its progress. Requests may hold
+ * credentials, which is why the directory is excluded from backups and why nothing but what
+ * [TransferSpec.settled] keeps is left of them once the transfer will not run again.
  */
 internal class Journal(private val directory: File) {
     fun create(spec: TransferSpec, progress: Progress) {
+        try {
+            request(spec.key).replace(encode(spec))
+            update(spec, progress)
+        } catch (e: IOException) {
+            delete(spec.key)
+            throw e
+        }
+    }
+
+    private fun encode(spec: TransferSpec): ByteArray {
         val w = WireCodec.Writer()
         w.putU64(HttpDirectConstants.SCHEMA_HASH)
         when (val payload = spec.payload) {
@@ -34,23 +45,19 @@ internal class Journal(private val directory: File) {
             }
         }
         spec.session.encodeWire(w)
-        try {
-            request(spec.key).replace(w.toByteArray())
-            update(spec.key, progress)
-        } catch (e: IOException) {
-            delete(spec.key)
-            throw e
-        }
+        return w.toByteArray()
     }
 
-    fun update(key: String, progress: Progress) {
+    fun update(spec: TransferSpec, progress: Progress) {
         val w = WireCodec.Writer()
         progress.info.encodeWire(w)
         w.putStr(progress.validator.orEmpty())
         w.putI64(progress.deadlineAt)
         w.putBool(progress.bodySent)
         w.putU32(progress.failures)
-        progress(key).replace(w.toByteArray())
+        w.putBool(progress.received)
+        progress(spec.key).replace(w.toByteArray())
+        if (progress.info.state in Transfer.settled) request(spec.key).replace(encode(spec.settled()))
     }
 
     fun delete(key: String) {
@@ -59,22 +66,37 @@ internal class Journal(private val directory: File) {
     }
 
     /** Every readable entry. Entries of a version with another schema are dropped. */
-    fun load(): List<Pair<TransferSpec, Progress>> =
-        directory.listFiles { file -> file.name.endsWith(REQUEST) }.orEmpty().sortedBy { it.lastModified() }.mapNotNull { file ->
-            val key = file.name.removeSuffix(REQUEST)
+    fun load(): List<Pair<TransferSpec, Progress>> {
+        val files = directory.listFiles().orEmpty().sortedBy { it.lastModified() }
+        val entries = files.filter { it.name.endsWith(REQUEST) }.mapNotNull { file ->
             try {
-                readRequest(key) to readProgress(key)
+                read(file.name.removeSuffix(REQUEST))
             } catch (_: DirectException) {
-                delete(key)
                 null
             } catch (_: IOException) {
-                delete(key)
                 null
             }
         }
+        // Damaged entries, and what a process left that died while it wrote or deleted one.
+        val intact = entries.flatMapTo(HashSet()) { (spec, _) -> listOf(request(spec.key), progress(spec.key)).map { it.baseFile } }
+        files.filterNot { it in intact }.forEach { it.delete() }
+        return entries
+    }
 
-    private fun readRequest(key: String): TransferSpec {
-        val r = WireCodec.Reader(request(key).readFully())
+    private fun read(key: String): Pair<TransferSpec, Progress> {
+        val content = request(key).readFully()
+        val spec = decode(key, content)
+        val progress = readProgress(key)
+        if (progress.info.state in Transfer.settled) {
+            // The process may have died before it removed the credentials.
+            val settled = encode(spec.settled())
+            if (!settled.contentEquals(content)) request(key).replace(settled)
+        }
+        return spec to progress
+    }
+
+    private fun decode(key: String, content: ByteArray): TransferSpec {
+        val r = WireCodec.Reader(content)
         if (r.readU64() != HttpDirectConstants.SCHEMA_HASH) throw IOException("written for another schema")
         val payload = when (r.readU8()) {
             DOWNLOAD -> Payload.Download(DownloadRequest.decodeWire(r), File(r.readStr()))
@@ -85,7 +107,7 @@ internal class Journal(private val directory: File) {
 
     private fun readProgress(key: String): Progress {
         val r = WireCodec.Reader(progress(key).readFully())
-        return Progress(TransferInfo.decodeWire(r), r.readStr().ifEmpty { null }, r.readI64(), r.readBool(), r.readU32())
+        return Progress(TransferInfo.decodeWire(r), r.readStr().ifEmpty { null }, r.readI64(), r.readBool(), r.readU32(), r.readBool())
             .also { r.requireEnd() }
     }
 

@@ -135,7 +135,7 @@ pub const MODULE_FOREIGN_LEAF_LOC_CEILINGS: &[ModuleForeignLeafCeiling] = &[
     ("gpu-canvas", "windows", 535),
     ("haptics", "apple", 560),
     ("haptics", "windows", 603),
-    ("http", "android", 3390),
+    ("http", "android", 3595),
     ("http", "apple", 3744),
     ("http", "js", 731),
     ("http", "web", 1913),

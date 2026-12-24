@@ -2,6 +2,7 @@ package io.github.nativeview.http
 
 import android.annotation.SuppressLint
 import android.net.http.X509TrustManagerExtensions
+import androidx.annotation.VisibleForTesting
 import io.github.nativeview.hybrid.HttpClientIdentity
 import io.github.nativeview.hybrid.HttpHostPin
 import io.github.nativeview.hybrid.HttpTlsConfig
@@ -25,6 +26,7 @@ import java.security.cert.X509Certificate
 import java.security.spec.PKCS8EncodedKeySpec
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
@@ -99,7 +101,8 @@ internal object Trust {
 
     private fun emptyStore() = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }
 
-    private fun identity(identity: HttpClientIdentity): Identity = try {
+    @VisibleForTesting
+    internal fun identity(identity: HttpClientIdentity): X509ExtendedKeyManager = try {
         when (identity) {
             is HttpClientIdentity.OsKeystoreAlias -> {
                 val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -143,8 +146,13 @@ internal object Trust {
 
     /** Presents one fixed identity to every server that asks for a client certificate. */
     private class Identity(private val key: PrivateKey, private val chain: Array<X509Certificate>) : X509ExtendedKeyManager() {
-        override fun chooseClientAlias(types: Array<String>, issuers: Array<Principal>?, socket: Socket?) =
-            ALIAS.takeIf { types.any { it == key.algorithm || it.startsWith("${key.algorithm}_") } }
+        override fun chooseClientAlias(types: Array<String>?, issuers: Array<Principal>?, socket: Socket?) = choose(types)
+
+        /** Asked instead by TLS providers whose sockets wrap an engine, such as an updated Conscrypt. */
+        override fun chooseEngineClientAlias(types: Array<String>?, issuers: Array<Principal>?, engine: SSLEngine?) = choose(types)
+
+        private fun choose(types: Array<String>?) =
+            ALIAS.takeIf { types.orEmpty().any { it == key.algorithm || it.startsWith("${key.algorithm}_") } }
 
         override fun getClientAliases(type: String, issuers: Array<Principal>?) = arrayOf(ALIAS)
 
@@ -165,20 +173,15 @@ internal object Trust {
 /** Trusts what the system trusts, then what the session's own authorities have signed. */
 @SuppressLint("CustomX509TrustManager")
 internal class CombinedTrust(private val system: X509TrustManager, private val own: X509TrustManager) : X509TrustManager {
-    /** `null` where the system manager has no host-aware check, as on a desktop JVM. */
-    private val systemByHost = try {
-        X509TrustManagerExtensions(system)
-    } catch (_: IllegalArgumentException) {
-        null
-    }
+    private val systemByHost = VerifiedPath(system)
+    private val ownByHost = VerifiedPath(own)
 
     /** Found by reflection: apps with per-domain network security rules require the host. */
     @Suppress("unused")
     fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, host: String): List<X509Certificate> = try {
-        systemByHost?.checkServerTrusted(chain, authType, host) ?: chain.toList().also { system.checkServerTrusted(chain, authType) }
+        systemByHost.check(chain, authType, host)
     } catch (_: CertificateException) {
-        own.checkServerTrusted(chain, authType)
-        withAuthority(chain)
+        ownByHost.check(chain, authType, host)
     }
 
     override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = try {
@@ -191,13 +194,27 @@ internal class CombinedTrust(private val system: X509TrustManager, private val o
         throw CertificateException("this trust manager only verifies servers")
 
     override fun getAcceptedIssuers(): Array<X509Certificate> = system.acceptedIssuers + own.acceptedIssuers
+}
 
-    /** Only certificates on the verified path may satisfy a pin, whatever else the server sent. */
-    private fun withAuthority(chain: Array<X509Certificate>): List<X509Certificate> {
+/**
+ * Verifies a chain and returns the path to its trust anchor. Only certificates on that path may
+ * satisfy a pin, whatever else the server sent.
+ */
+private class VerifiedPath(private val manager: X509TrustManager) {
+    /** `null` where the platform's managers do not report the path, as on a desktop JVM. */
+    private val platform = try {
+        X509TrustManagerExtensions(manager)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    fun check(chain: Array<X509Certificate>, authType: String, host: String): List<X509Certificate> {
+        platform?.let { return it.checkServerTrusted(chain, authType, host) }
+        manager.checkServerTrusted(chain, authType)
+        val anchors = manager.acceptedIssuers
         val path = mutableListOf(chain.first())
-        val candidates = own.acceptedIssuers + chain
-        while (path.last().subjectX500Principal != path.last().issuerX500Principal) {
-            path += candidates.firstOrNull { it !in path && signs(it, path.last()) } ?: break
+        while (path.last() !in anchors) {
+            path += (anchors + chain).firstOrNull { it !in path && signs(it, path.last()) } ?: break
         }
         return path
     }

@@ -24,6 +24,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
+import okio.ByteString.Companion.toByteString
 import okio.GzipSink
 import okio.buffer
 import org.junit.Assert.assertArrayEquals
@@ -137,18 +138,20 @@ class RequestsTest {
     }
 
     @Test
-    fun decodesGzipAlsoWhenTheCallerAskedForIt() {
+    fun decodesGzipUnlessTheCallerAskedForAnEncoding() {
+        val zipped = Buffer().also { out -> GzipSink(out).buffer().use { it.writeUtf8("plain") } }.readByteString()
         fixture.route = { request ->
-            val zipped = Buffer().also { out -> GzipSink(out).buffer().use { it.writeUtf8("plain") } }
             val answer = MockResponse().setHeader("Content-Encoding", "gzip")
-            if (request.method == "HEAD") answer else answer.setBody(zipped)
+            if (request.method == "HEAD") answer else answer.setBody(Buffer().write(zipped))
         }
-        for (headers in listOf(emptyList(), listOf(HttpHeader("Accept-Encoding", "gzip")))) {
-            val response = fixture.get { copy(headers = headers) }
-            assertEquals("plain", response.body.decodeToString())
-            assertNull(response.headers.value("Content-Encoding"))
-            assertEquals(0, fixture.get { copy(method = HttpMethod.Head, headers = headers) }.body.size)
-        }
+        val decoded = fixture.get()
+        assertEquals("plain", decoded.body.decodeToString())
+        assertNull(decoded.headers.value("Content-Encoding"))
+        val asked: HttpRequest.() -> HttpRequest = { copy(headers = listOf(HttpHeader("accept-encoding", "gzip, deflate"))) }
+        val raw = fixture.get(edit = asked)
+        assertEquals(zipped, raw.body.toByteString())
+        assertEquals("gzip", raw.headers.value("Content-Encoding"))
+        for (edit in listOf(asked, { this })) assertEquals(0, fixture.get { edit().copy(method = HttpMethod.Head) }.body.size)
     }
 
     @Test
@@ -168,7 +171,8 @@ class RequestsTest {
         }
         val headers = bound.map { HttpHeader(it, "secret") } + HttpHeader("X-Kept", "yes")
         assertEquals("here", fixture.get("/home") { copy(headers = headers, followRedirects = true) }.body.decodeToString())
-        assertTrue(bound.all { fixture.requests.last().getHeader(it) == "secret" })
+        // Without a proxy nobody may see its credentials.
+        assertEquals(bound - "Proxy-Authorization", bound.filter { fixture.requests.last().getHeader(it) == "secret" })
 
         val response = fixture.get("/away") { copy(headers = headers, followRedirects = true) }
         assertEquals("there", response.body.decodeToString())
@@ -315,6 +319,25 @@ class RequestsTest {
         assertEquals(ModStatus.IO_ERROR.code, statuses[1])
         busy.forEach { it.stop() }
         assertTrue(done.await(10, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun aQueuedRequestLeavesNoTimerAndBlocksNoOther() {
+        val release = CountDownLatch(1)
+        repeat(Workers.MAX_REQUESTS) { Workers.requests.execute { release.await() } }
+        try {
+            val before = Timers.pending
+            fixture.engine.send(0, HttpRequest(url = fixture.url(), timeoutMs = 600_000)) { _, _ -> }.stop()
+            assertEquals(before, Timers.pending)
+
+            // A caller that blocks in its callback only holds up itself.
+            fixture.engine.send(0, HttpRequest(url = fixture.url(), timeoutMs = 50)) { _, _ -> release.await() }
+            val other = CountDownLatch(1)
+            fixture.engine.send(0, HttpRequest(url = fixture.url(), timeoutMs = 200)) { _, _ -> other.countDown() }
+            assertTrue(other.await(5, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test

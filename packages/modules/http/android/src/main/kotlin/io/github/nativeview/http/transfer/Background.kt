@@ -57,10 +57,13 @@ internal class Background(private val context: Context) {
             if (spec.constraints.allowsCellular) {
                 return constraints.setRequiredNetworkType(if (unmetered) NetworkType.UNMETERED else NetworkType.CONNECTED).build()
             }
+            // Any of these transports will do. A VPN over one of them reports both, and requests exclude it by default.
             val network = NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .addTransportType(NetworkCapabilities.TRANSPORT_BLUETOOTH)
             if (unmetered) network.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
             // Android 8.1 and older cannot name a transport; unmetered is the closest stricter rule.
             return constraints.setRequiredNetworkRequest(network.build(), NetworkType.UNMETERED).build()

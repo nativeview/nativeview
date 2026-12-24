@@ -29,8 +29,6 @@ internal class Challenges(private val isObserved: () -> Boolean, private val emi
         if (!isObserved()) return null
         val id = nextId.getAndIncrement()
         lock.hold { open[id] = null }
-        val wake = { lock.hold { lock.wakeAll() } }
-        signal.onStop(wake)
         try {
             emit(challenge.copy(challengeId = id))
             val decision = await(id, waitMillis, signal) ?: return null
@@ -40,14 +38,13 @@ internal class Challenges(private val isObserved: () -> Boolean, private val emi
                 HttpAuthDecisionKind.PerformDefaultHandling, HttpAuthDecisionKind.Reject -> null
             }
         } finally {
-            signal.removeHook(wake)
             lock.hold { open.remove(id) }
         }
     }
 
     private fun await(id: Long, waitMillis: Long, signal: StopSignal): AuthChallengeDecision? {
         val until = System.nanoTime() + waitMillis * 1_000_000
-        lock.hold {
+        lock.holdAwake(signal) {
             while (true) {
                 signal.check()
                 open[id]?.let { return it }
