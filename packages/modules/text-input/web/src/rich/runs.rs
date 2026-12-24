@@ -105,7 +105,6 @@ pub fn write_rich_html(text: &str, spans: &[TextInputSpan], out: &mut String) {
     }
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
 /// What differs between two texts: the bytes `at..old_end` of `old` became `at..new_end` of `new`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Change {
@@ -113,7 +112,6 @@ pub(crate) struct Change {
     pub(crate) old_end: usize,
     pub(crate) new_end: usize,
 }
-#[cfg(any(target_arch = "wasm32", test))]
 
 impl Change {
     /// Where a place in the old text is in the new one. A place inside the change moves behind it.
@@ -130,7 +128,6 @@ impl Change {
     }
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
 /// `theirs` with the user's change from `base` to `mine` made in it as well. Where both changed the
 /// same stretch, both texts stay, theirs first.
 pub(crate) fn merge(base: &str, mine: &str, theirs: &str) -> String {
@@ -150,7 +147,6 @@ pub(crate) fn merge(base: &str, mine: &str, theirs: &str) -> String {
     [&theirs[..start], my_text, &theirs[end..]].concat()
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
 /// The one stretch in which `new` differs from `old`. Where several fit ("aa" with an "a" typed),
 /// it ends at `caret`, where the edit was made.
 pub(crate) fn change(old: &str, new: &str, caret: Option<usize>) -> Option<Change> {
