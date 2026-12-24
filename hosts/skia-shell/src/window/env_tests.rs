@@ -43,7 +43,7 @@ fn skia_shell_reports_its_registered_tables_and_native_gets_only_those_leaves() 
 
     let session = host.session();
     let registered = RealizedTables::from_keys(
-        session.backend().table_registry().order_slots().iter().map(|&s| nativeview_store::desc(s).key.0),
+        session.backend().table_registry().retained().order_slots().iter().map(|&s| nativeview_store::desc(s).key.0),
     );
     let traits = session.app().app().traits();
     assert_eq!(traits.peek::<HostToolkit>(), HostToolkit::Skia);
