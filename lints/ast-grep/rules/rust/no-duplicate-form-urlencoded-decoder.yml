@@ -2,13 +2,13 @@ id: rust-no-duplicate-form-urlencoded-decoder
 language: rust
 severity: error
 message: "Mapping `+` to a space re-implements `application/x-www-form-urlencoded` decoding."
-note: "Decode form bodies with `nativeview_rpc::FormPairs` / `nativeview_rpc::decode_form_urlencoded_limited` (the single bounded decoder in `packages/framework/rpc/src/form.rs`)."
+note: "Decode form bodies with `nativeview_rpc::FormPairs` / `nativeview_rpc::decode_form_urlencoded_limited` and single names or values with `nativeview_codec::percent::form_decode` (the one decoder, `packages/core/codec/src/percent.rs`)."
 files:
   - "packages/**/*.rs"
   - "hosts/**/*.rs"
   - "examples/**/*.rs"
 ignores:
-  - "packages/framework/rpc/src/form.rs"
+  - "packages/core/codec/src/percent.rs"
 rule:
   any:
     # `b'+' => b' '` / `'+' => ' '` match arms.

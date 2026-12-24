@@ -6,7 +6,6 @@
 
 use std::fmt;
 
-use nativeview_codec::hex_nibble;
 use nativeview_guest_wasm::NormalizedTargetUrl;
 use nativeview_wire_core::{parse_wire_uri, NvWireUri};
 
@@ -163,34 +162,9 @@ pub fn format_open_deep_link(target_url: &str) -> String {
 ///
 /// Rejects truncated `%` escapes, non-hex digits, and invalid UTF-8 byte sequences.
 pub fn percent_decode_utf8(input: &str) -> Result<String, UriError> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' => {
-                if i + 2 >= bytes.len() {
-                    return Err(UriError::InvalidPercentEncoding(
-                        "truncated `%` escape sequence".into(),
-                    ));
-                }
-                let hi = hex_nibble(bytes[i + 1]).ok_or_else(|| {
-                    UriError::InvalidPercentEncoding("non-hex high nibble in `%XX`".into())
-                })?;
-                let lo = hex_nibble(bytes[i + 2]).ok_or_else(|| {
-                    UriError::InvalidPercentEncoding("non-hex low nibble in `%XX`".into())
-                })?;
-                out.push((hi << 4) | lo);
-                i += 3;
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out)
-        .map_err(|_| UriError::InvalidPercentEncoding("decoded bytes are not valid UTF-8".into()))
+    nativeview_codec::percent::percent_decode(input)
+        .map(std::borrow::Cow::into_owned)
+        .map_err(|e| UriError::InvalidPercentEncoding(e.to_string()))
 }
 
 fn percent_encode_component(input: &str, out: &mut String) {

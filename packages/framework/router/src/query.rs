@@ -4,32 +4,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
-use nativeview_codec::hex_nibble;
-
-/// Error returned when RFC 3986 percent-decoding encounters malformed escapes or invalid UTF-8.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PercentDecodeError {
-    /// A `%` escape did not have two following hex characters at byte offset `usize`.
-    TruncatedEscape(usize),
-    /// A `%` escape contained a non-hex character at byte offset `usize`.
-    InvalidHex(usize),
-    /// Decoded byte sequence was not valid UTF-8.
-    InvalidUtf8,
-}
-
-impl fmt::Display for PercentDecodeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TruncatedEscape(idx) => {
-                write!(f, "truncated percent-escape at byte offset {idx}")
-            }
-            Self::InvalidHex(idx) => write!(f, "invalid hex digit in percent-escape at byte {idx}"),
-            Self::InvalidUtf8 => write!(f, "percent-decoded bytes are not valid UTF-8"),
-        }
-    }
-}
-
-impl std::error::Error for PercentDecodeError {}
+pub use nativeview_codec::percent::{percent_decode, PercentDecodeError};
 
 /// Returns `true` if `b` is an RFC 3986 §2.3 unreserved character (`ALPHA / DIGIT / "-" / "." / "_" / "~"`).
 #[inline]
@@ -60,37 +35,6 @@ pub fn percent_encode_into(input: &str, dst: &mut String) {
             dst.push(HEX[(b & 0x0f) as usize] as char);
         }
     }
-}
-
-/// Strictly decodes RFC 3986 `%XX` escapes in `input`, returning `Cow::Borrowed` with zero
-/// allocation when no `%` is present.
-pub fn percent_decode(input: &str) -> Result<Cow<'_, str>, PercentDecodeError> {
-    let bytes = input.as_bytes();
-    let Some(first_pct) = bytes.iter().position(|&b| b == b'%') else {
-        return Ok(Cow::Borrowed(input));
-    };
-
-    let mut out = Vec::with_capacity(bytes.len());
-    out.extend_from_slice(&bytes[..first_pct]);
-    let mut i = first_pct;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return Err(PercentDecodeError::TruncatedEscape(i));
-            }
-            let hi = hex_nibble(bytes[i + 1]).ok_or(PercentDecodeError::InvalidHex(i + 1))?;
-            let lo = hex_nibble(bytes[i + 2]).ok_or(PercentDecodeError::InvalidHex(i + 2))?;
-            out.push((hi << 4) | lo);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-
-    String::from_utf8(out)
-        .map(Cow::Owned)
-        .map_err(|_| PercentDecodeError::InvalidUtf8)
 }
 
 /// Zero-copy view over a URI split into path, optional raw query string, and optional raw fragment.

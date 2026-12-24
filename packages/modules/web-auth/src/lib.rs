@@ -82,7 +82,10 @@ pub use spec::{
     WebAuthResult, WebAuthService, NV_MOD_WEB_AUTH_SCHEMA_HASH, NV_MOD_WEB_AUTH_SERVICE_ID,
 };
 
-use nativeview_abi::{hex_nibble, NvModStatus};
+use std::borrow::Cow;
+
+use nativeview_abi::NvModStatus;
+use nativeview_codec::percent::form_decode;
 use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_WEB_AUTH};
 
 /// Wire method ID for [`WebAuthBackend::can_authenticate`].
@@ -187,7 +190,7 @@ impl WebAuthRequest {
 /// Extracts and percent-decodes the first query parameter matching `key` from `callback_url`.
 ///
 /// Handles query strings before an optional `#fragment` and decodes `+` as space and `%XX` UTF-8
-/// escapes cleanly without external dependencies.
+/// escapes; a malformed escape is no match.
 #[must_use]
 pub fn extract_query_param(callback_url: &str, key: &str) -> Option<String> {
     if key.is_empty() {
@@ -203,37 +206,11 @@ pub fn extract_query_param(callback_url: &str, key: &str) -> Option<String> {
             Some((k, v)) => (k, v),
             None => (pair, ""),
         };
-        if percent_decode(raw_k).as_deref() == Some(key) {
-            return percent_decode(raw_v);
+        if form_decode(raw_k).is_ok_and(|k| k == key) {
+            return form_decode(raw_v).ok().map(Cow::into_owned);
         }
     }
     None
-}
-
-fn percent_decode(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                let hi = hex_nibble(bytes[i + 1])?;
-                let lo = hex_nibble(bytes[i + 2])?;
-                out.push((hi << 4) | lo);
-                i += 3;
-            }
-            b'%' => return None,
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 impl ServiceSlot for WebAuthService {

@@ -54,6 +54,7 @@
 //! - [`FlatRecordDesc`] — Schema descriptor of flat `u32` records that are read by field,
 //!   [`FlatRecordRules`], its validator resolved at compile time, and [`resource_uri_allowed`], the
 //!   rule for URI strings in them.
+//! - [`percent`] — Percent-decoding of URIs and `application/x-www-form-urlencoded` values.
 //! - [`json`] — Strict, bounded RFC 8259 JSON pull scanner ([`json::JsonScanner`]) and string
 //!   escaper ([`json::push_string`]) for the small JSON text formats the engine reads and writes
 //!   (Connect error bodies, manifests).
@@ -69,6 +70,7 @@ mod flat;
 pub mod base64;
 pub mod json;
 pub mod media_type;
+pub mod percent;
 mod reader;
 mod traits;
 pub mod transport;

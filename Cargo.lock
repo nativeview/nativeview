@@ -9595,6 +9595,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-codec",
  "nativeview-codegen",
  "nativeview-engine",
  "nativeview-host-services",

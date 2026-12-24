@@ -3,7 +3,7 @@
 
 use core::fmt;
 
-use nativeview_codec::hex_nibble;
+use nativeview_codec::percent::form_decode_lossy;
 
 /// Standard HTML form media type accepted by progressive `<ActionForm>` submissions.
 pub const CONTENT_TYPE_FORM_URLENCODED: &str = "application/x-www-form-urlencoded";
@@ -198,41 +198,7 @@ pub fn decode_form_urlencoded_limited(
             return Err("form submission exceeded max_form_fields limit");
         }
         let (raw_k, raw_v) = segment.split_once('=').unwrap_or((segment, ""));
-        pairs.push((percent_decode_form(raw_k), percent_decode_form(raw_v)));
+        pairs.push((form_decode_lossy(raw_k).into_owned(), form_decode_lossy(raw_v).into_owned()));
     }
     Ok(pairs)
-}
-
-fn percent_decode_form(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    if !bytes.iter().any(|&b| b == b'+' || b == b'%') {
-        return raw.to_owned();
-    }
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
-                    out.push((hi << 4) | lo);
-                    i += 3;
-                } else {
-                    out.push(b'%');
-                    i += 1;
-                }
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    match String::from_utf8(out) {
-        Ok(valid) => valid,
-        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
-    }
 }
