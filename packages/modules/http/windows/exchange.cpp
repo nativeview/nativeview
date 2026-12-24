@@ -99,6 +99,11 @@ int32_t Exchange::configure(const NvHttpHop& hop) {
   const DWORD disabled = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS |
                          ((hop.flags & NV_HTTP_HOP_CLOSE) != 0 ? WINHTTP_DISABLE_KEEP_ALIVE : 0);
   if (!set_option(request_, WINHTTP_OPTION_DISABLE_FEATURE, disabled)) return NV_MOD_UNSUPPORTED;
+  // Otherwise WinHTTP hands the user's Windows logon to intranet servers that ask for NTLM or
+  // Negotiate. Only credentials that the app answers a challenge with may leave.
+  if (!set_option(request_, WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)) {
+    return NV_MOD_UNSUPPORTED;
+  }
   if (const int32_t status = set_route(hop); status != NV_MOD_OK) return status;
   if (session_->authorities() != nullptr && secure_ &&
       // `on_sending` decides instead. Names, dates, and key usage stay with WinHTTP as well.

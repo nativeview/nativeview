@@ -126,6 +126,24 @@ fn bodies_come_from_files_and_multipart_parts() {
     );
 }
 
+/// WinHTTP counts names without a dot, like `localhost`, as intranet, where it would log on by itself.
+#[test]
+fn the_windows_logon_is_never_offered() {
+    for scheme in ["NTLM", "Negotiate"] {
+        let (tx, seen) = channel();
+        let base = serve(move |head, stream| {
+            tx.send(head.to_ascii_lowercase()).unwrap();
+            respond(stream, 401, &format!("WWW-Authenticate: {scheme}\r\n"), b"no");
+        });
+        let base = base.replace("127.0.0.1", "localhost");
+        let resp = App::new().get(base).unwrap();
+        assert_eq!((resp.status, resp.body.as_slice()), (401, &b"no"[..]));
+        let heads: Vec<String> = seen.try_iter().collect();
+        assert_eq!(heads.len(), 1, "{scheme}: {heads:?}");
+        assert!(!heads[0].contains("\r\nauthorization:"), "{}", heads[0]);
+    }
+}
+
 #[test]
 fn connections_are_reused() {
     let connections = Arc::new(AtomicUsize::new(0));
