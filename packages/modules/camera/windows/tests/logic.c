@@ -23,7 +23,9 @@
 #endif
 
 #ifdef NV_WIN_TEST_HAS_ASAN
-#include <sanitizer/allocator_interface.h>
+/* GCC links this function but does not ship `sanitizer/allocator_interface.h`. */
+int __sanitizer_install_malloc_and_free_hooks(void (*malloc_hook)(const volatile void*, size_t),
+                                              void (*free_hook)(const volatile void*));
 #endif
 
 static atomic_uint_fast64_t g_win_alloc_calls = 0u;

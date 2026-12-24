@@ -141,10 +141,10 @@ class RuntimeSession {
   /// Installs a native multi-run paragraph measurer (and optional glyph hit-tester; `ctx` must
   /// outlive it); the next `tick` relayouts.
   [[nodiscard]] NvRuntimeStatus set_paragraph_measurer(NvRuntimeMeasureParagraphFn measure,
-                                                        NvRuntimeHitTestParagraphFn hit_test,
+                                                        NvRuntimeHitTestParagraphFn hit_tester,
                                                         void* ctx) noexcept {
     if (!valid()) return NV_RUNTIME_INVALID_ARG;
-    return static_cast<NvRuntimeStatus>(api_->set_paragraph_measurer(handle_, measure, hit_test, ctx));
+    return static_cast<NvRuntimeStatus>(api_->set_paragraph_measurer(handle_, measure, hit_tester, ctx));
   }
 
   /// Restores the built-in heuristic paragraph measurer.

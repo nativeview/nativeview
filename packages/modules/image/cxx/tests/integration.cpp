@@ -319,7 +319,7 @@ void test_image_paint_state() {
   assert(e1 != nullptr && !e1->empty() && e1->is_url && e1->url == long_url);
   assert(e1->cache_key.empty());  // zero URL double-storage
   assert(e1->cache_key_view() == long_url);
-  assert(e1->fit == NV_IMAGE_FIT_CONTAIN && e1->sampling == NV_IMAGE_SAMPLING_LINEAR);
+  assert(e1->framing.fit == NV_IMAGE_FIT_CONTAIN && e1->sampling == NV_IMAGE_SAMPLING_LINEAR);
   const auto* e2 = state.find(n2);
   assert(e2 != nullptr && !e2->empty() && !e2->is_url && e2->url.empty());
   assert(e2->cache_key_view() == image_cache_key(ImageSource::from_encoded(bytes_a)));
