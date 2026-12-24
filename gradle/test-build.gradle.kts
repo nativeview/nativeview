@@ -41,14 +41,19 @@ subprojects {
     }
 }
 
-// The Android jars Robolectric 4.14.1 runs `@Config(sdk = …)` on: 24, 27, 29, 34 and, without one, 35.
+// The Android jars Robolectric 4.14.1 runs on: every SDK a test names in `@Config` (24, 27 to 30, 32 to
+// 34) and, without one, 35.
 // Every test JVM would download its own from Maven Central, which answers some of the parallel
 // requests with an error; Gradle fetches each once, retries, and caches it. A missing SDK fails the test.
 val robolectricSdks by tasks.registering(Sync::class) {
     listOf(
         "7.0.0_r1-robolectric-r1-i7",
         "8.1.0-robolectric-4611349-i7",
+        "9-robolectric-4913185-2-i7",
         "10-robolectric-5803371-i7",
+        "11-robolectric-6757853-i7",
+        "12.1-robolectric-8229987-i7",
+        "13-robolectric-9030017-i7",
         "14-robolectric-10818077-i7",
         "15-robolectric-12650502-i7",
     ).forEach { version ->
