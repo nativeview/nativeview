@@ -16,3 +16,20 @@ extension String {
         return try result.get()
     }
 }
+
+/// `withUnsafeTemporaryAllocation` that keeps the error type of `body`, for the same reason.
+@inlinable
+@inline(__always)
+func withTypedTemporaryAllocation<T, R, E: Error>(
+    of type: T.Type, capacity: Int,
+    _ body: (UnsafeMutableBufferPointer<T>) throws(E) -> R
+) throws(E) -> R {
+    let result = withUnsafeTemporaryAllocation(of: type, capacity: capacity) { buffer -> Result<R, E> in
+        do throws(E) {
+            return .success(try body(buffer))
+        } catch {
+            return .failure(error)
+        }
+    }
+    return try result.get()
+}

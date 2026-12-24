@@ -145,29 +145,35 @@ for (const c of cases) {
   windows.sort((a, b) => a - b);
   const nsPerCall = windows[2]!;
 
-  gc();
-  await flushGcEntries();
-  await flushGcEntries();
-  const gcBefore = gcCount;
-  const allocsBefore = wasmAllocs;
-  const rustBefore = rawExports.nv_bench_rust_allocs();
-  const m0 = process.memoryUsage();
-  for (let i = 0; i < allocIters; i += 1) blackhole = c.run();
-  const m1 = process.memoryUsage();
-  const wasmAllocsPerCall = (wasmAllocs - allocsBefore) / allocIters;
-  const rustAllocsPerCall = Number(rawExports.nv_bench_rust_allocs() - rustBefore) / allocIters;
-  await flushGcEntries();
-  await flushGcEntries();
-  const bytes = m1.heapUsed - m0.heapUsed + (m1.arrayBuffers - m0.arrayBuffers);
-  results.push({
-    name: c.name,
-    nsPerCall,
-    bytesPerCall: bytes / allocIters,
-    wasmAllocsPerCall,
-    rustAllocsPerCall,
-    gcs: gcCount - gcBefore,
-    iters: allocIters,
-  });
+  for (let attempt = 1; ; attempt += 1) {
+    gc();
+    await flushGcEntries();
+    await flushGcEntries();
+    const gcBefore = gcCount;
+    const allocsBefore = wasmAllocs;
+    const rustBefore = rawExports.nv_bench_rust_allocs();
+    const m0 = process.memoryUsage();
+    for (let i = 0; i < allocIters; i += 1) blackhole = c.run();
+    const m1 = process.memoryUsage();
+    const wasmAllocsPerCall = (wasmAllocs - allocsBefore) / allocIters;
+    const rustAllocsPerCall = Number(rawExports.nv_bench_rust_allocs() - rustBefore) / allocIters;
+    await flushGcEntries();
+    await flushGcEntries();
+    const bytes = m1.heapUsed - m0.heapUsed + (m1.arrayBuffers - m0.arrayBuffers);
+    const gcs = gcCount - gcBefore;
+    // V8 also collects on a timer; a window that caught such a collection is measured again.
+    if (gcs > 0 && attempt < 5) continue;
+    results.push({
+      name: c.name,
+      nsPerCall,
+      bytesPerCall: bytes / allocIters,
+      wasmAllocsPerCall,
+      rustAllocsPerCall,
+      gcs,
+      iters: allocIters,
+    });
+    break;
+  }
 }
 void blackhole;
 check(sinks.liveCount === 0, 'no leaked sink callbacks');

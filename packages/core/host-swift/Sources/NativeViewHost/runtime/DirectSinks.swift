@@ -101,7 +101,7 @@ public func withPrefixedBytes<R, E: Error>(
             return try body(UnsafePointer(dst), total)
         }
     }
-    return try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: total) { (buf) throws(E) -> R in
+    return try withTypedTemporaryAllocation(of: UInt8.self, capacity: total) { (buf) throws(E) -> R in
         let dst = buf.baseAddress!
         dst[0] = prefix
         if len > 0, let ptr {
