@@ -49,5 +49,5 @@ fn web_ssr_emits_grid_tracks_and_press_scale() {
         css[mobile..].contains("grid-template-columns:repeat(1,minmax(0,1fr))"),
         "{css}"
     );
-    assert!(css.contains(":where(:active){transform:scale(0.98);}"), "{css}");
+    assert!(css.contains(":is(:active,[data-nv-active])){transform:scale(0.98);}"), "{css}");
 }

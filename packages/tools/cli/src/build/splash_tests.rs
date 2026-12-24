@@ -189,8 +189,16 @@ hold = "manual"
 
     // Removing [app.splash] cleans all generated splash resources cleanly.
     let plain = NvManifest::parse_toml("[app]\nid = \"io.github.nativeview.splashcompose\"\n").unwrap();
-    synthesize_compose_project(&proj_dir, dir.path(), dir.path(), dir.path(), &plain, &info, &[])
-        .expect("re-synthesize without splash");
+    synthesize_compose_project(
+        &proj_dir,
+        dir.path(),
+        dir.path(),
+        &crate::cargo_env::find_workspace_root(),
+        &plain,
+        &info,
+        &[],
+    )
+    .expect("re-synthesize without splash");
     assert!(!res.join("values/colors.xml").exists());
     assert!(!res.join("values-night/colors.xml").exists());
     assert!(!res.join("drawable-xhdpi/nv_splash_icon.png").exists());
