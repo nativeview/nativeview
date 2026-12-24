@@ -44,7 +44,7 @@ impl BoxBorders {
             return ResolvedBoxBorders { sides, ring: None };
         };
         if b.has_sides() {
-            for phys in 0..4 {
+            for (phys, side) in sides.iter_mut().enumerate() {
                 let slot = if b.logical_inline && is_rtl {
                     match phys {
                         1 => 3,
@@ -74,7 +74,7 @@ impl BoxBorders {
                 } else {
                     base_color
                 };
-                sides[phys] = ResolvedSideBorder { width, color, style };
+                *side = ResolvedSideBorder { width, color, style };
             }
         }
         let ring = if (b.ring_flags & NV_BOX_BORDERS_FLAG_RING_WIDTH) != 0

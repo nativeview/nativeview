@@ -75,20 +75,25 @@ suite_hakari() {
   cargo hakari generate --diff
 }
 
+# Clippy on the packages and targets the arguments select; every finding fails. Cargo, not rustc, does
+# that: with `-D warnings` no crate behind the first finding is checked, so each run showed the
+# findings of one more crate only. Tests may `unwrap` and `panic!` (clippy.toml), but Clippy takes their
+# helpers outside a `#[test]` function for production code, so `--all-targets` leaves those two lints
+# to a run without it.
+run_clippy() {
+  local -a lints=(--cap-lints warn)
+  case " $* " in *" --all-targets "*) lints+=(-A clippy::unwrap_used -A clippy::panic) ;; esac
+  CARGO_BUILD_WARNINGS=deny cargo clippy --locked --keep-going "$@" -- "${lints[@]}"
+}
+
 suite_rust_clippy() {
   cd "$REPO_ROOT"
   local yoga_dir
   yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
-  # Cargo, not rustc, fails on a warning: with `-D warnings` no crate behind the first finding is
-  # checked, so every run showed the findings of one more crate only.
-  export RN_REACT_COMMON_DIR="$yoga_dir" CARGO_BUILD_WARNINGS=deny
-  attempt cargo clippy --locked --keep-going --workspace -- --cap-lints warn
-  # Tests may `unwrap` and `panic!` (clippy.toml), but Clippy takes helpers outside a `#[test]`
-  # function for production code, so the second pass leaves those two lints to the first.
-  attempt cargo clippy --locked --keep-going --workspace --all-targets -- \
-    --cap-lints warn -A clippy::unwrap_used -A clippy::panic
-  unset CARGO_BUILD_WARNINGS
-  attempt cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
+  export RN_REACT_COMMON_DIR="$yoga_dir"
+  attempt run_clippy --workspace
+  attempt run_clippy --workspace --all-targets
+  attempt run_clippy -p nativeview-ui --features spatial-focus --all-targets
 }
 
 # Packages whose tests build further programs or drive windows and browsers. They take as long as all
@@ -120,7 +125,7 @@ suite_rust_workspace() {
     MINGW*|MSYS*|CYGWIN*)
       # The WinHTTP transport is opt-in: no other command builds it.
       attempt run_tests -p nativeview-http --features https,native
-      attempt cargo clippy --locked -p nativeview-http --features https,native --all-targets -- -D warnings
+      attempt run_clippy -p nativeview-http --features https,native --all-targets
       ;;
   esac
 }
@@ -199,9 +204,9 @@ suite_skia_desktop_shell() {
 
 suite_skia_gpu_check() {
   cd "$REPO_ROOT"
-  attempt cargo clippy --locked -p nativeview-backend-skia --features "$SKIA_GPU_FEATURE" -- -D warnings
-  attempt cargo clippy --locked -p nativeview-backend-skia-desktop --features "$SKIA_GPU_FEATURE" -- -D warnings
-  attempt cargo clippy --locked -p nativeview-skia-shell --features "$SKIA_GPU_FEATURE" -- -D warnings
+  attempt run_clippy -p nativeview-backend-skia --features "$SKIA_GPU_FEATURE"
+  attempt run_clippy -p nativeview-backend-skia-desktop --features "$SKIA_GPU_FEATURE"
+  attempt run_clippy -p nativeview-skia-shell --features "$SKIA_GPU_FEATURE"
 }
 
 suite_tui() {
@@ -213,11 +218,11 @@ suite_tui() {
     pkg="$(awk -F'"' '/^name = "/ { print $2; exit }' "$toml")"
     [ -n "$pkg" ] && tui_pkgs+=(-p "$pkg")
   done
-  attempt cargo clippy --locked --no-deps "${tui_pkgs[@]}" --all-targets -- -D warnings
-  attempt cargo clippy --locked --no-deps -p nativeview-backend-tui --features sixel --all-targets -- -D warnings
-  attempt cargo clippy --locked --no-deps -p nativeview-gpu-canvas-tui --features wgpu --all-targets -- -D warnings
-  attempt cargo clippy --locked --no-deps -p nativeview-shader-tui --features wgpu --all-targets -- -D warnings
-  attempt cargo clippy --locked --no-deps -p nativeview --features tui --all-targets -- -D warnings
+  attempt run_clippy --no-deps "${tui_pkgs[@]}" --all-targets
+  attempt run_clippy --no-deps -p nativeview-backend-tui --features sixel --all-targets
+  attempt run_clippy --no-deps -p nativeview-gpu-canvas-tui --features wgpu --all-targets
+  attempt run_clippy --no-deps -p nativeview-shader-tui --features wgpu --all-targets
+  attempt run_clippy --no-deps -p nativeview --features tui --all-targets
   if cargo nextest --version >/dev/null 2>&1; then
     attempt cargo nextest run --locked "${tui_pkgs[@]}" --no-fail-fast --no-tests=pass
     attempt cargo nextest run --locked -p nativeview-backend-tui --features sixel --no-fail-fast --no-tests=pass

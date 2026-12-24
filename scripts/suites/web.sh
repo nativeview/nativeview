@@ -17,14 +17,14 @@ check_web_shell_wasm_matrix() {
 
 suite_rust_wasm() {
   cd "$REPO_ROOT"
-  attempt cargo clippy --locked -p nativeview-web-shell -p nativeview-docs-site --target wasm32-unknown-unknown -- -D warnings
+  attempt run_clippy -p nativeview-web-shell -p nativeview-docs-site --target wasm32-unknown-unknown
   local features
   for features in --no-default-features "--features dev" "--features multi-window" --all-features; do
     # shellcheck disable=SC2086 # `features` is one or two words on purpose.
-    attempt cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime $features --lib -- -D warnings
+    attempt run_clippy --target wasm32-unknown-unknown -p nativeview-backend-web-runtime $features --lib
   done
-  attempt cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
-  attempt cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink-app --features tv-web --lib -- -D warnings
+  attempt run_clippy --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib
+  attempt run_clippy --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink-app --features tv-web --lib
   check_web_shell_wasm_matrix
   attempt cargo check --locked -p nativeview-docs-site --target wasm32-unknown-unknown
   attempt cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-web -p nativeview-query-view -p nativeview-example-issues-api -p nativeview-example-issues-client --target wasm32-unknown-unknown
@@ -33,7 +33,7 @@ suite_rust_wasm() {
 suite_rust_wasip2() {
   cd "$REPO_ROOT"
   attempt cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-wasip2 -p nativeview-example-issues-api --target wasm32-wasip2
-  attempt cargo clippy --locked -p nativeview-http-wasip2 -p nativeview-example-issues-wasip2 --target wasm32-wasip2 -- -D warnings
+  attempt run_clippy -p nativeview-http-wasip2 -p nativeview-example-issues-wasip2 --target wasm32-wasip2
   cargo build --locked -p nativeview-example-issues-wasip2 --target wasm32-wasip2
 
   local wasm_component="$CARGO_TARGET_ROOT/wasm32-wasip2/debug/nativeview_example_issues_wasip2.wasm"

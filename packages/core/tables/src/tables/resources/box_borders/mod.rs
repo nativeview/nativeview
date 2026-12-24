@@ -435,12 +435,10 @@ impl BoxBorders {
         if has_sides && self.logical_inline {
             flags |= NV_BOX_BORDERS_FLAG_LOGICAL_INLINE;
         }
-        for i in 0..4 {
+        for (i, &style) in (0u32..).zip(&self.styles) {
             if (ss & (1u8 << i)) != 0 {
-                let s = self.styles[i] as u32;
-                flags |= (s & NV_BOX_BORDERS_STYLE_MASK)
-                    << (NV_BOX_BORDERS_STYLE_BITS_SHIFT
-                        + (i as u32) * NV_BOX_BORDERS_STYLE_BITS_PER_SIDE);
+                flags |= (style as u32 & NV_BOX_BORDERS_STYLE_MASK)
+                    << (NV_BOX_BORDERS_STYLE_BITS_SHIFT + i * NV_BOX_BORDERS_STYLE_BITS_PER_SIDE);
             }
         }
 
@@ -543,7 +541,7 @@ impl BoxBorders {
         }
         let mut out = [base_w; 4];
         let raw_base = sanitize_non_neg(base_width);
-        for phys in 0..4 {
+        for (phys, width) in out.iter_mut().enumerate() {
             let slot = if b.logical_inline && is_rtl {
                 match phys {
                     1 => 3,
@@ -560,7 +558,7 @@ impl BoxBorders {
                 base_style
             };
             if style == BorderStyle::None {
-                out[phys] = 0.0;
+                *width = 0.0;
                 continue;
             }
             let w = if (b.side_width_mask & bit) != 0 {
@@ -568,7 +566,7 @@ impl BoxBorders {
             } else {
                 raw_base
             };
-            out[phys] = sanitize_non_neg(w);
+            *width = sanitize_non_neg(w);
         }
         out
     }

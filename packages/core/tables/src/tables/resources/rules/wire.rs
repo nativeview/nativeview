@@ -383,7 +383,7 @@ pub(crate) fn decode_rule_validated<'a>(words: &'a [u32], pos: &mut usize) -> Op
         return None;
     }
     pred.container_count = ccount as u8;
-    for ci in 0..ccount {
+    for container in &mut pred.containers[..ccount] {
         let cq = unpack_cq(*words.get(*pos)?, *words.get(*pos + 1)?, *words.get(*pos + 2)?);
         if !cq.is_valid() {
             return None;
@@ -401,7 +401,7 @@ pub(crate) fn decode_rule_validated<'a>(words: &'a [u32], pos: &mut usize) -> Op
         } else {
             (Key64(0), None)
         };
-        pred.containers[ci] = Some(ContainerAtomView { name_key, name, query: cq });
+        *container = Some(ContainerAtomView { name_key, name, query: cq });
     }
 
     if (hdr & HDR_HAS_SELF_STATE) != 0 {

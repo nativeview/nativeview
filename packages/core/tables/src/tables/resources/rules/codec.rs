@@ -138,7 +138,7 @@ impl<'a> Iterator for StyleRulesIter<'a> {
 
         let ccount = ((hdr & HDR_CONTAINER_MASK) >> HDR_CONTAINER_SHIFT) as usize;
         pred.container_count = ccount as u8;
-        for ci in 0..ccount {
+        for container in &mut pred.containers[..ccount] {
             let cq = unpack_cq(
                 *self.words.get(self.pos)?,
                 *self.words.get(self.pos + 1)?,
@@ -151,7 +151,7 @@ impl<'a> Iterator for StyleRulesIter<'a> {
             } else {
                 (Key64(0), None)
             };
-            pred.containers[ci] = Some(ContainerAtomView { name_key, name, query: cq });
+            *container = Some(ContainerAtomView { name_key, name, query: cq });
         }
 
         if (hdr & HDR_HAS_SELF_STATE) != 0 {
