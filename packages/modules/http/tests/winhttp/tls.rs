@@ -7,34 +7,37 @@ use std::sync::mpsc::{Receiver, channel};
 
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
-    HttpClientIdentity, HttpHostPin, HttpHybrid, HttpRequest, HttpSessionConfig, HttpTlsVersion,
+    AuthChallengeDecision, HttpAuthChallengeKind, HttpAuthDecisionKind, HttpClientIdentity,
+    HttpHostPin, HttpHybrid, HttpRequest, HttpSessionConfig, HttpTlsVersion,
 };
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, PublicKeyData};
-use rustls::pki_types::PrivateKeyDer;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use sha2::{Digest, Sha256};
 
-use crate::support::read_http_req_head;
+use crate::support::{EventSinkGuard, read_http_req_head};
 use crate::{App, DirectHttpEngine, header, platform, wine_lacks};
 
 /// What the callback before sending relies on, in Windows as in .NET's `WinHttpHandler`.
-const STOPS_SENDING: &str = "closing a request before it is sent keeps it from being sent";
+pub(crate) const STOPS_SENDING: &str =
+    "closing a request before it is sent keeps it from being sent";
 
 /// An authority and certificates it signed for `localhost` and for a client.
-struct Pki {
+pub(crate) struct Pki {
     authority: rcgen::Certificate,
     server: rcgen::Certificate,
-    server_key: KeyPair,
+    pub(crate) server_key: KeyPair,
     client: rcgen::Certificate,
     client_key: KeyPair,
     authority_key_digest: Vec<u8>,
 }
 
-fn digest(key: &KeyPair) -> Vec<u8> {
+pub(crate) fn digest(key: &KeyPair) -> Vec<u8> {
     Sha256::digest(key.subject_public_key_info()).to_vec()
 }
 
-fn pki() -> Pki {
+pub(crate) fn pki() -> Pki {
     let authority_key = KeyPair::generate().unwrap();
     let mut params = CertificateParams::new(Vec::new()).unwrap();
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -44,17 +47,26 @@ fn pki() -> Pki {
     let authority = params.self_signed(&authority_key).unwrap();
     let authority_key_digest = digest(&authority_key);
     let issuer = Issuer::new(params, authority_key);
-    let leaf = |name: &str, usage| {
+    let leaf = |names: &[&str], usage| {
         let key = KeyPair::generate().unwrap();
-        let mut params = CertificateParams::new(vec![name.to_owned()]).unwrap();
+        let mut params = CertificateParams::new(
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
         params
             .distinguished_name
-            .push(rcgen::DnType::CommonName, name);
+            .push(rcgen::DnType::CommonName, names[0]);
         params.extended_key_usages = vec![usage];
         (params.signed_by(&key, &issuer).unwrap(), key)
     };
-    let (server, server_key) = leaf("localhost", rcgen::ExtendedKeyUsagePurpose::ServerAuth);
-    let (client, client_key) = leaf("client", rcgen::ExtendedKeyUsagePurpose::ClientAuth);
+    let (server, server_key) = leaf(
+        &["localhost", "api.example.test", "sub.api.example.test"],
+        rcgen::ExtendedKeyUsagePurpose::ServerAuth,
+    );
+    let (client, client_key) = leaf(&["client"], rcgen::ExtendedKeyUsagePurpose::ClientAuth);
     Pki {
         authority,
         server,
@@ -65,30 +77,34 @@ fn pki() -> Pki {
     }
 }
 
-/// Serves HTTPS; every request that gets through TLS is reported.
-fn serve_tls(
+/// Settings of a server; `client_authority` demands a client certificate signed by it.
+pub(crate) fn server_config(
     pki: &Pki,
     versions: &[&'static rustls::SupportedProtocolVersion],
-    require_client: bool,
-) -> (String, Receiver<String>) {
+    client_authority: Option<CertificateDer<'static>>,
+) -> Arc<rustls::ServerConfig> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(versions)
         .unwrap();
-    let builder = if require_client {
+    let builder = if let Some(authority) = client_authority {
         let mut roots = rustls::RootCertStore::empty();
-        roots.add(pki.authority.der().clone()).unwrap();
+        roots.add(authority).unwrap();
         let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider);
         builder.with_client_cert_verifier(verifier.build().unwrap())
     } else {
         builder.with_no_client_auth()
     };
     let key = PrivateKeyDer::Pkcs8(pki.server_key.serialize_der().into());
-    let config = Arc::new(
+    Arc::new(
         builder
             .with_single_cert(vec![pki.server.der().clone()], key)
             .unwrap(),
-    );
+    )
+}
+
+/// Serves HTTPS; every request that gets through TLS is reported.
+fn serve_tls(config: Arc<rustls::ServerConfig>) -> (String, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!(
         "https://localhost:{}/",
@@ -113,13 +129,17 @@ fn serve_tls(
     (base, seen)
 }
 
-fn trusting(pki: &Pki) -> HttpSessionConfig {
+pub(crate) fn trusting(pki: &Pki) -> HttpSessionConfig {
     let mut config = platform();
     config.tls.extra_ca_pem = vec![pki.authority.pem().into_bytes()];
     config
 }
 
-fn pinned(mut config: HttpSessionConfig, host: &str, digest: &[u8]) -> HttpSessionConfig {
+pub(crate) fn pinned(
+    mut config: HttpSessionConfig,
+    host: &str,
+    digest: &[u8],
+) -> HttpSessionConfig {
     config.tls.spki_sha256_pins = vec![HttpHostPin {
         host: host.into(),
         spki_sha256_pins: vec![digest.to_vec()],
@@ -128,7 +148,7 @@ fn pinned(mut config: HttpSessionConfig, host: &str, digest: &[u8]) -> HttpSessi
     config
 }
 
-fn secret_request(url: &str) -> HttpRequest {
+pub(crate) fn secret_request(url: &str) -> HttpRequest {
     let mut req = HttpRequest::get(url);
     req.headers = vec![header("Authorization", "s3cret")];
     req
@@ -137,7 +157,7 @@ fn secret_request(url: &str) -> HttpRequest {
 #[test]
 fn only_known_authorities_are_trusted() {
     let pki = pki();
-    let (base, seen) = serve_tls(&pki, rustls::ALL_VERSIONS, false);
+    let (base, seen) = serve_tls(server_config(&pki, rustls::ALL_VERSIONS, None));
     for refusing in [platform(), trusting(&self::pki())] {
         let result = App::with(refusing).send(secret_request(&base));
         assert_eq!(result, Err(NvModStatus::IoError));
@@ -162,7 +182,7 @@ fn only_known_authorities_are_trusted() {
 #[test]
 fn pins_accept_any_key_on_the_verified_path_and_nothing_else() {
     let pki = pki();
-    let (base, seen) = serve_tls(&pki, rustls::ALL_VERSIONS, false);
+    let (base, seen) = serve_tls(server_config(&pki, rustls::ALL_VERSIONS, None));
     for good in [digest(&pki.server_key), pki.authority_key_digest.clone()] {
         let resp = App::with(pinned(trusting(&pki), "localhost", &good))
             .get(&base)
@@ -194,12 +214,16 @@ fn pins_accept_any_key_on_the_verified_path_and_nothing_else() {
 #[test]
 fn a_client_certificate_is_presented_on_request() {
     let pki = pki();
-    let (base, _seen) = serve_tls(&pki, &[&rustls::version::TLS12], true);
+    let (base, _seen) = serve_tls(server_config(
+        &pki,
+        &[&rustls::version::TLS12],
+        Some(pki.authority.der().clone()),
+    ));
     assert!(
         App::with(trusting(&pki)).get(&base).is_err(),
         "nothing to present"
     );
-    if wine_lacks("importing a PKCS#8 key") {
+    if wine_lacks(IMPORTS_KEYS) {
         return;
     }
     let mut config = trusting(&pki);
@@ -208,6 +232,74 @@ fn a_client_certificate_is_presented_on_request() {
         key_pem: pki.client_key.serialize_pem().into_bytes(),
     });
     assert_eq!(App::with(config).get(&base).unwrap().body, b"secure");
+}
+
+const IMPORTS_KEYS: &str = "importing a private key";
+
+#[test]
+fn the_certificate_of_an_archive_is_presented() {
+    let pki = pki();
+    let authority = include_bytes!("fixtures/client_authority.pem");
+    let authority = CertificateDer::from_pem_slice(authority).unwrap();
+    let versions = &[&rustls::version::TLS12];
+    let (base, _seen) = serve_tls(server_config(&pki, versions, Some(authority)));
+    let with = |passphrase: &str| {
+        let mut config = trusting(&pki);
+        config.tls.client_identity = Some(HttpClientIdentity::Pkcs12 {
+            data: include_bytes!("fixtures/client.p12").to_vec(),
+            passphrase: passphrase.into(),
+        });
+        config
+    };
+    let mut engine = DirectHttpEngine::new();
+    assert_eq!(
+        engine.create_session(with("wrong")),
+        Err(NvModStatus::InvalidArg)
+    );
+    if wine_lacks(IMPORTS_KEYS) {
+        return;
+    }
+    // Each session has a key of its own, whatever becomes of the others.
+    let (mut one, mut two) = (
+        App::with(with("open sesame")),
+        App::with(with("open sesame")),
+    );
+    assert_eq!(one.get(&base).unwrap().body, b"secure");
+    drop(one);
+    assert_eq!(two.get(&base).unwrap().body, b"secure");
+}
+
+#[test]
+fn the_app_is_asked_for_a_client_certificate() {
+    if wine_lacks("reporting that a handshake wants a client certificate") {
+        return;
+    }
+    let sink = EventSinkGuard::install();
+    let pki = pki();
+    let versions = &[&rustls::version::TLS12];
+    let config = server_config(&pki, versions, Some(pki.authority.der().clone()));
+    let (base, _seen) = serve_tls(config);
+    let answer = |kind, client_identity| AuthChallengeDecision {
+        decision: kind,
+        username: None,
+        password: None,
+        client_identity,
+    };
+    let mut app = App::with(trusting(&pki));
+    let (result, asked) = app.answer(&sink, HttpRequest::get(&base), |_| {
+        answer(HttpAuthDecisionKind::Reject, None)
+    });
+    assert!(result.is_err(), "the server insists");
+    let kinds: Vec<_> = asked.iter().map(|c| (c.kind, c.host.as_str())).collect();
+    assert_eq!(kinds, [(HttpAuthChallengeKind::ClientCert, "localhost")]);
+    let identity = HttpClientIdentity::Pem {
+        cert_pem: pki.client.pem().into_bytes(),
+        key_pem: pki.client_key.serialize_pem().into_bytes(),
+    };
+    let (result, _) = app.answer(&sink, HttpRequest::get(&base), |_| {
+        answer(HttpAuthDecisionKind::UseCredential, Some(identity.clone()))
+    });
+    assert_eq!(result.unwrap().body, b"secure");
 }
 
 #[test]
@@ -239,8 +331,8 @@ fn versions_outside_of_the_range_are_not_negotiated() {
         (config.tls.min_version, config.tls.max_version) = (min, max);
         config
     };
-    let (old, _seen) = serve_tls(&pki, &[&rustls::version::TLS12], false);
-    let (new, _seen) = serve_tls(&pki, &[&rustls::version::TLS13], false);
+    let (old, _seen) = serve_tls(server_config(&pki, &[&rustls::version::TLS12], None));
+    let (new, _seen) = serve_tls(server_config(&pki, &[&rustls::version::TLS13], None));
     use HttpTlsVersion::{Tls12, Tls13};
     assert!(App::with(range(Tls12, Tls12)).get(&old).is_ok());
     assert!(App::with(range(Tls12, Tls12)).get(&new).is_err());

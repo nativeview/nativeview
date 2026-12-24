@@ -98,7 +98,7 @@ pub struct NvHttpIdentity {
 /// Settings shared by all exchanges of a session.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
-#[nativeview_abi(size_64 = 80)]
+#[nativeview_abi(size_64 = 96)]
 pub struct NvHttpTransportConfig {
     /// Client certificate offered to servers that ask for one.
     #[nativeview_abi(offset = 0)]
@@ -109,14 +109,17 @@ pub struct NvHttpTransportConfig {
     /// Number of certificates in `authorities`.
     #[nativeview_abi(offset64 = 64)]
     pub authorities_len: usize,
-    /// Lowest TLS version, as `HttpTlsVersion`.
+    /// `host:port` of the session's proxy, or empty.
     #[nativeview_abi(offset64 = 72)]
+    pub proxy: NvStrSlice,
+    /// Lowest TLS version, as `HttpTlsVersion`.
+    #[nativeview_abi(offset64 = 88)]
     pub tls_min: u8,
     /// Highest TLS version, as `HttpTlsVersion`.
-    #[nativeview_abi(offset64 = 73)]
+    #[nativeview_abi(offset64 = 89)]
     pub tls_max: u8,
     /// Whether the system's proxy settings apply.
-    #[nativeview_abi(offset64 = 74)]
+    #[nativeview_abi(offset64 = 90)]
     pub automatic_proxy: u8,
 }
 
@@ -171,12 +174,14 @@ nativeview_abi::abi_consts! {
     pub const NV_HTTP_HOP_LOOPBACK_ONLY: u32 = 4;
     /// Do not keep the connection for later requests.
     pub const NV_HTTP_HOP_CLOSE: u32 = 8;
+    /// Credentials follow. Without this bit, WinHTTP never authenticates.
+    pub const NV_HTTP_HOP_AUTHENTICATE: u32 = 16;
 }
 
 /// What is known about the connection of an exchange.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
-#[nativeview_abi(size = 68)]
+#[nativeview_abi(size = 40)]
 pub struct NvHttpConnection {
     /// Time to resolve the name.
     #[nativeview_abi(offset = 0)]
@@ -190,27 +195,27 @@ pub struct NvHttpConnection {
     /// System error code of the failure, or `0`.
     #[nativeview_abi(offset = 12)]
     pub error: u32,
-    /// Raw [`NvHttpFault`] of the failure.
+    /// Port connected to: that of the proxy when there is one.
     #[nativeview_abi(offset = 16)]
-    pub fault: u8,
-    /// Whether an open connection was used again.
-    #[nativeview_abi(offset = 17)]
-    pub reused: u8,
-    /// Whether the connection goes to a proxy.
+    pub port: u16,
+    /// Raw [`NvHttpFault`] of the failure.
     #[nativeview_abi(offset = 18)]
-    pub proxied: u8,
-    /// Whether TLS with the origin is established.
+    pub fault: u8,
+    /// Whether the request went out on a connection that was already open.
     #[nativeview_abi(offset = 19)]
-    pub secured: u8,
-    /// `HttpProtocol` of the response.
+    pub reused: u8,
+    /// Whether the response came through TLS with the origin.
     #[nativeview_abi(offset = 20)]
-    pub protocol: u8,
-    /// Bytes used in `address`.
+    pub secured: u8,
+    /// `HttpProtocol` of the response when it is not HTTP/1.
     #[nativeview_abi(offset = 21)]
-    pub address_len: u8,
-    /// Address connected to, as text.
+    pub protocol: u8,
+    /// Bytes used in `address`: 4 for IPv4, 16 for IPv6, 0 when unknown.
     #[nativeview_abi(offset = 22)]
-    pub address: [u8; 46],
+    pub address_len: u8,
+    /// Address connected to, in network order.
+    #[nativeview_abi(offset = 23)]
+    pub address: [u8; 16],
 }
 
 impl NvHttpConnection {
@@ -220,13 +225,13 @@ impl NvHttpConnection {
         connect_ms: 0,
         tls_ms: 0,
         error: 0,
+        port: 0,
         fault: 0,
         reused: 0,
-        proxied: 0,
         secured: 0,
         protocol: 0,
         address_len: 0,
-        address: [0; 46],
+        address: [0; 16],
     };
 }
 

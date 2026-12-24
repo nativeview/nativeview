@@ -42,10 +42,13 @@ uint8_t nv_http_win_exchange_wait(NvHttpWinExchange* exchange, uint32_t timeout_
 
 /* The response's status line and header lines, valid until the next operation. */
 NvStrSlice nv_http_win_exchange_head(NvHttpWinExchange* exchange);
+/* The name resolved to connect for the last `send`: the proxy's when the settings chose one. Empty when
+ * an open connection was used or there was nothing to resolve. Valid until the next operation. */
+NvStrSlice nv_http_win_exchange_resolved(NvHttpWinExchange* exchange);
 void nv_http_win_exchange_connection(NvHttpWinExchange* exchange, NvHttpConnection* out);
 
-/* Answers a challenge of the origin or the proxy; `scheme` is an `HttpAuthChallengeKind`. Applies to
- * the next `send` only. */
+/* Answers a challenge of the origin or the proxy; `scheme` is an `HttpAuthChallengeKind`. The hop must
+ * have been opened with `NV_HTTP_HOP_AUTHENTICATE`. */
 int32_t nv_http_win_exchange_authenticate(NvHttpWinExchange* exchange, bool proxy, uint8_t scheme,
                                           NvStrSlice username, NvStrSlice password);
 /* Replaces the session's client certificate for this exchange. */

@@ -110,6 +110,44 @@ fn a_paused_download_continues_where_it_stopped() {
 }
 
 #[test]
+fn a_download_paused_before_its_first_byte_can_be_completed() {
+    let sink = EventSinkGuard::install();
+    let base = serve(|_, stream| {
+        std::thread::sleep(Duration::from_millis(400));
+        let head = format!("HTTP/1.1 200 X\r\nContent-Length: {SIZE}\r\n\r\n");
+        // The client may be gone by now.
+        let _ = stream
+            .write_all(head.as_bytes())
+            .and_then(|()| stream.write_all(&content()));
+    });
+    let tmp = TempDirGuard::new("winhttp-early");
+    let dest = tmp.path().join("file.bin");
+    let mut app = App::new();
+    app.engine
+        .start_download(app.session, download_request("dl", base, &dest))
+        .unwrap();
+    assert!(
+        sink.capture
+            .wait_state("dl", HttpTransferState::Running, LONG)
+            .is_some()
+    );
+    let token = pause(&mut app, "dl").unwrap().unwrap();
+    assert!(
+        sink.capture.progress.lock().unwrap().is_empty(),
+        "nothing had arrived"
+    );
+    app.engine
+        .resume_transfer(app.session, resume_request("dl", token))
+        .unwrap();
+    assert!(
+        sink.capture
+            .wait_state("dl", HttpTransferState::Completed, LONG)
+            .is_some()
+    );
+    assert_eq!(std::fs::read(&dest).unwrap(), content());
+}
+
+#[test]
 fn whatever_races_a_cancel_the_transfer_ends_cancelled_once() {
     let sink = EventSinkGuard::install();
     let (base, _seen) = stalling_server();

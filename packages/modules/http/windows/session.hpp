@@ -30,11 +30,13 @@ class Session {
   HINTERNET handle() const { return handle_.get(); }
   HCERTSTORE authorities() const { return authorities_.get(); }
   PCCERT_CONTEXT certificate() const { return identity_.certificate(); }
+  const std::wstring& proxy() const { return proxy_; }
 
  private:
   // The connections must be gone before the certificate they present.
   Store authorities_;
   Identity identity_;
+  std::wstring proxy_;
   HttpHandle handle_;
 };
 

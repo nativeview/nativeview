@@ -74,8 +74,10 @@ fn an_open_stream_may_stay_silent_but_a_missing_head_is_bounded() {
         .unwrap();
     let mut req = HttpRequest::get(format!("{base}/none"));
     req.read_timeout_ms = 300;
-    let missing = app.engine.open_stream(app.session, req, 1000).unwrap();
-    if !wine_lacks(CANCELS_IO) {
+    // Under Wine its thread would wait for as long as the server.
+    let missing =
+        (!wine_lacks(CANCELS_IO)).then(|| app.engine.open_stream(app.session, req, 1000).unwrap());
+    if let Some(missing) = missing {
         assert_eq!(
             sink.capture.wait_closed(missing, LONG),
             Some(NvModStatus::IoError)

@@ -8,6 +8,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **WinHTTP behind the Rust client (`packages/modules/http/{src/platform,windows}/`)**: with the `native` feature, sessions with `HttpEngine::Platform` send each request through WinHTTP. Redirects, cookies, caching, time limits, streams, and transfers stay those of the Rust client. New for such sessions: HTTP/2 and HTTP/3, the system's proxy settings including PAC, TLS version bounds, SPKI pins, extra certificate authorities, client certificates (certificate store, PKCS#12, PEM), and `401`/`407` challenges. Without the feature nothing changes.
 - **Background transfers of packaged apps**: `Windows.Networking.BackgroundTransfer` carries transfers whose session and headers it can treat as asked. All others continue in the next run of the app, as before.
+- **Review fixes**: what a proxy answers instead of opening a tunnel is an error, never the origin's response. WinHTTP authenticates only with credentials from the app. The app learns which proxy asks, also when the system's settings chose it. Private keys of client certificates are deleted when their process has crashed. Transfers that the background service refuses run in the app.
 - **State of verification**: compiled with MinGW and tested under Wine, which has its own WinHTTP. Nothing has run on Windows; the background transfer service has not run at all.
 - **Codegen**: C ABI headers of modules may use types of the Core header they include, such as `NvStrSlice`.
 

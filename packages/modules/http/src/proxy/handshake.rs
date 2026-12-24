@@ -45,7 +45,8 @@ pub(crate) fn open_tunnel<S: Read + Write>(
     }
 }
 
-fn refused(why: impl core::fmt::Display) -> HttpError {
+/// The error for a proxy that does not connect to the target.
+pub(crate) fn refused(why: impl core::fmt::Display) -> HttpError {
     HttpError::Io(format!("proxy refused the connection: {why}"))
 }
 

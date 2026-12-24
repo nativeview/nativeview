@@ -14,11 +14,12 @@ use nativeview_abi::{
     HostServiceId, NvDirectEventSink, NvModStatus, SurfaceToken, set_rust_module_event_sink,
 };
 use nativeview_http::{
-    DownloadRequest, HttpConflictPolicy, HttpMethod, HttpResponseHead, HttpTransactionMetrics,
-    HttpTransferMode, HttpTransferState, NV_MOD_HTTP_EVENT_RESPONSE_HEAD,
-    NV_MOD_HTTP_EVENT_STREAM_CHUNK, NV_MOD_HTTP_EVENT_STREAM_CLOSED,
-    NV_MOD_HTTP_EVENT_TRANSFER_PROGRESS, NV_MOD_HTTP_EVENT_TRANSFER_STATE, NV_MOD_HTTP_SERVICE_ID,
-    ResumeTransferRequest, TransferProgress, TransferStateEvent,
+    AuthChallenge, DownloadRequest, HttpConflictPolicy, HttpMethod, HttpResponseHead,
+    HttpTransactionMetrics, HttpTransferMode, HttpTransferState, NV_MOD_HTTP_EVENT_AUTH_CHALLENGE,
+    NV_MOD_HTTP_EVENT_RESPONSE_HEAD, NV_MOD_HTTP_EVENT_STREAM_CHUNK,
+    NV_MOD_HTTP_EVENT_STREAM_CLOSED, NV_MOD_HTTP_EVENT_TRANSFER_PROGRESS,
+    NV_MOD_HTTP_EVENT_TRANSFER_STATE, NV_MOD_HTTP_SERVICE_ID, ResumeTransferRequest,
+    TransferProgress, TransferStateEvent,
 };
 
 /// Reads one request head, or `None` when the peer closes first.
@@ -60,6 +61,7 @@ pub struct EventCapture {
     pub closed: Mutex<Vec<(u64, NvModStatus, Option<HttpTransactionMetrics>)>>,
     pub progress: Mutex<Vec<TransferProgress>>,
     pub states: Mutex<Vec<TransferStateEvent>>,
+    pub challenges: Mutex<Vec<AuthChallenge>>,
     pub bytes_delivered: AtomicUsize,
     changed: Mutex<()>,
     cv: Condvar,
@@ -150,6 +152,10 @@ impl EventCapture {
             NV_MOD_HTTP_EVENT_TRANSFER_STATE => {
                 let state = TransferStateEvent::decode(&mut r).unwrap();
                 self.states.lock().unwrap().push(state);
+            }
+            NV_MOD_HTTP_EVENT_AUTH_CHALLENGE => {
+                let challenge = AuthChallenge::decode(&mut r).unwrap();
+                self.challenges.lock().unwrap().push(challenge);
             }
             _ => return,
         }

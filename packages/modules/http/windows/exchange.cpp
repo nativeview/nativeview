@@ -1,3 +1,7 @@
+// Before `winhttp.h`, which declares `WINHTTP_CONNECTION_INFO` only with the socket types.
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
 #include "exchange.hpp"
 
 #include <algorithm>
@@ -67,8 +71,6 @@ int32_t Exchange::open(const NvHttpHop& hop) {
   may_tunnel_ = hop.route != NV_HTTP_ROUTE_DIRECT;
   content_length_ = hop.content_length;
   pins_ = view(hop.pins);
-  connection_.proxied = hop.route == NV_HTTP_ROUTE_PROXY;
-  connection_.reused = 1;
 
   const std::wstring name = host_.find(L':') == std::wstring::npos ? host_ : L"[" + host_ + L"]";
   connect_ = HttpHandle(WinHttpConnect(session_->handle(), name.c_str(), hop.port, 0));
@@ -95,13 +97,16 @@ int32_t Exchange::open(const NvHttpHop& hop) {
 }
 
 int32_t Exchange::configure(const NvHttpHop& hop) {
-  // The client follows redirects and keeps cookies itself.
+  // The client follows redirects and keeps cookies itself. WinHTTP answers NTLM and Negotiate with the
+  // user's Windows logon when it trusts a server, so it may authenticate only once there are credentials
+  // to use instead. Even then the logon is ruled out where Windows honours that: Microsoft exempts
+  // `localhost` and IP addresses.
+  const bool authenticates = (hop.flags & NV_HTTP_HOP_AUTHENTICATE) != 0;
   const DWORD disabled = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS |
+                         (authenticates ? 0 : WINHTTP_DISABLE_AUTHENTICATION) |
                          ((hop.flags & NV_HTTP_HOP_CLOSE) != 0 ? WINHTTP_DISABLE_KEEP_ALIVE : 0);
-  if (!set_option(request_, WINHTTP_OPTION_DISABLE_FEATURE, disabled)) return NV_MOD_UNSUPPORTED;
-  // Otherwise WinHTTP hands the user's Windows logon to intranet servers that ask for NTLM or
-  // Negotiate. Only credentials that the app answers a challenge with may leave.
-  if (!set_option(request_, WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)) {
+  if (!set_option(request_, WINHTTP_OPTION_DISABLE_FEATURE, disabled) ||
+      !set_option(request_, WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)) {
     return NV_MOD_UNSUPPORTED;
   }
   if (const int32_t status = set_route(hop); status != NV_MOD_OK) return status;
@@ -122,8 +127,6 @@ int32_t Exchange::configure(const NvHttpHop& hop) {
     // The certificate has to be seen before the request leaves, which QUIC does not offer.
     enable_protocols(request_, WINHTTP_PROTOCOL_FLAG_HTTP2);
   }
-  // Report bodies that end early instead of passing them off as complete; not on older systems.
-  set_option(request_, WINHTTP_OPTION_REQUIRE_STREAM_END, TRUE);
   const int connect_ms = static_cast<int>(std::min<uint32_t>(hop.connect_timeout_ms, 0x7FFFFFFF));
   if (!WinHttpSetTimeouts(request_, connect_ms, connect_ms, 0, 0)) return NV_MOD_INVALID_ARG;
   return add_headers(hop);
@@ -132,6 +135,7 @@ int32_t Exchange::configure(const NvHttpHop& hop) {
 int32_t Exchange::set_route(const NvHttpHop& hop) {
   if (hop.route == NV_HTTP_ROUTE_AUTOMATIC) return NV_MOD_OK;
   std::wstring proxy = widen(hop.proxy);
+  if (hop.route == NV_HTTP_ROUTE_PROXY && proxy == session_->proxy()) return NV_MOD_OK;
   WINHTTP_PROXY_INFO info{};
   info.dwAccessType = WINHTTP_ACCESS_TYPE_NO_PROXY;
   if (hop.route == NV_HTTP_ROUTE_PROXY) {
@@ -185,7 +189,9 @@ void Exchange::send() {
     // The faults after which the client may send again are over with that.
     if (request_ != nullptr) failed_ = false;
     verified_ = false;
-    tunnelling_ = false;
+    connected_anew_ = false;
+    resolved_.clear();
+    connection_.reused = 0;
     connection_.secured = 0;
     phase_ = Clock::now();
   }
@@ -278,7 +284,7 @@ NvStrSlice Exchange::head() {
     const std::lock_guard lock(mutex_);
     request = request_;
   }
-  head_.clear();
+  text_.clear();
   DWORD bytes = 0;
   const auto fetch = [&](void* buffer) {
     return WinHttpQueryHeaders(request, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, buffer,
@@ -288,10 +294,15 @@ NvStrSlice Exchange::head() {
     std::wstring raw(bytes / sizeof(wchar_t), L'\0');
     if (fetch(raw.data())) {
       raw.resize(bytes / sizeof(wchar_t));
-      head_ = narrow(raw);
+      text_ = narrow(raw);
     }
   }
-  return {reinterpret_cast<const uint8_t*>(head_.data()), head_.size()};
+  return {reinterpret_cast<const uint8_t*>(text_.data()), text_.size()};
+}
+
+NvStrSlice Exchange::resolved() {
+  const std::lock_guard lock(mutex_);
+  return {reinterpret_cast<const uint8_t*>(resolved_.data()), resolved_.size()};
 }
 
 NvHttpConnection Exchange::connection() {
@@ -353,14 +364,12 @@ void Exchange::notify(HINTERNET handle, DWORD status, LPVOID info, DWORD len) {
   };
   switch (status) {
     case WINHTTP_CALLBACK_STATUS_RESOLVING_NAME: {
+      const auto* name = static_cast<const wchar_t*>(info);
+      std::string resolved = name != nullptr ? narrow(name) : std::string();
       const std::lock_guard lock(mutex_);
       next_phase();
-      connection_.reused = 0;
-      // Resolving another name than the origin's means that the settings chose a proxy.
-      const auto* name = static_cast<const wchar_t*>(info);
-      if (name != nullptr && may_tunnel_ && CompareStringOrdinal(name, -1, host_.c_str(), -1, TRUE) != CSTR_EQUAL) {
-        connection_.proxied = 1;
-      }
+      connected_anew_ = true;
+      resolved_ = std::move(resolved);
       break;
     }
     case WINHTTP_CALLBACK_STATUS_NAME_RESOLVED: {
@@ -382,26 +391,14 @@ void Exchange::notify(HINTERNET handle, DWORD status, LPVOID info, DWORD len) {
     case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
       complete(0);
       break;
-    case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE: {
-      DWORD protocol = 0;
-      DWORD size = sizeof(protocol);
-      const bool known = WinHttpQueryOption(handle, WINHTTP_OPTION_HTTP_PROTOCOL_USED, &protocol, &size) != FALSE;
-      bool unchecked = false;
-      const bool has_certificate = checks_certificate() && server_certificate(handle);
-      {
-        const std::lock_guard lock(mutex_);
-        if (known && protocol != 0) connection_.protocol = (protocol & WINHTTP_PROTOCOL_FLAG_HTTP3) != 0 ? 4 : 3;
-        // Without a certificate it is the proxy that answers, refusing the tunnel.
-        unchecked = checks_certificate() && !verified_ && (has_certificate || !tunnelling_);
-      }
-      if (unchecked) {
+    case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE:
+      if (on_headers(handle)) {
+        complete(0);
+      } else {
         fail(NV_HTTP_FAULT_UNTRUSTED, 0);
         close_request();
-      } else {
-        complete(0);
       }
       break;
-    }
     case WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE:
       complete(*static_cast<const DWORD*>(info));
       break;
@@ -424,33 +421,51 @@ void Exchange::notify(HINTERNET handle, DWORD status, LPVOID info, DWORD len) {
 }
 
 void Exchange::on_connecting(const wchar_t* address) {
-  const std::wstring_view text = address != nullptr ? std::wstring_view(address) : std::wstring_view();
-  const std::string ascii = narrow(text);
   {
     const std::lock_guard lock(mutex_);
     phase_ = Clock::now();
-    connection_.reused = 0;
-    connection_.address_len = static_cast<uint8_t>(std::min(ascii.size(), sizeof(connection_.address)));
-    std::memcpy(connection_.address, ascii.data(), connection_.address_len);
+    connected_anew_ = true;
   }
-  if (loopback_only_ && !is_loopback(text)) {
+  if (loopback_only_ && !is_loopback(address != nullptr ? address : L"")) {
     fail(NV_HTTP_FAULT_NOT_LOOPBACK, 0);
     close_request();
+  }
+}
+
+/// Records where the connection leads, also when it had been open before.
+void Exchange::note_peer(HINTERNET handle) {
+  WINHTTP_CONNECTION_INFO info{};
+  info.cbSize = sizeof(info);
+  DWORD len = sizeof(info);
+  if (!WinHttpQueryOption(handle, WINHTTP_OPTION_CONNECTION_INFO, &info, &len)) return;
+  const std::lock_guard lock(mutex_);
+  if (info.RemoteAddress.ss_family == AF_INET) {
+    const auto* address = reinterpret_cast<const sockaddr_in*>(&info.RemoteAddress);
+    connection_.address_len = sizeof(address->sin_addr);
+    connection_.port = ntohs(address->sin_port);
+    std::memcpy(connection_.address, &address->sin_addr, sizeof(address->sin_addr));
+  } else if (info.RemoteAddress.ss_family == AF_INET6) {
+    const auto* address = reinterpret_cast<const sockaddr_in6*>(&info.RemoteAddress);
+    connection_.address_len = sizeof(address->sin6_addr);
+    connection_.port = ntohs(address->sin6_port);
+    std::memcpy(connection_.address, &address->sin6_addr, sizeof(address->sin6_addr));
   }
 }
 
 /// Connected and past the TLS handshake, but nothing of the request has been sent: the last moment
 /// to refuse the server.
 void Exchange::on_sending(HINTERNET handle) {
+  note_peer(handle);
+  {
+    const std::lock_guard lock(mutex_);
+    connection_.reused = connected_anew_ ? 0 : 1;
+  }
   if (!secure_) return;
   const Certificate certificate = server_certificate(handle);
   if (!certificate) {
     // A proxy is asked for a tunnel first, without TLS; another notification follows for the origin.
     const bool tunnelling = may_tunnel_ && GetLastError() == ERROR_WINHTTP_INCORRECT_HANDLE_STATE;
-    if (tunnelling) {
-      const std::lock_guard lock(mutex_);
-      tunnelling_ = true;
-    } else if (checks_certificate()) {
+    if (!tunnelling && checks_certificate()) {
       fail(NV_HTTP_FAULT_UNTRUSTED, 0);
       close_request();
     }
@@ -465,10 +480,27 @@ void Exchange::on_sending(HINTERNET handle) {
     return;
   }
   const std::lock_guard lock(mutex_);
-  if (connection_.reused == 0) connection_.tls_ms += elapsed_ms(Clock::now() - phase_);
+  if (connected_anew_) connection_.tls_ms += elapsed_ms(Clock::now() - phase_);
   verified_ = true;
-  tunnelling_ = false;
-  connection_.secured = 1;
+}
+
+/// Finds out whose response this is. `false` when it came through TLS without having been checked.
+bool Exchange::on_headers(HINTERNET handle) {
+  note_peer(handle);
+  DWORD protocol = 0;
+  DWORD size = sizeof(protocol);
+  if (!WinHttpQueryOption(handle, WINHTTP_OPTION_HTTP_PROTOCOL_USED, &protocol, &size)) protocol = 0;
+  // A proxy that refuses the tunnel answers in place of the origin, without TLS.
+  BOOL from_proxy = FALSE;
+  size = sizeof(from_proxy);
+  if (!WinHttpQueryOption(handle, WINHTTP_OPTION_IS_PROXY_CONNECT_RESPONSE, &from_proxy, &size)) from_proxy = FALSE;
+  const bool secured = secure_ && !from_proxy && static_cast<bool>(server_certificate(handle));
+  const std::lock_guard lock(mutex_);
+  connection_.secured = secured ? 1 : 0;
+  connection_.protocol = (protocol & WINHTTP_PROTOCOL_FLAG_HTTP3) != 0   ? 4
+                         : (protocol & WINHTTP_PROTOCOL_FLAG_HTTP2) != 0 ? 3
+                                                                         : 0;
+  return !checks_certificate() || verified_ || (may_tunnel_ && !secured);
 }
 
 void Exchange::on_closed() {

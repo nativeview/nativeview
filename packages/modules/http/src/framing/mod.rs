@@ -20,8 +20,8 @@ pub(crate) use response::{
     classify_response_body, exchange_http1_buffered, read_body, read_response_head,
 };
 pub(crate) use wire::{
-    BodyFraming, BodyState, COMPRESSED_BODY_SLACK_BYTES, GuardedWriter, IoGuard, RawCap, clamp_len,
-    downcast_http_io_err, into_http_err, wrap_http_io_err,
+    BodyFraming, BodyState, COMPRESSED_BODY_SLACK_BYTES, GuardedWriter, IoGuard, RawCap, WireRead,
+    clamp_len, downcast_http_io_err, into_http_err, wrap_http_io_err,
 };
 
 /// Parsed HTTP/1.1 response head before reading the body.
@@ -80,6 +80,13 @@ pub(crate) fn is_idempotent_method(method_str: &str) -> bool {
         || method_str.eq_ignore_ascii_case("DELETE")
 }
 
+/// Whether the client sets this header itself, so that callers cannot smuggle a conflicting one.
+pub(crate) fn is_framing_header(name: &str) -> bool {
+    ["host", "connection", "transfer-encoding", "content-length"]
+        .iter()
+        .any(|own| name.eq_ignore_ascii_case(own))
+}
+
 /// Encodes the header lines that do not depend on how the message is framed, after validating every
 /// caller header. Returns whether the response may be decompressed.
 ///
@@ -119,12 +126,7 @@ pub(crate) fn encode_fields(
         if h.name.eq_ignore_ascii_case("proxy-authorization") && !caller_proxy_authorization {
             continue;
         }
-        // Never allow callers to smuggle conflicting Host / Connection / Transfer-Encoding / Content-Length headers.
-        if h.name.eq_ignore_ascii_case("host")
-            || h.name.eq_ignore_ascii_case("connection")
-            || h.name.eq_ignore_ascii_case("transfer-encoding")
-            || h.name.eq_ignore_ascii_case("content-length")
-        {
+        if is_framing_header(&h.name) {
             continue;
         }
         let _ = write!(out, "{}: {}\r\n", h.name, h.value);

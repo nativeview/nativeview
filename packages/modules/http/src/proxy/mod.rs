@@ -13,7 +13,7 @@ use crate::spec::HttpProxyConfig;
 use crate::ssrf::is_loopback_ip;
 use crate::url::{ParsedUrl, parse_url, validate_header_value};
 
-pub(crate) use handshake::{basic_credentials, open_tunnel};
+pub(crate) use handshake::{basic_credentials, open_tunnel, refused};
 
 const MAX_PROXY_URL_BYTES: usize = 4096;
 const SOCKS_DEFAULT_PORT: u16 = 1080;

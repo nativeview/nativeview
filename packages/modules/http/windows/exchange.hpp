@@ -33,6 +33,8 @@ class Exchange : public std::enable_shared_from_this<Exchange> {
 
   NvStrSlice head();
   NvHttpConnection connection();
+  /// Name that was resolved for the connection of the last `send`, or empty.
+  NvStrSlice resolved();
   int32_t authenticate(bool proxy, uint8_t scheme, NvStrSlice username, NvStrSlice password);
   int32_t identify(const NvHttpIdentity& identity);
 
@@ -59,12 +61,14 @@ class Exchange : public std::enable_shared_from_this<Exchange> {
   void notify(HINTERNET handle, DWORD status, LPVOID info, DWORD len);
   void on_connecting(const wchar_t* address);
   void on_sending(HINTERNET handle);
+  bool on_headers(HINTERNET handle);
+  void note_peer(HINTERNET handle);
   void on_closed();
 
   const std::shared_ptr<Session> session_;
   std::wstring host_;
   std::string pins_;
-  std::string head_;
+  std::string text_;
   Identity identity_;
   bool secure_ = false;
   bool loopback_only_ = false;
@@ -81,7 +85,9 @@ class Exchange : public std::enable_shared_from_this<Exchange> {
   bool lent_ = false;
   bool failed_ = false;
   bool verified_ = false;
-  bool tunnelling_ = false;
+  // Something was resolved or connected since the last `send`.
+  bool connected_anew_ = false;
+  std::string resolved_;
   uint32_t count_ = 0;
   NvHttpConnection connection_{};
   Clock::time_point phase_{};

@@ -2,7 +2,7 @@
 //!
 //! Wine implements WinHTTP itself, so a pass there says nothing about Windows.
 #![cfg(all(windows, feature = "native", feature = "https"))]
-#![allow(clippy::unwrap_used, clippy::disallowed_methods)]
+#![allow(clippy::unwrap_used, clippy::panic, clippy::disallowed_methods)]
 
 mod requests;
 mod streams;
@@ -10,17 +10,21 @@ mod streams;
 mod support;
 mod tls;
 mod transfers;
+mod tunnels;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
-    DirectHttpEngine, HttpEngine, HttpHeader, HttpHybrid, HttpRequest, HttpResponse,
-    HttpSessionConfig, HttpSsrfPolicy, default_session_config,
+    AuthChallenge, AuthChallengeDecision, DirectHttpEngine, HttpAuthDecisionKind, HttpEngine,
+    HttpHeader, HttpHybrid, HttpRequest, HttpResponse, HttpSessionConfig, HttpSsrfPolicy,
+    default_session_config,
 };
+
+use support::EventSinkGuard;
 
 const LONG: Duration = Duration::from_secs(20);
 
@@ -71,8 +75,51 @@ impl App {
         self.start(req).1.recv_timeout(LONG).unwrap()
     }
 
+    /// Sends `req` and answers every challenge with `decide`; returns the challenges as well.
+    fn answer(
+        &mut self,
+        sink: &EventSinkGuard,
+        req: HttpRequest,
+        decide: impl Fn(&AuthChallenge) -> AuthChallengeDecision,
+    ) -> (Result<HttpResponse, NvModStatus>, Vec<AuthChallenge>) {
+        sink.capture.challenges.lock().unwrap().clear();
+        let (_, pending) = self.start(req);
+        let mut answered = 0;
+        let result = loop {
+            let next = sink
+                .capture
+                .challenges
+                .lock()
+                .unwrap()
+                .get(answered)
+                .cloned();
+            if let Some(challenge) = next {
+                answered += 1;
+                let decision = decide(&challenge);
+                self.engine
+                    .respond_auth_challenge(challenge.challenge_id, decision)
+                    .unwrap();
+            }
+            match pending.recv_timeout(Duration::from_millis(10)) {
+                Ok(result) => break result,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(err) => panic!("{err}"),
+            }
+        };
+        (result, sink.capture.challenges.lock().unwrap().clone())
+    }
+
     fn get(&mut self, url: impl Into<String>) -> Result<HttpResponse, NvModStatus> {
         self.send(HttpRequest::get(url))
+    }
+}
+
+fn login(user: &str, password: &str) -> AuthChallengeDecision {
+    AuthChallengeDecision {
+        decision: HttpAuthDecisionKind::UseCredential,
+        username: Some(user.into()),
+        password: Some(password.into()),
+        client_identity: None,
     }
 }
 

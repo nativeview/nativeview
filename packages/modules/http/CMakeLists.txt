@@ -16,8 +16,8 @@ endif()
 # compiles the same sources (`build.rs`); this target checks them on their own and with MSVC.
 nv_define_os_module(
   NAME http
-  WIN_SOURCES windows/certificates.cpp windows/exchange.cpp windows/session.cpp windows/transport.cpp
-  WIN_LIBS    winhttp crypt32 ncrypt
+  WIN_SOURCES windows/certificates.cpp windows/exchange.cpp windows/keys.cpp windows/session.cpp windows/transport.cpp
+  WIN_LIBS    winhttp crypt32 ncrypt bcrypt ws2_32
 )
 target_compile_definitions(nv_http_win PRIVATE _WIN32_WINNT=0x0A00)
 

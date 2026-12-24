@@ -95,6 +95,19 @@ impl IoGuard<'_> {
     }
 }
 
+/// Source of response bytes. Sockets give up a blocked read regularly, so a guard can watch them;
+/// other sources have to watch the guard themselves.
+pub(crate) trait WireRead: BufRead {
+    /// Reads at most `buf.len()` bytes (`0` at EOF) within the limits of `guard`.
+    fn read_within(&mut self, buf: &mut [u8], guard: IoGuard<'_>) -> Result<usize, HttpError>;
+}
+
+impl<R: Read> WireRead for io::BufReader<R> {
+    fn read_within(&mut self, buf: &mut [u8], guard: IoGuard<'_>) -> Result<usize, HttpError> {
+        guard.read(self, buf)
+    }
+}
+
 fn is_retryable(err: &io::Error) -> bool {
     matches!(
         err.kind(),
@@ -186,7 +199,7 @@ impl BodyState {
     }
 
     /// Reads the next raw body bytes (`0` once the body is complete).
-    pub(crate) fn read<R: BufRead>(
+    pub(crate) fn read<R: WireRead>(
         &mut self,
         reader: &mut R,
         buf: &mut [u8],
@@ -196,7 +209,7 @@ impl BodyState {
             return Ok(0);
         }
         if self.framing == BodyFraming::UntilEof {
-            let n = guard.read(reader, buf)?;
+            let n = reader.read_within(buf, guard)?;
             self.done = n == 0;
             self.add_wire_bytes(n as u64)?;
             return Ok(n);
@@ -208,7 +221,7 @@ impl BodyState {
             }
         }
         let want = clamp_len(self.remaining, buf.len());
-        let n = guard.read(reader, &mut buf[..want])?;
+        let n = reader.read_within(&mut buf[..want], guard)?;
         if n == 0 {
             return Err(HttpError::Io(
                 "connection closed inside the HTTP response body".into(),
@@ -352,7 +365,7 @@ impl<R: BufRead> BodyRead<'_, R> {
     }
 }
 
-impl<R: BufRead> Read for BodyRead<'_, R> {
+impl<R: WireRead> Read for BodyRead<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.state
             .read(self.reader, buf, self.guard)

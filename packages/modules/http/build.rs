@@ -37,7 +37,7 @@ mod winhttp {
             .cpp(true)
             .std("c++20")
             .files(
-                ["certificates", "exchange", "session", "transport"]
+                ["certificates", "exchange", "keys", "session", "transport"]
                     .map(|name| format!("windows/{name}.cpp")),
             )
             .include("windows/include")
@@ -54,7 +54,7 @@ mod winhttp {
             build.flags(["-Wall", "-Wextra"]);
         }
         build.compile("nv_http_win");
-        for lib in ["winhttp", "crypt32", "ncrypt"] {
+        for lib in ["winhttp", "crypt32", "ncrypt", "bcrypt", "ws2_32"] {
             println!("cargo:rustc-link-lib={lib}");
         }
     }

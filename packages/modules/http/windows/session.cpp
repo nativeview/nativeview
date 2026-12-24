@@ -1,5 +1,7 @@
 #include "session.hpp"
 
+#include "text.hpp"
+
 namespace nv::http::windows {
 namespace {
 
@@ -17,8 +19,8 @@ int32_t restrict_tls(HINTERNET handle, uint8_t min, uint8_t max) {
   return NV_MOD_UNSUPPORTED;
 }
 
-HINTERNET open_handle(DWORD access) {
-  return WinHttpOpen(nullptr, access, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+HINTERNET open_handle(DWORD access, const wchar_t* proxy = WINHTTP_NO_PROXY_NAME) {
+  return WinHttpOpen(nullptr, access, proxy, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
 }
 
 }  // namespace
@@ -31,9 +33,13 @@ DWORD enable_protocols(HINTERNET handle, DWORD wanted) {
 }
 
 int32_t Session::open(const NvHttpTransportConfig& config, std::shared_ptr<Session>& out) {
+  sweep_keys();
   auto session = std::make_shared<Session>();
+  session->proxy_ = widen(config.proxy);
   session->handle_ = HttpHandle(
-      open_handle(config.automatic_proxy != 0 ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY));
+      !session->proxy_.empty()      ? open_handle(WINHTTP_ACCESS_TYPE_NAMED_PROXY, session->proxy_.c_str())
+      : config.automatic_proxy != 0 ? open_handle(WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY)
+                                    : open_handle(WINHTTP_ACCESS_TYPE_NO_PROXY));
   const HINTERNET handle = session->handle_.get();
   if (handle == nullptr) return NV_MOD_UNSUPPORTED;
   if (const int32_t status = restrict_tls(handle, config.tls_min, config.tls_max); status != NV_MOD_OK) {
@@ -52,6 +58,8 @@ int32_t Session::open(const NvHttpTransportConfig& config, std::shared_ptr<Sessi
   enable_protocols(handle, WINHTTP_PROTOCOL_MASK);
   set_option(handle, WINHTTP_OPTION_IPV6_FAST_FALLBACK, TRUE);
   set_option(handle, WINHTTP_OPTION_ENABLE_HTTP2_PLUS_CLIENT_CERT, TRUE);
+  // Connections belong to their session, which may have authenticated them.
+  set_option(handle, WINHTTP_OPTION_DISABLE_GLOBAL_POOLING, TRUE);
   out = std::move(session);
   return NV_MOD_OK;
 }

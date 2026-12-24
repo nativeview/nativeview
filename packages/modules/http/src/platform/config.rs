@@ -3,7 +3,7 @@
 
 use nativeview_abi::NvModStatus;
 
-use crate::proxy::{ProxyProtocol, ProxySelector};
+use crate::proxy::{ProxyEndpoint, ProxyProtocol, ProxySelector};
 use crate::spec::{
     HttpClientIdentity, HttpCookieMode, HttpHostPin, HttpProxyConfig, HttpSessionConfig,
     HttpSsrfPolicy, HttpTlsVersion,
@@ -20,6 +20,8 @@ pub(crate) struct TransportConfig {
     pub authorities: Vec<Vec<u8>>,
     pub identity: Option<Identity>,
     pub automatic_proxy: bool,
+    /// The proxy of a session that names one.
+    pub proxy: Option<ProxyEndpoint>,
 }
 
 /// A client certificate in the form the system imports.
@@ -49,12 +51,15 @@ impl TransportConfig {
         if tls.min_version as u8 > tls.max_version as u8 {
             return Err(NvModStatus::InvalidArg);
         }
-        match ProxySelector::from_config(&config.proxy).map_err(|_| NvModStatus::InvalidArg)? {
+        let proxy =
+            ProxySelector::from_config(&config.proxy).map_err(|_| NvModStatus::InvalidArg)?;
+        let proxy = match proxy {
             ProxySelector::Manual { endpoint, .. } if endpoint.protocol != ProxyProtocol::Http => {
                 return Err(NvModStatus::Unsupported);
             }
-            _ => {}
-        }
+            ProxySelector::Manual { endpoint, .. } => Some(endpoint),
+            ProxySelector::Direct | ProxySelector::System => None,
+        };
         let mut authorities = Vec::new();
         for pem in &tls.extra_ca_pem {
             authorities.extend(certificates(pem)?);
@@ -69,6 +74,7 @@ impl TransportConfig {
                 .map(Identity::new)
                 .transpose()?,
             automatic_proxy: config.proxy == HttpProxyConfig::System,
+            proxy,
         })
     }
 }

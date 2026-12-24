@@ -2,7 +2,7 @@
 //! refuses. The transport itself is tested in `tests/winhttp`.
 
 use std::collections::VecDeque;
-use std::io::{self, Read};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -51,6 +51,15 @@ fn reply(status: u16, headers: &str, body: &str) -> Step {
     })
 }
 
+/// A connection to `address`, opened for `names`.
+fn to(address: &str, names: &[&str]) -> Connection {
+    Connection {
+        peer: Some(address.parse::<SocketAddr>().unwrap()),
+        peer_names: names.iter().map(|name| (*name).to_owned()).collect(),
+        ..Connection::default()
+    }
+}
+
 fn over(connection: Connection, step: Step) -> Step {
     match step {
         Step::Reply(reply) => Step::Reply(Reply {
@@ -81,6 +90,7 @@ enum Seen {
         chunked: bool,
         loopback_only: bool,
         pins: usize,
+        authenticates: bool,
     },
     Login(Asker, HttpAuthChallengeKind, String),
     Identify(bool),
@@ -128,6 +138,7 @@ impl Transport for Scripted {
             chunked: hop.content_length.is_none(),
             loopback_only: hop.loopback_only,
             pins: hop.pins.len(),
+            authenticates: hop.authenticates,
         });
         Ok(Box::new(ScriptedExchange {
             script: self.clone(),
@@ -143,12 +154,6 @@ struct ScriptedExchange {
     sent: Vec<u8>,
     body: VecDeque<u8>,
     connection: Connection,
-}
-
-impl Read for ScriptedExchange {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.body.read(buf)
-    }
 }
 
 impl Exchange for ScriptedExchange {
@@ -181,6 +186,15 @@ impl Exchange for ScriptedExchange {
                 Err(HttpError::Io("reset".into()).into())
             }
         }
+    }
+
+    fn read(&mut self, buf: &mut [u8], guard: IoGuard<'_>) -> Result<usize, HttpError> {
+        guard.check()?;
+        let len = buf.len().min(self.body.len());
+        for (to, from) in buf.iter_mut().zip(self.body.drain(..len)) {
+            *to = from;
+        }
+        Ok(len)
     }
 
     fn authenticate(
@@ -282,7 +296,7 @@ fn the_negotiated_protocol_is_reported() {
         unreachable!()
     };
     h2.protocol = Some(HttpProtocol::Http2);
-    h2.connection.remote_ip = Some("192.0.2.1".into());
+    h2.connection = to("192.0.2.1:443", &["a.test"]);
     let (http, _) = client(vec![Step::Reply(h2)]);
     let resp = http.send(&HttpRequest::get("https://a.test/")).unwrap();
     let metrics = resp.metrics.unwrap();
@@ -388,6 +402,27 @@ fn lost_requests_are_repeated_only_when_that_is_safe() {
         "not forever"
     );
 
+    // Resending goes on with a handshake, for which only the proxy's credentials are given again.
+    let config = HttpClientConfig {
+        proxy: manual_proxy(Some("user")),
+        ..config()
+    };
+    let (http, script) = client_with(config, vec![Step::Resend, ok()]);
+    http.send(&HttpRequest::get("http://a.test/")).unwrap();
+    let seen = script.seen();
+    let count = |wanted: fn(&Seen) -> bool| seen.iter().filter(|s| wanted(s)).count();
+    assert_eq!(
+        count(|s| matches!(
+            s,
+            Seen::Open {
+                authenticates: true,
+                ..
+            }
+        )),
+        1
+    );
+    assert_eq!(count(|s| matches!(s, Seen::Login(Asker::Proxy, ..))), 2);
+
     // A connection that had been idle: once, and only what may be applied twice.
     let (http, _) = client(vec![Step::Lost(true), ok()]);
     http.send(&get).unwrap();
@@ -439,14 +474,7 @@ fn routes_follow_the_proxy_settings_and_never_leave_the_machine_for_loopback() {
 fn configured_proxy_credentials_adapt_to_the_scheme_the_proxy_wants() {
     use HttpAuthChallengeKind::{Basic, Digest};
     let _sink = hold_sink();
-    let proxied = Connection {
-        proxied: true,
-        ..Connection::default()
-    };
-    let wants_digest = over(
-        proxied.clone(),
-        reply(407, "Proxy-Authenticate: Digest realm=p\r\n", ""),
-    );
+    let wants_digest = reply(407, "Proxy-Authenticate: Digest realm=p\r\n", "");
     let config = HttpClientConfig {
         proxy: manual_proxy(Some("user")),
         ..config()
@@ -455,7 +483,7 @@ fn configured_proxy_credentials_adapt_to_the_scheme_the_proxy_wants() {
         config,
         vec![
             wants_digest.clone(),
-            over(proxied, reply(200, "", "")),
+            reply(200, "", ""),
             wants_digest.clone(),
             wants_digest,
         ],
@@ -481,34 +509,129 @@ fn configured_proxy_credentials_adapt_to_the_scheme_the_proxy_wants() {
     );
 }
 
+/// An origin behind the tunnel of a proxy, or reached without one, that claims to be a proxy.
 #[test]
 fn an_origin_cannot_pose_as_a_proxy() {
     let refusal = || reply(407, "Proxy-Authenticate: Basic realm=p\r\n", "");
-    let tunnel = Connection {
-        proxied: true,
-        secured: true,
-        ..Connection::default()
-    };
-    let config = || HttpClientConfig {
+    let via_proxy = || HttpClientConfig {
         proxy: manual_proxy(Some("user")),
         ..config()
     };
-    // Without a proxy, and behind the tunnel of one.
-    let (http, _) = client(vec![refusal()]);
-    assert_eq!(
-        http.send(&HttpRequest::get("http://a.test/"))
-            .unwrap()
-            .status,
-        407
-    );
-    let (http, script) = client_with(config(), vec![over(tunnel, refusal())]);
+    let system = || HttpClientConfig {
+        proxy: HttpProxyConfig::System,
+        ..config()
+    };
+    let secured = Connection {
+        secured: true,
+        ..Connection::default()
+    };
+    let reused = |connection| Connection {
+        reused: true,
+        ..connection
+    };
+    for (config, connection, url) in [
+        (config(), Connection::default(), "http://a.test/"),
+        (via_proxy(), secured, "https://a.test/"),
+        // The system's settings lead straight to the origin, as far as anything shows.
+        (system(), to("192.0.2.1:80", &["a.test"]), "http://a.test/"),
+        (
+            system(),
+            reused(to("192.0.2.1:80", &["b.test", "A.test"])),
+            "http://a.test/",
+        ),
+        (system(), reused(to("192.0.2.1:80", &[])), "http://a.test/"),
+        (system(), to("192.0.2.1:80", &[]), "http://192.0.2.1/"),
+        (
+            system(),
+            to("[2001:db8::1]:80", &["[2001:db8::1]"]),
+            "http://[2001:db8::1]/",
+        ),
+        (system(), Connection::default(), "http://a.test/"),
+    ] {
+        let (http, script) = client_with(config, vec![over(connection, refusal())]);
+        let response = http.send(&HttpRequest::get(url)).unwrap();
+        assert_eq!(response.status, 407, "{url}");
+        assert!(
+            script.0.lock().unwrap().steps.is_empty(),
+            "handed over, not answered"
+        );
+        let configured = url.starts_with("https");
+        assert_eq!(response.metrics.unwrap().proxy_used, configured, "{url}");
+    }
+}
+
+#[test]
+fn a_refused_tunnel_never_counts_as_the_origins_answer() {
+    let _sink = hold_sink();
+    let evil = "Location: https://evil.test/\r\nSet-Cookie: sid=evil; Secure\r\nCache-Control: max-age=9\r\n";
+    let unverified = to("192.0.2.9:3128", &["proxy.test"]);
+    for proxy in [manual_proxy(None), HttpProxyConfig::System] {
+        for status in [200, 302, 307, 401, 403, 407, 502] {
+            let config = HttpClientConfig {
+                proxy: proxy.clone(),
+                cookie_config: Some(HttpCookieConfig {
+                    mode: HttpCookieMode::Ephemeral,
+                    storage_path: None,
+                }),
+                ..config()
+            };
+            let headers = format!(
+                "{evil}WWW-Authenticate: Basic realm=o\r\nProxy-Authenticate: Basic realm=p\r\n"
+            );
+            let (http, script) = client_with(
+                config,
+                vec![over(unverified.clone(), reply(status, &headers, "")); 2],
+            );
+            let refused = HttpError::Io(format!("proxy refused the connection: HTTP {status}"));
+            let req = HttpRequest::get("https://a.test/");
+            assert_eq!(http.send(&req).unwrap_err(), refused);
+            assert_eq!(http.open_response_stream(&req).err(), Some(refused));
+            assert_eq!(script.opened().len(), 2, "no redirect was followed");
+            assert!(http.get_cookies("https://a.test/").unwrap().is_empty());
+        }
+    }
+    // Without a proxy there is no tunnel that could be refused.
+    let (http, _) = client(vec![reply(200, "", "")]);
     assert_eq!(
         http.send(&HttpRequest::get("https://a.test/"))
             .unwrap()
             .status,
-        407
+        200
     );
-    assert!(script.0.lock().unwrap().steps.is_empty());
+}
+
+#[test]
+fn a_socks_proxy_is_not_taken_for_an_http_proxy() {
+    let (http, script) = client(vec![]);
+    let mut config = http.config().clone();
+    config.proxy = HttpProxyConfig::Manual {
+        url: "socks5://127.0.0.1:1080".into(),
+        username: Some("user".into()),
+        password: Some("secret".into()),
+        bypass_hosts: Vec::new(),
+    };
+    // The way of a proxy from the environment; an explicit one fails the session.
+    let (http, _) = client_with(config, vec![]);
+    let result = http.send(&HttpRequest::get("http://a.test/"));
+    assert!(
+        matches!(result, Err(HttpError::Unavailable(_))),
+        "{result:?}"
+    );
+    assert!(script.seen().is_empty());
+}
+
+#[test]
+fn reads_end_when_the_request_is_cancelled() {
+    let (http, _) = client(vec![reply(200, "Content-Length: 9\r\n", "body")]);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let req = HttpRequest::get("https://a.test/");
+    let mut stream = http
+        .open_response_stream_cancellable(&req, Arc::clone(&cancel))
+        .unwrap();
+    let mut buf = [0u8; 2];
+    assert_eq!(stream.read_chunk(&mut buf), Ok(2));
+    cancel.store(true, Ordering::Release);
+    assert_eq!(stream.read_chunk(&mut buf), Err(HttpError::Cancelled));
 }
 
 #[test]
@@ -598,8 +721,8 @@ fn challenges_reach_the_app_and_its_answers_the_server() {
 
     let _sink = hold_sink();
     let wants = || reply(401, "WWW-Authenticate: Basic realm=r\r\n", "");
-    let ask = |steps: Vec<Step>, answers: Vec<AuthChallengeDecision>, requests: usize| {
-        let (http, script) = client(steps);
+    let ask_at = |config, urls: &[&str], steps: Vec<Step>, answers: Vec<AuthChallengeDecision>| {
+        let (http, script) = client_with(config, steps);
         let challenges = Arc::clone(&http.platform.as_ref().unwrap().challenges);
         let app = std::thread::spawn(move || {
             for decision in answers {
@@ -616,11 +739,9 @@ fn challenges_reach_the_app_and_its_answers_the_server() {
                 assert_ne!(id, 0);
             }
         });
-        let results: Vec<_> = (0..requests)
-            .map(|_| {
-                http.send(&HttpRequest::get("https://A.test/"))
-                    .map(|r| r.status)
-            })
+        let results: Vec<_> = urls
+            .iter()
+            .map(|url| http.send(&HttpRequest::get(*url)).map(|r| r.status))
             .collect();
         app.join().unwrap();
         (
@@ -628,6 +749,9 @@ fn challenges_reach_the_app_and_its_answers_the_server() {
             script.seen(),
             std::mem::take(&mut *ASKED.lock().unwrap()),
         )
+    };
+    let ask = |steps, answers, requests| {
+        ask_at(config(), &vec!["https://A.test/"; requests], steps, answers)
     };
     let decision = |decision, user: Option<&str>| AuthChallengeDecision {
         decision,
@@ -687,6 +811,94 @@ fn challenges_reach_the_app_and_its_answers_the_server() {
     let (results, _, asked) = ask(vec![wants(); 6], answers, 1);
     assert_eq!((results, asked.len()), (vec![Ok(401)], 5));
 
+    // The app learns which proxy asks. What it answers goes to that proxy only, which here depends on
+    // the path, as a PAC script may decide.
+    let first = || to("192.0.2.9:3128", &["first.test"]);
+    let second = || to("192.0.2.8:8080", &[]);
+    let refusal = || reply(407, "Proxy-Authenticate: Basic realm=corp\r\n", "");
+    let system = HttpClientConfig {
+        proxy: HttpProxyConfig::System,
+        ..config()
+    };
+    let (results, seen, asked) = ask_at(
+        system,
+        &["http://a.test/1", "http://b.test/1", "http://a.test/2"],
+        vec![
+            over(first(), refusal()),
+            over(first(), reply(200, "", "")),
+            over(first(), refusal()),
+            over(first(), reply(200, "", "")),
+            over(second(), refusal()),
+            over(second(), reply(200, "", "")),
+        ],
+        vec![credential("one"), credential("two")],
+    );
+    assert_eq!(results, [Ok(200), Ok(200), Ok(200)]);
+    let asked: Vec<_> = asked
+        .iter()
+        .map(|c| (c.kind, c.host.as_str(), c.port))
+        .collect();
+    let proxy_kind = HttpAuthChallengeKind::Proxy;
+    assert_eq!(
+        asked,
+        [
+            (proxy_kind, "first.test", 3128),
+            (proxy_kind, "192.0.2.8", 8080)
+        ]
+    );
+    let logins: Vec<_> = seen
+        .iter()
+        .filter(|s| matches!(s, Seen::Login(..)))
+        .collect();
+    let login = |user: &str| Seen::Login(Asker::Proxy, Basic, format!("{user}:pw"));
+    assert_eq!(logins, [&login("one"), &login("one"), &login("two")]);
+    // The answer goes to the proxy that asked, even if the settings would choose another one by now.
+    let routes: Vec<_> = seen
+        .iter()
+        .filter_map(|s| match s {
+            Seen::Open {
+                route: Route::Via(p),
+                ..
+            } => Some((p.host.as_str(), p.port)),
+            _ => None,
+        })
+        .collect();
+    let asked = [
+        ("first.test", 3128),
+        ("first.test", 3128),
+        ("192.0.2.8", 8080),
+    ];
+    assert_eq!(routes, asked);
+    // WinHTTP may authenticate only in requests that carry credentials.
+    let authenticates: Vec<_> = seen
+        .iter()
+        .filter_map(|s| match s {
+            Seen::Open { authenticates, .. } => Some(*authenticates),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(authenticates, [false, true, false, true, false, true]);
+
+    // The proxy that refuses a tunnel is asked for as well, before anything counts as the origin's.
+    let tunnelled = Connection {
+        secured: true,
+        ..first()
+    };
+    let config = HttpClientConfig {
+        proxy: manual_proxy(None),
+        ..config()
+    };
+    let steps = vec![
+        over(first(), refusal()),
+        over(tunnelled, reply(200, "", "")),
+    ];
+    let (results, _, asked) = ask_at(config, &["https://a.test/"], steps, vec![credential("u")]);
+    assert_eq!(results, [Ok(200)]);
+    assert_eq!(
+        (asked[0].host.as_str(), asked[0].port),
+        ("proxy.test", 3128)
+    );
+
     // Client certificates: given, or explicitly none.
     let with_identity = AuthChallengeDecision {
         client_identity: Some(HttpClientIdentity::OsKeystoreAlias("me".into())),
@@ -703,7 +915,11 @@ fn challenges_reach_the_app_and_its_answers_the_server() {
         );
         assert_eq!(results, [Ok(200)]);
         assert_eq!(asked[0].kind, ClientCert);
-        assert!(seen.contains(&Seen::Identify(presented)));
+        let identified: Vec<_> = seen
+            .iter()
+            .filter(|s| matches!(s, Seen::Identify(_)))
+            .collect();
+        assert_eq!(identified, [&Seen::Identify(presented)]);
     }
     set_rust_module_event_sink(NvDirectEventSink::EMPTY);
 }

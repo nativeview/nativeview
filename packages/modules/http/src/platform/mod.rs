@@ -15,13 +15,14 @@ mod tests;
 #[cfg(all(windows, feature = "native"))]
 mod winhttp;
 
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use nativeview_abi::NvModStatus;
 
 use crate::error::HttpError;
-use crate::framing::{IoGuard, wrap_http_io_err};
+use crate::framing::{IoGuard, WireRead, wrap_http_io_err};
 use crate::proxy::Route;
 use crate::spec::{HttpAuthChallengeKind, HttpClientIdentity, HttpProtocol};
 
@@ -84,6 +85,9 @@ pub(crate) struct Hop<'a> {
     pub loopback_only: bool,
     pub keep_alive: bool,
     pub connect_timeout_ms: u32,
+    /// Credentials follow. Otherwise the platform must not authenticate, not even as the user who is
+    /// logged on.
+    pub authenticates: bool,
 }
 
 pub(crate) trait Transport: Send + Sync {
@@ -131,22 +135,27 @@ pub(crate) struct Connection {
     pub dns_ms: u32,
     pub connect_ms: u32,
     pub tls_ms: u32,
+    /// The request went out on a connection that was already open.
     pub reused: bool,
-    pub proxied: bool,
-    /// TLS with the origin is established.
+    /// The response came through TLS with the origin.
     pub secured: bool,
-    pub remote_ip: Option<String>,
+    /// Address connected to: that of the proxy when there is one.
+    pub peer: Option<SocketAddr>,
+    /// Names that resolved to `peer` when connections to it were opened.
+    pub peer_names: Vec<String>,
 }
 
-/// A request in progress: `send`, then `write` the body, then `receive`, then [`Read`] the body with
-/// transfer coding removed. Reads return [`io::ErrorKind::WouldBlock`] while nothing has arrived.
-/// Dropping the exchange aborts it.
-pub(crate) trait Exchange: Read + Send {
+/// A request in progress: `send`, then `write` the body, then `receive`, then `read` the body with
+/// transfer coding removed. Every operation ends within the limits of its guard. Dropping the
+/// exchange aborts it.
+pub(crate) trait Exchange: Send {
     /// Sends the head. May be called again, for example after a challenge.
     fn send(&mut self, guard: IoGuard<'_>) -> Result<(), Fault>;
     fn write(&mut self, data: &[u8], guard: IoGuard<'_>) -> Result<usize, Fault>;
     /// Waits for the response and returns its status line and headers.
     fn receive(&mut self, guard: IoGuard<'_>) -> Result<(Option<HttpProtocol>, Vec<u8>), Fault>;
+    /// Reads at most `buf.len()` bytes straight into `buf` (`0` at the end).
+    fn read(&mut self, buf: &mut [u8], guard: IoGuard<'_>) -> Result<usize, HttpError>;
     /// Answers `asker` in the next `send`.
     fn authenticate(
         &mut self,
@@ -157,6 +166,37 @@ pub(crate) trait Exchange: Read + Send {
     /// Presents `identity`, or explicitly none.
     fn identify(&mut self, identity: Option<&HttpClientIdentity>) -> Result<(), HttpError>;
     fn connection(&self) -> Connection;
+}
+
+/// The body of a platform response, already free of HTTP/1.1 framing.
+pub(crate) struct PlatformBody(Box<dyn Exchange>);
+
+impl WireRead for PlatformBody {
+    fn read_within(&mut self, buf: &mut [u8], guard: IoGuard<'_>) -> Result<usize, HttpError> {
+        self.0.read(buf, guard)
+    }
+}
+
+/// Only framed bodies are read without a guard, and platform bodies are not framed.
+fn framed() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "platform bodies have no framing",
+    )
+}
+
+impl Read for PlatformBody {
+    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+        Err(framed())
+    }
+}
+
+impl BufRead for PlatformBody {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        Err(framed())
+    }
+
+    fn consume(&mut self, _amount: usize) {}
 }
 
 /// [`Write`] view of an exchange that keeps a [`Fault`] the caller has to act on.

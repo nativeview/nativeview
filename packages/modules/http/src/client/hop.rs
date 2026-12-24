@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use crate::error::HttpError;
 use crate::framing::{
-    ExchangeParams, ParsedResponseHead, RawResponse, exchange_http1_buffered, is_idempotent_method,
-    read_body, send_and_read_head,
+    ExchangeParams, IoGuard, ParsedResponseHead, RawResponse, WireRead, exchange_http1_buffered,
+    is_idempotent_method, read_body, send_and_read_head,
 };
-use crate::platform::Exchange;
+use crate::platform::PlatformBody;
 use crate::pool::{ConnectionPool, PoolKey, PooledConn, TransportStream};
 use crate::session::metrics::MetricsTracker;
 use crate::streaming::body::PreparedBody;
@@ -20,13 +20,17 @@ use super::dial::configure_socket_slice;
 pub(crate) type UploadProgress<'a> = dyn FnMut(u64, Option<u64>) + 'a;
 
 /// What a response body is read from.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "there is one per response, and boxing would cost every socket request an allocation"
+)]
 pub(crate) enum Carrier {
     Socket {
         conn: PooledConn,
         pool: Arc<ConnectionPool>,
         key: PoolKey,
     },
-    Platform(BufReader<Box<dyn Exchange>>),
+    Platform(PlatformBody),
 }
 
 impl Carrier {
@@ -43,7 +47,7 @@ impl Read for Carrier {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
             Self::Socket { conn, .. } => conn.reader.read(buf),
-            Self::Platform(exchange) => exchange.read(buf),
+            Self::Platform(body) => body.read(buf),
         }
     }
 }
@@ -52,14 +56,23 @@ impl BufRead for Carrier {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
         match self {
             Self::Socket { conn, .. } => conn.reader.fill_buf(),
-            Self::Platform(exchange) => exchange.fill_buf(),
+            Self::Platform(body) => body.fill_buf(),
         }
     }
 
     fn consume(&mut self, amount: usize) {
         match self {
             Self::Socket { conn, .. } => conn.reader.consume(amount),
-            Self::Platform(exchange) => exchange.consume(amount),
+            Self::Platform(body) => body.consume(amount),
+        }
+    }
+}
+
+impl WireRead for Carrier {
+    fn read_within(&mut self, buf: &mut [u8], guard: IoGuard<'_>) -> Result<usize, HttpError> {
+        match self {
+            Self::Socket { conn, .. } => conn.reader.read_within(buf, guard),
+            Self::Platform(body) => body.read_within(buf, guard),
         }
     }
 }

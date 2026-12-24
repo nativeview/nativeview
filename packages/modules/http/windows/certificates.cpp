@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstring>
 #include <optional>
+#include <vector>
 
 #include "text.hpp"
 
@@ -18,11 +19,9 @@ constexpr DWORD kEncoding = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
 
 void free_engine(HCERTCHAINENGINE engine) { CertFreeCertificateChainEngine(engine); }
 void free_chain(PCCERT_CHAIN_CONTEXT chain) { CertFreeCertificateChain(chain); }
-void free_ncrypt(NCRYPT_HANDLE handle) { NCryptFreeObject(handle); }
 
 using Engine = Owned<HCERTCHAINENGINE, free_engine>;
 using Chain = Owned<PCCERT_CHAIN_CONTEXT, free_chain>;
-using KeyHandle = Owned<NCRYPT_HANDLE, free_ncrypt>;
 
 /// Builds and checks the path from `leaf` to an anchor of `engine`; null when it is not trusted.
 Chain trusted_chain(HCERTCHAINENGINE engine, PCCERT_CONTEXT leaf, const std::wstring& host) {
@@ -89,34 +88,6 @@ bool has_pinned_key(PCCERT_CHAIN_CONTEXT chain, std::string_view pins) {
     }
   }
   return false;
-}
-
-std::wstring unique_key_name() {
-  static std::atomic<uint32_t> next{1};
-  FILETIME now{};
-  GetSystemTimeAsFileTime(&now);
-  return L"nativeview-http-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
-         std::to_wstring((static_cast<uint64_t>(now.dwHighDateTime) << 32) | now.dwLowDateTime) + L"-" +
-         std::to_wstring(next.fetch_add(1));
-}
-
-/// Reads where Windows keeps the private key of `certificate`.
-std::vector<uint8_t> key_location(PCCERT_CONTEXT certificate) {
-  DWORD len = 0;
-  if (!CertGetCertificateContextProperty(certificate, CERT_KEY_PROV_INFO_PROP_ID, nullptr, &len)) return {};
-  std::vector<uint8_t> out(len);
-  if (!CertGetCertificateContextProperty(certificate, CERT_KEY_PROV_INFO_PROP_ID, out.data(), &len)) return {};
-  return out;
-}
-
-void delete_key(const std::wstring& provider, const std::wstring& name) {
-  NCRYPT_PROV_HANDLE storage = 0;
-  if (NCryptOpenStorageProvider(&storage, provider.c_str(), 0) != ERROR_SUCCESS) return;
-  const KeyHandle owner(storage);
-  NCRYPT_KEY_HANDLE key = 0;
-  if (NCryptOpenKey(storage, &key, name.c_str(), 0, NCRYPT_SILENT_FLAG) != ERROR_SUCCESS) return;
-  // Deleting also frees the handle, unless it fails.
-  if (NCryptDeleteKey(key, NCRYPT_SILENT_FLAG) != ERROR_SUCCESS) NCryptFreeObject(key);
 }
 
 /// Decodes a SHA-1 thumbprint, as certificate managers show it.
@@ -191,10 +162,6 @@ Verdict verify(PCCERT_CONTEXT leaf, const std::wstring& host, HCERTSTORE authori
   return pins.empty() || has_pinned_key(chain.get(), pins) ? Verdict::trusted : Verdict::unpinned;
 }
 
-Identity::~Identity() {
-  for (const StoredKey& key : imported_) delete_key(key.provider, key.name);
-}
-
 int32_t Identity::load(const NvHttpIdentity& source) {
   switch (source.kind) {
     case NV_HTTP_IDENTITY_ABSENT:
@@ -202,7 +169,7 @@ int32_t Identity::load(const NvHttpIdentity& source) {
     case NV_HTTP_IDENTITY_STORE:
       return find(widen(source.data));
     case NV_HTTP_IDENTITY_PKCS12:
-      return import_archive(source.data, widen(source.secret));
+      return import_archive(source.data, source.secret);
     case NV_HTTP_IDENTITY_KEY:
       return import_key(source.data, source.chain, source.chain_len);
     default:
@@ -224,19 +191,35 @@ int32_t Identity::find(const std::wstring& alias) {
   return NV_MOD_INVALID_ARG;
 }
 
-int32_t Identity::import_archive(NvStrSlice archive, const std::wstring& passphrase) {
+int32_t Identity::import_archive(NvStrSlice archive, NvStrSlice secret) {
   CRYPT_DATA_BLOB blob{static_cast<DWORD>(archive.len), const_cast<BYTE*>(archive.ptr)};
-  store_ = Store(PFXImportCertStore(&blob, passphrase.c_str(), CRYPT_USER_KEYSET | PKCS12_ALWAYS_CNG_KSP));
+  std::wstring passphrase = widen(secret);
+  // Without `PKCS12_NO_PERSIST_KEY`, Windows would store the keys under names of its own, which nobody
+  // could connect to a process that crashed.
+  store_ = Store(PFXImportCertStore(&blob, passphrase.c_str(),
+                                    PKCS12_NO_PERSIST_KEY | PKCS12_ALWAYS_CNG_KSP | CRYPT_EXPORTABLE));
+  SecureZeroMemory(passphrase.data(), passphrase.size() * sizeof(wchar_t));
   if (!store_) return NV_MOD_INVALID_ARG;
   PCCERT_CONTEXT next = nullptr;
   while ((next = CertEnumCertificatesInStore(store_.get(), next)) != nullptr) {
-    const std::vector<uint8_t> location = key_location(next);
-    if (location.empty()) continue;
-    const auto* info = reinterpret_cast<const CRYPT_KEY_PROV_INFO*>(location.data());
-    imported_.push_back({info->pwszProvName, info->pwszContainerName});
-    if (!certificate_) certificate_ = Certificate(CertDuplicateCertificateContext(next));
+    HCRYPTPROV_OR_NCRYPT_KEY_HANDLE key = 0;
+    DWORD kind = 0;
+    BOOL owned = FALSE;
+    if (!CryptAcquireCertificatePrivateKey(next, CRYPT_ACQUIRE_ONLY_NCRYPT_KEY_FLAG | CRYPT_ACQUIRE_SILENT_FLAG,
+                                           nullptr, &key, &kind, &owned)) {
+      continue;
+    }
+    certificate_ = Certificate(CertDuplicateCertificateContext(next));
+    const int32_t status = store_copy(key, key_);
+    if (owned) NCryptFreeObject(key);
+    CertFreeCertificateContext(next);
+    if (status != NV_MOD_OK) return status;
+    // Forget the key in memory, which would be preferred to the stored one.
+    CertSetCertificateContextProperty(certificate_.get(), CERT_NCRYPT_KEY_HANDLE_PROP_ID, 0, nullptr);
+    CertSetCertificateContextProperty(certificate_.get(), CERT_KEY_CONTEXT_PROP_ID, 0, nullptr);
+    return key_.attach_to(certificate_.get()) ? NV_MOD_OK : NV_MOD_INVALID_ARG;
   }
-  return certificate_ ? NV_MOD_OK : NV_MOD_INVALID_ARG;
+  return NV_MOD_INVALID_ARG;
 }
 
 int32_t Identity::import_key(NvStrSlice key, const NvStrSlice* chain, size_t chain_len) {
@@ -248,30 +231,8 @@ int32_t Identity::import_key(NvStrSlice key, const NvStrSlice* chain, size_t cha
     return NV_MOD_INVALID_ARG;
   }
   certificate_ = Certificate(added);
-
-  std::wstring provider = MS_KEY_STORAGE_PROVIDER;
-  NCRYPT_PROV_HANDLE storage = 0;
-  if (NCryptOpenStorageProvider(&storage, provider.c_str(), 0) != ERROR_SUCCESS) return NV_MOD_UNSUPPORTED;
-  const KeyHandle storage_owner(storage);
-  std::wstring name = unique_key_name();
-  NCryptBuffer name_buffer{static_cast<ULONG>((name.size() + 1) * sizeof(wchar_t)), NCRYPTBUFFER_PKCS_KEY_NAME,
-                           name.data()};
-  NCryptBufferDesc parameters{NCRYPTBUFFER_VERSION, 1, &name_buffer};
-  NCRYPT_KEY_HANDLE handle = 0;
-  if (NCryptImportKey(storage, 0, NCRYPT_PKCS8_PRIVATE_KEY_BLOB, &parameters, &handle, const_cast<BYTE*>(key.ptr),
-                      static_cast<DWORD>(key.len), NCRYPT_SILENT_FLAG) != ERROR_SUCCESS) {
-    return NV_MOD_INVALID_ARG;
-  }
-  const KeyHandle key_owner(handle);
-  imported_.push_back({provider, name});
-
-  CRYPT_KEY_PROV_INFO info{};
-  info.pwszProvName = provider.data();
-  info.pwszContainerName = name.data();
-  if (!CertSetCertificateContextProperty(certificate_.get(), CERT_KEY_PROV_INFO_PROP_ID, 0, &info)) {
-    return NV_MOD_INVALID_ARG;
-  }
-  return NV_MOD_OK;
+  if (const int32_t status = key_.store(key.ptr, key.len, nullptr); status != NV_MOD_OK) return status;
+  return key_.attach_to(certificate_.get()) ? NV_MOD_OK : NV_MOD_INVALID_ARG;
 }
 
 }  // namespace nv::http::windows

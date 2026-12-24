@@ -139,7 +139,7 @@ pub const MODULE_FOREIGN_LEAF_LOC_CEILINGS: &[ModuleForeignLeafCeiling] = &[
     ("http", "apple", 3744),
     ("http", "js", 731),
     ("http", "web", 1913),
-    ("http", "windows", 1001),
+    ("http", "windows", 1229),
     ("image", "android", 2439),
     ("image", "apple", 2042),
     ("image", "compose", 357),

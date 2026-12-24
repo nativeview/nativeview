@@ -9,7 +9,9 @@ use crate::session::metrics::MetricsTracker;
 use crate::spec::{HttpHeader, HttpProtocol};
 
 use super::decode::{ContentEncoding, Decoder, parse_content_encoding};
-use super::wire::{BodyFraming, BodyRead, BodyState, COMPRESSED_BODY_SLACK_BYTES, RawCap};
+use super::wire::{
+    BodyFraming, BodyRead, BodyState, COMPRESSED_BODY_SLACK_BYTES, RawCap, WireRead,
+};
 use super::{ExchangeParams, ParsedResponseHead, RawResponse, send_and_read_head, trim_crlf};
 
 /// Maximum number of interim `1xx` responses tolerated before the final `>= 200` status.
@@ -261,7 +263,7 @@ pub(crate) fn exchange_http1_buffered(
 }
 
 /// Reads the body that belongs to `head` into memory.
-pub(crate) fn read_body<R: BufRead>(
+pub(crate) fn read_body<R: WireRead>(
     reader: &mut R,
     mut head: ParsedResponseHead,
     params: &ExchangeParams<'_>,

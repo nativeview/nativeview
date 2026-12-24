@@ -87,6 +87,10 @@ NvStrSlice nv_http_win_exchange_head(NvHttpWinExchange* exchange) {
   return head;
 }
 
+NvStrSlice nv_http_win_exchange_resolved(NvHttpWinExchange* exchange) {
+  return exchange->exchange->resolved();
+}
+
 void nv_http_win_exchange_connection(NvHttpWinExchange* exchange, NvHttpConnection* out) {
   *out = exchange->exchange->connection();
 }

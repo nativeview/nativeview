@@ -1,22 +1,24 @@
 //! [`Transport`] over the C++ WinHTTP code in `windows/`.
 
-use std::io::{self, Read};
+use std::collections::HashMap;
 use std::marker::PhantomData;
+use std::net::{IpAddr, SocketAddr};
 use std::ptr::{self, NonNull};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nativeview_abi::{NvModStatus, NvStrSlice};
 
 use crate::error::HttpError;
-use crate::framing::{IoGuard, clamp_len, wrap_http_io_err};
+use crate::framing::{IoGuard, clamp_len};
 use crate::proxy::{ProxyEndpoint, Route};
 use crate::spec::{HttpAuthChallengeKind, HttpClientIdentity, HttpProtocol};
 
 use super::abi::{
-    NV_HTTP_HOP_CHUNKED, NV_HTTP_HOP_CLOSE, NV_HTTP_HOP_LOOPBACK_ONLY, NV_HTTP_HOP_SECURE,
-    NvHttpConnection, NvHttpFault, NvHttpHop, NvHttpIdentity, NvHttpIdentityKind, NvHttpRoute,
-    NvHttpTransportConfig, NvHttpWait,
+    NV_HTTP_HOP_AUTHENTICATE, NV_HTTP_HOP_CHUNKED, NV_HTTP_HOP_CLOSE, NV_HTTP_HOP_LOOPBACK_ONLY,
+    NV_HTTP_HOP_SECURE, NvHttpConnection, NvHttpFault, NvHttpHop, NvHttpIdentity,
+    NvHttpIdentityKind, NvHttpRoute, NvHttpTransportConfig, NvHttpWait,
 };
 use super::challenges::Credential;
 use super::config::{Identity, TransportConfig};
@@ -63,6 +65,7 @@ unsafe extern "C" {
         count: *mut u32,
     ) -> u8;
     fn nv_http_win_exchange_head(exchange: *mut RawExchange) -> NvStrSlice;
+    fn nv_http_win_exchange_resolved(exchange: *mut RawExchange) -> NvStrSlice;
     fn nv_http_win_exchange_connection(exchange: *mut RawExchange, out: *mut NvHttpConnection);
     fn nv_http_win_exchange_authenticate(
         exchange: *mut RawExchange,
@@ -151,7 +154,30 @@ impl<'a> RawIdentity<'a> {
     }
 }
 
-struct Session(NonNull<RawSession>);
+struct Session {
+    raw: NonNull<RawSession>,
+    /// Names that connections were opened for, by the address they led to. A request on a connection
+    /// that is already open does not resolve anything.
+    names: Mutex<HashMap<SocketAddr, Vec<String>>>,
+}
+
+impl Session {
+    /// Remembers that `name` led to `peer`, if one was resolved, and returns all names that did.
+    fn names(&self, peer: SocketAddr, name: Option<String>) -> Vec<String> {
+        const MAX_PEERS: usize = 1024;
+        let mut names = self.names.lock().unwrap_or_else(|e| e.into_inner());
+        if names.len() >= MAX_PEERS && !names.contains_key(&peer) {
+            names.clear();
+        }
+        let known = names.entry(peer).or_default();
+        if let Some(name) = name
+            && !known.contains(&name)
+        {
+            known.push(name);
+        }
+        known.clone()
+    }
+}
 
 // SAFETY: WinHTTP session handles may be used from any thread, and the C++ object is immutable.
 unsafe impl Send for Session {}
@@ -161,7 +187,7 @@ unsafe impl Sync for Session {}
 impl Drop for Session {
     fn drop(&mut self) {
         // SAFETY: Owned, and exchanges keep what they need of it alive themselves.
-        unsafe { nv_http_win_session_close(self.0.as_ptr()) }
+        unsafe { nv_http_win_session_close(self.raw.as_ptr()) }
     }
 }
 
@@ -174,6 +200,7 @@ impl WinHttp {
         let identity = RawIdentity::new(config.identity.as_ref());
         let authorities: Vec<NvStrSlice> =
             config.authorities.iter().map(|der| bytes(der)).collect();
+        let proxy = config.proxy.as_ref().map(proxy_address).unwrap_or_default();
         let raw = NvHttpTransportConfig {
             identity: identity.as_abi(),
             authorities: authorities.as_ptr(),
@@ -181,13 +208,17 @@ impl WinHttp {
             tls_min: config.tls_min as u8,
             tls_max: config.tls_max as u8,
             automatic_proxy: u8::from(config.automatic_proxy),
+            proxy: NvStrSlice::from_str(&proxy),
         };
         let mut session = ptr::null_mut();
         // SAFETY: `raw` and everything it points to outlive the call, which copies them.
         check(unsafe { nv_http_win_session_open(&raw, &mut session) })?;
         let session = NonNull::new(session).ok_or(NvModStatus::InternalError)?;
         Ok(Self {
-            session: Arc::new(Session(session)),
+            session: Arc::new(Session {
+                raw: session,
+                names: Mutex::default(),
+            }),
         })
     }
 }
@@ -213,13 +244,14 @@ impl Transport for WinHttp {
             flags: flag(hop.secure, NV_HTTP_HOP_SECURE)
                 | flag(hop.content_length.is_none(), NV_HTTP_HOP_CHUNKED)
                 | flag(hop.loopback_only, NV_HTTP_HOP_LOOPBACK_ONLY)
-                | flag(!hop.keep_alive, NV_HTTP_HOP_CLOSE),
+                | flag(!hop.keep_alive, NV_HTTP_HOP_CLOSE)
+                | flag(hop.authenticates, NV_HTTP_HOP_AUTHENTICATE),
             route: route as u8,
         };
         let mut exchange = ptr::null_mut();
         // SAFETY: The session is open, and `raw` outlives the call, which copies it.
         let status =
-            unsafe { nv_http_win_exchange_open(self.session.0.as_ptr(), &raw, &mut exchange) };
+            unsafe { nv_http_win_exchange_open(self.session.raw.as_ptr(), &raw, &mut exchange) };
         check(status).map_err(|status| match status {
             NvModStatus::InvalidArg => {
                 HttpError::InvalidRequest("Windows does not accept this request".into())
@@ -233,26 +265,18 @@ impl Transport for WinHttp {
             .ok_or_else(|| HttpError::Io("WinHTTP could not open the request".into()))?;
         Ok(Box::new(WinHttpExchange {
             raw: exchange,
-            query: Query::Idle,
+            session: Arc::clone(&self.session),
+            available: 0,
             _one_thread: PhantomData,
         }))
     }
 }
 
-/// State of asking for response bytes.
-enum Query {
-    Idle,
-    /// Asked, not answered yet. No memory is borrowed.
-    Running,
-    /// So many bytes can be read at once.
-    Available(u32),
-    Ended,
-    Failed(HttpError),
-}
-
 struct WinHttpExchange {
     raw: NonNull<RawExchange>,
-    query: Query,
+    session: Arc<Session>,
+    /// Response bytes that can be read without asking again.
+    available: u32,
     /// Not `Sync`: operations must not overlap.
     _one_thread: PhantomData<std::cell::Cell<()>>,
 }
@@ -293,8 +317,13 @@ impl WinHttpExchange {
     fn finish(&mut self, guard: IoGuard<'_>) -> Result<u32, Fault> {
         let started = Instant::now();
         loop {
-            if let Some(result) = self.poll(SLICE) {
-                return result;
+            match self.poll(SLICE) {
+                // Being cancelled is the reason, whatever else ended the operation at that moment.
+                Some(Err(_)) if guard.cancel.load(Ordering::Acquire) => {
+                    return Err(HttpError::Cancelled.into());
+                }
+                Some(result) => return result,
+                None => {}
             }
             let idle = guard
                 .idle_timeout
@@ -348,7 +377,7 @@ impl WinHttpExchange {
 
 impl Exchange for WinHttpExchange {
     fn send(&mut self, guard: IoGuard<'_>) -> Result<(), Fault> {
-        self.query = Query::Idle;
+        self.available = 0;
         // SAFETY: Owned, and no operation is running: each one is finished or aborted.
         unsafe { nv_http_win_exchange_send(self.raw.as_ptr()) };
         self.finish(guard).map(drop)
@@ -373,6 +402,31 @@ impl Exchange for WinHttpExchange {
             .into_iter()
             .find(|known| *known as u8 == protocol);
         Ok((protocol, head))
+    }
+
+    fn read(&mut self, buf: &mut [u8], guard: IoGuard<'_>) -> Result<usize, HttpError> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if self.available == 0 {
+            // SAFETY: As in `send`.
+            unsafe { nv_http_win_exchange_query(self.raw.as_ptr()) };
+            self.available = self.finish(guard)?;
+            if self.available == 0 {
+                return Ok(0);
+            }
+        }
+        let want = clamp_len(u64::from(self.available), buf.len()) as u32;
+        // SAFETY: As in `write`.
+        unsafe { nv_http_win_exchange_read(self.raw.as_ptr(), buf.as_mut_ptr(), want) };
+        let read = self.finish(guard)?;
+        // Less than asked for: what was announced is not there after all.
+        self.available = if read < want {
+            0
+        } else {
+            self.available - read
+        };
+        Ok(read as usize)
     }
 
     fn authenticate(
@@ -405,65 +459,28 @@ impl Exchange for WinHttpExchange {
 
     fn connection(&self) -> Connection {
         let raw = self.raw_connection();
-        let address = &raw.address[..usize::from(raw.address_len)];
+        let ip = match raw.address_len {
+            4 => raw
+                .address
+                .first_chunk::<4>()
+                .map(|octets| IpAddr::from(*octets)),
+            16 => Some(IpAddr::from(raw.address)),
+            _ => None,
+        };
+        let peer = ip.map(|ip| SocketAddr::new(ip.to_canonical(), raw.port));
+        // SAFETY: Owned; the text is valid until the next operation and copied before.
+        let name = unsafe { nv_http_win_exchange_resolved(self.raw.as_ptr()).try_as_bytes() };
+        let name = name
+            .filter(|name| !name.is_empty())
+            .map(|name| String::from_utf8_lossy(name).into_owned());
         Connection {
             dns_ms: raw.dns_ms,
             connect_ms: raw.connect_ms,
             tls_ms: raw.tls_ms,
             reused: raw.reused != 0,
-            proxied: raw.proxied != 0,
             secured: raw.secured != 0,
-            remote_ip: (!address.is_empty()).then(|| String::from_utf8_lossy(address).into_owned()),
-        }
-    }
-}
-
-impl Read for WinHttpExchange {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if buf.is_empty() {
-            return Ok(0);
-        }
-        loop {
-            match &self.query {
-                Query::Ended => return Ok(0),
-                Query::Failed(err) => return Err(wrap_http_io_err(err.clone())),
-                Query::Idle => {
-                    // SAFETY: As in `send`.
-                    unsafe { nv_http_win_exchange_query(self.raw.as_ptr()) };
-                    self.query = Query::Running;
-                }
-                Query::Running => {
-                    self.query = match self.poll(SLICE) {
-                        None => return Err(io::ErrorKind::WouldBlock.into()),
-                        Some(Ok(0)) => Query::Ended,
-                        Some(Ok(available)) => Query::Available(available),
-                        Some(Err(fault)) => Query::Failed(fault.into()),
-                    };
-                }
-                &Query::Available(available) => {
-                    let want = clamp_len(u64::from(available), buf.len()) as u32;
-                    // SAFETY: As in `send`; the bytes are already here, and the loop below ends
-                    // only once `buf` is no longer borrowed.
-                    unsafe { nv_http_win_exchange_read(self.raw.as_ptr(), buf.as_mut_ptr(), want) };
-                    let result = loop {
-                        if let Some(result) = self.poll(Duration::from_secs(1)) {
-                            break result;
-                        }
-                    };
-                    match result {
-                        Ok(0) => self.query = Query::Ended,
-                        Ok(read) => {
-                            self.query = if read < available {
-                                Query::Available(available - read)
-                            } else {
-                                Query::Idle
-                            };
-                            return Ok(read as usize);
-                        }
-                        Err(fault) => self.query = Query::Failed(fault.into()),
-                    }
-                }
-            }
+            peer,
+            peer_names: peer.map_or_else(Vec::new, |peer| self.session.names(peer, name)),
         }
     }
 }

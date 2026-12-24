@@ -5,6 +5,8 @@
 
 #include <nv/http/windows/transport.h>
 
+#include "../keys.hpp"
+
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -131,9 +133,9 @@ void reads_a_response() {
   CHECK(body == "hello");
   NvHttpConnection connection{};
   nv_http_win_exchange_connection(exchange, &connection);
-  CHECK(connection.reused == 0 && connection.proxied == 0 && connection.secured == 0);
-  CHECK(std::string_view(reinterpret_cast<const char*>(connection.address), connection.address_len) ==
-        "127.0.0.1");
+  CHECK(connection.reused == 0 && connection.secured == 0);
+  CHECK(connection.port == server.port() && connection.address_len == 4);
+  CHECK(connection.address[0] == 127 && connection.address[3] == 1);
   nv_http_win_exchange_close(exchange);
 }
 
@@ -206,11 +208,65 @@ void refuses_what_it_cannot_do() {
   CHECK(session == nullptr);
 }
 
+/// `localhost` may be mapped to anything; the address is what counts.
+void loopback_only_connects_to_nothing_else() {
+  Server server("HTTP/1.1 204 No Content\r\n\r\n");
+  NvHttpWinSession* session = open_session();
+  NvHttpHop hop = request_to(server.port());
+  hop.content_length = 0;
+  hop.flags = NV_HTTP_HOP_LOOPBACK_ONLY;
+  NvHttpWinExchange* exchange = open_exchange(session, hop);
+  nv_http_win_exchange_send(exchange);
+  finish(exchange);
+  nv_http_win_exchange_close(exchange);
+
+  hop.host = text("192.0.2.1");
+  exchange = open_exchange(session, hop);
+  nv_http_win_exchange_send(exchange);
+  uint32_t count = 0;
+  CHECK(nv_http_win_exchange_wait(exchange, 4000, &count) == NV_HTTP_WAIT_FAILED);
+  NvHttpConnection connection{};
+  nv_http_win_exchange_connection(exchange, &connection);
+  CHECK(connection.fault == NV_HTTP_FAULT_NOT_LOOPBACK);
+  nv_http_win_exchange_close(exchange);
+  nv_http_win_session_close(session);
+}
+
+/// Decides which keys a sweep deletes.
+void keys_of_running_processes_are_kept() {
+  using namespace nv::http::windows;
+  FILETIME created{};
+  FILETIME unused{};
+  CHECK(GetProcessTimes(GetCurrentProcess(), &created, &unused, &unused, &unused));
+  const KeyOwner self{GetCurrentProcessId(),
+                      (static_cast<uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime};
+  CHECK(!has_ended(self));
+  // Another process got the identifier, or none has it.
+  CHECK(has_ended({self.process, self.created - 1}));
+  CHECK(has_ended({0x7FFFFFFC, self.created}));
+
+  for (const wchar_t* computer : {L"PC", L"A-B-1"}) {
+    const auto owner = key_owner(key_name(computer, self, 7), computer);
+    CHECK(owner && owner->process == self.process && owner->created == self.created);
+    CHECK(!key_owner(key_name(computer, self, 7), L"OTHER"));
+    CHECK(!key_owner(key_name(computer, self, 7), L""));
+  }
+  for (const wchar_t* name : {L"", L"nativeview-http-", L"nativeview-http-PC-1-2", L"nativeview-http-PC-1-2-",
+                              L"nativeview-http-PC-0-2-3", L"nativeview-http-PC-1-0-3", L"nativeview-http-PC-1-g-3",
+                              L"nativeview-http-PC-1ffffffff-2-3", L"nativeview-http-PC-1-11111111111111111-3",
+                              L"other-PC-1-2-3", L"{0B1C2D3E-0000-0000-0000-000000000000}"}) {
+    CHECK(!key_owner(name, L"PC"));
+  }
+  CHECK(key_owner(L"nativeview-http-PC-1-2-3", L"PC"));
+}
+
 }  // namespace
 
 int main() {
 #define RUN(test) (test(), std::puts(#test " ok"), std::fflush(stdout))
   RUN(refuses_what_it_cannot_do);
+  RUN(keys_of_running_processes_are_kept);
+  RUN(loopback_only_connects_to_nothing_else);
   RUN(reads_a_response);
   RUN(many_threads_share_a_session);
   RUN(aborts_at_any_point);

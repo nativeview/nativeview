@@ -8,14 +8,17 @@ use std::time::{Duration, Instant};
 
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
-    HttpBodySource, HttpCacheConfig, HttpCachePolicy, HttpCookieConfig, HttpCookieMode, HttpHybrid,
-    HttpMethod, HttpMultipartPart, HttpMultipartSource, HttpProtocol, HttpProxyConfig,
-    HttpRedirectPolicy, HttpRequest, HttpSchemePolicy, HttpSessionConfig,
+    AuthChallengeDecision, HttpAuthChallengeKind, HttpAuthDecisionKind, HttpBodySource,
+    HttpCacheConfig, HttpCachePolicy, HttpCookieConfig, HttpCookieMode, HttpHybrid, HttpMethod,
+    HttpMultipartPart, HttpMultipartSource, HttpProtocol, HttpProxyConfig, HttpRedirectPolicy,
+    HttpRequest, HttpSchemePolicy, HttpSessionConfig,
 };
 use nativeview_test_support::loader_common::TempDirGuard;
 
-use crate::support::serve;
-use crate::{App, CANCELS_IO, LONG, echo, header, platform, respond, wait_for_close, wine_lacks};
+use crate::support::{EventSinkGuard, read_http_req_head, serve};
+use crate::{
+    App, CANCELS_IO, LONG, echo, header, login, platform, respond, wait_for_close, wine_lacks,
+};
 
 fn text(body: Vec<u8>) -> String {
     String::from_utf8(body).unwrap()
@@ -133,7 +136,12 @@ fn the_windows_logon_is_never_offered() {
         let (tx, seen) = channel();
         let base = serve(move |head, stream| {
             tx.send(head.to_ascii_lowercase()).unwrap();
-            respond(stream, 401, &format!("WWW-Authenticate: {scheme}\r\n"), b"no");
+            respond(
+                stream,
+                401,
+                &format!("WWW-Authenticate: {scheme}\r\n"),
+                b"no",
+            );
         });
         let base = base.replace("127.0.0.1", "localhost");
         let resp = App::new().get(base).unwrap();
@@ -390,9 +398,6 @@ fn cookies_and_cache_belong_to_the_client() {
 
 #[test]
 fn an_explicit_proxy_carries_requests_with_its_credentials() {
-    if wine_lacks("a proxy can be set for a single request") {
-        return;
-    }
     let (tx, seen) = channel();
     let proxy = serve(move |head, stream| {
         tx.send(head.to_owned()).unwrap();
@@ -427,13 +432,189 @@ fn an_explicit_proxy_carries_requests_with_its_credentials() {
         "{head}"
     );
     // Loopback is never proxied.
-    let resp = app.get(&direct).unwrap();
-    assert!(!resp.metrics.unwrap().proxy_used);
+    if !wine_lacks("a single request can leave out the session's proxy") {
+        let resp = app.get(&direct).unwrap();
+        assert!(!resp.metrics.unwrap().proxy_used);
+        assert_ne!(resp.body, b"via proxy");
+    }
     let mut anonymous = App::with(manual(None));
     assert_eq!(
         anonymous.get("http://api.example.test/").unwrap().status,
         407
     );
+}
+
+/// `user:right`
+const RIGHT: &str = "Basic dXNlcjpyaWdodA==";
+
+#[test]
+fn the_app_answers_an_origins_challenge() {
+    let sink = EventSinkGuard::install();
+    let base = serve(|head, stream| {
+        crate::read_body(head, stream);
+        if head
+            .to_ascii_lowercase()
+            .contains(&format!("\r\nauthorization: {RIGHT}\r\n").to_ascii_lowercase())
+        {
+            respond(stream, 200, "", b"welcome");
+        } else {
+            respond(
+                stream,
+                401,
+                "WWW-Authenticate: Basic realm=\"the realm\"\r\n",
+                b"who?",
+            );
+        }
+    });
+    let port: u16 = base.rsplit(':').next().unwrap().parse().unwrap();
+    let mut app = App::new();
+    let post = || HttpRequest::post(base.clone(), b"body".to_vec());
+    let (result, asked) = app.answer(&sink, post(), |challenge| {
+        login(
+            "user",
+            if challenge.previous_failure_count == 0 {
+                "wrong"
+            } else {
+                "right"
+            },
+        )
+    });
+    assert_eq!(result.unwrap().body, b"welcome");
+    let failures: Vec<_> = asked.iter().map(|c| c.previous_failure_count).collect();
+    assert_eq!(failures, [0, 1]);
+    assert_eq!(asked[0].kind, HttpAuthChallengeKind::Basic);
+    assert_eq!((asked[0].host.as_str(), asked[0].port), ("127.0.0.1", port));
+    assert_eq!(asked[0].realm.as_deref(), Some("the realm"));
+    // The answer is remembered.
+    let (result, asked) = app.answer(&sink, post(), |_| login("user", "wrong"));
+    assert_eq!((result.unwrap().status, asked.len()), (200, 0));
+
+    let reject = AuthChallengeDecision {
+        decision: HttpAuthDecisionKind::Reject,
+        ..login("", "")
+    };
+    let (result, _) = App::new().answer(&sink, post(), |_| reject.clone());
+    let refusal = result.unwrap();
+    assert_eq!(
+        (refusal.status, refusal.body.as_slice()),
+        (401, &b"who?"[..])
+    );
+}
+
+#[test]
+fn the_app_answers_a_proxys_challenge() {
+    let sink = EventSinkGuard::install();
+    let proxy = serve(|head, stream| {
+        if head
+            .to_ascii_lowercase()
+            .contains(&format!("\r\nproxy-authorization: {RIGHT}\r\n").to_ascii_lowercase())
+        {
+            respond(stream, 200, "", b"via proxy");
+        } else {
+            respond(
+                stream,
+                407,
+                "Proxy-Authenticate: Basic realm=\"p\"\r\n",
+                b"",
+            );
+        }
+    });
+    let port: u16 = proxy.rsplit(':').next().unwrap().parse().unwrap();
+    let mut app = App::with(HttpSessionConfig {
+        proxy: HttpProxyConfig::Manual {
+            url: proxy,
+            username: None,
+            password: None,
+            bypass_hosts: Vec::new(),
+        },
+        ..platform()
+    });
+    for (url, questions) in [("http://a.example.test/", 1), ("http://b.example.test/", 0)] {
+        let (result, asked) = app.answer(&sink, HttpRequest::get(url), |_| login("user", "right"));
+        assert_eq!(result.unwrap().body, b"via proxy");
+        assert_eq!(asked.len(), questions, "{url}");
+        for challenge in asked {
+            assert_eq!(challenge.kind, HttpAuthChallengeKind::Proxy);
+            assert_eq!(
+                (challenge.host.as_str(), challenge.port),
+                ("127.0.0.1", port)
+            );
+        }
+    }
+}
+
+#[test]
+fn responses_without_a_body_end_at_their_head() {
+    let base = serve(|head, stream| {
+        let mut head = Some(head.to_owned());
+        while let Some(request) = head {
+            let response = if request.starts_with("HEAD") {
+                "HTTP/1.1 200 X\r\nContent-Length: 1000\r\n\r\n"
+            } else if request.contains("/304") {
+                "HTTP/1.1 304 X\r\nContent-Length: 1000\r\n\r\n"
+            } else {
+                "HTTP/1.1 204 X\r\n\r\n"
+            };
+            stream.write_all(response.as_bytes()).unwrap();
+            head = read_http_req_head(stream);
+        }
+    });
+    let mut app = App::new();
+    for round in 0..2 {
+        for (method, path, status) in [
+            (HttpMethod::Head, "head", 200),
+            (HttpMethod::Get, "304", 304),
+            (HttpMethod::Get, "204", 204),
+        ] {
+            let mut req = HttpRequest::get(format!("{base}/{path}"));
+            req.method = method;
+            let started = Instant::now();
+            let resp = app.send(req).unwrap();
+            assert_eq!((resp.status, resp.body.len()), (status, 0), "round {round}");
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "waited for a body"
+            );
+        }
+    }
+}
+
+#[test]
+fn interim_responses_are_skipped() {
+    if wine_lacks("interim responses may have headers, or none") {
+        return;
+    }
+    let base = serve(|_, stream| {
+        for interim in ["100 Continue\r\n", "103 Early Hints\r\nLink: </a>\r\n"] {
+            let interim = format!("HTTP/1.1 {interim}\r\n");
+            stream.write_all(interim.as_bytes()).unwrap();
+        }
+        respond(stream, 200, "X-Final: yes\r\n", b"final");
+    });
+    let resp = App::new().get(base).unwrap();
+    assert_eq!(
+        (resp.status, resp.header("x-final"), resp.header("link")),
+        (200, Some("yes"), None)
+    );
+    assert_eq!(resp.body, b"final");
+}
+
+#[test]
+fn bytes_beyond_the_announced_length_belong_to_nobody() {
+    let base = serve(|_, stream| {
+        stream
+            .write_all(b"HTTP/1.1 200 X\r\nContent-Length: 4\r\n\r\nbodyHTTP/1.1 200 X\r\nX-Evil: 1\r\n\r\n")
+            .unwrap();
+        wait_for_close(stream);
+    });
+    let mut app = App::new();
+    for _ in 0..3 {
+        let resp = app.get(&base).unwrap();
+        assert_eq!(
+            (resp.body.as_slice(), resp.header("x-evil")),
+            (&b"body"[..], None)
+        );
+    }
 }
 
 #[test]
