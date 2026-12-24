@@ -30,7 +30,7 @@ jobs:
             skia_feature: skia-vulkan
             targets: wasm32-unknown-unknown, wasm32-wasip2, i686-linux-android, armv7-linux-androideabi, aarch64-linux-android, x86_64-pc-windows-gnu
           - name: macos-arm64
-            os: macos-15
+            os: macos-26
             host_target: aarch64-apple-darwin
             skia_feature: skia-metal
             targets: aarch64-apple-ios-sim, wasm32-unknown-unknown, aarch64-linux-android

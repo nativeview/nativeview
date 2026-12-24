@@ -4,7 +4,8 @@
 import { readFileSync } from "node:fs";
 
 const LINUX = "ubuntu-latest";
-const MACOS = "macos-15";
+// Not macos-15: its runners were not assigned within the 15 minutes GitHub waits (22-24 December 2026).
+const MACOS = "macos-26";
 const WINDOWS = "windows-latest";
 
 const JOBS = [

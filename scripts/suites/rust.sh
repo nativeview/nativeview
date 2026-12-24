@@ -61,7 +61,7 @@ suite_rust_workspace() {
   yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
   build_host_cdylibs  # the cdylib leaves have `test = false`: only a build links them
   RN_REACT_COMMON_DIR="$yoga_dir" NV_REQUIRE_YOGA=1 \
-    attempt cargo test --locked --no-fail-fast --workspace --exclude nativeview-arch-invariants
+    attempt cargo_test_workspace --exclude nativeview-arch-invariants
   attempt cargo test --locked --no-fail-fast -p nativeview-backend-web-runtime --all-features
   attempt cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
   case "$OS_NAME" in
@@ -71,6 +71,27 @@ suite_rust_workspace() {
       attempt cargo clippy --locked -p nativeview-http --features https,native --all-targets -- -D warnings
       ;;
   esac
+}
+
+# The packages cargo could not compile, from its output on stdin, one per line.
+uncompiled_packages() {
+  local esc=$'\033'
+  sed "s/${esc}\[[0-9;]*m//g" | sed -nE 's/^error: could not compile `([^`]+)`.*/\1/p' | sort -u
+}
+
+# Tests the workspace; arguments are extra cargo options. Cargo runs no test at all while one target
+# does not compile, so then every compile error is listed and the remaining packages are tested.
+cargo_test_workspace() {
+  local log="$BUILD_ROOT/workspace-test.log" pkg
+  local -a rest=()
+  cargo test --locked --no-fail-fast --workspace "$@" 2>&1 | tee "$log"
+  [ "${PIPESTATUS[0]}" -ne 0 ] || return 0
+  [ -n "$(uncompiled_packages <"$log")" ] || return 1
+  cargo build --locked --keep-going --tests --workspace "$@" 2>&1 | tee "$log"
+  while IFS= read -r pkg; do rest+=(--exclude "$pkg"); done < <(uncompiled_packages <"$log")
+  echo "error: not compiled, so not tested: ${rest[*]}" >&2
+  cargo test --locked --no-fail-fast --workspace "$@" ${rest[@]+"${rest[@]}"}
+  return 1
 }
 
 suite_module_examples() {
