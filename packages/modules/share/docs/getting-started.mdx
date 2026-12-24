@@ -103,6 +103,7 @@ let _req_id = share.share(payload, Box::new(|result| {
         let _completed = res.outcome == ShareOutcome::Completed;
     }
 }));
+# Ok::<(), nativeview_abi::NvModStatus>(())
 ```
 
 ```swift file=../examples/swift/Sources/ShareSwiftExample/main.swift region=quickstart

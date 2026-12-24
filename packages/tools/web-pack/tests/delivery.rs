@@ -16,7 +16,7 @@ use nativeview_hash::sha256_hex;
 use nativeview_web_pack::dictionary::decode_dcb;
 use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions};
 use nativeview_web_pack::wasm_opt::WasmOptOptions;
-use nativeview_web_pack::{BundleInput, ExtraAssetInput, PackOptions, pack_web_bundle};
+use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
 
 fn synthetic_wasm(len: usize, seed: u64) -> Vec<u8> {
     let mut out = Vec::with_capacity(len);
@@ -300,7 +300,7 @@ cp "$src" "$out"
     };
 
     let mut input = BundleInput::single_wasm_bindgen(entry, wasm);
-    input.extra_assets.push(ExtraAssetInput {
+    input.extra_assets.push(nativeview_web_pack::ExtraAssetInput {
         logical_path: "styles.css".to_owned(),
         source_path: css.clone(),
     });

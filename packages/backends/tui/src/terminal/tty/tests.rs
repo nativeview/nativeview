@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+#[cfg(unix)]
 use crate::terminal::input::VtInputDecoder;
 
 #[test]

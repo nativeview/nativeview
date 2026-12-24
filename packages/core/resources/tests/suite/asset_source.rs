@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use nativeview_resources::{
-    decode_relative_asset_path, is_windows_device_name, percent_decode_path, read_bounded_file,
-    read_contained_file, strip_uri_scheme, trim_uri_ascii, validate_relative_asset_path,
+    decode_relative_asset_path, is_windows_device_name, percent_decode_path,
+    strip_uri_scheme, trim_uri_ascii, validate_relative_asset_path,
     AssetError, AssetPayload, AssetSource, AssetSourceChain,
     FileAssetSource,
 };
@@ -93,6 +93,8 @@ fn file_source_authority_regular_files_and_size_caps() {
 #[cfg(unix)]
 #[test]
 fn fifo_is_rejected_instead_of_blocking_the_reader() {
+    use nativeview_resources::read_bounded_file;
+
     let dir = scratch_dir("fifo");
     let fifo = dir.join("pipe");
     let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
@@ -104,6 +106,8 @@ fn fifo_is_rejected_instead_of_blocking_the_reader() {
 #[cfg(unix)]
 #[test]
 fn contained_reads_resolve_symlinks_and_stay_under_the_root() {
+    use nativeview_resources::read_contained_file;
+
     let dir = scratch_dir("contain");
     let root = dir.join("root");
     std::fs::create_dir_all(root.join("sub")).unwrap();

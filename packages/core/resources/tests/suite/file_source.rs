@@ -1,7 +1,7 @@
 //! `file://` path rules on both platforms (UNC never reachable on Windows) and non-blocking,
 //! no-follow regular-file opens.
 
-use nativeview_resources::{file_uri_for_path, read_bounded_file, read_contained_file, AssetError, FileAssetSource};
+use nativeview_resources::{file_uri_for_path, AssetError, FileAssetSource};
 
 fn windows(uri: &str) -> Result<String, AssetError> {
     FileAssetSource::resolve_path_for(uri, true).expect("file:// uri")
@@ -83,6 +83,8 @@ fn windows_extended_length_paths_and_stray_colons() {
 #[cfg(unix)]
 #[test]
 fn fifos_and_final_symlinks_never_block_or_escape() {
+    use nativeview_resources::{read_bounded_file, read_contained_file};
+
     let dir = std::env::temp_dir().join(format!("nv_file_source_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");

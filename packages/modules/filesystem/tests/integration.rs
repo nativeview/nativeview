@@ -432,7 +432,8 @@ fn filesystem_v2_review_regressions_uri_dirs_grants_and_overrides() {
     let weird_path = root.join("raw://missing.txt");
     assert_eq!(
         await_async(|cb| native.read_file(&weird_path.to_string_lossy(), cb)),
-        Err(NvModStatus::NotFound)
+        // No file can have this name on Windows, which is another error than a missing one.
+        Err(if cfg!(windows) { NvModStatus::IoError } else { NvModStatus::NotFound })
     );
 
     // Finding 3: delete_file rejects directories with IoError and leaves them intact.

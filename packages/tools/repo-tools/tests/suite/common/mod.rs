@@ -11,7 +11,8 @@ pub const NV_REPO: &str = env!("CARGO_BIN_EXE_nv-repo");
 
 /// Repository root (two levels above this crate's manifest).
 pub fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().expect("repo root")
+    // Not `canonicalize`: Bash cannot open the verbatim path (`\\?\D:\dir`) Windows answers with.
+    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).expect("repo root").to_path_buf()
 }
 
 /// Outcome of one process run: exit code plus captured streams.
@@ -56,7 +57,8 @@ pub fn bash() -> Command {
 /// Runs a repository shell script with `NV_REPO_TOOL` pointing at the test build.
 pub fn script(rel: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
     let mut cmd = bash();
-    cmd.arg(repo_root().join(rel)).args(args).env("NV_REPO_TOOL", NV_REPO);
+    // With slashes: Bash takes a backslash for an escape.
+    cmd.arg(repo_root().join(rel).display().to_string().replace('\\', "/")).args(args).env("NV_REPO_TOOL", NV_REPO);
     for (k, v) in env {
         cmd.env(k, v);
     }

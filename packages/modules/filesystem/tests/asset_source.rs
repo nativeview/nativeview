@@ -1,6 +1,6 @@
 //! Tests for [`StandardPathAssetSource`] (`nv-path://<category>/<rel>`).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use nativeview_filesystem::{
@@ -117,7 +117,7 @@ fn symlinks_escaping_the_category_root_are_rejected() {
     fx.write("data/inside.txt", b"inside");
     let data = fx.root.join("data").join(APP);
     std::os::unix::fs::symlink(&outside, data.join("escape.txt")).unwrap();
-    std::os::unix::fs::symlink(Path::new("inside.txt"), data.join("alias.txt")).unwrap();
+    std::os::unix::fs::symlink("inside.txt", data.join("alias.txt")).unwrap();
     std::os::unix::fs::symlink(&fx.root, data.join("up")).unwrap();
     let src = StandardPathAssetSource::new(Arc::clone(&fx.fs), APP).unwrap();
     assert_eq!(src.load("nv-path://data/escape.txt"), Some(Err(AssetError::PathTraversal)));

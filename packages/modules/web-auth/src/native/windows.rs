@@ -153,6 +153,7 @@ impl OsHost {
             )
         };
         if rc != 0 {
+            // SAFETY: `boxed` came from `Box::into_raw`, and the refused call did not take it.
             let state: Box<AuthRequestState> = unsafe { Box::from_raw(boxed) };
             {
                 let mut slot = self.pending.lock().unwrap_or_else(|e| e.into_inner());

@@ -100,6 +100,7 @@ linking.enqueue_launch_url("nvdemo://welcome")?;
 let can_open = linking.can_open_url("https://nativeview.dev/docs")?;
 linking.open_url("https://nativeview.dev/docs")?;
 let pending = linking.take_pending_url()?;
+# Ok::<(), nativeview_abi::NvModStatus>(())
 ```
 
 ```swift file=../examples/swift/Sources/LinkingSwiftExample/main.swift region=quickstart

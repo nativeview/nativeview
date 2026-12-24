@@ -101,6 +101,7 @@ haptics.impact(ImpactStyle::Medium)?;
 haptics.notification(NotificationHaptic::Success)?;
 haptics.selection()?;
 haptics.interaction(InteractionHaptic::ToggleOn)?;
+# Ok::<(), nativeview_abi::NvModStatus>(())
 ```
 
 ```swift file=../examples/swift/Sources/HapticsSwiftExample/main.swift region=quickstart
