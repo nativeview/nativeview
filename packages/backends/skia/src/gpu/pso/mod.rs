@@ -1,7 +1,8 @@
 //! Shared Skia Ganesh GPU `ContextOptions` tuning, persistent on-disk shader caching, and
 //! two-phase (Frame-1 critical + post-Frame-1 deferred) PSO/shader warmup.
 
-// The Vulkan context does not attach the cache yet (docs/BACKLOG.md); its tests run there.
+// The Vulkan context does not attach the cache yet (docs/BACKLOG.md); its tests run there, on parts.
+#[cfg_attr(not(feature = "skia-metal"), allow(dead_code))]
 #[cfg(all(any(feature = "skia-metal", all(feature = "skia-vulkan", test)), unix))]
 pub(crate) mod disk_cache;
 

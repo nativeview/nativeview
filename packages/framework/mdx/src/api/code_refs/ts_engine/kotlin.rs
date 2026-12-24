@@ -6,13 +6,12 @@ use crate::api::code_refs::ts_engine::{CallResolution, SemanticContext};
 use crate::api::code_refs::ts_engine::signatures::primary_type_in_node;
 
 pub(super) fn walk<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) {
-    eval(ctx, node, None, &[]);
+    eval(ctx, node, &[]);
 }
 
 fn eval<'a, 's>(
     ctx: &mut SemanticContext<'a, 's>,
     node: Node<'_>,
-    expected_ty: Option<usize>,
     callback_params: &[Option<usize>],
 ) -> Option<usize> {
     match node.kind() {
@@ -22,7 +21,7 @@ fn eval<'a, 's>(
             let mut last = None;
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                last = eval(ctx, child, None, &[]);
+                last = eval(ctx, child, &[]);
             }
             ctx.bindings.close();
             last
@@ -64,7 +63,7 @@ fn eval<'a, 's>(
                     }
                     "modifiers" | "binding_pattern_kind" => {}
                     _ => {
-                        let ty = eval(ctx, child, ann_ty, &[]);
+                        let ty = eval(ctx, child, &[]);
                         if init_ty.is_none() {
                             init_ty = ty;
                         }
@@ -94,10 +93,10 @@ fn eval<'a, 's>(
                         if let Some(name) = var_name.take() {
                             ctx.bindings.bind(name, iter_ty);
                         }
-                        eval(ctx, child, None, &[]);
+                        eval(ctx, child, &[]);
                     }
                     _ => {
-                        let ty = eval(ctx, child, None, &[]);
+                        let ty = eval(ctx, child, &[]);
                         if iter_ty.is_none() {
                             iter_ty = ty;
                         }
@@ -128,7 +127,7 @@ fn eval<'a, 's>(
                         walk_type(ctx, child);
                     }
                     _ => {
-                        eval(ctx, child, None, &[]);
+                        eval(ctx, child, &[]);
                     }
                 }
             }
@@ -143,7 +142,7 @@ fn eval<'a, 's>(
                     saw_name = true;
                     continue;
                 }
-                eval(ctx, child, None, &[]);
+                eval(ctx, child, &[]);
             }
             None
         }
@@ -167,9 +166,8 @@ fn eval<'a, 's>(
                 match child.kind() {
                     "lambda_parameters" => {
                         has_explicit_params = true;
-                        let mut idx = 0usize;
                         let mut pc = child.walk();
-                        for p in child.named_children(&mut pc) {
+                        for (idx, p) in child.named_children(&mut pc).enumerate() {
                             let expected = callback_params.get(idx).copied().flatten();
                             let name = if p.kind() == "variable_declaration" {
                                 p.named_child(0).map(|n| ctx.text(n))
@@ -181,7 +179,6 @@ fn eval<'a, 's>(
                             if let Some(n) = name {
                                 ctx.bindings.bind(n, expected);
                             }
-                            idx += 1;
                         }
                     }
                     _ => {
@@ -191,7 +188,7 @@ fn eval<'a, 's>(
                             ctx.bindings.bind("it", Some(*first_ty));
                             has_explicit_params = true;
                         }
-                        eval(ctx, child, None, &[]);
+                        eval(ctx, child, &[]);
                     }
                 }
             }
@@ -209,7 +206,7 @@ fn eval<'a, 's>(
         "parenthesized_expression" | "postfix_expression" => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                if let Some(ty) = eval(ctx, child, expected_ty, callback_params) {
+                if let Some(ty) = eval(ctx, child, callback_params) {
                     return Some(ty);
                 }
             }
@@ -222,7 +219,7 @@ fn eval<'a, 's>(
         _ => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                eval(ctx, child, None, &[]);
+                eval(ctx, child, &[]);
             }
             None
         }
@@ -239,7 +236,7 @@ fn eval_call<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) -> Optio
         "navigation_expression" => eval_navigation(ctx, callee, true),
         "identifier" => ctx.resolve_callee_ident(callee),
         _ => {
-            eval(ctx, callee, None, &[]);
+            eval(ctx, callee, &[]);
             CallResolution::default()
         }
     };
@@ -289,10 +286,10 @@ fn eval_call<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) -> Optio
                         }
                     }
                     "annotated_lambda" | "lambda_literal" => {
-                        eval(ctx, child, None, &res.sig.callback_params);
+                        eval(ctx, child, &res.sig.callback_params);
                     }
                     _ => {
-                        eval(ctx, child, None, &[]);
+                        eval(ctx, child, &[]);
                     }
                 }
             }
@@ -315,10 +312,10 @@ fn eval_value_argument<'a, 's>(
         let field_ty = ctor_owner
             .and_then(|o| ctx.resolve_record_field(o, children[0]))
             .or(expected_param_ty);
-        eval(ctx, children[1], field_ty, callback_params);
+        eval(ctx, children[1], callback_params);
     } else {
         for child in children {
-            eval(ctx, child, expected_param_ty, callback_params);
+            eval(ctx, child, callback_params);
         }
     }
 }
@@ -333,7 +330,7 @@ fn eval_navigation<'a, 's>(
     if children.len() < 2 {
         return CallResolution::default();
     }
-    let recv_ty = eval(ctx, children[0], None, &[]);
+    let recv_ty = eval(ctx, children[0], &[]);
     let last = children[children.len() - 1];
     let member_node = if last.kind() == "identifier" {
         last

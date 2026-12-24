@@ -15,10 +15,13 @@ use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::events::EventListener;
 use crate::view::View;
 
+/// The surface root a mirror is mounted under, and the mirror.
+type BoundMirror = (NodeId, Rc<RefCell<SubtreeMirror>>);
+
 /// Read-only shared handle to a mounted [`PluginSurfaceView`]'s `remote <-> local` [`NodeId`] map.
 #[derive(Clone, Default)]
 pub struct PluginSurfaceMirrorHandle {
-    inner: Rc<RefCell<Option<(NodeId, Rc<RefCell<SubtreeMirror>>)>>>,
+    inner: Rc<RefCell<Option<BoundMirror>>>,
 }
 
 impl PluginSurfaceMirrorHandle {
@@ -319,6 +322,7 @@ impl PluginTestHost {
 
     /// Finds the mirrored node with `test_id`, simulates a press, forwards the resulting
     /// [`PluginUiEvent`] to `plugin.dispatch_ui_event`, and applies the incremental `NV02` delta.
+    #[expect(clippy::panic, reason = "test harness: a missing node fails the test")]
     pub fn press(
         &mut self,
         test_id: &str,

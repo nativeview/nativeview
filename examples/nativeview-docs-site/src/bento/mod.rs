@@ -448,6 +448,7 @@ define_split_view!(
 
 /// Registers the page-embedded module bentos (`bento-<id>`) in [`PlaygroundRegistry`] so
 /// `<ModuleBento>` hydrates and validates identically to `<LiveDemo>`.
+#[expect(clippy::expect_used, reason = "the overview is one of the built-in bentos")]
 pub fn register_bento_playgrounds(reg: &mut PlaygroundRegistry) {
     // Only the overview mosaic is embedded in a page (`/docs/modules`); the camera bento is a
     // PNG / OpenGraph export.

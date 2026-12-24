@@ -49,6 +49,9 @@ fn cubic_length(p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], p3: [f32; 2]) -> f32 {
 }
 
 /// Splits a cubic bezier at `t` into `(left, right)` using de Casteljau's algorithm.
+/// The four control points of a cubic Bézier.
+type Cubic = ([f32; 2], [f32; 2], [f32; 2], [f32; 2]);
+
 #[inline]
 fn split_cubic(
     p0: [f32; 2],
@@ -56,7 +59,7 @@ fn split_cubic(
     p2: [f32; 2],
     p3: [f32; 2],
     t: f32,
-) -> (([f32; 2], [f32; 2], [f32; 2], [f32; 2]), ([f32; 2], [f32; 2], [f32; 2], [f32; 2])) {
+) -> (Cubic, Cubic) {
     let lerp = |a: [f32; 2], b: [f32; 2]| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     let q0 = lerp(p0, p1);
     let q1 = lerp(p1, p2);

@@ -19,13 +19,8 @@ use nativeview_view::{
     SPLIT_SYMBOL_PREFIX,
 };
 
-struct NoopWaker;
-impl Wake for NoopWaker {
-    fn wake(self: Arc<Self>) {}
-}
-
 fn noop_waker() -> Waker {
-    Waker::from(Arc::new(NoopWaker))
+    Waker::noop().clone()
 }
 
 /// Manually-resolvable `!Send` oneshot future for deterministic async UI tests.
@@ -331,8 +326,8 @@ fn load_wasm_chunk_deduplicates_concurrent_loads_caches_success_and_allows_retry
     clear_wasm_chunk_loader();
 
     let calls = Rc::new(Cell::new(0u32));
-    let pending: Rc<RefCell<Vec<ManualResolver<Result<(), String>>>>> =
-        Rc::new(RefCell::new(Vec::new()));
+    type Pending = RefCell<Vec<ManualResolver<Result<(), String>>>>;
+    let pending: Rc<Pending> = Rc::default();
 
     let calls_c = Rc::clone(&calls);
     let pending_c = Rc::clone(&pending);

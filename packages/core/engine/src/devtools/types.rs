@@ -553,6 +553,7 @@ pub enum DevToolsRequest {
 
 /// Response returned by a live host for a [`DevToolsRequest`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant, reason = "one response at a time, serialized right away")]
 pub enum DevToolsResponse {
     /// Element/component tree snapshot.
     Tree(TreeSnapshot),

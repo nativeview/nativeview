@@ -135,6 +135,7 @@ impl BlurMaterial {
 
     /// Decodes a validated `NV_BLUR_MATERIAL_*` header word (`0` -> `None`, `1..=6` -> `Some`).
     /// Returns `Err(())` for out-of-range values (`> NV_BLUR_MATERIAL_MAX`).
+    #[expect(clippy::result_unit_err, reason = "out of range is the only way to fail")]
     #[inline]
     pub const fn from_hint_word(word: u32) -> Result<Option<Self>, ()> {
         match word {

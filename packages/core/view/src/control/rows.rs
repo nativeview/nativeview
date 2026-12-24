@@ -228,8 +228,8 @@ impl KeyedCore {
 
         ops.move_live_to_old_slots();
 
-        for old_idx in 0..self.used_old.len() {
-            if !self.used_old[old_idx] {
+        for (old_idx, &used) in self.used_old.iter().enumerate() {
+            if !used {
                 ops.release_old_slot(cx, old_idx);
             }
         }

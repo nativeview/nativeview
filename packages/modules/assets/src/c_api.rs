@@ -47,6 +47,7 @@ pub unsafe extern "C" fn nv_assets_owned_bytes_release(token: *mut c_void) {
     }));
 }
 
+#[allow(clippy::large_enum_variant, reason = "one per process")]
 enum ResolvedSource {
     Hybrid(HybridAssetSource),
     Bundle(BundleAssetSource),

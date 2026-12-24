@@ -22,7 +22,7 @@ fn keep_alive_switch_preserves_state_suspends_effects_and_respects_policies() {
     let tab0_runs = Rc::new(Cell::new(0u32));
     let mounts = Rc::new(Cell::new(0u32));
     let disposes = Rc::new(Cell::new(0u32));
-    let states: Rc<RefCell<Vec<(u32, Signal<i32>)>>> = Rc::new(RefCell::new(Vec::new()));
+    let states = super::RowStates::default();
 
     let ts = Rc::clone(&tab_sig);
     let es = Rc::clone(&ext_sig);

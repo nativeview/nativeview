@@ -227,11 +227,11 @@ pub(crate) fn find_memory_type_index(
 ) -> Option<u32> {
     let count = (props.memory_type_count as usize).min(props.memory_types.len());
     let mut fallback = None;
-    for idx in 0..count {
+    for (idx, memory) in props.memory_types[..count].iter().enumerate() {
         if (type_bits & (1u32 << idx)) == 0 {
             continue;
         }
-        if props.memory_types[idx]
+        if memory
             .property_flags
             .contains(ash_vk::MemoryPropertyFlags::DEVICE_LOCAL)
         {

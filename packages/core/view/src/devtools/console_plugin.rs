@@ -76,6 +76,7 @@ impl ConsoleLogLevel {
     /// Accepts every [`Self::as_str`] name plus the aliases `all`, `dbg`, `warning(s)` and
     /// `err(ors)`.
     pub fn parse(raw: &str) -> Option<Self> {
+        #[expect(clippy::disallowed_methods, reason = "parses one typed devtools filter")]
         let raw = raw.trim().to_ascii_lowercase();
         let name = match raw.as_str() {
             "all" => "trace",

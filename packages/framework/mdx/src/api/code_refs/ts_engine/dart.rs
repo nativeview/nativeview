@@ -147,12 +147,10 @@ fn eval<'a, 's>(
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
                 if child.kind() == "formal_parameter_list" {
-                    let mut idx = 0usize;
                     let mut pc = child.walk();
-                    for p in child.named_children(&mut pc) {
+                    for (idx, p) in child.named_children(&mut pc).enumerate() {
                         let expected = callback_params.get(idx).copied().flatten();
                         bind_dart_closure_param(ctx, p, expected);
-                        idx += 1;
                     }
                 } else {
                     eval(ctx, child, None, &[]);
@@ -280,9 +278,8 @@ fn eval_dart_arguments<'a, 's>(
     ctor_owner: Option<usize>,
     res: &CallResolution,
 ) {
-    let mut arg_idx = 0usize;
     let mut cursor = args_container.walk();
-    for child in args_container.named_children(&mut cursor) {
+    for (arg_idx, child) in args_container.named_children(&mut cursor).enumerate() {
         if child.kind() == "named_argument" {
             let mut field_ty = res.sig.param_types.get(arg_idx).copied().flatten();
             let mut nc = child.walk();
@@ -301,7 +298,6 @@ fn eval_dart_arguments<'a, 's>(
             let expected = res.sig.param_types.get(arg_idx).copied().flatten();
             eval(ctx, child, expected, &res.sig.callback_params);
         }
-        arg_idx += 1;
     }
 }
 

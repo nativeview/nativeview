@@ -10,9 +10,12 @@ use nativeview_abi::{
 };
 use nv_runtime::{DirectEventHub, RuntimeBuilder, SurfaceRuntime};
 
+/// Three words and the payload of one observed event.
+type LoggedEvent = (u32, u32, u32, Vec<u8>);
+
 #[derive(Default)]
 struct EventLog {
-    entries: Mutex<Vec<(u32, u32, u32, Vec<u8>)>>,
+    entries: Mutex<Vec<LoggedEvent>>,
 }
 
 unsafe extern "C" fn log_event(

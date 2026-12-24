@@ -546,17 +546,14 @@ pub fn SheetDock(
                     return;
                 }
                 let key = cx.event().key();
-                let open_key = match (
-                    dock.edge_untracked().resolve(dock.direction_untracked()),
-                    key,
-                ) {
+                let open_key = matches!(
+                    (dock.edge_untracked().resolve(dock.direction_untracked()), key),
                     (nativeview_tables::tables::Side::Bottom, "ArrowUp")
                     | (nativeview_tables::tables::Side::Top, "ArrowDown")
                     | (nativeview_tables::tables::Side::Left, "ArrowRight")
                     | (nativeview_tables::tables::Side::Right, "ArrowLeft")
-                    | (_, "Enter" | " ") => true,
-                    _ => false,
-                };
+                    | (_, "Enter" | " ")
+                );
                 if open_key {
                     cx.stop_propagation();
                     let _ = cb.try_call(());

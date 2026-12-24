@@ -121,10 +121,12 @@ recipe! {
     }
 }
 
+#[expect(clippy::extra_unused_type_parameters, reason = "a static inside a generic function is one of the cases")]
 fn generic_static_tw<T>() -> StyleSpec {
     tw!("flex gap-[8px] p-[16px] bg-white rounded-[8px] hover:bg-slate-100")
 }
 
+#[expect(clippy::extra_unused_type_parameters, reason = "a static inside a generic function is one of the cases")]
 fn generic_const_tw<T>() -> StyleSpec {
     tw!("flex items-center bg-card text-card-foreground border border-border")
 }

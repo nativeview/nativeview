@@ -3,7 +3,7 @@
 //! direct-paint plugin caches ([`DirectPluginCache`]), the plugin picture cache
 //! ([`super::plugin_pictures`]), and `MaskFilter` blur cache.
 
-use std::sync::Arc;
+use std::rc::Rc;
 
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::{DirectContext, DirectContextId};
@@ -114,7 +114,7 @@ pub struct RendererCacheStats {
 pub(crate) struct SkiaRendererCaches {
     pub(crate) base_typefaces: SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
     pub(super) text_blobs: SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
-    pub(crate) paragraph_blobs: SlabLru<u64, Arc<CachedParagraphBlobs>, IdentityU64BuildHasher>,
+    pub(crate) paragraph_blobs: SlabLru<u64, Rc<CachedParagraphBlobs>, IdentityU64BuildHasher>,
     pub(crate) direct_caches: Vec<DirectCacheEntry>,
     pub(crate) external_textures: ExternalTextureCache,
     pub(crate) plugins: PluginPictureCache,

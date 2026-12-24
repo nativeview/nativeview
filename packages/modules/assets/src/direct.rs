@@ -87,6 +87,7 @@ fn infer_mime_hint(uri: &str) -> &'static str {
     }
 }
 
+#[allow(clippy::large_enum_variant, reason = "one per registered source")]
 enum SourceEntry {
     #[cfg(not(target_arch = "wasm32"))]
     Hybrid {

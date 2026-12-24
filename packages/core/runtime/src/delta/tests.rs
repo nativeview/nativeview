@@ -167,13 +167,12 @@ fn assert_delta_parity(
 
     // Cross-check `rects[idx]` directly against `scene.layout_of`.
     if laid_out {
-        for idx in 1..store.capacity() {
+        for (idx, rect) in inc.rects.iter().enumerate().take(store.capacity()).skip(1) {
             let id = store.id_at(idx).filter(|&nid| !store.is_inline(nid));
             let want = id.and_then(|n| scene.layout_of(n).map(layout_rect_to_abi)).unwrap_or_default();
             assert!(
-                same_bits(&inc.rects[idx], &want),
-                "{label}: rects[{idx}] differs from layout_of ({:?} vs {want:?})",
-                inc.rects[idx]
+                same_bits(rect, &want),
+                "{label}: rects[{idx}] differs from layout_of ({rect:?} vs {want:?})"
             );
         }
     }

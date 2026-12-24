@@ -45,6 +45,7 @@ fn list_of(on: u8) -> FilterList {
         .collect()
 }
 
+#[expect(clippy::disallowed_methods, reason = "once per mounted button")]
 fn chip_buttons(on: LocalSignal<u8>, pseudo: impl Fn() -> bool + Copy + 'static) -> Vec<AnyView> {
     let none = AnyView::new(view! {
         Button(

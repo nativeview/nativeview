@@ -79,7 +79,7 @@ fn window_hash(window: &[NormToken]) -> u64 {
     let mut bytes = [0u8; NEAR_DUP_SHINGLE_K * 9];
     let mut slots = [NO_SLOT; NEAR_DUP_SHINGLE_K];
     let mut bound = 0;
-    for (tok, out) in window.iter().zip(bytes.chunks_exact_mut(9)) {
+    for (tok, out) in window.iter().zip(bytes.as_chunks_mut::<9>().0) {
         out[..8].copy_from_slice(&tok.text.to_le_bytes());
         if tok.slot != NO_SLOT {
             let local = slots[..bound].iter().position(|&s| s == tok.slot).unwrap_or_else(|| {

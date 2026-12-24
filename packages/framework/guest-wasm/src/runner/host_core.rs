@@ -27,6 +27,9 @@ use super::queues::{GuestAsyncQueues, PendingAsyncCall, MAX_PENDING_ASYNC_CALLS}
 /// Maximum queued deferred `METHOD_WINDOW_SET_INSPECTOR` calls from a dedicated guest worker.
 const MAX_DEFERRED_INSPECTOR_CALLS: usize = 64;
 
+/// Inspector requests (request id, payload) a worker thread leaves for the UI thread.
+pub(crate) type DeferredInspectorCalls = Arc<Mutex<VecDeque<(u64, Vec<u8>)>>>;
+
 /// Engine-agnostic mutable host state shared by all WASM execution backends.
 pub(crate) struct GuestHostCore {
     pub(crate) proxy: Arc<OriginPolicyProxy>,
@@ -39,7 +42,7 @@ pub(crate) struct GuestHostCore {
     /// When running on a dedicated worker thread, `METHOD_WINDOW_SET_INSPECTOR` requests are
     /// queued here for safe execution on the UI/owner thread instead of invoking raw
     /// `host_callbacks` from the worker thread.
-    pub(crate) deferred_inspector_calls: Option<Arc<Mutex<VecDeque<(u64, Vec<u8>)>>>>,
+    pub(crate) deferred_inspector_calls: Option<DeferredInspectorCalls>,
     pub(crate) abi_validated: bool,
 }
 

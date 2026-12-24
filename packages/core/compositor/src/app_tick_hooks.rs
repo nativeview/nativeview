@@ -311,11 +311,12 @@ impl CompositorFrameHook for AppTickHooksCompositorHook {
             self.elapsed = self.elapsed.saturating_add(step);
         }
         let now_ms = self.now_ms();
-        let mut tx = self.dummy_store.tx();
-        self.shared.with_registry(|reg| {
-            let _ = reg.tick_active(&mut tx, dt_s, now_ms);
-        });
-        drop(tx);
+        {
+            let mut tx = self.dummy_store.tx();
+            self.shared.with_registry(|reg| {
+                let _ = reg.tick_active(&mut tx, dt_s, now_ms);
+            });
+        }
         self.refresh_overrides_diffing(composite_dirty, paint_dirty)
     }
 

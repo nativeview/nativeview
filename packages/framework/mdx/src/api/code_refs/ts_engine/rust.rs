@@ -8,16 +8,15 @@ use crate::api::code_refs::ts_engine::signatures::primary_type_in_node;
 use crate::api::ApiItemKind;
 
 pub(super) fn walk<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) {
-    eval(ctx, node, None, &[]);
+    eval(ctx, node, &[]);
 }
 
 /// Evaluates a Rust CST node in `ctx`, returning its inferred indexed API type (if any).
-/// `expected_ty` propagates expected types into arguments; `callback_params` propagates callback
+/// `callback_params` propagates callback
 /// closure parameter types into direct closure arguments (including through `Box::new`/`Arc::new`/`Some`).
 fn eval<'a, 's>(
     ctx: &mut SemanticContext<'a, 's>,
     node: Node<'_>,
-    expected_ty: Option<usize>,
     callback_params: &[Option<usize>],
 ) -> Option<usize> {
     match node.kind() {
@@ -27,7 +26,7 @@ fn eval<'a, 's>(
             let mut last_ty = None;
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                last_ty = eval(ctx, child, None, &[]);
+                last_ty = eval(ctx, child, &[]);
             }
             ctx.bindings.close();
             last_ty
@@ -47,19 +46,19 @@ fn eval<'a, 's>(
                 walk_type(ctx, t);
                 primary_type_in_node(ctx.index, ctx.scope, ctx.src, t)
             });
-            let init_ty = node.child_by_field_name("value").and_then(|v| eval(ctx, v, ann_ty, &[]));
+            let init_ty = node.child_by_field_name("value").and_then(|v| eval(ctx, v, &[]));
             if let Some(pat) = node.child_by_field_name("pattern") {
                 bind_pattern(ctx, pat, ann_ty.or(init_ty), false);
             }
             if let Some(alt) = node.child_by_field_name("alternative") {
-                eval(ctx, alt, None, &[]);
+                eval(ctx, alt, &[]);
             }
             None
         }
 
         // `if let` / `while let`
         "let_condition" => {
-            let init_ty = node.child_by_field_name("value").and_then(|v| eval(ctx, v, None, &[]));
+            let init_ty = node.child_by_field_name("value").and_then(|v| eval(ctx, v, &[]));
             if let Some(pat) = node.child_by_field_name("pattern") {
                 bind_pattern(ctx, pat, init_ty, true);
             }
@@ -68,12 +67,12 @@ fn eval<'a, 's>(
 
         // `for pat in iter { body }`
         "for_expression" => {
-            let iter_ty = node.child_by_field_name("value").and_then(|v| eval(ctx, v, None, &[]));
+            let iter_ty = node.child_by_field_name("value").and_then(|v| eval(ctx, v, &[]));
             if let Some(pat) = node.child_by_field_name("pattern") {
                 bind_pattern(ctx, pat, iter_ty, true);
             }
             if let Some(body) = node.child_by_field_name("body") {
-                eval(ctx, body, None, &[]);
+                eval(ctx, body, &[]);
             }
             None
         }
@@ -82,7 +81,7 @@ fn eval<'a, 's>(
         "match_expression" => {
             let scrutinee_ty = node
                 .child_by_field_name("value")
-                .and_then(|v| eval(ctx, v, None, &[]));
+                .and_then(|v| eval(ctx, v, &[]));
             if let Some(body) = node.child_by_field_name("body") {
                 let mut cursor = body.walk();
                 for arm in body.named_children(&mut cursor) {
@@ -105,11 +104,11 @@ fn eval<'a, 's>(
                     let mut pc = child.walk();
                     for p in child.named_children(&mut pc) {
                         if p.kind() != "self_parameter" {
-                            eval(ctx, p, None, &[]);
+                            eval(ctx, p, &[]);
                         }
                     }
                 } else {
-                    eval(ctx, child, None, &[]);
+                    eval(ctx, child, &[]);
                 }
             }
             ctx.bindings.end_statement();
@@ -123,7 +122,7 @@ fn eval<'a, 's>(
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
                 if Some(child) != def_name {
-                    eval(ctx, child, None, &[]);
+                    eval(ctx, child, &[]);
                 }
             }
             None
@@ -149,9 +148,8 @@ fn eval<'a, 's>(
                 ctx.bindings.open();
             }
             if let Some(params) = node.child_by_field_name("parameters") {
-                let mut idx = 0usize;
                 let mut cursor = params.walk();
-                for p in params.named_children(&mut cursor) {
+                for (idx, p) in params.named_children(&mut cursor).enumerate() {
                     let expected = callback_params.get(idx).copied().flatten();
                     match p.kind() {
                         "parameter" => {
@@ -167,14 +165,13 @@ fn eval<'a, 's>(
                             bind_pattern(ctx, p, expected, is_block);
                         }
                     }
-                    idx += 1;
                 }
             }
             if let Some(ret) = node.child_by_field_name("return_type") {
                 walk_type(ctx, ret);
             }
             if let Some(b) = body {
-                eval(ctx, b, None, &[]);
+                eval(ctx, b, &[]);
             }
             if !is_block {
                 ctx.bindings.close();
@@ -203,7 +200,7 @@ fn eval<'a, 's>(
         }
 
         "field_expression" => {
-            let recv_ty = node.child_by_field_name("value").and_then(|v| eval(ctx, v, None, &[]));
+            let recv_ty = node.child_by_field_name("value").and_then(|v| eval(ctx, v, &[]));
             node.child_by_field_name("field")
                 .filter(|f| f.kind() == "field_identifier")
                 .and_then(|f| ctx.resolve_member_access(recv_ty, f, false).ty)
@@ -218,7 +215,7 @@ fn eval<'a, 's>(
                         "field_initializer" => {
                             let fty = child.child_by_field_name("field").and_then(|f| owner.and_then(|o| ctx.resolve_record_field(o, f)));
                             if let Some(val) = child.child_by_field_name("value") {
-                                eval(ctx, val, fty, &[]);
+                                eval(ctx, val, &[]);
                             }
                         }
                         "shorthand_field_initializer" => {
@@ -227,7 +224,7 @@ fn eval<'a, 's>(
                             }
                         }
                         _ => {
-                            eval(ctx, child, None, &[]);
+                            eval(ctx, child, &[]);
                         }
                     }
                 }
@@ -244,7 +241,7 @@ fn eval<'a, 's>(
             if let Some(ta) = node.child_by_field_name("type_arguments") {
                 walk_type(ctx, ta);
             }
-            node.child_by_field_name("function").and_then(|f| eval(ctx, f, expected_ty, callback_params))
+            node.child_by_field_name("function").and_then(|f| eval(ctx, f, callback_params))
         }
         "generic_type" => {
             let ty = node.child_by_field_name("type").and_then(|t| eval_path_or_type(ctx, t));
@@ -260,7 +257,7 @@ fn eval<'a, 's>(
         | "unary_expression" => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                if let Some(ty) = eval(ctx, child, expected_ty, callback_params) {
+                if let Some(ty) = eval(ctx, child, callback_params) {
                     return Some(ty);
                 }
             }
@@ -269,9 +266,9 @@ fn eval<'a, 's>(
         "index_expression" => {
             let mut cursor = node.walk();
             let mut children = node.named_children(&mut cursor);
-            let recv_ty = children.next().and_then(|v| eval(ctx, v, None, &[]));
+            let recv_ty = children.next().and_then(|v| eval(ctx, v, &[]));
             for rest in children {
-                eval(ctx, rest, None, &[]);
+                eval(ctx, rest, &[]);
             }
             recv_ty
         }
@@ -279,7 +276,7 @@ fn eval<'a, 's>(
         // Type-ascription / cast: `x as Type`
         "type_cast_expression" => {
             if let Some(v) = node.child_by_field_name("value") {
-                eval(ctx, v, None, &[]);
+                eval(ctx, v, &[]);
             }
             node.child_by_field_name("type").and_then(|t| {
                 walk_type(ctx, t);
@@ -291,7 +288,7 @@ fn eval<'a, 's>(
         _ => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                eval(ctx, child, None, &[]);
+                eval(ctx, child, &[]);
             }
             None
         }
@@ -314,7 +311,7 @@ fn eval_call<'a, 's>(
         if let Some(args_node) = args {
             let mut cursor = args_node.walk();
             for arg in args_node.named_children(&mut cursor) {
-                eval(ctx, arg, None, outer_callback_params);
+                eval(ctx, arg, outer_callback_params);
             }
         }
         return None;
@@ -324,7 +321,7 @@ fn eval_call<'a, 's>(
         "field_expression" => {
             let recv_ty = func
                 .child_by_field_name("value")
-                .and_then(|v| eval(ctx, v, None, &[]));
+                .and_then(|v| eval(ctx, v, &[]));
             match func.child_by_field_name("field") {
                 Some(f) if f.kind() == "field_identifier" => {
                     ctx.resolve_member_access(recv_ty, f, true)
@@ -340,7 +337,7 @@ fn eval_call<'a, 's>(
                 Some(inner) if inner.kind() == "field_expression" => {
                     let recv_ty = inner
                         .child_by_field_name("value")
-                        .and_then(|v| eval(ctx, v, None, &[]));
+                        .and_then(|v| eval(ctx, v, &[]));
                     match inner.child_by_field_name("field") {
                         Some(f) => ctx.resolve_member_access(recv_ty, f, true),
                         None => Default::default(),
@@ -358,18 +355,16 @@ fn eval_call<'a, 's>(
             ctx.resolve_qualified_path(&segs, true, false)
         }
         _ => {
-            eval(ctx, func, None, &[]);
+            eval(ctx, func, &[]);
             Default::default()
         }
     };
 
     if let Some(args_node) = args {
-        let mut idx = 0usize;
         let mut cursor = args_node.walk();
-        for arg in args_node.named_children(&mut cursor) {
+        for (idx, arg) in args_node.named_children(&mut cursor).enumerate() {
             let expected = res.sig.param_types.get(idx).copied().flatten();
-            eval(ctx, arg, expected, &res.sig.callback_params);
-            idx += 1;
+            eval(ctx, arg, &res.sig.callback_params);
         }
     }
     res.ty
@@ -389,7 +384,7 @@ fn eval_match_arm<'a, 's>(
         bind_pattern(ctx, pat, scrutinee_ty, is_block);
     }
     if let Some(b) = body {
-        eval(ctx, b, None, &[]);
+        eval(ctx, b, &[]);
     }
     if !is_block {
         ctx.bindings.close();
@@ -502,7 +497,7 @@ fn bind_pattern<'a, 's>(
                 if child.kind() == "match_pattern" || child.kind() == "identifier" {
                     bind_pattern(ctx, child, ty, as_param);
                 } else {
-                    eval(ctx, child, None, &[]);
+                    eval(ctx, child, &[]);
                 }
             }
         }

@@ -18,7 +18,7 @@ use nativeview_store::{ChangeSet, NodeStore, NvTable, TableSlot, Transaction, SE
 use nv_runtime::{AppFrame, FrameTickHook, RuntimeApp, SlotWaker, SurfaceRuntime, TickDemand};
 
 pub(super) const VP: Viewport = Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 };
-pub(super) type PendingTx = Arc<Mutex<Option<Box<dyn FnOnce(&mut Transaction<'_>) + Send>>>>;
+pub(super) type PendingTx = Arc<Mutex<Option<TickEdit>>>;
 
 pub(super) fn palette(
     bg: ColorRgba,
@@ -154,6 +154,9 @@ impl RuntimeApp for ScriptedApp {
     }
 }
 
+/// Edits the store in the next tick.
+pub(super) type TickEdit = Box<dyn FnOnce(&mut Transaction<'_>) + Send>;
+
 #[derive(Default)]
 pub(super) struct HookState {
     pub(super) containers: Vec<NvScrollContainer>,
@@ -162,7 +165,7 @@ pub(super) struct HookState {
     pub(super) settled_visual: Vec<NodeId>,
     pub(super) settled_transform: Vec<NodeId>,
     pub(super) settled_typography: Vec<NodeId>,
-    pub(super) pending_tick_tx: Option<Box<dyn FnOnce(&mut Transaction<'_>) + Send>>,
+    pub(super) pending_tick_tx: Option<TickEdit>,
     pub(super) dirty: bool,
     pub(super) waker: Option<SlotWaker>,
 }

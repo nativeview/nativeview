@@ -90,9 +90,9 @@ impl TypedStyle {
             _ => BoxShape::Rect { corners: [CornerSpec::new(base_r, CornerKind::Round); 4] },
         };
         if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } = shape {
-            for i in 0..4 {
+            for (i, corner) in corners.iter_mut().enumerate() {
                 if (corner_mask & (1u8 << i)) != 0 {
-                    corners[i].radius = DimCoord::px(r);
+                    corner.radius = DimCoord::px(r);
                 }
             }
         }

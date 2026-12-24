@@ -439,11 +439,10 @@ fn parse_bezier_obj(s: &mut JsonScanner<'_>) -> Result<BezierPath, LottieParseEr
         }
     }
 
-    let n = verts.len();
-    let mut vertices = Vec::with_capacity(n);
-    for idx in 0..n {
+    let mut vertices = Vec::with_capacity(verts.len());
+    for (idx, &pos) in verts.iter().enumerate() {
         vertices.push(BezierVertex {
-            pos: verts[idx],
+            pos,
             in_tan: ins.get(idx).copied().unwrap_or([0.0, 0.0]),
             out_tan: outs.get(idx).copied().unwrap_or([0.0, 0.0]),
         });

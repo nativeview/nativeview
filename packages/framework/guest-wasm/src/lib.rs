@@ -20,6 +20,15 @@ pub mod manifest;
 pub mod policy;
 /// `wasmi` 2.0.x [`runner::WasmGuestApp`] implementing `RuntimeApp` with fuel/memory limits,
 /// non-re-entrant `nv_host` imports, host motion hooks, and unconditional trap teardown.
+// Without an engine no guest can start: the calls into it are typed, but unreachable.
+#[cfg_attr(
+    not(any(
+        feature = "engine-wasmi",
+        feature = "engine-wasmtime",
+        all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos"))
+    )),
+    allow(unused_variables, unreachable_code, dead_code)
+)]
 pub mod runner;
 /// `NV02` `nv.res.image_src` and font URI sanitizer.
 pub mod sanitize;

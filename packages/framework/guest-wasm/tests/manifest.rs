@@ -110,7 +110,7 @@ fn fresh_manifest_is_reused_on_disk_and_reload_revalidates() {
     );
     let server = TestHttpServer::start(3, move |path, req| match path {
         "/.well-known/nativeview.json" if req.contains("If-None-Match: \"v1\"") => {
-            assert!(req.to_ascii_lowercase().contains("cache-control: no-cache"));
+            assert!(req.lines().any(|l| l.eq_ignore_ascii_case("cache-control: no-cache")));
             (304, vec![("ETag".into(), "\"v1\"".into())], Vec::new())
         }
         "/.well-known/nativeview.json" => (

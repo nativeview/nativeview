@@ -389,6 +389,7 @@ fn count_code_per_sentence(
 
 fn is_abbrev_before(text: &str, dot_idx: usize) -> bool {
     let prefix = &text[..dot_idx];
+    #[expect(clippy::disallowed_methods, reason = "docs check, not a runtime path")]
     let lower = prefix.to_ascii_lowercase();
     ["e.g", "i.e", "etc", "vs", "fig", "no"]
         .iter()
@@ -408,6 +409,7 @@ pub(super) fn check_forbidden_terms(
     severity: DiagnosticSeverity,
     out: &mut Vec<Diagnostic>,
 ) {
+    #[expect(clippy::disallowed_methods, reason = "docs check, not a runtime path")]
     let lower = text.to_ascii_lowercase();
 
     for term in FORBIDDEN_INTERNAL_TERMS {
@@ -536,6 +538,7 @@ pub(super) fn check_selling_point_count(
     severity: DiagnosticSeverity,
     out: &mut Vec<Diagnostic>,
 ) {
+    #[expect(clippy::disallowed_methods, reason = "docs check, not a runtime path")]
     let tokens: Vec<String> = text
         .split(|c: char| c.is_whitespace() || c == '-')
         .map(|t| {

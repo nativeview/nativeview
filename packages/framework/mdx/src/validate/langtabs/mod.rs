@@ -446,6 +446,7 @@ fn walk_page_lang_blocks(
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "docs check, not a runtime path")]
 fn unwrapped_rust_fence_token(cb: &CodeBlock) -> Option<String> {
     let raw_lang = cb.lang.as_deref()?;
     let token = raw_lang

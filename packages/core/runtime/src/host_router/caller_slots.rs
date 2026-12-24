@@ -150,6 +150,7 @@ impl CallerSlotsInner {
     }
 }
 
+#[allow(clippy::large_enum_variant, reason = "returned once per call, never stored; boxing would allocate")]
 pub(super) enum CommitOutcome {
     Armed,
     Deferred(CallerEntry, NvHostStatus, OwnedBufGuard, DrainingSlotGuard<()>),

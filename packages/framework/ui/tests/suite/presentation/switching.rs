@@ -140,8 +140,8 @@ fn reevaluating_an_unchanged_mode_keeps_nodes_and_allocates_nothing() {
 
 #[test]
 fn reactive_presentation_prop_switches_one_control_and_keeps_its_value() {
-    let slot: Rc<Cell<Option<(LocalSignal<PresentationPolicy>, LocalSignal<Option<String>>)>>> =
-        Rc::default();
+    type Handles = (LocalSignal<PresentationPolicy>, LocalSignal<Option<String>>);
+    let slot: Rc<Cell<Option<Handles>>> = Rc::default();
     let out = Rc::clone(&slot);
     let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
         let policy = LocalSignal::new(PresentationPolicy::CUSTOM);

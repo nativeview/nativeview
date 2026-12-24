@@ -210,6 +210,7 @@ pub enum PresenceFill {
 
 /// What a commit asks the DOM for.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant, reason = "one per commit, never stored")]
 pub enum PresenceAction {
     /// Replace the element's presence animation with `segment`; settle `settle` once it finishes.
     Animate {

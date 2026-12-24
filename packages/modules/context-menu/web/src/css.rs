@@ -98,7 +98,8 @@ pub fn build_popover_css() -> String {
         css.push_str(&value);
         css.push(';');
     };
-    let colors: [(&str, fn(bool) -> Rgba); 8] = [
+    type ColorOf = fn(bool) -> Rgba;
+    let colors: [(&str, ColorOf); 8] = [
         ("bg", menu_bg_color),
         ("backdrop", menu_backdrop_color),
         ("border", menu_border_color),

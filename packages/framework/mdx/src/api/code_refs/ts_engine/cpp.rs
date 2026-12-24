@@ -6,13 +6,12 @@ use crate::api::code_refs::ts_engine::{CallResolution, SemanticContext};
 use crate::api::code_refs::ts_engine::signatures::primary_type_in_node;
 
 pub(super) fn walk<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) {
-    eval(ctx, node, None, &[]);
+    eval(ctx, node, &[]);
 }
 
 fn eval<'a, 's>(
     ctx: &mut SemanticContext<'a, 's>,
     node: Node<'_>,
-    expected_ty: Option<usize>,
     callback_params: &[Option<usize>],
 ) -> Option<usize> {
     match node.kind() {
@@ -24,7 +23,7 @@ fn eval<'a, 's>(
             ctx.bindings.open();
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                eval(ctx, child, None, &[]);
+                eval(ctx, child, &[]);
             }
             ctx.bindings.close();
             None
@@ -46,7 +45,7 @@ fn eval<'a, 's>(
                     "init_declarator" => {
                         let init_ty = child
                             .child_by_field_name("value")
-                            .and_then(|v| eval(ctx, v, ann_ty, &[]));
+                            .and_then(|v| eval(ctx, v, &[]));
                         if let Some(decl) = child.child_by_field_name("declarator")
                             && let Some(name) = extract_cpp_declarator_name(ctx, decl)
                         {
@@ -59,7 +58,7 @@ fn eval<'a, 's>(
                         }
                     }
                     _ => {
-                        eval(ctx, child, ann_ty, &[]);
+                        eval(ctx, child, &[]);
                     }
                 }
             }
@@ -74,14 +73,14 @@ fn eval<'a, 's>(
                 .and_then(|t| eval_cpp_type(ctx, t));
             let range_ty = node
                 .child_by_field_name("right")
-                .and_then(|r| eval(ctx, r, None, &[]));
+                .and_then(|r| eval(ctx, r, &[]));
             if let Some(decl) = node.child_by_field_name("declarator")
                 && let Some(name) = extract_cpp_declarator_name(ctx, decl)
             {
                 ctx.bindings.bind(name, ann_ty.or(range_ty));
             }
             if let Some(body) = node.child_by_field_name("body") {
-                eval(ctx, body, None, &[]);
+                eval(ctx, body, &[]);
             }
             ctx.bindings.close();
             None
@@ -104,11 +103,11 @@ fn eval<'a, 's>(
                 match child.kind() {
                     "function_declarator" => walk_fn_declarator(ctx, child),
                     "compound_statement" => {
-                        eval(ctx, child, None, &[]);
+                        eval(ctx, child, &[]);
                     }
                     "field_identifier" => {}
                     _ => {
-                        eval(ctx, child, None, &[]);
+                        eval(ctx, child, &[]);
                     }
                 }
             }
@@ -129,7 +128,7 @@ fn eval<'a, 's>(
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
                 if Some(child) != def_name {
-                    eval(ctx, child, None, &[]);
+                    eval(ctx, child, &[]);
                 }
             }
             None
@@ -172,7 +171,7 @@ fn eval<'a, 's>(
                 }
             }
             if let Some(body) = node.child_by_field_name("body") {
-                eval(ctx, body, None, &[]);
+                eval(ctx, body, &[]);
             }
             ctx.bindings.close();
             None
@@ -185,7 +184,7 @@ fn eval<'a, 's>(
         "field_expression" => {
             let recv_ty = node
                 .child_by_field_name("argument")
-                .and_then(|v| eval(ctx, v, None, &[]));
+                .and_then(|v| eval(ctx, v, &[]));
             if let Some(field) = node.child_by_field_name("field") {
                 return ctx.resolve_member_access(recv_ty, field, false).ty;
             }
@@ -221,7 +220,7 @@ fn eval<'a, 's>(
         "parenthesized_expression" | "pointer_expression" | "unary_expression" => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                if let Some(ty) = eval(ctx, child, expected_ty, callback_params) {
+                if let Some(ty) = eval(ctx, child, callback_params) {
                     return Some(ty);
                 }
             }
@@ -230,9 +229,9 @@ fn eval<'a, 's>(
         "subscript_expression" => {
             let recv = node
                 .child_by_field_name("argument")
-                .and_then(|a| eval(ctx, a, None, &[]));
+                .and_then(|a| eval(ctx, a, &[]));
             if let Some(idx) = node.child_by_field_name("indices") {
-                eval(ctx, idx, None, &[]);
+                eval(ctx, idx, &[]);
             }
             recv
         }
@@ -243,7 +242,7 @@ fn eval<'a, 's>(
         _ => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                eval(ctx, child, None, &[]);
+                eval(ctx, child, &[]);
             }
             None
         }
@@ -258,7 +257,7 @@ fn eval_call<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) -> Optio
         "field_expression" => {
             let recv_ty = func
                 .child_by_field_name("argument")
-                .and_then(|v| eval(ctx, v, None, &[]));
+                .and_then(|v| eval(ctx, v, &[]));
             match func.child_by_field_name("field") {
                 Some(f) => ctx.resolve_member_access(recv_ty, f, true),
                 None => CallResolution::default(),
@@ -284,18 +283,16 @@ fn eval_call<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) -> Optio
             }
         }
         _ => {
-            eval(ctx, func, None, &[]);
+            eval(ctx, func, &[]);
             CallResolution::default()
         }
     };
 
     if let Some(args_node) = args {
-        let mut idx = 0usize;
         let mut cursor = args_node.walk();
-        for arg in args_node.named_children(&mut cursor) {
+        for (idx, arg) in args_node.named_children(&mut cursor).enumerate() {
             let expected = res.sig.param_types.get(idx).copied().flatten();
-            eval(ctx, arg, expected, &res.sig.callback_params);
-            idx += 1;
+            eval(ctx, arg, &res.sig.callback_params);
         }
     }
     res.ty
@@ -305,7 +302,7 @@ fn walk_fn_declarator<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>)
     if let Some(params) = node.child_by_field_name("parameters") {
         let mut pc = params.walk();
         for p in params.named_children(&mut pc) {
-            eval(ctx, p, None, &[]);
+            eval(ctx, p, &[]);
         }
     }
     if let Some(trailing) = node.child_by_field_name("trailing_return_type") {

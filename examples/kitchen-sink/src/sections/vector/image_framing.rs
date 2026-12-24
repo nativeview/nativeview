@@ -34,6 +34,7 @@ const HUES: [[u8; 3]; 8] = [
 
 /// `data:` URI of a 128x64 PNG: eight 32x32 cells, each a solid colour with `index + 1` white pips along its
 /// bottom edge and a white top-left corner mark, so crops and frame numbers read at a glance.
+#[expect(clippy::expect_used, reason = "the size of the sheet is a constant")]
 static SHEET: LazyLock<String> = LazyLock::new(|| {
     let (w, h) = (CELL * COLS, CELL * ROWS);
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);

@@ -342,7 +342,8 @@ fn for_keyed_retain_keeps_local_signal_and_disposes_on_unmount() {
     let mounts = Rc::new(Cell::new(0u32));
     let disposes = Rc::new(Cell::new(0u32));
     let list_sig = Rc::new(RefCell::new(None::<Signal<Vec<u32>>>));
-    let locals: Rc<RefCell<Vec<(u32, LocalSignal<u32>)>>> = Rc::new(RefCell::new(Vec::new()));
+    type Locals = RefCell<Vec<(u32, LocalSignal<u32>)>>;
+    let locals: Rc<Locals> = Rc::default();
 
     let m = Rc::clone(&mounts);
     let d = Rc::clone(&disposes);

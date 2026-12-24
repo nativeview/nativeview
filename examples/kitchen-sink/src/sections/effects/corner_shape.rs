@@ -24,6 +24,7 @@ const KINDS: [(&str, CornerKind); 5] = [
 const TILE: f32 = 132.0;
 const MORPH_MS: u32 = 700;
 
+#[expect(clippy::disallowed_methods, reason = "once per mounted button")]
 fn kind_buttons(kind: LocalSignal<usize>, pseudo: impl Fn() -> bool + Copy + 'static) -> Vec<AnyView> {
     KINDS
         .iter()

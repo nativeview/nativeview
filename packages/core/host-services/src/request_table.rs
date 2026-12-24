@@ -8,11 +8,16 @@ use nativeview_abi::NvHostStatus;
 use crate::error::ServiceError;
 use crate::provider::ResponseBuf;
 
+/// Takes the settled result of a request, as `T`.
+type OnSettled<T> = Box<dyn FnOnce(Result<T, ServiceError>) + Send + 'static>;
+/// [`OnSettled`] that borrows the reply for the call.
+type OnSettledRef = Box<dyn for<'a> FnOnce(Result<&'a [u8], ServiceError>) + Send + 'static>;
+
 /// Async completion callback invoked at most once when a pending `NV_IFACE_HOST = 5`
 /// request settles or cancels.
 pub(crate) enum AsyncCallback {
-    Owned(Box<dyn FnOnce(Result<Vec<u8>, ServiceError>) + Send + 'static>),
-    Borrowed(Box<dyn FnOnce(Result<&[u8], ServiceError>) + Send + 'static>),
+    Owned(OnSettled<Vec<u8>>),
+    Borrowed(OnSettledRef),
 }
 
 impl AsyncCallback {

@@ -20,12 +20,15 @@ pub use packed::PackedStyle;
 /// Shared thread-safe dynamic style resolver closure used by [`StyleSpec::Dynamic`].
 pub type DynamicStyleFn = Arc<dyn Fn(&ThemeValues, &StyleEnv) -> TypedStyle + Send + Sync>;
 
+/// Computes a style from the theme and the environment.
+type StyleResolver = Box<dyn Fn(&ThemeValues, &StyleEnv) -> TypedStyle + Send + Sync>;
+
 /// Cache-keyed dynamic style resolver produced when merging deterministic [`StyleSpec`] layers.
 pub struct KeyedDynamicStyle {
     /// Deterministic 64-bit `xxh64` cache key combining the merged layers.
     pub id: u64,
     /// Pure resolver evaluated once per `(id, theme.epoch, env_hash)` in [`ThemeStyleCache`].
-    resolve: Box<dyn Fn(&ThemeValues, &StyleEnv) -> TypedStyle + Send + Sync>,
+    resolve: StyleResolver,
 }
 
 impl KeyedDynamicStyle {

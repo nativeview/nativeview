@@ -339,17 +339,17 @@ impl WebTableSystem for TextInputWebSystem {
     }
 
     fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
-        if let Some(ti) = store.try_row::<TextInput>(node) {
-            if let Some(c) = ti.placeholder_color() {
-                let _ = write!(
-                    out,
-                    "--nv-placeholder-color:rgba({},{},{},{:.4});",
-                    c.r(),
-                    c.g(),
-                    c.b(),
-                    f32::from(c.a()) / 255.0
-                );
-            }
+        if let Some(ti) = store.try_row::<TextInput>(node)
+            && let Some(c) = ti.placeholder_color()
+        {
+            let _ = write!(
+                out,
+                "--nv-placeholder-color:rgba({},{},{},{:.4});",
+                c.r(),
+                c.g(),
+                c.b(),
+                f32::from(c.a()) / 255.0
+            );
         }
     }
 

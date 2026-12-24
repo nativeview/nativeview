@@ -95,6 +95,9 @@ fn resolve_style(styles: &'static [fn() -> StyleSpec], idx: u16) -> Option<fn() 
     }
 }
 
+/// An element whose children are still being mounted: its node, their nodes, and its region.
+type OpenElement = (NodeId, SmallVec<[NodeId; 8]>, Option<RegionId>);
+
 /// Executes a compile-time [`StaticTemplate`] directly into `NodeStore` with zero intermediate
 /// `Node` / `TextView` / `AnyView` allocations and a single non-generic interpreter function.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -104,7 +107,7 @@ pub fn mount_template(
     tpl: &'static StaticTemplate,
     slots: &mut [&mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>)],
 ) {
-    let mut stack: SmallVec<[(NodeId, SmallVec<[NodeId; 8]>, Option<RegionId>); 8]> =
+    let mut stack: SmallVec<[OpenElement; 8]> =
         SmallVec::new();
     #[cfg(feature = "hot-reload")]
     let mut pending_anchor: Option<u64> = None;

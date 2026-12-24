@@ -379,7 +379,7 @@ impl LottieEvalScratch {
                     let rot = eval_track_1d(words, off, words[sb + 4], frame, 0.0);
                     let gop = (eval_track_1d(words, off, words[sb + 5], frame, 100.0) * 0.01)
                         .clamp(0.0, 1.0);
-                    let child_xf = xf.mul(Affine2D::from_lottie_transform(anchor, gpos, scale, rot));
+                    let child_xf = xf * Affine2D::from_lottie_transform(anchor, gpos, scale, rot);
                     let child_op = opacity * gop;
                     if child_op > 1e-4 {
                         self.eval_shape_scope(

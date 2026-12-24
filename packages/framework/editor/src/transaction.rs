@@ -12,6 +12,7 @@ use crate::structure::{Block, Structure};
 
 /// What reverts one part of a user action.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant, reason = "a handful per user action")]
 pub(crate) enum Undo {
     Text(StateKey, TextUndo),
     /// Restores what an entry changed, as long as no later entry has changed it again.

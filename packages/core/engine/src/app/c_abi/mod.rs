@@ -2,7 +2,7 @@
 //!
 //! Single-sources all 9 modular NV C-ABI vtables (`NV_IFACE_SURFACE`, `LAYOUT`, `COMPONENT`,
 //! `DEV`, `HOST`, `DIRECT_HOST`, `POINTER`, `FRAME`, `TICK_HOOKS`) and their zero-copy FFI calls
-//! + safe teardown ordering for both `loader::HotAppInstance` and `nv_runtime`'s
+//! and safe teardown ordering for both `loader::HotAppInstance` and `nv_runtime`'s
 //! `CAbiAppAdapter`. Works on every target including `wasm32` (no `dynamic-loader` required).
 
 use core::ffi::c_void;

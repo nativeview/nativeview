@@ -90,6 +90,7 @@ pub(crate) trait GuestBackend: Send {
 }
 
 /// Static-dispatch wrapper over compiled-in [`GuestBackend`] implementations.
+#[allow(clippy::large_enum_variant, reason = "one per guest, behind a box where it matters")]
 pub(crate) enum BackendInstance {
     #[cfg(feature = "engine-wasmi")]
     Wasmi(super::wasmi::WasmiBackend),

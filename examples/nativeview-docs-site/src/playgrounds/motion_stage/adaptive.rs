@@ -93,6 +93,7 @@ pub(super) fn apply_motion_command(
             Some(format!("Applied {} spring", preset.label()))
         }
         "motion.focus" => {
+            #[expect(clippy::disallowed_methods, reason = "once per command of the user")]
             let (chip, name) = match val.to_ascii_lowercase().as_str() {
                 "spring" => (Some(0), "Spring"),
                 "decay" => (Some(1), "Decay"),

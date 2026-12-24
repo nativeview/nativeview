@@ -132,6 +132,7 @@ fn inflate_entry(blob: &[u8], (offset, comp_len, raw_len): (u32, u32, u32)) -> O
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[expect(clippy::expect_used, reason = "`build.rs` wrote the blob")]
 fn inflate_doc_entry(offset: u32, comp_len: u32, raw_len: u32) -> String {
     let raw = inflate_entry(EMBEDDED_DOCS_BLOB_DEFLATE, (offset, comp_len, raw_len))
         .expect("decompress embedded doc entry");

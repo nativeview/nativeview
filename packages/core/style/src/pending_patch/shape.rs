@@ -31,9 +31,9 @@ impl ShapeEdit {
                 if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } =
                     shape
                 {
-                    for i in 0..4 {
+                    for (i, corner) in corners.iter_mut().enumerate() {
                         if (mask & (1u8 << i)) != 0 {
-                            corners[i].radius = DimCoord::px(r.max(0.0));
+                            corner.radius = DimCoord::px(r.max(0.0));
                         }
                     }
                 }

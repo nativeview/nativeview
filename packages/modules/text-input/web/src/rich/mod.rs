@@ -82,6 +82,7 @@ pub(crate) fn rich_attrs(ti: TextInputRef<'_>) -> [(&'static str, Option<&str>);
     ]
 }
 
+#[cfg(target_arch = "wasm32")]
 /// What the user may do in a field.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Rules {
@@ -90,6 +91,7 @@ pub(crate) struct Rules {
     pub(crate) max_units: Option<usize>,
 }
 
+#[cfg(target_arch = "wasm32")]
 impl Rules {
     pub(crate) fn of(ti: TextInputRef<'_>, disabled: bool) -> Self {
         Self {

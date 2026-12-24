@@ -29,6 +29,9 @@ use super::layout::{
 };
 pub(super) use super::level::{handle_menu_keydown, MenuEntry, MenuLevelContext, SubmenuContext};
 
+/// The handler of every deferred element, by element id.
+pub type DeferredHandlers = Rc<RefCell<Vec<(u32, Callback<()>)>>>;
+
 /// Lifecycle state for a [`super::Deferred`] async menu element (`UIDeferredMenuElement`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DeferredState {
@@ -83,7 +86,7 @@ pub(super) struct ContextMenuContext {
     pub spec: CopyProp<Option<ContextMenuSpec>>,
     pub deferred_prop: CopyProp<Option<ContextMenuDeferred>>,
     pub deferred_entries: LocalSignal<(u32, Vec<DeferredResolution>)>,
-    pub deferred_handlers: Rc<RefCell<Vec<(u32, Callback<()>)>>>,
+    pub deferred_handlers: DeferredHandlers,
     pub preview_config: CopyProp<Option<PreviewConfig>>,
     pub preferred_element_size: CopyProp<Option<MenuElementSize>>,
     pub trigger_ref: NodeRef,

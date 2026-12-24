@@ -300,8 +300,7 @@ pub fn Input(
     let row_prop = Prop::Derived(Box::new({
         let ctx = ctx.clone();
         move || {
-            let mut row = TextInputValue::default();
-            row.input_kind = InputKind::Number;
+            let mut row = TextInputValue { input_kind: InputKind::Number, ..Default::default() };
             if let Some(c) = ctx.as_ref() {
                 row.input_mode = if c.config.allows_decimal() {
                     InputMode::Decimal

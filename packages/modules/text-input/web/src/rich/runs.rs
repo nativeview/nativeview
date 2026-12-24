@@ -105,6 +105,7 @@ pub fn write_rich_html(text: &str, spans: &[TextInputSpan], out: &mut String) {
     }
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 /// What differs between two texts: the bytes `at..old_end` of `old` became `at..new_end` of `new`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Change {
@@ -113,6 +114,7 @@ pub(crate) struct Change {
     pub(crate) new_end: usize,
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 /// The one stretch in which `new` differs from `old`. Where several fit ("aa" with an "a" typed),
 /// it ends at `caret`, where the edit was made.
 pub(crate) fn change(old: &str, new: &str, caret: Option<usize>) -> Option<Change> {
@@ -142,6 +144,7 @@ pub(crate) fn change(old: &str, new: &str, caret: Option<usize>) -> Option<Chang
 
 /// Moves `spans` along with an edit, until the app sends its own. Text typed inside a span or right
 /// behind it looks like the span; replaced text looks like what it replaces.
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn shift(spans: &mut Vec<TextInputSpan>, change: Change) {
     let Change {
         at,

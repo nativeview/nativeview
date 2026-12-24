@@ -58,7 +58,9 @@ pub(crate) fn lower_group_conic(
     let ms = quote! { ::nativeview_style::__macro_support };
     let cx = spec.center_x;
     let cy = spec.center_y;
-    let start_rad = spec.start_angle_deg.to_radians();
+    // Left to the compiler: a literal like `0.785398` trips Clippy's `approx_constant` in the app.
+    let start_deg = spec.start_angle_deg;
+    let start_rad = quote! { ::core::primitive::f32::to_radians(#start_deg) };
 
     let stop_tokens: Vec<TokenStream> = if !spec.stops.is_empty() {
         let positions = resolve_stop_positions(&spec.stops);

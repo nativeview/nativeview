@@ -206,7 +206,7 @@ pub(crate) fn lower_group_mask(
                     }
                 }
                 MaskEdge::Conic => {
-                    let start_rad = conic_angle_deg.to_radians();
+                    let start_rad = quote! { ::core::primitive::f32::to_radians(#conic_angle_deg) };
                     quote! {
                         #ms::MaskImage::conic(0.5f32, 0.5f32, #start_rad, [
                             #ms::GradientStop::new(#from_pos, #from_col),

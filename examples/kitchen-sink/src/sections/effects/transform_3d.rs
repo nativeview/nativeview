@@ -21,6 +21,7 @@ const FLIP_H: f32 = 164.0;
 const TILT_W: f32 = 220.0;
 const TILT_H: f32 = 132.0;
 
+#[allow(clippy::large_unopt_stack_frames, reason = "one card, built once")]
 #[component]
 pub fn Transform3DCard(handle: AppHandle) -> impl View {
     let pseudo = move || handle.read_state().pseudo_locale;

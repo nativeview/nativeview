@@ -177,7 +177,7 @@ mod unix_pty {
                 &mut slave,
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
-                &mut ws,
+                &raw mut ws,
             )
         };
         if rc != 0 {

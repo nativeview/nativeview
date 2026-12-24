@@ -102,6 +102,7 @@ pub fn validate_dropzone_files(
     (accepted, rejected)
 }
 
+#[expect(clippy::disallowed_methods, reason = "once per dropped file")]
 fn matches_accept(file: &DropzoneFile, accept: &[String]) -> bool {
     if accept.is_empty() {
         return true;

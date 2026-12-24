@@ -37,7 +37,7 @@ pub(crate) fn resolve_layer_transform(
         let pos = eval_track_2d(words, off, words[lb + 6], frame, [0.0, 0.0]);
         let scale = eval_track_2d(words, off, words[lb + 7], frame, [100.0, 100.0]);
         let rot = eval_track_1d(words, off, words[lb + 8], frame, 0.0);
-        xf = xf.mul(Affine2D::from_lottie_transform(anchor, pos, scale, rot));
+        xf = xf * Affine2D::from_lottie_transform(anchor, pos, scale, rot);
     }
 
     let lb = off.layers + layer_idx * LOTTIE_LAYER_WORDS;

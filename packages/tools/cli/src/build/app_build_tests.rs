@@ -244,9 +244,10 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     )
     .expect("camera macos dry-run");
     assert!(cam_macos.contains("camera"));
-    assert!(cam_macos.contains("time-picker"));
-    assert!(cam_macos.contains("stepper"));
-    assert!(cam_macos.contains("-DNV_MODULES="));
+    // The modules of the app and of what it depends on, and no others.
+    assert!(cam_macos.contains("-DNV_MODULES=camera"), "{cam_macos}");
+    assert!(cam_macos.contains("glass") && cam_macos.contains("svg"), "{cam_macos}");
+    assert!(!cam_macos.contains("time-picker"), "{cam_macos}");
     assert!(cam_macos.contains("io.github.nativeview.camera.demo"));
 
     let cam_linux = run_run_command(

@@ -1,6 +1,6 @@
 //! Multi-run rich paragraph `TextBlob` batching and bounded `SlabLru` cache.
 
-use std::sync::Arc;
+use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, Xxh64Hasher};
 use nativeview_engine::LayoutRect;
@@ -165,7 +165,7 @@ impl super::renderer_cache::SkiaRendererCaches {
         text_engine: &CosmicTextEngine,
         para: &SceneParagraph,
         box_width: f32,
-    ) -> Option<Arc<CachedParagraphBlobs>> {
+    ) -> Option<Rc<CachedParagraphBlobs>> {
         if para.text.is_empty() || para.runs.is_empty() { return None; }
         let width_bits = canonical_f32((box_width * 4.0).round() * 0.25).to_bits();
         let key = paragraph_cache_key(para.paint_hash, width_bits);
@@ -174,7 +174,7 @@ impl super::renderer_cache::SkiaRendererCaches {
             && entry.width_bits == width_bits
         {
             self.stats.text_blob_hits = self.stats.text_blob_hits.saturating_add(1);
-            return Some(Arc::clone(entry));
+            return Some(Rc::clone(entry));
         }
         self.stats.text_blob_misses = self.stats.text_blob_misses.saturating_add(1);
         let mut ctx = TypefaceResolveCtx {
@@ -184,7 +184,7 @@ impl super::renderer_cache::SkiaRendererCaches {
             hits: &mut self.stats.typeface_hits,
             misses: &mut self.stats.typeface_misses,
         };
-        let built = Arc::new(build_cached_paragraph_blobs(
+        let built = Rc::new(build_cached_paragraph_blobs(
             &mut ctx,
             &mut self.para_shaped_scratch,
             para,
@@ -196,7 +196,7 @@ impl super::renderer_cache::SkiaRendererCaches {
             + built.decor_strokes.len() * 96
             + built.focus_rects.len() * 16
             + built.color_blobs.len() * 256;
-        self.paragraph_blobs.insert(key, Arc::clone(&built), est_bytes);
+        self.paragraph_blobs.insert(key, Rc::clone(&built), est_bytes);
         Some(built)
     }
 }

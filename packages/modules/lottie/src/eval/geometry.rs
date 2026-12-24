@@ -64,20 +64,6 @@ impl Affine2D {
         Self { a, b, c, d, tx, ty }
     }
 
-    /// Concatenates `self * rhs` (applies `rhs` first, then `self`).
-    #[inline]
-    #[must_use]
-    pub fn mul(self, rhs: Self) -> Self {
-        Self {
-            a: self.a * rhs.a + self.c * rhs.b,
-            b: self.b * rhs.a + self.d * rhs.b,
-            c: self.a * rhs.c + self.c * rhs.d,
-            d: self.b * rhs.c + self.d * rhs.d,
-            tx: self.a * rhs.tx + self.c * rhs.ty + self.tx,
-            ty: self.b * rhs.tx + self.d * rhs.ty + self.ty,
-        }
-    }
-
     /// Transforms a 2D point `(x, y)`.
     #[inline]
     #[must_use]
@@ -95,6 +81,23 @@ impl Affine2D {
         let sx = (self.a * self.a + self.b * self.b).sqrt();
         let sy = (self.c * self.c + self.d * self.d).sqrt();
         0.5 * (sx + sy)
+    }
+}
+
+impl core::ops::Mul for Affine2D {
+    type Output = Self;
+
+    /// Concatenates `self * rhs` (applies `rhs` first, then `self`).
+    #[inline]
+    fn mul(self, rhs: Self) -> Self {
+        Self {
+            a: self.a * rhs.a + self.c * rhs.b,
+            b: self.b * rhs.a + self.d * rhs.b,
+            c: self.a * rhs.c + self.c * rhs.d,
+            d: self.b * rhs.c + self.d * rhs.d,
+            tx: self.a * rhs.tx + self.c * rhs.ty + self.tx,
+            ty: self.b * rhs.tx + self.d * rhs.ty + self.ty,
+        }
     }
 }
 

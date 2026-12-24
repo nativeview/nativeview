@@ -271,14 +271,10 @@ fn has_tw_square_circle(tokens: &[&str]) -> bool {
 fn tw_oversized_radius_suffix(util: &str) -> Option<&str> {
     let rest = util.strip_prefix("rounded-")?;
     let suffix = match rest.split_once('-') {
-        Some((dir, sz))
-            if matches!(
-                dir,
-                "t" | "r" | "b" | "l" | "s" | "e" | "tl" | "tr" | "br" | "bl" | "ss" | "se" | "ee" | "es"
-            ) =>
-        {
-            sz
-        }
+        Some((
+            "t" | "r" | "b" | "l" | "s" | "e" | "tl" | "tr" | "br" | "bl" | "ss" | "se" | "ee" | "es",
+            sz,
+        )) => sz,
         None => rest,
         _ => return None,
     };
@@ -310,6 +306,7 @@ impl DocsSiteAstVisitor<'_> {
             return;
         }
 
+        #[expect(clippy::disallowed_methods, reason = "repository check, not a runtime path")]
         let lower = trimmed.to_ascii_lowercase();
 
         for &word in FORBIDDEN_PROMO_WORDS

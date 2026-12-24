@@ -577,8 +577,8 @@ fn overlay_keeps_an_identifier_split_across_tokens_in_one_run() {
             },
         ],
     };
-    let ranges = [1..15];
-    let out = overlay_code_refs(&highlighted, &ranges);
+    let range = 1..15;
+    let out = overlay_code_refs(&highlighted, std::slice::from_ref(&range));
     let runs: Vec<(Vec<&str>, Option<usize>)> = out[0]
         .iter()
         .map(|r| (r.spans.iter().map(|s| s.text(code)).collect(), r.link))

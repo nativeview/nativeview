@@ -87,13 +87,16 @@ impl<V: View + 'static, F: Fn() -> V + 'static, FB> Show<V, F, FB> {
     }
 }
 
+/// Mounts one branch of a control into its target, as often as the branch is entered.
+type MountFn = Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)>;
+
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn mount_show_erased(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
     when: Prop<bool>,
-    view_fn: Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)>,
-    fb_fn: Option<Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)>>,
+    view_fn: MountFn,
+    fb_fn: Option<MountFn>,
 ) {
     let parent = target.parent();
     let palette = target.token_palette();
@@ -158,7 +161,7 @@ where
                     target,
                     reactive_when,
                     Box::new(move |cx, sub| (view_fn)().mount(cx, sub)),
-                    fb_fn.map(|fb| -> Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)> {
+                    fb_fn.map(|fb| -> MountFn {
                         Box::new(move |cx, sub| fb().mount(cx, sub))
                     }),
                 );
@@ -403,7 +406,7 @@ fn mount_suspense_erased(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
     mount_content: &mut dyn FnMut(&mut MountCx<'_>, &mut ChildTarget<'_>),
-    fallback_fn: Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)>,
+    fallback_fn: MountFn,
     on_suspend_fn: Option<OnSuspendFn>,
 ) {
     let parent = target.parent();

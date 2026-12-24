@@ -366,7 +366,8 @@ fn async_font_loader_fetches_remote_font_off_thread_registers_and_wakes() {
         RemoteAssetConfig::new(&cache_dir.0).with_allow_loopback(true),
     ));
 
-    let registered: Arc<Mutex<Vec<(String, Vec<u8>)>>> = Arc::new(Mutex::new(Vec::new()));
+    type Registered = Mutex<Vec<(String, Vec<u8>)>>;
+    let registered: Arc<Registered> = Arc::default();
     let reg_clone = Arc::clone(&registered);
     let wakes = Arc::new(AtomicUsize::new(0));
     let wakes_clone = Arc::clone(&wakes);

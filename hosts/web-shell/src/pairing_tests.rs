@@ -213,8 +213,10 @@ fn paired_dev_web_session_renders_all_7_native_controls() {
     ))
     .expect("bind NvWireServer");
 
-    let mut ks_state = nativeview_example_kitchen_sink_app::KitchenSinkState::default();
-    ks_state.active_section = nativeview_example_kitchen_sink_app::GallerySection::Forms;
+    let ks_state = nativeview_example_kitchen_sink_app::KitchenSinkState {
+        active_section: nativeview_example_kitchen_sink_app::GallerySection::Forms,
+        ..Default::default()
+    };
     let store = std::sync::Arc::new(std::sync::Mutex::new(ks_state));
     let mut kitchen_sink =
         nativeview_example_kitchen_sink_app::create_surface_with_store(SurfaceId::ROOT, store);

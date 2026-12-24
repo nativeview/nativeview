@@ -295,12 +295,10 @@ fn eval_ts_args<'a, 's>(
     args: Node<'_>,
     res: &CallResolution,
 ) {
-    let mut idx = 0usize;
     let mut cursor = args.walk();
-    for arg in args.named_children(&mut cursor) {
+    for (idx, arg) in args.named_children(&mut cursor).enumerate() {
         let expected = res.sig.param_types.get(idx).copied().flatten();
         eval(ctx, arg, expected, &res.sig.callback_params);
-        idx += 1;
     }
 }
 
