@@ -13,6 +13,8 @@ use crate::style_ext::StylePatchExt;
 
 use super::*;
 
+mod validation;
+
 #[test]
 fn all_core_tables_fit_32_words_and_register_cleanly() {
     register_core_tables();
