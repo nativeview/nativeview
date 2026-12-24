@@ -145,6 +145,8 @@ void main() {
       SvgTable.key,
       CanvasTable.key,
       ShaderTable.key,
+      NvParticlesTablePainter().tableKey,
+      NvLottieTablePainter().tableKey,
       ToggleTable.key,
       GaugeTable.key,
       ProgressTable.key,

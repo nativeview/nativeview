@@ -39,6 +39,9 @@ dart_package_check() (
 suite_flutter_plugin() {
   local generated="$REPO_ROOT/packages/backends/flutter/test/generated"
   host_runtime_ffi_libs || return 1
+  # `packages/packs/standard-flutter` mounts the docs site.
+  (cd "$REPO_ROOT" && cargo build --locked -p nativeview-docs-site-cdylib) || return 1
+  export NV_DOCS_SITE_LIB="${NV_KITCHEN_SINK_LIB/example_kitchen_sink/docs_site_cdylib}"
   local os_mod_lib=""
   case "$OS_NAME" in
     Darwin) os_mod_lib="$BUILD_ROOT/os-modules/libnv_os_modules.dylib" ;;

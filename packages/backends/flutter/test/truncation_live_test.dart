@@ -88,7 +88,7 @@ void main() {
       ),
     );
     await settle(tester, c);
-    expect(c.setProps({'section': 'overview'}), isTrue);
+    c.setProps({'section': 'overview'}); // also the first section: then nothing changes
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }

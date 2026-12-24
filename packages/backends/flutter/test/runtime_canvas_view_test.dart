@@ -230,7 +230,7 @@ void main() {
     Widget host(NvScenePainter? p) => Directionality(
         textDirection: TextDirection.ltr, child: NvCanvasView(controller: c, painter: p));
     await tester.pumpWidget(host(null));
-    final render = tester.renderObject<RenderNvCanvas>(find.byType(NvCanvasView));
+    final render = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
     final owned = render.painter;
     expect(owned.isDisposed, isFalse);
     await tester.pumpWidget(host(custom));
@@ -261,7 +261,7 @@ void main() {
         );
 
     await tester.pumpWidget(host(tablePainters: [pA]));
-    final render = tester.renderObject<RenderNvCanvas>(find.byType(NvCanvasView));
+    final render = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
     final owned = render.painter;
     expect(owned.tablePainters, [pA]);
     expect(owned.layerPainters, isEmpty);
@@ -294,7 +294,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: NvPairedSurface(controller: c, tablePainters: [pA], layerPainters: [lA])),
     ));
-    final render = tester.renderObject<RenderNvCanvas>(find.byType(NvCanvasView));
+    final render = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
     final owned = render.painter;
     expect(owned.tablePainters, [pA]);
     expect(owned.layerPainters, [lA]);
