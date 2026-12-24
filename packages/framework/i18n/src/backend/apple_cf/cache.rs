@@ -15,11 +15,13 @@ use super::super::icu_common::{
     is_proleptic_gregorian,
 };
 use super::ffi::{
-    CF_DATE_STYLE_NONE, CF_NUMBER_STYLE_CURRENCY, CF_NUMBER_STYLE_PERCENT, CFDateFormatterCreate,
+    CF_DATE_STYLE_NONE, CF_NUMBER_STYLE_CURRENCY, CF_NUMBER_STYLE_PERCENT,
+    CFCalendarCreateWithIdentifier, CFDateFormatterCreate,
     CFDateFormatterSetProperty, CFLocaleCreate, CFNumberFormatterCreate,
     CFNumberFormatterSetProperty, CFTimeZoneCreateWithTimeIntervalFromGMT, CfIndex, CfRef,
     cf_date_from_absolute_time, cf_number_i32, cf_string_from_bytes, kCFAllocatorDefault,
-    kCFBooleanFalse, kCFBooleanTrue, kCFDateFormatterGregorianStartDate, kCFDateFormatterTimeZone,
+    kCFBooleanFalse, kCFBooleanTrue, kCFDateFormatterCalendar,
+    kCFDateFormatterGregorianStartDate, kCFDateFormatterTimeZone, kCFGregorianCalendar,
     kCFNumberFormatterCurrencyCode, kCFNumberFormatterMaxFractionDigits,
     kCFNumberFormatterMinFractionDigits, kCFNumberFormatterRoundingMode,
     kCFNumberFormatterUseGroupingSeparator,
@@ -46,6 +48,8 @@ pub(super) struct DateFmtKey {
     pub(super) date_style: CfIndex,
     pub(super) time_style: CfIndex,
     pub(super) proleptic_gregorian: bool,
+    /// The locale names the Gregorian calendar itself (`-u-ca-gregory`).
+    pub(super) names_gregorian: bool,
     pub(super) locale: IcuLocaleKey,
 }
 
@@ -124,7 +128,7 @@ impl AppleCfCache {
         } else {
             None
         };
-        let df = create_date_formatter(cf_loc, utc_tz, proleptic, key.date_style, key.time_style)?;
+        let df = create_date_formatter(cf_loc, utc_tz, proleptic, key.names_gregorian, key.date_style, key.time_style)?;
         Some(self.date_formatters.insert(key, df))
     }
 }
@@ -182,11 +186,13 @@ fn with_date_time_formatter(
     f: impl FnOnce(&CfRef) -> bool,
 ) -> bool {
     let mut f = Some(f);
+    let names_gregorian = locale.calendar().is_some() && is_proleptic_gregorian(locale);
     if let Some(loc_key) = icu_locale_key(locale) {
         let key = DateFmtKey {
             date_style,
             time_style,
             proleptic_gregorian,
+            names_gregorian,
             locale: loc_key,
         };
         if let Ok(ok) = CF_CACHE.try_with(|cell| {
@@ -211,8 +217,14 @@ fn with_date_time_formatter(
     } else {
         None
     };
-    let Some(df) = create_date_formatter(&cf_loc, &utc_tz, proleptic.as_ref(), date_style, time_style)
-    else {
+    let Some(df) = create_date_formatter(
+        &cf_loc,
+        &utc_tz,
+        proleptic.as_ref(),
+        names_gregorian,
+        date_style,
+        time_style,
+    ) else {
         return false;
     };
     f.take().is_some_and(|cb| cb(&df))
@@ -353,6 +365,7 @@ fn create_date_formatter(
     cf_loc: &CfRef,
     utc_tz: &CfRef,
     proleptic_start: Option<&CfRef>,
+    names_gregorian: bool,
     date_style: CfIndex,
     time_style: CfIndex,
 ) -> Option<CfRef> {
@@ -368,6 +381,19 @@ fn create_date_formatter(
     // SAFETY: `df` is a valid `CFDateFormatterRef` and `utc_tz` is a valid `CFTimeZoneRef`.
     unsafe {
         CFDateFormatterSetProperty(df.as_ptr(), kCFDateFormatterTimeZone, utc_tz.as_ptr());
+    }
+    if names_gregorian {
+        // Some releases of macOS keep the calendar of the region for some locales (Buddhist for `th_TH`)
+        // although the identifier says `calendar=gregorian`.
+        // SAFETY: `kCFGregorianCalendar` is a valid calendar identifier; the call returns an owned
+        // `+1` calendar, and `df` retains the property it is given.
+        unsafe {
+            let calendar = CfRef::from_create(CFCalendarCreateWithIdentifier(
+                kCFAllocatorDefault,
+                kCFGregorianCalendar,
+            ))?;
+            CFDateFormatterSetProperty(df.as_ptr(), kCFDateFormatterCalendar, calendar.as_ptr());
+        }
     }
     if let Some(start) = proleptic_start {
         // SAFETY: `df` is a valid `CFDateFormatterRef` and `start` is a valid `CFDateRef`.

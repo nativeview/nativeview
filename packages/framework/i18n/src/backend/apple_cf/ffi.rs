@@ -78,6 +78,7 @@ unsafe extern "C" {
     pub(super) static kCFNumberFormatterCurrencyCode: CfStringRef;
 
     // `CFDateFormatter` property keys (`<CoreFoundation/CFDateFormatter.h>`).
+    pub(super) static kCFDateFormatterCalendar: CfStringRef;
     pub(super) static kCFDateFormatterTimeZone: CfStringRef;
     pub(super) static kCFDateFormatterGregorianStartDate: CfStringRef;
 
