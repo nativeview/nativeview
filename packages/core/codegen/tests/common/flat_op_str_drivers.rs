@@ -321,10 +321,9 @@ public final class Driver {
     let compile = Command::new("javac")
         .args(["--release", "11", "-Xlint:all", "-Werror", "-d"])
         .arg(&jout)
-        .arg(host_java.join("Xxh64.java"))
-        .arg(host_java.join("Key64.java"))
-        .arg(host_java.join("BinCodecException.java"))
-        .arg(host_java.join("Utf8.java"))
+        // The host runtime's classes, as far as the generated code uses them.
+        .args(["-implicit:class", "-sourcepath"])
+        .arg(host_java.ancestors().nth(4).expect("the source root above io/github/nativeview/host"))
         .arg(&jsrc)
         .arg(&driver)
         .output()

@@ -160,7 +160,7 @@ hold = "manual"
     let proj = synthesize_compose_project(
         &proj_dir,
         dir.path(),
-        dir.path(),
+        &crate::cargo_env::find_workspace_root(),
         dir.path(),
         &manifest,
         &info,

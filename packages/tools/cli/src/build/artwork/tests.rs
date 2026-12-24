@@ -320,7 +320,7 @@ fn view_and_compose_share_launcher_resources_and_prune_removed_icons() {
     };
     write([30, 75, 120, 255]);
     let build = |manifest: &NvManifest| {
-        synthesize_compose_project(&project, root, root, root, manifest, &info, &[]).unwrap()
+        synthesize_compose_project(&project, root, &nativeview_cli::cargo_env::find_workspace_root(), root, manifest, &info, &[]).unwrap()
     };
     let app = NvManifest::parse_toml("[app]\nid = 'org.test.probe'\nicon = 'icon.png'").unwrap();
     let proj = build(&app);
