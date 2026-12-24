@@ -224,8 +224,9 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # Its cache also keeps Maven Central from answering "too many requests".
       - name: Setup Gradle
-        if: contains(matrix.setup, 'android')
+        if: contains(matrix.setup, 'java')
         uses: gradle/actions/setup-gradle@v4
 
       - name: Ensure Android SDK platform 36 is available
