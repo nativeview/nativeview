@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{
-    AndroidArtifactFormat, LinuxSignTool, ManifestAppInfo, NvManifest, SigningModeConfig,
+    AndroidArtifactFormat, LinuxSignTool, NvManifest, SigningModeConfig,
     WindowsSignTool,
 };
 
@@ -770,7 +770,7 @@ team_id = "A1B2C3D4E5"
 "#,
     )
     .unwrap();
-    let info = ManifestAppInfo::new("signing-verify", "0.1.0", "signing_verify");
+    let info = nativeview_cli::manifest::ManifestAppInfo::new("signing-verify", "0.1.0", "signing_verify");
     let signing = ResolvedAppleSigning {
         platform: ApplePlatform::Macos,
         mode: ResolvedAppleMode::Adhoc,

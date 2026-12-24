@@ -114,8 +114,8 @@ const SITE_URL: &str = "https://nativeview.github.io/nativeview";
 
 /// The official site's non-MDX routes (`nativeview_docs_site::CUSTOM_ROUTES`, without slashes);
 /// every other route is one `/docs/**` page per MDX file.
-const CUSTOM_ROUTES: [&str; 6] =
-    ["", "progress", "benchmarks", "examples", "examples/studio", "examples/kitchen-sink"];
+const CUSTOM_ROUTES: [&str; 7] =
+    ["", "download", "progress", "benchmarks", "examples", "examples/studio", "examples/kitchen-sink"];
 
 /// `nv docs build --content docs/content --skip-wasm <extra…> --out <out>`.
 fn docs_build(extra: &[&std::ffi::OsStr], out: &Path) -> std::process::Output {

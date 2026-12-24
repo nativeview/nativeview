@@ -588,7 +588,8 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
             let helper_cpp = dir.join("test_jni_helper.cpp");
             std::fs::write(&helper_cpp, TEST_JNI_HELPER_CPP).unwrap();
             let mut cmd = crate::common::native::cxx();
-            cmd.args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fPIC"]);
+            cmd.args(["-std=c++20", "-Wall", "-Wextra", "-Werror"]);
+            cmd.args(crate::common::native::PIC);
             if cfg!(target_os = "macos") {
                 cmd.arg("-dynamiclib");
             } else {
@@ -819,7 +820,8 @@ int32_t nv_mod_hostile_kv_submit_batch(
         std::env::consts::DLL_EXTENSION
     ));
     let mut cc = crate::common::native::cxx();
-    cc.args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fPIC"]);
+    cc.args(["-std=c++20", "-Wall", "-Wextra", "-Werror"]);
+    cc.args(crate::common::native::PIC);
     if cfg!(target_os = "macos") { cc.arg("-dynamiclib"); } else { cc.arg("-shared"); }
     cc.arg(format!("-I{}", jdk_inc.display()))
         .arg(format!("-I{}", jdk_plat_inc.display()))

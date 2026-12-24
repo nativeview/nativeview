@@ -70,9 +70,6 @@ impl Browser {
     fn entries(&self) -> Vec<String> {
         self.0.borrow().entries().to_vec()
     }
-    fn navigate(&self, href: String) {
-        self.0.borrow_mut().navigate_browser(href);
-    }
     fn go(&self, delta: isize) {
         HistoryBackend::go(&mut *self.0.borrow_mut(), delta);
     }
@@ -209,10 +206,6 @@ impl Running {
         self.frame.set(self.frame.get() + 1);
         let _ = self.surface.reconcile(FrameId(self.frame.get().into()));
         out
-    }
-
-    fn at(&mut self) -> String {
-        self.run(|nav| nav.current_route().to_path())
     }
 
     /// The selection as the screen shown now has it.

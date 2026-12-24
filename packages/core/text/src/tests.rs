@@ -578,7 +578,7 @@ fn styled_ranges_move_everything_behind_them() {
         return;
     }
     let style = TextStyle::sized(16.0);
-    let text = "wwiiww iiii mm";
+    let text = "iiiiii iiii mm";
     let end = |ranges: &[StyledRange]| {
         let layout = engine.text_layout(text, &style, ranges, None);
         layout.caret(text, text.len()).x

@@ -442,7 +442,7 @@ permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
     .expect("synthesize camera compose project");
 
     let settings = fs::read_to_string(&proj.settings_gradle).unwrap();
-    assert!(settings.contains("packages/modules/camera/android"));
+    assert!(settings.replace("\\\\", "/").contains("packages/modules/camera/android"));
     assert!(settings.contains("io.github.nativeview:camera"));
 
     let gradle = fs::read_to_string(&proj.build_gradle).unwrap();

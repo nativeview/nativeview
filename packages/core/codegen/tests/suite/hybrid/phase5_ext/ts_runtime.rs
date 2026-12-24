@@ -156,7 +156,7 @@ async function main(): Promise<void> {
   const fsMod = (await import('node:fs' as string)) as {
     readFileSync(path: string): Uint8Array;
   };
-  const wasmBytes = fsMod.readFileSync(new URL('./phase5_ext.wasm', import.meta.url).pathname);
+  const wasmBytes = fsMod.readFileSync(new URL('./phase5_ext.wasm', import.meta.url));
   const host = new _nv.DirectWasmHost();
   const { instance } = await WebAssembly.instantiate(wasmBytes.slice(), host.imports());
   const exports = instance.exports as unknown as Phase5ExtDirectWasmExports & {

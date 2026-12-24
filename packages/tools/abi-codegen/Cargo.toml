@@ -48,12 +48,12 @@ nativeview-http = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-layout-yoga = { path = "../../modules/layout-yoga", default-features = false }
 nativeview-linking = { workspace = true }
+nativeview-lottie = { workspace = true }
 nativeview-media-fit = { workspace = true }
 nativeview-media-picker = { workspace = true }
 nativeview-native-component = { workspace = true }
 nativeview-notifications = { workspace = true }
 nativeview-paint-effects = { workspace = true }
-nativeview-lottie = { workspace = true }
 nativeview-particles = { workspace = true }
 nativeview-progress = { workspace = true }
 nativeview-secure-store = { workspace = true }

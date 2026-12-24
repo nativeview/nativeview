@@ -405,7 +405,8 @@ fn kotlin_ext2_ext3_ext4_ext5_real_runtime() {
         std::env::consts::DLL_EXTENSION
     ));
     let mut cxx = crate::common::native::cxx();
-    cxx.args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fPIC"]);
+    cxx.args(["-std=c++20", "-Wall", "-Wextra", "-Werror"]);
+    cxx.args(crate::common::native::PIC);
     if cfg!(target_os = "macos") {
         cxx.arg("-dynamiclib");
     } else {

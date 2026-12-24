@@ -16,6 +16,9 @@ pub const SANITIZE: &[&str] = if cfg!(windows) {
     &["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 };
 
+/// Code for a shared library; MSVC targets have no other and reject the flag.
+pub const PIC: &[&str] = if cfg!(windows) { &[] } else { &["-fPIC"] };
+
 /// Adds the system libraries the Rust standard library in a `staticlib` needs. After the library.
 pub fn link_rust_std(cmd: &mut Command) {
     cmd.args::<&[&str], _>(if cfg!(target_os = "linux") {

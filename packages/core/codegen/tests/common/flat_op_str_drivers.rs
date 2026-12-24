@@ -548,7 +548,7 @@ assert.equal(validateTextScene(load('trailing.bin')), NvTextSceneError.TrailingB
 
     let out = Command::new("node")
         .arg("--import")
-        .arg(&hook)
+        .arg(super::dart::to_file_uri(&hook))
         .arg(&driver)
         .arg(vec_dir)
         .output()

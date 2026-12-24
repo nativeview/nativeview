@@ -603,7 +603,8 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
             )
             .unwrap();
             let mut cmd = crate::common::native::cxx();
-            cmd.args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fPIC"]);
+            cmd.args(["-std=c++20", "-Wall", "-Wextra", "-Werror"]);
+            cmd.args(crate::common::native::PIC);
             if cfg!(target_os = "macos") {
                 cmd.arg("-dynamiclib");
             } else {

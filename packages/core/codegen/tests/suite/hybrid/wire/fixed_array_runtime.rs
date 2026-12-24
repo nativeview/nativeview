@@ -89,17 +89,17 @@ fn cpp20_fixed_arrays_cross_the_codec_c_abi_and_live_provider() {
     let driver = dir.join("driver.cpp");
     std::fs::write(&driver, CPP_DRIVER).expect("write C++ driver");
     let exe = dir.join(format!("driver{}", std::env::consts::EXE_SUFFIX));
-    run_ok(
-        Command::new("clang++")
-            .args(["-std=c++20", "-Wall", "-Wextra", "-Werror"])
-            .args(crate::common::native::SANITIZE)
-            .arg(format!("-I{}", dir.display()))
-            .arg(&driver)
-            .arg(&staticlib)
-            .arg("-o")
-            .arg(&exe),
-        "clang++ fixed-array driver",
-    );
+    let mut compile = Command::new("clang++");
+    compile
+        .args(["-std=c++20", "-Wall", "-Wextra", "-Werror"])
+        .args(crate::common::native::SANITIZE)
+        .arg(format!("-I{}", dir.display()))
+        .arg(&driver)
+        .arg(&staticlib)
+        .arg("-o")
+        .arg(&exe);
+    crate::common::native::link_rust_std(&mut compile);
+    run_ok(&mut compile, "clang++ fixed-array driver");
     assert_eq!(run_ok(&mut Command::new(&exe), "C++ fixed-array driver"), "cpp fixed array ok\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
