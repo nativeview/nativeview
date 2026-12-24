@@ -660,3 +660,23 @@ fn a_weight_the_family_lacks_takes_its_nearest_face_not_another_family() {
         assert!(mixed >= regular && mixed <= bold, "{family}: {regular} {mixed} {bold}");
     }
 }
+
+/// While the background scan runs, the shared engine holds a few core fonts. An engine made then
+/// starts from all of them: nothing would add the others later, and its CJK, Arabic, and emoji text
+/// would stay empty boxes.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn an_engine_made_during_the_font_scan_starts_from_every_system_font() {
+    let mut core = cosmic_text::fontdb::Database::new();
+    if !crate::fallback::seed_non_macos_core_fonts(&mut core) {
+        return;
+    }
+    let scanning = CosmicTextEngine::from_font_system_inner(
+        crate::fallback::make_font_system(String::from("en-US"), core),
+        true,
+        false,
+    );
+    let (fonts, complete) = scanning.system_fonts();
+    assert!(complete);
+    assert_eq!(fonts.len(), crate::fallback::load_full_system_font_db().len());
+}
