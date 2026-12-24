@@ -172,6 +172,7 @@ pub fn pending_slot(
     s
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn no_new_css_rules(web: &WebBackend) -> bool {
     web.stylesheet().serialize_css().1.is_empty()
 }

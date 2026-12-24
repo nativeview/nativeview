@@ -47,6 +47,7 @@ fn ssr_emits_aria_live_for_off_polite_assertive_and_omits_unset() {
     assert!(assertive_tag.contains("aria-live=\"assertive\""));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn patch_css_emits_single_side_padding_margin_logical_combo_overflow_axes_and_nested_wire_resources() {
     use nativeview_tables::interaction::InteractionState;
@@ -266,6 +267,7 @@ fn ssr_effective_tab_index_emits_tabindex_only_where_needed() {
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn state_rules_emit_hover_text_decoration_and_font_style_css() {
     use nativeview_tables::interaction::InteractionState;
@@ -426,6 +428,7 @@ fn ssr_emits_dir_attr_for_explicit_direction_and_omits_inherit() {
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn typography_emits_letter_spacing_and_font_style_for_base_and_state_rules() {
     use nativeview_tables::interaction::InteractionState;
