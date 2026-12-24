@@ -12,6 +12,7 @@ mod batch;
 mod boxed_host;
 mod bridges;
 mod direct;
+mod lease;
 mod owned_ops;
 mod protocol;
 mod registry;
@@ -96,10 +97,8 @@ pub use protocol::{
     direct_call_string_err_bytes_sink, direct_check_opt_status, direct_check_status,
     direct_str_arg, LocalAsyncCallback, LocalAsyncTable,
 };
-pub use registry::{
-    get_direct_host_ops, register_direct_host_ops, DirectHostRegistry, HostOpsKeepAlive,
-    HostOpsLease,
-};
+pub use lease::{HostOpsKeepAlive, HostOpsLease, UnregisteredOps};
+pub use registry::{get_direct_host_ops, register_direct_host_ops, DirectHostRegistry};
 pub use rust_module::{
     borrow_rust_service_state, dispatch_rust_async_wire, dispatch_rust_sync_wire,
     rust_module_event_sink, set_rust_module_event_sink, RuntimeServiceSlot, RustServiceHandle,

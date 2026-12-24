@@ -8,7 +8,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use super::direct::{DirectOpsHeader, NvDirectSurfaceTeardownFn, NvModStatus};
-use super::registry::{DirectHostRegistry, HostOpsKeepAlive, HostOpsLease};
+use super::lease::{HostOpsKeepAlive, HostOpsLease};
+use super::registry::DirectHostRegistry;
 use super::SurfaceToken;
 use crate::id::InterfaceId;
 

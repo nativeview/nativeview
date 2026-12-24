@@ -1,183 +1,20 @@
-//! Process-wide non-reloaded Direct-First `HostOps` registry ([`DirectHostRegistry`]),
-//! lifetime-sound refcounted leases ([`HostOpsKeepAlive`], [`HostOpsLease`]), and RAII Rust-host
-//! ops owner ([`OwnedHostOps`]) for bridging Rust `Arc<dyn Backend>` implementations across
+//! Process-wide non-reloaded Direct-First `HostOps` registry ([`DirectHostRegistry`]) handing out
+//! lifetime-sound refcounted leases ([`HostOpsKeepAlive`], [`HostOpsLease`]) on what a Rust host
+//! ([`OwnedHostOps`]) or a foreign one registered, for bridging Rust `Arc<dyn Backend>` implementations across
 //! `cdylib` / `dlopen` boundaries without ever exposing `ServiceSlots` or `TypeId`s.
 
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use super::direct::{
     DirectOpsHeader, NvDirectSurfaceTeardownFn, NvModStatus, NV_DIRECT_ABI_VERSION,
 };
+use super::lease::{HostOpsKeepAlive, HostOpsLease, RegistryLeaseState, UnregisteredOps};
 use super::owned_ops::{extract_ops_host_ctx, OwnedHostOps, OwnedOpsPin};
 use super::SurfaceToken;
 use crate::id::InterfaceId;
-
-const LEASE_UNREGISTERED_BIT: usize = 1usize << (usize::BITS - 1);
-const LEASE_COUNT_MASK: usize = !LEASE_UNREGISTERED_BIT;
-
-/// Single-atomic lease counter + `UNREGISTERED` bit (`state = (unregistered << MSB) | count`)
-/// eliminating the two-atomic Dekker store-buffering lost-wakeup race on teardown.
-struct RegistryLeaseState {
-    state: AtomicUsize,
-    wait_mu: Mutex<()>,
-    wait_cv: Condvar,
-}
-
-impl RegistryLeaseState {
-    fn new() -> Self {
-        Self {
-            state: AtomicUsize::new(0),
-            wait_mu: Mutex::new(()),
-            wait_cv: Condvar::new(),
-        }
-    }
-
-    #[inline]
-    fn has_active(&self) -> bool {
-        (self.state.load(Ordering::Acquire) & LEASE_COUNT_MASK) > 0
-    }
-
-    #[inline]
-    fn acquire_count(&self) {
-        let prev = self.state.fetch_add(1, Ordering::AcqRel);
-        debug_assert!((prev & LEASE_COUNT_MASK) < LEASE_COUNT_MASK);
-    }
-
-    #[inline]
-    fn release_count(&self) {
-        let prev = self.state.fetch_sub(1, Ordering::AcqRel);
-        if (prev & LEASE_COUNT_MASK) == 1 && (prev & LEASE_UNREGISTERED_BIT) != 0 {
-            let _guard = self.wait_mu.lock().unwrap_or_else(|e| e.into_inner());
-            self.wait_cv.notify_all();
-        }
-    }
-
-    #[inline]
-    fn mark_unregistered(&self) {
-        self.state.fetch_or(LEASE_UNREGISTERED_BIT, Ordering::AcqRel);
-    }
-
-    fn mark_unregistered_and_wait(&self) {
-        let prev = self.state.fetch_or(LEASE_UNREGISTERED_BIT, Ordering::AcqRel);
-        if (prev & LEASE_COUNT_MASK) == 0 {
-            return;
-        }
-        let mut guard = self.wait_mu.lock().unwrap_or_else(|e| e.into_inner());
-        while (self.state.load(Ordering::Acquire) & LEASE_COUNT_MASK) > 0 {
-            guard = self.wait_cv.wait(guard).unwrap_or_else(|e| e.into_inner());
-        }
-    }
-}
-
-/// Refcounted keep-alive handle pinning a registered `NvMod<Name>HostOps` table (and its
-/// `host_ctx`) in memory for the lifetime of a client, surface binding, or in-flight async cancel.
-///
-/// - For Rust [`OwnedHostOps`] entries: retains an `Arc` keeping both `Box<Ops>` and `host_ctx`
-///   alive even after `OwnedHostOps` is dropped and unregistered (100% sound in safe Rust).
-/// - For foreign raw entries registered via [`DirectHostRegistry::register`]: tracks active lease
-///   count so [`DirectHostRegistry::unregister_and_wait`] quiesces concurrent readers before
-///   foreign memory is freed.
-pub struct HostOpsKeepAlive {
-    pin: Option<Arc<OwnedOpsPin>>,
-    lease: Option<Arc<RegistryLeaseState>>,
-}
-
-impl HostOpsKeepAlive {
-    #[inline]
-    pub(super) fn from_owned_pin(pin: Arc<OwnedOpsPin>) -> Self {
-        Self {
-            pin: Some(pin),
-            lease: None,
-        }
-    }
-
-    #[inline]
-    fn from_registry_slot(pin: Option<Arc<OwnedOpsPin>>, lease: Arc<RegistryLeaseState>) -> Self {
-        lease.acquire_count();
-        Self {
-            pin,
-            lease: Some(lease),
-        }
-    }
-}
-
-impl Clone for HostOpsKeepAlive {
-    #[inline]
-    fn clone(&self) -> Self {
-        if let Some(ref lease) = self.lease {
-            lease.acquire_count();
-        }
-        Self {
-            pin: self.pin.as_ref().map(Arc::clone),
-            lease: self.lease.as_ref().map(Arc::clone),
-        }
-    }
-}
-
-impl Drop for HostOpsKeepAlive {
-    #[inline]
-    fn drop(&mut self) {
-        if let Some(lease) = self.lease.take() {
-            lease.release_count();
-        }
-        drop(self.pin.take());
-    }
-}
-
-/// Typed, lifetime-sound lease over a registered `NvMod<Name>HostOps` table.
-pub struct HostOpsLease<T> {
-    ops: NonNull<T>,
-    keep_alive: HostOpsKeepAlive,
-}
-
-// SAFETY: `ops` points to an immutable `Send + Sync` ops table kept alive by `keep_alive`.
-unsafe impl<T: Send + Sync> Send for HostOpsLease<T> {}
-// SAFETY: Shared references expose only `&T` over the immutable ops table kept alive by `keep_alive`.
-unsafe impl<T: Send + Sync> Sync for HostOpsLease<T> {}
-
-impl<T> Clone for HostOpsLease<T> {
-    #[inline]
-    fn clone(&self) -> Self {
-        Self {
-            ops: self.ops,
-            keep_alive: self.keep_alive.clone(),
-        }
-    }
-}
-
-impl<T> HostOpsLease<T> {
-    #[inline]
-    pub(super) fn new(ops: NonNull<T>, keep_alive: HostOpsKeepAlive) -> Self {
-        Self { ops, keep_alive }
-    }
-
-    /// Returns the raw pointer to the leased host ops table.
-    #[must_use]
-    #[inline]
-    pub fn as_ptr(&self) -> *const T { self.ops.as_ptr() }
-
-    /// Borrows the leased host ops table.
-    #[must_use]
-    #[inline]
-    pub fn ops(&self) -> &T {
-        // SAFETY: `self.keep_alive` pins the underlying ops table for the lifetime of `&self`.
-        unsafe { self.ops.as_ref() }
-    }
-
-    /// Clones the underlying [`HostOpsKeepAlive`] lease guard.
-    #[must_use]
-    #[inline]
-    pub fn keep_alive(&self) -> HostOpsKeepAlive { self.keep_alive.clone() }
-
-    /// Splits this lease into its raw ops pointer and keep-alive guard.
-    #[must_use]
-    #[inline]
-    pub fn into_parts(self) -> (*const T, HostOpsKeepAlive) { (self.ops.as_ptr(), self.keep_alive) }
-}
 
 struct RegisteredOps {
     interface_id: InterfaceId,
@@ -347,19 +184,7 @@ impl DirectHostRegistry {
     /// Unregisters `(interface_id, schema_hash)` iff the currently registered pointer equals `ops`
     /// without blocking (existing [`HostOpsKeepAlive`] leases continue keeping Rust-owned ops alive).
     pub fn unregister(&self, interface_id: InterfaceId, schema_hash: u64, ops: *const c_void) -> bool {
-        let removed = {
-            let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
-            guard
-                .iter()
-                .position(|e| e.interface_id == interface_id && e.schema_hash == schema_hash && e.ops == ops)
-                .map(|pos| guard.swap_remove(pos))
-        };
-        if let Some(entry) = removed {
-            entry.lease.mark_unregistered();
-            true
-        } else {
-            false
-        }
+        self.begin_unregister(interface_id, schema_hash, ops).is_some()
     }
 
     /// Unregisters `(interface_id, schema_hash)` iff the currently registered pointer equals `ops`,
@@ -371,22 +196,29 @@ impl DirectHostRegistry {
         schema_hash: u64,
         ops: *const c_void,
     ) -> bool {
-        let removed = {
+        self.begin_unregister(interface_id, schema_hash, ops)
+            .map(UnregisteredOps::wait)
+            .is_some()
+    }
+
+    /// The first half of [`Self::unregister_and_wait`]: nobody finds the ops any more when this
+    /// returns. Their memory must outlive [`UnregisteredOps::wait`], which another thread may call.
+    #[must_use = "wait for the leases before freeing the ops"]
+    pub fn begin_unregister(
+        &self,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        ops: *const c_void,
+    ) -> Option<UnregisteredOps> {
+        let entry = {
             let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
-            guard
+            let pos = guard
                 .iter()
-                .position(|e| e.interface_id == interface_id && e.schema_hash == schema_hash && e.ops == ops)
-                .map(|pos| guard.swap_remove(pos))
+                .position(|e| e.interface_id == interface_id && e.schema_hash == schema_hash && e.ops == ops)?;
+            guard.swap_remove(pos)
         };
-        let Some(entry) = removed else {
-            return false;
-        };
-        if entry.pin.is_none() {
-            entry.lease.mark_unregistered_and_wait();
-        } else {
-            entry.lease.mark_unregistered();
-        }
-        true
+        entry.lease.mark_unregistered();
+        Some(UnregisteredOps::new(entry.pin.is_none().then_some(entry.lease)))
     }
 
     /// Resolves `(interface_id, schema_hash)` with `ops_size >= expected_size` and atomically
@@ -518,7 +350,7 @@ impl DirectHostRegistry {
             return None;
         }
         let ops = NonNull::new(typed.cast_mut())?;
-        Some(HostOpsLease { ops, keep_alive })
+        Some(HostOpsLease::new(ops, keep_alive))
     }
 
     /// Acquires a [`HostOpsKeepAlive`] matching `host_ctx` (used by `DirectAsyncSlab` to pin a

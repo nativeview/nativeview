@@ -17,7 +17,8 @@ use super::async_call::{
 };
 use super::super::owned_ops::OwnedHostOps;
 use super::super::protocol::{decode_async_opt_payload, decode_async_payload, LocalAsyncTable};
-use super::super::registry::{DirectHostRegistry, HostOpsKeepAlive};
+use super::super::lease::HostOpsKeepAlive;
+use super::super::registry::DirectHostRegistry;
 use super::super::{with_bytes_sink_once, BytesSinkError, SurfaceToken};
 
 /// Implemented by every generated `#[repr(C)] NvMod<Name>HostOps` table.
