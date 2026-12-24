@@ -21,6 +21,7 @@ use nativeview_hash::xxh64;
 use crate::ast::{CompiledPage, normalize_route};
 
 pub use self::nav_manifest::{NavManifest, NavPageMeta};
+pub use self::site_remote::PageLoader;
 pub(crate) use self::site_remote::RemotePageSlot;
 
 /// 16-byte ASCII magic header identifying a binary [`CompiledPage`] (`*.nv-page`) artifact.

@@ -78,6 +78,7 @@ web = [
 island-frame0 = ["web", "dep:nativeview-example-kitchen-sink-app", "dep:nativeview-studio-workspace-app"]
 
 [dependencies]
+flate2 = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
 nativeview-accessibility-web = { workspace = true, optional = true }
@@ -143,7 +144,6 @@ nativeview-system-env = { workspace = true }
 nativeview-ui = { version = "=0.1.0", path = "../../packages/framework/ui", default-features = false, features = ["all-widgets"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-flate2 = { workspace = true }
 nativeview-docs = { version = "=0.1.0", path = "../../packages/framework/docs", default-features = false, features = ["compile", "highlight-core"] }
 nativeview-mdx = { version = "=0.1.0", path = "../../packages/framework/mdx", default-features = false, features = ["compile", "highlight-core"] }
 nativeview-backend-headless = { workspace = true }

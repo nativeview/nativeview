@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Docs Pages in the Companion App
+
+- **The docs site as a WASM guest of a native host (`examples/nativeview-docs-site/`)**: every docs page, `/progress` and `/benchmarks` were empty, because the build expected a browser to fetch their content. The guest now carries the pages pre-compiled and decodes each one when it is opened. The browser build still fetches them.
+- **`CompiledSite::with_page_loader` (`packages/framework/mdx/`)**: a site whose pages come from a function instead of being installed after a fetch.
+
+---
+
 ## Apps Run Again on the JavaScript Engine
 
 - **Signals no longer crash the app at start (`packages/core/reactive/src/local_slab/payload.rs`)**: since the slab rewrite, `LocalSignal` and `StoredValue` wrote values into 32 bytes of word storage. A `String` or an `Rc` is a JavaScript value on this engine and has no bytes. `--cfg nv_js_codegen`, set by `nativeview-web-pack`, now keeps each value in a box there; WASM and native targets still store small values inline. With no type forced into linear memory, `embed-card` is `2.12 MB` raw / `364 KiB` brotli instead of `3.27 MB` / `480 KiB`.

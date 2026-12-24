@@ -1,4 +1,4 @@
-//! Runtime-loaded (`wasm32`) / build-time-embedded (native) `docs/progress.json` &
+//! Fetched (browser) / build-time-embedded (native hosts and WASM guests) `docs/progress.json` &
 //! `docs/progress-history.jsonl` dataset store plus shared `nativeview-charts` `ChartSpec`
 //! builders for `/progress` and landing teasers.
 
@@ -15,10 +15,10 @@ pub use super::codec::{
     UiItem, UiTier,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 include!(concat!(env!("OUT_DIR"), "/embedded_progress.generated.rs"));
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 fn build_embedded_dataset() -> ProgressDataset {
     ProgressDataset {
         updated: PROGRESS_UPDATED.to_owned(),
@@ -131,11 +131,11 @@ static PROGRESS_REV: OnceLock<SharedSignal<u64>> = OnceLock::new();
 
 fn store_lock() -> &'static RwLock<Option<Arc<ProgressDataset>>> {
     PROGRESS_STORE.get_or_init(|| {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
         {
             RwLock::new(Some(Arc::new(build_embedded_dataset())))
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
         {
             RwLock::new(None)
         }

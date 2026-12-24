@@ -468,6 +468,39 @@ fn nav_manifest_codec_roundtrips_and_remote_site_installs_pages() {
     );
 }
 
+#[cfg(feature = "compile")]
+#[test]
+fn a_page_loader_decodes_each_page_once_when_it_is_opened() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use crate::{CompileOptions, SiteSource, compile_document, compile_site};
+
+    static LOADS: AtomicU32 = AtomicU32::new(0);
+    fn load(asset_path: &str) -> Option<CompiledPage> {
+        LOADS.fetch_add(1, Ordering::Relaxed);
+        (asset_path == "0").then(|| compile_document("/quickstart", "quickstart.mdx", "# Quickstart\n\nHello."))
+    }
+    let mut source = SiteSource::new();
+    source.insert("quickstart.mdx", "# Quickstart\n\nHello.");
+    source.insert("broken.mdx", "# Broken");
+    let compiled = compile_site(&source, &CompileOptions::default());
+    let manifest = NavManifest::from_site(&compiled, |page| if page.route == "/quickstart" { "0" } else { "1" }.to_owned());
+    let site = CompiledSite::with_page_loader(manifest, load, SearchIndex::default());
+    assert_eq!(LOADS.load(Ordering::Relaxed), 0, "navigation needs no page body");
+    assert_eq!(site.remote_page_asset_path("/quickstart"), None, "there is nothing to fetch");
+    assert_eq!(site.remote_routes().count(), 0);
+
+    assert!(!site.page("/quickstart").expect("page").blocks.is_empty());
+    assert!(site.is_page_loaded("/quickstart"));
+    assert_eq!(LOADS.load(Ordering::Relaxed), 1);
+
+    // A page the loader cannot produce keeps its title and has no body.
+    assert!(!site.is_page_loaded("/broken"));
+    let stub = site.page("/broken").expect("stub");
+    assert_eq!(stub.title, "Broken");
+    assert!(stub.blocks.is_empty());
+}
+
 #[test]
 fn page_asset_slug_normalizes_routes() {
     assert_eq!(page_asset_slug("/"), "index");

@@ -161,7 +161,7 @@ pub use nav::{MetaEntry, build_navigation, parse_meta_toml};
 pub use page_codec::{
     NAV_MANIFEST_FILE_NAME, NAV_MANIFEST_MAGIC, NAV_MANIFEST_VERSION, NavManifest,
     NavManifestCodec, NavPageMeta, PAGE_MAGIC, PAGE_VERSION, PageCodec, PageCodecError,
-    page_asset_slug,
+    PageLoader, page_asset_slug,
 };
 #[cfg(feature = "compile")]
 pub use parser::{ParsedBody, parse_markdown_body, parse_markdown_body_with_highlighter};
@@ -462,10 +462,8 @@ impl CompiledSite {
     /// caching its body on first access when created via `Self::compile_lazy`.
     pub fn page(&self, route: &str) -> Option<&CompiledPage> {
         let norm = normalize_route(route);
-        if let Some(slot) = self.remote_pages.get(&norm)
-            && let Some(loaded) = slot.loaded.get()
-        {
-            return Some(loaded);
+        if let Some(page) = self.remote_pages.get(&norm).and_then(RemotePageSlot::page) {
+            return Some(page);
         }
         #[cfg(feature = "compile")]
         if let Some(lazy) = self.lazy_pages.get(&norm) {

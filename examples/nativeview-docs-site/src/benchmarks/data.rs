@@ -1,4 +1,4 @@
-//! Runtime-loaded (`wasm32`) / build-time-embedded (native) `benchmarks/baseline.json` &
+//! Fetched (browser) / build-time-embedded (native hosts and WASM guests) `benchmarks/baseline.json` &
 //! `benchmarks/history.jsonl` dataset store plus `nativeview-charts` `ChartSpec` builders.
 
 use std::sync::{Arc, OnceLock, RwLock};
@@ -14,13 +14,13 @@ pub use super::codec::{
     BenchmarksDataset,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 include!(concat!(
     env!("OUT_DIR"),
     "/embedded_benchmarks.generated.rs"
 ));
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 fn build_embedded_dataset() -> BenchmarksDataset {
     BenchmarksDataset {
         generated_at: BASELINE_GENERATED_AT.to_owned(),
@@ -68,11 +68,11 @@ static BENCH_REV: OnceLock<SharedSignal<u64>> = OnceLock::new();
 
 fn store_lock() -> &'static RwLock<Option<Arc<BenchmarksDataset>>> {
     BENCH_STORE.get_or_init(|| {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
         {
             RwLock::new(Some(Arc::new(build_embedded_dataset())))
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
         {
             RwLock::new(None)
         }
