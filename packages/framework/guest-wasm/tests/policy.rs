@@ -476,7 +476,7 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
             let _ = (r.read_u8(), r.read_u8(), r.read_bool(), r.read_bool());
             let path = Option::<String>::decode(&mut r).unwrap().unwrap();
             assert!(path.contains(proxy.origin_id().as_hex()));
-            assert!(path.contains("/tmp/evil.jpg"));
+            assert!(std::path::Path::new(&path).ends_with("tmp/evil.jpg"), "{path}");
         }
         _ => panic!("expected sandboxed photo path"),
     }
