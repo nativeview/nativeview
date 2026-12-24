@@ -469,8 +469,8 @@ fn emit_swift_client_method(
     let method_const = format!("{pascal}DirectConstants.method{}", to_pascal_case(&cm.spec.name));
     let call_hdr = |bind_res: bool, is_async: bool| -> String {
         if bind_res { format!("let _nvRes: {ok_ty} = try ") + if is_async { "await " } else { "" } }
-        else if cm.is_void_ok { format!("try ") + if is_async { "await " } else { "" } }
-        else { format!("return try ") + if is_async { "await " } else { "" } }
+        else if cm.is_void_ok { "try ".to_owned() + if is_async { "await " } else { "" } }
+        else { "return try ".to_owned() + if is_async { "await " } else { "" } }
     };
     if cm.is_async {
         let hdr = call_hdr(has_bound_ret, true);

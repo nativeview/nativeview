@@ -195,7 +195,7 @@ impl TxCore<'_> {
             let inherited = desc.inherited;
             let track_sem = is_semantic_binding_table(sec.key);
             let mut w = writer_at(self.store, id.node_index(), slot);
-            for chunk in sec.ops.chunks_exact(3) {
+            for chunk in sec.ops.as_chunks::<3>().0 {
                 write_const_op(
                     &mut w,
                     desc,
@@ -338,7 +338,7 @@ impl TxCore<'_> {
         let inherited = desc.inherited;
         let track_sem = is_semantic_binding_table(sec.key);
         let mut w = writer_at(self.store, id.node_index(), slot);
-        for chunk in sec.ops.chunks_exact(3) {
+        for chunk in sec.ops.as_chunks::<3>().0 {
             write_const_op(
                 &mut w,
                 desc,
@@ -372,7 +372,7 @@ impl TxCore<'_> {
         let track_sem = is_semantic_binding_table(sec.key);
         if can_detach(sec.key) {
             if track_sem && (had_bindings || *sem_changed) {
-                for chunk in sec.ops.chunks_exact(3) {
+                for chunk in sec.ops.as_chunks::<3>().0 {
                     let wi = (chunk[0] & 0xFFFF) as usize;
                     if !(inherited && wi == 0)
                         && chunk[1] == u32::MAX
@@ -390,7 +390,7 @@ impl TxCore<'_> {
             return;
         }
         let mut w = writer_at(self.store, id.node_index(), slot);
-        for chunk in sec.ops.chunks_exact(3) {
+        for chunk in sec.ops.as_chunks::<3>().0 {
             clear_const_op(
                 &mut w,
                 desc,

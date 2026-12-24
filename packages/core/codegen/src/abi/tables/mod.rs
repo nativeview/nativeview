@@ -246,6 +246,7 @@ pub fn tables_model<'a>(tables: &[&'a TableDesc]) -> Result<Vec<TableModel<'a>>,
             .map(|(i, f)| field_model(desc, i, f, words))
             .collect::<Result<Vec<_>, _>>()?;
         let event_enum = desc.events.map(|set| event_enum_model(desc, set)).transpose()?;
+        #[expect(clippy::disallowed_methods, reason = "a generator owns its identifiers")]
         let snake = short.replace('.', "_").to_ascii_lowercase();
         let screaming = snake.to_ascii_uppercase();
         out.push(TableModel {

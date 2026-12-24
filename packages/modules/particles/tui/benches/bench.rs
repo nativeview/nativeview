@@ -21,7 +21,7 @@ fn bench_particles_tui(c: &mut Criterion) {
     tx.set_children(NodeId::ROOT, &[n]);
     let mut cs = ChangeSet::default();
     tx.commit_into(&mut cs);
-    backend.commit(&store, &cs).unwrap();
+    backend.commit(&store, &cs).expect("the TUI backend takes the scene");
     backend.paint_with_store(&store);
 
     c.bench_function("particles_tui_paint", |b| {
