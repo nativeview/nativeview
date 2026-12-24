@@ -38,7 +38,7 @@ define_routes! {
         Overview,
         #[route("/documents/:name")]
         Document {
-            name: String,
+            name: Segment,
             #[query] side: Option<String>,
             #[query] selected: Option<u32>,
         },
@@ -48,7 +48,7 @@ define_routes! {
 }
 
 fn doc(name: &str) -> App {
-    App::Project { id: 7, page: Page::Document { name: name.into(), side: None, selected: None } }
+    App::Project { id: 7, page: Page::Document { name: name.parse().unwrap(), side: None, selected: None } }
 }
 
 /// Counts by name.
@@ -343,6 +343,15 @@ fn a_view_that_is_not_shown_cannot_change_the_address() {
         assert!(b.turn(|h| h.selected.set(Some(6))));
         assert_eq!(b.uri(), "/projects/7/documents/a?selected=6");
     }
+}
+
+#[test]
+fn a_kept_page_cannot_write_into_the_address_of_the_page_shown_in_its_frame() {
+    let mut b = Bench::new(doc("a"), RetentionPolicy::KeepStack { max_alive: 8 });
+    let behind = b.turn(|h| h.selected);
+    b.turn(|h| h.nav.push(doc("b")).unwrap());
+    assert!(!b.turn(|_| behind.set(Some(4))));
+    assert_eq!(b.uri(), "/projects/7/documents/b");
 }
 
 #[test]

@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test helpers")]
 
+mod leave;
 mod model;
 mod places;
 
@@ -13,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nativeview_abi::{FrameId, SurfaceId};
-use nativeview_reactive::Signal;
+use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_router::prelude::*;
 use nativeview_router::{EntryState, RetentionPolicy, ViewId};
 use nativeview_test_support::text::live_texts;
@@ -114,11 +115,15 @@ struct Setup {
     /// Where a guard sends a route instead, while `locked`.
     redirect: fn(&App) -> Option<App>,
     locked: Arc<AtomicBool>,
+    /// Leave guards of every screen, all while it has unsaved work.
+    guards: usize,
+    /// Whether a guard lets go as soon as it is asked, like `if confirm(..) { attempt.proceed() }`.
+    at_once: bool,
 }
 
 impl Default for Setup {
     fn default() -> Self {
-        Self { retention: RetentionPolicy::Unmount, redirect: |_| None, locked: Arc::new(AtomicBool::new(true)) }
+        Self { retention: RetentionPolicy::Unmount, redirect: |_| None, locked: Arc::new(AtomicBool::new(true)), guards: 0, at_once: false }
     }
 }
 
@@ -127,6 +132,9 @@ struct Running {
     surface: ReactiveSurface,
     nav: Navigator<App>,
     selections: Rc<RefCell<HashMap<ViewId, Selection>>>,
+    unsaved: Rc<RefCell<HashMap<ViewId, LocalSignal<bool>>>>,
+    /// Every question so far, with the number of the guard that asked.
+    asked: Rc<RefCell<Vec<(usize, LeaveAttempt)>>>,
     frame: Cell<u32>,
 }
 
@@ -153,9 +161,12 @@ impl Running {
     fn open(browser: &Browser, setup: &Setup) -> Self {
         let nav: Rc<RefCell<Option<Navigator<App>>>> = Rc::default();
         let selections: Rc<RefCell<HashMap<ViewId, Selection>>> = Rc::default();
+        let unsaved: Rc<RefCell<HashMap<ViewId, LocalSignal<bool>>>> = Rc::default();
+        let asked: Rc<RefCell<Vec<(usize, LeaveAttempt)>>> = Rc::default();
         let (n, s, b, setup) = (Rc::clone(&nav), Rc::clone(&selections), browser.clone(), setup.clone());
+        let (u, a) = (Rc::clone(&unsaved), Rc::clone(&asked));
         let mut surface = ReactiveSurface::new(SurfaceId::new(1, 0), move || {
-            let (n, s) = (Rc::clone(&n), Rc::clone(&s));
+            let (n, s, u, a) = (Rc::clone(&n), Rc::clone(&s), Rc::clone(&u), Rc::clone(&a));
             let (redirect, locked) = (setup.redirect, Arc::clone(&setup.locked));
             RouterProvider::new(App::Home, move |route: &App| {
                 let nav = use_router::<App>();
@@ -166,7 +177,19 @@ impl Running {
                     App::Doc { sel, .. } => Some(sel),
                     _ => None,
                 });
-                s.borrow_mut().insert(nav.current_entry().views[0], selection);
+                let view = nav.current_entry().views[0];
+                s.borrow_mut().insert(view, selection);
+                let dirty = LocalSignal::new(false);
+                u.borrow_mut().insert(view, dirty);
+                for guard in 0..setup.guards {
+                    let a = Rc::clone(&a);
+                    use_leave_guard(move || dirty.get(), move |attempt| {
+                        a.borrow_mut().push((guard, attempt.clone()));
+                        if setup.at_once {
+                            assert!(attempt.proceed());
+                        }
+                    });
+                }
                 let route_now = use_route::<App>();
                 let head = Text(move || format!("{} at {}", built.get(), route_now.get().to_path()));
                 if !matches!(route, App::Project { .. }) {
@@ -197,7 +220,7 @@ impl Running {
         });
         let _ = surface.reconcile(FrameId(1));
         let nav = nav.borrow().unwrap();
-        Self { surface, nav, selections, frame: Cell::new(1) }
+        Self { surface, nav, selections, unsaved, asked, frame: Cell::new(1) }
     }
 
     fn run<T>(&mut self, f: impl FnOnce(Navigator<App>) -> T) -> T {
@@ -212,6 +235,33 @@ impl Running {
     fn selection(&mut self) -> Selection {
         let view = self.run(|nav| nav.current_entry().views[0]);
         self.selections.borrow()[&view]
+    }
+
+    /// The screen shown now has work that is not saved.
+    fn work(&mut self) {
+        let view = self.run(|nav| nav.current_entry().views[0]);
+        let unsaved = self.unsaved.borrow()[&view];
+        self.run(|_| unsaved.set(true));
+    }
+
+    /// Leaves the last screen for document `n`, `n` being its place in history as well.
+    fn discard_and_go_back_to(&mut self, browser: &Browser, n: u32) {
+        let delta = n as isize - browser.cursor() as isize;
+        self.travel(browser, delta);
+        assert!(self.discard());
+        assert_eq!(browser.href(), format!("/doc/{n}"));
+    }
+
+    fn questions(&self) -> usize {
+        self.asked.borrow().len()
+    }
+
+    /// Answers the last question with "discard" and lets the browser follow.
+    fn discard(&mut self) -> bool {
+        let attempt = self.asked.borrow().last().expect("asked").1.clone();
+        let left = self.run(|_| attempt.proceed());
+        self.run(|nav| nav.handle_popstate());
+        left
     }
 
     /// The user goes back or forward, and the page hears of it. The second event is that of a step

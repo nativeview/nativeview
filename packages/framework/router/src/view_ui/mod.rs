@@ -11,6 +11,7 @@
 //!   [`Outlet`], [`NestedOutlet`], [`ModalHost`], and [`Link`].
 
 mod back;
+mod closing;
 mod components;
 mod driver;
 mod elements;
@@ -103,6 +104,7 @@ pub mod prelude {
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
     pub use crate::query::QueryParams;
     pub use crate::route::Routable;
+    pub use crate::segment::Segment;
     pub use crate::stack::{HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouterState};
     pub use crate::tabs::{TabRouterState, TabSpec};
     pub use crate::web::{

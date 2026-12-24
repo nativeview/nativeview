@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::{InteractionEvent, CLOSE_KEY_GO_BACK};
+use nativeview_app::use_direct_host;
 use nativeview_reactive::{batch, try_use_context, LocalSignal, Memo, ScopeId, Signal};
 use nativeview_store::{NodeStore, NvTable};
 use nativeview_style::TypedStyle;
@@ -13,7 +14,9 @@ use nativeview_view::{AnyView, ChildTarget, MountCx, Node, Show, View};
 
 use crate::gesture::{EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipeVisual, InteractiveBackGesture};
 use crate::route::Routable;
+use crate::stack::NavigationError;
 
+use super::closing::quit;
 use super::Navigator;
 
 /// Default fallback viewport width (dp) used when an edge-swipe starts before the first
@@ -179,7 +182,7 @@ fn store_has_close_owning_overlay(store: &NodeStore) -> bool {
 }
 
 /// Conditionally mounts a zero-layout `global_key_target` `KeyDown` listener ONLY while
-/// `nav.can_pop_sync()` is `true`.
+/// `nav.can_pop_sync()` is `true` or unsaved work on screen has to be asked about.
 ///
 /// When mounted, `SurfaceRuntime` publishes `SceneFact::BackHandler = 1`, registering Android
 /// `OnBackInvokedCallback` / Compose `BackHandler`. As soon as the router returns to stack root
@@ -195,7 +198,8 @@ impl<R: Routable> SystemBackBridge<R> {
     pub(crate) fn new(scope: ScopeId, nav: Navigator<R>, gesture: BackGestureState) -> Self {
         let can_pop = Memo::new_in_scope(scope, move || {
             let _ = nav.rev.get();
-            nav.can_pop_sync()
+            let unsaved = nav.has_unsaved();
+            nav.can_pop_sync() || unsaved
         });
         Self {
             nav,
@@ -209,7 +213,9 @@ impl<R: Routable> View for SystemBackBridge<R> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let nav = self.nav;
         let gesture = self.gesture;
+        let host = use_direct_host();
         Show::new(self.can_pop, move || {
+            let host = host.clone();
             Node::new()
                 .style(TypedStyle::new().display(Display::None))
                 .global_key_target(true)
@@ -228,7 +234,18 @@ impl<R: Routable> View for SystemBackBridge<R> {
                         return;
                     }
                     gesture.cancel();
-                    if nav.pop_or_dismiss().is_ok() {
+                    let handled = match nav.pop_or_dismiss() {
+                        // The question is the answer to the key: a host that hears "not handled"
+                        // ends the app.
+                        Ok(_) | Err(NavigationError::Held) => true,
+                        Err(NavigationError::CannotPopRoot) if nav.has_unsaved() => {
+                            let host = host.clone();
+                            nav.end_app(move || quit(&host));
+                            true
+                        }
+                        Err(_) => false,
+                    };
+                    if handled {
                         ev_cx.prevent_default();
                         ev_cx.stop_propagation();
                     }

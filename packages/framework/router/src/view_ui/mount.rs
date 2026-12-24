@@ -71,10 +71,11 @@ pub(crate) fn mount_router_subtree<R: Routable>(
     if let Some(modal_renderer) = subtree.render_modal {
         provide_context_in_scope(
             router_scope,
-            make_modal_context(router_scope, nav, modal_renderer),
+            make_modal_context(nav, modal_renderer),
         );
     }
 
+    super::closing::ask_before_window_closes(nav);
     if subtree.system_back {
         SystemBackBridge::new(router_scope, nav, gesture).mount(cx, target);
     }

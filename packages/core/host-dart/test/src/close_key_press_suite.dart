@@ -22,6 +22,9 @@ void runCloseKeyPress(Check c) {
   c.that(!orphan.down(closeKeyEscape, repeat: true, closeTarget: 0), 'an unowned orphan repeat');
   c.eq(orphan.up(closeKeyEscape), forward, 'its UP is forwarded');
   c.that(!p.down('Enter', repeat: false, closeTarget: 7), 'Enter is no close key');
+  final app = CloseKeyPress();
+  c.that(app.down(closeKeyGoBack, repeat: false, closeTarget: 0, appConsumed: true), 'the app consumed it');
+  c.that(app.up(closeKeyGoBack) & closeKeyUpConsumed != 0, 'and its UP');
   c.eq(p.up('Enter'), forward, 'other keys pass through');
   c.that(p.down(closeKeyGoBack, repeat: false, closeTarget: 7), 'GoBack DOWN');
   c.eq(p.up(closeKeyEscape), dropped, 'UP matches its own key');

@@ -53,8 +53,8 @@ class NvCanvasView extends StatefulWidget {
 /// Close requests ([INV:close-request-single-path]): `Escape` and system Back are forwarded as
 /// plain key DOWN + UP to the focused node and the runtime closes the overlay that owns them; the
 /// host only answers the platform's synchronous "consumed?" question from
-/// [NvCanvasController.closeRequestTarget] (Back pops the route iff no open overlay owns the
-/// request).
+/// [NvCanvasController.interceptsBack] (Back pops the route iff neither an open overlay nor the app
+/// wants it).
 class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver {
   final FocusNode _focus = FocusNode(debugLabel: 'NvCanvasView');
   final GlobalKey _surfaceKey = GlobalKey();
@@ -320,14 +320,16 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   }
 
   Widget _buildPopScope(NvCanvasController c) {
-    return ValueListenableBuilder<int>(
-      valueListenable: c.closeRequestTarget,
-      builder: (context, target, child) => PopScope<Object?>(
-        canPop: target == 0,
+    return ValueListenableBuilder<bool>(
+      valueListenable: c.interceptsBack,
+      builder: (context, intercepts, child) => PopScope<Object?>(
+        canPop: !intercepts,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) {
-            c.forwardCloseKeyPress(closeKeyGoBack, code: 'BrowserBack');
-          }
+          // The answer of a paired app comes too late to pop anything here.
+          if (didPop || c.forwardCloseKeyPress(closeKeyGoBack, code: 'BrowserBack') || c.isPairConnected) return;
+          // Nobody wanted it after all: what the system would have done.
+          final navigator = Navigator.maybeOf(context);
+          navigator != null && navigator.canPop() ? navigator.pop() : SystemNavigator.pop();
         },
         child: child!,
       ),

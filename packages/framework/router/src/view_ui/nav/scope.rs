@@ -17,7 +17,8 @@ pub(crate) enum Destination {
 
 /// What a view can do with routes of type `R`, at the level it is mounted.
 pub(crate) trait RouteOps<R: Routable> {
-    /// Address of `route` for the `href` of a link.
+    /// Address of `route` for the `href` of a link. Tracks the reader: the address of a page inside
+    /// of a frame has the state of the frame as well.
     fn href(&self, route: &R) -> String;
     fn navigate(&self, route: R, to: Destination) -> Result<(), NavigationError>;
     /// Changes the current route in place. Refused when the view it is for is not shown.
@@ -63,8 +64,9 @@ impl<R: Routable> RouteScope<R> {
         }
     }
 
-    pub(crate) fn ops(&self) -> Rc<dyn RouteOps<R>> {
-        self.ops.with_untracked(Rc::clone)
+    /// `None` once the view it belongs to has ended.
+    pub(crate) fn ops(&self) -> Option<Rc<dyn RouteOps<R>>> {
+        self.ops.try_with_untracked(Rc::clone).ok()
     }
 }
 
@@ -134,7 +136,7 @@ impl<R: Routable, T: PartialEq + Clone + 'static> UrlState<R, T> {
     /// filter, a sort order.
     ///
     /// Returns whether the address has the value now. It has not when the route lacks this part,
-    /// a guard refused, or this view is no longer the one shown.
+    /// a guard refused, or this view is no longer the one shown (or has ended).
     #[inline]
     pub fn set(self, value: T) -> bool {
         self.update(HistoryMode::Replace, |v| *v = value.clone())
@@ -150,7 +152,8 @@ impl<R: Routable, T: PartialEq + Clone + 'static> UrlState<R, T> {
     /// Changes the value in place with `f`.
     pub fn update(self, mode: HistoryMode, f: impl Fn(&mut T)) -> bool {
         let mut found = false;
-        let done = self.scope.ops().edit(mode, &mut |route| {
+        let Some(ops) = self.scope.ops() else { return false };
+        let done = ops.edit(mode, &mut |route| {
             if let Some(value) = (self.part)(route) {
                 found = true;
                 f(value);

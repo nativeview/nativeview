@@ -7,7 +7,7 @@ use std::rc::Rc;
 use nativeview_reactive::{try_use_context, LocalSignal, Memo, Signal};
 
 use crate::route::Routable;
-use crate::stack::{NavigationError, NavigationTransition};
+use crate::stack::{NavigationError, NavigationTransition, Step};
 use crate::tabs::TabRouterState;
 
 use super::Navigator;
@@ -73,12 +73,7 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabNavigator<T, R> {
         &self,
         index: usize,
     ) -> Result<NavigationTransition<R>, NavigationError> {
-        let target = self.with_state(|s| s.route_after_switch(index));
-        let this = *self;
-        self.nav.may_leave(target.as_ref(), move |_| drop(this.switch_tab_by_index(index)))?;
-        let done = self.nav.step(|_| self.with_state(|s| s.switch_tab_by_index(index)))?;
-        self.active_tab_index.set(done.active_tab_index);
-        Ok(done)
+        self.nav.run(Step::SwitchTab(index))
     }
 }
 

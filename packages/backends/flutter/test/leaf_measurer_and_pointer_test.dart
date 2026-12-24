@@ -132,6 +132,8 @@ final class _FakePointerController extends ChangeNotifier implements NvCanvasCon
   @override
   ValueListenable<int> get closeRequestTarget => _close;
   @override
+  final ValueNotifier<bool> interceptsBack = ValueNotifier<bool>(false);
+  @override
   ValueListenable<int> get focusedNode => _focused;
   @override
   int get focusedNodeId => _focused.value;

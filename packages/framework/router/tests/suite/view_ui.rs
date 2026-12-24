@@ -34,7 +34,7 @@ define_routes! {
         #[route("/docs/*slug", title = "Docs")]
         Docs { slug: String },
         #[route("/modal/confirm/:action", title = "Confirm")]
-        ConfirmModal { action: String },
+        ConfirmModal { action: Segment },
     }
 }
 
@@ -101,7 +101,7 @@ fn view_router_stack_push_pop_replace_link_params_query_and_modal_isolation() {
                 .child(
                     Link::new(
                         ViewRoute::ConfirmModal {
-                            action: "delete".into(),
+                            action: "delete".parse().unwrap(),
                         },
                         Text("Open Confirm Modal"),
                     )
@@ -361,7 +361,7 @@ fn view_tabs_preserves_stacks_and_shared_modal_host() {
     // Open shared modal and return to Home tab -> stack preserved and modal stays active.
     surface.run_in_runtime(|| {
         nav.open_modal(ViewRoute::ConfirmModal {
-            action: "save".into(),
+            action: "save".parse().unwrap(),
         })
         .expect("open modal");
         tabs.select_tab(AppTab::Home).expect("back to home tab");

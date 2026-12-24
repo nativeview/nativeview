@@ -410,7 +410,7 @@ nativeview-accessibility-web = { version = "=0.1.0", path = "packages/modules/ac
 nativeview-accessibility-windows = { path = "packages/modules/accessibility/windows" }
 nativeview-adaptive-paint = { version = "=0.1.0", path = "packages/modules/adaptive-paint" }
 nativeview-ai = { version = "=0.1.0", path = "packages/modules/ai" }
-nativeview-app-scene = { path = "packages/modules/app-scene" }
+nativeview-app-scene = { version = "=0.1.0", path = "packages/modules/app-scene" }
 nativeview-app-scene-web = { path = "packages/modules/app-scene/web" }
 nativeview-assets = { version = "=0.1.0", path = "packages/modules/assets" }
 nativeview-button = { version = "=0.1.0", path = "packages/modules/button" }

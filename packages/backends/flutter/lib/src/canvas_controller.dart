@@ -178,9 +178,11 @@ class NvCanvasController extends ChangeNotifier {
     _absorbDepth++;
     _needsNotify = true;
     try {
-      final (:closeTarget, :epoch) = withTree((t) => (closeTarget: t.s.facts.closeTarget, epoch: t.s.sceneEpoch));
+      final (:closeTarget, :handlesBack, :epoch) = withTree((t) =>
+          (closeTarget: t.s.facts.closeTarget, handlesBack: t.s.facts.backHandler != 0, epoch: t.s.sceneEpoch));
       final effectiveBefore = _overlayFocus.onEpoch(epoch, focusedBefore);
       _closeRequestTarget.value = closeTarget;
+      _interceptsBack.value = closeTarget != 0 || handlesBack;
       _syncColorScheme();
       if (isDisposed) return;
       _settleOverlayFocus(effectiveBefore);
@@ -333,10 +335,14 @@ class NvCanvasController extends ChangeNotifier {
       });
 
   /// The runtime's `close_target` scene fact of the latest published frame: the overlay an
-  /// unconsumed `Escape` / `GoBack` key down closes (`0`: none). Drives the synchronous "consume
-  /// Back?" answers ([PopScope.canPop], [KeyEventResult]).
+  /// unconsumed `Escape` / `GoBack` key down closes (`0`: none).
   ValueListenable<int> get closeRequestTarget => _closeRequestTarget;
   final ValueNotifier<int> _closeRequestTarget = ValueNotifier<int>(0);
+
+  /// Whether system Back goes to the runtime first ([PopScope.canPop]): an overlay owns it, or the
+  /// app handles it (the `back_handler` fact, for example a router with an entry to go back to).
+  ValueListenable<bool> get interceptsBack => _interceptsBack;
+  final ValueNotifier<bool> _interceptsBack = ValueNotifier<bool>(false);
 
   /// The focused node (raw `NodeId`), `0` when none. The canvas owns focus: a primary press or Tab
   /// moves it and the runtime hears it as `Focus` / `Blur`. Interactive overlays observe
@@ -423,29 +429,32 @@ class NvCanvasController extends ChangeNotifier {
   /// handles it sees it first; the runtime turns an unconsumed first DOWN into the overlay's
   /// `close` ([INV:close-request-single-path]: hosts never send `close` for these keys). Returns
   /// whether the host consumes the event: decided on the press's first DOWN from
-  /// [closeRequestTarget] and kept for its repeats and UP ([CloseKeyPress]); otherwise the
-  /// platform keeps its default (pop the route).
+  /// [closeRequestTarget] and the runtime's answer, and kept for its repeats and UP
+  /// ([CloseKeyPress]); otherwise the platform keeps its default (pop the route).
   bool forwardCloseKey(String key, {String code = '', required bool down, bool repeat = false}) {
-    if (isDisposed) {
+    if (isDisposed) return false;
+    final up = down ? 0 : _closeKeys.up(key);
+    if (!down && up & closeKeyUpForward == 0) return false; // an UP without a recorded DOWN is dropped
+    final target = focusedNodeId, closeTarget = _closeRequestTarget.value;
+    final appConsumed = _sendKey(RuntimeEvent.key(down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
+        target != 0 ? target : rootNodeId, key, code,
+        modifiers: repeat ? nvEventFlagModRepeat : 0, timestampUs: _nowUs()));
+    if (!down) return up & closeKeyUpConsumed != 0;
+    return _closeKeys.down(key, repeat: repeat, closeTarget: closeTarget, appConsumed: appConsumed);
+  }
+
+  /// Sends a key event; returns whether the runtime consumed it.
+  bool _sendKey(RuntimeEvent ev) {
+    final int disposition;
+    try {
+      disposition = session.dispatchEventsEx([ev]).disposition;
+    } on Exception catch (e, st) {
+      _report(e, st);
       return false;
     }
-    final bool consumed;
-    if (down) {
-      consumed = _closeKeys.down(key, repeat: repeat, closeTarget: _closeRequestTarget.value);
-    } else {
-      final up = _closeKeys.up(key);
-      if (up & closeKeyUpForward == 0) {
-        return false; // an UP without a recorded DOWN is dropped
-      }
-      consumed = up & closeKeyUpConsumed != 0;
-    }
-    final target = focusedNodeId;
-    dispatch([
-      RuntimeEvent.key(down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp, target != 0 ? target : rootNodeId,
-          key, code,
-          modifiers: repeat ? nvEventFlagModRepeat : 0, timestampUs: _nowUs()),
-    ]);
-    return consumed;
+    onEvent?.call(ev);
+    scheduleTick();
+    return (disposition & nvInputDispositionMask) != nvInputDispositionPassThrough;
   }
 
   /// Forwards a general hardware key DOWN or UP to [focusedNodeId] (else [rootNodeId]) via
@@ -457,20 +466,10 @@ class NvCanvasController extends ChangeNotifier {
       final i = t.s.indexOf(target), r = i < 0 ? -1 : t.s.rowOf(t.interaction, i);
       return r >= 0 && t.interaction!.boolean(r, InteractionTable.capturesTextKeys);
     });
-    final ev = RuntimeEvent.key(
+    return _sendKey(RuntimeEvent.key(
       down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp, target != 0 ? target : rootNodeId, key, code,
       modifiers: modifiers, keyCode: keyCode, composing: composing, inTextInput: inText, timestampUs: _nowUs(),
-    );
-    final int disposition;
-    try {
-      disposition = session.dispatchEventsEx([ev]).disposition;
-    } on Exception catch (e, st) {
-      _report(e, st);
-      return false;
-    }
-    onEvent?.call(ev);
-    scheduleTick();
-    return (disposition & nvInputDispositionMask) != nvInputDispositionPassThrough;
+    ));
   }
 
   /// One whole press of [key] (DOWN then UP), for platform actions without key events (system
@@ -644,7 +643,7 @@ class NvCanvasController extends ChangeNotifier {
     }
     _tickScheduled = false; _scrollPaging.reset(); _cancelDeferredTick();
     _leafMeasurerState[this]?.clear();
-    session.dispose(); _paragraphs.trim(); _closeRequestTarget.dispose(); _focusedNode.dispose();
+    session.dispose(); _paragraphs.trim(); _closeRequestTarget.dispose(); _interceptsBack.dispose(); _focusedNode.dispose();
     super.dispose();
   }
 }

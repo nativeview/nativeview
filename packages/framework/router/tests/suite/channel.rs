@@ -27,7 +27,7 @@ define_routes! {
         #[route("/docs/*slug", title = "Docs")]
         Docs { slug: String },
         #[route("/modal/confirm/:action", title = "Confirm")]
-        ConfirmModal { action: String },
+        ConfirmModal { action: Segment },
     }
 }
 

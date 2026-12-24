@@ -11,6 +11,8 @@ A document workspace whose whole shareable state is in its address: a frame per 
 ```bash
 # Skia desktop window
 cargo run --manifest-path packages/framework/router/example/Cargo.toml
+# Its first frame as a file, without a window
+cargo run --manifest-path packages/framework/router/example/Cargo.toml -- --screenshot workspace.png
 
 # Web: build, then serve web/ so that every path below /app returns index.html
 cargo build --manifest-path packages/framework/router/example/Cargo.toml \

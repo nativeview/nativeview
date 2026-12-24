@@ -27,6 +27,8 @@ devtools = ["dep:nativeview-engine", "nativeview-engine/devtools", "nativeview-v
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-app = { workspace = true }
+# Pure spec: ends the app and answers the close button of its window.
+nativeview-app-scene = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-hash = { workspace = true }

@@ -88,6 +88,35 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Unsaved work is left only after everyone agreed
+
+- **Resolve, ask, go (`packages/framework/router/src/stack/plan.rs`)**: every navigation is a `Step`. `plan` follows all redirects and says where it leads, the leave guards are asked about exactly that, and `commit` goes there once. Before, the guards were asked about the address that was wanted, and the navigation was repeated after the answer. These ways lost work without a question and ask now:
+  - a second guard, once the first had let go;
+  - Back by several entries to another visit of the same path, or a tab whose route has the same path;
+  - a redirect by a `NavigationGuard`;
+  - closing a modal;
+  - system Back on Android and in Compose: the question counted as "not handled", and the host ended the app. At the first entry nobody was asked.
+- **An answer counts once**, for the navigation it was given for. A second click on "Discard" went back twice, and an old question could throw away new work. `LeaveAttempt::proceed` returns whether it led away; called inside of `on_leave` it went back by two entries.
+- **The app itself**: system Back at the first entry, the close button of a desktop window, and `Navigator::end_app` ask the guards. `Navigator::has_unsaved` tells whether they would.
+- **History after a reload**: `go`, `can_go_forward`, and `can_pop_sync` know the entries of the page before. `pop` goes back by one entry, not to the last one the page has seen. An entry made by a `#part` link has its own state.
+- **Links**: the `href` of a link inside of a frame follows the state of the frame. `Link::exact` is for links that are tabs. `UrlState::set` after the end of its view returns `false` instead of failing.
+- **Changed**: `NavDriver` has `plan` and `commit` instead of one method per navigation. `NavigationError::Held` is new. `EntryState` has `last`.
+
+---
+
+## System Back reaches the app on Flutter
+
+- **System Back on Flutter (`packages/backends/flutter/`)** reaches an app that handles it, for example a router with an entry to go back to. Before, only open overlays got it: Back left the page although the router had one to go back to. When nobody wants it, the route pops as usual. `NvCanvasController.interceptsBack` is new.
+
+---
+
+## Addresses that would not come back do not compile
+
+- **`Segment` (`packages/framework/router/`)** is the type for the text of a `:param`: never empty, `.`, or `..`. `define_routes!` refuses `String` and `Option` there. An empty first field made `/:org/:repo` the address of another site (`//repo`), and a browser resolves dots.
+- **One query name for two values** no longer compiles, in one variant or in a frame and its nested page. Both read the first value.
+
+---
+
 ## A screen never appears under the address of another
 
 - **The identity of a view is computed from its path (`packages/framework/router/`)**: `ViewId` is a hash of the path and the number of the visit. A mounted screen, its saved state, and its scroll offsets are kept under it, so they cannot reach a page with another path. Before, a guard that redirected Back, Forward, or a reload gave the new page the identity of the old one: the login page got the saved state of a document, and the frame of one project stayed under the address of another.

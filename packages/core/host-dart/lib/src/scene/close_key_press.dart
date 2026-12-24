@@ -27,12 +27,13 @@ final class CloseKeyPress {
     return i < 0 ? 0 : 1 << i;
   }
 
-  /// A DOWN of [key]; [closeTarget] is the last frame's fact. Returns whether it is consumed.
-  bool down(String key, {required bool repeat, required int closeTarget}) {
+  /// A DOWN of [key]; [closeTarget] is the last frame's fact, [appConsumed] what the runtime said
+  /// about the key. Returns whether it is consumed.
+  bool down(String key, {required bool repeat, required int closeTarget, bool appConsumed = false}) {
     final b = _bit(key);
     if (b != 0 && (!repeat || _inFlight & b == 0)) {
       _inFlight |= b;
-      _consumed = closeTarget != 0 ? _consumed | b : _consumed & ~b;
+      _consumed = closeTarget != 0 || appConsumed ? _consumed | b : _consumed & ~b;
     }
     return _inFlight & _consumed & b != 0;
   }

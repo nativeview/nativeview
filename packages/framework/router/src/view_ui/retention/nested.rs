@@ -91,28 +91,31 @@ struct NestedOps<P: Routable, R: Routable> {
 }
 
 impl<P: Routable, R: Routable> NestedOps<P, R> {
-    fn whole(&self, route: &R) -> Option<P> {
-        let mut whole = self.parent.entry.with_untracked(|e| e.route.clone());
-        *(self.part)(&mut whole)? = route.clone();
-        Some(whole)
+    /// `route` in the frame as `frame` is.
+    fn whole(&self, mut frame: P, route: &R) -> Option<P> {
+        *(self.part)(&mut frame)? = route.clone();
+        Some(frame)
     }
 }
 
 impl<P: Routable, R: Routable> RouteOps<R> for NestedOps<P, R> {
     fn href(&self, route: &R) -> String {
-        self.whole(route).map_or_else(|| route.to_path(), |whole| self.parent.ops().href(&whole))
+        self.whole(self.parent.entry.with(|e| e.route.clone()), route)
+            .and_then(|whole| Some(self.parent.ops()?.href(&whole)))
+            .unwrap_or_else(|| route.to_path())
     }
 
     fn navigate(&self, route: R, to: Destination) -> Result<(), NavigationError> {
-        let whole = self.whole(&route).ok_or(NavigationError::NotShown)?;
-        self.parent.ops().navigate(whole, to)
+        let frame = self.parent.entry.with_untracked(|e| e.route.clone());
+        let whole = self.whole(frame, &route).ok_or(NavigationError::NotShown)?;
+        self.parent.ops().ok_or(NavigationError::NotShown)?.navigate(whole, to)
     }
 
     fn edit(&self, mode: HistoryMode, f: &mut dyn FnMut(&mut R)) -> Result<(), NavigationError> {
         if self.parent.entry.with_untracked(|e| e.views.get(1) != Some(&self.view)) {
             return Err(NavigationError::NotShown);
         }
-        self.parent.ops().edit(mode, &mut |whole| {
+        self.parent.ops().ok_or(NavigationError::NotShown)?.edit(mode, &mut |whole| {
             if let Some(route) = (self.part)(whole) {
                 f(route);
             }
@@ -120,6 +123,6 @@ impl<P: Routable, R: Routable> RouteOps<R> for NestedOps<P, R> {
     }
 
     fn part_of(&self, outermost: &dyn Any) -> Option<R> {
-        (self.part)(&mut self.parent.ops().part_of(outermost)?).cloned()
+        (self.part)(&mut self.parent.ops()?.part_of(outermost)?).cloned()
     }
 }

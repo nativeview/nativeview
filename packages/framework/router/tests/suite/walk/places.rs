@@ -62,3 +62,54 @@ fn a_view_has_the_same_identity_only_with_the_same_path() {
     // Home twice, documents 1 (twice), 2, projects 1 and 2 with three files.
     assert_eq!(path_of.len(), 9);
 }
+
+#[test]
+fn a_write_after_the_end_of_a_screen_is_refused() {
+    let browser = Browser::new("/doc/1");
+    let mut app = Running::open(&browser, &Setup::default());
+    let late = app.selection();
+    app.run(|nav| nav.push(App::Home).unwrap());
+    assert!(!app.run(|_| late.set(Some(4)) || late.push(Some(4))));
+    assert_eq!(browser.href(), "/");
+}
+
+#[test]
+fn a_reload_forgets_neither_what_lies_before_nor_after() {
+    let browser = Browser::new("/");
+    let mut app = Running::open(&browser, &Setup::default());
+    for n in 1..=4 {
+        app.run(|nav| nav.push(doc(n)).unwrap());
+    }
+    app.travel(&browser, -2);
+    drop(app);
+    let mut app = Running::open(&browser, &Setup::default());
+    assert!(app.run(|nav| nav.can_go_back() && nav.can_go_forward() && nav.can_pop_sync()));
+    for (delta, address) in [(2, "/doc/4"), (-1, "/doc/3"), (-3, "/")] {
+        app.run(|nav| nav.go(delta).unwrap());
+        app.run(|nav| nav.handle_popstate());
+        assert_eq!(browser.href(), address);
+        app.check(&browser).unwrap();
+    }
+    assert!(app.run(|nav| nav.go(5).is_err() && nav.pop().is_err()));
+    // Back one entry, not to the last one the page happens to know.
+    app.travel(&browser, 4);
+    drop(app);
+    let mut app = Running::open(&browser, &Setup::default());
+    app.travel(&browser, -4);
+    app.travel(&browser, 4);
+    app.run(|nav| nav.pop().unwrap());
+    app.run(|nav| nav.handle_popstate());
+    assert_eq!(browser.href(), "/doc/3");
+}
+
+#[test]
+fn a_kept_screen_cannot_write_into_the_address_of_the_one_shown() {
+    let setup = Setup { retention: RetentionPolicy::KeepStack { max_alive: 3 }, ..Setup::default() };
+    let browser = Browser::new("/doc/1");
+    let mut app = Running::open(&browser, &setup);
+    let behind = app.selection();
+    // The same kind of route, so that the write would fit.
+    app.run(|nav| nav.push(doc(2)).unwrap());
+    assert!(!app.run(|_| behind.set(Some(4)) || behind.push(Some(4))));
+    assert_eq!((browser.href().as_str(), browser.cursor()), ("/doc/2", 1));
+}

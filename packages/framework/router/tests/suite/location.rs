@@ -2,7 +2,7 @@
 //! fragment), nested routes, in-place edits, and history entries that share a view.
 
 use nativeview_router::prelude::*;
-use nativeview_router::{EntryState, HistoryMode, RouteEntry};
+use nativeview_router::{EntryState, HistoryMode, RouteEntry, Step};
 
 define_routes! {
     pub enum App {
@@ -28,7 +28,7 @@ define_routes! {
         #[route("/documents/:name", title = "Document")]
         Document {
             /// Fields can be documented.
-            name: String,
+            name: Segment,
             /// Also those with an attribute.
             #[query]
             side: Option<String>,
@@ -46,7 +46,7 @@ fn document(name: &str, side: Option<&str>, selected: &[u32]) -> App {
     App::Project {
         id: 7,
         page: Page::Document {
-            name: name.into(),
+            name: name.parse().unwrap(),
             side: side.map(Into::into),
             selected: selected.to_vec(),
             line: None,
@@ -64,7 +64,7 @@ fn nested_routes_round_trip_with_their_own_query_and_fragment() {
             "/projects/7/documents/a?sel=3#12",
             App::Project {
                 id: 7,
-                page: Page::Document { name: "a".into(), side: None, selected: vec![3], line: Some(12) },
+                page: Page::Document { name: "a".parse().unwrap(), side: None, selected: vec![3], line: Some(12) },
             },
         ),
         ("/files", App::Files { path: None }),
@@ -102,11 +102,11 @@ fn a_value_with_a_default_is_in_the_address_only_when_it_differs() {
 
 #[test]
 fn special_characters_survive_every_part_of_a_nested_address() {
-    for name in ["a/b", "ä ö", "100%", "?&=#", "+plus+", "日本 🚀", "%2F", "..", "\"<>'"] {
+    for name in ["a/b", "ä ö", "100%", "?&=#", "+plus+", "日本 🚀", "%2F", "...", "\"<>'"] {
         let route = App::Project {
             id: 1,
             page: Page::Document {
-                name: name.into(),
+                name: name.parse().unwrap(),
                 side: Some(name.into()),
                 selected: vec![],
                 line: Some(4),
@@ -202,11 +202,17 @@ fn driver(href: &str, initial: App) -> WebHistoryNavDriver<App, MemoryHistoryBac
     WebHistoryNavDriver::new(router, adapter)
 }
 
+/// The browser went somewhere by itself, and the page hears of it.
+fn arrive(d: &mut WebHistoryNavDriver<App, MemoryHistoryBackend>) -> Option<App> {
+    let plan = d.plan_arrival()?.ok()?;
+    Some(d.commit(plan).route)
+}
+
 #[test]
 fn five_hundred_selections_are_one_browser_entry() {
     let mut d = driver("/projects/7/documents/a", App::Home);
     for n in 0..500 {
-        d.replace(document("a", None, &[n])).unwrap();
+        d.step(Step::Replace(document("a", None, &[n]))).unwrap();
     }
     assert_eq!(d.adapter().backend().len(), 1);
     assert_eq!(d.adapter().backend().push_count(), 0);
@@ -218,42 +224,42 @@ fn five_hundred_selections_are_one_browser_entry() {
 fn changing_state_in_place_never_moves_the_viewport() {
     let mut d = driver("/projects/7/documents/a", App::Home);
     d.adapter_mut().backend_mut().clear_scroll_events();
-    d.replace(document("a", None, &[1])).unwrap();
-    d.push(document("a", None, &[2])).unwrap();
+    d.step(Step::Replace(document("a", None, &[1]))).unwrap();
+    d.step(Step::Push(document("a", None, &[2]))).unwrap();
     assert!(d.adapter().backend().scroll_events().is_empty());
-    d.push(document("b", None, &[])).unwrap();
+    d.step(Step::Push(document("b", None, &[]))).unwrap();
     assert_eq!(d.adapter().backend().scroll_events(), &[ScrollTarget::Top]);
 }
 
 #[test]
 fn pop_goes_back_in_the_browser_instead_of_rewriting_the_entry() {
     let mut d = driver("/", App::Home);
-    d.push(document("a", None, &[])).unwrap();
-    d.push(document("b", None, &[])).unwrap();
-    d.pop().unwrap();
+    d.step(Step::Push(document("a", None, &[]))).unwrap();
+    d.step(Step::Push(document("b", None, &[]))).unwrap();
+    d.step(Step::Pop).unwrap();
     let b = d.adapter().backend();
     assert_eq!((b.cursor(), b.len(), b.replace_count()), (1, 3, 1));
     assert_eq!(b.current_href(), "/projects/7/documents/a");
-    d.pop_to_root().unwrap();
+    d.step(Step::PopToRoot).unwrap();
     assert_eq!(d.adapter().backend().cursor(), 0);
     // The browser reports each of our own steps; they change nothing.
-    d.handle_popstate();
+    arrive(&mut d);
     assert_eq!(d.router().current_route(), &App::Home);
     // The entry `pop` left ahead in the browser is still reachable with Forward.
     d.adapter_mut().backend_mut().go_forward();
-    assert_eq!(d.handle_popstate(), Some(document("a", None, &[])));
-    assert_eq!((d.router().cursor(), d.router().history_len()), (1, 2));
+    assert_eq!(arrive(&mut d), Some(document("a", None, &[])));
+    assert_eq!((d.router().cursor(), d.router().history_len()), (1, 3), "as many as the browser has");
 }
 
 #[test]
 fn a_blocked_back_returns_to_the_entry_and_leaves_history_untouched() {
     let mut d = driver("/", App::Home);
-    d.push(document("a", None, &[])).unwrap();
+    d.step(Step::Push(document("a", None, &[]))).unwrap();
     d.add_guard_boxed(Box::new(guard_fn(|ctx: &NavigationContext<'_, App>| {
         if *ctx.to == App::Home { GuardDecision::Block } else { GuardDecision::Allow }
     })));
     d.adapter_mut().backend_mut().go_back();
-    assert_eq!(d.handle_popstate(), None);
+    assert_eq!(arrive(&mut d), None);
     let b = d.adapter().backend();
     assert_eq!(b.entries(), &["/".to_owned(), "/projects/7/documents/a".to_owned()]);
     assert_eq!(b.cursor(), 1);
@@ -263,8 +269,8 @@ fn a_blocked_back_returns_to_the_entry_and_leaves_history_untouched() {
 #[test]
 fn after_a_reload_back_and_forward_find_the_entries_of_the_earlier_document() {
     let mut first = driver("/", App::Home);
-    first.push(document("a", None, &[])).unwrap();
-    first.push(document("a", None, &[9])).unwrap();
+    first.step(Step::Push(document("a", None, &[]))).unwrap();
+    first.step(Step::Push(document("a", None, &[9]))).unwrap();
     let shared = first.router().current().views.clone();
     // The page reloads: the browser keeps its entries, the router starts from nothing.
     let mut router = RouterState::new(App::Home);
@@ -276,17 +282,17 @@ fn after_a_reload_back_and_forward_find_the_entries_of_the_earlier_document() {
     assert!(NavDriver::can_go_back(&d), "earlier entries exist in the browser");
 
     d.adapter_mut().backend_mut().go_back();
-    assert_eq!(d.handle_popstate(), Some(document("a", None, &[])));
+    assert_eq!(arrive(&mut d), Some(document("a", None, &[])));
     assert_eq!(d.router().current().views, shared, "still the same view");
     d.adapter_mut().backend_mut().go_back();
-    assert_eq!(d.handle_popstate(), Some(App::Home));
+    assert_eq!(arrive(&mut d), Some(App::Home));
     d.adapter_mut().backend_mut().go(2);
-    assert_eq!(d.handle_popstate(), Some(document("a", None, &[9])));
+    assert_eq!(arrive(&mut d), Some(document("a", None, &[9])));
     assert_eq!((d.router().cursor(), d.router().history_len()), (2, 3));
 
     // New ids never collide with those of the earlier document.
     let ids: Vec<u64> = d.router().entries().iter().map(|e| e.entry_id).collect();
-    d.push(App::Home).unwrap();
+    d.step(Step::Push(App::Home)).unwrap();
     assert!(!ids.contains(&d.router().current().entry_id));
 }
 
@@ -294,30 +300,30 @@ fn after_a_reload_back_and_forward_find_the_entries_of_the_earlier_document() {
 fn an_entry_the_browser_made_itself_becomes_an_entry_of_the_router() {
     let mut d = driver("/projects/7/documents/a", App::Home);
     d.adapter_mut().backend_mut().navigate_browser("/projects/7/documents/a#12");
-    d.handle_popstate();
+    arrive(&mut d);
     assert_eq!(d.router().history_len(), 2);
     let state: EntryState = d.adapter().backend().current_state().expect("stamped");
     assert_eq!(state.entry_id, d.router().current().entry_id);
     assert_eq!(state.position, 1);
-    d.pop().unwrap();
+    d.step(Step::Pop).unwrap();
     assert_eq!(d.adapter().backend().cursor(), 0);
 }
 
 #[test]
 fn an_anchor_the_route_does_not_hold_keeps_history_in_step() {
     let mut d = driver("/", App::Home);
-    d.push(App::Project { id: 7, page: Page::Overview }).unwrap();
+    d.step(Step::Push(App::Project { id: 7, page: Page::Overview })).unwrap();
     // `<a href="#team">`: the browser adds an entry, the route is the same.
     d.adapter_mut().backend_mut().navigate_browser("/projects/7#team");
-    d.handle_popstate();
+    arrive(&mut d);
     assert_eq!(d.adapter().backend().current_href(), "/projects/7#team");
     d.adapter_mut().backend_mut().go_back();
-    assert_eq!(d.handle_popstate(), None, "the same place");
-    d.push(document("a", None, &[])).unwrap();
+    assert_eq!(arrive(&mut d), Some(App::Project { id: 7, page: Page::Overview }));
+    d.step(Step::Push(document("a", None, &[]))).unwrap();
     assert_eq!(d.adapter().backend().cursor(), 2);
-    d.pop().unwrap();
+    d.step(Step::Pop).unwrap();
     assert_eq!(d.adapter().backend().current_href(), "/projects/7");
-    d.pop().unwrap();
+    d.step(Step::Pop).unwrap();
     assert_eq!((d.adapter().backend().cursor(), d.adapter().backend().current_href()), (0, "/".into()));
 }
 
@@ -331,10 +337,21 @@ fn damaged_escapes_in_an_address_are_read_literally() {
 
 #[test]
 fn entry_state_survives_its_text_form() {
-    let s = EntryState { entry_id: 1_766_000_000_123_004, position: 12, serials: vec![5, 1_766_000_000_123_004] };
+    let s = EntryState { entry_id: 1_766_000_000_123_004, position: 12, last: 14, serials: vec![5, 1_766_000_000_123_004] };
     assert_eq!(EntryState::decode(&s.encode()), Some(s));
-    for bad in ["", "1", "1.x", "a.b.c", "1.2.", "0.0.1"] {
+    for bad in ["", "1", "1.x", "a.b.c.d", "1.2.3", "1.2.3.", "0.0.0.1"] {
         assert_eq!(EntryState::decode(bad), None, "{bad:?}");
     }
     let _ = HistoryMode::Replace;
+}
+
+#[test]
+fn what_no_address_can_hold_is_no_segment() {
+    for text in ["", ".", ".."] {
+        assert_eq!(Segment::new(text), None);
+        assert!(text.parse::<Segment>().is_err());
+    }
+    // So the first part of a path is never empty, and the address never that of another site.
+    assert_eq!(App::parse_uri("//evil.example"), None);
+    assert_eq!(App::parse_uri("/projects/7/documents/"), App::parse_uri("/projects/7/documents"));
 }
