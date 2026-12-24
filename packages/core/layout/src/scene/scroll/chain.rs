@@ -72,7 +72,7 @@ impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
             let computed = compute_scroll_content_size_rtl(
                 store,
                 |n| self.layout.layout_of(n),
-                |n| cascade.snap_item(store, n),
+                |n| cascade.display(store, n),
                 id,
                 cascade.is_rtl(store, id),
             );
