@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Two texts side by side
+
+- **`use_passage_links` (`packages/framework/ui/`)** connects passages of two texts that scroll on their own: a text and its translation, a comment and its line. Passages that belong together have the same key.
+  - `align` brings the counterpart of a passage to the same height. The side it was picked from stays still, unless the passage is out of sight. `reveal` moves nothing when both are in sight.
+  - `passage_part` binds words inside of a node, and several nodes can form one passage.
+  - `PassageGutter` draws a line between counterparts that follows while either side scrolls.
+- **`AutoResizeTextarea`** is as tall as its text, with styled spans and selection like `NativeTextInput`.
+- **`LayoutEvent::Layout` on the web** gives the position as if nothing were scrolled, like the other hosts do. Before, it depended on the scroll offset at that moment. It also fires when a node only moves, for example because one above it grew.
+- **`Link::style` takes a reactive style**, so a link can follow the theme and show that it is the current page.
+
+---
+
 ## Block Editor and Rooms: After a Review with Refusals and Lost Frames
 
 - **A refusal keeps what the room has accepted (`packages/framework/sync/src/client/rollback.rs`)**: an accepted value or list entry did not reach the confirmed state while a later one was on its way. When that one was refused, its author lost the accepted one for good and saw another document than everybody else.

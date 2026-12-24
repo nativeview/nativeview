@@ -9,6 +9,8 @@ pub(crate) mod form_bindings;
 pub mod form_view;
 pub mod forms;
 #[cfg(feature = "text-input")]
+pub mod auto_resize;
+#[cfg(feature = "text-input")]
 pub mod input;
 pub mod native;
 #[cfg(feature = "checkbox")]

@@ -317,7 +317,7 @@ pub use nativeview_glass::{
 };
 #[cfg(feature = "text-input")]
 pub use components::{
-    AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,
+    AutoResizeTextarea, AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,
     ConversationParticipant, FormField, FormHiddenField, Input, InputKind, InputMode,
     NativeTextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans,
     TextInputTable, TextInputValue, TextSelection,

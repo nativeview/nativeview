@@ -28,6 +28,8 @@ fn ui_components_snippets_compile_and_mount() {
                         ui_components::DeleteProjectButton()
                         ui_components::ComposeDraft()
                         ui_components::SaveButton()
+                        ui_components::CommentField()
+                        ui_components::Translation()
                     }
                 }
             }

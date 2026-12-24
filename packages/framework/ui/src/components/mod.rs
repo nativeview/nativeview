@@ -16,6 +16,7 @@ pub mod layout;
 #[cfg(feature = "overlays")]
 pub mod overlays;
 pub mod pan;
+pub mod passage_links;
 pub mod primitives;
 pub mod roles;
 pub mod selection;
@@ -207,6 +208,8 @@ pub use native_segmented_control::{
 pub use native_select::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptions, SelectValue};
 #[cfg(feature = "toggle")]
 pub use native_switch::{NativeSwitch, ToggleValue};
+#[cfg(feature = "text-input")]
+pub use inputs::auto_resize::AutoResizeTextarea;
 #[cfg(feature = "text-input")]
 pub use text_input::{
     AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,

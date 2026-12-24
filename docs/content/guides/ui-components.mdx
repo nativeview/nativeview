@@ -156,6 +156,17 @@ Form controls take their current value and an `on_change` callback. Keep the val
 
 </LangOnly>
 
+## Grow a field with its text
+
+`AutoResizeTextarea` is as tall as the text it holds, so the page scrolls and the field does not. Use it for text that is part of a longer page, such as a comment or a paragraph of a document. Style it with `text_style`.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=growing_field
+```
+
+</LangOnly>
+
 ## Use a fluid slider
 
 Set `style: SliderStyle::Fluid` on `Slider` for a thumbless capsule track that expands while pressed and rubber-band stretches past either bound.
@@ -205,6 +216,21 @@ Pair `Sheet` with `SheetDock` when a compose flow should minimize into a bottom 
 
 Call `minimize()` on the dock handle to dock programmatically, or pass `dock_preview` to cross-fade bar content during the transition. Set `transition_mode` to `HeroTransitionMode::CrossPlatform` if you want the cross-platform spring morph on iOS instead of the native sheet transition.
 
+## Connect passages of two texts
+
+`use_passage_links` connects two texts that scroll on their own, such as a text and its translation. Give passages that belong together the same key on both sides. `align` then scrolls the other text until the counterpart stands at the same height. The text the user picked from does not move, unless the passage is out of sight.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=passage_links
+```
+
+- `reveal` does the same as `align`, but moves nothing when both passages are already in sight. Use it for a page that opens at a passage.
+- `passage_part` binds some words inside of a node.
+- `PassageGutter` between the two texts draws a line from each passage to its counterpart. It needs the `svg` feature. The line is decoration, so tell assistive technology which passage is selected, for example with `aria_pressed`.
+
+</LangOnly>
+
 ## Confirm an action with a toast
 
 A toast reports the result of an action without interrupting the user. Add a `ToastProvider` once near the root, then call `use_toast()` wherever you need it.
@@ -224,7 +250,7 @@ Screen readers announce toasts automatically.
 |---|---|
 | Layout | [Stack](/api/nativeview-ui/struct.Stack), [Row](/api/nativeview-ui/struct.Row), [Col](/api/nativeview-ui/struct.Col), [Card](/api/nativeview-ui/struct.Card), [Separator](/api/nativeview-ui/struct.Separator), [SplitPane](/api/nativeview-ui/struct.SplitPane) |
 | Actions | [Button](/api/nativeview-ui/struct.Button), [IconButton](/api/nativeview-ui/struct.IconButton), [Badge](/api/nativeview-ui/struct.Badge), [Progress](/api/nativeview-ui/struct.Progress) |
-| Forms | [Input](/api/nativeview-ui/struct.Input), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
+| Forms | [Input](/api/nativeview-ui/struct.Input), [AutoResizeTextarea](/api/nativeview-ui/struct.AutoResizeTextarea), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
 | Navigation | [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
 | Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [Sheet](/api/nativeview-ui/struct.Sheet), [SheetDock](/api/nativeview-ui/struct.SheetDock), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
 | Data | [Table](/api/nativeview-ui/struct.Table), [DataGrid](/api/nativeview-ui/struct.DataGrid), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList) |
