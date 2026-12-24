@@ -105,10 +105,8 @@ impl From<AnimationDurationMs> for u32 {
 
 /// Soft/virtual keyboard occlusion geometry propagated from mobile and web hosts.
 ///
-/// Compact 8-byte `#[repr(C)]` value (`f32 + u16 + u16`, zero padding) carried field by field
-/// through `NvCodec` window events and `nativeview-interop::traits::TraitEnvironment`; no
-/// foreign-language mirror reads its memory layout.
-#[repr(C)]
+/// Compact 8-byte value (`f32 + u16 + u16`, zero padding) carried field by field through `NvCodec`
+/// window events and `nativeview-interop::traits::TraitEnvironment`; its memory layout is no contract.
 #[derive(Debug, Clone, Copy, PartialEq, Default, nativeview_codec::NvCodec)]
 pub struct KeyboardInsets {
     /// Occluded vertical height at the bottom of the viewport in logical points/dp (`>= 0.0`).
@@ -121,10 +119,6 @@ pub struct KeyboardInsets {
 
 const _: () = {
     assert!(size_of::<KeyboardInsets>() == 8);
-    assert!(align_of::<KeyboardInsets>() == 4);
-    assert!(core::mem::offset_of!(KeyboardInsets, height) == 0);
-    assert!(core::mem::offset_of!(KeyboardInsets, animation_duration_ms) == 4);
-    assert!(core::mem::offset_of!(KeyboardInsets, flags) == 6);
     assert!(KeyboardInsetFlags::VISIBLE.bits() as u32 == NV_KEYBOARD_INSET_FLAG_VISIBLE);
     assert!(
         KeyboardInsetFlags::INTERACTIVE_DISMISS.bits() as u32

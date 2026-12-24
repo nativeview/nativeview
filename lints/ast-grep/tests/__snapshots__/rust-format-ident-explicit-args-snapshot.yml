@@ -1,0 +1,60 @@
+id: rust-format-ident-explicit-args
+snapshots:
+  "fn f(i: usize, span: Span) -> Ident { format_ident!(\"__nv_hr{i}\", span = span) }\n":
+    labels:
+    - source: "\"__nv_hr{i}\""
+      style: primary
+      start: 52
+      end: 64
+    - source: format_ident
+      style: secondary
+      start: 38
+      end: 50
+    - source: format_ident!("__nv_hr{i}", span = span)
+      style: secondary
+      start: 38
+      end: 78
+    - source: ("__nv_hr{i}", span = span)
+      style: secondary
+      start: 51
+      end: 78
+  "fn f(ident: &Ident) -> Ident { format_ident!(\"__nv_set_{ident}\") }\n":
+    labels:
+    - source: "\"__nv_set_{ident}\""
+      style: primary
+      start: 45
+      end: 63
+    - source: format_ident
+      style: secondary
+      start: 31
+      end: 43
+    - source: format_ident!("__nv_set_{ident}")
+      style: secondary
+      start: 31
+      end: 64
+    - source: ("__nv_set_{ident}")
+      style: secondary
+      start: 44
+      end: 64
+  "fn f(name: &Ident) -> Ident { quote::format_ident!(\"{name}Store\") }\n":
+    labels:
+    - source: "\"{name}Store\""
+      style: primary
+      start: 51
+      end: 64
+    - source: format_ident
+      style: secondary
+      start: 37
+      end: 49
+    - source: quote::format_ident
+      style: secondary
+      start: 30
+      end: 49
+    - source: quote::format_ident!("{name}Store")
+      style: secondary
+      start: 30
+      end: 65
+    - source: ("{name}Store")
+      style: secondary
+      start: 50
+      end: 65

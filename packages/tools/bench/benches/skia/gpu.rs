@@ -9,6 +9,8 @@
 #[path = "scenes.rs"]
 mod scenes;
 
+use std::hint::black_box;
+
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_backend_skia::gpu::{GpuBackendKind, GpuSurface, GpuSurfaceConfig};
 use nativeview_backend_skia::GpuSurfaceBackend;
@@ -85,14 +87,14 @@ fn bench_gpu_ui_and_plugins(c: &mut Criterion) {
         c,
         "skia_gpu/svg_icons64",
         "24",
-        svg_fixture(&icon, 64, 24.0, make_gpu_surface),
+        svg_fixture(black_box(&icon), 64, 24.0, make_gpu_surface),
     );
     let complex = complex_picture();
     bench_case(
         c,
         "skia_gpu/svg_complex",
         "1024",
-        svg_fixture(&complex, 1, 1024.0, make_gpu_surface),
+        svg_fixture(black_box(&complex), 1, 1024.0, make_gpu_surface),
     );
 }
 

@@ -159,6 +159,7 @@ fn sanitize_host_label(name: &str) -> String {
 ///   `<sanitize_host_label(record.name)>.local`.
 /// - When `record.host` is a hostname (no `A` record emitted), points at `record.host` normalized
 ///   with `.local` when single-label (e.g. `devbox` -> `devbox.local`, `devbox.local.` -> `devbox.local`).
+#[expect(clippy::disallowed_methods, reason = "the labels are written into the DNS packet")]
 pub(crate) fn resolve_srv_target_labels(record: &MdnsServiceRecord) -> Vec<String> {
     if record.ipv4_addr().is_some()
         || record.host.trim_matches(['[', ']']).parse::<Ipv6Addr>().is_ok()
@@ -169,11 +170,7 @@ pub(crate) fn resolve_srv_target_labels(record: &MdnsServiceRecord) -> Vec<Strin
     let mut labels: Vec<String> = trimmed
         .split('.')
         .filter(|seg| !seg.is_empty())
-        .map(|seg| {
-            let mut label = seg.to_owned();
-            label.make_ascii_lowercase();
-            label
-        })
+        .map(str::to_ascii_lowercase)
         .collect();
     if labels.is_empty() {
         return vec![sanitize_host_label(&record.name), MDNS_SERVICE_DOMAIN.to_owned()];

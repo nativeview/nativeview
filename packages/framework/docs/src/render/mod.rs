@@ -403,6 +403,7 @@ fn collect_inline_plain_text(inlines: &[nativeview_mdx::Inline], out: &mut Strin
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "the words are sorted and compared as a set")]
 fn significant_words(text: &str) -> Vec<String> {
     const STOP: &[&str] = &[
         "the", "and", "for", "with", "that", "this", "from", "into", "your", "each", "over",
@@ -412,11 +413,7 @@ fn significant_words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = text
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| w.len() >= 4 && !STOP.iter().any(|stop| w.eq_ignore_ascii_case(stop)))
-        .map(|w| {
-            let mut word = w.to_owned();
-            word.make_ascii_lowercase();
-            word
-        })
+        .map(str::to_ascii_lowercase)
         .collect();
     words.sort();
     words.dedup();

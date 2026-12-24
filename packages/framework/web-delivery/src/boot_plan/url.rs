@@ -58,8 +58,8 @@ pub(crate) fn normalize_origin_url(raw: &str) -> Option<String> {
             return None;
         }
         let port = parse_optional_port(port_rem)?;
-        let mut host = host_raw.to_owned();
-        host.make_ascii_lowercase();
+        #[expect(clippy::disallowed_methods, reason = "the origin is built from the owned host")]
+        let host = host_raw.to_ascii_lowercase();
         (host, port)
     };
 

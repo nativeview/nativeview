@@ -354,15 +354,12 @@ fn extract_attr_value<'a>(re: Option<&Regex>, tag: &'a str) -> Option<&'a str> {
         .map(|m| m.as_str())
 }
 
+#[expect(clippy::disallowed_methods, reason = "the rels are stored as set keys")]
 fn extract_link_rels(tag: &str) -> Vec<String> {
     extract_attr_value(LINK_REL_ATTR_RE.as_ref(), tag)
         .map(|raw| {
             raw.split_ascii_whitespace()
-                .map(|rel| {
-                    let mut rel = rel.to_owned();
-                    rel.make_ascii_lowercase();
-                    rel
-                })
+                .map(str::to_ascii_lowercase)
                 .collect()
         })
         .unwrap_or_default()

@@ -4,6 +4,8 @@
 #[path = "scenes.rs"]
 mod scenes;
 
+use std::hint::black_box;
+
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_backend_skia::CpuSkiaSurface;
 use nativeview_svg::SvgPicture;
@@ -47,7 +49,7 @@ fn bench_svg(c: &mut Criterion) {
             c,
             "skia_plugin/svg_icons64",
             &format!("{size}"),
-            svg_fixture(&icon, 64, size, make_cpu),
+            svg_fixture(black_box(&icon), 64, size, make_cpu),
         );
     }
     let complex = complex_picture();
@@ -56,7 +58,7 @@ fn bench_svg(c: &mut Criterion) {
             c,
             "skia_plugin/svg_complex",
             &format!("{size}"),
-            svg_fixture(&complex, 1, size, make_cpu),
+            svg_fixture(black_box(&complex), 1, size, make_cpu),
         );
     }
 }
