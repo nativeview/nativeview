@@ -8,7 +8,7 @@
 
 ## 1. Problem
 
-NVE can edit plain text (`TextInput`), Markdown source (`MarkdownInput`), and code (`CodeEditor`). It cannot edit a formatted document, and two people cannot edit the same text: `SyncDoc` holds registers, lists, sets, and counters, so a string is replaced as a whole by the last writer.
+NativeView can edit plain text (`TextInput`), Markdown source (`MarkdownInput`), and code (`CodeEditor`). It cannot edit a formatted document, and two people cannot edit the same text: `SyncDoc` holds registers, lists, sets, and counters, so a string is replaced as a whole by the last writer.
 
 Document workspaces need both at once: several people write together, comments hang on single phrases, an assistant proposes changes, and the result goes back into a Word file paragraph by paragraph. Notes, issue trackers, and CMS apps need subsets of the same primitives.
 
@@ -45,7 +45,7 @@ One input per block wins on every host except for cross-block selection, which ย
 
 `loro` 1.21.2 was tested as the alternative. Its merge behavior is good: concurrent inserts both survive, overlapping marks compose, and undo reverts only the local user's edits. It is not adopted as a dependency:
 
-- **Size.** Its published web build (`loro-crdt` 1.21.2, `loro_wasm_bg.wasm`, with JS bindings compiled in) is 2,460 KB raw and 815 KB with Brotli 11. The production budget for a whole NVE web app is 240 KB (`docs/research/wasm-size/toolchain.md`).
+- **Size.** Its published web build (`loro-crdt` 1.21.2, `loro_wasm_bg.wasm`, with JS bindings compiled in) is 2,460 KB raw and 815 KB with Brotli 11. The production budget for a whole NativeView web app is 240 KB (`docs/research/wasm-size/toolchain.md`).
 - **Two systems.** It brings its own version vector, wire format, snapshot format, and peer model. `RoomPolicy::validate_record` authorizes every record today; opaque `loro` updates would bypass it.
 - **Need.** Texts stay short (ยง 3.3). The hard part of a general text CRDT, very long texts with long histories, does not arise.
 

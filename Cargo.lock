@@ -5901,9 +5901,11 @@ dependencies = [
 name = "nativeview-editor"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "minicbor",
  "nativeview-crdt",
  "nativeview-sync",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
  "unicode-segmentation",
 ]

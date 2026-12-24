@@ -21,7 +21,13 @@ nativeview-sync = { workspace = true }
 unicode-segmentation = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-test-support = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "perf"
+harness = false
 
 [lints]
 workspace = true

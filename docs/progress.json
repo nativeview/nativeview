@@ -414,6 +414,12 @@
         "summary": "Complete Fumadocs-inspired documentation shell dogfooded live by nativeview-docs-site: OKLCH Theme, appearance-correct static SSR, declarative pseudo-states, roving-tabindex theme radiogroup and tabs, top-layer Sheet mobile drawer and Dialog search modal with autofocus + return-focus restoration, Unicode case-folding highlights, cross-platform Rust scroll-spy (`DocsScrollSpyState` + `on_scroll` + `on_layout` + `Scroll::requested_scroll_y/seq`) and cancel-on-drop `nativeview-timer` timed copy-reset across Web and native Skia, 0-alloc CountingAlloc guards, Criterion benches, and live Chrome CDP desktop/mobile E2E."
       },
       {
+        "id": "editor",
+        "level": "L1",
+        "disposition": "keep",
+        "summary": "Headless model of a collaborative block editor over nativeview-sync texts: split, join, move, remove, kinds, attributes, formatting, one undo history over text and structure, rewrites that keep every concurrent version until a person chooses, suggestions decided by parts, origin marks for unchecked text, and copies. Random histories of several peers with frame loss converge and lose no visible character. No surface yet (docs/design/block-editor.md, slice 5)."
+      },
+      {
         "id": "guest-wasm",
         "level": "L1",
         "disposition": "keep-and-harden",

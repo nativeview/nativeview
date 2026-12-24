@@ -351,20 +351,30 @@ impl Editor {
     /// they typed keeps its place, and a block they moved again stays where they put it. Returns
     /// `false` when there is nothing to undo.
     pub fn undo(&mut self, client: &mut SyncClient, now_ms: u64) -> Result<bool, EditorError> {
-        self.forget_refused(client);
-        let mut tx = Transaction::new(client, self.key, now_ms);
-        let stands_for = &mut self.stands_for;
-        let undone = self.history.undo(|undo| tx.revert(undo, stands_for))?;
-        Ok(undone)
+        self.shift(client, now_ms, false)
     }
 
     /// Reverts the last [`Self::undo`].
     pub fn redo(&mut self, client: &mut SyncClient, now_ms: u64) -> Result<bool, EditorError> {
+        self.shift(client, now_ms, true)
+    }
+
+    fn shift(
+        &mut self,
+        client: &mut SyncClient,
+        now_ms: u64,
+        redo: bool,
+    ) -> Result<bool, EditorError> {
         self.forget_refused(client);
         let mut tx = Transaction::new(client, self.key, now_ms);
         let stands_for = &mut self.stands_for;
-        let redone = self.history.redo(|undo| tx.revert(undo, stands_for))?;
-        Ok(redone)
+        let revert = |undo: &Undo| tx.revert(undo, stands_for);
+        let acted = if redo {
+            self.history.redo(revert)
+        } else {
+            self.history.undo(revert)
+        };
+        Ok(acted?)
     }
 
     /// Edits the room refused are no steps any more, and an undo it refused did not happen.
