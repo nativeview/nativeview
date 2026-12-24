@@ -177,9 +177,7 @@ public struct NvSliderModel: Hashable, Sendable {
     public static var railThicknessPx: Double { Double(NvSliderPolicy.sliderRailThicknessPx) }
     public static var thumbDiameterPx: Double { Double(NvSliderPolicy.sliderThumbDiameterPx) }
     public static var fluidRestThicknessPx: Double { Double(NvSliderPolicy.sliderFluidRestThicknessPx) }
-    public static var fluidExpandedThicknessPx: Double { Double(NvSliderPolicy.sliderFluidExpandedThicknessPx) }
     public static var fluidStretchLimitPx: Double { Double(NvSliderPolicy.sliderFluidStretchLimitPx) }
-    public static var fluidIconNudgePx: Double { Double(NvSliderPolicy.sliderFluidIconNudgePx) }
     public static var tickDiameterPx: Double { Double(NvSliderPolicy.sliderTickDiameterPx) }
     public static var maxRenderedTicks: Int { NvSliderPolicy.sliderMaxRenderedTicks }
     public static var defaultFillColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderFillRgba)) }

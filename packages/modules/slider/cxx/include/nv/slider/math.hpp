@@ -5,6 +5,7 @@
 // `nv_slider_policy.generated.h` (`SLIDER_POLICY`).
 #pragma once
 
+#include <nv/slider/nv_slider_fluid_track_policy.generated.h>
 #include <nv/slider/nv_slider_policy.generated.h>
 #include <nv/slider/nv_slider_tables.generated.h>
 

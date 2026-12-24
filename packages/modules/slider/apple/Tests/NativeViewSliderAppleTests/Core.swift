@@ -196,9 +196,7 @@ final class NativeViewSliderAppleTests: XCTestCase {
     func testFluidNeutralTicksAndRubberBandStretchMath() throws {
         XCTAssertEqual(NvSliderTables.Slider.Event.stretch.rawValue, 2)
         XCTAssertEqual(NvSliderModel.fluidRestThicknessPx, 7)
-        XCTAssertEqual(NvSliderModel.fluidExpandedThicknessPx, 14)
         XCTAssertEqual(NvSliderModel.fluidStretchLimitPx, 17)
-        XCTAssertEqual(NvSliderModel.fluidIconNudgePx, 8)
         XCTAssertEqual(NvSliderModel.tickDiameterPx, 4)
         XCTAssertEqual(NvSliderModel.maxRenderedTicks, 128)
 

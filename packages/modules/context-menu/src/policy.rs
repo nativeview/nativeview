@@ -34,8 +34,6 @@ nativeview_abi::nv_policy! {
     pub const CONTEXT_MENU_MAX_WIDTH_PX: u16 = 320;
     /// Single-line menu item row height in logical px when opened with a mouse or keyboard.
     pub const CONTEXT_MENU_ITEM_HEIGHT_PX: u16 = 32;
-    /// Single-line menu item row height in logical px when opened by touch (minimum touch target).
-    pub const CONTEXT_MENU_TOUCH_ITEM_HEIGHT_PX: u16 = 44;
     /// Default visual separator row height in logical px.
     pub const CONTEXT_MENU_SEPARATOR_HEIGHT_PX: u16 = 9;
     /// Default menu surface corner radius in logical px.
@@ -65,8 +63,6 @@ nativeview_abi::nv_policy! {
     pub const CONTEXT_MENU_DESTRUCTIVE_RGBA: u64 = 0xFF26_26DC;
     /// Light-scheme separator rule RGBA word (`#000000` at 8%).
     pub const CONTEXT_MENU_SEPARATOR_RGBA: u64 = 0x1400_0000;
-    /// Light-scheme RGBA word of the layer that dims the page under a touch menu (`#000000` at 20%).
-    pub const CONTEXT_MENU_BACKDROP_RGBA: u64 = 0x3300_0000;
     /// Dark-scheme menu surface background RGBA word (`#232326`).
     pub const CONTEXT_MENU_DARK_BG_RGBA: u64 = 0xFF26_2323;
     /// Dark-scheme menu surface border RGBA word (`#FFFFFF` at 12%).
@@ -81,11 +77,26 @@ nativeview_abi::nv_policy! {
     pub const CONTEXT_MENU_DARK_DESTRUCTIVE_RGBA: u64 = 0xFF71_71F8;
     /// Dark-scheme separator rule RGBA word (`#FFFFFF` at 9%).
     pub const CONTEXT_MENU_DARK_SEPARATOR_RGBA: u64 = 0x17FF_FFFF;
-    /// Dark-scheme RGBA word of the layer that dims the page under a touch menu (`#000000` at 50%).
-    pub const CONTEXT_MENU_DARK_BACKDROP_RGBA: u64 = 0x8000_0000;
     /// Disabled item opacity percentage (`45` = `0.45`).
     pub const CONTEXT_MENU_DISABLED_ALPHA_PCT: u16 = 45;
 }
+
+nativeview_abi::nv_policy! {
+    /// Row geometry of a menu opened by touch, for hosts that place their own content around it.
+    pub policy CONTEXT_MENU_TOUCH_POLICY = "context-menu-touch" in PolicyHome::Module("context-menu"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/context-menu/apple/IosOverlay.mm",
+        },
+    ];
+    /// Single-line menu item row height in logical px when opened by touch (minimum touch target).
+    pub const CONTEXT_MENU_TOUCH_ITEM_HEIGHT_PX: u16 = 44;
+}
+
+/// Light-scheme RGBA word of the layer that dims the page under a touch menu (`#000000` at 20%).
+pub const CONTEXT_MENU_BACKDROP_RGBA: u64 = 0x3300_0000;
+/// Dark-scheme RGBA word of the layer that dims the page under a touch menu (`#000000` at 50%).
+pub const CONTEXT_MENU_DARK_BACKDROP_RGBA: u64 = 0x8000_0000;
 
 const _: () = {
     assert!(CONTEXT_MENU_BG_RGBA == Rgba::WHITE.to_word() as u64);

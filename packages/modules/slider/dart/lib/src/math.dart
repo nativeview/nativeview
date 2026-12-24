@@ -6,6 +6,7 @@ import 'dart:math' as math;
 
 import 'package:nativeview_host/nativeview_host.dart' show f32FromBits, f32ToBits;
 
+import 'nv_slider_fluid_track_policy.generated.dart';
 import 'nv_slider_policy.generated.dart';
 
 /// Implicit opacity applied to disabled sliders when `Visual.opacity` is unset.
@@ -27,13 +28,13 @@ double get nvSliderDefaultThumbDiameter => NvSliderPolicy.sliderThumbDiameterPx.
 double get nvSliderFluidRestThickness => NvSliderPolicy.sliderFluidRestThicknessPx.toDouble();
 
 /// Default expanded fluid capsule track thickness in logical px from [NvSliderPolicy].
-double get nvSliderFluidExpandedThickness => NvSliderPolicy.sliderFluidExpandedThicknessPx.toDouble();
+double get nvSliderFluidExpandedThickness => NvSliderFluidTrackPolicy.sliderFluidExpandedThicknessPx.toDouble();
 
 /// Default maximum fluid edge rubber-band stretch in logical px from [NvSliderPolicy].
 double get nvSliderFluidStretchLimit => NvSliderPolicy.sliderFluidStretchLimitPx.toDouble();
 
 /// Default flanking icon nudge displacement in logical px from [NvSliderPolicy].
-double get nvSliderFluidIconNudge => NvSliderPolicy.sliderFluidIconNudgePx.toDouble();
+double get nvSliderFluidIconNudge => NvSliderFluidTrackPolicy.sliderFluidIconNudgePx.toDouble();
 
 /// Default circular tick mark diameter in logical px from [NvSliderPolicy].
 double get nvSliderTickDiameter => NvSliderPolicy.sliderTickDiameterPx.toDouble();
@@ -148,7 +149,7 @@ double fluidTrackThickness(
   final t = activeT.isFinite ? activeT.clamp(0.0, 1.0) : 0.0;
   final sr = stretchRatio.isFinite ? stretchRatio.abs().clamp(0.0, 1.0) : 0.0;
   final base = restingPx + (expandedPx - restingPx) * t;
-  final thinning = NvSliderPolicy.sliderFluidThinningMille / 1000.0;
+  final thinning = NvSliderFluidTrackPolicy.sliderFluidThinningMille / 1000.0;
   final thickness = base * (1.0 - thinning * sr);
   return thickness < 1.0 ? 1.0 : thickness;
 }

@@ -37,16 +37,10 @@ nativeview_abi::nv_policy! {
     pub const SLIDER_THUMB_DIAMETER_PX: u16 = 20;
     /// Default resting fluid capsule track thickness in logical px (`SliderStyle::Fluid`).
     pub const SLIDER_FLUID_REST_THICKNESS_PX: u16 = 7;
-    /// Default expanded fluid capsule track thickness while pressed/dragging (`expansionFactor = 2`).
-    pub const SLIDER_FLUID_EXPANDED_THICKNESS_PX: u16 = 14;
     /// Default maximum edge rubber-band stretch in logical px (`stretchLimit = 17`).
     pub const SLIDER_FLUID_STRETCH_LIMIT_PX: u16 = 17;
     /// Classic Apple rubber-band resistance coefficient in thousandths (`0.55`).
     pub const SLIDER_FLUID_RUBBER_BAND_COEFF_MILLE: u16 = 550;
-    /// Default maximum nudge displacement in logical px for flanking icons at full edge stretch.
-    pub const SLIDER_FLUID_ICON_NUDGE_PX: u16 = 8;
-    /// Default volume-conserving cross-axis thinning ratio in thousandths (`0.14` = 14%) at full edge stretch.
-    pub const SLIDER_FLUID_THINNING_MILLE: u16 = 140;
     /// Default circular tick mark diameter in logical px when `tick_count >= 2`.
     pub const SLIDER_TICK_DIAMETER_PX: u16 = 4;
     /// Maximum number of individual tick marks rendered per slider track across all platform leaves.
@@ -61,6 +55,31 @@ nativeview_abi::nv_policy! {
     pub const SLIDER_THUMB_BORDER_RGBA: u64 = 0xFFB8_A394;
     /// Default disabled muted RGBA word (`#94A3B8` at 50% alpha).
     pub const SLIDER_DISABLED_RGBA: u64 = 0x80B8_A394;
+}
+
+nativeview_abi::nv_policy! {
+    /// Geometry of the fluid capsule for hosts that draw it themselves. UIKit and SwiftUI sliders
+    /// expand, nudge and thin their own track, so Swift does not consume it.
+    pub policy SLIDER_FLUID_TRACK_POLICY = "slider-fluid-track" in PolicyHome::Module("slider"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/slider/cxx/include/nv/slider/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Java,
+            path: "packages/modules/slider/android/src/main/java/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/slider/dart/lib/",
+        },
+    ];
+    /// Default expanded fluid capsule track thickness while pressed/dragging (`expansionFactor = 2`).
+    pub const SLIDER_FLUID_EXPANDED_THICKNESS_PX: u16 = 14;
+    /// Default maximum nudge displacement in logical px for flanking icons at full edge stretch.
+    pub const SLIDER_FLUID_ICON_NUDGE_PX: u16 = 8;
+    /// Default volume-conserving cross-axis thinning ratio in thousandths (`0.14` = 14%) at full edge stretch.
+    pub const SLIDER_FLUID_THINNING_MILLE: u16 = 140;
 }
 
 const _: () = {

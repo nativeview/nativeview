@@ -19,6 +19,7 @@ import io.github.nativeview.host.EventRingWriter;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.PackedTable;
+import io.github.nativeview.modules.slider.generated.NvSliderFluidTrackPolicy;
 import io.github.nativeview.modules.slider.generated.NvSliderPolicy;
 import io.github.nativeview.modules.slider.generated.NvSliderTables;
 import java.nio.ByteBuffer;
@@ -126,7 +127,7 @@ public final class FluidSliderRegressionsTest {
 
         // Quantization stays exact for full u16 ticks, and thinning uses policy constant.
         assertEquals(50f, SliderModel.quantizeTicks(50f, 0f, 65534f, 0f, 65535, true), 1e-3f);
-        final float expectedThinned = 14f * (1f - NvSliderPolicy.SLIDER_FLUID_THINNING_MILLE / 1000f);
+        final float expectedThinned = 14f * (1f - NvSliderFluidTrackPolicy.SLIDER_FLUID_THINNING_MILLE / 1000f);
         assertEquals(expectedThinned, SliderModel.fluidTrackThickness(7f, 14f, 1f, 1f), 1e-5f);
         assertEquals(128, NvSliderPolicy.SLIDER_MAX_RENDERED_TICKS);
     }

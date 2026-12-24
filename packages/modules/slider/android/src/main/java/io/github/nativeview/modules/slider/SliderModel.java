@@ -2,6 +2,7 @@ package io.github.nativeview.modules.slider;
 
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.TableReader;
+import io.github.nativeview.modules.slider.generated.NvSliderFluidTrackPolicy;
 import io.github.nativeview.modules.slider.generated.NvSliderPolicy;
 import io.github.nativeview.modules.slider.generated.NvSliderTables;
 
@@ -204,7 +205,7 @@ public final class SliderModel {
                 ? Math.max(0f, Math.min(1f, Math.abs(stretchRatio)))
                 : 0f;
         final float base = restingPx + (expandedPx - restingPx) * t;
-        final float thinning = NvSliderPolicy.SLIDER_FLUID_THINNING_MILLE / 1000f;
+        final float thinning = NvSliderFluidTrackPolicy.SLIDER_FLUID_THINNING_MILLE / 1000f;
         final float thickness = Math.max(1f, base * (1f - thinning * sr));
         return thickness == 0f ? 0f : thickness;
     }
@@ -331,7 +332,7 @@ public final class SliderModel {
 
     /** Default expanded fluid capsule thickness in logical dp from generated {@link NvSliderPolicy}. */
     public static float defaultFluidExpandedThicknessDp() {
-        return (float) NvSliderPolicy.SLIDER_FLUID_EXPANDED_THICKNESS_PX;
+        return (float) NvSliderFluidTrackPolicy.SLIDER_FLUID_EXPANDED_THICKNESS_PX;
     }
 
     /** Default maximum fluid edge stretch in logical dp from generated {@link NvSliderPolicy}. */
@@ -341,7 +342,7 @@ public final class SliderModel {
 
     /** Default flanking icon nudge displacement in logical dp from generated {@link NvSliderPolicy}. */
     public static float defaultFluidIconNudgeDp() {
-        return (float) NvSliderPolicy.SLIDER_FLUID_ICON_NUDGE_PX;
+        return (float) NvSliderFluidTrackPolicy.SLIDER_FLUID_ICON_NUDGE_PX;
     }
 
     /** Default tick mark diameter in logical dp from generated {@link NvSliderPolicy}. */

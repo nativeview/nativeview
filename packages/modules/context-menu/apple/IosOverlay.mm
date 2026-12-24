@@ -1,5 +1,7 @@
 #import "Internal.hpp"
 
+#include <nv/context_menu/nv_context_menu_touch_policy.generated.h>
+
 #if TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 
 #include <algorithm>
