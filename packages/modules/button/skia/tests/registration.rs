@@ -16,14 +16,15 @@ fn register_installs_the_button_table_system() {
 
     let mut registry = SkiaTableRegistry::new();
     nativeview_button_skia::register(&mut registry);
-    assert_eq!(registry.iter().len(), 1);
+    assert_eq!(registry.retained().iter().len(), 1);
     let system = registry
+        .retained()
         .get(Button::slot())
         .expect("the button skia leaf is registered");
     assert_eq!(system.slot(), Button::slot());
 
     let (found, allocs) =
-        count_allocs(|| (0..64).all(|_| registry.get(black_box(Button::slot())).is_some()));
+        count_allocs(|| (0..64).all(|_| registry.retained().get(black_box(Button::slot())).is_some()));
     assert!(found);
     assert_eq!(allocs, 0, "table-system lookup must make 0 heap allocations");
 }

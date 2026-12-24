@@ -31,7 +31,7 @@ fn main() {
 
     let mut c = criterion::Criterion::default().configure_from_args();
     c.bench_function("button_skia_system_lookup", |b| {
-        b.iter(|| registry.get(black_box(Button::slot())).is_some());
+        b.iter(|| registry.retained().get(black_box(Button::slot())).is_some());
     });
     c.bench_function("button_skia_paint_loading", |b| {
         b.iter(|| {
