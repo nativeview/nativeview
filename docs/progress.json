@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-23",
+  "updated": "2026-12-24",
   "rubric": {
     "L0": {
       "name": "Stub / Mock / Spec-Only",
