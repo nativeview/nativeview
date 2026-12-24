@@ -6,9 +6,9 @@ mod ingress;
 mod rollback;
 mod text;
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
-use nativeview_crdt::text::{IdSpan, TextUndo};
+use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, SeqRanges, VersionVector};
 
 use crate::doc::{record_state_key, SlotSnapshot, SyncDoc};
@@ -58,12 +58,8 @@ pub struct SyncClient {
     pub(crate) pending_records: Vec<CrdtRecord>,
     /// Local records without a verdict from the room, oldest first.
     pub(crate) unacked_records: Vec<CrdtRecord>,
-    /// Text removed by deletes without a verdict, by sequence number. Tombstones keep no text, so
-    /// a refused delete needs this copy.
-    pub(crate) deleted_text: BTreeMap<u64, TextUndo>,
-    /// Own characters that were typed and deleted before they were sent. The room never gets their
-    /// text.
-    pub(crate) unsent_text: SeqRanges,
+    /// Refused text operations nobody has asked for yet.
+    pub(crate) refused_text: Vec<(StateKey, IdSpan)>,
     /// Highest own operation the room confirmed to have judged.
     pub(crate) judged_through: u64,
     /// Highest own operation that was ever handed to the transport.
@@ -115,8 +111,7 @@ impl SyncClient {
             ),
             pending_records: Vec::new(),
             unacked_records: Vec::new(),
-            deleted_text: BTreeMap::new(),
-            unsent_text: SeqRanges::new(),
+            refused_text: Vec::new(),
             judged_through: 0,
             sent_through: 0,
             retracted_ops: SeqRanges::new(),

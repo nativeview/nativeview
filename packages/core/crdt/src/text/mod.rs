@@ -19,12 +19,14 @@
 //! - The visible text is one `String`; [`TextSeq::as_str`] is free.
 //! - Every `char` has an id `(peer, seq)`. Consecutive characters of one peer share one run, so
 //!   typing extends a run in place and allocates nothing.
-//! - Deleted characters keep their ids, not their text. A log of delete operations records who
-//!   deleted what, so a delta since any version is exact.
+//! - Deleting hides characters, it does not remove them: their ids, their text, and everything
+//!   anchored to them stay. A character is visible while no effective delete covers it, and a
+//!   delete is effective until somebody takes it back ([`TextOp::TakeBack`]). Undo therefore never
+//!   inserts anything a second time.
 //! - Offsets are UTF-8 bytes on `char` boundaries. Grapheme clusters are the editor's concern.
 //!
-//! Operations may arrive in any order and more than once. One whose parent or anchor is still
-//! missing waits (bounded by [`MAX_WAITING_OPS`]) until it arrives.
+//! Operations may arrive in any order and more than once. One that refers to something that is
+//! still missing waits (bounded by [`MAX_WAITING_OPS`]) until it arrives.
 //!
 //! ```rust
 //! use nativeview_crdt::{OpId, PeerId, text::TextSeq};
@@ -49,36 +51,46 @@
 mod anchor;
 mod apply;
 mod delta;
+mod hidden;
 mod history;
 mod local;
 mod marks;
 mod op;
 mod order;
+mod passage;
 mod retract;
-mod revert;
+mod take_back;
+mod votes;
+mod waiting;
 pub(crate) mod wire;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Bound;
 
 pub use anchor::{AnchorBias, AnchorPosition, AnchorSide, TextAnchor};
 pub use apply::TextApply;
-pub use history::{RestoredText, TextEdit, TextHistory, TextStep, TextUndo};
+pub use history::{TextEdit, TextHistory, TextUndo};
 pub use marks::{MarkExpand, MarkKind, TextMark, TextMarkSpan};
-pub use op::{DeleteSteps, IdSpan, TextBody, TextChange, TextInsert, TextOp, TextSide};
-pub use revert::SavedFormat;
+pub use op::{
+    DeleteSteps, IdSpan, TextBody, TextChange, TextFill, TextInsert, TextOp, TextReference,
+    TextSide,
+};
+pub use passage::TextPassage;
+pub use take_back::TextDeletion;
 
 use crate::hlc::OpId;
-use crate::ranges::SeqRanges;
+use crate::ranges::{IdSet, SeqRanges};
 use op::DeleteEntry;
-use order::{IdKey, RunIx, RunStore};
+use hidden::HiddenText;
+use order::{IdKey, RunBody, RunIx, RunStore};
+use take_back::{MarkEntry, TakeBack};
+use waiting::Waiting;
 
-/// Maximum operations that wait for a missing parent or anchor.
+/// Maximum operations that wait for something they refer to.
 pub const MAX_WAITING_OPS: usize = 4_096;
-/// Maximum text bytes held by waiting operations (8 MiB).
+/// Maximum bytes held by waiting operations: text, values, and id lists (8 MiB).
 pub const MAX_WAITING_BYTES: usize = 8 * 1024 * 1024;
-/// Maximum id ranges remembered as deleted before their insert arrived.
-pub const MAX_WAITING_DELETES: usize = 65_536;
 
 /// Why an operation on a [`TextSeq`] was refused. The text is unchanged in every case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,13 +143,19 @@ pub struct TextSeq {
     store: RunStore,
     /// Every delete operation, by its first id.
     deletes: BTreeMap<IdKey, DeleteEntry>,
-    marks: BTreeMap<IdKey, TextMark>,
+    marks: BTreeMap<IdKey, MarkEntry>,
+    /// Every operation that takes deletes and marks back or lets them count again.
+    taken_back: BTreeMap<IdKey, TakeBack>,
+    /// Operations somebody made a statement about before they arrived.
+    early: IdSet,
+    /// Text of characters that are not visible.
+    hidden: HiddenText,
     /// Characters some mark sticks to from behind, with the number of such anchors.
     after_anchors: BTreeMap<IdKey, u32>,
-    /// Characters deleted before their insert arrived, per peer.
-    doomed: BTreeMap<u64, SeqRanges>,
+    /// Last character typed here, while nothing has changed where text goes behind it.
+    typed_end: Option<OpId>,
     /// Operations by the id they wait for.
-    waiting: BTreeMap<IdKey, Vec<TextOp>>,
+    waiting: BTreeMap<IdKey, Vec<Waiting>>,
     waiting_ops: usize,
     waiting_bytes: usize,
     /// Refused local characters that are kept as placeholders, per peer.
@@ -190,7 +208,7 @@ impl TextSeq {
         self.store.run_count()
     }
 
-    /// Number of operations that wait for a missing parent or anchor.
+    /// Number of operations that wait for something they refer to.
     #[inline]
     pub fn waiting_ops(&self) -> usize {
         self.waiting_ops
@@ -311,6 +329,36 @@ impl TextSeq {
             prev = Some(*run);
         }
         assert_eq!(at, self.text.len(), "text length");
+        self.hidden.check();
+        // The slow definition of visibility: count the effective deletes of every character.
+        let mut edges: BTreeMap<IdKey, i64> = BTreeMap::new();
+        for span in self.deletes.values().flat_map(DeleteEntry::effective) {
+            *edges.entry(order::key(span.id)).or_default() += 1;
+            let end = (span.id.peer.0, span.last().seq + 1);
+            *edges.entry(end).or_default() -= 1;
+        }
+        edges.retain(|_, change| *change != 0);
+        let mut total = 0i64;
+        for change in edges.values_mut() {
+            total += *change;
+            *change = total;
+        }
+        for (_, run) in self.store.iter() {
+            let (first, last) = (order::key(run.id), order::key(run.last_id()));
+            let count = edges.range(..=first).next_back().map_or(0, |(_, &n)| n);
+            assert_eq!(i64::from(run.state.covers), count, "deletes of {first:?}");
+            let inside = (Bound::Excluded(first), Bound::Included(last));
+            assert_eq!(edges.range(inside).next(), None, "one count per run");
+            if run.state.body == RunBody::Text && !run.visible() {
+                let span = IdSpan::new(run.id, run.len);
+                assert_eq!(self.text_of(&[span]).chars().count(), run.len as usize);
+            }
+        }
+        for (_, run) in self.store.iter().filter(|(_, run)| run.visible()) {
+            let mut twice = String::new();
+            self.hidden.read(IdSpan::new(run.id, run.len), &mut twice);
+            assert!(twice.is_empty(), "visible text is not kept twice");
+        }
         assert_eq!(
             self.waiting.values().map(Vec::len).sum::<usize>(),
             self.waiting_ops

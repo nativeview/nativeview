@@ -1,4 +1,4 @@
-use nativeview_crdt::text::{TextBody, TextOp, TextSeq, TextUndo};
+use nativeview_crdt::text::{TextBody, TextOp, TextSeq};
 
 use super::harness::{BOLD, Peer, World, for_seeds, replay_changes};
 
@@ -39,7 +39,6 @@ fn a_retracted_operation_leaves_no_trace_and_costs_nothing_else() {
         let own: Vec<usize> = (0..log.len())
             .filter(|&ix| log[ix].op_ids().id.peer == peer.id)
             .collect();
-        assert_eq!(own.len(), peer.edits.len());
         let mut refused = Vec::new();
         let mut order: Vec<usize> = (0..own.len()).collect();
         rng.shuffle(&mut order);
@@ -47,8 +46,7 @@ fn a_retracted_operation_leaves_no_trace_and_costs_nothing_else() {
             refused.push(own[n]);
             let before = peer.text.as_str().to_owned();
             let mut changes = Vec::new();
-            peer.text
-                .retract(&log[own[n]], Some(&peer.edits[n]), &mut changes);
+            peer.text.retract(&log[own[n]], &mut changes);
             peer.text.check_invariants();
             replay_changes(&before, peer.text.as_str(), &changes);
             assert_eq!(peer.text, without(&log, &refused));
@@ -65,8 +63,8 @@ fn retracting_everything_forgets_every_id() {
         world.run(20);
         let log = world.log.clone();
         let peer = &mut world.peers[0];
-        for (op, undo) in log.iter().zip(&peer.edits.clone()) {
-            peer.text.retract(op, Some(undo), &mut Vec::new());
+        for op in &log {
+            peer.text.retract(op, &mut Vec::new());
         }
         assert_eq!(peer.text.as_str(), "");
         assert_eq!(peer.text.run_count(), 0);
@@ -82,12 +80,12 @@ fn a_refused_word_goes_and_the_typing_after_it_stays() {
     p.insert(5, "bad ", &mut log);
     p.insert(9, "fine", &mut log);
     p.mark(5..13, BOLD, None, &mut log);
-    p.text.retract(&log[1], None, &mut Vec::new());
+    p.text.retract(&log[1], &mut Vec::new());
     assert_eq!(p.text.as_str(), "good fine");
     assert!(p.text.has_placeholders());
     // Once the rest is refused as well, the placeholder goes too.
-    p.text.retract(&log[3], None, &mut Vec::new());
-    p.text.retract(&log[2], None, &mut Vec::new());
+    p.text.retract(&log[3], &mut Vec::new());
+    p.text.retract(&log[2], &mut Vec::new());
     assert!(!p.text.has_placeholders());
     p.insert(5, "end", &mut log);
     assert_eq!(p.text.as_str(), "good end");
@@ -107,9 +105,7 @@ fn a_refused_delete_does_not_bring_back_what_someone_else_deleted() {
     let mut from_b = Vec::new();
     b.delete(2..4, &mut from_b);
     a.receive(&from_b[0]);
-    let undo = a.edits.last().cloned();
-    assert!(matches!(undo, Some(TextUndo::Restore(_))));
-    a.text.retract(&log[1], undo.as_ref(), &mut Vec::new());
+    a.text.retract(&log[1], &mut Vec::new());
     assert_eq!(a.text.as_str(), "abef");
     assert_eq!(a.text, b.text);
 }
@@ -123,7 +119,10 @@ fn missing_references_are_reported() {
     a.delete(1..4, &mut log);
     let missing = |text: &TextSeq, op: &TextOp| -> Vec<(u64, u32)> {
         let spans = text.missing_references(op);
-        spans.iter().map(|s| (s.id.seq, s.len)).collect()
+        spans
+            .iter()
+            .map(|r| (r.ids().id.seq, r.ids().len))
+            .collect()
     };
     let mut b = TextSeq::new();
     assert_eq!(missing(&b, &log[0]), []);
@@ -147,8 +146,8 @@ fn an_operation_that_still_waits_is_retracted_as_well() {
     b.apply(&log[1], &mut Vec::new()).unwrap();
     b.apply(&log[2], &mut Vec::new()).unwrap();
     assert_eq!(b.waiting_ops(), 2);
-    b.retract(&log[2], None, &mut Vec::new());
-    b.retract(&log[1].slice(2, 2), None, &mut Vec::new());
+    b.retract(&log[2], &mut Vec::new());
+    b.retract(&log[1].slice(2, 2), &mut Vec::new());
     b.check_invariants();
     b.apply(&log[0], &mut Vec::new()).unwrap();
     assert_eq!(b.as_str(), "basewa");

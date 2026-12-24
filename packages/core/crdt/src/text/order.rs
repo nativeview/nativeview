@@ -29,15 +29,35 @@ const fn unkey(k: IdKey) -> OpId {
     OpId::new(PeerId(k.0), k.1)
 }
 
-/// Visibility of a run. The order is the merge rule: a higher state always wins.
+/// What is known about the characters of a run. The order is the merge rule: a higher one wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum RunState {
-    /// The characters are part of the text.
-    Visible,
-    /// A delete operation removed the characters; only their ids remain.
-    Deleted,
+pub(super) enum RunBody {
+    /// Their author deleted them before anyone saw them, and kept the text.
+    Withheld,
+    /// Their text is known.
+    Text,
     /// The insert itself was refused; the ids remain because accepted operations point at them.
     Refused,
+}
+
+/// What decides whether a run is visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RunState {
+    pub(super) body: RunBody,
+    /// Number of effective deletes that cover the characters.
+    pub(super) covers: u32,
+}
+
+impl RunState {
+    /// Freshly inserted characters.
+    pub(super) const fn new(body: RunBody) -> Self {
+        Self { body, covers: 0 }
+    }
+
+    #[inline]
+    pub(super) const fn visible(self) -> bool {
+        matches!(self.body, RunBody::Text) && self.covers == 0
+    }
 }
 
 /// Consecutive characters of one peer that are adjacent in the document: character `i + 1` is the
@@ -48,7 +68,7 @@ pub(super) struct Run {
     /// Fugue parent of the first character ([`OpId::ZERO`] = document root).
     pub(super) parent: OpId,
     pub(super) len: u32,
-    /// Visible UTF-8 bytes (`0` unless [`RunState::Visible`]).
+    /// Visible UTF-8 bytes (`0` unless [`RunState::visible`]).
     pub(super) bytes: u32,
     chunk: u32,
     pub(super) side: TextSide,
@@ -82,7 +102,7 @@ impl Run {
 
     #[inline]
     pub(super) fn visible(&self) -> bool {
-        self.state == RunState::Visible
+        self.state.visible()
     }
 }
 
@@ -93,9 +113,6 @@ struct Chunk {
     /// Position of this chunk in the directory.
     pos: u32,
 }
-
-/// Total order over characters: `(chunk position, run position, character offset)`.
-pub(super) type CharRank = (u32, u32, u32);
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct RunStore {
@@ -214,12 +231,6 @@ impl RunStore {
                 .iter()
                 .map(|&r| self.run(r).bytes as usize)
                 .sum::<usize>()
-    }
-
-    /// Position of a character in the total document order (tombstones included).
-    pub(super) fn rank(&self, ix: RunIx, off: u32) -> CharRank {
-        let (chunk, at) = self.slot(ix);
-        (self.chunks[chunk as usize].pos, at as u32, off)
     }
 
     /// Visible run with `start < offset <= start + bytes`, and its `start`. `None` at offset `0`.
@@ -383,10 +394,10 @@ impl RunStore {
         self.set_bytes(ix, bytes);
     }
 
-    /// Hides run `ix` (its visible bytes become `0`).
-    pub(super) fn hide(&mut self, ix: RunIx, state: RunState) {
+    /// Changes what is known about run `ix`, which then takes `bytes` visible bytes.
+    pub(super) fn set_state(&mut self, ix: RunIx, state: RunState, bytes: u32) {
         self.runs[ix as usize].state = state;
-        self.set_bytes(ix, 0);
+        self.set_bytes(ix, bytes);
     }
 
     /// Joins `ix` with its successor when both are one run by definition.
@@ -512,12 +523,6 @@ impl RunStore {
 
     fn by_id_run(&self, id: OpId) -> RunIx {
         self.find(id).map_or(0, |(ix, _)| ix)
-    }
-
-    /// Shows run `ix` again with `bytes` visible bytes.
-    pub(super) fn show(&mut self, ix: RunIx, bytes: u32) {
-        self.runs[ix as usize].state = RunState::Visible;
-        self.set_bytes(ix, bytes);
     }
 
     /// Removes run `ix`, which nothing hangs below, as if it had never been there.

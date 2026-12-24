@@ -80,7 +80,6 @@ impl SyncClient {
             .into_iter()
             .partition(|rec| rec.op_ids().last().seq <= acked_seq);
         self.unacked_records = waiting;
-        self.deleted_text = self.deleted_text.split_off(&acked_seq.saturating_add(1));
         self.settle(&confirmed);
     }
 
@@ -90,8 +89,9 @@ impl SyncClient {
     /// were never sent and must not come back when the last one is refused.
     pub(crate) fn catch_up_for(&mut self, room_vv: &VersionVector) -> NvCrdtDelta {
         self.pending_records.clear();
-        let mut delta = self.doc.delta_since_for_peer(self.peer_id, room_vv);
-        self.describe_deleted_text(&mut delta.records);
+        // What was typed and deleted before anyone saw it stays with its author.
+        self.doc.withhold_deleted_text(self.sent_through);
+        let delta = self.doc.delta_since_for_peer(self.peer_id, room_vv);
         self.sent_through = self
             .sent_through
             .max(self.doc.version_vector().get(self.peer_id));

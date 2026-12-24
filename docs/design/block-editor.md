@@ -72,17 +72,22 @@ Built in `packages/core/crdt/src/text/`.
 
 - **Order: Fugue** (Weidner and Kleppmann 2023, arXiv:2305.00583) in its tree form: a character hangs left or right below another one, siblings are ordered by id. `RgaList` only knows "insert after X" and mixes two runs typed backwards at one place. The tree form needs one parent per insert instead of two origins, and the order is a pure function of the set of inserts, so replicas agree whatever the delivery order.
 - **Runs.** Consecutive characters of one peer share one run and one id range (`(peer, seq)`, one number per `char`). The visible text is one `String`; typing extends a run in place and allocates nothing.
-- **Deleted runs keep ids, not text.** A log of delete operations, run-length encoded for key repeat, records who deleted what.
+- **Deleting hides, it does not remove.** Deleted characters keep their ids, their text, and everything anchored to them. A log of delete operations, run-length encoded for key repeat, records who deleted what. A character is visible while no effective delete covers it; every run counts the deletes that do.
 - `mark(range, kind, value)` anchors both ends to characters (Peritext). The author's `MarkExpand` rule decides which edge of a character an end sticks to, so replicas need no table of kinds: bold grows when typing at its end, a link or comment does not. The later mark of a kind wins; `None` clears.
 - `anchor(offset, bias)` and `resolve(anchor)`: stable positions. An anchor whose character was deleted says so (`gone`) and yields the place where it was.
 - Offsets are UTF-8 bytes on character boundaries, as in `TextSelection`. Grapheme rules belong to the editor.
-- **Any order, any number of times.** An operation whose parent or anchor has not arrived waits, within fixed limits.
+- **Any order, any number of times.** An operation waits, within fixed limits, for the characters it refers to.
 - **Changes are ranges.** `apply` reports splices and formatting ranges, never the whole text.
-- **Undo is an inverse operation** (`revert`, `TextHistory`). It touches only what the edit did. Restored text gets new ids, returns between its own tombstones, and carries the formatting it had; older undo entries follow it to the new ids. `TextHistory<K>` spans any number of texts, so one undo can cover several blocks.
+- **`TakeBack` switches deletes and marks off and on again.** It names the operations and, for deletes, the characters. Everyone has one say per operation, the latest one of each person counts, and an operation somebody has taken back has no effect. There are no undone undos to follow and no cycles, and the result does not depend on the order of arrival.
+- **Undo** (`revert`, `TextHistory`) takes a delete or mark back; undoing an insert deletes it, redoing that takes the delete back. Characters return as what they were: ids, author, place, comments. Two people who undo the same delete get the text once, and what others typed, deleted, or formatted inside it meanwhile stays. `TextHistory<K>` spans any number of texts, so one undo can cover several blocks. One undo is one step, even when nothing visible comes of it.
+- **Bringing back what someone else deleted** (`deletions`, `restore`) is the same operation with foreign targets, so a room policy sees whose delete and which characters it is about.
+- **Text its author deleted before anyone saw it** travels as `Withheld` ids. If the author wants it back, the `TakeBack` carries the text; nobody else can supply it.
 - **Refused operations are retracted, not undone** (`retract`): exact, without a copy of the text up front.
-- `CrdtRecord::Text` carries insert, delete, and mark operations in the existing `NvCrdtDelta`.
+- `CrdtRecord::Text` carries insert, delete, mark, and take-back operations in the existing `NvCrdtDelta`.
 
-**Base version of a range** (for § 2.3): two anchors and a clone of the document's `VersionVector`, one entry per peer. `changed_since(start, end, base)` answers whether an operation outside that version touched text or formatting between them. Edits directly outside the anchors, text typed and deleted again, and a second delete of hidden text do not count.
+**Base of an edit** (for § 2.3): `passage(range)` describes what a passage says: the ids of its visible characters and their formatting, one entry per run. `is_current(passage)` compares it with now. A version vector cannot answer this: it says what has arrived, not what was visible. Text that arrived but still waited, a refused operation, and a delete that was taken back all make the two differ. Edits directly outside the passage do not count.
+
+**Rejected: undo inserts the text again.** Restored characters then have new ids. Two people who undo the same delete get the text twice, an offline edit inside it lands beside it, comments and authors are lost, and older undo steps need a table of moved ids.
 
 ### 3.2 Texts in rooms
 
@@ -91,7 +96,8 @@ Built in `packages/framework/sync` (`doc/text.rs`, `client/text.rs`, `room/text.
 - **One id per character.** A text record takes a range of its author's sequence numbers, so gap tracking works on ranges. Typing that was not sent yet joins the last record.
 - **Refusal.** The author retracts exactly the refused operation. If accepted text hangs below refused text, the room keeps the refused ids as an invisible placeholder and sends it along; it creates one only when something accepted refers to it, so a peer without write permission leaves no trace.
 - **One verdict.** The room judges every operation once, even when it arrives again inside a larger catch-up record. It repeats its refusals whenever the author asks for a catch-up.
-- **Text typed and deleted before it was sent** never leaves the client; it travels as deleted ids.
+- **Text typed and deleted before it was sent** never leaves the client, unless its author undoes the delete later.
+- **Nobody decides about text that does not exist yet.** The room refuses a delete of characters, or a statement about a delete, that it has never seen. Only an author's own operations may overtake each other and wait.
 - **Granularity.** A policy judges records, and a paragraph typed offline is one record. Policies decide who may write where; they cannot censor words.
 - **Observers** hold a revision. `changes` returns splices and formatting ranges since then, flagged local or remote, or asks for a full read when more than 256 changes were missed.
 - **Undo** is one history per room over all its texts (`RoomHandle::edit_text`, `undo_text`), which is what a document of many blocks needs.

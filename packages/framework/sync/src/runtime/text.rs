@@ -5,7 +5,8 @@ use core::ops::Range;
 
 use nativeview_crdt::CrdtValue;
 use nativeview_crdt::text::{
-    AnchorBias, AnchorPosition, MarkKind, TextAnchor, TextHistory, TextMarkSpan, TextStep, TextUndo,
+    AnchorBias, AnchorPosition, IdSpan, MarkKind, TextAnchor, TextDeletion, TextEdit, TextHistory,
+    TextMarkSpan, TextPassage, TextUndo,
 };
 
 use super::{RoomHandle, RuntimeState, SyncRoomBackend};
@@ -20,14 +21,14 @@ impl SyncRoomBackend {
         key: StateKey,
         command: &TextCommand<'_>,
         now_ms: u64,
-    ) -> Result<Vec<TextStep>, SyncError> {
+    ) -> Result<Option<TextEdit>, SyncError> {
         match self {
             Self::Client(c) => c.edit_text(key, command, now_ms),
             Self::InProcess(ip) => {
-                let steps = ip.doc.edit_text(key, command, now_ms)?;
-                let records = steps.iter().map(|s| text_record(key, s.op.clone()));
-                ip.host_records.extend(records);
-                Ok(steps)
+                let edit = ip.doc.edit_text(key, command, now_ms)?;
+                let record = edit.as_ref().map(|e| text_record(key, e.op.clone()));
+                ip.host_records.extend(record);
+                Ok(edit)
             }
         }
     }
@@ -83,12 +84,16 @@ impl TextEditor<'_> {
         self.apply(&TextCommand::Mark { range, kind, value })
     }
 
+    /// Brings back deleted characters, whoever deleted them ([`RoomHandle::text_deletions`]). They
+    /// return with their formatting, comments, and author. The room may refuse it.
+    pub fn restore(&mut self, chars: &[IdSpan]) -> Result<(), SyncError> {
+        self.apply(&TextCommand::Restore(chars))
+    }
+
     fn apply(&mut self, command: &TextCommand<'_>) -> Result<(), SyncError> {
-        for step in self.backend.edit_text(self.key, command, self.now_ms)? {
-            if let Some(undo) = step.undo {
-                self.history.record(self.key, undo, self.join);
-                self.join = true;
-            }
+        if let Some(edit) = self.backend.edit_text(self.key, command, self.now_ms)? {
+            self.history.record(self.key, edit.undo, self.join);
+            self.join = true;
         }
         Ok(())
     }
@@ -118,6 +123,9 @@ impl RoomHandle {
 
     /// Reverts the last local text edit in this room, in whichever text it was made. Text and
     /// formatting of others stay. Returns `false` when there is nothing to undo.
+    ///
+    /// One call is one step, also when others have already changed the same text so that nothing
+    /// visible comes of it.
     pub fn undo_text(&self) -> Result<bool, SyncError> {
         self.shift_history(|history, revert| history.undo(revert))
     }
@@ -131,7 +139,7 @@ impl RoomHandle {
         &self,
         shift: impl FnOnce(
             &mut TextHistory<StateKey>,
-            &mut dyn FnMut(&StateKey, &TextUndo) -> Result<Vec<TextStep>, SyncError>,
+            &mut dyn FnMut(&StateKey, &TextUndo) -> Result<Option<TextEdit>, SyncError>,
         ) -> Result<bool, SyncError>,
     ) -> Result<bool, SyncError> {
         self.commit(|st| {
@@ -224,6 +232,38 @@ impl RoomHandle {
             st.backend
                 .doc()
                 .resolve_text_anchor(key.state_key(), anchor)
+        })
+    }
+
+    /// Describes the passage at a byte range as it is now, to find out later with
+    /// [`Self::is_text_current`] whether it still says the same.
+    pub fn text_passage(
+        &self,
+        key: SyncTextKey,
+        range: Range<usize>,
+    ) -> Result<TextPassage, SyncError> {
+        self.0
+            .state
+            .with(|st| match st.backend.doc().read_text(key.state_key()) {
+                Some(text) => Ok(text.passage(range)?),
+                None => Ok(nativeview_crdt::TextSeq::new().passage(range)?),
+            })
+    }
+
+    /// Whether `passage` still has the same characters with the same formatting.
+    pub fn is_text_current(&self, key: SyncTextKey, passage: &TextPassage) -> bool {
+        self.0.state.with(|st| {
+            let text = st.backend.doc().read_text(key.state_key());
+            text.is_some_and(|t| t.is_current(passage))
+        })
+    }
+
+    /// Everything that is deleted in a text right now: who deleted it, and which characters.
+    /// [`TextEditor::restore`] brings it back.
+    pub fn text_deletions(&self, key: SyncTextKey) -> Vec<TextDeletion> {
+        self.0.state.with(|st| {
+            let text = st.backend.doc().read_text(key.state_key());
+            text.map_or_else(Vec::new, |t| t.deletions())
         })
     }
 

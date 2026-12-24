@@ -1,12 +1,11 @@
 //! Applying operations of any replica, in any order, any number of times.
 
 use super::op::{DeleteEntry, IdSpan, push_splice};
-use super::order::{Run, RunIx, RunState, key};
-use super::{
-    AnchorSide, MAX_WAITING_BYTES, MAX_WAITING_DELETES, MAX_WAITING_OPS, TextBody, TextChange,
-    TextError, TextMark, TextOp, TextSeq, TextSide, id_add,
-};
-use crate::hlc::{OpId, PeerId};
+use super::order::{Run, RunBody, RunIx, RunState, key};
+use super::take_back::TakeBack;
+use super::waiting::Progress;
+use super::{TextBody, TextChange, TextError, TextMark, TextOp, TextSeq, TextSide, id_add};
+use crate::hlc::OpId;
 
 /// Outcome of [`TextSeq::apply`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,7 +14,7 @@ pub enum TextApply {
     Applied,
     /// Everything in it was known.
     Known,
-    /// It refers to a character that has not arrived; it is kept and applied once that arrives.
+    /// It refers to something that has not arrived; it is kept and applied once that arrives.
     Waiting,
 }
 
@@ -30,139 +29,82 @@ impl TextSeq {
         changes: &mut Vec<TextChange>,
     ) -> Result<TextApply, TextError> {
         op.validate()?;
-        let outcome = self.apply_one(op, changes)?;
-        if outcome == TextApply::Applied
-            && !self.waiting.is_empty()
-            && let TextOp::Insert { .. } = op
-        {
+        let outcome = self.apply_one(op, Progress::default(), changes)?;
+        if outcome == TextApply::Applied {
             self.wake(op.op_ids(), changes);
         }
         Ok(outcome)
     }
 
-    fn apply_one(
+    /// Applies a valid operation whose references are known up to `progress`.
+    pub(super) fn apply_one(
         &mut self,
         op: &TextOp,
+        progress: Progress,
         changes: &mut Vec<TextChange>,
     ) -> Result<TextApply, TextError> {
+        let known = match op {
+            TextOp::Mark { op, .. } => self.marks.contains_key(&key(*op)),
+            TextOp::TakeBack { op, .. } => self.taken_back.contains_key(&key(*op)),
+            _ => false,
+        };
+        if known {
+            return Ok(TextApply::Known);
+        }
+        if let Some((id, progress)) = self.first_missing(op, progress) {
+            return self.wait_for(id, op, progress);
+        }
         match op {
             TextOp::Insert {
                 id,
                 parent,
                 side,
                 body,
-            } => match parent {
-                Some(p) if self.store.find(*p).is_none() => self.wait_for(*p, op),
-                _ => self.apply_insert(*id, *parent, *side, body, changes),
-            },
+            } => self.apply_insert(*id, *parent, *side, body, changes),
             TextOp::Delete { op, steps, spans } => {
-                let entry = DeleteEntry {
-                    steps: *steps,
-                    spans: spans.clone(),
-                };
-                self.apply_delete(*op, entry, changes)
+                let entry = DeleteEntry::new(*steps, spans.clone());
+                Ok(self.apply_delete(*op, &entry, changes))
             }
             TextOp::Mark {
-                op: id,
+                op,
                 timestamp,
                 kind,
                 value,
                 start,
                 end,
             } => {
-                if self.marks.contains_key(&key(*id)) {
-                    return Ok(TextApply::Known);
-                }
-                for anchor in [start, end] {
-                    if !anchor.is_edge() && self.store.find(anchor.id).is_none() {
-                        return self.wait_for(anchor.id, op);
-                    }
-                }
                 self.add_mark(TextMark {
-                    op: *id,
+                    op: *op,
                     timestamp: *timestamp,
                     kind: *kind,
                     value: value.clone(),
                     start: *start,
                     end: *end,
                 });
-                if let Some(range) = self.resolve_range(start, end)
-                    && !range.is_empty()
-                {
-                    changes.push(TextChange::Format {
-                        start: range.start,
-                        end: range.end,
-                    });
+                self.push_format(start, end, changes);
+                self.apply_early_statements(IdSpan::new(*op, 1), changes);
+                Ok(TextApply::Applied)
+            }
+            TextOp::TakeBack {
+                op,
+                taken,
+                targets,
+                chars,
+                fill,
+            } => {
+                for part in fill {
+                    self.fill(part.span, &part.text, changes);
                 }
+                let entry = TakeBack {
+                    taken: *taken,
+                    targets: targets.clone(),
+                    chars: chars.clone(),
+                    filled: fill.iter().map(|f| f.span).collect(),
+                };
+                self.apply_take_back(*op, entry, changes);
                 Ok(TextApply::Applied)
             }
         }
-    }
-
-    pub(super) fn add_mark(&mut self, mark: TextMark) {
-        for anchor in [mark.start, mark.end] {
-            if anchor.side == AnchorSide::After && !anchor.is_edge() {
-                *self.after_anchors.entry(key(anchor.id)).or_insert(0) += 1;
-            }
-        }
-        self.marks.insert(key(mark.op), mark);
-    }
-
-    fn wait_for(&mut self, id: OpId, op: &TextOp) -> Result<TextApply, TextError> {
-        if self
-            .waiting
-            .get(&key(id))
-            .is_some_and(|ops| ops.contains(op))
-        {
-            return Ok(TextApply::Waiting);
-        }
-        let bytes = waiting_bytes(op);
-        if self.waiting_ops >= MAX_WAITING_OPS || self.waiting_bytes + bytes > MAX_WAITING_BYTES {
-            return Err(TextError::TooManyWaiting);
-        }
-        self.waiting.entry(key(id)).or_default().push(op.clone());
-        self.waiting_ops += 1;
-        self.waiting_bytes += bytes;
-        Ok(TextApply::Waiting)
-    }
-
-    /// Returns `true` when a waiting operation refers to a character in `span`, whether or not
-    /// that is what it waits for right now.
-    pub fn waits_for(&self, span: IdSpan) -> bool {
-        self.waiting.values().flatten().any(|op| {
-            let mut refers = false;
-            op.for_each_reference(|r| {
-                refers |= r.id.peer == span.id.peer
-                    && r.id.seq <= span.last().seq
-                    && span.id.seq <= r.last().seq;
-            });
-            refers
-        })
-    }
-
-    /// Applies everything that waited for one of `arrived`, and whatever that unblocks.
-    fn wake(&mut self, arrived: IdSpan, changes: &mut Vec<TextChange>) {
-        let mut ready = self.take_waiting(arrived);
-        while let Some(op) = ready.pop() {
-            // The operation was validated when it arrived, and re-queueing it for its second
-            // anchor uses the room it just freed, so this cannot fail.
-            if let Ok(TextApply::Applied) = self.apply_one(&op, changes)
-                && let TextOp::Insert { .. } = op
-            {
-                ready.append(&mut self.take_waiting(op.op_ids()));
-            }
-        }
-    }
-
-    fn take_waiting(&mut self, arrived: IdSpan) -> Vec<TextOp> {
-        let (from, to) = (key(arrived.id), key(id_add(arrived.id, arrived.len - 1)));
-        let mut out = Vec::new();
-        while let Some(k) = self.waiting.range(from..=to).next().map(|(&k, _)| k) {
-            out.append(&mut self.waiting.remove(&k).unwrap_or_default());
-        }
-        self.waiting_ops -= out.len();
-        self.waiting_bytes -= out.iter().map(waiting_bytes).sum::<usize>();
-        out
     }
 
     fn apply_insert(
@@ -174,10 +116,10 @@ impl TextSeq {
         changes: &mut Vec<TextChange>,
     ) -> Result<TextApply, TextError> {
         let len = body.char_len().ok_or(TextError::TooLong)?;
-        let (mut rest, state) = match body {
-            TextBody::Text(text) => (text.as_str(), RunState::Visible),
-            TextBody::Deleted(_) => ("", RunState::Deleted),
-            TextBody::Refused(_) => ("", RunState::Refused),
+        let (mut rest, body) = match body {
+            TextBody::Text(text) => (text.as_str(), RunBody::Text),
+            TextBody::Withheld(_) => ("", RunBody::Withheld),
+            TextBody::Refused(_) => ("", RunBody::Refused),
         };
         let mut outcome = TextApply::Known;
         let mut off = 0u32;
@@ -186,11 +128,16 @@ impl TextSeq {
             if let Some((ix, at)) = self.store.find(cur) {
                 let run = self.store.run(ix);
                 let n = (run.len - at).min(len - off);
-                if run.state < state {
-                    self.set_state(IdSpan::new(cur, n), state, changes);
+                let span = IdSpan::new(cur, n);
+                let old = run.state.body;
+                let piece = skip_chars(&mut rest, n);
+                if old < body {
+                    match body {
+                        RunBody::Text => self.fill(span, piece, changes),
+                        _ => self.update_state(span, changes, |s| RunState { body, ..s }),
+                    }
                     outcome = TextApply::Applied;
                 }
-                skip_chars(&mut rest, n);
                 off += n;
                 continue;
             }
@@ -198,27 +145,17 @@ impl TextSeq {
             if let Some(next) = self.store.next_known(cur) {
                 n = u64::from(n).min(next - cur.seq) as u32;
             }
-            let mut state = state;
-            if let Some((start, end)) = self.doomed_at_or_after(cur) {
-                if start <= cur.seq {
-                    n = u64::from(n).min(end - cur.seq) as u32;
-                    state = state.max(RunState::Deleted);
-                    self.undoom(IdSpan::new(cur, n));
-                } else {
-                    n = u64::from(n).min(start - cur.seq) as u32;
-                }
-            }
             let piece = skip_chars(&mut rest, n);
-            let piece = if state == RunState::Visible {
-                piece
-            } else {
-                ""
-            };
             let (parent, side) = if off == 0 {
                 (parent, side)
             } else {
                 (Some(id_add(id, off - 1)), TextSide::Right)
             };
+            let state = RunState::new(body);
+            if body != RunBody::Withheld {
+                // Text kept through [`TextSeq::reset`] that is no secret any more.
+                self.hidden.remove(IdSpan::new(cur, n));
+            }
             let at = self.integrate(IdSpan::new(cur, n), parent, side, piece, state);
             push_splice(changes, at, 0, piece.len());
             outcome = TextApply::Applied;
@@ -285,34 +222,36 @@ impl TextSeq {
     }
 
     pub(super) fn split_run(&mut self, ix: RunIx, at: u32) -> RunIx {
-        let start = self.store.start_byte(ix);
-        let bytes = self.char_bytes(ix, start, at) as u32;
+        let bytes = if self.store.run(ix).visible() {
+            self.char_bytes(ix, self.store.start_byte(ix), at) as u32
+        } else {
+            0
+        };
         self.store.split(ix, at, bytes)
     }
 
+    /// Hides characters. All of them must be known.
     pub(super) fn apply_delete(
         &mut self,
         op: OpId,
-        entry: DeleteEntry,
+        entry: &DeleteEntry,
         changes: &mut Vec<TextChange>,
-    ) -> Result<TextApply, TextError> {
-        let waiting: usize = self.doomed.values().map(|r| r.range_count()).sum();
-        if waiting + entry.spans.len() > MAX_WAITING_DELETES {
-            return Err(TextError::TooManyWaiting);
+    ) -> TextApply {
+        let fresh = self.log_delete(op, entry);
+        if fresh.is_empty() {
+            return TextApply::Known;
         }
-        if !self.log_delete(op, entry.clone()) {
-            return Ok(TextApply::Known);
+        for span in fresh.iter().flat_map(|entry| &entry.spans) {
+            self.cover(*span, true, changes);
         }
-        for span in &entry.spans {
-            self.set_state(*span, RunState::Deleted, changes);
-        }
-        Ok(TextApply::Applied)
+        self.apply_early_statements(IdSpan::new(op, entry.ops()), changes);
+        TextApply::Applied
     }
 
-    /// Records a delete. Returns `false` when all its operations are in the log.
-    fn log_delete(&mut self, op: OpId, entry: DeleteEntry) -> bool {
+    /// Records a delete. Returns the parts that were not in the log.
+    fn log_delete(&mut self, op: OpId, entry: &DeleteEntry) -> Vec<DeleteEntry> {
         let ops = entry.ops();
-        let mut fresh = false;
+        let mut fresh = Vec::new();
         let mut off = 0u32;
         while off < ops {
             let cur = id_add(op, off);
@@ -343,84 +282,102 @@ impl TextSeq {
                         .is_some_and(|e| e.try_append(&piece))
             });
             if !appended {
-                self.deletes.insert(key(cur), piece);
+                self.deletes.insert(key(cur), piece.clone());
             }
-            fresh = true;
+            fresh.push(piece);
             off += n;
         }
         fresh
     }
 
-    /// Raises the state of every known character in `span` to at least `state` and remembers the
-    /// unknown ones.
-    pub(super) fn set_state(
+    /// Counts one effective delete more (`up`) or less on the characters of `span`.
+    pub(super) fn cover(&mut self, span: IdSpan, up: bool, changes: &mut Vec<TextChange>) {
+        self.update_state(span, changes, |s| RunState {
+            covers: if up { s.covers + 1 } else { s.covers - 1 },
+            ..s
+        });
+    }
+
+    /// Supplies the text of characters that arrived without it.
+    pub(super) fn fill(&mut self, span: IdSpan, text: &str, changes: &mut Vec<TextChange>) {
+        let mut rest = text;
+        let mut at = span.id.seq;
+        let mut open = Vec::new();
+        self.for_each_piece(span, |piece| {
+            skip_chars(&mut rest, (piece.span.id.seq - at) as u32);
+            at = piece.span.last().seq + 1;
+            let text = skip_chars(&mut rest, piece.span.len);
+            if piece.state.body == RunBody::Withheld {
+                open.push((piece.span, text));
+            }
+        });
+        for (span, text) in open {
+            // The author still has it.
+            self.hidden.remove(span);
+            self.hidden.put(span, text);
+            self.update_state(span, changes, |s| RunState {
+                body: RunBody::Text,
+                ..s
+            });
+        }
+    }
+
+    /// Changes the state of every known character in `span`, and moves its text into or out of the
+    /// visible text accordingly.
+    pub(super) fn update_state(
         &mut self,
         span: IdSpan,
-        state: RunState,
         changes: &mut Vec<TextChange>,
+        change: impl Fn(RunState) -> RunState,
     ) {
         let mut off = 0u32;
         while off < span.len {
             let cur = id_add(span.id, off);
             let left = span.len - off;
             let Some((ix, at)) = self.store.find(cur) else {
-                let n = self
-                    .store
-                    .next_known(cur)
-                    .map_or(left, |next| u64::from(left).min(next - cur.seq) as u32);
-                self.doomed
-                    .entry(cur.peer.0)
-                    .or_default()
-                    .insert(cur.seq, cur.seq + u64::from(n));
-                off += n;
-                continue;
+                match self.store.next_known(cur) {
+                    Some(next) if next - cur.seq < u64::from(left) => {
+                        off += (next - cur.seq) as u32;
+                        continue;
+                    }
+                    _ => return,
+                }
             };
             let run = *self.store.run(ix);
             let n = (run.len - at).min(left);
             off += n;
-            if run.state >= state {
+            let state = change(run.state);
+            if state == run.state {
                 continue;
             }
             let ix = if at > 0 { self.split_run(ix, at) } else { ix };
             if at + n < run.len {
                 self.split_run(ix, n);
             }
-            let bytes = self.store.run(ix).bytes as usize;
-            if bytes > 0 {
+            let piece = IdSpan::new(cur, n);
+            let mut bytes = self.store.run(ix).bytes as usize;
+            if run.visible() && !state.visible() {
                 let start = self.store.start_byte(ix);
+                self.hidden.put(piece, &self.text[start..start + bytes]);
                 self.text.replace_range(start..start + bytes, "");
                 push_splice(changes, start, bytes, 0);
+                bytes = 0;
+            } else if !run.visible() && state.visible() {
+                let mut text = String::new();
+                let found = self.hidden.read(piece, &mut text);
+                debug_assert_eq!(found, n, "hidden characters keep their text");
+                self.hidden.remove(piece);
+                let start = self.store.start_byte(ix);
+                self.text.insert_str(start, &text);
+                bytes = text.len();
+                push_splice(changes, start, 0, bytes);
             }
-            self.store.hide(ix, state);
+            if state.body == RunBody::Refused {
+                self.hidden.remove(piece);
+            }
+            self.store.set_state(ix, state, bytes as u32);
             self.store.merge_around(ix);
         }
-    }
-
-    fn doomed_at_or_after(&self, id: OpId) -> Option<(u64, u64)> {
-        self.doomed.get(&id.peer.0)?.range_at_or_after(id.seq)
-    }
-
-    fn undoom(&mut self, span: IdSpan) {
-        let PeerId(peer) = span.id.peer;
-        if let Some(ranges) = self.doomed.get_mut(&peer) {
-            ranges.remove(span.id.seq, span.id.seq + u64::from(span.len));
-            if ranges.is_empty() {
-                self.doomed.remove(&peer);
-            }
-        }
-    }
-}
-
-pub(super) fn waiting_bytes(op: &TextOp) -> usize {
-    match op {
-        TextOp::Insert {
-            body: TextBody::Text(text),
-            ..
-        } => text.len(),
-        TextOp::Mark {
-            value: Some(value), ..
-        } => value.heap_bytes(),
-        _ => 0,
     }
 }
 

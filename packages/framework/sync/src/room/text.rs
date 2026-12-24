@@ -1,7 +1,7 @@
 //! Text records in a [`Room`]: merging accepted ones and dealing with references to refused text.
 
 use bytes::Bytes;
-use nativeview_crdt::text::{TextOp, TextSeq};
+use nativeview_crdt::text::{IdSpan, TextOp, TextReference, TextSeq};
 use nativeview_crdt::{CrdtRecord, PeerId};
 
 use super::handlers::{Refused, slot_refusal};
@@ -39,6 +39,18 @@ impl<P: RoomPolicy> Room<P> {
                 op: op.slice((part.id.seq - ids.id.seq) as u32, part.len),
             })
             .collect()
+    }
+
+    fn missing_in(&self, key: StateKey, op: &TextOp) -> Vec<TextReference> {
+        match self.doc.read_text(key) {
+            Some(text) => text.missing_references(op),
+            None => TextSeq::new().missing_references(op),
+        }
+    }
+
+    /// Whether the room has judged any of `ids`: what it judged and does not have never arrives.
+    fn is_judged(&self, ids: IdSpan) -> bool {
+        self.doc.unobserved(ids) != [ids]
     }
 
     /// Merges an accepted text record. Returns whether other peers need it.
@@ -99,17 +111,27 @@ impl<P: RoomPolicy> Room<P> {
 
     /// First refused text `op` refers to that has no placeholder yet.
     fn next_placeholder(&self, key: StateKey, op: &TextOp) -> Result<Option<TextOp>, Refused> {
-        let missing = match self.doc.read_text(key) {
-            Some(text) => text.missing_references(op),
-            None => TextSeq::new().missing_references(op),
+        // Deleting characters that do not exist yet, or taking back a delete that has not been made,
+        // would decide about something another person is going to do. The author's own can be
+        // missing because a frame got lost.
+        let own = op.op_ids();
+        let early = |ids: IdSpan| {
+            matches!(op, TextOp::Delete { .. } | TextOp::TakeBack { .. })
+                && (ids.id.peer != own.id.peer || ids.last().seq >= own.id.seq)
         };
-        for span in missing {
-            if let Some(placeholder) = self.refusals.placeholder_in(key, span) {
-                return Ok(Some(placeholder));
-            }
-            // What the room has not judged is still on its way. What it judged and does not have
-            // will never arrive.
-            if self.doc.unobserved(span) != [span] {
+        for reference in self.missing_in(key, op) {
+            let ids = reference.ids();
+            let gone = match reference {
+                TextReference::Chars(_) => {
+                    if let Some(placeholder) = self.refusals.placeholder_in(key, ids) {
+                        return Ok(Some(placeholder));
+                    }
+                    self.is_judged(ids)
+                }
+                // A statement about an own delete that was refused has no effect and harms nobody.
+                TextReference::Ops(_) => false,
+            };
+            if gone || early(ids) {
                 return Err((
                     SyncRejectReason::ConflictRejected,
                     "refers to text the room does not have",

@@ -9,8 +9,10 @@ use nativeview_sync::{
     TextCommand, TextUpdate,
 };
 
-const ROOM: RoomId = RoomId::of("text");
-const BODY: StateKey = StateKey::of("body");
+mod common;
+
+use common::{BODY, Desk, ROOM};
+
 const BOLD: MarkKind = MarkKind::new(1, MarkExpand::After);
 
 /// Refuses text with a `#`, deletes that touch the character `!`-owner peer 9, marks of kind 7,
@@ -37,6 +39,20 @@ impl RoomPolicy for House {
             TextOp::Insert { .. } => false,
             TextOp::Delete { spans, .. } => spans.iter().any(|s| s.id.peer == PeerId::new(9)),
             TextOp::Mark { kind, .. } => *kind == 7,
+            // Text comes in here as well, letting a delete count again is a delete, and only the
+            // peers 1 to 4 may bring back what someone else deleted.
+            TextOp::TakeBack {
+                taken,
+                targets,
+                chars,
+                fill,
+                ..
+            } => {
+                let me = principal.peer_id;
+                fill.iter().any(|f| f.text.contains('#'))
+                    || (!taken && chars.iter().any(|s| s.id.peer == PeerId::new(9)))
+                    || (targets.iter().any(|t| t.id.peer != me) && me == PeerId::new(9))
+            }
         };
         if refused {
             Err((SyncRejectReason::ConflictRejected, "house rule"))
@@ -46,66 +62,19 @@ impl RoomPolicy for House {
     }
 }
 
-struct Desk {
-    hub: MemorySyncHub<House>,
-    now: u64,
+fn desk(seed: u64) -> Desk<House> {
+    Desk::with_policy(House, seed)
 }
 
-impl Desk {
-    fn new(seed: u64) -> Self {
-        Self {
-            hub: MemorySyncHub::with_policy(RoomConfig::new(ROOM), House, seed),
-            now: 1_000,
-        }
-    }
-
-    fn join(&mut self, peer: u64) -> SessionId {
-        self.join_as(peer, PeerRole::CrdtPeer)
-    }
-
-    fn join_as(&mut self, peer: u64, role: PeerRole) -> SessionId {
-        let client = SyncClient::with_options(ROOM, PeerId::new(peer), role, "", 64, 60_000);
-        let sid = self.hub.add_client(client);
-        self.pump();
-        sid
-    }
-
-    fn pump(&mut self) {
-        self.now += 1;
-        self.hub.pump_until_idle(self.now, 20).expect("pump");
-    }
-
-    fn client(&mut self, sid: SessionId) -> &mut SyncClient {
-        self.hub.client_mut(sid).expect("client")
-    }
-
-    fn edit(&mut self, sid: SessionId, command: &TextCommand<'_>) -> Vec<TextUndo> {
-        self.now += 1;
-        let now = self.now;
-        let steps = self
-            .client(sid)
-            .edit_text(BODY, command, now)
-            .expect("edit");
-        steps.into_iter().filter_map(|s| s.undo).collect()
-    }
-
-    fn insert(&mut self, sid: SessionId, at: usize, text: &str) {
-        self.edit(sid, &TextCommand::Insert { at, text });
-    }
-
-    fn text(&self, sid: SessionId) -> String {
-        let doc = self.hub.client(sid).expect("client").doc();
-        doc.read_text(BODY)
-            .map_or_else(String::new, |t| t.as_str().to_owned())
-    }
-
-    fn room_text(&self) -> String {
-        let doc = self.hub.room().doc();
-        doc.read_text(BODY)
-            .map_or_else(String::new, |t| t.as_str().to_owned())
-    }
-
+/// What has to hold in every room.
+trait Checks {
     /// Sixty edits must stay sixty edits: nothing is queued, kept, or sent over and over.
+    fn assert_bounded(&self, sids: &[SessionId]);
+    /// Everyone has what the room has.
+    fn assert_same(&self, sids: &[SessionId]);
+}
+
+impl Checks for Desk<House> {
     fn assert_bounded(&self, sids: &[SessionId]) {
         let docs = sids
             .iter()
@@ -175,7 +144,7 @@ impl Desk {
 
 #[test]
 fn two_people_type_at_the_same_time() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     desk.insert(a, 0, "Hello world");
     desk.pump();
@@ -189,7 +158,7 @@ fn two_people_type_at_the_same_time() {
 
 #[test]
 fn a_late_joiner_gets_text_formatting_and_history_in_few_records() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let a = desk.join(1);
     for (i, c) in "typed one by one".chars().enumerate() {
         desk.insert(a, i, c.encode_utf8(&mut [0; 4]));
@@ -214,7 +183,7 @@ fn a_late_joiner_gets_text_formatting_and_history_in_few_records() {
 
 #[test]
 fn refused_typing_disappears_and_later_typing_stays() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     desk.insert(a, 0, "good ");
     desk.pump();
@@ -245,7 +214,7 @@ fn refused_typing_disappears_and_later_typing_stays() {
 
 #[test]
 fn a_refused_delete_brings_the_text_back_with_its_formatting() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, owner) = (desk.join(1), desk.join(9));
     desk.insert(owner, 0, "do not touch");
     desk.edit(
@@ -269,7 +238,7 @@ fn a_refused_delete_brings_the_text_back_with_its_formatting() {
 
 #[test]
 fn a_refused_mark_disappears() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     desk.insert(a, 0, "text");
     desk.edit(
@@ -299,7 +268,7 @@ fn a_peer_without_write_permission_changes_nothing_anywhere() {
         let (a, reader) = (desk.join(1), desk.join_as(2, PeerRole::ReadOnly));
         desk.insert(a, 0, "contents");
         desk.pump();
-        let runs = |desk: &Desk| {
+        let runs = |desk: &Desk<House>| {
             let doc = desk.hub.room().doc();
             let runs = doc.read_text(BODY).map(|t| t.run_count());
             (runs, doc.slot_count(), doc.canonical_digest())
@@ -339,7 +308,7 @@ fn a_peer_without_write_permission_changes_nothing_anywhere() {
 
 #[test]
 fn a_long_offline_session_merges_as_few_records() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     desk.insert(a, 0, "start end");
     desk.pump();
@@ -365,7 +334,7 @@ fn a_long_offline_session_merges_as_few_records() {
 
 #[test]
 fn an_offline_refusal_takes_back_the_whole_record_and_nothing_else() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     desk.insert(a, 0, "kept");
     desk.pump();
@@ -385,7 +354,7 @@ fn an_offline_refusal_takes_back_the_whole_record_and_nothing_else() {
 
 #[test]
 fn a_refused_delete_does_not_bring_back_text_nobody_else_has() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, owner) = (desk.join(1), desk.join(9));
     desk.insert(owner, 0, "protected");
     desk.pump();
@@ -420,18 +389,18 @@ fn a_refused_delete_does_not_bring_back_text_nobody_else_has() {
 
 #[test]
 fn changes_are_reported_as_ranges() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     desk.insert(a, 0, "one three");
     desk.pump();
-    let slot = |desk: &Desk| {
+    let slot = |desk: &Desk<House>| {
         let doc = desk.hub.client(b).expect("client").doc();
         doc.slot_for_key(BODY).expect("slot")
     };
     let at = slot(&desk);
     let mut seen = desk.client(b).doc().text_revision(at);
     let mut out = Vec::new();
-    let poll = |desk: &Desk, seen: &mut _, out: &mut Vec<_>| {
+    let poll = |desk: &Desk<House>, seen: &mut _, out: &mut Vec<_>| {
         out.clear();
         let doc = desk.hub.client(b).expect("client").doc();
         doc.text_changes_since(slot(desk), seen, out)
@@ -465,10 +434,10 @@ fn changes_are_reported_as_ranges() {
 
 #[test]
 fn undo_in_a_room_reverts_only_own_edits() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     let mut history: TextHistory = TextHistory::new();
-    let edit = |desk: &mut Desk, history: &mut TextHistory, command: &TextCommand<'_>| {
+    let edit = |desk: &mut Desk<House>, history: &mut TextHistory, command: &TextCommand<'_>| {
         for undo in desk.edit(a, command) {
             history.record((), undo, false);
         }
@@ -486,7 +455,7 @@ fn undo_in_a_room_reverts_only_own_edits() {
     desk.pump();
     edit(&mut desk, &mut history, &TextCommand::Delete(0..14));
     assert_eq!(desk.room_text(), "");
-    let undo = |desk: &mut Desk, history: &mut TextHistory| {
+    let undo = |desk: &mut Desk<House>, history: &mut TextHistory| {
         let acted = history.undo(|(), undo| {
             desk.now += 1;
             let now = desk.now;
@@ -499,14 +468,14 @@ fn undo_in_a_room_reverts_only_own_edits() {
     undo(&mut desk, &mut history);
     assert_eq!(desk.text(b), "alpha and beta");
     undo(&mut desk, &mut history);
-    // "and " was deleted by A and came back through A's undo; undoing the typing leaves it.
+    // "and " is B's: A's delete of it was taken back, and undoing A's typing leaves it.
     assert_eq!(desk.text(b), "and ");
     desk.assert_same(&[a, b]);
 }
 
 #[test]
 fn anchors_point_to_the_same_place_for_everyone() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     desk.insert(a, 0, "one two");
     desk.pump();
@@ -548,7 +517,7 @@ impl Drop for SeedGuard {
 fn random_room(seed: u64) {
     let _guard = SeedGuard(seed);
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut desk = Desk::new(seed);
+    let mut desk = desk(seed);
     let count = 2 + rng.below(3) as u64;
     let mut sids: Vec<SessionId> = (1..=count).map(|p| desk.join(p)).collect();
     sids.push(desk.join(9));
@@ -574,7 +543,7 @@ fn random_room(seed: u64) {
         };
         let (x, y) = (boundary(&mut rng), boundary(&mut rng));
         let range = x.min(y)..x.max(y);
-        let made = match rng.below(12) {
+        let made = match rng.below(13) {
             0..=6 => {
                 let piece = ["a", "word ", "ß", "👩‍👩‍👧", "אב", "#", "x"][rng.below(7)];
                 desk.edit(sid, &TextCommand::Insert { at: x, text: piece })
@@ -587,10 +556,19 @@ fn random_room(seed: u64) {
             }
             10 if !undos.is_empty() => {
                 let (sid, undo) = undos.swap_remove(rng.below(undos.len()));
-                desk.edit(sid, &TextCommand::Revert(&undo));
-                Vec::new()
+                // What comes back can be undone again, in any order and long after others went on.
+                desk.edit(sid, &TextCommand::Revert(&undo))
             }
-            _ => Vec::new(),
+            11 => {
+                let doc = desk.hub.client(sid).expect("client").doc();
+                let deletions = doc.read_text(BODY).map(|t| t.deletions());
+                let deletions = deletions.unwrap_or_default();
+                match deletions.get(rng.below(deletions.len())) {
+                    Some(d) => desk.edit(sid, &TextCommand::Restore(&d.chars)),
+                    None => None,
+                }
+            }
+            _ => None,
         };
         undos.extend(made.into_iter().map(|undo| (sid, undo)));
         if rng.below(3) == 0 {
@@ -665,7 +643,7 @@ fn random_rooms_converge_with_loss_reordering_offline_peers_and_refusals() {
 /// Regression: a placeholder whose own parent got lost was created again without end.
 #[test]
 fn text_after_refused_text_after_lost_text_waits_once() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     let mut frames = Vec::new();
     // Each piece hangs below the one before it.
@@ -681,7 +659,7 @@ fn text_after_refused_text_after_lost_text_waits_once() {
             .handle_sync_frame(a, frame, now)
             .expect("handled");
     }
-    let waiting = |desk: &Desk| {
+    let waiting = |desk: &Desk<House>| {
         let text = desk.hub.room().doc().read_text(BODY).expect("text");
         (text.waiting_ops(), text.run_count())
     };
@@ -701,7 +679,7 @@ fn text_after_refused_text_after_lost_text_waits_once() {
 fn refused_text_that_refers_to_itself_is_refused() {
     use nativeview_sync::text::TextSide;
     use nativeview_sync::{NvCrdtDelta, OpId, SyncBody, SyncFrame, VersionVector};
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     let id = |seq| OpId::new(PeerId::new(1), seq);
     let insert = |seq, parent, text: &str| CrdtRecord::Text {
@@ -734,7 +712,7 @@ fn refused_text_that_refers_to_itself_is_refused() {
 /// Regression: a mark waited for its start while the text at its end was refused.
 #[test]
 fn a_mark_from_lost_text_to_refused_text_arrives() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     let mut frames = Vec::new();
     desk.insert(a, 0, "lost ");
@@ -768,7 +746,7 @@ fn a_mark_from_lost_text_to_refused_text_arrives() {
 /// A wrong clock costs the formatting it was used for, not everything typed with it.
 #[test]
 fn a_clock_ahead_refuses_only_what_carries_the_time() {
-    let mut desk = Desk::new(1);
+    let mut desk = desk(1);
     let (a, b) = (desk.join(1), desk.join(2));
     let client = desk.client(a);
     let edits = [

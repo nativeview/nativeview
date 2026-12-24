@@ -129,77 +129,6 @@ fn anchors_agree_on_all_replicas() {
 }
 
 #[test]
-fn changed_since_sees_exactly_foreign_and_later_changes_in_the_range() {
-    let mut a = Peer::new(1);
-    let mut b = Peer::new(2);
-    let mut log = Vec::new();
-    a.insert(0, "Payment is due within 14 days.", &mut log);
-    b.receive(&log[0]);
-    let sent = log.len();
-
-    let start = a.text.anchor(8, AnchorBias::Right).unwrap();
-    let end = a.text.anchor(29, AnchorBias::Left).unwrap();
-    let base = a.version();
-    assert!(!a.text.changed_since(&start, &end, &base));
-
-    // Directly outside the range on both sides, and far away.
-    b.insert(8, "now ", &mut log);
-    b.insert(33, "!", &mut log);
-    b.insert(0, "* ", &mut log);
-    // Typed and deleted again inside the range.
-    b.insert(20, "zz", &mut log);
-    b.delete(20..22, &mut log);
-    for op in &log[sent..] {
-        a.receive(op);
-    }
-    assert_eq!(a.text.as_str(), "* Payment now is due within 14 days!.");
-    assert!(!a.text.changed_since(&start, &end, &base));
-
-    for edit in 0..3 {
-        let mut a = Peer {
-            text: a.text.clone(),
-            ..Peer::new(1)
-        };
-        let mut b = Peer {
-            text: b.text.clone(),
-            seq: b.seq,
-            ..Peer::new(2)
-        };
-        let mut log = Vec::new();
-        match edit {
-            0 => b.insert(20, "x", &mut log),
-            1 => b.delete(28..30, &mut log),
-            _ => b.mark(16..18, super::harness::BOLD, None, &mut log),
-        }
-        a.receive(&log[0]);
-        assert!(a.text.changed_since(&start, &end, &base), "edit {edit}");
-        // Relative to a version that contains the change, nothing happened.
-        let mut later = base.clone();
-        later.set_max(PeerId(2), b.seq);
-        assert!(!a.text.changed_since(&start, &end, &later));
-    }
-}
-
-#[test]
-fn a_second_delete_of_hidden_text_is_not_a_change() {
-    let (mut a, mut b) = (Peer::new(1), Peer::new(2));
-    let mut log = Vec::new();
-    a.insert(0, "abcdef", &mut log);
-    b.receive(&log[0]);
-    a.delete(2..4, &mut log);
-    let (start, end) = (TextAnchor::START, TextAnchor::END);
-    let base = a.version();
-    let mut from_b = Vec::new();
-    b.delete(2..4, &mut from_b);
-    a.receive(&from_b[0]);
-    assert!(!a.text.changed_since(&start, &end, &base));
-    let mut from_b = Vec::new();
-    b.delete(1..2, &mut from_b);
-    a.receive(&from_b[0]);
-    assert!(a.text.changed_since(&start, &end, &base));
-}
-
-#[test]
 fn hostile_operations_are_bounded_and_do_not_corrupt() {
     let mut seq = TextSeq::new();
     let mut out = Vec::new();
@@ -220,7 +149,7 @@ fn hostile_operations_are_bounded_and_do_not_corrupt() {
             id: id(1, 1),
             parent: None,
             side: TextSide::Left,
-            body: TextBody::Deleted(3),
+            body: TextBody::Withheld(3),
         },
         TextOp::Insert {
             id: id(1, 1),
@@ -275,7 +204,7 @@ fn hostile_operations_are_bounded_and_do_not_corrupt() {
         id: id(1, 1),
         parent: None,
         side: TextSide::Right,
-        body: TextBody::Deleted(u32::MAX),
+        body: TextBody::Withheld(u32::MAX),
     };
     seq.apply(&huge, &mut out).unwrap();
     let wipe = TextOp::Delete {
@@ -284,11 +213,6 @@ fn hostile_operations_are_bounded_and_do_not_corrupt() {
         spans: vec![IdSpan::new(id(1, 1), u32::MAX)],
     };
     seq.apply(&wipe, &mut out).unwrap();
-    assert!(!seq.changed_since(
-        &TextAnchor::START,
-        &TextAnchor::END,
-        &nativeview_crdt::VersionVector::new()
-    ));
     seq.insert(0, "ok", id(3, 1)).unwrap();
     assert_eq!(seq.as_str(), "ok");
 }
@@ -339,4 +263,67 @@ fn offsets_move_with_a_change() {
     assert_eq!(insert.map_offset(4, AnchorBias::Left), 4);
     assert_eq!(insert.map_offset(4, AnchorBias::Right), 6);
     assert_eq!(right(4), 4);
+}
+
+/// The limit counts bytes as well as operations: text, id lists, and values.
+#[test]
+fn waiting_operations_are_limited_by_size() {
+    let mut seq = TextSeq::new();
+    let mut out = Vec::new();
+    let missing = |n: u64| Some(id(9, 1 + n));
+    let text = "x".repeat(1024 * 1024);
+    let limit = nativeview_crdt::text::MAX_WAITING_BYTES / text.len();
+    let mut kept = 0;
+    for n in 0..=limit as u64 {
+        let orphan = TextOp::Insert {
+            id: id(1, 1 + n * 2_000_000),
+            parent: missing(n),
+            side: TextSide::Right,
+            body: TextBody::Text(text.clone()),
+        };
+        match seq.apply(&orphan, &mut out) {
+            Ok(TextApply::Waiting) => kept += 1,
+            Err(TextError::TooManyWaiting) => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(kept, limit);
+    // A long list of ids weighs as much as text does.
+    let spans = |from: u64| {
+        (0..100_000)
+            .map(|i| IdSpan::new(id(9, from + 2 * i), 1))
+            .collect()
+    };
+    let delete = |n: u64| TextOp::Delete {
+        op: id(2, n),
+        steps: nativeview_crdt::text::DeleteSteps::Once,
+        spans: spans(1 + n * 1_000_000),
+    };
+    assert_eq!(
+        seq.apply(&delete(1), &mut out),
+        Err(TextError::TooManyWaiting)
+    );
+    let mut seq = TextSeq::new();
+    let kept = (1..20)
+        .take_while(|&n| seq.apply(&delete(n), &mut out) == Ok(TextApply::Waiting))
+        .count();
+    assert!((1..10).contains(&kept), "{kept} lists of 100,000 ids wait");
+    // What arrives makes room again.
+    let mut seq = TextSeq::new();
+    let delete = |n: u64| TextOp::Delete {
+        op: id(2, n),
+        steps: nativeview_crdt::text::DeleteSteps::Once,
+        spans: (0..100).map(|i| IdSpan::new(id(9, 1 + 2 * i), 1)).collect(),
+    };
+    assert_eq!(seq.apply(&delete(1), &mut out), Ok(TextApply::Waiting));
+    let arrived = TextOp::Insert {
+        id: id(9, 1),
+        parent: None,
+        side: TextSide::Right,
+        body: TextBody::Text("ab".repeat(100)),
+    };
+    seq.apply(&arrived, &mut out).unwrap();
+    assert_eq!(seq.waiting_ops(), 0);
+    assert_eq!(seq.as_str(), "b".repeat(100));
+    seq.check_invariants();
 }

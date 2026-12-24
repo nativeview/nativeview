@@ -3,6 +3,7 @@
 use nativeview_codec::NvCodec;
 
 use super::anchor::{AnchorBias, TextAnchor};
+use super::votes::Votes;
 use super::{TextError, id_add};
 use crate::hlc::{HlcTimestamp, OpId};
 use crate::records::CrdtValue;
@@ -63,8 +64,9 @@ impl IdSpan {
 pub enum TextBody {
     /// Text; every `char` takes one id.
     Text(String),
-    /// Characters that were deleted before this copy was made. Only their ids are left.
-    Deleted(u32),
+    /// Characters their author deleted again before anyone else saw them. Only the ids travel; the
+    /// text follows in a [`TextOp::TakeBack`] if the author wants it back.
+    Withheld(u32),
     /// Characters whose insert was refused. Their ids are kept because accepted operations refer
     /// to them.
     Refused(u32),
@@ -75,7 +77,7 @@ impl TextBody {
     pub fn char_len(&self) -> Option<u32> {
         match self {
             Self::Text(text) => u32::try_from(text.chars().count()).ok(),
-            Self::Deleted(len) | Self::Refused(len) => Some(*len),
+            Self::Withheld(len) | Self::Refused(len) => Some(*len),
         }
     }
 }
@@ -132,6 +134,52 @@ pub enum TextOp {
         /// End of the range.
         end: TextAnchor,
     },
+    /// Takes earlier deletes and marks back, or lets them count again. Undo, redo, and bringing
+    /// back what someone else deleted are all this operation.
+    ///
+    /// Everyone has one say per operation, the latest one counts, and an operation that somebody
+    /// has taken back has no effect. Characters therefore return as what they were: same ids, same
+    /// author, same place, with every anchor and mark on them.
+    TakeBack {
+        /// Operation id.
+        op: OpId,
+        /// `true` takes the targets back, `false` withdraws an earlier statement of this author.
+        taken: bool,
+        /// Ids of delete and mark operations.
+        targets: Vec<IdSpan>,
+        /// Characters this is about, for deletes. What a target deleted besides stays deleted.
+        chars: Vec<IdSpan>,
+        /// Text of returning characters that were sent as [`TextBody::Withheld`].
+        fill: Vec<TextFill>,
+    },
+}
+
+/// Text of characters whose insert was sent without it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextFill {
+    /// The characters.
+    pub span: IdSpan,
+    /// Their text.
+    pub text: String,
+}
+
+/// What one id in an operation refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextReference {
+    /// Characters.
+    Chars(IdSpan),
+    /// Delete or mark operations.
+    Ops(IdSpan),
+}
+
+impl TextReference {
+    /// The ids.
+    #[inline]
+    pub const fn ids(self) -> IdSpan {
+        match self {
+            Self::Chars(span) | Self::Ops(span) => span,
+        }
+    }
 }
 
 impl TextOp {
@@ -143,7 +191,7 @@ impl TextOp {
                 (DeleteSteps::Once, _) | (_, []) => IdSpan::new(*op, 1),
                 (_, [span, ..]) => IdSpan::new(*op, span.len),
             },
-            Self::Mark { op, .. } => IdSpan::new(*op, 1),
+            Self::Mark { op, .. } | Self::TakeBack { op, .. } => IdSpan::new(*op, 1),
         }
     }
 
@@ -174,24 +222,20 @@ impl TextOp {
                                 .take(take as usize)
                                 .collect(),
                         ),
-                        TextBody::Deleted(len) => TextBody::Deleted(cut(*len)),
+                        TextBody::Withheld(len) => TextBody::Withheld(cut(*len)),
                         TextBody::Refused(len) => TextBody::Refused(cut(*len)),
                     },
                 }
             }
             Self::Delete { op, steps, spans } => {
-                let entry = DeleteEntry {
-                    steps: *steps,
-                    spans: spans.clone(),
-                }
-                .slice(skip, take);
+                let entry = DeleteEntry::new(*steps, spans.clone()).slice(skip, take);
                 Self::Delete {
                     op: id_add(*op, skip),
                     steps: entry.steps,
                     spans: entry.spans,
                 }
             }
-            Self::Mark { .. } => self.clone(),
+            Self::Mark { .. } | Self::TakeBack { .. } => self.clone(),
         }
     }
 
@@ -231,14 +275,8 @@ impl TextOp {
                     ..
                 },
             ) => {
-                let mut entry = DeleteEntry {
-                    steps: *steps,
-                    spans: core::mem::take(spans),
-                };
-                let joined = entry.try_append(&DeleteEntry {
-                    steps: *next_steps,
-                    spans: next_spans.clone(),
-                });
+                let mut entry = DeleteEntry::new(*steps, core::mem::take(spans));
+                let joined = entry.try_append(&DeleteEntry::new(*next_steps, next_spans.clone()));
                 *steps = entry.steps;
                 *spans = entry.spans;
                 joined
@@ -247,23 +285,27 @@ impl TextOp {
         }
     }
 
-    /// Calls `f` with every id this operation refers to but does not create.
-    pub fn for_each_reference(&self, mut f: impl FnMut(IdSpan)) {
-        match self {
-            Self::Insert { parent, .. } => {
-                if let Some(parent) = parent {
-                    f(IdSpan::new(*parent, 1));
-                }
-            }
-            Self::Delete { spans, .. } => spans.iter().copied().for_each(f),
-            Self::Mark { start, end, .. } => {
-                for anchor in [start, end] {
-                    if !anchor.is_edge() {
-                        f(IdSpan::new(anchor.id, 1));
-                    }
-                }
-            }
-        }
+    /// Every id this operation refers to but does not create. It waits for the characters among
+    /// them; a statement about a delete that has not arrived counts once it does.
+    pub fn references(&self) -> impl Iterator<Item = TextReference> + '_ {
+        let (single, chars, ops, fill): ([Option<OpId>; 2], &[IdSpan], &[IdSpan], &[TextFill]) =
+            match self {
+                Self::Insert { parent, .. } => ([*parent, None], &[], &[], &[]),
+                Self::Delete { spans, .. } => ([None, None], spans, &[], &[]),
+                Self::Mark { start, end, .. } => (
+                    [start, end].map(|a| (!a.is_edge()).then_some(a.id)),
+                    &[],
+                    &[],
+                    &[],
+                ),
+                Self::TakeBack { targets, fill, .. } => ([None, None], &[], targets, fill),
+            };
+        let single = single.into_iter().flatten();
+        single
+            .map(|id| TextReference::Chars(IdSpan::new(id, 1)))
+            .chain(ops.iter().map(|&span| TextReference::Ops(span)))
+            .chain(chars.iter().map(|&span| TextReference::Chars(span)))
+            .chain(fill.iter().map(|f| TextReference::Chars(f.span)))
     }
 
     /// Checks everything that does not depend on the state of a replica.
@@ -288,13 +330,13 @@ impl TextOp {
                     _ => Ok(()),
                 }
             }
-            Self::Delete { op, steps, spans } => {
+            Self::Delete { steps, spans, .. } => {
                 if spans.is_empty() || (*steps != DeleteSteps::Once && spans.len() != 1) {
                     return Err(TextError::InvalidOp("delete has the wrong number of spans"));
                 }
-                self.op_ids().validate()?;
-                debug_assert!(op.seq > 0);
-                spans.iter().try_for_each(IdSpan::validate)
+                let ids = self.op_ids();
+                ids.validate()?;
+                validate_spans(ids, spans)
             }
             Self::Mark { op, start, end, .. } => {
                 IdSpan::new(*op, 1).validate()?;
@@ -303,8 +345,62 @@ impl TextOp {
                 }
                 Ok(())
             }
+            Self::TakeBack {
+                op,
+                taken,
+                targets,
+                chars,
+                fill,
+            } => {
+                let ids = IdSpan::new(*op, 1);
+                ids.validate()?;
+                validate_spans(ids, targets)?;
+                validate_spans(ids, chars)?;
+                for TextFill { span, text } in fill {
+                    span.validate()?;
+                    // Nobody may put words into someone else's mouth.
+                    if !taken
+                        || span.id.peer != op.peer
+                        || text.chars().count() != span.len as usize
+                    {
+                        return Err(TextError::InvalidOp("returning text is not the author's"));
+                    }
+                }
+                Ok(())
+            }
         }
     }
+}
+
+/// Checks a list of ids: each one once, and none that the operation creates itself.
+fn validate_spans(own: IdSpan, spans: &[IdSpan]) -> Result<(), TextError> {
+    spans.iter().try_for_each(IdSpan::validate)?;
+    let mut sorted: Vec<&IdSpan> = spans.iter().chain([&own]).collect();
+    sorted.sort_unstable_by_key(|s| (s.id.peer.0, s.id.seq));
+    let apart = |w: &[&IdSpan]| w[0].id.peer != w[1].id.peer || w[0].last().seq < w[1].id.seq;
+    if sorted.windows(2).all(apart) {
+        Ok(())
+    } else {
+        Err(TextError::InvalidOp("an id is listed twice"))
+    }
+}
+
+/// Adds `span` to a list, joining it with the last entry when both are neighbours.
+pub(super) fn push_span(spans: &mut Vec<IdSpan>, span: IdSpan) {
+    if let Some(last) = spans.last_mut()
+        && last.id.peer == span.id.peer
+        && let Some(len) = last.len.checked_add(span.len)
+    {
+        if last.id.seq + u64::from(last.len) == span.id.seq {
+            last.len = len;
+            return;
+        }
+        if span.id.seq + u64::from(span.len) == last.id.seq {
+            *last = IdSpan::new(span.id, len);
+            return;
+        }
+    }
+    spans.push(span);
 }
 
 /// Structural position of a local insert. `Copy`, so typing allocates nothing until the caller
@@ -409,13 +505,24 @@ pub(super) fn push_splice(out: &mut Vec<TextChange>, at: usize, removed: usize, 
 }
 
 /// Log entry for the deletes of one peer: consecutive single-character deletes share an entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(super) struct DeleteEntry {
     pub(super) steps: DeleteSteps,
     pub(super) spans: Vec<IdSpan>,
+    /// Who has taken it back, by deleted character: within one entry, a character belongs to one
+    /// operation.
+    pub(super) votes: Votes,
 }
 
 impl DeleteEntry {
+    pub(super) fn new(steps: DeleteSteps, spans: Vec<IdSpan>) -> Self {
+        Self {
+            steps,
+            spans,
+            votes: Votes::default(),
+        }
+    }
+
     pub(super) fn ops(&self) -> u32 {
         match self.steps {
             DeleteSteps::Once => 1,
@@ -423,18 +530,29 @@ impl DeleteEntry {
         }
     }
 
+    /// Characters deleted by the operations `skip..skip + take`.
+    pub(super) fn chars_of(&self, skip: u32, take: u32) -> Vec<IdSpan> {
+        match (self.steps, self.spans.as_slice()) {
+            (DeleteSteps::Forward | DeleteSteps::Backward, [span]) => {
+                let len = (span.len - skip).min(take);
+                let first = match self.steps {
+                    DeleteSteps::Backward => span.len - skip - len,
+                    _ => skip,
+                };
+                vec![IdSpan::new(id_add(span.id, first), len)]
+            }
+            _ => self.spans.clone(),
+        }
+    }
+
     /// Entry without its first `skip` operations and at most `take` of the rest.
     pub(super) fn slice(&self, skip: u32, take: u32) -> Self {
-        let mut out = self.clone();
-        if let ([span], true) = (out.spans.as_mut_slice(), self.steps != DeleteSteps::Once) {
-            let len = (span.len - skip).min(take);
-            let first = match self.steps {
-                DeleteSteps::Backward => span.len - skip - len,
-                _ => skip,
-            };
-            *span = IdSpan::new(id_add(span.id, first), len);
+        let spans = self.chars_of(skip, take);
+        Self {
+            steps: self.steps,
+            votes: self.votes.part(&spans),
+            spans,
         }
-        out
     }
 
     /// Appends the entry `next`, whose operations directly follow, when both form one key-repeat.
@@ -462,6 +580,7 @@ impl DeleteEntry {
             return false;
         }
         a.len += b.len;
+        self.votes.append(&next.votes);
         true
     }
 }

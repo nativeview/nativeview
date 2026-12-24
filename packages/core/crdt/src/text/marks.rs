@@ -9,7 +9,7 @@
 use core::ops::Range;
 use std::collections::{BTreeMap, BinaryHeap};
 
-use super::{IdSpan, TextAnchor, TextSeq, id_add};
+use super::{TextAnchor, TextSeq};
 use crate::hlc::{HlcTimestamp, OpId};
 use crate::records::CrdtValue;
 
@@ -95,22 +95,27 @@ pub struct TextMarkSpan {
 }
 
 impl TextSeq {
-    /// All stored mark operations, by author and sequence number.
+    /// All mark operations that nobody has taken back, by author and sequence number.
     pub fn marks(&self) -> impl Iterator<Item = &TextMark> {
-        self.marks.values()
+        self.marks.values().filter(|m| m.active).map(|m| &m.mark)
     }
 
     /// Effective formatting, ordered by start and kind. Adjacent spans with equal values are
     /// joined.
     pub fn mark_spans(&self) -> Vec<TextMarkSpan> {
+        self.mark_spans_in(0..self.len())
+    }
+
+    /// Effective formatting inside a byte range, cut at its edges.
+    pub fn mark_spans_in(&self, within: Range<usize>) -> Vec<TextMarkSpan> {
         let mut kinds: BTreeMap<u16, Vec<&TextMark>> = BTreeMap::new();
-        for mark in self.marks.values() {
+        for mark in self.marks() {
             kinds.entry(mark.kind).or_default().push(mark);
         }
         let mut out: Vec<TextMarkSpan> = Vec::new();
         for (kind, marks) in kinds {
             let first = out.len();
-            for (range, mark) in self.winners(0..self.len(), marks.into_iter()) {
+            for (range, mark) in self.winners(within.clone(), marks.into_iter()) {
                 let Some(value) = &mark.value else {
                     continue;
                 };
@@ -133,7 +138,7 @@ impl TextSeq {
 
     /// Splits `range` into maximal pieces with one winning mark. Pieces without a mark are left
     /// out. All `marks` must be of one kind.
-    pub(super) fn winners<'a>(
+    fn winners<'a>(
         &self,
         range: Range<usize>,
         marks: impl Iterator<Item = &'a TextMark>,
@@ -147,36 +152,13 @@ impl TextSeq {
                 .collect(),
         )
     }
-
-    /// Characters of `span`, which may be tombstones, that lie inside `mark`.
-    ///
-    /// Ids of one span ascend in document order, so the part is contiguous even when other text
-    /// lies in between.
-    pub(super) fn covered(&self, span: IdSpan, mark: &TextMark) -> Option<Range<usize>> {
-        let (start, end) = (self.anchor_rank(&mark.start)?, self.anchor_rank(&mark.end)?);
-        let first = |inside: &dyn Fn(OpId) -> Option<bool>| {
-            let (mut lo, mut hi) = (0u32, span.len);
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2;
-                if inside(id_add(span.id, mid))? {
-                    hi = mid;
-                } else {
-                    lo = mid + 1;
-                }
-            }
-            Some(lo as usize)
-        };
-        let from = first(&|id| Some(start <= self.anchor_rank(&TextAnchor::before(id))?))?;
-        let to = first(&|id| Some(end < self.anchor_rank(&TextAnchor::after(id))?))?;
-        (from < to).then_some(from..to)
-    }
 }
 
 /// Marks of one kind with the ranges they cover.
-pub(super) type Placed<'a> = Vec<(Range<usize>, &'a TextMark)>;
+type Placed<'a> = Vec<(Range<usize>, &'a TextMark)>;
 
 /// Resolves overlapping marks of one kind: maximal pieces with the mark that wins there.
-pub(super) fn sweep(mut placed: Placed<'_>) -> Placed<'_> {
+fn sweep(mut placed: Placed<'_>) -> Placed<'_> {
     placed.retain(|(range, _)| range.start < range.end);
     placed.sort_unstable_by_key(|(range, _)| range.start);
     let mut cuts: Vec<usize> = placed.iter().flat_map(|(r, _)| [r.start, r.end]).collect();

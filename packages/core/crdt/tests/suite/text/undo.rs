@@ -1,6 +1,7 @@
 use nativeview_crdt::CrdtValue;
+use nativeview_crdt::text::TextOp;
 
-use super::harness::{BOLD, COLOR, LINK, Peer, World, for_seeds};
+use super::harness::{BOLD, COLOR, LINK, Peer, World, for_seeds, survivors};
 
 #[test]
 fn alone_undo_walks_back_through_every_state_and_redo_forward_again() {
@@ -13,32 +14,19 @@ fn alone_undo_walks_back_through_every_state_and_redo_forward_again() {
         }
         let mut log = Vec::new();
         let peer = &mut world.peers[0];
-        // An edit without a visible effect may or may not take a step of its own.
-        let mut expected = peer.states.clone();
-        expected.dedup();
+        let expected = peer.states.clone();
         for _round in 0..2 {
-            for redo in [false, true] {
-                let mut seen = vec![peer.look()];
-                loop {
-                    let from = log.len();
-                    if !peer.undo(redo, &mut log) {
-                        break;
-                    }
-                    peer.text.check_invariants();
-                    let state = peer.look();
-                    if seen.last() == Some(&state) {
-                        continue;
-                    }
-                    let at = if redo {
-                        seen.len()
-                    } else {
-                        expected.len() - 1 - seen.len()
-                    };
-                    assert_eq!(state, expected[at], "redo: {redo}, {:#?}", &log[from..]);
-                    seen.push(state);
-                }
-                assert_eq!(seen.len(), expected.len());
+            for state in expected.iter().rev().skip(1) {
+                assert!(peer.undo(false, &mut log));
+                peer.text.check_invariants();
+                assert_eq!(&peer.look(), state);
             }
+            assert!(!peer.undo(false, &mut log));
+            for state in &expected[1..] {
+                assert!(peer.undo(true, &mut log));
+                assert_eq!(&peer.look(), state);
+            }
+            assert!(!peer.undo(true, &mut log));
         }
     });
 }
@@ -89,7 +77,7 @@ fn undo_keeps_what_others_typed_and_deleted() {
     a.undo(false, &mut log);
     assert_eq!(a.text.as_str(), "hello big world");
 
-    // Undoing the insert as well leaves only B's text, although "hello world" has new ids now.
+    // Undoing the insert as well leaves only B's text.
     a.undo(false, &mut log);
     assert_eq!(a.text.as_str(), "big ");
     a.undo(true, &mut log);
@@ -105,14 +93,47 @@ fn undo_keeps_what_others_typed_and_deleted() {
 fn undo_does_not_bring_back_what_someone_else_deleted() {
     let (mut a, mut b) = (Peer::new(1), Peer::new(2));
     let mut log = Vec::new();
-    a.insert(0, "keep drop", &mut log);
+    a.insert(0, "keep both drop", &mut log);
     b.receive(&log[0]);
+    // The deletes overlap on "both".
+    let mut from_b = Vec::new();
+    b.delete(5..14, &mut from_b);
+    a.delete(0..9, &mut log);
+    a.receive(&from_b[0]);
+    b.receive(&log[1]);
+    assert_eq!(a.text.as_str(), "");
+    a.undo(false, &mut log);
+    b.receive(&log[2]);
+    assert_eq!(a.text.as_str(), "keep ");
+    assert_eq!(a.text, b.text);
+    b.undo(false, &mut from_b);
+    a.receive(&from_b[1]);
+    assert_eq!(a.text.as_str(), "keep both drop");
+    // Redo lets one's own delete count again, and only that.
+    a.undo(true, &mut log);
+    b.receive(&log[3]);
+    assert_eq!(a.text.as_str(), " drop");
+    assert_eq!(a.text, b.text);
+}
+
+#[test]
+fn an_undone_insert_stays_undone_when_someone_elses_delete_of_it_is_undone() {
+    let (mut a, mut b) = (Peer::new(1), Peer::new(2));
+    let mut log = Vec::new();
+    a.insert(0, "keep", &mut log);
+    a.insert(4, " typo", &mut log);
+    log.iter().for_each(|op| b.receive(op));
     let mut from_b = Vec::new();
     b.delete(4..9, &mut from_b);
     a.receive(&from_b[0]);
-    a.insert(4, "!", &mut log);
-    a.undo(false, &mut log);
+    // Nothing visible happens, and the step is still used up: "keep" must not go instead.
+    assert!(a.undo(false, &mut log));
     assert_eq!(a.text.as_str(), "keep");
+    b.receive(&log[2]);
+    b.undo(false, &mut from_b);
+    a.receive(&from_b[1]);
+    assert_eq!(b.text.as_str(), "keep");
+    assert_eq!(a.text, b.text);
 }
 
 #[test]
@@ -163,7 +184,7 @@ fn restored_text_keeps_its_formatting_and_its_surrounding_anchors() {
     assert_eq!(p.text.as_str(), "see the link here");
     assert_eq!(p.text.mark_spans(), before);
 
-    // One character alone has no inside to return to; its formatting is set again.
+    // One character alone: the anchors sit on it.
     let mut p = Peer::new(1);
     p.insert(0, "abc", &mut log);
     p.mark(1..2, LINK, on(), &mut log);
@@ -177,49 +198,37 @@ fn restored_text_keeps_its_formatting_and_its_surrounding_anchors() {
 }
 
 #[test]
-fn undo_reverts_only_own_edits_in_random_histories() {
+fn undoing_everything_of_one_person_leaves_what_the_others_did() {
     for_seeds(200, |seed| {
         let mut world = World::new(seed);
         world.undo = false;
         world.run(30);
         world.deliver_all();
-        // Undo everything of peer 1: none of its characters is left, all others are untouched.
-        let others = |w: &World| {
-            w.survivors()
-                .into_iter()
-                .filter(|(id, _)| id.peer.0 != 1)
-                .collect::<Vec<_>>()
-        };
         let mut log = Vec::new();
         while world.peers[0].undo(false, &mut log) {}
-        let deleted_by_one: Vec<_> = world
-            .log
-            .iter()
-            .filter_map(|op| match op {
-                nativeview_crdt::text::TextOp::Delete { op, .. } if op.peer.0 == 1 => Some(*op),
-                _ => None,
-            })
-            .collect();
         for op in &log {
             for peer in &mut world.peers[1..] {
                 peer.receive(op);
             }
         }
+        let others: Vec<TextOp> = world
+            .log
+            .iter()
+            .filter(|op| op.op_ids().id.peer.0 != 1)
+            .cloned()
+            .collect();
         world.log.extend(log);
         world.assert_converged();
+        assert_eq!(world.survivors(), survivors(&others));
         let text = &world.peers[0].text;
-        if deleted_by_one.is_empty() {
-            assert!(text.visible_spans().all(|s| s.id.peer.0 != 1));
-        }
-        let left: Vec<_> = others(&world);
-        assert!(left.iter().all(|(id, _)| text.contains_id(*id)));
+        assert!(text.marks().all(|m| m.op.peer.0 != 1));
     });
 }
 
 #[test]
 fn joined_edits_are_undone_together() {
     use nativeview_crdt::text::{TextHistory, TextSeq};
-    use nativeview_crdt::{HlcTimestamp, OpId, PeerId};
+    use nativeview_crdt::{OpId, PeerId};
     let mut text = TextSeq::new();
     let mut history = TextHistory::<&str>::new();
     let mut seq = 1;
@@ -231,8 +240,7 @@ fn joined_edits_are_undone_together() {
     }
     let acted = history.undo(|key, undo| {
         assert_eq!(*key, "body");
-        let first = OpId::new(PeerId(1), seq);
-        text.revert(undo, first, HlcTimestamp::ZERO, &mut Vec::new())
+        text.revert(undo, OpId::new(PeerId(1), seq), &mut Vec::new())
     });
     assert_eq!(acted, Ok(true));
     assert!(text.is_empty());
@@ -273,4 +281,72 @@ fn text_deleted_in_two_steps_returns_in_the_original_order() {
     assert_eq!(p.text.as_str(), "abcdef");
     p.undo(false, &mut log);
     assert_eq!(p.text.as_str(), "abcXYdef");
+}
+
+#[test]
+fn a_held_down_backspace_is_one_undo_operation() {
+    let mut p = Peer::new(1);
+    let mut log = Vec::new();
+    p.insert(0, "typed 🚀e\u{301}", &mut log);
+    let mut history = nativeview_crdt::text::TextHistory::<()>::new();
+    for i in 0..5 {
+        let text = p.text.as_str();
+        let last = text.chars().next_back().map_or(0, char::len_utf8);
+        let edit = p.text.delete(text.len() - last..text.len(), p.next_id());
+        let edit = edit.unwrap();
+        history.record((), edit.undo, i > 0);
+        p.seq += 1;
+    }
+    assert_eq!(p.text.as_str(), "type");
+    let mut ops = 0;
+    let acted = history.undo(|(), undo| {
+        ops += 1;
+        p.text.revert(undo, p.next_id(), &mut Vec::new())
+    });
+    assert_eq!((acted, ops), (Ok(true), 1));
+    assert_eq!(p.text.as_str(), "typed 🚀e\u{301}");
+}
+
+#[test]
+fn refused_operations_leave_the_history() {
+    use nativeview_crdt::text::{IdSpan, TextHistory};
+    let mut p = Peer::new(1);
+    let mut log = Vec::new();
+    let mut history = TextHistory::<&str>::new();
+    p.insert(0, "mine", &mut log);
+    history.record(
+        "a",
+        nativeview_crdt::text::TextUndo::Remove(vec![log[0].op_ids()]),
+        false,
+    );
+    let edit = p.text.delete(0..2, p.next_id()).unwrap();
+    history.record("a", edit.undo, false);
+    p.text.retract(&edit.op, &mut Vec::new());
+    assert_eq!(p.text.as_str(), "mine");
+    // Another text with the same ids is not meant.
+    history.forget(&"b", edit.op.op_ids());
+    let mut left = history.clone();
+    left.forget(&"a", edit.op.op_ids());
+    let steps = |mut h: TextHistory<&str>| {
+        let mut n = 0;
+        while h.undo(|_, _| Ok::<_, ()>(None)) == Ok(true) {
+            n += 1;
+        }
+        n
+    };
+    assert_eq!((steps(history), steps(left.clone())), (2, 1));
+    // Half of a run of typing: the other half can still be undone.
+    left.forget(&"a", IdSpan::new(log[0].op_ids().id, 2));
+    let mut undone = Vec::new();
+    let acted = left.undo(|_, undo| {
+        undone.push(undo.clone());
+        Ok::<_, ()>(None)
+    });
+    assert_eq!(acted, Ok(true));
+    match undone.as_slice() {
+        [nativeview_crdt::text::TextUndo::Remove(spans)] => {
+            assert_eq!((spans[0].id.seq, spans[0].len), (3, 2));
+        }
+        other => panic!("{other:?}"),
+    }
 }

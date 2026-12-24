@@ -4,8 +4,8 @@ use core::ops::Range;
 use std::collections::VecDeque;
 
 use nativeview_crdt::text::{
-    AnchorBias, AnchorPosition, IdSpan, MarkKind, TextAnchor, TextApply, TextChange, TextInsert,
-    TextOp, TextSeq, TextStep, TextUndo,
+    AnchorBias, AnchorPosition, IdSpan, MarkKind, TextAnchor, TextApply, TextChange, TextEdit,
+    TextInsert, TextOp, TextSeq, TextUndo,
 };
 use nativeview_crdt::{CrdtRecord, CrdtValue, OpId};
 
@@ -70,7 +70,7 @@ impl TextSlot {
 
     /// Drops the text. Observers are told to read it again.
     pub(super) fn reset(&mut self) {
-        self.seq = TextSeq::new();
+        self.seq.reset();
         self.changes.clear();
         // Skips one revision, so no observer finds its own in the emptied list.
         self.revision += 1;
@@ -112,6 +112,8 @@ pub enum TextCommand<'a> {
     },
     /// Undo or redo an earlier edit.
     Revert(&'a TextUndo),
+    /// Bring back deleted characters, whoever deleted them. The room decides whether this peer may.
+    Restore(&'a [IdSpan]),
 }
 
 /// Applies a text operation that came from a record.
@@ -169,19 +171,18 @@ impl SyncDoc {
         update
     }
 
-    /// Applies a local edit and returns its operations with what reverts them.
+    /// Applies a local edit and returns its operation with what reverts it.
     pub fn edit_text(
         &mut self,
         key: StateKey,
         command: &TextCommand<'_>,
         now_ms: u64,
-    ) -> Result<Vec<TextStep>, SyncError> {
+    ) -> Result<Option<TextEdit>, SyncError> {
         let slot = self.ensure_slot(key, SyncSlotKind::Text, 0, key.raw(), 0)?;
         let first = OpId::new(self.local_peer, self.next_seq);
-        // Every step of a revert that sets formatting shares this timestamp.
         let timestamp = match command {
-            TextCommand::Insert { .. } | TextCommand::Delete(_) => self.hlc.last_timestamp(),
-            TextCommand::Mark { .. } | TextCommand::Revert(_) => self.hlc.tick(now_ms),
+            TextCommand::Mark { .. } => self.hlc.tick(now_ms),
+            _ => self.hlc.last_timestamp(),
         };
         let SyncSlotData::Text(text) = &mut self.payloads[slot.index()].data else {
             return Err(SyncError::SlotKindMismatch {
@@ -190,12 +191,7 @@ impl SyncDoc {
                 actual: self.meta[slot.index()].kind,
             });
         };
-        let step = |edit: nativeview_crdt::text::TextEdit| TextStep {
-            op: edit.op,
-            undo: Some(edit.undo),
-            moved: None,
-        };
-        let steps = match command {
+        let edit = match command {
             TextCommand::Insert { at, text: piece } => {
                 let insert: TextInsert = text.seq.insert(*at, piece, first)?;
                 text.scratch.push(TextChange::Splice {
@@ -203,11 +199,10 @@ impl SyncDoc {
                     removed: 0,
                     inserted: piece.len(),
                 });
-                vec![TextStep {
-                    undo: Some(insert.undo()),
+                Some(TextEdit {
+                    undo: insert.undo(),
                     op: insert.into_op(*piece),
-                    moved: None,
-                }]
+                })
             }
             TextCommand::Delete(range) => {
                 let edit = text.seq.delete(range.clone(), first)?;
@@ -216,7 +211,7 @@ impl SyncDoc {
                     removed: range.len(),
                     inserted: 0,
                 });
-                vec![step(edit)]
+                Some(edit)
             }
             TextCommand::Mark { range, kind, value } => {
                 let edit = text
@@ -226,30 +221,43 @@ impl SyncDoc {
                     start: range.start,
                     end: range.end,
                 });
-                vec![step(edit)]
+                Some(edit)
             }
-            TextCommand::Revert(undo) => {
-                text.seq.revert(undo, first, timestamp, &mut text.scratch)?
-            }
+            TextCommand::Revert(undo) => text.seq.revert(undo, first, &mut text.scratch)?,
+            TextCommand::Restore(chars) => text.seq.restore(chars, first, &mut text.scratch)?,
         };
         text.publish(true);
-        let taken: u64 = steps.iter().map(|s| u64::from(s.op.op_ids().len)).sum();
-        if let Ok(len) = u32::try_from(taken)
-            && len > 0
-        {
-            self.next_seq += taken;
-            self.observe_ops(IdSpan::new(first, len));
-            self.finish_slot_op(slot, OpId::new(first.peer, self.next_seq - 1));
+        if let Some(edit) = &edit {
+            let ids = edit.op.op_ids();
+            self.next_seq += u64::from(ids.len);
+            self.observe_ops(ids);
+            self.finish_slot_op(slot, ids.last());
         }
-        Ok(steps)
+        Ok(edit)
     }
 
     /// Takes back a local text operation the room refused.
-    pub(crate) fn retract_text(&mut self, key: StateKey, op: &TextOp, undo: Option<&TextUndo>) {
+    pub(crate) fn retract_text(&mut self, key: StateKey, op: &TextOp) {
         if let Some((slot, text)) = self.text_slot_mut(key) {
-            text.seq.retract(op, undo, &mut text.scratch);
+            text.seq.retract(op, &mut text.scratch);
             text.publish(false);
             self.mark_slot_dirty(slot);
+        }
+    }
+
+    /// Withholds the text of deleted own characters behind `sent`
+    /// ([`nativeview_crdt::text::TextBody::Withheld`]).
+    pub(crate) fn withhold_deleted_text(&mut self, sent: u64) {
+        let mut from = sent + 1;
+        while from < self.next_seq {
+            let len = u32::try_from(self.next_seq - from).unwrap_or(u32::MAX);
+            let unsent = IdSpan::new(OpId::new(self.local_peer, from), len);
+            for payload in &mut self.payloads {
+                if let SyncSlotData::Text(text) = &mut payload.data {
+                    text.seq.withhold(unsent);
+                }
+            }
+            from += u64::from(len);
         }
     }
 

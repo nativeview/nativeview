@@ -2,6 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::hlc::{OpId, PeerId};
+use crate::text::IdSpan;
+
 /// Set of sequence numbers stored as disjoint, non-adjacent half-open ranges.
 ///
 /// Costs one entry per *gap*, not per number: a million consecutive numbers are one range.
@@ -45,6 +48,20 @@ impl SeqRanges {
             return Some((start, end));
         }
         self.ranges.range(n..).next().map(|(&s, &e)| (s, e))
+    }
+
+    /// The parts of `start..end` that are in the set, ascending.
+    pub fn within(&self, start: u64, end: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let mut at = start;
+        core::iter::from_fn(move || {
+            if at >= end {
+                return None;
+            }
+            let (from, to) = self.range_at_or_after(at)?;
+            let part = (from.max(at), to.min(end));
+            at = to;
+            (part.0 < part.1).then_some(part)
+        })
     }
 
     /// Iterates over the ranges as `(start, end)` with exclusive `end`, ascending.
@@ -112,6 +129,68 @@ impl SeqRanges {
     }
 }
 
+/// Set of operation or character ids of any number of peers.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct IdSet(BTreeMap<u64, SeqRanges>);
+
+impl IdSet {
+    pub(crate) fn insert(&mut self, span: IdSpan) {
+        let end = span.id.seq + u64::from(span.len);
+        self.0
+            .entry(span.id.peer.0)
+            .or_default()
+            .insert(span.id.seq, end);
+    }
+
+    pub(crate) fn remove(&mut self, span: IdSpan) {
+        if let Some(ranges) = self.0.get_mut(&span.id.peer.0) {
+            ranges.remove(span.id.seq, span.id.seq + u64::from(span.len));
+            if ranges.is_empty() {
+                self.0.remove(&span.id.peer.0);
+            }
+        }
+    }
+
+    /// The parts of `span` in this set.
+    pub(crate) fn within(&self, span: IdSpan) -> impl Iterator<Item = IdSpan> + '_ {
+        let (start, end) = (span.id.seq, span.id.seq + u64::from(span.len));
+        let ranges = self.0.get(&span.id.peer.0);
+        ranges
+            .into_iter()
+            .flat_map(move |r| r.within(start, end))
+            .map(move |(from, to)| IdSpan::new(OpId::new(span.id.peer, from), (to - from) as u32))
+    }
+
+    /// The parts of `span` that are not in this set.
+    pub(crate) fn outside(&self, span: IdSpan) -> Vec<IdSpan> {
+        let mut left = Self::default();
+        left.insert(span);
+        for part in self.within(span) {
+            left.remove(part);
+        }
+        left.within(span).collect()
+    }
+
+    /// All ids.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = IdSpan> + '_ {
+        self.0.iter().flat_map(|(&peer, ranges)| {
+            ranges.iter().map(move |(from, to)| {
+                IdSpan::new(OpId::new(PeerId(peer), from), (to - from) as u32)
+            })
+        })
+    }
+}
+
+impl<'a> FromIterator<&'a IdSpan> for IdSet {
+    fn from_iter<T: IntoIterator<Item = &'a IdSpan>>(spans: T) -> Self {
+        let mut set = Self::default();
+        for span in spans {
+            set.insert(*span);
+        }
+        set
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::SeqRanges;
@@ -157,6 +236,14 @@ mod tests {
                 for n in 0..70 {
                     assert_eq!(set.contains(n), model.contains(&n));
                 }
+                let (lo, hi) = (next(60), next(70));
+                let within: Vec<u64> = set.within(lo, hi).flat_map(|(s, e)| s..e).collect();
+                let expected: Vec<u64> = model
+                    .iter()
+                    .copied()
+                    .filter(|n| (lo..hi).contains(n))
+                    .collect();
+                assert_eq!(within, expected);
             }
         }
     }

@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Undo in collaborative text takes operations back
+
+- **`TextOp::TakeBack` (`packages/core/crdt/src/text/`)**: undo no longer inserts deleted text a second time, it takes the delete back. Characters return with their ids, author, comments, and place.
+  - Two people who delete the same sentence and both undo get it once. What others typed, deleted, or marked inside it offline stays inside it.
+  - Undoing formatting is the same operation, so marks of others are untouched.
+  - Deleted characters keep their text. Text deleted before it was ever sent stays with its author.
+  - `deletions` and `restore` bring back what someone else deleted; the room policy sees whose delete it is and decides.
+  - `passage` and `is_current` replace `changed_since`, which compared with a version vector: it missed text that had arrived but was not visible yet, and reported a change where a delete had been undone.
+- **Rooms (`packages/framework/sync/`, wire version 3)**:
+  - A refused edit leaves the undo history. Before, the next undo reverted an older edit instead. An undo without visible effect is a step of its own and does not go on to the one before.
+  - A delete of characters that do not exist yet is refused. Before, a peer could make another one's future text disappear, or fill a table that blocked deleting for everyone.
+- **Speed**: typing directly behind 10,000 deleted runs that end a link takes 19 µs per key instead of 880 µs, and a delete with 100,000 ranges no longer looks at every waiting operation for each of them.
+
+---
+
 ## Shared text editing state
 
 - **`nativeview_ui::text_editing` (`packages/framework/ui/src/text_editing/`)**: what every editor on a native text input needs, taken out of `MarkdownInput`: `TextEditorState` (controlled or uncontrolled value, selection, undo steps, IME and key guards; `bind` connects a `NativeTextInput`), `Mentions`, `TextKeyCommand`, and `TextSnapshot`. `MarkdownInput` keeps only what Markdown means.
@@ -45,7 +60,7 @@ The watchOS backend carried its own copy of the Swift host runtime. It now uses 
 
 - **`TextSeq` (`packages/core/crdt/src/text/`)**: text that several people edit at once. Concurrent typing merges by character without mixing words, in both typing directions (Fugue order). Formatting marks overlap and grow at their edges by kind, anchors keep their place through edits, and undo reverts only one's own edits.
   - Consecutive characters share one run: typing and receiving keystrokes allocate nothing, and a late joiner receives a typed paragraph as one operation.
-  - `apply` reports ranges instead of the whole text; `changed_since` tells whether a range changed since a version vector.
+  - `apply` reports ranges instead of the whole text.
   - `CrdtRecord::Text` carries the operations in `NvCrdtDelta`. Decoding untrusted frames is bounded and fuzzed.
   - `packages/core/crdt/oracle` compares random histories with `loro` in a workspace of its own.
 - **Texts in rooms (`packages/framework/sync/`, `packages/framework/sync-view/`)**: `SyncDoc` has text slots, `RoomHandle::edit_text` edits them as undo steps, and `use_synced_text` reports changes as ranges, so an editor keeps its caret. `SyncedSelection` carries a peer's caret or selection in presence metadata.

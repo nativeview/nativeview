@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_crdt::text::{
-    IdSpan, MarkExpand, MarkKind, TextBody, TextChange, TextHistory, TextMarkSpan, TextOp, TextSeq,
-    TextUndo,
+    DeleteSteps, IdSpan, MarkExpand, MarkKind, TextBody, TextChange, TextHistory, TextMarkSpan,
+    TextOp, TextPassage, TextSeq, TextUndo,
 };
 use nativeview_crdt::{CrdtValue, HlcClock, OpId, PeerId, SeqRanges, VersionVector};
 
@@ -105,8 +105,6 @@ pub struct Peer {
     pub history: TextHistory,
     /// Text and formatting after every recorded edit.
     pub states: Vec<(String, Vec<TextMarkSpan>)>,
-    /// What reverts each recorded edit.
-    pub edits: Vec<TextUndo>,
     pub seen: BTreeMap<PeerId, SeqRanges>,
     /// Number of operations of the shared log this peer has not received yet, by index.
     pub missing: Vec<usize>,
@@ -121,7 +119,6 @@ impl Peer {
             text: TextSeq::new(),
             history: TextHistory::new(),
             states: vec![(String::new(), Vec::new())],
-            edits: Vec::new(),
             seen: BTreeMap::new(),
             missing: Vec::new(),
         }
@@ -165,7 +162,6 @@ impl Peer {
     }
 
     fn record(&mut self, undo: TextUndo) {
-        self.edits.push(undo.clone());
         self.history.record((), undo, false);
         self.states.push(self.look());
     }
@@ -187,11 +183,10 @@ impl Peer {
     pub fn delete(&mut self, range: core::ops::Range<usize>, log: &mut Vec<TextOp>) {
         let expected = self.text.as_str()[range.clone()].to_owned();
         let delete = self.text.delete(range, self.next_id()).expect("delete");
-        let removed: Option<String> = match &delete.undo {
-            TextUndo::Restore(texts) => Some(texts.iter().map(|t| t.text.as_str()).collect()),
-            _ => None,
+        let TextUndo::TakeBack { chars, .. } = &delete.undo else {
+            panic!("a delete is undone by taking it back");
         };
-        assert_eq!(removed, Some(expected));
+        assert_eq!(self.text.text_of(chars), expected);
         self.record(delete.undo);
         self.committed(delete.op, log);
     }
@@ -213,19 +208,18 @@ impl Peer {
     }
 
     pub fn undo(&mut self, redo: bool, log: &mut Vec<TextOp>) -> bool {
-        let timestamp = self.clock.tick(0);
-        let mut ops = Vec::new();
+        let mut ops: Vec<TextOp> = Vec::new();
         let (text, mut next) = (&mut self.text, OpId::new(self.id, self.seq));
         let revert = |_: &(), undo: &_| {
             let before = text.as_str().to_owned();
             let mut changes = Vec::new();
-            let steps = text.revert(undo, next, timestamp, &mut changes)?;
+            let edit = text.revert(undo, next, &mut changes)?;
             replay_changes(&before, text.as_str(), &changes);
-            for step in &steps {
-                next = OpId::new(next.peer, next.seq + u64::from(step.op.op_ids().len));
-                ops.push(step.op.clone());
+            if let Some(edit) = &edit {
+                next = OpId::new(next.peer, next.seq + u64::from(edit.op.op_ids().len));
+                ops.push(edit.op.clone());
             }
-            Ok::<_, nativeview_crdt::text::TextError>(steps)
+            Ok::<_, nativeview_crdt::text::TextError>(edit)
         };
         let acted = if redo {
             self.history.redo(revert)
@@ -237,6 +231,18 @@ impl Peer {
             self.committed(op, log);
         }
         acted
+    }
+
+    /// Brings back characters someone else deleted.
+    pub fn restore(&mut self, chars: &[IdSpan], log: &mut Vec<TextOp>) {
+        let restored = self
+            .text
+            .restore(chars, self.next_id(), &mut Vec::new())
+            .expect("restore");
+        if let Some(edit) = restored {
+            self.record(edit.undo);
+            self.committed(edit.op, log);
+        }
     }
 
     pub fn boundary(&self, rng: &mut Rng) -> usize {
@@ -324,6 +330,16 @@ impl World {
                     peer.mark(range, kind, value, log);
                 }
             }
+            17 if self.undo && rng.below(4) == 0 => {
+                let deletions = peer.text.deletions();
+                if !deletions.is_empty() {
+                    let mut chars = deletions[rng.below(deletions.len())].chars.clone();
+                    // Sometimes only a part of it.
+                    let first = &mut chars[0];
+                    first.len = 1 + rng.below(first.len as usize) as u32;
+                    peer.restore(&chars, log);
+                }
+            }
             _ if self.undo => {
                 peer.undo(rng.below(3) == 0, log);
             }
@@ -403,26 +419,10 @@ impl World {
         }
     }
 
-    /// Characters that were inserted and never deleted, straight from the operations.
+    /// Characters no effective delete covers, straight from the operations: a slow second opinion
+    /// that shares nothing with the implementation.
     pub fn survivors(&self) -> BTreeMap<OpId, char> {
-        let mut alive = BTreeMap::new();
-        let mut dead = BTreeSet::new();
-        let ids = |span: &IdSpan| {
-            let IdSpan { id, len } = *span;
-            (0..u64::from(len)).map(move |i| OpId::new(id.peer, id.seq + i))
-        };
-        for op in &self.log {
-            match op {
-                TextOp::Insert {
-                    body: TextBody::Text(text),
-                    ..
-                } => alive.extend(ids(&op.op_ids()).zip(text.chars())),
-                TextOp::Delete { spans, .. } => dead.extend(spans.iter().flat_map(ids)),
-                _ => {}
-            }
-        }
-        alive.retain(|id, _| !dead.contains(id));
-        alive
+        survivors(&self.log)
     }
 
     pub fn assert_converged(&self) {
@@ -445,4 +445,85 @@ impl World {
             assert_eq!(chars, survivors, "every surviving character exactly once");
         }
     }
+}
+
+/// The single ids of a span.
+pub fn ids(span: IdSpan) -> impl DoubleEndedIterator<Item = OpId> {
+    (0..u64::from(span.len)).map(move |i| OpId::new(span.id.peer, span.id.seq + i))
+}
+
+/// Evaluates the rule of visibility character by character: a delete counts unless somebody's
+/// latest word on it is that it is taken back.
+pub fn survivors(log: &[TextOp]) -> BTreeMap<OpId, char> {
+    let mut alive = BTreeMap::new();
+    let mut deletes: Vec<(OpId, OpId)> = Vec::new();
+    let mut words: BTreeMap<(OpId, OpId, PeerId), (u64, bool)> = BTreeMap::new();
+    for op in log {
+        match op {
+            TextOp::Insert {
+                body: TextBody::Text(text),
+                ..
+            } => alive.extend(ids(op.op_ids()).zip(text.chars())),
+            TextOp::Delete { spans, steps, .. } => {
+                let ops = ids(op.op_ids());
+                match steps {
+                    DeleteSteps::Once => {
+                        let op = op.op_ids().id;
+                        deletes.extend(spans.iter().flat_map(|s| ids(*s)).map(|c| (op, c)));
+                    }
+                    DeleteSteps::Forward => deletes.extend(ops.zip(ids(spans[0]))),
+                    DeleteSteps::Backward => deletes.extend(ops.zip(ids(spans[0]).rev())),
+                }
+            }
+            TextOp::TakeBack {
+                op,
+                taken,
+                targets,
+                chars,
+                ..
+            } => {
+                for target in targets.iter().flat_map(|s| ids(*s)) {
+                    for char in chars.iter().flat_map(|s| ids(*s)) {
+                        let word = words.entry((target, char, op.peer)).or_default();
+                        *word = (*word).max((op.seq, *taken));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let taken_back: BTreeSet<(OpId, OpId)> = words
+        .into_iter()
+        .filter(|(_, (_, taken))| *taken)
+        .map(|((delete, char, _), _)| (delete, char))
+        .collect();
+    for delete in deletes {
+        if !taken_back.contains(&delete) {
+            alive.remove(&delete.1);
+        }
+    }
+    alive
+}
+
+/// Everything there is to see between two anchors, character by character: id, text, and the
+/// winning value of every kind of formatting.
+pub fn seen(text: &TextSeq, passage: &TextPassage) -> Vec<(OpId, char, Vec<Option<CrdtValue>>)> {
+    let range = text
+        .resolve_range(&passage.start, &passage.end)
+        .expect("arrived");
+    let chars = text.visible_spans().flat_map(ids);
+    let place = |anchor| text.resolve(anchor).expect("arrived").offset;
+    chars
+        .zip(text.as_str().char_indices())
+        .filter(|(_, (at, _))| range.contains(at))
+        .map(|(id, (at, c))| {
+            let value = |kind: MarkKind| {
+                text.marks()
+                    .filter(|m| m.kind == kind.id && place(&m.start) <= at && at < place(&m.end))
+                    .max_by_key(|m| (m.timestamp, m.op))
+                    .and_then(|m| m.value.clone())
+            };
+            (id, c, [BOLD, LINK, COLOR].map(value).to_vec())
+        })
+        .collect()
 }

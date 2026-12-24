@@ -3,13 +3,20 @@
 use core::ops::Range;
 
 use super::op::{DeleteEntry, IdSpan};
-use super::order::{RunIx, RunState, key};
+use super::order::{RunBody, RunIx, RunState, key};
 use super::{
-    DeleteSteps, MarkExpand, MarkKind, TextAnchor, TextChange, TextEdit, TextError, TextInsert,
-    TextMark, TextOp, TextSeq, TextSide, TextUndo, id_add,
+    DeleteSteps, MarkExpand, MarkKind, TextAnchor, TextApply, TextChange, TextEdit, TextError,
+    TextInsert, TextMark, TextOp, TextSeq, TextSide, TextUndo, id_add,
 };
 use crate::hlc::{HlcTimestamp, OpId};
 use crate::records::CrdtValue;
+
+/// Known part of a span: ids, state, and place in the visible text.
+pub(super) struct Piece {
+    pub(super) span: IdSpan,
+    pub(super) state: RunState,
+    pub(super) bytes: Range<usize>,
+}
 
 impl TextSeq {
     /// Inserts `text` at byte `offset`. Its characters take the ids `id`, `id + 1`, ….
@@ -34,14 +41,10 @@ impl TextSeq {
         {
             return Err(TextError::InvalidOp("ids of a local insert are in use"));
         }
-        let (parent, side) = self.origin_at(offset);
-        self.integrate(span, parent, side, text, RunState::Visible);
+        let (parent, side) = self.origin_after(self.insertion_point(offset));
+        self.integrate(span, parent, side, text, RunState::new(RunBody::Text));
+        self.typed_end = Some(span.last());
         Ok(TextInsert { span, parent, side })
-    }
-
-    /// Fugue parent for new text at byte `offset`.
-    fn origin_at(&self, offset: usize) -> (Option<OpId>, TextSide) {
-        self.origin_after(self.insertion_point(offset))
     }
 
     /// Character directly in front of text inserted at byte `offset` (`None` = document start).
@@ -50,8 +53,14 @@ impl TextSeq {
         let mut at_end = true;
         if let Some((ix, start)) = self.store.run_ending_at_or_over(offset) {
             let chars = self.chars_in(ix, start, offset - start);
+            let run = self.store.run(ix);
             left = Some((ix, chars - 1));
-            at_end = chars == self.store.run(ix).len;
+            at_end = chars == run.len;
+            // Typing on: the character before found the right place, and searching again would cost
+            // every keystroke a walk over all deleted text behind it.
+            if self.typed_end == Some(id_add(run.id, chars - 1)) {
+                return left;
+            }
         }
         if at_end && !self.after_anchors.is_empty() {
             left = self.last_closed_tombstone(left.map(|(ix, _)| ix)).or(left);
@@ -60,7 +69,7 @@ impl TextSeq {
     }
 
     /// Fugue parent for new text directly behind the character `left` (`None` = document start).
-    pub(super) fn origin_after(&self, left: Option<(RunIx, u32)>) -> (Option<OpId>, TextSide) {
+    fn origin_after(&self, left: Option<(RunIx, u32)>) -> (Option<OpId>, TextSide) {
         let Some((ix, off)) = left else {
             return match self.store.first() {
                 Some(first) => (Some(self.store.run(first).id), TextSide::Left),
@@ -117,19 +126,22 @@ impl TextSeq {
         changes: &mut Vec<TextChange>,
     ) -> Result<TextEdit, TextError> {
         IdSpan::new(op, 1).validate()?;
-        let undo = TextUndo::Restore(self.save_text(&spans));
-        let entry = DeleteEntry {
-            steps: DeleteSteps::Once,
-            spans: spans.clone(),
-        };
-        self.apply_delete(op, entry, changes)?;
+        self.typed_end = None;
+        let entry = DeleteEntry::new(DeleteSteps::Once, spans.clone());
+        if self.apply_delete(op, &entry, changes) == TextApply::Known {
+            return Err(TextError::InvalidOp("id of a local delete is in use"));
+        }
         Ok(TextEdit {
+            undo: TextUndo::TakeBack {
+                targets: vec![IdSpan::new(op, 1)],
+                chars: spans.clone(),
+                taken: true,
+            },
             op: TextOp::Delete {
                 op,
                 steps: DeleteSteps::Once,
                 spans,
             },
-            undo,
         })
     }
 
@@ -177,27 +189,38 @@ impl TextSeq {
         timestamp: HlcTimestamp,
     ) -> Result<TextEdit, TextError> {
         self.check_range(&range)?;
-        let (start, end) = self.mark_anchors(range.clone(), kind.expand);
-        let before = self.save_kind(range, kind.id);
-        let op = self.mark_anchored(start, end, kind.id, value, op, timestamp)?;
+        IdSpan::new(op, 1).validate()?;
+        if self.marks.contains_key(&key(op)) {
+            return Err(TextError::InvalidOp("id of a local mark is in use"));
+        }
+        let (start, end) = self.mark_anchors(range, kind.expand);
+        self.add_mark(TextMark {
+            op,
+            timestamp,
+            kind: kind.id,
+            value: value.clone(),
+            start,
+            end,
+        });
         Ok(TextEdit {
-            undo: TextUndo::Reformat {
+            undo: TextUndo::TakeBack {
+                targets: vec![IdSpan::new(op, 1)],
+                chars: Vec::new(),
+                taken: true,
+            },
+            op: TextOp::Mark {
+                op,
+                timestamp,
                 kind: kind.id,
+                value,
                 start,
                 end,
-                since: (timestamp, op.op_ids().id),
-                before,
             },
-            op,
         })
     }
 
     /// Anchors that give a mark on `range` the growth rule `expand`.
-    pub(super) fn mark_anchors(
-        &self,
-        range: Range<usize>,
-        expand: MarkExpand,
-    ) -> (TextAnchor, TextAnchor) {
+    fn mark_anchors(&self, range: Range<usize>, expand: MarkExpand) -> (TextAnchor, TextAnchor) {
         // A growing edge sits where text typed there is inserted, and no further: tombstones
         // behind that point belong to someone else's text, which may come back.
         let start = if expand.before() {
@@ -229,34 +252,30 @@ impl TextSeq {
         (start, end)
     }
 
-    pub(super) fn mark_anchored(
-        &mut self,
-        start: TextAnchor,
-        end: TextAnchor,
-        kind: u16,
-        value: Option<CrdtValue>,
-        op: OpId,
-        timestamp: HlcTimestamp,
-    ) -> Result<TextOp, TextError> {
-        IdSpan::new(op, 1).validate()?;
-        if self.marks.contains_key(&key(op)) {
-            return Err(TextError::InvalidOp("id of a local mark is in use"));
+    /// Visits the known parts of `span` in order.
+    pub(super) fn for_each_piece(&self, span: IdSpan, mut f: impl FnMut(Piece)) {
+        let mut off = 0u32;
+        while off < span.len {
+            let cur = id_add(span.id, off);
+            let Some((ix, at)) = self.store.find(cur) else {
+                match self.store.next_known(cur) {
+                    Some(next) if next - span.id.seq < u64::from(span.len) => {
+                        off = (next - span.id.seq) as u32;
+                        continue;
+                    }
+                    _ => return,
+                }
+            };
+            let run = self.store.run(ix);
+            let n = (run.len - at).min(span.len - off);
+            let start = self.store.start_byte(ix);
+            f(Piece {
+                span: IdSpan::new(cur, n),
+                state: run.state,
+                bytes: start + self.char_bytes(ix, start, at)
+                    ..start + self.char_bytes(ix, start, at + n),
+            });
+            off += n;
         }
-        self.add_mark(TextMark {
-            op,
-            timestamp,
-            kind,
-            value: value.clone(),
-            start,
-            end,
-        });
-        Ok(TextOp::Mark {
-            op,
-            timestamp,
-            kind,
-            value,
-            start,
-            end,
-        })
     }
 }

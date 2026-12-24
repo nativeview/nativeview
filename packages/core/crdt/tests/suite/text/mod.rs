@@ -4,6 +4,8 @@ mod convergence;
 mod editing;
 mod formatting;
 mod harness;
+mod passages;
 mod retract;
+mod take_back;
 mod undo;
 mod wire;
