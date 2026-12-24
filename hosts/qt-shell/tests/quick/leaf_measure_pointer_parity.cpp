@@ -49,6 +49,8 @@ using namespace nv::qt;
 using namespace nv::qt::test;
 namespace h = nv::host;
 
+#if NV_MOD_BUTTON && NV_MOD_TOGGLE && NV_MOD_PROGRESS && NV_MOD_CHECKBOX && NV_MOD_SLIDER && NV_MOD_SELECT && \
+    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER && NV_MOD_TIME_PICKER && NV_MOD_STEPPER
 NvLayoutRect scene_rect(QtHost& host, uint32_t node_id) {
   auto guard = host.session().runtime().acquire_scene();
   NV_CHECK(guard.has_value());
@@ -85,8 +87,6 @@ size_t count_pointer_down(const std::vector<RecordedEvent>& evs, size_t from, ui
   return count_pointer_event(evs, from, node_id, NV_INTERACTION_EVENT_POINTER_DOWN);
 }
 
-#if NV_MOD_BUTTON && NV_MOD_TOGGLE && NV_MOD_PROGRESS && NV_MOD_CHECKBOX && NV_MOD_SLIDER && NV_MOD_SELECT && \
-    NV_MOD_DATE_PICKER && NV_MOD_SEGMENTED_CONTROL && NV_MOD_COLOR_PICKER && NV_MOD_TIME_PICKER && NV_MOD_STEPPER
 void test_quick_all_eleven_controls_intrinsic_sizing_and_surface_rebind() {
   constexpr uint32_t kBtn = 2u, kToggle = 3u, kProg = 4u, kCb = 5u, kSlH = 6u, kSlV = 7u, kSel = 8u, kDp = 9u,
                      kSeg = 10u, kCp = 11u, kTp = 12u, kStp = 13u, kChild = 14u;

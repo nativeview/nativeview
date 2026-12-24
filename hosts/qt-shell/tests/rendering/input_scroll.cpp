@@ -40,6 +40,12 @@ using namespace nv::qt;
 using namespace nv::qt::test;
 namespace h = nv::host;
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
+using DragPos = QPointF;
+#else
+using DragPos = QPoint;
+#endif
+
 [[maybe_unused]] void type(QWidget* w, Qt::Key key, const QString& text) {
   QKeyEvent ev(QEvent::KeyPress, key, Qt::NoModifier, text);
   QApplication::sendEvent(w, &ev);
@@ -539,11 +545,11 @@ void test_external_drag_and_drop() {
   QMimeData mime;
   mime.setUrls({QUrl::fromLocalFile(QString::fromStdString(f1)), QUrl::fromLocalFile(QString::fromStdString(f2))});
 
-  QDragEnterEvent enter(QPointF(20, 20), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+  QDragEnterEvent enter(DragPos(20, 20), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
   QApplication::sendEvent(drop_w, &enter);
   NV_CHECK(enter.isAccepted() && enter.dropAction() == Qt::CopyAction);
 
-  QDragMoveEvent move(QPointF(30, 25), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+  QDragMoveEvent move(DragPos(30, 25), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
   QApplication::sendEvent(drop_w, &move);
   NV_CHECK(move.isAccepted() && move.dropAction() == Qt::CopyAction);
 
@@ -556,12 +562,12 @@ void test_external_drag_and_drop() {
             approx(h::event_payload_f32(drop_ev->ev, 1u), 85.0, 1.0));
 
   // Source allowing only MoveAction masks a Copy-preferring drop zone to MoveAction; IgnoreAction rejects.
-  QDragEnterEvent enter_move(QPointF(10, 10), Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+  QDragEnterEvent enter_move(DragPos(10, 10), Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
   QApplication::sendEvent(drop_w, &enter_move);
   NV_CHECK(enter_move.isAccepted() && enter_move.dropAction() == Qt::MoveAction);
   QDragLeaveEvent leave;
   QApplication::sendEvent(drop_w, &leave);
-  QDragEnterEvent enter_none(QPointF(10, 10), Qt::IgnoreAction, &mime, Qt::LeftButton, Qt::NoModifier);
+  QDragEnterEvent enter_none(DragPos(10, 10), Qt::IgnoreAction, &mime, Qt::LeftButton, Qt::NoModifier);
   QApplication::sendEvent(drop_w, &enter_none);
   NV_CHECK(!enter_none.isAccepted());
 

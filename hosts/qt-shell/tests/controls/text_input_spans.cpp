@@ -6,9 +6,11 @@
 #include "nv_host_modules.generated.h"
 #include "../helpers.hpp"
 
+#if NV_MOD_TEXT_INPUT
 #include <nv/text_input/qt/spans.hpp>
 #include <nv/text_input/spans.hpp>
 #include <nv/text_input/state.hpp>
+#endif
 
 #include <QImage>
 #include <QLineEdit>
@@ -24,9 +26,10 @@ namespace {
 using namespace nv::qt;
 using namespace nv::qt::test;
 namespace h = nv::host;
-namespace ti = nv::text_input;
 
 #if NV_MOD_TEXT_INPUT
+
+namespace ti = nv::text_input;
 
 bool has_pixel_matching(const QImage& img, auto&& pred) {
   for (int y = 0; y < img.height(); ++y) {
