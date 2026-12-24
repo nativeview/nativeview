@@ -23,6 +23,8 @@ A `#[nest]` field holds another route enum. The enum it stands in is the frame, 
 - Another page builds only the page. The frame keeps its inputs, focus, and scroll offsets.
 - Another `doc` builds nothing.
 
+A path field with text is a `Segment`: a string that is never empty, because an address has no empty segments. A name for a query parameter can be used once, in the frame or in the page inside of it. `define_routes!` reports both as errors.
+
 Query parameters are required (`T`), optional (`Option<T>`), repeated (`Vec<T>`), or have a default (`#[query(default)]`) that is left out of the address. A value that does not parse counts as missing, except for a required one. An address no variant matches goes to the `/*path` variant of its level, so an unknown page keeps the frame around it.
 
 ## Show nested pages

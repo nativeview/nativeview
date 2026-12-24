@@ -9,6 +9,7 @@ use std::sync::Arc;
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_host_services::ServiceSlots;
 use nativeview_linking::{LinkingService, MemoryLinking};
+use nativeview_router::Segment;
 use nativeview_router::{
     define_routes, DeepLinkConfig, DeepLinkError, Routable, RouterProvider, UnmatchedDeepLink,
 };
@@ -24,7 +25,7 @@ define_routes! {
         #[cfg(all())]
         #[route("/clip/:code", title = "Clip Item")]
         ClipItem {
-            code: String,
+            code: Segment,
             #[query]
             source: Option<String>,
         },
@@ -76,7 +77,7 @@ fn define_routes_propagates_cfg_before_and_after_route_attr() {
     assert_eq!(
         parsed,
         ClipAwareRoute::ClipItem {
-            code: "abc".into(),
+            code: "abc".parse().unwrap(),
             source: Some("nfc".into()),
         }
     );
@@ -109,7 +110,7 @@ fn deep_link_config_match_uri_or_else_handles_matched_and_compiled_out_routes() 
     assert_eq!(
         matched,
         Some(ClipAwareRoute::ClipItem {
-            code: "qr42".into(),
+            code: "qr42".parse().unwrap(),
             source: Some("qr".into()),
         })
     );

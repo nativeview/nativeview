@@ -96,6 +96,7 @@ pub mod hero;
 pub mod nav_codec;
 pub mod query;
 pub mod route;
+mod segment;
 mod route_macro;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runtime_service;
@@ -164,6 +165,7 @@ pub use query::{
     PercentDecodeError, QueryParams, RawQueryIter, UriParts,
 };
 pub use route::{normalize_path, Routable};
+pub use segment::{NoSegment, Segment};
 pub use stack::{
     HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState,
     ViewId, Views,
@@ -218,6 +220,7 @@ pub mod prelude {
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
     pub use crate::query::QueryParams;
     pub use crate::route::Routable;
+    pub use crate::segment::Segment;
     pub use crate::stack::{HistoryMode, NavigationAction, NavigationError, NavigationTransition, RouterState};
     pub use crate::tabs::{TabRouterState, TabSpec};
     #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]

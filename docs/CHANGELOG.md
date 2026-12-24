@@ -88,6 +88,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Addresses that would not come back do not compile
+
+- **`Segment` (`packages/framework/router/`)** is the type for the text of a `:param`: never empty, `.`, or `..`. `define_routes!` refuses `String` and `Option` there. An empty first field made `/:org/:repo` the address of another site (`//repo`), and a browser resolves dots.
+- **One query name for two values** no longer compiles, in one variant or in a frame and its nested page. Both read the first value.
+
+---
+
 ## A screen never appears under the address of another
 
 - **The identity of a view is computed from its path (`packages/framework/router/`)**: `ViewId` is a hash of the path and the number of the visit. A mounted screen, its saved state, and its scroll offsets are kept under it, so they cannot reach a page with another path. Before, a guard that redirected Back, Forward, or a reload gave the new page the identity of the old one: the login page got the saved state of a document, and the frame of one project stayed under the address of another.

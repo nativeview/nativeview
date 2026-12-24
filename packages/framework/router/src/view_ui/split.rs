@@ -165,7 +165,7 @@ mod tests {
 
     use crate::{
         define_routes, lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
-        RouteRenderer, RouterProvider,
+        RouteRenderer, RouterProvider, Segment,
     };
 
     define_routes! {
@@ -175,7 +175,7 @@ mod tests {
             #[route("/settings")]
             Settings,
             #[route("/users/:name")]
-            User { name: String },
+            User { name: Segment },
             #[route("/reports")]
             Reports,
         }
@@ -185,7 +185,7 @@ mod tests {
     define_split_route!(
         user_route,
         "router_user",
-        |name: String| Text(format!("User:{name}")),
+        |name: Segment| Text(format!("User:{name}")),
         fallback: || Text("Loading user...")
     );
     define_split_route!(
@@ -222,7 +222,7 @@ mod tests {
 
         for (idx, (route, expected)) in [
             (SplitRoute::Settings, "Settings Split"),
-            (SplitRoute::User { name: "Ada".into() }, "User:Ada"),
+            (SplitRoute::User { name: "Ada".parse().unwrap() }, "User:Ada"),
             (SplitRoute::Reports, "Reports Split"),
         ]
         .into_iter()
@@ -269,17 +269,17 @@ mod tests {
             Benchmarks,
             #[route("/docs/:slug", title = "Doc", split = "auto_doc")]
             #[view(|slug| Text(format!("AutoDoc:{slug}")), fallback: || Text("Loading doc..."))]
-            Doc { slug: String },
+            Doc { slug: Segment },
             #[route("/teams/:team/:member", title = "Member", split = "auto_member")]
             #[view(
                 |member, team| Text(format!("{team}/{member}")),
                 setup: |cx| { cx.register_backend_extension_once("ext:auto_member", |_| {}); },
                 fallback: || Text("Loading member...")
             )]
-            Member { team: String, member: String },
+            Member { team: Segment, member: Segment },
             #[route("/files/:folder/:file", title = "Folder", split = "auto_folder")]
             #[view(|folder| Text(format!("Folder:{folder}")))]
-            Folder { folder: String, file: String },
+            Folder { folder: Segment, file: Segment },
         }
     }
 
@@ -297,7 +297,7 @@ mod tests {
             Some("auto_benchmarks")
         );
         assert_eq!(
-            AutoSplitRoute::Doc { slug: "intro".into() }.split_chunk_id(),
+            AutoSplitRoute::Doc { slug: "intro".parse().unwrap() }.split_chunk_id(),
             Some("auto_doc")
         );
 

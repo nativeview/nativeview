@@ -12,7 +12,7 @@ fn a_link_is_an_anchor_with_the_whole_address_and_knows_the_current_page() {
         RouterProvider::new(App::Home, |route: &App| match route {
             App::Project { .. } => AnyView::new(Outlet::nested(nested, |_page: &Page| {
                 Node::new()
-                    .child(Link::new(Page::Document { name: "a b".into(), side: Some("x&y".into()), selected: None }, Text("in")).test_id("inner"))
+                    .child(Link::new(Page::Document { name: "a b".parse().unwrap(), side: Some("x&y".into()), selected: None }, Text("in")).test_id("inner"))
                     .child(Link::new(Page::Overview, Text("here")).test_id("here"))
             })),
             other => AnyView::new(Text(format!("{other:?}"))),
@@ -50,7 +50,7 @@ fn a_link_is_an_anchor_with_the_whole_address_and_knows_the_current_page() {
 
 #[test]
 fn links_lead_to_the_place_they_were_taken_from_on_every_host() {
-    let route = App::Project { id: 7, page: Page::Document { name: "ä/?&=#%".into(), side: Some("日本 %2F".into()), selected: Some(2) } };
+    let route = App::Project { id: 7, page: Page::Document { name: "ä/?&=#%".parse().unwrap(), side: Some("日本 %2F".into()), selected: Some(2) } };
     let configs = [
         None,
         Some(DeepLinkConfig::new().with_scheme("tool").with_scheme_host("app")),

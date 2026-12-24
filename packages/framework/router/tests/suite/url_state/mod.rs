@@ -38,7 +38,7 @@ define_routes! {
         Overview,
         #[route("/documents/:name")]
         Document {
-            name: String,
+            name: Segment,
             #[query] side: Option<String>,
             #[query] selected: Option<u32>,
         },
@@ -48,7 +48,7 @@ define_routes! {
 }
 
 fn doc(name: &str) -> App {
-    App::Project { id: 7, page: Page::Document { name: name.into(), side: None, selected: None } }
+    App::Project { id: 7, page: Page::Document { name: name.parse().unwrap(), side: None, selected: None } }
 }
 
 /// Counts by name.

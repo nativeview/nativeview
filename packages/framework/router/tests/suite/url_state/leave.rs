@@ -70,7 +70,7 @@ fn unsaved_work_holds_up_every_way_out_until_the_user_decides() {
         assert_eq!(e.asked.borrow().len(), 1, "{name} asks once");
         // Neither the state of the view nor a page inside of its frame leave it.
         assert!(e.run(|nav, _| nav.push(doc("b")).is_ok() && nav.pop().is_ok()));
-        assert!(e.run(|nav, _| nav.replace(App::Project { id: 7, page: Page::Document { name: "a".into(), side: None, selected: Some(1) } }).is_ok()));
+        assert!(e.run(|nav, _| nav.replace(App::Project { id: 7, page: Page::Document { name: "a".parse().unwrap(), side: None, selected: Some(1) } }).is_ok()));
         assert_eq!(e.asked.borrow().len(), 1);
         let attempt = e.asked.borrow()[0].clone();
         e.run(|_, _| attempt.proceed());

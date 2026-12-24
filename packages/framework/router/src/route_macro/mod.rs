@@ -5,7 +5,8 @@
 ///
 /// Supports:
 /// - Static segments: `#[route("/settings/profile", title = "Profile")]`
-/// - Typed path parameters via `FromStr`: `#[route("/issues/:id")] Issue { id: u64 }`
+/// - Typed path parameters via `FromStr`: `#[route("/issues/:id")] Issue { id: u64 }`. For text, use
+///   [`crate::Segment`]: a `String` could be empty, and no address has an empty segment
 /// - Catch-all wildcards: `#[route("/docs/*slug")] Docs { slug: String }`; as `Option<String>` the
 ///   rest may be empty, so `#[route("/*path")] NotFound { path: Option<String> }` takes every
 ///   address no variant above it matched
@@ -42,6 +43,34 @@
 /// let parsed = AppRoute::parse_uri("/issues/42?tab=comments").unwrap();
 /// assert_eq!(parsed, AppRoute::Issue { id: 42, tab: Some("comments".into()) });
 /// assert_eq!(parsed.to_path(), "/issues/42?tab=comments");
+/// ```
+///
+/// What an address could not hold does not compile: a path field that may be empty,
+///
+/// ```compile_fail,E0080
+/// nativeview_router::define_routes! {
+///     enum Route {
+///         #[route("/people/:name")]
+///         Person { name: String },
+///     }
+/// }
+/// ```
+///
+/// and one name for two values, here of the frame and of the page inside of it.
+///
+/// ```compile_fail,E0080
+/// nativeview_router::define_routes! {
+///     enum Page {
+///         #[route("/")]
+///         Files { #[query] tab: Option<String> },
+///     }
+/// }
+/// nativeview_router::define_routes! {
+///     enum Route {
+///         #[route("/projects/:id/*page")]
+///         Project { id: u32, #[query] tab: Option<String>, #[nest] page: Page },
+///     }
+/// }
 /// ```
 #[macro_export]
 macro_rules! define_routes {
@@ -109,8 +138,27 @@ macro_rules! __nv_define_routes_parse_variants {
             ]
         }
 
+        const _: () = {
+            $(
+                $(#[cfg($($cfg)*)])*
+                $crate::__nv_define_routes_check_path!($pat, [ $($raw_fields)* ]);
+            )*
+            assert!(
+                !<$name as $crate::Routable>::QUERY.clash(),
+                "a query parameter is there twice: in one variant, or in a frame and in its `#[nest]`ed page. \
+                 Give one of them another name with `#[query(\"name\")]`",
+            );
+        };
+
         #[allow(deprecated)]
         impl $crate::Routable for $name {
+            const QUERY: $crate::route::__private::QueryNames = $crate::route::__private::QueryNames(&[
+                $(
+                    $(#[cfg($($cfg)*)])*
+                    $crate::__nv_define_routes_query_names!([] [ $($raw_fields)* ]),
+                )*
+            ]);
+
             fn parse_path(path: &str, query: &$crate::QueryParams) -> ::core::option::Option<Self> {
                 let _ = (path, query);
                 $(

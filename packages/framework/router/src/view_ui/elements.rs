@@ -172,7 +172,7 @@ impl Outlet {
     /// path of the nested route does.
     ///
     /// ```rust
-    /// use nativeview_router::{define_routes, Outlet};
+    /// use nativeview_router::{define_routes, Outlet, Segment};
     /// use nativeview_view::{Node, Text, View};
     ///
     /// define_routes! {
@@ -186,7 +186,7 @@ impl Outlet {
     ///         #[route("/")]
     ///         Overview,
     ///         #[route("/documents/:name")]
-    ///         Document { name: String },
+    ///         Document { name: Segment },
     ///     }
     /// }
     ///

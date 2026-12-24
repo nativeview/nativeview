@@ -36,7 +36,7 @@ define_routes! {
             limit: Option<usize>,
         },
         #[route("/modal/confirm/:action", title = "Confirm")]
-        ConfirmModal { action: String },
+        ConfirmModal { action: Segment },
     }
 }
 
@@ -180,19 +180,19 @@ fn router_stack_history_forward_truncation_and_modal_isolation() {
     assert_eq!(r.current_route(), &AppRoute::Login);
 
     // Modal overlay isolation.
-    let m1 = r.open_modal(AppRoute::ConfirmModal { action: "delete".into() }).unwrap();
+    let m1 = r.open_modal(AppRoute::ConfirmModal { action: "delete".parse().unwrap() }).unwrap();
     assert!(m1.is_modal);
     assert_eq!(m1.entry_id, 6);
     assert_eq!(r.current_route(), &AppRoute::Login);
     assert_eq!(r.depth(), 3);
 
-    let m2 = r.open_modal(AppRoute::ConfirmModal { action: "confirm2".into() }).unwrap();
+    let m2 = r.open_modal(AppRoute::ConfirmModal { action: "confirm2".parse().unwrap() }).unwrap();
     assert_eq!(m2.entry_id, 7);
     assert_eq!(r.modals().len(), 2);
 
     let dm1 = r.dismiss_modal().unwrap();
     assert!(dm1.is_modal);
-    assert_eq!(dm1.route, AppRoute::ConfirmModal { action: "delete".into() });
+    assert_eq!(dm1.route, AppRoute::ConfirmModal { action: "delete".parse().unwrap() });
     assert_eq!(r.dismiss_all_modals(), 1);
     assert!(!r.has_modal());
     assert_eq!(r.dismiss_modal(), Err(NavigationError::NoActiveModal));
@@ -251,7 +251,7 @@ fn tab_router_preserves_independent_stacks_retap_pops_to_root_and_shares_modals(
     assert_eq!(tabs.tab_stack(AppTab::Issues).unwrap().depth(), 2);
 
     // Shared modal survives tab switch without mutating stacks.
-    tabs.open_modal(AppRoute::ConfirmModal { action: "logout".into() }).unwrap();
+    tabs.open_modal(AppRoute::ConfirmModal { action: "logout".parse().unwrap() }).unwrap();
     tabs.select_tab(AppTab::Issues).unwrap();
     assert!(tabs.has_modal());
     assert_eq!(tabs.depth(), 2);

@@ -8,6 +8,11 @@ use crate::query::{percent_decode, percent_encode_into, split_uri, QueryParams};
 
 /// Implemented by route enums to bidirectionally convert between typed Rust variants and URI paths.
 pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
+    /// Names of the query parameters each variant uses. [`crate::define_routes!`] refuses a frame
+    /// and a page inside of it that use the same one: an address can only hold it once.
+    #[doc(hidden)]
+    const QUERY: __private::QueryNames = __private::QueryNames(&[]);
+
     /// Parses a normalized path (without `?query`/`#fragment`) and its [`QueryParams`] into a route.
     fn parse_path(path: &str, query: &QueryParams) -> Option<Self>;
 
@@ -97,6 +102,84 @@ fn strip_normalized_bounds(path: &str) -> Option<&str> {
 #[doc(hidden)]
 pub mod __private {
     use super::*;
+
+    /// Query names of a route type, by variant.
+    #[derive(Debug, Clone, Copy)]
+    pub struct QueryNames(pub &'static [VariantNames]);
+
+    /// Query names of one variant, and those of the pages inside of it.
+    #[derive(Debug, Clone, Copy)]
+    pub struct VariantNames {
+        pub own: &'static [&'static str],
+        pub nested: Option<&'static QueryNames>,
+    }
+
+    impl QueryNames {
+        const fn has(&self, name: &str) -> bool {
+            let mut i = 0;
+            while i < self.0.len() {
+                let variant = &self.0[i];
+                if has_name(variant.own, 0, name) || matches!(variant.nested, Some(inner) if inner.has(name)) {
+                    return true;
+                }
+                i += 1;
+            }
+            false
+        }
+
+        /// Whether any address would hold two values under one name.
+        pub const fn clash(&self) -> bool {
+            let mut i = 0;
+            while i < self.0.len() {
+                let VariantNames { own, nested } = self.0[i];
+                let mut n = 0;
+                while n < own.len() {
+                    if has_name(own, n + 1, own[n]) || matches!(nested, Some(inner) if inner.has(own[n])) {
+                        return true;
+                    }
+                    n += 1;
+                }
+                i += 1;
+            }
+            false
+        }
+    }
+
+    const fn has_name(names: &[&str], from: usize, name: &str) -> bool {
+        let mut i = from;
+        while i < names.len() {
+            if same(names[i].as_bytes(), 0, name.as_bytes()) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Whether `text` from `at` on starts with `part` and ends there or at a `/`.
+    const fn same(text: &[u8], at: usize, part: &[u8]) -> bool {
+        let mut i = 0;
+        while i < part.len() {
+            if at + i >= text.len() || text[at + i] != part[i] {
+                return false;
+            }
+            i += 1;
+        }
+        at + i == text.len() || text[at + i] == b'/'
+    }
+
+    /// Whether `pattern` has a segment `:name`.
+    pub const fn is_param(pattern: &str, name: &str) -> bool {
+        let pattern = pattern.as_bytes();
+        let mut i = 0;
+        while i < pattern.len() {
+            if pattern[i] == b':' && same(pattern, i + 1, name.as_bytes()) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
 
     /// Captured dynamic path parameters from a matched pattern.
     #[derive(Debug, Default)]
@@ -232,6 +315,7 @@ pub mod __private {
                 } else if let Some(name) = seg.strip_prefix(':') {
                     path.push('/');
                     if let Some((_, val)) = params.iter().find(|(k, _)| *k == name) {
+                        debug_assert!(crate::Segment::new(val.as_str()).is_some(), "`{pattern}`: no `{name}` can be {val:?}");
                         percent_encode_into(val, &mut path);
                     }
                 } else {

@@ -383,3 +383,63 @@ macro_rules! __nv_define_routes_nested_paths {
         $crate::__nv_define_routes_nested_paths!($name, $variant, $self_val, [ $($($rest)*)? ]);
     };
 }
+
+/// Refuses types of `:param` fields that can be empty.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nv_define_routes_check_path {
+    ($pat:literal, []) => {};
+    ($pat:literal, [ #[doc = $doc:expr] $($rest:tt)* ]) => {
+        $crate::__nv_define_routes_check_path!($pat, [ $($rest)* ]);
+    };
+    ($pat:literal, [ #[$attr:meta] $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
+        $crate::__nv_define_routes_check_path!($pat, [ $($($rest)*)? ]);
+    };
+    ($pat:literal, [ $f:ident : String $(, $($rest:tt)*)? ]) => {
+        assert!(
+            !$crate::route::__private::is_param($pat, ::core::stringify!($f)),
+            ::core::concat!("`", ::core::stringify!($f), "` in `", $pat, "`: no address has an empty path segment. Use `nativeview_router::Segment`"),
+        );
+        $crate::__nv_define_routes_check_path!($pat, [ $($($rest)*)? ]);
+    };
+    ($pat:literal, [ $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]) => {
+        assert!(
+            !$crate::route::__private::is_param($pat, ::core::stringify!($f)),
+            ::core::concat!("`", ::core::stringify!($f), "` in `", $pat, "`: only a wildcard can be missing. Add a route without it"),
+        );
+        $crate::__nv_define_routes_check_path!($pat, [ $($($rest)*)? ]);
+    };
+    ($pat:literal, [ $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
+        $crate::__nv_define_routes_check_path!($pat, [ $($($rest)*)? ]);
+    };
+}
+
+/// `VariantNames` of the fields of one variant.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nv_define_routes_query_names {
+    ([ $($own:expr,)* ] []) => {
+        $crate::route::__private::VariantNames { own: &[ $($own),* ], nested: ::core::option::Option::None }
+    };
+    ($own:tt [ #[doc = $doc:expr] $($rest:tt)* ]) => {
+        $crate::__nv_define_routes_query_names!($own [ $($rest)* ])
+    };
+    ([ $($own:expr,)* ] [ #[query($key:literal $(, default)?)] $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
+        $crate::__nv_define_routes_query_names!([ $($own,)* $key, ] [ $($($rest)*)? ])
+    };
+    ([ $($own:expr,)* ] [ #[query $((default))?] $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
+        $crate::__nv_define_routes_query_names!([ $($own,)* ::core::stringify!($f), ] [ $($($rest)*)? ])
+    };
+    ([ $($own:expr,)* ] [ #[fragment] $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
+        $crate::__nv_define_routes_query_names!([ $($own,)* "#", ] [ $($($rest)*)? ])
+    };
+    ([ $($own:expr,)* ] [ #[nest] $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
+        $crate::route::__private::VariantNames {
+            nested: ::core::option::Option::Some(&<$ty as $crate::Routable>::QUERY),
+            ..$crate::__nv_define_routes_query_names!([ $($own,)* ] [ $($($rest)*)? ])
+        }
+    };
+    ($own:tt [ $f:ident : $ty:ty $(, $($rest:tt)*)? ]) => {
+        $crate::__nv_define_routes_query_names!($own [ $($($rest)*)? ])
+    };
+}

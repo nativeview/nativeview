@@ -28,7 +28,7 @@ define_routes! {
         #[route("/documents/:name", title = "Document")]
         Document {
             /// Fields can be documented.
-            name: String,
+            name: Segment,
             /// Also those with an attribute.
             #[query]
             side: Option<String>,
@@ -46,7 +46,7 @@ fn document(name: &str, side: Option<&str>, selected: &[u32]) -> App {
     App::Project {
         id: 7,
         page: Page::Document {
-            name: name.into(),
+            name: name.parse().unwrap(),
             side: side.map(Into::into),
             selected: selected.to_vec(),
             line: None,
@@ -64,7 +64,7 @@ fn nested_routes_round_trip_with_their_own_query_and_fragment() {
             "/projects/7/documents/a?sel=3#12",
             App::Project {
                 id: 7,
-                page: Page::Document { name: "a".into(), side: None, selected: vec![3], line: Some(12) },
+                page: Page::Document { name: "a".parse().unwrap(), side: None, selected: vec![3], line: Some(12) },
             },
         ),
         ("/files", App::Files { path: None }),
@@ -102,11 +102,11 @@ fn a_value_with_a_default_is_in_the_address_only_when_it_differs() {
 
 #[test]
 fn special_characters_survive_every_part_of_a_nested_address() {
-    for name in ["a/b", "ä ö", "100%", "?&=#", "+plus+", "日本 🚀", "%2F", "..", "\"<>'"] {
+    for name in ["a/b", "ä ö", "100%", "?&=#", "+plus+", "日本 🚀", "%2F", "...", "\"<>'"] {
         let route = App::Project {
             id: 1,
             page: Page::Document {
-                name: name.into(),
+                name: name.parse().unwrap(),
                 side: Some(name.into()),
                 selected: vec![],
                 line: Some(4),
@@ -337,4 +337,15 @@ fn entry_state_survives_its_text_form() {
         assert_eq!(EntryState::decode(bad), None, "{bad:?}");
     }
     let _ = HistoryMode::Replace;
+}
+
+#[test]
+fn what_no_address_can_hold_is_no_segment() {
+    for text in ["", ".", ".."] {
+        assert_eq!(Segment::new(text), None);
+        assert!(text.parse::<Segment>().is_err());
+    }
+    // So the first part of a path is never empty, and the address never that of another site.
+    assert_eq!(App::parse_uri("//evil.example"), None);
+    assert_eq!(App::parse_uri("/projects/7/documents/"), App::parse_uri("/projects/7/documents"));
 }
