@@ -124,6 +124,7 @@ foreach(_entry
   shortcuts:input/shortcuts
   press_focus:input/press_focus
   native_popover:input/native_popover
+  frame0_cache:platform/frame0_cache
   markdown_editor:platform/markdown_editor
   motion_card:platform/motion_card
   rolling_balance:platform/rolling_balance
@@ -144,6 +145,10 @@ foreach(_entry
   nv_host_sanitize(nv_macos_${_suite}_test)  # every suite of this loop, so a new one cannot miss it
 endforeach()
 target_link_libraries(nv_macos_conformance_test PRIVATE nv::host_test_support)
+target_link_libraries(nv_macos_frame0_cache_test PRIVATE nv::host_test_support)
+target_compile_definitions(nv_macos_frame0_cache_test PRIVATE
+  NV_TEST_DIRECT_FFI_DYLIB="$<TARGET_FILE:nv_test_dylib_direct_ffi>")
+add_dependencies(nv_macos_frame0_cache_test nv_test_dylib_direct_ffi)
 target_link_libraries(nv_macos_pack_conformance_test PRIVATE nv::host_test_support)
 nv_configure_host_modules(TARGET nv_macos_pack_conformance_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "canvas;svg;shader;gauge;charts")
 target_link_libraries(nv_macos_parity_test PRIVATE nv::canvas_apple nv::canvas_cxx)
@@ -225,6 +230,14 @@ target_link_libraries(nv_macos_native_controls_test PRIVATE
   nv::color_picker_apple
 )
 add_test(NAME macos_native_controls_test COMMAND nv_macos_native_controls_test)
+# These need the kitchen-sink app; without it CTest reports them as skipped, not as passed.
+set_tests_properties(
+  macos_markdown_editor_test
+  macos_motion_card_test
+  macos_rolling_balance_test
+  macos_context_menu_scrub_test
+  macos_native_controls_test
+  PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: NV_TEST_KITCHEN_SINK_DYLIB unset")
 
 add_executable(nv_apple_mobile_hints_insets_test tests/platform/mobile_hints_insets.mm)
 target_compile_options(nv_apple_mobile_hints_insets_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)

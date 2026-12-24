@@ -558,10 +558,10 @@ class NvSurfaceController(
 
     fun clearStateFile(path: String): Boolean = host.clearStateFile(path) == NvRuntimeAbi.STATUS_OK
 
-    fun saveFrame0File(path: String, appBuildId: Long = 0L, envHash: Long = 0L): Boolean =
+    fun saveFrame0File(path: String, appBuildId: Long, envHash: Long): Boolean =
         host.saveFrame0File(path, appBuildId, envHash) == NvRuntimeAbi.STATUS_OK
 
-    fun bootFrame0File(path: String, appBuildId: Long = 0L, envHash: Long = 0L): Boolean {
+    fun bootFrame0File(path: String, appBuildId: Long, envHash: Long): Boolean {
         val st = host.bootFrame0File(path, appBuildId, envHash)
         if (st != NvRuntimeAbi.STATUS_OK) return false
         resetOverlayFocus()
@@ -570,7 +570,7 @@ class NvSurfaceController(
         return true
     }
 
-    fun bootFrame0Bytes(envelope: ByteArray, appBuildId: Long = 0L, envHash: Long = 0L): Boolean {
+    fun bootFrame0Bytes(envelope: ByteArray, appBuildId: Long, envHash: Long): Boolean {
         val st = host.bootFrame0Bytes(envelope, appBuildId, envHash)
         if (st != NvRuntimeAbi.STATUS_OK) return false
         resetOverlayFocus()

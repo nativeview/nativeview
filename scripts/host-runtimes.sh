@@ -164,6 +164,7 @@ EOF
     dart run --enable-asserts test/host_test.dart
     dart run --enable-asserts test/service_registry_test.dart
     dart run --enable-asserts test/runtime_session_test.dart
+    dart run --enable-asserts test/box_shape_test.dart
     dart compile js -O2 -o "$BUILD_ROOT/host-dart-web.js" test/web_parity_entry.dart
     node "$BUILD_ROOT/host-dart-web.js"
   )

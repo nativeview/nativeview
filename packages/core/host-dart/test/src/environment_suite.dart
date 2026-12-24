@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
@@ -43,35 +45,28 @@ void runHostEnvironment(Check c) {
   final exact = encodeHostEnvironment(nvHostToolkitFlutter, keys.sublist(0, nvHostEnvironmentMaxTables));
   c.eq(exact.length, capped.length, 'exactly MAX keys is not truncated');
 
-  // Display cutout classification & little-endian wire encoding.
-  final (islandKind, islandEdge, islandRadius) = classifyDisplayCutoutRect(133.5, 11, 126, 37, 393, 852);
-  c.eq(islandKind, NvDisplayCutoutKind.dynamicIsland, 'iPhone pill classified as dynamicIsland');
-  c.eq(islandEdge, NvDisplayCutoutEdge.top, 'iPhone pill on top edge');
-  c.that((islandRadius - 18.5).abs() < 0.01, 'iPhone pill corner radius');
+  // Insets are copied as the OS reports them; the Rust runtime cleans and interprets them.
+  final safe = ByteData.sublistView(encodeSafeAreaInsets(59, 1.5, 34, -2));
+  c.eq(safe.lengthInBytes, nvWindowSafeAreaInsetsBytes, 'safe-area payload length');
+  c.listEq([for (var i = 0; i < 4; i++) safe.getFloat32(i * 4, Endian.little)], [59.0, 1.5, 34.0, -2.0], 'edges');
 
-  final (holeKind, holeEdge, _) = classifyDisplayCutoutRect(184, 8, 24, 24, 392, 852);
-  c.eq(holeKind, NvDisplayCutoutKind.punchHole, '24x24 cutout classified as punchHole');
-  c.eq(holeEdge, NvDisplayCutoutEdge.top, 'punchHole on top edge');
-
-  final (notchKind, notchEdge, _) = classifyDisplayCutoutRect(110, 0, 170, 32, 390, 844);
-  c.eq(notchKind, NvDisplayCutoutKind.notch, 'edge-attached cutout classified as notch');
-  c.eq(notchEdge, NvDisplayCutoutEdge.top, 'notch on top edge');
-
-  final cutoutBytes = encodeDisplayCutout(
-    safeTop: 59,
-    rects: <NvDisplayCutoutRectData>[
-      const NvDisplayCutoutRectData(
-        x: 133.5,
-        y: 11,
-        width: 126,
-        height: 37,
-        cornerRadius: 18.5,
-        kind: NvDisplayCutoutKind.dynamicIsland,
-        edge: NvDisplayCutoutEdge.top,
-      ),
-    ],
+  const hole = (x: 192.0, y: 10.0, width: 28.0, height: 28.0);
+  final report = encodeDisplayCutoutReport(
+    safeArea: (top: 42, right: 1, bottom: 2, left: 3),
+    windowWidth: 412,
+    windowHeight: 915,
+    surface: (x: 4, y: 5, width: 400, height: 900),
+    source: NvDisplayCutoutSource.rects,
+    rects: List.filled(6, hole),
   );
-  c.eq(cutoutBytes.length, nvDisplayCutoutHeaderBytes + nvDisplayCutoutRectBytes, '1-rect cutout payload length');
-  c.eq(cutoutBytes[16], NvDisplayCutoutKind.dynamicIsland.code, 'cutout header kind');
-  c.eq(cutoutBytes[17], 1, 'cutout header rect count');
+  final rb = ByteData.sublistView(report);
+  double f32(int at) => rb.getFloat32(at, Endian.little);
+  c.eq(report.length, nvDisplayCutoutReportBytes, 'cutout report length');
+  c.listEq([for (var i = 0; i < 10; i++) f32(i * 4)], [42.0, 1.0, 2.0, 3.0, 412.0, 915.0, 4.0, 5.0, 400.0, 900.0],
+      'window and surface in record order');
+  c.eq(report[NvDisplayCutoutReportLayout.source], NvDisplayCutoutSource.rects.code, 'source');
+  c.eq(rb.getUint32(NvDisplayCutoutReportLayout.rectCount, Endian.little), nvDisplayCutoutMaxRects, 'at most four rects');
+  const last = NvDisplayCutoutReportLayout.rects + 3 * NvDisplayCutoutRectLayout.size;
+  c.listEq([for (var i = 0; i < 4; i++) f32(last + i * 4)], [192.0, 10.0, 28.0, 28.0], 'last rect');
+  c.eq(report[last + NvDisplayCutoutRectLayout.kind], NvDisplayCutoutKind.none.code, 'the runtime classifies');
 }

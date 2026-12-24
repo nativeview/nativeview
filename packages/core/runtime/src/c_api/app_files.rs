@@ -1,11 +1,13 @@
 //! App-file & Frame-0 C ABI entry points: staged `cdylib` app modules, `StateFile` persistence,
-//! and `Frame0File` save/boot (`boot_frame0_bytes` also works on `wasm32`).
+//! and `Frame0File` save/boot with its cache key (`boot_frame0_bytes` also works on `wasm32`).
 
 use std::path::Path;
 
-use nativeview_abi::{NvBufferSlice, NvRuntimeHandle, NvStrSlice};
+use nativeview_abi::runtime::{NvFrame0Environment, NvFrame0Key, NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL};
+use nativeview_abi::{ColorScheme, NvBufferSlice, NvPropsRef, NvRuntimeHandle, NvStrSlice};
+use nativeview_engine::{AppBuildId, Frame0Environment, Viewport, launch_props_hash};
 
-use super::{host_bytes, with_runtime};
+use super::{host_bytes, required, status_of, with_runtime};
 use crate::builder::RuntimeError;
 use crate::surface::SurfaceRuntime;
 
@@ -133,5 +135,64 @@ pub(super) unsafe extern "C" fn rt_boot_frame0_bytes(
         // SAFETY: Caller guarantees `envelope` is readable for `envelope.len` bytes when valid.
         let bytes = unsafe { host_bytes(envelope, "invalid frame0 envelope NvBufferSlice") }?;
         rt.boot_frame0_bytes_shared(bytes, app_build_id, env_hash)
+    })
+}
+
+/// The key of a first frame rendered in `env` ([`Frame0Environment`] decides what counts).
+///
+/// # Safety
+/// The slices and props of `env` are readable for this call.
+unsafe fn frame0_key(env: &NvFrame0Environment) -> Result<NvFrame0Key, RuntimeError> {
+    let text = |s: NvStrSlice| {
+        // SAFETY: Forwarded caller contract (`as_str` validates UTF-8).
+        unsafe { s.as_str() }.map_err(|_| RuntimeError::InvalidArg("frame0 environment text is not valid UTF-8"))
+    };
+    // SAFETY: Forwarded caller contract.
+    let props = unsafe { NvPropsRef::try_from_raw_parts(env.launch_props, env.launch_prop_count) }
+        .ok_or(RuntimeError::InvalidArg("invalid frame0 launch props"))?;
+    if env.reserved != 0 {
+        return Err(RuntimeError::InvalidArg("frame0 environment reserved bits must be zero"));
+    }
+    let right_to_left = match env.layout_direction {
+        NV_LAYOUT_DIR_LTR => false,
+        NV_LAYOUT_DIR_RTL => true,
+        _ => return Err(RuntimeError::InvalidArg("frame0 layout_direction is no NV_LAYOUT_DIR_*")),
+    };
+    let app_build_id = AppBuildId::of_binary(Path::new(text(env.binary_path)?), text(env.app_version)?)
+        .map_err(|_| RuntimeError::NotFound("frame0 key: the app binary cannot be read"))?;
+    let environment = Frame0Environment {
+        app_build_id,
+        viewport: Viewport {
+            width: env.viewport_width,
+            height: env.viewport_height,
+            scale_factor: env.scale_factor,
+        },
+        text_scale: env.text_scale,
+        color_scheme: ColorScheme::opt_from_u8(env.color_scheme)
+            .map_err(|_| RuntimeError::InvalidArg("frame0 color_scheme is no NV_COLOR_SCHEME_*"))?,
+        right_to_left,
+        locale: text(env.locale)?.to_owned(),
+        launch_props_hash: launch_props_hash(props.iter())
+            .map_err(|_| RuntimeError::InvalidArg("malformed frame0 launch prop"))?,
+    };
+    Ok(NvFrame0Key { app_build_id: app_build_id.0, env_hash: environment.env_hash() })
+}
+
+pub(super) unsafe extern "C" fn rt_frame0_key(
+    env: *const NvFrame0Environment,
+    out_key: *mut NvFrame0Key,
+) -> i32 {
+    status_of("nv_runtime::frame0_key", || {
+        if !env.is_aligned() || !out_key.is_aligned() {
+            return Err(RuntimeError::InvalidArg("misaligned frame0 environment or out_key"));
+        }
+        let out = required(out_key, "null out_key")?;
+        // SAFETY: `env` is null or points to an aligned, readable `NvFrame0Environment`.
+        let env = unsafe { env.as_ref() }.ok_or(RuntimeError::InvalidArg("null frame0 environment"))?;
+        // SAFETY: Forwarded caller contract for the slices and props of `env`.
+        let key = unsafe { frame0_key(env) }?;
+        // SAFETY: `out` is a non-null aligned caller out slot.
+        unsafe { out.write(key) };
+        Ok(())
     })
 }

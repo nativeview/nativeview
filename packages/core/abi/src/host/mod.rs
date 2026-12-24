@@ -133,6 +133,12 @@ nativeview_abi_macros::abi_consts! {
     /// `rect_count: u8`, `flags: u16`) followed by `rect_count` (`0..=4`) 24-byte
     /// `NvDisplayCutoutRect` records in window-local logical points.
     pub const NV_EVENT_WINDOW_DISPLAY_CUTOUT: u32 = 5;
+    /// `NV_SERVICE_WINDOW` push event from a host to the runtime carrying one
+    /// `NvDisplayCutoutReport`: the OS values cutout geometry is derived from. The runtime derives
+    /// it and passes the result to the app as `NV_EVENT_WINDOW_DISPLAY_CUTOUT`.
+    pub const NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT: u32 = 7;
+    /// Exact byte length of an `NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT` payload.
+    pub const NV_DISPLAY_CUTOUT_REPORT_BYTES: u32 = 144;
     /// Byte length of the `NV_EVENT_WINDOW_DISPLAY_CUTOUT` header (`4 × f32 + u8 + u8 + u16`).
     pub const NV_DISPLAY_CUTOUT_HEADER_BYTES: u32 = 20;
     /// Byte length of one `NvDisplayCutoutRect` record (`5 × f32 + u8 + u8 + u16`).

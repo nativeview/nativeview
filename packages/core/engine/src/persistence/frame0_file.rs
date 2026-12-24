@@ -58,13 +58,13 @@ pub struct Frame0Meta {
 }
 
 impl Frame0Meta {
-    /// Canonical Frame-0 metadata for all 17 core tables (`app_build_id = 0`, `env_hash = 0`),
-    /// shared across `nv prerender`, `nativeview-skia-shell`, and native hosts.
-    pub fn default_core() -> Self {
+    /// Metadata of a frame that holds the core tables. Hosts get both ids from
+    /// [`Frame0Environment::meta`](super::Frame0Environment::meta).
+    pub fn core(app_build_id: AppBuildId, env_hash: u64) -> Self {
         Self {
             table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
-            app_build_id: AppBuildId(0),
-            env_hash: 0,
+            app_build_id,
+            env_hash,
         }
     }
 }
@@ -233,19 +233,24 @@ impl Frame0File {
         meta: Frame0Meta,
     ) -> Result<Frame0Footer, PersistenceError> {
         let bytes = Self::encode(store, meta)?;
-        write_file_atomic(path.as_ref(), &bytes, true)?;
+        Self::save_bytes(path, &bytes)?;
         let arr: [u8; FRAME0_FOOTER_SIZE] = bytes[bytes.len() - FRAME0_FOOTER_SIZE..]
             .try_into()
             .map_err(|_| PersistenceError::Corrupt("footer slice"))?;
         Ok(Frame0Footer::from_bytes(&arr))
     }
 
-    /// Atomically writes pre-encoded `frame0.nv02` envelope bytes to `path`.
+    /// Atomically writes pre-encoded `frame0.nv02` envelope bytes to `path`, creating the cache
+    /// directory when it does not exist yet.
     pub fn save_bytes(
         path: impl AsRef<Path>,
         envelope_bytes: &[u8],
     ) -> Result<(), PersistenceError> {
-        write_file_atomic(path.as_ref(), envelope_bytes, true)
+        let path = path.as_ref();
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)?;
+        }
+        write_file_atomic(path, envelope_bytes, true)
     }
 
     /// Validates an in-memory `frame0.nv02` envelope against `expected`, returning the footer and

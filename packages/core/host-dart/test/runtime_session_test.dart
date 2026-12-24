@@ -17,6 +17,7 @@ import 'src/leaf_measure_ffi_suite.dart';
 import 'src/paragraph_measure_ffi_suite.dart';
 import 'src/router_transport_ffi_suite.dart';
 import 'src/runtime_ingress_suite.dart';
+import 'src/shown_width.dart';
 
 String _lib(String env, String stem) {
   final fromEnv = Platform.environment[env];
@@ -45,23 +46,31 @@ void _expectStatus(Check c, NvRuntimeStatus status, void Function() body, String
   }
 }
 
-/// `(liveNodes, textNodes, firstText, maxRight, maxBottom, interactive index)` of the scene; the
+/// `ScrollAxes` discriminants (`packages/core/tables/src/tables/scroll.rs`).
+const int _axesHorizontal = 1, _axesBoth = 2, _axesNone = 3;
+
+/// `(liveNodes, textNodes, firstText, maxShownRight, maxBottom, interactive index)` of the scene; the
 /// interactive node is the first event target whose center lies inside [viewportHeight].
 (int, int, String, double, double, int) _summarize(SceneReader s, {double viewportHeight = 600}) {
   final text = s.findTable(TextTable.key);
   final interaction = s.findTable(InteractionTable.key);
   var live = 0, texts = 0, interactive = -1;
   var first = '';
-  var right = 0.0, bottom = 0.0;
-  final stack = <int>[rootNodeId];
+  var bottom = 0.0;
+  final scroll = s.findTable(ScrollTable.key);
+  final laidOut = <LaidOutNode>[];
+  final stack = <(int, int)>[(rootNodeId, -1)];
   while (stack.isNotEmpty) {
-    final i = stack.removeLast();
+    final (i, parent) = stack.removeLast();
     if (!s.isLive(i)) {
       continue;
     }
     live++;
     final r = s.x(i) + s.width(i), b = s.y(i) + s.height(i);
-    right = r > right ? r : right;
+    final scrollRow = s.rowOf(scroll, i);
+    final axes = scrollRow < 0 ? _axesNone : scroll!.enumValue(scrollRow, ScrollTable.axes);
+    laidOut.add((parent: parent, right: r, scrollsSideways: axes == _axesHorizontal || axes == _axesBoth));
+    final position = laidOut.length - 1;
     bottom = b > bottom ? b : bottom;
     final row = s.rowOf(text, i);
     if (row >= 0) {
@@ -79,11 +88,11 @@ void _expectStatus(Check c, NvRuntimeStatus status, void Function() body, String
     for (final child in s.children(i)) {
       final ci = s.indexOf(child);
       if (ci > 0) {
-        stack.add(ci);
+        stack.add((ci, position));
       }
     }
   }
-  return (live, texts, first, right, bottom, interactive);
+  return (live, texts, first, shownRight(laidOut), bottom, interactive);
 }
 
 /// Every text of the scene in tree order: a press that re-renders visibly changes it.
@@ -326,7 +335,7 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
 
     final cold = RuntimeSession(api, width: 390, height: 844, scaleFactor: 3);
     try {
-      c.eq(cold.saveFrame0File('${dir.path}/empty.nv02'), false, 'empty surface saveFrame0File returns false');
+      c.eq(cold.saveFrame0File('${dir.path}/empty.nv02', appBuildId: 77, envHash: 88), false, 'empty surface saveFrame0File returns false');
       c.eq(cold.bootFrame0File('${dir.path}/missing.nv02', appBuildId: 77, envHash: 88), false,
           'missing frame0 file returns false');
       c.eq(cold.bootFrame0Bytes(ksBytes, appBuildId: 77, envHash: 88), false,
@@ -587,9 +596,5 @@ Future<void> main() async {
 
   await runRouterTransportFfi(c, api, runtimeLibPath);
 
-  c.failures.forEach(stderr.writeln);
-  stdout.writeln('nativeview_host runtime ffi: ${c.passed} checks passed, ${c.failed} failed');
-  if (c.failed != 0) {
-    exitCode = 1;
-  }
+  c.finish('nativeview_host runtime ffi');
 }

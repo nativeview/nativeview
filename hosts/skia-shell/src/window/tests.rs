@@ -12,7 +12,7 @@ use nativeview_tables::tables::{
     FlexDirection, Interaction, Layout, TextContent, Typography, Visual, register_core_tables,
 };
 use nativeview_engine::loader::LoaderError;
-use nativeview_engine::{Frame0Meta, Frame0Miss, HotPatchMsg, Viewport};
+use nativeview_engine::{AppBuildId, Frame0Meta, Frame0Miss, HotPatchMsg, Viewport};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use tungstenite::Message;
@@ -411,7 +411,7 @@ fn frame0_nv02_save_cold_prewarm_and_meta_enforcement() {
         std::env::temp_dir().join(format!("nv_skia_shell_test_{}.nv02", std::process::id()));
     let meta = Frame0Meta {
         table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
-        app_build_id: nativeview_engine::AppBuildId(7),
+        app_build_id: AppBuildId(7),
         env_hash: 0,
     };
     let footer = session
@@ -421,7 +421,7 @@ fn frame0_nv02_save_cold_prewarm_and_meta_enforcement() {
     assert!(footer.node_count >= 4);
 
     let wrong_meta = Frame0Meta {
-        app_build_id: nativeview_engine::AppBuildId(8),
+        app_build_id: AppBuildId(8),
         ..meta
     };
     let mismatch = prewarm_frame0_into_replica(
@@ -502,7 +502,7 @@ fn skia_shell_default_frame0_meta_is_stable_across_extra_table_registration() {
         tag: u32,
     }
 
-    let cold_meta = Frame0Meta::default_core();
+    let cold_meta = Frame0Meta::core(AppBuildId(0), 0);
     assert_eq!(cold_meta.app_build_id, 0);
     assert_eq!(
         cold_meta.table_schema_hash,
@@ -529,12 +529,12 @@ fn skia_shell_default_frame0_meta_is_stable_across_extra_table_registration() {
     ));
     let _ = std::fs::remove_file(&frame0_path);
     let saved_footer = session
-        .save_frame0(&frame0_path, Frame0Meta::default_core())
-        .expect("save frame0 with Frame0Meta::default_core");
+        .save_frame0(&frame0_path, Frame0Meta::core(AppBuildId(0), 0))
+        .expect("save frame0 with Frame0Meta::core");
 
-    // Register an unrelated module table AFTER saving — Frame0Meta::default_core() must NOT drift!
+    // Register an unrelated module table AFTER saving — Frame0Meta::core must NOT drift!
     let _ = <LateModuleTable as nativeview_store::NvTable>::slot();
-    let post_reg_meta = Frame0Meta::default_core();
+    let post_reg_meta = Frame0Meta::core(AppBuildId(0), 0);
     assert_eq!(post_reg_meta, cold_meta);
 
     let (_replica, _buf, loaded_footer) = prewarm_frame0_into_replica(

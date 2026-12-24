@@ -12,6 +12,7 @@
 #import <nv/context_menu/apple/plugin.h>
 #import <nv/image/apple/plugin.h>
 #import <nv/macos_shell/component_view.h>
+#import <nv/macos_shell/testing/views.hpp>
 #import <nv/svg/apple/plugin.h>
 #import <nv/text_input/apple/plugin.h>
 
@@ -21,8 +22,10 @@
 #include <cstdlib>
 #include <functional>
 #include <string>
-#include <string_view>
 #include <vector>
+
+using macos_test::tagged_slot;
+using macos_test::tagged_view;
 
 namespace {
 
@@ -54,28 +57,6 @@ bool await(const std::function<bool()> &cond, double secs = 4.0) {
   return cond();
 }
 
-/// Scene slot of the live node with `test_id` (0 when there is none).
-uint32_t slot_of(const nv::host::SceneReader &scene, std::string_view test_id) {
-  nv::host::BoundTable debug_id;
-  debug_id.bind(scene, NV_TABLE_DEBUG_ID_DESC);
-  for (uint32_t i = 1; i < scene.node_capacity(); ++i) {
-    if (!scene.is_live(i)) continue;
-    const nv::host::RowRef id = debug_id.at(i);
-    if (id.present() && id.str(NV_TABLE_DEBUG_ID_TEST_ID, scene) == test_id) return i;
-  }
-  return 0u;
-}
-
-NSView *tagged(RCTNvMacComponentView *view, std::string_view test_id) {
-  __block uint32_t node = 0u;
-  NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:view];
-  [host withSceneReader:^(const nv::host::SceneReader &scene) {
-    const uint32_t slot = slot_of(scene, test_id);
-    if (slot != 0u) node = nv::host::make_node_id(slot, scene.row(slot)->generation);
-  }];
-  return node != 0u ? [host nativeViewForNodeId:node] : nil;
-}
-
 /// The state line under the message: a reaction toggles its emoji there, so a second press would
 /// undo the first.
 std::string reactions_label(RCTNvMacComponentView *view) {
@@ -83,7 +64,7 @@ std::string reactions_label(RCTNvMacComponentView *view) {
   [[NvAppleComponentHost hostForRootView:view] withSceneReader:^(const nv::host::SceneReader &scene) {
     nv::host::BoundTable text;
     text.bind(scene, NV_TABLE_TEXT_DESC);
-    const nv::host::RowRef row = text.at(slot_of(scene, "ks-cm-status"));
+    const nv::host::RowRef row = text.at(tagged_slot(scene, "ks-cm-status"));
     if (row.present()) out = row.str(NV_TABLE_TEXT_TEXT, scene);
   }];
   return out;
@@ -106,7 +87,7 @@ NSView *menu_container(NSView *view) {
 /// from inside AppKit's tracking loop, then ends tracking. Returns whether the button was
 /// released or every step ran: the desktop may dismiss a menu at any time.
 bool track_once(RCTNvMacComponentView *view, const std::vector<std::function<void()>> &steps) {
-  NSView *container = menu_container(tagged(view, "ks-cm-trigger"));
+  NSView *container = menu_container(tagged_view(view, "ks-cm-trigger"));
   CHECK(container != nil);
   if (container == nil) return true;
   g_cursor = screen_center(container);
@@ -175,13 +156,13 @@ int main() {
     NSError *err = nil;
     CHECK([view loadNvDylibAtPath:@(dylib) surfaceId:1u error:&err]);
     CHECK([view applyPropsDictionary:@{@"section" : @"overlays"}]);
-    CHECK(await([&] { return menu_container(tagged(view, "ks-cm-trigger")) != nil; }));
-    NSView *trigger = tagged(view, "ks-cm-trigger");
+    CHECK(await([&] { return menu_container(tagged_view(view, "ks-cm-trigger")) != nil; }));
+    NSView *trigger = tagged_view(view, "ks-cm-trigger");
     if (trigger == nil) return 1;
     [trigger scrollRectToVisible:NSInsetRect(trigger.bounds, 0.0, -250.0)];
 
     const auto reactions = [&] { return reactions_label(view); };
-    const auto like = [&] { return tagged(view, "ks-cm-react-like"); };
+    const auto like = [&] { return tagged_view(view, "ks-cm-react-like"); };
     const auto in_panel = [&] { return like() != nil && [like().window isKindOfClass:[NSPanel class]]; };
     const std::string before = reactions();
     const auto release = [] { g_buttons = 0u; };

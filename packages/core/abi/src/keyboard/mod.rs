@@ -2,8 +2,10 @@
 //! choice ([`KeyboardMode`]), and double-padding-free avoidance geometry
 //! ([`effective_bottom_inset`]).
 
-use core::mem::{align_of, size_of};
+use core::mem::size_of;
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
+
+use nativeview_abi_macros::NvAbi;
 
 use crate::{
     NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS, NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE,
@@ -12,7 +14,8 @@ use crate::{
 
 /// Packed `u16` state bitflags for [`KeyboardInsets`], eliminating unvalidated FFI `bool` UB.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_codec::NvCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_codec::NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvKeyboardInsetFlags")]
 pub struct KeyboardInsetFlags(pub u16);
 
 impl KeyboardInsetFlags {
@@ -86,7 +89,8 @@ impl BitAndAssign for KeyboardInsetFlags {
 
 /// Platform keyboard presentation/dismissal animation duration in milliseconds.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, nativeview_codec::NvCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, nativeview_codec::NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvAnimationDurationMs")]
 pub struct AnimationDurationMs(pub u16);
 
 impl PartialEq<u16> for AnimationDurationMs {
@@ -105,36 +109,25 @@ impl From<AnimationDurationMs> for u32 {
 
 /// Soft/virtual keyboard occlusion geometry propagated from mobile and web hosts.
 ///
-/// Compact 8-byte `#[repr(C)]` value (`f32 + u16 + u16`, zero padding) carried field by field
-/// through `NvCodec` window events and `nativeview-interop::traits::TraitEnvironment`; no
-/// foreign-language mirror reads its memory layout.
+/// Compact 8-byte value (`f32 + u16 + u16`, zero padding): the little-endian
+/// `NV_EVENT_WINDOW_KEYBOARD_INSETS` payload, byte for byte. Hosts write what the OS reports;
+/// [`KeyboardInsets::from_le_bytes`] is where every value is cleaned.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Default, nativeview_codec::NvCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, nativeview_codec::NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvKeyboardInsets", size = 8)]
 pub struct KeyboardInsets {
     /// Occluded vertical height at the bottom of the viewport in logical points/dp (`>= 0.0`).
+    #[nativeview_abi(offset = 0)]
     pub height: f32,
     /// Platform keyboard presentation/dismissal animation duration in milliseconds.
+    #[nativeview_abi(offset = 4)]
     pub animation_duration_ms: AnimationDurationMs,
     /// Packed host-reported state flags (`VISIBLE`, `INTERACTIVE_DISMISS`, `OS_ADJUSTS_RESIZE`).
+    #[nativeview_abi(offset = 6)]
     pub flags: KeyboardInsetFlags,
 }
 
-const _: () = {
-    assert!(size_of::<KeyboardInsets>() == 8);
-    assert!(align_of::<KeyboardInsets>() == 4);
-    assert!(core::mem::offset_of!(KeyboardInsets, height) == 0);
-    assert!(core::mem::offset_of!(KeyboardInsets, animation_duration_ms) == 4);
-    assert!(core::mem::offset_of!(KeyboardInsets, flags) == 6);
-    assert!(KeyboardInsetFlags::VISIBLE.bits() as u32 == NV_KEYBOARD_INSET_FLAG_VISIBLE);
-    assert!(
-        KeyboardInsetFlags::INTERACTIVE_DISMISS.bits() as u32
-            == NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS
-    );
-    assert!(
-        KeyboardInsetFlags::OS_ADJUSTS_RESIZE.bits() as u32
-            == NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE
-    );
-};
+const _: () = assert!(size_of::<KeyboardInsets>() == crate::NV_WINDOW_KEYBOARD_INSETS_BYTES as usize);
 
 impl KeyboardInsets {
     /// Hidden / dismissed keyboard with zero occlusion.
@@ -200,6 +193,17 @@ impl KeyboardInsets {
             return Self::HIDDEN;
         };
         Self::new(raw.height, raw.animation_duration_ms.0, raw.flags)
+    }
+
+    /// Whether `next` tells an app nothing new after `self`: the same height and flags with the same
+    /// duration, or the zero-duration notification that follows an animation (`keyboardDidShow`
+    /// after `keyboardWillShow`).
+    #[inline]
+    pub fn settles_into(self, next: Self) -> bool {
+        self.height == next.height
+            && self.flags == next.flags
+            && (next.animation_duration_ms.0 == 0
+                || next.animation_duration_ms == self.animation_duration_ms)
     }
 
     /// Computes the effective bottom inset combining `safe_area_bottom` and `self`; see

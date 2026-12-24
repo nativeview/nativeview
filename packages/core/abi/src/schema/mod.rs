@@ -12,7 +12,10 @@ mod hash;
 pub use hash::{compute_core_abi_schema_hash, hash_abi_descriptor_into};
 pub(crate) use hash::hash_tag_str;
 
-use crate::display_cutout::{DisplayCutoutEdge, DisplayCutoutKind, NvDisplayCutoutRect};
+use crate::display_cutout::{
+    DisplayCutoutEdge, DisplayCutoutKind, DisplayCutoutSource, NvDisplayCutoutRect,
+    NvDisplayCutoutReport,
+};
 use crate::event::{
     DragDropEvent, InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes,
     ScrollEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS, POINTER_ABI_CONSTS,
@@ -39,7 +42,9 @@ use crate::id::{
     ArenaOffset, ByteLen, DurationMs, DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, SurfaceId,
     TimestampUs, ID_ABI_CONSTS,
 };
+use crate::keyboard::{AnimationDurationMs, KeyboardInsetFlags, KeyboardInsets};
 use crate::memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};
+use crate::safe_area::SafeAreaInsets;
 use crate::sink::{
     DirectOpsHeader, NvDirectEventSink, NvDirectHostApi, NvDirectHostEnv, NvModStatus,
     SurfaceToken, BATCH_ABI_CONSTS, SINK_ABI_CALLBACKS, SINK_ABI_CONSTS,
@@ -390,6 +395,8 @@ const CORE_HANDLE_ALIASES_POST: &[AbiAliasDescriptor] = &[
     <HostServiceId as NvAliasSchema>::SCHEMA,
     <HostRequestId as NvAliasSchema>::SCHEMA,
     <ExternalTextureId as NvAliasSchema>::SCHEMA,
+    <AnimationDurationMs as NvAliasSchema>::SCHEMA,
+    <KeyboardInsetFlags as NvAliasSchema>::SCHEMA,
 ];
 
 concat_abi_slices!(CORE_ALIASES: [AbiAliasDescriptor] = [
@@ -428,6 +435,7 @@ const CORE_ENUMS: &[AbiEnumDescriptor] = &[
     <MemoryPressureLevel as NvEnumSchema>::SCHEMA,
     <DisplayCutoutKind as NvEnumSchema>::SCHEMA,
     <DisplayCutoutEdge as NvEnumSchema>::SCHEMA,
+    <DisplayCutoutSource as NvEnumSchema>::SCHEMA,
 ];
 
 const CORE_RECORDS: &[AbiRecordDescriptor] = &[
@@ -460,6 +468,9 @@ const CORE_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvVideoFrame as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvMemoryTrimReport as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvDisplayCutoutRect as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvDisplayCutoutReport as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<KeyboardInsets as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<SafeAreaInsets as NvStructSchema>::SCHEMA),
 ];
 
 const CORE_VTABLES: &[AbiVtableDescriptor] = &[

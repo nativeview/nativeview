@@ -103,7 +103,6 @@ NvGtkHost::NvGtkHost(GtkHostConfig config)
   (void)session_->runtime().set_paragraph_measurer(&NvGtkHost::measure_trampoline, &NvGtkHost::hit_test_trampoline, this);
   install_wake_poster();
   push_host_environment();
-  push_display_cutout();
 #if GLIB_CHECK_VERSION(2, 64, 0)
   memory_monitor_ = g_memory_monitor_dup_default();
   if (memory_monitor_ != nullptr) {
@@ -348,20 +347,11 @@ bool NvGtkHost::register_native_view_component(std::unique_ptr<GtkNativeViewComp
 bool NvGtkHost::components_changed() {
   tree_.force_resync();
   push_host_environment();
-  push_display_cutout();
   return true;
 }
 
 void NvGtkHost::push_host_environment() const {
   (void)host::push_host_environment(*session_, NV_HOST_TOOLKIT_GTK, components_.table_keys());
-}
-
-void NvGtkHost::push_display_cutout(
-    float safe_top, float safe_right, float safe_bottom, float safe_left,
-    uint8_t kind, uint16_t flags, std::span<const NvDisplayCutoutRect> rects) const {
-  if (session_) {
-    (void)host::push_display_cutout(*session_, safe_top, safe_right, safe_bottom, safe_left, kind, flags, rects);
-  }
 }
 
 // --- App state & dev loop ----------------------------------------------------------------------

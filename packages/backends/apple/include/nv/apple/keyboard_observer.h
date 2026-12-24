@@ -2,61 +2,45 @@
 
 #import <nv/apple/support.h>
 
+#include <nv/generated/nv_abi.generated.h>
+
 #include <cstdint>
+#include <cstring>
+#include <optional>
 
 @class NvAppleComponentHost;
 
 namespace nv::apple {
 
-/// Input geometry for computing docked soft-keyboard overlap in host-view coordinates.
-struct KeyboardGeometryInput {
-  CGRect view_bounds{};
-  CGRect kb_frame_in_view{};
-  bool is_hide{false};
-  double animation_duration_s{0.0};
-  bool interactive_dismiss{true};
+/// Hands `length` bytes of a window event record to the runtime.
+bool push_window_record(NvAppleComponentHost *_Nullable host, uint32_t event_id, const void *_Nonnull record,
+                        size_t length) noexcept;
+
+/// The last record of one `NV_SERVICE_WINDOW` event a view delivered: an identical one is not sent
+/// again. Records are the generated ABI structs, whose bytes are the payload; the runtime cleans
+/// and interprets them.
+template <class Record>
+class WindowRecordSlot {
+ public:
+  /// `YES` when `record` is news and was delivered.
+  BOOL push(NvAppleComponentHost *_Nullable host, uint32_t event_id, const Record &record) noexcept {
+    if (last_ && std::memcmp(&*last_, &record, sizeof(Record)) == 0) return NO;
+    if (!push_window_record(host, event_id, &record, sizeof(Record))) return NO;
+    last_ = record;
+    return YES;
+  }
+
+ private:
+  std::optional<Record> last_;
 };
 
-/// Canonical 8-byte `KeyboardInsets` payload fields derived from `KeyboardGeometryInput`.
-struct KeyboardGeometryResult {
-  float height{0.0f};
-  uint16_t animation_duration_ms{0u};
-  uint16_t flags{0u};
-};
+/// Whether a keyboard with this end frame is attached to the bottom of the screen. Floating, split
+/// and undocked iPad keyboards are not: they cover what the user moved them over, not the bottom.
+bool keyboard_is_docked(CGRect keyboard_on_screen, CGRect screen_bounds) noexcept;
 
-/// Computes docked soft-keyboard overlap in view-local logical points, rejecting undocked /
-/// floating iPad keyboards (`touchesBottom` and horizontal-span checks) and returning 0 on hide.
-KeyboardGeometryResult compute_keyboard_geometry(const KeyboardGeometryInput &in) noexcept;
-
-/// Encodes `(height, animation_duration_ms, flags)` into the canonical 8-byte LE wire payload for
-/// `(NV_SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS)`.
-void encode_keyboard_insets_le(
-    float height,
-    uint16_t animation_duration_ms,
-    uint16_t flags,
-    uint8_t out[_Nonnull NV_WINDOW_KEYBOARD_INSETS_BYTES]) noexcept;
-
-/// Encodes `(top, right, bottom, left)` into the canonical 16-byte LE wire payload for
-/// `(NV_SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS)`.
-void encode_safe_area_insets_le(
-    float top,
-    float right,
-    float bottom,
-    float left,
-    uint8_t out[_Nonnull NV_WINDOW_SAFE_AREA_INSETS_BYTES]) noexcept;
-
-/// Computes and encodes iOS Dynamic Island / Notch geometry into `out`, returning byte length (`20..=116`).
-size_t encode_ios_display_cutout_le(
-    CGSize view_size,
-    float safe_top, float safe_right, float safe_bottom, float safe_left,
-    bool is_phone,
-    uint8_t out[_Nonnull NV_DISPLAY_CUTOUT_MAX_BYTES]) noexcept;
-
-/// Computes and encodes macOS MacBook Pro camera notch overlap (macOS 12+ `NSScreen.auxiliaryTopLeftArea` /
-/// `auxiliaryTopRightArea` / `safeAreaInsets`) in flipped view-local coordinates, returning byte length.
-size_t encode_macos_notch_cutout_le(
-    CGRect screen_frame, CGRect aux_left, CGRect aux_right, CGFloat safe_top,
-    CGRect view_in_screen, uint8_t out[_Nonnull NV_DISPLAY_CUTOUT_MAX_BYTES]) noexcept;
+/// Insets of a view whose bottom a docked keyboard covers (both rects in view coordinates; an empty
+/// `keyboard` is a hidden one).
+NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double animation_duration_s) noexcept;
 
 }  // namespace nv::apple
 
@@ -76,10 +60,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Returns `YES` when a new payload was delivered to the host.
 - (BOOL)pushSafeAreaInsets:(UIEdgeInsets)insets;
 
-/// Pushes updated hardware display cutout geometry for `view` (deduped against last sent payload).
-/// Returns `YES` when a new payload was delivered to the host.
-- (BOOL)pushDisplayCutoutForView:(UIView *)view;
-/// Variant using explicit `safeAreaInsets` (e.g. seeding `UIWindow.safeAreaInsets` pre-attach).
+/// Reports what the display cutout of `view` follows from. `insets` stand in for the window's
+/// while `view` has none yet. Returns `YES` when a new report was delivered to the host.
 - (BOOL)pushDisplayCutoutForView:(UIView *)view safeAreaInsets:(UIEdgeInsets)insets;
 
 /// Syncs interactive drag-to-dismiss height from `view.keyboardLayoutGuide.layoutFrame` (iOS 15+).

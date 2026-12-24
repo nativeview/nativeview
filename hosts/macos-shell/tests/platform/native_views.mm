@@ -10,6 +10,7 @@
 #import <nv/video/apple/host.h>
 #import <nv/webview/apple/host.h>
 #import <nv/macos_shell/component_view.h>
+#import <nv/macos_shell/testing/run_loop.hpp>
 
 #include <nv/glass/nv_glass_policy.generated.h>
 #include <nv/glass/nv_glass_tables.generated.h>
@@ -513,23 +514,6 @@ void test_end_to_end_plugins_and_commands() {
 
 namespace {
 
-bool spin_main_runloop_until(NSTimeInterval timeoutSec, BOOL (^cond)(void)) {
-  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeoutSec];
-  while (!cond() && [deadline timeIntervalSinceNow] > 0.0) {
-    [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
-                          beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
-  }
-  return cond() == YES;
-}
-
-void drain_main_runloop(NSTimeInterval durationSec) {
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:durationSec];
-  while ([until timeIntervalSinceNow] > 0.0) {
-    [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
-                          beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
-  }
-}
-
 void test_adversarial_urls_clamped_ms_and_webview_dealloc() {
   using nv::video::apple::is_safe_apple_media_uri;
   using nv::video::apple::seconds_to_clamped_ms;
@@ -686,7 +670,7 @@ void test_video_direct_ffi_background_end_and_background_audio() {
     });
     CHECK(dispatch_semaphore_wait(postedA, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0);
     EventCapture *capPtr = &cap;
-    CHECK(spin_main_runloop_until(2.0, ^BOOL { return capPtr->ended_count.load() == 1u; }));
+    CHECK(macos_test::run_loop_until([&] { return capPtr->ended_count.load() == 1u; }));
     CHECK(cap.all_on_main.load());
     CHECK(cap.last_surface_id.load() == 42u);
     CHECK(host.playbackState(s1, sid1).state == nv::hybrid::VideoPlaybackState::Ended);
@@ -700,7 +684,7 @@ void test_video_direct_ffi_background_end_and_background_audio() {
       dispatch_semaphore_signal(postedStale);
     });
     CHECK(dispatch_semaphore_wait(postedStale, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0);
-    drain_main_runloop(0.05);
+    macos_test::run_loop_for(0.05);
     CHECK(cap.ended_count.load() == 1u);
 
     // Null-owner session must never broadcast SurfaceToken::NULL events.
@@ -793,7 +777,7 @@ void test_reentrant_resync_and_plugin_registration() {
     CHECK(![[host nativeViewForNodeId:kGlass] isKindOfClass:[NvAppleGlassSurfaceView class]]);
 
     // Pumping the main runloop runs the deferred plugin replacement + resync cleanly.
-    CHECK(spin_main_runloop_until(2.0, ^BOOL {
+    CHECK(macos_test::run_loop_until([&] {
       return [[host nativeViewForNodeId:kGlass] isKindOfClass:[NvAppleGlassSurfaceView class]];
     }));
   }

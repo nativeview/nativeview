@@ -32,6 +32,18 @@ final class Check {
     that(ok, '$what: expected $expected, got $actual');
   }
 
+  /// Ends a suite: lists every skipped and failed check, prints the counts of [suite], and throws
+  /// when a check failed. An exit code alone gets lost: `dart test` runs `main` in an isolate, drops
+  /// its `exitCode` and reports "No tests ran" either way.
+  void finish(String suite) {
+    skips.map((s) => 'SKIPPED $s').forEach(print);
+    failures.map((f) => 'FAILED $f').forEach(print);
+    print('$suite: $passed checks passed, $failed failed, $skipped skipped');
+    if (failed != 0) {
+      throw StateError('$suite: $failed failed:\n${failures.join('\n')}');
+    }
+  }
+
   /// Asserts [body] throws a [T] (returned for further checks).
   T? throwsA<T extends Object>(void Function() body, String what) {
     try {

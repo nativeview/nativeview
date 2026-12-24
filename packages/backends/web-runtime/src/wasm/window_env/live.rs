@@ -19,7 +19,8 @@ use super::keyboard::{
 };
 use super::reveal::reveal_focused_field;
 use super::{
-    color_scheme_from_dark_match, encode_env_changes, parse_css_px, EnvSignals, WindowEnv,
+    color_scheme_from_dark_match, encode_env_changes, landscape_cutout_edge, parse_css_px, EnvSignals,
+    WindowEnv,
 };
 use crate::session::WebAppSession;
 use crate::wasm_wake::AsyncWakeHandle;
@@ -161,13 +162,13 @@ impl EnvState {
             next.safe_area = self.measure_safe_area();
             let vw = self.window.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
             let vh = self.window.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-            next.display_cutout = nativeview_abi::DisplayCutout::from_ios_safe_area(
+            next.display_cutout = nativeview_abi::DisplayCutout::from_iphone_safe_area(
                 vw,
                 vh,
                 next.safe_area.top,
                 next.safe_area.right,
-                next.safe_area.bottom,
                 next.safe_area.left,
+                landscape_cutout_edge(self.window.screen().ok().and_then(|s| s.orientation().angle().ok())),
             );
         }
         if signals.contains(EnvSignals::KEYBOARD) {

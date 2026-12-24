@@ -438,24 +438,24 @@ class RuntimeSession {
   }
 
   /// Atomically persists the active store as a Frame-0 `frame0.nv02` keyframe on disk.
-  [[nodiscard]] NvRuntimeStatus save_frame0_file(std::string_view utf8_path, uint64_t app_build_id = 0u,
-                                                  uint64_t env_hash = 0u) noexcept {
+  [[nodiscard]] NvRuntimeStatus save_frame0_file(std::string_view utf8_path, uint64_t app_build_id,
+                                                  uint64_t env_hash) noexcept {
     if (!valid()) return NV_RUNTIME_INVALID_ARG;
     return static_cast<NvRuntimeStatus>(
         api_->save_frame0_file(handle_, str_slice(utf8_path), app_build_id, env_hash));
   }
 
   /// Validates and boots a persisted `frame0.nv02` file immediately (`NOT_FOUND` on miss/corrupt/mismatch).
-  [[nodiscard]] NvRuntimeStatus boot_frame0_file(std::string_view utf8_path, uint64_t app_build_id = 0u,
-                                                  uint64_t env_hash = 0u) noexcept {
+  [[nodiscard]] NvRuntimeStatus boot_frame0_file(std::string_view utf8_path, uint64_t app_build_id,
+                                                  uint64_t env_hash) noexcept {
     if (!valid()) return NV_RUNTIME_INVALID_ARG;
     return static_cast<NvRuntimeStatus>(
         api_->boot_frame0_file(handle_, str_slice(utf8_path), app_build_id, env_hash));
   }
 
   /// Validates and boots an in-memory `frame0.nv02` envelope buffer immediately.
-  [[nodiscard]] NvRuntimeStatus boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id = 0u,
-                                                   uint64_t env_hash = 0u) noexcept {
+  [[nodiscard]] NvRuntimeStatus boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id,
+                                                   uint64_t env_hash) noexcept {
     if (!valid()) return NV_RUNTIME_INVALID_ARG;
     return static_cast<NvRuntimeStatus>(
         api_->boot_frame0_bytes(handle_, buffer_slice(envelope), app_build_id, env_hash));

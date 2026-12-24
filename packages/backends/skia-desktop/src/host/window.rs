@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{NvHostEventBatchBuilder, SurfaceId};
-use nativeview_engine::{Frame0Meta, NvAppModule, TickDemand, Viewport};
+use nativeview_engine::{Frame0Cache, NvAppModule, TickDemand, Viewport};
 use nativeview_interop::{AppPresence, SurfacePresentation, WindowDescriptor, WindowFlags};
 use nv_runtime::PairReplicaClient;
 use nativeview_wire::PairConnectConfig;
@@ -75,10 +75,9 @@ impl DesktopWindowHost<HotAppSlot> {
         let scale = if options.scale_factor.is_finite() && options.scale_factor > 0.0 { options.scale_factor } else { 1.0 };
         let initial_viewport = Viewport { width: options.width, height: options.height, scale_factor: scale };
 
-        let meta = Frame0Meta::default_core();
-        let prewarmed = options.frame0_path.as_deref().and_then(|path| {
+        let prewarmed = options.frame0_cache.as_ref().and_then(|cache| {
             prewarm_frame0_into_replica(
-                path, meta, options.surface_id, initial_viewport, options.clear_color,
+                &cache.path, cache.environment.meta(), options.surface_id, initial_viewport, options.clear_color,
                 options.layout_engine, Some(host_services.as_ref()),
             ).ok()
         });
@@ -283,23 +282,26 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 
     pub(crate) fn attach_fast_launch(&mut self, fl: MacosFastLaunch) { self.macos_fast_launch = Some(fl); }
 
-    /// Persists the primary session's Frame-0 snapshot when `options.frame0_path` is configured.
+    /// Persists the primary session's Frame-0 snapshot when `options.frame0_cache` is configured,
+    /// keyed by the appearance the window has now. A window that was resized or moved to a display
+    /// of another scale keeps the last usable snapshot: the next launch opens the original one.
     pub fn save_frame0_if_configured(&mut self) {
-        let Some(frame0_path) = self.options.frame0_path.clone() else { return; };
-        let meta = Frame0Meta::default_core();
-        let dark = self.options.initial_color_scheme.unwrap_or_else(crate::detect_os_color_scheme)
-            == nativeview_abi::ColorScheme::Dark;
+        let Some(Frame0Cache { path: frame0_path, mut environment }) = self.options.frame0_cache.clone() else { return; };
+        let scheme = self.options.initial_color_scheme.unwrap_or_else(crate::detect_os_color_scheme);
+        environment.color_scheme = Some(scheme);
         let saved = if let Some(wid) = self.primary_window_id && let Some(win) = self.windows.get_mut(&wid) {
+            let vp = win.session.viewport();
+            if !environment.opens_as(vp) { return; }
+            let meta = environment.meta();
             let res = win.session.save_frame0(&frame0_path, meta);
             if res.is_ok() && let Some(buf) = win.session.capture_snapshot_buffer() {
-                let vp = win.session.viewport();
                 crate::macos_fast_launch::save_frame0_snapshot(
-                    &frame0_path, &buf, vp.width, vp.height, vp.scale_factor, dark, Some(&win.window),
+                    &frame0_path, meta, &buf, vp, scheme.is_dark(), Some(&win.window),
                 );
             }
             Some(res)
         } else {
-            self.primary_session.as_ref().map(|s| s.save_frame0(&frame0_path, meta))
+            self.primary_session.as_ref().map(|s| s.save_frame0(&frame0_path, environment.meta()))
         };
         if let Some(Err(err)) = saved {
             eprintln!("[nativeview-backend-skia-desktop] Warning: failed to save frame0.nv02 to '{}': {err}", frame0_path.display());

@@ -418,7 +418,7 @@ class NvTopLayerPortalComposeTest {
         assertTrue(ctrl.restoreState(byteArrayOf(1)))
         assertEquals(0, ctrl.focusedNodeId, "restoreState() resets focus/overlay state")
         ctrl.focusChanged(opener, true)
-        assertTrue(ctrl.bootFrame0Bytes(byteArrayOf(1)))
+        assertTrue(ctrl.bootFrame0Bytes(byteArrayOf(1), 1L, 2L))
         assertEquals(0, ctrl.focusedNodeId, "bootFrame0Bytes() resets focus/overlay state")
         ctrl.focusChanged(opener, true)
         ctrl.close()

@@ -519,12 +519,8 @@ void test_macos_accessories_live_mounting_restoration_and_dismiss_revision() {
   EXPECT(accPassive.layer.opacity > 0.99f);
   EXPECT(accPassive.nvPointerEventsNone == YES);
   EXPECT(!NSIntersectsRect(interPanel.frame, passivePanel.frame));
-  // Drain run loop past the 30ms delay + 200ms Slide transition and verify panel finishes visible.
-  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1.5];
-  while (passivePanel.alphaValue <= 0.95 && [deadline timeIntervalSinceNow] > 0.0) {
-    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
-  }
-  EXPECT(passivePanel.alphaValue > 0.95);
+  // The 30 ms delay and the 200 ms Slide transition end with the panel fully visible.
+  EXPECT(macos_test::run_loop_until([&] { return passivePanel.alphaValue > 0.95; }));
 
   // Verify live deferred resolution AND a scene commit re-patching off-screen layout while open
   // keep the externally hosted accessory inside its panel at origin (0, 0).

@@ -10,60 +10,50 @@ use super::{
     DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, NvDisplayCutoutRect,
 };
 
+/// Sensor housing of a family of iPhones, held upright (points).
+struct IphoneCutout {
+    /// Smallest safe-area inset, on the side of the sensors, of the family.
+    min_inset: f32,
+    kind: DisplayCutoutKind,
+    /// Size along the screen edge.
+    breadth: f32,
+    /// Size away from the screen edge.
+    depth: f32,
+    /// Distance from the screen edge.
+    gap: f32,
+    radius: f32,
+}
+
+/// Every iPhone sensor housing, largest inset first. No iOS API reports these shapes.
+const IPHONE_CUTOUTS: [IphoneCutout; 4] = [
+    // 16 Pro and later (62 pt).
+    IphoneCutout { min_inset: 61.0, kind: DisplayCutoutKind::DynamicIsland, breadth: 126.0, depth: 37.0, gap: 14.0, radius: 18.5 },
+    // 14 Pro to 16 (59 pt).
+    IphoneCutout { min_inset: 54.0, kind: DisplayCutoutKind::DynamicIsland, breadth: 126.0, depth: 37.0, gap: 11.0, radius: 18.5 },
+    // 12 to 14 and 16e (47 pt), XR and 11 (48 pt), mini (50 pt).
+    IphoneCutout { min_inset: 45.0, kind: DisplayCutoutKind::Notch, breadth: 162.0, depth: 34.0, gap: 0.0, radius: 18.0 },
+    // X, XS and 11 Pro (44 pt).
+    IphoneCutout { min_inset: IPHONE_MIN_CUTOUT_INSET, kind: DisplayCutoutKind::Notch, breadth: 209.0, depth: 30.0, gap: 0.0, radius: 18.0 },
+];
+
+/// Smallest safe-area inset that means a cutout (status bars without one are 20 to 32 pt).
+const IPHONE_MIN_CUTOUT_INSET: f32 = 40.0;
+/// Longest side an iPhone's cutout sits on: a larger window is not an iPhone's.
+const IPHONE_MAX_SHORT_SIDE: f32 = 460.0;
+/// Corner radius of the MacBook camera housing.
+pub(super) const MACBOOK_NOTCH_RADIUS: f32 = 10.0;
+
 impl DisplayCutout {
     /// Standard iPhone Dynamic Island geometry centered inside `viewport_width` logical points.
     #[must_use]
     pub const fn dynamic_island(viewport_width: f32) -> Self {
-        let vw = finite_non_neg_f32(viewport_width);
-        let pill_w = 126.0f32;
-        let pill_h = 37.0f32;
-        let pill_y = 11.0f32;
-        let pill_x = if vw > pill_w { (vw - pill_w) * 0.5 } else { 0.0 };
-        let rect = NvDisplayCutoutRect::new(
-            pill_x,
-            pill_y,
-            pill_w,
-            pill_h,
-            pill_h * 0.5,
-            DisplayCutoutKind::DynamicIsland,
-            DisplayCutoutEdge::Top,
-        );
-        Self::new(
-            59.0,
-            0.0,
-            0.0,
-            0.0,
-            DisplayCutoutKind::DynamicIsland,
-            DisplayCutoutFlags::NONE,
-            &[rect],
-        )
+        Self::iphone(DisplayCutoutEdge::Top, 59.0, finite_non_neg_f32(viewport_width), 0.0)
     }
 
     /// Standard iPhone camera notch geometry centered inside `viewport_width` logical points.
     #[must_use]
     pub const fn iphone_notch(viewport_width: f32) -> Self {
-        let vw = finite_non_neg_f32(viewport_width);
-        let notch_w = 162.0f32;
-        let notch_h = 34.0f32;
-        let notch_x = if vw > notch_w { (vw - notch_w) * 0.5 } else { 0.0 };
-        let rect = NvDisplayCutoutRect::new(
-            notch_x,
-            0.0,
-            notch_w,
-            notch_h,
-            18.0,
-            DisplayCutoutKind::Notch,
-            DisplayCutoutEdge::Top,
-        );
-        Self::new(
-            47.0,
-            0.0,
-            0.0,
-            0.0,
-            DisplayCutoutKind::Notch,
-            DisplayCutoutFlags::NONE,
-            &[rect],
-        )
+        Self::iphone(DisplayCutoutEdge::Top, 47.0, finite_non_neg_f32(viewport_width), 0.0)
     }
 
     /// Standard MacBook Pro 14"/16" top camera notch geometry centered inside `viewport_width`.
@@ -78,7 +68,7 @@ impl DisplayCutout {
             0.0,
             notch_w,
             notch_h,
-            10.0,
+            MACBOOK_NOTCH_RADIUS,
             DisplayCutoutKind::Notch,
             DisplayCutoutEdge::Top,
         );
@@ -128,116 +118,74 @@ impl DisplayCutout {
         self
     }
 
-    /// Infers iPhone Dynamic Island or Notch geometry from window dimensions and safe-area insets
-    /// (shared across iOS fallback, Web `env(safe-area-inset-*)`, and Flutter iOS).
+    /// The cutout of an iPhone, whose OS reports only safe-area insets: `IPHONE_CUTOUTS` maps the
+    /// inset of the side the sensors are on to their shape, in both orientations.
+    ///
+    /// In landscape iOS reports the same inset left and right. `landscape_edge` says which side the
+    /// device's top points to; without it the larger inset wins, and the left side a tie.
     #[must_use]
-    pub const fn from_ios_safe_area(
+    pub const fn from_iphone_safe_area(
         viewport_width: f32,
         viewport_height: f32,
         top: f32,
         right: f32,
-        bottom: f32,
         left: f32,
+        landscape_edge: DisplayCutoutEdge,
     ) -> Self {
         let vw = finite_non_neg_f32(viewport_width);
         let vh = finite_non_neg_f32(viewport_height);
         let t = finite_non_neg_f32(top);
         let r = finite_non_neg_f32(right);
-        let b = finite_non_neg_f32(bottom);
         let l = finite_non_neg_f32(left);
-
         if vw <= 0.0 || vh <= 0.0 {
             return Self::NONE;
         }
-        // Portrait top cutout (Dynamic Island >= 54pt; Notch 40..54pt).
-        if t >= 54.0 {
-            let pill_w = 126.0f32;
-            let pill_h = 37.0f32;
-            let pill_y = if t >= 61.0 { 14.0 } else { 11.0 };
-            let pill_x = if vw > pill_w { (vw - pill_w) * 0.5 } else { 0.0 };
-            let rect = NvDisplayCutoutRect::new(
-                pill_x,
-                pill_y,
-                pill_w,
-                pill_h,
-                pill_h * 0.5,
-                DisplayCutoutKind::DynamicIsland,
-                DisplayCutoutEdge::Top,
-            );
-            return Self::new(
-                t,
-                0.0,
-                0.0,
-                0.0,
-                DisplayCutoutKind::DynamicIsland,
-                DisplayCutoutFlags::NONE,
-                &[rect],
-            );
+        let (edge, inset, side_length) = if t >= IPHONE_MIN_CUTOUT_INSET {
+            (DisplayCutoutEdge::Top, t, vw)
+        } else {
+            let on_right = match landscape_edge {
+                DisplayCutoutEdge::Right => true,
+                DisplayCutoutEdge::Left => false,
+                _ => r > l,
+            };
+            if on_right {
+                (DisplayCutoutEdge::Right, r, vh)
+            } else {
+                (DisplayCutoutEdge::Left, l, vh)
+            }
+        };
+        if side_length > IPHONE_MAX_SHORT_SIDE {
+            return Self::NONE;
         }
-        if t >= 40.0 && vw <= 460.0 {
-            let notch_w = if t <= 44.5 && vw <= 415.0 { 209.0 } else { 162.0 };
-            let notch_h = if t <= 44.5 { 30.0 } else { 34.0 };
-            let notch_x = if vw > notch_w { (vw - notch_w) * 0.5 } else { 0.0 };
-            let rect = NvDisplayCutoutRect::new(
-                notch_x,
-                0.0,
-                notch_w,
-                notch_h,
-                18.0,
-                DisplayCutoutKind::Notch,
-                DisplayCutoutEdge::Top,
-            );
-            return Self::new(
-                t,
-                0.0,
-                0.0,
-                0.0,
-                DisplayCutoutKind::Notch,
-                DisplayCutoutFlags::NONE,
-                &[rect],
-            );
-        }
-        // Landscape Dynamic Island or Notch on left or right edge.
-        if (l >= 40.0 || r >= 40.0) && vh <= 460.0 {
-            let on_left = l >= r;
-            let inset = if on_left { l } else { r };
-            let is_island = inset >= 54.0;
-            let kind = if is_island {
-                DisplayCutoutKind::DynamicIsland
-            } else {
-                DisplayCutoutKind::Notch
-            };
-            let edge = if on_left {
-                DisplayCutoutEdge::Left
-            } else {
-                DisplayCutoutEdge::Right
-            };
-            let thickness = if is_island { 37.0 } else { 34.0 };
-            let span = if is_island { 126.0 } else { 162.0 };
-            let offset_from_edge = if is_island {
-                if inset >= 61.0 { 14.0 } else { 11.0 }
-            } else {
-                0.0
-            };
-            let x = if on_left {
-                offset_from_edge
-            } else if vw > thickness + offset_from_edge {
-                vw - thickness - offset_from_edge
-            } else {
-                0.0
-            };
-            let y = if vh > span { (vh - span) * 0.5 } else { 0.0 };
-            let radius = if is_island { thickness * 0.5 } else { 18.0 };
-            let rect = NvDisplayCutoutRect::new(x, y, thickness, span, radius, kind, edge);
-            return Self::new(
-                0.0,
-                if on_left { 0.0 } else { r },
-                if b > 0.0 && l == 0.0 && r == 0.0 { b } else { 0.0 },
-                if on_left { l } else { 0.0 },
-                kind,
-                DisplayCutoutFlags::NONE,
-                &[rect],
-            );
+        Self::iphone(edge, inset, vw, vh)
+    }
+
+    /// The sensor housing of the iPhone with this `inset` on the `edge` of a `vw` x `vh` window,
+    /// drawn in the middle of that edge however long it is.
+    const fn iphone(edge: DisplayCutoutEdge, inset: f32, vw: f32, vh: f32) -> Self {
+        let side_length = if matches!(edge, DisplayCutoutEdge::Top) { vw } else { vh };
+        let mut i = 0;
+        while i < IPHONE_CUTOUTS.len() {
+            let c = &IPHONE_CUTOUTS[i];
+            if inset >= c.min_inset {
+                let along = if side_length > c.breadth { (side_length - c.breadth) * 0.5 } else { 0.0 };
+                let (x, y, w, h) = match edge {
+                    DisplayCutoutEdge::Top => (along, c.gap, c.breadth, c.depth),
+                    DisplayCutoutEdge::Right => (vw - c.depth - c.gap, along, c.depth, c.breadth),
+                    _ => (c.gap, along, c.depth, c.breadth),
+                };
+                let rect = NvDisplayCutoutRect::new(x, y, w, h, c.radius, c.kind, edge);
+                return Self::new(
+                    if matches!(edge, DisplayCutoutEdge::Top) { inset } else { 0.0 },
+                    if matches!(edge, DisplayCutoutEdge::Right) { inset } else { 0.0 },
+                    0.0,
+                    if matches!(edge, DisplayCutoutEdge::Left) { inset } else { 0.0 },
+                    c.kind,
+                    DisplayCutoutFlags::NONE,
+                    &[rect],
+                );
+            }
+            i += 1;
         }
         Self::NONE
     }

@@ -7,26 +7,18 @@
 // has a window presenting once the root joins one (but not again after the OS dismissed it).
 
 #import <nv/apple/top_layer.h>
+#import <nv/macos_shell/testing/harness.hpp>
 
+#include <nv/host/clock.hpp>
 #include <nv/host/owned_events.hpp>
 
 #include <cstdio>
 #include <cstdlib>
-#include <functional>
 #include <vector>
 
 namespace {
 
-int g_failures = 0;
-
-void check_impl(bool ok, const char *expr, int line) {
-  if (!ok) {
-    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
-    ++g_failures;
-  }
-}
-
-#define CHECK(expr) check_impl(static_cast<bool>(expr), #expr, __LINE__)
+using macos_test::run_loop_until;
 
 void test_placement_edges() {
   // Flipped anchor (standard NV AppKit content views): Top* -> MinY, Bottom* -> MaxY.
@@ -122,13 +114,6 @@ void test_top_layer_native_popover_portal() {
   }
 }
 
-bool spin_until(const std::function<bool()> &done) {
-  for (int i = 0; i < 200 && !done(); ++i) {
-    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-  }
-  return done();
-}
-
 // A popover that is already open when its root first joins a window presents then (no new
 // overlay sync), and one the OS dismissed is not re-presented by a later window attach.
 void test_popover_open_before_window_presents_on_attach() {
@@ -169,16 +154,25 @@ void test_popover_open_before_window_presents_on_attach() {
       return popoverView.window != nil && popoverView.window != window &&
              host.find_popover_for_window(popoverView.window).has_value();
     };
-    CHECK(spin_until(shown));
+    CHECK(run_loop_until(shown));
 
     // The OS dismisses it (Escape in a transient popover): reported once, and a later window
     // attach does not bring it back before Rust closes it.
     CHECK([popoverView tryToPerform:@selector(cancelOperation:) with:nil]);
-    CHECK(spin_until([&] { return !osDismisses.empty(); }));
+    CHECK(run_loop_until([&] { return !osDismisses.empty(); }));
     CHECK(osDismisses.size() == 1u && osDismisses.front() == 10u);
+    // The report comes after the fade, half a second later. By then the click that dismissed the
+    // popover is long over: the next one on the trigger opens it again.
+    CHECK(!host.should_suppress_anchor_click(2u, nv::host::steady_now_us()));
     window.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
     window.contentView = root;
-    spin_until([] { return false; });
+    // A pending popover presents on the main queue in the turn after the attach. A block due later
+    // than that says that the turn has passed.
+    __block bool presentTurnPassed = false;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      presentTurnPassed = true;
+    });
+    CHECK(run_loop_until(^{ return presentTurnPassed; }));
     CHECK(popoverView.window == nil || !popoverView.window.visible);
     CHECK(osDismisses.size() == 1u);
 

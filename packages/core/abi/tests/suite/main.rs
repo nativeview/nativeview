@@ -15,5 +15,6 @@ mod host_batch;
 #[cfg(feature = "wire")]
 mod hybrid_alloc_guard;
 mod schema_derive;
+mod schema_layouts;
 mod sink_alloc_guard;
 mod surface_teardown_registry;

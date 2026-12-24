@@ -58,7 +58,6 @@ void headless_runtime_wake_cb(void *ctx) {
 
 @interface NvMacAppDelegate : NSObject <NSApplicationDelegate>
 @property (nonatomic, copy, nullable) NSString *dylibPath;
-@property (nonatomic, copy, nullable) NSString *frame0Path;
 @property (nonatomic, copy, nullable) NSString *pairConnect;
 @property (nonatomic, copy, nullable) NSString *pairToken;
 @property (nonatomic, copy, nullable) NSString *launchUrl;
@@ -74,7 +73,7 @@ void headless_runtime_wake_cb(void *ctx) {
 @property (nonatomic, strong, nullable) dispatch_source_t sigtermSource;
 @property (nonatomic, strong, nullable) dispatch_source_t headlessWakeSource;
 - (void)setPendingModule:(std::future<std::optional<nv::host::AppModule>>)pendingModule;
-- (void)setFastLaunchHandle:(NvMacosFastLaunchHandle)handle;
+- (void)setFastLaunchHandle:(NvMacosFastLaunchHandle)handle frame0:(nv::apple::Frame0Cache)frame0;
 @end
 
 @implementation NvMacAppDelegate {
@@ -91,10 +90,14 @@ void headless_runtime_wake_cb(void *ctx) {
 #endif
   BOOL _primaryBooted;
   BOOL _frame0Saved;
+  nv::apple::Frame0Cache _frame0;
 }
 
 - (void)setPendingModule:(std::future<std::optional<nv::host::AppModule>>)pendingModule { _pendingModule = std::move(pendingModule); }
-- (void)setFastLaunchHandle:(NvMacosFastLaunchHandle)handle { _fastLaunch = handle; }
+- (void)setFastLaunchHandle:(NvMacosFastLaunchHandle)handle frame0:(nv::apple::Frame0Cache)frame0 {
+  _fastLaunch = handle;
+  _frame0 = std::move(frame0);
+}
 
 - (void)_deliverUrl:(nullable NSString *)url {
   if (url.length == 0) return;
@@ -206,22 +209,21 @@ void headless_runtime_wake_cb(void *ctx) {
 #endif
 }
 
+- (nv::apple::Frame0Look)_lookOfView:(NvAppKitSurfaceView *)view window:(NSWindow *)window {
+  return nv::macos::first_window_look(view.bounds.size, window.backingScaleFactor,
+                                      nv::macos::appearance_is_dark(window.effectiveAppearance) == YES);
+}
+
 - (void)_saveFrame0ForPrimaryIfNeeded {
-  if (_frame0Saved || self.frame0Path.length == 0 || self.pairConnect.length > 0) return;
+  if (_frame0Saved) return;
   NvAppKitSurfaceView *rootView = [self.windowManager componentViewForSurfaceId:self.primarySurfaceId];
-  NvAppleComponentHost *host = rootView != nil ? [NvAppleComponentHost hostForRootView:rootView] : nil;
-  if (host == nil || !host.isAppAttached || host.isPaired || host.nodeCount == 0u) return;
-  if (!nv::macos::ensure_parent_directory(self.frame0Path)) return;
-  NSBundle *bundle = [NSBundle mainBundle];
-  const uint64_t buildId =
-      nv::macos::compute_frame0_build_id(self.dylibPath, bundle.infoDictionary, bundle.executablePath);
   NSWindow *win = [self.windowManager windowForSurfaceId:self.primarySurfaceId];
-  const BOOL dark = nv::macos::appearance_is_dark(win.effectiveAppearance);
-  const CGFloat scale = [rootView nvCurrentDisplayScale];
-  const uint64_t envHash = nv::macos::compute_frame0_env_hash(dark, scale, self.launchProps);
-  (void)[host saveFrame0ToPath:self.frame0Path appBuildId:buildId envHash:envHash error:nil];
-  (void)nv::apple::save_view_frame0_snapshot(
-      self.frame0Path, rootView, win, static_cast<float>(scale), buildId, envHash, dark == YES);
+  const auto look = [self _lookOfView:rootView window:win];
+  if (!_frame0.opened_as(look)) return;
+  const auto key = _frame0.save([NvAppleComponentHost hostForRootView:rootView], look);
+  if (!key) return;
+  (void)nv::apple::save_view_frame0_snapshot(_frame0.path(), rootView, win, static_cast<float>(look.scale),
+                                             key->app_build_id, key->env_hash, look.dark);
   _frame0Saved = YES;
 }
 
@@ -487,14 +489,9 @@ void headless_runtime_wake_cb(void *ctx) {
     presentWindow();
     nv::macos::notify_splash_first_frame();
   } else {
-    if (self.frame0Path.length > 0) {
-      NSBundle *bundle = [NSBundle mainBundle];
-      const uint64_t buildId =
-          nv::macos::compute_frame0_build_id(self.dylibPath, bundle.infoDictionary, bundle.executablePath);
-      const BOOL dark = nv::macos::appearance_is_dark(window.effectiveAppearance);
-      const uint64_t envHash =
-          nv::macos::compute_frame0_env_hash(dark, [rootView nvCurrentDisplayScale], self.launchProps);
-      if ([rootView bootFrame0FromPath:self.frame0Path appBuildId:buildId envHash:envHash error:nil] &&
+    if (_frame0.enabled()) {
+      [rootView propagateBoundsToNvHost];
+      if (_frame0.boot([NvAppleComponentHost hostForRootView:rootView], [self _lookOfView:rootView window:window]) &&
           !planned.skylight_active) {
         presentWindow();
       }
@@ -606,18 +603,18 @@ int main(int argc, const char *argv[]) {
         .theme = static_cast<uint8_t>(opts.theme == "dark" ? NV_MACOS_FAST_LAUNCH_THEME_DARK
                                       : opts.theme == "light" ? NV_MACOS_FAST_LAUNCH_THEME_LIGHT
                                                               : NV_MACOS_FAST_LAUNCH_THEME_SYSTEM),
-        .frame0_path = opts.frame0_path.empty()
-                           ? nullptr
-                           : reinterpret_cast<const uint8_t*>(opts.frame0_path.c_str()),
         .process_start_ns = processStartNs,
     };
-    if (!opts.frame0_path.empty()) {
-      NSBundle *bundle = [NSBundle mainBundle];
-      fastCfg.app_build_id = nv::macos::compute_frame0_build_id(
-          toNSString(opts.dylib_path), bundle.infoDictionary, bundle.executablePath);
-      fastCfg.env_hash = nv::macos::compute_frame0_env_hash(
-          nv_macos_fast_launch_resolve_dark(fastCfg.theme) ? YES : NO,
-          static_cast<CGFloat>(nv_macos_fast_launch_primary_scale()), launchProps);
+    nv::apple::Frame0Cache frame0(opts.pair_uri.empty() ? toNSString(opts.frame0_path) : nil,
+                                  toNSString(opts.dylib_path), launchProps);
+    if (const auto key = frame0.enabled()
+                             ? frame0.key(nv::macos::first_window_look(
+                                   CGSizeMake(opts.width, opts.height), nv_macos_fast_launch_primary_scale(),
+                                   nv_macos_fast_launch_resolve_dark(fastCfg.theme)))
+                             : std::nullopt) {
+      fastCfg.frame0_path = reinterpret_cast<const uint8_t*>(opts.frame0_path.c_str());
+      fastCfg.app_build_id = key->app_build_id;
+      fastCfg.env_hash = key->env_hash;
     }
     NvMacosFastLaunchHandle fastLaunch = nv_macos_fast_launch_begin(&fastCfg);
 
@@ -628,7 +625,6 @@ int main(int argc, const char *argv[]) {
                                            : NSApplicationActivationPolicyAccessory];
     NvMacAppDelegate *delegate = [[NvMacAppDelegate alloc] init];
     delegate.dylibPath = toNSString(opts.dylib_path);
-    delegate.frame0Path = toNSString(opts.frame0_path);
     delegate.pairConnect = toNSString(opts.pair_uri);
     delegate.pairToken = toNSString(opts.pair_token);
     delegate.launchUrl = toNSString(opts.launch_url);
@@ -639,7 +635,7 @@ int main(int argc, const char *argv[]) {
     delegate.initialHeight = static_cast<CGFloat>(opts.height);
     delegate.initialPresence = presence;
     [delegate setPendingModule:std::move(pendingModule)];
-    [delegate setFastLaunchHandle:fastLaunch];
+    [delegate setFastLaunchHandle:fastLaunch frame0:std::move(frame0)];
     app.delegate = delegate;
     [app run];
   }

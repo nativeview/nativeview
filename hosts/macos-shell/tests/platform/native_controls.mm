@@ -2,7 +2,6 @@
 #import <Foundation/Foundation.h>
 
 #import <nv/apple/component_host.h>
-#import <nv/apple/mac_label_field.h>
 #import <nv/apple/node_press.h>
 #import <nv/button/apple/plugin.h>
 #import <nv/checkbox/apple/plugin.h>
@@ -10,6 +9,7 @@
 #import <nv/date_picker/apple/plugin.h>
 #import <nv/image/apple/plugin.h>
 #import <nv/macos_shell/component_view.h>
+#import <nv/macos_shell/testing/views.hpp>
 #import <nv/progress/apple/plugin.h>
 #import <nv/segmented_control/apple/plugin.h>
 #import <nv/select/apple/plugin.h>
@@ -23,7 +23,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
+#include <string_view>
+#include <utility>
 
 #define CHECK(expr)                                                                  \
   do {                                                                               \
@@ -32,6 +33,11 @@
       std::abort();                                                                  \
     }                                                                                \
   } while (false)
+
+using macos_test::find_view;
+using macos_test::label_views;
+using macos_test::tagged_view;
+using macos_test::text_view_string;
 
 namespace {
 
@@ -43,55 +49,52 @@ void pump_runloop(NSTimeInterval secs) {
   }
 }
 
-void collect_views(NSView *root, Class cls, NSMutableArray *out) {
-  if (root == nil) return;
-  if ([root isKindOfClass:cls]) [out addObject:root];
-  for (NSView *sub in root.subviews) {
-    collect_views(sub, cls, out);
-  }
-}
-
-NSArray *views_of_class(NSView *root, Class cls) {
-  NSMutableArray *out = [NSMutableArray array];
-  collect_views(root, cls, out);
-  return out;
-}
-
-NSString *text_of_view(NSView *v) {
-  if ([v isKindOfClass:[NvAppleStaticTextView class]]) return ((NvAppleStaticTextView *)v).stringValue;
-  if ([v isKindOfClass:[NSTextField class]]) return ((NSTextField *)v).stringValue;
-  return nil;
-}
-
-NSArray<NSView *> *all_label_views(NSView *root) {
-  NSMutableArray<NSView *> *out = [NSMutableArray array];
-  [out addObjectsFromArray:views_of_class(root, [NvAppleStaticTextView class])];
-  [out addObjectsFromArray:views_of_class(root, [NSTextField class])];
-  return out;
+/// The control of class `cls` that draws the node with `test_id`. Every control of this card has a
+/// styled twin beside it, and the cards above it have switches and sliders of their own: a host with
+/// a native control draws those with the same AppKit classes.
+template <class Control>
+Control *control(NSView *root, std::string_view test_id, Class cls) {
+  return (Control *)find_view(tagged_view(root, test_id), [cls](NSView *v) { return [v isKindOfClass:cls]; });
 }
 
 NSString *find_status_text(NSView *root) {
-  for (NSView *tf in all_label_views(root)) {
-    NSString *s = text_of_view(tf);
-    if (s != nil && [s containsString:@"presses="] && [s containsString:@"switch="] &&
-        [s containsString:@"checkbox="] && [s containsString:@"slider="]) {
-      return s;
-    }
-  }
-  return nil;
+  NSView *label = find_view(tagged_view(root, "ks-native-controls-status"),
+                            [](NSView *v) { return text_view_string(v).length > 0u; });
+  return text_view_string(label);
 }
 
-NSView *find_native_controls_card(NSView *root) {
-  for (NSView *tf in all_label_views(root)) {
-    if ([text_of_view(tf) isEqualToString:@"Native OS Controls vs. Styled Controls"]) {
-      // Walk up two levels: header row -> Card container
-      NSView *p = tf.superview;
-      if (p != nil && p.superview != nil) return p.superview;
-      return p;
-    }
-  }
-  return nil;
-}
+NSView *find_native_controls_card(NSView *root) { return tagged_view(root, "ks-native-controls-card"); }
+
+/// The card's native controls.
+struct Controls {
+  explicit Controls(NSView *root)
+      : push(control<NSButton>(root, "ks-native-button", [NSButton class])),
+        toggle(control<NSSwitch>(root, "ks-native-switch", [NSSwitch class])),
+        checkbox(control<NSButton>(root, "ks-native-checkbox", [NSButton class])),
+        slider(control<NSSlider>(root, "ks-native-slider", [NSSlider class])),
+        determinate(control<NSProgressIndicator>(root, "ks-native-progress", [NSProgressIndicator class])),
+        indeterminate(
+            control<NSProgressIndicator>(root, "ks-native-progress-indeterminate", [NSProgressIndicator class])),
+        select(control<NSPopUpButton>(root, "ks-native-select", [NSPopUpButton class])),
+        date(control<NSDatePicker>(root, "ks-native-date-picker", [NSDatePicker class])),
+        segmented(control<NSSegmentedControl>(root, "ks-native-segmented", [NSSegmentedControl class])),
+        color(control<NSColorWell>(root, "ks-native-color-picker", [NSColorWell class])),
+        time(control<NSDatePicker>(root, "ks-native-time-picker", [NSDatePicker class])),
+        stepper(control<NSStepper>(root, "ks-native-stepper", [NSStepper class])) {}
+
+  NSButton *push;
+  NSSwitch *toggle;
+  NSButton *checkbox;
+  NSSlider *slider;
+  NSProgressIndicator *determinate;
+  NSProgressIndicator *indeterminate;
+  NSPopUpButton *select;
+  NSDatePicker *date;
+  NSSegmentedControl *segmented;
+  NSColorWell *color;
+  NSDatePicker *time;
+  NSStepper *stepper;
+};
 
 void save_view_png(NSView *view, NSString *path) {
   [view layoutSubtreeIfNeeded];
@@ -205,122 +208,52 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
 
   [root layoutSubtreeIfNeeded];
 
-  // Locate all 11 real AppKit native controls mounted inside Kitchen Sink Forms -> NativeControlsCard.
-  NSButton *pushBtn = nil;
-  NSButton *checkbox = nil;
-  for (NSButton *b in views_of_class(root, [NSButton class])) {
-    if ([b isKindOfClass:[NSPopUpButton class]]) continue;
-    if ([b.title containsString:@"Native Action"]) {
-      pushBtn = b;
-    } else if (b.allowsMixedState) {
-      checkbox = b;
-    }
-  }
-  NSArray<NSSwitch *> *switches = views_of_class(root, [NSSwitch class]);
-  NSArray<NSSlider *> *sliders = views_of_class(root, [NSSlider class]);
-  NSArray<NSProgressIndicator *> *progressBars = views_of_class(root, [NSProgressIndicator class]);
-  NSArray<NSPopUpButton *> *popUps = views_of_class(root, [NSPopUpButton class]);
-  NSArray<NSDatePicker *> *datePickers = views_of_class(root, [NSDatePicker class]);
-  NSArray<NSSegmentedControl *> *segmentedControls = views_of_class(root, [NSSegmentedControl class]);
-  NSArray<NSColorWell *> *colorWells = views_of_class(root, [NSColorWell class]);
-  NSArray<NSStepper *> *steppers = views_of_class(root, [NSStepper class]);
-
-  NSSwitch *sw = switches.firstObject;
-  NSSlider *slider = sliders.firstObject;
-  NSPopUpButton *popUp = popUps.firstObject;
-  NSDatePicker *datePicker = nil;
-  NSDatePicker *timePicker = nil;
-  for (NSDatePicker *dp in datePickers) {
-    if ((dp.datePickerElements & NSDatePickerElementFlagYearMonthDay) != 0) datePicker = dp;
-    else if ((dp.datePickerElements & NSDatePickerElementFlagHourMinute) != 0) timePicker = dp;
-  }
-  NSSegmentedControl *segmented = segmentedControls.firstObject;
-  NSColorWell *colorWell = colorWells.firstObject;
-  NSStepper *stepper = steppers.firstObject;
-  NSProgressIndicator *detProg = nil;
-  NSProgressIndicator *indetProg = nil;
-  for (NSProgressIndicator *p in progressBars) {
-    if (p.indeterminate) indetProg = p;
-    else detProg = p;
-  }
-
-  auto log_view = [](const char *name, NSView *v) {
-    if (v == nil) {
-      std::printf("  %-24s: NIL!\n", name);
-    } else {
-      const NSRect f = v.frame;
-      std::printf("  %-24s: class=%s frame=(%.1f, %.1f, %.1f x %.1f) hidden=%d\n",
-                  name, NSStringFromClass([v class]).UTF8String,
-                  f.origin.x, f.origin.y, f.size.width, f.size.height, v.hidden ? 1 : 0);
-    }
-  };
+  // All 11 native controls are mounted as real AppKit controls with a layout frame.
   std::printf("Mounted AppKit native controls in Kitchen Sink Forms:\n");
-  log_view("NativeButton", pushBtn);
-  log_view("NativeSwitch", sw);
-  log_view("NativeCheckbox", checkbox);
-  log_view("NativeSlider", slider);
-  log_view("NativeProgress(det)", detProg);
-  log_view("NativeProgress(indet)", indetProg);
-  log_view("NativeSelect", popUp);
-  log_view("NativeDatePicker", datePicker);
-  log_view("NativeSegmentedControl", segmented);
-  log_view("NativeColorPicker", colorWell);
-  log_view("NativeTimePicker", timePicker);
-  log_view("NativeStepper", stepper);
-
-  CHECK(pushBtn != nil);
-  CHECK(sw != nil);
-  CHECK(checkbox != nil);
-  CHECK(slider != nil);
-  CHECK(detProg != nil);
-  CHECK(indetProg != nil);
-  CHECK(popUp != nil);
-  CHECK(datePicker != nil);
-  CHECK(segmented != nil);
-  CHECK(colorWell != nil);
-  CHECK(timePicker != nil);
-  CHECK(stepper != nil);
-
-  // Verify every single one received a real non-zero layout frame!
-  auto check_non_zero = [](const char *name, NSView *v) {
-    const NSRect f = v.frame;
-    if (!(f.size.width > 0.0 && f.size.height > 0.0)) {
-      std::fprintf(stderr, "FAIL: %s has zero/degenerate frame: %.1fx%.1f\n",
-                   name, f.size.width, f.size.height);
-      std::abort();
-    }
+  const Controls mounted(root);
+  const std::pair<const char *, NSView *> named[] = {
+      {"NativeButton", mounted.push},
+      {"NativeSwitch", mounted.toggle},
+      {"NativeCheckbox", mounted.checkbox},
+      {"NativeSlider", mounted.slider},
+      {"NativeProgress(det)", mounted.determinate},
+      {"NativeProgress(indet)", mounted.indeterminate},
+      {"NativeSelect", mounted.select},
+      {"NativeDatePicker", mounted.date},
+      {"NativeSegmentedControl", mounted.segmented},
+      {"NativeColorPicker", mounted.color},
+      {"NativeTimePicker", mounted.time},
+      {"NativeStepper", mounted.stepper},
   };
-  check_non_zero("NativeButton", pushBtn);
-  check_non_zero("NativeSwitch", sw);
-  check_non_zero("NativeCheckbox", checkbox);
-  check_non_zero("NativeSlider", slider);
-  check_non_zero("NativeProgress(det)", detProg);
-  check_non_zero("NativeProgress(indet)", indetProg);
-  check_non_zero("NativeSelect", popUp);
-  check_non_zero("NativeDatePicker", datePicker);
-  check_non_zero("NativeSegmentedControl", segmented);
-  check_non_zero("NativeColorPicker", colorWell);
-  check_non_zero("NativeTimePicker", timePicker);
+  for (const auto &[name, v] : named) {
+    const NSRect f = v != nil ? v.frame : NSZeroRect;
+    std::printf("  %-24s: class=%s frame=(%.1f, %.1f, %.1f x %.1f) hidden=%d\n", name,
+                v != nil ? NSStringFromClass([v class]).UTF8String : "none", f.origin.x, f.origin.y,
+                f.size.width, f.size.height, v.hidden ? 1 : 0);
+    CHECK(v != nil && f.size.width > 0.0 && f.size.height > 0.0);
+  }
+  CHECK(mounted.checkbox.allowsMixedState);
+  CHECK(!mounted.determinate.indeterminate && mounted.indeterminate.indeterminate);
+  CHECK((mounted.date.datePickerElements & NSDatePickerElementFlagYearMonthDay) != 0);
+  CHECK((mounted.time.datePickerElements & NSDatePickerElementFlagHourMinute) != 0);
   {
     NSDatePicker *tpRef = [[NSDatePicker alloc] initWithFrame:NSZeroRect];
     tpRef.datePickerStyle = NSDatePickerStyleTextFieldAndStepper;
     tpRef.datePickerElements = NSDatePickerElementFlagHourMinute;
-    CHECK(std::fabs(timePicker.frame.size.height - std::ceil(tpRef.fittingSize.height)) < 0.5f);
+    CHECK(std::fabs(mounted.time.frame.size.height - std::ceil(tpRef.fittingSize.height)) < 0.5f);
   }
-  check_non_zero("NativeStepper", stepper);
 
   // Capture Dark Aqua PNG of the card + full view if NV_KS_QA_DIR is set.
   const char *qa_dir = std::getenv("NV_KS_QA_DIR");
-  NSView *card = find_native_controls_card(root);
   if (qa_dir != nullptr && *qa_dir != '\0') {
     NSString *dir = @(qa_dir);
-    save_view_png(card ?: root, [dir stringByAppendingPathComponent:@"macos-native-controls-dark.png"]);
+    save_view_png(find_native_controls_card(root), [dir stringByAppendingPathComponent:@"macos-native-controls-dark.png"]);
 
     // Switch Kitchen Sink to Light theme via its "Theme: Auto" button + Aqua window appearance.
     auto click_theme_toggle = [&]() {
       NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:root];
-      for (NSView *tf in all_label_views(root)) {
-        if ([text_of_view(tf) hasPrefix:@"Theme:"]) {
+      for (NSView *tf in label_views(root)) {
+        if ([text_view_string(tf) hasPrefix:@"Theme:"]) {
           for (NSView *v = tf.superview; v != nil && v != root; v = v.superview) {
             const uint32_t nid = [host nodeIdForNativeView:v];
             if (nid != 0u) {
@@ -335,7 +268,7 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
     window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     click_theme_toggle();  // Auto -> Light
     [root layoutSubtreeIfNeeded];
-    save_view_png(find_native_controls_card(root) ?: root,
+    save_view_png(find_native_controls_card(root),
                   [dir stringByAppendingPathComponent:@"macos-native-controls-light.png"]);
     window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     click_theme_toggle();  // Light -> Dark
@@ -343,80 +276,58 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   }
 
   // Re-acquire controls after any prop refresh and verify REAL AppKit actions mutate Rust state!
-  pushBtn = nil;
-  checkbox = nil;
-  for (NSButton *b in views_of_class(root, [NSButton class])) {
-    if ([b isKindOfClass:[NSPopUpButton class]]) continue;
-    if ([b.title containsString:@"Native Action"]) pushBtn = b;
-    else if (b.allowsMixedState) checkbox = b;
-  }
-  sw = views_of_class(root, [NSSwitch class]).firstObject;
-  slider = views_of_class(root, [NSSlider class]).firstObject;
-  popUp = views_of_class(root, [NSPopUpButton class]).firstObject;
-  datePicker = nil;
-  timePicker = nil;
-  for (NSDatePicker *dp in views_of_class(root, [NSDatePicker class])) {
-    if ((dp.datePickerElements & NSDatePickerElementFlagYearMonthDay) != 0) datePicker = dp;
-    else if ((dp.datePickerElements & NSDatePickerElementFlagHourMinute) != 0) timePicker = dp;
-  }
-  segmented = views_of_class(root, [NSSegmentedControl class]).firstObject;
-  colorWell = views_of_class(root, [NSColorWell class]).firstObject;
-  stepper = views_of_class(root, [NSStepper class]).firstObject;
-  detProg = nil;
-  for (NSProgressIndicator *p in views_of_class(root, [NSProgressIndicator class])) {
-    if (!p.indeterminate) detProg = p;
-  }
+  const Controls live(root);
 
   // 1. NativeButton action
-  [pushBtn performClick:nil];
+  [live.push performClick:nil];
   pump_runloop(0.05);
   NSString *st = find_status_text(root);
   std::printf("After NativeButton click: %s\n", st.UTF8String);
   CHECK([st containsString:@"presses=1"]);
-  CHECK([pushBtn.title isEqualToString:@"Native Action (1)"]);
+  CHECK([live.push.title isEqualToString:@"Native Action (1)"]);
 
   // 2. NativeSwitch action
-  [sw performClick:nil];
+  [live.toggle performClick:nil];
   pump_runloop(0.05);
   st = find_status_text(root);
   std::printf("After NativeSwitch click: %s\n", st.UTF8String);
   CHECK([st containsString:@"switch=off"]);
-  CHECK(sw.state == NSControlStateValueOff);
+  CHECK(live.toggle.state == NSControlStateValueOff);
 
   // 3. NativeCheckbox action (Indeterminate -> Checked -> Unchecked)
-  CHECK(checkbox.state == NSControlStateValueMixed);
-  [checkbox performClick:nil];
+  CHECK(live.checkbox.state == NSControlStateValueMixed);
+  [live.checkbox performClick:nil];
   pump_runloop(0.05);
   st = find_status_text(root);
   std::printf("After NativeCheckbox click 1: %s\n", st.UTF8String);
   CHECK([st containsString:@"checkbox=checked"]);
-  CHECK(checkbox.state == NSControlStateValueOn);
+  CHECK(live.checkbox.state == NSControlStateValueOn);
 
-  [checkbox performClick:nil];
+  [live.checkbox performClick:nil];
   pump_runloop(0.05);
   st = find_status_text(root);
   std::printf("After NativeCheckbox click 2: %s\n", st.UTF8String);
   CHECK([st containsString:@"checkbox=unchecked"]);
-  CHECK(checkbox.state == NSControlStateValueOff);
+  CHECK(live.checkbox.state == NSControlStateValueOff);
 
   // 4 & 5. NativeSlider action -> updates Slider + NativeProgress(det)
-  slider.doubleValue = 75.0;
-  [slider sendAction:slider.action to:slider.target];
+  live.slider.doubleValue = 75.0;
+  [live.slider sendAction:live.slider.action to:live.slider.target];
   pump_runloop(0.05);
   st = find_status_text(root);
   std::printf("After NativeSlider 75: %s\n", st.UTF8String);
   CHECK([st containsString:@"slider=75 commits=1 progress=75%"]);
-  CHECK(std::fabs(detProg.doubleValue - 0.75) < 0.02);
+  CHECK(std::fabs(live.determinate.doubleValue - 0.75) < 0.02);
 
   // 6. NativeSelect action -> pick index 1 ("Linux (GTK4 / Qt 6)")
-  [popUp selectItemAtIndex:1];
-  [popUp sendAction:popUp.action to:popUp.target];
+  [live.select selectItemAtIndex:1];
+  [live.select sendAction:live.select.action to:live.select.target];
   pump_runloop(0.05);
   st = find_status_text(root);
   std::printf("After NativeSelect linux: %s\n", st.UTF8String);
   CHECK([st containsString:@"select=linux"]);
-  CHECK(popUp.indexOfSelectedItem == 1);
-  CHECK([popUp.title isEqualToString:@"Linux (GTK4 / Qt 6)"]);
+  CHECK(live.select.indexOfSelectedItem == 1);
+  CHECK([live.select.title isEqualToString:@"Linux (GTK4 / Qt 6)"]);
 
   // 7. NativeDatePicker action -> pick 2026-07-04
   NSCalendar *utc = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
@@ -429,36 +340,36 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   dc.month = 7;
   dc.day = 4;
   dc.hour = 12;
-  datePicker.dateValue = [utc dateFromComponents:dc];
-  [datePicker sendAction:datePicker.action to:datePicker.target];
+  live.date.dateValue = [utc dateFromComponents:dc];
+  [live.date sendAction:live.date.action to:live.date.target];
   pump_runloop(0.05);
   st = find_status_text(root);
   std::printf("After NativeDatePicker 2026-07-04: %s\n", st.UTF8String);
   CHECK([st containsString:@"date=2026-07-04"]);
 
   // 8. NativeSegmentedControl action -> verify 4 segments (4th disabled), pick index 2 ("Month")
-  CHECK(segmented.segmentCount == 4);
-  CHECK(segmented.selectedSegment == 0);
-  CHECK(![segmented isEnabledForSegment:3]);
-  segmented.selectedSegment = 2;
-  [segmented sendAction:segmented.action to:segmented.target];
+  CHECK(live.segmented.segmentCount == 4);
+  CHECK(live.segmented.selectedSegment == 0);
+  CHECK(![live.segmented isEnabledForSegment:3]);
+  live.segmented.selectedSegment = 2;
+  [live.segmented sendAction:live.segmented.action to:live.segmented.target];
   pump_runloop(0.05);
   st = find_status_text(root);
   std::printf("After NativeSegmentedControl Month: %s\n", st.UTF8String);
   CHECK([st containsString:@"segment=month"]);
-  CHECK(segmented.selectedSegment == 2);
+  CHECK(live.segmented.selectedSegment == 2);
 
   // 9. NativeColorPicker action -> verify initial Theme::LIGHT accent (#294dc2), then pick Emerald (#10b981)
-  NSColor *initColor = [colorWell.color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+  NSColor *initColor = [live.color.color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
   CHECK(initColor != nil);
   CHECK(std::fabs(initColor.redComponent - (0x29 / 255.0)) < (2.0 / 255.0));
   CHECK(std::fabs(initColor.greenComponent - (0x4D / 255.0)) < (2.0 / 255.0));
   CHECK(std::fabs(initColor.blueComponent - (0xC2 / 255.0)) < (2.0 / 255.0));
-  colorWell.color = [NSColor colorWithSRGBRed:(16.0 / 255.0)
+  live.color.color = [NSColor colorWithSRGBRed:(16.0 / 255.0)
                                         green:(185.0 / 255.0)
                                          blue:(129.0 / 255.0)
                                         alpha:1.0];
-  [colorWell sendAction:colorWell.action to:colorWell.target];
+  [live.color sendAction:live.color.action to:live.color.target];
   pump_runloop(0.05);
   st = find_status_text(root);
   std::printf("After NativeColorPicker #10b981: %s\n", st.UTF8String);
@@ -476,30 +387,30 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   tc.hour = 14;
   tc.minute = 45;
   tc.second = 0;
-  timePicker.dateValue = [utc dateFromComponents:tc];
-  [timePicker sendAction:timePicker.action to:timePicker.target];
+  live.time.dateValue = [utc dateFromComponents:tc];
+  [live.time sendAction:live.time.action to:live.time.target];
   pump_runloop(0.05);
   st = find_status_text(root);
   std::printf("After NativeTimePicker 14:45: %s\n", st.UTF8String);
   CHECK([st containsString:@"time=14:45"]);
 
   // 11. NativeStepper action -> virtual delta +1 (3 -> 4) then -1 (4 -> 3)
-  stepper.doubleValue = 1.0;
-  [stepper sendAction:stepper.action to:stepper.target];
+  live.stepper.doubleValue = 1.0;
+  [live.stepper sendAction:live.stepper.action to:live.stepper.target];
   pump_runloop(0.05);
   st = find_status_text(root);
   std::printf("After NativeStepper +1: %s\n", st.UTF8String);
   CHECK([st containsString:@"stepper=4 stepper_commits=1"]);
 
-  stepper.doubleValue = -1.0;
-  [stepper sendAction:stepper.action to:stepper.target];
+  live.stepper.doubleValue = -1.0;
+  [live.stepper sendAction:live.stepper.action to:live.stepper.target];
   pump_runloop(0.05);
   st = find_status_text(root);
   std::printf("After NativeStepper -1: %s\n", st.UTF8String);
   CHECK([st containsString:@"stepper=3 stepper_commits=2"]);
 
   if (qa_dir != nullptr && *qa_dir != '\0') {
-    save_view_png(find_native_controls_card(root) ?: root,
+    save_view_png(find_native_controls_card(root),
                   [@(qa_dir) stringByAppendingPathComponent:@"macos-native-controls-interacted-dark.png"]);
   }
 
@@ -513,7 +424,7 @@ int main(void) {
     [NSApplication sharedApplication];
     const char *dylib = std::getenv("NV_TEST_KITCHEN_SINK_DYLIB");
     if (dylib == nullptr || *dylib == '\0') {
-      std::printf("nv_macos_native_controls_test: NV_TEST_KITCHEN_SINK_DYLIB unset, skipping live dylib QA\n");
+      std::printf("SKIP: NV_TEST_KITCHEN_SINK_DYLIB unset\n");
       return 0;
     }
     run_live_kitchen_sink_native_controls_qa(dylib);

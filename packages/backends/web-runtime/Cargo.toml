@@ -51,7 +51,7 @@ nativeview-wire-core = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "ErrorEvent", "Event", "History", "HtmlElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "NodeList", "Performance", "ResizeObserver", "Screen", "Storage", "VisibilityState", "VisualViewport", "WebSocket", "Window", "console"] }
+web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "ErrorEvent", "Event", "History", "HtmlElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "NodeList", "Performance", "ResizeObserver", "Screen", "ScreenOrientation", "Storage", "VisibilityState", "VisualViewport", "WebSocket", "Window", "console"] }
 
 [dev-dependencies]
 nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }

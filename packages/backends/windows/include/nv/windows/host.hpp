@@ -90,9 +90,9 @@ class NvWinHost {
   /// Deletes the state file (cold start, `--reset-state`).
   bool clear_state(std::string_view path);
   /// ABI v6 Frame-0 persistence & instant cold-start boot (`frame0.nv02`).
-  bool save_frame0_file(std::string_view path, uint64_t app_build_id = 0u, uint64_t env_hash = 0u);
-  bool boot_frame0_file(std::string_view path, uint64_t app_build_id = 0u, uint64_t env_hash = 0u);
-  bool boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id = 0u, uint64_t env_hash = 0u);
+  bool save_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash);
+  bool boot_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash);
+  bool boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id, uint64_t env_hash);
   bool apply_props(std::span<const NvMapEntry> props);
   bool apply_hot_patch(std::span<const uint8_t> patch);
   void set_event_callback(EventCallback callback);
@@ -111,15 +111,6 @@ class NvWinHost {
   /// tables. Runs at creation and after every plugin registration.
   void push_host_environment() const {
     (void)host::push_host_environment(*session_, config_.host_toolkit, tree_.components().table_keys());
-  }
-  /// Reports window display cutout geometry (`NV_DISPLAY_CUTOUT_KIND_NONE` on desktop unless simulated).
-  void push_display_cutout(
-      float safe_top = 0.0f, float safe_right = 0.0f, float safe_bottom = 0.0f, float safe_left = 0.0f,
-      uint8_t kind = NV_DISPLAY_CUTOUT_KIND_NONE, uint16_t flags = 0u,
-      std::span<const NvDisplayCutoutRect> rects = {}) const {
-    if (session_) {
-      (void)host::push_display_cutout(*session_, safe_top, safe_right, safe_bottom, safe_left, kind, flags, rects);
-    }
   }
   /// Registers a `WinPaintComponent` or `WinNativeViewComponent` plugin.
   bool register_paint_component(std::unique_ptr<WinPaintComponent> component);

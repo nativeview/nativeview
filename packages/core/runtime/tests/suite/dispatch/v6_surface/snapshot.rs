@@ -385,3 +385,97 @@ fn tick_hook_request_frame_without_changes_wakes_without_bumping_frame_id() {
         "hook returning true must still schedule follow-up wake"
     );
 }
+
+/// The key C hosts get is the one `Frame0Environment` builds, and a frame saved under it is refused
+/// once any input differs.
+#[test]
+fn frame0_key_refuses_a_frame_of_another_environment() {
+    use nativeview_abi::runtime::{
+        NvFrame0Environment, NvFrame0Key, NV_COLOR_SCHEME_DARK, NV_COLOR_SCHEME_LIGHT,
+        NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL,
+    };
+    use nativeview_abi::{NvMapEntry, NvValue};
+
+    let api = get_api();
+    let dir = Scratch::new("frame0-key");
+    let binary = dir.0.join("app.bin");
+    std::fs::write(&binary, b"build 1").unwrap();
+    let path = dir.0.join("frame0.nv02");
+    let text = |s: &'static str| NvStrSlice::from_str(s);
+    let prop = |v: &'static str| [NvMapEntry { key: text("title"), value: NvValue::from_str(v) }];
+    let (props, other_props) = (prop("A"), prop("B"));
+    let base = NvFrame0Environment {
+        binary_path: str_slice(&binary),
+        app_version: text("1.0 (1)"),
+        locale: text("en-US"),
+        launch_props: props.as_ptr(),
+        launch_prop_count: 1,
+        viewport_width: 393.0,
+        viewport_height: 852.0,
+        scale_factor: 3.0,
+        text_scale: 1.0,
+        color_scheme: NV_COLOR_SCHEME_LIGHT,
+        layout_direction: NV_LAYOUT_DIR_LTR,
+        reserved: 0,
+    };
+    let key = |env: &NvFrame0Environment| {
+        let mut out = NvFrame0Key::default();
+        // SAFETY: `env` and everything it points to live for the call.
+        (unsafe { (api.frame0_key)(env, &raw mut out) }, out)
+    };
+    let (status, saved_as) = key(&base);
+    assert_eq!(status, OK);
+    // SAFETY: live handles from `rt_create`, destroyed once.
+    unsafe {
+        let h = create_handle(&api, 393.0, 852.0);
+        let (_, _, _, frame) = build_card_tree(210.0, 90.0, "Keyed");
+        assert_eq!((api.submit_nv02)(h, NvBufferSlice::from_slice(&frame)), OK);
+        assert_eq!((api.save_frame0_file)(h, str_slice(&path), saved_as.app_build_id, saved_as.env_hash), OK);
+        (api.destroy)(h);
+    }
+    let envelope = std::fs::read(&path).unwrap();
+    let boots = |k: NvFrame0Key| {
+        // SAFETY: as above.
+        unsafe {
+            let h = create_handle(&api, 393.0, 852.0);
+            let status =
+                (api.boot_frame0_bytes)(h, NvBufferSlice::from_slice(&envelope), k.app_build_id, k.env_hash);
+            (api.destroy)(h);
+            status
+        }
+    };
+    assert_eq!(boots(key(&base).1), OK);
+    for (what, env) in [
+        ("theme", NvFrame0Environment { color_scheme: NV_COLOR_SCHEME_DARK, ..base }),
+        ("scale", NvFrame0Environment { scale_factor: 2.0, ..base }),
+        ("text size", NvFrame0Environment { text_scale: 1.35, ..base }),
+        ("locale", NvFrame0Environment { locale: text("de-DE"), ..base }),
+        ("direction", NvFrame0Environment { layout_direction: NV_LAYOUT_DIR_RTL, ..base }),
+        ("viewport", NvFrame0Environment { viewport_width: 852.0, viewport_height: 393.0, ..base }),
+        ("launch props", NvFrame0Environment { launch_props: other_props.as_ptr(), ..base }),
+        ("no launch props", NvFrame0Environment { launch_props: std::ptr::null(), launch_prop_count: 0, ..base }),
+        ("version", NvFrame0Environment { app_version: text("1.0 (2)"), ..base }),
+    ] {
+        let (status, other) = key(&env);
+        assert_eq!((status, boots(other)), (OK, NOT_FOUND), "{what}");
+    }
+    std::fs::write(&binary, b"build 2, larger").unwrap();
+    assert_eq!(boots(key(&base).1), NOT_FOUND, "a new build");
+
+    let gone = dir.0.join("gone");
+    assert_eq!(key(&NvFrame0Environment { binary_path: str_slice(&gone), ..base }).0, NOT_FOUND);
+    assert_eq!(key(&NvFrame0Environment { color_scheme: 9, ..base }).0, INVALID);
+    assert_eq!(key(&NvFrame0Environment { layout_direction: 2, ..base }).0, INVALID);
+    assert_eq!(key(&NvFrame0Environment { reserved: 1, ..base }).0, INVALID);
+    assert_eq!(key(&NvFrame0Environment { launch_props: std::ptr::null(), ..base }).0, INVALID);
+    // SAFETY: null arguments are rejected.
+    unsafe {
+        assert_eq!((api.frame0_key)(std::ptr::null(), &mut NvFrame0Key::default()), INVALID);
+        assert_eq!((api.frame0_key)(&raw const base, std::ptr::null_mut()), INVALID);
+        let mut out = NvFrame0Key::default();
+        let off_by_one = (&raw const base).cast::<u8>().wrapping_add(1).cast::<NvFrame0Environment>();
+        assert_eq!((api.frame0_key)(off_by_one, &raw mut out), INVALID);
+        let off_by_one = (&raw mut out).cast::<u8>().wrapping_add(1).cast::<NvFrame0Key>();
+        assert_eq!((api.frame0_key)(&raw const base, off_by_one), INVALID);
+    }
+}

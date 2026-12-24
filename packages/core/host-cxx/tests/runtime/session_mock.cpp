@@ -273,6 +273,7 @@ void test_scene_reader_and_session_mock() {
     if (out_req_id != nullptr) *out_req_id = 0u;
     return NV_HOST_OK;
   };
+  mock_api.frame0_key = [](const NvFrame0Environment*, NvFrame0Key*) -> int32_t { return NV_RUNTIME_OK; };
   mock_api.cancel_host_request = [](NvRuntimeHandle, uint64_t, uint64_t) -> uint32_t { return 0u; };
   mock_api.set_host_event_callback = [](NvRuntimeHandle, NvHostEventCallbackFn, void*) -> int32_t {
     return NV_RUNTIME_OK;

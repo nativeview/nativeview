@@ -45,51 +45,66 @@ final class WindowEventsTest {
         c.eq(readLe(capped, capped.length - 8, 8), NvAbi.HOST_ENVIRONMENT_MAX_TABLES, "last kept key is the 128th");
     }
 
+    /** What the OS reports is copied into the generated records; the Rust runtime cleans and interprets it. */
     private static void insetEncoding(Check c) {
-        final byte[] kb = new byte[NvAbi.WINDOW_KEYBOARD_INSETS_BYTES];
-        WindowEvents.encodeKeyboardInsets(320.5f, 250, NvAbi.KEYBOARD_INSET_FLAG_VISIBLE, kb);
-        c.eq(Float.intBitsToFloat((int) readLe(kb, 0, 4)) == 320.5f ? 1 : 0, 1, "keyboard height f32");
+        final List<byte[]> payloads = new ArrayList<>();
+        final List<Integer> events = new ArrayList<>();
+        final WindowEvents.InsetsPublisher out = new WindowEvents.InsetsPublisher((service, event, payload) -> {
+            c.eq(service, NvAbi.SERVICE_WINDOW, "window service");
+            events.add(event);
+            payloads.add(payload.clone());
+        });
+
+        out.keyboard(320.5f, true, 250, false);
+        final byte[] kb = payloads.get(0);
+        c.eq(events.get(0), NvAbi.EVENT_WINDOW_KEYBOARD_INSETS, "keyboard event");
+        c.eq(kb.length, NvAbi.WINDOW_KEYBOARD_INSETS_BYTES, "keyboard payload length");
+        c.that(f32(kb, 0) == 320.5f, "keyboard height f32");
         c.eq(readLe(kb, 4, 2), 250, "keyboard duration u16");
         c.eq(readLe(kb, 6, 2), NvAbi.KEYBOARD_INSET_FLAG_VISIBLE, "keyboard flags u16");
+        out.keyboard(320.5f, true, 250, false);
+        c.eq(payloads.size(), 1, "an identical record is not pushed again");
+        out.keyboard(320.5f, false, 99_999, true);
+        final byte[] hidden = payloads.get(1);
+        c.eq(readLe(hidden, 0, 4), 0, "a hidden keyboard has no height");
+        c.eq(readLe(hidden, 4, 2), 0xFFFF, "duration fits u16");
+        c.eq(readLe(hidden, 6, 2), NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE, "resize flag without VISIBLE");
+        out.keyboard(0f, false, -5, true);
+        c.eq(readLe(payloads.get(2), 4, 2), 0, "negative duration -> 0");
 
-        WindowEvents.encodeKeyboardInsets(0f, 99_999,
-                NvAbi.KEYBOARD_INSET_FLAG_VISIBLE | NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE, kb);
-        c.eq(readLe(kb, 0, 4), 0, "zero height");
-        c.eq(readLe(kb, 4, 2), 0xFFFF, "duration clamps to u16");
-        c.eq(readLe(kb, 6, 2), NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE, "zero height clears VISIBLE only");
+        out.safeArea(24f, 1f, 2f, 8.25f);
+        final byte[] safe = payloads.get(3);
+        c.eq(events.get(3), NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS, "safe-area event");
+        c.eq(safe.length, NvAbi.WINDOW_SAFE_AREA_INSETS_BYTES, "safe-area payload length");
+        c.that(f32(safe, 0) == 24f && f32(safe, 4) == 1f && f32(safe, 8) == 2f && f32(safe, 12) == 8.25f, "edges in order");
 
-        WindowEvents.encodeKeyboardInsets(Float.NaN, -5, NvAbi.KEYBOARD_INSET_FLAG_VISIBLE, kb);
-        c.eq(readLe(kb, 0, 4), 0, "NaN height -> 0");
-        c.eq(readLe(kb, 4, 2), 0, "negative duration -> 0");
-        c.eq(readLe(kb, 6, 2), 0, "NaN height clears VISIBLE");
+        final float[] window = {36f, 1f, 2f, 3f, 392f, 852f, 4f, 5f, 380f, 840f};
+        c.eq(window.length, WindowEvents.WINDOW_FIELDS, "window fields");
+        final float[] rects = new float[5 * 4];
+        for (int i = 0; i < rects.length; i++) rects[i] = i;
+        out.displayCutout(window, NvAbi.DISPLAY_CUTOUT_FLAG_WATERFALL, 5, rects);
+        final byte[] cutout = payloads.get(4);
+        c.eq(events.get(4), NvAbi.EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, "cutout report event");
+        c.eq(cutout.length, NvAbi.DISPLAY_CUTOUT_REPORT_BYTES, "cutout report length");
+        for (int i = 0; i < window.length; i++) c.that(f32(cutout, i * 4) == window[i], "window field " + i);
+        c.eq(readLe(cutout, NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_FLAGS, 2), NvAbi.DISPLAY_CUTOUT_FLAG_WATERFALL, "flags");
+        c.eq(readLe(cutout, NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_RECT_COUNT, 4), NvAbi.DISPLAY_CUTOUT_MAX_RECTS, "at most four rects");
+        final int last = NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_RECTS + 3 * NvAbi.SIZEOF_DISPLAY_CUTOUT_RECT;
+        c.that(f32(cutout, last) == 12f && f32(cutout, last + 12) == 15f, "last rect");
+        c.eq(cutout[last + NvAbi.DISPLAY_CUTOUT_RECT_OFFSET_KIND], NvAbi.DISPLAY_CUTOUT_KIND_NONE, "the runtime classifies");
+        out.displayCutout(window, 0, 0, rects);
+        c.eq(readLe(payloads.get(5), NvAbi.DISPLAY_CUTOUT_REPORT_OFFSET_RECTS, 4), 0, "no rect of the last report stays");
 
-        final byte[] safe = new byte[NvAbi.WINDOW_SAFE_AREA_INSETS_BYTES];
-        WindowEvents.encodeSafeAreaInsets(24f, -1f, Float.POSITIVE_INFINITY, 8.25f, safe);
-        c.that(Float.intBitsToFloat((int) readLe(safe, 0, 4)) == 24f, "safe top");
-        c.eq(readLe(safe, 4, 4), 0, "negative right -> 0");
-        c.eq(readLe(safe, 8, 4), 0, "infinite bottom -> 0");
-        c.that(Float.intBitsToFloat((int) readLe(safe, 12, 4)) == 8.25f, "safe left");
+        out.displayCutout(window, 0, -1, rects);
+        c.eq(payloads.size(), 6, "a negative count is no rect, the same record");
 
-        // Display cutout classification + LE wire encoding.
-        final int[] ke = new int[2];
-        final float[] rad = new float[1];
-        WindowEvents.classifyCutoutRect(184f, 8f, 24f, 24f, 392f, 852f, ke, rad);
-        c.eq(ke[0], NvAbi.DISPLAY_CUTOUT_KIND_PUNCH_HOLE, "24x24 Android punch hole");
-        c.eq(ke[1], NvAbi.DISPLAY_CUTOUT_EDGE_TOP, "punch hole on top edge");
-        WindowEvents.classifyCutoutRect(133.5f, 11f, 126f, 37f, 393f, 852f, ke, rad);
-        c.eq(ke[0], NvAbi.DISPLAY_CUTOUT_KIND_DYNAMIC_ISLAND, "detached pill classified as dynamic island");
-        WindowEvents.classifyCutoutRect(110f, 0f, 170f, 32f, 390f, 844f, ke, rad);
-        c.eq(ke[0], NvAbi.DISPLAY_CUTOUT_KIND_NOTCH, "edge-attached camera notch");
-        final byte[] cutout = new byte[NvAbi.DISPLAY_CUTOUT_MAX_BYTES];
-        final int cutoutLen = WindowEvents.encodeDisplayCutout(
-                36f, 0f, 0f, 0f, NvAbi.DISPLAY_CUTOUT_KIND_NONE, 0, 1,
-                new float[] {184f, 8f, 24f, 24f, 12f},
-                new int[] {NvAbi.DISPLAY_CUTOUT_KIND_PUNCH_HOLE, NvAbi.DISPLAY_CUTOUT_EDGE_TOP},
-                cutout);
-        c.eq(cutoutLen, NvAbi.DISPLAY_CUTOUT_HEADER_BYTES + NvAbi.DISPLAY_CUTOUT_RECT_BYTES, "1-rect cutout bytes");
-        c.eq(cutout[16] & 0xFF, NvAbi.DISPLAY_CUTOUT_KIND_PUNCH_HOLE, "inferred cutout kind from rect");
-        c.eq(cutout[17] & 0xFF, 1, "cutout rect count");
-        c.that(Float.intBitsToFloat((int) readLe(cutout, 0, 4)) == 36f, "cutout safeTop");
+        out.reset();
+        out.displayCutout(window, 0, 0, rects);
+        c.eq(payloads.size(), 7, "reset pushes the same record again");
+    }
+
+    private static float f32(byte[] bytes, int off) {
+        return Float.intBitsToFloat((int) readLe(bytes, off, 4));
     }
 
     private static void registryKeys(Check c) {

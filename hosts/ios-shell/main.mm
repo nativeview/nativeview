@@ -5,6 +5,7 @@
 #import "RCTNvComponentView.h"
 #import "SceneDelegate.h"
 #import <nv/apple/component_host.h>
+#import <nv/apple/frame0_cache.h>
 #import <nv/apple/text_layout.h>
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
 #import <nv/companion/apple/bridge.h>
@@ -106,7 +107,10 @@ bool NvShouldUseCompanionForLaunch(void) {
 #endif
 }
 
-@implementation NvIosRootViewController
+@implementation NvIosRootViewController {
+  /// Set when a bundled app loads; pairing, the companion and the E2E probe have no cache.
+  nv::apple::Frame0Cache _frame0;
+}
 
 - (instancetype)initWithSurfaceId:(uint32_t)surfaceId {
   if ((self = [super initWithNibName:nil bundle:nil])) {
@@ -191,21 +195,31 @@ bool NvShouldUseCompanionForLaunch(void) {
 
 - (void)disconnectPairedIfNeeded { [self.componentView disconnectPaired]; }
 
+- (nv::apple::Frame0Look)_lookWithScale:(CGFloat)scale textSize:(nullable NSString *)textSize dark:(BOOL)dark {
+  UITraitCollection *size =
+      [UITraitCollection traitCollectionWithPreferredContentSizeCategory:textSize ?: UIContentSizeCategoryLarge];
+  return {.size = self.componentView.bounds.size,
+          .scale = scale,
+          .text_scale = [UIFontMetrics.defaultMetrics scaledValueForValue:1000.0 compatibleWithTraitCollection:size] / 1000.0,
+          .dark = dark == YES,
+          .right_to_left = self.componentView.effectiveUserInterfaceLayoutDirection ==
+                           UIUserInterfaceLayoutDirectionRightToLeft};
+}
+
 - (void)_bootFrame0IfAvailableForDylibPath:(nullable NSString *)dylibPath {
+  _frame0 = nv::apple::Frame0Cache(nv::apple::default_frame0_path(NSBundle.mainBundle.bundleIdentifier), dylibPath, nil);
   const CGFloat scale = self.initialDisplayScale > 0.0 ? self.initialDisplayScale
                                                        : [self.componentView nvCurrentDisplayScale];
-  NSString *cat = self.initialContentSizeCategory ?: self.traitCollection.preferredContentSizeCategory;
-  nv::ios::boot_frame0_if_available(self.componentView.nvHost, dylibPath, self.initialDarkMode, scale, cat);
+  NSString *textSize = self.initialContentSizeCategory ?: self.traitCollection.preferredContentSizeCategory;
+  (void)_frame0.boot(self.componentView.nvHost, [self _lookWithScale:scale textSize:textSize dark:self.initialDarkMode]);
 }
 
 - (void)saveFrame0IfNeeded {
-  if (NvIsE2EProbeEnabled() || self.pairEndpoint.length > 0) return;
-  NSString *dylibPath = NvResolveAppDylibPath();
-  if (dylibPath.length == 0 && !NvIsStaticAppLinked()) return;
-  nv::ios::save_frame0_if_applicable(self.componentView.nvHost, dylibPath,
-                                     self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark,
-                                     [self.componentView nvCurrentDisplayScale],
-                                     self.traitCollection.preferredContentSizeCategory);
+  UITraitCollection *traits = self.traitCollection;
+  (void)_frame0.save(self.componentView.nvHost,
+                     [self _lookWithScale:[self.componentView nvCurrentDisplayScale]
+                                 textSize:traits.preferredContentSizeCategory
+                                     dark:traits.userInterfaceStyle == UIUserInterfaceStyleDark]);
 }
 
 - (void)teardownSurface {

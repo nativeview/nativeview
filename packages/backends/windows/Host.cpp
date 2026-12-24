@@ -56,7 +56,6 @@ NvWinHost::NvWinHost(WinHostConfig config, std::unique_ptr<host::HostSession> se
     : config_(config), session_(std::move(session)) {
   tree_.set_native_context(WinNativeSyncContext{nullptr, this, config_.scale_factor, nullptr, nullptr, nullptr});
   push_host_environment();
-  push_display_cutout();
 }
 
 NvWinHost::~NvWinHost() {
@@ -131,13 +130,11 @@ void NvWinHost::set_wake_poster(host::HostSession::WakePoster poster) { session_
 bool NvWinHost::register_paint_component(std::unique_ptr<WinPaintComponent> component) {
   if (!tree_.register_paint_component(std::move(component), &leaf_measurers_, &session_->runtime())) return false;
   push_host_environment();
-  push_display_cutout();
   return true;
 }
 bool NvWinHost::register_native_view_component(std::unique_ptr<WinNativeViewComponent> component) {
   if (!tree_.register_native_view_component(std::move(component), &leaf_measurers_, &session_->runtime())) return false;
   push_host_environment();
-  push_display_cutout();
   return true;
 }
 

@@ -3,12 +3,12 @@
 
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Sub};
 
-use nativeview_abi::num::finite_non_neg_f32;
-use nativeview_abi::{EdgeInsets, NvAbi};
+use nativeview_abi_macros::NvAbi;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use crate::error::InteropError;
+use crate::num::finite_non_neg_f32;
+use crate::EdgeInsets;
 
 /// Bitflag set selecting which physical viewport edges respect or consume [`SafeAreaInsets`].
 ///
@@ -135,11 +135,12 @@ impl Sub for SafeAreaEdges {
     }
 }
 
-/// Safe-area insets (in logical points/dp) propagated from host windows into child surfaces.
+/// Safe-area insets (in logical points/dp) propagated from host windows into child surfaces: the
+/// little-endian `NV_EVENT_WINDOW_SAFE_AREA_INSETS` payload, byte for byte.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Default, NvAbi)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[nativeview_abi(size = 16)]
+#[nativeview_abi(name = "NvSafeAreaInsets", size = 16)]
 pub struct SafeAreaInsets {
     /// Top inset (status bar / notch / dynamic island).
     #[nativeview_abi(offset = 0)]
@@ -158,7 +159,7 @@ pub struct SafeAreaInsets {
 const _: () = {
     assert!(
         core::mem::size_of::<SafeAreaInsets>()
-            == nativeview_abi::NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize
+            == crate::NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize
     );
 };
 
@@ -277,19 +278,17 @@ impl SafeAreaInsets {
         ]
     }
 
+    /// Reads an `NV_EVENT_WINDOW_SAFE_AREA_INSETS` payload, sanitizing every edge.
     #[inline]
-    pub(crate) fn validate(self) -> Result<(), InteropError> {
-        if self.top.is_finite()
-            && self.right.is_finite()
-            && self.bottom.is_finite()
-            && self.left.is_finite()
-        {
-            Ok(())
-        } else {
-            Err(InteropError::InvalidEnvironment(
-                "safe_area insets must be finite".into(),
-            ))
+    #[must_use]
+    pub const fn from_le_bytes(b: [u8; 16]) -> Self {
+        Self {
+            top: f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            right: f32::from_le_bytes([b[4], b[5], b[6], b[7]]),
+            bottom: f32::from_le_bytes([b[8], b[9], b[10], b[11]]),
+            left: f32::from_le_bytes([b[12], b[13], b[14], b[15]]),
         }
+        .sanitized()
     }
 }
 

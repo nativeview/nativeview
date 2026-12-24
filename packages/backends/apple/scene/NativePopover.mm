@@ -235,6 +235,11 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
 }
 
 #if TARGET_OS_OSX
+- (void)popoverWillClose:(NSNotification *)notification {
+  (void)notification;
+  if (!_closingFromRust) _osCloseBeganUs = nv::host::steady_now_us();
+}
+
 - (void)popoverDidClose:(NSNotification *)notification {
   (void)notification;
   [self _osDidClose];
@@ -272,9 +277,17 @@ void NativePopoverManager::open_or_update(const NvOverlayItem &ov,
   }
   if (portal == nil) {
     portal = [[NvAppleNativePopoverPortal alloc] initWithNodeId:ov.node_id];
+    __weak NvAppleNativePopoverPortal *weakPortal = portal;
     portal.onOsLightDismiss = ^(uint32_t nodeId, uint32_t anchorNodeId) {
       if (anchorNodeId != 0u) {
-        record_os_dismiss(anchorNodeId, nv::host::steady_now_us());
+        // The click to ignore is the one that dismissed the popover, not one after the fade.
+        uint64_t began = 0u;
+#if TARGET_OS_OSX
+        began = weakPortal.osCloseBeganUs;
+#else
+        (void)weakPortal;
+#endif
+        record_os_dismiss(anchorNodeId, began != 0u ? began : nv::host::steady_now_us());
       }
       if (callbacks_.on_os_light_dismiss) {
         callbacks_.on_os_light_dismiss(nodeId, anchorNodeId);

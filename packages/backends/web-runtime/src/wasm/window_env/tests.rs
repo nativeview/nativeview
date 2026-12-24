@@ -28,6 +28,16 @@ fn records(batch: &[u8]) -> Vec<(u32, Vec<u8>)> {
 }
 
 #[test]
+fn a_turned_phone_has_its_cutout_where_its_top_points_to() {
+    use nativeview_abi::DisplayCutoutEdge::{Left, None as Unknown, Right};
+    for (angle, edge) in
+        [(Some(90), Left), (Some(270), Right), (Some(0), Unknown), (Some(180), Unknown), (None, Unknown)]
+    {
+        assert_eq!(landscape_cutout_edge(angle), edge, "{angle:?}");
+    }
+}
+
+#[test]
 fn parse_css_px_handles_valid_edge_and_malformed_values() {
     assert_eq!(parse_css_px("59px"), 59.0);
     assert_eq!(parse_css_px("12.5px"), 12.5);
@@ -133,7 +143,7 @@ fn keyboard_samples_reach_the_trait_store_through_window_host_events() {
     let mut last = WindowEnv::INITIAL;
     let boot = WindowEnv {
         safe_area: SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
-        display_cutout: DisplayCutout::from_ios_safe_area(393.0, 852.0, 59.0, 0.0, 34.0, 0.0),
+        display_cutout: DisplayCutout::dynamic_island(393.0),
         keyboard: tracker.read(sample(852.0, 852.0, false)).insets,
         color_scheme: Some(ColorScheme::Light),
         pointer_kind: None,

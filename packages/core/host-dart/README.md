@@ -51,3 +51,5 @@ dart pub get --offline && dart analyze --fatal-infos
 dart run test/host_test.dart
 dart compile js -O2 -o "$TMPDIR/nv_host_web.js" test/web_parity_entry.dart && node "$TMPDIR/nv_host_web.js"
 ```
+
+The suites are plain programs, not `package:test` tests, so they run offline and compile to JavaScript. Run them with `dart run`: each prints its counts and throws when a check failed. `dart test` finds no `test()` in them and reports "No tests ran" even when they passed.

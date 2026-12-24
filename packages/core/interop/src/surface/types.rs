@@ -5,7 +5,7 @@ use nativeview_abi::SurfaceId;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-pub use super::safe_area::SafeAreaInsets;
+pub use nativeview_abi::SafeAreaInsets;
 
 /// UI framework hosting or rendered within an orchestrated surface.
 #[repr(u8)]
@@ -205,7 +205,7 @@ impl SurfaceEnvironment {
                 "text_scale_factor must be finite".into(),
             ));
         }
-        self.safe_area.validate()
+        finite_safe_area(&self.safe_area)
     }
 }
 
@@ -318,7 +318,7 @@ impl EnvironmentOverrides {
             ));
         }
         if let Some(sa) = self.safe_area {
-            sa.validate()?;
+            finite_safe_area(&sa)?;
         }
         Ok(())
     }
@@ -533,4 +533,15 @@ pub enum SurfaceEvent {
         /// Framework kind of the destroyed surface.
         framework: FrameworkKind,
     },
+}
+
+/// Rejects non-finite safe-area edges at ingress.
+pub(super) fn finite_safe_area(insets: &SafeAreaInsets) -> Result<(), crate::error::InteropError> {
+    if [insets.top, insets.right, insets.bottom, insets.left].iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(crate::error::InteropError::InvalidEnvironment(
+            "safe_area insets must be finite".into(),
+        ))
+    }
 }

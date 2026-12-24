@@ -222,7 +222,7 @@ impl SurfaceOrchestrator {
         surface_id: SurfaceId,
         safe_area: SafeAreaInsets,
     ) -> Result<Vec<SurfaceId>, InteropError> {
-        safe_area.validate()?;
+        super::types::finite_safe_area(&safe_area)?;
         self.update_env_field(
             surface_id,
             safe_area,

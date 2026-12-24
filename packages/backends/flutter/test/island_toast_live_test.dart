@@ -1,7 +1,7 @@
 // Live `libnv_runtime` + Kitchen Sink Display Cutout & Island Toasts through Flutter's
 // `NvCanvasView` & `NvCanvasController`:
 // 1. Injects a real `MediaQueryData.displayFeatures` cutout + `viewPadding` and verifies
-//    `NvCanvasView` pushes `NV_EVENT_WINDOW_DISPLAY_CUTOUT` so Kitchen Sink reads `Dynamic Island`.
+//    `NvCanvasView` pushes `NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT` so Kitchen Sink reads `Dynamic Island`.
 // 2. Triggers Island Info, Action (asserting `Action Hits: 1`), Glass, Rapid Retarget, and
 //    simulated Punch-Hole/Notch modes while saving PNG screenshots when `NV_SHOTS_DIR` is set.
 import 'dart:io';
@@ -161,5 +161,57 @@ void main() {
     await _shot(tester, key, 'flutter-island-toast-retarget-midflight');
     await _settleRealTime(tester, c, ms: 450);
     await _shot(tester, key, 'flutter-island-toast-retarget-settled');
+  });
+
+  testWidgets('an embedded canvas sees the cutout from where it is, also after it moved', (tester) async {
+    const window = Size(430, 900);
+    tester.view.physicalSize = window;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final top = ValueNotifier<double>(20);
+    addTearDown(top.dispose);
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: window,
+          viewPadding: EdgeInsets.only(top: 59),
+          displayFeatures: <ui.DisplayFeature>[
+            ui.DisplayFeature(
+              bounds: Rect.fromLTWH(152, 11, 126, 37),
+              type: ui.DisplayFeatureType.cutout,
+              state: ui.DisplayFeatureState.unknown,
+            ),
+          ],
+        ),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            // Moves the canvas without rebuilding or laying it out.
+            child: AnimatedBuilder(
+              animation: top,
+              builder: (_, child) => Transform.translate(offset: Offset(10, top.value), child: child),
+              child: SizedBox(width: 400, height: 700, child: NvCanvasView(controller: c)),
+            ),
+          ),
+        ),
+      ),
+    );
+    await settle(tester, c);
+    expect(c.setProps({'section': 'overlays'}), isTrue);
+    await _settleRealTime(tester, c, ms: 250);
+    String readout() => c.withTree((t) => _textByTestId(t, 'ks-cutout-os-readout'));
+    // The pill's lower 28 points, from the canvas's own corner.
+    expect(readout(), contains('(142, 0) 126×28pt'));
+
+    top.value = 40;
+    await tester.pump();
+    await _settleRealTime(tester, c, ms: 250);
+    expect(readout(), contains('(142, 0) 126×8pt'));
+
+    top.value = 100;
+    await tester.pump();
+    await _settleRealTime(tester, c, ms: 250);
+    expect(readout(), isNot(contains('Dynamic Island')), reason: 'the canvas is clear of the cutout');
   });
 }

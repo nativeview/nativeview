@@ -174,8 +174,9 @@ pub use nativeview_abi::{
     HotPatchDecodeError, HotPatchMsg, HOT_PATCH_VERSION, HOT_PATCH_WIRE_MAGIC,
 };
 pub use persistence::{
-    create_file_atomic_if_absent, write_file_atomic, AppBuildId, Frame0File, Frame0Footer,
-    Frame0Meta, Frame0Miss, PersistenceError, StateByteLen, StateFile, StateRecoveryStats,
+    create_file_atomic_if_absent, write_file_atomic, AppBuildId, Frame0Cache, Frame0Environment, Frame0File,
+    Frame0Footer,
+    Frame0Meta, Frame0Miss, launch_props_hash, PersistenceError, StateByteLen, StateFile, StateRecoveryStats,
     StateSaveOutcome, DEFAULT_FRAME0_FILE_NAME, DEFAULT_STATE_FILE_NAME, FRAME0_FOOTER_SIZE,
     MAX_FRAME0_FILE_BYTES, MAX_STATE_FILE_BYTES, STATE_FILE_HEADER_SIZE, STATE_FILE_MAGIC,
 };

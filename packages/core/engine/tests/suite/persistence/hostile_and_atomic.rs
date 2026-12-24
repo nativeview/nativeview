@@ -152,7 +152,7 @@ fn frame0_backend_commit_error_preserves_cache_while_corrupt_body_deletes_it() {
 
 #[test]
 fn hostile_padded_sparse_node_and_resource_frame0_rejected_without_oom() {
-    let meta = Frame0Meta::default_core();
+    let meta = Frame0Meta::core(nativeview_engine::AppBuildId(0), 0);
     // Pad payload with 16,384 Op::ReleaseResources entries (65 KiB -> session budget ~17 MiB) +
     // 1 Op::CreateNodes at NodeId(600_000) (19.2 MiB > 17 MiB) -> rejected before allocating.
     let pad_count: u32 = 16_384;
@@ -324,7 +324,7 @@ fn frame0_budget_overrun_maps_to_corrupt_and_removes_hostile_disk_file() {
     let mut nv02 = minimal_nv02_header(1, 4, 6 + (ops.len() / 4) as u32);
     nv02.extend_from_slice(&ops);
 
-    let meta = Frame0Meta::default_core();
+    let meta = Frame0Meta::core(nativeview_engine::AppBuildId(0), 0);
     let envelope = sign_frame0_payload(&nv02, n_nodes, meta);
     let path = temp_file("budget_overrun.nv02");
     std::fs::write(&path, &envelope).expect("write budget overrun frame0");
@@ -385,7 +385,7 @@ fn frame0_churned_keyframe_roundtrips_cleanly() {
         tx.commit_into(&mut changes);
     }
 
-    let meta = Frame0Meta::default_core();
+    let meta = Frame0Meta::core(nativeview_engine::AppBuildId(0), 0);
     let path = temp_file("churned_keyframe.nv02");
     let _ = std::fs::remove_file(&path);
     Frame0File::save(&path, &store, meta).expect("save churned frame0");

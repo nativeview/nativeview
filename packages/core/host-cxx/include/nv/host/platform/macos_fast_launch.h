@@ -45,7 +45,7 @@ typedef enum NvMacosFastLaunchTheme {
 } NvMacosFastLaunchTheme;
 
 /* `NvMacosFastLaunchRect` and `NvMacosFastLaunchConfig` are generated from
- * `packages/core/abi/src/runtime/macos_launch.rs` into `nv_runtime_abi.generated.h`. */
+ * `packages/core/abi/src/runtime/launch.rs` into `nv_runtime_abi.generated.h`. */
 
 /* High-resolution monotonic `CLOCK_UPTIME_RAW` timestamp in nanoseconds. */
 uint64_t nv_macos_fast_launch_now_ns(void);

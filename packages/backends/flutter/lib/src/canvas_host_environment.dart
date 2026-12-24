@@ -59,10 +59,11 @@ extension NvCanvasHostEnvironment on NvCanvasController {
   /// Whether scheduled ticks wait for a view's leaf report (see [reportHostLeaves]).
   bool get _awaitingHostLeaves => _hostEnvironment[this]?.awaitingLeaves ?? false;
 
-  /// Pushes deduplicated `SafeAreaInsets` and `DisplayCutout` payloads from Flutter `MediaQueryData`.
+  /// Pushes deduplicated safe-area and display-cutout reports from Flutter `MediaQueryData`; no
+  /// cutout report while the view has no place in the window yet (null).
   void reportWindowMetrics({
     required double safeTop, required double safeRight, required double safeBottom, required double safeLeft,
-    required Uint8List displayCutoutPayload,
+    required Uint8List? displayCutoutReport,
   }) {
     final env = _hostEnvironment[this];
     if (env == null || isDisposed) return;
@@ -73,10 +74,10 @@ extension NvCanvasHostEnvironment on NvCanvasController {
         env.lastSafeArea = sa;
       } on RuntimeException catch (e, st) { _report(e, st); }
     }
-    if (env.lastCutout == null || !listEquals(env.lastCutout, displayCutoutPayload)) {
+    if (displayCutoutReport != null && !listEquals(env.lastCutout, displayCutoutReport)) {
       try {
-        session.pushDisplayCutout(displayCutoutPayload);
-        env.lastCutout = displayCutoutPayload;
+        session.pushDisplayCutoutReport(displayCutoutReport);
+        env.lastCutout = displayCutoutReport;
       } on RuntimeException catch (e, st) { _report(e, st); }
     }
   }

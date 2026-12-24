@@ -15,6 +15,7 @@ import 'overlay_focus_restore_suite.dart';
 import 'overlay_slab_suite.dart';
 import 'runtime_scene_suite.dart';
 import 'scene_builder_suite.dart';
+import 'shown_width_suite.dart';
 import 'table_scene_suite.dart';
 import 'text_suite.dart';
 import 'validation_cache_suite.dart';
@@ -43,5 +44,6 @@ Check runAll() {
   runFlatRecords(c);
   runDirectBatch(c);
   runHostEnvironment(c);
+  runShownWidth(c);
   return c;
 }

@@ -1,6 +1,7 @@
 //! Crash-atomic persistence (`Frame0File` + `StateFile`) with zero `mmap` and zero `unsafe`.
 
 mod frame0_file;
+mod frame0_key;
 mod state_file;
 
 use std::fmt;
@@ -17,6 +18,7 @@ pub use frame0_file::{
     AppBuildId, DEFAULT_FRAME0_FILE_NAME, FRAME0_FOOTER_SIZE, Frame0File, Frame0Footer, Frame0Meta,
     Frame0Miss, MAX_FRAME0_FILE_BYTES,
 };
+pub use frame0_key::{Frame0Cache, Frame0Environment, launch_props_hash};
 pub use state_file::{
     DEFAULT_STATE_FILE_NAME, MAX_STATE_FILE_BYTES, STATE_FILE_HEADER_SIZE, STATE_FILE_MAGIC,
     StateByteLen, StateFile, StateRecoveryStats, StateSaveOutcome,

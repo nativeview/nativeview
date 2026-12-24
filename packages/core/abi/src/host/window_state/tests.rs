@@ -3,7 +3,7 @@
 use super::*;
 use crate::host::{
     encode_host_environment, NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_SKIA,
-    NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS,
+    NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS, NV_KEYBOARD_INSET_FLAG_VISIBLE,
 };
 
 fn env(toolkit: u32, keys: &[u64]) -> Vec<u8> {
@@ -109,11 +109,8 @@ fn empty_frame_keyboard_show_normalizes_to_hide_in_latch() {
         LatchIntercept::Updated
     );
     let latched = latch.state.lock().unwrap().keyboard.expect("latched");
-    assert_eq!(f32::from_le_bytes(latched[0..4].try_into().unwrap()), 0.0);
-    assert_eq!(
-        u16::from_le_bytes(latched[6..8].try_into().unwrap()),
-        NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS as u16
-    );
+    assert_eq!(latched.height, 0.0);
+    assert_eq!(latched.flags.bits(), NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS as u16);
     // Subsequent explicit hide deduplicates identically.
     let mut explicit_hide = empty_show;
     explicit_hide[6..8].copy_from_slice(&(NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS as u16).to_le_bytes());
@@ -285,4 +282,71 @@ fn display_cutout_is_latched_deduped_and_replayed_on_attach() {
     );
     latch.clear();
     assert!(!latch.rearm());
+}
+
+#[test]
+fn insets_are_cleaned_once_for_every_host() {
+    let latch = WindowStateLatch::new();
+    let push = |event, payload: &[u8]| latch.try_intercept(SERVICE_WINDOW, event, payload);
+    let safe = |v: [f32; 4]| v.map(f32::to_le_bytes).concat();
+    let dirty = safe([59.0, -4.0, f32::INFINITY, f32::NAN]);
+    assert_eq!(push(NV_EVENT_WINDOW_SAFE_AREA_INSETS, &dirty), LatchIntercept::Updated);
+    // The clean spelling of the same insets is the same state.
+    let clean = safe([59.0, 0.0, 0.0, 0.0]);
+    assert_eq!(push(NV_EVENT_WINDOW_SAFE_AREA_INSETS, &clean), LatchIntercept::Unchanged);
+
+    let keyboard = |h: f32, ms: u16, flags: u16| {
+        [&h.to_le_bytes()[..], &ms.to_le_bytes(), &flags.to_le_bytes()].concat()
+    };
+    let visible = NV_KEYBOARD_INSET_FLAG_VISIBLE as u16;
+    for h in [f32::NAN, f32::NEG_INFINITY, f32::INFINITY, -1.0, 0.0] {
+        latch.clear();
+        assert_eq!(push(NV_EVENT_WINDOW_KEYBOARD_INSETS, &keyboard(h, 9, visible | 0x8000)), LatchIntercept::Updated);
+        let mut b = NvHostEventBatchBuilder::new();
+        assert_eq!(latch.drain_into(&mut b), 1);
+        assert_eq!(records(&b), vec![(NV_EVENT_WINDOW_KEYBOARD_INSETS, keyboard(0.0, 9, 0))], "height {h}");
+    }
+    // A drag reports every height; a resting keyboard whose duration changes is not a repeat.
+    for h in [336.0, 200.5, 200.25, 336.0] {
+        assert_eq!(push(NV_EVENT_WINDOW_KEYBOARD_INSETS, &keyboard(h, 0, visible)), LatchIntercept::Updated);
+    }
+    assert_eq!(push(NV_EVENT_WINDOW_KEYBOARD_INSETS, &keyboard(336.0, 250, visible)), LatchIntercept::Updated);
+    for (event, len) in [
+        (NV_EVENT_WINDOW_KEYBOARD_INSETS, 7),
+        (NV_EVENT_WINDOW_SAFE_AREA_INSETS, 17),
+        (NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, 143),
+        (NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, 145),
+    ] {
+        assert_eq!(push(event, &vec![0; len]), LatchIntercept::IgnoredInvalid);
+    }
+}
+
+#[test]
+fn a_cutout_report_reaches_the_app_as_a_canonical_cutout() {
+    use crate::{
+        DisplayCutout, DisplayCutoutSource, NvDisplayCutoutReport, NV_DISPLAY_CUTOUT_REPORT_BYTES,
+    };
+    use nativeview_codec::{NvEncode, SliceWriter};
+
+    let latch = WindowStateLatch::new();
+    let report = NvDisplayCutoutReport {
+        safe_top: 59.0,
+        safe_bottom: 34.0,
+        window_width: 393.0,
+        window_height: 852.0,
+        surface_width: 393.0,
+        surface_height: 852.0,
+        source: DisplayCutoutSource::Iphone as u8,
+        ..NvDisplayCutoutReport::default()
+    };
+    let mut payload = [0u8; NV_DISPLAY_CUTOUT_REPORT_BYTES as usize];
+    report.encode(&mut SliceWriter::new(&mut payload)).unwrap();
+    let push = |event, p: &[u8]| latch.try_intercept(SERVICE_WINDOW, event, p);
+    assert_eq!(push(NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, &payload), LatchIntercept::Updated);
+    let (canonical, len) = DisplayCutout::dynamic_island(393.0).to_le_bytes();
+    let mut b = NvHostEventBatchBuilder::new();
+    assert_eq!(latch.drain_into(&mut b), 1);
+    assert_eq!(records(&b), vec![(NV_EVENT_WINDOW_DISPLAY_CUTOUT, canonical[..len].to_vec())]);
+    // A paired server latches the canonical record its client forwards: no second report needed.
+    assert_eq!(push(NV_EVENT_WINDOW_DISPLAY_CUTOUT, &canonical[..len]), LatchIntercept::Unchanged);
 }
