@@ -96,6 +96,9 @@ export function launchHeadlessChrome(chromeBin, extraArgs = []) {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nv-web-e2e-chrome-"));
     const args = [
       "--headless=new",
+      // A machine without a mouse (every CI runner) reports `hover: none`, and `:hover` styles sit
+      // behind `@media (hover:hover)`. The suites are about a desktop: a mouse that hovers.
+      "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
       "--remote-debugging-port=0",
       `--user-data-dir=${userDataDir}`,
       "--no-first-run",
