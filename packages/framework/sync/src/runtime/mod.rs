@@ -10,6 +10,7 @@ pub mod service;
 
 use core::any::TypeId;
 
+use nativeview_crdt::OpIdShift;
 use nativeview_crdt::text::TextHistory;
 
 use crate::clock::{default_sync_clock, SyncClock};
@@ -187,6 +188,8 @@ pub(crate) struct RuntimeState {
     pub(crate) presence_caches: PresenceSnapshotCaches,
     pub(crate) list_caches: Vec<Option<(u32, TypeId, SharedAny)>>,
     pub(crate) text_history: TextHistory<StateKey>,
+    /// For [`RoomHandle::take_renumbered`]; the text history has followed already.
+    pub(crate) renumbered: Option<OpIdShift>,
     pub(crate) dirty_id_scratch: Vec<SyncSlotId>,
     pub(crate) next_cb_token: u64,
     pub(crate) ui_wake: Option<(u64, UiWakeCb)>,
@@ -211,6 +214,7 @@ impl RuntimeState {
             presence_caches: PresenceSnapshotCaches::default(),
             list_caches: Vec::new(),
             text_history: TextHistory::new(),
+            renumbered: None,
             dirty_id_scratch: Vec::with_capacity(32),
             next_cb_token: 1,
             ui_wake: None,

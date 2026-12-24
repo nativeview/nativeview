@@ -1,5 +1,7 @@
 //! Frames from the room on their way into a [`RoomHandle`].
 
+use nativeview_crdt::OpIdShift;
+
 use super::{OutboundWakeKind, RoomHandle, SyncRoomBackend};
 use crate::error::SyncError;
 use crate::wire::{SyncBody, SyncFrame};
@@ -29,6 +31,31 @@ impl RoomHandle {
         })
     }
 
+    /// How the operations made before joining were renumbered, once. `None` in almost all cases.
+    ///
+    /// It happens when a peer comes back under its old id without its local state and edits before
+    /// the room has answered. The undo history of this handle follows by itself. **An app that keeps
+    /// ids of its own from that time has to move them**: a [`TextAnchor`](nativeview_crdt::text::TextAnchor)
+    /// of a comment, a stored selection, an operation id. Ask after the status became
+    /// [`crate::RoomStatus::Connected`], before using them.
+    ///
+    /// ```rust
+    /// use nativeview_sync::{PeerId, RoomHandle, RoomId, SyncTextKey, text::AnchorBias};
+    ///
+    /// let room = RoomHandle::local_client(RoomId::of("doc"), PeerId::new(1));
+    /// let body = SyncTextKey::of("body");
+    /// room.edit_text(body, false, |e| e.insert(0, "typed before joining"))?;
+    /// let mut comment = room.text_anchor(body, 5, AnchorBias::Left)?;
+    /// // … the room answers …
+    /// if let Some(shift) = room.take_renumbered() {
+    ///     shift.id(&mut comment.id);
+    /// }
+    /// # Ok::<(), nativeview_sync::SyncError>(())
+    /// ```
+    pub fn take_renumbered(&self) -> Option<OpIdShift> {
+        self.0.state.with(|st| st.renumbered.take())
+    }
+
     /// Lets the backend handle something from the room, then wakes the UI for what changed and the
     /// transport for what is to be sent.
     fn ingest(
@@ -41,6 +68,7 @@ impl RoomHandle {
             if let SyncRoomBackend::Client(c) = &mut st.backend {
                 if let Some(shift) = c.take_renumbered() {
                     st.text_history.renumber(&shift);
+                    st.renumbered = Some(shift);
                 }
                 for (key, ids) in c.take_refused_text() {
                     st.text_history.forget(&key, ids);

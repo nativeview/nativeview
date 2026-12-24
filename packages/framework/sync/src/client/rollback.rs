@@ -274,7 +274,8 @@ impl SyncClient {
 
     /// How operations made before joining were renumbered, once. Whoever keeps ids of them, for
     /// example an undo history or an anchor, has to follow
-    /// ([`nativeview_crdt::text::TextHistory::renumber`]).
+    /// ([`nativeview_crdt::text::TextHistory::renumber`], [`OpIdShift::id`]). For a client inside a
+    /// room handle, ask [`crate::RoomHandle::take_renumbered`].
     pub fn take_renumbered(&mut self) -> Option<OpIdShift> {
         self.renumbered.take()
     }
