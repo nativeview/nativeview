@@ -163,7 +163,8 @@ fn scene_consumers_read_style_only_through_the_cascade() {
     /// fold, or is a known bypass tracked in `docs/BACKLOG.md`.
     const BASE_STYLE_ROW_READS: &[(&str, usize)] = &[
         // Seeds every bypass-free fold inside `StyleCascade`.
-        ("packages/core/layout/src/scene/style_cascade.rs", 8),
+        ("packages/core/layout/src/scene/style_cascade/mod.rs", 9),
+        ("packages/core/layout/src/scene/style_cascade/borders.rs", 2),
         // Sticky position + insets: base row, then one cascade visit.
         ("packages/core/layout/src/scene/hit/mod.rs", 1),
         // `layout_snapshot_of` / `visual_snapshot_of`: base snapshots callers fold patches onto.
