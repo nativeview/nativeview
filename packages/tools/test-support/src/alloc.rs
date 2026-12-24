@@ -111,6 +111,11 @@ fn granted(ptr: *mut u8, size: usize, freed: usize) -> *mut u8 {
 /// Captures a backtrace of the current request when this thread has a [`trace_allocs`] window open.
 #[inline(always)]
 fn record_backtrace() {
+    // The panic hook prints while it holds the lock a capture takes, so an allocation of the hook
+    // must not capture: the thread would wait for itself.
+    if std::thread::panicking() {
+        return;
+    }
     let _ = TRACING.try_with(|tracing| {
         if tracing.get() {
             return;
