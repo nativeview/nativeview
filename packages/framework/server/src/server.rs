@@ -62,7 +62,7 @@ where
     A: AuthResolver<S, U>,
     C: Clone + MaybeSend + MaybeSync + 'static,
 {
-    /// Creates a [`Server`], validating that every configured [`FormRoute`] targets a form-enabled procedure.
+    /// Creates a [`Server`], validating that every configured [`crate::FormRoute`] targets a form-enabled procedure.
     pub fn new(
         state: S,
         registry: RpcRegistry<S, U, C>,
