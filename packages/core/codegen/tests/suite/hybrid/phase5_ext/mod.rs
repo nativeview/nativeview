@@ -52,6 +52,8 @@ struct DocEntry {
 struct Phase5State {
     next_id: u64,
     docs: HashMap<u64, DocEntry>,
+    /// Calls that wait for their cancellation, by request.
+    pending: HashMap<u64, Box<dyn FnOnce(Result<String, NvModStatus>) + Send>>,
 }
 
 pub struct Phase5Service {
@@ -64,6 +66,7 @@ impl Default for Phase5Service {
             state: Arc::new(Mutex::new(Phase5State {
                 next_id: 1,
                 docs: HashMap::new(),
+                pending: HashMap::new(),
             })),
         }
     }
@@ -147,9 +150,8 @@ impl Phase5ExtHybrid for Phase5Service {
         done: impl FnOnce(Result<String, NvModStatus>) + Send + 'static,
     ) {
         if delay_ms == 9999 {
-            // Stay pending until cancelled (caller invokes cancel).
-            std::mem::forget(done);
-            let _ = request_id;
+            // Stays pending until the caller cancels it.
+            self.state.lock().unwrap().pending.insert(request_id, Box::new(done));
             return;
         }
         let state = Arc::clone(&self.state);
@@ -170,6 +172,11 @@ impl Phase5ExtHybrid for Phase5Service {
 
     fn summarize_async_cancel(&mut self, request_id: u64) {
         LAST_CANCELLED_REQ.store(request_id, Ordering::SeqCst);
+        // A cancelled call completes too: its callback owns the caller's context.
+        let done = self.state.lock().unwrap().pending.remove(&request_id);
+        if let Some(done) = done {
+            done(Err(NvModStatus::Cancelled));
+        }
     }
 
     fn close_doc(&mut self, doc: DocHandle) -> Result<(), NvModStatus> {

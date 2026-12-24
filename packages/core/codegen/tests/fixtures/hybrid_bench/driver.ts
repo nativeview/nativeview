@@ -128,7 +128,9 @@ const results: {
 for (const c of cases) {
   c.verify();
   const timeIters = iterations(c.payload, 256 << 20, 200, 1_000_000);
-  const allocIters = iterations(c.payload, 64 << 20, 50, 100_000);
+  // V8 collects on its own once 32 MiB of `ArrayBuffer`s arrived since the last collection, however
+  // large the semi-space is: a window stays below that.
+  const allocIters = iterations(c.payload, 16 << 20, 16, 100_000);
   for (let i = 0; i < Math.min(timeIters, 20_000); i += 1) blackhole = c.run();
 
   // Median of 5 timed windows: one scheduler hiccup does not move the result.

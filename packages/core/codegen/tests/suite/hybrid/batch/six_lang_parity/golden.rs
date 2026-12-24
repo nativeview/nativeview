@@ -164,11 +164,15 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
         checked_langs.push("Dart");
     }
 
-    assert_eq!(
-        checked_langs.len(),
-        6,
-        "expected all 6 languages verified on this host, only verified: {checked_langs:?}"
-    );
+    // Every other toolchain must be there where the checks run; Swift needs an Apple host, and only
+    // the Flutter job installs Dart.
+    let expected: &[&str] = if cfg!(target_vendor = "apple") {
+        &["Rust", "C++20", "Swift 6", "Kotlin", "TypeScript", "Dart"]
+    } else {
+        &["Rust", "C++20", "Kotlin", "TypeScript"]
+    };
+    let missing: Vec<_> = expected.iter().filter(|lang| !checked_langs.contains(lang)).collect();
+    assert!(missing.is_empty(), "not verified on this host: {missing:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
