@@ -15,6 +15,7 @@ pub mod format;
 pub mod parser;
 pub mod policy;
 pub mod runtime_service;
+#[macro_use]
 pub mod spec;
 pub mod types;
 #[cfg(all(feature = "cdylib", nv_runtime_module))]
