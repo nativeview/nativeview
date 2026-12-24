@@ -407,11 +407,6 @@ public final class NvButtonOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             textW = s.width
             textH = s.height
         }
-        if input.rowBits(NvButtonTables.Button.loading) != 0 {
-            let s = textMeasurer.measure("...", fontSize: fontSize, fontWeight: fontWeight, maxWidth: maxTextW)
-            textW = max(textW, s.width)
-            textH = max(textH, s.height)
-        }
         let outW = input.known_width.isFinite ? NvLeafMeasureInput.clampNonNeg(input.known_width) : max(textW + extraPx, minCw)
         let outH = input.known_height.isFinite ? NvLeafMeasureInput.clampNonNeg(input.known_height) : max(textH + extraPy, minCh)
         return CGSize(width: outW, height: outH)

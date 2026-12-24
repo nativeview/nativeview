@@ -2,6 +2,8 @@
 //! [`Badge`], [`ControlAction`], [`PressAction`], and [`ToggleAction`].
 
 #[cfg(feature = "button")]
+mod busy;
+#[cfg(feature = "button")]
 mod native_button;
 #[cfg(feature = "button")]
 mod pressable;
@@ -11,6 +13,8 @@ mod types;
 use nativeview_abi::{FlexAlign, FlexJustify};
 #[cfg(feature = "button")]
 use nativeview_reactive::{Callback, CopyProp};
+#[cfg(feature = "button")]
+use nativeview_style::tw;
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 #[cfg(feature = "button")]
 use nativeview_tables::tables::{AriaTriState, TextAlign};
@@ -31,9 +35,9 @@ use crate::recipes::{merge_slot_and_class, try_use_recipe_theme, BadgeRecipe, Ba
 #[cfg(feature = "button")]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(feature = "button")]
-use crate::theme::style_cache::{display_contents_spec, display_none_spec};
-#[cfg(feature = "button")]
 use crate::theme::{cached_theme_style, ui_preset_key, use_theme};
+#[cfg(feature = "button")]
+use busy::{busy_content_class, busy_indicator};
 #[cfg(feature = "button")]
 pub use native_button::NativeButton;
 #[cfg(feature = "button")]
@@ -202,17 +206,13 @@ pub fn Button(
         }));
         let label_class = Prop::Derived(Box::new(move || {
             let resolved = resolve_slots();
-            resolved.label.merge(slot_label.clone())
+            busy_content_class(loading, resolved.label.merge(slot_label.clone()))
         }));
         let spinner_class = move || {
             let resolved = resolve_slots();
             resolved.spinner.merge(slot_spinner.clone())
         };
 
-        let loading_view = Show::new(loading, move || {
-            let sc = spinner_class.clone();
-            Text("...").data_slot("button-spinner").class(sc)
-        });
         let label_text = Show::new(
             move || label_copy.get().is_some(),
             move || Text(move || label_copy.get().unwrap_or(std::borrow::Cow::Borrowed(""))),
@@ -245,7 +245,7 @@ pub fn Button(
             .aria_controls(aria_controls)
             .aria_describedby(aria_describedby)
             .nv_style(nv_style)
-            .children((loading_view, label_node));
+            .children((label_node, busy_indicator(loading, spinner_class)));
         if let Some(cb) = on_press {
             pressable = pressable.on_press(cb);
         }
@@ -335,6 +335,7 @@ pub fn IconButton(
 
             with_pressable_states(
                 TypedStyle::new()
+                    .position_relative()
                     .min_width_px(min_dim)
                     .min_height_px(min_dim)
                     .flex_shrink(0.0)
@@ -387,30 +388,20 @@ pub fn IconButton(
     let a11y_label = accessibility_label.into_copy();
     let icon_copy = icon.into_copy();
 
-    let body: AnyView = if let Some(child) = children {
-        let loading_text = Show::new(loading, move || Text("...").class(make_text_class));
-        let child_wrap = Node::new()
-            .class(move || {
-                if loading.get() {
-                    display_none_spec()
-                } else {
-                    display_contents_spec()
-                }
-            })
-            .child(child);
-        AnyView::new((loading_text, child_wrap))
-    } else {
-        AnyView::new(
-            Text(move || {
-                if loading.get() {
-                    std::borrow::Cow::Borrowed("...")
-                } else {
-                    icon_copy.get()
-                }
-            })
-            .class(make_text_class),
-        )
+    let content = match children {
+        Some(child) => AnyView::new(
+            Node::new()
+                .class(move || {
+                    busy_content_class(loading, tw!("flex flex-row items-center justify-center"))
+                })
+                .child(child),
+        ),
+        None => AnyView::new(
+            Text(move || icon_copy.get())
+                .class(move || busy_content_class(loading, make_text_class())),
+        ),
     };
+    let body = AnyView::new((content, busy_indicator(loading, make_text_class)));
 
     let mut pressable = Pressable::builder()
         .id(id)

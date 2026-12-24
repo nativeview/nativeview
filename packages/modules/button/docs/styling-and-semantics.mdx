@@ -103,12 +103,13 @@ A `Button` node with **no visual children** (children with `Display::None` are i
 </Callout>
 
 - **Effective disabled state**: Every host treats a node as non-interactive whenever `Button::disabled || Button::loading || Interaction::disabled` (and equivalently for `Pressable`).
+- **Busy indicator**: While `loading` is `true`, the indicator is painted in place of the label. The label still determines the size and stays the accessible name. Keep the label text the same while loading: a button whose label changes from "Save" to "Saving…" resizes and moves its neighbors.
 - **Keyboard activation**: Standard buttons and pressables activate on <Kbd>Enter</Kbd> and <Kbd>Space</Kbd> (ignoring key repeats, IME composition, and modified shortcuts with Ctrl/Alt/Meta). In `nativeview-ui`, `Pressable` supports `PressActivationKeys::EnterAndSpace` (default), `PressActivationKeys::SpaceOnly` (for checkboxes/radios), and `PressActivationKeys::None` (when a composite widget owns `KeyDown`).
 - **Custom ARIA roles on `Pressable`**: On Web, `PressableWebSystem` renders `<button>` only when the node's `Accessibility::role` is unset or button-compatible (`Button`, `Checkbox`, `Switch`, `Radio`, `Tab`, `MenuItem`). If another incompatible `AriaRole` or a higher-priority tag plugin (such as a link) owns the tag, `PressableWebSystem` defers the element tag and omits `type="..."`.
 
 ## Intrinsic Layout Measurement (`ButtonMeasureHook`)
 
-With the `layout` feature enabled, `ButtonMeasureHook` implements `nativeview_layout::LeafMeasureHook` for standalone `Button` nodes. It measures `label` using the scene's `TextMeasurer`, tops up policy padding without double-padding explicit `Layout` padding, preserves at least the label's width while `loading` is `true` (zero layout shift), wraps under `AvailableSpace::Definite`, and returns `None` when visual children exist.
+With the `layout` feature enabled, `ButtonMeasureHook` implements `nativeview_layout::LeafMeasureHook` for standalone `Button` nodes. It measures `label` using the scene's `TextMeasurer`, tops up policy padding without double-padding explicit `Layout` padding, ignores the busy indicator (`loading` never changes the size), wraps under `AvailableSpace::Definite`, and returns `None` when visual children exist.
 
 <LangOnly lang="rust">
 
@@ -164,7 +165,7 @@ fn main() {
     let outcome = scene.commit_frame(&store, &changes);
     assert!(outcome.layout_ran);
     let r_lg_loading = scene.layout_of(lg).expect("loading rect");
-    assert!(r_lg_loading.width >= r_lg.width - 0.01);
+    assert_eq!(r_lg_loading, r_lg);
 }
 ```
 

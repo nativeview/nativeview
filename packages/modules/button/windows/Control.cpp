@@ -168,8 +168,9 @@ void WinButtonComponent::create_hwnd(uint32_t node_id, Entry& e, bool is_submit)
 void WinButtonComponent::update_hwnd(Entry& e, const WinNodeVisual& v, const PaintFrame& frame, float scale) {
   const std::string display = e.state.display_label();
   if (!e.props_synced || e.label_sent != display) {
-    const std::wstring wlabel = host::utf8_to_wstring_lossy(display);
-    ::SetWindowTextW(e.hwnd, wlabel.c_str());
+    // The window text is the accessible name, so it stays the label while `on_custom_draw` paints the busy ellipsis.
+    ::SetWindowTextW(e.hwnd, host::utf8_to_wstring_lossy(display.empty() ? display : e.state.label).c_str());
+    ::InvalidateRect(e.hwnd, nullptr, TRUE);
     e.label_sent = display;
   }
 

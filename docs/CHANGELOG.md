@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A Busy Button Keeps Its Size
+
+- **`loading` never resizes a button**: `Button` put dots in front of its label and grew, `IconButton` swapped its icon for them. Both now keep their content in place, hide it by opacity, and draw the dots on top. The content stays the accessible name.
+- **`nv.button` is measured by its label alone on every host**: the terminal measured the dots instead of the label, Android added the width of a spinner, and the other hosts grew when the label was narrower than the dots.
+- **The indicator replaces the label, it does not follow it**: iOS truncated the title next to its spinner, GTK, Qt Widgets and Win32 wrote "Save..." into the box of "Save". On Win32 the window text stays the label, so the name survives.
+- **The web leaf shows a spinner** (a still ring under reduced motion). Before, a busy button was only dimmed.
+
+---
+
 ## Several text fields as one text on Skia
 
 - **`TextRegion` on Skia desktop** (`TextRegionEditor` in `packages/modules/text-input/src/editing/region/`): selection by mouse and keys over several fields, arrows that keep their horizontal place, and the same commands to the app as on the web. An editor is written once.

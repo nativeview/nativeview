@@ -10,7 +10,10 @@ import io.github.nativeview.modules.button.generated.NvButtonTables;
 public final class NvButtonIntrinsicSize {
     private final float[] textScratch = new float[2];
 
-    /** Measures the content box of a standalone button using the host text measurer. */
+    /**
+     * Measures the content box of a standalone button using the host text measurer. The busy
+     * indicator takes the label's place, so {@code loading} never changes the size.
+     */
     public boolean measure(NativeRuntime.TextMeasurer textMeasurer, LeafMeasure.Input in, float[] outWh) {
         if (LeafMeasure.hasVisualChildren(in.flags)) return false;
         final int sz = NvButtonStyle.clampSize(LeafMeasure.rowBits(in.rowWords, NvButtonTables.Button.SIZE, 1));
@@ -49,11 +52,6 @@ public final class NvButtonIntrinsicSize {
             textMeasurer.measure(label, fontSize, fontWeight, maxTextW, textScratch);
             textW = LeafMeasure.clampNonNeg(textScratch[0]);
             textH = Math.max(textH, LeafMeasure.clampNonNeg(textScratch[1]));
-        }
-        if (LeafMeasure.rowBits(in.rowWords, NvButtonTables.Button.LOADING, 0) != 0) {
-            final float spinner = Math.max(12f, fontSize);
-            textW = textW > 0f ? textW + spinner + 6f : spinner;
-            textH = Math.max(textH, spinner);
         }
         final float intrinsicW = Math.max(minCw, textW + extraPx);
         final float intrinsicH = Math.max(minCh, textH + extraPy);

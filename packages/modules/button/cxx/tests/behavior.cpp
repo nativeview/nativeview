@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cassert>
@@ -7,6 +8,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Include module headers FIRST and core headers SECOND to prove independent compilation without
@@ -346,7 +348,7 @@ void test_button_resolution_overrides_and_visual_children() {
   ButtonResolvedState s4;
   assert(resolve_button_state(*reader, tables, *btbl, 4u, s4));
   assert(s4.loading && s4.effective_disabled());
-  assert(s4.display_label() == "Submitting...");
+  assert(s4.display_label() == "\xE2\x80\xA6");
   assert(s4.background_color.a() == 0u);
   assert(s4.border_color.packed == tint_green.packed);
   assert(s4.border_width == policy_border_px());
@@ -395,10 +397,35 @@ void test_button_resolution_overrides_and_visual_children() {
 
 }  // namespace
 
+// The busy indicator takes the label's place, so `loading` never changes the measured size.
+void test_loading_keeps_the_measured_size() {
+  const std::string_view labels = "Save changes";
+  for (const uint32_t len : {12u, 1u, 0u}) {
+    std::array<uint32_t, NV_TABLE_BUTTON_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_BUTTON_DEFAULTS), std::end(NV_TABLE_BUTTON_DEFAULTS), row.begin());
+    row[NV_TABLE_BUTTON_LABEL.word] = 0u;
+    row[NV_TABLE_BUTTON_LABEL.word + 1u] = len;
+    NvLeafMeasureInput in{};
+    in.known_width = std::numeric_limits<float>::quiet_NaN();
+    in.known_height = std::numeric_limits<float>::quiet_NaN();
+    in.avail_width_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+    in.avail_height_kind = NV_AVAIL_SPACE_MAX_CONTENT;
+    in.row_words = row.data();
+    in.row_word_count = static_cast<uint32_t>(row.size());
+    in.text_slab = NvStrSlice{reinterpret_cast<const uint8_t*>(labels.data()), labels.size()};
+    float idle_w = 0.0f, idle_h = 0.0f, busy_w = 0.0f, busy_h = 0.0f;
+    assert(measure_button_leaf(in, idle_w, idle_h));
+    set_field_bits(row.data(), NV_TABLE_BUTTON_LOADING, 1u);
+    assert(measure_button_leaf(in, busy_w, busy_h));
+    assert(idle_w > 0.0f && idle_w == busy_w && idle_h == busy_h);
+  }
+}
+
 int main() {
   test_core_first_include_order();
   test_policy_projection_and_clamping();
   test_button_resolution_overrides_and_visual_children();
+  test_loading_keeps_the_measured_size();
   std::puts("nv_button_cxx_test: ok");
   return 0;
 }

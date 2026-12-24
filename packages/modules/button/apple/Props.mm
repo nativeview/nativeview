@@ -393,7 +393,9 @@ void apply_ios_button(NvIosButton *button,
   }
 
   cfg.buttonSize = ios_button_size(props.size);
-  cfg.title = nv::apple::nsstring_from_utf8_or_empty(props.label);
+  // UIKit places the activity indicator next to the title. The frame is measured by the label alone,
+  // so the indicator takes the title's place; the accessibility label keeps the name.
+  cfg.title = props.loading ? nil : nv::apple::nsstring_from_utf8_or_empty(props.label);
   cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
   cfg.showsActivityIndicator = props.loading ? YES : NO;
 

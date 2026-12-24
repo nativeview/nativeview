@@ -100,13 +100,6 @@ namespace nv::button {
   float text_w = 0.0f;
   float text_h = font_size * 1.2f;
   if (!label.empty()) host::leaf_measure_text(input, label, font_size, font_weight, max_text_w, text_w, text_h);
-  if (host::leaf_row_bits(input, NV_TABLE_BUTTON_LOADING) != 0u) {
-    float lw = 0.0f;
-    float lh = 0.0f;
-    host::leaf_measure_text(input, "...", font_size, font_weight, max_text_w, lw, lh);
-    text_w = std::max(text_w, lw);
-    text_h = std::max(text_h, lh);
-  }
   out_w = host::leaf_has_known(input.known_width) ? host::leaf_clamp_non_neg(input.known_width)
                                                   : std::max(text_w + extra_px, min_cw);
   out_h = host::leaf_has_known(input.known_height) ? host::leaf_clamp_non_neg(input.known_height)
@@ -197,12 +190,12 @@ struct ButtonResolvedState {
     return (!overrides.opacity.has_value() && effective_disabled()) ? 0.5f : 1.0f;
   }
 
-  /// Label text displayed by native OS push buttons (`GtkButton`, `QPushButton`, Win32 `BUTTON`).
-  /// Returns empty when visual children exist (native button defers to children).
+  /// Text shown by toolkit push buttons (`GtkButton`, `QPushButton`): the label, or an ellipsis in
+  /// its place while loading. The frame is measured by the label alone, so the ellipsis replaces it
+  /// instead of following it. Empty when visual children exist (the button defers to them).
   [[nodiscard]] std::string display_label() const {
     if (has_visual_children) return {};
-    if (loading) return label.empty() ? std::string("...") : (label + "...");
-    return label;
+    return loading ? std::string("\xE2\x80\xA6") : label;
   }
 
   friend bool operator==(const ButtonResolvedState&, const ButtonResolvedState&) = default;

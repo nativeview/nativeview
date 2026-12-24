@@ -67,8 +67,8 @@ impl LeafMeasureHook for ButtonTuiMeasureHook {
             return None;
         }
         let row = ctx.store.try_row::<Button>(ctx.node)?;
-        let text = if row.loading() { "..." } else { row.label() };
-        let (label_cols, metrics) = measure_single_line_cols(ctx.text_measurer, text);
+        // The label alone decides the width: the busy ellipsis paints in its place.
+        let (label_cols, metrics) = measure_single_line_cols(ctx.text_measurer, row.label());
         let side = side_cols(row.size());
         let total_cols = (label_cols + side * 2).max(4);
         Some(Size {
@@ -234,7 +234,7 @@ impl TuiTableSystem for ButtonTuiSystem {
             attrs = attrs.union(CellAttrs::UNDERLINE);
         }
 
-        let text = if row.loading() { "..." } else { row.label() };
+        let text = if row.loading() { "…" } else { row.label() };
         if !text.is_empty() && fg_eff.a > 0 {
             let inner = if has_explicit_border {
                 content
@@ -273,6 +273,32 @@ mod tests {
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, Length, NodeStore};
     use nativeview_tables::tables::{FlexDirection, Layout, TextContent};
+
+    #[test]
+    fn loading_keeps_the_width_of_the_label() {
+        for (label, size) in [("Save changes", ButtonSize::Md), ("i", ButtonSize::Sm), ("", ButtonSize::Sm)] {
+            let mut store = NodeStore::new();
+            let mut changes = ChangeSet::default();
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT).align_items(nativeview_tables::tables::AlignItems::FlexStart);
+            let button = tx.create();
+            tx.edit::<Button>(button).label(label).size(size);
+            tx.set_children(NodeId::ROOT, &[button]);
+            tx.commit_into(&mut changes);
+            let mut backend = TuiBackend::new(40, 4);
+            register_on(&mut backend);
+            backend.commit(&store, &changes).expect("commit");
+            let idle = backend.layout_of(button);
+            assert!(idle.is_some());
+
+            let mut tx = store.tx();
+            tx.edit::<Button>(button).loading(true);
+            tx.commit_into(&mut changes);
+            backend.commit(&store, &changes).expect("commit");
+            assert_eq!(backend.layout_of(button), idle, "{label:?}");
+            assert!(backend.snapshot_text().contains("…"), "{label:?}: {}", backend.snapshot_text());
+        }
+    }
 
     #[test]
     fn paints_variants_loading_focus_and_defers_on_visual_children() {
@@ -348,7 +374,7 @@ mod tests {
         let snap = backend.snapshot_text();
         assert!(snap.contains("[ Save ]"), "expected bracketed primary button:\n{snap}");
         assert!(snap.contains("│Cancel│"), "expected bordered secondary button:\n{snap}");
-        assert!(snap.contains("..."), "expected loading dots:\n{snap}");
+        assert!(snap.contains("…"), "expected loading ellipsis:\n{snap}");
         assert!(!snap.contains("Hidden"), "loading button hides label:\n{snap}");
         assert!(snap.contains("CustomChild"), "visual child must render:\n{snap}");
         assert!(!snap.contains("Suppressed"), "button with visual child defers:\n{snap}");
