@@ -39,12 +39,17 @@ namespace nv::host::app_state {
 [[nodiscard]] inline std::filesystem::path env_path(const char* name) {
 #if defined(_WIN32)
   const std::wstring wide(name, name + std::char_traits<char>::length(name));  // names are ASCII
+#if defined(__MINGW32__)  // msvcrt has no `_wdupenv_s`
+  const wchar_t* found = _wgetenv(wide.c_str());
+  return found != nullptr ? std::filesystem::path(found) : std::filesystem::path();
+#else
   wchar_t* raw = nullptr;
   size_t len = 0u;
   if (_wdupenv_s(&raw, &len, wide.c_str()) != 0 || raw == nullptr) return {};
   std::filesystem::path out(raw);
   std::free(raw);
   return out;
+#endif
 #else
   const char* raw = std::getenv(name);
   return raw != nullptr ? std::filesystem::path(raw) : std::filesystem::path();

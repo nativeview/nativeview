@@ -8,7 +8,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
 use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_ui::{ChartView, Progress, link_href_modifier, with_pressable_states};
+use nativeview_ui::{ChartView, Progress, accent_indicator, link_href_modifier, with_pressable_states};
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 
 use crate::benchmarks::BenchmarkExplorerPanel;
@@ -113,7 +113,7 @@ fn DevAndBenchProgressionInner() -> impl View {
                                             Progress::new()
                                                 .value(l2_plus_count as f32)
                                                 .total(tracked_dirs.max(1) as f32)
-                                                .tint(move || Some(state.theme().status.accent.solid))
+                                                .tint(move || Some(accent_indicator(&state.theme())))
                                                 .accessibility_label("Working core package readiness"),
                                         ),
                                 )

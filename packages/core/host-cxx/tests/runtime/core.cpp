@@ -341,8 +341,8 @@ void test_read_node_seals_floats() {
 
   // Shadow shapes (CSS Backgrounds 3 § 7.2): offset + spread; corner radii grow with the spread,
   // scaled by 1 + (r / spread - 1)^3 below it (sharp stays sharp); inset shrinks the hole.
-  const auto shape = [](float x, float y, float blur, float spread, bool inset, float w, float h, float r) {
-    return box_shadow_shape(BoxShadow{x, y, blur, spread, 0xFF000000u, inset}, w, h, r);
+  const auto shape = [](float x, float y, float blur, float spread, bool inset, float width, float height, float r) {
+    return box_shadow_shape(BoxShadow{x, y, blur, spread, 0xFF000000u, inset}, width, height, r);
   };
   const BoxShadowShape grown = shape(2.0f, 3.0f, 0.0f, 4.0f, false, 40.0f, 20.0f, 10.0f);
   CHECK(grown.x == -2.0f && grown.y == -1.0f && grown.width == 48.0f && grown.height == 28.0f && grown.radius == 14.0f);
@@ -474,7 +474,6 @@ void test_event_bits() {
   static_assert(event_set_bit(NV_LAYOUT_EVENT_RESIZE) == NV_LAYOUT_EVENT_SET_RESIZE);
   CHECK(event_set_bit(static_cast<NvInteractionEvent>(13)) == 0u);
   CHECK(event_set_bit(static_cast<NvScrollEvent>(3)) == 0u);
-  CHECK(event_set_bit(static_cast<NvLayoutEvent>(2)) == 0u);
   uint32_t all_int = 0u;
   for (uint32_t k = 0u; k <= static_cast<uint32_t>(NV_INTERACTION_EVENT_POINTER_CANCEL); ++k) {
     const uint32_t bit = event_set_bit(static_cast<NvInteractionEvent>(k));

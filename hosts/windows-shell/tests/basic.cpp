@@ -566,7 +566,7 @@ void nv_test_win_window_hooks();
 #endif
 
 int main() {
-#if defined(_WIN32)
+#if defined(_MSC_VER)
   // A failed `NV_CHECK` aborts: without this the debug CRT shows a modal "abort() has been called"
   // dialog and ctest waits on it forever.
   _set_abort_behavior(0u, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);

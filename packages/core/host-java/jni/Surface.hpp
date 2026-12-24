@@ -99,11 +99,11 @@ struct JavaMeasurer {
   jobject view_obj = nullptr;
   jmethodID view_attach = nullptr;
   jmethodID view_detach = nullptr;
-  nv::host::jni::CachedDirectBuffer text_buf;
-  nv::host::jni::CachedDirectBuffer runs_buf;
-  /// The text slab moves between a few allocations from frame to frame.
+  /// Texts, runs, and the text slab move between a few allocations from frame to frame.
+  CachedDirectBuffers<4> text_buf;
+  CachedDirectBuffers<4> runs_buf;
   CachedDirectBuffers<4> families_buf;
-  nv::host::jni::CachedDirectBuffer settings_buf;
+  CachedDirectBuffers<4> settings_buf;
 
   JavaMeasurer() noexcept = default;
   JavaMeasurer(const JavaMeasurer&) = delete;
