@@ -17,5 +17,6 @@ mod release_bundle1;
 mod release_cohort;
 mod release_workflow;
 mod workflows;
-#[cfg(unix)]
+// `nv-repo seed` clones files with the copy-on-write `cp -c` of macOS.
+#[cfg(target_os = "macos")]
 mod worktree_seed;

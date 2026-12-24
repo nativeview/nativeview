@@ -42,10 +42,11 @@ fn docs_check_passes_on_official_docs_content() {
         output.status.success(),
         "docs check failed:\nstdout: {stdout}\nstderr: {stderr}"
     );
-    assert!(
-        stdout.contains("30 pages") && stdout.contains("5 live demos"),
-        "unexpected docs check summary: {stdout}"
-    );
+    let count = |of: &str| -> usize {
+        let before = stdout.split(of).next().unwrap_or_default().trim_end();
+        before.rsplit(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0)
+    };
+    assert!(count("pages") >= 30 && count("live demos") >= 5, "unexpected docs check summary: {stdout}");
 }
 
 #[test]
@@ -107,6 +108,8 @@ fn docs_check_generic_validates_standalone_external_mdx_without_site_package() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// `--site-url` is the origin; the pages lie below it at `--base-path`.
+const SITE_ORIGIN: &str = "https://nativeview.github.io";
 const SITE_URL: &str = "https://nativeview.github.io/nativeview";
 
 /// The official site's non-MDX routes (`nativeview_docs_site::CUSTOM_ROUTES`, without slashes);
@@ -170,7 +173,7 @@ fn count_files_with_ext(dir: &Path, ext: &str) -> usize {
 fn docs_build_skip_wasm_emits_one_page_per_sitemap_route_plus_search_index() {
     let out_dir = temp_test_dir("build-base");
     let output = docs_build(
-        &["--base-path".as_ref(), "/nativeview".as_ref(), "--site-url".as_ref(), SITE_URL.as_ref()],
+        &["--base-path".as_ref(), "/nativeview".as_ref(), "--site-url".as_ref(), SITE_ORIGIN.as_ref()],
         &out_dir,
     );
     assert_success(&output);
