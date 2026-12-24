@@ -81,7 +81,11 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
         }
         return pointerEventsNone ? NvBoxViews.dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
     }
-    @Override public boolean onTouchEvent(MotionEvent ev) { return !downOutsideShape && super.onTouchEvent(ev); }
+    @Override public boolean onTouchEvent(MotionEvent ev) {
+        if (downOutsideShape) return false;
+        NvBoxViews.focusOnTap(this, ev);
+        return super.onTouchEvent(ev);
+    }
     @Override public void draw(Canvas canvas) { maskHelper.draw(this, canvas, 0f, 0f, drawClipped); }
 
     public NvAndroidPaintComponent component() { return component; }
