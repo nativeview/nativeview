@@ -60,6 +60,8 @@ Pass this configuration to `createSession`. The ID you get back goes into `sendW
 
 `HardenedRust` stands for the Rust engine with its address checks, so other engines refuse it. `Platform` means the best engine of the platform, which is the Rust engine unless you passed another one.
 
+`createSession` fails with `InvalidArg` when a value is malformed, such as a certificate that cannot be read, a pin that is not a SHA-256 digest, or a client certificate without its private key. On Apple platforms and Android, a client certificate can come from the system's key store, a PKCS#12 archive, or PEM text with an unencrypted key.
+
 In the browser, cookies and the cache belong to the page, and all sessions share them. Methods that read or clear them fail with `Unsupported`.
 
 `capabilities` tells you at run time what the current engine can do.

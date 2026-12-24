@@ -117,6 +117,21 @@ func signOut(_ http: HttpClient, session: UInt64) throws {
 }
 // #endregion session
 
+// #region background-events
+/// Call this from `application(_:handleEventsForBackgroundURLSession:completionHandler:)`.
+func transfersEnded(_ engine: AppleUrlSessionEngine, identifier: String, done: @escaping @Sendable () -> Void) {
+    engine.handleEventsForBackgroundURLSession(identifier: identifier, completionHandler: done)
+}
+
+/// Returns the transfers that have ended and forgets them.
+func collectResults(_ http: HttpClient, session: UInt64, backgroundSessionId: String) throws -> [TransferInfo] {
+    let ended = try http.listTransfers(session).filter { $0.state == .completed || $0.state == .failed }
+    // Store what you need from `ended` before this call.
+    try http.ackBackgroundSession(backgroundSessionId)
+    return ended
+}
+// #endregion background-events
+
 final class GuideTests: XCTestCase {
     private var server: TestLoopbackServer!
     private var engine: AppleUrlSessionEngine!
@@ -154,6 +169,32 @@ final class GuideTests: XCTestCase {
             if part.eof { break }
         }
         XCTAssertEqual(String(decoding: echoed, as: UTF8.self), "one two three")
+    }
+
+    func testResultsOfBackgroundTransfersAreCollectedOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("guide-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = AppleUrlSessionEngine(stateDirectory: root.appendingPathComponent("state"))
+        defer { engine.shutdown() }
+        let http = HttpClient(transport: engine)
+        let identifier = "com.nativeview.http.guide.\(UUID().uuidString)"
+        var config = accountSession()
+        (config.schemePolicy, config.proxy) = (.httpAndHttps, .direct)
+        (config.cookies.mode, config.backgroundSessionId) = (.disabled, identifier)
+        let session = try http.createSession(config)
+        defer { try? http.closeSession(session) }
+        let states = http.transferState
+        let request = DownloadRequest(
+            url: "\(server.baseURL)/download", destPath: root.appendingPathComponent("file").path,
+            mode: .background(BackgroundTransferOptions())
+        )
+        let id = try http.startDownload(sessionId: session, req: request)
+        for try await event in states where event.event.transferId == id && event.event.state == .completed { break }
+        let done = expectation(description: "the system hears that the app is done")
+        transfersEnded(engine, identifier: identifier) { done.fulfill() }
+        XCTAssertEqual(try collectResults(http, session: session, backgroundSessionId: identifier).map(\.transferId), [id])
+        await fulfillment(of: [done], timeout: 5)
+        XCTAssertEqual(try http.listTransfers(session), [])
     }
 
     func testADownloadPausesAndResumes() async throws {

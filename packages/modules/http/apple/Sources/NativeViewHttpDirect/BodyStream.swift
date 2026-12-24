@@ -5,7 +5,6 @@ import NativeViewHost
 /// bodies, and caller-pushed `Stream` uploads (`writeStreamChunk`).
 internal enum BodyStreamFactory {
     static let ioChunkSize = 32 * 1024
-    static let pushBufferSize = 64 * 1024
 
     struct PreparedBody: @unchecked Sendable {
         let contentLength: UInt64?
@@ -32,7 +31,7 @@ internal enum BodyStreamFactory {
     ) throws -> PreparedBody {
         if let source = bodySource {
             if !inlineBody.isEmpty {
-                throw DirectError.status(ModStatus.invalidArg.rawValue)
+                throw failure(.invalidArg)
             }
             return try prepare(source: source, existingContentType: existingContentType)
         }
@@ -111,7 +110,7 @@ internal enum BodyStreamFactory {
             )
 
         case .stream:
-            let channel = PushUploadChannel(bufferSize: pushBufferSize)
+            let channel = PushUploadChannel()
             return PreparedBody(
                 contentLength: nil,
                 contentType: nil,
@@ -123,81 +122,40 @@ internal enum BodyStreamFactory {
         }
     }
 
-    /// Stages a prepared body to a disk file URL suitable for `URLSessionUploadTask(with:fromFile:)`
-    /// (required for `URLSessionConfiguration.background`). Streams in 32 KiB chunks without
-    /// buffering full files in RAM.
-    static func stageToFileIfNeeded(_ body: PreparedBody) throws -> (url: URL, isTemporary: Bool) {
-        if let direct = body.directFileURL {
-            return (direct, false)
-        }
-        let tempDir = FileManager.default.temporaryDirectory
-        let tempUrl = tempDir.appendingPathComponent("nv-http-upload-\(UUID().uuidString).tmp")
-        if let inline = body.inlineData {
-            do {
-                try inline.write(to: tempUrl, options: .atomic)
-                return (tempUrl, true)
-            } catch {
-                throw DirectError.status(ModStatus.ioError.rawValue)
-            }
-        }
-        if let makeStream = body.makeInputStream {
-            let input = try makeStream()
-            FileManager.default.createFile(atPath: tempUrl.path, contents: nil)
-            let handle: FileHandle
-            do {
-                handle = try FileHandle(forWritingTo: tempUrl)
-            } catch {
-                try? FileManager.default.removeItem(at: tempUrl)
-                throw DirectError.status(ModStatus.ioError.rawValue)
-            }
+    /// Writes a prepared body to `file` in 32 KiB chunks, for uploads that have to come from a file.
+    static func stage(_ body: PreparedBody, to file: URL) throws {
+        do {
+            try (body.inlineData ?? Data()).write(to: file)
+            guard let input = try body.makeInputStream?() else { return }
+            let handle = try FileHandle(forWritingTo: file)
             defer { try? handle.close() }
             input.open()
             defer { input.close() }
-
-            var buf = [UInt8](repeating: 0, count: ioChunkSize)
+            var written: UInt64 = 0
+            var chunk = [UInt8](repeating: 0, count: ioChunkSize)
             while true {
-                let n = buf.withUnsafeMutableBufferPointer { ptr -> Int in
-                    guard let base = ptr.baseAddress else { return -1 }
-                    return input.read(base, maxLength: ptr.count)
-                }
-                if n < 0 {
-                    try? FileManager.default.removeItem(at: tempUrl)
-                    throw DirectError.status(ModStatus.ioError.rawValue)
-                }
-                if n == 0 {
-                    break
-                }
-                do {
-                    try handle.write(contentsOf: buf[0..<n])
-                } catch {
-                    try? FileManager.default.removeItem(at: tempUrl)
-                    throw DirectError.status(ModStatus.ioError.rawValue)
-                }
+                let count = chunk.withUnsafeMutableBufferPointer { input.read($0.baseAddress!, maxLength: $0.count) }
+                if count == 0, written == body.contentLength ?? written { return }
+                guard count > 0 else { throw failure(.ioError) }
+                try handle.write(contentsOf: chunk[..<count])
+                written += UInt64(count)
             }
-            return (tempUrl, true)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw failure(.ioError)
         }
-        // Empty body -> zero-byte staged file
-        FileManager.default.createFile(atPath: tempUrl.path, contents: Data())
-        return (tempUrl, true)
     }
 
     // MARK: - Private Helpers
 
+    /// Also refuses what `URLSession` would raise an exception for.
     private static func fileSize(atPath path: String) throws -> UInt64 {
-        guard !path.isEmpty else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
+        guard !path.isEmpty else { throw failure(.invalidArg) }
+        var info = stat()
+        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, access(path, R_OK) == 0 else {
+            throw failure(.ioError)
         }
-        do {
-            let attrs = try FileManager.default.attributesOfItem(atPath: path)
-            guard let sizeNum = attrs[.size] as? NSNumber else {
-                throw DirectError.status(ModStatus.ioError.rawValue)
-            }
-            return sizeNum.uint64Value
-        } catch let err as DirectError {
-            throw err
-        } catch {
-            throw DirectError.status(ModStatus.ioError.rawValue)
-        }
+        return UInt64(info.st_size)
     }
 
     private static func validatedFileSliceLength(
@@ -206,14 +164,10 @@ internal enum BodyStreamFactory {
         length: UInt64?
     ) throws -> UInt64 {
         let total = try fileSize(atPath: path)
-        guard offset <= total else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
+        guard offset <= total, length ?? 0 <= total - offset else {
+            throw failure(.invalidArg)
         }
-        let available = total - offset
-        if let length {
-            return min(length, available)
-        }
-        return available
+        return length ?? (total - offset)
     }
 
     private static func resolveBoundary(_ raw: String?) throws -> String {
@@ -222,7 +176,7 @@ internal enum BodyStreamFactory {
             guard !trimmed.isEmpty, trimmed.count <= 70,
                   !trimmed.contains("\r"), !trimmed.contains("\n")
             else {
-                throw DirectError.status(ModStatus.invalidArg.rawValue)
+                throw failure(.invalidArg)
             }
             return trimmed
         }
@@ -246,7 +200,7 @@ internal enum BodyStreamFactory {
 
         for part in parts {
             guard !part.name.isEmpty, !part.name.contains("\r"), !part.name.contains("\n") else {
-                throw DirectError.status(ModStatus.invalidArg.rawValue)
+                throw failure(.invalidArg)
             }
             var headerStr = "--\(boundary)\r\n"
             headerStr += "Content-Disposition: form-data; name=\"\(escapeQuotedParam(part.name))\""
@@ -256,7 +210,7 @@ internal enum BodyStreamFactory {
             headerStr += "\r\n"
             if let ct = part.contentType {
                 guard !ct.contains("\r"), !ct.contains("\n") else {
-                    throw DirectError.status(ModStatus.invalidArg.rawValue)
+                    throw failure(.invalidArg)
                 }
                 headerStr += "Content-Type: \(ct)\r\n"
             }
@@ -264,7 +218,7 @@ internal enum BodyStreamFactory {
                 guard !h.name.isEmpty, !h.name.contains("\r"), !h.name.contains("\n"),
                       !h.value.contains("\r"), !h.value.contains("\n")
                 else {
-                    throw DirectError.status(ModStatus.invalidArg.rawValue)
+                    throw failure(.invalidArg)
                 }
                 headerStr += "\(h.name): \(h.value)\r\n"
             }
@@ -313,7 +267,7 @@ internal enum BodyStreamFactory {
             outputStream: &outStream
         )
         guard let input = inStream, let output = outStream else {
-            throw DirectError.status(ModStatus.ioError.rawValue)
+            throw failure(.ioError)
         }
         let boxedOutput = UncheckedStreamBox(output)
         streamProducerQueue.async {
@@ -357,7 +311,7 @@ internal enum BodyStreamFactory {
         }
     }
 
-    fileprivate static func writeAll(_ bytes: [UInt8], to output: OutputStream) -> Bool {
+    static func writeAll(_ bytes: [UInt8], to output: OutputStream) -> Bool {
         guard !bytes.isEmpty else { return true }
         var sent = 0
         return bytes.withUnsafeBufferPointer { ptr in
@@ -387,94 +341,4 @@ internal enum BodyStreamFactory {
 private struct UncheckedStreamBox<S>: @unchecked Sendable {
     let stream: S
     init(_ stream: S) { self.stream = stream }
-}
-
-/// Thread-safe caller-push upload channel backed by `Stream.getBoundStreams` for `HttpBodySource.stream`.
-internal final class PushUploadChannel: @unchecked Sendable {
-    private struct Chunk {
-        let data: [UInt8]
-        let eof: Bool
-    }
-
-    let inputStream: InputStream
-    private let outputStream: OutputStream
-    private let cond = NSCondition()
-    private var queue: [Chunk] = []
-    private var eofQueued = false
-    private var closed = false
-    private let writerQueue = DispatchQueue(label: "com.nativeview.http.push-upload", qos: .utility)
-
-    init(bufferSize: Int) {
-        var inStream: InputStream?
-        var outStream: OutputStream?
-        Stream.getBoundStreams(
-            withBufferSize: bufferSize,
-            inputStream: &inStream,
-            outputStream: &outStream
-        )
-        self.inputStream = inStream!
-        self.outputStream = outStream!
-        writerQueue.async { [weak self] in
-            self?.drainLoop()
-        }
-    }
-
-    func push(data: [UInt8], eof: Bool) throws {
-        cond.lock()
-        defer { cond.unlock() }
-        if closed {
-            throw DirectError.status(ModStatus.cancelled.rawValue)
-        }
-        if eofQueued {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        queue.append(Chunk(data: data, eof: eof))
-        if eof {
-            eofQueued = true
-        }
-        cond.broadcast()
-    }
-
-    func cancel() {
-        cond.lock()
-        closed = true
-        queue.removeAll()
-        cond.broadcast()
-        cond.unlock()
-    }
-
-    private func drainLoop() {
-        outputStream.open()
-        defer { outputStream.close() }
-
-        while true {
-            cond.lock()
-            while queue.isEmpty && !closed {
-                cond.wait()
-            }
-            if closed {
-                cond.unlock()
-                return
-            }
-            let item = queue.removeFirst()
-            cond.unlock()
-
-            if !item.data.isEmpty {
-                if !BodyStreamFactory.writeAll(item.data, to: outputStream) {
-                    cond.lock()
-                    closed = true
-                    cond.broadcast()
-                    cond.unlock()
-                    return
-                }
-            }
-            if item.eof {
-                cond.lock()
-                closed = true
-                cond.broadcast()
-                cond.unlock()
-                return
-            }
-        }
-    }
 }

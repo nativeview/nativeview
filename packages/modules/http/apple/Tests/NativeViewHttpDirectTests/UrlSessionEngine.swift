@@ -476,7 +476,7 @@ final class AppleUrlSessionEngineTests: XCTestCase {
         XCTAssertTrue(stateEvents.withLock { $0.contains(where: { $0.transferId == dlBad && $0.state == .failed }) })
         XCTAssertFalse(FileManager.default.fileExists(atPath: badDest.path))
 
-        // 4. Pause producing Apple resumeData plist + Resume completing identically via Range/206
+        // 4. Pause + Resume completing identically via Range/206
         let resumeDest = tempDir.appendingPathComponent("resumed.bin")
         let dlPause = try client.startDownload(
             sessionId: sid,
@@ -497,12 +497,8 @@ final class AppleUrlSessionEngineTests: XCTestCase {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         let resumeToken = try await client.pauseTransfer(dlPause)
-        let tokenBytes = try XCTUnwrap(resumeToken, "Expected Apple URLSession resumeData plist bytes")
+        let tokenBytes = try XCTUnwrap(resumeToken, "a paused download has a token")
         XCTAssertFalse(tokenBytes.isEmpty)
-        // Verify token is a valid Apple property list
-        let plistObj = try PropertyListSerialization.propertyList(from: Data(tokenBytes), format: nil)
-        XCTAssertTrue(plistObj is NSDictionary, "Expected Apple resumeData plist dictionary")
-
         let dlResumed = try client.resumeTransfer(
             sessionId: sid,
             req: ResumeTransferRequest(

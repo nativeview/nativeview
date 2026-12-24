@@ -45,6 +45,14 @@ internal struct TimeLimits {
             (idle, total, head, headStartsNow) = (read ?? Self.transferIdle, explicit, nil, false)
         }
     }
+
+    /// Whether a connection attempt cannot take longer than `connectTimeoutMs`. `URLSession` neither
+    /// limits nor reports connecting, so only a limit that ends the whole task sooner can promise that.
+    func cover(connectTimeoutMs: UInt32) -> Bool {
+        guard connectTimeoutMs > 0 else { return true }
+        let atLatest = min(idle, total ?? .infinity, headStartsNow ? head ?? .infinity : .infinity)
+        return atLatest <= TimeInterval(connectTimeoutMs) / 1000
+    }
 }
 
 /// Running timers of one task. The entry exists from `enforce` until the task completes.

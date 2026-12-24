@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nativeview-http` on Apple: background transfers that outlive the app
+
+- **Background transfers survive the end of the process (`packages/modules/http/apple/Sources/NativeViewHttpDirect/Transfers/`)**: the system went on before, but the next run of the app had forgotten the transfers and lost their files. Each now has a record in private storage. A session with the same `backgroundSessionId` lists it, joins it with the system's task, checks and moves the file, and reports what ended meanwhile. `ackBackgroundSession` forgets what has ended. Checked on macOS with killed processes and on an iOS Simulator, where the system woke the terminated app.
+- **Settings are kept or refused, never ignored**: `HardenedRust` and address policies, malformed pins, authorities, and client certificates, `requiresCharging`, a `connectTimeoutMs` that no other limit covers, and background transfers with isolated cookies. Constraints of a transfer, `discretionary`, and `waitsForConnectivity` take effect. Headers, user agent, and trace context of the session reach transfers too.
+- **Client certificates from PEM**, kept in memory only. An unknown key store alias on macOS no longer selects an arbitrary identity of the user.
+- **Same behavior as the Rust engine**: redirect limits for transfers, uploads that follow no redirects, `Authorization` that stays with its origin, `maxResponseBytes` for streams, `IoError` for untrusted certificates, `Codec` for broken encodings, `Unsupported` for a miss under `ReturnCacheDontLoad`, unique transfer and request ids, and pausing twice.
+- **Security**: `HttpsOrLoopbackHttp` no longer accepts names such as `127.attacker.com`. URLs with credentials are refused. Redirects to another origin lose `Range` and conditional headers as well.
+- **Streams**: `writeStreamChunk` waits while 256 KiB are queued. Received data is taken from its buffer without moving the rest, and large buffered responses are no longer copied with every packet. No chunk follows the end of a stream when its session closes.
+- **For apps**: the cookie mode of a session with background transfers has to be `Disabled` or `SharedWithWebView`, because the system would send isolated cookies along to other origins.
+
+---
+
 ## Multiline text fields edit by the lines on screen (Skia, terminal)
 
 - **`TextMeasurer::text_layout`** lays a text out once, with bold, italic, and monospace parts, and returns lines and character positions (`TextLayout`). Caret, pointer hits, selection boxes, and movement between lines are read from it.

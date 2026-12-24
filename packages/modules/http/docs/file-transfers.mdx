@@ -82,7 +82,30 @@ Choose an ID that belongs to your app, such as `com.example.maps`. On Linux and 
 | Web | Browsers with Background Fetch continue the transfer if your page has a service worker. Elsewhere it ends with the page. |
 | macOS, iOS, and Android with the Rust engine | `Unsupported`. Use the platform engine. |
 
-A `POST` upload that loses its connection after the whole body was sent fails instead of being sent twice.
+A `POST` upload that loses its connection after the whole body was sent fails instead of being sent twice. On Apple platforms the system decides this for background uploads and may send the request again, so give each upload an ID that your server can recognize.
+
+<LangOnly lang="swift">
+
+## Use background transfers on Apple platforms
+
+The system carries background transfers in a process of its own. On iOS, tvOS, watchOS, and visionOS it wakes your app when they have ended. Forward the event, and create the session with its `backgroundSessionId` if your app was just started:
+
+```swift file=../apple/Tests/NativeViewHttpDirectTests/Guide.swift region=background-events
+```
+
+Call `ackBackgroundSession` once you have taken note of the results. It also tells the system that your app is done.
+
+- Forward every identifier, also those you do not know. Transfers with `discretionary` have a session of their own in the system.
+- A transfer that waits for a charger or sends a `Cookie` header is refused with `Unsupported`. So is one whose session keeps cookies to itself. Use `Disabled` or `SharedWithWebView` as the cookie mode.
+- The system follows redirects without asking. A download that was redirected more often than `maxHops` allows, or to an address that `schemePolicy` forbids, fails afterwards. A download in a session that follows no redirects is refused. An upload that was redirected fails.
+- The system sends `Authorization` only to the first address, not to the target of a redirect.
+- `notificationTitle` has no effect.
+- What is needed to finish a transfer is stored in private storage of your app that is excluded from backups. It contains the URL but no headers. The body of an upload is stored there until the upload has ended, unless it is a whole file. A paused download keeps its token there, which contains the headers.
+- On tvOS the system may delete this storage when space runs low. Transfers that were recorded there are then cancelled.
+
+`resumeTransfer` repeats the request as it was when the download began. With other headers or constraints than then, the download starts again from the beginning.
+
+</LangOnly>
 
 <LangOnly lang="kotlin">
 

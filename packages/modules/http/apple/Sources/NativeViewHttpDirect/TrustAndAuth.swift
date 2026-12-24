@@ -3,8 +3,7 @@ import Foundation
 import NativeViewHost
 import Security
 
-/// TLS server-trust evaluation, SPKI SHA-256 certificate pinning, custom extra CA roots,
-/// and OS Keychain / PKCS#12 mutual TLS client credentials across all 5 Apple OSes.
+/// TLS server-trust evaluation, SPKI SHA-256 certificate pinning, and extra CA roots.
 public enum AppleTlsTrust {
     /// Extracts the exact DER-encoded `SubjectPublicKeyInfo` TLV from a DER-encoded X.509 certificate.
     ///
@@ -108,12 +107,10 @@ public enum AppleTlsTrust {
     ) -> Bool {
         if !tlsConfig.extraCaPem.isEmpty {
             let anchors = decodePemCertificates(tlsConfig.extraCaPem)
-            if !anchors.isEmpty {
-                let setStatus = SecTrustSetAnchorCertificates(trust, anchors as CFArray)
-                if setStatus != errSecSuccess {
-                    return false
-                }
-                _ = SecTrustSetAnchorCertificatesOnly(trust, false)
+            guard SecTrustSetAnchorCertificates(trust, anchors as CFArray) == errSecSuccess,
+                  SecTrustSetAnchorCertificatesOnly(trust, false) == errSecSuccess
+            else {
+                return false
             }
         }
 
@@ -134,86 +131,43 @@ public enum AppleTlsTrust {
         return verifyPins(chainSpkiDigests: digests, host: host, pins: matchingRules)
     }
 
-    /// Decodes one or more PEM-encoded (or raw DER) X.509 certificates into `SecCertificate` objects.
+    /// Decodes PEM-encoded (or raw DER) X.509 certificates, skipping what is not one.
     public static func decodePemCertificates(_ pemChunks: [[UInt8]]) -> [SecCertificate] {
-        var result: [SecCertificate] = []
-        for chunk in pemChunks {
-            if let text = String(bytes: chunk, encoding: .utf8),
-               text.contains("-----BEGIN CERTIFICATE-----") {
-                for der in extractPemBlocks(text, label: "CERTIFICATE") {
-                    if let cert = SecCertificateCreateWithData(nil, der as CFData) {
-                        result.append(cert)
-                    }
-                }
-            } else if !chunk.isEmpty {
-                if let cert = SecCertificateCreateWithData(nil, Data(chunk) as CFData) {
-                    result.append(cert)
-                }
+        pemChunks.flatMap { certificates(in: $0) ?? [] }
+    }
+
+    /// Every certificate in `chunk`, or `nil` when it has none or one that cannot be read.
+    static func certificates(in chunk: [UInt8]) -> [SecCertificate]? {
+        let blocks = pemBlocks(chunk).filter { $0.label == "CERTIFICATE" }.map(\.der)
+        let decoded = (blocks.isEmpty ? [Data(chunk)] : blocks).map { SecCertificateCreateWithData(nil, $0 as CFData) }
+        return decoded.contains { $0 == nil } ? nil : decoded.compactMap { $0 }
+    }
+
+    /// An empty or malformed set would leave the host unprotected.
+    static func isValid(_ pin: HttpHostPin) -> Bool {
+        !normalizeHost(pin.host).isEmpty && !pin.host.contains("*") && !pin.spkiSha256Pins.isEmpty
+            && pin.spkiSha256Pins.allSatisfy { $0.count == SHA256.byteCount }
+    }
+
+    /// The blocks of a PEM text in order. One that is not Base64 comes back empty.
+    static func pemBlocks(_ pem: [UInt8]) -> [(label: String, der: Data)] {
+        let lines = String(decoding: pem, as: UTF8.self).split(whereSeparator: \.isNewline)
+        var blocks: [(label: String, der: Data)] = []
+        var open: (label: String, body: String)?
+        for line in lines.map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            if line.hasPrefix("-----BEGIN "), line.hasSuffix("-----") {
+                open = (String(line.dropFirst(11).dropLast(5)), "")
+            } else if let block = open, line == "-----END \(block.label)-----" {
+                blocks.append((block.label, Data(base64Encoded: block.body) ?? Data()))
+                open = nil
+            } else {
+                open?.body += line
             }
         }
-        return result
+        return blocks
     }
 
-    /// Resolves an `HttpClientIdentity` into a `URLCredential` backed by Keychain or PKCS#12.
-    public static func loadClientCredential(from identity: HttpClientIdentity) -> URLCredential? {
-        switch identity {
-        case .osKeystoreAlias(let alias):
-            return loadKeychainIdentityCredential(alias: alias)
-        case .pkcs12(let data, let passphrase):
-            return loadPkcs12Credential(data: data, passphrase: passphrase)
-        case .pem:
-            return nil
-        }
-    }
-
-    // MARK: - Private Keychain / ASN.1 Helpers
-
-    private static func loadKeychainIdentityCredential(alias: String) -> URLCredential? {
-        guard !alias.isEmpty else { return nil }
-        let labelQuery: [CFString: Any] = [
-            kSecClass: kSecClassIdentity,
-            kSecAttrLabel: alias,
-            kSecReturnRef: true,
-            kSecMatchLimit: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        var status = SecItemCopyMatching(labelQuery as CFDictionary, &item)
-        if status != errSecSuccess {
-            let tagQuery: [CFString: Any] = [
-                kSecClass: kSecClassIdentity,
-                kSecAttrApplicationTag: Data(alias.utf8),
-                kSecReturnRef: true,
-                kSecMatchLimit: kSecMatchLimitOne,
-            ]
-            status = SecItemCopyMatching(tagQuery as CFDictionary, &item)
-        }
-        guard status == errSecSuccess, let ref = item,
-              CFGetTypeID(ref) == SecIdentityGetTypeID()
-        else {
-            return nil
-        }
-        let secIdentity = ref as! SecIdentity
-        return URLCredential(identity: secIdentity, certificates: nil, persistence: .forSession)
-    }
-
-    private static func loadPkcs12Credential(data: [UInt8], passphrase: String) -> URLCredential? {
-        guard !data.isEmpty else { return nil }
-        var rawItems: CFArray?
-        let options: [CFString: Any] = [kSecImportExportPassphrase: passphrase]
-        let status = SecPKCS12Import(Data(data) as CFData, options as CFDictionary, &rawItems)
-        guard status == errSecSuccess,
-              let items = rawItems as? [[String: Any]],
-              let first = items.first,
-              let rawIdentity = first[kSecImportItemIdentity as String]
-        else {
-            return nil
-        }
-        let cfObj = rawIdentity as AnyObject
-        guard CFGetTypeID(cfObj) == SecIdentityGetTypeID() else { return nil }
-        let secIdentity = cfObj as! SecIdentity
-        let certChain = first[kSecImportItemCertChain as String] as? [SecCertificate]
-        return URLCredential(identity: secIdentity, certificates: certChain, persistence: .forSession)
-    }
+    // MARK: - ASN.1 Helpers
 
     private static func normalizeHost(_ raw: String) -> String {
         var h = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -223,24 +177,7 @@ public enum AppleTlsTrust {
         return h
     }
 
-    private static func extractPemBlocks(_ pem: String, label: String) -> [Data] {
-        let begin = "-----BEGIN \(label)-----"
-        let end = "-----END \(label)-----"
-        var out: [Data] = []
-        var searchStart = pem.startIndex
-        while let bRange = pem.range(of: begin, range: searchStart..<pem.endIndex),
-              let eRange = pem.range(of: end, range: bRange.upperBound..<pem.endIndex) {
-            let body = pem[bRange.upperBound..<eRange.lowerBound]
-                .filter { !$0.isWhitespace }
-            if let decoded = Data(base64Encoded: String(body)) {
-                out.append(decoded)
-            }
-            searchStart = eRange.upperBound
-        }
-        return out
-    }
-
-    private static func readTlvValue(
+    static func readTlvValue(
         _ bytes: [UInt8],
         index: inout Int,
         limit: Int? = nil,
@@ -334,140 +271,5 @@ public enum AppleTlsTrust {
                 UInt8(length & 0xFF),
             ]
         }
-    }
-}
-
-/// Bridges `URLSession` interactive authentication challenges (`Basic`, `Digest`, `Negotiate`,
-/// `NTLM`, `Proxy`, `ClientCertificate`) to async `authChallenge` events and `respondAuthChallenge`.
-internal final class AuthChallengeCoordinator: Sendable {
-    typealias Handler = @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-
-    private struct Pending {
-        let sessionId: UInt64
-        let handler: Handler
-        let timeoutWork: DispatchWorkItem
-    }
-
-    private struct State {
-        var nextId: UInt64 = 1
-        var pending: [UInt64: Pending] = [:]
-    }
-
-    private let state = NvLockedState(State())
-    private let timeoutQueue = DispatchQueue(label: "com.nativeview.http.auth-timeout", qos: .utility)
-    private let challengeTimeoutSecs: TimeInterval
-
-    init(challengeTimeoutSecs: TimeInterval = 30.0) {
-        self.challengeTimeoutSecs = challengeTimeoutSecs
-    }
-
-    static func mapKind(for space: URLProtectionSpace) -> HttpAuthChallengeKind? {
-        switch space.authenticationMethod {
-        case NSURLAuthenticationMethodHTTPBasic:
-            return space.isProxy() ? .proxy : .basic
-        case NSURLAuthenticationMethodHTTPDigest:
-            return space.isProxy() ? .proxy : .digest
-        case NSURLAuthenticationMethodNegotiate:
-            return .negotiate
-        case NSURLAuthenticationMethodNTLM:
-            return .ntlm
-        case NSURLAuthenticationMethodClientCertificate:
-            return .clientCert
-        default:
-            return nil
-        }
-    }
-
-    func register(
-        sessionId: UInt64,
-        challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping Handler
-    ) -> AuthChallenge? {
-        let space = challenge.protectionSpace
-        guard let kind = Self.mapKind(for: space) else {
-            return nil
-        }
-        let challengeId: UInt64 = state.withLock { s in
-            let id = s.nextId
-            s.nextId &+= 1
-            if s.nextId == 0 { s.nextId = 1 }
-            let work = DispatchWorkItem { [weak self] in
-                self?.expire(challengeId: id)
-            }
-            s.pending[id] = Pending(sessionId: sessionId, handler: completionHandler, timeoutWork: work)
-            timeoutQueue.asyncAfter(deadline: .now() + challengeTimeoutSecs, execute: work)
-            return id
-        }
-        let port = UInt16(clamping: max(0, space.port))
-        return AuthChallenge(
-            challengeId: challengeId,
-            sessionId: sessionId,
-            kind: kind,
-            host: space.host,
-            port: port,
-            realm: space.realm,
-            previousFailureCount: UInt32(clamping: max(0, challenge.previousFailureCount))
-        )
-    }
-
-    func respond(challengeId: UInt64, decision: AuthChallengeDecision) throws {
-        guard let pending = state.withLockUnchecked({ $0.pending.removeValue(forKey: challengeId) }) else {
-            throw DirectError.status(ModStatus.notFound.rawValue)
-        }
-        pending.timeoutWork.cancel()
-
-        switch decision.decision {
-        case .useCredential:
-            if let identity = decision.clientIdentity {
-                if let cred = AppleTlsTrust.loadClientCredential(from: identity) {
-                    pending.handler(.useCredential, cred)
-                } else {
-                    pending.handler(.rejectProtectionSpace, nil)
-                }
-            } else {
-                let cred = URLCredential(
-                    user: decision.username ?? "",
-                    password: decision.password ?? "",
-                    persistence: .forSession
-                )
-                pending.handler(.useCredential, cred)
-            }
-        case .performDefaultHandling:
-            pending.handler(.performDefaultHandling, nil)
-        case .cancelProtectionSpace:
-            pending.handler(.cancelAuthenticationChallenge, nil)
-        case .reject:
-            pending.handler(.rejectProtectionSpace, nil)
-        }
-    }
-
-    func cancelAll(forSession sessionId: UInt64) {
-        let removed: [Pending] = state.withLockUnchecked { s in
-            let keys = s.pending.filter { $0.value.sessionId == sessionId }.map(\.key)
-            return keys.compactMap { s.pending.removeValue(forKey: $0) }
-        }
-        for item in removed {
-            item.timeoutWork.cancel()
-            item.handler(.cancelAuthenticationChallenge, nil)
-        }
-    }
-
-    func cancelAll() {
-        let removed: [Pending] = state.withLockUnchecked { s in
-            let values = Array(s.pending.values)
-            s.pending.removeAll()
-            return values
-        }
-        for item in removed {
-            item.timeoutWork.cancel()
-            item.handler(.cancelAuthenticationChallenge, nil)
-        }
-    }
-
-    private func expire(challengeId: UInt64) {
-        guard let pending = state.withLockUnchecked({ $0.pending.removeValue(forKey: challengeId) }) else {
-            return
-        }
-        pending.handler(.cancelAuthenticationChallenge, nil)
     }
 }

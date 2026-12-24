@@ -10,7 +10,7 @@ extension AppleUrlSessionEngine: NvServiceTransport {
         guard serviceId == HttpDirectConstants.serviceId,
               schemaHash == HttpDirectConstants.schemaHash
         else {
-            throw DirectError.status(ModStatus.schemaMismatch.rawValue)
+            throw failure(.schemaMismatch)
         }
     }
 
@@ -20,11 +20,11 @@ extension AppleUrlSessionEngine: NvServiceTransport {
 
     public func invokeSync(serviceId: UInt32, methodId: UInt32, request: [UInt8]) throws -> [UInt8] {
         guard serviceId == HttpDirectConstants.serviceId else {
-            throw DirectError.status(ModStatus.unsupported.rawValue)
+            throw failure(.unsupported)
         }
         switch methodId {
         case HttpDirectConstants.methodCapabilities:
-            guard request.isEmpty else { throw DirectError.status(ModStatus.codec.rawValue) }
+            guard request.isEmpty else { throw failure(.codec) }
             let caps = try capabilities()
             return try encodeWirePayload { try caps.encodeWire(into: &$0) }
 
@@ -145,13 +145,13 @@ extension AppleUrlSessionEngine: NvServiceTransport {
             return []
 
         default:
-            throw DirectError.status(ModStatus.unsupported.rawValue)
+            throw failure(.unsupported)
         }
     }
 
     public func invokeAsync(serviceId: UInt32, methodId: UInt32, request: [UInt8]) async throws -> [UInt8] {
         guard serviceId == HttpDirectConstants.serviceId else {
-            throw DirectError.status(ModStatus.unsupported.rawValue)
+            throw failure(.unsupported)
         }
         switch methodId {
         case HttpDirectConstants.methodSend:
@@ -206,7 +206,7 @@ extension AppleUrlSessionEngine: NvServiceTransport {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<HttpResponse, Error>) in
                 if Task.isCancelled || cancelFlag.withLock({ $0 }) {
-                    cont.resume(throwing: DirectError.status(ModStatus.cancelled.rawValue))
+                    cont.resume(throwing: failure(.cancelled))
                     return
                 }
                 sendWithSession(requestId: cancelId, sessionId: sessionId, req: req) { res in
@@ -229,7 +229,7 @@ extension AppleUrlSessionEngine: NvServiceTransport {
             try reader.requireEnd()
             return value
         } catch {
-            throw DirectError.status(ModStatus.codec.rawValue)
+            throw failure(.codec)
         }
     }
 
@@ -239,7 +239,7 @@ extension AppleUrlSessionEngine: NvServiceTransport {
             try body(&writer)
             return writer.bytes
         } catch {
-            throw DirectError.status(ModStatus.codec.rawValue)
+            throw failure(.codec)
         }
     }
 
@@ -247,7 +247,7 @@ extension AppleUrlSessionEngine: NvServiceTransport {
         do {
             return try nvDecodeRawStr(bytes)
         } catch {
-            throw DirectError.status(ModStatus.codec.rawValue)
+            throw failure(.codec)
         }
     }
 }

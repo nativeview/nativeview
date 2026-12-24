@@ -14,13 +14,13 @@ struct ManualProxy: Equatable {
         guard let parts = URLComponents(string: address.contains("://") ? address : "http://\(address)"),
               let host = parts.host, !host.isEmpty
         else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
+            throw failure(.invalidArg)
         }
         switch parts.scheme?.lowercased() {
         case "http": isSocks = false
         case "socks", "socks5", "socks5h": isSocks = true
         // `URLSession` cannot encrypt the connection to a proxy.
-        default: throw DirectError.status(ModStatus.invalidArg.rawValue)
+        default: throw failure(.invalidArg)
         }
         self.host = host
         port = parts.port ?? (isSocks ? 1080 : 80)
@@ -59,7 +59,7 @@ struct ManualProxy: Equatable {
         }
         guard !name.contains(":") else {
             // Exceptions of the system apply to every port.
-            throw DirectError.status(ModStatus.unsupported.rawValue)
+            throw failure(.unsupported)
         }
         let domain = name.trimmingCharacters(in: CharacterSet(charactersIn: "*."))
         return [domain, "*.\(domain)"]

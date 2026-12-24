@@ -4,48 +4,23 @@ import NativeViewHost
 /// Native Apple 5-OS (`macOS`, `iOS`, `tvOS`, `watchOS`, `visionOS`) `URLSession` engine
 /// implementing the full `nativeview-http` v2 `HybridHttpSpec` surface and `NvServiceTransport`.
 public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
-    internal final class ManagedSession: @unchecked Sendable {
-        let id: UInt64
-        let config: HttpSessionConfig
-        let delegateQueue: OperationQueue
-        let delegate: SessionDelegateBridge
-        let urlSession: URLSession
-        let urlCache: URLCache?
-        let cookieStorage: HTTPCookieStorage?
-        var backgroundSession: URLSession?
-        var backgroundSessionIdentifier: String?
-
-        init(
-            id: UInt64,
-            config: HttpSessionConfig,
-            delegateQueue: OperationQueue,
-            delegate: SessionDelegateBridge,
-            urlSession: URLSession,
-            urlCache: URLCache?,
-            cookieStorage: HTTPCookieStorage?
-        ) {
-            self.id = id
-            self.config = config
-            self.delegateQueue = delegateQueue
-            self.delegate = delegate
-            self.urlSession = urlSession
-            self.urlCache = urlCache
-            self.cookieStorage = cookieStorage
-        }
-    }
-
     private struct State {
         var nextSessionId: UInt64 = 1
         var nextStreamId: UInt64 = 1
-        var nextInternalReqId: UInt64 = 1
+        /// Callers count from 1.
+        var nextInternalReqId: UInt64 = 1 << 63
         var sessions: [UInt64: ManagedSession] = [:]
         var streamToSession: [UInt64: UInt64] = [:]
         var activeRequests: [UInt64: URLSessionTask] = [:]
+        /// Completion handlers of the system by the name of the background session it woke the app for.
+        var wakeHandlers: [String: @Sendable () -> Void] = [:]
         var shutdown = false
     }
 
     internal let eventHub = NvLocalEventHub()
-    internal let transfers: AppleTransferTracker
+    internal let transfers = TransferBook()
+    internal let transferEvents: TransferEvents
+    private let stateDirectory: URL
     internal let authCoordinator = AuthChallengeCoordinator()
     private let state = NvLockedState(State())
 
@@ -54,17 +29,20 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
         UInt32(NvHttpPolicy.defaultStreamReadCredits)
     }
 
-    public init(defaultConfig: HttpSessionConfig? = nil) {
+    /// `stateDirectory`: where records of background transfers are kept instead of the app's private
+    /// storage.
+    public init(defaultConfig: HttpSessionConfig? = nil, stateDirectory: URL? = nil) {
         let hub = self.eventHub
-        self.transfers = AppleTransferTracker(
-            emitProgress: { progress in
+        self.stateDirectory = stateDirectory ?? TransferJournal.defaultRoot
+        self.transferEvents = TransferEvents(
+            progress: { progress in
                 Self.emitEvent(
                     hub: hub,
                     eventId: HttpDirectConstants.eventTransferProgress,
                     encode: { w in try HttpTransferProgressEvent(progress: progress).encodeWire(into: &w) }
                 )
             },
-            emitState: { event in
+            state: { event in
                 Self.emitEvent(
                     hub: hub,
                     eventId: HttpDirectConstants.eventTransferState,
@@ -85,41 +63,61 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
         shutdown()
     }
 
-    /// Cancels all active requests, streams, transfers, and auth challenges, and invalidates all
-    /// underlying `URLSession` instances.
+    /// Cancels all requests, streams, and foreground transfers. Background transfers go on; the next
+    /// session with their identifier finds them.
     public func shutdown() {
-        let sessionsToClose: [ManagedSession] = state.withLockUnchecked { s in
+        let sessions: [ManagedSession] = state.withLockUnchecked { s in
             if s.shutdown { return [] }
             s.shutdown = true
-            let all = Array(s.sessions.values)
-            s.sessions.removeAll()
-            s.streamToSession.removeAll()
-            let tasks = Array(s.activeRequests.values)
-            s.activeRequests.removeAll()
-            for t in tasks { t.cancel() }
-            return all
+            defer {
+                s.sessions.removeAll()
+                s.streamToSession.removeAll()
+                s.activeRequests.removeAll()
+            }
+            return Array(s.sessions.values)
         }
         authCoordinator.cancelAll()
-        for session in sessionsToClose {
-            session.delegate.cancelAllStreams()
-            transfers.cancelSession(session.id)
-            session.urlSession.invalidateAndCancel()
-            session.backgroundSession?.invalidateAndCancel()
+        for session in sessions {
+            close(session)
+            session.background?.park()
         }
+    }
+
+    /// Ends a session that is no longer registered, but not its background transfers.
+    private func close(_ session: ManagedSession) {
+        session.gate.close()
+        // Everything that emits stream events runs on this queue, so nothing follows the end of a stream.
+        session.delegateQueue.addOperation { session.delegate.cancelAllStreams() }
+        transfers.release(sessionId: session.id)
+        for transfer in session.delegate.transfers.all { transfer.discard() }
+        session.invalidate()
     }
 
     // MARK: - Apple OS Background URLSession Wakeup Hook
 
-    /// Forward `application(_:handleEventsForBackgroundURLSession:completionHandler:)` here so
-    /// Apple's completion handler is retained until the app invokes `ackBackgroundSession(_:)`.
+    /// Forward `application(_:handleEventsForBackgroundURLSession:completionHandler:)` here, whatever
+    /// the identifier. The handler is called once the app invokes `ackBackgroundSession(_:)`. Create the
+    /// session with its `backgroundSessionId` to receive the events.
     public func handleEventsForBackgroundURLSession(
         identifier: String,
         completionHandler: @escaping @Sendable () -> Void
     ) {
-        transfers.registerBackgroundCompletionHandler(
-            identifier: identifier,
-            completionHandler: completionHandler
-        )
+        let (previous, sessions) = state.withLockUnchecked { s in
+            (s.wakeHandlers.updateValue(completionHandler, forKey: identifier), Array(s.sessions.values))
+        }
+        for session in sessions { session.background?.wake(for: identifier) }
+        // The system waits for every handler it gave out.
+        if let previous { DispatchQueue.main.async { previous() } }
+    }
+
+    internal func takeWakeHandlers(for backgroundSessionId: String) -> [@Sendable () -> Void] {
+        state.withLockUnchecked { s in
+            BackgroundTransfers.names(of: backgroundSessionId).compactMap { s.wakeHandlers.removeValue(forKey: $0) }
+        }
+    }
+
+    internal func findBackground(_ backgroundSessionId: String) -> ManagedSession? {
+        state.withLockUnchecked { $0.sessions.values.first { $0.background?.identifier == backgroundSessionId } }
     }
 
     // MARK: - Capabilities & Sessions
@@ -156,20 +154,7 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
             return id
         }
         let managed = try makeManagedSession(id: sessionId, config: config)
-        if let bgId = config.backgroundSessionId, !bgId.isEmpty {
-            let bgCfg = try SessionConfigBuilder.buildBackgroundConfiguration(
-                identifier: bgId,
-                sessionConfig: config,
-                options: BackgroundTransferOptions(),
-                constraintsOverride: nil
-            )
-            managed.backgroundSession = URLSession(
-                configuration: bgCfg,
-                delegate: managed.delegate,
-                delegateQueue: managed.delegateQueue
-            )
-            managed.backgroundSessionIdentifier = bgId
-        }
+        if let background = managed.background { transfers.adopt(background.transfers.all) }
         state.withLockUnchecked { s in
             s.sessions[sessionId] = managed
         }
@@ -178,20 +163,18 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
 
     public func closeSession(sessionId: UInt64) throws {
         guard sessionId != 0 else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
+            throw failure(.invalidArg)
         }
         guard let session: ManagedSession = state.withLockUnchecked({ s in
             guard let removed = s.sessions.removeValue(forKey: sessionId) else { return nil }
             s.streamToSession = s.streamToSession.filter { $0.value != sessionId }
             return removed
         }) else {
-            throw DirectError.status(ModStatus.notFound.rawValue)
+            throw failure(.notFound)
         }
         authCoordinator.cancelAll(forSession: sessionId)
-        session.delegate.cancelAllStreams()
-        transfers.cancelSession(sessionId)
-        session.urlSession.invalidateAndCancel()
-        session.backgroundSession?.invalidateAndCancel()
+        session.background?.close()
+        close(session)
     }
 
     // MARK: - Buffered Requests
@@ -210,76 +193,48 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
         req: HttpRequest,
         completion: @escaping @Sendable (Result<HttpResponse, DirectError>) -> Void
     ) {
-        let session: ManagedSession
         do {
-            session = try lookupSession(sessionId)
-        } catch let err as DirectError {
-            completion(.failure(err))
-            return
+            try start(req, requestId: requestId, in: lookupSession(sessionId), priority: nil, completion: completion)
         } catch {
-            completion(.failure(.status(ModStatus.internalError.rawValue)))
-            return
+            completion(.failure(error as? DirectError ?? failure(.internalError)))
         }
+    }
 
-        let existingContentType = req.headers
-            .first(where: { $0.name.lowercased() == "content-type" })?.value
-        let limits = TimeLimits(
-            timeoutMs: req.timeoutMs,
-            readTimeoutMs: req.readTimeoutMs,
-            kind: .buffered
-        )
-        let preparedBody: BodyStreamFactory.PreparedBody
-        let urlReq: URLRequest
-        let cachePolicy: HttpCachePolicy
-        do {
-            preparedBody = try BodyStreamFactory.validateAndPrepare(
-                inlineBody: req.body,
-                bodySource: req.bodySource,
-                existingContentType: existingContentType
-            )
-            if preparedBody.pushChannel != nil {
-                throw DirectError.status(ModStatus.invalidArg.rawValue)
+    private func start(
+        _ req: HttpRequest,
+        requestId: UInt64,
+        in session: ManagedSession,
+        priority: Float?,
+        completion: @escaping @Sendable (Result<HttpResponse, DirectError>) -> Void
+    ) throws {
+        let call = try PreparedCall(req, config: session.config) { _ in .buffered }
+        guard call.body.pushChannel == nil else { throw failure(.invalidArg) }
+        try session.gate.enter {
+            let task = session.urlSession.dataTask(with: call.request)
+            if let priority { task.priority = priority }
+            let id = requestId == 0 ? allocInternalReqId() : requestId
+            let isTaken = state.withLockUnchecked { s in
+                if s.activeRequests[id] != nil { return true }
+                s.activeRequests[id] = task
+                return false
             }
-            (urlReq, cachePolicy) = try SessionConfigBuilder.buildUrlRequest(
-                req: req,
-                sessionConfig: session.config,
-                preparedBody: preparedBody,
-                limits: limits
-            )
-        } catch let err as DirectError {
-            completion(.failure(err))
-            return
-        } catch {
-            completion(.failure(.status(ModStatus.internalError.rawValue)))
-            return
-        }
-
-        let (followRedirects, maxRedirects) = SessionConfigBuilder.resolveRedirectPolicy(
-            req: req,
-            sessionConfig: session.config
-        )
-        let maxBytes = SessionConfigBuilder.effectiveMaxResponseBytes(req.maxResponseBytes)
-
-        let task = session.urlSession.dataTask(with: urlReq)
-        let trackedReqId = requestId == 0 ? allocInternalReqId() : requestId
-        state.withLockUnchecked { s in
-            s.activeRequests[trackedReqId] = task
-        }
-
-        let entry = SessionDelegateBridge.BufferedTaskEntry(
-            maxResponseBytes: maxBytes,
-            followRedirects: followRedirects,
-            maxRedirects: maxRedirects,
-            cachePolicy: cachePolicy,
-            makeBodyStream: preparedBody.makeInputStream,
-            completion: { [weak self] result in
-                self?.state.withLockUnchecked { _ = $0.activeRequests.removeValue(forKey: trackedReqId) }
-                completion(result)
+            guard !isTaken else {
+                task.cancel()
+                throw failure(.invalidArg)
             }
-        )
-        session.delegate.registerBuffered(task: task, entry: entry)
-        session.delegate.enforce(limits, on: task)
-        task.resume()
+            let limit = NvHttpPolicy.maxResponseBytes
+            let entry = SessionDelegateBridge.BufferedTaskEntry(
+                call: call,
+                maxResponseBytes: req.maxResponseBytes == 0 ? limit : min(Int(req.maxResponseBytes), limit),
+                completion: { [weak self] result in
+                    self?.state.withLockUnchecked { _ = $0.activeRequests.removeValue(forKey: id) }
+                    completion(result)
+                }
+            )
+            session.delegate.registerBuffered(task: task, entry: entry)
+            session.delegate.enforce(call.limits, on: task)
+            task.resume()
+        }
     }
 
     public func cancelRequest(requestId: UInt64) {
@@ -295,53 +250,27 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
         initialReadCredits: UInt32
     ) throws -> UInt64 {
         let session = try lookupSession(sessionId)
-        let existingContentType = req.headers
-            .first(where: { $0.name.lowercased() == "content-type" })?.value
-        let preparedBody = try BodyStreamFactory.validateAndPrepare(
-            inlineBody: req.body,
-            bodySource: req.bodySource,
-            existingContentType: existingContentType
-        )
-        let limits = TimeLimits(
-            timeoutMs: req.timeoutMs,
-            readTimeoutMs: req.readTimeoutMs,
-            kind: .stream(pushed: preparedBody.pushChannel != nil)
-        )
-        let (urlReq, cachePolicy) = try SessionConfigBuilder.buildUrlRequest(
-            req: req,
-            sessionConfig: session.config,
-            preparedBody: preparedBody,
-            limits: limits
-        )
-        let (followRedirects, maxRedirects) = SessionConfigBuilder.resolveRedirectPolicy(
-            req: req,
-            sessionConfig: session.config
-        )
-
-        let streamId: UInt64 = state.withLock { s in
-            let id = s.nextStreamId
-            s.nextStreamId &+= 1
-            if s.nextStreamId == 0 { s.nextStreamId = 1 }
-            s.streamToSession[id] = sessionId
-            return id
+        let call = try PreparedCall(req, config: session.config) { .stream(pushed: $0.pushChannel != nil) }
+        return try session.gate.enter {
+            let streamId: UInt64 = state.withLock { s in
+                let id = s.nextStreamId
+                s.nextStreamId &+= 1
+                if s.nextStreamId == 0 { s.nextStreamId = 1 }
+                s.streamToSession[id] = sessionId
+                return id
+            }
+            let task = session.urlSession.dataTask(with: call.request)
+            session.delegate.registerStream(SessionDelegateBridge.StreamEntry(
+                streamId: streamId,
+                call: call,
+                task: task,
+                credits: UInt64(initialReadCredits),
+                maxResponseBytes: req.maxResponseBytes == 0 ? nil : UInt64(req.maxResponseBytes)
+            ))
+            session.delegate.enforce(call.limits, on: task)
+            task.resume()
+            return streamId
         }
-
-        let task = session.urlSession.dataTask(with: urlReq)
-        let entry = SessionDelegateBridge.StreamEntry(
-            streamId: streamId,
-            sessionId: sessionId,
-            task: task,
-            followRedirects: followRedirects,
-            maxRedirects: maxRedirects,
-            cachePolicy: cachePolicy,
-            makeBodyStream: preparedBody.makeInputStream,
-            pushChannel: preparedBody.pushChannel,
-            remainingCredits: UInt64(initialReadCredits)
-        )
-        session.delegate.registerStream(entry)
-        session.delegate.enforce(limits, on: task)
-        task.resume()
-        return streamId
     }
 
     public func grantReadCredits(streamId: UInt64, additionalBytes: UInt32) throws {
@@ -364,20 +293,9 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
         do {
             let session = try lookupSessionForStream(streamId)
             // Sent later, so the queue needs its own bytes; an array is shared, not copied.
-            let ok = try session.delegate.writeStreamChunk(
-                streamId: streamId,
-                data: data.copyWireBytes(),
-                eof: eof
-            )
-            if ok {
-                completion(.success(()))
-            } else {
-                completion(.failure(.status(ModStatus.notFound.rawValue)))
-            }
-        } catch let err as DirectError {
-            completion(.failure(err))
+            session.delegate.writeStreamChunk(streamId: streamId, data: data.copyWireBytes(), eof: eof, completion: completion)
         } catch {
-            completion(.failure(.status(ModStatus.internalError.rawValue)))
+            completion(.failure(error as? DirectError ?? failure(.internalError)))
         }
     }
 
@@ -391,46 +309,15 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
 
     public func sendBeacon(sessionId: UInt64, req: HttpRequest) throws -> Bool {
         let session = try lookupSession(sessionId)
-        let payloadBytes: [UInt8]
-        if let src = req.bodySource {
-            guard req.body.isEmpty else {
-                throw DirectError.status(ModStatus.invalidArg.rawValue)
-            }
-            switch src {
-            case .empty:
-                payloadBytes = []
-            case .bytes(let b):
-                payloadBytes = b
-            default:
-                throw DirectError.status(ModStatus.invalidArg.rawValue)
-            }
-        } else {
-            payloadBytes = req.body
+        let size: Int
+        switch req.bodySource {
+        case nil: size = req.body.count
+        case .empty: size = 0
+        case .bytes(let bytes): size = bytes.count
+        default: throw failure(.invalidArg)
         }
-        guard payloadBytes.count <= NvHttpPolicy.maxBeaconBytes else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-
-        let prepared = try BodyStreamFactory.validateAndPrepare(
-            inlineBody: payloadBytes,
-            bodySource: nil,
-            existingContentType: req.headers.first(where: { $0.name.lowercased() == "content-type" })?.value
-        )
-        let limits = TimeLimits(
-            timeoutMs: req.timeoutMs,
-            readTimeoutMs: req.readTimeoutMs,
-            kind: .buffered
-        )
-        let (urlReq, _) = try SessionConfigBuilder.buildUrlRequest(
-            req: req,
-            sessionConfig: session.config,
-            preparedBody: prepared,
-            limits: limits
-        )
-        let task = session.urlSession.dataTask(with: urlReq)
-        task.priority = URLSessionTask.lowPriority
-        session.delegate.enforce(limits, on: task)
-        task.resume()
+        guard size <= NvHttpPolicy.maxBeaconBytes else { throw failure(.invalidArg) }
+        try start(req, requestId: 0, in: session, priority: URLSessionTask.lowPriority) { _ in }
         return true
     }
 
@@ -439,15 +326,14 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
     internal func allocInternalReqId() -> UInt64 {
         state.withLock { s in
             let id = s.nextInternalReqId
-            s.nextInternalReqId &+= 1
-            if s.nextInternalReqId == 0 { s.nextInternalReqId = 1 }
+            s.nextInternalReqId = (s.nextInternalReqId &+ 1) | 1 << 63
             return id
         }
     }
 
     internal func lookupSession(_ sessionId: UInt64) throws -> ManagedSession {
         guard let session = state.withLockUnchecked({ $0.sessions[sessionId] }) else {
-            throw DirectError.status(ModStatus.notFound.rawValue)
+            throw failure(.notFound)
         }
         return session
     }
@@ -458,51 +344,16 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
         let (sessionId, wasOpened) = state.withLock {
             ($0.streamToSession[streamId], streamId > 0 && streamId < $0.nextStreamId)
         }
-        guard wasOpened else { throw DirectError.status(ModStatus.notFound.rawValue) }
+        guard wasOpened else { throw failure(.notFound) }
         return sessionId.flatMap { id in state.withLock { $0.sessions[id] } }
     }
 
     internal func lookupSessionForStream(_ streamId: UInt64) throws -> ManagedSession {
         let sessionId: UInt64? = state.withLock { $0.streamToSession[streamId] }
         guard let sid = sessionId else {
-            throw DirectError.status(ModStatus.notFound.rawValue)
+            throw failure(.notFound)
         }
         return try lookupSession(sid)
-    }
-
-    internal func resolveTransferSession(
-        for session: ManagedSession,
-        mode: HttpTransferMode,
-        constraints: HttpNetworkConstraints?
-    ) throws -> URLSession {
-        switch mode {
-        case .foreground:
-            return session.urlSession
-        case .background(let opts):
-            if let existing = session.backgroundSession {
-                return existing
-            }
-            let bgId = session.config.backgroundSessionId
-                ?? "com.nativeview.http.bg.\(session.id).\(UUID().uuidString)"
-            let bgCfg = try SessionConfigBuilder.buildBackgroundConfiguration(
-                identifier: bgId,
-                sessionConfig: session.config,
-                options: opts,
-                constraintsOverride: constraints
-            )
-            let created = URLSession(
-                configuration: bgCfg,
-                delegate: session.delegate,
-                delegateQueue: session.delegateQueue
-            )
-            state.withLockUnchecked { _ in
-                if session.backgroundSession == nil {
-                    session.backgroundSession = created
-                    session.backgroundSessionIdentifier = bgId
-                }
-            }
-            return session.backgroundSession ?? created
-        }
     }
 
     private func makeManagedSession(id: UInt64, config: HttpSessionConfig) throws -> ManagedSession {
@@ -512,6 +363,16 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
         queue.maxConcurrentOperationCount = 1
 
         let hub = self.eventHub
+        let responder = try ChallengeResponder(
+            config: config, sessionId: id, coordinator: authCoordinator,
+            ask: { challenge in
+                Self.emitEvent(
+                    hub: hub,
+                    eventId: HttpDirectConstants.eventAuthChallenge,
+                    encode: { w in try HttpAuthChallengeEvent(challenge: challenge).encodeWire(into: &w) }
+                )
+            }
+        )
         let cookieCfg = config.cookies
         let callbacks = SessionDelegateBridge.Callbacks(
             onResponseHead: { streamId, head in
@@ -536,34 +397,26 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
                     encode: { w in try HttpStreamClosedEvent(streamId: streamId, status: status, metrics: metrics).encodeWire(into: &w) }
                 )
             },
-            onAuthChallenge: { challenge in
-                Self.emitEvent(
-                    hub: hub,
-                    eventId: HttpDirectConstants.eventAuthChallenge,
-                    encode: { w in try HttpAuthChallengeEvent(challenge: challenge).encodeWire(into: &w) }
-                )
-            },
             onCookiesChanged: { [weak cookies] in
-                SessionConfigBuilder.persistCookiesIfNeeded(cookies, config: cookieCfg)
+                SessionCookies.persistCookiesIfNeeded(cookies, config: cookieCfg)
             }
         )
 
-        let delegate = SessionDelegateBridge(
-            sessionId: id,
-            config: config,
-            transfers: transfers,
-            authCoordinator: authCoordinator,
-            callbacks: callbacks
-        )
-        let urlSession = URLSession(configuration: urlConfig, delegate: delegate, delegateQueue: queue)
+        let delegate = SessionDelegateBridge(config: config, responder: responder, callbacks: callbacks)
+        // Last, because it takes the identifier for this session.
+        let background = try config.backgroundSessionId.map {
+            try BackgroundTransfers.open(
+                $0, config: config, sessionId: id, responder: responder, root: stateDirectory, events: transferEvents
+            )
+        }
         return ManagedSession(
             id: id,
             config: config,
-            delegateQueue: queue,
             delegate: delegate,
-            urlSession: urlSession,
+            urlSession: URLSession(configuration: urlConfig, delegate: delegate, delegateQueue: queue),
             urlCache: cache,
-            cookieStorage: cookies
+            cookieStorage: cookies,
+            background: background
         )
     }
 

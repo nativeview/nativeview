@@ -15,6 +15,15 @@ final class TestLoopbackServer: @unchecked Sendable {
         var rangeRequests = 0
         var beaconPayloads: [Data] = []
         var lastRedirectAuthHeader: String? = nil
+        var requests: [Request] = []
+        var isReleased = false
+    }
+
+    struct Request: Sendable {
+        let method: String
+        let path: String
+        let headers: [String: String]
+        let bodyLength: Int
     }
 
     private let listenFd: Int32
@@ -29,6 +38,13 @@ final class TestLoopbackServer: @unchecked Sendable {
     var rangeRequestCount: Int { state.withLock { $0.rangeRequests } }
     var receivedBeacons: [Data] { state.withLock { $0.beaconPayloads } }
     var lastRedirectAuthHeader: String? { state.withLock { $0.lastRedirectAuthHeader } }
+
+    /// Lets `/download-held` send its second half.
+    func release() { state.withLock { $0.isReleased = true } }
+
+    func requests(to path: String) -> [Request] {
+        state.withLock { $0.requests.filter { $0.path == path } }
+    }
 
     init(downloadSize: Int = 256 * 1024) throws {
         var payload = [UInt8](repeating: 0, count: downloadSize)
@@ -218,6 +234,15 @@ final class TestLoopbackServer: @unchecked Sendable {
 
     private func respond(fd: Int32, req: ParsedRequest, keepAlive: Bool) -> Bool {
         let connHeader = keepAlive ? "keep-alive" : "close"
+        state.withLock {
+            $0.requests.append(Request(method: req.method, path: req.path, headers: req.headers, bodyLength: req.body.count))
+        }
+        // `/hops/3` redirects to `/hops/2` and so on, `/hops/0` to `/download`.
+        if req.path.hasPrefix("/hops/"), let left = Int(req.path.dropFirst(6)) {
+            let target = left > 0 ? "/hops/\(left - 1)" : "/download"
+            let status = req.method == "GET" ? "302 Found" : "307 Temporary Redirect"
+            return sendResponse(fd: fd, status: status, headers: ["Location": target, "Connection": connHeader], body: [])
+        }
 
         switch req.path {
         case "/keepalive":
@@ -269,6 +294,14 @@ final class TestLoopbackServer: @unchecked Sendable {
             _ = writeAll(fd: fd, bytes: Array("0\r\n\r\n".utf8))
             return false
 
+        case "/download-held":
+            let half = downloadableData.count / 2
+            let head = "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: \(downloadableData.count)\r\nConnection: close\r\n\r\n"
+            guard writeAll(fd: fd, bytes: Array(head.utf8) + downloadableData[..<half]) else { return false }
+            while !state.withLock({ $0.isReleased || $0.stopped }) { Thread.sleep(forTimeInterval: 0.005) }
+            _ = writeAll(fd: fd, bytes: Array(downloadableData[half...]))
+            return false
+
         case "/download", "/download-throttled":
             let throttled = (req.path == "/download-throttled")
             let total = downloadableData.count
@@ -314,6 +347,12 @@ final class TestLoopbackServer: @unchecked Sendable {
                 _ = writeAll(fd: fd, bytes: slice)
             }
             return false
+
+        case "/not-gzip":
+            return sendResponse(
+                fd: fd, status: "200 OK",
+                headers: ["Content-Encoding": "gzip", "Connection": "close"], body: Array("this is not gzip".utf8)
+            )
 
         case "/cacheable":
             let hit = state.withLock { s -> Int in

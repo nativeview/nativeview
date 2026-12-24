@@ -136,7 +136,7 @@ pub const MODULE_FOREIGN_LEAF_LOC_CEILINGS: &[ModuleForeignLeafCeiling] = &[
     ("haptics", "apple", 560),
     ("haptics", "windows", 603),
     ("http", "android", 3598),
-    ("http", "apple", 3766),
+    ("http", "apple", 3932),
     ("http", "js", 764),
     ("http", "web", 1994),
     ("http", "windows", 1229),

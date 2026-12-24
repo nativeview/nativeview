@@ -1,227 +1,194 @@
 import Foundation
 import NativeViewHost
 
-/// Unified `URLSession` delegate bridging buffered `send` requests, credit-gated streaming
-/// (`openStream` / `grantReadCredits` / `writeStreamChunk` / `cancelStream`), file/background
-/// transfers, redirect enforcement, TLS SPKI pinning + mTLS, auth challenges, and metrics.
-internal final class SessionDelegateBridge: NSObject,
-    URLSessionDelegate,
-    URLSessionTaskDelegate,
-    URLSessionDataDelegate,
-    URLSessionDownloadDelegate,
-    @unchecked Sendable
-{
+/// Delegate of a session's own `URLSession`: buffered requests and credit-gated streams, on top of the
+/// transfers and challenges every session has.
+internal final class SessionDelegateBridge: TransferDelegate, @unchecked Sendable {
     struct Callbacks: Sendable {
         let onResponseHead: @Sendable (UInt64, HttpResponseHead) -> Void
         let onStreamChunk: @Sendable (UInt64, [UInt8], Bool) -> Void
         let onStreamClosed: @Sendable (UInt64, ModStatus, HttpTransactionMetrics?) -> Void
-        let onAuthChallenge: @Sendable (AuthChallenge) -> Void
         let onCookiesChanged: @Sendable () -> Void
     }
 
-    struct BufferedTaskEntry {
-        let maxResponseBytes: Int
-        let followRedirects: Bool
-        let maxRedirects: UInt32
-        let cachePolicy: HttpCachePolicy
-        let makeBodyStream: (@Sendable () throws -> InputStream)?
-        let completion: @Sendable (Result<HttpResponse, DirectError>) -> Void
-        var redirectHops: UInt32 = 0
-        var response: HTTPURLResponse?
-        var bodyData: Data = Data()
+    /// What requests and streams have in common. Used only with the lock of `state` held.
+    class TaskEntry {
+        let call: PreparedCall
+        var redirects: UInt32 = 0
         var metrics: HttpTransactionMetrics?
-        var exceededLimit: Bool = false
-        var redirectError: ModStatus?
-        var completed: Bool = false
+        /// Why the engine ended the task itself.
+        var refusal: ModStatus?
+
+        init(call: PreparedCall) { self.call = call }
     }
 
-    struct StreamEntry {
+    final class BufferedTaskEntry: TaskEntry {
+        let maxResponseBytes: Int
+        let completion: @Sendable (Result<HttpResponse, DirectError>) -> Void
+        var response: HTTPURLResponse?
+        var body = Data()
+
+        init(
+            call: PreparedCall,
+            maxResponseBytes: Int,
+            completion: @escaping @Sendable (Result<HttpResponse, DirectError>) -> Void
+        ) {
+            self.maxResponseBytes = maxResponseBytes
+            self.completion = completion
+            super.init(call: call)
+        }
+    }
+
+    final class StreamEntry: TaskEntry {
         let streamId: UInt64
-        let sessionId: UInt64
         let task: URLSessionDataTask
-        let followRedirects: Bool
-        let maxRedirects: UInt32
-        let cachePolicy: HttpCachePolicy
-        let makeBodyStream: (@Sendable () throws -> InputStream)?
-        let pushChannel: PushUploadChannel?
-        var redirectHops: UInt32 = 0
-        var remainingCredits: UInt64
-        var pendingBuffer: [UInt8] = []
-        var isSuspended: Bool = false
-        var headEmitted: Bool = false
-        var eofReceived: Bool = false
-        var closed: Bool = false
-        var redirectError: ModStatus?
-        var metrics: HttpTransactionMetrics?
+        let maxResponseBytes: UInt64?
+        var credits: UInt64
+        var received: UInt64 = 0
+        var pending = PendingBytes()
+        var isSuspended = false
+        /// More arrived than allowed. What fits is still delivered before the stream fails.
+        var isTooLarge = false
+        /// How the stream closes once everything received was delivered.
+        var end: ModStatus?
+
+        init(streamId: UInt64, call: PreparedCall, task: URLSessionDataTask, credits: UInt64, maxResponseBytes: UInt64?) {
+            self.streamId = streamId
+            self.task = task
+            self.credits = credits
+            self.maxResponseBytes = maxResponseBytes
+            super.init(call: call)
+        }
+
+        /// The next bytes the reader has granted.
+        func takeGranted() -> [UInt8] {
+            let chunk = pending.take(credits)
+            credits -= UInt64(chunk.count)
+            return chunk
+        }
     }
 
     internal struct State {
         var buffered: [ObjectIdentifier: BufferedTaskEntry] = [:]
-        var streamsByTask: [ObjectIdentifier: UInt64] = [:]
+        var streamsByTask: [ObjectIdentifier: StreamEntry] = [:]
         var streamsById: [UInt64: StreamEntry] = [:]
         var deadlines: [ObjectIdentifier: TaskDeadline] = [:]
+
+        func entry(for task: URLSessionTask) -> TaskEntry? {
+            let key = ObjectIdentifier(task)
+            return buffered[key] ?? streamsByTask[key]
+        }
+
+        mutating func remove(_ stream: StreamEntry) {
+            streamsById.removeValue(forKey: stream.streamId)
+            streamsByTask.removeValue(forKey: ObjectIdentifier(stream.task))
+        }
     }
 
-    let sessionId: UInt64
-    let config: HttpSessionConfig
-    let transfers: AppleTransferTracker
-    let authCoordinator: AuthChallengeCoordinator
     let callbacks: Callbacks
     internal let state = NvLockedState(State())
 
-    init(
-        sessionId: UInt64,
-        config: HttpSessionConfig,
-        transfers: AppleTransferTracker,
-        authCoordinator: AuthChallengeCoordinator,
-        callbacks: Callbacks
-    ) {
-        self.sessionId = sessionId
-        self.config = config
-        self.transfers = transfers
-        self.authCoordinator = authCoordinator
+    init(config: HttpSessionConfig, responder: ChallengeResponder, callbacks: Callbacks) {
         self.callbacks = callbacks
-        super.init()
+        super.init(config: config, responder: responder)
     }
 
     // MARK: - Registration
 
     func registerBuffered(task: URLSessionDataTask, entry: BufferedTaskEntry) {
-        state.withLockUnchecked { s in
-            s.buffered[ObjectIdentifier(task)] = entry
-        }
+        state.withLockUnchecked { $0.buffered[ObjectIdentifier(task)] = entry }
     }
 
     func registerStream(_ entry: StreamEntry) {
         state.withLockUnchecked { s in
-            s.streamsByTask[ObjectIdentifier(entry.task)] = entry.streamId
+            s.streamsByTask[ObjectIdentifier(entry.task)] = entry
             s.streamsById[entry.streamId] = entry
         }
     }
 
-    func hasStream(_ streamId: UInt64) -> Bool {
-        state.withLockUnchecked { $0.streamsById[streamId] != nil }
-    }
+    // MARK: - Streams
 
-    /// Runs on the delegate queue, like everything else that emits chunks.
+    /// Runs on the delegate queue, like everything else that emits stream events.
     func grantReadCredits(streamId: UInt64, additionalBytes: UInt32) {
-        var chunksToEmit: [[UInt8]] = []
-        var terminalMetrics: HttpTransactionMetrics?
-        var shouldCloseOk = false
-        var taskToResume: URLSessionDataTask?
-
-        state.withLockUnchecked { s in
-            guard var entry = s.streamsById[streamId], !entry.closed else { return }
-            entry.remainingCredits &+= UInt64(additionalBytes)
-
-            if !entry.pendingBuffer.isEmpty && entry.remainingCredits > 0 {
-                let take = Int(min(UInt64(entry.pendingBuffer.count), entry.remainingCredits))
-                let chunk = Array(entry.pendingBuffer.prefix(take))
-                entry.pendingBuffer.removeFirst(take)
-                entry.remainingCredits &-= UInt64(take)
-                chunksToEmit.append(chunk)
-            }
-
-            if entry.eofReceived && entry.pendingBuffer.isEmpty {
-                entry.closed = true
-                shouldCloseOk = true
-                terminalMetrics = entry.metrics
-                s.streamsById.removeValue(forKey: streamId)
-                s.streamsByTask.removeValue(forKey: ObjectIdentifier(entry.task))
-            } else {
-                if entry.remainingCredits > 0 && entry.isSuspended && !entry.eofReceived {
-                    entry.isSuspended = false
-                    taskToResume = entry.task
-                }
-                s.streamsById[streamId] = entry
-            }
+        let stream: StreamEntry? = state.withLockUnchecked { s in
+            let entry = s.streamsById[streamId]
+            entry.map { $0.credits &+= UInt64(additionalBytes) }
+            return entry
         }
-
-        for chunk in chunksToEmit {
-            callbacks.onStreamChunk(streamId, chunk, false)
-        }
-        if shouldCloseOk {
-            callbacks.onStreamChunk(streamId, [], true)
-            callbacks.onStreamClosed(streamId, .ok, terminalMetrics)
-        } else if let task = taskToResume {
-            task.resume()
-        }
+        if let stream { deliver(stream) }
     }
 
-    func writeStreamChunk(streamId: UInt64, data: [UInt8], eof: Bool) throws -> Bool {
-        let channel: PushUploadChannel? = state.withLockUnchecked { s in
-            guard let entry = s.streamsById[streamId], !entry.closed else { return nil }
-            return entry.pushChannel
-        }
-        guard let channel else {
-            let exists = state.withLockUnchecked { $0.streamsById[streamId] != nil }
-            if exists {
-                throw DirectError.status(ModStatus.invalidArg.rawValue)
+    /// Emits what the reader has granted, closes a stream that has nothing left, and keeps the task
+    /// running only while there are credits.
+    private func deliver(_ stream: StreamEntry) {
+        let (chunk, end, metrics): ([UInt8], ModStatus?, HttpTransactionMetrics?) = state.withLockUnchecked { s in
+            let chunk = stream.takeGranted()
+            if stream.end != nil {
+                guard stream.pending.isEmpty else { return (chunk, nil, nil) }
+                s.remove(stream)
+                return (chunk, stream.end, stream.metrics)
             }
-            return false
+            let mustWait = stream.credits == 0
+            if mustWait != stream.isSuspended {
+                stream.isSuspended = mustWait
+                if mustWait { stream.task.suspend() } else { stream.task.resume() }
+            }
+            return (chunk, nil, nil)
         }
-        try channel.push(data: data, eof: eof)
-        if eof, let task = state.withLockUnchecked({ $0.streamsById[streamId]?.task }) {
-            restartHeadLimit(for: task)
+        if !chunk.isEmpty { callbacks.onStreamChunk(stream.streamId, chunk, false) }
+        guard let end else { return }
+        if end == .ok { callbacks.onStreamChunk(stream.streamId, [], true) }
+        callbacks.onStreamClosed(stream.streamId, end, metrics)
+    }
+
+    func writeStreamChunk(
+        streamId: UInt64,
+        data: [UInt8],
+        eof: Bool,
+        completion: @escaping PushUploadChannel.Completion
+    ) {
+        guard let stream = state.withLockUnchecked({ $0.streamsById[streamId] }) else {
+            return completion(.failure(failure(.notFound)))
         }
-        return true
+        guard let channel = stream.call.body.pushChannel else {
+            return completion(.failure(failure(.invalidArg)))
+        }
+        let task = stream.task
+        channel.write(data, eof: eof) { [weak self] result in
+            if eof, case .success = result { self?.restartHeadLimit(for: task) }
+            completion(result)
+        }
     }
 
     func cancelStream(streamId: UInt64) {
-        let removed: StreamEntry? = state.withLockUnchecked { s in
-            guard var entry = s.streamsById.removeValue(forKey: streamId) else { return nil }
-            entry.closed = true
-            s.streamsByTask.removeValue(forKey: ObjectIdentifier(entry.task))
-            return entry
-        }
-        guard let removed else { return }
-        removed.pushChannel?.cancel()
-        removed.task.cancel()
-        callbacks.onStreamClosed(streamId, .cancelled, removed.metrics)
+        guard let stream = state.withLockUnchecked({ $0.streamsById[streamId] }) else { return }
+        close(stream, .cancelled)
     }
 
     func cancelAllStreams() {
-        let removed: [StreamEntry] = state.withLockUnchecked { s in
-            let all = Array(s.streamsById.values)
-            s.streamsById.removeAll()
-            s.streamsByTask.removeAll()
-            return all
-        }
-        for entry in removed {
-            entry.pushChannel?.cancel()
-            entry.task.cancel()
-            callbacks.onStreamClosed(entry.streamId, .cancelled, entry.metrics)
-        }
+        for stream in state.withLockUnchecked({ Array($0.streamsById.values) }) { close(stream, .cancelled) }
     }
 
-    // MARK: - URLSessionDelegate (TLS + Background Events)
-
-    func urlSession(
-        _ session: URLSession,
-        didReceive challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-    ) {
-        handleAuthChallenge(challenge, completionHandler: completionHandler)
-    }
-
-    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        _ = session
-        // Completion handlers are explicitly released once the app persists state via `ackBackgroundSession`.
+    /// Ends a stream now, dropping what was not delivered.
+    private func close(_ stream: StreamEntry, _ status: ModStatus) {
+        let metrics = state.withLockUnchecked { s in
+            s.remove(stream)
+            return stream.metrics
+        }
+        stream.call.body.pushChannel?.cancel()
+        stream.task.cancel()
+        callbacks.onStreamClosed(stream.streamId, status, metrics)
     }
 
     // MARK: - URLSessionTaskDelegate
 
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        didReceive challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-    ) {
-        handleAuthChallenge(challenge, completionHandler: completionHandler)
-    }
-
-    func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) {
-        transfers.handleWaitingForConnectivity(task: task)
+    override func refuseTrust(for task: URLSessionTask) {
+        let isOurs = state.withLockUnchecked { s in
+            let entry = s.entry(for: task)
+            entry?.refusal = .ioError
+            return entry != nil
+        }
+        if !isOurs { super.refuseTrust(for: task) }
     }
 
     func urlSession(
@@ -229,95 +196,59 @@ internal final class SessionDelegateBridge: NSObject,
         task: URLSessionTask,
         needNewBodyStream completionHandler: @escaping (InputStream?) -> Void
     ) {
-        let factory: (@Sendable () throws -> InputStream)? = state.withLockUnchecked { s in
-            let key = ObjectIdentifier(task)
-            if let buf = s.buffered[key] { return buf.makeBodyStream }
-            if let sid = s.streamsByTask[key], let st = s.streamsById[sid] { return st.makeBodyStream }
-            return nil
-        }
-        completionHandler(try? factory?())
+        let body = state.withLockUnchecked { $0.entry(for: task)?.call.body }
+        // What the caller has pushed is gone.
+        completionHandler(body?.pushChannel == nil ? try? body?.makeInputStream?() : nil)
     }
 
-    func urlSession(
+    override func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        let key = ObjectIdentifier(task)
-        let decision: (follow: Bool, nextReq: URLRequest?, err: ModStatus?) = state.withLockUnchecked { s in
-            if var buf = s.buffered[key] {
-                guard buf.followRedirects else { return (false, nil, nil) }
-                buf.redirectHops &+= 1
-                if buf.redirectHops > buf.maxRedirects {
-                    buf.redirectError = .ioError
-                    s.buffered[key] = buf
-                    return (false, nil, .ioError)
-                }
-                s.buffered[key] = buf
-                return self.prepareRedirectRequest(from: task.currentRequest?.url, to: request)
+        let current = task.currentRequest
+        guard let entry = state.withLockUnchecked({ $0.entry(for: task) }) else {
+            return super.urlSession(
+                session, task: task, willPerformHTTPRedirection: response, newRequest: request,
+                completionHandler: completionHandler
+            )
+        }
+        let next: Result<URLRequest?, Error> = state.withLockUnchecked { _ in
+            guard let limit = entry.call.redirectLimit else { return .success(nil) }
+            entry.redirects &+= 1
+            guard entry.redirects <= limit else {
+                entry.refusal = .ioError
+                return .failure(failure(.ioError))
             }
-            if let sid = s.streamsByTask[key], var st = s.streamsById[sid] {
-                guard st.followRedirects else { return (false, nil, nil) }
-                st.redirectHops &+= 1
-                if st.redirectHops > st.maxRedirects {
-                    st.redirectError = .ioError
-                    s.streamsById[sid] = st
-                    return (false, nil, .ioError)
+            return Result { () throws -> URLRequest? in
+                do {
+                    return try RequestRules.redirected(current, to: request, policy: rules.schemePolicy)
+                } catch {
+                    entry.refusal = (error as? DirectError).map { ModStatus.fromCode($0.statusCode) } ?? .ioError
+                    throw error
                 }
-                s.streamsById[sid] = st
-                return self.prepareRedirectRequest(from: task.currentRequest?.url, to: request)
-            }
-            // Transfers follow redirects according to session config
-            switch config.redirectPolicy {
-            case .manual:
-                return (false, nil, nil)
-            case .follow:
-                return self.prepareRedirectRequest(from: task.currentRequest?.url, to: request)
             }
         }
-
-        if let err = decision.err {
-            state.withLockUnchecked { s in
-                if var buf = s.buffered[key] {
-                    buf.redirectError = err
-                    s.buffered[key] = buf
-                } else if let sid = s.streamsByTask[key], var st = s.streamsById[sid] {
-                    st.redirectError = err
-                    s.streamsById[sid] = st
-                }
-            }
-            task.cancel()
-            completionHandler(nil)
-            return
-        }
-        completionHandler(decision.follow ? decision.nextReq : nil)
+        if case .failure = next { task.cancel() }
+        completionHandler(try? next.get())
     }
 
-    func urlSession(
+    override func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
         didFinishCollecting metrics: URLSessionTaskMetrics
     ) {
-        guard let mapped = MetricsMapper.extract(from: metrics) else { return }
-        let key = ObjectIdentifier(task)
-        state.withLockUnchecked { s in
-            if var buf = s.buffered[key] {
-                buf.metrics = mapped
-                s.buffered[key] = buf
-                return
-            }
-            if let sid = s.streamsByTask[key], var st = s.streamsById[sid] {
-                st.metrics = mapped
-                s.streamsById[sid] = st
-                return
-            }
+        let isOurs = state.withLockUnchecked { s in
+            guard let entry = s.entry(for: task) else { return false }
+            entry.metrics = MetricsMapper.extract(from: metrics)
+            return true
         }
-        transfers.recordMetrics(mapped, for: task)
+        if !isOurs { super.urlSession(session, task: task, didFinishCollecting: metrics) }
     }
 
-    func urlSession(
+    override func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
         didSendBodyData bytesSent: Int64,
@@ -325,127 +256,142 @@ internal final class SessionDelegateBridge: NSObject,
         totalBytesExpectedToSend: Int64
     ) {
         requestSentBytes(task)
-        transfers.handleProgress(
-            task: task,
-            bytesTransferred: totalBytesSent,
-            totalBytesExpected: totalBytesExpectedToSend
+        super.urlSession(
+            session, task: task, didSendBodyData: bytesSent, totalBytesSent: totalBytesSent,
+            totalBytesExpectedToSend: totalBytesExpectedToSend
         )
+    }
+
+    override func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError taskError: Error?) {
+        let error = resolveCompletionError(taskError, for: task)
+        let key = ObjectIdentifier(task)
+        if let entry = state.withLockUnchecked({ $0.buffered.removeValue(forKey: key) }) {
+            entry.completion(finish(entry, task, error))
+        } else if let stream = state.withLockUnchecked({ $0.streamsByTask[key] }) {
+            finish(stream, error)
+        } else {
+            super.urlSession(session, task: task, didCompleteWithError: error)
+        }
+    }
+
+    private func finish(
+        _ entry: BufferedTaskEntry,
+        _ task: URLSessionTask,
+        _ error: Error?
+    ) -> Result<HttpResponse, DirectError> {
+        if let status = entry.refusal ?? error.map({ Self.status(of: $0, entry.call.cachePolicy) }) {
+            return .failure(failure(status))
+        }
+        guard let response = entry.response ?? (task.response as? HTTPURLResponse) else {
+            return .failure(failure(.ioError))
+        }
+        if entry.metrics?.responseDecodedBytes == 0 {
+            entry.metrics?.responseDecodedBytes = UInt64(entry.body.count)
+        }
+        callbacks.onCookiesChanged()
+        return .success(HttpResponse(
+            status: UInt16(clamping: response.statusCode),
+            headers: MetricsMapper.extractHeaders(from: response),
+            body: Array(entry.body),
+            finalUrl: response.url?.absoluteString ?? task.currentRequest?.url?.absoluteString ?? "",
+            protocol: entry.metrics?.`protocol` ?? .unknown,
+            metrics: entry.metrics
+        ))
+    }
+
+    private func finish(_ stream: StreamEntry, _ error: Error?) {
+        // Nobody reads the request any more; producers still waiting for room are told.
+        stream.call.body.pushChannel?.cancel()
+        let failed: ModStatus? = state.withLockUnchecked { _ in
+            stream.end = stream.isTooLarge ? .ioError : .ok
+            if stream.isTooLarge { return nil }
+            return stream.refusal ?? error.map { Self.status(of: $0, stream.call.cachePolicy) }
+        }
+        if let failed { return close(stream, failed) }
+        callbacks.onCookiesChanged()
+        deliver(stream)
+    }
+
+    static func status(of error: Error, _ cachePolicy: HttpCachePolicy) -> ModStatus {
+        let error = error as NSError
+        guard error.domain == NSURLErrorDomain else { return .ioError }
+        switch error.code {
+        case NSURLErrorCancelled:
+            return .cancelled
+        case NSURLErrorBadURL, NSURLErrorUnsupportedURL:
+            return .invalidArg
+        case NSURLErrorCannotDecodeRawData, NSURLErrorCannotDecodeContentData, NSURLErrorCannotParseResponse,
+             NSURLErrorBadServerResponse:
+            return .codec
+        case NSURLErrorResourceUnavailable where cachePolicy == .returnCacheDontLoad:
+            // Nothing was stored, and the request may not ask the server.
+            return .unsupported
+        default:
+            return .ioError
+        }
+    }
+
+    // MARK: - URLSessionDataDelegate
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        responseHeadArrived(for: dataTask)
+        let response = response as? HTTPURLResponse
+        let key = ObjectIdentifier(dataTask)
+        let (mayContinue, stream): (Bool, StreamEntry?) = state.withLockUnchecked { s in
+            if let entry = s.buffered[key] {
+                entry.response = response
+                if response?.expectedContentLength ?? 0 > Int64(entry.maxResponseBytes) { entry.refusal = .ioError }
+                return (entry.refusal == nil, nil)
+            }
+            return (true, s.streamsByTask[key])
+        }
+        if let stream {
+            callbacks.onResponseHead(stream.streamId, HttpResponseHead(
+                status: UInt16(clamping: response?.statusCode ?? 0),
+                headers: response.map(MetricsMapper.extractHeaders) ?? [],
+                finalUrl: response?.url?.absoluteString ?? dataTask.currentRequest?.url?.absoluteString ?? "",
+                protocol: stream.metrics?.`protocol` ?? .unknown
+            ))
+        }
+        completionHandler(mayContinue ? .allow : .cancel)
+        if let stream { deliver(stream) }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let key = ObjectIdentifier(dataTask)
+        let (isOver, stream): (Bool, StreamEntry?) = state.withLockUnchecked { s in
+            if let entry = s.buffered[key] {
+                if entry.body.count + data.count > entry.maxResponseBytes {
+                    entry.refusal = .ioError
+                } else {
+                    entry.body.append(data)
+                }
+                return (entry.refusal != nil, nil)
+            }
+            guard let stream = s.streamsByTask[key], !stream.isTooLarge else { return (false, nil) }
+            let room = stream.maxResponseBytes.map { $0 - stream.received } ?? .max
+            let accepted = data.prefix(Int(min(room, UInt64(data.count))))
+            stream.received += UInt64(accepted.count)
+            stream.pending.append(accepted)
+            stream.isTooLarge = accepted.count < data.count
+            return (stream.isTooLarge, stream)
+        }
+        if let stream { deliver(stream) }
+        if isOver { dataTask.cancel() }
     }
 
     func urlSession(
         _ session: URLSession,
-        task: URLSessionTask,
-        didCompleteWithError taskError: Error?
+        dataTask: URLSessionDataTask,
+        willCacheResponse proposedResponse: CachedURLResponse,
+        completionHandler: @escaping (CachedURLResponse?) -> Void
     ) {
-        let key = ObjectIdentifier(task)
-        let error = resolveCompletionError(taskError, for: task)
-
-        // 1. Buffered request completion
-        if let entry = state.withLockUnchecked({ $0.buffered.removeValue(forKey: key) }) {
-            if entry.completed { return }
-            if let redirErr = entry.redirectError {
-                entry.completion(.failure(.status(redirErr.rawValue)))
-                return
-            }
-            if entry.exceededLimit {
-                entry.completion(.failure(.status(ModStatus.ioError.rawValue)))
-                return
-            }
-            if let error {
-                entry.completion(.failure(.status(Self.mapErrorStatus(error).rawValue)))
-                return
-            }
-            guard let httpResp = entry.response ?? (task.response as? HTTPURLResponse) else {
-                entry.completion(.failure(.status(ModStatus.ioError.rawValue)))
-                return
-            }
-            var metrics = entry.metrics
-            if var m = metrics, m.responseDecodedBytes == 0 {
-                m.responseDecodedBytes = UInt64(entry.bodyData.count)
-                metrics = m
-            }
-            let headers = MetricsMapper.extractHeaders(from: httpResp)
-            let finalUrl = httpResp.url?.absoluteString ?? task.currentRequest?.url?.absoluteString ?? ""
-            let proto = metrics?.`protocol` ?? .unknown
-            let response = HttpResponse(
-                status: UInt16(clamping: httpResp.statusCode),
-                headers: headers,
-                body: Array(entry.bodyData),
-                finalUrl: finalUrl,
-                protocol: proto,
-                metrics: metrics
-            )
-            callbacks.onCookiesChanged()
-            entry.completion(.success(response))
-            return
-        }
-
-        // 2. Credit-gated stream completion
-        enum StreamCompleteAction {
-            case ignore
-            case emitFailed(streamId: UInt64, status: ModStatus, metrics: HttpTransactionMetrics?, push: PushUploadChannel?)
-            case emitEofAndClose(streamId: UInt64, metrics: HttpTransactionMetrics?, push: PushUploadChannel?)
-            case waitForCreditDrain
-        }
-
-        let action: StreamCompleteAction = state.withLockUnchecked { s in
-            guard let sid = s.streamsByTask[key], var entry = s.streamsById[sid] else {
-                return .ignore
-            }
-            if entry.closed {
-                s.streamsByTask.removeValue(forKey: key)
-                s.streamsById.removeValue(forKey: sid)
-                return .ignore
-            }
-            if let redirErr = entry.redirectError {
-                entry.closed = true
-                s.streamsByTask.removeValue(forKey: key)
-                s.streamsById.removeValue(forKey: sid)
-                return .emitFailed(streamId: sid, status: redirErr, metrics: entry.metrics, push: entry.pushChannel)
-            }
-            if let error {
-                entry.closed = true
-                s.streamsByTask.removeValue(forKey: key)
-                s.streamsById.removeValue(forKey: sid)
-                return .emitFailed(
-                    streamId: sid,
-                    status: Self.mapErrorStatus(error),
-                    metrics: entry.metrics,
-                    push: entry.pushChannel
-                )
-            }
-            entry.eofReceived = true
-            if entry.pendingBuffer.isEmpty {
-                entry.closed = true
-                s.streamsByTask.removeValue(forKey: key)
-                s.streamsById.removeValue(forKey: sid)
-                return .emitEofAndClose(streamId: sid, metrics: entry.metrics, push: entry.pushChannel)
-            }
-            s.streamsById[sid] = entry
-            return .waitForCreditDrain
-        }
-
-        switch action {
-        case .ignore:
-            break
-        case .emitFailed(let sid, let status, let metrics, let push):
-            push?.cancel()
-            callbacks.onStreamClosed(sid, status, metrics)
-            return
-        case .emitEofAndClose(let sid, let metrics, let push):
-            push?.cancel()
-            callbacks.onCookiesChanged()
-            callbacks.onStreamChunk(sid, [], true)
-            callbacks.onStreamClosed(sid, .ok, metrics)
-            return
-        case .waitForCreditDrain:
-            callbacks.onCookiesChanged()
-            return
-        }
-
-        // 3. File transfer completion
-        transfers.handleTaskCompleted(task: task, error: error)
+        let policy = state.withLockUnchecked { $0.entry(for: dataTask)?.call.cachePolicy }
+        completionHandler(policy == .noStore ? nil : proposedResponse)
     }
-
-    // MARK: - URLSessionDataDelegate (moved to DelegateCallbacks.swift)
 }

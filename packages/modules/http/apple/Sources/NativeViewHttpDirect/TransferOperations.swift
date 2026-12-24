@@ -7,148 +7,47 @@ extension AppleUrlSessionEngine {
 
     public func startDownload(sessionId: UInt64, req: DownloadRequest) throws -> String {
         let session = try lookupSession(sessionId)
-        let destTrimmed = req.destPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !destTrimmed.isEmpty else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        if let sha = req.expectedSha256, sha.count != 32 {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        if req.conflictPolicy == .failIfExists && FileManager.default.fileExists(atPath: destTrimmed) {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-
-        let url = try SessionConfigBuilder.validateUrl(req.url, schemePolicy: session.config.schemePolicy)
-        let methodStr = try SessionConfigBuilder.resolveMethod(method: req.method, customMethod: nil)
-        let limits = TimeLimits(timeoutMs: req.timeoutMs, kind: .transfer)
-        var urlReq = URLRequest(url: url, timeoutInterval: limits.idle)
-        urlReq.httpMethod = methodStr
-        if url.scheme?.lowercased() == "https" {
-            urlReq.assumesHTTP3Capable = true
-        }
-        for h in req.headers {
-            try SessionConfigBuilder.validateHeader(h)
-            urlReq.addValue(h.value, forHTTPHeaderField: h.name)
-        }
-
-        let targetSession = try resolveTransferSession(
-            for: session,
-            mode: req.mode,
-            constraints: req.constraints
+        let key = UUID().uuidString
+        let plan = try TransferPlan(
+            id: req.transferId, mode: req.mode, constraints: req.constraints, timeoutMs: req.timeoutMs,
+            headers: Self.withoutRanges(req.headers), isUpload: false, config: session.config
         )
-        let task = targetSession.downloadTask(with: urlReq)
-        if case .background(let opts) = req.mode, let earliestMs = opts.earliestBeginUnixMs {
-            task.earliestBeginDate = Date(timeIntervalSince1970: Double(earliestMs) / 1000.0)
-        }
-
-        let transferId = transfers.allocateTransferId(supplied: req.transferId, prefix: "dl")
-        let info = TransferInfo(
-            transferId: transferId,
-            sessionId: sessionId,
-            url: req.url,
-            isUpload: false,
-            state: .queued,
-            bytesTransferred: 0,
-            totalBytes: nil,
-            destPath: destTrimmed,
-            statusCode: nil,
-            errorMessage: nil
-        )
-        transfers.registerTransfer(
-            info: info,
-            task: task,
-            conflictPolicy: req.conflictPolicy,
+        let request = try plan.request(url: req.url, method: req.method, config: session.config)
+        let record = try plan.download(
+            key: key, partial: key, request: request, dest: req.destPath, conflictPolicy: req.conflictPolicy,
             expectedSha256: req.expectedSha256
         )
-        transfers.markRunning(transferId: transferId)
-        session.delegate.enforce(limits, on: task)
-        task.resume()
-        return transferId
+        return try start(record, plan, in: session) { $0.downloadTask(with: request) }
     }
 
     public func startUpload(sessionId: UInt64, req: UploadRequest) throws -> String {
         let session = try lookupSession(sessionId)
-        let url = try SessionConfigBuilder.validateUrl(req.url, schemePolicy: session.config.schemePolicy)
-        let methodStr = try SessionConfigBuilder.resolveMethod(method: req.method, customMethod: nil)
-        let existingContentType = req.headers
-            .first(where: { $0.name.lowercased() == "content-type" })?.value
-        let prepared = try BodyStreamFactory.prepare(
+        let body = try BodyStreamFactory.prepare(
             source: req.body,
-            existingContentType: existingContentType
+            existingContentType: req.headers.first(where: { $0.name.lowercased() == "content-type" })?.value
         )
-        guard prepared.pushChannel == nil else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-
-        let limits = TimeLimits(timeoutMs: req.timeoutMs, kind: .transfer)
-        var urlReq = URLRequest(url: url, timeoutInterval: limits.idle)
-        urlReq.httpMethod = methodStr
-        if url.scheme?.lowercased() == "https" {
-            urlReq.assumesHTTP3Capable = true
-        }
-        var seenLower: Set<String> = []
-        for h in req.headers {
-            try SessionConfigBuilder.validateHeader(h)
-            urlReq.addValue(h.value, forHTTPHeaderField: h.name)
-            seenLower.insert(h.name.lowercased())
-        }
-        if let ct = prepared.contentType, !seenLower.contains("content-type") {
-            urlReq.addValue(ct, forHTTPHeaderField: "Content-Type")
-        }
-        if let cl = prepared.contentLength, !seenLower.contains("content-length") {
-            urlReq.addValue(String(cl), forHTTPHeaderField: "Content-Length")
-        }
-
-        let targetSession = try resolveTransferSession(
-            for: session,
-            mode: req.mode,
-            constraints: req.constraints
+        guard body.pushChannel == nil else { throw failure(.invalidArg) }
+        let plan = try TransferPlan(
+            id: req.transferId, mode: req.mode, constraints: req.constraints, timeoutMs: req.timeoutMs,
+            headers: req.headers, isUpload: true, config: session.config
         )
-
-        let task: URLSessionUploadTask
-        var stagedTempUrl: URL? = nil
-        if case .background = req.mode {
-            let (fileUrl, isTemp) = try BodyStreamFactory.stageToFileIfNeeded(prepared)
-            stagedTempUrl = isTemp ? fileUrl : nil
-            task = targetSession.uploadTask(with: urlReq, fromFile: fileUrl)
-        } else if let directFile = prepared.directFileURL {
-            task = targetSession.uploadTask(with: urlReq, fromFile: directFile)
-        } else if let inline = prepared.inlineData {
-            task = targetSession.uploadTask(with: urlReq, from: inline)
-        } else {
-            let (fileUrl, isTemp) = try BodyStreamFactory.stageToFileIfNeeded(prepared)
-            stagedTempUrl = isTemp ? fileUrl : nil
-            task = targetSession.uploadTask(with: urlReq, fromFile: fileUrl)
+        let request = try plan.request(url: req.url, method: req.method, body: body, config: session.config)
+        let key = UUID().uuidString
+        // The system reads the file whenever it gets to it, so one of ours has to stay until then.
+        let source = body.directFileURL
+            ?? session.background?.journal.body(for: key)
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("nv-http-upload-\(key).tmp")
+        var record = plan.record(key: key, partial: key, request: request, dest: nil, method: req.method)
+        record.source = StoredPath(source.path)
+        record.ownsSource = body.directFileURL == nil
+        record.total = body.contentLength ?? 0
+        do {
+            if record.ownsSource { try BodyStreamFactory.stage(body, to: source) }
+            return try start(record, plan, in: session) { $0.uploadTask(with: request, fromFile: source) }
+        } catch {
+            if record.ownsSource { unlink(source.path) }
+            throw error
         }
-
-        if case .background(let opts) = req.mode, let earliestMs = opts.earliestBeginUnixMs {
-            task.earliestBeginDate = Date(timeIntervalSince1970: Double(earliestMs) / 1000.0)
-        }
-
-        let transferId = transfers.allocateTransferId(supplied: req.transferId, prefix: "ul")
-        let info = TransferInfo(
-            transferId: transferId,
-            sessionId: sessionId,
-            url: req.url,
-            isUpload: true,
-            state: .queued,
-            bytesTransferred: 0,
-            totalBytes: prepared.contentLength,
-            destPath: nil,
-            statusCode: nil,
-            errorMessage: nil
-        )
-        transfers.registerTransfer(
-            info: info,
-            task: task,
-            conflictPolicy: .overwrite,
-            expectedSha256: nil,
-            stagedTempUploadURL: stagedTempUrl
-        )
-        transfers.markRunning(transferId: transferId)
-        session.delegate.enforce(limits, on: task)
-        task.resume()
-        return transferId
     }
 
     public func pauseTransfer(
@@ -157,76 +56,95 @@ extension AppleUrlSessionEngine {
         completion: @escaping @Sendable (Result<[UInt8]?, DirectError>) -> Void
     ) {
         _ = requestId
-        transfers.pauseTransfer(transferId: transferId, completion: completion)
+        do {
+            try transfers.find(transferId).pause(completion)
+        } catch {
+            completion(.failure(error as? DirectError ?? failure(.internalError)))
+        }
     }
 
     public func resumeTransfer(sessionId: UInt64, req: ResumeTransferRequest) throws -> String {
         let session = try lookupSession(sessionId)
-        guard !req.resumeToken.isEmpty else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
+        let token = try ResumeToken.decode(req.resumeToken)
+        let plan = try TransferPlan(
+            id: req.transferId, mode: req.mode, constraints: req.constraints, timeoutMs: req.timeoutMs,
+            headers: Self.withoutRanges(req.headers), isUpload: false, config: session.config
+        )
+        let request = try plan.request(url: token.url, method: .get, config: session.config)
+        var record = try plan.download(
+            key: UUID().uuidString, partial: token.partial, request: request, dest: req.destPath ?? token.dest.path,
+            conflictPolicy: req.conflictPolicy, expectedSha256: req.expectedSha256
+        )
+        // The system's data repeats the first request as it was. Another one has to start over.
+        let resumeData = record.fingerprint == token.fingerprint ? token.resumeData : nil
+        if resumeData != nil {
+            (record.continues, record.bytes, record.total) = (true, token.bytes, token.total)
         }
-        if let sha = req.expectedSha256, sha.count != 32 {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
+        let id = try start(record, plan, in: session, continuing: true) {
+            resumeData.map($0.downloadTask(withResumeData:)) ?? $0.downloadTask(with: request)
         }
-        let resolvedDest = req.destPath ?? transfers.rememberedDestPath(for: req.resumeToken)
-        guard let destPath = resolvedDest?.trimmingCharacters(in: .whitespacesAndNewlines), !destPath.isEmpty else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        if req.conflictPolicy == .failIfExists && FileManager.default.fileExists(atPath: destPath) {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
+        if resumeData == nil { token.resumeData.map(Transfer.dropPartialFile) }
+        return id
+    }
 
-        let targetSession = try resolveTransferSession(
-            for: session,
-            mode: req.mode,
-            constraints: req.constraints
-        )
-        let limits = TimeLimits(timeoutMs: req.timeoutMs, kind: .transfer)
-        let task = targetSession.downloadTask(withResumeData: Data(req.resumeToken))
-        if case .background(let opts) = req.mode, let earliestMs = opts.earliestBeginUnixMs {
-            task.earliestBeginDate = Date(timeIntervalSince1970: Double(earliestMs) / 1000.0)
-        }
+    /// The engine decides where a download continues.
+    private static func withoutRanges(_ headers: [HttpHeader]) -> [HttpHeader] {
+        headers.filter { !["range", "if-range"].contains($0.name.lowercased()) }
+    }
 
-        let transferId = transfers.allocateTransferId(supplied: req.transferId, prefix: "dl")
-        let resumedUrl = task.originalRequest?.url?.absoluteString ?? ""
-        let info = TransferInfo(
-            transferId: transferId,
-            sessionId: sessionId,
-            url: resumedUrl,
-            isUpload: false,
-            state: .queued,
-            bytesTransferred: 0,
-            totalBytes: nil,
-            destPath: destPath,
-            statusCode: nil,
-            errorMessage: nil
-        )
-        transfers.registerTransfer(
-            info: info,
-            task: task,
-            conflictPolicy: req.conflictPolicy,
-            expectedSha256: req.expectedSha256
-        )
-        transfers.markRunning(transferId: transferId)
-        session.delegate.enforce(limits, on: task)
-        task.resume()
-        return transferId
+    private func start(
+        _ record: TransferRecord,
+        _ plan: TransferPlan,
+        in session: ManagedSession,
+        continuing: Bool = false,
+        task make: (URLSession) -> URLSessionTask
+    ) throws -> String {
+        func launch(_ carrier: URLSession, _ table: TransferTable, _ journal: TransferJournal?) throws -> String {
+            let transfer = Transfer(record, sessionId: session.id, in: table, journal: journal, events: transferEvents)
+            let task = make(carrier)
+            task.taskDescription = record.key
+            task.earliestBeginDate = plan.begin
+            do {
+                try transfers.add(transfer, continuing: continuing)
+            } catch {
+                task.cancel()
+                throw error
+            }
+            transfer.run(task)
+            return record.transferId
+        }
+        return try session.gate.enter {
+            guard plan.background != nil else {
+                return try launch(
+                    session.foreground(waitsForConnectivity: plan.constraints.waitsForConnectivity),
+                    session.delegate.transfers, nil
+                )
+            }
+            guard let background = session.background else { throw failure(.unsupported) }
+            return try background.start(discretionary: record.discretionary) {
+                try launch($0, background.transfers, background.journal)
+            }
+        }
     }
 
     public func cancelTransfer(transferId: String) throws {
-        try transfers.cancelTransfer(transferId: transferId)
+        try transfers.find(transferId).discard()
     }
 
     public func listTransfers(sessionId: UInt64) throws -> [TransferInfo] {
         _ = try lookupSession(sessionId)
-        return transfers.listTransfers(sessionId: sessionId)
+        return transfers.list(sessionId: sessionId)
     }
 
+    /// Forgets the ended transfers of the session and tells the system that the app is done with the
+    /// events it was woken for.
     public func ackBackgroundSession(backgroundSessionId: String) throws {
-        guard !backgroundSessionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        transfers.ackBackgroundSession(identifier: backgroundSessionId)
+        let session = findBackground(backgroundSessionId)
+        let handlers = takeWakeHandlers(for: backgroundSessionId)
+        guard session != nil || !handlers.isEmpty else { throw failure(.notFound) }
+        if let session { transfers.acknowledge(sessionId: session.id) }
+        guard !handlers.isEmpty else { return }
+        DispatchQueue.main.async { handlers.forEach { $0() } }
     }
 
     // MARK: - Cache, Cookies & Auth Challenges
@@ -238,25 +156,23 @@ extension AppleUrlSessionEngine {
 
     public func getCookies(sessionId: UInt64, url: String) throws -> [HttpCookie] {
         let session = try lookupSession(sessionId)
-        let parsed = try SessionConfigBuilder.validateUrl(url, schemePolicy: .httpAndHttps)
+        let parsed = try RequestRules.url(url, policy: .httpAndHttps)
         guard let storage = session.cookieStorage else {
             return []
         }
         let cookies = storage.cookies(for: parsed) ?? []
-        return cookies.map(SessionConfigBuilder.toHttpCookie)
+        return cookies.map(SessionCookies.toHttpCookie)
     }
 
     public func setCookie(sessionId: UInt64, url: String, cookie: HttpCookie) throws {
         let session = try lookupSession(sessionId)
-        let parsed = try SessionConfigBuilder.validateUrl(url, schemePolicy: .httpAndHttps)
-        guard let storage = session.cookieStorage else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        let httpCookie = try SessionConfigBuilder.fromHttpCookie(cookie, url: parsed)
+        let parsed = try RequestRules.url(url, policy: .httpAndHttps)
+        guard let storage = session.cookieStorage else { throw failure(.unsupported) }
+        let httpCookie = try SessionCookies.fromHttpCookie(cookie, url: parsed)
         storage.setCookie(httpCookie)
-        SessionConfigBuilder.persistCookiesIfNeeded(storage, config: session.config.cookies)
+        SessionCookies.persistCookiesIfNeeded(storage, config: session.config.cookies)
         if session.config.cookies.mode == .sharedWithWebView {
-            SessionConfigBuilder.syncSetCookieToWebView(httpCookie)
+            SessionCookies.syncSetCookieToWebView(httpCookie)
         }
     }
 
@@ -268,9 +184,9 @@ extension AppleUrlSessionEngine {
                 storage.deleteCookie(c)
             }
         }
-        SessionConfigBuilder.persistCookiesIfNeeded(storage, config: session.config.cookies)
+        SessionCookies.persistCookiesIfNeeded(storage, config: session.config.cookies)
         if session.config.cookies.mode == .sharedWithWebView {
-            SessionConfigBuilder.syncClearCookiesInWebView()
+            SessionCookies.syncClearCookiesInWebView()
         }
     }
 

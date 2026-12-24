@@ -131,6 +131,8 @@ A status such as `404` is a response, not an error. Check `status` before you us
 
 In browsers, only `timeoutMs` ends an upload.
 
+On Apple platforms, the system does not limit connecting on its own. A `connectTimeoutMs` is accepted only if another limit ends the request at least as early. Otherwise the request fails with `Unsupported`.
+
 ## Handle errors
 
 | Status | Cause |
