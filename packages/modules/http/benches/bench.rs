@@ -93,15 +93,18 @@ mod native {
             b.iter(|| {
                 buf.clear();
                 NvEncode::encode(black_box(&req), &mut buf).expect("encode req");
-                let dec_req = HttpRequest::decode_exact(black_box(buf.as_slice())).expect("decode req");
+                let dec_req =
+                    HttpRequest::decode_exact(black_box(buf.as_slice())).expect("decode req");
                 buf.clear();
                 NvEncode::encode(black_box(&resp), &mut buf).expect("encode resp");
-                let dec_resp = HttpResponse::decode_exact(black_box(buf.as_slice())).expect("decode resp");
+                let dec_resp =
+                    HttpResponse::decode_exact(black_box(buf.as_slice())).expect("decode resp");
                 black_box((dec_req.body.len(), dec_resp.body.len()))
             });
         });
 
-        let sse_sample = b"event: token\nid: 1\ndata: hello world\n\nevent: token\nid: 2\ndata: streaming\n\n";
+        let sse_sample =
+            b"event: token\nid: 1\ndata: hello world\n\nevent: token\nid: 2\ndata: streaming\n\n";
         c.bench_function("http_sse_parse_2_events", |b| {
             b.iter(|| {
                 let mut p = SseParser::new();
@@ -145,7 +148,11 @@ mod native {
         });
 
         c.bench_function("http_date_parse_imf", |b| {
-            b.iter(|| black_box(parse_http_date_ms(black_box("Sun, 06 Nov 1994 08:49:37 GMT"))));
+            b.iter(|| {
+                black_box(parse_http_date_ms(black_box(
+                    "Sun, 06 Nov 1994 08:49:37 GMT",
+                )))
+            });
         });
     }
 
