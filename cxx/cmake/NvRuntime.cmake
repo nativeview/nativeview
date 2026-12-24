@@ -501,4 +501,9 @@ function(nv_ensure_runtime_shared)
       set_target_properties(nv_runtime_shared PROPERTIES IMPORTED_IMPLIB "${_implib_path}")
     endif()
   endif()
+  if(APPLE)
+    # The library does not exist yet at configure time, so CMake cannot read its `@rpath` install name
+    # and would leave its directory out of the run path of what links it.
+    set_target_properties(nv_runtime_shared PROPERTIES IMPORTED_SONAME "@rpath/${_lib_name}")
+  endif()
 endfunction()

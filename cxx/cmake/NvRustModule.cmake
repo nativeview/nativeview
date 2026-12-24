@@ -172,4 +172,9 @@ function(nv_add_rust_module)
       set_target_properties("${ARG_TARGET}" PROPERTIES IMPORTED_IMPLIB "${_implib_path}")
     endif()
   endif()
+  if(APPLE)
+    # The library does not exist yet at configure time, so CMake cannot read its `@rpath` install name
+    # and would leave its directory out of the run path of what links it.
+    set_target_properties("${ARG_TARGET}" PROPERTIES IMPORTED_SONAME "@rpath/${_lib_name}")
+  endif()
 endfunction()
