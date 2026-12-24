@@ -211,6 +211,10 @@ build_host_cdylibs() {
 cmake_build_host() {
   local src="$REPO_ROOT/$1" build_dir="$BUILD_ROOT/$2"
   shift 2
-  cmake_configure "$src" "$build_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} "$@" &&
+  cmake_configure "$src" "$build_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} "$@" || return 1
+  if [ "${#CMAKE_GEN_ARGS[@]}" -gt 0 ]; then
+    cmake --build "$build_dir" -- -k 0  # Ninja: compile the rest too, so one run lists every error
+  else
     cmake --build "$build_dir"
+  fi
 }

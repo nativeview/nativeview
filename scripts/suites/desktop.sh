@@ -1,6 +1,15 @@
 # shellcheck shell=bash
 # Native C++ modules, OS modules, and Windows/Qt6/GTK4 desktop host suite definitions.
 
+# Runs a command that may open windows, on a virtual display when a Linux machine has none.
+with_display() {
+  if [ "$OS_NAME" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
+    xvfb-run -a "$@"
+  else
+    "$@"
+  fi
+}
+
 # Native C++ / Apple module suites under AddressSanitizer / UBSan: every CMake project of a module
 # that declares a CTest and builds on this OS. Projects whose only test is the generated client's
 # (`cxx/tests/client.cpp`) are left to `module_sdk_run_cxx`, which compiles and runs those.
@@ -17,6 +26,7 @@ native_modules() {
       */qt) command -v qmake6 >/dev/null 2>&1 || { echo "note: skipping $dir (Qt 6 not found)" >&2; continue; } ;;
       */windows) case "$OS_NAME" in MINGW*|MSYS*|CYGWIN*) ;; *) continue ;; esac ;;
       */android/*) continue ;; # suite_android_jni_host
+      packages/modules/http) case "$OS_NAME" in MINGW*|MSYS*|CYGWIN*) ;; *) continue ;; esac ;; # WinHTTP
     esac
     printf '%s\n' "${dir#packages/}"
   done < <(git -C "$REPO_ROOT" ls-files 'packages/modules/*CMakeLists.txt' 'packages/framework/*CMakeLists.txt' | grep -v /example/)
@@ -42,7 +52,7 @@ native_module_ctest() {
   local mod="$1"
   shift
   cmake_build_host "packages/$mod" "$mod" -DNV_HOST_CXX_BUILD_TESTS=OFF "$@" &&
-    ctest --test-dir "$BUILD_ROOT/$mod" --no-tests=error --output-on-failure
+    with_display ctest --test-dir "$BUILD_ROOT/$mod" --no-tests=error --output-on-failure
 }
 
 # Shared OS-module C-ABI bundle (`libnv_os_modules` + `nv_os_modules_c_api_test`) used by
@@ -58,7 +68,7 @@ suite_os_modules() {
 
 # Configures + builds the desktop C++ host `hosts/$1` in `$BUILD_ROOT/$2` and runs its CTest with the
 # live kitchen-sink `cdylib` test required (built here; never skipped silently). Further args go to
-# CMake; the array `CTEST_PREFIX` of a caller prefixes ctest (e.g. `xvfb-run -a`).
+# CMake.
 run_desktop_host_ctest() {
   local host="$1" build="$2"
   shift 2
@@ -69,7 +79,7 @@ run_desktop_host_ctest() {
     return 1
   fi
   NV_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
-    ${CTEST_PREFIX[@]+"${CTEST_PREFIX[@]}"} ctest --test-dir "$BUILD_ROOT/$build" --output-on-failure
+    with_display ctest --test-dir "$BUILD_ROOT/$build" --output-on-failure
 }
 
 suite_windows_host() {
@@ -103,10 +113,6 @@ suite_qt6_host() {
 
 suite_gtk4_host() {
   attempt cmake_build_host packages/backends/gtk backend-gtk-standalone -DNV_MODULES=""
-  local CTEST_PREFIX=()
-  if [ "$OS_NAME" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
-    CTEST_PREFIX=(xvfb-run -a)
-  fi
   attempt run_desktop_host_ctest gtk-shell gtk-shell
   attempt run_desktop_host_ctest gtk-shell gtk-shell-nomod -DNV_MODULES=""
 }
